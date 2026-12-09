@@ -900,16 +900,25 @@ fn bombs() {
     let unique: BTreeSet<&str> = fonts.iter().map(String::as_str).collect();
     assert_eq!(unique.len(), 10_000);
     // One font on 10 000 pages: one program, the time is linear (no more than 30 × the time of 1
-    // 000 pages: a quadratic growth would give 100 ×).
+    // 000 pages: a quadratic growth would give 100 ×). The times are the least of five
+    // wall-clock samples each, the sizes taking turns (brief S1-106); this crate has no thread
+    // CPU clock (`ifpdf-cos` `tests/cpu_time` needs `libc` or `windows-sys`).
     let font = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>";
-    let mut took = Vec::new();
-    for n in [1_000, 10_000] {
-        let mut doc = open(&pages(n, font, "BT /F1 24 Tf 10 100 Td (Ham) Tj ET"));
-        let start = std::time::Instant::now();
-        let report = run(&mut doc, &all(Unavailable::Fail), &Limits::default()).expect("run");
-        took.push(start.elapsed().as_secs_f64());
-        assert_eq!((report.embedded.len(), report.programs), (1, 1));
+    let inputs = [1_000, 10_000].map(|n| pages(n, font, "BT /F1 24 Tf 10 100 Td (Ham) Tj ET"));
+    let mut took = [f64::INFINITY; 2];
+    for _ in 0..5 {
+        for (best, input) in took.iter_mut().zip(&inputs) {
+            let mut doc = open(input);
+            let start = std::time::Instant::now();
+            let report = run(&mut doc, &all(Unavailable::Fail), &Limits::default()).expect("run");
+            *best = best.min(start.elapsed().as_secs_f64());
+            assert_eq!((report.embedded.len(), report.programs), (1, 1));
+        }
     }
+    println!(
+        "one font: 1 000 pages {:.4} s, 10 000 pages {:.4} s",
+        took[0], took[1]
+    );
     assert!(took[1] <= 30.0 * took[0] + 0.5, "time {took:?}");
 }
 

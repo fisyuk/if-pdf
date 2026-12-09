@@ -15,15 +15,19 @@ use ifpdf_content::{Interpreter, Options};
 use ifpdf_model::ErrorKind;
 use ifpdf_render::{Error, render};
 
-fn best(mut f: impl FnMut()) -> Duration {
-    (0..3)
-        .map(|_| {
+/// The least of five wall-clock samples of each of `runs`, the runs taking turns (brief
+/// S1-106), so a stretch of load falls on all of them alike. The wall clock: this crate has no
+/// thread CPU clock (`ifpdf-cos` `tests/cpu_time` needs `libc` or `windows-sys`).
+fn least<const N: usize>(runs: [&dyn Fn(); N]) -> [Duration; N] {
+    let mut least = [Duration::MAX; N];
+    for _ in 0..5 {
+        for (best, run) in least.iter_mut().zip(&runs) {
             let t = Instant::now();
-            f();
-            t.elapsed()
-        })
-        .min()
-        .unwrap()
+            run();
+            *best = (*best).min(t.elapsed());
+        }
+    }
+    least
 }
 
 /// A page with `count` different OCMDs (`/OCGs [5 0 R]` — an array, each has its own visibility
@@ -68,9 +72,7 @@ fn intent_is_read_once_per_group() {
     let big = ocmds(COUNT, NAMES);
     let small = ocmds(COUNT, 1);
     let one = ocmds(1, NAMES);
-    let t_big = best(|| inks(&big));
-    let t_small = best(|| inks(&small));
-    let t_one = best(|| inks(&one));
+    let [t_big, t_small, t_one] = least([&|| inks(&big), &|| inks(&small), &|| inks(&one)]);
     eprintln!(
         "OCMD × /Intent: {COUNT} × {NAMES} — {t_big:?}; {COUNT} × 1 — {t_small:?}; 1 × {NAMES} \
          — {t_one:?}"
@@ -114,8 +116,9 @@ fn render_page(bytes: &[u8]) -> Result<(), Error> {
 fn million_annotations_are_linear() {
     let small = annotations(100_000);
     let mid = annotations(300_000);
-    let t_small = best(|| render_page(&small).expect("10⁵ annotations"));
-    let t_mid = best(|| render_page(&mid).expect("3 · 10⁵ annotations"));
+    let [t_small, t_mid] = least([&|| render_page(&small).expect("10⁵ annotations"), &|| {
+        render_page(&mid).expect("3 · 10⁵ annotations")
+    }]);
     let big = annotations(999_000);
     let t = Instant::now();
     let outcome = render_page(&big);
@@ -275,8 +278,9 @@ fn ocmd_bomb_is_refused_before_work_or_linear() {
     }
     let small = shared_ocmds(10_000, 10_000, true);
     let big = shared_ocmds(100_000, 10_000, true);
-    let t_small = best(|| render_page(&small).expect("10⁴ OCMD"));
-    let t_big = best(|| render_page(&big).expect("10⁵ OCMD"));
+    let [t_small, t_big] = least([&|| render_page(&small).expect("10⁴ OCMD"), &|| {
+        render_page(&big).expect("10⁵ OCMD")
+    }]);
     eprintln!(
         "OCMD × OCG: 10⁵ × 10⁴ as objects — Limit in {t_open:?}; direct: 10⁴ — {t_small:?}, 10⁵ — {t_big:?}"
     );

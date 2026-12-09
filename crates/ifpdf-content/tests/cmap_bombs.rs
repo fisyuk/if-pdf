@@ -55,13 +55,18 @@ fn overlapping_ranges_long_string() {
     }
     let data = body(&records);
     let text: Vec<u8> = (0..2_000_000).map(|_| (rng.next() % 256) as u8).collect();
-    let start = cpu_time::now();
-    let cmap = load_stream(&data).unwrap();
-    let built = cpu_time::now() - start;
-    let codes = split(&cmap, &text);
-    let spent = cpu_time::now() - start;
-    eprintln!("parse {built:?}, total {spent:?}");
-    assert_eq!(codes.len(), 1_000_000);
+    // The least of `cpu_time::ROUNDS` samples (brief S1-106): the limit is 3 × the idle time,
+    // too close for one sample on a loaded machine.
+    let [spent] = cpu_time::least(cpu_time::ROUNDS, |_| {
+        let start = cpu_time::now();
+        let cmap = load_stream(&data).unwrap();
+        let built = cpu_time::now() - start;
+        let codes = split(&cmap, &text);
+        let spent = cpu_time::now() - start;
+        eprintln!("parse {built:?}, total {spent:?}");
+        assert_eq!(codes.len(), 1_000_000);
+        spent
+    });
     assert!(spent < OVERLAP_LIMIT, "{spent:?}");
 }
 
@@ -78,9 +83,13 @@ fn wide_rectangles() {
     let data = format!("begincmap\n{records}endcmap\n").into_bytes();
     let cmap = load_stream(&data).unwrap();
     let text: Vec<u8> = (0..4_000_000u32).map(|i| (i % 251) as u8).collect();
-    let (spent, codes) = cpu_time::spent(|| split(&cmap, &text));
-    assert_eq!(codes.len(), 1_000_000);
-    eprintln!("scan {spent:?}");
+    // The least of `cpu_time::ROUNDS` samples, as in `overlapping_ranges_long_string`.
+    let [spent] = cpu_time::least(cpu_time::ROUNDS, |_| {
+        let (spent, codes) = cpu_time::spent(|| split(&cmap, &text));
+        assert_eq!(codes.len(), 1_000_000);
+        eprintln!("scan {spent:?}");
+        spent
+    });
     assert!(spent < WIDE_LIMIT, "{spent:?}");
     let more = format!(
         "begincmap\n{records}1 begincidrange <00000000> <FFFFFFFF> 9 endcidrange\nendcmap\n"

@@ -4,7 +4,10 @@
 //! `cargo test --release -p ifpdf-content --test inherited -- --ignored --nocapture`.
 mod common;
 
-use std::time::{Duration, Instant};
+#[path = "../../ifpdf-cos/tests/cpu_time/mod.rs"]
+mod cpu_time;
+
+use std::time::Duration;
 
 use common::cases;
 use common::*;
@@ -325,17 +328,14 @@ fn page_step_misses_are_not_remembered() {
 
 // ---- bombs ----
 
-/// `run` and `inks` of the first page with the time of each.
+/// `run` and `inks` of the first page with the thread CPU time of each (`cpu_time`).
 fn timed(bytes: &[u8], options: Options) -> [(Result<Outcome, Error>, Duration); 2] {
     let doc = open(bytes);
     let interpreter = Interpreter::new(&doc, options).expect("interpreter").value;
     let page = doc.page(1).expect("page 1").expect("the page is readable");
-    let start = Instant::now();
-    let run = interpreter.run(&page, &mut ifpdf_content::NoSink);
-    let run_time = start.elapsed();
-    let start = Instant::now();
-    let inks = interpreter.inks(&page);
-    [(run, run_time), (inks, start.elapsed())]
+    let (run_time, run) = cpu_time::spent(|| interpreter.run(&page, &mut ifpdf_content::NoSink));
+    let (inks_time, inks) = cpu_time::spent(|| interpreter.inks(&page));
+    [(run, run_time), (inks, inks_time)]
 }
 
 /// A chain of `length` forms, the last but one has `/CSA`, the last `<<>>` does `/CSA cs`
@@ -376,9 +376,25 @@ const DEEP: u32 = 30_000;
 #[ignore]
 fn deep_chain_with_a_million_finds() {
     let bytes = deep_chain(DEEP, 1_000_000);
-    let mut options = Options::default();
-    options.limits.depth = DEEP as usize + 24;
-    for (label, (result, time)) in ["run", "inks"].into_iter().zip(timed(&bytes, options)) {
+    let options = || {
+        let mut options = Options::default();
+        options.limits.depth = DEEP as usize + 24;
+        options
+    };
+    // The least of `cpu_time::ROUNDS` thread-CPU samples of each (brief S1-106): the bound is
+    // 2 × the idle time, too close for one wall-clock sample on a loaded machine.
+    let mut rounds: Vec<_> = (0..cpu_time::ROUNDS)
+        .map(|_| timed(&bytes, options()))
+        .collect();
+    let least: [Duration; 2] = std::array::from_fn(|index| {
+        rounds
+            .iter()
+            .filter_map(|round| round.get(index).map(|(_, time)| *time))
+            .min()
+            .expect("rounds")
+    });
+    let last = rounds.pop().expect("rounds");
+    for ((label, (result, _)), time) in ["run", "inks"].into_iter().zip(last).zip(least) {
         let outcome = result.unwrap_or_else(|error| panic!("{label}: {error:?}"));
         eprintln!(
             "deep_chain_with_a_million_finds: {label} {:.3} s, operators {}",

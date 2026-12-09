@@ -446,7 +446,9 @@ dependencies = [
  "ifpdf-transform",
  "ifpdf-version",
  "ifpdf-xmp",
+ "libc",
  "serde_json",
+ "windows-sys",
 ]
 
 [[package]]
@@ -720,8 +722,10 @@ dependencies = [
  "ifpdf-model",
  "ifpdf-version",
  "ifpdf-xmp",
+ "libc",
  "serde_json",
  "sha2",
+ "windows-sys",
 ]
 
 [[package]]

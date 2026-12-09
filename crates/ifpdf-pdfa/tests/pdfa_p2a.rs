@@ -8,9 +8,10 @@
 //!   there is none; `pdfa.rdf_shape` — exactly when the shape of the packet is right, with no
 //!   violation.
 mod common;
+#[path = "../../ifpdf-cos/tests/cpu_time/mod.rs"]
+mod cpu_time;
 
 use std::collections::BTreeSet;
-use std::time::Instant;
 
 use common::verapdf::verapdf_utc;
 use common::{ID, claim_elements, metadata, packet, pdf};
@@ -1222,10 +1223,11 @@ fn many_streams_stay_linear() {
             "",
         )
     };
-    let time = |count: usize| {
-        let bytes = build(count);
-        let start = Instant::now();
-        let report = report(&bytes, &A2B);
+    let sizes = [1_000usize, 10_000];
+    let files = sizes.map(build);
+    let [small, large] = cpu_time::least(cpu_time::ROUNDS, |index| {
+        let count = sizes[index];
+        let (spent, report) = cpu_time::spent(|| report(&files[index], &A2B));
         let found = report
             .findings
             .iter()
@@ -1241,10 +1243,8 @@ fn many_streams_stay_linear() {
             "{:?}",
             report.unchecked
         );
-        start.elapsed()
-    };
-    let small = time(1_000);
-    let large = time(10_000);
+        spent
+    });
     assert!(
         large < small * 40 + std::time::Duration::from_secs(1),
         "{small:?} → {large:?}"
@@ -1301,19 +1301,20 @@ fn many_specs_stay_linear() {
             10_000,
         ),
     ] {
-        let time = |count: usize| {
-            let bytes = build(count);
-            let start = Instant::now();
-            let report = report(&bytes, &A1B);
+        let sizes: [usize; 2] = [small, large];
+        let files = sizes.map(build);
+        let [small, large] = cpu_time::least(cpu_time::ROUNDS, |index| {
+            let count = sizes[index];
+            let (spent, report) = cpu_time::spent(|| report(&files[index], &A1B));
             let found = report
                 .findings
                 .iter()
                 .filter(|finding| finding.rule == "pdfa1:6.1.11-1")
                 .count();
             assert_eq!(found, count, "{name}: {:?}", report.unchecked);
-            start.elapsed()
-        };
-        let (small, large) = (time(small), time(large));
+            spent
+        });
+        println!("{name}: {small:?} → {large:?}");
         assert!(
             large < small * 40 + std::time::Duration::from_secs(1),
             "{name}: {small:?} → {large:?}"
@@ -1343,10 +1344,11 @@ fn many_direct_af_specs_stay_linear() {
             "",
         )
     };
-    let time = |count: usize| {
-        let bytes = build(count);
-        let start = Instant::now();
-        let report = report(&bytes, &A3B);
+    let sizes = [1_000usize, 10_000];
+    let files = sizes.map(build);
+    let [small, large] = cpu_time::least(cpu_time::ROUNDS, |index| {
+        let count = sizes[index];
+        let (spent, report) = cpu_time::spent(|| report(&files[index], &A3B));
         let count_of = |rule: &str| {
             report
                 .findings
@@ -1357,9 +1359,9 @@ fn many_direct_af_specs_stay_linear() {
         // No `/AFRelationship` — on every one; not an element of `/AF` — on none.
         assert_eq!(count_of("pdfa3:6.8-3"), count, "{:?}", report.unchecked);
         assert_eq!(count_of("pdfa3:6.8-4"), 0);
-        start.elapsed()
-    };
-    let (small, large) = (time(1_000), time(10_000));
+        spent
+    });
+    println!("{small:?} → {large:?}");
     assert!(
         large < small * 40 + std::time::Duration::from_secs(1),
         "{small:?} → {large:?}"
@@ -1625,11 +1627,11 @@ fn nested_packet_bombs_share_the_budget() {
         ID,
     );
     let ceiling = 2 * ifpdf_xmp::XMP_BUDGET as u64 + (8 << 20);
-    let time = |count: usize| {
-        let bytes = attachments(count, "/Subtype /application#2Fpdf", &nested);
-        let start = Instant::now();
-        let report = limited(&bytes, &A2B, u64::MAX, ceiling);
-        let elapsed = start.elapsed();
+    let sizes = [10usize, 100];
+    let files = sizes.map(|count| attachments(count, "/Subtype /application#2Fpdf", &nested));
+    let [few, many] = cpu_time::least(cpu_time::ROUNDS, |index| {
+        let count = sizes[index];
+        let (elapsed, report) = cpu_time::spent(|| limited(&files[index], &A2B, u64::MAX, ceiling));
         assert_eq!(ours(&report, &A2B), BTreeSet::new(), "{count}");
         assert_unchecked(
             &report,
@@ -1639,9 +1641,7 @@ fn nested_packet_bombs_share_the_budget() {
             "packet bombs",
         );
         elapsed
-    };
-    let few = time(10);
-    let many = time(100);
+    });
     println!("packet bombs of embedded PDFs: 10 — {few:?}, 100 — {many:?}");
     assert!(
         many < few * 15 + std::time::Duration::from_secs(1),

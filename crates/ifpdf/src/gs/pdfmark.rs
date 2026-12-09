@@ -1404,6 +1404,14 @@ fn dict(pairs: &[(Name, Node)], ids: &BTreeMap<usize, ObjId>) -> Result<Dict, if
     Ok(dict)
 }
 
+/// Thread CPU clock of `tests::obj_definitions_scale_linearly`: the helper of the linearity
+/// tests of `ifpdf-cos`, included as is. Its system calls are the only `unsafe` of this
+/// crate, in test builds alone.
+#[cfg(test)]
+#[allow(unsafe_code)]
+#[path = "../../../ifpdf-cos/tests/cpu_time/mod.rs"]
+mod cpu_time;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1685,10 +1693,11 @@ mod tests {
 
     /// Diff review P1, item 4: defining 2n named objects takes about twice the time of n
     /// (under 2.5, as the bomb tests of `pdfa_levels`). Catches a linear search of the names
-    /// per `/OBJ` (about 4). The times are the least of five samples each, the sizes taking
-    /// turns (brief S1-106): one sample of the best of three still reached 2.52 under load on
-    /// Linux CI. The wall clock: this crate has no thread CPU clock (`ifpdf-cos`
-    /// `tests/cpu_time` needs `libc` or `windows-sys`).
+    /// per `/OBJ` (about 4). The times are the least of `cpu_time::ROUNDS` thread-CPU samples
+    /// per size, the sizes taking turns (brief S1-106): on the wall clock the same ratio
+    /// reached 2.52 on Linux CI and 5.68 as 36 copies of this test on 18 cores (second diff
+    /// review of S1-106), past the 4 of the defect. The interpreter runs on the calling
+    /// thread.
     #[test]
     fn obj_definitions_scale_linearly() {
         let dir = folder("objs");
@@ -1702,19 +1711,13 @@ mod tests {
             src
         };
         let n = 8192;
-        let (small, large) = (file(n), file(2 * n));
-        let time = |src: &[u8], count: usize| {
-            let start = std::time::Instant::now();
-            let run = run_with(src, &[], &dir).expect("objects");
-            let spent = start.elapsed();
-            assert_eq!(run.definition.objects.len(), count);
+        let files = [(file(n), n), (file(2 * n), 2 * n)];
+        let [a, b] = cpu_time::least(cpu_time::ROUNDS, |index| {
+            let (src, count) = &files[index];
+            let (spent, run) = cpu_time::spent(|| run_with(src, &[], &dir).expect("objects"));
+            assert_eq!(run.definition.objects.len(), *count);
             spent
-        };
-        let (mut a, mut b) = (std::time::Duration::MAX, std::time::Duration::MAX);
-        for _ in 0..5 {
-            a = a.min(time(&small, n));
-            b = b.min(time(&large, 2 * n));
-        }
+        });
         let ratio = b.as_secs_f64() / a.as_secs_f64();
         println!("{n}: {a:?}, {}: {b:?}, ratio {ratio:.2}", 2 * n);
         assert!(

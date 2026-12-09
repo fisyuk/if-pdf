@@ -9,6 +9,9 @@ use ifpdf_pdfx::X4;
 mod common;
 use common::{Base, painted, swap};
 
+#[path = "../../ifpdf-cos/tests/cpu_time/mod.rs"]
+mod cpu_time;
+
 const UTF8: &str = "pdfx.name.utf8";
 const ESCAPED: &str = "pdfx.name.escaped";
 
@@ -175,18 +178,35 @@ fn held_names_are_capped() {
 #[test]
 fn escaped_names_in_one_object_are_linear() {
     // Security review 2026-12-06 (S1-53 P5+P6, 2): 40 000 colorants of one object written with raw
-    // bytes C3 A9: each is found once, and a lookup per raw name is not a scan of the held names
-    // (precedent: P3b `/BM`, threshold 1 s).
+    // bytes C3 A9: each is found once, and a lookup per raw name is not a scan of the held names.
+    // The check of 40 000 names takes about twice the time of 20 000 (under 2.5, as the bomb
+    // tests of `ifpdf-pdfa` `pdfa_levels`); a scan gives about 4. The times are the least of
+    // `cpu_time::ROUNDS` thread-CPU samples per size, the sizes taking turns (brief S1-106). On
+    // the wall clock the ratio passed 2.5 with more runnable threads than cores (second diff
+    // review of S1-106, 36 copies of this test on 18 cores: up to 4.69), and the 1 s bound of
+    // one sample asserted before reached 0.74 s there. The check runs on the calling thread.
     const COUNT: usize = 40_000;
-    let colorants: String = (0..COUNT).map(|i| format!("/Caf\u{e9}{i} 0 ")).collect();
-    let base = with_entry(&format!("/PieceInfo << /Colorants << {colorants}>> >>"));
-    let start = std::time::Instant::now();
-    let report = base.report(Some(&X4));
-    let elapsed = start.elapsed();
-    eprintln!("{elapsed:?}");
-    assert_eq!(
-        report.findings.iter().filter(|f| f.rule == ESCAPED).count(),
-        COUNT
+    let sizes = [COUNT / 2, COUNT];
+    let bases = sizes.map(|count| {
+        let colorants: String = (0..count).map(|i| format!("/Caf\u{e9}{i} 0 ")).collect();
+        with_entry(&format!("/PieceInfo << /Colorants << {colorants}>> >>"))
+    });
+    let [half, whole] = cpu_time::least(cpu_time::ROUNDS, |index| {
+        let (spent, report) = cpu_time::spent(|| bases[index].report(Some(&X4)));
+        assert_eq!(
+            report.findings.iter().filter(|f| f.rule == ESCAPED).count(),
+            sizes[index]
+        );
+        spent
+    });
+    let ratio = whole.as_secs_f64() / half.as_secs_f64();
+    println!(
+        "{}: {half:?}, {COUNT}: {whole:?}, ratio {ratio:.2}",
+        COUNT / 2
     );
-    assert!(elapsed.as_secs_f64() < 1.0, "{elapsed:?}");
+    assert!(
+        ratio < 2.5,
+        "{}: {half:?}, {COUNT}: {whole:?}, ratio {ratio:.2}",
+        COUNT / 2
+    );
 }

@@ -106,6 +106,25 @@ fn run(bytes: &[u8], options: &Options) -> Run {
     run_doc(&open(bytes), options)
 }
 
+/// The fastest of five runs of each of `N` scenes with its wall-clock time, the scenes taking
+/// turns (brief S1-106), so a stretch of load falls on all of them alike; `scene(index)` runs
+/// scene `index` once. The wall clock: this crate has no thread CPU clock (`ifpdf-cos`
+/// `tests/cpu_time` needs `libc` or `windows-sys`).
+fn fastest<const N: usize>(scene: impl Fn(usize) -> Run) -> [(std::time::Duration, Run); N] {
+    let mut best: [Option<(std::time::Duration, Run)>; N] = std::array::from_fn(|_| None);
+    for _ in 0..5 {
+        for (index, slot) in best.iter_mut().enumerate() {
+            let start = std::time::Instant::now();
+            let run = scene(index);
+            let spent = start.elapsed();
+            if slot.as_ref().is_none_or(|(least, _)| spent < *least) {
+                *slot = Some((spent, run));
+            }
+        }
+    }
+    best.map(|slot| slot.expect("five rounds"))
+}
+
 fn run_doc(doc: &ifpdf_model::Document, options: &Options) -> Run {
     let page = doc.page(1).unwrap().unwrap();
     let base = CURRENT.load(Ordering::Relaxed);
@@ -418,9 +437,8 @@ fn smask_images_between_masks_bounded() {
         resources,
         vec![image, smask, group("0.5"), group("0.8")],
     );
-    let start = std::time::Instant::now();
-    let a = run(&bytes, &opts(72));
-    let time = start.elapsed();
+    // The bound is under 10 times the idle time: the fastest of five runs (brief S1-106).
+    let [(time, a)] = fastest(|_| run(&bytes, &opts(72)));
     let b = run(&bytes, &opts(72));
     assert!(a.result.is_ok(), "{:?}", a.result.as_ref().err());
     assert_eq!(a.spent, b.spent);
@@ -517,21 +535,19 @@ fn text_show_scattered_glyphs() {
             sans_objects(),
         )
     };
-    let start = std::time::Instant::now();
-    let plain = run(&page("", ""), &opts(600));
-    let base = start.elapsed();
-    assert!(plain.result.is_ok(), "{:?}", plain.result.as_ref().err());
-    eprintln!("without a compositor: {base:?}");
+    let plain_bytes = page("", "");
     let bytes = page(
         "/E gs ",
         "/ExtGState << /E << /ca 0.5 /CA 0.5 /TK false >> >> ",
     );
-    for gs in [true, false] {
+    let [(base, plain), in_gs_mode, by_standard] = fastest(|index| {
         let mut options = opts(600);
-        options.gs_mode = gs;
-        let start = std::time::Instant::now();
-        let a = run(&bytes, &options);
-        let spent = start.elapsed();
+        options.gs_mode = index == 1;
+        run(if index == 0 { &plain_bytes } else { &bytes }, &options)
+    });
+    assert!(plain.result.is_ok(), "{:?}", plain.result.as_ref().err());
+    eprintln!("without a compositor: {base:?}");
+    for (gs, (spent, a)) in [(true, in_gs_mode), (false, by_standard)] {
         eprintln!("gs mode {gs}: {spent:?}");
         assert!(
             a.result.is_ok(),
@@ -715,13 +731,9 @@ fn shadings_under_alpha_bounded() {
         }
         file(A4, &content, resources, vec![shading.clone()])
     };
-    let start = std::time::Instant::now();
-    let plain = run(&small(""), &opts(72));
-    let base = start.elapsed();
+    let smalls = [small(""), small("/E gs ")];
+    let [(base, plain), (spent, a)] = fastest(|index| run(&smalls[index], &opts(72)));
     assert!(plain.result.is_ok(), "{:?}", plain.result.as_ref().err());
-    let start = std::time::Instant::now();
-    let a = run(&small("/E gs "), &opts(72));
-    let spent = start.elapsed();
     eprintln!("small ones: without ca {base:?}, with ca 0.5 {spent:?}");
     assert!(a.result.is_ok(), "{:?}", a.result.as_ref().err());
     check_peak("shadings_under_alpha_bounded, small ones", &a, true);
@@ -800,23 +812,28 @@ fn shading_noisy_columns_counted() {
             vec![shading.into_bytes(), function_obj],
         )
     };
+    // Scenes 0 and 1: without a compositor, smooth and noisy; 2 and 3: with it.
+    let scenes = [false, true, false, true].map(page);
+    let scenes: [Vec<u8>; 4] = std::array::from_fn(|index| {
+        let mut bytes = scenes[index].clone();
+        if index < 2 {
+            let at = bytes.windows(5).position(|w| w == b"/E gs").expect("/E gs");
+            bytes[at..at + 5].copy_from_slice(b"     ");
+        }
+        bytes
+    });
+    let [smooth, noisy, with_smooth, with_noisy] = fastest(|index| run(&scenes[index], &opts(300)));
     let mut plain_time = Vec::new();
-    for noisy in [false, true] {
-        let mut plain = page(noisy);
-        let at = plain.windows(5).position(|w| w == b"/E gs").expect("/E gs");
-        plain[at..at + 5].copy_from_slice(b"     ");
-        let start = std::time::Instant::now();
-        let a = run(&plain, &opts(300));
-        let spent = start.elapsed();
+    for (noisy, (spent, a)) in [(false, smooth), (true, noisy)] {
         assert!(a.result.is_ok(), "{:?}", a.result.as_ref().err());
         eprintln!("without a compositor, noisy {noisy}: {spent:?}");
         plain_time.push(spent);
     }
     let mut cost = Vec::new();
-    for (k, noisy) in [false, true].into_iter().enumerate() {
-        let start = std::time::Instant::now();
-        let a = run(&page(noisy), &opts(300));
-        let spent = start.elapsed();
+    for (k, (noisy, (spent, a))) in [(false, with_smooth), (true, with_noisy)]
+        .into_iter()
+        .enumerate()
+    {
         assert!(a.result.is_ok(), "{:?}", a.result.as_ref().err());
         let own = spent.saturating_sub(plain_time[k]);
         let ns = own.as_nanos() as f64 / a.spent.pixels.max(1) as f64;
@@ -1401,12 +1418,12 @@ fn gs_mode_split_row() {
         .collect();
     let bytes = split_file("0 0 12000 5", &parts);
     let mut times = Vec::new();
-    for gs_mode in [false, true] {
+    let runs: [_; 2] = fastest(|index| {
         let mut options = opts(600);
-        options.gs_mode = gs_mode;
-        let start = std::time::Instant::now();
-        let run = run(&bytes, &options);
-        let spent = start.elapsed();
+        options.gs_mode = index == 1;
+        run(&bytes, &options)
+    });
+    for (gs_mode, (spent, run)) in [false, true].into_iter().zip(runs) {
         let name = format!("gs_mode_split_row, gs mode {gs_mode}");
         eprintln!("{name}: {spent:?}");
         match &run.result {

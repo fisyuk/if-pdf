@@ -4,6 +4,9 @@
 //! one at a time:
 //! `cargo test --release -p ifpdf-content --test edit_annots_bombs -- --ignored --exact <name>`;
 //! the peak memory is `/usr/bin/time -l` on the test binary with the same filter.
+#[path = "../../ifpdf-cos/tests/cpu_time/mod.rs"]
+mod cpu_time;
+
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
@@ -157,20 +160,25 @@ fn plan() -> Annotations {
     }
 }
 
-/// The operation time (the best of three, the input opened anew each time) and its outcome.
-fn timed(bytes: &[u8], limits: &Limits) -> (Duration, Report, Document) {
-    let mut best = None;
-    let mut last = None;
-    for _ in 0..3 {
-        let mut doc = open(bytes.to_vec(), limits);
-        let start = Instant::now();
-        let report = annots::apply(&mut doc, &plan(), &EditOptions::default()).expect("operation");
-        let spent = start.elapsed();
-        best = Some(best.map_or(spent, |b: Duration| b.min(spent)));
-        last = Some((report, doc));
-    }
-    let (report, doc) = last.expect("three runs");
-    (best.expect("three runs"), report, doc)
+/// The time of the operation `plan` on a small and a large input, and the outcome of each: the
+/// least of `cpu_time::ROUNDS` thread-CPU samples per input, the two inputs taking turns (brief
+/// S1-106), the input opened anew for each sample, outside the measurement.
+fn timed(
+    inputs: [&[u8]; 2],
+    plan: &Annotations,
+    limits: &Limits,
+) -> [(Duration, Report, Document); 2] {
+    let mut last = [None, None];
+    let times: [Duration; 2] = cpu_time::least(cpu_time::ROUNDS, |index| {
+        let mut doc = open(inputs[index].to_vec(), limits);
+        let (spent, report) = cpu_time::spent(|| {
+            annots::apply(&mut doc, plan, &EditOptions::default()).expect("operation")
+        });
+        last[index] = Some((report, doc));
+        spent
+    });
+    let [small, large] = last.map(|outcome| outcome.expect("at least one round"));
+    [(times[0], small.0, small.1), (times[1], large.0, large.1)]
 }
 
 fn check(report: &Report, triples: usize) {
@@ -192,10 +200,10 @@ fn ratio(small: (Duration, u32), large: (Duration, u32)) -> f64 {
 fn many_annotations_on_one_page_linear() {
     let limits = limits();
     let (small, large) = (20_001, 100_002);
-    let (t1, report, _) = timed(&one_page(small), &limits);
+    let [(t1, report, _), (t2, large_report, doc)] =
+        timed([&one_page(small), &one_page(large)], &plan(), &limits);
     check(&report, small as usize / 3);
-    let (t2, report, doc) = timed(&one_page(large), &limits);
-    check(&report, large as usize / 3);
+    check(&large_report, large as usize / 3);
     // T9: the kept `Square`s have no `/Popup`, `/Annots` holds only them.
     assert_eq!(annots_of(&doc, 3).len(), large as usize / 3);
     assert!(dict(&doc, 5).get(b"Popup").is_none());
@@ -209,10 +217,13 @@ fn many_annotations_on_one_page_linear() {
 fn many_pages_linear() {
     let limits = limits();
     let (small, large) = (2_000, 10_000);
-    let (t1, report, _) = timed(&many_pages(small, 9), &limits);
+    let [(t1, report, _), (t2, large_report, _)] = timed(
+        [&many_pages(small, 9), &many_pages(large, 9)],
+        &plan(),
+        &limits,
+    );
     check(&report, small as usize * 3);
-    let (t2, report, _) = timed(&many_pages(large, 9), &limits);
-    check(&report, large as usize * 3);
+    check(&large_report, large as usize * 3);
     let r = ratio((t1, small), (t2, large));
     eprintln!("pages: {small} — {t1:?}, {large} — {t2:?}, ratio {r:.2}");
     assert!(r <= 2.5, "the time is not linear: {r:.2}");
@@ -389,29 +400,15 @@ fn many_stamps_of_one_view_linear() {
         stamp: Types::All,
         purpose: Purpose::Print,
     };
-    let stamp = |n: u32| {
-        let bytes = one_view(n);
-        let mut best: Option<Duration> = None;
-        let mut last = None;
-        for _ in 0..3 {
-            let mut doc = open(bytes.clone(), &limits);
-            let start = Instant::now();
-            let report =
-                annots::apply(&mut doc, &plan, &EditOptions::default()).expect("operation");
-            let spent = start.elapsed();
-            best = Some(best.map_or(spent, |b| b.min(spent)));
-            last = Some((report, doc));
-        }
-        let (report, doc) = last.expect("three runs");
+    let (small, large) = (20_000, 100_000);
+    let [(t1, report, _), (t2, large_report, doc)] =
+        timed([&one_view(small), &one_view(large)], &plan, &limits);
+    for (report, n) in [(&report, small), (&large_report, large)] {
         assert_eq!(
             report.stamped.get(&Name::new("Square")),
             Some(&(n as usize))
         );
-        (best.expect("three runs"), doc)
-    };
-    let (small, large) = (20_000, 100_000);
-    let (t1, _) = stamp(small);
-    let (t2, doc) = stamp(large);
+    }
     let page = dict(&doc, 3);
     let Some(Object::Dict(resources)) = page.get(b"Resources") else {
         panic!("/Resources: {page:?}");
@@ -491,8 +488,12 @@ fn alternating(n: u32, views: bool) -> Vec<u8> {
 /// Diff review of P2 (D3): the operation time on `alternating` for two sizes; the ratio to N.
 fn alternating_ratio(views: bool, small: u32, large: u32) -> f64 {
     let limits = limits();
-    let time = |n: u32| {
-        let (spent, report, _) = timed(&alternating(n, views), &limits);
+    let [(t1, report, _), (t2, large_report, _)] = timed(
+        [&alternating(small, views), &alternating(large, views)],
+        &plan(),
+        &limits,
+    );
+    for (report, n) in [(&report, small), (&large_report, large)] {
         assert_eq!(
             report.stamped.get(&Name::new("Stamp")),
             Some(&(n as usize / 2))
@@ -502,9 +503,7 @@ fn alternating_ratio(views: bool, small: u32, large: u32) -> f64 {
             Some(&(n as usize / 2))
         );
         assert!(report.warnings.iter().all(|w| w.code != "annots.order"));
-        spent
-    };
-    let (t1, t2) = (time(small), time(large));
+    }
     let r = ratio((t1, small), (t2, large));
     eprintln!("views {views}: {small} — {t1:?}, {large} — {t2:?}, ratio {r:.2}");
     r

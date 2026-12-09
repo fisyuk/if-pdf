@@ -3,9 +3,9 @@
 //! the processor, not by the wall clock, so other processes that load the machine do not
 //! enter the measurement. The engine calls measured with it run on the calling thread.
 //!
-//! Included by `#[path]` from the tests of `ifpdf-cos`, `ifpdf-content`, `ifpdf-flatten` and
-//! `ifpdf-pdfa`; each of them has `libc` (Unix) and `windows-sys` (Windows) as
-//! dev-dependencies.
+//! Included by `#[path]` from the tests of `ifpdf-cos`, `ifpdf-content`, `ifpdf-flatten`,
+//! `ifpdf-pdfa` and `ifpdf-pdfx`, and from the unit tests of `ifpdf` (`src/gs/pdfmark.rs`);
+//! each of them has `libc` (Unix) and `windows-sys` (Windows) as dev-dependencies.
 //!
 //! - Linux, macOS: `clock_gettime(CLOCK_THREAD_CPUTIME_ID)`, the CPU-time clock of the
 //!   calling thread (POSIX:

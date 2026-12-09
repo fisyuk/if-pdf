@@ -1153,12 +1153,7 @@ fn lab_cal_bomb() {
     pdf.resources = format!("/ColorSpace << {spaces}>>");
     let doc = open(&pdf.bytes());
     let page = doc.page(1).unwrap().unwrap();
-    let mut times = Vec::new();
-    for (bits, kinds) in [
-        (Bits::Eight, ifpdf_color::ColorGs::NONE),
-        (Bits::Eight, ifpdf_color::ColorGs::all_gs()),
-        (Bits::Sixteen, ifpdf_color::ColorGs::NONE),
-    ] {
+    let run = |bits: Bits, kinds: ifpdf_color::ColorGs| {
         let mut options = Options::new(72);
         options.bits = bits;
         options.color_gs = kinds;
@@ -1171,9 +1166,23 @@ fn lab_cal_bomb() {
             Err(e) => panic!("{bits:?}: expected Ok or render.limit, got {e}"),
         }
         eprintln!("{bits:?} {kinds:?}: {spent:?}");
-        times.push(spent.as_secs_f64());
+        spent.as_secs_f64()
+    };
+    // The least of five wall-clock samples of each of the two compared modes, the modes taking
+    // turns (brief S1-106); this crate has no thread CPU clock.
+    let mut times = [f64::INFINITY; 2];
+    for _ in 0..5 {
+        for (best, kinds) in times
+            .iter_mut()
+            .zip([ifpdf_color::ColorGs::NONE, ifpdf_color::ColorGs::all_gs()])
+        {
+            *best = best.min(run(Bits::Eight, kinds));
+        }
     }
+    eprintln!("least of five: {times:?}");
     assert!(times[0] <= 1.5 * times[1], "by the standard {times:?}");
+    // 16 bits: only `Ok` or the limit, no time compared, so one run.
+    run(Bits::Sixteen, ifpdf_color::ColorGs::NONE);
 }
 
 // ---- Part 3: the intent on `Do` (Ts4), the unknown `/Intent`, Indexed and OPM ----

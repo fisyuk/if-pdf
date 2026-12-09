@@ -396,20 +396,27 @@ fn devicen_names_repeated_form() {
         b"<</FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [0 0 0 1] /N 1>>".to_vec(),
     );
     let bytes = build(&objects, "");
-    let doc =
-        Document::open(Bytes::from(bytes.clone()), &ifpdf_model::Limits::default()).expect("file");
-    let interpreter = Interpreter::new(&doc, Options::default())
-        .expect("layers")
-        .value;
-    let page = doc.page(1).expect("page").expect("page");
-    let started = Instant::now();
-    let inks = interpreter.inks(&page).expect("inks");
-    let inks_seconds = started.elapsed().as_secs_f64();
-    eprintln!(
-        "inks: {inks_seconds:.2} s, spot inks {}",
-        inks.inks.spots.len()
-    );
-    let (report, seconds) = timed("DeviceN 100,000 names, Do × 10⁶", &bytes);
+    // The least of five wall-clock samples of each time, the two taking turns (brief S1-106),
+    // on a fresh document and interpreter each; this crate has no thread CPU clock (`ifpdf-cos`
+    // `tests/cpu_time` needs `libc` or `windows-sys`).
+    let (mut inks_seconds, mut seconds) = (f64::INFINITY, f64::INFINITY);
+    let mut last = None;
+    for _ in 0..5 {
+        let doc = Document::open(Bytes::from(bytes.clone()), &ifpdf_model::Limits::default())
+            .expect("file");
+        let interpreter = Interpreter::new(&doc, Options::default())
+            .expect("layers")
+            .value;
+        let page = doc.page(1).expect("page").expect("page");
+        let started = Instant::now();
+        let inks = interpreter.inks(&page).expect("inks");
+        inks_seconds = inks_seconds.min(started.elapsed().as_secs_f64());
+        let (report, spent) = timed("DeviceN 100,000 names, Do × 10⁶", &bytes);
+        seconds = seconds.min(spent);
+        last = Some((inks.inks.spots.len(), report));
+    }
+    let (spots, report) = last.expect("five rounds");
+    eprintln!("inks: {inks_seconds:.2} s, info: {seconds:.2} s, spot inks {spots}");
     assert_eq!(report.data.inks.len(), 100_000);
     assert!(report.data.pages[0].error.is_none());
     assert!(

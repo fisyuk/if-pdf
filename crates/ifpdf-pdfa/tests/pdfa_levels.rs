@@ -5,9 +5,10 @@
 //! bombs of the S1-86 security review (work per item over all items).
 
 mod common;
+#[path = "../../ifpdf-cos/tests/cpu_time/mod.rs"]
+mod cpu_time;
 
 use std::collections::BTreeSet;
-use std::time::Instant;
 
 use common::content::{report, stream, tail_of};
 use common::verapdf::verapdf_utc;
@@ -659,8 +660,8 @@ fn leak(text: String) -> &'static str {
 /// another test loads the machine measures that test (the full run, K9).
 static TIMING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// Security review bombs: the time of our verdict at size `2n` over that at `n`, best of
-/// three with the sizes alternating (as `properties_scale_linearly` of `pdfa_p2b.rs`). Work
+/// Security review bombs: the time of our verdict at size `2n` over that at `n`, the least of
+/// `cpu_time::ROUNDS` thread-CPU samples per size, the sizes taking turns (brief S1-106). Work
 /// linear in the file gives about 2; work per item over all items gives about 4. The verdict
 /// at `2n` must fail `rule` (the check ran to the end, nothing `unchecked`).
 fn assert_linear(
@@ -674,19 +675,12 @@ fn assert_linear(
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let files = [make(n), make(2 * n)];
-    let mut best = [f64::MAX; 2];
-    for _ in 0..3 {
-        for (slot, file) in files.iter().enumerate() {
-            let start = Instant::now();
-            let mine = verdict(file, part, 2);
-            let time = start.elapsed().as_secs_f64();
-            assert!(mine.contains(rule), "{name}: {mine:?}");
-            if let Some(best) = best.get_mut(slot) {
-                *best = best.min(time);
-            }
-        }
-    }
-    let [small, large] = best;
+    let [small, large] = cpu_time::least(cpu_time::ROUNDS, |index| {
+        let (time, mine) = cpu_time::spent(|| verdict(&files[index], part, 2));
+        assert!(mine.contains(rule), "{name}: {mine:?}");
+        time
+    })
+    .map(|time| time.as_secs_f64());
     println!("{name}: {small:.3} s at {n}, {large:.3} s at {}", 2 * n);
     assert!(
         large / small < 2.5,

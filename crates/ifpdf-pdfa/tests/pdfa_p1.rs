@@ -1266,13 +1266,13 @@ fn bombs_end_in_linear_time() {
         }
         doc("/OpenAction 4 0 R", "", &extra)
     };
-    let time = |bytes: &[u8]| {
-        let start = Instant::now();
-        ours(bytes, &A2B);
-        start.elapsed().as_secs_f64()
-    };
-    let short = time(&chain(20_000));
-    let long = time(&chain(40_000));
+    // The least of `cpu_time::ROUNDS` thread-CPU samples per length, the two lengths taking
+    // turns (brief S1-106).
+    let chains = [chain(20_000), chain(40_000)];
+    let [short, long] = cpu_time::least(cpu_time::ROUNDS, |index| {
+        cpu_time::spent(|| ours(&chains[index], &A2B)).0
+    })
+    .map(|time| time.as_secs_f64());
     println!("chain /Next: 20,000 — {short:.3} s, 40,000 — {long:.3} s");
     assert!(
         long < short * 4.0 + 0.5,

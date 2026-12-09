@@ -1351,7 +1351,8 @@ fn inline_image_in_form(space: &str, components: usize, calls: usize, devn: &[u8
 
 /// N2: a form with an inline DeviceN of 1,000 different names in the `BI` dictionary, `Do` ×
 /// 20,000: the space from the dictionary is new at every `BI`, the registration memory does not
-/// hold it (before the fix: 1.43 GB).
+/// hold it (before the fix: 1.43 GB). The time bound is on the least of `cpu_time::ROUNDS`
+/// thread-CPU samples (brief S1-106): the bound is under 10 times the idle time.
 #[test]
 #[ignore]
 fn recheck_inline_device_n_in_a_form() {
@@ -1359,8 +1360,15 @@ fn recheck_inline_device_n_in_a_form() {
     let names: String = (0..1000).map(|index| format!("/A{index} ")).collect();
     let space = format!("[/DeviceN [{names}] /DeviceCMYK {TINT_DIRECT}]");
     let bytes = inline_image_in_form(&space, 1000, 20_000, &devn(names.as_bytes(), b""));
-    let (outcome, seconds) = timed("recheck_inline_device_n", || run_page(&bytes));
-    let outcome = outcome.expect("Ok");
+    let mut last = None;
+    let [spent] = cpu_time::least(cpu_time::ROUNDS, |_| {
+        let (spent, outcome) = cpu_time::spent(|| run_page(&bytes));
+        last = Some(outcome.expect("Ok"));
+        spent
+    });
+    let seconds = spent.as_secs_f64();
+    eprintln!("recheck_inline_device_n: {seconds:.2} s");
+    let outcome = last.expect("five rounds");
     assert_eq!(outcome.inks.spots.len(), 1000);
     assert!(outcome.spent.held < 16 * MIB, "{:?}", outcome.spent);
     assert!(seconds < 30.0);
