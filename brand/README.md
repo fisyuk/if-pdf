@@ -6,6 +6,10 @@ One mark for the ifPDF family. The lower curve joins `i` and `f`
 into one letter (the "Ligature" direction); the square dot over the `i` stands apart, like a
 spot ink. The name is written `ifPDF`.
 
+The mark reads `if`. Beside the mark, write only the rest of the name: `PDF` (as the lockup
+does), `PDF Engine`; never `ifPDF` after the mark, which reads "if ifPDF". Without the mark,
+write the whole name: `ifPDF`, `ifPDF Engine`.
+
 Every master is outlined fills only, with no live text and no fonts; the letters are drawn by
 hand.
 
@@ -20,8 +24,8 @@ Site and documentation:
 | `mark/mark-mono.svg` | one-colour mark |
 | `mark/mark-reverse.svg` | white mark (reverse) |
 | `mark/proof-light.svg`, `mark/proof-dark.svg` | the mark on its light and dark ground, for checking |
-| `lockup/lockup.svg` | mark with the `ifPDF` wordmark, light grounds |
-| `lockup/lockup-dark.svg` | mark with the wordmark, dark grounds |
+| `lockup/lockup.svg` | mark with `PDF` after it (the mark reads `if`), light grounds |
+| `lockup/lockup-dark.svg` | the same for dark grounds |
 
 Interfaces:
 

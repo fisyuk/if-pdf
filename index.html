@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>ifPDF Engine</title>
-<meta name="description" content="ifPDF Engine (ifpdf) is an open prepress engine for PDF, written in Rust.">
+<title>ifPDF Engine: an open prepress engine for PDF</title>
+<meta name="description" content="ifPDF Engine (ifpdf) is an open prepress engine for PDF, written in Rust: it reads, renders to separations, inspects and writes PDF for print.">
 <meta name="theme-color" content="#F2F1EE" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#29203F" media="(prefers-color-scheme: dark)">
 <link rel="icon" href="favicon.ico" sizes="32x32">
@@ -20,148 +20,774 @@
 <meta property="og:image:height" content="640">
 <meta property="og:image:alt" content="The ifPDF logo">
 <style>
-body {
-  margin: 0;
-  background: #F2F1EE;
-  color: #372557;
-  font-family: system-ui, sans-serif;
-  line-height: 1.5;
-}
-.wrap {
-  max-width: 46rem;
-  margin: 0 auto;
-  padding: 0 1.25rem;
-}
-header.wrap { padding-top: 2rem; }
-footer.wrap { padding-bottom: 2.5rem; }
-img { max-width: 100%; height: auto; }
-h1, h2 { color: #2B2045; line-height: 1.2; }
-h1 { font-size: 2rem; margin: 1.5rem 0 0.75rem; }
-h2 { font-size: 1.35rem; margin: 2.25rem 0 0.75rem; }
-h2::before {
-  content: "";
-  display: inline-block;
-  width: 0.45em;
-  height: 0.45em;
-  margin-right: 0.5em;
-  vertical-align: 0.1em;
-  background: #779A24;
-}
-a { color: inherit; text-decoration: underline; }
-a:focus-visible, .scroll:focus-visible {
-  outline: 3px solid currentColor;
-  outline-offset: 2px;
-}
-code, pre { font-family: ui-monospace, monospace; font-size: 0.92em; }
-pre {
-  overflow-x: auto;
-  padding: 0.6rem 0.8rem;
-  border: 1px solid;
-  border-color: color-mix(in srgb, currentColor 30%, transparent);
-}
-.scroll { overflow-x: auto; }
-table { border-collapse: collapse; }
-th, td {
-  text-align: left;
-  vertical-align: top;
-  padding: 0.4rem 1rem 0.4rem 0;
-  border-bottom: 1px solid;
-  border-color: color-mix(in srgb, currentColor 30%, transparent);
-}
-th, td { white-space: nowrap; }
-footer {
-  margin-top: 3rem;
-  font-size: 0.9rem;
+/*
+  The page is a proof sheet. The one bold element is the separation in the hero: a page and
+  the plates tiffsep writes for it, drawn with the process inks and one spot ink, the
+  composite made by multiplying the plates as ink does on paper. Everything else stays quiet:
+  brand colours from docs/brand/README.md, DIN for headings (the face of a standards body;
+  DIN Alternate on macOS, Bahnschrift on Windows), the system face for text, one grid of a
+  label column and a content column for every section.
+*/
+:root {
+  color-scheme: light dark;
+  --paper: #F2F1EE;
+  --raise: #FAF9F7;
+  --head: #2B2045;
+  --text: #372557;
+  --muted: #5B516F;
+  --line: rgb(55 37 87 / 0.16);
+  --line-strong: rgb(55 37 87 / 0.32);
+  --spot: #779A24;
+  --btn: #372557;
+  --btn-hover: #2B2045;
+  --btn-text: #FFFFFF;
+  --band: #2B2045;
+  --band-head: #FFFFFF;
+  --band-text: #E2D8F5;
+  --band-spot: #CFFA79;
+  --term: #241B38;
+  --term-text: #EEE3FF;
+  --term-muted: #AFA4C8;
+  --term-accent: #CFFA79;
+  --sheet: #FFFFFF;
+  --sheet-drop: drop-shadow(0 1px 1px rgb(43 32 69 / 0.12)) drop-shadow(0 14px 18px rgb(43 32 69 / 0.20));
+  --plate-shadow: 0 1px 2px rgb(43 32 69 / 0.12), 0 6px 14px -6px rgb(43 32 69 / 0.28);
+  --focus: #372557;
+
+  --display: "DIN Alternate", "Bahnschrift", "DIN 2014", "D-DIN", system-ui, sans-serif;
+  --body: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, "SF Mono", "Cascadia Code", "JetBrains Mono", Menlo, Consolas, "Liberation Mono", monospace;
+
+  --wrap: 72rem;
+  --gutter: clamp(1.25rem, 4vw, 2.5rem);
+  --section: clamp(4rem, 9vw, 7rem);
+  --radius: 0.75rem;
 }
 @media (prefers-color-scheme: dark) {
-  body { background: #29203F; color: #EEE3FF; }
-  h1, h2 { color: #FFFFFF; }
-  h2::before { background: #CFFA79; }
-  a { color: #CFFA79; }
+  :root {
+    --paper: #29203F;
+    --raise: #30264A;
+    --head: #FFFFFF;
+    --text: #EEE3FF;
+    --muted: #B8ADCF;
+    --line: rgb(238 227 255 / 0.14);
+    --line-strong: rgb(238 227 255 / 0.30);
+    --spot: #CFFA79;
+    --btn: #CFFA79;
+    --btn-hover: #DDFC9C;
+    --btn-text: #1F1830;
+    --band: #211933;
+    --band-text: #DCD1F0;
+    --term: #1C152C;
+    --term-muted: #A89DC1;
+    --sheet: #FDFCFA;
+    --sheet-drop: drop-shadow(0 1px 1px rgb(0 0 0 / 0.35)) drop-shadow(0 16px 22px rgb(0 0 0 / 0.45));
+    --plate-shadow: 0 1px 2px rgb(0 0 0 / 0.30), 0 8px 18px -8px rgb(0 0 0 / 0.60);
+    --focus: #CFFA79;
+  }
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--text);
+  font: 400 1.0625rem/1.6 var(--body);
+  font-kerning: normal;
+  -webkit-font-smoothing: antialiased;
+}
+img, svg { display: block; max-width: 100%; }
+img { height: auto; }
+::selection { background: #CFFA79; color: #1F1830; }
+
+h1, h2, h3 {
+  margin: 0;
+  color: var(--head);
+  font-family: var(--display);
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: -0.01em;
+  text-wrap: balance;
+}
+p { margin: 0; }
+p + p { margin-top: 0.9em; }
+ul { margin: 0; padding: 0; list-style: none; }
+
+a {
+  color: inherit;
+  text-decoration-line: underline;
+  text-decoration-color: var(--spot);
+  text-decoration-thickness: 0.1em;
+  text-underline-offset: 0.22em;
+}
+a:hover { text-decoration-color: currentColor; }
+a:focus-visible, [tabindex]:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+code, pre, kbd { font-family: var(--mono); font-size: 0.875em; }
+:not(pre) > code {
+  padding: 0.08em 0.3em;
+  border-radius: 0.3em;
+  background: var(--line);
+  white-space: nowrap;
+}
+
+.wrap {
+  width: 100%;
+  max-width: calc(var(--wrap) + 2 * var(--gutter));
+  margin-inline: auto;
+  padding-inline: var(--gutter);
+}
+.skip {
+  position: absolute;
+  left: var(--gutter);
+  top: -4rem;
+  z-index: 10;
+  padding: 0.6rem 1rem;
+  border-radius: 0.5rem;
+  background: var(--btn);
+  color: var(--btn-text);
+  font-weight: 600;
+  text-decoration: none;
+}
+.skip:focus-visible { top: 0.75rem; }
+
+/* Header */
+.top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 2rem;
+  padding-block: 1.5rem;
+}
+.top .home { display: block; border-radius: 6px; }
+.top .home img { width: auto; height: 2.5rem; }
+.top ul { display: flex; flex-wrap: wrap; gap: 0.25rem 0.5rem; }
+.top li a {
+  display: block;
+  padding: 0.4rem 0.65rem;
+  border-radius: 0.5rem;
+  font-size: 0.9375rem;
+  font-weight: 500;
+  text-decoration: none;
+}
+.top li a:hover { background: var(--line); }
+
+/* Hero */
+.hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 3.5rem;
+  align-items: center;
+  padding-block: clamp(2.5rem, 7vw, 5.5rem) var(--section);
+}
+.hero h1 {
+  max-width: 13ch;
+  font-size: clamp(2.6rem, 1.7rem + 4vw, 4.5rem);
+  line-height: 1.02;
+  letter-spacing: -0.02em;
+}
+.lede {
+  max-width: 34rem;
+  margin-top: 1.5rem;
+  font-size: clamp(1.125rem, 1.05rem + 0.3vw, 1.25rem);
+  line-height: 1.55;
+}
+.lede + p { max-width: 34rem; margin-top: 1rem; color: var(--muted); }
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-top: 2rem;
+}
+.button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  min-height: 3rem;
+  padding: 0.7rem 1.3rem;
+  border: 2px solid var(--btn);
+  border-radius: 0.6rem;
+  background: var(--btn);
+  color: var(--btn-text);
+  font-weight: 600;
+  line-height: 1.2;
+  text-decoration: none;
+  transition: background-color 150ms ease-out, border-color 150ms ease-out;
+}
+.button:hover { background: var(--btn-hover); border-color: var(--btn-hover); }
+.button.quiet { background: transparent; border-color: var(--line-strong); color: var(--text); }
+.button.quiet:hover { border-color: var(--text); }
+.button svg { flex: none; width: 1.1rem; height: 1.1rem; }
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1.5rem;
+  margin-top: 1.75rem;
+  color: var(--muted);
+  font-size: 0.9375rem;
+}
+.facts li { display: flex; align-items: center; gap: 0.55rem; }
+.facts li::before {
+  content: "";
+  flex: none;
+  width: 0.5rem;
+  height: 0.5rem;
+  background: var(--spot);
+}
+
+/* The separation */
+.sep { margin: 0; }
+.cmd {
+  margin: 0 0 2.75rem;
+  padding: 0.7rem 1rem;
+  overflow-x: auto;
+  border-radius: 0.6rem;
+  background: var(--term);
+  color: var(--term-text);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+.cmd code { font-size: inherit; }
+.cmd .p { color: var(--term-muted); user-select: none; }
+.cmd .c { color: var(--term-accent); }
+.art {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  gap: 1.75rem;
+  align-items: center;
+}
+.sheet { color: var(--muted); }
+.sheet svg { width: 100%; height: auto; overflow: visible; }
+.sheet .paper { fill: var(--sheet); }
+.sheet .frame { filter: var(--sheet-drop); }
+.sheet use { mix-blend-mode: multiply; transition: opacity 200ms ease-out; }
+.sheet .ink { isolation: isolate; }
+.sheet .marks { fill: none; stroke: currentColor; stroke-width: 0.8; }
+.file {
+  display: block;
+  margin-top: 0.55rem;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 0.75rem;
+  line-height: 1.35;
+  text-align: center;
+}
+.plates { display: grid; gap: 0.85rem; }
+.plate {
+  display: grid;
+  grid-template-columns: 3rem minmax(0, 1fr);
+  gap: 0.75rem;
+  align-items: center;
+  animation: plate-in 520ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  animation-delay: calc(180ms + var(--i) * 80ms);
+}
+.plate svg {
+  width: 100%;
+  height: auto;
+  border-radius: 2px;
+  box-shadow: var(--plate-shadow);
+}
+.plate .paper { fill: var(--sheet); }
+.plate .file { margin: 0; text-align: left; }
+.plate .file b { color: var(--text); font-weight: 600; }
+.sep figcaption {
+  margin-top: 1.5rem;
+  color: var(--muted);
+  font-size: 0.9375rem;
+}
+@keyframes plate-in {
+  from { opacity: 0; transform: translateX(-0.75rem); }
+}
+.art:has(.plate.c:hover) .sheet use:not(.c),
+.art:has(.plate.m:hover) .sheet use:not(.m),
+.art:has(.plate.y:hover) .sheet use:not(.y),
+.art:has(.plate.k:hover) .sheet use:not(.k),
+.art:has(.plate.s:hover) .sheet use:not(.s) { opacity: 0.08; }
+
+/* Sections: a label column and a content column */
+.section {
+  padding-block: var(--section);
+  border-top: 1px solid var(--line);
+}
+.grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2rem 4rem; }
+.label h2 { font-size: clamp(1.85rem, 1.45rem + 1.6vw, 2.5rem); }
+.label p { margin-top: 1rem; color: var(--muted); max-width: 26rem; }
+.items {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2.25rem 2.5rem;
+}
+.items h3 { font-size: 1.3rem; margin-bottom: 0.5rem; }
+.items p { max-width: 34rem; }
+.items li { padding-top: 1.1rem; border-top: 2px solid var(--line-strong); }
+
+/* The band */
+.band {
+  background: var(--band);
+  color: var(--band-text);
+  border-top: 0;
+  --line-strong: rgb(238 227 255 / 0.24);
+}
+.band h2, .band h3 { color: var(--band-head); }
+.band .label p { color: var(--band-text); }
+.band .items li { border-top-color: var(--band-spot); }
+.band a { text-decoration-color: var(--band-spot); }
+.band :not(pre) > code { background: rgb(238 227 255 / 0.14); }
+
+/* Terminal */
+.term {
+  margin: 0;
+  padding: 1.4rem 1.5rem;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--term);
+  color: var(--term-text);
+  font-size: 0.9375rem;
+  line-height: 1.7;
+  tab-size: 4;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.term code { font-size: inherit; }
+.term .r { color: var(--term-muted); }
+.term .c { color: var(--term-accent); }
+
+/* Download */
+.dl { border-top: 1px solid var(--line-strong); }
+.dl a {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.35rem 1.5rem;
+  align-items: center;
+  padding: 1.1rem 0.75rem;
+  border-bottom: 1px solid var(--line-strong);
+  text-decoration: none;
+  transition: background-color 150ms ease-out;
+}
+.dl a:hover { background: var(--line); }
+.dl .os { display: block; color: var(--head); font-family: var(--display); font-size: 1.2rem; font-weight: 700; line-height: 1.25; }
+.dl .req { display: block; color: var(--muted); font-size: 0.9375rem; }
+.dl .name {
+  grid-column: 1 / -1;
+  font-family: var(--mono);
+  font-size: 0.8125rem;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.dl .get {
+  grid-row: 1;
+  grid-column: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  color: var(--text);
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+.dl .get svg { width: 1.1rem; height: 1.1rem; }
+.dl a:hover .get { text-decoration: underline; text-decoration-color: var(--spot); text-underline-offset: 0.22em; }
+.notes {
+  display: grid;
+  gap: 2.25rem 2.5rem;
+  margin-top: 3rem;
+}
+.notes h3 { font-size: 1.15rem; margin-bottom: 0.5rem; }
+.notes p + pre, .notes pre + p { margin-top: 0.8rem; }
+.notes pre {
+  margin: 0.8rem 0 0;
+  padding: 0.8rem 1rem;
+  overflow-x: auto;
+  border-radius: 0.6rem;
+  background: var(--term);
+  color: var(--term-text);
+  font-size: 0.8125rem;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.notes pre code { font-size: inherit; }
+.aside { margin-top: 2.5rem; max-width: 40rem; }
+.more { margin-top: 1rem; display: flex; flex-wrap: wrap; gap: 0.5rem 2rem; font-weight: 600; }
+
+/* Documentation */
+.docs { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 2.5rem; }
+.docs a {
+  display: block;
+  padding: 1.1rem 0;
+  border-top: 1px solid var(--line-strong);
+  text-decoration: none;
+}
+.docs strong {
+  display: block;
+  color: var(--head);
+  font-family: var(--display);
+  font-size: 1.15rem;
+  line-height: 1.3;
+}
+.docs span { display: block; margin-top: 0.25rem; color: var(--muted); font-size: 0.9375rem; }
+.docs a:hover strong { text-decoration: underline; text-decoration-color: var(--spot); text-decoration-thickness: 0.1em; text-underline-offset: 0.22em; }
+
+/* Footer */
+.foot {
+  padding-block: 3.5rem 3rem;
+  border-top: 1px solid var(--line);
+  font-size: 0.9375rem;
+}
+.foot .grid { align-items: start; }
+/*
+  The mark reads "if": beside it the name goes on with "PDF", as in the lockup, never
+  "ifPDF" (docs/brand/README.md). Sizes follow the lockup: the cap height of the text is
+  0.74 of the mark box, its baseline 0.89 of the box from the top.
+*/
+.foot .brand {
+  display: flex;
+  align-items: baseline;
+  gap: 0.05em;
+  color: var(--head);
+  font-family: var(--display);
+  font-size: 1.5rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+.foot .brand::before {
+  content: "";
+  flex: none;
+  position: relative;
+  top: 0.105em;
+  width: 0.95em;
+  height: 0.95em;
+  background: url("brand/mark/mark-color.svg") center / contain no-repeat;
+}
+@media (prefers-color-scheme: dark) {
+  .foot .brand::before { background-image: url("brand/mark/mark-dark.svg"); }
+}
+.vh {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.foot .brand + p { margin-top: 0.75rem; }
+.foot .brand ~ p + p { margin-top: 0.35rem; color: var(--muted); }
+.fine { margin-top: 2.5rem; color: var(--muted); font-size: 0.875rem; }
+.fine p { max-width: 46rem; }
+
+@media (min-width: 40rem) {
+  .items, .docs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (min-width: 60rem) {
+  .hero { grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); gap: 4.5rem; }
+  .grid { grid-template-columns: minmax(0, 1fr) minmax(0, 2.2fr); }
+  .label { position: sticky; top: 2rem; align-self: start; }
+  .band .items { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 30rem) {
+  .top ul { margin-inline-start: -0.5rem; gap: 0.25rem; }
+  .top li a { padding-inline: 0.5rem; }
+  .art { grid-template-columns: minmax(0, 1fr); }
+  .sheet { max-width: 16rem; margin-inline: auto; }
+  .plates { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.9rem 0.75rem; }
+  .plate { grid-template-columns: 2.1rem minmax(0, 1fr); gap: 0.5rem; }
+  .plate .file { font-size: 0.6875rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .plate { animation: none; }
+  .sheet use, .button, .dl a { transition: none; }
+}
+@media (forced-colors: active) {
+  .facts li::before { background: CanvasText; }
+  .button { border-color: ButtonText; }
 }
 </style>
 </head>
 <body>
-<header class="wrap">
+<a class="skip" href="#main">Skip to content</a>
+
+<svg class="defs" width="0" height="0" aria-hidden="true" focusable="false" style="position:absolute">
+<defs>
+<g id="ink-c" fill="#009FE3">
+<path fill-opacity="0.28" fill-rule="evenodd" d="M16 16H194V176H16Z M164 78A34 34 0 1 0 96 78A34 34 0 1 0 164 78Z M28 28H50V50H28Z"/>
+<path d="M16 138C46 122 76 152 108 138S166 120 194 134V176H16Z"/>
+</g>
+<g id="ink-m" fill="#E5007D">
+<circle cx="130" cy="78" r="34" fill-opacity="0.6"/>
+<path fill-opacity="0.45" d="M16 138C46 122 76 152 108 138S166 120 194 134V176H16Z"/>
+</g>
+<g id="ink-y" fill="#FFE500">
+<circle cx="130" cy="78" r="34"/>
+</g>
+<g id="ink-k" fill="#1D1D1B">
+<rect x="16" y="192" width="150" height="13"/>
+<rect x="16" y="209" width="104" height="13"/>
+<rect x="16" y="241" width="178" height="3.2"/>
+<rect x="16" y="248" width="178" height="3.2"/>
+<rect x="16" y="255" width="178" height="3.2"/>
+<rect x="16" y="262" width="112" height="3.2"/>
+<rect x="150" y="280" width="44" height="3.2"/>
+</g>
+<g id="ink-s" fill="#779A24">
+<rect x="28" y="28" width="22" height="22"/>
+<rect x="16" y="230" width="34" height="3.5"/>
+</g>
+</defs>
+</svg>
+
+<header class="wrap top">
+<a class="home" href="./">
 <picture>
 <source media="(prefers-color-scheme: dark)" srcset="brand/lockup/lockup-dark.svg">
-<img src="brand/lockup/lockup.svg" alt="ifPDF" width="270" height="74">
+<img src="brand/lockup/lockup.svg" alt="ifPDF home" width="222" height="74">
 </picture>
-</header>
-<main class="wrap">
-<h1>ifPDF Engine</h1>
-<p>ifPDF Engine (<code>ifpdf</code>) is an open prepress engine for PDF, written in Rust. It is
-made for prepress work, and for developers who build print automation systems around PDF: it
-works on native PDF, with no intermediate format, and changes only what it is asked to
-change.</p>
-
-<h2 id="what-it-does">What it does</h2>
+</a>
+<nav aria-label="Main">
 <ul>
-<li><strong>Read:</strong> parser, document model, content interpreter, colour, fonts and
-images (ISO 32000-2).</li>
-<li><strong>Render:</strong> pages to separations, one plate per ink, and composite
-previews.</li>
-<li><strong>Inspect:</strong> file information without rendering: pages and boxes, inks,
-colour spaces, fonts, PDF/X facts.</li>
-<li><strong>Write and edit:</strong> writing, page and content editing, moving objects
-between documents, creating PDF; inks are first-class objects.</li>
-<li><strong>Command line:</strong> <code>ifpdf</code> has a subcommand of its own,
-<code>info</code>, and a command line compatible with the Ghostscript command line for PDF
-work, within what the engine does.</li>
+<li><a href="#what-it-does">Features</a></li>
+<li><a href="#download">Download</a></li>
+<li><a href="#documentation">Docs</a></li>
+<li><a href="https://github.com/fisyuk/if-pdf">GitHub</a></li>
 </ul>
-<p>In detail: <a href="https://github.com/fisyuk/if-pdf/blob/v0.2.0/docs/guide/features.md">what
-the engine does</a>.</p>
+</nav>
+</header>
 
-<h2 id="download">Download</h2>
-<p>Version 0.2.0. Early development, version 0.x: while the major version is 0, the
-command line and the API may change in any version.</p>
-<div class="scroll" role="region" aria-label="Release archives" tabindex="0">
-<table>
-<thead>
-<tr><th scope="col">Archive</th><th scope="col">System</th></tr>
-</thead>
-<tbody>
-<tr><td><a href="https://github.com/fisyuk/if-pdf/releases/download/v0.2.0/if-pdf-0.2.0-aarch64-apple-darwin.tar.gz"><code>if-pdf-0.2.0-aarch64-apple-darwin.tar.gz</code></a></td><td>macOS 11 or later, Apple silicon</td></tr>
-<tr><td><a href="https://github.com/fisyuk/if-pdf/releases/download/v0.2.0/if-pdf-0.2.0-x86_64-apple-darwin.tar.gz"><code>if-pdf-0.2.0-x86_64-apple-darwin.tar.gz</code></a></td><td>macOS 10.12 or later, Intel</td></tr>
-<tr><td><a href="https://github.com/fisyuk/if-pdf/releases/download/v0.2.0/if-pdf-0.2.0-x86_64-unknown-linux-gnu.tar.gz"><code>if-pdf-0.2.0-x86_64-unknown-linux-gnu.tar.gz</code></a></td><td>Linux x86_64 with glibc 2.17 or later</td></tr>
-<tr><td><a href="https://github.com/fisyuk/if-pdf/releases/download/v0.2.0/if-pdf-0.2.0-x86_64-pc-windows-msvc.zip"><code>if-pdf-0.2.0-x86_64-pc-windows-msvc.zip</code></a></td><td>Windows 10 or later, x86_64</td></tr>
-</tbody>
-</table>
+<main id="main">
+<section class="wrap hero" aria-labelledby="title">
+<div>
+<h1 id="title">Open prepress engine for PDF</h1>
+<p class="lede">ifPDF Engine reads, renders to separations, inspects and writes PDF for
+print. It works on native PDF, with no intermediate format, and changes only what you ask
+it to change.</p>
+<p>A Ghostscript command line that processes PDF keeps working with <code>ifpdf</code> in
+place of <code>gs</code>, within what the engine does.</p>
+<div class="actions">
+<a class="button" href="#download"><svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M10 3v10M5.5 8.5 10 13l4.5-4.5M4 17h12"/></svg>Download 0.2.0</a>
+<a class="button quiet" href="https://github.com/fisyuk/if-pdf">Source on GitHub</a>
 </div>
-<p>Check the download in the folder where it lies next to
+<ul class="facts">
+<li>Written in Rust</li>
+<li>Apache License 2.0</li>
+<li>macOS, Linux and Windows</li>
+</ul>
+</div>
+
+<figure class="sep">
+<pre class="cmd"><code><span class="p">$ </span><span class="c">ifpdf</span> -q -sDEVICE=tiffsep -r72 -o sep%d.tif input.pdf</code></pre>
+<div class="art" role="img" aria-label="A page and the files tiffsep writes for it: the composite sep1.tif and one plate per ink, sep1(Cyan).tif, sep1(Magenta).tif, sep1(Yellow).tif, sep1(Black).tif and the spot ink sep1(Green).tif.">
+<div class="sheet">
+<svg viewBox="0 0 210 297" aria-hidden="true" focusable="false">
+<g class="marks">
+<path d="M-22 0H-7M0 -22V-7M217 0H232M210 -22V-7M-22 297H-7M0 304V319M217 297H232M210 304V319"/>
+<circle cx="105" cy="-13" r="4.5"/>
+<path d="M97 -13H113M105 -21V-5"/>
+</g>
+<g class="frame"><rect class="paper" width="210" height="297"/></g>
+<g class="ink">
+<use href="#ink-c" class="c"/>
+<use href="#ink-m" class="m"/>
+<use href="#ink-y" class="y"/>
+<use href="#ink-k" class="k"/>
+<use href="#ink-s" class="s"/>
+</g>
+</svg>
+<span class="file">sep1.tif</span>
+</div>
+<ul class="plates">
+<li class="plate c" style="--i:0"><svg viewBox="0 0 210 297" aria-hidden="true" focusable="false"><rect class="paper" width="210" height="297"/><use href="#ink-c"/></svg><span class="file">sep1(<b>Cyan</b>).tif</span></li>
+<li class="plate m" style="--i:1"><svg viewBox="0 0 210 297" aria-hidden="true" focusable="false"><rect class="paper" width="210" height="297"/><use href="#ink-m"/></svg><span class="file">sep1(<b>Magenta</b>).tif</span></li>
+<li class="plate y" style="--i:2"><svg viewBox="0 0 210 297" aria-hidden="true" focusable="false"><rect class="paper" width="210" height="297"/><use href="#ink-y"/></svg><span class="file">sep1(<b>Yellow</b>).tif</span></li>
+<li class="plate k" style="--i:3"><svg viewBox="0 0 210 297" aria-hidden="true" focusable="false"><rect class="paper" width="210" height="297"/><use href="#ink-k"/></svg><span class="file">sep1(<b>Black</b>).tif</span></li>
+<li class="plate s" style="--i:4"><svg viewBox="0 0 210 297" aria-hidden="true" focusable="false"><rect class="paper" width="210" height="297"/><use href="#ink-s"/></svg><span class="file">sep1(<b>Green</b>).tif</span></li>
+</ul>
+</div>
+<figcaption>One page, one plate per ink: the four process inks always, and every spot ink
+the page uses.</figcaption>
+</figure>
+</section>
+
+<section class="section" id="what-it-does" aria-labelledby="what-it-does-title">
+<div class="wrap grid">
+<div class="label">
+<h2 id="what-it-does-title">What it does</h2>
+<p>For prepress work, and for developers who build print automation around PDF.
+<a href="https://github.com/fisyuk/if-pdf/blob/v0.2.0/docs/guide/features.md">Every
+feature, area by area</a>.</p>
+</div>
+<ul class="items">
+<li>
+<h3>Read</h3>
+<p>Its own parser, document model and content interpreter, with colour, fonts and images,
+by ISO 32000-2. Damaged input gives an error, never a crash.</p>
+</li>
+<li>
+<h3>Render</h3>
+<p>Pages to separations, one plate per ink, and composite previews. At 1200 to 4000 dpi it
+renders in bands on all cores, and memory use does not grow with the resolution.</p>
+</li>
+<li>
+<h3>Inspect</h3>
+<p>File facts without rendering: pages and boxes, inks, colour spaces, fonts, PDF/X facts.
+<code>ifpdf info</code> prints them as JSON.</p>
+</li>
+<li>
+<h3>Write and edit</h3>
+<p>Writing, page and content editing, moving objects between documents, creating PDF.
+Several edits of one document are written in one pass.</p>
+</li>
+<li>
+<h3>Check and convert</h3>
+<p>PDF/X and PDF/A checks; <code>pdfwrite</code> writes PDF/X-1a, X-3 and X-4, PDF/A-1b,
+2b and 3b, and converts colour to CMYK, gray or RGB through ICC profiles.</p>
+</li>
+<li>
+<h3>Command line and library</h3>
+<p><code>ifpdf</code> takes Ghostscript switches for PDF work, with its own on top; what it
+does not do, such as PostScript input, is refused with a clear message. Rust programs call
+the same crates directly.</p>
+</li>
+</ul>
+</div>
+</section>
+
+<section class="section band" id="principles" aria-labelledby="principles-title">
+<div class="wrap grid">
+<div class="label">
+<h2 id="principles-title">Principles</h2>
+<p>What the engine holds to, and how it is checked.</p>
+</div>
+<ul class="items">
+<li>
+<h3>Native PDF</h3>
+<p>No intermediate format. The engine changes only what was asked; untouched objects keep
+their bytes and object numbers.</p>
+</li>
+<li>
+<h3>Standards first</h3>
+<p>ISO 32000-2, ICC.1 v4 / ISO 15076-1 and PDF/X (ISO 15930) set the behaviour. Where
+Ghostscript departs from them, the engine follows the standard and says so in a warning.</p>
+</li>
+<li>
+<h3>Measured against Ghostscript</h3>
+<p>The test suite renders pages with the engine and with Ghostscript 10.08.0 and compares
+the plates.</p>
+</li>
+<li>
+<h3>Same input, same bytes</h3>
+<p>The same build, input and switches give the same bytes in every output file. The engine
+adds no dates or software tags to what it writes.</p>
+</li>
+</ul>
+</div>
+</section>
+
+<section class="section" id="first-commands" aria-labelledby="first-commands-title">
+<div class="wrap grid">
+<div class="label">
+<h2 id="first-commands-title">First commands</h2>
+<p><code>input.pdf</code> stands for your file. The test suite runs these commands on every
+change.</p>
+</div>
+<pre class="term"><code><span class="r"># help: devices, switches and how each switch is treated</span>
+<span class="c">ifpdf</span> -h
+
+<span class="r"># document facts as JSON, without rendering</span>
+<span class="c">ifpdf</span> info input.pdf
+
+<span class="r"># separations of page 1 at 72 dpi: one TIFF per ink</span>
+<span class="c">ifpdf</span> -q -sDEVICE=tiffsep -r72 -o plates%d.tif input.pdf
+
+<span class="r"># a new PDF with the selected pages</span>
+<span class="c">ifpdf</span> -q -sDEVICE=pdfwrite -sPageList=1 -o selected.pdf input.pdf</code></pre>
+</div>
+</section>
+
+<section class="section" id="download" aria-labelledby="download-title">
+<div class="wrap grid">
+<div class="label">
+<h2 id="download-title">Download</h2>
+<p>Version 0.2.0. Early development: while the major version is 0, the command line
+and the API may change in any version.</p>
+</div>
+<div>
+<ul class="dl">
+<li><a href="https://github.com/fisyuk/if-pdf/releases/download/v0.2.0/if-pdf-0.2.0-aarch64-apple-darwin.tar.gz"><span><span class="os">macOS, Apple silicon</span><span class="req">macOS 11 or later</span></span><span class="get"><svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M10 3v10M5.5 8.5 10 13l4.5-4.5M4 17h12"/></svg>Download</span><span class="name">if-pdf-0.2.0-aarch64-apple-darwin.tar.gz</span></a></li>
+<li><a href="https://github.com/fisyuk/if-pdf/releases/download/v0.2.0/if-pdf-0.2.0-x86_64-apple-darwin.tar.gz"><span><span class="os">macOS, Intel</span><span class="req">macOS 10.12 or later</span></span><span class="get"><svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M10 3v10M5.5 8.5 10 13l4.5-4.5M4 17h12"/></svg>Download</span><span class="name">if-pdf-0.2.0-x86_64-apple-darwin.tar.gz</span></a></li>
+<li><a href="https://github.com/fisyuk/if-pdf/releases/download/v0.2.0/if-pdf-0.2.0-x86_64-unknown-linux-gnu.tar.gz"><span><span class="os">Linux, x86_64</span><span class="req">glibc 2.17 or later</span></span><span class="get"><svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M10 3v10M5.5 8.5 10 13l4.5-4.5M4 17h12"/></svg>Download</span><span class="name">if-pdf-0.2.0-x86_64-unknown-linux-gnu.tar.gz</span></a></li>
+<li><a href="https://github.com/fisyuk/if-pdf/releases/download/v0.2.0/if-pdf-0.2.0-x86_64-pc-windows-msvc.zip"><span><span class="os">Windows, x86_64</span><span class="req">Windows 10 or later</span></span><span class="get"><svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M10 3v10M5.5 8.5 10 13l4.5-4.5M4 17h12"/></svg>Download</span><span class="name">if-pdf-0.2.0-x86_64-pc-windows-msvc.zip</span></a></li>
+</ul>
+
+<div class="notes">
+<div>
+<h3>Check the download</h3>
+<p>In the folder where the archive lies next to
 <a href="https://github.com/fisyuk/if-pdf/releases/download/v0.2.0/SHA256SUMS"><code>SHA256SUMS</code></a>:</p>
 <pre><code>shasum -a 256 -c SHA256SUMS --ignore-missing</code></pre>
-<p>The programs are not signed; the
+<p>On Windows, compare the hash that <code>Get-FileHash</code> prints with the line of the
+archive.</p>
+</div>
+<div>
+<h3>Build from source</h3>
+<p>In a clone of the repository, with Rust 1.100 or later and a C compiler; see
+<a href="https://github.com/fisyuk/if-pdf/blob/v0.2.0/README.md#from-source">From source</a>.</p>
+<pre><code>cargo install --locked --path crates/ifpdf</code></pre>
+</div>
+</div>
+<p class="aside">The programs are not signed: the
 <a href="https://github.com/fisyuk/if-pdf/blob/v0.2.0/README.md#install">install notes</a>
 say how to run them on macOS and what Windows does.</p>
-<p>Building from source: see
-<a href="https://github.com/fisyuk/if-pdf/blob/v0.2.0/README.md#from-source">From source</a>
-in the README.</p>
-<p><a href="https://github.com/fisyuk/if-pdf/releases/tag/v0.2.0">Release notes of version
-0.2.0</a> &middot; <a href="https://github.com/fisyuk/if-pdf/releases">All releases</a></p>
+<p class="more"><a href="https://github.com/fisyuk/if-pdf/releases/tag/v0.2.0">Release notes of version 0.2.0</a>
+<a href="https://github.com/fisyuk/if-pdf/releases">All releases</a></p>
+</div>
+</div>
+</section>
 
-<h2 id="documentation">Documentation</h2>
-<ul>
-<li><a href="https://github.com/fisyuk/if-pdf/blob/v0.2.0/docs/guide/README.md">The
-guide</a>: the command line, output files and determinism, diagnostic codes, limits and
-protection, using the engine as a library.</li>
-<li><a href="https://github.com/fisyuk/if-pdf/blob/v0.2.0/docs/guide/compatibility.md">Ghostscript
-compatibility</a>: what is checked against Ghostscript and where the engine differs.</li>
-<li><a href="https://github.com/fisyuk/if-pdf/blob/v0.2.0/CHANGELOG.md">Changelog</a>:
-changes between versions.</li>
+<section class="section" id="documentation" aria-labelledby="documentation-title">
+<div class="wrap grid">
+<div class="label">
+<h2 id="documentation-title">Documentation</h2>
+<p>The <a href="https://github.com/fisyuk/if-pdf/blob/v0.2.0/docs/guide/README.md">guide</a>
+for version 0.2.0, on GitHub.</p>
+</div>
+<ul class="docs">
+<li><a href="https://github.com/fisyuk/if-pdf/blob/v0.2.0/docs/guide/cli.md"><strong>Command line</strong><span>The two ways in, examples, how switches are treated, exit codes and messages.</span></a></li>
+<li><a href="https://github.com/fisyuk/if-pdf/blob/v0.2.0/docs/guide/compatibility.md"><strong>Ghostscript compatibility</strong><span>What is checked against Ghostscript and where the engine differs.</span></a></li>
+<li><a href="https://github.com/fisyuk/if-pdf/blob/v0.2.0/docs/guide/output.md"><strong>Output files and determinism</strong><span>What each device writes, file names, and when the output is the same bytes.</span></a></li>
+<li><a href="https://github.com/fisyuk/if-pdf/blob/v0.2.0/docs/guide/codes.md"><strong>Diagnostic codes</strong><span>Every error and warning code, when it is raised and what to do.</span></a></li>
+<li><a href="https://github.com/fisyuk/if-pdf/blob/v0.2.0/docs/guide/embedding.md"><strong>Using the engine as a library</strong><span>Depending on the crates and the entry function of each task.</span></a></li>
+<li><a href="https://github.com/fisyuk/if-pdf/blob/v0.2.0/CHANGELOG.md"><strong>Changelog</strong><span>Changes between versions.</span></a></li>
 </ul>
+</div>
+</section>
+</main>
 
-<h2 id="license">License</h2>
+<footer class="foot">
+<div class="wrap">
+<div class="grid">
+<div>
+<p class="brand"><span class="vh">if</span>PDF Engine</p>
+<p><a href="https://github.com/fisyuk/if-pdf">github.com/fisyuk/if-pdf</a></p>
+<p>Made by <a href="https://fisyuk.com/">Ilya Fisyuk</a></p>
+</div>
+<div id="license">
 <p>Apache License 2.0; see
 <a href="https://github.com/fisyuk/if-pdf/blob/v0.2.0/LICENSE"><code>LICENSE</code></a> and
 <a href="https://github.com/fisyuk/if-pdf/blob/v0.2.0/NOTICE"><code>NOTICE</code></a>.
 Bundled third-party code and the Rust crates built into the program keep their own licenses:
 see <a href="https://github.com/fisyuk/if-pdf/blob/v0.2.0/THIRD-PARTY-LICENSES.md"><code>THIRD-PARTY-LICENSES.md</code></a>.</p>
-</main>
-<footer class="wrap">
-<p><a href="https://github.com/fisyuk/if-pdf">github.com/fisyuk/if-pdf</a></p>
+</div>
+</div>
+<div class="fine">
 <p>Ghostscript is a trademark of Artifex Software, Inc.; ifPDF Engine is not affiliated with Artifex.</p>
 <p>The logo files in <code>docs/brand/</code> are not under the Apache License 2.0: they are © 2026 Fisyuk Ilya, all rights reserved, and may be used unchanged to refer to ifPDF.</p>
+</div>
+</div>
 </footer>
 </body>
 </html>
