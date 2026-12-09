@@ -613,7 +613,8 @@ pub mod synth {
                 samples.extend_from_slice(row);
                 Flow::Continue
             })
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| e.to_string())?
+            .undrawn();
         if !notes.repairs.is_empty() || !notes.not_ready.is_empty() {
             return Err(format!("gs output opened with notes: {notes:?}"));
         }

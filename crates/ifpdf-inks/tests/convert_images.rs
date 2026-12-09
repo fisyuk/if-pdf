@@ -705,6 +705,28 @@ fn b5_devicen_dct() {
     overprint(&input, &without, &["Yellow"]);
 }
 
+/// T5 (brief S1-96 P2): a DCT image whose output (8 rows) is shorter than its `/Height` (10) is
+/// drawn by the render as gs draws it (E1 in `ifpdf_image::Notes::drawn`); for the conversion it
+/// stays damaged, `inks.malformed`. Catches a missing `undrawn()`: the short image converted with
+/// its missing rows made up.
+#[test]
+fn s196_short_dct_is_malformed() {
+    let devicen = "[/DeviceN [/X /Y /Z] /DeviceCMYK 40 0 R]";
+    let function = stream(
+        "/FunctionType 4 /Domain [0 1 0 1 0 1] /Range [0 1 0 1 0 1 0 1]",
+        b"{ 0.6 mul 3 1 roll 0.5 mul 3 1 roll 0.8 mul 3 1 roll 0.1 }",
+    );
+    let short = stream(
+        &format!(
+            "/Type /XObject /Subtype /Image /Width 8 /Height 10 /ColorSpace {devicen} \
+             /BitsPerComponent 8 /Filter /DCTDecode"
+        ),
+        &jpeg3(Some(false)),
+    );
+    let input = page_doc(false, &short, &[(40, function)]);
+    assert_eq!(refused(&input, &convert(&["X"])), "inks.malformed");
+}
+
 /// Bomb (R15): a DeviceN with DCT, dictionary 8 × 8, JPEG header — 12,000 × 12,000 — `pdf.limit`
 /// before decompression (`ifpdf-image`: the output by the header against `Limits::decoded`).
 #[test]

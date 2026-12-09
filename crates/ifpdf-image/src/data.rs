@@ -733,10 +733,27 @@ impl<F: FnMut(u32, &[u8]) -> Flow> Cut<'_, F> {
     }
 }
 
-/// A decompression warning → kind R3 (M1, M9).
-fn note_warning(notes: &mut Notes, warning: &Warning) {
+/// The length of the gap between stream data and the keyword `endstream` when it is one of the
+/// sequences measured against gs 10.08 (brief S1-96 P2, rule T; `s196_e1_edges`): LF, CR, CR LF,
+/// SP LF, SP CR LF.
+fn before_endstream(after: &[u8]) -> Option<usize> {
+    [&b"\n"[..], b"\r", b"\r\n", b" \n", b" \r\n"]
+        .into_iter()
+        .find(|gap| {
+            after
+                .strip_prefix(*gap)
+                .is_some_and(|rest| rest.starts_with(b"endstream"))
+        })
+        .map(<[u8]>::len)
+}
+
+/// A decompression warning → kind R3 (M1, M9). `pdf.gs_repair` (a passed predictor tail, brief
+/// S1-96 P2, rule P) is drawn as gs draws it; `excess` — the tail lies past the image: class 2.
+fn note_warning(notes: &mut Notes, warning: &Warning, excess: bool) {
     match warning.code {
         "pdf.predictor_real" => notes.repair("/Predictor in fractional notation (M9)"),
+        "pdf.gs_repair" if excess => notes.warn(warning.text.clone()),
+        "pdf.gs_repair" => notes.drawn(warning.text.clone()),
         "pdf.flate_checksum" => {
             notes.warn("FlateDecode: incomplete adler32 (M1, class 2)");
         }
@@ -779,10 +796,36 @@ impl Opened<'_> {
     pub fn rows(
         &mut self,
         work: &mut Work,
+        row: impl FnMut(u32, &[u8]) -> Flow,
+    ) -> Result<Notes, Error> {
+        self.read(work, None, row)
+    }
+
+    /// As [`Opened::rows`], then the incomplete last row completed with `fill` bytes and every
+    /// missing row as `row_bytes` bytes of `fill`: the callback sees all `/Height` rows (brief
+    /// S1-96 P2, rule U: gs uses the present part of the incomplete row of a short smoothed
+    /// `ImageMask` and takes every missing sample as 1). The E1 note is as in [`Opened::rows`].
+    pub fn rows_padded(
+        &mut self,
+        work: &mut Work,
+        fill: u8,
+        row: impl FnMut(u32, &[u8]) -> Flow,
+    ) -> Result<Notes, Error> {
+        self.read(work, Some(fill), row)
+    }
+
+    fn read(
+        &mut self,
+        work: &mut Work,
+        pad: Option<u8>,
         mut row: impl FnMut(u32, &[u8]) -> Flow,
     ) -> Result<Notes, Error> {
         let mut notes = self.notes.clone();
         let budget = usize::try_from(self.limits.image_bytes).unwrap_or(usize::MAX);
+        // The bytes decoded from an XObject stream without a codec (rule P, the excess tail).
+        let mut decoded = 0u64;
+        // Short data without a filter before a gap that is not measured (rule T).
+        let mut unmeasured_gap = false;
         let mut cut = Cut {
             row: Vec::with_capacity(self.layout.row_bytes.min(1 << 16)),
             row_bytes: self.layout.row_bytes,
@@ -828,18 +871,52 @@ impl Opened<'_> {
                         let stream = value
                             .stream()
                             .ok_or_else(|| not_ready("image XObject is not a stream"))?;
-                        self.doc
-                            .decode(stream, budget, work, |b| cut.feed(b))
-                            .map(|decoded| decoded.warnings)
+                        // Rule P (brief S1-96 P2): the incomplete last predictor row of image
+                        // XObject data without a codec is passed, as gs does; only here.
+                        work.set_tail(true);
+                        let result = self.doc.decode(stream, budget, work, |b| {
+                            decoded += b.len() as u64;
+                            cut.feed(b)
+                        });
+                        work.set_tail(false);
+                        // Rule T (brief S1-96 P2): data without a filter shorter than W·H takes the
+                        // measured end-of-line bytes before `endstream`, as gs does; never past
+                        // the shortfall. Another gap is not measured: E1 stays G.
+                        if self.raw && result.is_ok() && cut.y < cut.height {
+                            let missing = u64::from(cut.height - cut.y)
+                                .saturating_mul(cut.row_bytes as u64)
+                                .saturating_sub(cut.row.len() as u64);
+                            let data = &stream.data;
+                            let after = data.bytes().get(data.range().end..).unwrap_or_default();
+                            match before_endstream(after) {
+                                Some(gap) => {
+                                    let fed = gap.min(usize::try_from(missing).unwrap_or(gap));
+                                    // At most 3 bytes past the charged data: not charged.
+                                    cut.feed(after.get(..fed).unwrap_or_default());
+                                    notes.drawn(format!(
+                                        "{fed} bytes before endstream taken as image data, as Ghostscript does (E1)"
+                                    ));
+                                }
+                                None => unmeasured_gap = true,
+                            }
+                        }
+                        result.map(|decoded| decoded.warnings)
                     }
                     (None, Src::Inline(_)) => {
                         return Err(not_ready("inline image without data"));
                     }
                 };
+                // A passed predictor tail that lies wholly past `/Height` rows: the image was
+                // complete without it, the note is class 2 like E2.
+                let excess = self
+                    .predictor
+                    .map(|p| p.row_bytes())
+                    .filter(|&n| n > 0)
+                    .is_some_and(|n| decoded % n <= cut.extra);
                 match result {
                     Ok(warnings) => {
                         for warning in &warnings {
-                            note_warning(&mut notes, warning);
+                            note_warning(&mut notes, warning, excess);
                         }
                         None
                     }
@@ -944,13 +1021,36 @@ impl Opened<'_> {
         }
         let (y, extra) = (cut.y, cut.extra);
         if y < self.layout.height {
-            notes.repair(format!(
+            let text = format!(
                 "data is less than W·H: rows {y} of {} (E1)",
                 self.layout.height
-            ));
+            );
+            // Rule R (brief S1-96 P2): measured against gs without a codec (the standard filters
+            // and predictors), with DCT and CCITT; JBIG2 and JPX output is not measured.
+            match self.codec {
+                CodecState::Jbig2 { .. } | CodecState::Jpx(_) => notes.repair(text),
+                _ if unmeasured_gap => {
+                    notes.repair(format!("{text} — bytes before endstream not measured"))
+                }
+                _ => notes.drawn(text),
+            }
         }
         if extra > 0 {
             notes.warn("data is more than W·H: the excess has no effect (E2)");
+        }
+        if let Some(fill) = pad
+            && y < self.layout.height
+        {
+            let missing = u64::from(self.layout.height - y)
+                .saturating_mul(self.layout.row_bytes as u64)
+                .saturating_sub(cut.row.len() as u64);
+            let block = vec![fill; self.layout.row_bytes.clamp(1, 1 << 16)];
+            let mut left = missing;
+            while left > 0 && !cut.stopped {
+                let n = left.min(block.len() as u64) as usize;
+                cut.feed(block.get(..n).unwrap_or_default());
+                left -= n as u64;
+            }
         }
         Ok(notes)
     }

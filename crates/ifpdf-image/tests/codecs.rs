@@ -94,7 +94,7 @@ fn ccitt_kinds() {
     )
     .unwrap();
     assert!(
-        got.notes.repairs.iter().any(|r| r.contains("E1")),
+        got.notes.drawn.iter().any(|r| r.contains("E1")),
         "{:?}",
         got.notes
     );
@@ -307,7 +307,7 @@ fn short_and_long_data() {
     let data: Vec<u8> = (0..16u8).map(|i| 16 * i).collect();
     let got = xobject(dict, &data[..10]).unwrap();
     assert_eq!(got.rows, vec![data[..4].to_vec(), data[4..8].to_vec()]);
-    assert!(got.notes.repairs.iter().any(|r| r.contains("E1")));
+    assert!(got.notes.drawn.iter().any(|r| r.contains("E1")));
     let mut long = data.clone();
     long.extend_from_slice(&[0; 30]);
     let got = xobject(dict, &long).unwrap();
@@ -327,7 +327,7 @@ fn flate_defects() {
     let z = zlib(&data);
     let got = xobject(dict, &z[..z.len() - 8]).unwrap();
     assert_eq!(got.rows.len(), 3);
-    assert!(!got.notes.repairs.is_empty());
+    assert!(!got.notes.drawn.is_empty());
     let mut tail = z.clone();
     tail.extend_from_slice(b"garbage!");
     let got = xobject(dict, &tail).unwrap();
@@ -421,7 +421,7 @@ fn image_bytes_before_decode() {
         &limits,
     )
     .unwrap();
-    assert!(got.rows.is_empty() && !got.notes.repairs.is_empty());
+    assert!(got.rows.is_empty() && !got.notes.drawn.is_empty());
 }
 
 /// An OpenJPEG warning (TPsot==TNsot in the `ifpdf-jpx` fixture) is class 2, not G: gs is silent on
@@ -884,4 +884,162 @@ fn image_work_counts_codec_input_globals_and_raw_data() {
         (32, pixels),
         "JBIG2"
     );
+}
+
+/// The 12 × 6 gray 8-bit pattern of `docs/tasks/S1-96/method/s196_e1_gen.py` (`value`).
+fn s196_pattern() -> Vec<u8> {
+    (0..6usize)
+        .flat_map(|r| (0..12usize).map(move |c| ((37 + 29 * r + 17 * c) % 256) as u8))
+        .collect()
+}
+
+/// PNG Paeth predictor rows (RFC 2083 §6.6) of `columns` bytes, bpp 1; a last partial row is
+/// encoded over its own bytes, as `png` of `s196_e1_gen.py`.
+fn paeth_rows(data: &[u8], columns: usize) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut prev = vec![0u8; columns];
+    for row in data.chunks(columns) {
+        out.push(4);
+        for (j, &x) in row.iter().enumerate() {
+            let a = if j > 0 { row[j - 1] } else { 0 };
+            let (b, c) = (prev[j], if j > 0 { prev[j - 1] } else { 0 });
+            let p = i16::from(a) + i16::from(b) - i16::from(c);
+            let (pa, pb, pc) = (
+                (p - i16::from(a)).abs(),
+                (p - i16::from(b)).abs(),
+                (p - i16::from(c)).abs(),
+            );
+            let pred = if pa <= pb && pa <= pc {
+                a
+            } else if pb <= pc {
+                b
+            } else {
+                c
+            };
+            out.push(x.wrapping_sub(pred));
+        }
+        prev[..row.len()].copy_from_slice(row);
+    }
+    out
+}
+
+/// T2 (brief S1-96 P2, rules R and P): a predictor tail wholly past the image is class 2, not a
+/// drawn kind (inks and downsample would refuse a whole image); inline data keeps the tail switch
+/// off; E1 after a JBIG2 output stays G (not measured), not drawn.
+#[test]
+fn s196_short_data_by_codec_and_predictor_tail() {
+    let raw = s196_pattern();
+    let gray = "/Width 12 /Height 6 /ColorSpace /DeviceGray /BitsPerComponent 8";
+    // Six whole PNG rows of 12 bytes and a seventh of its tag and 2 bytes.
+    let mut png: Vec<u8> = raw
+        .chunks(12)
+        .flat_map(|row| [&[0u8][..], row].concat())
+        .collect();
+    png.extend_from_slice(&[0, 1, 2]);
+    let dict = format!("{gray} /Filter /FlateDecode /DecodeParms <</Predictor 15 /Columns 12>>");
+    let got = xobject(dict.as_bytes(), &zlib(&png)).unwrap();
+    assert_eq!(got.rows.concat(), raw);
+    assert!(got.notes.drawn.is_empty(), "{:?}", got.notes);
+    assert!(
+        got.notes
+            .warnings
+            .iter()
+            .any(|w| w.contains("incomplete last predictor row")),
+        "{:?}",
+        got.notes
+    );
+    // The Flate data of T1 (Paeth, rows of 10 bytes: 7 whole and 2) as an inline image.
+    let data = zlib(&paeth_rows(&raw, 10));
+    let got = inline(
+        b"/W 12 /H 6 /CS /G /BPC 8 /F /Fl /DP <</Predictor 15 /Columns 10>>",
+        &data,
+    )
+    .unwrap();
+    assert_eq!(got.rows.concat(), raw[..60]);
+    let notes = format!("{:?}", got.notes);
+    assert!(!notes.contains("predictor row"), "{notes}");
+    // A JBIG2 page of 32 × 8 under /Height 12.
+    let fields = tsv("jbig2k.tsv")
+        .into_iter()
+        .find(|f| !fixtures().join(format!("{}.globals", f[0])).exists())
+        .unwrap();
+    let data = std::fs::read(fixtures().join(format!("{}.jb2", fields[0]))).unwrap();
+    let got = xobject(
+        b"/Width 32 /Height 12 /ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /JBIG2Decode",
+        &data,
+    )
+    .unwrap();
+    assert!(
+        got.notes.repairs.iter().any(|r| r.contains("E1")) && got.notes.drawn.is_empty(),
+        "{:?}",
+        got.notes
+    );
+}
+
+/// T2 (brief S1-96 P2, rule T): an unfiltered gray 8-bit 12 × 6 XObject stream, `short` bytes
+/// short of W·H, with `gap` between the data and `endstream`.
+fn short_before_endstream(short: usize, gap: &[u8]) -> Got {
+    let raw = s196_pattern();
+    let data = &raw[..raw.len() - short];
+    let mut object = format!(
+        "<</Type /XObject /Subtype /Image /Width 12 /Height 6 /ColorSpace /DeviceGray /BitsPerComponent 8 /Length {}>>stream\n",
+        data.len()
+    )
+    .into_bytes();
+    object.extend_from_slice(data);
+    object.extend_from_slice(gap);
+    object.extend_from_slice(b"endstream");
+    xobject_with(b"", b"", &[(11, object)], &Limits::default()).unwrap()
+}
+
+/// T2 (rule T): the measured end-of-line bytes before `endstream` complete short unfiltered data,
+/// never past the shortfall; any other gap is not measured and E1 stays G.
+#[test]
+fn s196_bytes_before_endstream() {
+    let raw = s196_pattern();
+    let e1 = |notes: &[String]| {
+        notes
+            .iter()
+            .any(|t| t.contains("(E1)") && t.contains("W·H"))
+    };
+    let taken = |notes: &[String]| notes.iter().any(|t| t.contains("before endstream taken"));
+    for (short, gap, last) in [
+        (1, &b"\n"[..], &b"\x0a"[..]),
+        (2, b"\r\n", b"\x0d\x0a"),
+        (1, b"\r\n", b"\x0d"),
+    ] {
+        let got = short_before_endstream(short, gap);
+        let name = format!("{short} short, {gap:?}");
+        assert_eq!(got.rows.len(), 6, "{name}");
+        let all = got.rows.concat();
+        assert_eq!(all[..72 - short], raw[..72 - short], "{name}");
+        assert_eq!(&all[72 - short..], last, "{name}");
+        assert!(
+            taken(&got.notes.drawn) && !e1(&got.notes.drawn),
+            "{name}: {:?}",
+            got.notes
+        );
+        assert!(got.notes.repairs.is_empty(), "{name}: {:?}", got.notes);
+        assert!(
+            !got.notes.warnings.iter().any(|w| w.contains("E2")),
+            "{name}: {:?}",
+            got.notes
+        );
+    }
+    let got = short_before_endstream(2, b"\n");
+    assert_eq!(got.rows.len(), 5);
+    assert!(
+        taken(&got.notes.drawn) && e1(&got.notes.drawn),
+        "{:?}",
+        got.notes
+    );
+    for gap in [&b"\t\n"[..], b"  \r\n"] {
+        let got = short_before_endstream(1, gap);
+        assert_eq!(got.rows.len(), 5, "{gap:?}");
+        assert!(
+            e1(&got.notes.repairs) && got.notes.drawn.is_empty(),
+            "{gap:?}: {:?}",
+            got.notes
+        );
+    }
 }

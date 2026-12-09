@@ -2489,13 +2489,16 @@ pub fn o1() -> Vec<Case> {
             G,
         )
         .note("pdf.gs_repair", "is not W·H", 4, Some(b"BI")),
+        // Brief S1-96 P2, rule I: the W·H bytes past the first `EI` are the data (`\x00\x80 E`);
+        // the content goes on at `I`, an unknown operator.
         Case::new(
             "inline_short",
             t,
             p(&cat(&[C, ii, b"\x00\x80 EI Q ", M])),
             G,
         )
-        .note("pdf.gs_repair", "is not W·H", 4, Some(b"BI")),
+        .note("pdf.gs_repair", "W·H bytes taken past EI", 4, Some(b"BI"))
+        .note("pdf.gs_repair", "unknown operator I", 4, Some(b"I Q ")),
         Case::new(
             "inline_long",
             t,

@@ -44,6 +44,20 @@ fn kinds(result: &Result<Rendered, Error>) -> Vec<(String, String)> {
     }
 }
 
+/// The refusal kinds, or (S1-96 P2: a short image is drawn as gs draws it) the `pdf.gs_repair`
+/// texts of a drawn page as `("drawn", text)`.
+fn marks(result: &Result<Rendered, Error>) -> Vec<(String, String)> {
+    match result {
+        Ok(rendered) => rendered
+            .repairs
+            .iter()
+            .filter(|w| w.code == "pdf.gs_repair")
+            .map(|w| ("drawn".to_string(), w.text.clone()))
+            .collect(),
+        other => kinds(other),
+    }
+}
+
 fn inked(rendered: &Rendered) -> usize {
     rendered
         .plates
@@ -73,11 +87,11 @@ fn invisible_image_has_the_same_kind() {
             vec![0u8; 4],
         ),
     ] {
-        let visible = kinds(&go(
+        let visible = marks(&go(
             &page("q 64 0 0 64 0 0 cm /Im0 Do Q", &dict, &data, None),
             false,
         ));
-        let hidden = kinds(&go(
+        let hidden = marks(&go(
             &page(
                 "q 0 0 0 0 re W n 64 0 0 64 0 0 cm /Im0 Do Q",
                 &dict,
@@ -87,7 +101,9 @@ fn invisible_image_has_the_same_kind() {
             false,
         ));
         assert!(
-            visible.iter().any(|(task, _)| task == "Ilya"),
+            visible
+                .iter()
+                .any(|(task, kind)| task == "Ilya" || kind.contains("(E1)")),
             "{name}: {visible:?}"
         );
         assert_eq!(hidden, visible, "{name}");
@@ -95,7 +111,7 @@ fn invisible_image_has_the_same_kind() {
 }
 
 #[test]
-fn mask_with_repair_does_not_draw_partially() {
+fn short_mask_paints_under_whole_rows_only() {
     let mask = |data: &[u8]| stream("/Type /XObject /Subtype /Image /Width 8 /Height 8", data);
     let dict = format!("{GRAY} /Mask 6 0 R");
     let full = go(
@@ -115,32 +131,38 @@ fn mask_with_repair_does_not_draw_partially() {
         &[0u8; 64],
         Some(mask(&[0; 4])),
     );
-    assert!(
-        kinds(&go(&short, false))
-            .iter()
-            .any(|(task, _)| task == "Ilya")
-    );
-    let draft = go(&short, true).unwrap();
-    assert_eq!(inked(&draft), 0);
+    // S1-96 P2 (rules R on masks and T): the mask rows 0–3 and the row 4 completed by the LF
+    // before `endstream` (0x0A: 6 of 8 samples 0) open; rows 5–7 do not: 38 of 64 samples.
+    for draft in [false, true] {
+        let drawn = go(&short, draft).unwrap();
+        assert_eq!(inked(&drawn) * 64, inked(&full) * 38, "draft {draft}");
+    }
 }
 
 #[test]
-fn short_mask_upscale_is_r7_plus_without_repair() {
-    let bytes = page(
-        "0 g q 64 0 0 64 0 0 cm /Im0 Do Q",
-        "/Width 8 /Height 8 /ImageMask true /Interpolate true",
-        b"\xff\x00\xff\x00",
-        None,
-    );
-    let found = kinds(&go(&bytes, false));
+fn short_mask_upscale_pads_missing_samples_with_ones() {
+    let mask = |data: &[u8]| {
+        page(
+            "0 g q 64 0 0 64 0 0 cm /Im0 Do Q",
+            "/Width 8 /Height 8 /ImageMask true /Interpolate true",
+            data,
+            None,
+        )
+    };
+    // S1-96 P2 (rules T and U): the LF before `endstream` (0x0A) completes row 4, every missing
+    // sample is 1: drawn as the whole mask with those samples; the E1 kind among the repairs, no
+    // refusal.
+    let drawn = go(&mask(b"\xff\x00\xff\x00"), false).unwrap();
     assert!(
-        found
+        drawn
+            .repairs
             .iter()
-            .any(|(task, kind)| task.starts_with("R7+") && kind.contains("mask upscale")),
-        "{found:?}"
+            .any(|w| w.code == "pdf.gs_repair" && w.text.contains("(E1)")),
+        "{:?}",
+        drawn.repairs
     );
-    assert!(!found.iter().any(|(task, _)| task == "Ilya"), "{found:?}");
-    assert_eq!(inked(&go(&bytes, true).unwrap()), 0);
+    let whole = go(&mask(b"\xff\x00\xff\x00\x0a\xff\xff\xff"), false).unwrap();
+    assert_eq!(drawn.plates.planes, whole.plates.planes);
 }
 
 #[test]
@@ -181,10 +203,11 @@ fn jpx_sycc_and_jab_are_r7_plus() {
 #[test]
 fn image_repair_is_marked_in_both_modes() {
     let bytes = page("q 64 0 0 64 0 0 cm /Im0 Do Q", GRAY, &[0u8; 32], None);
-    let refused = kinds(&go(&bytes, false));
+    // S1-96 P2: short data is drawn as gs draws it, the kind in the repairs of both modes.
+    let refused = marks(&go(&bytes, false));
     let image: Vec<&String> = refused
         .iter()
-        .filter(|(task, _)| task == "Ilya")
+        .filter(|(task, _)| task == "Ilya" || task == "drawn")
         .map(|(_, k)| k)
         .collect();
     assert!(

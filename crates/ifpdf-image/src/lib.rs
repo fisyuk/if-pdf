@@ -162,6 +162,10 @@ pub struct Notes {
     pub not_ready: Vec<String>,
     /// By the standard, where gs differs: a known discrepancy (`pdf.by_standard`).
     pub standard: Vec<String>,
+    /// G drawn (brief S1-96 P2): the texts of kinds gs draws the same way, measured on synthetics;
+    /// the rows are delivered as gs draws them and the image is drawn without a refusal (the
+    /// warning `pdf.gs_repair`). A reader that does not draw as gs calls [`Notes::undrawn`] first.
+    pub drawn: Vec<String>,
 }
 
 impl Notes {
@@ -177,6 +181,17 @@ impl Notes {
     pub(crate) fn by_standard(&mut self, text: impl Into<String>) {
         push_once(&mut self.standard, text.into());
     }
+    pub(crate) fn drawn(&mut self, text: impl Into<String>) {
+        push_once(&mut self.drawn, text.into());
+    }
+    /// The notes before the S1-96 P2 decision: `drawn` moved into `repairs` (the counterpart of
+    /// [`Error::undrawn`]), so a short image stays damaged for a reader that does not draw as gs.
+    pub fn undrawn(mut self) -> Notes {
+        for text in std::mem::take(&mut self.drawn) {
+            self.repair(text);
+        }
+        self
+    }
     pub(crate) fn extend(&mut self, other: Notes) {
         for text in other.warnings {
             self.warn(text);
@@ -189,6 +204,9 @@ impl Notes {
         }
         for text in other.standard {
             self.by_standard(text);
+        }
+        for text in other.drawn {
+            self.drawn(text);
         }
     }
 }

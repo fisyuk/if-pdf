@@ -50,7 +50,9 @@ pub(crate) struct Notes {
     pub(crate) standard: Vec<String>,
     /// G drawn (DECISIONS 2026-12-09, "S1-96, R2"): the kinds of the own data of an image XObject
     /// that gs does not draw either ([`ifpdf_image::Error::Drawn`]); the page is drawn without the
-    /// image, the text goes to `Rendered::repairs`, never to a refusal.
+    /// image, the text goes to `Rendered::repairs`, never to a refusal; and (S1-96 P2) the kinds of
+    /// every image route that gs draws the same way ([`ifpdf_image::Notes::drawn`]): the image is
+    /// drawn as gs draws it.
     pub(crate) drawn: Vec<String>,
 }
 
@@ -266,6 +268,19 @@ impl<'a> Reader<'a> {
         result
     }
 
+    /// The rows of an image as [`Opened::rows_padded`]: all `/Height` rows, the incomplete last row
+    /// and the missing ones completed with `fill` (S1-96 P2, rule U). Past the page cache, no
+    /// record and no replay: a record holds whole rows only and would lose the present part of the
+    /// incomplete row.
+    pub(crate) fn rows_padded(
+        &mut self,
+        work: &mut Data,
+        fill: u8,
+        row: impl FnMut(u32, &[u8]) -> Flow,
+    ) -> Result<ifpdf_image::Notes, ifpdf_image::Error> {
+        self.opened.rows_padded(work, fill, row)
+    }
+
     /// The result of reading — into the page cache: a record read in full — into the cache record,
     /// the memory of the record — from `held` into the cache memory (the other record is
     /// discarded); the count read from the cache — into `Cache::replayed`.
@@ -332,6 +347,11 @@ impl<'d> Page<'d> {
         }
         for text in notes.standard {
             push(&mut self.notes.standard, text);
+        }
+        // S1-96 P2: kinds gs draws the same way, of every image route (own data, `/Mask`,
+        // `/SMask`, inline).
+        for text in notes.drawn {
+            push(&mut self.notes.drawn, text);
         }
     }
 
@@ -547,7 +567,10 @@ fn composed(
                 drawn?;
                 let after = dev.images.notes.repairs.len() + dev.images.notes.not_ready.len();
                 match mask {
-                    // A mask with kind G or R7+ — the image is not drawn (as `/Mask`).
+                    // A mask with kind G or R7+ — the image is not drawn (as `/Mask`). Short data
+                    // (E1, S1-96 P2, rule R on masks) is in `drawn`, not counted: the rows the
+                    // mask does not deliver stay at alpha 0 of the mask group, the image is not
+                    // painted under them, as gs.
                     Some(mask) if after > before => {
                         if let Some(compose) = dev.compose.as_mut() {
                             mask.release(&mut compose.work);
@@ -2268,8 +2291,10 @@ fn mask_rows(
         }
         Flow::Continue
     });
-    // A mask with kind G or R7+ (short or broken data) — the image is not drawn, rather than drawn
-    // partially (diff review of part 3, item 10).
+    // A mask with kind G or R7+ (broken data) — the image is not drawn, rather than drawn
+    // partially (diff review of part 3, item 10). Short data (E1, S1-96 P2, rule R on masks) is
+    // in `drawn`, not here: the rows the mask does not deliver keep their raster bits clear, the
+    // image is not painted under them, as gs.
     let skip = notes
         .as_ref()
         .map_or(true, |n| !n.repairs.is_empty() || !n.not_ready.is_empty());
@@ -2704,27 +2729,17 @@ fn draw_upscaled_mask(
         return Ok(());
     }
     let mut bits: Vec<u8> = Vec::new();
-    let notes = opened.rows(work, |_, row| {
+    // Short data (S1-96 P2, rule U, measures `s196_e1_edges`): gs uses the present part of the
+    // incomplete row (after the bytes before `endstream`, rule T) and takes every missing sample as
+    // 1; drawn so, the E1 kind in `drawn`.
+    let notes = opened.rows_padded(work, 0xFF, |_, row| {
         bits.extend_from_slice(row);
         Flow::Continue
     });
-    let mut notes = match notes {
+    let notes = match notes {
         Ok(notes) => notes,
         Err(error) => return refused(dev, error),
     };
-    // Short data (gs measurement for the diff review of part 3, item 10, `method/m_short.py`): gs
-    // is silent, takes a byte per /Length (M1) and pads the rows with ones — not repeated: R7+
-    // instead of G 'less data', the image is not drawn.
-    if (bits.len() as u64) < input {
-        notes
-            .repairs
-            .retain(|text| !text.starts_with("data is less than"));
-        dev.images.add(notes);
-        dev.images.not_ready(
-            "mask upscale with short data: gs is silent, reads a byte past /Length and pads with ones (measurement, M1); not repeated",
-        );
-        return Ok(());
-    }
     dev.images.add(notes);
     let scaled = ifpdf_image::upscale_mask(&bits, w, h, layout.row_bytes);
     drop(bits);

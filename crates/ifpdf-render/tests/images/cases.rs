@@ -1291,7 +1291,8 @@ pub fn table9() -> Vec<Case> {
     t.push(
         "E1",
         page("4×4", "4 0 0 4 0 0", &g8(4, 4), &e16[..10]),
-        Expect::Repair,
+        // Short data is drawn as gs draws it since S1-96 P2 (rule R).
+        Expect::Match,
     );
     let mut e2 = h("40 C0");
     e2.extend_from_slice(&[0x55; 30]);
@@ -1305,7 +1306,8 @@ pub fn table9() -> Vec<Case> {
             &format!("{} /Filter /FlateDecode", g8(4, 4)),
             &z[..z.len() - 8],
         ),
-        Expect::Repair,
+        // Short data is drawn as gs draws it since S1-96 P2 (rule R).
+        Expect::Match,
     );
     t.push(
         "E4",

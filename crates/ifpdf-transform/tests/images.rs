@@ -396,6 +396,44 @@ fn refused(label: &str, mut d: Document, plan: &Plan, code: &str, kind: &str) {
     assert_eq!(saved(&d), before, "{label}");
 }
 
+/// T5 (brief S1-96 P2): an unfiltered DeviceRGB 2 × 1 image of 5 bytes, LF before `endstream`;
+/// the render completes it with that LF (rule T, drawn as gs), the conversion still refuses it
+/// rather than re-encode the LF into the written file as a sample. Catches the image-site `drawn`
+/// check missing.
+#[test]
+fn s196_short_image_completed_before_endstream_is_refused() {
+    refused(
+        "5 of 6 bytes, LF before endstream",
+        one(
+            "/Width 2 /Height 1 /BitsPerComponent 8 /ColorSpace /DeviceRGB",
+            &[1, 2, 3, 4, 5],
+            vec![],
+        ),
+        &plan(),
+        code::NOT_READY,
+        "image data shorter than its size",
+    );
+}
+
+/// T5, rule I (diff review P2, finding 1): an unfiltered RGB inline image of W·H = 12 bytes whose
+/// first `EI` comes after 3; the render reads `abc EI defgh` as its data (rule I), the conversion
+/// refuses rather than re-encode those bytes, operator bytes included, as samples. Catches the
+/// `Image::past_ei` check missing.
+#[test]
+fn s196_inline_read_past_ei_is_refused() {
+    refused(
+        "inline read past EI",
+        doc(
+            "",
+            b"q 10 0 0 10 0 0 cm BI /W 2 /H 2 /CS /RGB /BPC 8 ID abc EI defgh Q 0 0 1 rg 20 0 4 4 re f",
+            vec![],
+        ),
+        &plan(),
+        code::NOT_READY,
+        "image data shorter than its size",
+    );
+}
+
 #[test]
 fn refusals() {
     let rgb = "/Width 1 /Height 1 /BitsPerComponent 8 /ColorSpace /DeviceRGB";

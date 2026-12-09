@@ -501,6 +501,84 @@ fn incomplete_last_row_is_not_given() {
     assert_eq!(out, raw[..10]);
 }
 
+/// The 12 × 6 pattern of `docs/tasks/S1-96/method/s196_e1_gen.py` (`value`, gray): 8 bits, or 16
+/// bits as the high byte `v` and the low byte `v ^ 0x5A`.
+fn s196_pattern(bits: usize) -> Vec<u8> {
+    let mut out = Vec::new();
+    for r in 0..6usize {
+        for c in 0..12usize {
+            let v = ((37 + 29 * r + 17 * c) % 256) as u8;
+            out.push(v);
+            if bits == 16 {
+                out.push(v ^ 0x5A);
+            }
+        }
+    }
+    out
+}
+
+/// Decoding through Flate with the predictor and the tail switch: the bytes and the warning codes.
+fn run_tail(data: &[u8], predictor: Predictor, tail: bool) -> (Vec<u8>, Vec<&'static str>) {
+    let mut out = Vec::new();
+    let mut work = Work::new(usize::MAX);
+    work.set_tail(tail);
+    let warnings = decode_predicted(
+        &zlib(data),
+        &[Filter::Flate],
+        &[Params::default()],
+        Some(predictor),
+        LARGE,
+        &mut work,
+        |block| out.extend_from_slice(block),
+    )
+    .unwrap();
+    (out, warnings.iter().map(|warning| warning.code).collect())
+}
+
+/// T1 (brief S1-96 P2, rule P): the predictor rows of a stream that ends inside a row. With the
+/// switch on, the tail is passed decoded over its own bytes (Paeth: the left, up and up-left
+/// neighbours; TIFF 16: two-byte samples, an odd byte dropped) with one `pdf.gs_repair`; with the
+/// switch off, it is dropped without a warning. Encoding a padded row and cutting the encoded bytes
+/// equals encoding the partial row over its own bytes (each byte depends on bytes before it only).
+#[test]
+fn incomplete_last_predictor_row_is_passed_with_the_switch() {
+    let raw = s196_pattern(8);
+    let mut padded = raw.clone();
+    padded.resize(80, 0);
+    // 7 whole rows of 10 bytes and 2 bytes.
+    let png = png_encode(&padded, 1, 10, &[4]);
+    let png = &png[..7 * 11 + 1 + 2];
+    let tiff = tiff_encode(&padded, 1, 8, 10);
+    let tiff = &tiff[..72];
+    for (name, data, predictor) in [
+        ("PNG Paeth", png, pred(15, 1, 8, 10)),
+        ("TIFF 8", tiff, pred(2, 1, 8, 10)),
+    ] {
+        assert_eq!(
+            run_tail(data, predictor, true),
+            (raw.clone(), vec!["pdf.gs_repair"]),
+            "{name}"
+        );
+        assert_eq!(
+            run_tail(data, predictor, false),
+            (raw[..70].to_vec(), vec![]),
+            "{name}, switch off"
+        );
+    }
+    // 16 bits, rows of 10 samples: 7 whole rows and 2 samples (4 bytes).
+    let raw = s196_pattern(16);
+    let mut padded = raw.clone();
+    padded.resize(160, 0);
+    let tiff = tiff_encode(&padded, 1, 16, 10);
+    let p = pred(2, 1, 16, 10);
+    assert_eq!(
+        run_tail(&tiff[..144], p, true),
+        (raw.clone(), vec!["pdf.gs_repair"])
+    );
+    let (out, _) = run_tail(&tiff[..143], p, true);
+    assert_eq!(out, raw[..142]);
+}
+
 #[test]
 fn predictor_parameters_are_checked_at_creation() {
     for (p, c, b, w) in [

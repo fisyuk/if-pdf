@@ -305,7 +305,7 @@ fn samples(
         return refused(target, e).map(Err);
     }
     let notes = match notes {
-        Ok(n) => n,
+        Ok(n) => n.undrawn(),
         Err(e) => return refused(target, e).map(Err),
     };
     if !notes.repairs.is_empty() || !notes.not_ready.is_empty() {
@@ -829,6 +829,15 @@ fn inline_images(
         else {
             continue;
         };
+        // S1-96: data read past the first `EI` (rule I) is drawn as gs draws it but never written
+        // back; the image keeps its former reason, as one whose E1 `undrawn()` returns.
+        if image.past_ei {
+            kept.insert(
+                *target,
+                Reason::Damaged("inline image without a filter: W·H bytes taken past EI".into()),
+            );
+            continue;
+        }
         let src = InlineSrc {
             dict: dict.clone(),
             before: data.len() as u64,

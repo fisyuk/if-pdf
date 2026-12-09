@@ -66,15 +66,28 @@ impl Default for Params {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Work {
     left: usize,
+    /// Pass the incomplete last predictor row (brief S1-96 P2, rule P); off in [`Work::new`].
+    tail: bool,
 }
 
 impl Work {
     pub fn new(limit: usize) -> Self {
-        Self { left: limit }
+        Self {
+            left: limit,
+            tail: false,
+        }
     }
 
     pub fn left(&self) -> usize {
         self.left
+    }
+
+    /// The switch of the incomplete last predictor row (brief S1-96 P2, rule P): on, a Flate or
+    /// LZW predictor passes the bytes of a last row that ends inside the row, decoded over its own
+    /// bytes, with the warning `pdf.gs_repair`; off (the default), the row is dropped. Measured for
+    /// image data with `/Colors 1`: its caller is the image reader only.
+    pub fn set_tail(&mut self, on: bool) {
+        self.tail = on;
     }
 }
 
@@ -97,7 +110,8 @@ pub fn decode(
 
 /// The same with a predictor on the output of the last filter (Flate or LZW; brief S1-17, R4): rows
 /// go to `append` as decompression proceeds, a row error comes after the rows already delivered. A
-/// row longer than `budget` is a failure before allocation.
+/// row longer than `budget` is a failure before allocation. An incomplete last row is passed only
+/// with the switch of [`Work::set_tail`] on.
 pub fn decode_predicted(
     data: &[u8],
     filters: &[Filter],
@@ -150,8 +164,13 @@ pub fn decode_predicted(
         })?);
         Ok(produced)
     })?;
-    if let Some(error) = unpredict.and_then(|u| u.error) {
-        return Err(error);
+    if let Some(mut unpredict) = unpredict {
+        if let Some(error) = unpredict.error.take() {
+            return Err(error);
+        }
+        if work.tail {
+            warnings.extend(unpredict.tail(&mut append)?);
+        }
     }
     Ok(warnings)
 }

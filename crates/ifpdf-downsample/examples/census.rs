@@ -457,6 +457,7 @@ fn describe(doc: &Document, key: &Key, seen: &Seen, c: &mut Counts) -> Option<&'
     }
     match opened.rows(&mut work, |_, _| Flow::Continue) {
         Ok(notes) => {
+            let notes = notes.undrawn();
             if !notes.repairs.is_empty() {
                 bump(c, "damaged_repairs", 1);
             }

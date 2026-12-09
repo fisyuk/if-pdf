@@ -5,9 +5,13 @@
 //! - TIFF 2: a difference by components modulo 2^BPC (1, 2, 4, 8, 16; for 16 the high byte first).
 //! - PNG 10–15: a row opens with a tag byte 0–4, it decides the filter, not the number
 //!   `/Predictor`; a tag of 5 or more is an error after the rows already passed.
-//! - An incomplete last row is not passed.
+//! - An incomplete last row is not passed, unless the switch of [`super::Work::set_tail`] is on
+//!   (brief S1-96 P2, rule P, measured against gs 10.08 for image data with `/Colors 1`): then its
+//!   bytes are passed, decoded over the bytes present (PNG: byte by byte with the row's tag and the
+//!   usual neighbours; TIFF: the whole samples of the bytes present), with the warning
+//!   `pdf.gs_repair`. A tail of the PNG tag alone passes nothing.
 
-use crate::error::{Error, limit, malformed};
+use crate::error::{Error, Warning, limit, malformed};
 
 /// Predictor kind.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -120,9 +124,9 @@ impl Unpredict {
             if self.filled == self.row.len() {
                 self.filled = 0;
                 match self.predictor.kind {
-                    PredictorKind::Tiff => self.tiff(),
+                    PredictorKind::Tiff => self.tiff(usize::MAX),
                     PredictorKind::Png => {
-                        if let Err(error) = self.png() {
+                        if let Err(error) = self.png(self.current.len()) {
                             self.error = Some(error);
                             return;
                         }
@@ -133,15 +137,58 @@ impl Unpredict {
         }
     }
 
-    /// TIFF 2: the row is restored in `previous`.
-    fn tiff(&mut self) {
+    /// The incomplete last row, at the end of the input (the switch of [`super::Work::set_tail`]):
+    /// its decoded bytes go to `append` and the answer is the warning `pdf.gs_repair`; nothing
+    /// present (or the PNG tag alone, or one byte of a 16-bit TIFF sample) passes nothing. A PNG
+    /// tag of 5 or more is the error it is for a whole row.
+    pub(super) fn tail(
+        &mut self,
+        append: &mut impl FnMut(&[u8]),
+    ) -> Result<Option<Warning>, Error> {
+        let filled = std::mem::take(&mut self.filled);
+        let bytes = match self.predictor.kind {
+            PredictorKind::Png => {
+                let bytes = filled.saturating_sub(1);
+                if bytes == 0 {
+                    return Ok(None);
+                }
+                self.png(bytes)?;
+                bytes
+            }
+            PredictorKind::Tiff => {
+                let bytes = if self.predictor.bits == 16 {
+                    filled - filled % 2
+                } else {
+                    filled
+                };
+                if bytes == 0 {
+                    return Ok(None);
+                }
+                let samples = bytes * 8 / self.predictor.bits as usize;
+                self.tiff(samples);
+                bytes
+            }
+        };
+        append(self.previous.get(..bytes).unwrap_or_default());
+        Ok(Some(Warning::new(
+            "pdf.gs_repair",
+            format!(
+                "incomplete last predictor row: {bytes} of {} bytes passed, as Ghostscript does",
+                self.previous.len()
+            ),
+        )))
+    }
+
+    /// TIFF 2: the first `samples` samples of the row are restored in `previous` (a whole row: all
+    /// of them).
+    fn tiff(&mut self, samples: usize) {
         let p = self.predictor;
         let row = &self.row;
         let out = &mut self.previous;
         let colors = p.colors as usize;
         match p.bits {
             8 => {
-                for i in 0..out.len() {
+                for i in 0..samples.min(out.len()) {
                     let left = if i >= colors {
                         out.get(i - colors).copied().unwrap_or(0)
                     } else {
@@ -153,8 +200,7 @@ impl Unpredict {
                 }
             }
             16 => {
-                let samples = out.len() / 2;
-                for s in 0..samples {
+                for s in 0..samples.min(out.len() / 2) {
                     let cur = read16(row, s);
                     let left = if s >= colors {
                         read16(out, s - colors)
@@ -165,7 +211,7 @@ impl Unpredict {
                 }
             }
             bits => {
-                let samples = colors * p.columns as usize;
+                let samples = samples.min(colors * p.columns as usize);
                 let mask = (1u32 << bits) - 1;
                 out.fill(0);
                 for s in 0..samples {
@@ -181,9 +227,10 @@ impl Unpredict {
         }
     }
 
-    /// PNG: the row tag decides the filter (RFC 2083, §6). The new row is written to `current` by
-    /// the previous `previous`, then they are swapped.
-    fn png(&mut self) -> Result<(), Error> {
+    /// PNG: the row tag decides the filter (RFC 2083, §6). The first `bytes` bytes of the new row
+    /// (a whole row: all of them) are written to `current` by the previous `previous`, then they
+    /// are swapped.
+    fn png(&mut self, bytes: usize) -> Result<(), Error> {
         let bpp = self.predictor.pixel_bytes();
         let (tag, data) = self
             .row
@@ -191,7 +238,7 @@ impl Unpredict {
             .ok_or_else(|| malformed("empty PNG predictor row"))?;
         let up = &self.previous;
         let out = &mut self.current;
-        for i in 0..out.len() {
+        for i in 0..bytes.min(out.len()) {
             let x = at(data, i);
             let b = at(up, i);
             let (a, c) = if i >= bpp {

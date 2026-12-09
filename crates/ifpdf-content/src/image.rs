@@ -70,6 +70,11 @@ pub struct Image {
     /// Device space: the default `/Decode` is that of it, [0 1] (Table 90), not by the `/Range` of
     /// the ICCBased replacement (brief S1-34, R10).
     pub declared_device: Option<ColorSpace>,
+    /// Rule I (brief S1-96 P2): the data of an unfiltered inline image whose first `EI` comes
+    /// before its W·H bytes, read past that `EI` as Ghostscript draws it (`content::past_ei`). A
+    /// reader that writes the data back (conversion, downsampling) keeps such an image as before:
+    /// its own data is shorter than its size.
+    pub past_ei: bool,
 }
 
 /// Whether gs draws an image with the dictionary kind: by the measurement M8, gs finds some kinds

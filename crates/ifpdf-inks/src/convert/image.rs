@@ -665,7 +665,8 @@ impl Converter<'_> {
                 data.extend_from_slice(row);
                 ifpdf_content::Flow::Continue
             })
-            .map_err(failed)?;
+            .map_err(failed)?
+            .undrawn();
         if let Some(text) = notes.not_ready.first() {
             return Err(refuse(&format!("DCT: {text}")));
         }

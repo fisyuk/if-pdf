@@ -7,7 +7,7 @@ use ifpdf_model::{Annotation, Appearance, Category, Error, Name, ObjId, Object, 
 
 use crate::census::Feature;
 use crate::color::{Color, ColorSpace, PatternRef, Src};
-use crate::content::{Content, InlineEnd, inline_end};
+use crate::content::{Content, InlineEnd, inline_end, past_ei};
 use crate::events::{Caller, PaintKind, StreamRef};
 use crate::font::{Font, Refusal};
 use crate::image::{DictKeys, DictNote, Image, Masks, Shape, Skip, check_dict};
@@ -3528,6 +3528,7 @@ impl<'i, 'd> Run<'i, 'd> {
             default_rgb: None,
             default_cmyk: None,
             declared_device: None,
+            past_ei: false,
         }))
     }
 
@@ -5380,8 +5381,24 @@ pub(crate) fn inline_image(
         _ => None,
     };
     let end = inline_end(bytes, data_start, expected);
+    // Rule I: the shared end of `content::past_ei`, the edit scanner resumes at the same place.
+    let read_past = past_ei(
+        content,
+        bi,
+        data_start,
+        expected,
+        end,
+        inline_get(&dict, b"L", b"Length").is_some(),
+    );
     let (data_end, next) = match end {
         InlineEnd::Found { data_end, next } => (data_end, next),
+        InlineEnd::Mismatch { .. } if let Some(whole) = read_past => {
+            run.drawn_repair(
+                "inline image without a filter: W·H bytes taken past EI, as Ghostscript does",
+                bi,
+            );
+            (whole, whole)
+        }
         InlineEnd::Mismatch { next, .. } => {
             if let Some(frame) = run.frame_mut() {
                 frame.pos = next;
@@ -5459,6 +5476,7 @@ pub(crate) fn inline_image(
         default_rgb: None,
         default_cmyk: None,
         declared_device: None,
+        past_ei: read_past.is_some(),
     };
     if !run.visible() {
         run.content("inline image in hidden content (class A): not drawn", bi);

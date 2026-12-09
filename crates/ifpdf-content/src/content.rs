@@ -188,6 +188,39 @@ pub(crate) fn inline_end(bytes: &[u8], data_start: usize, expected: Option<u128>
     }
 }
 
+/// Where an unfiltered inline image whose first `EI` comes before its W·H bytes ends (rule I, brief
+/// S1-96 P2, measures `s196_e1_tail`), as Ghostscript reads it: the data is the W·H bytes from
+/// `data_start` past that `EI`, or up to the end of the stream if fewer, and the content goes on
+/// right after them (no `EI` can follow there: `inline_end` would have found it). `None` keeps the
+/// refusal: an end other than `Mismatch`, a filter or an unknown length (`expected` is `None`), a
+/// first `EI` at or after the W·H bytes ("longer"), a `/L` or `/Length` key (`length_key`, PDF 2.0,
+/// not measured), or W·H bytes that cross a boundary of the `/Contents` parts. The interpreter
+/// (`ops.rs`) and the edit scanner (`edit/scan.rs`) both resume here, so an edit never reads image
+/// bytes as operators.
+pub(crate) fn past_ei(
+    content: &Content,
+    bi: usize,
+    data_start: usize,
+    expected: Option<u128>,
+    end: InlineEnd,
+    length_key: bool,
+) -> Option<usize> {
+    let InlineEnd::Mismatch { data_end, .. } = end else {
+        return None;
+    };
+    if length_key {
+        return None;
+    }
+    let whole = usize::try_from(expected?)
+        .ok()
+        .and_then(|length| data_start.checked_add(length))?;
+    if data_end >= whole {
+        return None;
+    }
+    let whole = whole.min(content.bytes.len());
+    (!content.crosses(bi, whole)).then_some(whole)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

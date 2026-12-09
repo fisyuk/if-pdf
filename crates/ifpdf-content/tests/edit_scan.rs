@@ -249,6 +249,31 @@ fn inline_length_matches_the_interpreter() {
     }
 }
 
+/// Rule I (brief S1-96 P2): an unfiltered inline image whose first `EI` comes before its W·H
+/// bytes (12 here) is read past that `EI`; the scanner resumes where the interpreter resumes, so
+/// the name and the operator inside the image bytes are neither a resource use nor an operator for
+/// either, and the operator after them is unknown to both.
+#[test]
+fn inline_read_past_ei_resumes_with_the_interpreter() {
+    let content = b"BI /W 2 /H 1 /CS /RGB /BPC 16 ID a EI /A gs y z";
+    let page = Page::new(content, b"<< >>");
+    let scan = scanned(&page);
+    let (outcome, _) = run(&page.bytes());
+    let said = |text: &str| {
+        outcome
+            .warnings
+            .iter()
+            .chain(&outcome.repairs)
+            .any(|warning| warning.text.contains(text))
+    };
+    assert!(said("W·H bytes taken past EI"));
+    assert!(said("unknown operator z") && !said("unknown operator y"));
+    assert!(names(&scan).is_empty(), "{:?}", names(&scan));
+    let at = content.len() as u64 - 1;
+    let unknown: Vec<u64> = scan.unknown.iter().map(|span| span.from.offset).collect();
+    assert_eq!(unknown, [at]);
+}
+
 /// The end of a stream in a comment without a line end (§7.2.3): `Scan::comment`; a comment closed
 /// by a line end and a `%` in a string do not. For a page, by the last part (the parts are joined
 /// by LF).

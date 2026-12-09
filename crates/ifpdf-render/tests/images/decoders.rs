@@ -737,12 +737,12 @@ pub fn all() -> Vec<Case> {
     ));
     // Expectations by the own rules of `ifpdf-image` (M4, M5, M6, K16–K21): G — the 'draft' is
     // compared with gs; R7+ — not drawn. `colr` 16 without `/ColorSpace` — R11.
+    // The CCITT cases K21 and M6 `columns_lt_width` (output shorter than the image, E1) are drawn
+    // as gs draws them since S1-96 P2 (rule R): matched.
     const REPAIR: &[&str] = &[
         "Д-ccitt-K16-",
         "Д-ccitt-K18-",
         "Д-ccitt-K20-",
-        "Д-ccitt-K21-",
-        "Д-ccitt-M6.columns_lt_width-",
         "Д-ccitt-M6.align_k_neg-",
         "Д-ccitt-M6.damaged0-",
         "Д-ccitt-M6.damaged3_no_eol_flag-",
