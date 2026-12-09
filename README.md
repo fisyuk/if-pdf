@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/brand/lockup/lockup-dark.svg">
+  <img src="docs/brand/lockup/lockup.svg" alt="ifPDF" width="270" height="74">
+</picture>
+
 # ifPDF Engine
 
 ifPDF Engine (`ifpdf`) is an open prepress engine for PDF, written in Rust. It is
@@ -101,3 +106,5 @@ Ghostscript is a trademark of Artifex Software, Inc.; ifPDF Engine is not affili
 ## License
 
 Apache License 2.0; see `LICENSE` and `NOTICE`. Bundled third-party code (C libraries under `crates/*/vendor/`, fonts, ICC profiles and other data) and the Rust crates built into the program keep their own licenses: see [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md).
+
+The logo files in `docs/brand/` are not under the Apache License 2.0: they are © 2026 Fisyuk Ilya, all rights reserved, and may be used unchanged to refer to ifPDF.

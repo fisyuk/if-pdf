@@ -36,7 +36,7 @@ fn rows() -> BTreeMap<String, Vec<Row>> {
             .split('|')
             .map(str::trim)
             .collect();
-        if cells[0] == "Пункт" || cells[0] == "Ч." {
+        if cells[0] == "Clause" || cells[0] == "Part" {
             continue;
         }
         let of = if section == 4 {
@@ -45,7 +45,7 @@ fn rows() -> BTreeMap<String, Vec<Row>> {
             String::new()
         };
         let (rule, decision, landing) = (cells[3], cells[5], cells[6]);
-        if landing == "оч." {
+        if landing == "queued" {
             continue;
         }
         for id in rule.split('`').filter(|part| part.starts_with("pdfx.")) {
@@ -53,8 +53,8 @@ fn rows() -> BTreeMap<String, Vec<Row>> {
                 section,
                 of: of.clone(),
                 landing: landing.to_string(),
-                not_checked: decision.starts_with("не проверяем"),
-                not_applied: decision.starts_with("не применяем"),
+                not_checked: decision.starts_with("not checked"),
+                not_applied: decision.starts_with("not applied"),
             });
         }
     }
