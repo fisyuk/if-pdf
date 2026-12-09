@@ -565,8 +565,6 @@ code, pre, kbd { font-family: var(--mono); font-size: 0.875em; }
 <p class="lede">ifPDF Engine reads, renders to separations, inspects and writes PDF for
 print. It works on native PDF, with no intermediate format, and changes only what you ask
 it to change.</p>
-<p>A Ghostscript command line that processes PDF keeps working with <code>ifpdf</code> in
-place of <code>gs</code>, within what the engine does.</p>
 <div class="actions">
 <a class="button" href="#download"><svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M10 3v10M5.5 8.5 10 13l4.5-4.5M4 17h12"/></svg>Download 0.2.0</a>
 <a class="button quiet" href="https://github.com/fisyuk/if-pdf">Source on GitHub</a>
@@ -670,13 +668,7 @@ their bytes and object numbers.</p>
 </li>
 <li>
 <h3>Standards first</h3>
-<p>ISO 32000-2, ICC.1 v4 / ISO 15076-1 and PDF/X (ISO 15930) set the behaviour. Where
-Ghostscript departs from them, the engine follows the standard and says so in a warning.</p>
-</li>
-<li>
-<h3>Measured against Ghostscript</h3>
-<p>The test suite renders pages with the engine and with Ghostscript 10.08.0 and compares
-the plates.</p>
+<p>ISO 32000-2, ICC.1 v4 / ISO 15076-1 and PDF/X (ISO 15930) set the behaviour.</p>
 </li>
 <li>
 <h3>Same input, same bytes</h3>
@@ -757,7 +749,7 @@ for version 0.2.0, on GitHub.</p>
 </div>
 <ul class="docs">
 <li><a href="https://github.com/fisyuk/if-pdf/blob/v0.2.0/docs/guide/cli.md"><strong>Command line</strong><span>The two ways in, examples, how switches are treated, exit codes and messages.</span></a></li>
-<li><a href="https://github.com/fisyuk/if-pdf/blob/v0.2.0/docs/guide/compatibility.md"><strong>Ghostscript compatibility</strong><span>What is checked against Ghostscript and where the engine differs.</span></a></li>
+<li><a href="https://github.com/fisyuk/if-pdf/blob/v0.2.0/docs/guide/compatibility.md"><strong>Compatibility</strong><span>Which command-line switches work and where the output may differ.</span></a></li>
 <li><a href="https://github.com/fisyuk/if-pdf/blob/v0.2.0/docs/guide/output.md"><strong>Output files and determinism</strong><span>What each device writes, file names, and when the output is the same bytes.</span></a></li>
 <li><a href="https://github.com/fisyuk/if-pdf/blob/v0.2.0/docs/guide/codes.md"><strong>Diagnostic codes</strong><span>Every error and warning code, when it is raised and what to do.</span></a></li>
 <li><a href="https://github.com/fisyuk/if-pdf/blob/v0.2.0/docs/guide/embedding.md"><strong>Using the engine as a library</strong><span>Depending on the crates and the entry function of each task.</span></a></li>
