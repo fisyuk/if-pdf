@@ -40,6 +40,8 @@ pub(super) fn run(plan: &Plan, opened: &mut [Opened], report: &mut Report) -> Re
             sources: Arc::new(ifpdf_color::Profiles::new(gray, rgb, cmyk, output)),
             ..paint.clone()
         });
+        // The step edits a document that is only drawn (S1-102 P2, D3).
+        doc.edits_for_drawing();
         let done = ifpdf_transform::run(doc, &step, &Limits::default())
             .map_err(|e| pdfwrite::transform_error(&e, &o.label))?;
         let mut lines = pdfwrite::Steps::default();

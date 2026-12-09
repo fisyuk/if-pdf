@@ -26,7 +26,8 @@ FreeType) and compiles them from source.
 cargo install --locked ifpdf
 ```
 
-`--locked` builds with the dependency versions recorded in the package. Ready-made archives for
+The build uses the dependency versions recorded in the package; with `--locked` cargo stops
+instead of changing them. Ready-made archives for
 macOS, Linux and Windows are on the [Releases](https://github.com/fisyuk/if-pdf/releases) page.
 
 ## First commands

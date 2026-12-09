@@ -5,7 +5,8 @@ mod common;
 
 use common::{MARK, build, objects, stream};
 use ifpdf_model::{
-    Appearance, BoxKind, Bytes, Category, Document, Limits, ObjId, Object, Resources, Warning,
+    Appearance, BoxKind, Bytes, Category, Document, ErrorKind, Limits, ObjId, Object, Put, Repair,
+    Resources, SaveOptions, Transfer, Warning,
 };
 
 /// The object the `missing` document refers to: a free entry.
@@ -926,5 +927,311 @@ fn base_state_policy_and_usage_missing() {
         seen(layered("", usage, &single), 8),
         (value, sorted(codes)),
         "OCMD /OCGs 7 0 R, /PrintState missing"
+    );
+}
+
+/// S1-102 P2, M1: a document for drawing and reporting, with the gs reading.
+fn open_gs(bytes: Vec<u8>) -> Result<Document, ifpdf_model::Error> {
+    Document::open_gs_reading(Bytes::from(bytes), &Limits::default(), Repair::off())
+}
+
+/// The texts of the warnings with the code `code`.
+fn texts<'a>(warnings: &'a [Warning], code: &str) -> Vec<&'a str> {
+    warnings
+        .iter()
+        .filter(|warning| warning.code == code)
+        .map(|warning| warning.text.as_str())
+        .collect()
+}
+
+/// How many `pdf.gs_repair`, `pdf.missing_object` and `pdf.by_standard` notes `warnings` hold.
+fn item_notes(warnings: &[Warning]) -> [usize; 3] {
+    ["pdf.gs_repair", "pdf.missing_object", "pdf.by_standard"]
+        .map(|code| texts(warnings, code).len())
+}
+
+/// Annotations 5 and 13 (a link each) on the page with `/Annots {annots}`; 9 is a free entry of
+/// generation 1, 12 a free entry of generation 0.
+fn annots_doc(annots: &str) -> Vec<u8> {
+    let link = "<< /Type /Annot /Subtype /Link /Rect [0 0 10 10] >>";
+    doc(
+        "",
+        "",
+        &format!("/Resources << >> /Annots {annots}"),
+        &[(5, link), (13, link)],
+    )
+}
+
+/// The print entry of `/AS` for the OCG 7.
+const ENTRY: &str = "<< /Event /Print /OCGs [7 0 R] /Category [/Print] >>";
+
+/// An OCG 7 that is ON by `/D` and OFF when the print entry of `/AS` applies.
+fn as_doc(d: &str) -> Vec<u8> {
+    let ocg = "<< /Type /OCG /Name (L) /Usage << /Print << /PrintState /OFF >> >> >>";
+    layered(d, ocg, &[])
+}
+
+/// A page 3 with `/Contents {contents}` over the streams 4 and 5; 9 is a free entry.
+fn contents_doc(contents: &str) -> Vec<u8> {
+    let mut list = objects(&[
+        (1, "<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, "<< /Type /Pages /Count 1 /Kids [3 0 R] >>"),
+        (
+            3,
+            &format!(
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Contents {contents} >>"
+            ),
+        ),
+    ]);
+    list.push((4, stream("", MARK)));
+    list.push((5, stream("", MARK)));
+    build("1.7", &list, "", &[FREE])
+}
+
+/// The page tree shapes of the measure `s1102_p2_kids`: the root 2 with the keys `root`, the pages
+/// 3, 10 and 13, and the node 11 with the keys `node` if any; 9 is a free entry.
+fn tree_doc(root: &str, node: Option<&str>) -> Vec<u8> {
+    let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R >>";
+    let mut list = objects(&[
+        (1, "<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, &format!("<< /Type /Pages {root} >>")),
+        (3, page),
+        (10, page),
+        (13, page),
+    ]);
+    if let Some(node) = node {
+        list.push((11, format!("<< /Type /Pages /Parent 2 0 R {node} >>")));
+    }
+    list.push((4, stream("", MARK)));
+    build("1.7", &list, "", &[FREE])
+}
+
+/// The object numbers of the pages in order, or the refusal text of the open.
+fn pages_of(bytes: Vec<u8>) -> Result<(Vec<u32>, Vec<Warning>), String> {
+    let doc = open_gs(bytes).map_err(|error| error.message)?;
+    let numbers: Vec<u32> = (1..=doc.page_count())
+        .map(|number| {
+            let page = doc.page(number).expect("a page").expect("the page reads");
+            page.id().expect("an indirect page").num
+        })
+        .collect();
+    Ok((numbers, doc.warnings().to_vec()))
+}
+
+/// S1-102 P2, M1: under the gs reading a null item of `/Annots`, `/AS`, `/OutputIntents`,
+/// `/Contents` and `/Kids` (a direct null, a reference to a free entry, to a number outside the
+/// table or to a number in use with another generation) is read by the rule of its array, with at
+/// most one note of each code per array read; the shapes gs loses content on stay refusals that
+/// name their kind; the default reading keeps its texts; a document with the gs reading refuses
+/// edits and transfers.
+#[test]
+fn null_items_under_the_gs_reading() {
+    // /Annots: skipped wherever they stand, one note per code for four null items.
+    let doc = open_gs(annots_doc("[null 5 0 R null 9 0 R 12 0 R 13 0 R]")).expect("opens");
+    let read = first(&doc).annotations().expect("annotations");
+    assert_eq!(read.value.len(), 2);
+    assert_eq!(item_notes(&read.warnings), [1, 1, 0], "{:?}", read.warnings);
+    let repair = texts(&read.warnings, "pdf.gs_repair")[0];
+    assert!(
+        repair.contains("4 null items skipped, the first at index 0"),
+        "{repair}"
+    );
+    let missing = texts(&read.warnings, "pdf.missing_object")[0];
+    assert!(
+        missing.contains("missing object 9 0") && missing.contains("1 more item"),
+        "{missing}"
+    );
+    // Another generation: null by the standard, not as gs.
+    let doc = open_gs(annots_doc("[5 0 R 13 1 R]")).expect("opens");
+    let read = first(&doc).annotations().expect("annotations");
+    assert_eq!(read.value.len(), 1);
+    assert_eq!(item_notes(&read.warnings), [0, 1, 1], "{:?}", read.warnings);
+
+    // /AS: the later entry applies; `pdf.by_standard` only for a number outside the table that
+    // stands before an entry, where gs applies no later entry.
+    let seen = |d: String| {
+        let doc = open_gs(as_doc(&d)).expect("opens");
+        let out = group_seen(&doc, 7);
+        (out.value.clone(), item_notes(&out.warnings))
+    };
+    let (applied, _) = seen(format!("/AS [{ENTRY}]"));
+    let (idle, _) = seen(String::new());
+    assert_ne!(applied, idle);
+    for (items, notes) in [
+        (format!("null {ENTRY}"), [1, 0, 0]),
+        (format!("9 0 R {ENTRY}"), [1, 1, 0]),
+        (format!("500 0 R {ENTRY}"), [0, 1, 1]),
+        (format!("{ENTRY} 500 0 R"), [1, 1, 0]),
+    ] {
+        let (value, found) = seen(format!("/AS [{items}]"));
+        assert_eq!(value, applied, "{items}");
+        assert_eq!(found, notes, "{items}");
+    }
+
+    // /OutputIntents: the null item gives no intent and one note.
+    let one = "<< /Type /OutputIntent /S /GTS_PDFX /OutputConditionIdentifier (X) >>";
+    let catalog = format!("/OutputIntents [null {one}]");
+    let doc = open_gs(self::doc(&catalog, "", "/Resources << >>", &[])).expect("opens");
+    let read = doc.output_intents().expect("output intents");
+    assert_eq!(read.value.len(), 1);
+    assert_eq!(item_notes(&read.warnings), [1, 0, 0], "{:?}", read.warnings);
+
+    // /Contents: null items are skipped only when no stream follows them in the array.
+    let contents = |items: &str| {
+        let doc = open_gs(contents_doc(items)).expect("opens");
+        first(&doc)
+            .contents()
+            .map(|read| {
+                let ids: Vec<u32> = read
+                    .value
+                    .iter()
+                    .filter_map(|s| s.id())
+                    .map(|id| id.num)
+                    .collect();
+                (ids, item_notes(&read.warnings))
+            })
+            .map_err(|error| error.message)
+    };
+    assert_eq!(contents("[4 0 R null null]"), Ok((vec![4], [1, 0, 0])));
+    assert_eq!(contents("[null]"), Ok((vec![], [1, 0, 0])));
+    assert_eq!(
+        contents("[null 4 0 R]"),
+        Err(String::from(
+            "/Contents item 0 is a null item (null) and a stream follows it: not supported"
+        ))
+    );
+    assert_eq!(
+        contents("[4 0 R 9 0 R 5 0 R]"),
+        Err(String::from(
+            "/Contents item 1 is a null item (a reference to a missing object 9 0) and a stream \
+             follows it: not supported"
+        ))
+    );
+
+    // /Kids: the trees where the `/Kids` order and the gs numbering by `/Count` give the same
+    // pages under the same numbers.
+    let node = Some("/Kids [3 0 R null] /Count 1");
+    let hole = Some("/Kids [3 0 R null] /Count 2");
+    for (name, root, node, pages) in [
+        ("kids_m_last", "/Kids [3 0 R 9 0 R] /Count 2", None, vec![3]),
+        (
+            "kids_n_last_c1",
+            "/Kids [3 0 R null] /Count 1",
+            None,
+            vec![3],
+        ),
+        (
+            "kids_nest_last_c",
+            "/Kids [11 0 R 10 0 R] /Count 2",
+            node,
+            vec![3, 10],
+        ),
+        (
+            "kids_nest_end",
+            "/Kids [10 0 R 11 0 R] /Count 3",
+            hole,
+            vec![10, 3],
+        ),
+    ] {
+        let (found, warnings) = pages_of(tree_doc(root, node)).expect(name);
+        assert_eq!(found, pages, "{name}");
+        assert_eq!(item_notes(&warnings)[0], 1, "{name}: {warnings:?}");
+    }
+    let (found, warnings) =
+        pages_of(tree_doc("/Kids [3 0 R 10 1 R] /Count 2", None)).expect("kids_g_last");
+    assert_eq!(found, vec![3]);
+    assert_eq!(item_notes(&warnings), [0, 1, 1], "{warnings:?}");
+    let after_hole = "page tree: a page follows a node whose /Count counts a skipped /Kids item: \
+                      gs gives it another page number or does not draw it; not supported";
+    for (name, root, node, refusal) in [
+        (
+            "kids_n_mid",
+            "/Kids [3 0 R null 10 0 R] /Count 3",
+            None,
+            "/Kids item 1 is a null item (null) and an item follows it: not supported",
+        ),
+        (
+            "kids_nest_last",
+            "/Kids [11 0 R 10 0 R] /Count 3",
+            hole,
+            after_hole,
+        ),
+        (
+            "kids_nest_last_r2",
+            "/Kids [11 0 R 10 0 R] /Count 2",
+            hole,
+            after_hole,
+        ),
+        (
+            "a node with a skipped item twice",
+            "/Kids [11 0 R 11 0 R] /Count 2",
+            node,
+            "page tree: node 11 0 with a skipped /Kids item stands in the tree more than once: \
+             not supported",
+        ),
+        (
+            "null items in two nodes",
+            "/Kids [11 0 R null] /Count 1",
+            node,
+            "page tree: null /Kids items in more than one node (11 0 and 2 0): not supported",
+        ),
+        (
+            "kids_n_only",
+            "/Kids [null] /Count 1",
+            None,
+            "no pages in the page tree",
+        ),
+    ] {
+        let found = pages_of(tree_doc(root, node)).map(|(pages, _)| pages);
+        assert_eq!(found, Err(String::from(refusal)), "{name}");
+    }
+
+    // The default reading keeps its texts.
+    let out = group_seen(&open(as_doc(&format!("/AS [null {ENTRY}]"))), 7);
+    assert_eq!(
+        out.value,
+        format!("{:?}", "refusal: /AS item is not a dictionary: null")
+    );
+    let default = open(self::doc(&catalog, "", "/Resources << >>", &[]));
+    let refusal = default.output_intents().expect_err("a refusal").message;
+    assert_eq!(refusal, "/OutputIntents item is not a dictionary: null");
+
+    // A document with the gs reading is for drawing and reporting: three write paths, three
+    // guards.
+    let guard = "the document is opened with the gs reading, for drawing and reporting: edits \
+                 and transfers are not supported";
+    let refused = |error: ifpdf_model::Error| {
+        assert_eq!(error.kind, ErrorKind::Unsupported);
+        assert_eq!(error.message, guard);
+    };
+    let control = || annots_doc("[5 0 R 13 0 R]");
+    let mut doc = open_gs(control()).expect("opens");
+    refused(
+        doc.batch(|batch| batch.add(Put::Object(Object::Null)))
+            .expect_err("batch"),
+    );
+    // Two pages: the removal of one passes the argument checks and reaches `edit_pages`.
+    let mut two = open_gs(tree_doc("/Kids [3 0 R 10 0 R] /Count 2", None)).expect("opens");
+    refused(two.remove_pages(&[1]).expect_err("edit_pages"));
+    let mut target = open(control());
+    refused(
+        Transfer::new(&doc)
+            .pages(&mut target, &[1], 1)
+            .expect_err("transfer"),
+    );
+    // A save refuses without any edit: the guard is keyed on the reading.
+    refused(doc.save(&SaveOptions::default()).expect_err("save"));
+    // A drawing copy: the edit passes, the write exits stay closed.
+    doc.edits_for_drawing();
+    doc.batch(|batch| batch.add(Put::Object(Object::Null)))
+        .expect("an edit of a drawing copy");
+    refused(
+        doc.save(&SaveOptions::default())
+            .expect_err("save of a drawing copy"),
+    );
+    refused(
+        Transfer::new(&doc)
+            .pages(&mut target, &[1], 1)
+            .expect_err("transfer from a drawing copy"),
     );
 }

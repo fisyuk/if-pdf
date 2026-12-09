@@ -53,11 +53,12 @@ pub(crate) fn report(path: &str, repair: bool) -> Result<(String, Vec<String>), 
 }
 
 /// Read and open a PDF with the repair set (`info` has no `-dPDFSTOPONERROR`). No file
-/// is `input.not_found`; it did not open — the core code.
+/// is `input.not_found`; it did not open — the core code. The document is for reporting: it has
+/// the gs reading (S1-102 P2, D3).
 pub(crate) fn open(path: &str, repair: bool) -> Result<Document, CliError> {
     let bytes = std::fs::read(path)
         .map_err(|e| CliError::new("input.not_found", format!("{path}: {e}")))?;
     let repair = repair_set(false, repair);
-    Document::open_with(Bytes::from(bytes), &ifpdf_model::Limits::default(), repair)
+    Document::open_gs_reading(Bytes::from(bytes), &ifpdf_model::Limits::default(), repair)
         .map_err(|e| CliError::new(e.kind.code(), format!("{path}: {}", e.message)))
 }

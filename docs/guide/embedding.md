@@ -6,8 +6,17 @@ check it, without starting a process.
 
 ## Depending on the crates
 
-The crates are not published on crates.io. Depend on them through git, at the public
-address, pinned to a release `tag` or to a `rev`:
+The crates are published on crates.io, all at one version; each depends on the others at
+exactly its own version, so name the same version for every crate you use:
+
+```toml
+[dependencies]
+ifpdf-model = "<version>"
+ifpdf-info = "<version>"
+```
+
+For a commit between releases, depend on them through git, at the public address, pinned
+to a release `tag` or to a `rev`:
 
 ```toml
 [dependencies]
@@ -15,7 +24,7 @@ ifpdf-model = { git = "https://github.com/fisyuk/if-pdf", rev = "<commit>" }
 ifpdf-info = { git = "https://github.com/fisyuk/if-pdf", rev = "<commit>" }
 ```
 
-Every crate comes from the same `tag` or `rev`; crates of two revisions do not mix. The
+Every crate then comes from the same `tag` or `rev`; crates of two revisions do not mix. The
 crates need Rust 1.100 or later (`rust-version` of the workspace) and a C compiler, as the
 program does. FreeType, LittleCMS, libjpeg-turbo and OpenJPEG are built in through FFI
 behind the crates' own types; public APIs carry no types of foreign libraries except
@@ -40,7 +49,7 @@ and a report of its own; the rustdoc of the crate gives them.
 
 | Task | Crate | Entry function |
 |---|---|---|
-| Open and save | `ifpdf-model` | `Document::open`, `Document::open_with` (with repair), `Document::save` |
+| Open and save | `ifpdf-model` | `Document::open`, `Document::open_with` (with repair), `Document::open_gs_reading` (for drawing and reporting), `Document::save`. A null or undefined item of `/Annots`, `/AS`, `/OutputIntents`, `/Contents` or `/Kids` is read as Ghostscript reads it only in a document opened with `open_gs_reading`; `open` and `open_with` refuse it. A document opened with `open_gs_reading` is never written: `Document::save` and a transfer from it refuse. It refuses edits too, unless `Document::edits_for_drawing` declares it a drawing copy that is edited in memory only to be drawn. |
 | File information | `ifpdf-info` | `info` |
 | Plates | `ifpdf-separate` | `Separate::run`, with `ifpdf_host::Resources` and an output sink (`ifpdf_host::MemorySink`) |
 | Plates | `ifpdf-render` | `Options::new`, `geometry` (page geometry by render options), `device_link` |

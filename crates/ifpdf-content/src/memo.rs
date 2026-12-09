@@ -333,9 +333,14 @@ impl<'d> Memo<'d> {
         self.features.insert(feature);
     }
 
-    /// The warnings of the model result.
+    /// The warnings of the model result. A reader's `pdf.gs_repair` is a drawn kind: the model
+    /// writes that code only for the kinds it reads (S1-102 P2, D2), so its text is registered as
+    /// drawn and the page does not refuse for it.
     pub(crate) fn absorb<T>(&mut self, read: Read<T>) -> T {
         for warning in read.warnings {
+            if warning.code == "pdf.gs_repair" {
+                self.notes.drawn(&warning.text);
+            }
             self.notes.push(warning);
         }
         read.value

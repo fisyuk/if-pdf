@@ -10,6 +10,7 @@
 mod common;
 
 use common::{Pdf, gs_options, open, stream};
+use ifpdf_model::{Bytes, Document, Limits, Repair};
 use ifpdf_render::{Error, Rendered, Samples, render};
 
 const MEDIA: &str = "0 0 100 100";
@@ -273,6 +274,59 @@ fn drawn_kinds_draw_as_gs() {
             );
         }
     }
+    // S1-102 P2 (`an_n_mid` against `an_ctl`): a null `/Annots` item skipped by the model under
+    // the gs reading is a drawn kind; the page does not refuse for the reader's `pdf.gs_repair`,
+    // and a refusal for another kind on the same page does not name it.
+    let annots = |items: &str, content: &str| {
+        let annotation = |rect: &str| {
+            format!("<< /Type /Annot /Subtype /Square /Rect [{rect}] /F 4 /AP << /N 7 0 R >> >>")
+                .into_bytes()
+        };
+        let mut pdf = page(
+            content,
+            "",
+            vec![
+                annotation("50 50 80 80"),
+                annotation("50 10 80 40"),
+                stream(
+                    "/Type /XObject /Subtype /Form /BBox [0 0 30 30]",
+                    b"0 0 0 1 k 0 0 30 30 re f",
+                ),
+            ],
+        );
+        pdf.page = format!("/MediaBox [{MEDIA}] /Annots [{items}]");
+        pdf
+    };
+    let fill = "0 0 0 1 k 0 0 30 30 re f";
+    let gs_reading = |pdf: &Pdf| {
+        let doc =
+            Document::open_gs_reading(Bytes::from(pdf.bytes()), &Limits::default(), Repair::off())
+                .expect("an_n_mid opens");
+        let page = doc.page(1).expect("page 1").expect("the page reads");
+        render(&doc, &page, &gs_options(72))
+    };
+    let rendered =
+        gs_reading(&annots("5 0 R null 6 0 R", fill)).unwrap_or_else(|e| panic!("an_n_mid: {e}"));
+    let expected =
+        run(&annots("5 0 R 6 0 R", fill), false).unwrap_or_else(|e| panic!("an_ctl: {e}"));
+    assert!(raster(&rendered) == raster(&expected), "an_n_mid: raster");
+    let texts = repair_texts(&rendered);
+    assert!(
+        texts
+            .iter()
+            .any(|t| t.starts_with("/Annots: 1 null item skipped")),
+        "an_n_mid: {texts:?}"
+    );
+    match gs_reading(&annots("5 0 R null 6 0 R", "10 10 (x) 10 re")) {
+        Err(Error::NotReady(missing)) => {
+            let ilya = missing.iter().find(|m| m.task == "Ilya").expect("Ilya");
+            assert_eq!(ilya.kinds, [RE_TYPE], "an_n_mid with re: {missing:?}");
+        }
+        other => panic!(
+            "an_n_mid with re: expected render.not_ready: {:?}",
+            other.map(|r| r.repairs)
+        ),
+    }
 }
 
 /// The planes of a render: the name and the samples.
@@ -415,6 +469,31 @@ fn twin_rows() -> Vec<(&'static str, Pdf, Pdf, Vec<String>)> {
             "Do: resource /XObject /Nope not found".into(),
             "BDC /OC: property /Nope not found: visible".into(),
             "scn: resource /Pattern /Nope not found".into(),
+        ],
+    ));
+    // S1-102 P2, D5: K4 on a dangling resource item (`99 0 R`, no such object) at each of the
+    // four sites, as on a name the resources do not hold (measure `s1102_p2_k4`).
+    let dangling = "/ColorSpace << /C 99 0 R >> /ExtGState << /G 99 0 R >> /Shading << /S 99 0 R \
+                    >> /Pattern << /P 99 0 R >>";
+    rows.push((
+        "dang_all",
+        page(
+            "1 0 0 0 k /C cs /G gs /S sh 0 0 0 1 k 10 10 30 30 re f q /Pattern cs /P scn 50 50 30 \
+             30 re f Q 1 0 0 0 k 60 10 30 30 re f",
+            dangling,
+            Vec::new(),
+        ),
+        page(
+            "1 0 0 0 k 0 0 0 1 k 10 10 30 30 re f q /Pattern cs 50 50 30 30 re f Q 1 0 0 0 k 60 \
+             10 30 30 re f",
+            dangling,
+            Vec::new(),
+        ),
+        vec![
+            "cs: resource /ColorSpace /C not found".into(),
+            "gs: resource /ExtGState /G not found".into(),
+            "sh: resource /Shading /S not found".into(),
+            "scn: resource /Pattern /P not found".into(),
         ],
     ));
     // K5: numbers in exponent form in content (`exp_forms`).

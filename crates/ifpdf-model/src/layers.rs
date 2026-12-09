@@ -25,7 +25,9 @@ use ifpdf_cos::{Body, Dict, Error, ObjId, Object, Parsed, Warning};
 
 use crate::Read;
 use crate::document::Document;
-use crate::read::{ABSENT, Got, Reader, SKIPPED, kind_of, limit, malformed, number, warning};
+use crate::read::{
+    ABSENT, Got, Nulls, Reader, SKIPPED, kind_of, limit, malformed, number, warning,
+};
 
 /// The code 'by the standard, gs differently' (decision 2026-11-29; `ifpdf_content::BY_STANDARD`).
 const BY_STANDARD: &str = "pdf.by_standard";
@@ -455,6 +457,8 @@ impl<'a> Layers<'a> {
         let mut arrays = BTreeSet::new();
         let mut states: BTreeMap<ObjId, bool> = BTreeMap::new();
         let mut pairs = 0usize;
+        // The null items under the gs reading: skipped, the later entries apply (S1-102 P2, I2).
+        let mut nulls = Nulls::of_as();
         for index in 0..len {
             // A repeat of an entry is recognized by number before reading (brief S1-32, R1, place
             // 8).
@@ -463,9 +467,16 @@ impl<'a> Layers<'a> {
                 _ => None,
             };
             if raw.is_some_and(|id| entries.contains(&id)) {
+                nulls.followed();
                 continue;
             }
-            let entry = match reader.item(&array, index)? {
+            let got = reader.item(&array, index)?;
+            if let Some(item) = reader.null_item(&got, raw.is_none()) {
+                nulls.add(index, item);
+                continue;
+            }
+            nulls.followed();
+            let entry = match got {
                 Got::Found(found) if found.stream().is_none() && found.dict().is_some() => found,
                 Got::Found(found) => {
                     return Err(malformed(
@@ -544,6 +555,7 @@ impl<'a> Layers<'a> {
                 self.print.insert(id, state);
             }
         }
+        nulls.finish(reader, place, None);
         Ok(())
     }
 

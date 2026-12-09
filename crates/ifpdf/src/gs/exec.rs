@@ -146,7 +146,7 @@ fn read_file(path: &str, limit: usize) -> Result<Vec<u8>, CliError> {
 /// Open an input (R6, R7): no file — `input.not_found`; not a PDF — `input.not_pdf`; broken,
 /// encrypted — the core code; no pages — `pages.*`.
 pub fn open(source: &Source, stdin: &mut dyn Read) -> Result<Opened, CliError> {
-    match open_input(source, &[], stdin)? {
+    match open_input(source, &[], false, stdin)? {
         (_, Some(e)) => Err(e),
         (opened, None) => Ok(opened),
     }
@@ -154,9 +154,12 @@ pub fn open(source: &Source, stdin: &mut dyn Read) -> Result<Opened, CliError> {
 
 /// [`open`] for [`run`]: a page selection error (`pages.*`) as the second element, the input
 /// document stays, its repair lines are printed before `Error:` (S1-61 P4, diff review item 3).
+/// `gs_reading` — the document is for drawing and reporting (every device but `pdfwrite`): it is
+/// opened by [`Document::open_gs_reading`] (S1-102 P2, D3).
 fn open_input(
     source: &Source,
     before: &[Switch],
+    gs_reading: bool,
     stdin: &mut dyn Read,
 ) -> Result<(Opened, Option<CliError>), CliError> {
     let limit = ifpdf_model::Limits::default().file_bytes;
@@ -213,7 +216,12 @@ fn open_input(
     }
     let bytes = Bytes::from(bytes);
     let k = &source.keys;
-    let doc = Document::open_with(
+    let open = if gs_reading {
+        Document::open_gs_reading
+    } else {
+        Document::open_with
+    };
+    let doc = open(
         bytes.clone(),
         &Limits::default(),
         repair_set(k.stop, k.repair),
@@ -357,7 +365,9 @@ pub fn run(plan: &Plan, stdin: &mut dyn Read, report: &mut Report) -> Result<(),
     let mut pages_error = None;
     for (index, source) in plan.inputs.iter().enumerate() {
         let before = plan.before.get(index).map_or(&[][..], Vec::as_slice);
-        match open_input(source, before, stdin) {
+        // `pdfwrite` converts: it keeps the default reading and opens its pieces itself.
+        let gs_reading = plan.device.family != Family::Pdfwrite;
+        match open_input(source, before, gs_reading, stdin) {
             Ok((o, error)) => {
                 // A definition file's `print` and `=` text goes to stdout in command-line
                 // order, also under `-q`; its warnings to stderr (brief S1-86, C5).
@@ -406,18 +416,45 @@ fn device(plan: &Plan, opened: &mut [Opened], report: &mut Report) -> Result<(),
                 .push("Warning: pages.none: no pages selected".to_owned());
         }
     }
-    checks(plan, opened)?;
+    checks(plan, opened, report)?;
     match plan.device.family {
-        Family::Null => census(opened, report),
+        Family::Null => {
+            opening_notes(opened, report);
+            census(opened, report)
+        }
         Family::Pdfwrite => crate::pdfwrite::run(plan, opened, report),
         Family::Cmyk => super::raster::run(plan, opened, report),
         Family::Rgb | Family::Gray => super::proof::run(plan, opened, report),
-        Family::Text => super::txtwrite::run(plan, opened, report),
+        Family::Text => {
+            opening_notes(opened, report);
+            super::txtwrite::run(plan, opened, report)
+        }
     }
 }
 
-/// Conditions on the file (R5), in key order.
-fn checks(plan: &Plan, opened: &[Opened]) -> Result<(), CliError> {
+/// The opening warnings of each input with selected pages, for the devices whose own path does
+/// not print them (`nullpage`, `txtwrite`): a repair of the gs reading in the page tree is not
+/// silent there (S1-102 P2, D3). Repair codes — only by the end line, as for a raster.
+fn opening_notes(opened: &[Opened], report: &mut Report) {
+    for o in opened {
+        let Some(doc) = &o.doc else { continue };
+        if o.pages.is_empty() {
+            continue;
+        }
+        for w in doc.warnings().iter().filter(|w| !repair_code(w.code)) {
+            report
+                .warnings
+                .push(format!("Warning: {}: {}: {}", w.code, o.label, w.text));
+        }
+    }
+}
+
+/// Conditions on the file (R5), in key order. The notes of the `/OutputIntents` read of
+/// `-dUsePDFX3Profile` go to `report`, once each, for the devices whose condition reads the array
+/// (the CMYK, RGB and grey raster devices; S1-102 P2, D3): a null item read as gs reads it is
+/// printed. `nullpage` and `txtwrite` do not read `/OutputIntents` under the key; `pdfwrite`
+/// reads the array itself.
+fn checks(plan: &Plan, opened: &[Opened], report: &mut Report) -> Result<(), CliError> {
     /// The file information of an input: computed at its first font or spot condition, reused
     /// by the later ones; an error is returned by the check that computes it.
     fn known<'a>(
@@ -441,6 +478,7 @@ fn checks(plan: &Plan, opened: &[Opened]) -> Result<(), CliError> {
             .skip(check.from);
         for ((source, o), slot) in sources {
             let Some(doc) = &o.doc else { continue };
+            let mut notes = Vec::new();
             let reason = match check.cond {
                 Cond::Printed if source.keys.screen => {
                     cond::printed(doc, &o.pages, !source.keys.hide_annots)?
@@ -453,11 +491,19 @@ fn checks(plan: &Plan, opened: &[Opened]) -> Result<(), CliError> {
                     check.switch.value.int().unwrap_or(0),
                 ),
                 Cond::OutputIntent if matches!(plan.kind, Kind::RgbDevice | Kind::GrayDevice) => {
-                    cond::device_intent(doc, &plan.switches)?
+                    cond::device_intent(doc, &plan.switches, &mut notes)?
                 }
-                Cond::OutputIntent => cond::intent(doc, &plan.switches)?,
+                Cond::OutputIntent => cond::intent(doc, &plan.switches, &mut notes)?,
                 Cond::Halftone => cond::halftone(doc, &o.pages)?,
             };
+            if plan.device.family != Family::Pdfwrite {
+                for w in notes.iter().filter(|w| !repair_code(w.code)) {
+                    let line = format!("Warning: {}: {}: {}", w.code, o.label, w.text);
+                    if !report.warnings.contains(&line) {
+                        report.warnings.push(line);
+                    }
+                }
+            }
             if let Some(reason) = reason {
                 return Err(CliError::new(
                     "switch.unsupported",

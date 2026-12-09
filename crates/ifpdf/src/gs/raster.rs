@@ -406,7 +406,8 @@ fn api(error: ifpdf_separate::Error, label: &str) -> CliError {
 /// `GhostscriptColorManagement.html`); not CMYK and with `-sOutputICCProfile` — a refusal in the
 /// plan.
 pub(super) fn profiles(plan: &Plan, doc: &Document) -> Result<ifpdf_render::Profiles, CliError> {
-    let intent = match super::cond::output_profile(doc, &plan.switches)? {
+    // The notes of the read are printed by the condition on the file (`exec.rs` `checks`).
+    let intent = match super::cond::output_profile(doc, &plan.switches)?.profile {
         Some((true, bytes)) => Some(bytes),
         _ => None,
     };
@@ -618,6 +619,8 @@ pub(super) fn remove_user_units(plan: &Plan, opened: &mut [Opened]) -> Result<()
         let Some(doc) = &mut o.doc else { continue };
         if source.keys.no_user_unit {
             let pages: Vec<usize> = o.pages.iter().map(|&p| p as usize).collect();
+            // The edit of a document that is only drawn (S1-102 P2, D3).
+            doc.edits_for_drawing();
             doc.remove_user_units(&pages)
                 .map_err(|e| CliError::new(e.kind.code(), format!("{}: {}", o.label, e.message)))?;
         }

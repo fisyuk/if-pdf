@@ -33,6 +33,10 @@ pub struct Document {
     save_options: SaveOptions,
     /// The instance number in the process (brief S1-27, R4).
     instance: u64,
+    /// The gs reading ([`Document::open_gs_reading`]).
+    gs_reading: bool,
+    /// A drawing copy ([`Document::edits_for_drawing`]).
+    drawing_copy: bool,
 }
 
 /// The counter of [`Document`] instances in the process: `open` and `new` take the next number.
@@ -80,6 +84,82 @@ impl Document {
         )
     }
 
+    /// Open for drawing and reporting, with the gs reading: as [`Document::open_with`], and a null
+    /// item of `/Annots`, of `/AS` of the default optional content configuration, of
+    /// `/OutputIntents`, of `/Contents` and of `/Kids` (a direct `null` or a reference to an
+    /// undefined object, ISO 32000-2 §7.3.10) is read as Ghostscript reads it where Ghostscript
+    /// loses nothing else, with `pdf.gs_repair`; a null `/Contents` item followed by a stream and
+    /// a null `/Kids` item followed by an item stay refusals. [`Document::open`] and
+    /// [`Document::open_with`] refuse every such item.
+    ///
+    /// Such a document is never written: [`Document::save`] and a transfer from it always refuse
+    /// with `pdf.unsupported`, since a save would write the repair into the file. Its edits,
+    /// [`Document::batch`] and [`Document::edit_pages`], refuse too, unless the document is
+    /// declared a drawing copy with [`Document::edits_for_drawing`].
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ifpdf_model::{Bytes, Document, Limits, Repair};
+    ///
+    /// let bytes = std::fs::read("input.pdf")?;
+    /// let doc = Document::open_gs_reading(Bytes::from(bytes), &Limits::default(), Repair::off())?;
+    /// assert!(doc.gs_reading());
+    /// println!("pages: {}", doc.page_count());
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn open_gs_reading(
+        bytes: Bytes,
+        limits: &Limits,
+        repair: Repair,
+    ) -> Result<Document, Error> {
+        Document::build(
+            Store::from_file(File::open_with(bytes, limits, repair)?),
+            limits,
+            true,
+        )
+    }
+
+    /// The document is opened with the gs reading ([`Document::open_gs_reading`]).
+    pub fn gs_reading(&self) -> bool {
+        self.gs_reading
+    }
+
+    /// Declare the document a drawing copy: it can be edited in memory, to be drawn, not saved.
+    ///
+    /// A document with the gs reading ([`Document::open_gs_reading`]) refuses edits by default.
+    /// A consumer that edits such a document only to draw it (a colour conversion or a page key
+    /// removed before the render) calls this first; [`Document::batch`] and
+    /// [`Document::edit_pages`] then pass. It lifts nothing else: [`Document::save`] and a
+    /// transfer from the document still refuse, so a repair of the gs reading is never written
+    /// through [`Document::save`] or a transfer. On a document without the gs reading it changes
+    /// nothing.
+    pub fn edits_for_drawing(&mut self) {
+        self.drawing_copy = true;
+    }
+
+    /// The refusal of an edit of a document with the gs reading that is not a drawing copy
+    /// ([`Document::edits_for_drawing`]; S1-102 P2, D3).
+    pub(crate) fn editable(&self) -> Result<(), Error> {
+        if self.drawing_copy {
+            return Ok(());
+        }
+        self.writable()
+    }
+
+    /// The refusal of a save of, or a transfer from, a document with the gs reading (S1-102 P2,
+    /// D3): keyed on the reading, not on what was skipped or edited, and never lifted.
+    pub(crate) fn writable(&self) -> Result<(), Error> {
+        if !self.gs_reading {
+            return Ok(());
+        }
+        Err(Error::new(
+            ErrorKind::Unsupported,
+            "the document is opened with the gs reading, for drawing and reporting: edits and \
+             transfers are not supported",
+        ))
+    }
+
     /// The set of repair kinds the file is opened with; without a file — `Repair::off()`.
     pub fn repair(&self) -> Repair {
         self.store.file().map_or(Repair::off(), File::repair)
@@ -100,7 +180,12 @@ impl Document {
     /// A document from the change layer: the opening view by the same [`View::build`]. A tree
     /// without pages is allowed only for a document without a source (brief S1-27, R5).
     pub(crate) fn from_store(store: Store, limits: &Limits) -> Result<Document, Error> {
-        let view = View::build(&store, limits)?;
+        Document::build(store, limits, false)
+    }
+
+    /// [`Document::from_store`] with the gs reading `gs_reading`.
+    fn build(store: Store, limits: &Limits, gs_reading: bool) -> Result<Document, Error> {
+        let view = View::build(&store, limits, gs_reading)?;
         Ok(Document {
             store,
             limits: *limits,
@@ -113,6 +198,8 @@ impl Document {
             watch: view.watch,
             save_options: SaveOptions::default(),
             instance: INSTANCES.fetch_add(1, Ordering::Relaxed) + 1,
+            gs_reading,
+            drawing_copy: false,
         })
     }
 
@@ -235,7 +322,9 @@ impl Document {
 
     /// The context of a lazy step.
     pub(crate) fn reader(&self) -> Reader<'_> {
-        Reader::new(&self.store, Some(&self.opened))
+        let mut reader = Reader::new(&self.store, Some(&self.opened));
+        reader.gs_reading = self.gs_reading;
+        reader
     }
 
     /// A new opening view after an edit (R3).
@@ -265,8 +354,10 @@ impl View {
     /// The catalog, `/Version`, trailer `/Info`, the type of `/OutputIntents` and the whole page
     /// tree. The build memory and the `Limits::open_items` budget are for this build (brief S1-32,
     /// R2); an overflow is a refusal, even if the reader that got the error swallowed it.
-    pub(crate) fn build(store: &Store, limits: &Limits) -> Result<View, Error> {
+    /// `gs_reading` — the document's ([`Document::gs_reading`]): the null `/Kids` items.
+    pub(crate) fn build(store: &Store, limits: &Limits, gs_reading: bool) -> Result<View, Error> {
         let mut reader = Reader::building(store, limits.open_items);
+        reader.gs_reading = gs_reading;
         let catalog = catalog(&mut reader)?;
         let version = version(&mut reader, &catalog)?;
         let info = info(&mut reader)?;

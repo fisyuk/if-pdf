@@ -22,7 +22,7 @@ use ifpdf_cos::{Dict, Error, Name, ObjId, Object};
 use crate::Read;
 use crate::document::Document;
 use crate::page::{Page, Rect, rect_of};
-use crate::read::{Copies, Got, Reader, kind_of, malformed, number, warning};
+use crate::read::{Copies, Got, Nulls, Reader, kind_of, malformed, number, warning};
 use crate::value::{Step, Value, empty};
 
 /// The memory of one `annotations` call over shared objects: a shared object is read once per call,
@@ -402,6 +402,8 @@ impl Page<'_> {
             purpose,
         };
         let mut copies = Copies::new(doc.limits.file_bytes);
+        // The null items under the gs reading: skipped wherever they stand (S1-102 P2, I1).
+        let mut nulls = Nulls::new("/Annots");
         for index in 0..len {
             // A repeat is recognized by number before reading (brief S1-32, R1, place 2).
             let raw = match array.object() {
@@ -417,7 +419,12 @@ impl Page<'_> {
                 annotations.push(seen);
                 continue;
             }
-            let value = match reader.item(&array, index)? {
+            let got = reader.item(&array, index)?;
+            if let Some(item) = reader.null_item(&got, raw.is_none()) {
+                nulls.add(index, item);
+                continue;
+            }
+            let value = match got {
                 Got::Found(value) => value,
                 Got::Missing(target) => {
                     return Err(malformed(
@@ -459,6 +466,7 @@ impl Page<'_> {
             copies.spend(file, place, parsed.subtype.as_bytes().len(), "annotations")?;
             annotations.push(parsed);
         }
+        nulls.finish(&mut reader, place, None);
         Ok(reader.finish(annotations))
     }
 }

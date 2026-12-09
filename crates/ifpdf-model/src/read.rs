@@ -26,11 +26,228 @@ pub(crate) const ABSENT: &str = ", the key is absent";
 /// The tail where a null item is skipped (N3).
 pub(crate) const SKIPPED: &str = ", the item is skipped";
 
+/// The warning code of a kind read as Ghostscript reads it.
+const GS_REPAIR: &str = "pdf.gs_repair";
+
+/// The warning code of a kind read by the standard where Ghostscript reads it otherwise.
+const BY_STANDARD: &str = "pdf.by_standard";
+
+/// A null item of an array (S1-102 P2, D1): a direct `null` or a reference to an undefined
+/// object, null by §7.3.10.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum NullItem {
+    /// A direct `null`.
+    Direct,
+    /// A reference to a number that has a cross-reference entry and no object: a free entry or a
+    /// lost member of an object stream.
+    Lost(ObjId),
+    /// A reference to a number with no cross-reference entry.
+    Unlisted(ObjId),
+    /// A reference to a number in use with another generation.
+    Generation(ObjId),
+}
+
+impl NullItem {
+    /// The item for a refusal text: "null" or "a reference to a missing object N G".
+    pub(crate) fn what(self) -> String {
+        match self {
+            NullItem::Direct => String::from("null"),
+            NullItem::Lost(id) | NullItem::Unlisted(id) | NullItem::Generation(id) => {
+                format!("a reference to a missing object {}", number(id))
+            }
+        }
+    }
+
+    fn target(self) -> Option<ObjId> {
+        match self {
+            NullItem::Direct => None,
+            NullItem::Lost(id) | NullItem::Unlisted(id) | NullItem::Generation(id) => Some(id),
+        }
+    }
+}
+
+/// A count of items and the index of the first of them.
+#[derive(Clone, Copy, Debug, Default)]
+struct Tally {
+    count: usize,
+    first: Option<usize>,
+}
+
+impl Tally {
+    fn add(&mut self, index: usize) {
+        self.count += 1;
+        self.first = Some(self.first.map_or(index, |first| first.min(index)));
+    }
+
+    fn join(&mut self, other: Tally) {
+        self.count += other.count;
+        self.first = match (self.first, other.first) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+    }
+}
+
+/// The null items of one array read under the gs reading (S1-102 P2, D2): counted item by item,
+/// written as at most one note of each code at the end of the read, so a file cannot buy notes by
+/// items.
+#[derive(Debug)]
+pub(crate) struct Nulls {
+    /// The array in the texts: "/Annots".
+    array: &'static str,
+    /// The first null item of any shape.
+    first: Option<(usize, NullItem)>,
+    /// The items read as gs reads them.
+    as_gs: Tally,
+    /// The items that refer to a number in use with another generation, read by the standard.
+    generation: Tally,
+    /// `/AS`: the items that refer to a number with no cross-reference entry and stand before a
+    /// later entry, read by the standard.
+    unlisted: Tally,
+    /// `/AS`: such items with no later entry met so far.
+    pending: Tally,
+    /// The references to undefined objects and the target of the first.
+    missing: usize,
+    target: Option<ObjId>,
+    /// `/AS`: gs applies no entry after an item with no cross-reference entry.
+    stops_gs: bool,
+}
+
+impl Nulls {
+    pub(crate) fn new(array: &'static str) -> Nulls {
+        Nulls {
+            array,
+            first: None,
+            as_gs: Tally::default(),
+            generation: Tally::default(),
+            unlisted: Tally::default(),
+            pending: Tally::default(),
+            missing: 0,
+            target: None,
+            stops_gs: false,
+        }
+    }
+
+    /// The `/AS` collector: an item with no cross-reference entry followed by an entry is read by
+    /// the standard.
+    pub(crate) fn of_as() -> Nulls {
+        Nulls {
+            stops_gs: true,
+            ..Nulls::new("/AS")
+        }
+    }
+
+    /// The null item at `index`.
+    pub(crate) fn add(&mut self, index: usize, item: NullItem) {
+        if self.first.is_none() {
+            self.first = Some((index, item));
+        }
+        if let Some(target) = item.target() {
+            self.missing += 1;
+            self.target.get_or_insert(target);
+        }
+        match item {
+            // gs reads the object by its number in each of the five arrays.
+            NullItem::Generation(_) => self.generation.add(index),
+            NullItem::Unlisted(_) if self.stops_gs => self.pending.add(index),
+            _ => self.as_gs.add(index),
+        }
+    }
+
+    /// An item that is not a null item stands at this place: the `/AS` items waiting for a later
+    /// entry have one.
+    pub(crate) fn followed(&mut self) {
+        let pending = std::mem::take(&mut self.pending);
+        self.unlisted.join(pending);
+    }
+
+    /// The first null item met: its index and shape.
+    pub(crate) fn first(&self) -> Option<(usize, NullItem)> {
+        self.first
+    }
+
+    /// The notes of the array read, in `object`: one `pdf.missing_object`, one `pdf.by_standard`
+    /// per cause, one `pdf.gs_repair`. `gs_text` gives the `pdf.gs_repair` text from the count and
+    /// the first index; `None` — the text of a skip.
+    pub(crate) fn finish(
+        mut self,
+        reader: &mut Reader<'_>,
+        object: Option<ObjId>,
+        gs_text: Option<&dyn Fn(usize, usize) -> String>,
+    ) {
+        let file = reader.file();
+        let array = self.array;
+        // The items still waiting stand before no entry: gs agrees on them.
+        let pending = std::mem::take(&mut self.pending);
+        self.as_gs.join(pending);
+        if let Some(target) = self.target {
+            let tail = match self.missing - 1 {
+                0 => String::from(SKIPPED),
+                1 => format!("{SKIPPED}; 1 more item of the array refers to a missing object"),
+                more => {
+                    format!("{SKIPPED}; {more} more items of the array refer to missing objects")
+                }
+            };
+            reader.missing(object, &format!("{array} item"), target, &tail);
+        }
+        if let Some(first) = self.generation.first {
+            let items = match self.generation.count {
+                1 => String::from("1 item refers"),
+                count => format!("{count} items refer"),
+            };
+            reader.warn(warning(
+                file,
+                BY_STANDARD,
+                object,
+                format!(
+                    "standard: {array}: {items} to an object number in use with another \
+                     generation, the first at index {first}: null (ISO 32000-2 §7.3.10), skipped; \
+                     gs reads the object by its number"
+                ),
+            ));
+        }
+        if let Some(first) = self.unlisted.first {
+            reader.warn(warning(
+                file,
+                BY_STANDARD,
+                object,
+                format!(
+                    "standard: {array} item {first} refers to a number with no cross-reference \
+                     entry: null (ISO 32000-2 §7.3.10), the later entries apply; gs applies none \
+                     of them"
+                ),
+            ));
+        }
+        if let Some(first) = self.as_gs.first {
+            let count = self.as_gs.count;
+            let text = match gs_text {
+                Some(text) => text(count, first),
+                None => format!(
+                    "{array}: {} skipped, the first at index {first}, as gs does",
+                    null_items(count)
+                ),
+            };
+            reader.warn(warning(file, GS_REPAIR, object, text));
+        }
+    }
+}
+
+/// "1 null item" or "N null items".
+pub(crate) fn null_items(count: usize) -> String {
+    match count {
+        1 => String::from("1 null item"),
+        count => format!("{count} null items"),
+    }
+}
+
 /// The context of one step. At open it collects the numbers of the objects read; a lazy step skips
 /// the warnings of the objects read at open.
 pub(crate) struct Reader<'d> {
     file: &'d Store,
     skip: Option<&'d BTreeSet<ObjId>>,
+    /// The gs reading of the document (S1-102 P2, D3): the null items of the five arrays are read
+    /// as Ghostscript reads them. Off — every such item is a refusal.
+    pub(crate) gs_reading: bool,
     pub(crate) seen: BTreeSet<ObjId>,
     pub(crate) warnings: Vec<Warning>,
     /// The step's own warnings: a repeat is looked up in a set, not by scanning `warnings` — the
@@ -60,6 +277,7 @@ impl<'d> Reader<'d> {
         Self {
             file,
             skip,
+            gs_reading: false,
             seen: BTreeSet::new(),
             warnings: Vec::new(),
             own: BTreeSet::new(),
@@ -247,6 +465,41 @@ impl<'d> Reader<'d> {
             }
             Got::Found(found) if matches!(found.object(), Some(Object::Null)) => Got::Absent,
             other => other,
+        }
+    }
+
+    /// The null item `got` is, if the document has the gs reading (S1-102 P2, D1): a direct `null`
+    /// (`direct`: the item is not a reference) or a reference to an undefined object, with its
+    /// shape. `None` — a value, or the default reading: the caller then refuses as before.
+    pub(crate) fn null_item(&self, got: &Got, direct: bool) -> Option<NullItem> {
+        if !self.gs_reading {
+            return None;
+        }
+        match got {
+            Got::Found(found) if direct && matches!(found.object(), Some(Object::Null)) => {
+                Some(NullItem::Direct)
+            }
+            Got::Missing(target) => Some(self.shape(*target)),
+            _ => None,
+        }
+    }
+
+    /// The shape of a reference to the undefined object `target`.
+    fn shape(&self, target: ObjId) -> NullItem {
+        match self.file.live_gen(target.num) {
+            Some(live) if live != target.r#gen => NullItem::Generation(target),
+            Some(_) => NullItem::Lost(target),
+            None => {
+                let listed = self
+                    .file
+                    .file()
+                    .is_some_and(|source| source.index().entries.contains_key(&target.num));
+                if listed {
+                    NullItem::Lost(target)
+                } else {
+                    NullItem::Unlisted(target)
+                }
+            }
         }
     }
 

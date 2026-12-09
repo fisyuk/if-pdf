@@ -13,6 +13,103 @@ exit codes and the diagnostic codes of [Diagnostic codes](docs/guide/codes.md)) 
 public API of the library crates. While the major version is 0, anything may change at
 any time (Semantic Versioning, item 4).
 
+## [0.3.0] - 2026-12-10
+
+The first version on crates.io. The new devices are described in
+[Output files and determinism](docs/guide/output.md), the differences from Ghostscript
+in [Ghostscript compatibility](docs/guide/compatibility.md), the codes in
+[Diagnostic codes](docs/guide/codes.md).
+
+### Added
+
+- crates.io: the program is the crate `ifpdf`, installed with
+  `cargo install --locked ifpdf`; the libraries are the `ifpdf-*` crates, released
+  together at one version.
+- Text extraction: the `txtwrite` device writes the text of the selected pages in the
+  format of `-dTextFormat`: 0 and 1 XML with the positions of strings and characters,
+  2 UTF-16LE text, 3 UTF-8 text laid out in lines (the default), 4 XML with
+  per-character attributes; another value is refused (exit 1). The Unicode of a glyph
+  comes from the font's `/ToUnicode`, then the glyph name or the CJK collection, then
+  the character code. It is written as Unicode scalar values, where Ghostscript writes
+  UTF-16 units.
+- RGB and gray devices with downscaling: `tiffscaled24` and `tiffscaled8`, the files of
+  `tiff24nc` and `tiffgray` with `-dDownScaleFactor` 1 to 8 applied, also as a print
+  proof with `-difPDFProof`.
+- 1-bit devices: `tiffsep1` (one bilevel TIFF per plate, each ink through its default
+  screen), `pbmraw` and `pngmono` (the gray image through the default screen),
+  `pngmonod`, `tiffscaled` and `tiffscaled4` (error diffusion of the gray or CMYK
+  image, with `-dDownScaleFactor` and `-dMinFeatureSize`). `-sCompression` on the 1-bit
+  TIFF devices takes `none`, `lzw`, `pack`, `g3` and `g4`; `tiffscaled4` refuses `g3`
+  and `g4`, and `crle` is refused on all three. Halftones of the file (`/HT`) are not
+  used.
+- Reading: object streams and cross-reference streams are read under `LZWDecode`, a
+  chain of filters and the TIFF or PNG predictors, not only under `FlateDecode`;
+  `startxref` may point at a comment before the cross-reference section (warning
+  `pdf.startxref`).
+- Two repairs that drop objects, done only with `--repair`, as the three where
+  Ghostscript picks one of several candidates: an object body that cannot be read at a
+  correct cross-reference entry (`pdf.repair_body`), and an object stream with an
+  unknown filter or broken Flate data (`pdf.repair_objstm`). Without `--repair` the run
+  stops with an error.
+- Diagnostic codes `pdf.missing_object`, `pdf.name_nul`, `pdf.reference_range`,
+  `pdf.repair_body`, `pdf.repair_number` and `pdf.repair_objstm`.
+
+### Changed
+
+- `tiffscaled32` renders at 600 dpi without `-r`, as Ghostscript does (was 72); the
+  other `tiffscaled` devices have the same default.
+- A reference to an object the file does not define is read as null, with the warning
+  `pdf.missing_object`, and an entry that is null counts as absent (ISO 32000-2, 7.3.7
+  and 7.3.10); many such entries were refused before. A page `/Resources`, `/MediaBox`,
+  `/CropBox` or `/Rotate` is then inherited from the nearest ancestor with a value. In
+  optional content the defaults of the standard apply: `/BaseState` is `ON`, an OCMD
+  `/P` is `AnyOn`, the configuration's `/Intent` is `View`, and an OCMD whose `/OCGs`
+  is such an entry is visible. Where Ghostscript gives another result, the page
+  reports `pdf.by_standard`.
+- Damaged files read with a warning: a reference with a generation above 65,535 or an
+  object number out of range is null (`pdf.reference_range`); `#00` in a name is the
+  byte 0 (`pdf.name_nul`); a number in exponent form in an object, such as `5e1`, is a
+  real number (`pdf.repair_number`); Flate data shorter than its 2-byte header is
+  truncated data (`pdf.flate_truncated`).
+- `-dPDFSTOPONERROR` repairs five kinds (numbers in exponent form added), with
+  `--repair` also object streams with an unknown filter or broken Flate data; any other
+  repair is refused with exit 1.
+- Page content that Ghostscript reports as an error and repairs (`pdf.gs_repair`).
+  Rendering draws these kinds as Ghostscript draws them: a colour operator with too few
+  operands or an operand of the wrong type; text shown at font size 0 or `Tz 0`; a form
+  that calls itself; a name the resources do not hold at a colour space, graphics
+  state, pattern, shading, XObject or optional content operator; a number in exponent
+  form; a form or an image with a filter such as `/XXXDecode`; an annotation `/Rect` of
+  zero width or height; `/DCTDecode` data that is PNG data, empty, without an image or
+  without the end-of-image marker; image data shorter than its declared size. Rendering
+  without the `draft` option fails the page on any other kind, and the refusal names
+  the kind. The exact shapes are in the `pdf.gs_repair` row of
+  [Diagnostic codes](docs/guide/codes.md).
+- Null items and items that refer to an undefined object in the `/Annots`, `/AS`,
+  `/OutputIntents`, `/Contents` and `/Kids` arrays are read as Ghostscript reads them
+  where it loses nothing else (`pdf.gs_repair`; `pdf.missing_object` once per read of
+  the array); a null item followed by content streams or page tree items stops the
+  run. `nullpage` and `txtwrite` print the warnings of opening a file, as the raster
+  devices do.
+- The code `pdf.gs_accepted` is removed: a name missing from the resources of a form
+  and taken from the calling streams is reported as `pdf.gs_repair`.
+- A soft mask set inside a Type 3 glyph that uses `d0` starts with the text colour,
+  converted into the group colour space and then into luminosity (ISO 32000-2, 9.6.4
+  and 11.6.5.1); the page reports `pdf.by_standard`.
+- Rust API: `ifpdf_cos::RepairKind` has three new kinds, `Number`, `Body` and `Objstm`.
+- `--memory`: on Linux the default is ¾ of the cgroup memory limit when that is lower
+  than physical memory; `ifpdf_host::physical_memory()` returns the lower of the two.
+
+### Fixed
+
+- Rendering and separation of a page in several passes stay within the memory limit
+  (`--memory`, `Limits::memory` in the Rust API): the transparency work of a band and
+  the buffers of the page writers count against it. Separation stops with
+  `separate.limit` when the writers' reserve alone reaches the limit.
+- New objects of an edit, a transfer or a compact save are numbered above every number
+  the source file refers to, so a reference of the source to an undefined object does
+  not come to point at a new object.
+
 ## [0.2.0] - 2026-12-08
 
 ### Changed

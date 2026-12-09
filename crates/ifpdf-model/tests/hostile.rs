@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use ifpdf_cos::testing::{Builder, Row};
-use ifpdf_model::{Bytes, Category, Document, ErrorKind, Limits, ObjId, Object};
+use ifpdf_model::{Bytes, Category, Document, ErrorKind, Limits, ObjId, Object, Repair};
 
 /// A root with `/Kids` from `kids` and bodies `bodies` (number, body); catalog 1, root 2.
 fn tree(kids: &str, count: usize, bodies: &[(u32, Vec<u8>)]) -> Vec<u8> {
@@ -321,6 +321,29 @@ fn contents_after_many_keys_are_read_in_linear_time() {
     let contents = page.contents().unwrap().value;
     let elapsed = started.elapsed();
     assert_eq!(contents.len(), 50_000);
+    assert!(elapsed < Duration::from_secs(5), "{elapsed:?}");
+}
+
+/// S1-102 P2, H1: under the gs reading a `/Contents` of one stream and 200,000 null items is read
+/// in one pass with one `pdf.gs_repair`: a test of "no stream follows" that rescans the rest of
+/// the array at each null item is 2·10¹⁰ steps.
+#[test]
+fn contents_null_items_are_read_in_one_pass() {
+    let page = format!("/Contents [4 0 R {}]", "null ".repeat(200_000));
+    let pdf = with_page("", &page, vec![(4, String::from(CONTENT))]);
+    let document =
+        Document::open_gs_reading(Bytes::from(pdf), &Limits::default(), Repair::off()).unwrap();
+    let page = document.page(1).unwrap().unwrap();
+    let started = Instant::now();
+    let read = page.contents().unwrap();
+    let elapsed = started.elapsed();
+    assert_eq!(read.value.len(), 1);
+    let repairs = read
+        .warnings
+        .iter()
+        .filter(|warning| warning.code == "pdf.gs_repair")
+        .count();
+    assert_eq!(repairs, 1, "{:?}", read.warnings);
     assert!(elapsed < Duration::from_secs(5), "{elapsed:?}");
 }
 

@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 
 use crate::Read;
 use crate::document::Document;
-use crate::read::{Copies, Got, kind_of, malformed, number, warning};
+use crate::read::{Copies, Got, Nulls, kind_of, malformed, null_items, number, warning};
 use crate::transfer;
 use crate::value::Value;
 
@@ -24,6 +24,10 @@ pub struct OutputIntent {
     pub profile: Option<ObjId>,
     /// The intent dictionary.
     pub value: Value,
+    /// The place of the item in the `/OutputIntents` array, from 0. In a document with the gs
+    /// reading a null item keeps its place and gives no intent, so the places may have gaps
+    /// (S1-102 P2, I3); otherwise the place is the index in the list.
+    pub place: usize,
 }
 
 /// The bytes an item copies from the file: the name `/S` and `/OutputConditionIdentifier`.
@@ -76,6 +80,8 @@ impl Document {
         // read once per call, even if the cache evicted it (diff review of S1-11, item 3).
         let mut known: BTreeMap<ObjId, usize> = BTreeMap::new();
         let mut copies = Copies::new(self.limits.file_bytes);
+        // The null items under the gs reading: no intent at their places (S1-102 P2, I3).
+        let mut nulls = Nulls::new("/OutputIntents");
         for index in 0..len {
             let at = Some(array.holder());
             let element = match array.object() {
@@ -86,10 +92,18 @@ impl Document {
                 && let Some(intent) = intents.get(seen).cloned()
             {
                 copies.spend(file, at, copied(&intent), "/OutputIntents items")?;
-                intents.push(intent);
+                intents.push(OutputIntent {
+                    place: index,
+                    ..intent
+                });
                 continue;
             }
-            let value = match reader.item(&array, index)? {
+            let got = reader.item(&array, index)?;
+            if let Some(item) = reader.null_item(&got, element.is_none()) {
+                nulls.add(index, item);
+                continue;
+            }
+            let value = match got {
                 Got::Found(value) => value,
                 Got::Missing(target) => {
                     return Err(malformed(
@@ -181,12 +195,25 @@ impl Document {
                 condition_identifier,
                 profile,
                 value,
+                place: index,
             };
             // Own copies of `/S` and `/OutputConditionIdentifier` in each item: by a reference to a
             // shared string they repeat (diff review of S1-11, recheck).
             copies.spend(file, at, copied(&intent), "/OutputIntents items")?;
             intents.push(intent);
         }
+        let text = |count: usize, first: usize| match count {
+            1 => format!(
+                "/OutputIntents: 1 null item, at index {first}: no output intent at its place, \
+                 as gs reads it"
+            ),
+            count => format!(
+                "/OutputIntents: {}, the first at index {first}: no output intent at their \
+                 places, as gs reads them",
+                null_items(count)
+            ),
+        };
+        nulls.finish(&mut reader, Some(array.holder()), Some(&text));
         Ok(reader.finish(intents))
     }
 }

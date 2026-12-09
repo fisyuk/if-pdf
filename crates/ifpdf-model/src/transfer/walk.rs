@@ -162,6 +162,8 @@ impl<'t, 's> Session<'t, 's> {
     /// A session of registry `tr` in the transaction of target `batch`: the numbers of new objects
     /// start at `batch.next_id()`.
     pub fn new(tr: &'t Transfer<'s>, batch: &Batch<'_>) -> Result<Session<'t, 's>, Error> {
+        // A source with the gs reading is for drawing and reporting (S1-102 P2, D3).
+        tr.source().writable()?;
         Ok(Session {
             tr,
             base: batch.next_id().num,

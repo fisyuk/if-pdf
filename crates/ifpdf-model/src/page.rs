@@ -6,7 +6,7 @@ use ifpdf_cos::{Body, Dict, Error, ObjId, Object, Warning};
 
 use crate::Read;
 use crate::document::Document;
-use crate::read::{ABSENT, Got, Reader, kind_of, malformed, number, warning};
+use crate::read::{ABSENT, Got, Nulls, Reader, kind_of, malformed, number, warning};
 use crate::resources::Resources;
 use crate::tree::{CROP, Deref, Link, MEDIA, PageEntry, RESOURCES, ROTATE, Raw, Record};
 use crate::value::{Step, Value, empty};
@@ -519,6 +519,23 @@ impl<'a> Page<'a> {
         }
         // A stream by number — once per call (brief S1-32, R1, place 4): a repeat is a clone.
         let mut known: BTreeMap<ObjId, usize> = BTreeMap::new();
+        // The null items under the gs reading (S1-102 P2, I4): skipped when no stream follows
+        // them in the array; gs draws no stream after the first of them, so a stream after one is
+        // a refusal. One pass: the refusal is raised when the stream is met.
+        let mut nulls = Nulls::new("/Contents");
+        let after_null = |nulls: &Nulls| {
+            nulls.first().map(|(at, item)| {
+                malformed(
+                    file,
+                    place,
+                    format!(
+                        "/Contents item {at} is a null item ({}) and a stream follows it: not \
+                         supported",
+                        item.what()
+                    ),
+                )
+            })
+        };
         for index in 0..len {
             let raw = match found.object() {
                 Some(Object::Array(items)) => items.get(index).and_then(Object::as_ref_id),
@@ -528,12 +545,23 @@ impl<'a> Page<'a> {
                 .and_then(|id| known.get(&id))
                 .and_then(|&at| streams.get(at))
             {
+                if let Some(refusal) = after_null(&nulls) {
+                    return Err(refusal);
+                }
                 let seen = seen.clone();
                 streams.push(seen);
                 continue;
             }
-            match reader.item(&found, index)? {
+            let got = reader.item(&found, index)?;
+            if let Some(item) = reader.null_item(&got, raw.is_none()) {
+                nulls.add(index, item);
+                continue;
+            }
+            match got {
                 Got::Found(item) if item.stream().is_some() => {
+                    if let Some(refusal) = after_null(&nulls) {
+                        return Err(refusal);
+                    }
                     if let Some(id) = raw {
                         known.insert(id, streams.len());
                     }
@@ -559,6 +587,7 @@ impl<'a> Page<'a> {
                 Got::Absent => return Err(malformed(file, place, "no /Contents item")),
             }
         }
+        nulls.finish(&mut reader, place, None);
         Ok(reader.finish(streams))
     }
 

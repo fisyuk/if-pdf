@@ -7,7 +7,7 @@ mod common;
 
 use std::path::Path;
 
-use common::{bin, call, dir, synth};
+use common::{bin, call, dir, raw_pdf, synth};
 
 /// gs of the stands: the same path as `gsref`.
 const GS: &str = gsref::manifest::DEFAULT_GS;
@@ -325,4 +325,163 @@ fn args_file_streams_gs() {
             String::from_utf8_lossy(&o.stdout)
         );
     }
+}
+
+/// The shapes of the measure `s1102_p2_items` and `s1102_p2_kids` with object 9 a free entry:
+/// `page` — the keys of page 3 after its MediaBox, `kids` — the `/Kids` items of the root after
+/// `3 0 R`, `count` — its `/Count`. Objects 5 and 6 are two print annotations with the form 7.
+fn item_pdf(page: &str, kids: &str, count: u32) -> Vec<u8> {
+    item_pdf_with("", "4 0 R", page, kids, count)
+}
+
+/// [`item_pdf`] with the keys of the catalog after `/Pages` and the value of `/Contents`.
+fn item_pdf_with(catalog: &str, contents: &str, page: &str, kids: &str, count: u32) -> Vec<u8> {
+    let stream = |dict: &str, data: &str| {
+        format!(
+            "<< {dict} /Length {} >>\nstream\n{data}\nendstream",
+            data.len()
+        )
+    };
+    let annot = |rect: &str| {
+        format!("<< /Type /Annot /Subtype /Square /Rect [{rect}] /F 4 /AP << /N 7 0 R >> >>")
+    };
+    let objs = [
+        format!("<< /Type /Catalog /Pages 2 0 R {catalog} >>"),
+        format!("<< /Type /Pages /Kids [3 0 R{kids}] /Count {count} >>"),
+        format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents {contents} {page} >>"
+        ),
+        stream("", "0 1 1 0 k 0 0 50 50 re f"),
+        annot("50 50 100 100"),
+        annot("50 0 100 50"),
+        stream(
+            "/Type /XObject /Subtype /Form /BBox [0 0 50 50]",
+            "0 1 1 0 k 0 0 50 50 re f",
+        ),
+        String::from("null"),
+    ];
+    // One more row in the table, for object 9: a free entry of generation 1. The edits stand
+    // after the `xref` keyword, so `startxref` holds.
+    let pdf = String::from_utf8(raw_pdf(&objs)).expect("ASCII");
+    pdf.replace("xref\n0 9\n", "xref\n0 10\n")
+        .replace("trailer\n", "0000000000 00001 f \ntrailer\n")
+        .replace("/Size 9 ", "/Size 10 ")
+        .into_bytes()
+}
+
+/// S1-102 P2, C1: the opens of the command line. A raster-class device and `info` read a null
+/// array item as gs reads it (`an_n_mid`, `kids_m_last`); `pdfwrite` converts and keeps the
+/// default reading: the present refusal, no `pdf.gs_repair`.
+#[test]
+fn null_items_by_device() {
+    let d = dir("null_items");
+    std::fs::write(
+        d.join("an_n_mid.pdf"),
+        item_pdf("/Annots [5 0 R null 6 0 R]", "", 1),
+    )
+    .expect("input");
+    std::fs::write(d.join("kids_m_last.pdf"), item_pdf("", " 9 0 R", 2)).expect("input");
+    let run = |args: &[&str]| {
+        let out = call(&bin(), args, &d);
+        (
+            out.status.code(),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    };
+    let (code, _, err) = run(&["-q", "-sDEVICE=nullpage", "-o", "/dev/null", "an_n_mid.pdf"]);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(err.contains("pdf.gs_repair"), "{err}");
+    // The note of the page tree is an opening warning: not silent on these two devices.
+    // `txtwrite` writes its output: a file of the test folder, since `/dev/null` is no path
+    // on Windows.
+    for device in ["-sDEVICE=nullpage", "-sDEVICE=txtwrite"] {
+        let (code, _, err) = run(&["-q", device, "-o", "kids_m_last.out", "kids_m_last.pdf"]);
+        assert_eq!(code, Some(0), "{device}: {err}");
+        assert!(err.contains("pdf.gs_repair"), "{device}: {err}");
+    }
+    let (code, _, err) = run(&[
+        "-q",
+        "-sDEVICE=pdfwrite",
+        "-o",
+        "out.pdf",
+        "kids_m_last.pdf",
+    ]);
+    assert_eq!(code, Some(1), "{err}");
+    assert!(
+        err.contains("/Kids item refers to a missing object 9 0") && !err.contains("pdf.gs_repair"),
+        "{err}"
+    );
+    let (code, out, err) = run(&["info", "kids_m_last.pdf"]);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.contains("\"page_count\": 1"), "{out}");
+}
+
+/// S1-102 P2, C2: a raster run that edits its document before it draws (`-dBlackVector`, which
+/// repaints the coloured fills of the files, and `-dNoUserUnit`) reads a null item of `/Annots`
+/// (`an_n_mid`), a trailing null item of `/Contents` and a trailing missing item of `/Kids`
+/// (read at the open and again when the view is rebuilt after the edit) as gs reads them:
+/// code 0, `pdf.gs_repair`, and the raster of the control file without the item under the same
+/// key. The notes of the `/OutputIntents` read of `-dUsePDFX3Profile` reach stderr.
+#[test]
+fn null_items_with_the_keys_that_edit_before_drawing() {
+    let d = dir("null_items_edit");
+    let unit = "/UserUnit 2";
+    for (name, bytes) in [
+        (
+            "an_n_mid.pdf",
+            item_pdf(&format!("{unit} /Annots [5 0 R null 6 0 R]"), "", 1),
+        ),
+        (
+            "an_ctl.pdf",
+            item_pdf(&format!("{unit} /Annots [5 0 R 6 0 R]"), "", 1),
+        ),
+        (
+            "ci_n_last.pdf",
+            item_pdf_with("", "[4 0 R null]", unit, "", 1),
+        ),
+        ("ci_ctl.pdf", item_pdf_with("", "[4 0 R]", unit, "", 1)),
+        ("kids_m_last.pdf", item_pdf(unit, " 9 0 R", 2)),
+        ("kids_ctl.pdf", item_pdf(unit, "", 1)),
+        (
+            "oi_n_only.pdf",
+            item_pdf_with("/OutputIntents [null]", "4 0 R", "", "", 1),
+        ),
+    ] {
+        std::fs::write(d.join(name), bytes).expect("input");
+    }
+    // The run and the bytes of its raster; the output name is the same for every run.
+    let run = |key: &str, input: &str| {
+        let args = [
+            "-q",
+            "-sDEVICE=tiff32nc",
+            "-r72",
+            key,
+            "-o",
+            "out.tif",
+            input,
+        ];
+        let out = call(&bin(), &args, &d);
+        let err = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert_eq!(out.status.code(), Some(0), "{key} {input}: {err}");
+        (std::fs::read(d.join("out.tif")).expect("the raster"), err)
+    };
+    for key in ["-dBlackVector", "-dNoUserUnit"] {
+        for (input, control) in [
+            ("an_n_mid.pdf", "an_ctl.pdf"),
+            ("ci_n_last.pdf", "ci_ctl.pdf"),
+            ("kids_m_last.pdf", "kids_ctl.pdf"),
+        ] {
+            let (raster, err) = run(key, input);
+            assert!(err.contains("pdf.gs_repair"), "{key} {input}: {err}");
+            let (expected, err) = run(key, control);
+            assert!(!err.contains("pdf.gs_repair"), "{key} {control}: {err}");
+            assert!(raster == expected, "{key} {input}: the raster of {control}");
+        }
+    }
+    let (_, err) = run("-dUsePDFX3Profile", "oi_n_only.pdf");
+    assert!(
+        err.contains("pdf.gs_repair") && err.contains("/OutputIntents"),
+        "{err}"
+    );
 }

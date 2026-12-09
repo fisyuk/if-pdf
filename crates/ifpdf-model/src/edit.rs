@@ -123,6 +123,7 @@ impl Document {
         &mut self,
         f: impl FnOnce(&mut Batch<'_>) -> Result<T, Error>,
     ) -> Result<T, Error> {
+        self.editable()?;
         let txn = self.store.begin()?;
         let open = Open {
             doc: self,
@@ -145,6 +146,8 @@ impl Document {
     ///
     /// A document without pages is not saved — `Unsupported` before the write (brief S1-27, R5):
     /// Ghostscript 10.08.0 and poppler 26.09.0 do not open such a file as a document.
+    /// A document opened with the gs reading ([`Document::open_gs_reading`]) is not saved either:
+    /// `Unsupported`.
     ///
     /// # Examples
     ///
@@ -161,6 +164,9 @@ impl Document {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn save(&self, options: &SaveOptions) -> Result<Saved, Error> {
+        // A document with the gs reading is never written, a drawing copy included (S1-102 P2,
+        // D3).
+        self.writable()?;
         if self.page_count() == 0 {
             return Err(Error::new(
                 ErrorKind::Unsupported,
@@ -272,9 +278,11 @@ impl Open<'_> {
     /// Rebuild the open view if the edits touched it, and close the transaction.
     fn finish(mut self) -> Result<(), Error> {
         let view = match &self.txn {
-            Some(txn) if self.doc.affected(txn) => {
-                Some(View::build(&self.doc.store, &self.doc.limits)?)
-            }
+            Some(txn) if self.doc.affected(txn) => Some(View::build(
+                &self.doc.store,
+                &self.doc.limits,
+                self.doc.gs_reading(),
+            )?),
             _ => None,
         };
         if let Some(txn) = self.txn.take() {

@@ -222,21 +222,26 @@ fn encode(
 ) -> Result<Encoded, Error> {
     check_input(input)?;
     s.check()?;
-    let doc = Document::open(Bytes::from(input.to_vec()), &ifpdf_model::Limits::default())
-        .map_err(|error| match error.kind {
-            ErrorKind::Encrypted => Error::new(
-                "preview.encrypted",
-                format!("encrypted PDF cannot be opened: {}", error.message),
+    // A preview draws: the gs reading (S1-102 P2, D3).
+    let doc = Document::open_gs_reading(
+        Bytes::from(input.to_vec()),
+        &ifpdf_model::Limits::default(),
+        ifpdf_model::Repair::off(),
+    )
+    .map_err(|error| match error.kind {
+        ErrorKind::Encrypted => Error::new(
+            "preview.encrypted",
+            format!("encrypted PDF cannot be opened: {}", error.message),
+        ),
+        _ => Error::new(
+            "preview.open",
+            format!(
+                "could not open the PDF: {}: {}",
+                error.kind.code(),
+                error.message
             ),
-            _ => Error::new(
-                "preview.open",
-                format!(
-                    "could not open the PDF: {}: {}",
-                    error.kind.code(),
-                    error.message
-                ),
-            ),
-        })?;
+        ),
+    })?;
     let number = s.page;
     let page = match doc.page(number as usize) {
         Some(Ok(page)) => page,

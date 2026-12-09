@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use ifpdf_model::filter::Work;
-use ifpdf_model::{Document, Object};
+use ifpdf_model::{Document, Object, Warning};
 
 use super::parse::{Switch, Value};
 
@@ -152,19 +152,33 @@ pub fn intent_index(switches: &[Switch]) -> Option<usize> {
 /// array or the intent has no `/DestOutputProfile`: the default profile, as in gs
 /// (P3-A; `GhostscriptColorManagement.html` — an intent without an embedded profile is not
 /// taken).
-pub fn output_profile(
-    doc: &Document,
-    switches: &[Switch],
-) -> Result<Option<IntentProfile>, CliError> {
+///
+/// The notes of the `/OutputIntents` read go to the run with the answer ([`Chosen::notes`]): a
+/// null item read as gs reads it is printed as any other gs repair (S1-102 P2, D3).
+pub fn output_profile(doc: &Document, switches: &[Switch]) -> Result<Chosen, CliError> {
     let Some(index) = intent_index(switches) else {
-        return Ok(None);
+        return Ok(Chosen::default());
     };
-    let intents = doc.output_intents().map_err(model)?.value;
-    let Some(id) = intents.get(index).and_then(|i| i.profile) else {
-        return Ok(None);
+    // The key counts places of the array: a place that holds a null item selects nothing, as a
+    // number past the end (S1-102 P2, I3).
+    let read = doc.output_intents().map_err(model)?;
+    let notes = read.warnings;
+    let none = |notes| {
+        Ok(Chosen {
+            profile: None,
+            notes,
+        })
+    };
+    let Some(id) = read
+        .value
+        .iter()
+        .find(|intent| intent.place == index)
+        .and_then(|intent| intent.profile)
+    else {
+        return none(notes);
     };
     let Some(value) = doc.value(id).map_err(model)? else {
-        return Ok(None);
+        return none(notes);
     };
     let Some(stream) = value.stream() else {
         return Err(CliError::new(
@@ -182,7 +196,19 @@ pub fn output_profile(
     })
     .map_err(model)?;
     let cmyk = icc_space(&bytes) == Some(b"CMYK".as_slice());
-    Ok(Some((cmyk, Arc::from(bytes))))
+    Ok(Chosen {
+        profile: Some((cmyk, Arc::from(bytes))),
+        notes,
+    })
+}
+
+/// The answer of [`output_profile`].
+#[derive(Default)]
+pub struct Chosen {
+    /// The profile of the chosen output intent; `None` — the default profile.
+    pub profile: Option<IntentProfile>,
+    /// The warnings of the `/OutputIntents` read; empty without the key, where nothing is read.
+    pub notes: Vec<Warning>,
 }
 
 /// The data space of a profile by the ICC header (ICC.1:2010 §7.2.6, bytes 16–19: `GRAY`,
@@ -202,8 +228,15 @@ const PROFILE_BUDGET: usize = 64 << 20;
 /// or `-sOutputICCProfile` is also given — gs takes the intent as the proof profile and the output
 /// is
 /// different; there is no mechanism. Without an intent — the default profile, as in gs.
-pub fn intent(doc: &Document, switches: &[Switch]) -> Result<Option<String>, CliError> {
-    let Some((cmyk, _)) = output_profile(doc, switches)? else {
+/// `notes` gets the warnings of the `/OutputIntents` read.
+pub fn intent(
+    doc: &Document,
+    switches: &[Switch],
+    notes: &mut Vec<Warning>,
+) -> Result<Option<String>, CliError> {
+    let chosen = output_profile(doc, switches)?;
+    notes.extend(chosen.notes);
+    let Some((cmyk, _)) = chosen.profile else {
         return Ok(None);
     };
     if !cmyk {
@@ -221,9 +254,16 @@ pub fn intent(doc: &Document, switches: &[Switch]) -> Result<Option<String>, Cli
 
 /// `-dUsePDFX3Profile` on RGB and grey devices without the print proof (brief S1-71 P2b,
 /// item 6; M27): the selected intent has a profile — refused, gs proofs with it; none — no
-/// action, gs output is as without the switch.
-pub fn device_intent(doc: &Document, switches: &[Switch]) -> Result<Option<String>, CliError> {
-    Ok(output_profile(doc, switches)?.map(|_| {
+/// action, gs output is as without the switch. `notes` gets the warnings of the
+/// `/OutputIntents` read.
+pub fn device_intent(
+    doc: &Document,
+    switches: &[Switch],
+    notes: &mut Vec<Warning>,
+) -> Result<Option<String>, CliError> {
+    let chosen = output_profile(doc, switches)?;
+    notes.extend(chosen.notes);
+    Ok(chosen.profile.map(|_| {
         format!("gs proofs with the output intent profile; use -d{PREFIX}Proof -dUsePDFX3Profile")
     }))
 }
@@ -349,4 +389,81 @@ fn has_ht<'a>(
         }
     }
     Ok(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use ifpdf_model::{Bytes, Limits, Repair};
+
+    use super::super::parse::Form;
+    use super::*;
+
+    /// The bytes of the profile stream of the intent: `output_profile` returns them as they are.
+    const PROFILE: &str = "profile bytes of the intent";
+
+    /// A one-page file whose catalog has `/OutputIntents {intents}`; object 4 is an output intent
+    /// with the profile stream 5.
+    fn file(intents: &str) -> Vec<u8> {
+        let bodies = [
+            format!("<< /Type /Catalog /Pages 2 0 R /OutputIntents {intents} >>"),
+            String::from("<< /Type /Pages /Count 1 /Kids [3 0 R] >>"),
+            String::from("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] >>"),
+            String::from(
+                "<< /Type /OutputIntent /S /GTS_PDFX /OutputConditionIdentifier (X) \
+                 /DestOutputProfile 5 0 R >>",
+            ),
+            format!(
+                "<< /Length {} >>\nstream\n{PROFILE}\nendstream",
+                PROFILE.len()
+            ),
+        ];
+        let mut out = b"%PDF-1.7\n".to_vec();
+        let mut offsets = Vec::new();
+        for (index, body) in bodies.iter().enumerate() {
+            offsets.push(out.len());
+            out.extend(format!("{} 0 obj\n{body}\nendobj\n", index + 1).bytes());
+        }
+        let xref = out.len();
+        let size = bodies.len() + 1;
+        out.extend(format!("xref\n0 {size}\n0000000000 65535 f \n").bytes());
+        for offset in offsets {
+            out.extend(format!("{offset:010} 00000 n \n").bytes());
+        }
+        out.extend(
+            format!("trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n").bytes(),
+        );
+        out
+    }
+
+    /// The profile `-dUsePDFX3Profile=N` selects in a document with the gs reading.
+    fn selected(intents: &str, place: i64) -> Option<Vec<u8>> {
+        let doc = Document::open_gs_reading(
+            Bytes::from(file(intents)),
+            &Limits::default(),
+            Repair::off(),
+        )
+        .expect("the document opens");
+        let switch = Switch {
+            raw: format!("-dUsePDFX3Profile={place}"),
+            name: String::from("UsePDFX3Profile"),
+            value: Value::Int(place),
+            form: Form::D,
+        };
+        output_profile(&doc, &[switch])
+            .expect("the profile reads")
+            .profile
+            .map(|(_, bytes)| bytes.to_vec())
+    }
+
+    /// S1-102 P2, U3: the key counts places of the `/OutputIntents` array, as gs does (measure
+    /// `s1102_p2_oi`): a null item keeps its place and selects no profile, and the intent after
+    /// or before it is found at its own place.
+    #[test]
+    fn use_pdfx3_profile_counts_array_places() {
+        let profile = Some(PROFILE.as_bytes().to_vec());
+        assert_eq!(selected("[null 4 0 R]", 0), None);
+        assert_eq!(selected("[null 4 0 R]", 1), profile);
+        assert_eq!(selected("[4 0 R null]", 0), profile);
+        assert_eq!(selected("[4 0 R null]", 1), None);
+    }
 }

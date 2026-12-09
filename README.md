@@ -99,18 +99,27 @@ blocks it.
 
 </details>
 
-### From source
+### From crates.io
 
 Rust 1.100 or later and a C compiler:
+
+```sh
+cargo install --locked ifpdf
+```
+
+The build uses the dependency versions of the published `Cargo.lock`; with `--locked` cargo
+stops instead of changing them. The program goes to `~/.cargo/bin`, which must be in your
+`PATH`.
+
+### From source
+
+The same tools:
 
 ```sh
 git clone https://github.com/fisyuk/if-pdf.git
 cd if-pdf
 cargo install --locked --path crates/ifpdf
 ```
-
-`--locked` uses the dependency versions in `Cargo.lock`; the program goes to `~/.cargo/bin`, which
-must be in your `PATH`.
 
 ## Documentation
 

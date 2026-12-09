@@ -161,6 +161,17 @@ what Ghostscript does.
   and hides such a group when it is in `/OFF`. An OCMD whose `/OCGs` is such an entry is
   visible, since `/P` then has no effect (table 97); Ghostscript reads it by `/BaseState`
   and hides it under `/BaseState /OFF`.
+- An `/AS` item of the default optional content configuration that refers to an object
+  number with no cross-reference entry is null (ISO 32000-2, 7.3.10): where array items
+  are read as Ghostscript reads them, the engine skips it and applies the later entries,
+  with `pdf.by_standard`; Ghostscript applies no later entry (measure `s1102_p2_items`).
+  With `-dPDFSTOPONERROR` Ghostscript also applies no later entry after a reference to a
+  free entry; the engine reads the array the same with and without the key.
+- A reference whose generation differs from that of the object in use, as an item of
+  `/Annots`, `/AS`, `/OutputIntents`, `/Contents` or `/Kids`: the object is not defined,
+  so the item is null (ISO 32000-2, 7.3.10) and is read as a null item, with
+  `pdf.by_standard`; Ghostscript reads the object by its number (measures
+  `s1102_p2_items`, `s1102_p2_kids` and `s1102_p2_oi`).
 
 ## Differs by decision
 
@@ -251,7 +262,9 @@ what Ghostscript does.
   only with `--repair`, and so are the two repairs that drop objects (a body that cannot
   be read at a correct xref entry, an object stream with an unknown filter or broken
   Flate data); without it the run stops with an error. The `info` subcommand repairs the
-  same way.
+  same way. Null and undefined items of the `/Annots`, `/AS`, `/OutputIntents`,
+  `/Contents` and `/Kids` arrays are read as Ghostscript reads them where it loses
+  nothing else; a null item followed by content streams or page tree items stops the run.
 - `-dPDFACompatibilityPolicy=2` with `-dPDFX` or `-dPDFA`: a file that cannot conform
   stops the run with exit code 1 and no file; Ghostscript writes the file with the claim
   and exit code 0.

@@ -46,6 +46,7 @@ impl Document {
         &mut self,
         f: impl FnOnce(&mut PageEdit<'_>) -> Result<T, Error>,
     ) -> Result<T, Error> {
+        self.editable()?;
         let txn = self.store.begin()?;
         let mut guard = Rollback {
             store: &mut self.store,

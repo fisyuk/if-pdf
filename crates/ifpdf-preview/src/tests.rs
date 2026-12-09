@@ -336,6 +336,38 @@ fn api_checks_options() {
     }
 }
 
+/// S1-102 P2, P1: the bytes entry opens for drawing, with the gs reading: a page tree whose last
+/// `/Kids` item refers to a free entry (`kids_m_last`) gives its page.
+#[test]
+fn bytes_entry_reads_a_null_kids_item_as_gs() {
+    let root = b"<< /Type /Pages /Count 2 /Kids [3 0 R 5 0 R] >>";
+    let page = b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Contents 4 0 R >>";
+    let content = stream("", "0 0 0 1 k 0 0 5 5 re f");
+    let mut pdf = write_pdf(&[CATALOG, root, page, &content], "");
+    // One more row in the table, for object 5: a free entry. The edits stand after the `xref`
+    // keyword, so `startxref` holds.
+    let at = |pdf: &[u8], what: &[u8]| {
+        pdf.windows(what.len())
+            .rposition(|window| window == what)
+            .unwrap()
+    };
+    let size = at(&pdf, b"/Size 5 ") + 6;
+    pdf[size] = b'6';
+    let trailer = at(&pdf, b"trailer\n");
+    pdf.splice(trailer..trailer, *b"0000000000 00001 f \n");
+    let rows = at(&pdf, b"xref\n0 5\n") + 7;
+    pdf[rows] = b'6';
+    let run = run(
+        pdf,
+        FileOptions {
+            page: 1,
+            ..Default::default()
+        },
+    );
+    assert_done(&run);
+    assert_eq!(run.outputs.len(), 1);
+}
+
 #[test]
 fn rejects_pages_outside_the_document() {
     for page in [0, 2] {

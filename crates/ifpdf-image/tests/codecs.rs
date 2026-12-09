@@ -576,6 +576,14 @@ fn dct_truncation_is_r7_plus() {
         "{:?}",
         got.notes
     );
+    // S1-102 P2, U2: for a reader that does not draw as gs the drawn kind that stands for the
+    // `not_ready` entry is no repair, and the entry stays.
+    let notes = got.notes.undrawn();
+    assert!(notes.repairs.is_empty(), "{notes:?}");
+    assert!(
+        notes.not_ready.iter().any(|t| t.contains("JWRN_JPEG_EOF")),
+        "{notes:?}"
+    );
 }
 
 /// An 8×8 JPEG with constant `pixel` samples (CMYK) at quality 100 (a quantisation table of ones: a
