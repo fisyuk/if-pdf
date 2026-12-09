@@ -771,7 +771,9 @@ fn existing_broken_page_skipped() {
     );
     let (space, warnings) = realize(&mut doc, cut([0.0, 1.0, 0.0, 0.0]));
     assert_eq!(space, Object::Ref(ObjId::new(20, 0)));
-    assert_eq!(warnings, ["draw.ink_scan", "draw.ink_scan"]);
+    // `/X 99 0 R` refers to a missing object: the item is skipped, page 2 is not broken (ISO
+    // 32000-2 §7.3.10; S1-95 P2, B3).
+    assert_eq!(warnings, ["draw.ink_scan"]);
 }
 
 #[test]

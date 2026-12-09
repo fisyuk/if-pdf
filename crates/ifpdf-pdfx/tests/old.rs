@@ -334,9 +334,11 @@ fn all_appearances() {
             BTreeSet::new()
         };
         assert_eq!(unrun, want, "{}: {:#?}", part.name, report.unchecked);
-        // DD8: an unreadable `/Annots` — `unchecked` `File` for the rules over all objects.
+        // DD8: an unreadable `/Annots` — `unchecked` `File` for the rules over all objects. An item
+        // that refers to a missing object (a missing `/Annots` itself is the absent key, ISO
+        // 32000-2 §7.3.10; S1-95 P2, E1).
         let mut broken = widget(4, "", "", &base);
-        swap(&mut broken.page, "/Annots [10 0 R]", "/Annots 99 0 R");
+        swap(&mut broken.page, "/Annots [10 0 R]", "/Annots [99 0 R]");
         let report = broken.report(Some(part));
         let unread = report
             .unchecked

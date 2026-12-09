@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use ifpdf_cos::{Body, Error, Limits, ObjId, Object, Parsed};
 
-use crate::read::{Got, Reader, kind_of, limit, malformed, number, warning};
+use crate::read::{ABSENT, Got, Reader, kind_of, limit, malformed, number, warning};
 use crate::value::{Step, Value};
 
 /// The inheritable attributes (Table 30) and their numbers in an entry.
@@ -139,6 +139,18 @@ pub(crate) struct Source {
 pub(crate) struct PageEntry {
     pub(crate) record: usize,
     pub(crate) sources: [Source; 4],
+    /// The nearest entry along the `/Kids` path that holds `/Resources`, as an index into
+    /// [`Tree::links`]: the page takes the first holder whose value is neither null nor a
+    /// reference to an undefined object (§7.3.7, §7.3.10, §7.7.3.4; S1-95 P2, N5 A2).
+    pub(crate) resources: Option<usize>,
+}
+
+/// One entry of a `/Resources` chain: the entry that holds the key and the next holder above it.
+/// The chains of all pages share their links: one link per node visit, not per page and depth.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Link {
+    pub(crate) record: usize,
+    pub(crate) up: Option<usize>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -147,6 +159,8 @@ pub(crate) struct Tree {
     pub(crate) pages: Vec<PageEntry>,
     /// The references from the MediaBox, CropBox, `/Rotate` and `/UserUnit` of the entries.
     pub(crate) derefs: BTreeMap<ObjId, Deref>,
+    /// The links of the `/Resources` chains of [`PageEntry::resources`].
+    pub(crate) links: Vec<Link>,
     /// The children of an entry in `/Kids` order (entry numbers, with repeats): for a node —
     /// `Some`, for a page — `None`. Needed by tree editing (brief S1-26, R5); the root is entry 0.
     pub(crate) kids: Vec<Option<Vec<usize>>>,
@@ -211,7 +225,7 @@ pub(crate) fn read(
     };
     let (root, value) = builder.root(catalog)?;
     builder.walk(root, &value)?;
-    let pages = builder.expand(root)?;
+    let (pages, links) = builder.expand(root)?;
     builder.repeats(&pages)?;
     let derefs = derefs(builder.reader, &builder.records)?;
     let kids = builder
@@ -226,6 +240,7 @@ pub(crate) fn read(
         records: builder.records,
         pages,
         derefs,
+        links,
         kids,
     })
 }
@@ -395,7 +410,8 @@ impl Builder<'_, '_> {
     }
 
     /// A node: `/Count` and `/Kids`. A root without `/Kids` — a refusal; another node without
-    /// `/Kids` — `pdf.page_tree` and 0 leaves.
+    /// `/Kids`, with `null` or a reference to a missing object there (§7.3.7, §7.3.10; S1-95 P2,
+    /// C1) — `pdf.page_tree` and 0 leaves.
     fn node(&mut self, record: usize, value: &Value, root: bool) -> Result<Frame, Error> {
         let place = self.holder(record);
         let count = match self.reader.key(value, b"Count")? {
@@ -424,15 +440,24 @@ impl Builder<'_, '_> {
             Got::Absent if root => {
                 return Err(self.refuse(place, "page tree root has no /Kids"));
             }
+            Got::Missing(target) if root => {
+                return Err(self.refuse(
+                    place,
+                    format!("/Kids refers to a missing object {}", number(target)),
+                ));
+            }
             Got::Absent => {
                 self.note(place, "/Pages node has no /Kids (Table 29)");
                 None
             }
             Got::Missing(target) => {
-                return Err(self.refuse(
-                    place,
-                    format!("/Kids refers to a missing object {}", number(target)),
-                ));
+                self.reader.missing(place, "/Kids", target, ABSENT);
+                self.note(place, "/Pages node has no /Kids (Table 29)");
+                None
+            }
+            Got::Found(found) if !root && matches!(found.object(), Some(Object::Null)) => {
+                self.note(place, "/Pages node has no /Kids (Table 29)");
+                None
             }
             Got::Found(found) => match found.object() {
                 Some(Object::Array(_)) => Some(found),
@@ -695,14 +720,32 @@ impl Builder<'_, '_> {
         sources
     }
 
+    /// The link of `record` over the chain `up`: a new link if the entry holds `/Resources`,
+    /// otherwise `up`.
+    fn link(&self, links: &mut Vec<Link>, up: Option<usize>, record: usize) -> Option<usize> {
+        let holds = self
+            .records
+            .get(record)
+            .and_then(|own| own.attrs.get(RESOURCES))
+            .is_some_and(|raw| !matches!(raw, Raw::Absent));
+        if !holds {
+            return up;
+        }
+        links.push(Link { record, up });
+        Some(links.len() - 1)
+    }
+
     /// The pages in walk order with repeats and the sources of their attributes along the `/Kids`
-    /// path (§7.7.3.4). Nodes with repeats — at most `limits.entries`.
-    fn expand(&self, root: usize) -> Result<Vec<PageEntry>, Error> {
+    /// path (§7.7.3.4), with the links of their `/Resources` chains. Nodes with repeats — at most
+    /// `limits.entries`.
+    fn expand(&self, root: usize) -> Result<(Vec<PageEntry>, Vec<Link>), Error> {
         let mut pages = Vec::new();
+        let mut links = Vec::new();
         let start = self.apply(&[Source::default(); 4], root);
-        let mut stack = vec![(root, 0usize, start)];
+        let chain = self.link(&mut links, None, root);
+        let mut stack = vec![(root, 0usize, start, chain)];
         let mut visits = 1usize;
-        while let Some((record, next, sources)) = stack.last_mut() {
+        while let Some((record, next, sources, chain)) = stack.last_mut() {
             let kid = match self.kinds.get(*record) {
                 Some(Kind::Node { kids, .. }) => kids.get(*next).copied(),
                 _ => None,
@@ -713,11 +756,16 @@ impl Builder<'_, '_> {
             };
             *next += 1;
             let inherited = self.apply(sources, kid);
+            let up = *chain;
             match self.kinds.get(kid) {
-                Some(Kind::Leaf) => pages.push(PageEntry {
-                    record: kid,
-                    sources: inherited,
-                }),
+                Some(Kind::Leaf) => {
+                    let resources = self.link(&mut links, up, kid);
+                    pages.push(PageEntry {
+                        record: kid,
+                        sources: inherited,
+                        resources,
+                    });
+                }
                 Some(Kind::Node { .. }) => {
                     visits += 1;
                     if visits > self.limits.entries {
@@ -727,12 +775,13 @@ impl Builder<'_, '_> {
                             "too many page tree nodes with repeats",
                         ));
                     }
-                    stack.push((kid, 0, inherited));
+                    let chain = self.link(&mut links, up, kid);
+                    stack.push((kid, 0, inherited, chain));
                 }
                 None => {}
             }
         }
-        Ok(pages)
+        Ok((pages, links))
     }
 
     /// A page repeat: the inheritable attributes on all its paths are equal — one source or equal

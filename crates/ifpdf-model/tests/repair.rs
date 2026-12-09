@@ -57,7 +57,8 @@ fn doc(data: &[u8], repair: Repair) -> Result<Document, Error> {
 }
 
 /// The colourants of the decompressed `/Contents` of each page through `Page`. A read error —
-/// 'oshibka'; a reference to a missing object — 'no object' (the model rejects it).
+/// 'oshibka'; a reference to a missing object — 'no object': the model reads `/Contents` that
+/// refers to one as null with `pdf.missing_object` (S1-95 P2, A6) and refuses such an item (A7).
 fn model_inks(doc: &Document) -> Vec<String> {
     (1..=doc.page_count())
         .map(|number| {
@@ -66,6 +67,14 @@ fn model_inks(doc: &Document) -> Vec<String> {
                 _ => return String::from("ошибка"),
             };
             let streams = match page.contents() {
+                Ok(read)
+                    if read
+                        .warnings
+                        .iter()
+                        .any(|warning| warning.code == "pdf.missing_object") =>
+                {
+                    return String::from("no object");
+                }
                 Ok(read) => read.value,
                 Err(error) if error.message.contains("missing object") => {
                     return String::from("no object");

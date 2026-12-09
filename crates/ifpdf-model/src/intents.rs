@@ -124,7 +124,10 @@ impl Document {
                 };
                 malformed(file, place, format!("/{key} output intent {what}"))
             };
-            let subtype = match reader.key(&value, b"S")? {
+            // `/S`, `/OutputConditionIdentifier`, `/DestOutputProfile`: null and a reference to a
+            // missing object are the absent key (§7.3.7, §7.3.10; S1-95 P2, G1).
+            let got = reader.key(&value, b"S")?;
+            let subtype = match reader.absent(got, place, "/S of the output intent") {
                 Got::Absent => {
                     reader.warn(warning(
                         file,
@@ -139,7 +142,9 @@ impl Document {
                 }
                 other => return Err(refuse("S", &other)),
             };
-            let condition_identifier = match reader.key(&value, b"OutputConditionIdentifier")? {
+            let got = reader.key(&value, b"OutputConditionIdentifier")?;
+            let what = "/OutputConditionIdentifier of the output intent";
+            let condition_identifier = match reader.absent(got, place, what) {
                 Got::Absent => None,
                 Got::Found(found) if matches!(found.object(), Some(Object::Str(_))) => {
                     match found.object() {
@@ -153,15 +158,18 @@ impl Document {
                 .dict()
                 .and_then(|dict| dict.get(b"DestOutputProfile"))
                 .map(Object::as_ref_id);
+            let what = "/DestOutputProfile of the output intent";
             let profile = match raw {
                 None => None,
-                Some(Some(_)) => match reader.key(&value, b"DestOutputProfile")? {
-                    Got::Found(found) if found.stream().is_some() => found.id(),
-                    other => return Err(refuse("DestOutputProfile", &other)),
-                },
-                Some(None) => {
+                Some(_) => {
                     let got = reader.key(&value, b"DestOutputProfile")?;
-                    return Err(refuse("DestOutputProfile", &got));
+                    match reader.absent(got, place, what) {
+                        Got::Absent => None,
+                        Got::Found(found) if found.stream().is_some() && raw != Some(None) => {
+                            found.id()
+                        }
+                        other => return Err(refuse("DestOutputProfile", &other)),
+                    }
                 }
             };
             if let Some(id) = element {

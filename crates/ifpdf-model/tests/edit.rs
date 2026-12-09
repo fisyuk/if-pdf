@@ -340,19 +340,27 @@ fn info_that_is_a_page_rebuilds() {
     );
 }
 
-/// A box reference to a missing object: a new object under this number (a dangling reference, R2)
-/// rebuilds the view — the page is read with the new box.
+/// A page `/Contents` that refers to object 9 beyond `/Size` reads as an empty page with
+/// `pdf.missing_object` (S1-95 P2, A6). A new object does not take number 9 (N7): `next_id()` read
+/// before `add` is the added id, above 9, and the page then reads the same.
 #[test]
-fn revived_box_reference_rebuilds() {
+fn dangling_contents_reference_keeps_its_meaning() {
     let mut doc = open(&two_pages(&[(
         3,
-        "<< /Type /Page /Parent 2 0 R /MediaBox 9 0 R /Contents 4 0 R >>",
+        "<< /Type /Page /Parent 2 0 R /Contents 9 0 R >>",
     )]));
-    assert_eq!(doc.page(1).unwrap().unwrap_err().kind, ErrorKind::Malformed);
+    let read = |doc: &Document| {
+        let contents = doc.page(1).unwrap().unwrap().contents().unwrap();
+        let codes: Vec<_> = contents.warnings.iter().map(|w| w.code).collect();
+        (contents.value.len(), codes)
+    };
+    let before = read(&doc);
+    assert_eq!(before, (0, vec!["pdf.missing_object"]));
+    let next = doc.store().next_id();
     let added = doc.add(Put::Object(rect([0, 0, 300, 200]))).unwrap();
-    assert_eq!(added, id(9));
-    let media = doc.page(1).unwrap().unwrap().media_box();
-    assert_eq!((media.right, media.top), (300.0, 200.0));
+    assert_eq!(added, next);
+    assert!(added.num > 9, "{added:?}");
+    assert_eq!(read(&doc), before);
 }
 
 /// Another object read at open (`/Kids` by reference) — any edit; an edit of several objects — a

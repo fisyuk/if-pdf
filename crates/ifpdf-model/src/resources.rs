@@ -5,7 +5,7 @@ use ifpdf_cos::{Dict, Error, Name, ObjId, Object};
 
 use crate::Read;
 use crate::document::Document;
-use crate::read::{Got, Reader, kind_of, malformed, number};
+use crate::read::{ABSENT, Reader, kind_of, malformed};
 use crate::value::{Step, Value, empty};
 
 /// A resource category (Table 33).
@@ -55,7 +55,8 @@ impl<'a> Resources<'a> {
     }
 
     /// The holder's own `/Resources`: a form stream or `/AP`, a Type 3 font dictionary. No
-    /// `/Resources` — `None`; a non-dictionary or a reference to a missing object — a refusal.
+    /// `/Resources`, `null` and a reference to a missing object — `None` (§7.3.7, §7.3.10; S1-95
+    /// P2, B1); a non-dictionary — a refusal.
     /// Inheritance of page resources by a form (§7.8.3) is an interpreter policy.
     pub fn of(doc: &'a Document, holder: &Value) -> Result<Read<Option<Resources<'a>>>, Error> {
         let file = &doc.store;
@@ -71,21 +72,14 @@ impl<'a> Resources<'a> {
                 ),
             ));
         }
-        let resources = match reader.key(holder, b"Resources")? {
-            Got::Absent => None,
-            Got::Missing(target) => {
-                return Err(malformed(
-                    file,
-                    place,
-                    format!("/Resources refers to a missing object {}", number(target)),
-                ));
-            }
-            Got::Found(found)
+        let resources = match reader.present(holder, b"Resources", place, "/Resources")? {
+            None => None,
+            Some(found)
                 if found.stream().is_none() && matches!(found.object(), Some(Object::Dict(_))) =>
             {
                 Some(Resources::new(doc, found))
             }
-            Got::Found(found) => {
+            Some(found) => {
                 return Err(malformed(
                     file,
                     place,
@@ -136,7 +130,8 @@ impl<'a> Resources<'a> {
         Ok(reader.finish(found))
     }
 
-    /// A category sub-dictionary: direct or by reference; a non-dictionary — a refusal.
+    /// A category sub-dictionary: direct or by reference; `null` and a reference to a missing
+    /// object — `None` (S1-95 P2, B2); a non-dictionary — a refusal.
     fn sub(&self, reader: &mut Reader<'_>, category: Category) -> Result<Option<Value>, Error> {
         let Some(dict) = &self.dict else {
             return Ok(None);
@@ -144,22 +139,15 @@ impl<'a> Resources<'a> {
         let file = &self.doc.store;
         let key = category.key();
         let place = Some(dict.holder());
-        match reader.key(dict, key.as_bytes())? {
-            Got::Absent => Ok(None),
-            Got::Missing(target) => Err(malformed(
-                file,
-                place,
-                format!(
-                    "/{key} of the resources refers to a missing object {}",
-                    number(target)
-                ),
-            )),
-            Got::Found(found)
+        let what = format!("/{key} of the resources");
+        match reader.present(dict, key.as_bytes(), place, &what)? {
+            None => Ok(None),
+            Some(found)
                 if found.stream().is_none() && matches!(found.object(), Some(Object::Dict(_))) =>
             {
                 Ok(Some(found))
             }
-            Got::Found(found) => Err(malformed(
+            Some(found) => Err(malformed(
                 file,
                 place,
                 format!(
@@ -171,8 +159,8 @@ impl<'a> Resources<'a> {
     }
 
     /// The resource `name` with the value `object` from the sub-dictionary `sub`: a reference is
-    /// dereferenced, a direct value is a path inside the holder. A reference to a missing object
-    /// and `null` — a refusal.
+    /// dereferenced, a direct value is a path inside the holder. `null` and a reference to a
+    /// missing object — `None`: the name is not defined (§7.3.7, §7.3.10; S1-95 P2, B3).
     fn resolve(
         &self,
         reader: &mut Reader<'_>,
@@ -180,27 +168,23 @@ impl<'a> Resources<'a> {
         sub: &Value,
         name: &[u8],
         object: &Object,
-    ) -> Result<Value, Error> {
-        let file = &self.doc.store;
+    ) -> Result<Option<Value>, Error> {
         let key = category.key();
         let place = Some(sub.holder());
         let found = match object.as_ref_id() {
-            Some(target) => reader.value(target)?.ok_or_else(|| {
-                malformed(
-                    file,
-                    place,
-                    format!(
-                        "resource /{key} refers to a missing object {}",
-                        number(target)
-                    ),
-                )
-            })?,
+            Some(target) => match reader.value(target)? {
+                Some(found) => found,
+                None => {
+                    reader.missing(place, &format!("resource /{key}"), target, ABSENT);
+                    return Ok(None);
+                }
+            },
             None => sub.child(Step::key(name)),
         };
         if matches!(found.object(), Some(Object::Null)) {
-            return Err(malformed(file, place, format!("resource /{key} is null")));
+            return Ok(None);
         }
-        Ok(found)
+        Ok(Some(found))
     }
 
     /// A category resource by name; no category or name — `None`.
@@ -232,7 +216,7 @@ impl<'a> Resources<'a> {
         name: &[u8],
     ) -> Result<Option<Value>, Error> {
         match sub.dict().and_then(|dict| dict.get(name)) {
-            Some(object) => self.resolve(reader, category, sub, name, object).map(Some),
+            Some(object) => self.resolve(reader, category, sub, name, object),
             None => Ok(None),
         }
     }
@@ -258,7 +242,10 @@ impl<'a> Resources<'a> {
                     entries.push((name.clone(), seen));
                     continue;
                 }
-                let value = self.resolve(reader, category, sub, name.as_bytes(), object)?;
+                let Some(value) = self.resolve(reader, category, sub, name.as_bytes(), object)?
+                else {
+                    continue;
+                };
                 if let Some(id) = raw {
                     known.insert(id, entries.len());
                 }

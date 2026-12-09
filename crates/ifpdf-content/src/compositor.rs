@@ -11,9 +11,11 @@
 //! once; every entry of the dictionaries is read. The page group is not a sign (§1, last
 //! row of the table).
 //!
-//! A broken entry (a reference to a missing object, not a dictionary where one is needed)
-//! is not a sign and does not stop the walk (Z7 — `TO MEASURE`, `measurements.md` of
-//! S1-20). Work: the elements of the objects read count against `items`, the memory of the
+//! A broken entry is not a sign. A reference to an undefined object ends the walk of its
+//! category sub-dictionary: the entries after it in file order are not read, those before it
+//! and the other categories are (S1-95 measure `s195_walk`, gs 10.08.0: `/A 999 0 R` before
+//! `/G << /CA 0.5 >>` gives no compositor, after it the compositor). A number or a `null`
+//! where a dictionary is needed does not stop the walk (the same measurement). Work: the elements of the objects read count against `items`, the memory of the
 //! set of visited objects against `held` of the interpreter limits.
 //!
 //! One implementation for the render (`ifpdf-render`, `gs_compositor::enabled`) and for the
@@ -22,7 +24,7 @@
 
 use std::collections::BTreeSet;
 
-use ifpdf_model::{Category, Document, ObjId, Object, Page, Resources, Value};
+use ifpdf_model::{Category, Document, Name, ObjId, Object, Page, Resources, Value};
 
 use crate::Limits;
 
@@ -146,7 +148,14 @@ impl Walk<'_, '_> {
                 continue;
             };
             self.count(entries.value.len())?;
-            for (_, value) in entries.value {
+            // The model skips an entry that refers to an undefined object (S1-95 P2, B3); gs
+            // reads no entry after it.
+            let before = self.before_missing(resources, category);
+            let read = entries
+                .value
+                .into_iter()
+                .take_while(|(name, _)| before.as_ref().is_none_or(|names| names.contains(name)));
+            for (_, value) in read {
                 let found = match category {
                     Category::ExtGState => self.ext_gstate(&value)?,
                     Category::XObject => self.xobject(&value)?,
@@ -159,6 +168,41 @@ impl Walk<'_, '_> {
             }
         }
         Ok(false)
+    }
+
+    /// The names of the `category` sub-dictionary before its first entry that refers to an
+    /// undefined object, in file order; `None` — no such entry (or no sub-dictionary).
+    fn before_missing(
+        &self,
+        resources: &Resources<'_>,
+        category: Category,
+    ) -> Option<BTreeSet<Name>> {
+        let key: &[u8] = match category {
+            Category::ExtGState => b"ExtGState",
+            Category::XObject => b"XObject",
+            Category::Pattern => b"Pattern",
+            Category::Font => b"Font",
+            _ => return None,
+        };
+        let held;
+        let sub = match resources.dict().get(key)? {
+            Object::Ref(id) => {
+                held = self.doc.value(*id).ok().flatten()?;
+                held.dict()?
+            }
+            Object::Dict(dict) => dict,
+            _ => return None,
+        };
+        let mut before = BTreeSet::new();
+        for (name, object) in sub.iter() {
+            if let Some(id) = object.as_ref_id()
+                && matches!(self.doc.value(id), Ok(None))
+            {
+                return Some(before);
+            }
+            before.insert(name.clone());
+        }
+        None
     }
 
     /// Own resources of a holder (form, pattern cell, Type 3 font).

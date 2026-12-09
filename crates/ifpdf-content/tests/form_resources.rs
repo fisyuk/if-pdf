@@ -306,8 +306,9 @@ fn own_resources_above_a_bare_form_are_probed() {
 }
 
 /// Diff review of Ts6, item 2: the `/CS0` of F1 is a reference to a missing object, F2 without
-/// `/Resources` paints with `/CS0`. By the standard the dictionary of F1 is not read: PageSpot,
-/// count 1 (the gs chain ends in an error); with the gs rule an error `Malformed`.
+/// `/Resources` paints with `/CS0`. The model reads such a resource as absent (S1-95 P2, B3), so
+/// the gs chain finds the page's `/CS0` past F1, as the standard does: PageSpot, count 0; with the
+/// gs rule the run reads the page too.
 #[test]
 fn broken_caller_dictionary_is_a_count_not_an_error() {
     let page = Page::new(
@@ -330,7 +331,7 @@ fn broken_caller_dictionary_is_a_count_not_an_error() {
     let (run, _) = both(&page, false);
     assert_eq!(spots(&run), ["PageSpot"], "colourants by the standard");
     assert_eq!(
-        run.form_resources_differs, 1,
+        run.form_resources_differs, 0,
         "the Ts6 count by the standard"
     );
     let bytes = page.bytes();
@@ -340,10 +341,9 @@ fn broken_caller_dictionary_is_a_count_not_an_error() {
         .value;
     interpreter.set_form_resources_gs(true);
     let page = doc.page(1).expect("page 1").expect("the page is readable");
-    let error = interpreter
+    interpreter
         .run(&page, &mut ifpdf_content::NoSink)
-        .expect_err("with the gs rule: the F1 dictionary error");
-    assert_eq!(error.kind, ifpdf_model::ErrorKind::Malformed, "{error}");
+        .expect("with the gs rule: F1's /CS0 is absent, the page's is found");
 }
 
 /// Repeat skipping: F2 from F1 and from F1′ with different `/CS0`: the count and the `inks`

@@ -6,7 +6,8 @@
 //! - `hashes` — everywhere, without gs: the own render against the file.
 //! - `with_gs` — on macOS: the gs reference (the `gsref` recipe with the profiles of `gsref.txt`,
 //!   the cache of the main copy or `PDFE_GSREF_CACHE`) against the file and the own render; the
-//!   complaint flag — as for the case. 'By the standard' — own ≠ gs, own = gs of the twin. Outside
+//!   complaint flag — as for the case. 'By the standard' — own ≠ gs, own = gs of the twin. 'As
+//!   the twin' — gs on the input has no reference (a refusal line), own = gs of the twin. Outside
 //!   macOS — skipped.
 //! - Regeneration of the file — only from the gs references: `PDFE_RENDER_REGEN=1`.
 //! - Preview composite (brief S1-21, A4): for `tiffsep` works where the plates matched gs, the
@@ -37,6 +38,12 @@ pub enum Expect {
     StandardAs(&'static str),
     /// Outside the reference (gs fails): its own hash and `pdf.gs_limit`.
     Own,
+    /// Read by the standard where gs draws the same picture but prints a refusal line, so `gsref`
+    /// has no reference (S1-95 P2: a null `/Annots` or one referring to an undefined object, ISO
+    /// 32000-2 §7.3.7, §7.3.10): its own hash, neither `pdf.by_standard` nor `pdf.gs_limit`; gs on
+    /// the input — `gs.error` with the case's complaint flag; gs on the twin (the entry removed) —
+    /// as its own.
+    AsTwin,
     /// A refusal of the model or the interpreter with a code.
     Error,
     /// '16-bit quantization' (S1-49, coordinator decision at step 6, item 2): only for `psdcmyk16`
@@ -129,6 +136,13 @@ impl Case {
     ) -> Case {
         self.expect = Expect::NotReady(label);
         self.draft = Draft::StandardAs(clause);
+        self.twin = Some(twin);
+        self
+    }
+
+    /// [`Expect::AsTwin`] with the twin.
+    pub fn by_twin(mut self, twin: Vec<u8>) -> Case {
+        self.expect = Expect::AsTwin;
         self.twin = Some(twin);
         self
     }
@@ -679,6 +693,15 @@ fn own_result(job: &Job<'_>) -> Result<(String, String), String> {
             "ждали NotReady «{label}», вышло {:?}",
             other.map(|_| "Ok")
         )),
+        (false, Expect::AsTwin, Ok((r, codes, _))) => {
+            if codes.contains(&"pdf.by_standard") || codes.contains(&"pdf.gs_limit") {
+                Err(format!(
+                    "as the twin with pdf.by_standard or pdf.gs_limit: {codes:?}"
+                ))
+            } else {
+                Ok((r.hash.clone(), format!("{}x{}", r.width, r.height)))
+            }
+        }
         (false, Expect::Own, Ok((r, codes, _))) => {
             if codes.contains(&"pdf.gs_limit") {
                 Ok((r.hash.clone(), format!("{}x{}", r.width, r.height)))
@@ -869,6 +892,18 @@ pub fn with_gs(cases: &[Case], path: &str, title: &str, hint: &str) {
         // For `tiffsep` — also the composite `p1.tif` (A4).
         crate::common::shared::reference_full(&cache, &input, &job.recipe(), &GS)
     };
+    // gs on the twin: the hash of its plates (for `psdcmyk16` — in the order of the own ones).
+    let twin_hash = |job: &Job<'_>, twin: &[u8]| -> Result<String, String> {
+        let psd = job.device == Device::Psd16;
+        let (reference, _) = reference_of(job, &format!("{}-двойник", job.case.name), twin)
+            .map_err(|e| format!("нет эталона gs двойника: {e:?}"))?;
+        let reference = if psd {
+            in_order_of(&reference, &own_names(&job.case.pdf, &job.options(), psd))
+        } else {
+            reference
+        };
+        Ok(plates_hash(&reference))
+    };
     let composites = AtomicUsize::new(0);
     let results = parallel(&jobs, |job| -> (String, Option<String>) {
         let key = job.key();
@@ -886,6 +921,24 @@ pub fn with_gs(cases: &[Case], path: &str, title: &str, hint: &str) {
         let psd = job.device == Device::Psd16;
         let mut errors = Vec::new();
         let gs = if matches!(job.expect(), Expect::Own | Expect::Error) {
+            None
+        } else if job.expect() == Expect::AsTwin {
+            // No reference on the input: a gs refusal line; a reference — the row is stale.
+            match reference_of(job, &job.case.name, &job.case.pdf) {
+                Err(gsref::RefError::NoReference {
+                    code: "gs.error",
+                    complaint,
+                }) => {
+                    let want = job.case.complaint[usize::from(psd)];
+                    if complaint != want {
+                        errors.push(format!("флаг жалобы gs {complaint}, ждали {want}"));
+                    }
+                }
+                Ok(_) => {
+                    errors.push("as the twin, but gs gives a reference: the row is stale".into())
+                }
+                Err(e) => errors.push(format!("as the twin, gs on the input: {e:?}")),
+            }
             None
         } else {
             match reference_of(job, &job.case.name, &job.case.pdf) {
@@ -915,24 +968,24 @@ pub fn with_gs(cases: &[Case], path: &str, title: &str, hint: &str) {
                 ));
             }
             match &job.case.twin {
-                Some(twin) => match reference_of(job, &format!("{}-двойник", job.case.name), twin)
-                {
-                    Ok((reference, _)) => {
-                        let reference = if psd {
-                            in_order_of(&reference, &own_names(&job.case.pdf, &job.options(), psd))
-                        } else {
-                            reference
-                        };
-                        let twin_hash = plates_hash(&reference);
-                        if *own_hash != twin_hash {
-                            errors.push(format!(
-                                "по стандарту ({clause}): свой {own_hash} ≠ gs двойника {twin_hash}"
-                            ));
-                        }
-                    }
-                    Err(e) => errors.push(format!("нет эталона gs двойника: {e:?}")),
+                Some(twin) => match twin_hash(job, twin) {
+                    Ok(twin_hash) if *own_hash != twin_hash => errors.push(format!(
+                        "по стандарту ({clause}): свой {own_hash} ≠ gs двойника {twin_hash}"
+                    )),
+                    Ok(_) => {}
+                    Err(e) => errors.push(e),
                 },
                 None => errors.push(format!("по стандарту ({clause}) без двойника")),
+            }
+        }
+        if let (false, Expect::AsTwin, Ok((own_hash, _))) = (job.draft, job.expect(), &own) {
+            match job.case.twin.as_deref().map(|twin| twin_hash(job, twin)) {
+                Some(Ok(twin_hash)) if *own_hash != twin_hash => errors.push(format!(
+                    "as the twin: own {own_hash} ≠ gs of the twin {twin_hash}"
+                )),
+                Some(Ok(_)) => {}
+                Some(Err(e)) => errors.push(e),
+                None => errors.push("as the twin without a twin".into()),
             }
         }
         if let (false, Expect::Quant16(tolerance), Some((reference, hash)), Ok((own_hash, _))) =

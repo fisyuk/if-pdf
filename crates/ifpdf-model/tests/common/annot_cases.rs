@@ -63,22 +63,14 @@ pub fn contents() -> Vec<Case> {
             "contents_missing_ref",
             T,
             one("/Contents 500 0 R", &[], &[]),
-            Expect::Refuse(
-                S::Contents,
-                "/Contents refers to a missing object 500 0",
-                Some(3),
-            ),
+            Expect::Accept(&[(S::Contents, "pdf.missing_object")]),
             "Page drawing error occurred",
         ),
         Case::new(
             "contents_free_ref",
             T,
             one("/Contents 9 1 R", &[], &[9]),
-            Expect::Refuse(
-                S::Contents,
-                "/Contents refers to a missing object 9 1",
-                Some(3),
-            ),
+            Expect::Accept(&[(S::Contents, "pdf.missing_object")]),
             "Page drawing error occurred",
         ),
         Case::new(
@@ -103,14 +95,14 @@ pub fn contents() -> Vec<Case> {
             "contents_null",
             T,
             one("/Contents null", &[], &[]),
-            Expect::Refuse(S::Contents, "/Contents null", Some(3)),
+            Expect::Accept(NONE),
             "Page drawing error occurred",
         ),
         Case::new(
             "contents_ref_null",
             T,
             one("/Contents 5 0 R", &[(5, "null")], &[]),
-            Expect::Refuse(S::Contents, "/Contents null", Some(3)),
+            Expect::Accept(NONE),
             "Page drawing error occurred",
         ),
         Case::new(
@@ -291,18 +283,14 @@ pub fn annots() -> Vec<Case> {
             "annots_ref_missing",
             T,
             annotated("", "500 0 R", &[], &[]),
-            Expect::Refuse(
-                S::Annots,
-                "/Annots refers to a missing object 500 0",
-                Some(3),
-            ),
+            Expect::Accept(&[(S::Annots, "pdf.missing_object")]),
             "Page drawing error occurred",
         ),
         Case::new(
             "annots_null_key",
             T,
             annotated("", "null", &[], &[]),
-            Expect::Refuse(S::Annots, "/Annots null", Some(3)),
+            Expect::Accept(NONE),
             "Page drawing error occurred",
         ),
         Case::new(

@@ -1318,3 +1318,40 @@ fn indexed_base_copied_once_per_registration() {
         assert_eq!(entry.component, k);
     }
 }
+
+/// S1-95 P2, K0 `annot_rect_n`: an annotation `/Rect` that is null, or refers to an undefined
+/// object, is the absent key (ISO 32000-2 §7.3.7, §7.3.10). Three arms of one read give one
+/// answer: the events and warning codes of the annotation without `/Rect` (the missing reference
+/// adds its `pdf.missing_object`), no `pdf.gs_repair`.
+///
+/// Catches: a null `/Rect` read as "not 4 numbers" (a gs repair, the annotation not drawn).
+#[test]
+fn null_or_missing_annotation_rect_is_absent() {
+    let arm = |rect: &str| {
+        let annotation =
+            format!("<< /Type /Annot /Subtype /Square {rect} /F 4 /AP << /N 12 0 R >> >>");
+        let bytes = Page::new(b"0 0 5 5 re f", b"<< >>")
+            .obj(11, annotation.as_bytes())
+            .obj(12, &form(b"0.5 g 0 0 50 50 re f", Some(b"<< >>"), b""))
+            .page_extra(b" /Annots [11 0 R]")
+            .bytes();
+        let (outcome, sink) = run(&bytes);
+        assert!(
+            outcome.repairs.is_empty() && !outcome.features.contains(&Feature::GsRepair),
+            "{rect}: {:?}",
+            outcome.repairs
+        );
+        (format!("{:?}", sink.events), codes(&outcome))
+    };
+    let (events, absent) = arm("");
+    assert!(events.contains("Enter(\"annotation\")"), "{events}");
+    let (null_events, null) = arm("/Rect null");
+    assert_eq!(null_events, events);
+    assert_eq!(null, absent);
+    let (missing_events, missing) = arm("/Rect 9 0 R");
+    assert_eq!(missing_events, events);
+    let mut want = absent;
+    want.push("pdf.missing_object");
+    want.sort_unstable();
+    assert_eq!(missing, want);
+}

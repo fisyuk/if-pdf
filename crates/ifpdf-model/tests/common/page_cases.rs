@@ -421,7 +421,7 @@ pub fn attributes() -> Vec<Case> {
             "crop_missing_ref",
             T,
             page("/CropBox 500 0 R", &[]),
-            Expect::Refuse(S::Page, "/CropBox refers to a missing object 500 0", Some(3)),
+            Expect::Accept(&[(S::Page, "pdf.missing_object")]),
             "invalid object number",
         ),
         Case::new(
@@ -439,7 +439,7 @@ pub fn attributes() -> Vec<Case> {
                 list.push((4, stream("", MARK)));
                 build("1.7", &list, "", &[9])
             },
-            Expect::Refuse(S::Page, "/CropBox refers to a missing object 9 1", Some(3)),
+            Expect::Accept(&[(S::Page, "pdf.missing_object")]),
             "free object",
         ),
         Case::new(
@@ -560,7 +560,7 @@ pub fn attributes() -> Vec<Case> {
             "rotate_missing_ref",
             T,
             page("/Rotate 500 0 R", &[]),
-            Expect::Refuse(S::Page, "/Rotate refers to a missing object 500 0", Some(3)),
+            Expect::Accept(&[(S::Page, "pdf.missing_object")]),
             "invalid object number",
         ),
         rotation("rotate_name", "/R", 0, ROTATE),
@@ -692,22 +692,14 @@ pub fn attributes() -> Vec<Case> {
                 "/MediaBox [0 0 200 100] /Resources null",
                 &[],
             ),
-            Expect::Refuse(
-                S::Page,
-                "page /Resources is not a dictionary: null",
-                Some(3),
-            ),
+            Expect::Accept(&[(S::Page, "pdf.by_standard")]),
             "problem reading the Resources for a page",
         ),
         Case::new(
             "resources_missing_ref",
             T,
             bare("", "/MediaBox [0 0 200 100] /Resources 500 0 R", &[]),
-            Expect::Refuse(
-                S::Page,
-                "/Resources refers to a missing object 500 0",
-                Some(3),
-            ),
+            Expect::Accept(&[(S::Page, "pdf.missing_object"), (S::Page, "pdf.resources")]),
             "invalid object number",
         ),
         Case::new(
@@ -1053,29 +1045,21 @@ pub fn resources() -> Vec<Case> {
             "res_category_missing_ref",
             T,
             bare("", "/MediaBox [0 0 200 100] /Resources << /XObject 500 0 R >>", &[]),
-            Expect::Refuse(
-                S::Lookup,
-                "/XObject of the resources refers to a missing object 500 0",
-                Some(3),
-            ),
+            Expect::Accept(&[(S::Lookup, "pdf.missing_object")]),
             UNMEASURED,
         ),
         Case::new(
             "res_entry_missing_ref",
             T,
             bare("", "/MediaBox [0 0 200 100] /Resources << /XObject << /Fm0 500 0 R >> >>", &[]),
-            Expect::Refuse(
-                S::Lookup,
-                "resource /XObject refers to a missing object 500 0",
-                Some(3),
-            ),
+            Expect::Accept(&[(S::Lookup, "pdf.missing_object")]),
             UNMEASURED,
         ),
         Case::new(
             "res_entry_null",
             T,
             bare("", "/MediaBox [0 0 200 100] /Resources << /ExtGState << /G0 null >> >>", &[]),
-            Expect::Refuse(S::Lookup, "resource /ExtGState is null", Some(3)),
+            Expect::Accept(NONE),
             UNMEASURED,
         ),
         Case::new(

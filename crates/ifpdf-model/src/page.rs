@@ -6,9 +6,9 @@ use ifpdf_cos::{Body, Dict, Error, ObjId, Object, Warning};
 
 use crate::Read;
 use crate::document::Document;
-use crate::read::{Got, Reader, kind_of, malformed, number, warning};
+use crate::read::{ABSENT, Got, Reader, kind_of, malformed, number, warning};
 use crate::resources::Resources;
-use crate::tree::{CROP, Deref, MEDIA, PageEntry, RESOURCES, ROTATE, Raw, Record};
+use crate::tree::{CROP, Deref, Link, MEDIA, PageEntry, RESOURCES, ROTATE, Raw, Record};
 use crate::value::{Step, Value, empty};
 
 /// The greatest page side that Ghostscript 10.08.0 still draws: 524,292 pt with `/UserUnit` in a
@@ -407,16 +407,14 @@ impl<'a> Page<'a> {
             _ => {}
         }
         let key = kind.key();
-        let file = reader.file();
-        match reader.key(&self.value, key.as_bytes())? {
-            Got::Absent => Ok(None),
-            Got::Missing(target) => Err(malformed(
-                file,
-                self.place(),
-                format!("/{key} refers to a missing object {}", number(target)),
-            )),
-            Got::Found(found) if matches!(found.object(), Some(Object::Null)) => Ok(None),
-            Got::Found(found) => rect_of(reader, found.object(), key, self.place(), None).map(Some),
+        match reader.present(
+            &self.value,
+            key.as_bytes(),
+            self.place(),
+            &format!("/{key}"),
+        )? {
+            None => Ok(None),
+            Some(found) => rect_of(reader, found.object(), key, self.place(), None).map(Some),
         }
     }
 
@@ -429,18 +427,10 @@ impl<'a> Page<'a> {
             BoxKind::Crop => self.gs.crop,
             _ => {
                 let key = kind.key();
-                let file = reader.file();
-                match reader.key(&self.value, key.as_bytes())? {
-                    Got::Absent => None,
-                    Got::Missing(target) => {
-                        return Err(malformed(
-                            file,
-                            self.place(),
-                            format!("/{key} refers to a missing object {}", number(target)),
-                        ));
-                    }
-                    Got::Found(found) if matches!(found.object(), Some(Object::Null)) => None,
-                    Got::Found(found) => Some(rect_nums(
+                let place = self.place();
+                match reader.present(&self.value, key.as_bytes(), place, &format!("/{key}"))? {
+                    None => None,
+                    Some(found) => Some(rect_nums(
                         &mut reader,
                         found.object(),
                         key,
@@ -489,23 +479,17 @@ impl<'a> Page<'a> {
     }
 
     /// The `/Contents` streams in order (Table 30): a reference to a stream or an array of
-    /// references to streams, direct or by reference. An empty array — `pdf.contents`; `null`, a
-    /// dictionary, a non-stream in the array and a reference to a missing object — a refusal.
+    /// references to streams, direct or by reference. An empty array — `pdf.contents`; `null` and
+    /// a reference to a missing object — the absent key, no streams (§7.3.7, §7.3.10; S1-95 P2);
+    /// a dictionary, a non-stream in the array and an array item that refers to a missing object
+    /// — a refusal.
     pub fn contents(&self) -> Result<Read<Vec<Value>>, Error> {
         let mut reader = self.doc.reader();
         let file = reader.file();
         let place = self.place();
         let mut streams = Vec::new();
-        let found = match reader.key(&self.value, b"Contents")? {
-            Got::Absent => return Ok(reader.finish(streams)),
-            Got::Missing(target) => {
-                return Err(malformed(
-                    file,
-                    place,
-                    format!("/Contents refers to a missing object {}", number(target)),
-                ));
-            }
-            Got::Found(found) => found,
+        let Some(found) = reader.present(&self.value, b"Contents", place, "/Contents")? else {
+            return Ok(reader.finish(streams));
         };
         if found.stream().is_some() {
             streams.push(found);
@@ -513,7 +497,6 @@ impl<'a> Page<'a> {
         }
         let len = match found.object() {
             Some(Object::Array(items)) => items.len(),
-            Some(Object::Null) => return Err(malformed(file, place, "/Contents null")),
             other => {
                 return Err(malformed(
                     file,
@@ -578,25 +561,19 @@ impl<'a> Page<'a> {
         Ok(reader.finish(streams))
     }
 
-    /// The page `/Group`; `null`, a non-dictionary and a reference to a missing object — a refusal.
+    /// The page `/Group`; `null` and a reference to a missing object — the absent key (§7.3.7,
+    /// §7.3.10; S1-95 P2); a non-dictionary — a refusal.
     pub fn group(&self) -> Result<Read<Option<Value>>, Error> {
         let mut reader = self.doc.reader();
         let file = reader.file();
-        let group = match reader.key(&self.value, b"Group")? {
-            Got::Absent => None,
-            Got::Missing(target) => {
-                return Err(malformed(
-                    file,
-                    self.place(),
-                    format!("/Group refers to a missing object {}", number(target)),
-                ));
-            }
-            Got::Found(found)
+        let group = match reader.present(&self.value, b"Group", self.place(), "/Group")? {
+            None => None,
+            Some(found)
                 if found.stream().is_none() && matches!(found.object(), Some(Object::Dict(_))) =>
             {
                 Some(found)
             }
-            Got::Found(found) => {
+            Some(found) => {
                 return Err(malformed(
                     file,
                     self.place(),
@@ -627,10 +604,15 @@ static NULL: Object = Object::Null;
 /// S1-11, recheck, item 2).
 enum Resolved<'d> {
     Null,
+    /// A reference to an undefined object: null (§7.3.10); the caller warns or refuses.
+    Missing(ObjId),
     Object(&'d Object),
     Parsed(std::sync::Arc<ifpdf_cos::Parsed>),
     Stream,
-    Bad { kind: &'static str, len: usize },
+    Bad {
+        kind: &'static str,
+        len: usize,
+    },
     Holder,
 }
 
@@ -654,40 +636,23 @@ impl<'d> Attributes<'_, 'd> {
         Some((record, source.above))
     }
 
-    /// The raw value of the source; a reference is dereferenced, a missing one — a refusal.
-    fn resolve(
-        &mut self,
-        record: &'d Record,
-        key: usize,
-        name: &str,
-    ) -> Result<Resolved<'d>, Error> {
+    /// The raw value of the source; a reference is dereferenced, a missing one is
+    /// `Resolved::Missing`.
+    fn resolve(&mut self, record: &'d Record, key: usize) -> Result<Resolved<'d>, Error> {
         match record.attrs.get(key) {
-            Some(raw) => self.resolve_raw(raw, record.holder, name),
+            Some(raw) => self.resolve_raw(raw),
             None => Ok(Resolved::Null),
         }
     }
 
     /// The raw value; a reference — by the objects read at open, and outside them (`/Resources`) —
     /// through `reader`.
-    fn resolve_raw(
-        &mut self,
-        raw: &'d Raw,
-        holder: ObjId,
-        name: &str,
-    ) -> Result<Resolved<'d>, Error> {
-        let file = &self.doc.store;
-        let missing = |id: ObjId| {
-            malformed(
-                file,
-                Some(holder),
-                format!("/{name} refers to a missing object {}", number(id)),
-            )
-        };
+    fn resolve_raw(&mut self, raw: &'d Raw) -> Result<Resolved<'d>, Error> {
         if let Raw::Value(Object::Ref(id)) = raw
             && let Some(deref) = self.doc.tree.derefs.get(id)
         {
             return match deref {
-                Deref::Missing => Err(missing(*id)),
+                Deref::Missing => Ok(Resolved::Missing(*id)),
                 Deref::Failed(error) => Err(error.clone()),
                 Deref::Stream => Ok(Resolved::Stream),
                 Deref::Object(Raw::Value(Object::Null)) => Ok(Resolved::Object(&NULL)),
@@ -699,7 +664,7 @@ impl<'d> Attributes<'_, 'd> {
             Raw::Value(Object::Null) => Resolved::Null,
             Raw::Value(Object::Ref(id)) => match self.reader.get(*id)? {
                 Some(parsed) => Resolved::Parsed(parsed),
-                None => return Err(missing(*id)),
+                None => Resolved::Missing(*id),
             },
             Raw::Value(object) => Resolved::Object(object),
             Raw::Bad { kind, len } => Resolved::Bad { kind, len: *len },
@@ -729,6 +694,11 @@ impl<'d> Attributes<'_, 'd> {
                 }
             },
             Resolved::Stream => Err(malformed(file, Some(place), format!("/{name} is a stream"))),
+            Resolved::Missing(id) => Err(malformed(
+                file,
+                Some(place),
+                format!("/{name} refers to a missing object {}", number(*id)),
+            )),
             Resolved::Bad { kind, len } if *kind == "array" => Err(malformed(
                 file,
                 Some(place),
@@ -757,7 +727,7 @@ impl<'d> Attributes<'_, 'd> {
             ));
         };
         let place = record.holder;
-        let resolved = self.resolve(record, MEDIA, "MediaBox")?;
+        let resolved = self.resolve(record, MEDIA)?;
         if matches!(resolved, Resolved::Null) {
             return Err(malformed(file, Some(place), "/MediaBox null"));
         }
@@ -773,15 +743,24 @@ impl<'d> Attributes<'_, 'd> {
         Ok(corners)
     }
 
-    /// CropBox: `null` interrupts the inheritance, as in Ghostscript.
+    /// CropBox: `null` interrupts the inheritance, as in Ghostscript. A reference to a null or to
+    /// an undefined object is that null (§7.3.7, §7.3.10; S1-95 P2, N1, N2).
     fn crop(&mut self) -> Result<Option<[Num; 4]>, Error> {
         let file = &self.doc.store;
         let Some((record, above)) = self.source(CROP) else {
             return Ok(None);
         };
         let place = record.holder;
-        let resolved = self.resolve(record, CROP, "CropBox")?;
-        if matches!(record.attrs.get(CROP), Some(Raw::Value(Object::Null))) {
+        let resolved = self.resolve(record, CROP)?;
+        if let Resolved::Missing(target) = resolved {
+            self.reader.missing(Some(place), "/CropBox", target, "");
+        }
+        if matches!(record.attrs.get(CROP), Some(Raw::Value(Object::Null)))
+            || matches!(
+                resolved,
+                Resolved::Missing(_) | Resolved::Object(Object::Null)
+            )
+        {
             if above {
                 self.reader.warn(warning(
                     file,
@@ -804,8 +783,15 @@ impl<'d> Attributes<'_, 'd> {
             return Ok(0);
         };
         let place = Some(record.holder);
-        let resolved = self.resolve(record, ROTATE, "Rotate")?;
-        if matches!(record.attrs.get(ROTATE), Some(Raw::Value(Object::Null))) {
+        let resolved = self.resolve(record, ROTATE)?;
+        // A reference to an undefined object is a direct null (§7.3.10; S1-95 P2, N1); a
+        // reference to a null keeps its reading of the base (N2).
+        if let Resolved::Missing(target) = resolved {
+            self.reader.missing(place, "/Rotate", target, "");
+        }
+        if matches!(record.attrs.get(ROTATE), Some(Raw::Value(Object::Null)))
+            || matches!(resolved, Resolved::Missing(_))
+        {
             if above {
                 self.reader.warn(warning(
                     file,
@@ -894,9 +880,13 @@ impl<'d> Attributes<'_, 'd> {
         };
         let file = &self.doc.store;
         let place = Some(self.page.holder);
-        let resolved = self.resolve_raw(&self.page.user_unit, self.page.holder, "UserUnit")?;
+        let resolved = self.resolve_raw(&self.page.user_unit)?;
         let kind = match &resolved {
             Resolved::Null => return Ok(ONE),
+            Resolved::Missing(target) => {
+                self.reader.missing(place, "/UserUnit", *target, ABSENT);
+                return Ok(ONE);
+            }
             Resolved::Object(Object::Null) => return Ok(ONE),
             Resolved::Object(object) => kind_of(Some(object)),
             Resolved::Parsed(parsed) => match &parsed.body {
@@ -938,22 +928,85 @@ impl<'d> Attributes<'_, 'd> {
         }
     }
 
-    /// `/Resources`: nowhere — `pdf.resources` and empty resources; `null`, a non-dictionary and a
-    /// reference to a missing one — a refusal.
+    /// `/Resources` (§7.7.3.4): the nearest entry along the `/Kids` path whose value is neither
+    /// null nor a reference to a null or to an undefined object (§7.3.7, §7.3.10; S1-95 P2, N5
+    /// A2); nowhere — `pdf.resources` and empty resources; a non-dictionary — a refusal. An
+    /// ancestor's value taken past a null or missing entry — `pdf.by_standard`: gs draws such a
+    /// page with no resources.
     fn resources(&mut self, page: &Value) -> Result<Resources<'d>, Error> {
         let doc = self.doc;
         let file = &doc.store;
-        let Some((record, _)) = self.source(RESOURCES) else {
-            self.reader.warn(warning(
-                file,
-                "pdf.resources",
-                Some(self.page.holder),
-                "the page and its ancestors have no /Resources (Table 30): resources are empty",
-            ));
-            return Ok(Resources::empty(doc));
+        // Passed entries: some null, some a reference to an undefined object.
+        let mut null = false;
+        let mut missing = false;
+        let mut at = self.entry.resources;
+        while let Some(Link { record, up }) = at.and_then(|index| doc.tree.links.get(index)) {
+            at = *up;
+            let Some(record) = doc.tree.records.get(*record) else {
+                continue;
+            };
+            let resolved = self.resolve(record, RESOURCES)?;
+            let resolved = match resolved {
+                Resolved::Null => {
+                    null = true;
+                    continue;
+                }
+                Resolved::Missing(target) => {
+                    self.reader
+                        .missing(Some(record.holder), "/Resources", target, ABSENT);
+                    missing = true;
+                    continue;
+                }
+                Resolved::Parsed(parsed) if matches!(parsed.body, Body::Object(Object::Null)) => {
+                    null = true;
+                    continue;
+                }
+                // The same null, already read for a page attribute (`tree.derefs`).
+                Resolved::Object(Object::Null) => {
+                    null = true;
+                    continue;
+                }
+                other => other,
+            };
+            let resources = self.found(page, record, resolved)?;
+            if null || missing {
+                let why = match (null, missing) {
+                    (true, true) => "null and a reference to a missing object (§7.3.10) are",
+                    (false, true) => "a reference to a missing object is null (§7.3.10), so it is",
+                    _ => "null is",
+                };
+                self.reader.warn(warning(
+                    file,
+                    "pdf.by_standard",
+                    Some(self.page.holder),
+                    format!(
+                        "standard: /Resources {why} an absent key (§7.3.7), resources are inherited from an ancestor (§7.7.3.4); gs draws the page with no resources"
+                    ),
+                ));
+            }
+            return Ok(resources);
+        }
+        let text = if null || missing {
+            "the page and its ancestors have no /Resources but null or a missing object (§7.3.7, §7.3.10): resources are empty"
+        } else {
+            "the page and its ancestors have no /Resources (Table 30): resources are empty"
         };
+        self.reader
+            .warn(warning(file, "pdf.resources", Some(self.page.holder), text));
+        Ok(Resources::empty(doc))
+    }
+
+    /// The resources of a holder whose value is neither null nor missing; a non-dictionary — a
+    /// refusal.
+    fn found(
+        &mut self,
+        page: &Value,
+        record: &'d Record,
+        resolved: Resolved<'d>,
+    ) -> Result<Resources<'d>, Error> {
+        let doc = self.doc;
+        let file = &doc.store;
         let place = Some(record.holder);
-        let resolved = self.resolve(record, RESOURCES, "Resources")?;
         let refuse = |kind: &str| {
             malformed(
                 file,
@@ -963,6 +1016,11 @@ impl<'d> Attributes<'_, 'd> {
         };
         match resolved {
             Resolved::Null => Err(refuse("null")),
+            Resolved::Missing(target) => Err(malformed(
+                file,
+                place,
+                format!("/Resources refers to a missing object {}", number(target)),
+            )),
             Resolved::Parsed(parsed) => {
                 let id = match record.attrs.get(RESOURCES) {
                     Some(Raw::Value(Object::Ref(id))) => *id,

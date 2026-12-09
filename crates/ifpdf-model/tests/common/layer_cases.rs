@@ -328,8 +328,9 @@ pub fn layers() -> Vec<Case> {
             NONE,
             CLEAN,
         ),
-        refused(
+        Case::new(
             "oc_off_missing_ref",
+            "Слои",
             layered(
                 Some(&props(&format!("/OFF [{L2} 9 1 R]"))),
                 L2,
@@ -337,12 +338,12 @@ pub fn layers() -> Vec<Case> {
                 &[],
                 &[9],
             ),
-            S::Layers,
-            "/OFF item refers to a missing object 9 1",
+            Expect::Accept(&[(S::Layers, "pdf.missing_object")]),
             "Attempt to dereference a free object",
         ),
-        refused(
+        Case::new(
             "on_elem_beyond",
+            "Слои",
             layered(
                 Some(&props(&format!("/BaseState /OFF /ON [500 0 R {L1}]"))),
                 L2,
@@ -350,12 +351,12 @@ pub fn layers() -> Vec<Case> {
                 &[],
                 &[],
             ),
-            S::Layers,
-            "/ON item refers to a missing object 500 0",
+            Expect::Accept(&[(S::Layers, "pdf.missing_object"), (S::Layers, "pdf.oc")]),
             "invalid object number",
         ),
-        refused(
+        Case::new(
             "on_elem_free",
+            "Слои",
             layered(
                 Some(&props(&format!("/BaseState /OFF /ON [9 1 R {L1}]"))),
                 L2,
@@ -363,8 +364,7 @@ pub fn layers() -> Vec<Case> {
                 &[],
                 &[9],
             ),
-            S::Layers,
-            "/ON item refers to a missing object 9 1",
+            Expect::Accept(&[(S::Layers, "pdf.missing_object"), (S::Layers, "pdf.oc")]),
             "Attempt to dereference a free object",
         ),
         row(
@@ -691,8 +691,9 @@ pub fn layers() -> Vec<Case> {
             LAYERS_READING,
             CLEAN,
         ),
-        refused(
+        Case::new(
             "as_elem_beyond",
+            "Слои",
             layered(
                 Some(&props(
                     "/AS [<< /Event /Print /OCGs [500 0 R] /Category [/Print] >>]",
@@ -702,8 +703,7 @@ pub fn layers() -> Vec<Case> {
                 &[],
                 &[],
             ),
-            S::Layers,
-            "/OCGs in /AS item refers to a missing object 500 0",
+            Expect::Accept(&[(S::Layers, "pdf.missing_object")]),
             "invalid object number",
         ),
     ];
@@ -811,8 +811,9 @@ pub fn layers() -> Vec<Case> {
             VISIBLE_OC,
             CLEAN,
         ),
-        refused(
+        Case::new(
             "ocmd_missing_ref",
+            "Слои",
             layered(
                 Some(&d_off),
                 "13 0 R",
@@ -820,12 +821,12 @@ pub fn layers() -> Vec<Case> {
                 &[(13, "<< /Type /OCMD /OCGs [9 1 R] >>")],
                 &[9],
             ),
-            S::Visible,
-            "/OCGs of the OCMD dictionary refers to a missing object 9 1",
+            Expect::Accept(&[(S::Visible, "pdf.missing_object")]),
             "Attempt to dereference a free object",
         ),
-        refused(
+        Case::new(
             "ocmd_missing_ref_and_off",
+            "Слои",
             layered(
                 Some(&d_off),
                 "13 0 R",
@@ -833,8 +834,7 @@ pub fn layers() -> Vec<Case> {
                 &[(13, &format!("<< /Type /OCMD /OCGs [9 1 R {L2}] >>"))],
                 &[9],
             ),
-            S::Visible,
-            "/OCGs of the OCMD dictionary refers to a missing object 9 1",
+            Expect::Accept(&[(S::Visible, "pdf.missing_object")]),
             "Attempt to dereference a free object",
         ),
         row(
@@ -1042,11 +1042,7 @@ pub fn layers() -> Vec<Case> {
             "oc_prop_missing",
             "Слои",
             layered(Some(&d_off), "9 1 R", "", &[], &[9]),
-            Expect::Refuse(
-                S::Lookup,
-                "resource /Properties refers to a missing object 9 1",
-                Some(3),
-            ),
+            Expect::Accept(&[(S::Lookup, "pdf.missing_object")]),
             "Attempt to dereference a free object",
         ),
         Case::new(

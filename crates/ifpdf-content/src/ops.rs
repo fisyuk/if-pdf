@@ -4582,8 +4582,21 @@ pub(crate) fn annotation(
             }
         }
     }
-    // R4, `research/29` §1.5. `/Rect`: none means [0 0 1 1] (the model has already warned).
-    let (rect, rect_gs, rect_beyond) = match run.numbers_key(&annotation.value, b"Rect", 4)? {
+    // R4, `research/29` §1.5. `/Rect`: none means [0 0 1 1] (the model has already warned). A null
+    // `/Rect`, after dereferencing, is the absent key (ISO 32000-2 §7.3.7), as a reference to an
+    // undefined object already is (§7.3.10; S1-95 P2, K0 `annot_rect_n`, `annot_rect_m`).
+    let null_rect = matches!(
+        run.key(&annotation.value, b"Rect")?
+            .as_ref()
+            .and_then(Value::object),
+        Some(Object::Null)
+    );
+    let numbers = if null_rect {
+        Ok(None)
+    } else {
+        run.numbers_key(&annotation.value, b"Rect", 4)?
+    };
+    let (rect, rect_gs, rect_beyond) = match numbers {
         Ok(Some(numbers)) => match (
             rect_from(&numbers.exact),
             rect_from(&f32s(&numbers.gs, numbers.beyond)),

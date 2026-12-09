@@ -1960,8 +1960,9 @@ fn default_rgb() -> Vec<Case> {
     );
     out.push(case("dr-spot-alt-cmyk", dr_spot(false)));
     // Invalid ones: gs draws as without it and complains (measurement Sh0.9) — 'Ilya' (the
-    // four-case rule, item 3). An unresolvable reference in `/ColorSpace` — a model refusal, like
-    // any resource.
+    // four-case rule, item 3). A reference to an undefined object in `/ColorSpace` is null (ISO
+    // 32000-2 §7.3.10), so the entry is absent (§7.3.7; S1-95 P2, B3): drawn as without it, equal
+    // to gs, which complains.
     for label in [
         "lab", "indexed", "pattern", "icc4", "cmyk", "gray", "sep", "dn4", "number", "dict",
     ] {
@@ -1975,7 +1976,7 @@ fn default_rgb() -> Vec<Case> {
     // Device by `/N` (S1-50 C7; ISO 32000-2 Table 65), as gs paints it with a complaint;
     // not counted (D:205).
     out.push(case("dr-bad-badicc", dr_broken("badicc")).complaint());
-    out.push(case("dr-bad-badref", dr_broken("badref")).expect(Expect::Error));
+    out.push(case("dr-bad-badref", dr_broken("badref")).complaint());
     out
 }
 

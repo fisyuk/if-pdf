@@ -10,7 +10,7 @@ use ifpdf_cos::{
 };
 
 use crate::edit::Watch;
-use crate::read::{Got, Reader, kind_of, malformed, number, warning};
+use crate::read::{ABSENT, Got, Reader, kind_of, malformed, number, warning};
 use crate::tree::{self, Tree};
 use crate::value::{Value, empty};
 
@@ -382,8 +382,10 @@ fn parse_version(name: &[u8]) -> Option<Version> {
     })
 }
 
-/// The trailer `/Info`: an indirect reference to a dictionary (Table 15). A direct dictionary, a
-/// reference to a missing one and a non-dictionary — a refusal: Ghostscript complains on any run.
+/// The trailer `/Info`: an indirect reference to a dictionary (Table 15). `null`, a reference to
+/// a null and a reference to a missing object — no document information (§7.3.7, §7.3.10; S1-95
+/// P2, D1). A direct dictionary and a non-dictionary — a refusal: Ghostscript complains on any
+/// run.
 fn info(reader: &mut Reader<'_>) -> Result<Option<Value>, Error> {
     let file = reader.file();
     // The place is the trailer section of the original if the trailer was not edited: for an edited
@@ -401,7 +403,7 @@ fn info(reader: &mut Reader<'_>) -> Result<Option<Value>, Error> {
     };
     let raw = file.trailer().get(b"Info");
     let id = match raw {
-        None => return Ok(None),
+        None | Some(Object::Null) => return Ok(None),
         Some(Object::Ref(id)) => *id,
         Some(Object::Dict(_)) => {
             return Err(refuse(
@@ -420,13 +422,12 @@ fn info(reader: &mut Reader<'_>) -> Result<Option<Value>, Error> {
         }
     };
     let Some(parsed) = reader.get(id)? else {
-        return Err(refuse(
-            Some(id),
-            format!("trailer /Info refers to a missing object {}", number(id)),
-        ));
+        reader.missing(None, "trailer /Info", id, ABSENT);
+        return Ok(None);
     };
     match &parsed.body {
         Body::Object(Object::Dict(_)) => Ok(Some(Value::whole(parsed, id))),
+        Body::Object(Object::Null) => Ok(None),
         Body::Object(other) => Err(refuse(
             Some(id),
             format!(

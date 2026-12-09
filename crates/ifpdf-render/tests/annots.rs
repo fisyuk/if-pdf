@@ -1117,8 +1117,15 @@ fn group_rows() -> Vec<Case> {
 
 /// The 'Show' and `/Annots` rows of the model: a refusal — an error; a printable one — 'matched'
 /// (the not-ready 'R11+' and repairs — `NotReady`); a non-printable one — 'matched'; 3D without
-/// `Print` — by the standard with the twin `Hidden`. The gs complaint — by the row column.
+/// `Print` — by the standard with the twin `Hidden`; a null `/Annots` or one referring to an
+/// undefined object — as the twin without the entry. The gs complaint — by the row column.
 fn model_rows() -> Vec<Case> {
+    // Absent by ISO 32000-2 §7.3.7, §7.3.10 (S1-95 P2): gs draws the page as without the key but
+    // says `Page drawing error occurred`, so `gsref` has no reference.
+    let absent = [
+        ("annots_ref_missing", "/Annots 500 0 R"),
+        ("annots_null_key", "/Annots null"),
+    ];
     let mut all = model::annot_cases::annots();
     all.extend(model::annot_cases::printing());
     let mut cases = Vec::new();
@@ -1150,6 +1157,18 @@ fn model_rows() -> Vec<Case> {
                 .replace("/Subtype /3D /F 0", "/Subtype /3D /F 2")
                 .replace("/Subtype /3D /F 32", "/Subtype /3D /F 34");
             c.standard_as(PRINT_FLAG, twin.into_bytes())
+        } else if let Some((_, entry)) = absent.iter().find(|(name, _)| *name == row.name) {
+            // The twin — the entry blanked out in place: the same length, the xref does not shift.
+            let at = row
+                .bytes
+                .windows(entry.len())
+                .position(|w| w == entry.as_bytes())
+                .unwrap_or_else(|| panic!("{}: no {entry}", row.name));
+            let mut twin = row.bytes.clone();
+            if let Some(span) = twin.get_mut(at..at + entry.len()) {
+                span.fill(b' ');
+            }
+            c.by_twin(twin)
         } else if printed && pending {
             // The gs own drawing (the `Link` border, an appearance without `/AP`) — 'R11+'.
             c.expect(Expect::NotReady(R11_PLUS))

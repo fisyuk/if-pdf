@@ -253,11 +253,7 @@ fn catalog() -> Vec<Case> {
             "info_missing_ref",
             T,
             trailer("/Info 500 0 R", &[]),
-            Expect::Refuse(
-                Open,
-                "trailer /Info refers to a missing object 500 0",
-                Some(500),
-            ),
+            Expect::Accept(&[(Open, "pdf.missing_object")]),
             "invalid object number",
         ),
         Case::new(

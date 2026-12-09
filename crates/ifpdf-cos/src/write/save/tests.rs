@@ -158,3 +158,32 @@ fn strip_queue_holds_each_object_once() {
     assert_eq!(reached.len(), 6);
     assert!(peak <= reached.len(), "queue {peak}");
 }
+
+/// S1-95 P2, N7: the `/ObjStm` containers and the xref stream of a compact save take no number the
+/// source refers to: object 5 refers to 9 beyond `/Size 9`, the output defines no object 9.
+#[test]
+fn compact_save_numbers_skip_referenced_ones() {
+    let mut builder = Builder::new("1.7");
+    let mut rows = builder.base(RED);
+    for (number, body) in [
+        (5, &b"<< /Contents 9 0 R >>"[..]),
+        (6, b"null"),
+        (7, b"null"),
+        (8, b"null"),
+    ] {
+        let at = builder.obj(number, 0, body);
+        rows.push((number, Row::At(at, 0)));
+    }
+    let xref = builder.table(&rows, "/Size 9 /Root 1 0 R");
+    builder.startxref(xref);
+    let store = Store::from_file(open(&builder.0));
+    let saved = store
+        .save(&SaveOptions {
+            layout: Layout::Compact,
+            ..SaveOptions::default()
+        })
+        .unwrap();
+    assert!(saved.summary.object_streams > 0, "the save packs objects");
+    let output = File::open(saved.bytes.clone(), &Limits::default()).unwrap();
+    assert!(output.get(ObjId::new(9, 0)).unwrap().is_none());
+}

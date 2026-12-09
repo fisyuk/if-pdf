@@ -5,12 +5,13 @@
 //! are never reused. The rollback log ([`Store::begin`]) writes the previous state of the first
 //! touch only: the cost is O(touched).
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use crate::bytes::{Bytes, Slice};
 use crate::error::{Error, Limits, Warning, limit, malformed, unsupported};
 use crate::file::{Decoded, Entry, File, decode_with};
 use crate::filter::Work;
+use crate::lexer::{Lexer, Token};
 use crate::object::{Body, Dict, Name, ObjId, Object, Parsed, Stream, Version};
 use crate::write::{SaveOptions, Saved};
 
@@ -157,6 +158,11 @@ pub struct Store {
     memory: usize,
     journal: Option<Journal>,
     transactions: u64,
+    /// One plus the highest number the source refers to, within `next + limits.entries` (S1-95 P2,
+    /// N7): a model reads a reference beyond the source's numbers as null, so no new object takes
+    /// such a number. Computed once, at the first [`Store::next_id`], [`Store::add`] or compact
+    /// save; not in the transaction journal, so a rollback keeps it.
+    floor: OnceLock<u32>,
 }
 
 /// Keys that only writing produces (R2, R4): of the trailer (ISO 32000-1 Tables 15 and 19), of the
@@ -228,6 +234,7 @@ impl Store {
             memory: 0,
             journal: None,
             transactions: 0,
+            floor: OnceLock::new(),
         }
     }
 
@@ -247,6 +254,7 @@ impl Store {
             memory: 0,
             journal: None,
             transactions: 0,
+            floor: OnceLock::new(),
         }
     }
 
@@ -342,12 +350,12 @@ impl Store {
         }
     }
 
-    /// A new object: number `next`, generation 0.
+    /// A new object: number [`Store::next_id`], generation 0.
     pub fn add(&mut self, value: Put) -> Result<ObjId, Error> {
         if self.live >= self.limits.entries {
             return Err(limit("too many in-use objects"));
         }
-        let number = self.next;
+        let number = self.next_number();
         // The `/Size` of the output — number + 1 — must fit in u32 and not reach 2³² − 1.
         if number >= u32::MAX - 1 {
             return Err(limit("new object number outside u32"));
@@ -472,10 +480,17 @@ impl Store {
         );
     }
 
-    /// The number the next [`Store::add`] will get: `next`, generation 0. Numbers are not reused; a
-    /// transaction rollback returns the previous one (brief S1-33, R3).
+    /// The number the next [`Store::add`] will get, generation 0: `next`, and at least one above
+    /// every number the source refers to (S1-95 P2, N7). Numbers are not reused; a transaction
+    /// rollback returns the previous one (brief S1-33, R3).
     pub fn next_id(&self) -> ObjId {
-        ObjId::new(self.next, 0)
+        ObjId::new(self.next_number(), 0)
+    }
+
+    /// `next`, at least the floor of the source references.
+    pub(crate) fn next_number(&self) -> u32 {
+        self.next
+            .max(*self.floor.get_or_init(|| referenced_floor(self)))
     }
 
     /// The number of in-use objects: of the source and new ones, without freed ones and service
@@ -726,6 +741,174 @@ pub(crate) fn checked(body: &Body) -> Checked<'_> {
         Body::Object(object) => Checked::Object(object),
         Body::Stream(stream) => Checked::Stream(&stream.dict),
     }
+}
+
+/// One plus the highest object number referenced by the source (S1-95 P2, N7): in the trailer
+/// dictionary, in the value of every in-use body, direct or packed (a stream's dictionary without
+/// its data), and in every orphan body. Only `N G R` of integers counts; a body that fails to read
+/// is skipped (a dropped object stream). A number above `next + limits.entries` does not count:
+/// `add` could not reach it. Never fails; no source — 0.
+fn referenced_floor(store: &Store) -> u32 {
+    floor_scan(store).floor
+}
+
+/// The floor and the bytes the scan read (the test hook of its work).
+struct FloorScan {
+    floor: u32,
+    #[cfg_attr(not(test), allow(dead_code))]
+    read: usize,
+}
+
+/// The scan of [`referenced_floor`], linear in the input (principle 7: broken input gives no
+/// hang). An orphan body is read only up to the next start the index knows (a body of any
+/// revision, an xref section, another orphan), so the windows of orphans do not overlap. The
+/// whole scan reads at most twice the file plus the bytes decompressed at open
+/// ([`File::structural_used`]), which the bodies, members and orphans of a file whose parts do not
+/// overlap stay within. When that budget runs out, the scan stops there: the floor is the highest
+/// number found so far, and a reference in the part not read may take a number a new object gets.
+fn floor_scan(store: &Store) -> FloorScan {
+    let Some(file) = &store.file else {
+        return FloorScan { floor: 0, read: 0 };
+    };
+    let cap = u64::from(store.next).saturating_add(store.limits.entries as u64);
+    let mut highest: Option<u64> = None;
+    let mut note = |number: u64| {
+        if number <= cap && highest.is_none_or(|known| number > known) {
+            highest = Some(number);
+        }
+    };
+    let mut stack: Vec<&Object> = file.trailer().iter().map(|(_, value)| value).collect();
+    while let Some(object) = stack.pop() {
+        match object {
+            Object::Ref(id) => note(u64::from(id.num)),
+            Object::Array(items) => stack.extend(items.iter()),
+            Object::Dict(dict) => stack.extend(dict.iter().map(|(_, value)| value)),
+            _ => {}
+        }
+    }
+    let budget = file
+        .bytes()
+        .len()
+        .saturating_mul(2)
+        .saturating_add(file.structural_used());
+    let mut left = budget;
+    let index = file.index();
+    'scan: {
+        for (&number, entry) in &index.entries {
+            let id = match entry {
+                Entry::Direct { r#gen, .. } => ObjId::new(number, *r#gen),
+                Entry::Packed { .. } => ObjId::new(number, 0),
+                // In use when `xref_zero` found its body; else `raw_value` fails and it is skipped.
+                Entry::ZeroOffset { r#gen } => ObjId::new(number, *r#gen),
+                _ => continue,
+            };
+            if let Ok(Some(bytes)) = file.raw_value(id)
+                && !references(&bytes, 0, false, &mut note, &mut left)
+            {
+                break 'scan;
+            }
+        }
+        if index.orphans.is_empty() {
+            break 'scan;
+        }
+        // An orphan body is not readable (`pdf.gap`); its offset is in the refusal of `File::raw`.
+        let mut orphans: Vec<usize> = index
+            .orphans
+            .iter()
+            .filter_map(|&orphan| file.raw(orphan).err().and_then(|error| error.offset))
+            .collect();
+        orphans.sort_unstable();
+        orphans.dedup();
+        let direct = |entry: &Entry| match entry {
+            Entry::Direct { span, .. } => Some(span.start),
+            _ => None,
+        };
+        let mut starts: Vec<usize> = index
+            .entries
+            .values()
+            .chain(
+                index
+                    .revisions
+                    .iter()
+                    .flat_map(|revision| revision.entries.values()),
+            )
+            .filter_map(direct)
+            .chain(index.revisions.iter().map(|revision| revision.offset))
+            .chain(orphans.iter().copied())
+            .collect();
+        starts.sort_unstable();
+        starts.dedup();
+        let source: &[u8] = file.bytes();
+        for offset in orphans {
+            let end = starts
+                .get(starts.partition_point(|&start| start <= offset))
+                .map_or(source.len(), |&next| next.min(source.len()));
+            let window = source.get(..end).unwrap_or(source);
+            if !references(window, offset, true, &mut note, &mut left) {
+                break 'scan;
+            }
+        }
+    }
+    let floor = highest.map_or(0, |number| {
+        u32::try_from(number.saturating_add(1)).unwrap_or(u32::MAX)
+    });
+    FloorScan {
+        floor,
+        read: budget - left,
+    }
+}
+
+/// Each `N G R` of unsigned integers in `source` from `start`, to its end; `body` — an indirect
+/// object `N G obj`: to its `endobj`, `stream` or the next `obj`. A lexer error ends the scan.
+/// It reads at most `left` bytes and takes from it the bytes to the token that ended the body, or
+/// the whole rest of `source` otherwise (the end or an error). `false`: the budget ran out before
+/// the scan was done.
+fn references(
+    source: &[u8],
+    start: usize,
+    body: bool,
+    note: &mut impl FnMut(u64),
+    left: &mut usize,
+) -> bool {
+    let whole = source.len();
+    let end = whole.min(start.saturating_add(*left));
+    // The window cut by the budget: a token cannot run past it.
+    let source = source.get(..end).unwrap_or_default();
+    let mut read = end.saturating_sub(start);
+    let mut done = end == whole;
+    let mut lexer = Lexer::new(source, start);
+    let mut last: [Option<Token>; 2] = [None, None];
+    let mut heads = 0;
+    while let Ok(Some(token)) = lexer.next() {
+        if body
+            && (token.is_word(source, b"endobj")
+                || token.is_word(source, b"stream")
+                || (token.is_word(source, b"obj") && {
+                    heads += 1;
+                    heads > 1
+                }))
+        {
+            read = lexer.position().saturating_sub(start).min(read);
+            done = true;
+            break;
+        }
+        if token.is_word(source, b"R")
+            && let [Some(number), Some(generation)] = &last
+            && number.is_unsigned(source)
+            && generation.is_unsigned(source)
+        {
+            let digits = number.bytes(source);
+            let value = digits.iter().try_fold(0u64, |value, digit| {
+                value
+                    .checked_mul(10)
+                    .and_then(|value| value.checked_add(u64::from(digit - b'0')))
+            });
+            note(value.unwrap_or(u64::MAX));
+        }
+        last = [last[1].take(), Some(token)];
+    }
+    *left = left.saturating_sub(read);
+    done
 }
 
 /// Read limits for an edit value (R2): nesting ≤ `depth`, array items and dictionary pairs ≤

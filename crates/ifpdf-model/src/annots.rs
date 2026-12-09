@@ -368,27 +368,19 @@ impl Page<'_> {
     }
 
     /// The `/Annots` annotations in order in the reading mode `purpose` (brief S1-57, T4). No
-    /// `/Annots` — empty.
+    /// `/Annots`, `null` and a reference to a missing object (§7.3.7, §7.3.10; S1-95 P2, E1) —
+    /// empty.
     pub fn annotations_for(&self, purpose: Purpose) -> Result<Read<Vec<Annotation>>, Error> {
         let doc = self.document();
         let mut reader = doc.reader();
         let file = reader.file();
         let place = Some(self.value().holder());
         let mut annotations = Vec::new();
-        let array = match reader.key(self.value(), b"Annots")? {
-            Got::Absent => return Ok(reader.finish(annotations)),
-            Got::Missing(target) => {
-                return Err(malformed(
-                    file,
-                    place,
-                    format!("/Annots refers to a missing object {}", number(target)),
-                ));
-            }
-            Got::Found(found) => found,
+        let Some(array) = reader.present(self.value(), b"Annots", place, "/Annots")? else {
+            return Ok(reader.finish(annotations));
         };
         let len = match array.object() {
             Some(Object::Array(items)) => items.len(),
-            Some(Object::Null) => return Err(malformed(file, place, "/Annots null")),
             other => {
                 return Err(malformed(
                     file,
@@ -504,9 +496,11 @@ fn annotation(
             }
         },
     };
-    let flags = match reader.key(&value, b"F")? {
-        Got::Absent => 0,
-        Got::Missing(target) => return Err(missing("F", target)),
+    // `/F`, `/Rect`: null and a reference to a missing object are the absent key (§7.3.7,
+    // §7.3.10; S1-95 P2, E2, E3).
+    let got = reader.key(&value, b"F")?;
+    let flags = match reader.absent(got, place, "/F of the annotation") {
+        Got::Absent | Got::Missing(_) => 0,
         Got::Found(found) => match found.object() {
             Some(Object::Int(raw)) => flags(reader, *raw, place),
             other => {
@@ -517,8 +511,9 @@ fn annotation(
             }
         },
     };
-    let rect = match reader.key(&value, b"Rect")? {
-        Got::Absent => {
+    let got = reader.key(&value, b"Rect")?;
+    let rect = match reader.absent(got, place, "/Rect of the annotation") {
+        Got::Absent | Got::Missing(_) => {
             reader.warn(warning(
                 file,
                 "pdf.annots",
@@ -527,7 +522,6 @@ fn annotation(
             ));
             None
         }
-        Got::Missing(target) => return Err(missing("Rect", target)),
         Got::Found(found) => {
             Some(rect_of(reader, found.object(), "Rect", place, None)?.normalized())
         }
@@ -861,14 +855,12 @@ fn chain(
     }
     let mut level = 0;
     while !(ft && t) {
-        let parent = match reader.key(&current, b"Parent")? {
-            Got::Absent => break,
-            Got::Missing(target) => {
-                return Ok(Err(format!(
-                    "widget /Parent refers to a missing object {}",
-                    number(target)
-                )));
-            }
+        // Null and a reference to a missing object end the chain as the absent key (§7.3.7,
+        // §7.3.10; S1-95 P2, E4).
+        let got = reader.key(&current, b"Parent")?;
+        let place = Some(current.holder());
+        let parent = match reader.absent(got, place, "widget /Parent") {
+            Got::Absent | Got::Missing(_) => break,
             Got::Found(parent) => parent,
         };
         if parent.stream().is_some() || parent.dict().is_none() {
@@ -896,8 +888,8 @@ fn chain(
 /// The appearance (§12.5.5; `research/29` §1.4): `/AP /N` — a stream or a state dictionary by
 /// `/AS`. No `/N` — `/R`, then `/D` with the gs repair (none of them — an own appearance with the
 /// same); no `/AP` — an own appearance; a state dictionary without `/AS` — an own appearance with
-/// the gs repair; `/AS` not in the dictionary — empty. Other types and a reference to a missing one
-/// — a refusal.
+/// the gs repair; `/AS` not in the dictionary — empty. `null` and a reference to a missing object
+/// are the absent key (§7.3.7, §7.3.10; S1-95 P2, E3). Other types — a refusal.
 fn appearance(reader: &mut Reader<'_>, memo: &mut Memo, value: &Value) -> Result<Chosen, Error> {
     let file = reader.file();
     let place = Some(value.holder());
@@ -920,7 +912,8 @@ fn appearance(reader: &mut Reader<'_>, memo: &mut Memo, value: &Value) -> Result
     let normal = match known {
         Some(normal) => normal,
         None => {
-            let normal = match reader.key(value, b"AP")? {
+            let got = reader.key(value, b"AP")?;
+            let normal = match reader.absent(got, place, "/AP of the annotation") {
                 Got::Absent => Normal::Absent,
                 Got::Found(ap) if ap.stream().is_none() && ap.dict().is_some() => {
                     let mut normal = Normal::Empty;
@@ -941,7 +934,8 @@ fn appearance(reader: &mut Reader<'_>, memo: &mut Memo, value: &Value) -> Result
                                 got
                             }
                         };
-                        normal = match got {
+                        let named = format!("{what} of the annotation");
+                        normal = match reader.absent(got, Some(ap.holder()), &named) {
                             Got::Absent => continue,
                             Got::Found(found) if found.stream().is_some() => {
                                 Normal::Stream(found, fallback)
@@ -1007,7 +1001,8 @@ fn appearance(reader: &mut Reader<'_>, memo: &mut Memo, value: &Value) -> Result
     if let Some(found) = shared.and_then(|id| states.by_ref.get(&id)) {
         return Ok(chosen(found.clone()));
     }
-    let holder = match reader.key(value, b"AS")? {
+    let got = reader.key(value, b"AS")?;
+    let holder = match reader.absent(got, place, "/AS of the annotation") {
         Got::Absent => {
             return Ok(own(fallback.or(Some(
                 "/AP /N state dictionary without /AS: gs prints a message and draws its own appearance",
@@ -1023,7 +1018,9 @@ fn appearance(reader: &mut Reader<'_>, memo: &mut Memo, value: &Value) -> Result
     let found = match states.by_name.get(state) {
         Some(found) => found.clone(),
         None => {
-            let found = match reader.key(&normal, state)? {
+            let got = reader.key(&normal, state)?;
+            let what = "/AP /N state of the annotation";
+            let found = match reader.absent(got, Some(normal.holder()), what) {
                 Got::Absent => None,
                 Got::Found(stream) if stream.stream().is_some() => Some(stream),
                 other => return Err(refuse("/AP /N state", &other)),

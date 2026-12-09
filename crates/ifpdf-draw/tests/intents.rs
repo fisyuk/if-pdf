@@ -734,10 +734,6 @@ fn malformed_set() {
             "/OutputIntents [<< /S /GTS_PDFX /DestOutputProfile << /N 4 >> >>] ",
             vec![],
         ),
-        (
-            "/OutputIntents [4 0 R] ",
-            vec![b"<< /S /GTS_PDFX /DestOutputProfile 9 0 R >>".to_vec()],
-        ),
     ] {
         let mut doc = open(&pdf("1.7", extra, &objects));
         let mut draw = draw();
@@ -748,6 +744,15 @@ fn malformed_set() {
         assert_eq!(error.code, "pdf.malformed", "{extra}");
         assert_eq!(changed(&doc), 0);
     }
+    // `/DestOutputProfile` refers to a missing object: the key is absent (ISO 32000-2 §7.3.10;
+    // S1-95 P2, G1), the item is read and replaced.
+    let mut doc = open(&pdf(
+        "1.7",
+        "/OutputIntents [4 0 R] ",
+        &[b"<< /S /GTS_PDFX /DestOutputProfile 9 0 R >>".to_vec()],
+    ));
+    let done = replace(&mut doc, "GTS_PDFX", PSO_INFO, pso());
+    assert_eq!((done.action, done.removed), (IntentAction::Replaced, 1));
     let input = pdf(
         "1.7",
         "/OutputIntents [<< /OutputConditionIdentifier (Custom) /Info (x) >>] ",

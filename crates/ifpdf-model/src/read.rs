@@ -17,6 +17,15 @@ pub(crate) enum Got {
     Found(Value),
 }
 
+/// The warning code of a reference to an undefined object read as null (S1-95 P2, N6).
+pub(crate) const MISSING_OBJECT: &str = "pdf.missing_object";
+
+/// The tail of a `pdf.missing_object` text where the key then counts as absent.
+pub(crate) const ABSENT: &str = ", the key is absent";
+
+/// The tail where a null item is skipped (N3).
+pub(crate) const SKIPPED: &str = ", the item is skipped";
+
 /// The context of one step. At open it collects the numbers of the objects read; a lazy step skips
 /// the warnings of the objects read at open.
 pub(crate) struct Reader<'d> {
@@ -210,6 +219,52 @@ impl<'d> Reader<'d> {
         if self.own.insert(key) {
             self.warnings.push(warning);
         }
+    }
+
+    /// A reference to an undefined object read as null (§7.3.10, S1-95 P2, N1): one
+    /// `pdf.missing_object` in `object`. `what` names the key or item; `tail` says what the reader
+    /// then does (", the key is absent", ", the item is skipped" or nothing for a null rule).
+    pub(crate) fn missing(&mut self, object: Option<ObjId>, what: &str, target: ObjId, tail: &str) {
+        let file = self.file;
+        self.warn(warning(
+            file,
+            MISSING_OBJECT,
+            object,
+            format!(
+                "{what} refers to a missing object {}: null (§7.3.10){tail}",
+                number(target)
+            ),
+        ));
+    }
+
+    /// `got` with null and a reference to an undefined object as `Absent` (§7.3.7, §7.3.10), the
+    /// missing one with `pdf.missing_object` in `object` (S1-95 P2, N1, N2).
+    pub(crate) fn absent(&mut self, got: Got, object: Option<ObjId>, what: &str) -> Got {
+        match got {
+            Got::Missing(target) => {
+                self.missing(object, what, target, ABSENT);
+                Got::Absent
+            }
+            Got::Found(found) if matches!(found.object(), Some(Object::Null)) => Got::Absent,
+            other => other,
+        }
+    }
+
+    /// The value of a key where null and a reference to an undefined object are the absent key
+    /// (§7.3.7, §7.3.10): `None` for these three, the missing one with `pdf.missing_object` in
+    /// `object` (S1-95 P2, N1, N2). `what` names the key in the warning.
+    pub(crate) fn present(
+        &mut self,
+        base: &Value,
+        key: &[u8],
+        object: Option<ObjId>,
+        what: &str,
+    ) -> Result<Option<Value>, Error> {
+        let got = self.key(base, key)?;
+        Ok(match self.absent(got, object, what) {
+            Got::Found(found) => Some(found),
+            _ => None,
+        })
     }
 
     pub(crate) fn finish<T>(self, value: T) -> Read<T> {

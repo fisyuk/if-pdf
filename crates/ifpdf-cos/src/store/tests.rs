@@ -1,8 +1,8 @@
 //! The layer of changes (brief S1-25, R2, R3, R13; A2): copy on write, numbers, service streams,
 //! trailer, rollback log, edit limits.
 use super::*;
-use crate::ErrorKind;
 use crate::testing::{Builder, CATALOG, PAGES, RED, Row, flat, object_stream, page, paint};
+use crate::{ErrorKind, Repair, RepairKind};
 
 fn open(bytes: Vec<u8>) -> File {
     File::open(Bytes::from(bytes), &Limits::default()).unwrap()
@@ -612,4 +612,131 @@ fn next_id_and_live_follow_add_free_and_rollback() {
     assert_eq!((store.next_id(), store.live()), (id(7), 5));
     let empty = Store::new(Version { major: 1, minor: 7 }, &Limits::default());
     assert_eq!((empty.next_id(), empty.live()), (id(1), 0));
+}
+
+/// Objects 1–4 of `Builder::base`, 5 with the body `five`, 6–8 `null`, a table with `/Size 9` and
+/// the trailer keys `trailer`.
+fn sized(five: &[u8], trailer: &str) -> Vec<u8> {
+    sized_rows(five, trailer, false)
+}
+
+/// [`sized`], with the entry of 5 at offset 0 when `zero` (its body is still in the file).
+fn sized_rows(five: &[u8], trailer: &str, zero: bool) -> Vec<u8> {
+    let mut builder = Builder::new("1.7");
+    let mut rows = builder.base(RED);
+    for (number, body) in [(5, five), (6, b"null"), (7, b"null"), (8, b"null")] {
+        let at = builder.obj(number, 0, body);
+        let at = if zero && number == 5 { 0 } else { at };
+        rows.push((number, Row::At(at, 0)));
+    }
+    let xref = builder.table(&rows, &format!("/Size 9 /Root 1 0 R {trailer}"));
+    builder.startxref(xref);
+    builder.0
+}
+
+/// The same objects with 5 a member of the `/ObjStm` 6 and the xref stream 8.
+fn sized_packed(five: &[u8]) -> Vec<u8> {
+    let mut builder = Builder::new("1.5");
+    let mut rows = builder.base(RED);
+    let container = builder.obj(6, 0, &object_stream(&[(5, five)]));
+    let seven = builder.obj(7, 0, b"null");
+    rows.extend([
+        (5, Row::Packed(6, 0)),
+        (6, Row::At(container, 0)),
+        (7, Row::At(seven, 0)),
+    ]);
+    let xref = builder.stream(8, &rows, "/Size 9 /Root 1 0 R", true);
+    builder.startxref(xref);
+    builder.0
+}
+
+/// S1-95 P2, N7: a new object takes no number the source refers to. Each row reads `next_id()`
+/// first and `add` returns that id.
+#[test]
+fn new_numbers_skip_referenced_ones() {
+    let zero = File::open_with(
+        Bytes::from(sized_rows(b"<< /Contents 9 0 R >>", "", true)),
+        &Limits::default(),
+        Repair::only([RepairKind::XrefZero]),
+    )
+    .unwrap();
+    let rows: [(&str, File, u32); 6] = [
+        (
+            "a body refers to 9",
+            open(sized(b"<< /Contents 9 0 R >>", "")),
+            10,
+        ),
+        (
+            "the trailer refers to 9",
+            open(sized(b"null", "/Info 9 0 R")),
+            10,
+        ),
+        (
+            "a packed member refers to 9",
+            open(sized_packed(b"<< /X 9 0 R >>")),
+            10,
+        ),
+        (
+            "only stream data holds 9 0 R",
+            open(sized(b"<< /Length 5 >>\nstream\n9 0 R\nendstream", "")),
+            9,
+        ),
+        (
+            "a number beyond next + entries",
+            open(sized(b"<< /Foo 4294967294 0 R >>", "")),
+            9,
+        ),
+        ("an offset-0 body found by xref_zero refers to 9", zero, 10),
+    ];
+    let mut failures = Vec::new();
+    for (name, file, want) in rows {
+        let mut store = Store::from_file(file);
+        let next = store.next_id();
+        let added = store.add(Put::Object(Object::Null)).unwrap();
+        if next != id(want) || added != next {
+            failures.push(format!(
+                "{name}: next_id {next:?}, add {added:?}, expected {want}"
+            ));
+        }
+    }
+    // The floor is not in the journal: a rollback of the first `add` keeps it.
+    let mut store = Store::from_file(open(sized(b"<< /Contents 9 0 R >>", "")));
+    let txn = store.begin().unwrap();
+    store.add(Put::Object(Object::Null)).unwrap();
+    store.rollback(txn);
+    if store.next_id() != id(10) {
+        failures.push(format!("after a rollback: next_id {:?}", store.next_id()));
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// S1-95 P2, N7, the floor scan on broken input (principle 7): thousands of orphan headers, each
+/// in a comment of one gap, before a long region of tokens without `endobj`. An unbounded orphan
+/// scan runs to the end of the file from each header (orphans × file size); the bounded one reads
+/// each byte of the gap once, and still finds the reference at the end of the region.
+#[test]
+fn floor_scan_of_many_orphans_is_linear() {
+    let mut file = Builder::new("1.4");
+    let rows = file.base(RED);
+    file.0.extend_from_slice(b"1000 0 obj\n");
+    for k in 1..4_000 {
+        file.0
+            .extend_from_slice(format!("%{} 0 obj\n", 1000 + k).as_bytes());
+    }
+    for _ in 0..4_000 {
+        file.0.extend_from_slice(b"[1 2 3] ");
+    }
+    file.0.extend_from_slice(b"<< /X 9 0 R >>\n");
+    let xref = file.table(&rows, "/Size 5 /Root 1 0 R");
+    file.startxref(xref);
+    let length = file.0.len();
+    let store = Store::from_file(open(file.0));
+    assert_eq!(store.file.as_ref().unwrap().index().orphans.len(), 4_000);
+    let scan = floor_scan(&store);
+    assert_eq!(scan.floor, 10);
+    assert!(
+        scan.read <= length,
+        "the scan read {} bytes of a {length}-byte file",
+        scan.read
+    );
 }

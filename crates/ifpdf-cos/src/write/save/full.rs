@@ -172,7 +172,13 @@ pub(super) fn save(store: &Store, options: &SaveOptions) -> Result<Saved, Error>
     } else {
         Vec::new()
     };
-    let base = store.next.max(source_size);
+    // S1-95 P2, N7: and after every number the source refers to.
+    let base = if compact {
+        store.next_number()
+    } else {
+        store.next
+    }
+    .max(source_size);
     let xref_number = base
         .checked_add(u32::try_from(containers.len()).unwrap_or(u32::MAX))
         .filter(|number| *number < u32::MAX - 1)
@@ -1180,7 +1186,7 @@ impl<'a> Plan<'a> {
         let mut full = false;
         let base = self
             .store
-            .next
+            .next_number()
             .max(self.file.map_or(0, |file| file.index().size));
         for (&number, &item) in &self.items {
             let id = ObjId::new(number, item.r#gen());

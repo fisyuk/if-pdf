@@ -122,7 +122,9 @@ fn category_matches_resources_lookup() {
     );
 }
 
-/// The category errors are the same texts as for `lookup`.
+/// The category results are those of `lookup`: the same refusal of a non-dictionary category,
+/// the same `pdf.missing_object` of a category or a resource that refers to a missing object, read
+/// as absent (S1-95 P2, B2, B3).
 #[test]
 fn category_errors_match_lookup() {
     let mut list = objects(&[
@@ -139,18 +141,20 @@ fn category_errors_match_lookup() {
     let doc = open(&bytes).unwrap();
     let page = doc.page(1).unwrap().unwrap();
     let resources = page.resources();
-    for category in [Category::ColorSpace, Category::Font] {
-        let one = resources.category(category).unwrap_err();
-        let other = resources.lookup(category, b"A").unwrap_err();
-        assert_eq!(one, other);
-    }
+    let one = resources.category(Category::Font).unwrap_err();
+    let other = resources.lookup(Category::Font, b"A").unwrap_err();
+    assert_eq!(one, other);
+    let one = resources.category(Category::ColorSpace).unwrap();
+    let other = resources.lookup(Category::ColorSpace, b"A").unwrap();
+    assert!(one.value.is_none() && other.value.is_none());
+    assert_eq!(one.warnings, other.warnings);
     let sub = resources
         .category(Category::XObject)
         .unwrap()
         .value
         .unwrap();
-    assert_eq!(
-        sub.lookup(b"X").unwrap_err(),
-        resources.lookup(Category::XObject, b"X").unwrap_err()
-    );
+    let one = sub.lookup(b"X").unwrap();
+    let other = resources.lookup(Category::XObject, b"X").unwrap();
+    assert!(one.value.is_none() && other.value.is_none());
+    assert_eq!(one.warnings, other.warnings);
 }

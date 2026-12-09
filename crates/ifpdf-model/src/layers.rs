@@ -22,10 +22,13 @@ use ifpdf_cos::{Body, Dict, Error, ObjId, Object, Parsed, Warning};
 
 use crate::Read;
 use crate::document::Document;
-use crate::read::{Got, Reader, kind_of, limit, malformed, number, warning};
+use crate::read::{ABSENT, Got, Reader, SKIPPED, kind_of, limit, malformed, number, warning};
 
 /// The code 'by the standard, gs differently' (decision 2026-11-29; `ifpdf_content::BY_STANDARD`).
 const BY_STANDARD: &str = "pdf.by_standard";
+
+/// `null` for a reference to a missing object read as null without a copy.
+static NULL: Object = Object::Null;
 use crate::value::Value;
 
 /// Document layers for printing.
@@ -167,12 +170,9 @@ fn references(
                     ));
                 }
             },
+            // A null item: skipped, as a `null` item (§7.3.10; S1-95 P2, N3).
             Got::Missing(target) => {
-                return Err(malformed(
-                    file,
-                    place,
-                    format!("{key} item refers to a missing object {}", number(target)),
-                ));
+                reader.missing(place, &format!("{key} item"), target, SKIPPED);
             }
             Got::Absent => {}
         }
@@ -310,16 +310,15 @@ impl<'a> Layers<'a> {
             }
         };
         let place = Some(config.holder());
-        let missing = |key: &str, target: ObjId| {
-            malformed(
-                file,
-                place,
-                format!("/{key} in /D refers to a missing object {}", number(target)),
-            )
-        };
+        // `/BaseState` that refers to a missing object is the absent key: ON (ISO 32000-2 Table
+        // 99), then `/OFF` (§7.3.10; S1-95 P2, N5 F5). A direct null keeps its rule.
+        let mut base_missing = false;
         match reader.key(&config, b"BaseState")? {
             Got::Absent => {}
-            Got::Missing(target) => return Err(missing("BaseState", target)),
+            Got::Missing(target) => {
+                reader.missing(place, "/BaseState in /D", target, ABSENT);
+                base_missing = true;
+            }
             Got::Found(found) => match found.object().and_then(Object::as_name) {
                 Some(b"ON") => {}
                 Some(b"OFF") => {
@@ -337,11 +336,16 @@ impl<'a> Layers<'a> {
                 ),
             },
         }
-        match reader.key(&config, b"Intent")? {
+        // A reference to a missing object at `/Intent`, `/ON`, `/OFF` is the null there, read by
+        // the null rule (§7.3.10; S1-95 P2, N1, F1, F3).
+        let got = reader.key(&config, b"Intent")?;
+        if let Got::Missing(target) = got {
+            reader.missing(place, "/Intent in /D", target, "");
+        }
+        match got {
             Got::Absent => {}
-            Got::Missing(target) => return Err(missing("Intent", target)),
             Got::Found(found) if found.object().and_then(Object::as_name) == Some(b"View") => {}
-            Got::Found(_) => {
+            Got::Found(_) | Got::Missing(_) => {
                 self.intents = false;
                 self.note(
                     reader,
@@ -354,7 +358,14 @@ impl<'a> Layers<'a> {
         if self.base_off {
             match reader.key(&config, b"ON")? {
                 Got::Absent => {}
-                Got::Missing(target) => return Err(missing("ON", target)),
+                Got::Missing(target) => {
+                    reader.missing(place, "/ON in /D", target, "");
+                    self.note(
+                        reader,
+                        place,
+                        "/ON in /D is not an array (null): the key has no effect",
+                    );
+                }
                 Got::Found(found) if is_array(&found) => {
                     self.on = references(reader, &found, "/ON", true, read)?
                         .into_iter()
@@ -372,7 +383,14 @@ impl<'a> Layers<'a> {
         }
         match reader.key(&config, b"OFF")? {
             Got::Absent => {}
-            Got::Missing(target) => return Err(missing("OFF", target)),
+            Got::Missing(target) => {
+                reader.missing(place, "/OFF in /D", target, "");
+                self.note(
+                    reader,
+                    place,
+                    "/OFF in /D is not an array (null): the key has no effect",
+                );
+            }
             Got::Found(found) if is_array(&found) => {
                 self.off = references(reader, &found, "/OFF", true, read)?
                     .into_iter()
@@ -386,6 +404,14 @@ impl<'a> Layers<'a> {
                     kind_of(found.object())
                 ),
             ),
+        }
+        if base_missing && !self.off.is_empty() {
+            reader.warn(warning(
+                file,
+                BY_STANDARD,
+                place,
+                "standard: /BaseState in /D refers to a missing object, null (§7.3.10), so it is ON (ISO 32000-2 Table 99) and the groups of /OFF are hidden; gs draws the groups of /OFF",
+            ));
         }
         self.usage(reader, &config, read)
     }
@@ -405,16 +431,12 @@ impl<'a> Layers<'a> {
     ) -> Result<(), Error> {
         let file = reader.file();
         let place = Some(config.holder());
-        let array = match reader.key(config, b"AS")? {
-            Got::Absent => return Ok(()),
+        // `/AS` and the `/OCGs` of its entry: null and a reference to a missing object are the
+        // absent key (§7.3.7, §7.3.10; S1-95 P2, F4).
+        let got = reader.key(config, b"AS")?;
+        let array = match reader.absent(got, place, "/AS in /D") {
+            Got::Absent | Got::Missing(_) => return Ok(()),
             Got::Found(found) if is_array(&found) => found,
-            Got::Missing(target) => {
-                return Err(malformed(
-                    file,
-                    place,
-                    format!("/AS in /D refers to a missing object {}", number(target)),
-                ));
-            }
             Got::Found(found) => {
                 return Err(malformed(
                     file,
@@ -470,15 +492,10 @@ impl<'a> Layers<'a> {
             let print = match reader.key(&entry, b"Event")? {
                 Got::Found(found) => found.object().and_then(Object::as_name) == Some(b"Print"),
                 Got::Absent => false,
+                // The null rule: not `/Print` (S1-95 P2, F3).
                 Got::Missing(target) => {
-                    return Err(malformed(
-                        file,
-                        at,
-                        format!(
-                            "/Event in /AS refers to a missing object {}",
-                            number(target)
-                        ),
-                    ));
+                    reader.missing(at, "/Event in /AS", target, "");
+                    false
                 }
             };
             if !print {
@@ -493,16 +510,10 @@ impl<'a> Layers<'a> {
             if shared.is_some_and(|id| arrays.contains(&id)) {
                 continue;
             }
-            let groups = match reader.key(&entry, b"OCGs")? {
-                Got::Absent => continue,
+            let got = reader.key(&entry, b"OCGs")?;
+            let groups = match reader.absent(got, at, "/OCGs in /AS") {
+                Got::Absent | Got::Missing(_) => continue,
                 Got::Found(found) if is_array(&found) => found,
-                Got::Missing(target) => {
-                    return Err(malformed(
-                        file,
-                        at,
-                        format!("/OCGs in /AS refers to a missing object {}", number(target)),
-                    ));
-                }
                 Got::Found(found) => {
                     return Err(malformed(
                         file,
@@ -772,16 +783,6 @@ impl<'a> Layers<'a> {
                 "no /OCProperties: optional content has no effect (§8.11.4.2)",
             ));
         }
-        let missing = |target: ObjId| {
-            malformed(
-                file,
-                id,
-                format!(
-                    "/OCGs of the OCMD dictionary refers to a missing object {}",
-                    number(target)
-                ),
-            )
-        };
         // Without a copy: an OCG by number; a direct dictionary is object 0, as in gs (measurement
         // Z1 `on_direct_base_off`). Items that are not dictionaries (except `null`) and an `/OCGs`
         // that is not a dictionary, not an array and not `null` gs skips silently and looks at
@@ -790,28 +791,36 @@ impl<'a> Layers<'a> {
         let mut members: Vec<Member<'_>> = Vec::new();
         let mut shape = Shape::Absent;
         let ocgs_ref;
+        // A reference to a missing object at `/OCGs` is its null (Table 99), an array item that
+        // refers to one is a null item: skipped (§7.3.10; S1-95 P2, N1, N3, F3).
         let ocgs = match dict.get(b"OCGs") {
-            Some(Object::Ref(target)) => {
-                ocgs_ref = reader.get(*target)?.ok_or_else(|| missing(*target))?;
-                match &ocgs_ref.body {
-                    Body::Object(Object::Dict(_)) => {
-                        shape = Shape::Single;
-                        members.push(Member {
-                            id: *target,
-                            holder: Holder::Parsed(ocgs_ref.clone()),
-                        });
-                        None
-                    }
-                    Body::Object(object) => Some(object),
-                    Body::Stream(_) => {
-                        return Err(malformed(
-                            file,
-                            id,
-                            "/OCGs of the OCMD dictionary is a stream",
-                        ));
+            Some(Object::Ref(target)) => match reader.get(*target)? {
+                None => {
+                    reader.missing(id, "/OCGs of the OCMD dictionary", *target, "");
+                    Some(&NULL)
+                }
+                Some(parsed) => {
+                    ocgs_ref = parsed;
+                    match &ocgs_ref.body {
+                        Body::Object(Object::Dict(_)) => {
+                            shape = Shape::Single;
+                            members.push(Member {
+                                id: *target,
+                                holder: Holder::Parsed(ocgs_ref.clone()),
+                            });
+                            None
+                        }
+                        Body::Object(object) => Some(object),
+                        Body::Stream(_) => {
+                            return Err(malformed(
+                                file,
+                                id,
+                                "/OCGs of the OCMD dictionary is a stream",
+                            ));
+                        }
                     }
                 }
-            }
+            },
             other => other,
         };
         match ocgs {
@@ -839,7 +848,11 @@ impl<'a> Layers<'a> {
                         Object::Ref(target) if taken.contains(target) => {}
                         Object::Ref(target) => {
                             taken.insert(*target);
-                            let parsed = reader.get(*target)?.ok_or_else(|| missing(*target))?;
+                            let Some(parsed) = reader.get(*target)? else {
+                                let what = "/OCGs item of the OCMD dictionary";
+                                reader.missing(id, what, *target, SKIPPED);
+                                continue;
+                            };
                             if !matches!(parsed.body, Body::Object(Object::Dict(_))) {
                                 return Err(malformed(
                                     file,
@@ -941,8 +954,15 @@ impl<'a> Layers<'a> {
             None => Policy::Known(b"AnyOn"),
             Some(object) => policy_of(reader, object, id)?,
         };
+        // `/P` that refers to a missing object: the absent key, AnyOn (ISO 32000-2 Table 97); gs
+        // draws such an OCMD (S1-95 P2, N5 F5).
+        let gs_visible = matches!(policy, Policy::Missing);
+        if gs_visible {
+            why.policy = true;
+        }
         let policy = match policy {
             Policy::Known(name) => name,
+            Policy::Missing => b"AnyOn".as_slice(),
             Policy::Unknown => {
                 reader.warn(warning(
                     file,
@@ -973,6 +993,7 @@ impl<'a> Layers<'a> {
         // dictionary — `/P` from base(G), then `/Usage` over it; an array — `/P` from base(·)
         // without `/AS`.
         let gs = match (shape, groups.as_slice()) {
+            _ if gs_visible => true,
             (Shape::Absent, _) => true,
             (_, []) => !self.base_off,
             (Shape::Single, [(group, _, usage)]) => {
@@ -1078,6 +1099,8 @@ struct Why {
     properties: bool,
     intent: bool,
     usage: bool,
+    /// OCMD `/P` refers to a missing object (S1-95 P2, N5 F5).
+    policy: bool,
 }
 
 impl Why {
@@ -1092,6 +1115,11 @@ impl Why {
         if self.usage {
             parts.push(
                 "OCMD by /P from the state of the OCG, /Usage without /AS has no effect, §8.11.2.2 and §8.11.4.4; gs puts /Usage /Print over /P",
+            );
+        }
+        if self.policy {
+            parts.push(
+                "/P of the OCMD refers to a missing object, null, so the key is absent and the policy is AnyOn, §7.3.10 and ISO 32000-2 Table 97; gs draws the OCMD",
             );
         }
         parts.join("; ")
@@ -1124,9 +1152,12 @@ enum Policy {
     Unknown,
     /// Not a name.
     NotName,
+    /// A reference to a missing object: the absent key (S1-95 P2, N5 F5).
+    Missing,
 }
 
-/// `/P` direct or by reference; a reference to a missing one — a refusal.
+/// `/P` direct or by reference; a reference to a missing one — `Policy::Missing` with
+/// `pdf.missing_object`.
 fn policy_of(
     reader: &mut Reader<'_>,
     object: &Object,
@@ -1145,14 +1176,8 @@ fn policy_of(
                 _ => Policy::NotName,
             },
             None => {
-                return Err(malformed(
-                    reader.file(),
-                    place,
-                    format!(
-                        "/P of the OCMD dictionary refers to a missing object {}",
-                        number(*target)
-                    ),
-                ));
+                reader.missing(place, "/P of the OCMD dictionary", *target, ABSENT);
+                Policy::Missing
             }
         },
         _ => Policy::NotName,
@@ -1242,15 +1267,10 @@ impl Layers<'_> {
                             Body::Object(object) => intent_names(object),
                             Body::Stream(_) => Intent::Invalid,
                         },
+                        // The null rule (§7.3.10; S1-95 P2, F3).
                         None => {
-                            return Err(malformed(
-                                reader.file(),
-                                group.map(|_| id),
-                                format!(
-                                    "/Intent of OCG refers to a missing object {}",
-                                    number(*target)
-                                ),
-                            ));
+                            reader.missing(group.map(|_| id), "/Intent of OCG", *target, "");
+                            intent_names(&Object::Null)
                         }
                     };
                     self.remember(IntentKey::Target(*target), found);
@@ -1283,6 +1303,20 @@ fn usage_state(reader: &mut Reader<'_>, id: ObjId, dict: &Dict) -> Result<Option
     let Some(print) = print.dict() else {
         return Ok(None);
     };
+    // Null and a reference to a null or a missing object are the absent key (§7.3.7, §7.3.10;
+    // S1-95 P2, N5 F5).
+    match print.get(b"PrintState") {
+        None | Some(Object::Null) => return Ok(None),
+        Some(Object::Ref(target)) => match reader.get(*target)? {
+            None => {
+                reader.missing(place, "/PrintState OCG", *target, ABSENT);
+                return Ok(None);
+            }
+            Some(parsed) if matches!(parsed.body, Body::Object(Object::Null)) => return Ok(None),
+            Some(_) => {}
+        },
+        Some(_) => {}
+    }
     match name_of(
         reader,
         print.get(b"PrintState"),
@@ -1301,7 +1335,8 @@ fn usage_state(reader: &mut Reader<'_>, id: ObjId, dict: &Dict) -> Result<Option
     }
 }
 
-/// A dictionary direct or by reference; no key — `None`; anything else — a refusal.
+/// A dictionary direct or by reference; no key, `null` and a reference to a null or a missing
+/// object — `None` (§7.3.7, §7.3.10; S1-95 P2, N5 F5); anything else — a refusal.
 fn sub_dict<'o>(
     reader: &mut Reader<'_>,
     object: Option<&'o Object>,
@@ -1309,22 +1344,22 @@ fn sub_dict<'o>(
     what: &str,
 ) -> Result<Option<Holder<'o>>, Error> {
     match object {
-        None => Ok(None),
+        None | Some(Object::Null) => Ok(None),
         Some(Object::Dict(dict)) => Ok(Some(Holder::Direct(dict))),
         Some(Object::Ref(target)) => match reader.get(*target)? {
             Some(parsed) if matches!(parsed.body, Body::Object(Object::Dict(_))) => {
                 Ok(Some(Holder::Parsed(parsed)))
             }
+            Some(parsed) if matches!(parsed.body, Body::Object(Object::Null)) => Ok(None),
             Some(parsed) => Err(malformed(
                 reader.file(),
                 place,
                 format!("{what} has the wrong type: {}", body_kind(&parsed.body)),
             )),
-            None => Err(malformed(
-                reader.file(),
-                place,
-                format!("{what} refers to a missing object {}", number(*target)),
-            )),
+            None => {
+                reader.missing(place, what, *target, ABSENT);
+                Ok(None)
+            }
         },
         Some(other) => Err(malformed(
             reader.file(),
@@ -1409,17 +1444,22 @@ fn print_state(reader: &mut Reader<'_>, id: ObjId) -> Result<bool, Error> {
     if group.stream().is_some() || group.dict().is_none() {
         return Err(refuse("dictionary", &Got::Found(group)));
     }
-    let usage = match reader.key(&group, b"Usage")? {
+    // `/Usage`, `/Print`, `/PrintState`: null and a reference to a missing object are the absent
+    // key, ON (§7.3.7, §7.3.10; S1-95 P2, N5 F5).
+    let got = reader.key(&group, b"Usage")?;
+    let usage = match reader.absent(got, place, "/Usage OCG") {
         Got::Absent => return Ok(true),
         Got::Found(found) if found.stream().is_none() && found.dict().is_some() => found,
         other => return Err(refuse("/Usage", &other)),
     };
-    let print = match reader.key(&usage, b"Print")? {
+    let got = reader.key(&usage, b"Print")?;
+    let print = match reader.absent(got, place, "/Usage /Print OCG") {
         Got::Absent => return Ok(true),
         Got::Found(found) if found.stream().is_none() && found.dict().is_some() => found,
         other => return Err(refuse("/Usage /Print", &other)),
     };
-    match reader.key(&print, b"PrintState")? {
+    let got = reader.key(&print, b"PrintState")?;
+    match reader.absent(got, place, "/PrintState OCG") {
         Got::Absent => Ok(true),
         Got::Found(found) => match found.object().and_then(Object::as_name) {
             Some(b"OFF") => Ok(false),
