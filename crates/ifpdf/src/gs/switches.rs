@@ -1749,7 +1749,7 @@ pub const OWN_ROWS: &[Row] = &[
 
 /// The meaning of `--repair` (S1-61 P4): the help and the class.
 pub const REPAIR_HINT: &str = "also repair the kinds where gs picks one of several candidates, \
-     unreadable bodies at a correct entry and object streams with an unknown filter or broken Flate data (gs mode and info)";
+     unreadable bodies at a correct entry and object streams with an unknown filter or broken Flate data that loses an object (gs mode and info)";
 
 /// The meaning of `--memory=<size>` (S1-75 P3, R1): the help and the class.
 pub const MEMORY_HINT: &str = "memory limit of page rendering (4GiB, 512MiB); \

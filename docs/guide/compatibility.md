@@ -261,7 +261,11 @@ what Ghostscript does.
   (several bodies for one object number, several trailers, several catalogs) are made
   only with `--repair`, and so are the two repairs that drop objects (a body that cannot
   be read at a correct xref entry, an object stream with an unknown filter or broken
-  Flate data); without it the run stops with an error. The `info` subcommand repairs the
+  Flate data that loses an object); without it the run stops with an error. An object
+  stream under `/FlateDecode` alone, with no predictor, whose data breaks with every
+  object read whole from the data before the break is read without the key, with the
+  warning `pdf.flate_broken` on every device and in `info`.
+  The `info` subcommand repairs the
   same way. Null and undefined items of the `/Annots`, `/AS`, `/OutputIntents`,
   `/Contents` and `/Kids` arrays are read as Ghostscript reads them where it loses
   nothing else; a null item followed by content streams or page tree items stops the run.

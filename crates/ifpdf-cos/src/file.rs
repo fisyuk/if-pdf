@@ -2541,16 +2541,17 @@ impl Opener {
         }
     }
 
-    /// The only filter of an `/ObjStm` is FlateDecode with no predictor (brief S1-107, D3): the
-    /// bytes inflated and, with the kind `objstm`, how the data broke: `Some(true)` — the inflater
-    /// reported a data error, the bytes are those before it; `Some(false)` — the data ended early
-    /// (`pdf.flate_truncated`). Without the kind a data error is the refusal it was.
+    /// The only filter of an `/ObjStm` is FlateDecode with no predictor (brief S1-107, D3; brief
+    /// S1-111, D2): the bytes inflated and how the data broke. `Some(Some(refusal))` — the inflater
+    /// reported a data error, with every set: the bytes are those before it, and `refusal` is its
+    /// error at the start of the stream data, the answer where the stream is not read.
+    /// `Some(None)` — with the kind `objstm`, the data ended early (`pdf.flate_truncated`).
     fn inflate_objstm(
         &mut self,
         data: &[u8],
         id: ObjId,
         at: usize,
-    ) -> Result<(Vec<u8>, Option<bool>), Error> {
+    ) -> Result<(Vec<u8>, Option<Option<Error>>), Error> {
         let mut out = Vec::new();
         let cap = self.structural_left;
         let result = filter::inflate_structural(data, cap, |block| out.extend_from_slice(block));
@@ -2562,9 +2563,9 @@ impl Opener {
                     .any(|warning| warning.code == "pdf.flate_truncated");
                 self.warnings
                     .extend(warnings.into_iter().map(|w| w.at(Some(id), at)));
-                (kind && truncated).then_some(false)
+                (kind && truncated).then_some(None)
             }
-            Err(error) if kind && filter::inflater_error(&error) => Some(true),
+            Err(error) if filter::inflater_error(&error) => Some(Some(error.at(Some(id), at))),
             Err(error) if error.kind == ErrorKind::Limit => return Err(structural_limit()),
             Err(error) => return Err(error),
         };
@@ -2575,14 +2576,20 @@ impl Opener {
         Ok((out, ended))
     }
 
-    /// An `/ObjStm` whose FlateDecode data breaks, read with the kind `objstm` (brief S1-107,
-    /// D3.2–D3.5). `data` is every byte inflated before the break; `error`: the inflater reported
-    /// a data error, otherwise the data ended early. Every compressed object is read once from its
-    /// extent in `data`, each against a `Limits::value_items` of its own (not the open counter: a
-    /// file the default set reads must not hit a limit here), and kept when its value reads whole
-    /// or hits a limit (it is refused when fetched); after a data error a number that ends
-    /// at the last byte of `data` is lost too. Data that ends early with every object whole reads
-    /// as before, with no repair warning. Pairs that do not read give no objects.
+    /// An `/ObjStm` whose FlateDecode data breaks (brief S1-107, D3.2–D3.5; brief S1-111, D2).
+    /// `data` is every byte inflated before the break; `error`: the refusal of the inflater that
+    /// reported a data error, otherwise the data ended early (only with the kind `objstm`). Every
+    /// compressed object is read once from its extent in `data`, each against a
+    /// `Limits::value_items` of its own (not the open counter: a file the default set reads must
+    /// not hit a limit here), and kept when its value reads whole or hits a limit (it is refused
+    /// when fetched); after a data error a number that ends at the last byte of `data` is lost
+    /// too.
+    ///
+    /// A data error with every object kept is read with every set as a whole stream, with the
+    /// warning `pdf.flate_broken` and no repair. A stream that loses an object, or whose pairs do
+    /// not read, is read with the kind `objstm` (`pdf.repair_objstm`; pairs that do not read give
+    /// no objects) and is the inflater's refusal without it. Data that ends early with every
+    /// object whole reads as before, with no repair warning.
     #[allow(clippy::too_many_arguments)]
     fn read_broken(
         &mut self,
@@ -2592,11 +2599,12 @@ impl Opener {
         count: usize,
         first: usize,
         size: u32,
-        error: bool,
+        error: Option<Error>,
     ) -> Result<Container, Error> {
-        let warning = |outcome: String| {
+        let kind = self.repair.contains(RepairKind::Objstm);
+        let warning = |code: &'static str, outcome: String| {
             Warning::new(
-                RepairKind::Objstm.code(),
+                code,
                 format!(
                     "object stream {} {}: FlateDecode data breaks{outcome}",
                     id.num, id.r#gen
@@ -2610,8 +2618,12 @@ impl Opener {
                  (§7.3.10)"
             )
         };
+        let repaired = RepairKind::Objstm.code();
         let Ok(mut container) = objstm::read(id, offset, data, count, first, size, true) else {
-            self.warnings.push(warning(partly(0)));
+            if let Some(refusal) = error.filter(|_| !kind) {
+                return Err(refusal);
+            }
+            self.warnings.push(warning(repaired, partly(0)));
             return Ok(Container::dropped(id, offset));
         };
         let numbers = self.repair.contains(RepairKind::Number);
@@ -2620,16 +2632,19 @@ impl Opener {
                 continue;
             }
             let whole = container.whole(index, &self.limits, numbers);
-            if whole.is_none_or(|last_number| last_number && error) {
+            if whole.is_none_or(|last_number| last_number && error.is_some()) {
                 container.lost.insert(index);
             }
         }
         match (container.lost.len(), error) {
-            (0, false) => {}
-            (0, true) => self.warnings.push(warning(format!(
-                " after its last compressed object: all {count} are read"
-            ))),
-            (lost, _) => self.warnings.push(warning(partly(count - lost))),
+            (0, None) => {}
+            // Nothing is lost: no kind is asked and nothing is repaired (brief S1-111, D1, D3).
+            (0, Some(_)) => self.warnings.push(warning(
+                "pdf.flate_broken",
+                format!(" after its last compressed object: all {count} are read"),
+            )),
+            (_, Some(refusal)) if !kind => return Err(refusal),
+            (lost, _) => self.warnings.push(warning(repaired, partly(count - lost))),
         }
         Ok(container)
     }

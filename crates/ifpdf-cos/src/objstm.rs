@@ -19,8 +19,10 @@ pub(crate) struct Container {
     /// The filter is outside Table 6 of ISO 32000-2 and the set holds `objstm`: the stream gives
     /// no objects, its compressed objects read as undefined ones (brief S1-95, R6).
     pub(crate) dropped: bool,
-    /// The slots of the compressed objects lost where the FlateDecode data breaks, read with the
-    /// kind `objstm`: undefined objects, as those of a dropped stream (brief S1-107, D3).
+    /// The slots of the compressed objects lost where the FlateDecode data breaks: undefined
+    /// objects, as those of a dropped stream, in a file read with the kind `objstm` (brief S1-107,
+    /// D3). Empty for a stream whose data breaks with every object read whole: such a stream is
+    /// read with every set (brief S1-111, D2).
     pub(crate) lost: BTreeSet<u32>,
 }
 
@@ -28,7 +30,8 @@ pub(crate) struct Container {
 /// the numbers are not 0, less than `/Size` and not repeated.
 ///
 /// `partial`: `data` is what FlateDecode gave before its data broke (brief S1-107, D3.3). A pair
-/// may then start at or beyond the end of the data: its compressed object is lost.
+/// may then start at or beyond the end of the data: its compressed object is lost, and the caller
+/// keeps the stream only with the kind `objstm` (brief S1-111, D2).
 pub(crate) fn read(
     id: ObjId,
     offset: usize,

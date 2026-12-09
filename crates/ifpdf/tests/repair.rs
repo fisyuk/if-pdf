@@ -619,3 +619,42 @@ fn deterministic() {
     }
     assert!(failures.is_empty(), "{failures:?}");
 }
+
+/// S1-111 P1, T2: an object stream whose Flate data breaks with no object lost prints its one
+/// `pdf.flate_broken` line on the devices that take the opening warnings from `opening_notes`,
+/// with code 0 and no repair line; on `pdfwrite` the older opening code of the family prints too
+/// (the twin whose data ends early, `pdf.flate_truncated`).
+#[test]
+fn opening_warnings_by_device() {
+    use cases::{objstm_broken, objstm_raw};
+    let d = dir("s1111-t2");
+    let res: &[u8] = b"<< /ProcSet [/PDF] >>";
+    let lines = |err: &str, start: &str| err.lines().filter(|l| l.starts_with(start)).count();
+    let broken = [(9, res), (10, b"90 ".as_slice())];
+    let input = d.join("ov_int_brk_sp.pdf");
+    let data = objstm_broken(&broken, objstm_raw(&broken).len(), true);
+    std::fs::write(&input, data).expect("input");
+    for device in ["nullpage", "txtwrite", "pdfwrite"] {
+        // `pdfwrite` writes a file per page of the two: the line is one per input, not per output.
+        let paged = device == "pdfwrite";
+        let out = d.join(if paged { "out%d.pdf" } else { "out" });
+        let device = format!("-sDEVICE={device}");
+        let ran = run(&["-q", &device, "-o", path(&out), path(&input)]);
+        assert_eq!(ran.code, 0, "{device}: {}", ran.err);
+        let broken = lines(&ran.err, "Warning: pdf.flate_broken: ");
+        assert_eq!(broken, 1, "{device}: {}", ran.err);
+        assert!(repair_lines(&ran.err).is_empty(), "{device}: {}", ran.err);
+        assert!(
+            !paged || d.join("out2.pdf").exists(),
+            "{device}: two outputs"
+        );
+    }
+    let ended = [(9, res), (10, b"90".as_slice())];
+    let input = d.join("ov_int_trunc.pdf");
+    let data = objstm_broken(&ended, objstm_raw(&ended).len(), false);
+    std::fs::write(&input, data).expect("input");
+    let (ran, _) = pdfwrite(&[], &input, &d.join("out.pdf"));
+    assert_eq!(ran.code, 0, "{}", ran.err);
+    let truncated = lines(&ran.err, "Warning: pdf.flate_truncated: ");
+    assert_eq!(truncated, 1, "{}", ran.err);
+}

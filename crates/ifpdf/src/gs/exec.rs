@@ -422,7 +422,10 @@ fn device(plan: &Plan, opened: &mut [Opened], report: &mut Report) -> Result<(),
             opening_notes(opened, report);
             census(opened, report)
         }
-        Family::Pdfwrite => crate::pdfwrite::run(plan, opened, report),
+        Family::Pdfwrite => {
+            opening_notes(opened, report);
+            crate::pdfwrite::run(plan, opened, report)
+        }
         Family::Cmyk => super::raster::run(plan, opened, report),
         Family::Rgb | Family::Gray => super::proof::run(plan, opened, report),
         Family::Text => {
@@ -433,8 +436,10 @@ fn device(plan: &Plan, opened: &mut [Opened], report: &mut Report) -> Result<(),
 }
 
 /// The opening warnings of each input with selected pages, for the devices whose own path does
-/// not print them (`nullpage`, `txtwrite`): a repair of the gs reading in the page tree is not
-/// silent there (S1-102 P2, D3). Repair codes — only by the end line, as for a raster.
+/// not print them (`nullpage`, `txtwrite`, `pdfwrite`): a repair of the gs reading in the page
+/// tree is not silent there (S1-102 P2, D3), nor is a file read against the standard, such as an
+/// object stream whose Flate data breaks with no object lost (S1-111 P1, D3). Once per input in
+/// a run, whatever the number of outputs. Repair codes — only by the end line, as for a raster.
 fn opening_notes(opened: &[Opened], report: &mut Report) {
     for o in opened {
         let Some(doc) = &o.doc else { continue };

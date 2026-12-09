@@ -1876,10 +1876,12 @@ fn object_stream_broken_in_the_middle_keeps_the_members_before_the_break() {
     check(&file);
 }
 
-/// T3, the boundary: the data breaks right after the body of the last compressed object, 10.
-/// After an inflater error an integer or a real there is lost, a name or a dictionary is kept, and
-/// an integer with one byte of white space inflated after it is kept (all are read: its own
-/// text). Data that ends early there reads the integer with every set and no `pdf.repair_objstm`.
+/// T3 of S1-107 and T1 of S1-111, the boundary: the data breaks right after the body of the last
+/// compressed object, 10. After an inflater error an integer or a real there is lost: the
+/// inflater's refusal with `off()`, `pdf.repair_objstm` with `gs()`. A name, a dictionary or an
+/// integer with one byte of white space inflated after it is kept: nothing is lost, so every set
+/// reads the stream as the whole one, with `pdf.flate_broken` and no repair. Data that ends early
+/// there reads the integer with every set and no `pdf.repair_objstm`.
 #[test]
 fn object_stream_broken_after_its_last_member() {
     use ifpdf_cos::testing::broken::cases::{objstm_broken, objstm_raw, structural_flate};
@@ -1888,6 +1890,32 @@ fn object_stream_broken_after_its_last_member() {
         "{BREAKS}: 1 of 2 compressed objects are read, a reference to another is null (§7.3.10)"
     );
     let all = format!("{BREAKS} after its last compressed object: all 2 are read");
+    let seven = ObjId::new(7, 0);
+    let find = |bytes: &[u8], what: &[u8]| {
+        let found = bytes.windows(what.len()).position(|window| window == what);
+        found.unwrap()
+    };
+    // The warnings raised at the stream 7, each with its offset.
+    let at_stream = |file: &File| -> Vec<(&'static str, String, Option<usize>)> {
+        let warnings = file.warnings().iter();
+        warnings
+            .filter(|warning| warning.object == Some(seven))
+            .map(|warning| (warning.code, warning.text.clone(), warning.offset))
+            .collect()
+    };
+    // The inflater's refusal, placed at the start of the data of the stream 7.
+    let refused = |bytes: &[u8], name: &str| {
+        let refusal = open(bytes, Repair::off()).unwrap_err();
+        assert_eq!(refusal.kind, ErrorKind::Malformed, "{name}: {refusal}");
+        assert!(
+            refusal.message.contains("unreadable FlateDecode"),
+            "{name}: {refusal}"
+        );
+        let head = find(bytes, b"\n7 0 obj") + 1;
+        let data = head + find(&bytes[head..], b"stream\n") + b"stream\n".len();
+        assert_eq!(refusal.object, Some(seven), "{name}");
+        assert_eq!(refusal.offset, Some(data), "{name}");
+    };
     let rows: [(&str, &[u8], bool); 5] = [
         ("ov_int_brk", b"90", false),
         ("ov_real_brk", b"1.5", false),
@@ -1898,20 +1926,42 @@ fn object_stream_broken_after_its_last_member() {
     for (name, last, kept) in rows {
         let members = [(9, res), (10, last)];
         let control = open(&structural_flate(&members, &[]), Repair::off()).unwrap();
-        let value = member(&control, 10).filter(|_| kept);
-        assert_eq!(value.is_some(), kept, "{name}");
+        assert!(member(&control, 10).is_some(), "{name}");
         let bytes = objstm_broken(&members, objstm_raw(&members).len(), true);
-        let refusal = open(&bytes, Repair::off()).unwrap_err();
-        assert!(
-            refusal.message.contains("unreadable FlateDecode"),
-            "{name}: {refusal}"
-        );
-        let file = open(&bytes, Repair::gs()).unwrap();
-        assert_eq!(member(&file, 10), value, "{name}");
-        assert_eq!(member(&file, 9), member(&control, 9), "{name}");
-        let text = if kept { &all } else { &one };
-        assert_eq!(objstm_texts(&file), std::slice::from_ref(text), "{name}");
+        if !kept {
+            refused(&bytes, name);
+            let file = open(&bytes, Repair::gs()).unwrap();
+            assert_eq!(member(&file, 10), None, "{name}");
+            assert_eq!(member(&file, 9), member(&control, 9), "{name}");
+            let place = Some(find(&bytes, b"\n7 0 obj") + 1);
+            let repair = (RepairKind::Objstm.code(), one.clone(), place);
+            assert_eq!(at_stream(&file), [repair], "{name}");
+            continue;
+        }
+        for repair in sets() {
+            let file = open(&bytes, repair).unwrap();
+            for number in [9, 10] {
+                assert_eq!(member(&file, number), member(&control, number), "{name}");
+            }
+            let place = Some(find(&bytes, b"\n7 0 obj") + 1);
+            let broken = ("pdf.flate_broken", all.clone(), place);
+            assert_eq!(at_stream(&file), [broken], "{name}");
+            assert!(objstm_texts(&file).is_empty(), "{name}");
+            assert!(!file.repaired(), "{name}");
+            assert_eq!(file.structural_used(), control.structural_used(), "{name}");
+        }
     }
+    // A number in exponent form reads only with the kind `number`: with `off()` the last object
+    // does not read, so the stream is the inflater's refusal; the default set keeps every object.
+    let members = [(9, res), (10, b"5e1 ".as_slice())];
+    let bytes = objstm_broken(&members, objstm_raw(&members).len(), true);
+    refused(&bytes, "5e1");
+    let by_default = Repair::only(RepairKind::ALL.into_iter().filter(|kind| kind.by_default()));
+    let control = open(&structural_flate(&members, &[]), by_default).unwrap();
+    let file = open(&bytes, by_default).unwrap();
+    assert_eq!(member(&file, 10), member(&control, 10));
+    let place = Some(find(&bytes, b"\n7 0 obj") + 1);
+    assert_eq!(at_stream(&file), [("pdf.flate_broken", all, place)]);
     // `ov_int_trunc`: the data ends right after the integer.
     let members = [(9, res), (10, b"90".as_slice())];
     let control = open(&structural_flate(&members, &[]), Repair::off()).unwrap();
@@ -2002,6 +2052,18 @@ fn object_stream_broken_in_its_pairs_or_before_the_catalog() {
     let bytes = objstm_broken(&BROKEN_MEMBERS, 3, true);
     let refusal = open(&bytes, Repair::off()).unwrap_err();
     assert_eq!(refusal.kind, ErrorKind::Malformed, "{refusal}");
+    // The inflater's refusal at the start of the data of the stream 7, not the error of the pairs.
+    assert!(
+        refusal.message.contains("unreadable FlateDecode"),
+        "{refusal}"
+    );
+    let find = |from: usize, what: &[u8]| {
+        let found = bytes[from..].windows(what.len()).position(|w| w == what);
+        from + found.unwrap()
+    };
+    let data = find(find(0, b"\n7 0 obj"), b"stream\n") + b"stream\n".len();
+    assert_eq!(refusal.object, Some(ObjId::new(7, 0)));
+    assert_eq!(refusal.offset, Some(data));
     let file = open(&bytes, Repair::gs()).unwrap();
     assert_eq!(
         objstm_texts(&file),

@@ -322,6 +322,7 @@ Raised by the ink manager (`ifpdf-inks`) for rules that select parts of the page
 ## `pdf` — Reading PDF
 
 Raised while a PDF file is read: syntax, cross-reference table and streams (`ifpdf-cos`), document structure (`ifpdf-model`), page content (`ifpdf-content`), images and colour; a few come from saving. `pdf.malformed`, `pdf.unsupported`, `pdf.limit` and `pdf.encrypted` are errors; the other codes are warnings, and reading goes on. Codes `pdf.repair_*` are warnings: the file is damaged and was read by the repair rules. Four warnings compare the result with Ghostscript: `pdf.gs_reading`, `pdf.gs_repair`, `pdf.gs_limit` and `pdf.by_standard`. In general the input file is damaged or uses something the engine does not support; produce it again from the authoring application.
+The warnings raised when a file is opened (the cross-reference data, object streams, the page tree) are printed on the command line by every device, `pdfwrite`, `nullpage` and `txtwrite` included, and by `info`.
 
 | Code | Raised when | What to do |
 |---|---|---|
@@ -333,6 +334,7 @@ Raised while a PDF file is read: syntax, cross-reference table and streams (`ifp
 | `pdf.encrypted` | Error: the file is encrypted; encrypted PDF is not supported. | Remove the encryption in another application, then run again. |
 | `pdf.endobj` | Warning: a cross-reference stream object has no `endobj`. |  |
 | `pdf.eof` | Warning: there is no `%%EOF` after `startxref`, or bytes follow `%%EOF`. |  |
+| `pdf.flate_broken` | Warning: the FlateDecode data of an object stream breaks, and every object of the stream reads whole from the data before the break (the checksum is not reached); the stream is read. |  |
 | `pdf.flate_checksum` | Warning: a FlateDecode stream ends with its adler32 checksum missing or cut short; the data is read. |  |
 | `pdf.flate_padding` | Warning: more white-space than one end-of-line follows the FlateDecode data of a stream. |  |
 | `pdf.flate_tail` | Warning: extra bytes follow the FlateDecode data of a stream; they are ignored. |  |
@@ -363,7 +365,7 @@ Raised while a PDF file is read: syntax, cross-reference table and streams (`ifp
 | `pdf.repair_generation` | Warning: the generation number of a cross-reference entry differs from the one in the object header. |  |
 | `pdf.repair_length` | Warning: the `/Length` of a stream is wrong; the stream ends at the first `endstream`. |  |
 | `pdf.repair_number` | Warning: an object holds a number in exponent form, such as `5e1`; it is read as a real number. |  |
-| `pdf.repair_objstm` | Warning: an object stream has a filter outside the standard ones, or its Flate data breaks; the objects that are not read (all of them, or those after the break) are null where referenced. |  |
+| `pdf.repair_objstm` | Warning: an object stream has a filter outside the standard ones, or its Flate data breaks with an object lost; the objects that are not read (all of them, or those after the break) are null where referenced. |  |
 | `pdf.repair_size` | Warning: the cross-reference data has an entry numbered `/Size`, one past the last. |  |
 | `pdf.repair_stream_keyword` | Warning: the `stream` keyword is followed by a single carriage return instead of an end-of-line. |  |
 | `pdf.repair_trailer` | Warning: several trailers give `/Root` to different objects; the last is used. |  |

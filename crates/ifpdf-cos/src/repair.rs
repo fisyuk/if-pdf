@@ -43,8 +43,10 @@ pub enum RepairKind {
     /// (brief S1-95, R5).
     Body,
     /// An `/ObjStm` with a filter outside Table 6: the stream gives no objects (brief S1-95, R6).
-    /// An `/ObjStm` whose FlateDecode data breaks: the compressed objects inflated before the
-    /// break are read, the others are undefined objects (brief S1-107, D3).
+    /// An `/ObjStm` whose FlateDecode data breaks with a compressed object lost: the objects that
+    /// read whole from the data before the break are read, the others are undefined objects
+    /// (brief S1-107, D3). A break that loses no object asks for no kind (`pdf.flate_broken`,
+    /// brief S1-111, D1).
     Objstm,
 }
 
