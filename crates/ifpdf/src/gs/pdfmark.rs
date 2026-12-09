@@ -1684,8 +1684,11 @@ mod tests {
     }
 
     /// Diff review P1, item 4: defining 2n named objects takes about twice the time of n
-    /// (best of three, sizes alternating, under 2.5, as the bomb tests of `pdfa_levels`).
-    /// Catches a linear search of the names per `/OBJ` (about 4).
+    /// (under 2.5, as the bomb tests of `pdfa_levels`). Catches a linear search of the names
+    /// per `/OBJ` (about 4). The times are the least of five samples each, the sizes taking
+    /// turns (brief S1-106): one sample of the best of three still reached 2.52 under load on
+    /// Linux CI. The wall clock: this crate has no thread CPU clock (`ifpdf-cos`
+    /// `tests/cpu_time` needs `libc` or `windows-sys`).
     #[test]
     fn obj_definitions_scale_linearly() {
         let dir = folder("objs");
@@ -1708,11 +1711,12 @@ mod tests {
             spent
         };
         let (mut a, mut b) = (std::time::Duration::MAX, std::time::Duration::MAX);
-        for _ in 0..3 {
+        for _ in 0..5 {
             a = a.min(time(&small, n));
             b = b.min(time(&large, 2 * n));
         }
         let ratio = b.as_secs_f64() / a.as_secs_f64();
+        println!("{n}: {a:?}, {}: {b:?}, ratio {ratio:.2}", 2 * n);
         assert!(
             ratio < 2.5,
             "{n}: {a:?}, {}: {b:?}, ratio {ratio:.2}",

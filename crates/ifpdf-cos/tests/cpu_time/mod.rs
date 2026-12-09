@@ -26,6 +26,13 @@
 //! A sample that is a ratio's denominator comes from [`per_run`]: the run repeats until the
 //! thread has spent at least [`FLOOR`] in it, so a clock that advances in coarse steps
 //! cannot read 0 and turn the ratio infinite.
+//!
+//! A ratio or a bound is taken on the least of [`ROUNDS`] samples per size ([`least`], brief
+//! S1-106), not on one sample: under the load of a shared machine (another CI run, a full
+//! run) single samples of this clock still moved far (`catalog_index_is_built_once`: the
+//! difference of two samples 1.28 s on Linux CI, 31–62 ms idle on the Mac in
+//! `docs/tasks/S1-81-P6/measurements.md`); the least sample of several is the one load
+//! disturbed least.
 #![allow(dead_code)]
 
 use std::time::Duration;
@@ -37,6 +44,26 @@ pub const FLOOR: Duration = Duration::from_millis(100);
 
 /// Most runs [`per_run`] makes before it calls the sample too short.
 const MAX_RUNS: u32 = 1_000;
+
+/// Samples per size of [`least`]: the brief S1-106 asks for at least five.
+pub const ROUNDS: u32 = 5;
+
+/// The least of `rounds` samples of each of `N` measurements. The measurements take turns
+/// (the first sample of each, then the second of each, ...), so a stretch of load falls on all
+/// of them alike; `sample(index)` takes one sample of measurement `index`.
+pub fn least<const N: usize>(
+    rounds: u32,
+    mut sample: impl FnMut(usize) -> Duration,
+) -> [Duration; N] {
+    assert!(rounds >= 1, "no samples");
+    let mut least = [Duration::MAX; N];
+    for _ in 0..rounds {
+        for (index, best) in least.iter_mut().enumerate() {
+            *best = (*best).min(sample(index));
+        }
+    }
+    least
+}
 
 /// CPU time the calling thread has used so far, user and system together.
 #[cfg(unix)]

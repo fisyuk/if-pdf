@@ -9,6 +9,8 @@
 //! + C`. A bomb that holds memory outside the estimate fails by itself. The tests go one at a time
 //! (`serial`): the counter is shared by the process.
 mod common;
+#[path = "../../ifpdf-cos/tests/cpu_time/mod.rs"]
+mod cpu_time;
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::collections::BTreeMap;
@@ -1153,14 +1155,16 @@ fn review_callers_chain_without_resources() {
     xobjects.push_str(">>>>");
     page.resources = xobjects.into_bytes();
     let (outcome, _) = timed("review_callers", || run_page(&page.bytes()));
-    limit_kind(&outcome, "операторов");
+    limit_kind(&outcome, "page operator limit exceeded");
 }
 
 /// Item 11 with F0 having its own `/Resources` (the same `/XObject` as the page; part Ts6 of
 /// S1-50): F1…F999 without `/Resources` take the page by the standard, the gs context is the
 /// dictionary of F0; the 10,000 names of the inner form are neither in the page nor in F0: the Ts6
 /// probe runs at every lookup. The probe walk over the callers is within the same operator limit,
-/// the time is not more than 1.5 × item 11 of the same run.
+/// the time is not more than 1.5 × item 11 of the same run. The times are the least of
+/// `cpu_time::ROUNDS` thread-CPU samples each, the two scenes taking turns (brief S1-106): one
+/// wall-clock sample each went red once in three runs under load (S1-73-P3).
 #[test]
 #[ignore]
 fn review_callers_chain_with_caller_resources() {
@@ -1186,10 +1190,14 @@ fn review_callers_chain_with_caller_resources() {
         }
         page.bytes()
     };
-    let (outcome, base) = timed("review_callers", || run_page(&build(false)));
-    limit_kind(&outcome, "операторов");
-    let (outcome, probe) = timed("review_callers_f0_own", || run_page(&build(true)));
-    limit_kind(&outcome, "операторов");
+    let scenes = [build(false), build(true)];
+    let [base, probe] = cpu_time::least(cpu_time::ROUNDS, |index| {
+        let (spent, outcome) = cpu_time::spent(|| run_page(&scenes[index]));
+        limit_kind(&outcome, "page operator limit exceeded");
+        spent
+    });
+    let (base, probe) = (base.as_secs_f64(), probe.as_secs_f64());
+    eprintln!("review_callers: {base:.2} s, review_callers_f0_own: {probe:.2} s");
     assert!(
         probe <= 1.5 * base.max(0.05),
         "probe Ts6: {probe:.2} s against item 11 {base:.2} s"
@@ -1694,7 +1702,8 @@ fn corpus_memory() {
 /// `/Alternates` by reference of 10^5 entries without `/DefaultForPrinting true` and `Do` × 10^4:
 /// the array is walked once per run, not at every `Do` (security review b667f98). The time of 10^4
 /// calls is of the same order as that of one: a walk at every `Do` would cost 10^9 steps. The work
-/// of the walk is written off in `Spent::items` once.
+/// of the walk is written off in `Spent::items` once. The times are the least of
+/// `cpu_time::ROUNDS` thread-CPU samples each, the two pages taking turns (brief S1-106).
 #[test]
 #[ignore]
 fn shared_alternates_called_many_times() {
@@ -1718,13 +1727,17 @@ fn shared_alternates_called_many_times() {
             .obj(13, alternates.as_bytes())
             .bytes()
     };
-    let timed = |bytes: &[u8]| {
-        let start = std::time::Instant::now();
-        let outcome = run_page(bytes).expect("Ok");
-        (start.elapsed(), outcome)
+    let pages = [page(1), page(10_000)];
+    let mut outcomes = [None, None];
+    let [one, many] = cpu_time::least(cpu_time::ROUNDS, |index| {
+        let (spent, outcome) = cpu_time::spent(|| run_page(&pages[index]).expect("Ok"));
+        outcomes[index] = Some(outcome);
+        spent
+    });
+    let [Some(single), Some(outcome)] = outcomes else {
+        unreachable!("every page ran")
     };
-    let (one, single) = timed(&page(1));
-    let (many, outcome) = timed(&page(10_000));
+    eprintln!("1 Do — {one:?}, 10^4 Do — {many:?}");
     assert!(
         many < one * 20 + std::time::Duration::from_secs(1),
         "1 Do — {one:?}, 10^4 Do — {many:?}"

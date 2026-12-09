@@ -1789,27 +1789,31 @@ fn many_pages(catalog: &[u8], count: usize) -> Vec<u8> {
     pdf(&objects, ID)
 }
 
-/// Check 5: `PAGES` page streams under a catalog packet with descriptions at the packet
-/// limits, against the same file with one description: the time of the page streams is at
-/// most ×2 plus 1 s (the catalog index is built once, not per stream). The time of the
-/// streams is the difference with the same catalog and one page: the parse of the catalog
-/// packet at the limit is a one-off cost of ≈ 4 s in debug. Descriptions: one `=` each
-/// (`rdf:parseType`), `XMP_EQ` less 64; bytes below `XMP_BUDGET`.
+/// Check 5: `PAGES` page streams under a catalog packet of `COUNT` descriptions, against the
+/// same file with one description: the time the page streams add to the check is at most ×2
+/// of the whole check under one description plus a quarter of the check of the big catalog
+/// with one page (the catalog index is built once, not per stream). The time of the streams is
+/// the difference with the same catalog and one page: the parse of the big catalog packet is a
+/// one-off cost. The small catalog is not reduced so: its one-page check (≈ 0.1 ms in release)
+/// cannot fill `cpu_time::FLOOR` in the runs `cpu_time::per_run` allows, and its one-off cost
+/// only adds to the bound. Descriptions: one `=` each (`rdf:parseType`); bytes below
+/// `XMP_BUDGET`.
 ///
-/// Size (S1-81-P5, audit B2): 100 pages, one sample per time (10⁴ pages, best of three
-/// before). The rollback — the catalog index rebuilt per stream — costs ≈ 93 ms a page in
-/// debug (93.5 s at 1 000 pages), 5.6 s measured at 100 pages, far above the margin; at 10
-/// pages it would sit inside it (`docs/tasks/S1-81-P5/measurements.md`).
+/// The rollback — the catalog index rebuilt per stream — costs ≈ 93 ms a page in debug at
+/// `XMP_EQ` less 64 descriptions, 5.6 s at 100 pages (`docs/tasks/S1-81-P5/measurements.md`),
+/// against a one-off parse of ≈ 3.5 s. The brief S1-106 takes the least of
+/// `cpu_time::ROUNDS` samples per time (a single sample of the 3.5 s parse moved by 1.28 s
+/// under load on Linux CI); to keep that short, the catalog has an eighth of those
+/// descriptions and the file `PAGES` pages: the parse is an eighth, the rollback an eighth
+/// a page on twice the pages (`docs/tasks/S1-106/measurements.md`).
 ///
 /// The time is the CPU time of the test thread (`cpu_time::per_run`, S1-81-P6), not the
-/// wall clock: a run below `cpu_time::FLOOR` (the small catalog) repeats up to it, a run of
-/// the big catalog is one run; the noise of the wall clock under load reached the margin
-/// (`docs/tasks/S1-81-P6/measurements.md`).
+/// wall clock: a run below `cpu_time::FLOOR` (the small catalog) repeats up to it.
 #[test]
 fn catalog_index_is_built_once() {
-    const PAGES: usize = 100;
-    let count = ifpdf_xmp::XMP_EQ - 64;
-    let properties: String = (0..count)
+    const PAGES: usize = 200;
+    const COUNT: usize = (ifpdf_xmp::XMP_EQ - 64) / 8;
+    let properties: String = (0..COUNT)
         .map(|index| {
             format!(
                 "<rdf:li rdf:parseType=\"Resource\"><pdfaProperty:name>p{index}</pdfaProperty:name>\
@@ -1822,10 +1826,14 @@ fn catalog_index_is_built_once() {
     let big = catalog_packet(2, &edited(&[(PROPERTY, &properties)]));
     assert!(big.len() < ifpdf_xmp::XMP_BUDGET, "{}", big.len());
     let small = catalog_packet(2, &extension());
-    let time = |catalog: &[u8], pages: usize| {
-        let bytes = many_pages(catalog, pages);
-        let rules = p2b_rules(&A2B);
-        let (elapsed, report) = cpu_time::per_run(|| (), |()| report(&bytes, &A2B));
+    let rules = p2b_rules(&A2B);
+    let files = [
+        many_pages(&small, PAGES),
+        many_pages(&big, PAGES),
+        many_pages(&big, 1),
+    ];
+    let [one, many, many_alone] = cpu_time::least(cpu_time::ROUNDS, |index| {
+        let (elapsed, report) = cpu_time::per_run(|| (), |()| report(&files[index], &A2B));
         assert_eq!(ours(&report, &A2B), BTreeSet::new());
         assert!(
             !report
@@ -1836,21 +1844,17 @@ fn catalog_index_is_built_once() {
             report.unchecked
         );
         elapsed
-    };
-    let (one, one_alone) = (time(&small, PAGES), time(&small, 1));
-    let (many, many_alone) = (time(&big, PAGES), time(&big, 1));
+    });
     println!(
-        "check 5: one description {one:?} (one page {one_alone:?}), {count} descriptions \
-         ({} bytes) {many:?} (one page {many_alone:?})",
+        "check 5: one description {one:?}, {COUNT} descriptions ({} bytes) {many:?} (one page \
+         {many_alone:?})",
         big.len()
     );
-    let (one, many) = (
-        one.saturating_sub(one_alone),
-        many.saturating_sub(many_alone),
-    );
+    let many = many.saturating_sub(many_alone);
     assert!(
-        many <= one * 2 + std::time::Duration::from_secs(1),
-        "{one:?} → {many:?}"
+        many <= one * 2 + many_alone / 4,
+        "{one:?} → {many:?}, a quarter of the big catalog {:?}",
+        many_alone / 4
     );
 }
 
