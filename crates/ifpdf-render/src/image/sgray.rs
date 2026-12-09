@@ -17,12 +17,11 @@ use ifpdf_color::Intent;
 const TABLE: &str = include_str!("../../data/jpx-sgray.tsv");
 
 /// The output profile of the S1-15 recipe (`crates/ifpdf-color/profiles/gsref.txt`).
-pub(crate) const RECIPE_OUTPUT: &[u8] =
-    include_bytes!("../../../ifpdf-color/profiles/ISOcoated_v2_bas.ICC");
+pub(crate) const RECIPE_OUTPUT: &[u8] = ifpdf_color::builtin_cmyk_profile();
 
 /// The RGB of the recipe: `colr` 16 — ICCBased with it (R11), in gs equal to `DeviceRGB` with it
 /// (M4).
-pub(crate) const RECIPE_RGB: &[u8] = include_bytes!("../../../ifpdf-color/profiles/sRGB.icc");
+pub(crate) const RECIPE_RGB: &[u8] = ifpdf_color::builtin_rgb_profile();
 
 /// The C, M, Y, K values (16 bit) for the input 0…255.
 pub(crate) type Table = [[u16; 4]; 256];

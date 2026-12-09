@@ -544,8 +544,6 @@ pub(crate) struct Job {
     error: Option<(u64, Error)>,
     /// The `pixels` work of the band compositor, already added to the shared counter.
     pixels: u64,
-    /// The memory peak of the band compositor, already added to the shared sum of peaks.
-    peak: u64,
 }
 
 impl Job {
@@ -555,7 +553,6 @@ impl Job {
             replay,
             error: None,
             pixels: 0,
-            peak: 0,
         }
     }
 
@@ -597,13 +594,12 @@ impl Job {
                     pipe.over.store(true, Ordering::Relaxed);
                 }
                 // Memory (R3, R4): the stacks of all bands live the whole pass — the sum of the
-                // band peaks goes into the count. It does not depend on the schedule (a band peak
-                // is a function of its commands), and the live memory of the bands does not exceed
-                // it.
-                let peak = replay.work.peak;
-                let delta = peak.saturating_sub(self.peak);
-                self.peak = peak;
-                if delta > 0 && add(&pipe.memory, delta) > pipe.memory_limit {
+                // band peaks is the count, each growth charged to the shared budget before its
+                // allocation (S1-94: on several threads the bands in flight no longer allocate past
+                // it before the check). A refusal does not depend on the schedule (a band peak is a
+                // function of its commands, the sum is over the limit or not), and the live memory
+                // of the bands does not exceed the limit.
+                if pipe.memory.used() > pipe.memory.limit() {
                     pipe.stop.store(true, Ordering::Relaxed);
                     pipe.over_memory.store(true, Ordering::Relaxed);
                 }
@@ -675,9 +671,8 @@ pub(crate) struct Pipeline {
     pixels: AtomicU64,
     pixels_limit: u64,
     /// The sum of the memory peaks of the band compositors and its limit (the budget of the page
-    /// compositor).
-    memory: AtomicU64,
-    memory_limit: u64,
+    /// compositor), shared with the band stacks ([`ifpdf_blend::Work::shared`]).
+    memory: Arc<ifpdf_blend::Shared>,
     /// The bands no longer write: the sum of `pixels` or of the memory peaks is above the limit, a
     /// panic.
     stop: AtomicBool,
@@ -725,11 +720,15 @@ type Task = (usize, Job, Arc<Window>);
 
 impl Pipeline {
     pub(crate) fn new(
-        jobs: Vec<Job>,
+        mut jobs: Vec<Job>,
         threads: usize,
         (pixels_limit, carry): (u64, u64),
         memory_limit: u64,
     ) -> Pipeline {
+        let memory = Arc::new(ifpdf_blend::Shared::new(memory_limit));
+        for replay in jobs.iter_mut().filter_map(|job| job.replay.as_mut()) {
+            replay.work.shared = Some(Arc::clone(&memory));
+        }
         let rows: Vec<(i64, i64)> = jobs
             .iter()
             .map(|job| {
@@ -774,8 +773,7 @@ impl Pipeline {
             threads: threads.max(1),
             pixels: AtomicU64::new(carry),
             pixels_limit,
-            memory: AtomicU64::new(0),
-            memory_limit,
+            memory,
             stop: AtomicBool::new(false),
             over: AtomicBool::new(false),
             over_memory: AtomicBool::new(false),
@@ -1040,8 +1038,8 @@ impl Pipeline {
         if self.over_memory.load(Ordering::Relaxed) {
             let error = Error::Limit {
                 what: "memory",
-                need: self.memory_limit.saturating_add(1),
-                limit: self.memory_limit,
+                need: self.memory.limit().saturating_add(1),
+                limit: self.memory.limit(),
             };
             return (jobs, Some(error));
         }

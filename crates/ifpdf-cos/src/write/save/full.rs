@@ -69,8 +69,8 @@ pub(super) struct Plan<'a> {
     file: Option<&'a File>,
     items: BTreeMap<u32, Item>,
     dropped: Dropped,
-    /// Numbers not live in the input because of a defect: `ZeroOffset` and bodies outside sections
-    /// (R8).
+    /// Numbers not live in the input because of a defect: `ZeroOffset`, bodies outside sections
+    /// (R8) and compressed objects of an `/ObjStm` with an unknown filter (S1-95, R9).
     defects: BTreeSet<u32>,
     /// Targets of the reference walk `referrers`: defective numbers, linearization candidates,
     /// numbers with two generations (T10).
@@ -595,6 +595,10 @@ impl<'a> Plan<'a> {
                         };
                         plan.items.insert(number, item);
                     }
+                    Entry::Packed { .. } if file.dropped_member(number) => {
+                        plan.dropped.not_live += 1;
+                        plan.defects.insert(number);
+                    }
                     Entry::Packed { .. } => {
                         plan.items.insert(number, Item::Member);
                     }
@@ -844,7 +848,7 @@ impl<'a> Plan<'a> {
         let mut interesting: BTreeSet<u32> = self.defects.clone();
         interesting.extend(generations.keys().copied());
         interesting.extend(candidates.iter().copied());
-        let referrers = self.references(&interesting)?;
+        let referrers = self.references(|number| interesting.contains(&number))?;
         self.targets = interesting;
         // An outer reference is from the trailer or from a written object outside the candidates.
         let external = |target: u32| -> Option<Option<u32>> {
@@ -912,8 +916,19 @@ impl<'a> Plan<'a> {
 
     /// R8: a reference from the trailer or a written object to a number that is not live because of
     /// a defect is a refusal: in the output it would become a reference to a free number (a silent
-    /// repair).
+    /// repair). After a rebuild the members of a dropped `/ObjStm` have no entry (S1-95, R9): there
+    /// a number with no entry and no change is such a number.
     fn defective_references(&self, referrers: &Referrers) -> Result<(), Error> {
+        let refusal = |target: &ObjId, from: &Option<u32>| {
+            let place = match from {
+                Some(from) => format!("from object {from}"),
+                None => String::from("from the trailer"),
+            };
+            malformed(format!(
+                "reference to object {} {}, which is not in use in the input (entry with offset 0, body outside the xref tables or compressed object of an object stream with an unknown filter), {place}",
+                target.num, target.r#gen
+            ))
+        };
         for &number in &self.defects {
             let Some(refs) = referrers.get(&number) else {
                 continue;
@@ -921,18 +936,21 @@ impl<'a> Plan<'a> {
             for (target, from) in refs {
                 let written = from.is_none_or(|from| self.items.contains_key(&from));
                 if written {
-                    let place = match from {
-                        Some(from) => format!("from object {from}"),
-                        None => String::from("from the trailer"),
-                    };
-                    return Err(malformed(format!(
-                        "reference to object {} {}, which is not in use in the input (entry with offset 0 or body outside the xref tables), {place}",
-                        target.num, target.r#gen
-                    )));
+                    return Err(refusal(target, from));
                 }
             }
         }
-        Ok(())
+        let Some(file) = self.file.filter(|file| file.rebuilt_with_dropped()) else {
+            return Ok(());
+        };
+        let entries = &file.index().entries;
+        let unindexed = self.references(|number| {
+            !entries.contains_key(&number) && !self.store.changes.contains_key(&number)
+        })?;
+        match unindexed.values().flatten().next() {
+            Some((target, from)) => Err(refusal(target, from)),
+            None => Ok(()),
+        }
     }
 
     /// Linearization candidates: the dictionary is the live direct body with the smallest offset in
@@ -1030,14 +1048,14 @@ impl<'a> Plan<'a> {
         }
     }
 
-    /// References to the numbers `targets` from the output trailer (`None`) and the written
+    /// References to the numbers `wanted` from the output trailer (`None`) and the written
     /// objects: target → (reference, from where). Objects with a `get` error are skipped: their
     /// references are not visible.
-    fn references(&self, targets: &BTreeSet<u32>) -> Result<Referrers, Error> {
+    fn references(&self, wanted: impl Fn(u32) -> bool) -> Result<Referrers, Error> {
         let mut found = Referrers::new();
         let mut note = |from: Option<u32>, value: &Object| {
             visit_refs(value, &mut |id| {
-                if targets.contains(&id.num) {
+                if wanted(id.num) {
                     found.entry(id.num).or_default().push((id, from));
                 }
             });
@@ -1173,7 +1191,7 @@ impl<'a> Plan<'a> {
                     // untouched one.
                     let source = self.source_id(number)?;
                     match file.get(source) {
-                        Ok(Some(parsed)) if packable(&parsed.body) => file
+                        Ok(Some(parsed)) if packable(&parsed.body) && !numbers(&parsed) => file
                             .raw_value(source)?
                             .map(|bytes| (bytes.into_owned(), parsed)),
                         _ => None,
@@ -1184,7 +1202,7 @@ impl<'a> Plan<'a> {
                     let parsed = file
                         .get(id)?
                         .ok_or_else(|| internal(format!("no compressed object {number}")))?;
-                    if packable(&parsed.body) {
+                    if packable(&parsed.body) && !numbers(&parsed) {
                         file.raw(id)?.map(|bytes| (bytes.into_owned(), parsed))
                     } else {
                         None
@@ -1310,6 +1328,14 @@ fn both_generations(number: u32, entry: u16, header: u16) -> Error {
 /// A value can be put into an `/ObjStm` (§7.5.7): not a stream and not a single reference.
 fn packable(body: &Body) -> bool {
     matches!(body, Body::Object(object) if !matches!(object, Object::Ref(_)))
+}
+
+/// The body was read with `RepairKind::Number` (brief S1-95, R9): its source bytes hold a number
+/// in exponent form, which `verify` cannot read back in `Repair::off()`; it stays a direct body
+/// with its source bytes.
+fn numbers(parsed: &crate::object::Parsed) -> bool {
+    let code = crate::repair::RepairKind::Number.code();
+    parsed.warnings.iter().any(|warning| warning.code == code)
 }
 
 /// All references of a value, without recursion.

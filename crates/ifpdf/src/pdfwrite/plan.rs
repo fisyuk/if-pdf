@@ -723,8 +723,8 @@ pub fn pdfa_fonts(switches: &[Switch], policy: ifpdf_pdfa::Policy) -> Option<Emb
 /// Decoding budget of an output intent profile, as `ifpdf-info` (64 MiB).
 const PDFA_PROFILE_BUDGET: usize = 64 << 20;
 
-const SGREY: &[u8] = include_bytes!("../../../ifpdf-color/profiles/sGrey-v4.icc");
-const SRGB: &[u8] = include_bytes!("../../../ifpdf-color/profiles/sRGB.icc");
+const SGREY: &[u8] = ifpdf_color::builtin_gray_profile();
+const SRGB: &[u8] = ifpdf_color::builtin_rgb_profile();
 
 /// The `flatten` of a part 1 target (C4): when the catalog has a `GTS_PDFA1` intent whose
 /// profile is CMYK (ICC header bytes 16–19), flattening to that profile at `-r` or 720

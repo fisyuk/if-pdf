@@ -1,6 +1,6 @@
 //! The map of non-embedded fonts (brief S1-18, R5; Ilya's decision 2026-11-28, variant (1)):
-//! `/BaseFont` → a Liberation 2.1.5 TTF from `fonts/`. The table `fonts/fontmap.txt` is one for the
-//! engine and `gsref`; the names and the choice of the substitution are read by
+//! `/BaseFont` → a Liberation 2.1.5 TTF from `fonts/`. The table `ifpdf-content/data/fontmap.txt`
+//! is one for the engine and `gsref`; the names and the choice of the substitution are read by
 //! `ifpdf_content::substitute` (brief S1-41, R12: one function for the render and the information),
 //! here are the bytes of the files.
 

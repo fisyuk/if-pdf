@@ -177,4 +177,5 @@ change the output.
 Functions that take `ifpdf_host::Resources` use its `threads` and its memory limit of
 page rendering. `Resources::default()` is one thread and 4 GiB;
 `Resources::for_machine` takes the number of cores and the physical memory and gives
-all cores and ¾ of the memory, as the command line does.
+all cores and ¾ of the memory, as the command line does with `ifpdf_host::physical_memory()`:
+¾ of physical memory, or of the cgroup memory limit on Linux when it is lower.

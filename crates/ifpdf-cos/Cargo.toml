@@ -3,9 +3,18 @@ name = "ifpdf-cos"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-publish.workspace = true
+publish = true
 license.workspace = true
 description = "PDF parsing by ISO 32000: bytes, revision index, values"
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+readme = false
+include = [
+    "/src/**/*.rs",
+    "/LICENSE",
+    "/NOTICE",
+]
 
 [features]
 # Builds the probe-only test files below (S1-81-P5, audit B9).

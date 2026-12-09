@@ -22,6 +22,8 @@ const M: &[&str] = &[
     "count_less",
     "page_no_type",
     "kids_missing_ref",
+    // S1-95, R5: page 2 is an unreadable body (`body`), a `/Kids` item to it (R9).
+    "unterm_string",
 ];
 
 /// A model refusal by the tree only under `off()`: the file opens, while the catalog is a page
@@ -39,7 +41,7 @@ const BODY: [RepairKind; 5] = [
 ];
 
 fn no_choice() -> Repair {
-    Repair::only(Repair::gs().kinds().filter(|kind| !kind.choice()))
+    Repair::only(Repair::gs().kinds().filter(|kind| kind.by_default()))
 }
 
 fn bytes(data: &[u8]) -> Bytes {
@@ -505,5 +507,70 @@ fn repair_warnings_follow_reads() {
             "{name}: {:?}",
             repair_codes(&document)
         );
+    }
+}
+
+/// A classic PDF 1.7 with one empty page; `extra` goes into the catalog.
+fn catalog_pdf(extra: &str) -> Vec<u8> {
+    let objects = [
+        format!("<< /Type /Catalog /Pages 2 0 R {extra} >>"),
+        String::from("<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
+        String::from("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] >>"),
+    ];
+    let mut out = b"%PDF-1.7\n".to_vec();
+    let mut offsets = Vec::new();
+    for (index, body) in objects.iter().enumerate() {
+        offsets.push(out.len());
+        out.extend_from_slice(format!("{} 0 obj\n{body}\nendobj\n", index + 1).as_bytes());
+    }
+    let xref = out.len();
+    out.extend_from_slice(b"xref\n0 4\n0000000000 65535 f \n");
+    for offset in offsets {
+        out.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+    }
+    out.extend_from_slice(
+        format!("trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n").as_bytes(),
+    );
+    out
+}
+
+/// Brief S1-95, M1 (R7): optional catalog keys that are `null` or refer to a missing object read as
+/// absent in `Repair::off()`; a null without a warning, a missing object with the reader's code
+/// (`/OCGs` is required by Table 100: its absence is `pdf.oc`).
+#[test]
+fn null_and_missing_catalog_keys_are_absent() {
+    for (extra, code) in [
+        ("/OCProperties null", None),
+        ("/OCProperties 99 0 R", Some("pdf.oc")),
+        ("/OCProperties << /OCGs 99 0 R /D << >> >>", Some("pdf.oc")),
+        ("/OCProperties << /OCGs null /D << >> >>", Some("pdf.oc")),
+        ("/OCProperties << /OCGs [] /D 99 0 R >>", Some("pdf.oc")),
+        ("/OutputIntents null", None),
+        ("/OutputIntents 99 0 R", Some("pdf.output_intent")),
+        ("/Version null", None),
+        ("/Version 99 0 R", Some("pdf.version")),
+    ] {
+        let document = Document::open(Bytes::from(catalog_pdf(extra)), &Limits::default())
+            .unwrap_or_else(|error| panic!("{extra}: {error}"));
+        let layers = document
+            .layers()
+            .unwrap_or_else(|error| panic!("{extra}: {error}"));
+        let intents = document
+            .output_intents()
+            .unwrap_or_else(|error| panic!("{extra}: {error}"));
+        assert!(intents.value.is_empty(), "{extra}");
+        assert_eq!(document.version(), document.header(), "{extra}");
+        let mut codes = document
+            .warnings()
+            .iter()
+            .chain(layers.warnings())
+            .chain(&intents.warnings)
+            .map(|warning| warning.code)
+            .collect::<Vec<_>>();
+        codes.dedup();
+        match code {
+            None => assert!(codes.is_empty(), "{extra}: {codes:?}"),
+            Some(code) => assert_eq!(codes, [code], "{extra}"),
+        }
     }
 }

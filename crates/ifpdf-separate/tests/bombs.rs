@@ -437,3 +437,89 @@ fn sixty_thousand_square_live_bytes() {
     // by the allocator).
     assert!(peak <= memory, "live peak {peak} > memory {memory}");
 }
+
+/// Phase A ceilings of 1 MiB each through the test hook (S1-94, decision 5): at the default
+/// ceilings phase A reserves about 2.9 GiB and hides the held pass at any limit a test can afford.
+fn mib_a(options: &mut ifpdf_render::Options) {
+    options.limits.clip_cache = 1 << 20;
+    options.limits.image_cache = 1 << 20;
+    options.limits.image_bytes = 1 << 20;
+    options.limits.codec_memory = 1 << 20;
+    options.fonts.cache = 1 << 20;
+    options.fonts.memory = 1 << 20;
+    options.color.cache = 1 << 20;
+}
+
+/// T2 (S1-94): `separate` to disk on 4 threads with phase A's ceilings at 1 MiB and `memory`
+/// 48 MiB, a 5,120² pt page at 72 dpi (four 26 Mpx plates, 105 MB: at least three passes): the
+/// live peak of the call is within `memory` and the outcome is `Ok`. (a) the `tiffsep` settings
+/// (LZW plates and the TIFF composite) catch the held first pass and the writer outside the
+/// budget; (b) the `tiffsep1` settings with compression None catch the 1-bit page planes outside
+/// the budget beside the render (decision 4). Not G4: the 1-bit files are encoded whole in memory
+/// at the close of the page, a holder outside decision 4 with no worst-case bound for the CCITT
+/// encodings (S1-94 `measurements.md`, step 3; coordinator's ruling Q1 (c)).
+#[test]
+#[ignore]
+fn separate_peak_within_memory() {
+    let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let memory: u64 = 48 << 20;
+    let pdf = pdf(&[page(
+        "0 0 5120 5120",
+        "0.2 0.3 0.4 0.1 k 0 0 5120 5120 re f 0 0.5 0 0 k 0 0 2560 5120 re f",
+    )]);
+    let tiffsep = sep::Options {
+        dpi: 72,
+        format: sep::Format::Tiff,
+        compression: sep::Compression::Lzw,
+        plates: true,
+        composite: true,
+        ..Default::default()
+    };
+    let tiffsep1 = sep::Options {
+        dpi: 72,
+        format: sep::Format::Tiff,
+        compression: sep::Compression::None,
+        plates: true,
+        composite: false,
+        onebit: Some(sep::OneBit::Plates {
+            compression: sep::OneBitCompression::None,
+            screens: sep::Screens::new([72.0; 2]).unwrap(),
+        }),
+        ..Default::default()
+    };
+    let engine = sep::Separate {
+        render_tune: Some(mib_a),
+        ..engine()
+    };
+    // Every case runs and prints before the first assertion: one run shows them all.
+    let mut runs = Vec::new();
+    for (case, options) in [("(a) tiffsep", tiffsep), ("(b) tiffsep1", tiffsep1)] {
+        let dir = std::env::temp_dir().join(format!("s194-t2-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let sink = FileSink::new(dir.clone());
+        let resources = ifpdf_host::Resources { threads: 4, memory };
+        let base = CURRENT.load(Ordering::Relaxed);
+        PEAK.store(base, Ordering::Relaxed);
+        let started = Instant::now();
+        let done = run_with(&engine, &options, &pdf, &sink, resources);
+        let seconds = started.elapsed().as_secs_f64();
+        let peak = PEAK.load(Ordering::Relaxed).saturating_sub(base) as u64;
+        let files = sink.names().len();
+        std::fs::remove_dir_all(&dir).unwrap();
+        eprintln!(
+            "T2 {case}: {:?} {}, files {files}, {seconds:.1} s, peak {peak} B, memory {memory} B",
+            done.outcome.status,
+            error_text(&done)
+        );
+        runs.push((case, done, peak));
+    }
+    for (case, done, peak) in runs {
+        assert!(peak <= memory, "{case}: live peak {peak} > memory {memory}");
+        assert_eq!(
+            done.outcome.status,
+            Status::Ok,
+            "{case}: {}",
+            error_text(&done)
+        );
+    }
+}

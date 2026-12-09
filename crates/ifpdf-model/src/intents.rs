@@ -42,17 +42,23 @@ impl Document {
         let mut reader = self.reader();
         let catalog = self.catalog_value();
         let array = match reader.key(catalog, b"OutputIntents")? {
+            // S1-95, R7: null is the absent key; a missing object — absent with a warning.
+            Got::Found(array) if matches!(array.object(), Some(Object::Null)) => {
+                return Ok(reader.finish(Vec::new()));
+            }
             Got::Found(array) => array,
             Got::Absent => return Ok(reader.finish(Vec::new())),
             Got::Missing(target) => {
-                return Err(malformed(
+                reader.warn(warning(
                     file,
+                    "pdf.output_intent",
                     Some(catalog.holder()),
                     format!(
-                        "/OutputIntents refers to a missing object {}",
+                        "/OutputIntents refers to a missing object {}: null (§7.3.10), the key is absent",
                         number(target)
                     ),
                 ));
+                return Ok(reader.finish(Vec::new()));
             }
         };
         let len = match array.object() {

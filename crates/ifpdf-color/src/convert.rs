@@ -4722,7 +4722,16 @@ impl<'d> Converter<'d> {
         let Some(colorants) = self.key_of(&node, b"Colorants")? else {
             return Ok(None);
         };
-        let Some(entry) = self.key_of(&colorants, name.as_bytes())? else {
+        // The entry by the ink name of the parse: the key may hold byte 0
+        // (`ifpdf_content::ink_name`).
+        let key = node_object(&colorants)
+            .and_then(Object::as_dict)
+            .and_then(|dict| ifpdf_content::colorant_key(dict.iter().map(|(key, _)| key), name))
+            .cloned();
+        let Some(key) = key else {
+            return Ok(None);
+        };
+        let Some(entry) = self.key_of(&colorants, key.as_bytes())? else {
             return Ok(None);
         };
         if array_len(&entry) != Some(4) {

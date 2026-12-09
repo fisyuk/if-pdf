@@ -747,24 +747,33 @@ pub(crate) fn parse(
     data: Option<Range<usize>>,
     limits: &Limits,
 ) -> Result<Parsed, Error> {
-    parse_counted(bytes, head, data, limits, &mut limits.value_items.clone())
+    parse_counted(
+        bytes,
+        head,
+        data,
+        limits,
+        &mut limits.value_items.clone(),
+        false,
+    )
 }
 
 /// The same counted in `items_left` — the remainder of the items of a value or of the shared open
-/// counter.
+/// counter; `numbers` — the set holds `RepairKind::Number` (brief S1-95, R2).
 pub(crate) fn parse_counted(
     bytes: &Bytes,
     head: &Head,
     data: Option<Range<usize>>,
     limits: &Limits,
     items_left: &mut usize,
+    numbers: bool,
 ) -> Result<Parsed, Error> {
     let id = Some(head.id);
     match (&head.kind, data) {
         (HeadKind::Plain { .. }, _) => {
             let source = bytes.get(..head.value.end).unwrap_or_default();
             let mut values = Values::new(Lexer::new(source, head.value.start), id, limits, |at| at)
-                .sharing(*items_left);
+                .sharing(*items_left)
+                .numbers(numbers);
             let object = values.single();
             *items_left = values.items_left;
             Ok(Parsed {
@@ -776,7 +785,8 @@ pub(crate) fn parse_counted(
         (HeadKind::Stream { dict, .. }, Some(data)) => {
             let source = bytes.get(..dict.end).unwrap_or_default();
             let mut values = Values::new(Lexer::new(source, dict.start), id, limits, |at| at)
-                .sharing(*items_left);
+                .sharing(*items_left)
+                .numbers(numbers);
             let parsed = values.single();
             *items_left = values.items_left;
             let Object::Dict(dict) = parsed? else {

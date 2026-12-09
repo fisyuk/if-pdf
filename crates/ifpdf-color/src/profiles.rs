@@ -23,9 +23,21 @@ const GRAY: &[u8] = include_bytes!("../profiles/sGrey-v4.icc");
 const RGB: &[u8] = include_bytes!("../profiles/sRGB.icc");
 const CMYK: &[u8] = include_bytes!("../profiles/ISOcoated_v2_bas.ICC");
 
+/// The built-in gray profile `sGrey-v4.icc` (`profiles/README`): the gray profile of
+/// [`Profiles::builtin`].
+pub const fn builtin_gray_profile() -> &'static [u8] {
+    GRAY
+}
+
+/// The built-in RGB profile `sRGB.icc` (`profiles/README`): the RGB profile of
+/// [`Profiles::builtin`].
+pub const fn builtin_rgb_profile() -> &'static [u8] {
+    RGB
+}
+
 /// The built-in CMYK profile `ISOcoated_v2_bas.ICC` (basICColor, Zlib; based on FOGRA39L;
 /// `profiles/README`): the `FOGRA39` output intent profile (brief S1-45, R10).
-pub fn builtin_cmyk_profile() -> &'static [u8] {
+pub const fn builtin_cmyk_profile() -> &'static [u8] {
     CMYK
 }
 

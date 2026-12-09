@@ -3,11 +3,23 @@ name = "ifpdf-jpeg"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-publish.workspace = true
+publish = true
 license = "Apache-2.0 AND IJG AND BSD-3-Clause AND Zlib"
 description = "libjpeg-turbo 3.2.1 facade: 8-bit JPEG decompression and compression"
 links = "jpeg"
 build = "build.rs"
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+readme = false
+include = [
+    "/src/**/*.rs",
+    "/LICENSE",
+    "/NOTICE",
+    "/build.rs",
+    "/csrc/**",
+    "/vendor/**",
+]
 
 [build-dependencies]
 cc = "1"

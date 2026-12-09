@@ -65,8 +65,8 @@ pub const BY_STANDARD: &str = "pdf.by_standard";
 
 pub use census::Feature;
 pub use color::{
-    Color, ColorSpace, Derived, PROCESS_NAMES, PatternRef, Src, cmyk_process_space, no_ink,
-    none_prefix, process, process_place, spot,
+    Color, ColorSpace, Derived, PROCESS_NAMES, PatternRef, Src, cmyk_process_space, colorant_key,
+    ink_name, no_ink, none_prefix, process, process_place, spot,
 };
 pub use events::{
     Caller, CellTransparency, Flow, Lookup, NoSink, Operator, Paint, PaintKind, Pos, Scope, Sink,

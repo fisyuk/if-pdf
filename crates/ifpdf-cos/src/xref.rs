@@ -461,6 +461,37 @@ fn big_endian(bytes: &[u8], width: usize) -> Result<(u64, &[u8]), Error> {
     Ok((value, rest))
 }
 
+/// The standard filter names: Table 6 of ISO 32000-2 (§7.4.1).
+const STANDARD_FILTERS: [&[u8]; 10] = [
+    b"ASCIIHexDecode",
+    b"ASCII85Decode",
+    b"LZWDecode",
+    b"FlateDecode",
+    b"RunLengthDecode",
+    b"CCITTFaxDecode",
+    b"JBIG2Decode",
+    b"DCTDecode",
+    b"JPXDecode",
+    b"Crypt",
+];
+
+/// The first `/Filter` name of a structural stream outside Table 6 of ISO 32000-2, a name or an
+/// item of an array: an unknown filter (brief S1-95, R6). A standard filter the engine does not
+/// decode here is not unknown: it stays `pdf.unsupported` with any set.
+pub(crate) fn unknown_filter(dict: &Dict) -> Option<&[u8]> {
+    match dict.get(b"Filter")? {
+        Object::Array(filters) => filters.iter().find_map(unknown_name),
+        other => unknown_name(other),
+    }
+}
+
+fn unknown_name(object: &Object) -> Option<&[u8]> {
+    match object {
+        Object::Name(name) if !STANDARD_FILTERS.contains(&name.as_bytes()) => Some(name.as_bytes()),
+        _ => None,
+    }
+}
+
 /// The filter of a structural stream: none or one FlateDecode; `/DecodeParms` is a dictionary.
 pub(crate) struct StructuralFilter {
     pub(crate) flate: bool,

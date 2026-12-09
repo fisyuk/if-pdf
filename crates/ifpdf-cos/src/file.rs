@@ -245,6 +245,8 @@ struct Lazy {
     fixes: std::sync::OnceLock<BTreeMap<u32, BodyFix>>,
     /// The integer of an indirect `/Length` by target; the error is without the place of the owner.
     lengths: Mutex<BTreeMap<ObjId, Result<usize, Error>>>,
+    /// The repair warnings of bodies read by [`File::get`] (`pdf.repair_number`, brief S1-95, R2).
+    read: Mutex<BTreeMap<ObjId, Vec<Warning>>>,
 }
 
 /// Body headers by scan and by number — the last body and whether the bodies of the number differ.
@@ -456,7 +458,8 @@ impl File {
     }
 
     /// Repair warnings `pdf.repair_*` (S1-61 P4): first those of opening, then those of bodies with
-    /// offset 0 (R3a) read by this time, by ascending number.
+    /// offset 0 (R3a) read by this time, by ascending number, then the other repair warnings of
+    /// bodies read by this time (`pdf.repair_number`, brief S1-95, R2), by ascending number.
     pub fn repair_warnings(&self) -> Vec<Warning> {
         let repair = |warning: &&Warning| is_repair_code(warning.code);
         let mut warnings: Vec<Warning> = self.warnings.iter().filter(repair).cloned().collect();
@@ -468,6 +471,13 @@ impl File {
         for zero in zeros.values().filter_map(|zero| zero.as_ref().ok()) {
             warnings.extend(zero.warnings.iter().filter(repair).cloned());
         }
+        drop(zeros);
+        let read = self
+            .lazy
+            .read
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        warnings.extend(read.values().flatten().cloned());
         warnings
     }
 
@@ -496,6 +506,7 @@ impl File {
                     located.data.clone(),
                     &self.limits,
                     &mut items_left,
+                    self.repair.contains(RepairKind::Number),
                 )
             }
             Some(Entry::Direct { .. }) if self.other_gen(id) => {
@@ -509,13 +520,23 @@ impl File {
                     located.data.clone(),
                     &self.limits,
                     &mut items_left,
+                    self.repair.contains(RepairKind::Number),
                 )
             }
             Some(Entry::Packed { stream, index }) if id.r#gen == 0 => {
                 let container = self.containers.get(stream).ok_or_else(|| {
                     malformed("no /ObjStm for the compressed object").at(Some(id), 0)
                 })?;
-                container.parse(id, *index, &self.limits, &mut items_left)
+                if container.dropped {
+                    return Ok(None);
+                }
+                container.parse(
+                    id,
+                    *index,
+                    &self.limits,
+                    &mut items_left,
+                    self.repair.contains(RepairKind::Number),
+                )
             }
             Some(Entry::ZeroOffset { r#gen })
                 if *r#gen == id.r#gen && self.repair.contains(RepairKind::XrefZero) =>
@@ -527,6 +548,7 @@ impl File {
                         zero.located.data,
                         &self.limits,
                         &mut items_left,
+                        self.repair.contains(RepairKind::Number),
                     )?;
                     parsed.warnings.extend(zero.warnings);
                     Ok(parsed)
@@ -562,6 +584,22 @@ impl File {
             parsed.items = weight;
             Arc::new(parsed)
         });
+        if let Ok(parsed) = &result {
+            let number = RepairKind::Number.code();
+            let repairs: Vec<Warning> = parsed
+                .warnings
+                .iter()
+                .filter(|warning| warning.code == number)
+                .cloned()
+                .collect();
+            if !repairs.is_empty() {
+                self.lazy
+                    .read
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .insert(id, repairs);
+            }
+        }
         if let Ok(mut cache) = self.cache.lock() {
             cache.insert(id, result.clone(), weight, self.limits.cache_items);
         }
@@ -790,7 +828,11 @@ impl File {
                 plain(&self.located.get(&target.num).ok_or_else(unresolved)?.head)?
             }
             Some(Entry::Packed { stream, index }) if target.r#gen == 0 => {
-                let container = self.containers.get(stream).ok_or_else(unresolved)?;
+                let container = self
+                    .containers
+                    .get(stream)
+                    .filter(|container| !container.dropped)
+                    .ok_or_else(unresolved)?;
                 let member = container.member(target.num, *index)?;
                 (member, 0, member.len())
             }
@@ -843,6 +885,30 @@ impl File {
             }
             _ => Ok(()),
         }
+    }
+
+    /// A compressed object of an `/ObjStm` with an unknown filter read with the kind `objstm`: not
+    /// in use in the input (brief S1-95, R6, R9).
+    pub(crate) fn dropped_member(&self, number: u32) -> bool {
+        match self.index.entries.get(&number) {
+            Some(Entry::Packed { stream, .. }) => self
+                .containers
+                .get(stream)
+                .is_some_and(|container| container.dropped),
+            _ => false,
+        }
+    }
+
+    /// The index was rebuilt and holds an `/ObjStm` dropped for an unknown filter: its object list
+    /// is not read, so its members have no index entry and a number without one may be a member
+    /// (brief S1-95, R9).
+    pub(crate) fn rebuilt_with_dropped(&self) -> bool {
+        self.containers.values().any(|container| container.dropped)
+            && self
+                .index
+                .revisions
+                .iter()
+                .any(|revision| revision.kind == SectionKind::Rebuilt)
     }
 
     /// Unreadable bodies of the rebuild by ascending number.
@@ -907,6 +973,9 @@ impl File {
                 let container = self.containers.get(stream).ok_or_else(|| {
                     malformed("no /ObjStm for the compressed object").at(Some(id), 0)
                 })?;
+                if container.dropped {
+                    return Ok(None);
+                }
                 container
                     .member(id.num, *index)
                     .map(|bytes| Some(Cow::Borrowed(bytes)))
@@ -1398,8 +1467,11 @@ struct Opener {
     cause: Option<Cause>,
     /// Rebuild: a body error is not an open refusal but an unreadable body (R3, 'Index', item 2).
     tolerant: bool,
-    /// Unreadable bodies of the rebuild by number.
+    /// Unreadable bodies of the rebuild by number; with a readable table, the live bodies made
+    /// unreadable by the kind `body` (brief S1-95, R5).
     unreadable: BTreeMap<u32, Error>,
+    /// Bodies at a correct entry made unreadable by the kind `body`: offset → object (R5).
+    lost: BTreeMap<usize, ObjId>,
     /// Positions of `endstream` and `endobj` for the frame repair (R4): one search per open.
     keywords: Option<scan::Keywords>,
 }
@@ -1463,6 +1535,7 @@ impl Opener {
             cause: None,
             tolerant: false,
             unreadable: BTreeMap::new(),
+            lost: BTreeMap::new(),
             keywords: None,
         })
     }
@@ -1583,6 +1656,12 @@ impl Opener {
                 Kind::Zero(r#gen) => Entry::ZeroOffset { r#gen },
                 Kind::Service(r#gen) => Entry::Service { r#gen },
                 Kind::Live(Raw::Packed { stream, index }) => Entry::Packed { stream, index },
+                Kind::Live(Raw::Direct { offset, r#gen }) if self.lost.contains_key(&offset) => {
+                    Entry::Direct {
+                        r#gen,
+                        span: offset..offset,
+                    }
+                }
                 Kind::Live(Raw::Direct { offset, r#gen }) => {
                     let body = found
                         .get(&offset)
@@ -1631,7 +1710,15 @@ impl Opener {
             let parsed = match entries.get(&root.num) {
                 Some(Entry::Packed { stream, index }) => container_offset(&history, 0, *stream)
                     .and_then(|offset| containers.get(&offset))
-                    .map(|container| container.parse(root, *index, &self.limits, &mut items)),
+                    .map(|container| {
+                        container.parse(
+                            root,
+                            *index,
+                            &self.limits,
+                            &mut items,
+                            self.repair.contains(RepairKind::Number),
+                        )
+                    }),
                 _ => found
                     .values()
                     .find(|body| body.live && body.head.id == root)
@@ -1642,6 +1729,7 @@ impl Opener {
                             body.data.clone(),
                             &self.limits,
                             &mut items,
+                            self.repair.contains(RepairKind::Number),
                         )
                     }),
             };
@@ -1705,7 +1793,7 @@ impl Opener {
             owners,
             orphan_offsets,
             length_holders,
-            unreadable: BTreeMap::new(),
+            unreadable: std::mem::take(&mut self.unreadable),
             lazy: Lazy::default(),
             bytes: self.bytes.clone(),
             input: self.input.clone(),
@@ -1921,8 +2009,16 @@ impl Opener {
         }
         let size =
             u32::try_from(size).map_err(|_| place(limit("invalid /Size of the xref stream")))?;
-        let layout =
-            xref::stream_layout(&dict, size, self.limits.entries.min(*remaining)).map_err(place)?;
+        // R6 of S1-95: an xref stream with an unknown filter is unreadable (cause 3); the error
+        // (from the predictor parameters of the layout) stays `pdf.unsupported`, with the kind
+        // `xref` a rebuild.
+        let layout = xref::stream_layout(&dict, size, self.limits.entries.min(*remaining))
+            .map_err(|error| {
+                if xref::unknown_filter(&dict).is_some() && self.cause.is_none() {
+                    self.cause = Some(Cause::BadSection);
+                }
+                place(error)
+            })?;
         let length = required_int(&dict, b"Length").map_err(place)?;
         let frame = indirect::frame(
             &self.bytes,
@@ -2088,6 +2184,32 @@ impl Opener {
                     if header_at(&self.bytes, at).is_none_or(|head| head.num != id.num) {
                         return Err(self.tag(error, Cause::BadEntry));
                     }
+                    // R5 of S1-95: the header of the entry is in place, the body cannot be read
+                    // after the boundary kinds — with `body` the number is unreadable.
+                    if self.repair.contains(RepairKind::Body) && error.kind == ErrorKind::Malformed
+                    {
+                        self.warnings.push(
+                            Warning::new(
+                                RepairKind::Body.code(),
+                                format!(
+                                    "object {} {}: body at a correct xref entry cannot be read \
+                                     ({}); the object is unreadable",
+                                    id.num, id.r#gen, error.message
+                                ),
+                            )
+                            .at(Some(id), offset),
+                        );
+                        let is_live = live.get(&id.num)
+                            == Some(&Raw::Direct {
+                                offset,
+                                r#gen: id.r#gen,
+                            });
+                        if is_live {
+                            self.unreadable.insert(id.num, error);
+                        }
+                        self.lost.insert(offset, id);
+                        continue;
+                    }
                     return Err(error);
                 }
             };
@@ -2140,6 +2262,9 @@ impl Opener {
                 slot.insert(Arc::new(container));
             }
             let container = containers.get(&offset).ok_or_else(missing)?;
+            if container.dropped {
+                continue;
+            }
             container
                 .member(number, index)
                 .map_err(|error| error.at(id, offset))?;
@@ -2195,7 +2320,36 @@ impl Opener {
         let head = body.head.clone();
         let frame = indirect::frame(&self.bytes, &head, keyword, length, limit, Closing::Endobj)?;
         self.warnings.extend(frame.warnings);
-        let filter = structural_filter(&dict).map_err(place)?;
+        if let Some(body) = found.get_mut(&offset) {
+            body.end = Some(frame.end);
+            body.data = Some(frame.data.clone());
+        }
+        let filter = match structural_filter(&dict) {
+            Ok(filter) => filter,
+            Err(error) => {
+                // R6 of S1-95: an unknown filter with the kind `objstm` — the stream gives no
+                // objects; its compressed objects read as undefined ones (§7.3.10).
+                let Some(name) = xref::unknown_filter(&dict)
+                    .filter(|_| self.repair.contains(RepairKind::Objstm))
+                else {
+                    return Err(place(error));
+                };
+                self.warnings.push(
+                    Warning::new(
+                        RepairKind::Objstm.code(),
+                        format!(
+                            "object stream {} {} has the unknown filter /{}: its compressed \
+                             objects are not read, a reference to one is null (§7.3.10)",
+                            id.num,
+                            id.r#gen,
+                            quote(name)
+                        ),
+                    )
+                    .at(Some(id), offset),
+                );
+                return Ok(Container::dropped(id, offset));
+            }
+        };
         if filter.parameter(b"Predictor", 1).map_err(place)? != 1 {
             return Err(place(unsupported("/ObjStm stream predictor")));
         }
@@ -2204,10 +2358,6 @@ impl Opener {
         let decoded = self
             .structural(data, filter.flate, None, Some(id), frame.data.start)
             .map_err(|error| error.at(Some(id), frame.data.start))?;
-        if let Some(body) = found.get_mut(&offset) {
-            body.end = Some(frame.end);
-            body.data = Some(frame.data);
-        }
         objstm::read(id, offset, decoded, count, first, size).map_err(place)
     }
 
@@ -2238,6 +2388,7 @@ impl Opener {
             None,
             &self.limits,
             &mut self.items_left,
+            false,
         )
         .and_then(|parsed| {
             self.warnings.extend(parsed.warnings);
@@ -2334,13 +2485,14 @@ impl Opener {
             Some(Kind::Live(Raw::Packed { stream, index })) if target.r#gen == 0 => {
                 let (offset, container) = container_offset(history, view, stream)
                     .and_then(|offset| containers.get_key_value(&offset))
+                    .filter(|(_, container)| !container.dropped)
                     .ok_or_else(unresolved)?;
                 let key = (*offset, index, target.num);
                 if let Some(known) = self.packed_lengths.get(&key) {
                     return known.clone();
                 }
                 let result = container
-                    .parse(target, index, &self.limits, &mut self.items_left)
+                    .parse(target, index, &self.limits, &mut self.items_left, false)
                     .and_then(|parsed| {
                         self.warnings.extend(parsed.warnings);
                         match parsed.body {

@@ -1,7 +1,7 @@
 //! The `info [--repair] <file>` subcommand: the passport of `ifpdf_info::info` without a ticket
 //! (R1). `Data` is JSON on stdout; notes are `Warning: <code>: <text>` lines on stderr. The input
-//! is read with repair, as in gs mode (S1-61 P4): without the key all kinds except the 'Choice'
-//! kinds; with `--repair` all.
+//! is read with repair, as in gs mode (S1-61 P4): without the key the default kinds
+//! (`RepairKind::by_default`, brief S1-95, R1); with `--repair` all.
 
 use std::io::Write;
 

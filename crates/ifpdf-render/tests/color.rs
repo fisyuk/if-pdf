@@ -2,7 +2,7 @@
 //! line per case × mode × device × resolution × profile set — name, mode (`normal`, `draft`),
 //! device, dpi, set (`gsref`, `foreign`), sha256 of the input, size, the hash of the plate set (as
 //! in `tests/synthetic.rs`; for `psdcmyk16` — with free slots, if a colourant is in the shared
-//! buffer) or an expectation (`not_ready`, `error:<code>`).
+//! buffer) or an expectation (`not_ready`).
 //!
 //! - `hashes` — everywhere, without gs: the own render against the file.
 //! - `with_gs` — on macOS: the gs reference (the recipe with the set's `--profiles`, the cache of
@@ -199,7 +199,7 @@ fn ours_spent(
     options: &Options,
     device: Device,
 ) -> Result<(gsref::Rendered, Vec<&'static str>, ifpdf_render::Spent), Error> {
-    // P02: byte 0 in a name — a parse refusal (Question 1), an error of the model, not a panic.
+    // A refusal of the model is an error, not a panic.
     let doc = ifpdf_model::Document::open(
         ifpdf_model::Bytes::from(pdf.to_vec()),
         &ifpdf_model::Limits::default(),
@@ -698,12 +698,7 @@ fn kind_result(job: &Job<'_>, row: &KindRow, file: &str) -> Result<(), String> {
 /// The own result of the job: a hash or an expectation, the size.
 fn own_result(job: &Job<'_>) -> Result<(String, String), String> {
     let options = job.options();
-    let result = match own_seen(&job.case.pdf, &options, job.device) {
-        Err(Error::Pdf(error)) if job.case.expect == Expect::Error && !job.draft => {
-            return Ok((format!("error:{}", error.kind.code()), "-".into()));
-        }
-        other => other,
-    };
+    let result = own_seen(&job.case.pdf, &options, job.device);
     // By the standard with a kind without a gs rule, or "matched" with it (S1-50 C5c): the
     // kind is counted.
     if let (Expect::StandardKind(kind, clause) | Expect::MatchKind(kind, clause), Ok((_, _, spent))) =
@@ -757,10 +752,6 @@ fn own_result(job: &Job<'_>) -> Result<(String, String), String> {
                 ))
             }
         }
-        (false, Expect::Error, other) => Err(format!(
-            "expected a model error, got {:?}",
-            other.map(|_| "Ok")
-        )),
         (_, _, Ok((r, _))) => Ok((r.hash.clone(), format!("{}x{}", r.width, r.height))),
         (_, _, Err(e)) => Err(format!("рендер: {e}")),
     }
@@ -904,9 +895,9 @@ fn with_gs() {
         let sha = gsref::hex(&gsref::sha256(&job.case.pdf));
         let own = own_result(job);
         let mut errors = Vec::new();
-        // The reference exists for everything gs draws by the recipe (outside the reference and P02
-        // — without it).
-        let gs = if matches!(job.case.expect, Expect::Own | Expect::Error) {
+        // The reference exists for everything gs draws by the recipe (outside the reference —
+        // without it).
+        let gs = if matches!(job.case.expect, Expect::Own) {
             None
         } else {
             let input = input(&inputs.0, &job.case.name, &job.case.pdf);

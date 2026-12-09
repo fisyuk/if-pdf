@@ -347,22 +347,31 @@ fn passes_by_memory_give_same_rows() {
     }
 }
 
-/// Ch2 of S1-75 P3 (R3): one pass — only if `memory` holds the plates, the compositor page buffer
-/// (when present) and the A memory. A limit between 'plates + A' and 'plates + compositor + A'
-/// (with a transparency group) and between 'plates' and 'plates + A' (without it): more than one
-/// pass, as many as in the `passes` plan (no R / 2 repeats), the rows as in the in-memory render; 4
-/// threads. The rollback O3 (the one-pass check lacks the compositor and A) — one pass, the test
-/// fails.
+/// Ch2 of S1-75 P3 (R3): one pass — only if `memory` holds the plates twice (the bands and their
+/// joined copy, S1-94 decision 1), the compositor page buffer (when present) and the A memory. A
+/// limit between '2 × plates + A' and '2 × plates + compositor + A' (with a transparency group) and
+/// between '2 × plates' and '2 × plates + A' (without it): more than one pass, as many as in the
+/// `passes` plan (no R / 2 repeats), the rows as in the in-memory render; 4 threads. The rollback
+/// O3 (the one-pass check lacks the compositor and A) — one pass, the test fails. The case without
+/// the compositor has A caps of its own (64 KiB): a pass of the plan leaves the fills about A beside
+/// the pass plates twice (S1-94 decision 2), and 1 KiB caps leave them too little — R / 2 repeats.
 #[test]
 fn plan_counts_compositor_and_a() {
     let body = "0 0 1 0 k 0 0 200 300 re f 0.2 0.5 0 0.1 k 20 20 100 250 re f";
     // Plates of 200 × 300 × 4 = 240,000 bytes; the compositor page buffer — 4 process colourant
     // channels and an alpha of a byte each: 200 × 300 × 5 = 300,000; the A memory — 7 caps of 1 KiB
-    // (`small_a`).
-    let (plates, compositor, a) = (240_000u64, 300_000u64, 7 * 1024u64);
-    for (composing, memory) in [(true, 400_000u64), (false, plates + a / 2)] {
-        assert!(memory > plates + if composing { a } else { 0 });
-        assert!(memory < plates + a + if composing { compositor } else { 0 });
+    // (`small_a`) with the compositor, of 64 KiB without it.
+    let (plates, compositor) = (240_000u64, 300_000u64);
+    for composing in [true, false] {
+        let shift = if composing { 10 } else { 16 };
+        let a = 7 * (1u64 << shift);
+        let memory = if composing {
+            2 * plates + a + compositor / 2
+        } else {
+            2 * plates + a / 2
+        };
+        assert!(memory > 2 * plates + if composing { a } else { 0 });
+        assert!(memory < 2 * plates + a + if composing { compositor } else { 0 });
         let mut pdf = Pdf::new("0 0 200 300", &format!("/G gs {body}"));
         pdf.resources = if composing {
             "/ExtGState << /G << /ca 0.5 /BM /Multiply >> >>".into()
@@ -372,7 +381,13 @@ fn plan_counts_compositor_and_a() {
         let doc = open(&pdf.bytes());
         let page = doc.page(1).expect("page 1").expect("page");
         let mut options = Options::new(72);
-        small_a(&mut options);
+        options.limits.image_cache = 1 << shift;
+        options.limits.image_bytes = 1 << shift;
+        options.limits.codec_memory = 1 << shift;
+        options.fonts.cache = 1 << shift;
+        options.fonts.memory = 1 << shift;
+        options.color.cache = 1 << shift;
+        options.limits.clip_cache = 1 << shift;
         let whole = ifpdf_render::render(&doc, &page, &options).expect("in memory");
         options.limits.memory = memory;
         options.threads = 4;
@@ -516,29 +531,41 @@ fn plan_of_large_page_is_passes() {
         2 * u64::from(rows) * 4 * u64::from(geometry.width) <= options.limits.memory,
         "{passes} passes of {rows} rows"
     );
-    // One pass (S1-75 P3, R3) — when `memory` holds the plates and the A memory: the caps of the
-    // caches and buffers of phase A by the limits (as `a_memory`); the plates alone are not enough.
-    options.limits.memory = plates + phase_a(&options);
+    // One pass (S1-75 P3, R3; S1-94, decision 1) — when `memory` holds the plates twice (the
+    // bands and their joined copy) and the A memory: the caps of the caches and buffers of phase
+    // A by the limits (as `a_memory`); a byte less is passes.
+    options.limits.memory = 2 * plates + phase_a(&options);
     assert_eq!(
         ifpdf_render::passes(&doc, &page, &options, &outcome).expect("plan"),
         1
     );
-    options.limits.memory = plates;
+    options.limits.memory -= 1;
     let passes = ifpdf_render::passes(&doc, &page, &options, &outcome).expect("plan");
-    assert!(passes > 1, "the same plates: {passes}");
+    assert!(passes > 1, "a byte below twice the plates: {passes}");
+    // Below phase A the plan takes the rows that `memory` holds (S1-94, decision 1): a row is
+    // 60,000 × 4 × 2 = 480,000 bytes, so 1 MiB is two rows, and a byte below two rows refuses.
+    let row = 2 * 4 * u64::from(geometry.width);
+    assert_eq!(row, 480_000);
     options.limits.memory = 1 << 20;
+    assert_eq!(
+        ifpdf_render::passes(&doc, &page, &options, &outcome).expect("plan at 1 MiB"),
+        geometry.height.div_ceil(2)
+    );
+    options.limits.memory = 2 * row - 1;
     assert!(matches!(
         ifpdf_render::passes(&doc, &page, &options, &outcome),
         Err(Error::Limit { what: "memory", .. })
     ));
 }
 
-/// S1-75 P3, fix after bundle 14 CI: a `memory` limit below phase A (the sum of its
-/// ceilings — here of the default limits, over 2 GiB) leaves no pass plan. A page whose
-/// buffers (plates and, with the compositor, its page buffer) fit the limit is one pass,
-/// by the plan and by the render, rows as in memory; a byte below the buffers — a `memory`
-/// refusal before the pass, `need` = the buffers, the plan and the render alike. Rollback
-/// (no one-pass fallback below phase A) — a refusal at 1 MiB, `need` over 2 GiB.
+/// S1-75 P3, fix after bundle 14 CI; S1-94, decision 1: a `memory` limit below phase A (the sum
+/// of its ceilings — here of the default limits, over 2 GiB) plans the rows that `memory` holds,
+/// R′ = ⌊memory / row⌋, a row being the plates twice and the compositor row. A page whose rows
+/// fit is one pass, by the plan and by the render, rows as in memory; a byte below the page
+/// buffers (plates and, with the compositor, its page buffer) — passes by the plan and by the
+/// render, rows as in memory; a byte below two rows — a `memory` refusal before the pass,
+/// `need` = two rows, the plan and the render alike. Rollback (the base rule below phase A: one
+/// pass when the buffers fit, else a refusal) — a refusal a byte below the buffers.
 #[test]
 fn plan_below_a_draws_page_buffers() {
     let body = "0 0 1 0 k 0 0 200 300 re f 0.2 0.5 0 0.1 k 20 20 100 250 re f";
@@ -554,17 +581,23 @@ fn plan_below_a_draws_page_buffers() {
         let mut options = Options::new(72);
         let whole = ifpdf_render::render(&doc, &page, &options).expect("in memory");
         // Plates 200 × 300 × 4 bytes; the compositor page buffer: 4 process channels and
-        // alpha, a byte each (`device::compose::pixel_bytes`), 200 × 300 × 5.
+        // alpha, a byte each (`device::compose::pixel_bytes`), 200 × 300 × 5. A row: the plates
+        // twice, 200 × 4 × 2 = 1 600 bytes, and the compositor row 200 × 5 = 1 000.
         let buffers = 240_000u64 + if composing { 300_000 } else { 0 };
-        // 1 MiB holds the buffers and the live memory of the page with room (the peak in
-        // memory is below it; the stream may ask more than the peak — a retry with R / 2);
+        let row = 1_600u64 + if composing { 1_000 } else { 0 };
+        // 1 MiB holds the rows of the page and the live memory of the page with room (the peak
+        // in memory is below it; the stream may ask more than the peak — a retry with R / 2);
         // phase A holds `image_bytes` and more.
         let (peak, room) = (whole.spent.memory, 1u64 << 20);
         assert!(
-            buffers < room && peak < room && room < options.limits.image_bytes,
+            300 * row < room && peak < room && room < options.limits.image_bytes,
             "compositor {composing}: peak {peak}"
         );
-        for (memory, fits) in [(room, true), (buffers - 1, false)] {
+        for (memory, fits) in [
+            (room, Some(true)),
+            (buffers - 1, Some(false)),
+            (2 * row - 1, None),
+        ] {
             options.limits.memory = memory;
             let outcome = census(&doc, &page, &options);
             let plan = ifpdf_render::passes(&doc, &page, &options, &outcome);
@@ -576,17 +609,25 @@ fn plan_below_a_draws_page_buffers() {
                 };
                 ifpdf_render::render_rows_measured(&doc, &page, &options, &mut count)
             };
-            if fits {
-                result.expect("one pass");
-                assert_eq!(
-                    (plan.expect("plan"), passes),
-                    (1, 1),
-                    "compositor {composing}: plan and passes"
-                );
+            if let Some(one) = fits {
+                result.unwrap_or_else(|e| panic!("compositor {composing}, memory {memory}: {e:?}"));
+                let plan = plan.expect("plan");
+                if one {
+                    assert_eq!(
+                        (plan, passes),
+                        (1, 1),
+                        "compositor {composing}: plan and passes"
+                    );
+                } else {
+                    assert!(
+                        plan >= 2 && passes >= 2,
+                        "compositor {composing}, a byte below the buffers: plan {plan}, passes {passes}"
+                    );
+                }
                 let (got, _, _) = rows_measured(&doc, &page, &options);
                 assert!(
                     got.expect("rows").plates == whole.plates,
-                    "compositor {composing}: rows ≠ render in memory"
+                    "compositor {composing}, memory {memory}: rows ≠ render in memory"
                 );
                 continue;
             }
@@ -599,7 +640,7 @@ fn plan_below_a_draws_page_buffers() {
                             what: "memory",
                             need,
                             limit,
-                        }) if need == buffers && limit == memory
+                        }) if need == 2 * row && limit == memory
                     ),
                     "compositor {composing}, {side}: {got:?}"
                 );
@@ -1216,9 +1257,10 @@ fn mask_by_passes_is_mask_of_render() {
     }
 }
 
-/// C15: with `pass_rows` 0 and `limits.memory` holding the page without the mask and not
-/// with it, the plan gives passes: R = ⌊(memory − phase A) / row bytes⌋, a row being the
-/// plates with the twofold margin and the mask's byte per pixel. Without `smooth_mask` the
+/// C15: with `pass_rows` 0 and `limits.memory` holding the page without the mask (the plates
+/// twice and phase A, S1-94) and not with it, the plan gives passes:
+/// R = ⌊(memory − phase A) / row bytes⌋, a row being the plates twice and the mask's byte per
+/// pixel. Without `smooth_mask` the
 /// same limit is one pass. Rollback R15 (mask bytes left out of the row bytes): R is larger
 /// and the calls are fewer.
 #[test]
@@ -1230,8 +1272,8 @@ fn plan_counts_mask_bytes() {
     let whole = ifpdf_render::render(&doc, &page, &options).expect("in memory");
     let (width, height) = (u64::from(whole.plates.width), whole.plates.height);
     let planes = whole.plates.planes.len() as u64;
-    // The page without the mask fits exactly: plates and phase A.
-    options.limits.memory = width * u64::from(height) * planes + phase_a(&options);
+    // The page without the mask fits exactly: the plates twice (S1-94, decision 1) and phase A.
+    options.limits.memory = width * u64::from(height) * 2 * planes + phase_a(&options);
     let (plain, calls) = masked(&doc, &page, &options);
     assert_eq!(calls, 1, "without the mask the page is one pass");
     assert!(plain.smooth.is_none() && plain.plates == whole.plates);

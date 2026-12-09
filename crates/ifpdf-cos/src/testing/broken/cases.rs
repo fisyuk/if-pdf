@@ -121,6 +121,119 @@ fn incremental(
     cat(&[base, &update])
 }
 
+/// Brief S1-95, U2: a form whose `/BBox` holds `1e2` (the shape of `exp_bbox`) and a non-stream
+/// body 8 holding `5e1`, both reachable from the catalog.
+pub fn exp_bbox() -> Vec<u8> {
+    let mut objs = base();
+    if let Some(catalog) = objs.first_mut() {
+        catalog.2 = b"<< /Type /Catalog /Pages 2 0 R /Form 7 0 R /Extra 8 0 R >>".to_vec();
+    }
+    objs.push((
+        7,
+        0,
+        stream(
+            CK,
+            b" /Type /XObject /Subtype /Form /BBox [0 0 1e2 100]",
+            None,
+        ),
+    ));
+    objs.push((8, 0, b"<< /A 5e1 >>".to_vec()));
+    plain(objs)
+}
+
+/// Brief S1-95, U5 (`dict_gt_contents`): the content stream 5 of page 1 has its dictionary closed by
+/// one `>`; the table is correct.
+pub fn body_gt() -> Vec<u8> {
+    let mut objs = base();
+    if let Some(content) = objs.iter_mut().find(|obj| obj.0 == 5) {
+        content.2 = cat(&[
+            format!("<< /Length {} >\nstream\n", C1.len()).as_bytes(),
+            C1,
+            b"\nendstream",
+        ]);
+    }
+    plain(objs)
+}
+
+/// Brief S1-95, U5: page 1 (object 3) holds an unclosed string, bodies 4–6 follow; the table is
+/// correct.
+pub fn body_unterm() -> Vec<u8> {
+    let mut objs = base();
+    if let Some(page) = objs.iter_mut().find(|obj| obj.0 == 3) {
+        page.2 = b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 5 0 R /X (abc >>"
+            .to_vec();
+    }
+    plain(objs)
+}
+
+/// The stream data under `filter`: zlib for `FlateDecode`, the bytes as they are otherwise.
+fn under(filter: &str, data: &[u8]) -> Vec<u8> {
+    if filter == "FlateDecode" {
+        zlib(data)
+    } else {
+        data.to_vec()
+    }
+}
+
+/// Brief S1-95, U6: PDF 1.5, bodies 1–6 of the base direct, page 4 with `/Resources 9 0 R`; 9 is
+/// the only compressed object of the `/ObjStm` 7 with `/Filter /{objstm}`; the xref stream 8 with
+/// `/Filter /{xref}`. Data under a filter other than `FlateDecode` is not encoded.
+pub fn objstm_filter(objstm: &str, xref: &str) -> Vec<u8> {
+    let member = b"<< /ProcSet [/PDF] >>";
+    let head = b"9 0\n";
+    let container = stream(
+        &under(objstm, &cat(&[head, member])),
+        format!(
+            " /Type /ObjStm /N 1 /First {} /Filter /{objstm}",
+            head.len()
+        )
+        .as_bytes(),
+        None,
+    );
+    let mut objs = base();
+    if let Some(page) = objs.iter_mut().find(|obj| obj.0 == 4) {
+        page.2 = replace1(&page.2, b"/Resources << >>", b"/Resources 9 0 R");
+    }
+    objs.push((7, 0, container));
+    let mut data = b"%PDF-1.5\n%\xe2\xe3\xcf\xd3\n".to_vec();
+    let mut offsets = BTreeMap::new();
+    for (num, _, value) in &objs {
+        offsets.insert(*num, data.len());
+        data.extend_from_slice(&cat(&[
+            format!("{num} 0 obj\n").as_bytes(),
+            value,
+            b"\nendobj\n",
+        ]));
+    }
+    let at = data.len();
+    let mut table = vec![0u8, 0, 0, 0, 0, 0xFF, 0xFF];
+    for num in 1..10u32 {
+        let (kind, field2, field3) = match num {
+            8 => (1u8, at, 0u16),
+            9 => (2, 7, 0),
+            _ => (1, offsets.get(&num).copied().unwrap_or_default(), 0),
+        };
+        table.push(kind);
+        table.extend_from_slice(&u32::try_from(field2).unwrap_or_default().to_be_bytes());
+        table.extend_from_slice(&field3.to_be_bytes());
+    }
+    let section = stream(
+        &under(xref, &table),
+        &cat(&[
+            b" /Type /XRef /Size 10 /W [1 4 2] /Root 1 0 R ",
+            ID,
+            format!(" /Filter /{xref}").as_bytes(),
+        ]),
+        None,
+    );
+    cat(&[
+        &data,
+        b"8 0 obj\n",
+        &section,
+        format!("\nendobj\nstartxref\n{at}\n%%EOF\n").as_bytes(),
+    ])
+}
+
 /// 50 000 and 200 000 objects without xref and trailer (`big_noxref` of the script).
 pub fn big_noxref(n: usize) -> Vec<u8> {
     let mut objs = base();

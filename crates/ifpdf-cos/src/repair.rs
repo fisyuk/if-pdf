@@ -3,6 +3,8 @@
 //! [`Repair::off`] is the empty set: the standard and the four-case rule (broken — a refusal).
 //! [`Repair::gs`] is all kinds. A kind without a measurement or without a derived rule is a refusal
 //! with any set. Each repair leaves a warning with its own code [`RepairKind::code`].
+//! [`RepairKind::by_default`] marks the kinds the gs-mode CLI and `info` repair without `--repair`
+//! (brief S1-95, R1).
 
 /// A repair kind — a row of the 'Kinds' table of brief S1-61. The order of variants is the order of
 /// the table.
@@ -35,11 +37,21 @@ pub enum RepairKind {
     Truncated,
     /// No `endobj` after a dictionary or stream.
     Endobj,
+    /// A number in exponent form (`5e1`) in an object: the real of its value (brief S1-95, R2).
+    Number,
+    /// A body at a correct entry that cannot be read: the number is unreadable, open goes on
+    /// (brief S1-95, R5).
+    Body,
+    /// An `/ObjStm` with a filter outside Table 6: the stream gives no objects (brief S1-95, R6).
+    Objstm,
 }
+
+// The set is a `u16` bit set.
+const _: () = assert!(RepairKind::ALL.len() <= 16);
 
 impl RepairKind {
     /// All kinds in order.
-    pub const ALL: [RepairKind; 13] = [
+    pub const ALL: [RepairKind; 16] = [
         RepairKind::Xref,
         RepairKind::Duplicate,
         RepairKind::Trailer,
@@ -53,6 +65,9 @@ impl RepairKind {
         RepairKind::Length,
         RepairKind::Truncated,
         RepairKind::Endobj,
+        RepairKind::Number,
+        RepairKind::Body,
+        RepairKind::Objstm,
     ];
 
     /// The kind name: `xref`, `catalog_choice`, …
@@ -71,6 +86,9 @@ impl RepairKind {
             RepairKind::Length => "length",
             RepairKind::Truncated => "truncated",
             RepairKind::Endobj => "endobj",
+            RepairKind::Number => "number",
+            RepairKind::Body => "body",
+            RepairKind::Objstm => "objstm",
         }
     }
 
@@ -90,6 +108,9 @@ impl RepairKind {
             RepairKind::Length => "pdf.repair_length",
             RepairKind::Truncated => "pdf.repair_truncated",
             RepairKind::Endobj => "pdf.repair_endobj",
+            RepairKind::Number => "pdf.repair_number",
+            RepairKind::Body => "pdf.repair_body",
+            RepairKind::Objstm => "pdf.repair_objstm",
         }
     }
 
@@ -102,7 +123,8 @@ impl RepairKind {
         )
     }
 
-    /// The 'STOP' column: the kind belongs to the set under `-dPDFSTOPONERROR`.
+    /// The 'STOP' column: the kind belongs to the set under `-dPDFSTOPONERROR` (gs gives exit code
+    /// 0 and the pages).
     pub const fn stop(self) -> bool {
         matches!(
             self,
@@ -110,7 +132,16 @@ impl RepairKind {
                 | RepairKind::Size
                 | RepairKind::StreamKeyword
                 | RepairKind::Generation
+                | RepairKind::Number
+                | RepairKind::Objstm
         )
+    }
+
+    /// The 'Default' column: the gs-mode CLI and `info` repair the kind without `--repair`. Not the
+    /// 'Choice' kinds (a different document may result) and not `body` and `objstm` (they drop
+    /// objects); `docs/DECISIONS.md` 2026-12-09, brief S1-95, R1.
+    pub const fn by_default(self) -> bool {
+        !self.choice() && !matches!(self, RepairKind::Body | RepairKind::Objstm)
     }
 
     const fn bit(self) -> u16 {
@@ -187,12 +218,34 @@ mod tests {
             [RepairKind::Xref, RepairKind::Length]
         );
         assert!(only.contains(RepairKind::Xref) && !only.contains(RepairKind::Duplicate));
-        let safe = Repair::only(RepairKind::ALL.into_iter().filter(|kind| !kind.choice()));
-        assert_eq!(safe.kinds().count(), 10);
+        let default = Repair::only(RepairKind::ALL.into_iter().filter(|kind| kind.by_default()));
+        assert_eq!(
+            default.kinds().map(RepairKind::name).collect::<Vec<_>>(),
+            [
+                "xref",
+                "catalog",
+                "xref_zero",
+                "xref_entry",
+                "size",
+                "stream_keyword",
+                "generation",
+                "length",
+                "truncated",
+                "endobj",
+                "number"
+            ]
+        );
         let stop = Repair::only(RepairKind::ALL.into_iter().filter(|kind| kind.stop()));
         assert_eq!(
             stop.kinds().map(RepairKind::name).collect::<Vec<_>>(),
-            ["xref_entry", "size", "stream_keyword", "generation"]
+            [
+                "xref_entry",
+                "size",
+                "stream_keyword",
+                "generation",
+                "number",
+                "objstm"
+            ]
         );
     }
 }

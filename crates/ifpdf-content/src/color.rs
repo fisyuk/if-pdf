@@ -241,6 +241,32 @@ pub fn no_ink(name: &[u8]) -> bool {
     name == b"None"
 }
 
+/// The ink of a colourant name of a Separation or DeviceN (the names, the `/Colorants` keys, the
+/// `/Process /Components`): the name up to its first byte 0. ISO 32000-2 §7.3.5 forbids byte 0 in
+/// a name; the object parser reads `#00` as that byte with `pdf.name_nul` (brief S1-95, R4), and
+/// gs draws such a colourant as the name up to the byte (`research/23` §1.3; measure s195_p02 of
+/// S1-95: `/Spot#00X` is the plate `Spot`), case 2. The one place where a colourant name becomes
+/// an ink name: the parse of a space and the readers of colourant names take it from here. The
+/// file keeps the name object as it is. A Separation or DeviceN name whose cut is `All` or `None`
+/// is refused by the parse of the space (gs draws neither as the special name; s195_p02).
+pub fn ink_name(name: &Name) -> Name {
+    match ink_bytes(name.as_bytes()) {
+        bytes if bytes.len() == name.as_bytes().len() => name.clone(),
+        bytes => Name::new(bytes),
+    }
+}
+
+/// The key of a `/Colorants` dictionary whose ink ([`ink_name`]) is `ink`, the first in `keys`
+/// order: the lookup of an entry by the ink name of the parse.
+pub fn colorant_key<'k>(keys: impl IntoIterator<Item = &'k Name>, ink: &Name) -> Option<&'k Name> {
+    keys.into_iter()
+        .find(|key| ink_bytes(key.as_bytes()) == ink.as_bytes())
+}
+
+fn ink_bytes(bytes: &[u8]) -> &[u8] {
+    bytes.split(|&byte| byte == 0).next().unwrap_or_default()
+}
+
 /// A name that is a prefix of the word `None` (`research/23` §1.3): the empty one, `N`, `No`,
 /// `Non`, `None` are not a colourant in gs. Obsolete: the engine does not call it, see [`no_ink`].
 pub fn none_prefix(name: &[u8]) -> bool {

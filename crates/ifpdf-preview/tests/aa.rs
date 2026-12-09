@@ -222,13 +222,14 @@ fn no_aa_text(p: &Preview) -> &str {
 }
 
 /// R6, R11; brief S1-36, R3: k comes from the parameters (4 with antialiasing), not by memory: the
-/// estimate 'four planes at k × dpi + preview memory' is larger than the limit — the refusal
-/// `memory` before the render at the same k, without a repeat with a smaller one (otherwise the
-/// output would depend on the machine).
+/// least render memory at k × dpi (two rows of the pass plan, brief S1-94, decision 1) and the
+/// preview memory are larger than the limit — the refusal `memory` before the render at the same
+/// k, without a repeat with a smaller one (otherwise the output would depend on the machine).
 #[test]
 fn k_is_not_chosen_by_memory() {
     let pdf = page("0 0 100 100", "0 0 0 1 k 10.3 10.3 50 50 re f\n", "");
-    // 100 × 100 at 72 dpi: preview memory 7·10⁴; k = 4 — 4·400² + 7·10⁴ = 710,000.
+    // 100 × 100 at 72 dpi: preview memory 7·10⁴; a row of the plan — the four plates twice:
+    // k = 4 — 2·(2·4·400) + 7·10⁴ = 76,400; k = 2 — 73,200; k = 1 — 71,600.
     let with = |memory: u64| {
         let mut o = aa_options(72);
         o.render.limits.memory = memory;
@@ -236,11 +237,11 @@ fn k_is_not_chosen_by_memory() {
     };
     let p = with(1_000_000).unwrap();
     assert_eq!((p.k, codes(&p).contains(&NO_AA)), (4, false));
-    for memory in [709_999, 229_999, 109_999] {
+    for memory in [76_399, 73_199, 71_599] {
         match with(memory) {
             Err(Error::Limit {
                 what: "memory",
-                need: 710_000,
+                need: 76_400,
                 limit,
             }) if limit == memory => {}
             other => panic!(
@@ -249,19 +250,19 @@ fn k_is_not_chosen_by_memory() {
             ),
         }
     }
-    // Without antialiasing — k = 1 without a warning; the estimate at k = 1 is 110,000 (the render
-    // asks for a little more beyond the planes — the limit has a reserve).
+    // Without antialiasing — k = 1 without a warning; the least memory at k = 1 is 71,600 (the
+    // render asks for more beyond the two rows — the limit has a reserve).
     let mut o = aa_options(72);
     o.antialias = false;
     o.render.limits.memory = 200_000;
     let p = run(&pdf, &o).unwrap();
     assert_eq!((p.k, codes(&p).contains(&NO_AA)), (1, false));
-    o.render.limits.memory = 109_999;
+    o.render.limits.memory = 71_599;
     assert!(matches!(
         run(&pdf, &o),
         Err(Error::Limit {
             what: "memory",
-            need: 110_000,
+            need: 71_600,
             ..
         })
     ));
@@ -286,13 +287,14 @@ fn census_memory_refusal_is_final() {
     resources.push_str(" >>");
     let pdf = page("0 0 100 100", &content, &resources);
     let mut o = aa_options(72);
-    // 24 planes at k = 4 — 3,840,000 > 2,000,000 − 70,000; at k = 2 it would be 960,000.
-    o.render.limits.memory = 2_000_000;
+    // 24 planes at k = 4: two rows of the plan 2·(2·24·400) = 38,400 > 108,399 − 70,000; at k = 2
+    // it would be 19,200 (brief S1-94, decision 1).
+    o.render.limits.memory = 108_399;
     match run(&pdf, &o) {
         Err(Error::Limit {
             what: "memory",
-            need: 3_910_000,
-            limit: 2_000_000,
+            need: 108_400,
+            limit: 108_399,
         }) => {}
         other => panic!("expected Limit memory, got {:?}", other.map(|p| p.k)),
     }
@@ -503,7 +505,7 @@ fn tall(h: &str) -> Vec<u8> {
 /// TrueType hinting at dpi against k × dpi (`research/25` §8 item 1, §5.1); the rounding of P0 of
 /// quadratic curves to a whole pixel at their own resolution (`research/25` §8 item 4). The
 /// non-embedded `Helvetica` of the engine and of the reference is TrueType Liberation Sans
-/// (`crates/ifpdf-font/fonts/fontmap.txt`). Measurement `SG-text_px` (embedded Type 1, origins on
+/// (`crates/ifpdf-content/data/fontmap.txt`). Measurement `SG-text_px` (embedded Type 1, origins on
 /// whole pixels, d = 0): at 72 dpi — 'matched within tolerance', at 150 — 25 real ones up to 72;
 /// the remainder is the outline at dpi at the subpixel centre (`research/29` §3.5) against the
 /// FreeType bitmap at k × dpi (`research/25` §6.2).
@@ -1013,7 +1015,7 @@ fn sg_hashes() {
 
 /// The reference recipe of the preview: the set's profiles and the engine's map of non-embedded
 /// fonts for all devices — `png16m` has none by default (Hayro base, S1-13), and the preview draws
-/// non-embedded fonts by it (`crates/ifpdf-font/fonts/fontmap.txt`).
+/// non-embedded fonts by it (`crates/ifpdf-content/data/fontmap.txt`).
 fn recipe(device: gsref::Device, dpi: u32) -> gsref::Recipe {
     let mut r = gsref::Recipe::new(device, dpi);
     r.profiles = Some(Set::Gsref.recipe());

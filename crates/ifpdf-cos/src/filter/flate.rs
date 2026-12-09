@@ -29,11 +29,9 @@ pub(super) fn inflate(
     tail: Tail,
 ) -> Result<Vec<Warning>, Error> {
     let Some((header, body)) = data.split_first_chunk::<2>() else {
-        // An empty stream or a cut header.
-        if data.first().is_none_or(|cmf| valid_cmf(*cmf)) {
-            return Ok(vec![truncated()]);
-        }
-        return Err(malformed(UNREADABLE));
+        // An empty stream or data shorter than the 2-byte header (RFC 1950 §2.2): a truncated
+        // stream, whatever the one byte is (brief S1-95, R8; gs reads one CR byte as empty).
+        return Ok(vec![truncated()]);
     };
     let [cmf, flg] = *header;
     if !valid_cmf(cmf) || (u16::from(cmf) << 8 | u16::from(flg)) % 31 != 0 || flg & 0x20 != 0 {

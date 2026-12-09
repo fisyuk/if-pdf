@@ -1165,10 +1165,10 @@ pub fn synthetic() -> Vec<Case> {
         case(
             "bigref_unref",
             "reference number larger than i64 in an unreadable object",
-            "3 on reading",
+            "1 (S1-95, R3)",
             unread("<< /Pg 18446744073386459286 0 R >>"),
             Get(5),
-            Refuse(Malformed, "invalid reference"),
+            Warn("pdf.reference_range"),
         ),
         case(
             "big_struct",
@@ -1182,7 +1182,15 @@ pub fn synthetic() -> Vec<Case> {
                 ])
             },
             Get(5),
-            Refuse(Malformed, "invalid reference"),
+            Warn("pdf.reference_range"),
+        ),
+        case(
+            "num_u32",
+            "reference number 2^32 + 1 while object 1 exists: null, not object 1",
+            "1 (S1-95, R3)",
+            unread("<< /A 4294967297 0 R >>"),
+            Get(5),
+            Warn("pdf.reference_range"),
         ),
         case(
             "dotdot",
@@ -1195,18 +1203,18 @@ pub fn synthetic() -> Vec<Case> {
         case(
             "name00",
             "/A#00B",
-            "?",
+            "2 (S1-95, R4)",
             unread("<< /A#00B 1 >>"),
             Get(5),
-            Refuse(Malformed, "#00"),
+            Warn("pdf.name_nul"),
         ),
         case(
             "gen70000",
             "3 70000 R",
-            "?",
+            "1 and 4 (S1-95, R3)",
             unread("<< /A 3 70000 R >>"),
             Get(5),
-            Refuse(Malformed, "invalid reference"),
+            Warn("pdf.reference_range"),
         ),
         case(
             "brace",

@@ -140,6 +140,23 @@ fn row_bytes(w: u32) -> usize {
     (w as usize).div_ceil(8)
 }
 
+/// The most memory, bytes, a 1-bit page holds beside the render rows (S1-94, decision 4): the
+/// page planes ([`OnePage`]), a plane per plate in `tiffsep1` mode, four in composite mode with the
+/// block sums, a composite render row and the diffusion rows (per component two `i64` and four
+/// `bool` per output column); `out` — the output size, `render_width` — the render width.
+pub(crate) fn reserve(onebit: &OneBit, plates: u64, out: (u32, u32), render_width: u32) -> u64 {
+    let plane = (row_bytes(out.0) as u64).saturating_mul(u64::from(out.1));
+    let width = u64::from(out.0);
+    match onebit {
+        OneBit::Plates { .. } => plates.saturating_mul(plane),
+        OneBit::Composite { .. } => plane
+            .saturating_mul(4)
+            .saturating_add(width.saturating_mul(4 * 4))
+            .saturating_add(u64::from(render_width).saturating_mul(4))
+            .saturating_add(width.saturating_mul(4 * (2 * 8 + 4))),
+    }
+}
+
 impl Job<'_> {
     /// A new 1-bit page of output size `out` and render size `render` from the first rows'
     /// planes.

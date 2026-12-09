@@ -16,6 +16,9 @@ pub(crate) struct Container {
     pub(crate) data: Vec<u8>,
     /// The number of a compressed object and its bytes without outer white space.
     pub(crate) members: Vec<(u32, Range<usize>)>,
+    /// The filter is outside Table 6 of ISO 32000-2 and the set holds `objstm`: the stream gives
+    /// no objects, its compressed objects read as undefined ones (brief S1-95, R6).
+    pub(crate) dropped: bool,
 }
 
 /// The `/ObjStm` table of contents: N pairs 'number, offset'; the offsets increase, the first is 0,
@@ -90,6 +93,7 @@ pub(crate) fn read(
         offset,
         data,
         members,
+        dropped: false,
     })
 }
 
@@ -106,6 +110,17 @@ fn unsigned(lexer: &mut Lexer<'_>) -> Option<u64> {
 }
 
 impl Container {
+    /// An `/ObjStm` with an unknown filter read with the kind `objstm`: no objects (R6).
+    pub(crate) fn dropped(id: ObjId, offset: usize) -> Self {
+        Container {
+            id,
+            offset,
+            data: Vec::new(),
+            members: Vec::new(),
+            dropped: true,
+        }
+    }
+
     /// The bytes of the compressed object `index`, if its number is `number`.
     pub(crate) fn member(&self, number: u32, index: u32) -> Result<&[u8], Error> {
         let (owner, span) = self
@@ -130,6 +145,7 @@ impl Container {
         index: u32,
         limits: &Limits,
         items_left: &mut usize,
+        numbers: bool,
     ) -> Result<Parsed, Error> {
         let offset = self.offset;
         let container = self.id.num;
@@ -143,8 +159,9 @@ impl Container {
             .map_err(|error| error.at(Some(id), offset))?;
         // The error offset of a compressed object is the offset of the stream itself in the file;
         // the place inside the decoded data is in the text.
-        let mut values =
-            Values::new(Lexer::new(bytes, 0), Some(id), limits, |at| at).sharing(*items_left);
+        let mut values = Values::new(Lexer::new(bytes, 0), Some(id), limits, |at| at)
+            .sharing(*items_left)
+            .numbers(numbers);
         let parsed = values.single();
         *items_left = values.items_left;
         let place = |at: Option<usize>| {

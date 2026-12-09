@@ -3,12 +3,21 @@ name = "ifpdf-plates"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-publish.workspace = true
+publish = true
 license.workspace = true
 description = "Plate files without knowledge of PDF: TIFF with LZW, PNG, CMYK composite, size estimates"
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+readme = false
+include = [
+    "/src/**/*.rs",
+    "/LICENSE",
+    "/NOTICE",
+]
 
 [dependencies]
-ifpdf-jpeg = { path = "../ifpdf-jpeg" }
+ifpdf-jpeg = { workspace = true }
 fdeflate = "0.3"
 png = "0.18"
 

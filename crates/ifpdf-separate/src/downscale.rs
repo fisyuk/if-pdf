@@ -54,6 +54,16 @@ impl Sample for u16 {
     }
 }
 
+/// The most memory, bytes, the reducer holds beside the render rows (S1-94, decision 4): the
+/// sums of a block row (a `u32` per output column and plate) and the output rows of one call, at
+/// most the output page, doubled by the growth of their buffers; it does not depend on the passes.
+pub(crate) fn reserve(plates: u64, (width, height): (u32, u32), sample: u64) -> u64 {
+    let rows = u64::from(height).saturating_mul(sample).saturating_mul(2);
+    plates
+        .saturating_mul(u64::from(width))
+        .saturating_mul(rows.saturating_add(4))
+}
+
 impl Reducer {
     /// Reducer of a render raster `width × height` at factor `n` ≥ 2.
     pub(crate) fn new(n: u32, (width, height): (u32, u32)) -> Reducer {

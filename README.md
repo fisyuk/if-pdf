@@ -1,80 +1,47 @@
+<p align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/brand/lockup/lockup-dark.svg">
-  <img src="docs/brand/lockup/lockup.svg" alt="ifPDF" width="270" height="74">
+  <img src="docs/brand/lockup/lockup.svg" alt="ifPDF" width="222" height="74">
 </picture>
+</p>
 
-# ifPDF Engine
+<p align="center">
+<b>Open prepress engine for PDF, written in Rust.</b><br>
+Separations, document facts and page editing on native PDF, with a Ghostscript-compatible command line.
+</p>
 
-ifPDF Engine (`ifpdf`) is an open prepress engine for PDF, written in Rust. It is
-made for prepress work, and for developers who build print automation systems around
-PDF: it works on native PDF, with no intermediate format, and changes only what it is
-asked to change.
+<p align="center">
+<a href="https://ifpdf.app">Website</a> ·
+<a href="https://github.com/fisyuk/if-pdf/releases">Download</a> ·
+<a href="docs/guide/README.md">Guide</a> ·
+<a href="CHANGELOG.md">Changelog</a>
+</p>
+
+---
+
+**ifPDF Engine** (`ifpdf`) is made for prepress work and for developers who build print
+automation around PDF. It works on native PDF, with no intermediate format, and changes only
+what it is asked to change.
+
+> **Early development.** While the version is 0.x, the command line and the API may change in
+> any release ([versioning](CHANGELOG.md#versioning)).
 
 ## What it does
 
-- **Read:** parser, document model, content interpreter, colour, fonts and images (ISO 32000-2).
-- **Render:** pages to separations, one plate per ink, and composite previews.
-- **Inspect:** file information without rendering: pages and boxes, inks, colour spaces, fonts, PDF/X facts.
-- **Write and edit:** writing, page and content editing, moving objects between documents, creating PDF; inks are first-class objects.
-- **Command line:** `ifpdf` has a subcommand of its own, `info`, and a command line compatible with the Ghostscript command line for PDF work, within what the engine does. A Ghostscript command line that processes PDF keeps working when `gs` is replaced with this program, and the engine's own switches come on top. It is not a Ghostscript clone: what the engine does not do, such as PostScript input or devices other than PDF and raster, is refused with a clear message and exit code.
-
-Standards come first: ISO 32000-2, ICC.1 v4 / ISO 15076-1, PDF/X (ISO 15930). Ghostscript 10.08 is a reference for measured comparison, not the norm.
-
-## Status
-
-Early development, version 0.x: while the major version is 0, the command line and the API may change in any version ([Versioning](CHANGELOG.md#versioning) in the changelog). Ready-made archives for macOS, Linux and Windows are on the [Releases](https://github.com/fisyuk/if-pdf/releases) page.
-
-## Install
-
-### Release archives
-
-A release has one archive per platform and a `SHA256SUMS` file:
-
-| Archive | System |
+| Area | What you get |
 |---|---|
-| `if-pdf-<version>-aarch64-apple-darwin.tar.gz` | macOS 11 or later, Apple silicon |
-| `if-pdf-<version>-x86_64-apple-darwin.tar.gz` | macOS 10.12 or later, Intel |
-| `if-pdf-<version>-x86_64-unknown-linux-gnu.tar.gz` | Linux x86_64 with glibc 2.17 or later |
-| `if-pdf-<version>-x86_64-pc-windows-msvc.zip` | Windows 10 or later, x86_64 |
+| **Render** | Pages to separations, one plate per ink, and composite previews. |
+| **Inspect** | Document facts as JSON without rendering: pages and boxes, inks, colour spaces, fonts, PDF/X. |
+| **Write and edit** | New PDF from selected pages, page and content editing, objects moved between documents; inks are first-class objects. |
+| **Read** | Parser, document model, content interpreter, colour, fonts and images by ISO 32000-2. |
+| **Command line** | Your Ghostscript command line for PDF keeps working when `gs` becomes `ifpdf`; own switches come on top. |
 
-Each archive holds a folder with the program, `LICENSE`, `NOTICE`, `README.md`, `THIRD-PARTY-LICENSES.md` and `RUST-STD-COPYRIGHT.html`. Check the download in the folder where it lies next to `SHA256SUMS`:
+Standards come first: ISO 32000-2, ICC.1 v4 / ISO 15076-1, PDF/X (ISO 15930). Ghostscript 10.08
+is a reference for measured comparison, not the norm.
 
-```text
-shasum -a 256 -c SHA256SUMS --ignore-missing
-```
-
-On Windows, compare the hash that `Get-FileHash <archive>` prints with the line of the archive in `SHA256SUMS`.
-
-On macOS the program is not signed, and Gatekeeper stops a downloaded copy. Remove the quarantine attribute after unpacking:
-
-```text
-xattr -d com.apple.quarantine ifpdf
-```
-
-Or allow the program once: on macOS 14 and earlier, Control-click it in Finder and choose Open; on macOS 15 and later, run it once, then choose Open Anyway in System Settings → Privacy & Security.
-
-On Windows the program is not signed either: SmartScreen warns before it runs, and Smart App Control, when it is on, blocks it.
-
-### From source
-
-Build with Rust 1.100 or later and a C compiler:
+## Quick start
 
 ```sh
-git clone https://github.com/fisyuk/if-pdf.git
-cd if-pdf
-cargo install --locked --path crates/ifpdf
-```
-
-`--locked` builds with the dependency versions recorded in `Cargo.lock`. `cargo install` puts the `ifpdf` program into `~/.cargo/bin`, which must be in your `PATH`.
-
-## First commands
-
-`input.pdf` stands for your file; the test suite runs these commands on every change.
-
-```sh
-# help: devices, switches and how each switch is treated
-ifpdf -h
-
 # document facts as JSON, without rendering
 ifpdf info input.pdf
 
@@ -83,28 +50,98 @@ ifpdf -q -sDEVICE=tiffsep -r72 -o plates%d.tif input.pdf
 
 # a new PDF with the selected pages
 ifpdf -q -sDEVICE=pdfwrite -sPageList=1 -o selected.pdf input.pdf
+
+# all devices and switches, and how each switch is treated
+ifpdf -h
 ```
+
+`input.pdf` stands for your file. The test suite runs these commands on every change.
+
+## Install
+
+### Download
+
+Pick the archive for your system on the [Releases](https://github.com/fisyuk/if-pdf/releases) page:
+
+| System | Archive |
+|---|---|
+| macOS 11+, Apple silicon | `if-pdf-<version>-aarch64-apple-darwin.tar.gz` |
+| macOS 10.12+, Intel | `if-pdf-<version>-x86_64-apple-darwin.tar.gz` |
+| Linux x86_64, glibc 2.17+ | `if-pdf-<version>-x86_64-unknown-linux-gnu.tar.gz` |
+| Windows 10+, x86_64 | `if-pdf-<version>-x86_64-pc-windows-msvc.zip` |
+
+Each archive holds the `ifpdf` program with `LICENSE`, `NOTICE`, `README.md`,
+`THIRD-PARTY-LICENSES.md` and `RUST-STD-COPYRIGHT.html`.
+
+<details>
+<summary>Checking the download, and the unsigned program on macOS and Windows</summary>
+
+Check the archive next to the `SHA256SUMS` file of the release:
+
+```text
+shasum -a 256 -c SHA256SUMS --ignore-missing
+```
+
+On Windows, compare the hash that `Get-FileHash <archive>` prints with the line of the archive in
+`SHA256SUMS`.
+
+The program is not signed. On macOS, Gatekeeper stops a downloaded copy; remove the quarantine
+attribute after unpacking:
+
+```text
+xattr -d com.apple.quarantine ifpdf
+```
+
+Or allow it once: on macOS 14 and earlier, Control-click it in Finder and choose Open; on macOS 15
+and later, run it once, then choose Open Anyway in System Settings → Privacy & Security.
+
+On Windows, SmartScreen warns before the program runs, and Smart App Control, when it is on,
+blocks it.
+
+</details>
+
+### From source
+
+Rust 1.100 or later and a C compiler:
+
+```sh
+git clone https://github.com/fisyuk/if-pdf.git
+cd if-pdf
+cargo install --locked --path crates/ifpdf
+```
+
+`--locked` uses the dependency versions in `Cargo.lock`; the program goes to `~/.cargo/bin`, which
+must be in your `PATH`.
 
 ## Documentation
 
-The guide is in [docs/guide](docs/guide/README.md): [what the engine does](docs/guide/features.md),
-the [command line](docs/guide/cli.md), [Ghostscript compatibility](docs/guide/compatibility.md),
-[output files and determinism](docs/guide/output.md), the [full help text](docs/guide/cli-help.txt), the
-[diagnostic codes](docs/guide/codes.md), the [`info` schema](docs/guide/info-schema.json),
-[limits and protection](docs/guide/limits.md),
-[using the engine as a library](docs/guide/embedding.md) and the
-[fonts and colour profiles](docs/guide/resources.md) built into the program.
-
-Changes between versions are in [CHANGELOG.md](CHANGELOG.md); the licenses of the third-party code in the program are in [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md).
+| Page | What is in it |
+|---|---|
+| [Guide](docs/guide/README.md) | Start here: the map of the documentation |
+| [What the engine does](docs/guide/features.md) | Features, item by item |
+| [Command line](docs/guide/cli.md) | Switches, devices, exit codes; the [full help text](docs/guide/cli-help.txt) |
+| [Ghostscript compatibility](docs/guide/compatibility.md) | What is checked against Ghostscript and where the engine differs |
+| [Output and determinism](docs/guide/output.md) | Output files; the same input and options give the same bytes |
+| [Diagnostic codes](docs/guide/codes.md) | Every warning and error code |
+| [`info` schema](docs/guide/info-schema.json) | The JSON of `ifpdf info` |
+| [Limits and protection](docs/guide/limits.md) | Memory and work limits against hostile input |
+| [Embedding](docs/guide/embedding.md) | Using the engine as a Rust library |
+| [Fonts and colour profiles](docs/guide/resources.md) | What is built into the program |
 
 ## Ghostscript compatibility
 
-The command line is compatible with the Ghostscript command line for PDF work, within what the engine does; [Ghostscript compatibility](docs/guide/compatibility.md) says what is checked against Ghostscript and where the engine differs.
+`ifpdf` accepts the Ghostscript command line for PDF work, within what the engine does. It is not
+a Ghostscript clone: what the engine does not do, such as PostScript input or devices other than
+PDF and raster, is refused with a clear message and exit code.
 
 Ghostscript is a trademark of Artifex Software, Inc.; ifPDF Engine is not affiliated with Artifex.
 
 ## License
 
-Apache License 2.0; see `LICENSE` and `NOTICE`. Bundled third-party code (C libraries under `crates/*/vendor/`, fonts, ICC profiles and other data) and the Rust crates built into the program keep their own licenses: see [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md).
+Apache License 2.0: see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE). Bundled third-party code
+(C libraries under `crates/*/vendor/`, fonts, ICC profiles and other data) and the Rust crates
+built into the program keep their own licenses: see
+[THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md).
 
-The logo files in `docs/brand/` are not under the Apache License 2.0: they are © 2026 Fisyuk Ilya, all rights reserved, and may be used unchanged to refer to ifPDF.
+The logo files in `docs/brand/` are not under the Apache License 2.0: they are © 2026 Fisyuk
+Ilya, all rights reserved, and may be used unchanged to refer to ifPDF.

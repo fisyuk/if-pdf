@@ -192,6 +192,22 @@ pub fn number_syntax(word: &[u8]) -> bool {
     count > 0 && dots <= 1
 }
 
+/// A number in exponent form (brief S1-95, R2): an optional sign, a mantissa `digits`, `digits.`,
+/// `digits.digits` or `.digits`, then `e` or `E`, an optional sign and at least one digit. §7.3.3
+/// forbids it in a PDF; gs reads it as its value. `5e`, `1e+`, `16#32` are not.
+pub(crate) fn exponent_syntax(word: &[u8]) -> bool {
+    let Some(split) = word.iter().position(|byte| matches!(byte, b'e' | b'E')) else {
+        return false;
+    };
+    let (mantissa, rest) = word.split_at(split);
+    let exponent = rest.get(1..).unwrap_or_default();
+    let digits = match exponent.first() {
+        Some(b'+' | b'-') => exponent.get(1..).unwrap_or_default(),
+        _ => exponent,
+    };
+    number_syntax(mantissa) && !digits.is_empty() && digits.iter().all(u8::is_ascii_digit)
+}
+
 /// The length of a literal string with parentheses; `\` escapes the next byte (§7.3.4.2).
 fn literal_length(rest: &[u8], start: usize) -> Result<usize, Error> {
     let mut depth = 0usize;
@@ -290,9 +306,21 @@ pub(crate) fn exact_real(lexeme: &[u8]) -> Option<f64> {
 }
 
 /// Name bytes after `#xx` (§7.3.5); `raw` is without the leading `/`. `#` without two hexadecimal
-/// digits is an error; `#00` is an error until measured.
+/// digits is an error; `#00` is an error (content operands and outside callers keep it; the object
+/// parser reads it by `name_nul`, brief S1-95, R4).
 pub fn name(raw: &[u8]) -> Result<Vec<u8>, Error> {
+    name_bytes(raw, false).map(|(out, _)| out)
+}
+
+/// Name bytes after `#xx` with `#00` read as the byte 0x00 (brief S1-95, R4: gs reads such a
+/// dictionary whole, case 2); the flag — the name held `#00`.
+pub(crate) fn name_nul(raw: &[u8]) -> Result<(Vec<u8>, bool), Error> {
+    name_bytes(raw, true)
+}
+
+fn name_bytes(raw: &[u8], nul: bool) -> Result<(Vec<u8>, bool), Error> {
     let mut out = Vec::with_capacity(raw.len());
+    let mut held = false;
     let mut bytes = raw.iter();
     while let Some(&byte) = bytes.next() {
         if byte != b'#' {
@@ -302,12 +330,15 @@ pub fn name(raw: &[u8]) -> Result<Vec<u8>, Error> {
         let high = bytes.next().and_then(|byte| hex_digit(*byte));
         let low = bytes.next().and_then(|byte| hex_digit(*byte));
         match (high, low) {
-            (Some(0), Some(0)) => return Err(malformed("#00 in a name")),
-            (Some(high), Some(low)) => out.push(high << 4 | low),
+            (Some(0), Some(0)) if !nul => return Err(malformed("#00 in a name")),
+            (Some(high), Some(low)) => {
+                held |= high | low == 0;
+                out.push(high << 4 | low);
+            }
             _ => return Err(malformed("invalid #xx sequence in a name")),
         }
     }
-    Ok(out)
+    Ok((out, held))
 }
 
 fn hex_digit(byte: u8) -> Option<u8> {

@@ -609,12 +609,12 @@ impl TrueTypeRules {
     }
 }
 
-/// Names of the Adobe Glyph List (`crates/ifpdf-font/fonts/agl/glyphlist.txt`, lines
+/// Names of the Adobe Glyph List (`crates/ifpdf-pdfa/data/glyphlist.txt`, lines
 /// `name;code`).
 fn agl() -> &'static HashSet<&'static str> {
     static NAMES: std::sync::OnceLock<HashSet<&'static str>> = std::sync::OnceLock::new();
     NAMES.get_or_init(|| {
-        include_str!("../../../ifpdf-font/fonts/agl/glyphlist.txt")
+        include_str!("../../data/glyphlist.txt")
             .lines()
             .filter(|line| !line.starts_with('#'))
             .filter_map(|line| line.split(';').next())

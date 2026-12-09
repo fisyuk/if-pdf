@@ -1,5 +1,5 @@
 //! Unix: `sysconf`, `statvfs` (macOS: `statfs`, since `statvfs` has 32-bit block counters there),
-//! `getrusage`.
+//! `getrusage`; Linux: the cgroup memory limit files (`cgroup.rs`).
 #![allow(unsafe_code)]
 
 use std::ffi::CString;
@@ -11,9 +11,23 @@ pub(crate) fn physical_memory() -> Option<u64> {
     let pages = unsafe { libc::sysconf(libc::_SC_PHYS_PAGES) };
     // SAFETY: the same.
     let size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
-    let pages = u64::try_from(pages).ok()?;
-    let size = u64::try_from(size).ok()?;
-    pages.checked_mul(size)
+    let physical = u64::try_from(pages)
+        .ok()
+        .zip(u64::try_from(size).ok())
+        .and_then(|(pages, size)| pages.checked_mul(size));
+    #[cfg(target_os = "linux")]
+    {
+        let read = |path: &Path| std::fs::read_to_string(path).ok();
+        let cgroup = read(Path::new("/proc/self/cgroup"));
+        let mountinfo = read(Path::new("/proc/self/mountinfo"));
+        let limit = cgroup
+            .zip(mountinfo)
+            .and_then(|(cgroup, mountinfo)| crate::cgroup::memory_limit(&cgroup, &mountinfo, read));
+        if let Some(limit) = limit {
+            return Some(physical.map_or(limit, |physical| physical.min(limit)));
+        }
+    }
+    physical
 }
 
 fn c_path(path: &Path) -> Option<CString> {

@@ -19,7 +19,7 @@
 //!    the map: a prefixed name is also by flags. No descriptor means flags 0.
 
 /// The map text: the same table as in `ifpdf-font` and `gsref` (`include_str!`).
-const FONTMAP: &str = include_str!("../../ifpdf-font/fonts/fontmap.txt");
+const FONTMAP: &str = include_str!("../data/fontmap.txt");
 
 /// FixedPitch, Serif, Italic, ForceBold (ISO 32000-1 Table 123).
 const FIXED_PITCH: i64 = 1;

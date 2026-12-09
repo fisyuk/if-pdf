@@ -2432,6 +2432,14 @@ pub fn o1() -> Vec<Case> {
             G,
         )
         .note("pdf.gs_repair", "operand not parsed", 4, Some(b"9999")),
+        // S1-95, R4: the object parser reads `#00`, a content operand keeps its class.
+        Case::new(
+            "nul_name",
+            t,
+            p(&cat(&[b"1 0 0 0 k /A#00B 10 20 20 re f\n", M])),
+            G,
+        )
+        .note("pdf.gs_repair", "operand not parsed: #00 in a name", 4, Some(b"/A#00B")),
         Case::new(
             "singular_cm",
             t,

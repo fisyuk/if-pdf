@@ -832,6 +832,100 @@ const WINDOW_PER_THREAD: usize = 2;
 /// raw row bytes first reach this size (S1-87 K5).
 const CHUNK_BYTES: usize = 1 << 20;
 
+/// The smallest growth of an encoded strip buffer (`Capped` in `buf.rs`): 64 KiB.
+const STRIP_STEP: u64 = 64 * 1024;
+
+/// The tables of one LZW encoder (`Lzw::new` in `lzw.rs`): 8,192 slots of 8 bytes and 256 × 4,096
+/// run codes of 2 bytes.
+const LZW_BYTES: u64 = 8_192 * 8 + 256 * 4_096 * 2;
+
+/// The capacity of an encoded strip buffer after `len` bytes pushed in parts of at most `push`
+/// bytes: it starts at [`STRIP_STEP`] (or the first part) and grows to the larger of twice its
+/// capacity and its capacity plus a part (`Capped::room`).
+fn strip_capacity(len: u64, push: u64) -> u64 {
+    let mut capacity = STRIP_STEP.max(push.min(len));
+    while capacity < len {
+        capacity = capacity
+            .saturating_mul(2)
+            .max(capacity.saturating_add(push));
+    }
+    capacity
+}
+
+impl<W: Write + Seek + 'static> PageWriter<W> {
+    /// The most memory, bytes, a page writer holds beside the rows given to
+    /// [`PageWriter::rows`], bounded from its code (S1-94, decision 4); it does not depend on how
+    /// the rows are split into calls. `files` — the format and the row bytes (width × samples ×
+    /// sample bytes) of each file, `height` — the page rows, `threads` — as for the writer.
+    ///
+    /// - TIFF: the window of `2 × (threads + 1)` chunks of encoded strips (`WINDOW_PER_THREAD`),
+    ///   a chunk at most ⌈`CHUNK_BYTES` / the smallest whole strip⌉ strips and a short last strip
+    ///   per file, the window at most the strips of the page; a strip encoded at most as the worst size of [`crate::worst_size`] (LZW:
+    ///   ⌈3 × raw / 2⌉ + 4) in a buffer by `strip_capacity`; an LZW encoder per thread
+    ///   (`LZW_BYTES`); the rows of an unfinished strip (under one strip, doubled by the growth
+    ///   of their buffer); the strip offsets and byte counts (two `u64` per strip with growth and
+    ///   their copies at the end).
+    /// - PSD: the rows held until `PSD_FLUSH_BYTES` and one more row, doubled by growth.
+    /// - Every format: a row buffer per thread and one for the unfinished strips, doubled by growth.
+    ///   The own state of the PNG and JPEG encoders is not counted.
+    pub fn reserve(files: &[(FileFormat, u64)], height: u32, threads: usize) -> u64 {
+        let threads = threads.max(1) as u64;
+        let push = files.iter().map(|&(_, row)| row).max().unwrap_or(0);
+        let (mut tiff, mut lzw, mut smallest, mut largest) = (0u64, false, u64::MAX, 0u64);
+        let (mut held, mut page_strips) = (0u64, 0u64);
+        for &(format, row) in files {
+            match format {
+                FileFormat::Tiff(compression) => {
+                    let rps = u64::from(crate::size::rows_per_strip(row, height));
+                    let strip = rps.saturating_mul(row);
+                    let strips = u64::from(height).div_ceil(rps.max(1));
+                    tiff += 1;
+                    lzw |= compression == TiffCompression::Lzw;
+                    smallest = smallest.min(strip.max(1));
+                    largest = largest.max(strip);
+                    page_strips = page_strips.saturating_add(strips);
+                    held = held
+                        .saturating_add(strip.saturating_mul(2))
+                        .saturating_add(strips.saturating_mul(48));
+                }
+                FileFormat::Psd => {
+                    let flush = crate::psd::PSD_FLUSH_BYTES as u64;
+                    held = held.saturating_add(flush.saturating_add(row).saturating_mul(2));
+                }
+                FileFormat::Png | FileFormat::Jpeg { .. } | FileFormat::Pam => {}
+            }
+        }
+        let window = if tiff == 0 {
+            0
+        } else {
+            let chunks = (WINDOW_PER_THREAD as u64)
+                .saturating_mul(threads)
+                .saturating_add(WINDOW_PER_THREAD as u64);
+            let strips = chunks
+                .saturating_mul((CHUNK_BYTES as u64).div_ceil(smallest))
+                .saturating_add(tiff)
+                .min(page_strips);
+            let worst = if lzw {
+                largest.saturating_mul(3).div_ceil(2).saturating_add(4)
+            } else {
+                largest
+            };
+            let strip =
+                strip_capacity(worst, push).saturating_add(std::mem::size_of::<Vec<u8>>() as u64);
+            let encoders = if lzw {
+                threads.saturating_mul(LZW_BYTES)
+            } else {
+                0
+            };
+            strips.saturating_mul(strip).saturating_add(encoders)
+        };
+        let rows = threads
+            .saturating_add(1)
+            .saturating_mul(push.saturating_mul(2));
+        window.saturating_add(held).saturating_add(rows)
+    }
+}
+
 /// Chunk edges over strip tasks of raw row bytes `raw`: a chunk ends at the first strip
 /// that brings its raw bytes to `chunk`; the last chunk may be shorter. Chunk `c` is the
 /// tasks `[edges[c], edges[c + 1])`; no tasks give the single edge 0.

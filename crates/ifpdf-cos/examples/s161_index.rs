@@ -1,8 +1,8 @@
 //! Index and open warnings for a list of files (brief S1-61, P1, step 9; M6).
 //!
 //! Run: `cargo run --release -p ifpdf-cos --example s161_index -- <set> <list> [--time]`. Set:
-//! `off` — `Repair::off()`, `gs` — `Repair::gs()`, `safe` — `gs()` without the kinds with 'yes' in
-//! the 'Choice' column. The list is lines 'path' or 'path<TAB>label'; the label is written instead
+//! `off` — `Repair::off()`, `gs` — `Repair::gs()`, `safe` — the default kinds
+//! (`RepairKind::by_default`, brief S1-95, R1). The list is lines 'path' or 'path<TAB>label'; the label is written instead
 //! of the path. One JSON line per file on stdout in list order: `{"file":…,"result":"ok"|error
 //! code|"io"|"panic","index":SHA-256,"warnings":{code:count}}`; a refusal has `"message"` (the
 //! error text), `"object"`, `"offset"` instead of `index` and `warnings`. `index` is the SHA-256 of
@@ -28,7 +28,7 @@ fn main() {
     let repair = match rest.first().map(|set| set.as_str()) {
         Some("off") => Repair::off(),
         Some("gs") => Repair::gs(),
-        Some("safe") => Repair::only(Repair::gs().kinds().filter(|kind| !kind.choice())),
+        Some("safe") => Repair::only(Repair::gs().kinds().filter(|kind| kind.by_default())),
         _ => usage(),
     };
     let Some(list) = rest.get(1) else { usage() };

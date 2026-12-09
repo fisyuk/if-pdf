@@ -3,15 +3,24 @@ name = "ifpdf-text-paths"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-publish.workspace = true
+publish = true
 license.workspace = true
 description = "Text to curves: text shows become glyph outline forms, fonts are released"
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+readme = false
+include = [
+    "/src/**/*.rs",
+    "/LICENSE",
+    "/NOTICE",
+]
 
 [dependencies]
-ifpdf-content = { path = "../ifpdf-content" }
-ifpdf-cos = { path = "../ifpdf-cos" }
-ifpdf-font = { path = "../ifpdf-font" }
-ifpdf-model = { path = "../ifpdf-model" }
+ifpdf-content = { workspace = true }
+ifpdf-cos = { workspace = true }
+ifpdf-font = { workspace = true }
+ifpdf-model = { workspace = true }
 
 [dev-dependencies]
 gsref = { path = "../gsref" }

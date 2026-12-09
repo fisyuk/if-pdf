@@ -1748,12 +1748,13 @@ pub const OWN_ROWS: &[Row] = &[
 ];
 
 /// The meaning of `--repair` (S1-61 P4): the help and the class.
-pub const REPAIR_HINT: &str =
-    "also repair the kinds where gs picks one of several candidates (gs mode and info)";
+pub const REPAIR_HINT: &str = "also repair the kinds where gs picks one of several candidates, \
+     unreadable bodies at a correct entry and object streams with an unknown filter (gs mode and info)";
 
 /// The meaning of `--memory=<size>` (S1-75 P3, R1): the help and the class.
 pub const MEMORY_HINT: &str = "memory limit of page rendering (4GiB, 512MiB); \
-     by default 3/4 of physical memory; output does not depend on it";
+     by default 3/4 of physical memory, or of the cgroup memory limit on Linux when it is lower; \
+     output does not depend on it";
 
 /// The decision about a key.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

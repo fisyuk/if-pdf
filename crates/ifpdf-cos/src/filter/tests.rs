@@ -172,10 +172,14 @@ fn flate_defects_follow_the_table() {
     let (out, warnings) = flate(packed.get(..packed.len() / 2).unwrap()).unwrap();
     assert!(!out.is_empty() && data.starts_with(&out), "{}", out.len());
     assert_eq!(warnings, ["pdf.flate_truncated"]);
-    assert_eq!(
-        flate(b"").unwrap(),
-        (Vec::new(), vec!["pdf.flate_truncated"])
-    );
+    // Shorter than the 2-byte header: empty, like no data (brief S1-95, U7).
+    for short in [&b""[..], b"\r"] {
+        assert_eq!(
+            flate(short).unwrap(),
+            (Vec::new(), vec!["pdf.flate_truncated"]),
+            "{short:?}"
+        );
+    }
 
     // The sum is missing or incomplete: the whole output and `pdf.flate_checksum`.
     for cut in [0, 1, 3] {

@@ -3,9 +3,37 @@ name = "ifpdf-font"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-publish.workspace = true
-license.workspace = true
-description = "PDF fonts by the Ghostscript rules: the program and map of non-embedded ones, glyph choice, widths, glyph by FAPI, caches"
+publish = true
+license = "Apache-2.0 AND OFL-1.1 AND Bitstream-Vera AND LicenseRef-Arev-Fonts AND APAFML AND BSD-3-Clause"
+description = "PDF fonts: the programs and map of non-embedded fonts, glyph choice, widths, glyphs through FreeType, caches"
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+readme = false
+include = [
+    "/src/**/*.rs",
+    "/LICENSE",
+    "/NOTICE",
+    "/fonts/agl/glyphlist.txt",
+    "/fonts/agl/LICENSE.md",
+    "/fonts/agl/SHA256SUMS",
+    "/fonts/agl/UPSTREAM",
+    "/fonts/cjk/PDFECJKSans-Regular.ttf.br",
+    "/fonts/cjk/gs-cid2unicode.txt",
+    "/fonts/cjk/LICENSE",
+    "/fonts/cjk/SHA256SUMS",
+    "/fonts/cjk/UPSTREAM",
+    "/fonts/liberation-2.1.5/*.ttf",
+    "/fonts/liberation-2.1.5/LICENSE",
+    "/fonts/liberation-2.1.5/SHA256SUMS",
+    "/fonts/liberation-2.1.5/UPSTREAM",
+    "/fonts/symbol/PDFESymbol-Regular.pfa",
+    "/fonts/symbol/PDFEDingbats-Regular.pfa",
+    "/fonts/symbol/LICENSE",
+    "/fonts/symbol/MustRead.html",
+    "/fonts/symbol/SHA256SUMS",
+    "/fonts/symbol/UPSTREAM",
+]
 
 [dependencies]
 # Decompression of the CJK substitution font (brief S1-41, R9, R11); BSD-3/MIT, already in Cargo.lock.
@@ -14,9 +42,9 @@ brotli-decompressor = "5.0.3"
 # MIT/Apache-2.0, already in Cargo.lock.
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 libm = "0.2.16"
-ifpdf-content = { path = "../ifpdf-content" }
-ifpdf-freetype = { path = "../ifpdf-freetype" }
-ifpdf-model = { path = "../ifpdf-model" }
+ifpdf-content = { workspace = true }
+ifpdf-freetype = { workspace = true }
+ifpdf-model = { workspace = true }
 sha2 = "0.11"
 subsetter = { version = "=0.2.6", default-features = false }
 

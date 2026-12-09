@@ -6,7 +6,7 @@ use std::sync::Arc;
 use ifpdf_model::{Category, Error, Name, Object, Value};
 
 use crate::census::Feature;
-use crate::color::{ColorSpace, Derived, Src, cmyk_process_space};
+use crate::color::{ColorSpace, Derived, Src, cmyk_process_space, ink_name};
 use crate::font::Refusal;
 use crate::read::{Reads, number, resolve};
 use crate::run::{Level, Run};
@@ -214,6 +214,10 @@ pub(crate) fn parse(
             let Some(name) = item(reads, 1)?.and_then(|name| name.name()) else {
                 return Ok(Err("Separation colourant name is not a name".into()));
             };
+            let name = match colorant(&name) {
+                Ok(name) => name,
+                Err(refusal) => return Ok(Err(refusal)),
+            };
             let (alternate, tint) = match alternate_and_tint(reads, &node, 2, depth)? {
                 Ok(found) => found,
                 Err(refusal) => return Ok(Err(refusal)),
@@ -235,7 +239,10 @@ pub(crate) fn parse(
             let mut list = Vec::with_capacity(count);
             for index in 0..count {
                 match names.item(reads, index)?.and_then(|name| name.name()) {
-                    Some(name) => list.push(name),
+                    Some(name) => match colorant(&name) {
+                        Ok(name) => list.push(name),
+                        Err(refusal) => return Ok(Err(refusal)),
+                    },
                     None => return Ok(Err("DeviceN colourant name is not a name".into())),
                 }
             }
@@ -268,6 +275,22 @@ pub(crate) fn parse(
         }
     };
     Ok(Ok(space))
+}
+
+/// The ink of a Separation or DeviceN colourant name ([`ink_name`]), or a refusal when the cut at
+/// byte 0 turns the name into the special `All` or `None`: gs draws `/All#00X` on a spot plate
+/// `All` and `/None#00X` through the alternate (measure s195_p02 of S1-95), which the special
+/// names do not do, so the engine does not draw them as `All` or `None` either.
+fn colorant(name: &Name) -> Result<Name, Refusal> {
+    let ink = ink_name(name);
+    let cut = ink.as_bytes().len() != name.as_bytes().len();
+    match ink.as_bytes() {
+        b"All" | b"None" if cut => Err(format!(
+            "colourant name with byte 0 reads as the special name {}",
+            String::from_utf8_lossy(ink.as_bytes())
+        )),
+        _ => Ok(ink),
+    }
 }
 
 #[allow(clippy::type_complexity)]
@@ -327,7 +350,7 @@ fn attributes(
         .is_some_and(|name| name.as_bytes() == b"NChannel");
     let colorants = match get(reads, node, b"Colorants")? {
         Some(found) => match found.object() {
-            Some(Object::Dict(dict)) => dict.iter().map(|(name, _)| name.clone()).collect(),
+            Some(Object::Dict(dict)) => dict.iter().map(|(name, _)| ink_name(name)).collect(),
             _ => Vec::new(),
         },
         None => Vec::new(),
@@ -355,7 +378,7 @@ fn attributes(
         if let Some(components) = get(reads, &found, b"Components")? {
             for index in 0..components.len() {
                 if let Some(name) = components.item(reads, index)?.and_then(|name| name.name()) {
-                    process.push(name);
+                    process.push(ink_name(&name));
                 }
             }
         }

@@ -11,9 +11,10 @@
 //!
 //! Sources of the calls: Unix — `sysconf(_SC_PHYS_PAGES)`, `sysconf(_SC_PAGESIZE)`,
 //! `statvfs`/`statfs` (`f_bavail` — available to an unprivileged user), `getrusage` (`ru_maxrss`:
-//! Linux — KiB, macOS — bytes; man getrusage of both systems); Windows — `GlobalMemoryStatusEx`,
-//! `GetDiskFreeSpaceExW`, `GetProcessMemoryInfo` (`PeakWorkingSetSize`), the Win32 API
-//! documentation.
+//! Linux — KiB, macOS — bytes; man getrusage of both systems); Linux also `/proc/self/cgroup`,
+//! `/proc/self/mountinfo` and the cgroup memory limit files (the sources are in `cgroup.rs`);
+//! Windows — `GlobalMemoryStatusEx`, `GetDiskFreeSpaceExW`, `GetProcessMemoryInfo`
+//! (`PeakWorkingSetSize`), the Win32 API documentation.
 #![cfg_attr(
     not(test),
     deny(
@@ -29,6 +30,8 @@
 
 use std::path::Path;
 
+#[cfg(any(target_os = "linux", test))]
+mod cgroup;
 mod name;
 mod output;
 mod resources;
@@ -46,7 +49,9 @@ pub use name::{NAME_MAX_BYTES, check_output_name};
 pub use output::{CommitError, Error, HostFile, MemorySink, OutputSink, SinkKind, commit_all};
 pub use resources::{LIBRARY_MEMORY, MACHINE_SHARE, MAX_THREADS, Resources};
 
-/// Physical memory of the machine, in bytes.
+/// Physical memory of the machine, in bytes; on Linux the least of it and the memory limit of the
+/// process's cgroup (brief S1-94, decision 6), so that a container's limit is not taken for the
+/// host's memory.
 pub fn physical_memory() -> Option<u64> {
     #[cfg(any(unix, windows))]
     {

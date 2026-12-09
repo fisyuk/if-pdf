@@ -3,17 +3,26 @@ name = "ifpdf-downsample"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-publish.workspace = true
+publish = true
 license.workspace = true
-description = "Downsampling and recompression of document images: one result per object, written in place (S1-56)"
+description = "Downsampling and recompression of document images: one result per object, written in place"
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+readme = false
+include = [
+    "/src/**/*.rs",
+    "/LICENSE",
+    "/NOTICE",
+]
 
 [dependencies]
-ifpdf-color = { path = "../ifpdf-color" }
-ifpdf-content = { path = "../ifpdf-content" }
-ifpdf-cos = { path = "../ifpdf-cos" }
-ifpdf-image = { path = "../ifpdf-image" }
-ifpdf-jpeg = { path = "../ifpdf-jpeg" }
-ifpdf-model = { path = "../ifpdf-model" }
+ifpdf-color = { workspace = true }
+ifpdf-content = { workspace = true }
+ifpdf-cos = { workspace = true }
+ifpdf-image = { workspace = true }
+ifpdf-jpeg = { workspace = true }
+ifpdf-model = { workspace = true }
 
 [dev-dependencies]
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }

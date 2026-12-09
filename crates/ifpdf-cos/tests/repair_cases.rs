@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use ifpdf_cos::testing::broken::{cases, inks};
-use ifpdf_cos::{Bytes, Error, ErrorKind, File, Limits, Repair, SaveOptions, Store};
+use ifpdf_cos::{Bytes, Error, ErrorKind, File, Limits, Repair, RepairKind, SaveOptions, Store};
 
 const X: &str = "pdf.repair_xref";
 const D: &str = "pdf.repair_duplicate";
@@ -22,6 +22,7 @@ const G: &str = "pdf.repair_generation";
 const L: &str = "pdf.repair_length";
 const TR: &str = "pdf.repair_truncated";
 const EO: &str = "pdf.repair_endobj";
+const BO: &str = "pdf.repair_body";
 
 /// Two pages of the reference file.
 const P: &[&str] = &["C+Y", "M"];
@@ -161,7 +162,12 @@ fn table() -> Vec<Row> {
             read(1, &[], &["C+Y", "ошибка"]),
             PK,
         ),
-        ("unterm_string", None, None, &["C+Y"]),
+        (
+            "unterm_string",
+            None,
+            read(1, &[BO], &["C+Y", "нечитаемо"]),
+            &["C+Y"],
+        ),
         ("xs_ok", Some(P), read(1, &[], P), P),
         ("xs_bad_flate", None, read(1, &[X], P), P),
         ("xs_startxref_bad", None, None, NONE),
@@ -432,7 +438,7 @@ const DIFFERS: &[(&str, &str)] = &[
     ),
     (
         "unterm_string",
-        "excluded in (a): unclosed string — refusal on open",
+        "S1-95, R5: page 2 is an unreadable body at a correct entry (`body`), a page error by S1-61 R11; gs measured one page",
     ),
     ("kids_cycle", "(b): the tree validates the model (R9, P2)"),
     ("page_no_type", "R9: the tree validates the model (P2)"),
@@ -501,7 +507,7 @@ fn cases_read_like_gs() {
     assert_eq!(built.len(), rows.len(), "cases and table rows");
     assert_eq!(rows.len(), 80 - 3 + 58 + 18);
     let differs = DIFFERS.iter().copied().collect::<BTreeMap<_, _>>();
-    let no_choice = Repair::only(Repair::gs().kinds().filter(|kind| !kind.choice()));
+    let no_choice = Repair::only(Repair::gs().kinds().filter(|kind| kind.by_default()));
     let mut wrong = Vec::new();
     for (name, off, gs, measured) in rows {
         let Some(bytes) = built.get(name) else {
@@ -539,19 +545,26 @@ fn cases_read_like_gs() {
         if let (Ok(file), Some((_, codes, _))) = (&opened, gs) {
             assert_eq!(file.repaired(), !codes.is_empty(), "{name}: repaired()");
         }
-        // gs() without the 'Choice' kinds: a choice kind is needed — a refusal with its name,
-        // otherwise the same.
+        // The default set (S1-95, R1): a 'Choice' kind is needed — a refusal with its name; `body`
+        // or `objstm` — the refusal of off(); otherwise the same.
         let needs = gs
             .into_iter()
             .flat_map(|(_, codes, _)| codes.iter())
             .find_map(|code| {
                 Repair::gs()
                     .kinds()
-                    .find(|kind| kind.choice() && kind.code() == *code)
+                    .find(|kind| !kind.by_default() && kind.code() == *code)
             });
         let safe = open(bytes, no_choice);
+        let refusal = |error: &Error, kind: RepairKind| {
+            if kind.choice() {
+                error.message.contains(kind.name())
+            } else {
+                open(bytes, Repair::off()).err().as_ref() == Some(error)
+            }
+        };
         match (needs, &safe) {
-            (Some(kind), Err(error)) if error.message.contains(kind.name()) => {}
+            (Some(kind), Err(error)) if refusal(error, kind) => {}
             (None, Ok(file)) => {
                 let same = Some((file.root().num, repair_codes(file), inks(file))) == want;
                 if !same {
@@ -611,7 +624,7 @@ fn volume_cases_read_like_gs() {
             Ok(read(1, &[X, CAT], P)),
         ),
     ];
-    let no_choice = Repair::only(Repair::gs().kinds().filter(|kind| !kind.choice()));
+    let no_choice = Repair::only(Repair::gs().kinds().filter(|kind| kind.by_default()));
     for (name, bytes, want) in rows {
         let off = open(&bytes, Repair::off()).map(|_| ());
         assert_eq!(
@@ -692,6 +705,9 @@ fn saved(bytes: &[u8]) -> String {
 /// different processes: a dependence of the order on the hash gives different lines. The cases are
 /// all from (a), (a′), `tt_*` and the volume ones. The SHA of the saved bytes is P2 (the write of
 /// the repaired file is there).
+/// The S1-95 builders pushed by [`cases_are_deterministic_across_processes`].
+const EXTRA: usize = 8;
+
 #[test]
 fn cases_are_deterministic_across_processes() {
     if std::env::var_os(CHILD).is_some() {
@@ -699,6 +715,19 @@ fn cases_are_deterministic_across_processes() {
         built.push(("big_noxref_50k", cases::big_noxref(50_000)));
         built.push(("big_noxref_200k", cases::big_noxref(200_000)));
         built.push(("many_dup_100k", cases::many_dup(100_000)));
+        // S1-95: the builders of the new kinds (U2, U5, U6); `EXTRA` counts them.
+        built.push(("exp_bbox", cases::exp_bbox()));
+        built.push(("body_gt", cases::body_gt()));
+        built.push(("body_unterm", cases::body_unterm()));
+        for (name, objstm, xref) in [
+            ("objstm_xxx", "XXXDecode", "FlateDecode"),
+            ("objstm_lzw", "LZWDecode", "FlateDecode"),
+            ("xrefstm_xxx", "FlateDecode", "XXXDecode"),
+            ("xrefstm_lzw", "FlateDecode", "LZWDecode"),
+            ("both_xxx", "XXXDecode", "XXXDecode"),
+        ] {
+            built.push((name, cases::objstm_filter(objstm, xref)));
+        }
         for (name, bytes) in built {
             for (set, repair) in [("off", Repair::off()), ("gs", Repair::gs())] {
                 println!("{MARK}\t{name}\t{set}\t{}", digest(&bytes, repair));
@@ -732,7 +761,7 @@ fn cases_are_deterministic_across_processes() {
     let (first, second) = (child(), child());
     assert_eq!(
         first.len(),
-        (cases::all().len() + 3) * 2 + cases::all().len(),
+        (cases::all().len() + 3 + EXTRA) * 2 + cases::all().len(),
         "child lines"
     );
     let differ = first

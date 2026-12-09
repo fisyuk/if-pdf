@@ -51,7 +51,8 @@ pub(crate) fn parse(doc: &Document, src: &Src) -> Result<Attributes, &'static st
                 .key(name.as_bytes())
                 .and_then(|v| resolved(doc, v))
                 .ok_or("DeviceN /Colorants entry not readable")?;
-            out.colorants.push(separation(doc, &entry, name)?);
+            out.colorants
+                .push(separation(doc, &entry, ifpdf_content::ink_name(&name))?);
         }
     }
     if let Some(process) = value.key(b"Process").and_then(|v| resolved(doc, v)) {

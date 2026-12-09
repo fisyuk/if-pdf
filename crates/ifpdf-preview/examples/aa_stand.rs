@@ -36,7 +36,7 @@ const FULL: u16 = 32760;
 
 /// The reference recipe of the preview: the set's profiles and the engine's map of non-embedded
 /// fonts for all devices — `png16m` has none by default (Hayro base, S1-13), and the preview draws
-/// non-embedded fonts by it (`crates/ifpdf-font/fonts/fontmap.txt`).
+/// non-embedded fonts by it (`crates/ifpdf-content/data/fontmap.txt`).
 fn recipe(device: gsref::Device, dpi: u32) -> gsref::Recipe {
     let mut r = gsref::Recipe::new(device, dpi);
     r.profiles = Some(Set::Gsref.recipe());

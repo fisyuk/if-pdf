@@ -1,5 +1,5 @@
-//! Font map in the recipe (brief S1-18, R13): the same table `crates/ifpdf-font/fonts/fontmap.txt`
-//! as the engine's, and the same Liberation 2.1.5 TTF.
+//! Font map in the recipe (brief S1-18, R13): the same table
+//! `crates/ifpdf-content/data/fontmap.txt` as the engine's, and the same Liberation 2.1.5 TTF.
 //!
 //! Each TTF of the map lies in the reference cache as `fonts/<sha256>.ttf`; the sum is checked
 //! before each gs run. The map in Fontmap syntax (`/Name (path) ;`) points to these copies, not
@@ -30,7 +30,7 @@ use std::sync::{Arc, OnceLock};
 use crate::{Error, hex, sha256};
 
 /// Text of the engine's map: lines 'name file', `#` is a comment.
-pub const FONTMAP: &str = include_str!("../../ifpdf-font/fonts/fontmap.txt");
+pub const FONTMAP: &str = include_str!("../../ifpdf-content/data/fontmap.txt");
 
 macro_rules! file {
     ($name:literal) => {

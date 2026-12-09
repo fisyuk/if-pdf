@@ -8,6 +8,7 @@ use std::sync::Arc;
 use crate::bytes::Slice;
 use crate::error::{Error, Limits, Warning, limit, malformed, quote};
 use crate::lexer::{self, Lexer, Token, TokenKind};
+use crate::repair::RepairKind;
 
 /// The number and generation of an indirect object.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
@@ -407,6 +408,7 @@ pub fn operand(
     limits: &Limits,
 ) -> Result<(Object, Vec<Warning>), Error> {
     let mut values = Values::new(lexer.clone(), None, limits, |at| at);
+    values.content = true;
     let result = values.token_value(token, 0);
     *lexer = values.lexer;
     result.map(|object| (object, values.warnings))
@@ -435,6 +437,14 @@ pub(crate) struct Values<'a, F: Fn(usize) -> usize> {
     /// summary warning; `summary` is its place in `warnings`.
     duplicates: usize,
     summary: Option<usize>,
+    /// A content operand ([`operand`]): `#00` in a name and a reference out of range stay errors
+    /// (brief S1-95, R3, R4: content keeps its class).
+    content: bool,
+    /// The set holds `RepairKind::Number`: a word in exponent form is a real (brief S1-95, R2).
+    numbers: bool,
+    /// The codes already warned in this value: `pdf.name_nul`, `pdf.reference_range` — once per
+    /// parsed object (brief S1-95, R3, R4).
+    warned: BTreeSet<&'static str>,
 }
 
 /// The greatest number of `pdf.duplicate_key` warnings about a repeated key in one value; beyond it
@@ -454,7 +464,70 @@ impl<'a, F: Fn(usize) -> usize> Values<'a, F> {
             items_left: limits.value_items,
             duplicates: 0,
             summary: None,
+            content: false,
+            numbers: false,
+            warned: BTreeSet::new(),
         }
+    }
+
+    /// Read words in exponent form as reals (the set holds `RepairKind::Number`).
+    pub(crate) fn numbers(mut self, on: bool) -> Self {
+        self.numbers = on;
+        self
+    }
+
+    /// A word in exponent form with `RepairKind::Number`: the real of its decimal value rounded once
+    /// to `f64`, `pdf.repair_number` once per value (brief S1-95, R2); `None` — not such a word.
+    fn exponent(&mut self, bytes: &[u8], at: usize) -> Option<Result<Object, Error>> {
+        if !self.numbers || self.content || !lexer::exponent_syntax(bytes) {
+            return None;
+        }
+        let value = std::str::from_utf8(bytes)
+            .ok()
+            .and_then(|text| text.parse::<f64>().ok())
+            .filter(|value| value.is_finite());
+        let Some(real) = value.and_then(|value| Real::new(value).ok()) else {
+            return Some(Err(self.fail(malformed("real number out of range"), at)));
+        };
+        self.once(
+            RepairKind::Number.code(),
+            format!(
+                "number in exponent form '{}': read as {} (§7.3.3)",
+                quote(bytes),
+                quote(real.lexeme())
+            ),
+            at,
+        );
+        Some(Ok(Object::Real(real)))
+    }
+
+    /// A warning with the code `code` once per parsed value.
+    fn once(&mut self, code: &'static str, text: String, at: usize) {
+        if self.warned.insert(code) {
+            self.warnings
+                .push(Warning::new(code, text).at(self.object, (self.locate)(at)));
+        }
+    }
+
+    /// Name bytes of the token `bytes` (with the leading `/`): in an object `#00` is the byte 0x00
+    /// with `pdf.name_nul` (brief S1-95, R4, case 2); in content an error as before.
+    fn name(&mut self, bytes: &[u8], at: usize) -> Result<Vec<u8>, Error> {
+        let raw = bytes.get(1..).unwrap_or_default();
+        if self.content {
+            return lexer::name(raw).map_err(|error| self.fail(error, at));
+        }
+        let (name, nul) = lexer::name_nul(raw).map_err(|error| self.fail(error, at))?;
+        if nul {
+            self.once(
+                "pdf.name_nul",
+                format!(
+                    "#00 in the name /{}: read as the byte 0x00 (§7.3.5)",
+                    quote(raw)
+                ),
+                at,
+            );
+        }
+        Ok(name)
     }
 
     /// A repeat of the key `key` in a dictionary at position `at`.
@@ -560,7 +633,7 @@ impl<'a, F: Fn(usize) -> usize> Values<'a, F> {
         match token.kind {
             TokenKind::Number if token.is_integer(self.lexer.source()) => {
                 if let Some(reference) = self.reference(&token)? {
-                    return Ok(Object::Ref(reference));
+                    return Ok(reference);
                 }
                 lexer::integer(bytes)
                     .map(Object::Int)
@@ -574,9 +647,9 @@ impl<'a, F: Fn(usize) -> usize> Values<'a, F> {
                     })
                 })
                 .map_err(fail),
-            TokenKind::Name => lexer::name(bytes.get(1..).unwrap_or_default())
-                .map(|name| Object::Name(Name::new(name)))
-                .map_err(fail),
+            TokenKind::Name => self
+                .name(bytes, at)
+                .map(|name| Object::Name(Name::new(name))),
             TokenKind::LiteralString => {
                 let raw = bytes
                     .get(1..bytes.len().saturating_sub(1))
@@ -609,10 +682,12 @@ impl<'a, F: Fn(usize) -> usize> Values<'a, F> {
                 b"true" => Ok(Object::Bool(true)),
                 b"false" => Ok(Object::Bool(false)),
                 b"null" => Ok(Object::Null),
-                _ => Err(self.fail(
-                    malformed(format!("unknown word '{}' in the value", quote(bytes))),
-                    at,
-                )),
+                _ => self.exponent(bytes, at).unwrap_or_else(|| {
+                    Err(self.fail(
+                        malformed(format!("unknown word '{}' in the value", quote(bytes))),
+                        at,
+                    ))
+                }),
             },
             TokenKind::BraceOpen | TokenKind::BraceClose => {
                 Err(self.fail(malformed("curly brace in the value"), at))
@@ -643,7 +718,10 @@ impl<'a, F: Fn(usize) -> usize> Values<'a, F> {
     }
 
     /// A reference `N G R`: N from 0 to `u32::MAX`, G from 0 to 65 535. `0 0 R` is a reference.
-    fn reference(&mut self, first: &Token) -> Result<Option<ObjId>, Error> {
+    /// Unsigned N and G out of these ranges (N beyond `i64` too) in an object: a reference to an
+    /// undefined object, `null` with `pdf.reference_range` (§7.3.10; brief S1-95, R3); the number is
+    /// never truncated into range. A signed N or G and any such reference in content: an error.
+    fn reference(&mut self, first: &Token) -> Result<Option<Object>, Error> {
         let source = self.lexer.source();
         let mut ahead = self.lexer.clone();
         let Some(second) = ahead.next().ok().flatten() else {
@@ -670,7 +748,22 @@ impl<'a, F: Fn(usize) -> usize> Values<'a, F> {
             .flatten()
             .and_then(|value| u16::try_from(value).ok());
         match (number, generation) {
-            (Some(number), Some(generation)) => Ok(Some(ObjId::new(number, generation))),
+            (Some(number), Some(generation)) => {
+                Ok(Some(Object::Ref(ObjId::new(number, generation))))
+            }
+            _ if !self.content && first.is_unsigned(source) && second.is_unsigned(source) => {
+                self.once(
+                    "pdf.reference_range",
+                    format!(
+                        "reference {} {} R is outside the object number or generation range: \
+                         null (§7.3.10)",
+                        quote(first.bytes(source)),
+                        quote(second.bytes(source))
+                    ),
+                    first.span.start,
+                );
+                Ok(Some(Object::Null))
+            }
             _ => Err(self.fail(malformed("invalid reference N G R"), first.span.start)),
         }
     }
@@ -691,8 +784,7 @@ impl<'a, F: Fn(usize) -> usize> Values<'a, F> {
             if token.kind != TokenKind::Name {
                 return Err(self.fail(malformed("dictionary key is not a name"), at));
             }
-            let key = lexer::name(self.bytes(&token).get(1..).unwrap_or_default())
-                .map_err(|error| self.fail(error, at))?;
+            let key = self.name(self.bytes(&token), at)?;
             let value_token = self.next_token()?;
             if value_token.kind == TokenKind::DictClose {
                 return Err(self.fail(malformed("dictionary key has no value"), at));

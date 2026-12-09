@@ -3,9 +3,18 @@ name = "ifpdf-draw"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-publish.workspace = true
+publish = true
 license.workspace = true
 description = "PDF creation for print: new document, canvas, inks, overprint and transparency, layers, forms, fonts, images"
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+readme = false
+include = [
+    "/src/**/*.rs",
+    "/LICENSE",
+    "/NOTICE",
+]
 
 [features]
 # Builds the probe-only test files below (S1-81-P5, audit B9).
@@ -14,11 +23,11 @@ probes = []
 testing = []
 
 [dependencies]
-ifpdf-cos = { path = "../ifpdf-cos" }
-ifpdf-model = { path = "../ifpdf-model" }
-ifpdf-freetype = { path = "../ifpdf-freetype" }
-ifpdf-jpeg = { path = "../ifpdf-jpeg" }
-ifpdf-icc = { path = "../ifpdf-icc" }
+ifpdf-cos = { workspace = true }
+ifpdf-model = { workspace = true }
+ifpdf-freetype = { workspace = true }
+ifpdf-jpeg = { workspace = true }
+ifpdf-icc = { workspace = true }
 subsetter = { version = "=0.2.6", default-features = false }
 png = "0.18"
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }

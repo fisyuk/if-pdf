@@ -3,11 +3,23 @@ name = "ifpdf-icc"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-publish.workspace = true
+publish = true
 license = "Apache-2.0 AND MIT"
-description = "LittleCMS 2.19.1 facade: 16-bit ICC transforms by the Ghostscript path"
+description = "LittleCMS 2.19.1 facade: 16-bit ICC transforms"
 links = "lcms2"
 build = "build.rs"
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+readme = false
+include = [
+    "/src/**/*.rs",
+    "/LICENSE",
+    "/NOTICE",
+    "/build.rs",
+    "/csrc/**",
+    "/vendor/**",
+]
 
 [build-dependencies]
 cc = "1"

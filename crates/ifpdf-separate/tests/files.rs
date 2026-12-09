@@ -30,7 +30,7 @@ mod util;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use cases::{Case, Expect};
 use ifpdf_plates::{Equivalent, Ink as PlateInk, TiffCompression, tiff_composite};
@@ -1277,6 +1277,24 @@ fn large_page_work_is_estimated_per_pass() {
     .unwrap();
     let ops = outcome.spent.operators;
     assert!(ops > 0);
+    // `separate` plans the page for its memory less the page reserve of the writer (S1-94,
+    // decision 4): the four LZW plates and the LZW TIFF composite of the default options.
+    let lzw = ifpdf_plates::FileFormat::Tiff(TiffCompression::Lzw);
+    let files = [
+        (lzw, 60_000),
+        (lzw, 60_000),
+        (lzw, 60_000),
+        (lzw, 60_000),
+        (lzw, 240_000),
+    ];
+    let resources = ifpdf_host::Resources::default();
+    let reserve = ifpdf_plates::PageWriter::<std::io::Cursor<Vec<u8>>>::reserve(
+        &files,
+        60_000,
+        resources.threads,
+    );
+    let mut options = options;
+    options.limits.memory = resources.memory - reserve;
     let passes = u64::from(ifpdf_render::passes(&doc, &page, &options, &outcome).unwrap());
     assert!(passes > 1, "{passes}");
     let at = |operators: u64| {
@@ -1574,4 +1592,97 @@ fn streamed_outputs_and_disk_limit() {
         "{}",
         error_text(&over)
     );
+}
+
+/// The render's operator limit of [`first_partial_pass_is_written_at_once`], set before the run:
+/// `render_tune` is a function pointer.
+static OPERATORS: AtomicU64 = AtomicU64::new(0);
+
+fn operators_of_test(options: &mut ifpdf_render::Options) {
+    options.content.operators = OPERATORS.load(Ordering::Relaxed);
+}
+
+/// S1-94, decision 3 (rollback R3): the first pass of a page in several passes reaches the page
+/// files before the second pass is rendered. The render's operator limit lies between one pass and
+/// two (before every pass after the first the render checks the sum with the largest pass), and
+/// `pass_rows` gives the page two passes: the page is refused before its second pass, so its files
+/// exist only if the first pass was written at once, none if it waited for the second. Here, not
+/// in the `probes` binary `bombs`, so the workspace test run builds it (S1-94 diff review).
+#[test]
+fn first_partial_pass_is_written_at_once() {
+    let pdf = pdf(&[page("0 0 200 200", "0 0 0 1 k 0 0 200 200 re f")]);
+    // The operators of one pass: the page rendered whole.
+    let doc =
+        ifpdf_model::Document::open(ifpdf_model::Bytes::from(pdf.clone()), &Default::default())
+            .unwrap();
+    let page = doc.page(1).unwrap().unwrap();
+    let (result, _, content) =
+        ifpdf_render::render_measured(&doc, &page, &ifpdf_render::Options::new(72));
+    result.unwrap();
+    let pass = content.operators;
+    assert!(pass >= 2, "operators of one pass: {pass}");
+    OPERATORS.store(pass + pass / 2, Ordering::Relaxed);
+    let engine = sep::Separate {
+        pass_rows: 100,
+        render_tune: Some(operators_of_test),
+        ..engine()
+    };
+    let options = sep::Options {
+        dpi: 72,
+        format: sep::Format::Tiff,
+        plates: true,
+        composite: true,
+        ..Default::default()
+    };
+    let sink = Memory::default();
+    let done = run_with(
+        &engine,
+        &options,
+        &pdf,
+        &sink,
+        ifpdf_host::Resources::default(),
+    );
+    let text = error_text(&done);
+    assert_eq!(error_code(&done).as_deref(), Some("render.limit"), "{text}");
+    assert!(text.contains("operators"), "{text}");
+    assert!(
+        !sink.files().is_empty(),
+        "no page file before the second pass: the first pass waited for it"
+    );
+}
+
+/// S1-94, decision 4 (rollbacks R4, R4-check): the page reserve is counted before the render, and
+/// a reserve that reaches `memory` is a `separate.limit` refusal naming it. `tiffsep1` plates hold
+/// one 1-bit plane per plate beside the render, ⌈width / 8⌉ bytes per row: four process plates of a
+/// 1000 × 1000 pt page at 72 dpi against 256 KiB.
+#[test]
+fn page_reserve_over_memory_is_separate_limit() {
+    let pdf = pdf(&[page("0 0 1000 1000", "0 0 0 1 k 0 0 1000 1000 re f")]);
+    let options = sep::Options {
+        dpi: 72,
+        format: sep::Format::Tiff,
+        compression: sep::Compression::None,
+        plates: true,
+        composite: false,
+        onebit: Some(sep::OneBit::Plates {
+            compression: sep::OneBitCompression::None,
+            screens: sep::Screens::new([72.0; 2]).unwrap(),
+        }),
+        ..Default::default()
+    };
+    let memory: u64 = 256 << 10;
+    let planes = 4 * 1000u64.div_ceil(8) * 1000;
+    assert!(planes > memory, "{planes}");
+    let sink = Memory::default();
+    let resources = ifpdf_host::Resources { threads: 1, memory };
+    let done = run_with(&engine(), &options, &pdf, &sink, resources);
+    let text = error_text(&done);
+    assert_eq!(
+        error_code(&done).as_deref(),
+        Some("separate.limit"),
+        "{text}"
+    );
+    let needs =
+        format!("page 1: the page writer needs {planes} bytes of the memory limit {memory}");
+    assert!(text.contains(&needs), "{text}");
 }

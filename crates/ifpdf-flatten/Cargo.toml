@@ -3,16 +3,25 @@ name = "ifpdf-flatten"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-publish.workspace = true
+publish = true
 license.workspace = true
-description = "Document transparency flattening: detection by ISO 32000-2 Annex Q, neutralising residual keys, page rasters (brief S1-59)"
+description = "Document transparency flattening: detection by ISO 32000-2 Annex Q, neutralising residual keys, page rasters"
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+readme = false
+include = [
+    "/src/**/*.rs",
+    "/LICENSE",
+    "/NOTICE",
+]
 
 [dependencies]
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
-ifpdf-blend = { path = "../ifpdf-blend" }
-ifpdf-content = { path = "../ifpdf-content" }
-ifpdf-model = { path = "../ifpdf-model" }
-ifpdf-render = { path = "../ifpdf-render" }
+ifpdf-blend = { workspace = true }
+ifpdf-content = { workspace = true }
+ifpdf-model = { workspace = true }
+ifpdf-render = { workspace = true }
 
 [dev-dependencies]
 ifpdf-cos = { path = "../ifpdf-cos", features = ["testing"] }

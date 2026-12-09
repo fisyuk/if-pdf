@@ -323,10 +323,18 @@ impl<'d> Device<'d> {
             planes.free(),
             options.bits == Bits::Sixteen,
         );
-        let compose_memory = options
-            .limits
-            .memory
-            .saturating_sub(memory.saturating_sub(planes_estimate));
+        // A streaming pass (S1-94, decision 2): the bands of the pass are joined into a copy at
+        // the output (`crate::band::join`), so the base memory keeps room for it — the plates
+        // twice without the compositor, once beside its page buffer (which holds the plates);
+        // the compositor, the pipeline and every fill take only what is left. A page in memory
+        // ([`crate::render`]) keeps its budgets: the compositor and the pipeline beside the mask.
+        let join = if pass.streaming { planes_estimate } else { 0 };
+        let memory = memory.saturating_add(join);
+        let base = match (pass.streaming, composing) {
+            (true, false) => memory,
+            _ => memory.saturating_sub(planes_estimate),
+        };
+        let compose_memory = options.limits.memory.saturating_sub(base);
         // S1-50 C8b: kind `luminosity` in the set — the gs integer rule of the
         // non-separable modes.
         let luminosity_gs = options

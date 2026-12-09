@@ -45,7 +45,12 @@ struct Run {
 
 /// A run of the `preview_file` API with default resources.
 fn run(pdf: Vec<u8>, options: FileOptions) -> Run {
-    let done = preview_file(&pdf, &options, Resources::default());
+    run_with(pdf, options, Resources::default())
+}
+
+/// [`run`] with the resources `resources`.
+fn run_with(pdf: Vec<u8>, options: FileOptions, resources: Resources) -> Run {
+    let done = preview_file(&pdf, &options, resources);
     let mut messages: Vec<Message> = done
         .warnings
         .into_iter()
@@ -411,29 +416,21 @@ fn output_size_is_checked_before_render() {
 }
 
 /// The resource memory limit of the operation (R11; diff review of part 4, Zh2, Zh3; brief S1-36,
-/// R3: without a host — 4 GiB; step 12): the k × dpi raster is drawn by passes and combined as it
-/// goes, only the preview is in memory whole (CMYK composite, RGB, alpha and ink composite —
-/// (4 + 3 + 1 + 4)·W·H bytes), the render gets the remainder. An empty page 1100 × 1600 pt at 600
-/// dpi on a transparent background: the remainder is less than the smallest render memory at
-/// k = 4 (memory A — the ceilings of caches and buffers by limits — and two raster rows with a
-/// twofold reserve) — `render.limit` before the render, and k is not reduced by memory. (An
-/// empty A3 at 600 dpi used to be refused by the estimate 'four planes at k × dpi'; now it is
-/// drawn by passes.)
+/// R3; step 12): the k × dpi raster is drawn by passes and combined as it goes, only the preview is
+/// in memory whole (CMYK composite, RGB, alpha and ink composite — (4 + 3 + 1 + 4)·W·H bytes), the
+/// render gets the remainder. An empty page 1100 × 1600 pt at 600 dpi on a transparent background,
+/// the memory one byte below the preview and the smallest render memory at k = 4 — two rows of the
+/// k × dpi raster, a row twice the four plates (brief S1-94, decision 1: below two rows above phase
+/// A the plan leaves phase A's ceilings out) — `render.limit` before the render, and k is not
+/// reduced by memory. (At the 4 GiB without a host, its memory before S1-94, the page is drawn by
+/// passes now: the remainder holds more than two rows. An empty A3 at 600 dpi used to be refused
+/// by the estimate 'four planes at k × dpi'; it is drawn by passes since S1-36.)
 #[test]
 fn transparent_page_at_600_dpi_exceeds_operation_memory() {
     let source = page_with(1100.0, 1600.0, "", &[]);
-    let refused = run(
-        source.clone(),
-        FileOptions {
-            dpi: 600,
-            transparent: true,
-            ..Default::default()
-        },
-    );
-    assert_error(&refused, "render.limit");
     // W × H — the render geometry at 600 and 2400 dpi, the second path to the size.
     let doc = ifpdf_model::Document::open(
-        ifpdf_model::Bytes::from(source),
+        ifpdf_model::Bytes::from(source.clone()),
         &ifpdf_model::Limits::default(),
     )
     .unwrap();
@@ -445,19 +442,21 @@ fn transparent_page_at_600_dpi_exceeds_operation_memory() {
     let size = ifpdf_render::geometry(&page, &options).unwrap().value;
     let area = u64::from(size.width) * u64::from(size.height);
     let own = (4 + 3 + 1 + 4) * area;
-    let l = ifpdf_render::Limits::default();
-    let fonts = ifpdf_render::FontLimits::default();
-    let color = ifpdf_render::ColorLimits::default();
-    let a = l.clip_cache
-        + fonts.cache as u64
-        + fonts.memory as u64
-        + l.image_cache
-        + color.cache as u64
-        + l.image_bytes
-        + l.codec_memory;
-    let memory = ifpdf_host::LIBRARY_MEMORY;
-    assert!(own < memory && own + a > memory, "{area}");
-    let need = a + 4 * (4 * u64::from(big.width)) + own;
+    let need = own + 2 * (2 * 4 * u64::from(big.width));
+    let memory = need - 1;
+    let refused = run_with(
+        source,
+        FileOptions {
+            dpi: 600,
+            transparent: true,
+            ..Default::default()
+        },
+        Resources {
+            memory,
+            ..Resources::default()
+        },
+    );
+    assert_error(&refused, "render.limit");
     assert_eq!(
         refused.outcome.messages.last().unwrap().text,
         format!("page 1: memory: need {need}, limit {memory}")

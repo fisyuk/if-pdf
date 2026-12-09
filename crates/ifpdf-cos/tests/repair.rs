@@ -340,18 +340,18 @@ fn rebuild_reads_like_gs() {
     }
 }
 
-/// R2: the default CLI set is `gs()` without the 'Choice' kinds; a choice kind is needed — a
+/// R2: the default CLI set is the `by_default()` kinds (S1-95, R1); a 'Choice' kind is needed — a
 /// refusal with the name of the kind (R1).
 #[test]
 fn rebuild_without_choice_kinds() {
-    let no_choice = Repair::only(Repair::gs().kinds().filter(|kind| !kind.choice()));
+    let no_choice = Repair::only(Repair::gs().kinds().filter(|kind| kind.by_default()));
     for (name, expected) in rebuild_expectations() {
         let bytes = case(name);
         let needs_choice = expected.is_some_and(|(_, codes, _)| {
             codes.iter().any(|code| {
                 Repair::gs()
                     .kinds()
-                    .any(|kind| kind.choice() && kind.code() == *code)
+                    .any(|kind| !kind.by_default() && kind.code() == *code)
             })
         });
         let opened = open(&bytes, no_choice);
@@ -744,16 +744,15 @@ fn body_kinds_read_like_gs() {
         assert!(codes(&gs).contains(code), "{name}: {:?}", codes(&gs));
         assert!(!codes(&gs).contains("pdf.repair_xref"), "{name}: rebuild");
         assert_eq!(data4(&gs, id), Ok(Some(DATA.to_vec())), "{name}");
-        // A kind outside the set — a refusal, as in `off()`.
+        // A kind outside the set — a refusal, as in `off()` (without `body` too: S1-95, R5 makes
+        // a body the boundary kinds cannot read unreadable).
         let kind = RepairKind::ALL
             .into_iter()
             .find(|kind| kind.code() == code)
             .unwrap_or(RepairKind::Xref);
-        let without = Repair::only(
-            RepairKind::ALL
-                .into_iter()
-                .filter(|other| *other != kind && *other != RepairKind::Xref),
-        );
+        let without = Repair::only(RepairKind::ALL.into_iter().filter(|other| {
+            *other != kind && *other != RepairKind::Xref && *other != RepairKind::Body
+        }));
         assert!(open(&bytes, without).is_err(), "{name}: without a kind");
     }
     // A correct `/Length` is taken with any set, even if there is `endstream` in the data.
@@ -1221,13 +1220,14 @@ fn entry_checks_are_linear() {
 /// Deviation 10 (pass 7): without entry 6 reason 4 is given only by the boundary. The entry of
 /// number 5 of the first section stands at the start of the stretch, the entry of the second in its
 /// middle: the header `5 0 obj` of the first is closed by the boundary of the second. With the kind
-/// `xref` — a rebuild; without it a refusal, as before (a body error at the entry boundary).
+/// `xref` — a rebuild; without it a refusal, as before (a body error at the entry boundary; the
+/// kind `body` of S1-95, R5, which would make that body unreadable, is left out too).
 #[test]
 fn entry_check_stops_at_boundary() {
     let without = Repair::only(
         RepairKind::ALL
             .into_iter()
-            .filter(|kind| *kind != RepairKind::Xref),
+            .filter(|kind| *kind != RepairKind::Xref && *kind != RepairKind::Body),
     );
     for (name, filler) in [("пробельные", b' '), ("комментарий", b'%')] {
         let bytes = entries_in_trivia(2, 1_000, filler, false);
@@ -1297,4 +1297,152 @@ fn comment_after_endstream_on_open() {
         assert_eq!(file.root().num, 3, "{tail}");
         assert!(matches!(file.get(ObjId::new(7, 0)), Ok(None)), "{tail}");
     }
+}
+
+/// Brief S1-95, U5: a body at a correct entry that cannot be read. With `body` the open goes on with
+/// `pdf.repair_body` naming the number, `get` of it is `Malformed`, every other number reads; without
+/// the kind the refusal of `off()`.
+#[test]
+fn unreadable_bodies_at_correct_entries() {
+    use ifpdf_cos::testing::broken::cases;
+    for (name, bytes, lost) in [
+        ("body_gt", cases::body_gt(), 5),
+        ("body_unterm", cases::body_unterm(), 3),
+    ] {
+        let refusal = open(&bytes, Repair::off()).unwrap_err();
+        let without = Repair::only(
+            RepairKind::ALL
+                .into_iter()
+                .filter(|kind| *kind != RepairKind::Body),
+        );
+        assert_eq!(open(&bytes, without).unwrap_err(), refusal, "{name}");
+        let file = open(&bytes, Repair::only([RepairKind::Body])).unwrap();
+        let body = file
+            .warnings()
+            .iter()
+            .filter(|warning| warning.code == RepairKind::Body.code())
+            .map(|warning| warning.object)
+            .collect::<Vec<_>>();
+        assert_eq!(body, [Some(ObjId::new(lost, 0))], "{name}");
+        let error = file.get(ObjId::new(lost, 0)).unwrap_err();
+        assert_eq!(error.kind, ErrorKind::Malformed, "{name}");
+        assert_eq!(file.unreadable().collect::<Vec<_>>(), [ObjId::new(lost, 0)]);
+        for number in (1..=6).filter(|number| *number != lost) {
+            assert!(
+                matches!(file.get(ObjId::new(number, 0)), Ok(Some(_))),
+                "{name}: {number}"
+            );
+        }
+    }
+}
+
+/// Brief S1-95, U2: `Number` through `File`. The warning reaches `repair_warnings()` once after
+/// `get` of the form; an untouched body is written as its source bytes, and in `Compact` the
+/// non-stream body holding `5e1` stays a direct body (`verify` reads members in `off()`); without
+/// the kind `get` refuses.
+#[test]
+fn exponent_numbers_are_read_and_written_as_source_bytes() {
+    let bytes = ifpdf_cos::testing::broken::cases::exp_bbox();
+    let number = Repair::only([RepairKind::Number]);
+    let file = open(&bytes, number).unwrap();
+    assert!(file.repair_warnings().is_empty());
+    let form = file.get(ObjId::new(7, 0)).unwrap().unwrap();
+    assert!(matches!(form.body, Body::Stream(_)));
+    let listed = file
+        .repair_warnings()
+        .iter()
+        .map(|warning| (warning.code, warning.object))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        listed,
+        [(RepairKind::Number.code(), Some(ObjId::new(7, 0)))]
+    );
+    let has = |out: &[u8], needle: &[u8]| out.windows(needle.len()).any(|w| w == needle);
+    for layout in [ifpdf_cos::Layout::Auto, ifpdf_cos::Layout::Compact] {
+        let options = SaveOptions {
+            layout,
+            ..SaveOptions::default()
+        };
+        let file = open(&bytes, number).unwrap();
+        let saved = ifpdf_cos::Store::from_file(file).save(&options).unwrap();
+        assert!(has(&saved.bytes, b"/BBox [0 0 1e2 100]"), "{layout:?}");
+        assert!(has(&saved.bytes, b"<< /A 5e1 >>"), "{layout:?}");
+    }
+    let error = open(&bytes, Repair::off())
+        .unwrap()
+        .get(ObjId::new(7, 0))
+        .unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Malformed);
+    assert!(error.message.contains("1e2"), "{error}");
+}
+
+/// Brief S1-95, U6: `Objstm` and the `Xref` cause. (a) A readable xref stream, the `/ObjStm` 7 with
+/// `/XXXDecode`: with the kind its object 9 reads as an undefined object, one `pdf.repair_objstm`,
+/// the other objects read, a full save refuses by R8 (page 4 refers to 9); without the kind
+/// `pdf.unsupported`. (b) `/LZWDecode` (Table 6) stays `pdf.unsupported` with `gs()`. (c) The xref
+/// stream with `/XXXDecode`: with `xref` a rebuild, with `/LZWDecode` `pdf.unsupported`. (d) The
+/// rebuild finds the `/XXXDecode` `/ObjStm`: with `objstm` no members and no refusal, without it the
+/// refusal as before; a full save refuses as in (a), though object 9 has no index entry.
+#[test]
+fn object_streams_with_an_unknown_filter() {
+    use ifpdf_cos::testing::broken::cases::objstm_filter;
+    let member = ObjId::new(9, 0);
+    let objstm = |file: &File| {
+        file.warnings()
+            .iter()
+            .filter(|warning| warning.code == RepairKind::Objstm.code())
+            .map(|warning| warning.object)
+            .collect::<Vec<_>>()
+    };
+    let others_read =
+        |file: &File| (1..=6).all(|number| matches!(file.get(ObjId::new(number, 0)), Ok(Some(_))));
+    // (a)
+    let bytes = objstm_filter("XXXDecode", "FlateDecode");
+    let refusal = open(&bytes, Repair::off()).unwrap_err();
+    assert_eq!(refusal.kind, ErrorKind::Unsupported, "{refusal}");
+    let without = Repair::only(
+        RepairKind::ALL
+            .into_iter()
+            .filter(|kind| *kind != RepairKind::Objstm),
+    );
+    assert_eq!(open(&bytes, without).unwrap_err(), refusal);
+    let file = open(&bytes, Repair::only([RepairKind::Objstm])).unwrap();
+    assert_eq!(objstm(&file), [Some(ObjId::new(7, 0))]);
+    assert!(file.get(member).unwrap().is_none());
+    assert!(file.raw(member).unwrap().is_none());
+    assert!(others_read(&file));
+    let save = |file: File| {
+        ifpdf_cos::Store::from_file(file)
+            .save(&SaveOptions::default())
+            .unwrap_err()
+    };
+    let saved = save(file);
+    assert!(
+        saved.message.contains("reference to object 9 0")
+            && saved.message.contains("unknown filter")
+            && saved.message.contains("from object 4"),
+        "{saved}"
+    );
+    // (b)
+    let error = open(&objstm_filter("LZWDecode", "FlateDecode"), Repair::gs()).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
+    // (c)
+    let bytes = objstm_filter("FlateDecode", "XXXDecode");
+    let refusal = open(&bytes, Repair::off()).unwrap_err();
+    assert_eq!(refusal.kind, ErrorKind::Unsupported, "{refusal}");
+    let file = open(&bytes, Repair::only([RepairKind::Xref])).unwrap();
+    assert!(codes(&file).contains(RepairKind::Xref.code()));
+    assert!(file.get(member).unwrap().is_some());
+    let error = open(&objstm_filter("FlateDecode", "LZWDecode"), Repair::gs()).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
+    // (d)
+    let bytes = objstm_filter("XXXDecode", "XXXDecode");
+    let refusal = open(&bytes, Repair::only([RepairKind::Xref])).unwrap_err();
+    assert_eq!(refusal.kind, ErrorKind::Unsupported, "{refusal}");
+    let file = open(&bytes, Repair::only([RepairKind::Xref, RepairKind::Objstm])).unwrap();
+    assert!(codes(&file).contains(RepairKind::Xref.code()));
+    assert_eq!(objstm(&file), [Some(ObjId::new(7, 0))]);
+    assert!(file.get(member).unwrap().is_none());
+    assert!(others_read(&file));
+    assert_eq!(save(file), saved);
 }

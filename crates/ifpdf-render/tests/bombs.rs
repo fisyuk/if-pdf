@@ -1734,3 +1734,115 @@ fn means(dpi: u32) -> Options {
     options.unavailable = common::names_means();
     options
 }
+
+// ---------- brief S1-94: the live peak of a streaming render within `memory` ----------
+
+/// Phase A ceilings of 1 MiB each (S1-94, T1): at the default ceilings phase A reserves about
+/// 2.9 GiB and hides the copies of a pass at any limit a test can afford.
+fn mib_a(options: &mut Options) {
+    for ceiling in [
+        &mut options.limits.clip_cache,
+        &mut options.limits.image_cache,
+        &mut options.limits.image_bytes,
+        &mut options.limits.codec_memory,
+    ] {
+        *ceiling = 1 << 20;
+    }
+    options.fonts.cache = 1 << 20;
+    options.fonts.memory = 1 << 20;
+    options.color.cache = 1 << 20;
+}
+
+/// T1 (a): a `width` × `height` pt page with CMYK and two Separation spot fills over it in
+/// turn, no transparency: bands and their join, no compositor. 120 fills put the phase A work
+/// `pixels` of a 5.8 Mpx page over the cheap-page bound (2²⁹, `list.rs`), so the page goes by
+/// bands, not by one band for the whole pass.
+fn spots_over_page(width: u32, height: u32) -> Vec<u8> {
+    let tint = "<< /FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [0 1 0 0] /N 1 >>";
+    let rect = format!("0 0 {width} {height} re f");
+    let mut content = String::new();
+    for k in 0..40 {
+        let t = f64::from(k % 10) / 10.0;
+        content.push_str(&format!(
+            "{t} 0.3 0.4 0.1 k {rect} /S0 cs {t} scn {rect} /S1 cs {t} scn {rect} "
+        ));
+    }
+    let mut pdf = Pdf::new(&format!("0 0 {width} {height}"), &content);
+    pdf.resources = format!(
+        "/ColorSpace << /S0 [/Separation /SpotA /DeviceCMYK {tint}] \
+         /S1 [/Separation /SpotB /DeviceCMYK {tint}] >>"
+    );
+    pdf.bytes()
+}
+
+/// T1 (b): a `width` × `height` pt page with a CMYK page `/Group` and two nested transparency
+/// groups, each a fill over the page under `ca` 0.5: the compositor page buffer and its stack.
+fn groups_over_page(width: u32, height: u32) -> Vec<u8> {
+    let rect = format!("0 0 {width} {height} re f");
+    let mut pdf = Pdf::new(
+        &format!("0 0 {width} {height}"),
+        &format!("0.1 0.2 0.3 0 k {rect} /G gs /F0 Do"),
+    );
+    pdf.page
+        .push_str(" /Group << /S /Transparency /CS /DeviceCMYK >>");
+    pdf.resources = "/ExtGState << /G << /ca 0.5 >> >> /XObject << /F0 5 0 R >>".into();
+    let form = |next: &str| {
+        format!(
+            "/Type /XObject /Subtype /Form /BBox [0 0 {width} {height}] /Group << /S \
+             /Transparency >> /Resources << /ExtGState << /G << /ca 0.5 >> >>{next} >>"
+        )
+    };
+    pdf.objects = vec![
+        stream(
+            &form(" /XObject << /F1 6 0 R >>"),
+            format!("0.5 0 0 0 k {rect} /G gs /F1 Do").as_bytes(),
+        ),
+        stream(&form(""), format!("0 0.5 0 0 k {rect}").as_bytes()),
+    ];
+    pdf.bytes()
+}
+
+/// T1 (S1-94): `render_rows` on 4 threads with phase A's ceilings at 1 MiB and `memory` 40 MiB,
+/// on a page that the plan of the base put in one pass: the live peak of the call is within
+/// `memory`, the outcome is `Ok`, and the page goes in passes (else the case proves nothing).
+/// (a) catches the join copy of the bands outside the plan and the fills' budget; (b) catches
+/// the compositor budget that ignores the join copy.
+#[test]
+fn streaming_peak_within_memory() {
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let memory: u64 = 40 << 20;
+    let cases: [(&str, Vec<u8>); 2] = [
+        ("(a) CMYK and two spot fills", spots_over_page(2600, 2218)),
+        (
+            "(b) page group and two nested groups",
+            groups_over_page(2000, 1600),
+        ),
+    ];
+    // Every case runs and prints before the first assertion: one run shows them all.
+    let runs: Vec<(&str, Run, u32)> = cases
+        .into_iter()
+        .map(|(case, bytes)| {
+            let doc = open(&bytes);
+            let mut o = Options::new(72);
+            o.threads = 4;
+            mib_a(&mut o);
+            o.limits.memory = memory;
+            let (r, passes, seconds) = run_rows(&doc, &o);
+            eprintln!(
+                "T1 {case}: {}, passes {passes}, {seconds:.2} s, peak {} B, memory {memory} B",
+                outcome(&r),
+                r.peak
+            );
+            (case, r, passes)
+        })
+        .collect();
+    for (case, r, passes) in runs {
+        assert!(
+            r.peak <= memory,
+            "{case}: peak {} > memory {memory}",
+            r.peak
+        );
+        assert!(r.result.is_ok(), "{case}: {}", outcome(&r));
+        assert!(passes >= 2, "{case}: passes {passes}");
+    }
+}

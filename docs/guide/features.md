@@ -203,8 +203,9 @@ Every raster device of the command line draws pages with this renderer
     `pdfwrite`;
   - repairing damaged input (`ifpdf-cos`): the command line repairs what Ghostscript
     repairs, with a warning for each kind; `--repair` adds the repairs where there are
-    several candidates, and `-dPDFSTOPONERROR` narrows them; `info --repair` reports on
-    the repaired file;
+    several candidates and the two that drop objects (an unreadable body at a correct
+    xref entry, an object stream with an unknown filter), and `-dPDFSTOPONERROR` narrows
+    them; `info --repair` reports on the repaired file;
   - lowering the PDF version (`ifpdf-version`): on the command line `-dCompatibilityLevel`
     from 1.3 to 1.7 below the version of the input flattens transparency below PDF 1.4 to
     a CMYK output profile and resolves optional content below PDF 1.5, removing what is

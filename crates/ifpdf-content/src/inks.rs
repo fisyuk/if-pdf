@@ -11,7 +11,7 @@ use std::sync::Arc;
 use ifpdf_model::{Category, Error, ErrorKind, Name, ObjId, Object, Value};
 
 use crate::census::Feature;
-use crate::color::{ColorSpace, Src};
+use crate::color::{ColorSpace, Src, colorant_key};
 use crate::memo::{ENTRY, Owner, Place};
 use crate::read::{number, resolve};
 use crate::run::Run;
@@ -279,7 +279,15 @@ impl Run<'_, '_> {
                 Some(child) => resolve(&mut self.memo, child)?,
                 None => None,
             };
-            let entry = match colorants.and_then(|colorants| colorants.key(name.as_bytes())) {
+            // The entry by the ink name of the parse: the key may hold byte 0 (`ink_name`).
+            let entry = colorants.and_then(|colorants| {
+                let key = colorants
+                    .dict()
+                    .and_then(|dict| colorant_key(dict.iter().map(|(key, _)| key), name))?
+                    .clone();
+                colorants.key(key.as_bytes())
+            });
+            let entry = match entry {
                 Some(child) => resolve(&mut self.memo, child)?,
                 None => None,
             };

@@ -3,14 +3,29 @@ name = "ifpdf-color"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-publish.workspace = true
-license.workspace = true
-description = "Colour down to the plate by the Ghostscript rules: quantisation, functions, ICC, Separation, DeviceN, overprint"
+publish = true
+license = "Apache-2.0 AND Zlib AND CC0-1.0"
+description = "Colour down to the plate: quantisation, functions, ICC, Separation, DeviceN, overprint"
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+readme = false
+include = [
+    "/src/**/*.rs",
+    "/LICENSE",
+    "/NOTICE",
+    "/profiles/sGrey-v4.icc",
+    "/profiles/sRGB.icc",
+    "/profiles/ISOcoated_v2_bas.ICC",
+    "/profiles/README",
+    "/profiles/COPYING-*",
+    "/profiles/LICENSE-*",
+]
 
 [dependencies]
-ifpdf-model = { path = "../ifpdf-model" }
-ifpdf-content = { path = "../ifpdf-content" }
-ifpdf-icc = { path = "../ifpdf-icc" }
+ifpdf-model = { workspace = true }
+ifpdf-content = { workspace = true }
+ifpdf-icc = { workspace = true }
 libm = "0.2"
 
 [dev-dependencies]

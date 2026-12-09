@@ -20,13 +20,18 @@ const NOT_PDF: [&str; 5] = [
     "head_tok_1025",
 ];
 
-/// The default gs mode: all kinds except the 'Choice' kinds.
+/// The default gs mode: the default kinds (S1-95, R1).
 fn safe() -> Repair {
-    Repair::only(Repair::gs().kinds().filter(|kind| !kind.choice()))
+    Repair::only(Repair::gs().kinds().filter(|kind| kind.by_default()))
 }
 
-/// `-dPDFSTOPONERROR`: the kinds of the 'STOP' column.
+/// `-dPDFSTOPONERROR` without `--repair`: the default kinds of the 'STOP' column.
 fn stop() -> Repair {
+    Repair::only(safe().kinds().filter(|kind| kind.stop()))
+}
+
+/// `-dPDFSTOPONERROR --repair`: all kinds of the 'STOP' column (S1-95, R1).
+fn stop_repair() -> Repair {
     Repair::only(Repair::gs().kinds().filter(|kind| kind.stop()))
 }
 
@@ -138,7 +143,7 @@ fn pdfwrite_against_api() {
         (&[], safe()),
         (&["--repair"], Repair::gs()),
         (&["-dPDFSTOPONERROR"], stop()),
-        (&["-dPDFSTOPONERROR", "--repair"], stop()),
+        (&["-dPDFSTOPONERROR", "--repair"], stop_repair()),
     ];
     let mut failures = Vec::new();
     for (name, data) in cases::all() {

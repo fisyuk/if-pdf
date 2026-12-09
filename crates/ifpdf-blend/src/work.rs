@@ -1,6 +1,8 @@
 //! Frames, work and memory counts, errors.
 
 use std::fmt;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// A rectangle of device pixels `[x0, x1) × [y0, y1)`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -80,7 +82,64 @@ pub struct Work {
     /// estimate of pixels with another result, like O13. Counted only while the gs rule is off
     /// ([`crate::Rules::luminosity_int`] = `false`); otherwise 0.
     pub luminosity_differs: u64,
+    /// A budget shared with the counts of other stacks that live at the same time (the band stacks
+    /// of a pass): every growth of [`Work::peak`] is charged there before the allocation.
+    pub shared: Option<Arc<Shared>>,
 }
+
+/// A memory budget shared by the counts of several stacks that live at the same time (the band
+/// stacks of a pass, S1-94): the sum of their peaks, each growth charged before its allocation, so
+/// that the live memory of the stacks stays within `limit` on any number of threads. A refused
+/// charge stays in the sum: every later growth is refused too.
+#[derive(Debug)]
+pub struct Shared {
+    used: AtomicU64,
+    limit: u64,
+}
+
+impl Shared {
+    pub fn new(limit: u64) -> Shared {
+        Shared {
+            used: AtomicU64::new(0),
+            limit,
+        }
+    }
+
+    /// The sum of the charged peak growths, refused ones included, in bytes.
+    pub fn used(&self) -> u64 {
+        self.used.load(Ordering::Relaxed)
+    }
+
+    /// The limit of the sum, in bytes.
+    pub fn limit(&self) -> u64 {
+        self.limit
+    }
+
+    /// Charge `bytes` before an allocation; beyond the limit — [`Error::Limit`] `memory`.
+    fn charge(&self, bytes: u64) -> Result<(), Error> {
+        let used = self
+            .used
+            .fetch_add(bytes, Ordering::Relaxed)
+            .saturating_add(bytes);
+        if used > self.limit {
+            return Err(Error::Limit {
+                what: "memory",
+                need: used,
+                limit: self.limit,
+            });
+        }
+        Ok(())
+    }
+}
+
+/// One budget is equal only to itself.
+impl PartialEq for Shared {
+    fn eq(&self, other: &Shared) -> bool {
+        std::ptr::eq(self, other)
+    }
+}
+
+impl Eq for Shared {}
 
 impl Work {
     pub fn new(memory_limit: u64, pixels_limit: u64) -> Work {
@@ -100,6 +159,11 @@ impl Work {
                 need,
                 limit: self.memory_limit,
             });
+        }
+        if let Some(shared) = &self.shared
+            && need > self.peak
+        {
+            shared.charge(need - self.peak)?;
         }
         self.memory = need;
         self.peak = self.peak.max(need);

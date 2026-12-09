@@ -3,21 +3,35 @@ name = "ifpdf-pdfa"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-publish.workspace = true
-license.workspace = true
+publish = true
+license = "Apache-2.0 AND BSD-3-Clause"
 description = "PDF/A (ISO 19005-1, -2, -3, level B): checking by a set of ifpdf-conform rules and conversion"
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+readme = false
+include = [
+    "/src/**/*.rs",
+    "/LICENSE",
+    "/NOTICE",
+    "/data/glyphlist.txt",
+    "/data/glyphlist-LICENSE.md",
+    "/data/latin.txt",
+    "/data/symbol.txt",
+    "/data/SOURCES.md",
+]
 
 [dependencies]
-ifpdf-conform = { path = "../ifpdf-conform" }
-ifpdf-content = { path = "../ifpdf-content" }
-ifpdf-cos = { path = "../ifpdf-cos" }
-ifpdf-draw = { path = "../ifpdf-draw" }
-ifpdf-flatten = { path = "../ifpdf-flatten" }
-ifpdf-font = { path = "../ifpdf-font" }
-ifpdf-info = { path = "../ifpdf-info" }
-ifpdf-model = { path = "../ifpdf-model" }
-ifpdf-pdfx = { path = "../ifpdf-pdfx" }
-ifpdf-xmp = { path = "../ifpdf-xmp" }
+ifpdf-conform = { workspace = true }
+ifpdf-content = { workspace = true }
+ifpdf-cos = { workspace = true }
+ifpdf-draw = { workspace = true }
+ifpdf-flatten = { workspace = true }
+ifpdf-font = { workspace = true }
+ifpdf-info = { workspace = true }
+ifpdf-model = { workspace = true }
+ifpdf-pdfx = { workspace = true }
+ifpdf-xmp = { workspace = true }
 
 [dev-dependencies]
 ifpdf-conform = { path = "../ifpdf-conform", features = ["testing"] }

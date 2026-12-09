@@ -12,8 +12,8 @@ holds it itself, for example by running the command under a timeout.
 ## On the command line
 
 The command line uses the defaults below, with two exceptions. The memory limit of page
-rendering is ¾ of physical memory unless `--memory=<size>` sets it (see
-[cli-help.txt](cli-help.txt)). Above 600 dpi, the render limits on the area and the
+rendering is ¾ of physical memory, or of the cgroup memory limit on Linux when it is
+lower, unless `--memory=<size>` sets it (see [cli-help.txt](cli-help.txt)). Above 600 dpi, the render limits on the area and the
 length of what is drawn grow with the resolution.
 
 ```sh

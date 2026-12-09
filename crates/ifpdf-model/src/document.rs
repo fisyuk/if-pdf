@@ -330,16 +330,21 @@ fn version(reader: &mut Reader<'_>, catalog: &Value) -> Result<Version, Error> {
     let header = file.header();
     let id = catalog.holder();
     let found = match reader.key(catalog, b"Version")? {
+        // S1-95, R7: a null value is the absent key (§7.3.7); a reference to a missing object is
+        // null (§7.3.10), the key absent with a warning.
         Got::Absent => return Ok(header),
+        Got::Found(value) if matches!(value.object(), Some(Object::Null)) => return Ok(header),
         Got::Missing(target) => {
-            return Err(malformed(
+            reader.warn(warning(
                 file,
+                "pdf.version",
                 Some(id),
                 format!(
-                    "catalog /Version refers to a missing object {}",
+                    "catalog /Version refers to a missing object {}: null (§7.3.10), the key is absent",
                     number(target)
                 ),
             ));
+            return Ok(header);
         }
         Got::Found(value) => value,
     };
@@ -439,14 +444,20 @@ fn output_intents_kind(reader: &mut Reader<'_>, catalog: &Value) -> Result<(), E
     let id = Some(catalog.holder());
     match reader.key(catalog, b"OutputIntents")? {
         Got::Absent => Ok(()),
-        Got::Missing(target) => Err(malformed(
-            file,
-            id,
-            format!(
-                "/OutputIntents refers to a missing object {}",
-                number(target)
-            ),
-        )),
+        // S1-95, R7: null is the absent key; a missing object — absent with a warning.
+        Got::Found(value) if matches!(value.object(), Some(Object::Null)) => Ok(()),
+        Got::Missing(target) => {
+            reader.warn(warning(
+                file,
+                "pdf.output_intent",
+                id,
+                format!(
+                    "/OutputIntents refers to a missing object {}: null (§7.3.10), the key is absent",
+                    number(target)
+                ),
+            ));
+            Ok(())
+        }
         Got::Found(value) if matches!(value.object(), Some(Object::Array(_))) => Ok(()),
         Got::Found(value) => Err(malformed(
             file,

@@ -279,6 +279,10 @@ pub struct Separate {
     /// Rows per render pass (brief S1-36, R3): 0 means by the resource memory plan; otherwise
     /// passes of that many rows. For tests and measurements: the file bytes do not depend on it.
     pub pass_rows: u32,
+    /// A test hook (S1-94, decision 5): applied last to the render options of every page; `None`
+    /// by default. Tests lower the phase A ceilings through it to see the memory of the passes.
+    #[doc(hidden)]
+    pub render_tune: Option<fn(&mut ifpdf_render::Options)>,
 }
 
 /// The report data (R15).
@@ -409,6 +413,7 @@ impl Separate {
             threads: resources.threads,
             memory: resources.memory,
             pass_rows: self.pass_rows,
+            render_tune: self.render_tune,
             settings: options,
             names,
             doc,
@@ -434,6 +439,8 @@ struct Census {
     work: Work,
     /// Render passes by the memory plan (brief S1-36, R3): phase A — on each.
     passes: u32,
+    /// The page reserve of the writer, taken from the render memory ([`Job::page_reserve`]).
+    reserve: u64,
 }
 
 struct Job<'a> {
@@ -445,6 +452,8 @@ struct Job<'a> {
     memory: u64,
     /// Rows per render pass; 0 — by the plan ([`Separate::pass_rows`]).
     pass_rows: u32,
+    /// The test hook of the render options ([`Separate::render_tune`]).
+    render_tune: Option<fn(&mut RenderOptions)>,
     settings: &'a Options,
     names: &'a dyn FileNames,
     doc: &'a Document,
@@ -474,7 +483,63 @@ impl Job<'_> {
         options.unavailable = s.unavailable.clone();
         options.profiles = s.profiles.clone();
         options.keys = s.keys.clone();
+        if let Some(tune) = self.render_tune {
+            tune(&mut options);
+        }
         options
+    }
+
+    /// The render options of a page: the memory limit less the page reserve.
+    fn page_options(&self, options: &RenderOptions, reserve: u64) -> RenderOptions {
+        let mut options = options.clone();
+        options.limits.memory = options.limits.memory.saturating_sub(reserve);
+        options
+    }
+
+    /// The page reserve (S1-94, decision 4): what the page writer, the downscale reducer and the
+    /// 1-bit page planes hold beside the render of a page of geometry `g` with `spots` spot inks
+    /// by the census, bytes, from the output size; it does not depend on the passes. The plates
+    /// are the four process plates and the spot inks (an upper bound: some may be left out).
+    fn page_reserve(&self, g: &Geometry, spots: u64) -> u64 {
+        let s = self.settings;
+        let (width, height) = self.out_size(g);
+        let plates = spots.saturating_add(4);
+        if let Some(onebit) = &s.onebit {
+            return onebit::reserve(onebit, plates, (width, height), g.width);
+        }
+        let sample = self.bytes_per_sample() as u64;
+        let gray = u64::from(width).saturating_mul(sample);
+        let compression = match s.compression {
+            options::Compression::Lzw => TiffCompression::Lzw,
+            options::Compression::None => TiffCompression::None,
+        };
+        let format = match s.format {
+            Format::Tiff => FileFormat::Tiff(compression),
+            Format::Png => FileFormat::Png,
+            Format::Jpeg => FileFormat::Jpeg { quality: s.quality },
+            Format::Psd => FileFormat::Psd,
+        };
+        let mut files = Vec::new();
+        if s.format == Format::Psd {
+            files.push((format, gray.saturating_mul(plates)));
+        } else if s.plates {
+            files.extend((0..plates).map(|_| (format, gray)));
+        }
+        if s.composite {
+            let format = match s.composite_format {
+                CompositeFormat::Tiff => FileFormat::Tiff(compression),
+                CompositeFormat::Pam => FileFormat::Pam,
+                CompositeFormat::Jpeg => FileFormat::Jpeg { quality: s.quality },
+            };
+            files.push((format, gray.saturating_mul(4)));
+        }
+        let writer = PageWriter::<Box<dyn HostFile>>::reserve(&files, height, self.threads);
+        let reducer = if s.downscale > 1 {
+            downscale::reserve(plates, (width, height), sample)
+        } else {
+            0
+        };
+        writer.saturating_add(reducer)
     }
 
     fn bytes_per_sample(&self) -> u128 {
@@ -593,8 +658,19 @@ impl Job<'_> {
                 .map_err(|error| pdf_error(Some(number), &error))?;
             work = work.plus(Work::of(&outcome.spent));
             self.check_work(&work, &format!("page {number}, census"))?;
+            // The page reserve of the writer leaves the render the rest of the memory (S1-94,
+            // decision 4); a reserve over the limit is refused before the render of the page.
+            let reserve = geometry
+                .as_ref()
+                .map_or(0, |g| self.page_reserve(g, outcome.inks.spots.len() as u64));
             // A plan refusal is the render's, in its order; for the estimate — one pass.
-            let passes = ifpdf_render::passes(self.doc, &page, &options, &outcome).unwrap_or(1);
+            let passes = ifpdf_render::passes(
+                self.doc,
+                &page,
+                &self.page_options(&options, reserve),
+                &outcome,
+            )
+            .unwrap_or(1);
             census.push(Census {
                 missing: ifpdf_render::missing(&outcome.features),
                 spots: outcome.inks.spots.len() as u64,
@@ -607,6 +683,7 @@ impl Job<'_> {
                     .collect(),
                 work: Work::of(&outcome.spent),
                 passes,
+                reserve,
             });
         }
 
@@ -677,13 +754,23 @@ impl Job<'_> {
                     ));
                 }
             }
+            if c.reserve >= options.limits.memory {
+                return Err(Error::new(
+                    "separate.limit",
+                    format!(
+                        "page {number}: the page writer needs {} bytes of the memory limit {}",
+                        c.reserve, options.limits.memory
+                    ),
+                ));
+            }
+            let page_options = self.page_options(&options, c.reserve);
             let page = self.page(number)?;
             for warning in page.warnings() {
                 notes.add(Some(number), warning);
             }
             // Pass rows (brief S1-36, R2, R5): a page within the memory limit — one pass, written
-            // after the render, as before; otherwise rows are written as they go (the first pass
-            // waits for the second: then it is visible that there is more than one pass).
+            // after the render, as before; otherwise rows are written as they go, the first pass
+            // too (S1-94, decision 3: its rows are fewer than the page's).
             let mut held: Option<Plates> = None;
             let mut open: Option<OpenPage> = None;
             let mut drafts: Vec<Warning> = Vec::new();
@@ -729,7 +816,7 @@ impl Job<'_> {
                         ))
                     })
                 };
-                ifpdf_render::render_rows_measured(self.doc, &page, &options, &mut sink)
+                ifpdf_render::render_rows_measured(self.doc, &page, &page_options, &mut sink)
             };
             // The interpreter work is the sum over passes (coordinator's decision 2026-12-02).
             let (rendered, content) = (rendered.0, rendered.2);
@@ -1176,8 +1263,10 @@ impl Job<'_> {
             .map_err(|error| self.plates_error(number, used, error))
     }
 
-    /// Rows of a pass of the streaming render: the first pass waits for the second; from the second
-    /// the page files are open and the rows are written as they go.
+    /// Rows of a pass of the streaming render: rows that are the whole page (one pass) wait for the
+    /// end of the render; the first rows of a page in several passes open the page files at once
+    /// and every pass is written as it comes (S1-94, decision 3: no partial pass is held beside the
+    /// next one). Rows are output rows (after the downscale reducer).
     #[allow(clippy::too_many_arguments)]
     fn stream_rows(
         &self,
@@ -1193,13 +1282,12 @@ impl Job<'_> {
         rows: Plates,
     ) -> Result<(), Error> {
         if open.is_none() {
-            let Some(first) = held.take() else {
+            if y0 == 0 && rows.height == sizes.0.1 {
                 **held = Some(rows);
                 return Ok(());
-            };
-            let mut page =
-                self.open_page(number, sizes, &first.planes, used, &mut |w| drafts.push(w))?;
-            self.page_rows(&mut page, number, used, 0, &first)?;
+            }
+            let page =
+                self.open_page(number, sizes, &rows.planes, used, &mut |w| drafts.push(w))?;
             **open = Some(page);
         }
         match open.as_mut() {

@@ -83,7 +83,7 @@ pub use overrides::{
     DeviceLink, DeviceLinkError, Kind, KindColor, LinkSample, Overrides, proof_chains,
 };
 pub use planes::{Ink, MAX_SPOTS, Planes, planes, planes_device, planes_status};
-pub use profiles::{Profiles, builtin_cmyk_profile};
+pub use profiles::{Profiles, builtin_cmyk_profile, builtin_gray_profile, builtin_rgb_profile};
 pub use quant::Intent;
 pub use targets::{BufferConvert, GroupSpace, Target, page_group_composes};
 

@@ -3,9 +3,18 @@ name = "ifpdf-host"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-publish.workspace = true
+publish = true
 license.workspace = true
 description = "Machine information (physical memory, free space of a volume, peak process RSS), run resources, output file name and the sink of engine outputs"
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+readme = false
+include = [
+    "/src/**/*.rs",
+    "/LICENSE",
+    "/NOTICE",
+]
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.191"

@@ -3,7 +3,9 @@
 //! The expectations are the gs output from §10 (8 bits / 16 bits), the departures — the table A2.
 mod common;
 
-use common::cells::{BASE, Cell, cell, cell_own, equivalents, foreign, gray_curve, options};
+use common::cells::{
+    BASE, Cell, cell, cell_of, cell_own, equivalents, foreign, gray_curve, options,
+};
 use common::table::{CASES, PLATES, content};
 use ifpdf_color::{ColorKind, Equivalent, Painted, Profiles, Reading};
 
@@ -565,37 +567,77 @@ fn foreign_cmyk() {
     }
 }
 
-/// P02: byte 0 in a name — a refusal of `ifpdf-cos` (Question 1), not a plate by the name up to the
-/// zero.
+/// P02: byte 0 in a colourant name (`/Spot#00X`; ISO 32000-2 §7.3.5 forbids it) — the ink is the
+/// name up to the byte, as gs draws it (`research/23` §1.3 and §10 P02; measure s195_p02 of S1-95),
+/// case 2: the same ink and plates as `/Spot`, with `pdf.name_nul` (brief S1-95, R4); a Separation
+/// and a DeviceN name. A cut to the special `All` or `None` refuses the space (under the gs reading,
+/// `pdf.gs_repair`, the `cs` skipped): gs draws `/All#00X` on a spot plate `All` and `/None#00X`
+/// through the alternate (s195_p02), not as the special names.
 #[test]
-fn null_byte_in_name_is_refused() {
-    let bytes = common::file(
-        b"q /SNul cs 0.5 scn 0 0 1 1 re f Q",
-        "<< /ColorSpace << /SNul [/Separation /Spot#00X /DeviceCMYK 10 0 R] >> >>",
-        &[(
-            10,
-            b"<</FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [0 0 0 1] /N 1>>".to_vec(),
-        )]
-        .into_iter()
-        .collect(),
-    );
-    let refused = match ifpdf_model::Document::open(
-        ifpdf_model::Bytes::from(bytes),
-        &ifpdf_model::Limits::default(),
-    ) {
-        Err(_) => true,
-        Ok(doc) => {
-            let interpreter =
-                ifpdf_content::Interpreter::new(&doc, ifpdf_content::Options::default())
-                    .expect("interpreter")
-                    .value;
-            match doc.page(1).expect("page 1") {
-                Err(_) => true,
-                Ok(page) => interpreter.inks(&page).is_err(),
-            }
-        }
+fn null_byte_in_name_is_the_name_up_to_it() {
+    let options = options(Profiles::builtin(), false, Reading::Gs);
+    let run = |space: &str| {
+        let bytes = common::file(
+            b"q /SNul cs 0.5 scn 0 0 1 1 re f Q",
+            &format!("<< /ColorSpace << /SNul {space} >> >>"),
+            &[(
+                10,
+                b"<</FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [0 0 0 1] /N 1>>".to_vec(),
+            )]
+            .into_iter()
+            .collect(),
+        );
+        cell_of(bytes, &options)
     };
-    assert!(refused, "a name with byte 0 must refuse");
+    let warned = |cell: &Cell| {
+        cell.outcome
+            .warnings
+            .iter()
+            .any(|warning| warning.code == "pdf.name_nul")
+    };
+    for (nul, plain) in [
+        (
+            "[/Separation /Spot#00X /DeviceCMYK 10 0 R]",
+            "[/Separation /Spot /DeviceCMYK 10 0 R]",
+        ),
+        (
+            "[/DeviceN [/Spot#00X] /DeviceCMYK 10 0 R]",
+            "[/DeviceN [/Spot] /DeviceCMYK 10 0 R]",
+        ),
+    ] {
+        let nul_cell = run(nul).expect(nul);
+        let plain_cell = run(plain).expect(plain);
+        assert_eq!(nul_cell.planes.spots(), plain_cell.planes.spots(), "{nul}");
+        assert_eq!(
+            plain_cell.planes.spots(),
+            [ifpdf_model::Name::new(&b"Spot"[..])],
+            "{plain}"
+        );
+        for plate in ["C", "M", "Y", "K", "Spot"] {
+            assert_eq!(
+                nul_cell.plate(plate),
+                plain_cell.plate(plate),
+                "{nul}: {plate}"
+            );
+        }
+        assert!(warned(&nul_cell), "{nul}: {:?}", nul_cell.outcome.warnings);
+        assert!(
+            !warned(&plain_cell),
+            "{plain}: {:?}",
+            plain_cell.outcome.warnings
+        );
+    }
+    for space in [
+        "[/Separation /All#00X /DeviceCMYK 10 0 R]",
+        "[/Separation /None#00X /DeviceCMYK 10 0 R]",
+    ] {
+        let cell = run(space).expect(space);
+        let refused =
+            cell.outcome.repairs.iter().any(|repair| {
+                repair.code == "pdf.gs_repair" && repair.text.contains("special name")
+            });
+        assert!(refused, "{space}: {:?}", cell.outcome);
+    }
 }
 
 /// `Converter::direct` (R5): directly — the found names and `All`; the alternate — the `None`

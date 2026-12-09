@@ -114,8 +114,11 @@ pub enum Process {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Limits {
     /// The estimate of the render memory, bytes: the planes, the clip cache and the working
-    /// structures of
-    /// the fill. 4 GiB.
+    /// structures of the fill. 4 GiB. It bounds the live memory of the engine, not the process
+    /// RSS (the coordinator's decision of 2026-12-03, item 3): in [`render_rows`] at a limit of at
+    /// least the phase A ceilings and two rows, the peak of live bytes of the call (the passes,
+    /// the joined copy of a pass, the compositor and its group stack, the fills) is at most this
+    /// (S1-94); below that only the counted budgets hold it (S1-75 P3).
     pub memory: u64,
     /// The edges of one fill or clip area after flattening: 2^22.
     pub edges: usize,
@@ -380,7 +383,7 @@ pub struct ProfileBytes<'a> {
 
 /// The built-in set (`crates/ifpdf-color/profiles/`, as `ifpdf_color::Profiles::builtin`): `cmyk`
 /// and `output` — one file.
-const BUILTIN_GRAY: &[u8] = include_bytes!("../../ifpdf-color/profiles/sGrey-v4.icc");
+const BUILTIN_GRAY: &[u8] = ifpdf_color::builtin_gray_profile();
 
 /// Which profiles of the set are the profiles of the S1-15 recipe (brief S1-17, R11): JPX `colr` 16
 /// and 17 are repeated only with them.
@@ -513,9 +516,12 @@ pub struct Options {
     /// band height (A2); another number is for tests and measurements.
     pub band_rows: u32,
     /// The rows in a pass of the streaming render [`render_rows`] (brief S1-36, R2, R3): 0 means by
-    /// the plan from `limits.memory`. The output does not depend on the number of passes (A2, A3);
-    /// another number is
-    /// for tests and measurements. [`render`] (a page in memory) goes in one pass.
+    /// the plan from `limits.memory` (S1-94, decision 1: a row is the plates twice — the bands and
+    /// their joined copy — and a row of the compositor page buffer, over the phase A ceilings;
+    /// below them the rows that `memory` holds). The output does not depend on the number of
+    /// passes (A2, A3); another number is for tests and measurements, and its passes keep the live
+    /// budgets of the plan's (a pass over them is retried with R / 2). [`render`] (a page in
+    /// memory) goes in one pass.
     pub pass_rows: u32,
     /// The interpreter limits.
     pub content: ifpdf_content::Limits,
@@ -1825,18 +1831,18 @@ fn a_memory(options: &Options) -> u64 {
     .fold(0u64, |a, b| a.saturating_add(*b))
 }
 
-/// Rows per pass by the plan (S1-36 R3; S1-75 P3, R3). The page fits `memory` with the
-/// compositor page buffer (`compose` — its channels, [`compose_channels`]; `None` — no
-/// compositor) and the phase A memory ([`a_memory`]) — one pass; else
-/// R = ⌊(memory − phase A memory) / row bytes⌋, a row being the plates with a twofold margin
-/// (output) and a row of the compositor buffer by [`device::compose::pixel_bytes`] without
-/// a margin; with [`Options::smooth_mask`] the mask's byte per pixel joins the row bytes and
-/// the "page fits" sum (S1-75 P4c: the mask goes by passes). Fewer than two rows (memory below phase A and two rows, no pass plan fits):
-/// the page buffers (plates and compositor) fit `memory` — one pass, the live checks of
-/// the device hold the limit (S1-75 P3, fix after bundle 14 CI: phase A is a sum of
-/// ceilings, and without this a limit below it refuses every page); else a refusal before
-/// the pass, `need` — the least memory the plan draws at: phase A and two rows, or the page
-/// buffers, whichever is less.
+/// Rows per pass by the plan (S1-36 R3; S1-75 P3, R3; S1-94, decision 1). One cost model: a row
+/// is the plates twice (the bands of the pass and their joined copy at the output) and a row of
+/// the compositor page buffer by [`device::compose::pixel_bytes`] (`compose` — its channels,
+/// [`compose_channels`]; `None` — no compositor), with [`Options::smooth_mask`] the mask's byte
+/// per pixel too (S1-75 P4c: the mask goes by passes); `a` is the phase A memory
+/// ([`a_memory`]). One pass when `a` and the rows of the page fit `memory`; else
+/// R = ⌊(memory − a) / row bytes⌋ rows when R ≥ 2. Fewer than two rows (memory below phase A
+/// and two rows, S1-75 P3: phase A is a sum of ceilings, not what the page holds; the live
+/// checks of the device and the R / 2 retry hold the limit): R′ = ⌊memory / row bytes⌋ rows
+/// when R′ ≥ 2 (one pass when the rows of the page fit); R′ < 2 — one pass when the page
+/// buffers (plates, compositor and mask) fit `memory`, else a refusal before the pass, `need` —
+/// two rows or the page buffers, whichever is less.
 fn plan_rows(
     options: &Options,
     geometry: &Geometry,
@@ -1855,19 +1861,12 @@ fn plan_rows(
     let a = a_memory(options);
     // The mask of "smooth colour": a byte per pixel of the pass.
     let mask_pixel = u64::from(options.smooth_mask);
-    let buffers = device::planes_memory(geometry, options.bits, planes)
-        .saturating_add(area.saturating_mul(compose_pixel))
-        .saturating_add(area.saturating_mul(mask_pixel));
-    if buffers.saturating_add(a) <= options.limits.memory {
-        return Ok(height);
-    }
     let sample = match options.bits {
         Bits::Eight => 1u64,
         Bits::Sixteen => 2,
     };
-    // A pass row: the plates with a double reserve and the compositor buffer without a reserve
-    // (S1-75 P3, R3: with a reserve and on the compositor of passes at the gate there became more
-    // than 1.5 times as many — `docs/tasks/S1-75/measurements.md`, 'P3, step 5').
+    // A pass row: the plates twice — the bands and their joined copy (S1-94, decision 1) — and the
+    // compositor buffer once (S1-75 P3, R3: `docs/tasks/S1-75/measurements.md`, 'P3, step 5').
     let row = u64::from(geometry.width)
         .saturating_mul(
             (planes as u64)
@@ -1877,21 +1876,33 @@ fn plan_rows(
                 .saturating_add(mask_pixel),
         )
         .max(1);
-    let rows = options.limits.memory.saturating_sub(a) / row;
-    if rows < 2 {
-        // No pass plan fits: one pass when the page buffers fit (phase A is a sum of
-        // ceilings, not what the page holds).
-        if buffers <= options.limits.memory {
-            return Ok(height);
-        }
-        // The least memory the plan draws at: two rows over phase A, or the page buffers.
-        return Err(Error::Limit {
-            what: "memory",
-            need: a.saturating_add(row.saturating_mul(2)).min(buffers),
-            limit: options.limits.memory,
-        });
+    let memory = options.limits.memory;
+    let rows_of = |rows: u64| u32::try_from(rows).unwrap_or(u32::MAX).min(height);
+    if a.saturating_add(u64::from(height).saturating_mul(row)) <= memory {
+        return Ok(height);
     }
-    Ok(u32::try_from(rows).unwrap_or(u32::MAX).min(height))
+    let rows = memory.saturating_sub(a) / row;
+    if rows >= 2 {
+        return Ok(rows_of(rows));
+    }
+    // Below phase A and two rows: phase A's ceilings left out (they are ceilings, not what the
+    // page holds); the live checks and the R / 2 retry hold the limit.
+    let rows = memory / row;
+    if rows >= 2 {
+        return Ok(rows_of(rows));
+    }
+    // Not even two rows: one pass when the page buffers fit (pages of at most 3 rows).
+    let buffers = device::planes_memory(geometry, options.bits, planes)
+        .saturating_add(area.saturating_mul(compose_pixel))
+        .saturating_add(area.saturating_mul(mask_pixel));
+    if buffers <= memory {
+        return Ok(height);
+    }
+    Err(Error::Limit {
+        what: "memory",
+        need: row.saturating_mul(2).min(buffers),
+        limit: memory,
+    })
 }
 
 /// The streaming render of a page (brief S1-36, R2, R3, R5): the plate rows go to `sink` by
@@ -2100,7 +2111,9 @@ fn page_group_channels(page: &Page<'_>) -> Option<usize> {
 /// estimate of
 /// the work before rendering ([`render_rows`]: phase A in each pass). The page census is
 /// the caller's (`Interpreter::inks` with the same limits and the device matrix); the number
-/// excludes the R / 2 retries after a memory refusal. A plan refusal is the same as the render's.
+/// excludes the R / 2 retries after a memory refusal. The plan is the render's (S1-94,
+/// decision 1: rows of twice the plates and a compositor row over phase A, below phase A the
+/// fallback); a plan refusal is the same as the render's.
 pub fn passes(
     doc: &Document,
     page: &Page<'_>,
@@ -2120,8 +2133,9 @@ pub fn passes(
     let height = layout.geometry.height;
     // A page in memory and with a compositor buffer — one pass without a resource walk (S1-75 P3,
     // R3: otherwise the compositor decides whether it is one pass). One pass only when the plan
-    // without the compositor is one pass too: below phase A and two compositor rows the plan with
-    // it falls back to one pass while the plan without it may have R ≥ 2 (S1-75 P3, second diff
+    // without the compositor is one pass too: in the fallback below two rows (S1-94, decision 1)
+    // the plan with the compositor can be one pass (fewer than two rows of `memory`, the page
+    // buffers fit) while the plan without it has two rows or more (S1-75 P3, second diff
     // review, 1).
     let one_pass = |compose: Option<usize>| {
         plan_rows(options, &layout.geometry, count, compose).is_ok_and(|rows| rows >= height)

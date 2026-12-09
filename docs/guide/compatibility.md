@@ -223,8 +223,9 @@ what Ghostscript does.
   warning for each kind of repair; the [full help](cli-help.txt) lists the cases that are
   read by the standard instead. The three repairs where several candidates exist
   (several bodies for one object number, several trailers, several catalogs) are made
-  only with `--repair`; without it the run stops with an error. The `info` subcommand
-  repairs the same way.
+  only with `--repair`, and so are the two repairs that drop objects (a body that cannot
+  be read at a correct xref entry, an object stream with an unknown filter); without it
+  the run stops with an error. The `info` subcommand repairs the same way.
 - `-dPDFACompatibilityPolicy=2` with `-dPDFX` or `-dPDFA`: a file that cannot conform
   stops the run with exit code 1 and no file; Ghostscript writes the file with the claim
   and exit code 0.

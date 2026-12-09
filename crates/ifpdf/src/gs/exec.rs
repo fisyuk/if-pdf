@@ -47,17 +47,19 @@ pub struct Report {
     pub repairs: Vec<(usize, Vec<Warning>)>,
 }
 
-/// The repair set of an input (S1-61 P4, R2): with `-dPDFSTOPONERROR` before the input — the STOP
-/// kinds;
-/// otherwise with `--repair` — all kinds; otherwise — all except the 'Choice' kinds.
+/// The repair set of an input (S1-61 P4, R2; brief S1-95, R1): the base set is all kinds with
+/// `--repair`, otherwise the default kinds; with `-dPDFSTOPONERROR` before the input, the base set
+/// narrowed to the STOP kinds.
 pub fn repair_set(stop: bool, repair: bool) -> Repair {
-    let kinds = Repair::gs().kinds();
-    if stop {
-        Repair::only(kinds.filter(|kind| kind.stop()))
-    } else if repair {
+    let base = if repair {
         Repair::gs()
     } else {
-        Repair::only(kinds.filter(|kind| !kind.choice()))
+        Repair::only(Repair::gs().kinds().filter(|kind| kind.by_default()))
+    };
+    if stop {
+        Repair::only(base.kinds().filter(|kind| kind.stop()))
+    } else {
+        base
     }
 }
 
@@ -532,5 +534,13 @@ mod tests {
         assert_eq!(code(1023).as_deref(), Some("pdf.limit"));
         assert_eq!(code(1024).as_deref(), Some("input.not_pdf"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Brief S1-95, R1: `-dPDFSTOPONERROR` alone narrows the default kinds, so `objstm` (a 'STOP'
+    /// kind outside the default set) comes only with `--repair`.
+    #[test]
+    fn stop_takes_objstm_only_with_repair() {
+        assert!(!repair_set(true, false).contains(RepairKind::Objstm));
+        assert!(repair_set(true, true).contains(RepairKind::Objstm));
     }
 }

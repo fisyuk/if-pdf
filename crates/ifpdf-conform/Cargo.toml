@@ -3,18 +3,28 @@ name = "ifpdf-conform"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-publish.workspace = true
+publish = true
 license.workspace = true
 description = "Checking PDF against a standard and keeping conformance (PDF/X, PDF/A): rules, report, verdict, PDF and XMP dates; veraPDF harness for tests"
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+readme = false
+include = [
+    "/src/**/*.rs",
+    "/LICENSE",
+    "/NOTICE",
+    "/src/testing/verapdf-manifest.txt",
+]
 
 [features]
 # veraPDF wrapper and a toy rule set for tests (brief S1-53, R7, P1a step 4).
 testing = ["dep:roxmltree", "dep:sha2"]
 
 [dependencies]
-ifpdf-info = { path = "../ifpdf-info" }
-ifpdf-model = { path = "../ifpdf-model" }
-ifpdf-xmp = { path = "../ifpdf-xmp" }
+ifpdf-info = { workspace = true }
+ifpdf-model = { workspace = true }
+ifpdf-xmp = { workspace = true }
 roxmltree = { version = "0.21.2", optional = true }
 schemars = "1"
 serde = { version = "1", features = ["derive"] }

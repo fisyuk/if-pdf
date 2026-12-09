@@ -336,7 +336,7 @@ Raised while a PDF file is read: syntax, cross-reference table and streams (`ifp
 | `pdf.flate_checksum` | Warning: a FlateDecode stream ends with its adler32 checksum missing or cut short; the data is read. |  |
 | `pdf.flate_padding` | Warning: more white-space than one end-of-line follows the FlateDecode data of a stream. |  |
 | `pdf.flate_tail` | Warning: extra bytes follow the FlateDecode data of a stream; they are ignored. |  |
-| `pdf.flate_truncated` | Warning: the FlateDecode data of a stream ends before its last block; what was decoded is used. |  |
+| `pdf.flate_truncated` | Warning: the FlateDecode data of a stream ends before its last block, or is shorter than the 2-byte header; what was decoded is used. |  |
 | `pdf.gap` | Warning: bytes outside object bodies and cross-reference sections are skipped; the message counts object headers among them. |  |
 | `pdf.gs_accepted` | Warning: the content relies on a repair of Ghostscript that the engine accepts too, such as a name missing from the resources of a form taken from the calling streams; the page is read as Ghostscript reads it. | None needed if the output looks right; otherwise produce the file again from the authoring application. |
 | `pdf.gs_limit` | Warning: the input reaches a limit or a refusal of Ghostscript itself; the engine follows the standard here, so its output may differ from Ghostscript. | None needed; expect a difference from Ghostscript output. |
@@ -348,17 +348,22 @@ Raised while a PDF file is read: syntax, cross-reference table and streams (`ifp
 | `pdf.limit` | Error: a limit of the reader or of a later stage was exceeded: file size, cross-reference entries, nesting depth, items, decoded bytes, colour spaces, functions or shadings, or the glyphs and characters of a page in `txtwrite` (2²⁴); on the command line, an input file larger than the size limit. | Through the API, raise the limit for a file you trust; otherwise simplify or split the file. |
 | `pdf.linearization` | Warning, on saving: a linearization dictionary or hint stream is not dropped; the message gives the reason. |  |
 | `pdf.malformed` | Error: the file cannot be read: its syntax, cross-reference data, a stream or a structure required for the task is broken beyond repair. |  |
-| `pdf.oc` | Warning: optional content breaks the rules and is read in a defined way: a direct group dictionary, a group missing from `/OCGs`, an invalid visibility policy or intent, an `/OC` dictionary without a valid `/Type`, or no `/OCProperties`, so that optional content has no effect. |  |
+| `pdf.name_nul` | Warning: a name in an object holds `#00`; it is read as the byte 0. |  |
+| `pdf.oc` | Warning: optional content breaks the rules and is read in a defined way: a direct group dictionary, a group missing from `/OCGs`, an invalid visibility policy or intent, an `/OC` dictionary without a valid `/Type`, or no `/OCProperties`, so that optional content has no effect; `/OCProperties`, its `/OCGs` or its `/D` refers to a missing object: the key is absent. |  |
 | `pdf.offset_base` | Warning: cross-reference offsets count from byte 0, not from `%PDF-`, while bytes stand before the header. |  |
-| `pdf.output_intent` | Warning: an output intent has no subtype (`/S`). |  |
+| `pdf.output_intent` | Warning: an output intent has no subtype (`/S`), or the catalog `/OutputIntents` refers to a missing object: the key is absent. |  |
 | `pdf.page_tree` | Warning: the page tree breaks the rules and is read in a defined way: the root has no `/Type /Pages` or has a `/Parent`, a node has no `/Kids`, or `/Pages` is a direct dictionary. |  |
 | `pdf.predictor_real` | Warning: a `/Predictor` of a stream is written as a real number. |  |
+| `pdf.reference_range` | Warning: a reference has a generation above 65,535 or an object number out of range; it is read as null. |  |
+| `pdf.repair_body` | Warning: an object body at a correct cross-reference entry cannot be read; the object is unreadable and the file opens without it. |  |
 | `pdf.repair_catalog` | Warning: the trailer gives no usable catalog; the only catalog found by search is used. |  |
 | `pdf.repair_catalog_choice` | Warning: the trailer gives no usable catalog and the search finds several; the one with the highest object number is used. |  |
 | `pdf.repair_duplicate` | Warning: while the cross-reference table is rebuilt, one object number has several bodies; the last is used, and a body in an object stream wins over a direct one. |  |
 | `pdf.repair_endobj` | Warning: a dictionary or stream object has no `endobj`. |  |
 | `pdf.repair_generation` | Warning: the generation number of a cross-reference entry differs from the one in the object header. |  |
 | `pdf.repair_length` | Warning: the `/Length` of a stream is wrong; the stream ends at the first `endstream`. |  |
+| `pdf.repair_number` | Warning: an object holds a number in exponent form, such as `5e1`; it is read as a real number. |  |
+| `pdf.repair_objstm` | Warning: an object stream has a filter outside the standard ones; its objects are not read, and a reference to one is null. |  |
 | `pdf.repair_size` | Warning: the cross-reference data has an entry numbered `/Size`, one past the last. |  |
 | `pdf.repair_stream_keyword` | Warning: the `stream` keyword is followed by a single carriage return instead of an end-of-line. |  |
 | `pdf.repair_trailer` | Warning: several trailers give `/Root` to different objects; the last is used. |  |
@@ -375,7 +380,7 @@ Raised while a PDF file is read: syntax, cross-reference table and streams (`ifp
 | `pdf.stream_keyword` | Warning: spaces stand between the `stream` keyword and the end of the line. |  |
 | `pdf.unsupported` | Error: the file uses a feature the engine does not support; the message names it. |  |
 | `pdf.user_unit` | Warning: the page `/UserUnit` is not a number; 1.0 is used. |  |
-| `pdf.version` | Warning: the catalog `/Version` is not a name of the form digits.digits (the header version is used), or a cross-reference stream is used under a header below PDF 1.5. |  |
+| `pdf.version` | Warning: the catalog `/Version` is not a name of the form digits.digits or refers to a missing object (the header version is used), or a cross-reference stream is used under a header below PDF 1.5. |  |
 | `pdf.xref_free0` | Warning: the free entry of object 0 has a generation other than 65535. |  |
 | `pdf.xref_free_gen` | Warning: a free cross-reference entry has a generation above 65535; it is read as 65535. |  |
 | `pdf.xref_offset` | Warning: a cross-reference offset points at white-space or a comment before the object. |  |

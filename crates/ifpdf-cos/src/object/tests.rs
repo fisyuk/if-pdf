@@ -74,20 +74,92 @@ fn duplicate_key_keeps_the_first_value_and_warns() {
     );
 }
 
+/// Brief S1-95, U1: with `RepairKind::Number` the six exponent forms gs reads are reals of the
+/// `f64` that `str::parse` gives for the token, one `pdf.repair_number`; without the kind the
+/// refusal as before; what gs does not read as a number and an infinite value stay refusals.
+#[test]
+fn exponent_numbers_with_the_kind() {
+    let numbers = |source: &[u8]| {
+        let mut values = Values::new(
+            Lexer::new(source, 0),
+            Some(ObjId::new(7, 0)),
+            &Limits::default(),
+            |at| 100 + at,
+        )
+        .numbers(true);
+        let value = values.single()?;
+        Ok::<_, Error>((value, values.warnings))
+    };
+    for token in ["5e1", "5E+1", ".5e2", "5.e1", "5000e-2", "-3.05176e-05"] {
+        let (value, warnings) = numbers(format!("[{token}]").as_bytes()).unwrap();
+        let Object::Array(items) = value else {
+            panic!("{token}: {value:?}")
+        };
+        let expected = token.parse::<f64>().unwrap();
+        assert!(
+            matches!(items.as_slice(), [Object::Real(real)] if real.value() == expected),
+            "{token}: {items:?}"
+        );
+        assert_eq!(warnings.len(), 1, "{token}");
+        assert_eq!(warnings[0].code, "pdf.repair_number", "{token}");
+        assert_eq!(warnings[0].offset, Some(101), "{token}");
+    }
+    let error = parse(b"[5e1]").unwrap_err();
+    assert!(error.message.contains("unknown word '5e1'"), "{error}");
+    for (token, text) in [
+        ("5e", "unknown word"),
+        ("16#32", "unknown word"),
+        ("1e+", "unknown word"),
+        ("1e400", "real number out of range"),
+    ] {
+        let error = numbers(format!("[{token}]").as_bytes()).unwrap_err();
+        assert_eq!(error.kind, ErrorKind::Malformed, "{token}");
+        assert!(error.message.contains(text), "{token}: {error}");
+    }
+}
+
+/// Brief S1-95, R3, R4: unsigned references out of range are `null`, `#00` is the byte 0x00; one
+/// warning of each code per value, at the first place.
+#[test]
+fn references_out_of_range_and_nul_names_are_read() {
+    for (source, read, code, at) in [
+        (
+            &b"[3 70000 R 3 70001 R]"[..],
+            Object::Array(vec![Object::Null, Object::Null]),
+            "pdf.reference_range",
+            1,
+        ),
+        (
+            b"<< /Pg 18446744073386459286 0 R >>",
+            Object::Dict(Dict::new(vec![(Name::new("Pg"), Object::Null)])),
+            "pdf.reference_range",
+            7,
+        ),
+        (
+            b"<< /A#00B /C#00 >>",
+            Object::Dict(Dict::new(vec![(
+                Name::new(*b"A\0B"),
+                Object::Name(Name::new(*b"C\0")),
+            )])),
+            "pdf.name_nul",
+            3,
+        ),
+    ] {
+        let (value, warnings) = parse(source).unwrap();
+        assert_eq!(value, read, "{source:?}");
+        assert_eq!(warnings.len(), 1, "{source:?}: {warnings:?}");
+        assert_eq!(warnings[0].code, code, "{source:?}");
+        assert_eq!(warnings[0].offset, Some(100 + at), "{source:?}");
+    }
+}
+
 #[test]
 fn value_errors_carry_object_and_offset() {
     for (source, at, text) in [
         (&b"[1 18446744073386459286]"[..], 3, "i64"),
-        (
-            b"<< /Pg 18446744073386459286 0 R >>",
-            7,
-            "invalid reference",
-        ),
         (b"<< /A#ZZ 1 >>", 3, "#xx"),
-        (b"/A#00B", 0, "#00"),
         (b"[1e0]", 1, "1e0"),
         (b"[1..0]", 1, "1..0"),
-        (b"[3 70000 R]", 1, "invalid reference"),
         (b"[-1 0 R]", 1, "invalid reference"),
         (b"{1}", 0, "curly"),
         (b"[<4G>]", 1, "invalid character in a hexadecimal"),

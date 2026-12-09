@@ -2,8 +2,8 @@
 //! check (d)).
 //!
 //! Run: `cargo run --release -p ifpdf-model --example s161_doc -- <set> <list>`. The set: `off` —
-//! `Repair::off()`, `gs` — `Repair::gs()`, `safe` — `gs()` without the kinds with 'yes' in the
-//! 'Choice' column. The list is lines 'path' or 'path<TAB>label'; the label is written instead of
+//! `Repair::off()`, `gs` — `Repair::gs()`, `safe` — the default kinds
+//! (`RepairKind::by_default`, brief S1-95, R1). The list is lines 'path' or 'path<TAB>label'; the label is written instead of
 //! the path. Per file — a JSON line on stdout in list order:
 //!
 //! - `file`; `open` — the result of `File::open_with` (`ok`, an error code, `io`, `panic`);
@@ -39,7 +39,7 @@ fn main() {
     let repair = match args.first().map(String::as_str) {
         Some("off") => Repair::off(),
         Some("gs") => Repair::gs(),
-        Some("safe") => Repair::only(Repair::gs().kinds().filter(|kind| !kind.choice())),
+        Some("safe") => Repair::only(Repair::gs().kinds().filter(|kind| kind.by_default())),
         _ => usage(),
     };
     let Some(list) = args.get(1) else { usage() };

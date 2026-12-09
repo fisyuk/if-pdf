@@ -33,8 +33,6 @@ pub enum Expect {
     /// every plane where it departs from gs, so the pixels equal gs; the count is > 0 by the
     /// rule (an upper bound, like the C1 "first event"). The string is the reason.
     MatchKind(ifpdf_render::ColorKind, &'static str),
-    /// A render refusal with an error code (P02, Question 1).
-    Error,
 }
 
 /// The 'draft' expectation.
@@ -264,7 +262,6 @@ pub fn page10(name: &str, ids: &[&str], set: Set) -> Case {
         ["O04"] => case.standard_as(FAINT, twin10("O04")),
         // O29, O30 — a stroke with the `OP` flag: 'matched' with S1-24 (its brief, R12; before it —
         // `NotReady` 'R4 stroke (S1-24)').
-        ["P02"] => case.expect(Expect::Error),
         _ => case,
     }
 }

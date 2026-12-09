@@ -3,18 +3,28 @@ name = "ifpdf-render"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-publish.workspace = true
+publish = true
 license.workspace = true
-description = "PDF page render to plates by the Ghostscript 10.08.0 rules: page geometry, fill and clip, colour and spot inks, FreeType text by FAPI, 8 and 16 bits, refusal with a list of what is not ready and 'draft'"
+description = "PDF page render to plates by the Ghostscript 10.08.0 rules: page geometry, fill and clip, colour and spot inks, FreeType text, 8 and 16 bits, refusal with a list of what is not ready and 'draft'"
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+readme = false
+include = [
+    "/src/**/*.rs",
+    "/LICENSE",
+    "/NOTICE",
+    "/data/jpx-sgray.tsv",
+]
 
 [dependencies]
-ifpdf-blend = { path = "../ifpdf-blend" }
-ifpdf-color = { path = "../ifpdf-color" }
-ifpdf-content = { path = "../ifpdf-content" }
-ifpdf-font = { path = "../ifpdf-font" }
-ifpdf-image = { path = "../ifpdf-image" }
-ifpdf-model = { path = "../ifpdf-model" }
-ifpdf-raster = { path = "../ifpdf-raster" }
+ifpdf-blend = { workspace = true }
+ifpdf-color = { workspace = true }
+ifpdf-content = { workspace = true }
+ifpdf-font = { workspace = true }
+ifpdf-image = { workspace = true }
+ifpdf-model = { workspace = true }
+ifpdf-raster = { workspace = true }
 libm = "0.2"
 
 [dev-dependencies]

@@ -3,12 +3,21 @@ name = "ifpdf-model"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-publish.workspace = true
+publish = true
 license.workspace = true
 description = "PDF document model for reading: page tree, boxes, resources, annotations, layers"
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+readme = false
+include = [
+    "/src/**/*.rs",
+    "/LICENSE",
+    "/NOTICE",
+]
 
 [dependencies]
-ifpdf-cos = { path = "../ifpdf-cos" }
+ifpdf-cos = { workspace = true }
 # Key of the profile `Document::profile_key` (S1-33, S1-45, security review): the package is already in the graph.
 sha2 = "0.11"
 

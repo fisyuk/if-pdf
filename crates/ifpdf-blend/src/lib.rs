@@ -41,4 +41,4 @@ pub use mode::{Layout, Mode, blend};
 pub use num::{group_alpha, object_alpha};
 pub use rules::Rules;
 pub use stack::{Convert, Drawn, Ink, Mask, PageGroup, Params, Source, Stack, unmatte};
-pub use work::{Error, GS_ERRORS, Rect, Work};
+pub use work::{Error, GS_ERRORS, Rect, Shared, Work};

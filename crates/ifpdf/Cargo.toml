@@ -3,32 +3,42 @@ name = "ifpdf"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-publish.workspace = true
+publish = true
 license.workspace = true
-description = "The engine command line `ifpdf`: its own subcommands and a mode compatible with the Ghostscript command line (brief S1-47)"
+description = "The engine command line `ifpdf`: its own subcommands and a mode compatible with the Ghostscript command line"
+repository.workspace = true
+keywords.workspace = true
+categories = ["command-line-utilities", "graphics", "rendering", "multimedia::images"]
+readme = "README.md"
+include = [
+    "/src/**/*.rs",
+    "/LICENSE",
+    "/NOTICE",
+    "/README.md",
+]
 
 [[bin]]
 name = "ifpdf"
 path = "src/main.rs"
 
 [dependencies]
-ifpdf-color = { path = "../ifpdf-color" }
-ifpdf-conform = { path = "../ifpdf-conform" }
-ifpdf-content = { path = "../ifpdf-content" }
-ifpdf-downsample = { path = "../ifpdf-downsample" }
-ifpdf-flatten = { path = "../ifpdf-flatten" }
-ifpdf-font = { path = "../ifpdf-font" }
-ifpdf-host = { path = "../ifpdf-host" }
-ifpdf-info = { path = "../ifpdf-info" }
-ifpdf-model = { path = "../ifpdf-model" }
-ifpdf-pdfa = { path = "../ifpdf-pdfa" }
-ifpdf-pdfx = { path = "../ifpdf-pdfx" }
-ifpdf-version = { path = "../ifpdf-version" }
-ifpdf-preview = { path = "../ifpdf-preview" }
-ifpdf-render = { path = "../ifpdf-render" }
-ifpdf-separate = { path = "../ifpdf-separate" }
-ifpdf-text-paths = { path = "../ifpdf-text-paths" }
-ifpdf-transform = { path = "../ifpdf-transform" }
+ifpdf-color = { workspace = true }
+ifpdf-conform = { workspace = true }
+ifpdf-content = { workspace = true }
+ifpdf-downsample = { workspace = true }
+ifpdf-flatten = { workspace = true }
+ifpdf-font = { workspace = true }
+ifpdf-host = { workspace = true }
+ifpdf-info = { workspace = true }
+ifpdf-model = { workspace = true }
+ifpdf-pdfa = { workspace = true }
+ifpdf-pdfx = { workspace = true }
+ifpdf-version = { workspace = true }
+ifpdf-preview = { workspace = true }
+ifpdf-render = { workspace = true }
+ifpdf-separate = { workspace = true }
+ifpdf-text-paths = { workspace = true }
+ifpdf-transform = { workspace = true }
 serde_json = "1"
 
 [dev-dependencies]
@@ -46,3 +56,9 @@ ifpdf-jpx = { path = "../ifpdf-jpx" }
 ifpdf-raster = { path = "../ifpdf-raster" }
 ifpdf-xmp = { path = "../ifpdf-xmp" }
 serde_json = "1"
+
+# Overflow checks in the release build of `subsetter` (docs/guide/embedding.md): a copy of the root
+# section, since `cargo install ifpdf` reads only this manifest (S1-91 D7).
+[profile.release.package.subsetter]
+overflow-checks = true
+debug-assertions = true

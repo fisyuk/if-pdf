@@ -70,17 +70,22 @@ impl Document {
         let file = reader.file();
         let catalog = self.catalog_value();
         let place = Some(catalog.holder());
+        // S1-95, R7: a null value is the absent key (§7.3.7); a reference to a missing object is
+        // null (§7.3.10), the key absent with a warning.
         let properties = match reader.key(catalog, b"OCProperties")? {
             Got::Absent => return Ok(layers),
+            Got::Found(found) if matches!(found.object(), Some(Object::Null)) => return Ok(layers),
             Got::Missing(target) => {
-                return Err(malformed(
-                    file,
+                layers.note(
+                    &mut reader,
                     place,
                     format!(
-                        "/OCProperties refers to a missing object {}",
+                        "/OCProperties refers to a missing object {}: null (§7.3.10), the key is absent",
                         number(target)
                     ),
-                ));
+                );
+                layers.warnings = reader.warnings;
+                return Ok(layers);
             }
             Got::Found(found) if found.stream().is_none() && found.dict().is_some() => found,
             Got::Found(found) => {
@@ -193,12 +198,20 @@ impl<'a> Layers<'a> {
                 self.note(reader, place, "no /OCGs in /OCProperties (Table 100)");
                 return Ok(());
             }
+            Got::Found(found) if matches!(found.object(), Some(Object::Null)) => {
+                self.note(reader, place, "no /OCGs in /OCProperties (Table 100)");
+                return Ok(());
+            }
             Got::Missing(target) => {
-                return Err(malformed(
-                    file,
+                self.note(
+                    reader,
                     place,
-                    format!("/OCGs refers to a missing object {}", number(target)),
-                ));
+                    format!(
+                        "/OCGs refers to a missing object {}: null (§7.3.10), the key is absent",
+                        number(target)
+                    ),
+                );
+                return Ok(());
             }
             Got::Found(found) if is_array(&found) => found,
             Got::Found(found) => {
@@ -264,12 +277,24 @@ impl<'a> Layers<'a> {
                 );
                 return Ok(());
             }
-            Got::Missing(target) => {
-                return Err(malformed(
-                    file,
+            Got::Found(found) if matches!(found.object(), Some(Object::Null)) => {
+                self.note(
+                    reader,
                     place,
-                    format!("/D refers to a missing object {}", number(target)),
-                ));
+                    "no /D in /OCProperties (Table 100): all OCGs are ON",
+                );
+                return Ok(());
+            }
+            Got::Missing(target) => {
+                self.note(
+                    reader,
+                    place,
+                    format!(
+                        "/D refers to a missing object {}: null (§7.3.10), the key is absent; all OCGs are ON",
+                        number(target)
+                    ),
+                );
+                return Ok(());
             }
             Got::Found(found) if found.stream().is_none() && found.dict().is_some() => found,
             Got::Found(found) => {

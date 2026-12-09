@@ -74,6 +74,7 @@ pub(super) fn rebuild(
         cause: None,
         tolerant: true,
         unreadable: BTreeMap::new(),
+        lost: BTreeMap::new(),
         keywords: None,
     };
     opener.rebuild(&scan)
@@ -501,7 +502,15 @@ impl Opener {
         let parsed = match entries.get(&id.num) {
             Some(Entry::Packed { stream, index }) => container_offset(history, 0, *stream)
                 .and_then(|offset| containers.get(&offset))
-                .map(|container| container.parse(id, *index, &self.limits, &mut self.items_left)),
+                .map(|container| {
+                    container.parse(
+                        id,
+                        *index,
+                        &self.limits,
+                        &mut self.items_left,
+                        self.repair.contains(RepairKind::Number),
+                    )
+                }),
             Some(Entry::Direct { span, .. }) => found.get(&span.start).map(|body| {
                 indirect::parse_counted(
                     &self.bytes,
@@ -509,6 +518,7 @@ impl Opener {
                     body.data.clone(),
                     &self.limits,
                     &mut self.items_left,
+                    self.repair.contains(RepairKind::Number),
                 )
             }),
             _ => None,
@@ -549,6 +559,7 @@ impl Opener {
                 None,
                 &self.limits,
                 &mut self.items_left,
+                self.repair.contains(RepairKind::Number),
             ))?
             .is_some_and(|parsed| is_catalog(&parsed.body))
             {

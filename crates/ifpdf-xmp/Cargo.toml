@@ -3,11 +3,20 @@ name = "ifpdf-xmp"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-publish.workspace = true
+publish = true
 license.workspace = true
 description = "XMP (ISO 16684-1): packet decoding, linear pre-check, parsing, property model with spans, in-place value edit and property removal"
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+readme = false
+include = [
+    "/src/**/*.rs",
+    "/LICENSE",
+    "/NOTICE",
+]
 
 [dependencies]
-ifpdf-cos = { path = "../ifpdf-cos" }
+ifpdf-cos = { workspace = true }
 # Brief S1-42, R3: not "0.21" — 0.21.0–0.21.1 overflow the stack on deep nesting.
 roxmltree = "0.21.2"
