@@ -888,6 +888,14 @@ impl<'i, 'd> Run<'i, 'd> {
         Outcome {
             warnings: memo.notes.warnings,
             repairs: memo.notes.repairs,
+            // A text also written by a refused shape names that refusal's kind (diff review of
+            // S1-96 P1, item 2).
+            drawn: memo
+                .notes
+                .drawn
+                .into_iter()
+                .filter(|t| !memo.notes.refused.contains(t))
+                .collect(),
             features: memo.features,
             spent: memo.spent,
             default_gs_differs: self.default_gs_differs,
@@ -1243,6 +1251,16 @@ impl<'i, 'd> Run<'i, 'd> {
 
     /// A warning at the place `at` of the current frame.
     pub(crate) fn note(&mut self, code: &'static str, text: impl Into<String>, at: usize) {
+        let text = text.into();
+        if code == "pdf.gs_repair" {
+            self.memo.feature(Feature::GsRepair);
+            self.memo.notes.refused(&text);
+        }
+        self.push_note(code, text, at);
+    }
+
+    /// The entry of [`Run::note`] without the census flag.
+    fn push_note(&mut self, code: &'static str, text: String, at: usize) {
         let (object, offset) = match self.frame() {
             Some(frame) => {
                 let pos = frame.content.pos(at);
@@ -1250,12 +1268,9 @@ impl<'i, 'd> Run<'i, 'd> {
             }
             None => (self.page.id(), None),
         };
-        if code == "pdf.gs_repair" {
-            self.memo.feature(Feature::GsRepair);
-        }
         self.memo.notes.push(Warning {
             code,
-            text: text.into(),
+            text,
             object,
             offset,
         });
@@ -1269,6 +1284,18 @@ impl<'i, 'd> Run<'i, 'd> {
     /// Class G: `pdf.gs_repair`, the operator is skipped.
     pub(crate) fn repair(&mut self, text: impl Into<String>, at: usize) {
         self.note("pdf.gs_repair", text, at);
+    }
+
+    /// Class G drawn (DECISIONS 2026-12-09, "S1-96, R2"): a gs repair kind measured equal to gs on
+    /// synthetics is drawn as gs draws it, by default. The note `pdf.gs_repair` goes to
+    /// [`Outcome::repairs`](crate::Outcome::repairs) as for [`Run::repair`], without the census
+    /// flag `gs_repair` (the page does not refuse for it); its base text goes to
+    /// [`Outcome::drawn`](crate::Outcome::drawn). Only the kinds of the S1-96 table, each under its
+    /// narrowing; any other kind stays [`Run::repair`].
+    pub(crate) fn drawn_repair(&mut self, text: impl Into<String>, at: usize) {
+        let text = text.into();
+        self.memo.notes.drawn(&text);
+        self.push_note("pdf.gs_repair", text, at);
     }
 
     /// Class Gp: `pdf.gs_accepted`, a gs repair accepted by Ilya's decision on the appearance

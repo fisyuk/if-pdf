@@ -620,10 +620,15 @@ fn show(run: &mut Run<'_, '_>, name: &[u8], operands: Vec<Object>, at: At) -> Re
         return Ok(());
     };
     if frame.state.text.size == 0.0 || frame.state.text.scale == 0.0 {
-        run.repair(
-            format!("{} with font size 0 or Tz 0: skipped", quoted(name)),
-            at.from,
-        );
+        let text = format!("{} with font size 0 or Tz 0: skipped", quoted(name));
+        // Drawn for `Tj` with a Type 3 font only (S1-96, R2: measure `s196_repair_kinds`,
+        // `tj_size0_tc`, `tz0`); `TJ`, `'` and `"`, and other font types (measure
+        // `s196_corpus_boxes`), are not measured and stay a refusal.
+        if name == b"Tj" && font.type3.is_some() {
+            run.drawn_repair(text, at.from);
+        } else {
+            run.repair(text, at.from);
+        }
         return Ok(());
     }
     // The `/Widths` width of a Type 1 and CFF program goes through FontMatrix (§13).

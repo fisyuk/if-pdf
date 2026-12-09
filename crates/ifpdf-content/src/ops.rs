@@ -664,13 +664,17 @@ impl<'i, 'd> Run<'i, 'd> {
             .zip(kinds)
             .any(|(object, kind)| !fits(object, *kind))
         {
-            self.repair(
-                format!(
-                    "invalid operand type for {}: operator skipped",
-                    quoted(name)
-                ),
-                at.from,
+            let text = format!(
+                "invalid operand type for {}: operator skipped",
+                quoted(name)
             );
+            // Drawn for `cs` and `scn` only (S1-96, R2: measure `s196_repair_kinds`, `cs_number`,
+            // `scn_string`); another operator is not measured and stays a refusal.
+            if matches!(name, b"cs" | b"scn") {
+                self.drawn_repair(text, at.from);
+            } else {
+                self.repair(text, at.from);
+            }
             return None;
         }
         if operands.len() > need {
@@ -3249,7 +3253,22 @@ impl<'i, 'd> Run<'i, 'd> {
             return Ok(());
         }
         if self.active(id) {
-            self.repair("form loop: repeated Do skipped", at.from);
+            // Drawn only when the frames of the object were entered by a form `Do` and the `Do`
+            // is in the content of the form it names (S1-96, R2: measure `s196_repair_kinds`,
+            // `form_loop`); a mask group, an annotation appearance or a pattern running `Do` on
+            // itself, and a cycle through another form (measure `s196_corpus_boxes`), are not
+            // measured and stay a refusal.
+            let form = self
+                .frames
+                .iter()
+                .filter(|frame| frame.object == Some(id))
+                .all(|frame| frame.level == Level::Form);
+            let own = self.frame().is_some_and(|frame| frame.object == Some(id));
+            if form && own {
+                self.drawn_repair("form loop: repeated Do skipped", at.from);
+            } else {
+                self.repair("form loop: repeated Do skipped", at.from);
+            }
             return Ok(());
         }
         let mut group = self.form_group(id, &value)?;
@@ -4672,12 +4691,10 @@ pub(crate) fn annotation(
     // A `/Rect` of zero width or height: a gs message, the appearance by translation only (A4).
     let zero = rect_gs.right == rect_gs.left || rect_gs.top == rect_gs.bottom;
     if has_bbox && zero {
-        note(
-            run,
-            "pdf.gs_repair",
-            "annotation /Rect of zero width or height: gs writes 'Annotation has a scale factor of zero and was ignored' and draws the appearance without scaling",
-        );
-        run.memo.feature(Feature::GsRepair);
+        let text = "annotation /Rect of zero width or height: gs writes 'Annotation has a scale factor of zero and was ignored' and draws the appearance without scaling";
+        note(run, "pdf.gs_repair", text);
+        // Drawn (S1-96, R2: measure `s196_repair_kinds`, `annot_zero_w`): no census flag.
+        run.memo.notes.drawn(text);
     }
     if rect_beyond || view_beyond {
         note(

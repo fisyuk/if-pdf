@@ -92,6 +92,10 @@ struct Case {
     /// Only 72 dpi (brief S1-40, A1: the rows of the step 0 synthetics are `tiffsep` and
     /// `psdcmyk16` at 72).
     only72: bool,
+    /// [`Expect::StandardAs`] on `psdcmyk16`: the largest sample difference from the gs twin and
+    /// its reason, when the twin itself differs from gs there by a known tolerance (S1-96: the
+    /// mask CMYK difference [`MASK_CMYK`] lies in the twin's own mask).
+    twin16_within: Option<(u32, &'static str)>,
 }
 
 fn case(name: impl Into<String>, sc: &Scene) -> Case {
@@ -114,6 +118,7 @@ fn case_pdf(name: impl Into<String>, pdf: Vec<u8>) -> Case {
         eight_only: false,
         sixteen_only: false,
         only72: false,
+        twin16_within: None,
     }
 }
 
@@ -1821,10 +1826,22 @@ fn with_gs() {
                             Some(Err(e)) => e,
                             None => own_hash.clone(),
                         };
-                        if own_hash != twin_hash {
-                            errors.push(format!(
+                        let within = job.case.twin16_within.filter(|_| job.psd());
+                        match within {
+                            _ if own_hash == twin_hash => {}
+                            Some((most, _)) => match ours(&job.case.pdf, &job.options()) {
+                                Ok((side, _)) => match max_differ(&side, &r) {
+                                    Some(d) if d <= most => {}
+                                    other => errors.push(format!(
+                                        "by the standard ({clause}): the twin within {most}: \
+                                         difference {other:?}"
+                                    )),
+                                },
+                                Err(e) => errors.push(format!("render: {e}")),
+                            },
+                            None => errors.push(format!(
                                 "по стандарту ({clause}): свой {own_hash} ≠ gs двойника {twin_hash}"
-                            ));
+                            )),
                         }
                     }
                     Err(e) => errors.push(format!("нет эталона gs двойника: {e:?}")),
@@ -7719,15 +7736,38 @@ fn texts() -> Vec<Case> {
             standard.push(if glyph == "g" { c.complaint() } else { c });
         }
     }
-    // A mask in a glyph and one strip: `d1` with a cache is `R10+` (as above); `d0` too is `R10+`:
-    // a mask defined in the glyph procedure is drawn by gs in a device-dependent colour
-    // (measurement of the diff review of step 6, S1). The test `glyph_collects_own_level`: in the
+    // A mask in a glyph and one strip: `d1` with a cache is `R10+` (as above); `d0` is drawn by the
+    // mask path, by the standard (S1-96, decision 4). The test `glyph_collects_own_level`: in the
     // 'draft' both draw the same.
     standard.push(
         case("Т-маска-полоса-d1", &nested(None, &["n"], Some("0.5")))
             .expect(Expect::NotReady("R10+ (S1-20)")),
     );
-    add("маска-полоса-d0", nested(None, &["o"], Some("0.5")));
+    // gs paints the mask of the `d0` glyph `o` with the first device component of the text colour
+    // (S1-96 decision 4, `s196_repair_kinds`: gs 153, the twin 208). The twin is the same mask and
+    // strip outside a glyph, the text colour set before `gs`, the glyph matrix (size 9, `1 1 Td`,
+    // FontMatrix 0.001) written out; the mask group in page space with its fill under that matrix.
+    // On `psdcmyk16` the twin itself differs from gs by at most 2 in the masked pixels, as the
+    // other masks with a CMYK colour ([`MASK_CMYK`]; measured with the twin as a 'matched' case).
+    let glyph = "0.009 0 0 0.009 1 1 cm";
+    let d0_twin = on(vec![
+        fill(C),
+        Item::Raw("q".into()),
+        Item::State("/ca 0.5".into()),
+        Item::Raw("0 1 0 0 k".into()),
+        Item::Mask(
+            vec![Item::Raw(format!("q {glyph} 0 0 500 1000 re f Q"))],
+            Mask {
+                bc: vec!["1".into()],
+                ..Mask::default()
+            },
+        ),
+        Item::Raw(format!("{glyph} 0 0 900 700 re f Q")),
+    ]);
+    let mut d0 = case("Т-маска-полоса-d0", &nested(None, &["o"], Some("0.5")))
+        .standard_as("ISO 32000-2 §9.6.4, §11.6.5.1, §11.6.6", &d0_twin);
+    d0.twin16_within = Some((2, MASK_CMYK));
+    standard.push(d0);
     // Type 1 (`/FontFile`): the same FreeType path.
     for (name, size, ca) in [("type1", 9, None), ("type1-ca", 13, Some("0.5"))] {
         add(
@@ -7865,10 +7905,6 @@ fn texts() -> Vec<Case> {
             fill(K),
         ]),
     );
-    // `T-maska-polosa-d0` is `R10+` (above); the file rows stay in their former place.
-    for c in cases.iter_mut().filter(|c| c.name == "Т-маска-полоса-d0") {
-        c.expect = Expect::NotReady("R10+ (S1-20)");
-    }
     cases.extend(standard);
     cases
 }
@@ -10904,10 +10940,6 @@ fn census_matches_render_s129() {
             "R10+ S1-20: ImageMask с /Interpolate в компоновщике",
         ),
         (
-            "Т-маска-полоса-d0",
-            "R10+ S1-20: a mask, a group, an image or a stroke in a Type 3 glyph",
-        ),
-        (
             "Т-d0-полосы-под-маской-tk-false",
             "R10+ S1-20: a mask, a group, an image or a stroke in a Type 3 glyph",
         ),
@@ -11028,5 +11060,89 @@ fn census_matches_render_s129() {
     let seen = seen.into_inner().unwrap();
     for (name, _) in KNOWN {
         assert!(seen.contains(*name), "exception {name}: no such case");
+    }
+}
+
+/// T3 of S1-96 (decision 4): a soft mask established in a Type 3 `d0` glyph is drawn by the mask
+/// path, by the standard, with one `pdf.by_standard` note. The cases `t3_inherit_cmyk` of the
+/// measure `s196_repair_kinds` and `t3_glyph_sets`, `t3_mask_sets` of `s196_refusals`
+/// (`docs/tasks/S1-96/method/`): the text colour `0.6 0 0 0 k`, the glyph paints `0 0 0 1 k` under
+/// a Luminosity mask whose `/DeviceGray` group fills the left half. K at (20,70): 208 when the
+/// mask paints with the inherited text colour (the twin outside a glyph, gs and the engine; gs in
+/// the glyph gives 153), 102 when the glyph sets `0.4 g` before `gs`, 76 when the mask content
+/// sets `0.3 g` (gs agrees on both); K 255 outside the mask's fill. Catches the refusal kept, the
+/// mask taking gs's first device component instead of the standard conversion, or losing the
+/// colour its glyph or content sets (three paths of the mask colour in the state at `gs`).
+#[test]
+fn glyph_d0_mask_by_standard() {
+    let font = "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] /FontMatrix [0.001 0 0 \
+                0.001 0 0] /CharProcs << /o 6 0 R >> /Encoding << /Type /Encoding /Differences \
+                [111 /o] >> /FirstChar 111 /LastChar 111 /Widths [1000] /Resources << /ExtGState \
+                << /SM 7 0 R >> >> >>";
+    let group = "/Type /XObject /Subtype /Form /BBox [0 0 1000 1000] /Group << /S /Transparency \
+                 /CS /DeviceGray >>";
+    // The case, the glyph procedure, the mask content, K at (20,70), the point of full K.
+    type Row = (&'static str, &'static [u8], &'static [u8], u8, (u32, u32));
+    let cases: [Row; 3] = [
+        (
+            "t3_inherit_cmyk",
+            b"1000 0 d0 /SM gs 0 0 0 1 k 0 0 900 700 re f",
+            b"0 0 500 1000 re f",
+            208,
+            (60, 70),
+        ),
+        (
+            "t3_glyph_sets",
+            b"1000 0 d0 0.4 g /SM gs 0 0 0 1 k 0 0 900 700 re f",
+            b"0 0 500 1000 re f",
+            102,
+            (50, 70),
+        ),
+        (
+            "t3_mask_sets",
+            b"1000 0 d0 /SM gs 0 0 0 1 k 0 0 900 700 re f",
+            b"0.3 g 0 0 500 1000 re f",
+            76,
+            (50, 70),
+        ),
+    ];
+    for (name, glyph, mask, k, full) in cases {
+        let mut pdf = Pdf::new("0 0 100 100", "BT /F 72 Tf 0.6 0 0 0 k 10 10 Td (o) Tj ET");
+        pdf.resources = "/Font << /F 5 0 R >>".into();
+        pdf.objects = vec![
+            font.as_bytes().to_vec(),
+            stream("", glyph),
+            b"<< /Type /ExtGState /SMask << /Type /Mask /S /Luminosity /G 8 0 R /BC [1] >> >>"
+                .to_vec(),
+            stream(group, mask),
+        ];
+        let doc = open(&pdf.bytes());
+        let page = doc.page(1).expect("page 1").expect("page");
+        let rendered = ifpdf_render::render(&doc, &page, &common::gs_options(72))
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        let plates = &rendered.plates;
+        let black = |x: u32, y: u32| {
+            let plane = plates
+                .planes
+                .iter()
+                .find(|p| p.name.as_bytes() == b"Black")
+                .expect("Black");
+            match &plane.samples {
+                Samples::U8(v) => v[(y * plates.width + x) as usize],
+                Samples::U16(v) => (v[(y * plates.width + x) as usize] >> 8) as u8,
+            }
+        };
+        let got = black(20, 70);
+        assert!(
+            got.abs_diff(k) <= 1,
+            "{name}: K {got} at (20,70), expected {k}"
+        );
+        assert_eq!(black(full.0, full.1), 255, "{name}: K at {full:?}");
+        let standard = rendered
+            .warnings
+            .iter()
+            .filter(|w| w.code == ifpdf_content::BY_STANDARD)
+            .count();
+        assert_eq!(standard, 1, "{name}: {:?}", rendered.warnings);
     }
 }

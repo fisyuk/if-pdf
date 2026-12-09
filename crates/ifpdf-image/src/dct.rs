@@ -5,7 +5,7 @@ use ifpdf_jpeg::{ErrorKind, JpegColor};
 
 use ifpdf_model::filter::Work;
 
-use crate::{Error, Limits, Notes, limit, not_ready, repair};
+use crate::{Error, Limits, Notes, drawn, limit, not_ready, repair};
 
 /// Colour (ISO 32000-1, Table 13): the transform from Adobe APP14; without the marker, the
 /// dictionary's `/ColorTransform` (`dict`); without both, 1 for three components and 0 for the
@@ -199,6 +199,32 @@ fn error_of(
 /// passes through the whole coefficient buffer (diff review of steps 4–5, item 2); more than
 /// `max_scans` scans — `Limit max_scans` by the marker count, without decompression.
 pub(crate) fn decode(
+    data: &[u8],
+    transform: Option<u8>,
+    limits: &Limits,
+    work: &mut Work,
+    notes: &mut Notes,
+) -> Result<(Vec<u8>, u32, u32), Error> {
+    decode_jpeg(data, transform, limits, work, notes).map_err(|error| png_data(data, error))
+}
+
+/// The PNG file signature (ISO/IEC 15948, 5.2; <https://www.w3.org/TR/png-3/#5PNG-file-signature>).
+const PNG_SIGNATURE: [u8; 8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+
+/// A DCT stream holding PNG data (S1-96, R2: measure `s196_repair_kinds`, `dct_png`): gs does not
+/// draw the image, the page is drawn without it ([`Error::Drawn`], the G error in `was`). Any other
+/// decode failure is not measured as drawn (gs draws a JPEG after a `00` byte or spaces, measure
+/// `s196_review_dct`) and stays as it was.
+fn png_data(data: &[u8], error: Error) -> Error {
+    match error {
+        Error::Repair(text) if data.starts_with(&PNG_SIGNATURE) => {
+            drawn(text.clone(), Error::Repair(text))
+        }
+        other => other,
+    }
+}
+
+fn decode_jpeg(
     data: &[u8],
     transform: Option<u8>,
     limits: &Limits,

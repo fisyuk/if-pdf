@@ -55,6 +55,11 @@ const CONTEXT: usize = 4 * ENTRY;
 pub(crate) struct Notes {
     pub(crate) warnings: Vec<Warning>,
     pub(crate) repairs: Vec<Warning>,
+    /// The base texts of the drawn gs repair kinds met in the run ([`Notes::drawn`]).
+    pub(crate) drawn: Vec<String>,
+    /// The base texts of the refused gs repair kinds met in the run ([`Notes::refused`]): a drawn
+    /// and a refused shape of one kind write the same text, and the refusal keeps it as its kind.
+    pub(crate) refused: Vec<String>,
     cap: usize,
     exact: BTreeSet<(&'static str, String, Option<ObjId>, Option<usize>)>,
     /// Code and text → how many there were and where the summary is.
@@ -115,6 +120,22 @@ impl Notes {
                 kind.1 = Some(list.len());
                 list.push(Warning { text, ..warning });
             }
+        }
+    }
+
+    /// The base text of a drawn gs repair kind (DECISIONS 2026-12-09, "S1-96, R2"): without
+    /// repeats and with the limit of the distinct entries, as for `repairs`.
+    pub(crate) fn drawn(&mut self, text: &str) {
+        if self.drawn.len() < self.cap && !self.drawn.iter().any(|t| t == text) {
+            self.drawn.push(text.to_owned());
+        }
+    }
+
+    /// The base text of a refused gs repair kind: without repeats and with the limit of the
+    /// distinct entries, as for [`Notes::drawn`].
+    pub(crate) fn refused(&mut self, text: &str) {
+        if self.refused.len() < self.cap && !self.refused.iter().any(|t| t == text) {
+            self.refused.push(text.to_owned());
         }
     }
 

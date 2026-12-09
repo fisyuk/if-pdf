@@ -21,3 +21,5 @@
 - [Fonts and colour profiles in the engine](resources.md): the substitute fonts,
   character maps and ICC profiles built into the program, and the switches that
   replace the profiles.
+
+Ghostscript is a trademark of Artifex Software, Inc.; ifPDF Engine is not affiliated with Artifex.

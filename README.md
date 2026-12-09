@@ -34,10 +34,9 @@ what it is asked to change.
 | **Inspect** | Document facts as JSON without rendering: pages and boxes, inks, colour spaces, fonts, PDF/X. |
 | **Write and edit** | New PDF from selected pages, page and content editing, objects moved between documents; inks are first-class objects. |
 | **Read** | Parser, document model, content interpreter, colour, fonts and images by ISO 32000-2. |
-| **Command line** | Your Ghostscript command line for PDF keeps working when `gs` becomes `ifpdf`; own switches come on top. |
+| **Command line** | One program, `ifpdf`, for every operation; own switches on top of the compatible ones ([compatibility](#ghostscript-compatibility)). |
 
-Standards come first: ISO 32000-2, ICC.1 v4 / ISO 15076-1, PDF/X (ISO 15930). Ghostscript 10.08
-is a reference for measured comparison, not the norm.
+Standards come first: ISO 32000-2, ICC.1 v4 / ISO 15076-1, PDF/X (ISO 15930).
 
 ## Quick start
 
@@ -120,7 +119,7 @@ must be in your `PATH`.
 | [Guide](docs/guide/README.md) | Start here: the map of the documentation |
 | [What the engine does](docs/guide/features.md) | Features, item by item |
 | [Command line](docs/guide/cli.md) | Switches, devices, exit codes; the [full help text](docs/guide/cli-help.txt) |
-| [Ghostscript compatibility](docs/guide/compatibility.md) | What is checked against Ghostscript and where the engine differs |
+| [Compatibility](docs/guide/compatibility.md) | Which command-line switches work and where the output may differ |
 | [Output and determinism](docs/guide/output.md) | Output files; the same input and options give the same bytes |
 | [Diagnostic codes](docs/guide/codes.md) | Every warning and error code |
 | [`info` schema](docs/guide/info-schema.json) | The JSON of `ifpdf info` |

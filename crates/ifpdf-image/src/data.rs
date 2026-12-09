@@ -14,7 +14,9 @@ use crate::jbig2::{self, Scan};
 use crate::jpx::{self, Plan};
 use crate::key::ColorKey;
 use crate::numbers::{Decode, Rules};
-use crate::{Branch, Codec, Error, Layout, Limits, Notes, limit as limit_error, not_ready, repair};
+use crate::{
+    Branch, Codec, Error, Layout, Limits, Notes, drawn, limit as limit_error, not_ready, repair,
+};
 
 /// A filter in the chain of an inline image.
 #[derive(Clone, Debug)]
@@ -149,6 +151,33 @@ fn link_params(
     Ok((params, Some(predictor)))
 }
 
+/// The filters outside ISO 32000-2 Table 6 that gs 10.08 does not draw on a sampled image XObject
+/// (S1-96, R2: measures `s196_repair_kinds`, `xxx_image`; `s196_review_filters`).
+const UNDRAWN_FILTERS: [&[u8]; 6] = [
+    b"XXXDecode",
+    b"BCPDecode",
+    b"TBCPDecode",
+    b"ReusableStreamDecode",
+    b"PixelDifferenceDecode",
+    b"NullEncode",
+];
+
+/// A filter the model does not know: R7+; for a name of [`UNDRAWN_FILTERS`] on a sampled image G
+/// drawn ([`Error::Drawn`], the R7+ error in `was`). Any other name, and a stencil mask
+/// (`/ImageMask true`, diff review of S1-96 P1, item 4), is not measured and stays R7+.
+fn unknown_filter(name: &[u8], stencil: bool) -> Error {
+    let quoted = ifpdf_cos::quote(name);
+    let was = not_ready(format!("filter /{quoted}"));
+    if !stencil && UNDRAWN_FILTERS.contains(&name) {
+        drawn(
+            format!("filter /{quoted}: Ghostscript does not draw the image"),
+            was,
+        )
+    } else {
+        was
+    }
+}
+
 pub(crate) fn open<'a>(
     doc: &'a Document,
     image: &'a Image,
@@ -262,8 +291,7 @@ fn open_info<'a>(
             codec = found;
             continue;
         }
-        let filter = Filter::from_name(name)
-            .ok_or_else(|| not_ready(format!("filter /{}", ifpdf_cos::quote(name))))?;
+        let filter = Filter::from_name(name).ok_or_else(|| unknown_filter(name, stencil))?;
         let (params, link_predictor) = link_params(doc, filter, link_parms)?;
         let next_is_codec = names.get(index + 1).is_some_and(|n| is_codec(n).is_some());
         if link_predictor.is_some() && !(last || next_is_codec) {

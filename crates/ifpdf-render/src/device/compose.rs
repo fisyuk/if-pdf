@@ -1603,12 +1603,16 @@ pub(crate) const GLYPH_TEXT_STROKE: &str = "text stroke in a Type 3 glyph with a
 
 const GLYPH_GROUP: &str = "group or soft mask inside a Type 3 glyph with a cache (d1): gs draws it differently, the model is not measured";
 
-/// A soft mask set in a Type 3 glyph procedure (`d0` and `d1`): gs draws the mask stream not with
-/// the colour taken at `gs` — on `tiffsep` the mask value equals the Cyan of the text colour in the
-/// output CMYK, if the colour came from the text, and the taken colour, if the glyph sets it
-/// itself; on `pamcmyk32` — another component (measurement of the diff review of step 6, S1). No
-/// model.
-const GLYPH_MASK: &str = "soft mask set in a Type 3 glyph procedure: gs draws it with a device-dependent colour, the model is not built";
+/// A soft mask established in a `d0` Type 3 glyph procedure (S1-96, decision 4): drawn by the
+/// mask path outside glyphs. The glyph inherits the state of the text-showing operator but the CTM
+/// (ISO 32000-2 §9.6.4), so the mask group starts from the text colour; painted into the group it
+/// is converted into the group space (§11.6.6, Table 145, `CS`) and then into luminosity
+/// (§11.6.5.1). gs puts the first component of the device colour into the mask (measure
+/// `s196_repair_kinds`: K 153 for `0.6 0 0 0 k` where the standard and the same mask outside a
+/// glyph give 208); where the glyph or the mask content sets its own colour gs agrees (measure
+/// `s196_glyph_sets`). The note is written for every such mask: telling the two apart needs
+/// per-glyph colour tracking.
+const GLYPH_MASK_STANDARD: &str = "soft mask in a Type 3 d0 glyph: by the standard (ISO 32000-2 §9.6.4, §11.6.5.1, §11.6.6) the text colour inherited by the mask group is converted into the group colour space and into luminosity; gs differs: gs takes the first device component of the text colour when the mask content paints with it";
 
 /// The fills of one Type 3 glyph without a cache overlap under a mask at `TK` false: by the
 /// standard a glyph is one object (§9.3.8, §11.6.2), with us the fills are one by one (as without a
@@ -2995,8 +2999,12 @@ impl Device<'_> {
         {
             self.unmodeled_kind(GLYPH_GROUP.into());
         }
-        if matches!(scope, Scope::SoftMask { .. }) && self.in_glyph() {
-            self.unmodeled_kind(GLYPH_MASK.into());
+        if matches!(scope, Scope::SoftMask { .. })
+            && self.in_glyph()
+            && !self.glyph_collecting()
+            && let Some(compose) = self.compose.as_mut()
+        {
+            compose.standard_note(GLYPH_MASK_STANDARD);
         }
         let Some(compose) = self.compose.as_mut() else {
             return Ok(true);

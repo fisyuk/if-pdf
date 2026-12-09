@@ -231,6 +231,14 @@ pub struct Outcome {
     pub warnings: Vec<Warning>,
     /// Only `pdf.gs_repair`.
     pub repairs: Vec<Warning>,
+    /// The base texts of the drawn gs repair kinds met on the page, without repeats (DECISIONS
+    /// 2026-12-09, "S1-96, R2"): a kind measured equal to gs on synthetics is drawn as gs draws it,
+    /// by default; its note stays in [`Outcome::repairs`] (with the summary `… (more such cases:
+    /// N)` beyond the first ones), without the census flag `gs_repair`. A text that a refused
+    /// shape of the same kind also wrote on the page is left out, so the refusal keeps its kind.
+    /// A note of [`Outcome::repairs`] whose text is not one of these is a kind that fails the page
+    /// without the draft option.
+    pub drawn: Vec<String>,
     pub features: BTreeSet<Feature>,
     pub spent: Spent,
     /// The paint operations where the space by `/DefaultGray`, `/DefaultRGB`, `/DefaultCMYK` by the

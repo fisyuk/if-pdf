@@ -135,6 +135,8 @@ impl Held {
 
 /// An image refusal: a limit — a document error, anything else — 'kept' (T17).
 fn refused(target: Target, e: ifpdf_image::Error) -> Result<Reason, Error> {
+    // S1-96: the drawn kinds of the render keep their former reason here.
+    let e = e.undrawn();
     match e {
         ifpdf_image::Error::Limit { .. } => Err(limit_error(target, format!("{e:?}"))),
         other => Ok(Reason::Damaged(format!("{other:?}"))),

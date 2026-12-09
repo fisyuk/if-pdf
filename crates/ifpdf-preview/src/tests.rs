@@ -1097,7 +1097,8 @@ fn sheet_png(pdf: &[u8], scale: f32) -> Vec<u8> {
     let expected = [
         (
             "render.draft",
-            "page 1: 'draft': skipped what is not ready: Ilya: gs_repair",
+            "page 1: 'draft': skipped what is not ready: Ilya: gs_repair (q without Q at the end \
+             of the region stream)",
         ),
         (
             "pdf.gs_repair",
@@ -1118,7 +1119,7 @@ fn sheet_png(pdf: &[u8], scale: f32) -> Vec<u8> {
     assert_error(&refused, "render.not_ready");
     assert_eq!(
         refused.outcome.messages.last().unwrap().text,
-        "page 1: Ilya: gs_repair"
+        "page 1: Ilya: gs_repair (q without Q at the end of the region stream)"
     );
     result.outputs[0].bytes.clone()
 }

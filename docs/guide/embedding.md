@@ -17,7 +17,9 @@ ifpdf-info = { git = "https://github.com/fisyuk/if-pdf", rev = "<commit>" }
 
 Every crate comes from the same `tag` or `rev`; crates of two revisions do not mix. The
 crates need Rust 1.100 or later (`rust-version` of the workspace) and a C compiler, as the
-program does.
+program does. FreeType, LittleCMS, libjpeg-turbo and OpenJPEG are built in through FFI
+behind the crates' own types; public APIs carry no types of foreign libraries except
+those of `serde`, `serde_json` and `schemars`.
 
 Cargo reads profiles only from the root manifest of the workspace it builds and ignores
 those of dependencies ([Cargo book, Profiles](https://doc.rust-lang.org/cargo/reference/profiles.html)).

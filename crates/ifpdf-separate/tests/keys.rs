@@ -6,7 +6,9 @@ mod util;
 
 use ifpdf_content::Force;
 use ifpdf_render::Keys;
-use util::{Ink, Output, PageSpec, assemble, engine, error_code, names, pdf, run, sep, tiff_ink};
+use util::{
+    Ink, Output, PageSpec, assemble, engine, error_code, error_text, names, pdf, run, sep, tiff_ink,
+};
 
 const MEDIA: &str = "0 0 240 100";
 const SPOT: &str = "/ColorSpace << /CS0 [/Separation /Spot /DeviceCMYK << /FunctionType 2 \
@@ -192,6 +194,47 @@ fn opaque_reaches_the_census_of_the_pages() {
         assert_eq!(error_code(&refused).as_deref(), Some("render.not_ready"));
         assert!(files_of(&page, force, bits) == files_of(&twin, Force::default(), bits));
     }
+}
+
+/// T6 of S1-96 (QUEUE line 1032): the separation refuses in its census, before `render`; the
+/// refusal names the refusing gs repair kind of the page (`cs` without operands) and not the drawn
+/// one (a form `Do` of itself). Catches the CLI raster path keeping a refusal without its kind.
+#[test]
+fn census_refusal_names_the_repair_kind() {
+    let content = "cs 0 0 0 1 k /X1 Do";
+    let form = "10 10 20 20 re f 1 0 0 1 40 0 cm /X1 Do";
+    let page = assemble(&[
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [{MEDIA}] /Resources << /XObject << /X1 5 \
+             0 R >> >> /Contents 4 0 R >>"
+        )
+        .into_bytes(),
+        format!(
+            "<< /Length {} >>\nstream\n{content}\nendstream",
+            content.len()
+        )
+        .into_bytes(),
+        format!(
+            "<< /Type /XObject /Subtype /Form /BBox [0 0 100 100] /Resources << /XObject << /X1 \
+             5 0 R >> >> /Length {} >>\nstream\n{form}\nendstream",
+            form.len()
+        )
+        .into_bytes(),
+    ]);
+    let refused = run(
+        &engine(),
+        options(Force::default(), sep::Bits::Eight),
+        &page,
+    );
+    assert_eq!(error_code(&refused).as_deref(), Some("render.not_ready"));
+    let text = error_text(&refused);
+    assert!(
+        text.contains("too few operands for cs: operator skipped"),
+        "{text}"
+    );
+    assert!(!text.contains("form loop"), "{text}");
 }
 
 // ---- K7: the device link (brief S1-78-P3, item 7) ---------------------------------

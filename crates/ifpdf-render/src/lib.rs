@@ -77,7 +77,7 @@ use std::sync::Arc;
 use ifpdf_content::{Feature, Interpreter};
 use ifpdf_model::{BoxKind, Document, Name, Page, Read, Warning};
 
-pub use census::{Missing, missing};
+pub use census::{Missing, missing, missing_of};
 pub use composes::Composes;
 pub use geometry::{Geometry, GsMedia, Media, geometry};
 /// The S1-50 rule kinds and their set: the type of the field [`Options::color_gs`] and of the
@@ -1387,9 +1387,10 @@ pub struct Rendered {
     /// (`pdf.gs_reading`,
     /// `pdf.content`, `pdf.gs_limit`, `pdf.by_standard`, `render.draft`).
     pub warnings: Vec<Warning>,
-    /// `pdf.gs_repair` of the interpreter and colour conversion (in the 'draft'; without it a
-    /// colour
-    /// conversion complaint is a refusal).
+    /// `pdf.gs_repair` of the interpreter, colour conversion and images. Without the 'draft' only
+    /// the kinds drawn as gs draws them (DECISIONS 2026-12-09, "S1-96, R2": the content kinds of
+    /// [`ifpdf_content::Outcome::drawn`], the images of `ifpdf_image::Error::Drawn` with the prefix
+    /// `image: `); any other kind is a refusal naming it. In the 'draft' every kind.
     pub repairs: Vec<Warning>,
     /// What was skipped in the 'draft', by task; without the 'draft' it is empty.
     pub skipped: Vec<Missing>,
@@ -2471,8 +2472,7 @@ fn run(
     // flag is not set (the compositor has no not-ready of its own, brief S1-73 P2).
     let gs_composing = composing;
     let composing = composing || device_planes.is_some();
-    let mut missing = census::missing(&census.features);
-    census::default_space_kinds(&mut missing, &census.repairs);
+    let mut missing = census::missing_of(&census);
     // A proof profile on a page that goes to the compositor is refused in this part (brief
     // S1-78-P3, item 6); under `opaque` the page does not go there.
     let proof = options
@@ -2678,6 +2678,8 @@ fn run(
     let shade_repairs = std::mem::take(&mut device.shading.repairs);
     repair_kinds.extend(shade_repairs.iter().cloned());
     let shade_warnings = device.shading.take_warnings();
+    // The refusing gs repair kinds of the content (QUEUE line 1032) — in both lists below.
+    let content_kinds = census::refusing_kinds(&outcome);
     if !options.draft {
         let missing = census::after_pass(
             &unexpected,
@@ -2686,6 +2688,7 @@ fn run(
             &repair_kinds,
             &images.not_ready,
             &refused,
+            &content_kinds,
         );
         if !missing.is_empty() {
             return Err(Error::NotReady(missing));
@@ -2867,6 +2870,13 @@ fn run(
             .into_iter()
             .map(|t| warning("pdf.gs_repair", t)),
     );
+    // The drawn image kinds (DECISIONS 2026-12-09, "S1-96, R2"): never a refusal.
+    repairs.extend(
+        images
+            .drawn
+            .into_iter()
+            .map(|t| warning("pdf.gs_repair", format!("image: {t}"))),
+    );
     let mut skipped = Vec::new();
     if options.draft {
         let mut all = census.features.clone();
@@ -2879,6 +2889,7 @@ fn run(
             &[],
             &images.not_ready,
             &refused,
+            &content_kinds,
         );
         if !skipped.is_empty() {
             warnings.push(warning(

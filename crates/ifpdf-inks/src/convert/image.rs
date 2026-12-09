@@ -626,7 +626,8 @@ impl Converter<'_> {
         let Some(image) = image else {
             return Err(refuse("DCT of a DeviceN image that is not drawn"));
         };
-        let failed = |error: ifpdf_image::Error| match error {
+        // S1-96: the drawn kinds of the render are refused here as before.
+        let failed = |error: ifpdf_image::Error| match error.undrawn() {
             ifpdf_image::Error::Limit { what, need, limit } => Error::new(
                 "pdf.limit",
                 format!("image {}: {what} limit: need {need}, limit {limit}", id.num),

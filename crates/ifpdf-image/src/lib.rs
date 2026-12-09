@@ -86,6 +86,25 @@ pub enum Error {
     Repair(String),
     /// R7+: not measured or not repeated.
     NotReady(String),
+    /// G drawn (DECISIONS 2026-12-09, "S1-96, R2"): a kind gs repairs silently, measured on
+    /// synthetics: gs does not draw the image and the page is drawn without it, by default, with
+    /// the warning `pdf.gs_repair`. `text` is the warning text; `was` is the error of the kind
+    /// before the decision ([`Error::Repair`] for DCT data with the PNG signature,
+    /// [`Error::NotReady`] for a filter gs does not draw). Only the own data of an image XObject
+    /// is drawn so; for a `/Mask`, an `/SMask` or an inline image the caller takes `was`
+    /// ([`Error::undrawn`]).
+    Drawn { text: String, was: Box<Error> },
+}
+
+impl Error {
+    /// The error before the S1-96 decision: `was` for [`Error::Drawn`], the error itself
+    /// otherwise.
+    pub fn undrawn(self) -> Error {
+        match self {
+            Error::Drawn { was, .. } => *was,
+            other => other,
+        }
+    }
 }
 
 impl std::fmt::Display for Error {
@@ -95,7 +114,9 @@ impl std::fmt::Display for Error {
                 write!(f, "limit {what}: need {need}, allowed {limit}")
             }
             Error::Pdf(error) => write!(f, "{error}"),
-            Error::Repair(text) | Error::NotReady(text) => f.write_str(text),
+            Error::Repair(text) | Error::NotReady(text) | Error::Drawn { text, .. } => {
+                f.write_str(text)
+            }
         }
     }
 }
@@ -116,6 +137,14 @@ pub(crate) fn not_ready(kind: impl std::fmt::Display) -> Error {
 /// G with a kind text.
 pub(crate) fn repair(kind: impl Into<String>) -> Error {
     Error::Repair(kind.into())
+}
+
+/// G drawn with the warning text and the error of the kind before the decision.
+pub(crate) fn drawn(text: impl Into<String>, was: Error) -> Error {
+    Error::Drawn {
+        text: text.into(),
+        was: Box::new(was),
+    }
 }
 
 pub(crate) fn limit(what: &'static str, need: u64, limit: u64) -> Error {

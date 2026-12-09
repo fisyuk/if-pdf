@@ -1,4 +1,7 @@
 //! The `ifpdf` binary: passes the gs arguments and environment to [`ifpdf::run`].
+//!
+//! Rule: the global allocator of this binary is `mimalloc`; library crates and tests keep the
+//! system one (chronicle 2026-12-01; not applied yet, S1-94).
 #![deny(unsafe_code)]
 
 use ifpdf::{GsEnv, run};

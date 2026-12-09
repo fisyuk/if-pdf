@@ -72,19 +72,52 @@ pub fn missing(features: &BTreeSet<Feature>) -> Vec<Missing> {
     group(features.iter().map(|&feature| (feature.task(), feature)))
 }
 
-/// The kinds 'Ilya' from the interpreter's complaints about `/Default*` (brief S1-34, R10: 'Ilya:
-/// `default_space (<kind>)`'): the `pdf.gs_repair` texts that begin with `default_space (`.
-pub(crate) fn default_space_kinds(missing: &mut [Missing], repairs: &[ifpdf_model::Warning]) {
+/// The unfinished work of a page by its run `outcome` (QUEUE line 1032): [`missing`] of its
+/// features, the 'Ilya' group with the kinds of its gs repairs that fail the page
+/// ([`refusing_kinds`]: `default_space (<kind>)` of brief S1-34, R10, among them), at most
+/// [`KINDS`], then 'N more'. The group exists only by the flag `gs_repair`; a drawn kind
+/// (DECISIONS 2026-12-09, "S1-96, R2") neither sets it nor is named.
+pub fn missing_of(outcome: &ifpdf_content::Outcome) -> Vec<Missing> {
+    let mut missing = missing(&outcome.features);
+    let kinds = refusing_kinds(outcome);
     for m in missing.iter_mut().filter(|m| m.task == "Ilya") {
-        for w in repairs
-            .iter()
-            .filter(|w| w.text.starts_with("default_space ("))
-        {
-            if m.kinds.len() < KINDS && !m.kinds.contains(&w.text) {
-                m.kinds.push(w.text.clone());
+        let mut more = 0usize;
+        for kind in &kinds {
+            if m.kinds.contains(kind) {
+                continue;
+            }
+            if m.kinds.len() < KINDS {
+                m.kinds.push(kind.clone());
+            } else {
+                more += 1;
             }
         }
+        if more > 0 {
+            m.kinds.push(format!("{more} more"));
+        }
     }
+    missing
+}
+
+/// The texts of the `pdf.gs_repair` notes of `outcome` that fail the page, without repeats, in
+/// order: all but the drawn kinds (a text equal to a base text of
+/// [`ifpdf_content::Outcome::drawn`], or that base text followed by ` (more such cases`, its
+/// summary). The note texts carry no file lines.
+pub(crate) fn refusing_kinds(outcome: &ifpdf_content::Outcome) -> Vec<String> {
+    let drawn = |text: &str| {
+        outcome.drawn.iter().any(|base| {
+            text.strip_prefix(base.as_str())
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with(" (more such cases"))
+        })
+    };
+    let mut seen = BTreeSet::new();
+    outcome
+        .repairs
+        .iter()
+        .filter(|w| w.code == "pdf.gs_repair" && !drawn(&w.text))
+        .filter(|w| seen.insert(w.text.as_str()))
+        .map(|w| w.text.clone())
+        .collect()
 }
 
 /// The flags by task: a group per label, the groups — by the task's place, then by the label; the
@@ -137,7 +170,8 @@ pub(crate) const KINDS: usize = 16;
 /// not-ready kinds of colour conversion — `R5+` with the colour space flag and the kinds `unready`;
 /// the gs colour conversion complaints `repairs` — 'Ilya', `gs_repair`, with the kinds; the
 /// not-ready kinds of images `images` (brief S1-17, R3, R16) — 'R7+ (S1-17)' with the flag `image`;
-/// the drawing refusals `refused` — by their own label with the kind.
+/// the drawing refusals `refused` — by their own label with the kind. The refusing gs repair kinds
+/// of the content `content` ([`refusing_kinds`]) fill the 'Ilya' group, never create it.
 pub(crate) fn after_pass(
     features: &BTreeSet<Feature>,
     unready: &BTreeSet<Feature>,
@@ -145,6 +179,7 @@ pub(crate) fn after_pass(
     repairs: &[String],
     images: &[String],
     refused: &[Refused],
+    content: &[String],
 ) -> Vec<Missing> {
     let mut items: Vec<(&'static str, Feature)> = features
         .iter()
@@ -160,11 +195,11 @@ pub(crate) fn after_pass(
     items.extend(refused.iter().map(|r| (r.task, r.feature)));
     let mut missing = group(items);
     for m in &mut missing {
-        let kinds = match m.task {
-            "R5+" => unready_kinds,
-            "Ilya" => repairs,
-            "R7+ (S1-17)" => images,
-            _ => &[],
+        let (kinds, content): (&[String], &[String]) = match m.task {
+            "R5+" => (unready_kinds, &[]),
+            "Ilya" => (repairs, content),
+            "R7+ (S1-17)" => (images, &[]),
+            _ => (&[], &[]),
         };
         let own = refused
             .iter()
@@ -172,7 +207,7 @@ pub(crate) fn after_pass(
             .map(|r| &r.kind);
         let mut seen = BTreeSet::new();
         let mut more = 0usize;
-        for kind in kinds.iter().chain(own) {
+        for kind in kinds.iter().chain(content).chain(own) {
             if !seen.insert(kind) {
                 continue;
             }
@@ -345,13 +380,14 @@ mod tests {
             &["ошибка вычисления функции оттенка: деление на 0".into()],
             &[],
             &[],
+            &[],
         );
         assert_eq!(
             list(&missing),
             "R5+: icc (ICCBased: профиль не Gray, RGB, CMYK, Lab); Ilya: gs_repair \
              (ошибка вычисления функции оттенка: деление на 0)"
         );
-        assert!(after_pass(&BTreeSet::new(), &BTreeSet::new(), &[], &[], &[], &[]).is_empty());
+        assert!(after_pass(&BTreeSet::new(), &BTreeSet::new(), &[], &[], &[], &[], &[]).is_empty());
     }
 
     /// The font drawing refusals (brief S1-18, R11): the own label, the flag and the kind; 'Ilya'
@@ -376,6 +412,7 @@ mod tests {
             &["жалоба".into()],
             &[],
             &all,
+            &[],
         );
         assert_eq!(
             list(&missing),
@@ -383,6 +420,44 @@ mod tests {
              /FooBar; битая программа шрифта (x)); R8+: text_truetype (CFF2); gs draws, \
              we do not: text_truetype (нет hmtx)"
         );
+    }
+
+    /// T2 of S1-96 (QUEUE line 1032): the refusal before the pass names the refusing gs repair
+    /// kinds of the page, at most [`KINDS`] and 'N more', each once, `default_space (…)` among
+    /// them; a drawn kind and its summary are not named. Catches an unbounded or repeated refusal
+    /// text on a page with 10⁵ repairs and the summary of a drawn kind leaking in.
+    #[test]
+    fn missing_of_names_refusing_kinds() {
+        let note = |text: &str| ifpdf_model::Warning {
+            code: "pdf.gs_repair",
+            text: text.into(),
+            object: None,
+            offset: None,
+        };
+        let space = "default_space (DefaultRGB is not an RGB space)";
+        let refusing: Vec<String> = (0..17)
+            .map(|k| format!("too few operands for /op{k:02}: operator skipped"))
+            .collect();
+        let drawn = "form loop: repeated Do skipped";
+        let mut repairs = vec![note(space)];
+        repairs.extend(refusing.iter().map(|t| note(t)));
+        repairs.insert(4, note(&refusing[1]));
+        repairs.insert(6, note(drawn));
+        repairs.push(note(&format!("{drawn} (more such cases: 3)")));
+        let outcome = ifpdf_content::Outcome {
+            repairs,
+            drawn: vec![drawn.into()],
+            features: [Feature::GsRepair].into(),
+            ..Default::default()
+        };
+        let missing = missing_of(&outcome);
+        assert_eq!(missing.len(), 1);
+        assert_eq!(missing[0].task, "Ilya");
+        // The `default_space` text and the 17 refusing ones: 18 distinct kinds.
+        let mut expected = vec![space.to_owned()];
+        expected.extend(refusing[..KINDS - 1].iter().cloned());
+        expected.push(format!("{} more", 18 - KINDS));
+        assert_eq!(missing[0].kinds, expected);
     }
 
     /// 10⁵ fonts outside the map — 10⁵ different kinds (diff review of S1-18 step 4, N6): the list
@@ -399,7 +474,7 @@ mod tests {
             })
             .collect();
         all.push(all[0].clone());
-        let missing = after_pass(&BTreeSet::new(), &BTreeSet::new(), &[], &[], &[], &all);
+        let missing = after_pass(&BTreeSet::new(), &BTreeSet::new(), &[], &[], &[], &all, &[]);
         let kinds = &missing[0].kinds;
         assert_eq!(kinds.len(), KINDS + 1);
         assert_eq!(

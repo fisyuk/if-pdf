@@ -427,13 +427,13 @@ fn z2_view_rows() -> Vec<Case> {
             "З2в-rect_zero_width",
             annotated(&sq(&format!("/Rect [150 0 150 100] {AP}"))),
         )
-        .draft(ILYA)
+        // Drawn as gs draws it (S1-96, R2: measure `s196_repair_kinds`, `annot_zero_w`).
         .complaint(),
         case(
             "З2в-rect_zero_height",
             annotated(&sq(&format!("/Rect [100 50 200 50] {AP}"))),
         )
-        .draft(ILYA)
+        // Drawn as gs draws it (S1-96, R2: measure `s196_repair_kinds`, `annot_zero_w`).
         .complaint(),
         case(
             "З2в-no_bbox",

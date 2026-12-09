@@ -48,6 +48,10 @@ pub(crate) struct Notes {
     pub(crate) not_ready: Vec<String>,
     /// By the standard, gs differently: `pdf.by_standard`.
     pub(crate) standard: Vec<String>,
+    /// G drawn (DECISIONS 2026-12-09, "S1-96, R2"): the kinds of the own data of an image XObject
+    /// that gs does not draw either ([`ifpdf_image::Error::Drawn`]); the page is drawn without the
+    /// image, the text goes to `Rendered::repairs`, never to a refusal.
+    pub(crate) drawn: Vec<String>,
 }
 
 /// A record of the divergence of the `Indexed` index of an image from gs (S7 of S1-15 for an
@@ -294,6 +298,9 @@ pub(crate) struct Page<'d> {
     /// `/DefaultCMYK` applied to JPX `colr` 12 without `/ColorSpace`, once per space: the note
     /// `render.default_applied` (brief S1-49, part 2).
     pub(crate) default_cmyk: Vec<Arc<ColorSpace>>,
+    /// Whether a refusal of `ifpdf-image` now is of the own data of an image XObject (S1-96, R2):
+    /// false for an inline image and inside the `/Mask` and `/SMask` routes.
+    own: bool,
 }
 
 impl<'d> Page<'d> {
@@ -305,6 +312,7 @@ impl<'d> Page<'d> {
             notes: Notes::default(),
             held: 0,
             default_cmyk: Vec::new(),
+            own: false,
         }
     }
 
@@ -364,6 +372,13 @@ fn refused(dev: &mut Device<'_>, error: ifpdf_image::Error) -> Result<(), Error>
             push(&mut dev.images.notes.not_ready, text);
             Ok(())
         }
+        // S1-96, R2: drawn only for the own data of an image XObject; a `/Mask`, an `/SMask` or an
+        // inline image is not measured and keeps the former kind.
+        ifpdf_image::Error::Drawn { text, .. } if dev.images.own => {
+            push(&mut dev.images.notes.drawn, text);
+            Ok(())
+        }
+        ifpdf_image::Error::Drawn { was, .. } => refused(dev, *was),
     }
 }
 
@@ -382,6 +397,7 @@ pub(crate) fn draw(dev: &mut Device<'_>, paint: &Paint<'_>, image: &Image) -> Re
     // N3).
     let area = dev.area(&paint.state.clip)?;
     let area = dev.glyph_cut(area);
+    dev.images.own = image.inline_data().is_none();
     let page = PixelRect {
         x0: 0,
         y0: 0,
@@ -524,7 +540,9 @@ fn composed(
                 };
                 let before = dev.images.notes.repairs.len() + dev.images.notes.not_ready.len();
                 let target = dev.compose_smask_begin(frame)?;
+                let own = std::mem::replace(&mut dev.images.own, false);
                 let drawn = draw_in(dev, state, &smask, area, visible, work, true);
+                dev.images.own = own;
                 let mask = dev.compose_smask_end(target)?;
                 drawn?;
                 let after = dev.images.notes.repairs.len() + dev.images.notes.not_ready.len();
@@ -2155,6 +2173,21 @@ impl MaskRaster {
 /// The raster of the `/Mask` stream mask `src` of the image `layout` with the matrix `ctm`; `None`
 /// — the mask is not drawn (the kind is recorded).
 fn mask_raster(
+    dev: &mut Device<'_>,
+    src: &Src,
+    ctm: &[f32; 6],
+    layout: &Layout,
+    rect: PixelRect,
+    work: &mut Data,
+) -> Result<Option<MaskRaster>, Error> {
+    // The `/Mask` route: a drawn kind of `ifpdf-image` keeps its former kind (S1-96, R2).
+    let own = std::mem::replace(&mut dev.images.own, false);
+    let raster = mask_raster_in(dev, src, ctm, layout, rect, work);
+    dev.images.own = own;
+    raster
+}
+
+fn mask_raster_in(
     dev: &mut Device<'_>,
     src: &Src,
     ctm: &[f32; 6],

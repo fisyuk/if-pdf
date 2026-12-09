@@ -8,6 +8,14 @@ exit code 1.
 Ghostscript is a trademark of Artifex Software, Inc.; ifPDF Engine is not affiliated
 with Artifex.
 
+## Principles
+
+- Where Ghostscript and the standard disagree, the engine follows the standard; such cases are listed under "Differs by the standard". Ghostscript is the reference where the standard leaves the choice or is silent: rasterisation, rounding, implementation-defined behaviour.
+- ISO 32000-2 applies where it differs from ISO 32000-1, also to PDF 1.x files; ICC.1 version 4 (ISO 15076-1) applies where it differs from version 2.
+- Without a repair (the Rust API default), the file structure (object boundaries, stream lengths, the page tree) is checked whole when the file is opened, more strictly than Ghostscript, which is silent about a fault in an object it does not read; the command line repairs as listed under "Differs by decision". A bad value fails only the object that holds it, when it is read.
+- Colour is converted as the file and the standard say, black included: `/Default` spaces, the page group's `/CS`, ICC profiles. Keeping black and similar choices are options, off by default; black point compensation is on only by the file's `/UseBlackPtComp` or an option. A luminosity mask is not colour-managed: an exception to ISO 32000-1 §11.5.3 that follows Ghostscript. Converting a spot ink to process keeps the object's overprint.
+- Writing keeps objects nothing refers to, unless the operation removes content (page selection, joining, flattening); a full save writes a linearized input as an ordinary file.
+
 ## How to read this page
 
 Every switch and every device has a class: supported, no action, ignored with a warning,
@@ -66,6 +74,11 @@ what Ghostscript does.
   first byte of the file and rebuilds the table when they count from the header; the
   engine counts them from the `%` of the header (ISO 32000-2, 7.5.2), also with
   `-dPDFSTOPONERROR`.
+- A soft mask set inside a Type 3 glyph that uses `d0` (ISO 32000-2, 9.6.4, 11.6.5.1,
+  11.6.6): the mask group starts with the text colour, which is converted into the group
+  colour space and then into luminosity. Ghostscript takes the first device component of
+  the text colour when the mask content paints with it. Where the glyph or the mask content
+  sets its own colour, both agree. The page reports `pdf.by_standard`.
 - `txtwrite`, the Unicode of a glyph (ISO 32000-2, 9.10.2 and 9.10.3; Unicode 3.9). The
   engine writes Unicode scalar values where Ghostscript writes UTF-16 units:
   - a `/ToUnicode` surrogate pair such as `<D83DDE00>` is one character, U+1F600;

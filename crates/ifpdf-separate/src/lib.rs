@@ -7,7 +7,7 @@
 //! 1. The geometry of all requested pages and a preliminary check of `samples` with n = 0, before
 //!    the interpreter: repeats of a page in `/Kids` do not reach it.
 //! 2. A census of all pages without a raster (`Interpreter::inks`, what is not ready is
-//!    `ifpdf_render::missing`) with the same annotations, limits and device matrix that `render`
+//!    `ifpdf_render::missing_of`) with the same annotations, limits and device matrix that `render`
 //!    builds. The interpreter work per call is the sum over pages with the limit [`Limits::work`]:
 //!    the census, then the render estimate (two passes per page and per memory pass, brief S1-36,
 //!    R3) before the raster, then the render fact page by page (the sum over passes).
@@ -672,7 +672,7 @@ impl Job<'_> {
             )
             .unwrap_or(1);
             census.push(Census {
-                missing: ifpdf_render::missing(&outcome.features),
+                missing: ifpdf_render::missing_of(&outcome),
                 spots: outcome.inks.spots.len() as u64,
                 plates: outcome
                     .inks

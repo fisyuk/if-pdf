@@ -419,11 +419,13 @@ fn describe(doc: &Document, key: &Key, seen: &Seen, c: &mut Counts) -> Option<&'
     let mut opened = match ifpdf_image::open(doc, image, image.inline_data(), &limits, &mut work) {
         Ok(o) => o,
         Err(e) => {
-            let kind = match e {
+            let kind = match e.undrawn() {
                 ImageError::Limit { .. } => "limit",
                 ImageError::Pdf(_) => "pdf",
                 ImageError::Repair(_) => "repair",
                 ImageError::NotReady(_) => "not_ready",
+                // Not after `undrawn`.
+                ImageError::Drawn { .. } => "drawn",
             };
             bump(c, format!("open_err_{kind}"), 1);
             return None;
