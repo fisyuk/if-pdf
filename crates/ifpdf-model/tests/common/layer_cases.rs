@@ -999,8 +999,10 @@ pub fn layers() -> Vec<Case> {
             ],
             CLEAN,
         ),
-        // S7: /OCGs null with /BaseState /OFF — hidden, as gs.
-        row(
+        // S7, S1-103: /OCGs null with /BaseState /OFF — the absent key, /P has no effect, the OCMD
+        // is visible (ISO 32000-2 §7.3.7, Table 97); gs reads it by /BaseState and hides it
+        // (`s1103_oc` `ocgs_n`).
+        standard(
             "ocmd_null_base_off",
             layered(
                 Some(&props(&format!("/BaseState /OFF /ON [{L1}]"))),
@@ -1009,11 +1011,13 @@ pub fn layers() -> Vec<Case> {
                 &[(13, "<< /Type /OCMD /OCGs null >>")],
                 &[],
             ),
-            false,
-            Some(false),
-            &[(S::Layers, "pdf.oc"), (S::Visible, "pdf.oc")],
-            CLEAN,
-        ),
+            true,
+            &[(S::Layers, "pdf.oc"), (S::Visible, "pdf.by_standard")],
+        )
+        .check(|doc| {
+            same("X is visible", x_visible(doc)?, true)?;
+            same("is_on_default(L2)", l2_default(doc)?, false)
+        }),
         // Z1 `p_not_name_int_l2`: /P not a name — the OCMD is visible, as in gs.
         row(
             "ocmd_p_not_name",

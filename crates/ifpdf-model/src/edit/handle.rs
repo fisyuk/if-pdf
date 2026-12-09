@@ -425,7 +425,7 @@ impl<'a> PageEdit<'a> {
             return resources_value(store, own, id);
         }
         let node = self.shape.parent_of(record)?;
-        let Some(source) = self.shape.source(node, RESOURCES) else {
+        let Some(source) = self.shape.source(node, RESOURCES, store) else {
             return Ok(Dict::default());
         };
         let Some(holder) = self.tree.records.get(source) else {

@@ -6,13 +6,15 @@
 //! pages. Objects are not freed (decisions 2026-11-27, 2026-11-30).
 use std::collections::{BTreeMap, BTreeSet};
 
-use ifpdf_cos::{Body, Dict, Error, ErrorKind, Name, ObjId, Object, Put, Real, Version, Warning};
+use ifpdf_cos::{
+    Body, Dict, Error, ErrorKind, Name, ObjId, Object, Put, Real, Store, Version, Warning,
+};
 
 use super::Batch;
 use crate::document::Document;
 use crate::page::{BoxKind, Page, Rect};
 use crate::read::number;
-use crate::tree::{ATTRIBUTES, CROP, MEDIA, RESOURCES, ROTATE, Raw, Tree};
+use crate::tree::{ATTRIBUTES, CROP, MEDIA, Pass, RESOURCES, ROTATE, Raw, Tree, pass};
 use crate::value::{Target, navigate};
 
 /// A new empty page (R5): boxes, rotation. The engine does not set `/UserUnit` (S1-63: as in gs,
@@ -313,21 +315,24 @@ impl<'t> Shape<'t> {
         chain
     }
 
-    /// The nearest entry of the chain `node` with the key `key` (Table 30, §7.7.3.4).
-    pub(crate) fn source(&self, node: usize, key: usize) -> Option<usize> {
+    /// The nearest entry of the chain `node` that holds the key `key` with a value that is not
+    /// passed (Table 30, §7.7.3.4; S1-103 P1, P4): the entry a page under `node` takes, as
+    /// [`Page`] does. `store` judges a reference outside the objects read at open (`/Resources`).
+    pub(crate) fn source(&self, node: usize, key: usize, store: &Store) -> Option<usize> {
         self.chain(node)
             .into_iter()
-            .find(|record| !matches!(self.raw(*record, key), None | Some(Raw::Absent)))
+            .find(|record| self.holds(*record, key, store))
     }
 
-    /// Whether the chain `node` gives the attribute: some entry of the chain has it not `null`.
-    pub(crate) fn gives(&self, node: usize, key: usize) -> bool {
-        self.chain(node).into_iter().any(|record| {
-            !matches!(
-                self.raw(record, key),
-                None | Some(Raw::Absent) | Some(Raw::Value(Object::Null))
-            )
-        })
+    /// Whether the chain `node` gives the attribute: [`Shape::source`] finds an entry.
+    pub(crate) fn gives(&self, node: usize, key: usize, store: &Store) -> bool {
+        self.source(node, key, store).is_some()
+    }
+
+    /// Whether the entry `record` holds the key `key` with a value that is not passed.
+    fn holds(&self, record: usize, key: usize, store: &Store) -> bool {
+        self.raw(record, key)
+            .is_some_and(|raw| pass(raw, &self.tree.derefs, store) == Pass::Holds)
     }
 
     fn raw(&self, record: usize, key: usize) -> Option<&Raw> {
@@ -430,31 +435,28 @@ fn keep_attribute(
     node: usize,
     key: usize,
 ) -> Result<Option<(Name, Object)>, Error> {
-    if !matches!(shape.raw(record, key), None | Some(Raw::Absent)) {
+    // The page's own entry holds the value only when it is not passed: over a passed one the
+    // inherited value is written (S1-103 P4).
+    let store = &doc.store;
+    if shape.holds(record, key, store) {
         return Ok(None);
     }
     let old_node = shape.parent_of(record)?;
-    let old = shape.source(old_node, key);
-    let new = shape.source(node, key);
+    let old = shape.source(old_node, key, store);
+    let new = shape.source(node, key, store);
     if old == new {
         return Ok(None);
     }
-    let none = |source: Option<usize>| {
-        source.is_none_or(|record| matches!(shape.raw(record, key), Some(Raw::Value(Object::Null))))
-    };
     if let (Some(a), Some(b)) = (old, new)
         && let (Some(Raw::Value(x)), Some(Raw::Value(y))) = (shape.raw(a, key), shape.raw(b, key))
         && x == y
     {
         return Ok(None);
     }
-    if (key == CROP || key == ROTATE) && none(old) && none(new) {
-        return Ok(None);
-    }
     let name = ATTRIBUTES.get(key).copied().unwrap_or_default();
     let value = match key {
         ROTATE => Object::Int(i64::from(page.rotate())),
-        CROP if none(old) => rect_object(&page.media_box())?,
+        CROP if old.is_none() => rect_object(&page.media_box())?,
         RESOURCES if old.is_none() => Object::Dict(Dict::default()),
         _ => {
             let source = old.ok_or_else(|| malformed(page.id(), format!("no /{name}")))?;
@@ -555,7 +557,7 @@ impl Document {
                     // CropBox with an ancestor's CropBox — replaced in place (R17), otherwise the
                     // key is removed (diff review of part 1, item 5).
                     None if kind == BoxKind::Crop
-                        && shape.gives(shape.parent_of(record)?, CROP) =>
+                        && shape.gives(shape.parent_of(record)?, CROP, &self.store) =>
                     {
                         dict.insert(Name::new(key), rect_object(&media)?);
                     }
@@ -625,7 +627,7 @@ impl Document {
             let degrees = degrees.rem_euclid(360);
             let before = dict_of(self, id)?;
             let mut dict = before.clone();
-            if degrees == 0 && !shape.gives(shape.parent_of(record)?, ROTATE) {
+            if degrees == 0 && !shape.gives(shape.parent_of(record)?, ROTATE, &self.store) {
                 dict.remove(b"Rotate");
             } else {
                 dict.insert(Name::new("Rotate"), Object::Int(degrees));
@@ -979,8 +981,8 @@ pub(crate) fn plan_insert(doc: &Document, at: usize) -> Result<InsertPlan, Error
         position,
         nodes,
         kids,
-        crop: shape.gives(node, CROP),
-        rotate: shape.gives(node, ROTATE),
+        crop: shape.gives(node, CROP, &doc.store),
+        rotate: shape.gives(node, ROTATE, &doc.store),
     })
 }
 

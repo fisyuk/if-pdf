@@ -678,6 +678,137 @@ fn equal_huge_attributes_are_compared_once() {
     assert!(elapsed < Duration::from_secs(5), "{elapsed:?}");
 }
 
+/// 20,000 nested nodes under the root, each with the entries `entry`; the bottom node holds one page
+/// 20,000 times. Object 10 is `null`, object 11 is not in the file.
+fn passed_chain(entry: &str) -> Vec<u8> {
+    let (depth, repeats) = (20_000u32, 20_000usize);
+    let first = 100;
+    let page = first + depth;
+    let mut bodies = vec![
+        (1, String::from("<< /Type /Catalog /Pages 2 0 R >>")),
+        (
+            2,
+            format!(
+                "<< /Type /Pages /Count {repeats} /Kids [{first} 0 R] /MediaBox [0 0 200 100] /Resources << >> >>"
+            ),
+        ),
+        (10, String::from("null")),
+    ];
+    for level in 0..depth {
+        let number = first + level;
+        let parent = if level == 0 { 2 } else { number - 1 };
+        let kids = if level + 1 == depth {
+            format!("{page} 0 R ").repeat(repeats)
+        } else {
+            format!("{} 0 R", number + 1)
+        };
+        bodies.push((
+            number,
+            format!(
+                "<< /Type /Pages /Parent {parent} 0 R /Count {repeats} /Kids [{kids}] {entry} >>"
+            ),
+        ));
+    }
+    bodies.push((page, format!("<< /Type /Page /Parent {} 0 R >>", page - 1)));
+    flat_file(&bodies)
+}
+
+/// One page with its own `/Resources 5 0 R`, a dictionary of 1,000 graphics states, standing once
+/// in each of 20,000 nodes of the root; each node holds `/Resources null`, so every path of the
+/// page has its own link above the page's entry.
+fn page_under_nodes() -> Vec<u8> {
+    let nodes = 20_000u32;
+    let first = 100;
+    let page = first + nodes;
+    let kids: String = (0..nodes)
+        .map(|index| format!("{} 0 R ", first + index))
+        .collect();
+    let states: String = (0..1_000)
+        .map(|index| format!("/G{index} << /LW 1 >> "))
+        .collect();
+    let mut bodies = vec![
+        (1, String::from("<< /Type /Catalog /Pages 2 0 R >>")),
+        (
+            2,
+            format!("<< /Type /Pages /Count {nodes} /Kids [{kids}] /MediaBox [0 0 200 100] >>"),
+        ),
+        (5, format!("<< /ExtGState << {states}>> >>")),
+    ];
+    for index in 0..nodes {
+        bodies.push((
+            first + index,
+            format!("<< /Type /Pages /Parent 2 0 R /Count 1 /Kids [{page} 0 R] /Resources null >>"),
+        ));
+    }
+    bodies.push((
+        page,
+        format!("<< /Type /Page /Parent {first} 0 R /Resources 5 0 R >>"),
+    ));
+    flat_file(&bodies)
+}
+
+/// Diff review of S1-103 P1, item 1: a chain of 20,000 passed entries over a page repeated 20,000
+/// times. Each entry is judged once at open and a page read takes its holder by one pointer, not
+/// by a walk of the chain per repeat: otherwise 400,000,000 steps per key at open and as many at
+/// the page reads. `/Resources` only at open: its page-read walk is S1-95's. The last file: a
+/// `/Resources` reference judged on 20,000 paths is read once.
+#[test]
+fn a_chain_of_passed_entries_is_judged_once() {
+    let started = Instant::now();
+    let document = Document::open(
+        Bytes::from(passed_chain("/Rotate 10 0 R /Resources 10 0 R")),
+        &Limits::default(),
+    )
+    .unwrap();
+    let elapsed = started.elapsed();
+    assert_eq!(document.page_count(), 20_000);
+    assert!(elapsed < Duration::from_secs(5), "open: {elapsed:?}");
+
+    let pdf = passed_chain("/Rotate 10 0 R /CropBox null");
+    let started = Instant::now();
+    let document = Document::open(Bytes::from(pdf), &Limits::default()).unwrap();
+    for number in 1..=document.page_count() {
+        let page = document.page(number).unwrap().unwrap();
+        assert_eq!(page.rotate(), 0);
+    }
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed < Duration::from_secs(5),
+        "open and pages: {elapsed:?}"
+    );
+
+    // Each node's entry refers to the undefined object 11 (coordinator ruling on the stop of
+    // S1-103 P1): a page read gives one `pdf.missing_object` per key, the nearest entry with the
+    // count of the other 19,999, not one note per passed entry (20,000 notes per key and page
+    // read, 1,200,000,000 in all). Decided by the notes, not by the time.
+    let pdf = passed_chain("/Rotate 11 0 R /CropBox 11 0 R /MediaBox 11 0 R");
+    let document = Document::open(Bytes::from(pdf), &Limits::default()).unwrap();
+    let nearest = Some(ObjId::new(100 + 20_000 - 1, 0));
+    for number in 1..=document.page_count() {
+        let page = document.page(number).unwrap().unwrap();
+        let notes: Vec<_> = page
+            .warnings()
+            .iter()
+            .filter(|warning| warning.code == "pdf.missing_object")
+            .collect();
+        assert_eq!(notes.len(), 3, "page {number}");
+        for key in ["/Rotate", "/CropBox", "/MediaBox"] {
+            let found = notes.iter().any(|note| {
+                note.object == nearest
+                    && note.text.starts_with(&format!("{key} refers to"))
+                    && note.text.ends_with("that refer to missing objects: 19999")
+            });
+            assert!(found, "page {number}, {key}: {notes:?}");
+        }
+    }
+
+    // Second diff review of S1-103 P1, finding 1: the page's `/Resources 5 0 R` is judged on each
+    // of its 20,000 paths, yet read once: a read per path is charged 20,000 times against
+    // `Limits::open_items` and the open is refused. Decided by the refusal.
+    let document = Document::open(Bytes::from(page_under_nodes()), &Limits::default()).unwrap();
+    assert_eq!(document.page_count(), 20_000);
+}
+
 /// Recheck of diff review of S1-11, the same class in the model: the `/Type` of an `/OC` dictionary
 /// is a reference to a name of 5,000,000 bytes; 50,000 `visible` calls do not copy it, otherwise
 /// 250 GB of copies.

@@ -291,9 +291,10 @@ impl<'a> Page<'a> {
                 page: record,
                 reader: &mut reader,
             };
+            let media = attributes.media()?;
             (
-                attributes.media()?,
-                attributes.crop()?,
+                media,
+                attributes.crop(Corners(media.map(|n| n.exact)))?,
                 attributes.rotate()?,
                 attributes.user_unit()?,
                 attributes.resources(&value)?,
@@ -628,12 +629,80 @@ impl<'d> Resolved<'d> {
     }
 }
 
+/// The entries a page attribute was taken past (S1-103 P2): some null, some a reference to an
+/// undefined object.
+#[derive(Clone, Copy, Default)]
+struct Passed {
+    null: bool,
+    missing: bool,
+}
+
+impl Passed {
+    fn any(self) -> bool {
+        self.null || self.missing
+    }
+}
+
 impl<'d> Attributes<'_, 'd> {
-    /// The source entry of the attribute `key` and whether there was a value above it.
-    fn source(&self, key: usize) -> Option<(&'d Record, bool)> {
-        let source = self.entry.sources.get(key)?;
-        let record = self.doc.tree.records.get(source.record?)?;
-        Some((record, source.above))
+    /// The entry the page takes for the attribute `key` — MediaBox, CropBox or `/Rotate` (§7.7.3.4;
+    /// S1-103 P1, P2): the first entry of its chain whose value is not passed. The entries were
+    /// judged at open (`Link`): no walk of the chain. Passed references to an undefined object give
+    /// one `pdf.missing_object` per key: the nearest one with the tail of the absent key, and the
+    /// count of the further ones on the path when there are any (coordinator ruling on the stop of
+    /// S1-103 P1: a page read does not cost one note per passed entry).
+    fn taken(&mut self, key: usize, what: &str) -> (Option<&'d Record>, Passed) {
+        let doc = self.doc;
+        let tree = &doc.tree;
+        let chain = self.entry.chains.get(key).copied().flatten();
+        let Some(top) = chain.and_then(|index| tree.links.get(index)) else {
+            return (None, Passed::default());
+        };
+        let passed = Passed {
+            null: top.null,
+            missing: top.missing.is_some(),
+        };
+        let nearest = top
+            .missing
+            .and_then(|index| tree.links.get(index))
+            .and_then(|link| tree.records.get(link.record))
+            .and_then(|record| match record.attrs.get(key) {
+                Some(Raw::Value(Object::Ref(target))) => Some((record.holder, *target)),
+                _ => None,
+            });
+        if let Some((holder, target)) = nearest {
+            match top.missed.saturating_sub(1) {
+                0 => self.reader.missing(Some(holder), what, target, ABSENT),
+                further => {
+                    let tail = format!(
+                        "{ABSENT}; further {what} entries above it on the page's path that refer to missing objects: {further}"
+                    );
+                    self.reader.missing(Some(holder), what, target, &tail);
+                }
+            }
+        }
+        let record = top
+            .held
+            .and_then(|index| tree.links.get(index))
+            .and_then(|link| tree.records.get(link.record));
+        (record, passed)
+    }
+
+    /// `pdf.by_standard` at the page: `name` taken from an ancestor past `passed` (S1-103 P2);
+    /// `gs` is what Ghostscript does there.
+    fn by_standard(&mut self, name: &str, passed: Passed, gs: &str) {
+        let why = match (passed.null, passed.missing) {
+            (true, true) => "null and a reference to a missing object (§7.3.10) are",
+            (false, true) => "a reference to a missing object is null (§7.3.10), so it is",
+            _ => "null is",
+        };
+        self.reader.warn(warning(
+            &self.doc.store,
+            "pdf.by_standard",
+            Some(self.page.holder),
+            format!(
+                "standard: /{name} {why} an absent key (§7.3.7), /{name} is inherited from an ancestor (§7.7.3.4); gs does not inherit past it: {gs}"
+            ),
+        ));
     }
 
     /// The raw value of the source; a reference is dereferenced, a missing one is
@@ -709,28 +778,30 @@ impl<'d> Attributes<'_, 'd> {
                 Some(place),
                 format!("/{name} is not an array: {kind}"),
             )),
-            Resolved::Null | Resolved::Holder => {
-                Err(malformed(file, Some(place), format!("/{name} null")))
-            }
+            Resolved::Null | Resolved::Holder => Err(malformed(
+                file,
+                Some(place),
+                format!("/{name} has no value"),
+            )),
         }
     }
 
-    /// MediaBox: required; `null` — a refusal, as a Ghostscript complaint; a zero width or height —
-    /// a refusal.
+    /// MediaBox: required, inherited past passed entries (S1-103 P2); none — a refusal; a zero
+    /// width or height — a refusal. Taken past a passed entry — `pdf.by_standard`: gs uses its own
+    /// page size with an error.
     fn media(&mut self) -> Result<[Num; 4], Error> {
         let file = &self.doc.store;
-        let Some((record, _)) = self.source(MEDIA) else {
-            return Err(malformed(
-                file,
-                Some(self.page.holder),
-                "the page and its ancestors have no /MediaBox",
-            ));
+        let (record, passed) = self.taken(MEDIA, "/MediaBox");
+        let Some(record) = record else {
+            let text = if passed.any() {
+                "the page and its ancestors have no /MediaBox but null or a missing object (§7.3.7, §7.3.10)"
+            } else {
+                "the page and its ancestors have no /MediaBox"
+            };
+            return Err(malformed(file, Some(self.page.holder), text));
         };
         let place = record.holder;
         let resolved = self.resolve(record, MEDIA)?;
-        if matches!(resolved, Resolved::Null) {
-            return Err(malformed(file, Some(place), "/MediaBox null"));
-        }
         let corners = self.rect(&resolved, "MediaBox", place)?;
         let rect = Corners(corners.map(|n| n.exact)).normalized();
         if rect.width() == 0.0 || rect.height() == 0.0 {
@@ -740,68 +811,50 @@ impl<'d> Attributes<'_, 'd> {
                 "/MediaBox has zero width or height",
             ));
         }
+        if passed.any() {
+            self.by_standard("MediaBox", passed, "its current page size with an error");
+        }
         Ok(corners)
     }
 
-    /// CropBox: `null` interrupts the inheritance, as in Ghostscript. A reference to a null or to
-    /// an undefined object is that null (§7.3.7, §7.3.10; S1-95 P2, N1, N2).
-    fn crop(&mut self) -> Result<Option<[Num; 4]>, Error> {
-        let file = &self.doc.store;
-        let Some((record, above)) = self.source(CROP) else {
+    /// CropBox, inherited past passed entries (S1-103 P2); none — no CropBox. Taken past a passed
+    /// entry and not equal to the MediaBox `media` — `pdf.by_standard`: gs has no CropBox there.
+    fn crop(&mut self, media: Corners) -> Result<Option<[Num; 4]>, Error> {
+        let (record, passed) = self.taken(CROP, "/CropBox");
+        let Some(record) = record else {
             return Ok(None);
         };
         let place = record.holder;
         let resolved = self.resolve(record, CROP)?;
-        if let Resolved::Missing(target) = resolved {
-            self.reader.missing(Some(place), "/CropBox", target, "");
+        let corners = self.rect(&resolved, "CropBox", place)?;
+        let media = media.normalized();
+        if passed.any() && clip(Corners(corners.map(|n| n.exact)), media) != media {
+            self.by_standard("CropBox", passed, "no CropBox");
         }
-        if matches!(record.attrs.get(CROP), Some(Raw::Value(Object::Null)))
-            || matches!(
-                resolved,
-                Resolved::Missing(_) | Resolved::Object(Object::Null)
-            )
-        {
-            if above {
-                self.reader.warn(warning(
-                    file,
-                    "pdf.gs_reading",
-                    Some(place),
-                    "standard: /CropBox null is equal to an absent key, CropBox is inherited from an ancestor (§7.3.7); gs: null stops inheritance, no CropBox",
-                ));
-            }
-            return Ok(None);
-        }
-        self.rect(&resolved, "CropBox", place).map(Some)
+        Ok(Some(corners))
     }
 
-    /// `/Rotate` by the Ghostscript rule: a name and other types — 0; not a multiple of 90 or real
-    /// — `pdf.rotate`; outside the Ghostscript working range — also `pdf.gs_limit`, the value exact
-    /// by the formula.
+    /// `/Rotate`, inherited past passed entries (S1-103 P2); none — 0. Taken past a passed entry
+    /// and not 0 — `pdf.by_standard`: gs rotates by 0 there.
     fn rotate(&mut self) -> Result<u16, Error> {
-        let file = &self.doc.store;
-        let Some((record, above)) = self.source(ROTATE) else {
+        let (record, passed) = self.taken(ROTATE, "/Rotate");
+        let Some(record) = record else {
             return Ok(0);
         };
+        let rotate = self.rotate_of(record)?;
+        if passed.any() && rotate != 0 {
+            self.by_standard("Rotate", passed, "rotation 0");
+        }
+        Ok(rotate)
+    }
+
+    /// The `/Rotate` of the entry `record` by the Ghostscript rule: a name and other types — 0; not
+    /// a multiple of 90 or real — `pdf.rotate`; outside the Ghostscript working range — also
+    /// `pdf.gs_limit`, the value exact by the formula.
+    fn rotate_of(&mut self, record: &'d Record) -> Result<u16, Error> {
+        let file = &self.doc.store;
         let place = Some(record.holder);
         let resolved = self.resolve(record, ROTATE)?;
-        // A reference to an undefined object is a direct null (§7.3.10; S1-95 P2, N1); a
-        // reference to a null keeps its reading of the base (N2).
-        if let Resolved::Missing(target) = resolved {
-            self.reader.missing(place, "/Rotate", target, "");
-        }
-        if matches!(record.attrs.get(ROTATE), Some(Raw::Value(Object::Null)))
-            || matches!(resolved, Resolved::Missing(_))
-        {
-            if above {
-                self.reader.warn(warning(
-                    file,
-                    "pdf.gs_reading",
-                    place,
-                    "standard: /Rotate null is equal to an absent key, /Rotate is inherited from an ancestor (§7.3.7); gs: null stops inheritance, rotation 0",
-                ));
-            }
-            return Ok(0);
-        }
         let object = match &resolved {
             Resolved::Object(object) => Some(*object),
             Resolved::Parsed(parsed) => match &parsed.body {
@@ -939,8 +992,8 @@ impl<'d> Attributes<'_, 'd> {
         // Passed entries: some null, some a reference to an undefined object.
         let mut null = false;
         let mut missing = false;
-        let mut at = self.entry.resources;
-        while let Some(Link { record, up }) = at.and_then(|index| doc.tree.links.get(index)) {
+        let mut at = self.entry.chains.get(RESOURCES).copied().flatten();
+        while let Some(Link { record, up, .. }) = at.and_then(|index| doc.tree.links.get(index)) {
             at = *up;
             let Some(record) = doc.tree.records.get(*record) else {
                 continue;

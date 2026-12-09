@@ -37,6 +37,9 @@ const DIRECT: &str = "<< /Type /OCG /Name (D) >>";
 const INTENT: &str = "ISO 32000-1 §8.11.2.3";
 const NO_PROPERTIES: &str = "ISO 32000-1 §8.11.4.2";
 const USAGE: &str = "ISO 32000-1 §8.11.4.4";
+/// An OCMD `/OCGs` that is null is the absent key, `/P` has no effect (S1-103; gs reads the OCMD
+/// by `/BaseState`, `s1103_oc` `ocgs_n`).
+const OCGS_ABSENT: &str = "ISO 32000-2 §7.3.7, Table 97";
 
 /// A PDF from object bodies by number; gaps are free.
 fn build(bodies: &[(u32, String)]) -> Vec<u8> {
@@ -106,7 +109,8 @@ fn with_ocmd(props: Option<&str>, l2: &str, body: &str) -> Vec<u8> {
 /// (§7.3.10), the content class of an undefined name; at `BDC /OC` with `/Properties` present that
 /// class is drawn as gs draws it (S1-102 P1, K4), so the row is 'matched' too.
 fn model_rows() -> Vec<Case> {
-    let standard: [(&str, &str, Vec<u8>); 4] = [
+    let base_off = props(&format!("/BaseState /OFF /ON [{L1}]"));
+    let standard: [(&str, &str, Vec<u8>); 5] = [
         (
             "oc_intent_design",
             INTENT,
@@ -138,6 +142,11 @@ fn model_rows() -> Vec<Case> {
             "ocmd_dict_usage_no_as",
             USAGE,
             with_ocmd(Some(&props("")), "", &format!("/OCGs {L2}")),
+        ),
+        (
+            "ocmd_null_base_off",
+            OCGS_ABSENT,
+            with_ocmd(Some(&base_off), "", ""),
         ),
     ];
     let mut cases = Vec::new();
@@ -342,7 +351,8 @@ fn z1_rows() -> Vec<Case> {
         case(
             "З1-ocgs_null_base_off",
             with_ocmd(Some(&base_off), "", "/OCGs null"),
-        ),
+        )
+        .standard_as(OCGS_ABSENT, with_ocmd(Some(&base_off), "", "")),
         case(
             "З1-ocgs_empty_base_off",
             with_ocmd(Some(&base_off), "", "/OCGs []"),

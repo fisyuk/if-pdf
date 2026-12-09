@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::Arc;
 
-use ifpdf_cos::{Body, Error, Limits, ObjId, Object, Parsed};
+use ifpdf_cos::{Body, Error, Limits, ObjId, Object, Parsed, Store};
 
 use crate::read::{ABSENT, Got, Reader, kind_of, limit, malformed, number, warning};
 use crate::value::{Step, Value};
@@ -74,10 +74,6 @@ impl Raw {
             },
         }
     }
-
-    pub(crate) fn is_null(&self) -> bool {
-        matches!(self, Raw::Value(Object::Null))
-    }
 }
 
 /// A tree node or page: the place of the dictionary and its own raw inheritable attributes.
@@ -126,31 +122,124 @@ impl Record {
     }
 }
 
-/// The source of a page attribute: the entry of the nearest ancestor along the `/Kids` path with
-/// this key and whether there was a non-`null` value above it.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(crate) struct Source {
-    pub(crate) record: Option<usize>,
-    pub(crate) above: bool,
-}
-
-/// A page: its entry and the sources of four attributes on its path.
+/// A page: its entry and the chains of its four attributes on its path.
 #[derive(Clone, Debug)]
 pub(crate) struct PageEntry {
     pub(crate) record: usize,
-    pub(crate) sources: [Source; 4],
-    /// The nearest entry along the `/Kids` path that holds `/Resources`, as an index into
-    /// [`Tree::links`]: the page takes the first holder whose value is neither null nor a
-    /// reference to an undefined object (§7.3.7, §7.3.10, §7.7.3.4; S1-95 P2, N5 A2).
-    pub(crate) resources: Option<usize>,
+    /// Per attribute (by its number), the nearest entry along the `/Kids` path that holds the key,
+    /// as an index into [`Tree::links`]: the page takes the first holder whose value is not passed
+    /// ([`pass`]; §7.3.7, §7.3.10, §7.7.3.4; S1-95 P2, N5 A2; S1-103 P1, P2).
+    pub(crate) chains: [Option<usize>; 4],
 }
 
-/// One entry of a `/Resources` chain: the entry that holds the key and the next holder above it.
-/// The chains of all pages share their links: one link per node visit, not per page and depth.
+/// One entry of an attribute chain: the entry that holds the key and the next holder above it. The
+/// chains of all pages share their links: one link per node visit and key, not per page and depth.
+///
+/// For MediaBox, CropBox and `/Rotate` the entry is judged once, when its link is made (diff review
+/// of S1-103 P1, item 1): `held`, `null`, `missing` and `missed` answer a page without a walk of
+/// the chain. For `/Resources` the four are empty: its reference is not read at open, a reader
+/// walks `up`.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Link {
     pub(crate) record: usize,
     pub(crate) up: Option<usize>,
+    /// The nearest link at or above this one whose entry holds ([`Pass::Holds`]).
+    pub(crate) held: Option<usize>,
+    /// Some entry from this link up to `held`, without it, is [`Pass::Null`].
+    pub(crate) null: bool,
+    /// The nearest link from this one up to `held`, without it, whose entry is [`Pass::Missing`].
+    pub(crate) missing: Option<usize>,
+    /// How many entries from this link up to `held`, without it, are [`Pass::Missing`]: the count of
+    /// the link above plus this entry, so a page names the nearest one and counts the rest without
+    /// a walk (coordinator ruling on the stop of S1-103 P1 at the page reads).
+    pub(crate) missed: usize,
+}
+
+/// How an entry's value of an inheritable attribute counts on the `/Kids` path (S1-103 P1).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Pass {
+    /// The entry has no such key.
+    Absent,
+    /// `null`, or a reference to a null object: the absent key (§7.3.7).
+    Null,
+    /// A reference to an undefined object (a free entry, beyond `/Size`, a member of a dropped
+    /// object stream): null (§7.3.10), so the absent key.
+    Missing(ObjId),
+    /// Any other value: the page takes it (§7.7.3.4) and its reader judges it.
+    Holds,
+}
+
+/// Whether an entry's raw value is passed (S1-103 P1): one predicate for the page reader, the tree
+/// check, editing and transfer. A reference is judged by the objects read at open; one outside them
+/// (`/Resources`) by `store`; a failed read holds, so its reader refuses it as before.
+pub(crate) fn pass(raw: &Raw, derefs: &BTreeMap<ObjId, Deref>, store: &Store) -> Pass {
+    judge(raw, derefs).unwrap_or_else(|| match raw {
+        Raw::Value(Object::Ref(id)) => read_pass(*id, store.get(*id)),
+        _ => Pass::Holds,
+    })
+}
+
+/// [`pass`] without a read: `None` for a reference outside the objects read at open.
+fn judge(raw: &Raw, derefs: &BTreeMap<ObjId, Deref>) -> Option<Pass> {
+    Some(match raw {
+        Raw::Absent => Pass::Absent,
+        Raw::Value(Object::Null) => Pass::Null,
+        Raw::Value(Object::Ref(id)) => match derefs.get(id)? {
+            Deref::Missing => Pass::Missing(*id),
+            Deref::Object(Raw::Value(Object::Null)) => Pass::Null,
+            _ => Pass::Holds,
+        },
+        _ => Pass::Holds,
+    })
+}
+
+/// How a reference to the object `id`, read as `got`, counts: a failed read holds.
+fn read_pass(id: ObjId, got: Result<Option<Arc<Parsed>>, Error>) -> Pass {
+    match got {
+        Ok(None) => Pass::Missing(id),
+        Ok(Some(parsed)) if matches!(parsed.body, Body::Object(Object::Null)) => Pass::Null,
+        _ => Pass::Holds,
+    }
+}
+
+/// The entry the chain `chain` gives for MediaBox, CropBox or `/Rotate`: by [`Link::held`], without
+/// a walk.
+fn held(links: &[Link], chain: Option<usize>) -> Option<usize> {
+    let held = links.get(chain?)?.held?;
+    Some(links.get(held)?.record)
+}
+
+/// Whether two chains give the same entry whatever their references hold: one link, or two links of
+/// one entry under one link above (a page standing more than once in one node). `repeats` then
+/// reads nothing for `/Resources` (second diff review of S1-103 P1, finding 2).
+fn alike(links: &[Link], [a, b]: [Option<usize>; 2]) -> bool {
+    if a == b {
+        return true;
+    }
+    let link = |chain: Option<usize>| links.get(chain?);
+    matches!((link(a), link(b)), (Some(x), Some(y)) if x.record == y.record && x.up == y.up)
+}
+
+/// The entry a page takes for the attribute `key` from its chain `chain`: the first holder whose
+/// value is not passed (§7.7.3.4; S1-103 P1). A walk of the chain: for `/Resources`, whose links
+/// are not judged at open.
+fn taken(
+    records: &[Record],
+    links: &[Link],
+    derefs: &BTreeMap<ObjId, Deref>,
+    store: &Store,
+    chain: Option<usize>,
+    key: usize,
+) -> Option<usize> {
+    let mut at = chain;
+    while let Some(Link { record, up, .. }) = at.and_then(|index| links.get(index)) {
+        at = *up;
+        let raw = records.get(*record).and_then(|own| own.attrs.get(key));
+        if raw.is_some_and(|raw| pass(raw, derefs, store) == Pass::Holds) {
+            return Some(*record);
+        }
+    }
+    None
 }
 
 #[derive(Clone, Debug, Default)]
@@ -159,11 +248,30 @@ pub(crate) struct Tree {
     pub(crate) pages: Vec<PageEntry>,
     /// The references from the MediaBox, CropBox, `/Rotate` and `/UserUnit` of the entries.
     pub(crate) derefs: BTreeMap<ObjId, Deref>,
-    /// The links of the `/Resources` chains of [`PageEntry::resources`].
+    /// The links of the attribute chains of [`PageEntry::chains`].
     pub(crate) links: Vec<Link>,
     /// The children of an entry in `/Kids` order (entry numbers, with repeats): for a node —
     /// `Some`, for a page — `None`. Needed by tree editing (brief S1-26, R5); the root is entry 0.
     pub(crate) kids: Vec<Option<Vec<usize>>>,
+}
+
+impl Tree {
+    /// The entry the page `entry` takes for the attribute `key`, past passed entries (S1-103 P1).
+    pub(crate) fn taken(&self, entry: &PageEntry, key: usize, store: &Store) -> Option<usize> {
+        let chain = entry.chains.get(key).copied().flatten();
+        if key == RESOURCES {
+            return taken(&self.records, &self.links, &self.derefs, store, chain, key);
+        }
+        held(&self.links, chain)
+    }
+}
+
+/// What `repeats` already knows about `/Resources`: the entry each walked link gives and how each
+/// reference read counts.
+#[derive(Default)]
+struct Given {
+    links: BTreeMap<usize, Option<usize>>,
+    read: BTreeMap<ObjId, Pass>,
 }
 
 /// The `/Count` of a node as in the file.
@@ -225,9 +333,10 @@ pub(crate) fn read(
     };
     let (root, value) = builder.root(catalog)?;
     builder.walk(root, &value)?;
-    let (pages, links) = builder.expand(root)?;
-    builder.repeats(&pages)?;
+    // Before `expand` and `repeats`: they judge the passed entries by these objects (S1-103 P1).
     let derefs = derefs(builder.reader, &builder.records)?;
+    let (pages, links) = builder.expand(root, &derefs)?;
+    builder.repeats(&pages, &links, &derefs)?;
     let kids = builder
         .kinds
         .into_iter()
@@ -695,57 +804,74 @@ impl Builder<'_, '_> {
         }
     }
 
-    /// The attributes of `record` over the inherited ones of `parent`.
-    fn apply(&self, parent: &[Source; 4], record: usize) -> [Source; 4] {
-        let mut sources = *parent;
+    /// The chains of `record` over the chains `up`: a new link for each key the entry holds. The
+    /// entry's MediaBox, CropBox and `/Rotate` are judged here, once per link (diff review of
+    /// S1-103 P1, item 1): every reference of these keys is in `derefs`, nothing is read.
+    fn link(
+        &self,
+        links: &mut Vec<Link>,
+        derefs: &BTreeMap<ObjId, Deref>,
+        up: [Option<usize>; 4],
+        record: usize,
+    ) -> [Option<usize>; 4] {
+        let mut chains = up;
         let Some(own) = self.records.get(record) else {
-            return sources;
+            return chains;
         };
-        for (key, source) in sources.iter_mut().enumerate() {
-            if matches!(own.attrs.get(key), None | Some(Raw::Absent)) {
-                continue;
-            }
-            let inherited = parent.get(key).copied().unwrap_or_default();
-            let value_above = inherited.record.is_some_and(|above| {
-                self.records
-                    .get(above)
-                    .and_then(|above| above.attrs.get(key))
-                    .is_some_and(|raw| !raw.is_null())
-            });
-            *source = Source {
-                record: Some(record),
-                above: value_above || inherited.above,
+        for (key, chain) in chains.iter_mut().enumerate() {
+            let raw = match own.attrs.get(key) {
+                None | Some(Raw::Absent) => continue,
+                Some(raw) => raw,
             };
+            let index = links.len();
+            let mut link = Link {
+                record,
+                up: *chain,
+                held: None,
+                null: false,
+                missing: None,
+                missed: 0,
+            };
+            if key != RESOURCES {
+                let above = chain.and_then(|above| links.get(above)).copied();
+                let (held, null, missing, missed) = above.map_or((None, false, None, 0), |above| {
+                    (above.held, above.null, above.missing, above.missed)
+                });
+                match judge(raw, derefs) {
+                    Some(Pass::Null) => {
+                        link.held = held;
+                        link.null = true;
+                        link.missing = missing;
+                        link.missed = missed;
+                    }
+                    Some(Pass::Missing(_)) => {
+                        link.held = held;
+                        link.null = null;
+                        link.missing = Some(index);
+                        link.missed = missed.saturating_add(1);
+                    }
+                    _ => link.held = Some(index),
+                }
+            }
+            links.push(link);
+            *chain = Some(index);
         }
-        sources
+        chains
     }
 
-    /// The link of `record` over the chain `up`: a new link if the entry holds `/Resources`,
-    /// otherwise `up`.
-    fn link(&self, links: &mut Vec<Link>, up: Option<usize>, record: usize) -> Option<usize> {
-        let holds = self
-            .records
-            .get(record)
-            .and_then(|own| own.attrs.get(RESOURCES))
-            .is_some_and(|raw| !matches!(raw, Raw::Absent));
-        if !holds {
-            return up;
-        }
-        links.push(Link { record, up });
-        Some(links.len() - 1)
-    }
-
-    /// The pages in walk order with repeats and the sources of their attributes along the `/Kids`
-    /// path (§7.7.3.4), with the links of their `/Resources` chains. Nodes with repeats — at most
-    /// `limits.entries`.
-    fn expand(&self, root: usize) -> Result<(Vec<PageEntry>, Vec<Link>), Error> {
+    /// The pages in walk order with repeats and the chains of their attributes along the `/Kids`
+    /// path (§7.7.3.4), with their links. Nodes with repeats — at most `limits.entries`.
+    fn expand(
+        &self,
+        root: usize,
+        derefs: &BTreeMap<ObjId, Deref>,
+    ) -> Result<(Vec<PageEntry>, Vec<Link>), Error> {
         let mut pages = Vec::new();
         let mut links = Vec::new();
-        let start = self.apply(&[Source::default(); 4], root);
-        let chain = self.link(&mut links, None, root);
-        let mut stack = vec![(root, 0usize, start, chain)];
+        let chains = self.link(&mut links, derefs, [None; 4], root);
+        let mut stack = vec![(root, 0usize, chains)];
         let mut visits = 1usize;
-        while let Some((record, next, sources, chain)) = stack.last_mut() {
+        while let Some((record, next, chains)) = stack.last_mut() {
             let kid = match self.kinds.get(*record) {
                 Some(Kind::Node { kids, .. }) => kids.get(*next).copied(),
                 _ => None,
@@ -755,15 +881,13 @@ impl Builder<'_, '_> {
                 continue;
             };
             *next += 1;
-            let inherited = self.apply(sources, kid);
-            let up = *chain;
+            let up = *chains;
             match self.kinds.get(kid) {
                 Some(Kind::Leaf) => {
-                    let resources = self.link(&mut links, up, kid);
+                    let chains = self.link(&mut links, derefs, up, kid);
                     pages.push(PageEntry {
                         record: kid,
-                        sources: inherited,
-                        resources,
+                        chains,
                     });
                 }
                 Some(Kind::Node { .. }) => {
@@ -775,8 +899,8 @@ impl Builder<'_, '_> {
                             "too many page tree nodes with repeats",
                         ));
                     }
-                    let chain = self.link(&mut links, up, kid);
-                    stack.push((kid, 0, inherited, chain));
+                    let chains = self.link(&mut links, derefs, up, kid);
+                    stack.push((kid, 0, chains));
                 }
                 None => {}
             }
@@ -784,30 +908,43 @@ impl Builder<'_, '_> {
         Ok((pages, links))
     }
 
-    /// A page repeat: the inheritable attributes on all its paths are equal — one source or equal
-    /// raw values; otherwise a refusal (the tree interpretation, deviation (a)).
-    fn repeats(&self, pages: &[PageEntry]) -> Result<(), Error> {
+    /// A page repeat: the inheritable attributes on all its paths are equal — one taken entry or
+    /// equal raw values; otherwise a refusal (the tree interpretation, deviation (a)). The entry a
+    /// path gives is the one its page takes, past passed entries (S1-103 P1, P3).
+    fn repeats(
+        &mut self,
+        pages: &[PageEntry],
+        links: &[Link],
+        derefs: &BTreeMap<ObjId, Deref>,
+    ) -> Result<(), Error> {
+        let mut given = Given::default();
         let mut first: BTreeMap<usize, &PageEntry> = BTreeMap::new();
         // Pairs of entries whose attribute was already compared and is equal: a huge value is not
         // compared anew on each repeat (diff review of S1-11, recheck).
         let mut equal: BTreeSet<(usize, usize, usize)> = BTreeSet::new();
         for page in pages {
-            let Some(known) = first.get(&page.record) else {
+            let Some(known) = first.get(&page.record).copied() else {
                 first.insert(page.record, page);
                 continue;
             };
             for (key, name) in ATTRIBUTES.iter().enumerate() {
-                let (Some(a), Some(b)) = (known.sources.get(key), page.sources.get(key)) else {
+                let chains = [known, page].map(|entry| entry.chains.get(key).copied().flatten());
+                if key == RESOURCES && alike(links, chains) {
                     continue;
+                }
+                let [a, b] = if key == RESOURCES {
+                    chains.map(|chain| self.resources(links, derefs, &mut given, chain))
+                } else {
+                    chains.map(|chain| held(links, chain))
                 };
-                let pair = match (a.record, b.record) {
+                let pair = match (a, b) {
                     (Some(x), Some(y)) => Some((key, x.min(y), x.max(y))),
                     _ => None,
                 };
                 if pair.is_some_and(|pair| equal.contains(&pair)) {
                     continue;
                 }
-                if !self.same(key, a.record, b.record) {
+                if !self.same(key, a, b) {
                     return Err(self.refuse(
                         self.holder(page.record),
                         format!(
@@ -821,6 +958,55 @@ impl Builder<'_, '_> {
             }
         }
         Ok(())
+    }
+
+    /// The entry the chain `chain` gives for `/Resources`, past passed entries, for `repeats`. Each
+    /// link is walked once and each reference is read once, by `Reader::get`: from the build memory
+    /// and against its budget (diff review of S1-103 P1, item 1).
+    fn resources(
+        &mut self,
+        links: &[Link],
+        derefs: &BTreeMap<ObjId, Deref>,
+        given: &mut Given,
+        chain: Option<usize>,
+    ) -> Option<usize> {
+        let mut walked = Vec::new();
+        let mut found = None;
+        let mut at = chain;
+        while let Some(index) = at {
+            if let Some(known) = given.links.get(&index) {
+                found = *known;
+                break;
+            }
+            let Some(link) = links.get(index) else {
+                break;
+            };
+            walked.push(index);
+            let raw = self
+                .records
+                .get(link.record)
+                .and_then(|own| own.attrs.get(RESOURCES));
+            let pass = match raw {
+                None => Pass::Absent,
+                Some(raw) => match (judge(raw, derefs), raw) {
+                    (Some(pass), _) => pass,
+                    (None, Raw::Value(Object::Ref(id))) => *given
+                        .read
+                        .entry(*id)
+                        .or_insert_with(|| read_pass(*id, self.reader.get(*id))),
+                    (None, _) => Pass::Holds,
+                },
+            };
+            if pass == Pass::Holds {
+                found = Some(link.record);
+                break;
+            }
+            at = link.up;
+        }
+        for index in walked {
+            given.links.insert(index, found);
+        }
+        found
     }
 
     fn same(&self, key: usize, a: Option<usize>, b: Option<usize>) -> bool {

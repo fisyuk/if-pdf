@@ -311,9 +311,16 @@ pub fn attributes() -> Vec<Case> {
                 "/MediaBox null /Resources << >>",
                 &[],
             ),
-            Expect::Refuse(S::Page, "/MediaBox null", Some(3)),
+            Expect::Accept(&[(S::Page, "pdf.by_standard")]),
             "Page has no /MediaBox attribute",
-        ),
+        )
+        .check(|doc| {
+            same(
+                "MediaBox",
+                first(doc)?.media_box(),
+                rect(0.0, 0.0, 200.0, 100.0),
+            )
+        }),
         Case::new(
             "media_null_inner",
             T,
@@ -338,16 +345,23 @@ pub fn attributes() -> Vec<Case> {
                 "",
                 &[],
             ),
-            Expect::Refuse(S::Page, "/MediaBox null", Some(5)),
+            Expect::Accept(&[(S::Page, "pdf.by_standard")]),
             "Page has no /MediaBox attribute",
-        ),
+        )
+        .check(|doc| {
+            same(
+                "MediaBox",
+                first(doc)?.media_box(),
+                rect(0.0, 0.0, 200.0, 100.0),
+            )
+        }),
         Case::new(
             "media_missing_ref",
             T,
             bare("", "/MediaBox 500 0 R /Resources << >>", &[]),
             Expect::Refuse(
                 S::Page,
-                "/MediaBox refers to a missing object 500 0",
+                "the page and its ancestors have no /MediaBox but null or a missing object",
                 Some(3),
             ),
             "invalid object number",
@@ -451,13 +465,17 @@ pub fn attributes() -> Vec<Case> {
                 "/MediaBox [0 0 200 100] /CropBox null /Resources << >>",
                 &[],
             ),
-            Expect::Accept(&[(S::Page, "pdf.gs_reading")]),
+            Expect::Accept(&[(S::Page, "pdf.by_standard")]),
             CLEAN,
         )
         .check(|doc| {
             let page = first(doc)?;
-            same("CropBox", page.crop_box(), rect(0.0, 0.0, 200.0, 100.0))?;
-            same("заданный", declared(&page, BoxKind::Crop)?, None)
+            same("CropBox", page.crop_box(), rect(10.0, 10.0, 190.0, 90.0))?;
+            same(
+                "заданный",
+                declared(&page, BoxKind::Crop)?,
+                Some(Corners([10.0, 10.0, 190.0, 90.0])),
+            )
         }),
         Case::new(
             "crop_null_alone",
@@ -577,10 +595,10 @@ pub fn attributes() -> Vec<Case> {
                 "/MediaBox [0 0 200 100] /Rotate null /Resources << >>",
                 &[],
             ),
-            Expect::Accept(&[(S::Page, "pdf.gs_reading")]),
+            Expect::Accept(&[(S::Page, "pdf.by_standard")]),
             CLEAN,
         )
-        .check(|doc| same("поворот", first(doc)?.rotate(), 0)),
+        .check(|doc| same("поворот", first(doc)?.rotate(), 90)),
         Case::new(
             "userunit_2",
             T,

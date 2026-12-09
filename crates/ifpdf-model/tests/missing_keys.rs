@@ -126,7 +126,8 @@ fn rows() -> Vec<Row> {
             },
             null: Null::Absent,
         },
-        // A3 with an ancestor: the null rule of gs (S1-11), null stops inheritance.
+        // A3 with an ancestor: null is the absent key, the page inherits (§7.3.7, §7.7.3.4;
+        // S1-103 P2); gs does not, so `pdf.by_standard`.
         Row {
             name: "A3 /Rotate, the root holds 90",
             template: |entry| doc("", "/Rotate 90", &format!("/Resources << >> {entry}"), &[]),
@@ -135,7 +136,7 @@ fn rows() -> Vec<Row> {
                 let page = first(doc);
                 Out::new(page.rotate(), page.warnings())
             },
-            null: Null::Rule("0", &["pdf.gs_reading"]),
+            null: Null::Rule("90", &["pdf.by_standard"]),
         },
         Row {
             name: "A3 /CropBox, the root holds a box",
@@ -153,8 +154,8 @@ fn rows() -> Vec<Row> {
                 Out::new(page.crop_box(), page.warnings())
             },
             null: Null::Rule(
-                "Rect { left: 0.0, bottom: 0.0, right: 200.0, top: 100.0 }",
-                &["pdf.gs_reading"],
+                "Rect { left: 10.0, bottom: 10.0, right: 190.0, top: 90.0 }",
+                &["pdf.by_standard"],
             ),
         },
         // B1: `Resources::of`, the resources of a form XObject.
@@ -270,31 +271,48 @@ fn rows() -> Vec<Row> {
             read: annotations,
             null: Null::Absent,
         },
-        // F1: `/OFF` in `/D`, the null rule: not an array, the key has no effect (`pdf.oc`).
+        // F1, S1-103: `/ON` and `/OFF` in `/D`, null is the absent key: no group ON, no group OFF
+        // (Table 99); gs reads them so too (`s1103_oc` `on_*`, `off_*`).
+        Row {
+            name: "F1 /ON in /D",
+            template: |entry| layered(&format!("/BaseState /OFF {entry}"), OCG, &[]),
+            key: "/ON",
+            read: |doc| group_seen(doc, 7),
+            null: Null::Absent,
+        },
         Row {
             name: "F1 /OFF in /D",
             template: |entry| layered(entry, OCG, &[]),
             key: "/OFF",
             read: |doc| group_seen(doc, 7),
-            null: Null::Rule("true", &["pdf.oc"]),
+            null: Null::Absent,
         },
-        // F3: `/Intent` in `/D`, the null rule: not `/View`, OCG intents are not read (`pdf.oc`).
+        // F3, S1-103: `/Intent` in `/D`, null is the absent key, View: a Design group in `/OFF`
+        // does not affect visibility (§8.11.2.3), where gs hides it (`pdf.by_standard`, `s1103_oc`
+        // `dint_*`).
         Row {
             name: "F3 /Intent in /D",
-            template: |entry| layered(entry, OCG, &[]),
+            template: |entry| {
+                layered(
+                    &format!("/OFF [7 0 R] {entry}"),
+                    "<< /Type /OCG /Name (L) /Intent /Design >>",
+                    &[],
+                )
+            },
             key: "/Intent",
             read: |doc| group_seen(doc, 7),
-            null: Null::Rule("true", &["pdf.oc"]),
+            null: Null::Absent,
         },
-        // F3: OCG `/Intent`, the null rule: neither View nor Design, not read (`pdf.oc`).
+        // F3, S1-103: OCG `/Intent`, null is the absent key, View (Table 96); gs alike (`gint_*`).
         Row {
             name: "F3 OCG /Intent",
             template: |entry| layered("", &format!("<< /Type /OCG /Name (L) {entry} >>"), &[]),
             key: "/Intent",
             read: |doc| group_seen(doc, 7),
-            null: Null::Rule("true", &["pdf.oc"]),
+            null: Null::Absent,
         },
-        // F3: `/Event` of an `/AS` entry, the null rule: not `/Print`, the entry is not applied.
+        // F3, S1-103: `/Event` of an `/AS` entry, null is the absent key: the required key is
+        // missing, the entry is not applied (Table 101); gs alike (`ev_*`).
         Row {
             name: "F3 /Event of /AS",
             template: |entry| {
@@ -306,7 +324,23 @@ fn rows() -> Vec<Row> {
             },
             key: "/Event",
             read: |doc| group_seen(doc, 7),
-            null: Null::Rule("false", &[]),
+            null: Null::Absent,
+        },
+        // F3, S1-103: OCMD `/OCGs`, null is the absent key: `/P` has no effect, the OCMD is
+        // visible (Table 97), where gs reads it by `/BaseState /OFF` (`pdf.by_standard`,
+        // `s1103_oc` `ocgs_*`).
+        Row {
+            name: "F3 OCMD /OCGs",
+            template: |entry| {
+                layered(
+                    "/BaseState /OFF",
+                    OCG,
+                    &[(8, &format!("<< /Type /OCMD {entry} >>"))],
+                )
+            },
+            key: "/OCGs",
+            read: |doc| group_seen(doc, 8),
+            null: Null::Rule("true", &["pdf.by_standard", "pdf.oc"]),
         },
         // F4: `/AS` in `/D` and the `/OCGs` of an `/AS` entry.
         Row {
@@ -510,6 +544,11 @@ fn font_holder(bytes: Vec<u8>) -> (Option<u32>, Vec<&'static str>) {
 
 /// A page 3 under a middle node 5 with the keys `middle`, under the root 2 with `root`.
 fn deep(root: &str, middle: &str, page: &str) -> Vec<u8> {
+    deep_in("/MediaBox [0 0 200 100]", root, middle, page)
+}
+
+/// [`deep`] with the page's own `/MediaBox` entry `media` (empty: none).
+fn deep_in(media: &str, root: &str, middle: &str, page: &str) -> Vec<u8> {
     let mut list = objects(&[
         (1, "<< /Type /Catalog /Pages 2 0 R >>"),
         (
@@ -518,9 +557,7 @@ fn deep(root: &str, middle: &str, page: &str) -> Vec<u8> {
         ),
         (
             3,
-            &format!(
-                "<< /Type /Page /Parent 5 0 R /MediaBox [0 0 200 100] {page} /Contents 4 0 R >>"
-            ),
+            &format!("<< /Type /Page /Parent 5 0 R {media} {page} /Contents 4 0 R >>"),
         ),
         (
             5,
@@ -597,6 +634,172 @@ fn resources_inherit_past_null_and_missing() {
     );
 }
 
+/// The page attribute `key` of page 1 (`Rotate`, `CropBox`, `MediaBox`) and its sorted warning
+/// codes; a refusal is its text.
+fn attribute(bytes: Vec<u8>, key: &str) -> (String, Vec<&'static str>) {
+    let doc = open(bytes);
+    let page = match doc.page(1).expect("page 1") {
+        Ok(page) => page,
+        Err(error) => return (format!("refusal: {}", error.message), Vec::new()),
+    };
+    let value = match key {
+        "Rotate" => format!("{}", page.rotate()),
+        "CropBox" => format!("{:?}", page.crop_box()),
+        _ => format!("{:?}", page.media_box()),
+    };
+    let codes = page.warnings().iter().map(|warning| warning.code).collect();
+    (value, sorted(codes))
+}
+
+/// T2 (S1-103 P2): `/Rotate`, `/CropBox`, `/MediaBox` past a null page entry and a middle node
+/// that refers to a missing object (c), past a reference to a null object (d): the root's value,
+/// as the control without the passed entries, plus one `pdf.by_standard` (and one
+/// `pdf.missing_object` for the missing one). No ancestor holds (e): the absent rule. The root holds
+/// the value gs gives (f): no `pdf.by_standard`.
+#[test]
+fn attributes_inherit_past_null_and_missing() {
+    let plus = |(value, codes): (String, Vec<&'static str>), extra: &[&'static str]| {
+        let mut codes = codes;
+        codes.extend_from_slice(extra);
+        (value, sorted(codes))
+    };
+    // (key, the page's own MediaBox, the root's value, the value gs gives at the root).
+    let keys = [
+        ("Rotate", "/MediaBox [0 0 200 100]", "90", Some("0")),
+        (
+            "CropBox",
+            "/MediaBox [0 0 200 100]",
+            "[10 10 190 90]",
+            Some("[0 0 200 100]"),
+        ),
+        ("MediaBox", "", "[0 0 200 100]", None),
+    ];
+    for (key, media, value, gs) in keys {
+        let root = format!("/{key} {value}");
+        let control = attribute(deep_in(media, &root, "", ""), key);
+        assert!(
+            !control.0.starts_with("refusal"),
+            "/{key}: the control opens"
+        );
+        let null = format!("/{key} null");
+        assert_eq!(
+            attribute(deep_in(media, &root, &format!("/{key} 9 0 R"), &null), key),
+            plus(control.clone(), &["pdf.by_standard", "pdf.missing_object"]),
+            "/{key} (c)"
+        );
+        assert_eq!(
+            attribute(deep_in(media, &root, "", &format!("/{key} 6 0 R")), key),
+            plus(control, &["pdf.by_standard"]),
+            "/{key} (d)"
+        );
+        let nowhere = attribute(deep_in(media, "", "", ""), key);
+        let alone = attribute(deep_in(media, "", "", &null), key);
+        if key == "MediaBox" {
+            assert_eq!(
+                alone.0,
+                "refusal: the page and its ancestors have no /MediaBox but null or a missing object (§7.3.7, §7.3.10)",
+                "/{key} (e)"
+            );
+        } else {
+            assert_eq!(alone, nowhere, "/{key} (e)");
+        }
+        if let Some(gs) = gs {
+            let root = format!("/{key} {gs}");
+            assert_eq!(
+                attribute(deep_in(media, &root, "", &null), key),
+                attribute(deep_in(media, &root, "", ""), key),
+                "/{key} (f)"
+            );
+        }
+    }
+}
+
+/// A page 3 standing in the `/Kids` of nodes 5 and 7 under the root 2: the page keys `page`, the
+/// node keys `first` and `second`; object 6 is `null`, 50 and 51 are resource dictionaries.
+fn twice(page: &str, first: &str, second: &str) -> Vec<u8> {
+    let mut list = objects(&[
+        (1, "<< /Type /Catalog /Pages 2 0 R >>"),
+        (
+            2,
+            "<< /Type /Pages /Count 2 /Kids [5 0 R 7 0 R] /MediaBox [0 0 200 100] >>",
+        ),
+        (
+            3,
+            &format!("<< /Type /Page /Parent 5 0 R {page} /Contents 4 0 R >>"),
+        ),
+        (
+            5,
+            &format!("<< /Type /Pages /Parent 2 0 R /Count 1 /Kids [3 0 R] {first} >>"),
+        ),
+        (6, "null"),
+        (
+            7,
+            &format!("<< /Type /Pages /Parent 2 0 R /Count 1 /Kids [3 0 R] {second} >>"),
+        ),
+        (50, "<< /ProcSet [/PDF] >>"),
+        (51, "<< /ProcSet [/Text] >>"),
+    ]);
+    list.push((4, stream("", MARK)));
+    build("1.7", &list, "", &[FREE])
+}
+
+/// T3 (S1-103 P3): a page standing twice compares the entry each path's page takes, past its own
+/// passed entry: different values on the two paths — a refusal; equal ones — it opens and both
+/// pages read the value.
+#[test]
+fn repeated_page_compares_the_taken_entries() {
+    for (key, own, a, b) in [
+        ("Rotate", "null", "90", "180"),
+        ("Resources", "6 0 R", "50 0 R", "51 0 R"),
+    ] {
+        let page = format!("/{key} {own}");
+        let differ = Document::open(
+            Bytes::from(twice(&page, &format!("/{key} {a}"), &format!("/{key} {b}"))),
+            &Limits::default(),
+        )
+        .err()
+        .map(|error| error.message);
+        assert!(
+            differ
+                .as_deref()
+                .is_some_and(|text| text.contains(&format!("/{key} differs on its paths"))),
+            "/{key}: {differ:?}"
+        );
+        let doc = open(twice(&page, &format!("/{key} {a}"), &format!("/{key} {a}")));
+        for number in [1, 2] {
+            let page = doc.page(number).expect("page").expect("page reads");
+            match key {
+                "Rotate" => assert_eq!(page.rotate(), 90, "/{key} page {number}"),
+                _ => assert!(
+                    page.resources().dict().contains_key(b"ProcSet"),
+                    "/{key} page {number}"
+                ),
+            }
+        }
+    }
+}
+
+/// Second diff review of S1-103 P1, finding 2: a page standing twice in one node takes one
+/// `/Resources` entry on both paths whatever its reference holds, so the open does not read the
+/// object: the `#00` name inside it is not an open warning, as before the task.
+#[test]
+fn page_repeated_in_one_node_reads_no_resources_at_open() {
+    let list = objects(&[
+        (1, "<< /Type /Catalog /Pages 2 0 R >>"),
+        (
+            2,
+            "<< /Type /Pages /Count 2 /Kids [3 0 R 3 0 R] /MediaBox [0 0 200 100] >>",
+        ),
+        (3, "<< /Type /Page /Parent 2 0 R /Resources 5 0 R >>"),
+        (5, "<< /Font << /F#00A 6 0 R >> >>"),
+        (6, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+    ]);
+    let doc = open(build("1.7", &list, "", &[]));
+    assert_eq!(doc.page_count(), 2);
+    let codes: Vec<_> = doc.warnings().iter().map(|warning| warning.code).collect();
+    assert!(!codes.contains(&"pdf.name_nul"), "{codes:?}");
+}
+
 /// F6 (N3): an `/AS` item that refers to a missing object keeps the refusal of a null `/AS` item.
 #[test]
 fn as_item_missing_stays_a_refusal() {
@@ -616,6 +819,41 @@ fn seen(bytes: Vec<u8>, number: u32) -> (String, Vec<&'static str>) {
 fn sorted(mut codes: Vec<&'static str>) -> Vec<&'static str> {
     codes.sort_unstable();
     codes
+}
+
+/// T5 (S1-103 P5, P6): `/BaseState` and OCMD `/P` that are null or refer to a null object are the
+/// absent key, as a missing reference is: ON then `/OFF`, and AnyOn; `pdf.by_standard` only where
+/// gs draws otherwise (it draws the groups of `/OFF` and the OCMD), no `pdf.oc`.
+#[test]
+fn base_state_and_policy_null() {
+    for value in ["null", "6 0 R"] {
+        let null = [(6, "null")];
+        assert_eq!(
+            seen(
+                layered(&format!("/BaseState {value} /OFF [7 0 R]"), OCG, &null),
+                7
+            ),
+            (String::from("false"), vec!["pdf.by_standard"]),
+            "/BaseState {value}, /OFF names 7"
+        );
+        assert_eq!(
+            seen(layered(&format!("/BaseState {value}"), OCG, &null), 7),
+            (String::from("true"), Vec::new()),
+            "/BaseState {value}, no /OFF"
+        );
+        let ocmd = format!("<< /Type /OCMD /OCGs [7 0 R] /P {value} >>");
+        let extra = [(6, "null"), (8, ocmd.as_str())];
+        assert_eq!(
+            seen(layered("/OFF [7 0 R]", OCG, &extra), 8),
+            (String::from("false"), vec!["pdf.by_standard"]),
+            "OCMD /P {value}, 7 in /OFF"
+        );
+        assert_eq!(
+            seen(layered("", OCG, &extra), 8),
+            (String::from("true"), Vec::new()),
+            "OCMD /P {value}, 7 not in /OFF"
+        );
+    }
 }
 
 /// F5 (N5): `/BaseState` and OCMD `/P` that refer to a missing object are the absent key, read by

@@ -14,7 +14,10 @@
 //! (§8.11.4.2); an OCMD with one OCG given as a dictionary that is not in `/AS` — by `/P` from the
 //! OCG state, `/Usage` without `/AS` does not act (§8.11.4.4). An OCG from `/AS` of such an OCMD —
 //! as gs (`/Usage` over `/P`, `pdf.gs_reading`). A direct OCG dictionary is 'object 0', as in gs
-//! (measurement Z1).
+//! (measurement Z1). An entry that is null or refers to a null or a missing object is the absent
+//! key (§7.3.7, §7.3.10; S1-103): `/BaseState` of `/D` is ON, OCMD `/P` is AnyOn, and an OCMD
+//! without `/OCGs` is visible, where gs draws the groups of `/OFF` or reads the OCMD by
+//! `/BaseState`.
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -47,6 +50,9 @@ pub struct Layers<'a> {
     /// The §8.11.2.3 rule applies: there is no `/Intent` in `/D` or it is exactly `/View` (Table
     /// 101; diff review part 1, item 6).
     intents: bool,
+    /// `/Intent` in `/D` is null or refers to a null or an undefined object: the absent key, View
+    /// (Table 99, §7.3.7, §7.3.10; S1-103).
+    intent_passed: bool,
     /// OCG intents by number and `/Intent` values by reference — once per document: otherwise the
     /// time is the `/Intent` length × the number of OCMD (diff review part 1, item 4).
     intent_memo: Arc<Mutex<BTreeMap<IntentKey, Intent>>>,
@@ -67,6 +73,7 @@ impl Document {
             off: BTreeSet::new(),
             print: BTreeMap::new(),
             intents: true,
+            intent_passed: false,
             intent_memo: Arc::default(),
             warnings: Vec::new(),
         };
@@ -310,14 +317,17 @@ impl<'a> Layers<'a> {
             }
         };
         let place = Some(config.holder());
-        // `/BaseState` that refers to a missing object is the absent key: ON (ISO 32000-2 Table
-        // 99), then `/OFF` (§7.3.10; S1-95 P2, N5 F5). A direct null keeps its rule.
-        let mut base_missing = false;
+        // `/BaseState` that is null or refers to a null or an undefined object is the absent key:
+        // ON (ISO 32000-2 Table 99), then `/OFF` (§7.3.7, §7.3.10; S1-95 P2, N5 F5; S1-103 P5).
+        let mut base_passed = None;
         match reader.key(&config, b"BaseState")? {
             Got::Absent => {}
             Got::Missing(target) => {
                 reader.missing(place, "/BaseState in /D", target, ABSENT);
-                base_missing = true;
+                base_passed = Some("refers to a missing object, null (§7.3.10)");
+            }
+            Got::Found(found) if matches!(found.object(), Some(Object::Null)) => {
+                base_passed = Some("is null, an absent key (§7.3.7)");
             }
             Got::Found(found) => match found.object().and_then(Object::as_name) {
                 Some(b"ON") => {}
@@ -336,14 +346,16 @@ impl<'a> Layers<'a> {
                 ),
             },
         }
-        // A reference to a missing object at `/Intent`, `/ON`, `/OFF` is the null there, read by
-        // the null rule (§7.3.10; S1-95 P2, N1, F1, F3).
+        // `/Intent`, `/ON`, `/OFF` that are null or refer to a null or an undefined object are the
+        // absent key: View, no group ON, no group OFF (Table 99; §7.3.7, §7.3.10; S1-103).
         let got = reader.key(&config, b"Intent")?;
-        if let Got::Missing(target) = got {
-            reader.missing(place, "/Intent in /D", target, "");
-        }
-        match got {
-            Got::Absent => {}
+        let passed = match &got {
+            Got::Missing(_) => true,
+            Got::Found(found) => matches!(found.object(), Some(Object::Null)),
+            Got::Absent => false,
+        };
+        match reader.absent(got, place, "/Intent in /D") {
+            Got::Absent => self.intent_passed = passed,
             Got::Found(found) if found.object().and_then(Object::as_name) == Some(b"View") => {}
             Got::Found(_) | Got::Missing(_) => {
                 self.intents = false;
@@ -356,16 +368,9 @@ impl<'a> Layers<'a> {
         }
         // `/ON` with a `/BaseState` not equal to `/OFF` is not read by Ghostscript at all.
         if self.base_off {
-            match reader.key(&config, b"ON")? {
-                Got::Absent => {}
-                Got::Missing(target) => {
-                    reader.missing(place, "/ON in /D", target, "");
-                    self.note(
-                        reader,
-                        place,
-                        "/ON in /D is not an array (null): the key has no effect",
-                    );
-                }
+            let got = reader.key(&config, b"ON")?;
+            match reader.absent(got, place, "/ON in /D") {
+                Got::Absent | Got::Missing(_) => {}
                 Got::Found(found) if is_array(&found) => {
                     self.on = references(reader, &found, "/ON", true, read)?
                         .into_iter()
@@ -381,16 +386,9 @@ impl<'a> Layers<'a> {
                 ),
             }
         }
-        match reader.key(&config, b"OFF")? {
-            Got::Absent => {}
-            Got::Missing(target) => {
-                reader.missing(place, "/OFF in /D", target, "");
-                self.note(
-                    reader,
-                    place,
-                    "/OFF in /D is not an array (null): the key has no effect",
-                );
-            }
+        let got = reader.key(&config, b"OFF")?;
+        match reader.absent(got, place, "/OFF in /D") {
+            Got::Absent | Got::Missing(_) => {}
             Got::Found(found) if is_array(&found) => {
                 self.off = references(reader, &found, "/OFF", true, read)?
                     .into_iter()
@@ -405,12 +403,16 @@ impl<'a> Layers<'a> {
                 ),
             ),
         }
-        if base_missing && !self.off.is_empty() {
+        if let Some(why) = base_passed
+            && !self.off.is_empty()
+        {
             reader.warn(warning(
                 file,
                 BY_STANDARD,
                 place,
-                "standard: /BaseState in /D refers to a missing object, null (§7.3.10), so it is ON (ISO 32000-2 Table 99) and the groups of /OFF are hidden; gs draws the groups of /OFF",
+                format!(
+                    "standard: /BaseState in /D {why}, so it is ON (ISO 32000-2 Table 99) and the groups of /OFF are hidden; gs draws the groups of /OFF"
+                ),
             ));
         }
         self.usage(reader, &config, read)
@@ -489,14 +491,13 @@ impl<'a> Layers<'a> {
             let at = Some(entry.holder());
             // The `/Event` name is compared without a copy: by reference it may be shared and huge
             // (diff review of S1-11, recheck, same class).
-            let print = match reader.key(&entry, b"Event")? {
+            // `/Event` null or by reference to a null or an undefined object is the absent key:
+            // the required key is missing, the entry does not apply (Table 101; §7.3.7, §7.3.10;
+            // S1-103).
+            let got = reader.key(&entry, b"Event")?;
+            let print = match reader.absent(got, at, "/Event in /AS") {
                 Got::Found(found) => found.object().and_then(Object::as_name) == Some(b"Print"),
-                Got::Absent => false,
-                // The null rule: not `/Print` (S1-95 P2, F3).
-                Got::Missing(target) => {
-                    reader.missing(at, "/Event in /AS", target, "");
-                    false
-                }
+                Got::Absent | Got::Missing(_) => false,
             };
             if !print {
                 continue;
@@ -750,6 +751,7 @@ impl<'a> Layers<'a> {
             Intent::View => Ok(Seen::both(gs)),
             Intent::Other if self.intents => {
                 why.intent = true;
+                why.intent_passed = self.intent_passed;
                 Ok(Seen { ours: true, gs })
             }
             Intent::Other => Ok(Seen::both(gs)),
@@ -791,12 +793,13 @@ impl<'a> Layers<'a> {
         let mut members: Vec<Member<'_>> = Vec::new();
         let mut shape = Shape::Absent;
         let ocgs_ref;
-        // A reference to a missing object at `/OCGs` is its null (Table 99), an array item that
-        // refers to one is a null item: skipped (§7.3.10; S1-95 P2, N1, N3, F3).
+        // A reference to a missing object at `/OCGs` is its null (§7.3.10), and a null `/OCGs` is
+        // the absent key (§7.3.7; S1-103); an array item that refers to one is a null item: skipped
+        // (S1-95 P2, N1, N3, F3).
         let ocgs = match dict.get(b"OCGs") {
             Some(Object::Ref(target)) => match reader.get(*target)? {
                 None => {
-                    reader.missing(id, "/OCGs of the OCMD dictionary", *target, "");
+                    reader.missing(id, "/OCGs of the OCMD dictionary", *target, ABSENT);
                     Some(&NULL)
                 }
                 Some(parsed) => {
@@ -954,15 +957,15 @@ impl<'a> Layers<'a> {
             None => Policy::Known(b"AnyOn"),
             Some(object) => policy_of(reader, object, id)?,
         };
-        // `/P` that refers to a missing object: the absent key, AnyOn (ISO 32000-2 Table 97); gs
-        // draws such an OCMD (S1-95 P2, N5 F5).
-        let gs_visible = matches!(policy, Policy::Missing);
+        // `/P` that is null or refers to a null or an undefined object: the absent key, AnyOn (ISO
+        // 32000-2 Table 97); gs draws such an OCMD (S1-95 P2, N5 F5; S1-103 P6).
+        let gs_visible = matches!(policy, Policy::Passed);
         if gs_visible {
             why.policy = true;
         }
         let policy = match policy {
             Policy::Known(name) => name,
-            Policy::Missing => b"AnyOn".as_slice(),
+            Policy::Passed => b"AnyOn".as_slice(),
             Policy::Unknown => {
                 reader.warn(warning(
                     file,
@@ -1007,6 +1010,13 @@ impl<'a> Layers<'a> {
         } else {
             match (shape, groups.as_slice()) {
                 (Shape::Absent, _) => true,
+                // `/OCGs` null or a reference to a null or a missing object: the absent key, so
+                // `/P` has no effect and the OCMD is visible (ISO 32000-2 Table 97); gs reads it by
+                // `/BaseState` (`s1103_oc` `ocgs_n`, `_r`, `_m`).
+                (Shape::Null, _) => {
+                    why.ocgs = true;
+                    true
+                }
                 (_, []) => {
                     if self.base_off {
                         reader.warn(warning(
@@ -1026,6 +1036,7 @@ impl<'a> Layers<'a> {
                         .collect();
                     if kept.len() < all.len() {
                         why.intent = true;
+                        why.intent_passed = self.intent_passed;
                     }
                     if kept.is_empty() {
                         // The reading of brief R1: the groups without `View` all dropped out — the
@@ -1099,8 +1110,12 @@ struct Why {
     properties: bool,
     intent: bool,
     usage: bool,
-    /// OCMD `/P` refers to a missing object (S1-95 P2, N5 F5).
+    /// OCMD `/P` is null or refers to a null or a missing object (S1-95 P2, N5 F5; S1-103 P6).
     policy: bool,
+    /// The OCG intent rule applies past an `/Intent` of `/D` that is null or missing (S1-103).
+    intent_passed: bool,
+    /// OCMD `/OCGs` is null or refers to a null or a missing object (S1-103).
+    ocgs: bool,
 }
 
 impl Why {
@@ -1112,6 +1127,11 @@ impl Why {
         if self.intent {
             parts.push("OCG with an intent without View does not affect visibility, §8.11.2.3");
         }
+        if self.intent && self.intent_passed {
+            parts.push(
+                "/Intent of /D is null or refers to a missing object, so the key is absent and the intent is View, §7.3.7, §7.3.10 and ISO 32000-2 Table 99",
+            );
+        }
         if self.usage {
             parts.push(
                 "OCMD by /P from the state of the OCG, /Usage without /AS has no effect, §8.11.2.2 and §8.11.4.4; gs puts /Usage /Print over /P",
@@ -1119,7 +1139,12 @@ impl Why {
         }
         if self.policy {
             parts.push(
-                "/P of the OCMD refers to a missing object, null, so the key is absent and the policy is AnyOn, §7.3.10 and ISO 32000-2 Table 97; gs draws the OCMD",
+                "/P of the OCMD is null or refers to a missing object, so the key is absent and the policy is AnyOn, §7.3.7, §7.3.10 and ISO 32000-2 Table 97; gs draws the OCMD",
+            );
+        }
+        if self.ocgs {
+            parts.push(
+                "/OCGs of the OCMD is null or refers to a missing object, so the key is absent and /P has no effect, §7.3.7, §7.3.10 and ISO 32000-2 Table 97; gs reads the OCMD by /BaseState",
             );
         }
         parts.join("; ")
@@ -1135,7 +1160,8 @@ enum Shape {
     Single,
     /// An array.
     Array,
-    /// `null` (Table 99 allows it): in gs — by `/BaseState`.
+    /// `null`, or a reference to a null or a missing object: the absent key (§7.3.7, §7.3.10,
+    /// Table 97); in gs — by `/BaseState`.
     Null,
 }
 
@@ -1152,12 +1178,13 @@ enum Policy {
     Unknown,
     /// Not a name.
     NotName,
-    /// A reference to a missing object: the absent key (S1-95 P2, N5 F5).
-    Missing,
+    /// `null` or a reference to a null or a missing object: the absent key (S1-95 P2, N5 F5;
+    /// S1-103 P6).
+    Passed,
 }
 
-/// `/P` direct or by reference; a reference to a missing one — `Policy::Missing` with
-/// `pdf.missing_object`.
+/// `/P` direct or by reference; null and a reference to a null or a missing one — `Policy::Passed`,
+/// the missing one with `pdf.missing_object`.
 fn policy_of(
     reader: &mut Reader<'_>,
     object: &Object,
@@ -1170,14 +1197,16 @@ fn policy_of(
     };
     Ok(match object {
         Object::Name(name) => of(name.as_bytes()),
+        Object::Null => Policy::Passed,
         Object::Ref(target) => match reader.get(*target)? {
             Some(parsed) => match &parsed.body {
                 Body::Object(Object::Name(name)) => of(name.as_bytes()),
+                Body::Object(Object::Null) => Policy::Passed,
                 _ => Policy::NotName,
             },
             None => {
                 reader.missing(place, "/P of the OCMD dictionary", *target, ABSENT);
-                Policy::Missing
+                Policy::Passed
             }
         },
         _ => Policy::NotName,
@@ -1257,20 +1286,22 @@ impl Layers<'_> {
         if let Some(found) = group.and_then(|key| self.remembered(key)) {
             return Ok(found);
         }
+        // `/Intent` null or by reference to a null or an undefined object is the absent key: View
+        // (Table 96; §7.3.7, §7.3.10; S1-103).
         let intent = match dict.get(b"Intent") {
-            None => Intent::View,
+            None | Some(Object::Null) => Intent::View,
             Some(Object::Ref(target)) => match self.remembered(IntentKey::Target(*target)) {
                 Some(found) => found,
                 None => {
                     let found = match reader.get(*target)? {
                         Some(parsed) => match &parsed.body {
+                            Body::Object(Object::Null) => Intent::View,
                             Body::Object(object) => intent_names(object),
                             Body::Stream(_) => Intent::Invalid,
                         },
-                        // The null rule (§7.3.10; S1-95 P2, F3).
                         None => {
-                            reader.missing(group.map(|_| id), "/Intent of OCG", *target, "");
-                            intent_names(&Object::Null)
+                            reader.missing(group.map(|_| id), "/Intent of OCG", *target, ABSENT);
+                            Intent::View
                         }
                     };
                     self.remember(IntentKey::Target(*target), found);

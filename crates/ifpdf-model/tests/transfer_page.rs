@@ -132,6 +132,55 @@ fn page_dict_and_inherited_attributes() {
 
 /// A2 'dictionary': a target node chain with `/CropBox` and `/Rotate` does not apply; without
 /// resources — `<< >>`.
+/// T6 (S1-103 P4): a page whose own `/Rotate`, `/MediaBox`, `/Resources` are null, under a node
+/// whose `/CropBox` refers to a free entry, moves into a flat target with the values it reads in
+/// the source; its copy holds no null and no reference to a missing object for these keys.
+#[test]
+fn page_past_passed_entries() {
+    let source = doc(&[
+        (1, "<< /Type /Catalog /Pages 2 0 R >>"),
+        (
+            2,
+            "<< /Type /Pages /Kids [5 0 R] /Count 1 /MediaBox [0 0 200 100] /Rotate 90 \
+             /CropBox [10 10 190 90] /Resources 6 0 R >>",
+        ),
+        (
+            3,
+            "<< /Type /Page /Parent 5 0 R /Rotate null /MediaBox null /Resources null \
+             /Contents 7 0 R >>",
+        ),
+        (
+            5,
+            "<< /Type /Pages /Parent 2 0 R /Kids [3 0 R] /Count 1 /CropBox 9 0 R >>",
+        ),
+        (6, "<< /ProcSet [/PDF] >>"),
+        (7, "<< /Length 0 >>\nstream\n\nendstream"),
+        (10, "<< >>"),
+    ]);
+    let page = source.page(1).unwrap().unwrap();
+    let mut target = empty();
+    let moved = Transfer::new(&source).pages(&mut target, &[1], 1).unwrap();
+    let copy = target.page(1).unwrap().unwrap();
+    assert_eq!(copy.rotate(), page.rotate());
+    assert_eq!(copy.crop_box(), page.crop_box());
+    assert_eq!(copy.media_box(), page.media_box());
+    assert_eq!(copy.resources().dict(), page.resources().dict());
+    let dict = dict(&target, moved.value[0]);
+    for key in ["Rotate", "MediaBox", "CropBox", "Resources"] {
+        let value = dict.get(key.as_bytes());
+        assert!(
+            value.is_some_and(|value| *value != Object::Null),
+            "/{key}: {value:?}"
+        );
+        if let Some(Object::Ref(id)) = value {
+            assert!(
+                target.get(*id).unwrap().is_some(),
+                "/{key} refers to a missing object"
+            );
+        }
+    }
+}
+
 #[test]
 fn target_chain_does_not_leak() {
     let source = doc(&[

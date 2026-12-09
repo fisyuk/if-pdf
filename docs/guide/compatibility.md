@@ -149,6 +149,18 @@ what Ghostscript does.
 - `/UseBlackPtComp` in a graphics state: the engine follows it (ISO 32000-2, 8.6.5.9);
   Ghostscript ignores it, so `/OFF` at RelativeColorimetric is drawn with black point
   compensation.
+- An entry that is null or refers to an object the file does not define counts as
+  absent (ISO 32000-2, 7.3.7, 7.3.10). A page `/Resources`, `/MediaBox`, `/CropBox` or
+  `/Rotate` is then inherited from the nearest ancestor with a value (7.7.3.4), and the
+  page reports `pdf.by_standard` where the result differs. Ghostscript does not inherit
+  past such an entry: no resources, no crop, rotation 0, and for `/MediaBox` its own page
+  size with an error. In optional content, `/BaseState` of the default configuration is
+  `ON`, so the groups of `/OFF` are hidden (table 99), an OCMD `/P` is `AnyOn` (table 97),
+  and the configuration's `/Intent` is `View`, so a group without the `View` intent does
+  not affect visibility (8.11.2.3). Ghostscript draws the groups of `/OFF` and the OCMD,
+  and hides such a group when it is in `/OFF`. An OCMD whose `/OCGs` is such an entry is
+  visible, since `/P` then has no effect (table 97); Ghostscript reads it by `/BaseState`
+  and hides it under `/BaseState /OFF`.
 
 ## Differs by decision
 

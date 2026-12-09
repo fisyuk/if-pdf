@@ -228,17 +228,20 @@ pub(crate) fn plan(
             }
             fates.push(Fate::Copy { id, dict });
         }
-        let dict = page.dict().clone();
+        let mut dict = page.dict().clone();
         let mut inherited = Vec::new();
         for key in [RESOURCES, MEDIA, CROP, ROTATE] {
-            let holder = entry.sources.get(key).and_then(|source| source.record);
+            // The entry the page takes, past passed entries, as `Page` does (S1-103 P1, P4).
+            let holder = source.tree.taken(&entry, key, &source.store);
             if holder == Some(record) {
                 continue;
             }
+            // The page's own passed entry is not held: the inherited value replaces it, and a
+            // reference to a missing object is never copied.
+            dict.remove(attribute(key).as_bytes());
             let raw = match holder {
                 Some(holder) => {
                     crate::edit::record_value(source, holder, attribute(key).as_bytes())?
-                        .filter(|value| !matches!(value, Object::Null))
                 }
                 None => None,
             };

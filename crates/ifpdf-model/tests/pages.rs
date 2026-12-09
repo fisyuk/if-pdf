@@ -648,10 +648,11 @@ fn reorder_keeps_effective_attributes() {
     assert_eq!(dict.get(b"Rotate"), Some(&Object::Int(90)));
     assert!(matches!(dict.get(b"Resources"), Some(Object::Dict(_))));
     assert!(matches!(dict.get(b"CropBox"), Some(Object::Array(_))));
-    // Page 23 (C, `/Rotate null`: 0 by the gs rule) to the root with `/Rotate 90`: 0 is written.
+    // Page 23 (C, `/Rotate null` is the absent key: B's 180, S1-103 P2) to the root with `/Rotate
+    // 90`: 180 is written.
     let page = doc.page(3).unwrap().unwrap();
     assert_eq!(page.id().unwrap().num, 23);
-    assert_eq!(page.dict().get(b"Rotate"), Some(&Object::Int(0)));
+    assert_eq!(page.dict().get(b"Rotate"), Some(&Object::Int(180)));
     // `null` is not written (§7.3.7; diff review of part 1, item 2): 24 and 25 from B (`/CropBox
     // null` — CropBox = MediaBox) to A with CropBox `[10 10 190 90]` get the MediaBox as an array;
     // 23 (to the root, which gives no CropBox) has no key.
@@ -674,6 +675,106 @@ fn reorder_keeps_effective_attributes() {
         );
     }
     check_saved(&doc);
+}
+
+/// T4 (S1-103 P4): the root 2 holds MediaBox, `/Rotate`, CropBox and `/Resources`; node N 10 holds
+/// them null or missing (`/CropBox 9 0 R`, a free entry) over pages p1 31 (no keys) and p2 32 (its
+/// own `/Rotate null`, `/Resources null`); node X 11 holds its own values over node M 12, which
+/// holds `/Rotate null`, `/CropBox null`, `/Resources 6 0 R` (object 6 is `null`) over page p3 33.
+fn passed_tree() -> Vec<u8> {
+    let list = objects(&[
+        (1, "<< /Type /Catalog /Pages 2 0 R >>"),
+        (
+            2,
+            "<< /Type /Pages /Kids [10 0 R 11 0 R] /Count 3 /MediaBox [0 0 200 100] /Rotate 90 \
+             /CropBox [10 10 190 90] /Resources 50 0 R >>",
+        ),
+        (6, "null"),
+        (
+            10,
+            "<< /Type /Pages /Parent 2 0 R /Kids [31 0 R 32 0 R] /Count 2 /MediaBox null \
+             /Rotate null /CropBox 9 0 R /Resources null >>",
+        ),
+        (
+            11,
+            "<< /Type /Pages /Parent 2 0 R /Kids [12 0 R] /Count 1 /MediaBox [0 0 300 300] \
+             /Rotate 180 /CropBox [20 20 180 80] /Resources 51 0 R >>",
+        ),
+        (
+            12,
+            "<< /Type /Pages /Parent 11 0 R /Kids [33 0 R] /Count 1 /Rotate null /CropBox null \
+             /Resources 6 0 R >>",
+        ),
+        (31, "<< /Type /Page /Parent 10 0 R >>"),
+        (
+            32,
+            "<< /Type /Page /Parent 10 0 R /Rotate null /Resources null >>",
+        ),
+        (33, "<< /Type /Page /Parent 12 0 R >>"),
+        (50, "<< /ProcSet [/PDF] >>"),
+        (51, "<< /ProcSet [/Text] >>"),
+    ]);
+    build("1.7", &list, "", &[9])
+}
+
+#[test]
+fn reorder_past_passed_entries() {
+    // p1 to M, p3 to N; then p2 to M, p3 to N.
+    for (order, moved) in [([3, 2, 1], [31, 33]), ([1, 3, 2], [32, 33])] {
+        let source = passed_tree();
+        let before = seen(&open(&source));
+        let mut doc = open(&source);
+        doc.reorder_pages(&order).unwrap();
+        let after = seen(&doc);
+        for item in &before {
+            let now = after.iter().find(|other| other.id == item.id).unwrap();
+            assert_eq!(now, item, "{order:?}: page {}", item.id);
+        }
+        for number in moved {
+            let page = doc.get(ObjId::new(number, 0)).unwrap().unwrap();
+            let ifpdf_model::Body::Object(Object::Dict(dict)) = &page.body else {
+                panic!()
+            };
+            assert!(
+                dict.iter().all(|(_, value)| *value != Object::Null),
+                "{order:?}: page {number}: null in the dictionary"
+            );
+        }
+        check_saved(&doc);
+    }
+}
+
+/// Diff review of S1-103 P1, item 2: the chain of page p3 gives `/Rotate` and CropBox from X past
+/// the nulls of M (`Shape::gives`), so rotation 0 is written, a removed CropBox becomes the MediaBox
+/// and a page inserted under M inherits neither. Second diff review, finding 3: the chain of page 25
+/// of `deep` has `/CropBox null` (node B) and no entry that gives a crop box, so removing the
+/// CropBox writes none.
+#[test]
+fn edits_past_passed_entries() {
+    let mut doc = open(&deep());
+    doc.set_box(&[6], BoxKind::Crop, None).unwrap();
+    let page = doc.page(6).unwrap().unwrap();
+    assert_eq!(page.dict().get(b"CropBox"), None);
+
+    let mut doc = open(&passed_tree());
+    doc.set_rotate(&[3], 0).unwrap();
+    assert_eq!(doc.page(3).unwrap().unwrap().rotate(), 0);
+
+    let mut doc = open(&passed_tree());
+    doc.set_box(&[3], BoxKind::Crop, None).unwrap();
+    let page = doc.page(3).unwrap().unwrap();
+    assert_eq!(page.crop_box(), page.media_box());
+
+    let mut doc = open(&passed_tree());
+    doc.insert_pages(3, &[PageSpec::new(rect(0.0, 0.0, 50.0, 60.0))])
+        .unwrap();
+    let page = doc.page(3).unwrap().unwrap();
+    assert_eq!(
+        page.dict().get(b"Parent"),
+        Some(&Object::Ref(ObjId::new(12, 0)))
+    );
+    assert_eq!(page.rotate(), 0);
+    assert_eq!(page.crop_box(), rect(0.0, 0.0, 50.0, 60.0));
 }
 
 /// The former indirect `/Kids` of a rewritten or departed node is not a reference to a removed page
@@ -998,10 +1099,11 @@ fn set_rotations_and_rotate() {
         assert_eq!(doc.page(1).unwrap().unwrap().rotate(), expected, "{own}");
     }
     let mut doc = open(&deep());
-    // Page 21 (number 1) inherits 90 from the root; 23 (number 4) — 0 (`null` at C).
+    // Page 21 (number 1) inherits 90 from the root; 23 (number 4) — B's 180 past `null` at C
+    // (S1-103 P2).
     doc.rotate(&[1, 4], 1).unwrap();
     assert_eq!(doc.page(1).unwrap().unwrap().rotate(), 180);
-    assert_eq!(doc.page(4).unwrap().unwrap().rotate(), 90);
+    assert_eq!(doc.page(4).unwrap().unwrap().rotate(), 270);
     // 0 with an ancestor's `/Rotate` — 0 is written.
     let mut doc = open(&deep());
     doc.set_rotate(&[3], 0).unwrap();
