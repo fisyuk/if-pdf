@@ -1355,3 +1355,35 @@ fn null_or_missing_annotation_rect_is_absent() {
     want.sort_unstable();
     assert_eq!(missing, want);
 }
+
+// ---- S1-102: the gs reading is off by default ----
+
+/// T7 (brief S1-102, D4): the content of `exp_forms` and a page calling a form with `/XXXDecode`
+/// (measure `s1102_kinds`), each run by an interpreter with the default options, keep today's
+/// outcome: the refusing `pdf.gs_repair` (a word in exponent form is an unknown operator) and the
+/// page error `pdf.unsupported`. Catches the gs reading on by default: every conversion and check
+/// would read K5 and K6 as gs silently.
+#[test]
+fn gs_reading_is_off_by_default() {
+    let exponent = Page::new(b"1 0 0 0 k .6e2 1E+1 3.e1 3000e-2 re f", b"<<>>").bytes();
+    let (outcome, _) = run(&exponent);
+    assert!(
+        has(&outcome, "pdf.gs_repair", "unknown operator .6e2: skipped"),
+        "{:?}",
+        outcome.repairs
+    );
+    assert!(outcome.drawn.is_empty(), "{:?}", outcome.drawn);
+    let form = Page::new(
+        b"/X1 Do 1 0 0 0 k 60 60 30 30 re f",
+        b"<< /XObject << /X1 5 0 R >> >>",
+    )
+    .obj(
+        5,
+        &form(b"0 0 0 1 k 10 10 30 30 re f", None, b" /Filter /XXXDecode"),
+    )
+    .bytes();
+    let mut sink = Recorder::default();
+    let error = run_with(&form, Options::default(), &mut sink).expect_err("the page fails");
+    assert_eq!(error.kind, ifpdf_model::ErrorKind::Unsupported, "{error}");
+    assert!(error.message.contains("/XXXDecode"), "{error}");
+}

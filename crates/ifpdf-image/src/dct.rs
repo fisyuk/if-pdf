@@ -5,7 +5,7 @@ use ifpdf_jpeg::{ErrorKind, JpegColor};
 
 use ifpdf_model::filter::Work;
 
-use crate::{Error, Limits, Notes, drawn, limit, not_ready, repair};
+use crate::{DrawnNote, Error, Limits, Notes, drawn, limit, not_ready, repair};
 
 /// Colour (ISO 32000-1, Table 13): the transform from Adobe APP14; without the marker, the
 /// dictionary's `/ColorTransform` (`dict`); without both, 1 for three components and 0 for the
@@ -47,14 +47,32 @@ struct Markers {
     scans: u64,
     /// The first SOF.
     frame: Option<Frame>,
+    /// The number of components `Ns` of the first SOS (ITU-T T.81, B.2.3).
+    first_scan: Option<u8>,
 }
 
 /// The width, the height and the sampling factors (H, V) of the components from the SOF.
 #[derive(Debug, Default, PartialEq)]
 struct Frame {
+    /// The SOF marker (ITU-T T.81, Table B.1): `C0` baseline, `C1` extended sequential Huffman.
+    marker: u8,
     width: u32,
     height: u32,
     sampling: Vec<(u8, u8)>,
+}
+
+impl Markers {
+    /// K10 (brief S1-102): a sequential Huffman frame (SOF `C0` or `C1`) whose first scan lists
+    /// every component of the frame, the `dctg_noeoi` shape of measure `s1102_kinds`. In it the
+    /// libjpeg warning `JWRN_JPEG_EOF` alone means the data ends after the scan: a progressive or
+    /// arithmetic frame, or one whose components come in several scans, may be cut between scans
+    /// without another warning.
+    fn whole_at_eof(&self) -> bool {
+        self.frame.as_ref().is_some_and(|frame| {
+            matches!(frame.marker, 0xC0 | 0xC1)
+                && self.first_scan.map(usize::from) == Some(frame.sampling.len())
+        })
+    }
 }
 
 /// A walk over JPEG markers (ITU-T T.81, B.1): segments with a length; after SOS — entropy data up
@@ -99,6 +117,7 @@ fn markers(data: &[u8]) -> Markers {
                 })
                 .collect();
             out.frame = Some(Frame {
+                marker,
                 width,
                 height,
                 sampling,
@@ -106,6 +125,9 @@ fn markers(data: &[u8]) -> Markers {
         }
         if marker == 0xDA {
             out.scans += 1;
+            if out.first_scan.is_none() {
+                out.first_scan = segment.first().copied();
+            }
         }
         pos += length;
         if marker == 0xDA {
@@ -137,6 +159,7 @@ fn coefficient_bytes(frame: &Frame) -> u64 {
         width,
         height,
         sampling,
+        ..
     } = frame;
     let hmax = sampling
         .iter()
@@ -198,30 +221,48 @@ fn error_of(
 /// output × the number of scans is charged to `work` (the page's `image_work`): each libjpeg scan
 /// passes through the whole coefficient buffer (diff review of steps 4–5, item 2); more than
 /// `max_scans` scans — `Limit max_scans` by the marker count, without decompression.
+/// `inline`: the data of an inline image.
 pub(crate) fn decode(
     data: &[u8],
     transform: Option<u8>,
     limits: &Limits,
     work: &mut Work,
     notes: &mut Notes,
+    inline: bool,
 ) -> Result<(Vec<u8>, u32, u32), Error> {
-    decode_jpeg(data, transform, limits, work, notes).map_err(|error| png_data(data, error))
+    decode_jpeg(data, transform, limits, work, notes, inline)
+        .map_err(|error| undrawn_data(data, inline, error))
 }
 
 /// The PNG file signature (ISO/IEC 15948, 5.2; <https://www.w3.org/TR/png-3/#5PNG-file-signature>).
 const PNG_SIGNATURE: [u8; 8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
 
-/// A DCT stream holding PNG data (S1-96, R2: measure `s196_repair_kinds`, `dct_png`): gs does not
-/// draw the image, the page is drawn without it ([`Error::Drawn`], the G error in `was`). Any other
-/// decode failure is not measured as drawn (gs draws a JPEG after a `00` byte or spaces, measure
-/// `s196_review_dct`) and stays as it was.
-fn png_data(data: &[u8], error: Error) -> Error {
-    match error {
-        Error::Repair(text) if data.starts_with(&PNG_SIGNATURE) => {
-            drawn(text.clone(), Error::Repair(text))
-        }
-        other => other,
+/// The libjpeg message of data with SOI and no image (`JERR_NO_IMAGE`), as the facade gives it.
+const NO_IMAGE: &str = "JPEG datastream contains no image";
+
+/// DCT data gs does not draw (DECISIONS 2026-12-09, "gs repairs, general rule"): the page is drawn
+/// without the image ([`Error::Drawn`], the G error in `was`).
+/// - K8 (measure `s1102_kinds`, `*_png`, `*_empty`, `*_ffffd8`; S1-96 `dct_png`, `dct_empty`,
+///   `dct_ff_ff_d8`): data that starts with the PNG signature, is empty, or starts `FF FF D8`, on
+///   every path; but PNG or empty data of an inline image stays G (gs paints nothing more of that
+///   stream: `inline_after_png`, `inline_after_empty`).
+/// - K9 (`dct_soi`, `dct_soi_eoi`): data with SOI and no image, for the own data of an image
+///   XObject only (`own_only`); an inline image stays G.
+///
+/// Any other decode failure is not measured as drawn (gs draws a JPEG after a `00` byte or spaces,
+/// measure `s196_review_dct`) and stays as it was.
+fn undrawn_data(data: &[u8], inline: bool, error: Error) -> Error {
+    let Error::Repair(text) = error else {
+        return error;
+    };
+    let png_or_empty = data.starts_with(&PNG_SIGNATURE) || data.is_empty();
+    if (png_or_empty && !inline) || data.starts_with(&[0xFF, 0xFF, 0xD8]) {
+        return drawn(text.clone(), Error::Repair(text), false);
     }
+    if !inline && data.starts_with(&[0xFF, 0xD8]) && text.contains(NO_IMAGE) {
+        return drawn(text.clone(), Error::Repair(text), true);
+    }
+    Error::Repair(text)
 }
 
 fn decode_jpeg(
@@ -230,6 +271,7 @@ fn decode_jpeg(
     limits: &Limits,
     work: &mut Work,
     notes: &mut Notes,
+    inline: bool,
 ) -> Result<(Vec<u8>, u32, u32), Error> {
     let found = markers(data);
     let coefficients = found.frame.as_ref().map_or(0, coefficient_bytes);
@@ -257,11 +299,19 @@ fn decode_jpeg(
         .ok_or_else(|| not_ready(format!("DCT: {} components", header.components)))?;
     let decoded = ifpdf_jpeg::decode(data, &limits_of(limits), Some(color))
         .map_err(|e| error_of(e, limits, Some(output), coefficients))?;
-    if decoded
-        .warning_codes
-        .contains(&ifpdf_jpeg::warning_code_eof())
-    {
-        notes.not_ready("DCT: data truncated (JWRN_JPEG_EOF)");
+    let eof = ifpdf_jpeg::warning_code_eof();
+    if decoded.warning_codes.contains(&eof) {
+        notes.not_ready(TRUNCATED);
+        // K10 (DECISIONS 2026-12-09, "gs repairs, general rule"; measure `s1102_kinds`,
+        // `dctg_noeoi`): the only warning is `JWRN_JPEG_EOF` in the `dctg_noeoi` frame shape; gs
+        // draws the image whole, silently. Scan data cut (`dctg_trunc`: another warning too) and
+        // an inline image stay.
+        if !inline && decoded.warning_codes.iter().all(|c| *c == eof) && found.whole_at_eof() {
+            notes.drawn_note(DrawnNote {
+                text: "DCT: data ends without EOI: drawn whole, as gs does".into(),
+                was: Some(format!("R7+ (S1-17): {TRUNCATED}")),
+            });
+        }
     }
     if decoded
         .warning_codes
@@ -272,4 +322,53 @@ fn decode_jpeg(
         notes.warn(format!("DCT: libjpeg warning (M3, class 2): {first}"));
     }
     Ok((decoded.data, decoded.width, decoded.height))
+}
+
+/// The `not_ready` kind of DCT data that ends early.
+const TRUNCATED: &str = "DCT: data truncated (JWRN_JPEG_EOF)";
+
+#[cfg(test)]
+mod tests {
+    use super::markers;
+
+    /// SOI, a SOF segment `sof` with `components` components (8 bits, 16 × 16, H = V = 1), and a
+    /// SOS segment with the first `scan` of them, then two bytes of entropy data and no EOI (ITU-T
+    /// T.81, B.2.2, B.2.3).
+    fn header(sof: u8, components: u8, scan: u8) -> Vec<u8> {
+        let mut data = vec![
+            0xFF,
+            0xD8,
+            0xFF,
+            sof,
+            0,
+            8 + 3 * components,
+            8,
+            0,
+            16,
+            0,
+            16,
+        ];
+        data.push(components);
+        for c in 1..=components {
+            data.extend([c, 0x11, 0]);
+        }
+        data.extend([0xFF, 0xDA, 0, 6 + 2 * scan, scan]);
+        for c in 1..=scan {
+            data.extend([c, 0]);
+        }
+        data.extend([0, 63, 0, 0x12, 0x34]);
+        data
+    }
+
+    /// U1 (brief S1-102, K10): the frame test on marker bytes. A baseline frame with one scan of
+    /// all components is drawn whole at `JWRN_JPEG_EOF`; a progressive frame, and a baseline frame
+    /// of three components whose first scan has one, stay. Catches K10 drawing a frame cut between
+    /// scans, where the warning set sees nothing.
+    #[test]
+    fn whole_at_eof_needs_one_sequential_scan_of_all_components() {
+        assert!(markers(&header(0xC0, 1, 1)).whole_at_eof());
+        assert!(markers(&header(0xC0, 3, 3)).whole_at_eof());
+        assert!(!markers(&header(0xC2, 1, 1)).whole_at_eof());
+        assert!(!markers(&header(0xC0, 3, 1)).whole_at_eof());
+    }
 }

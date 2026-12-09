@@ -507,6 +507,8 @@ fn spots(
     .value;
     // The census of the render under the same keys (brief S1-78-P3, item 9).
     interpreter.set_force(force);
+    // The gs reading of what gs draws (brief S1-102, D4).
+    interpreter.set_gs_reading(true);
     let outcome = interpreter.inks(&page).map_err(at)?;
     Ok(outcome
         .inks

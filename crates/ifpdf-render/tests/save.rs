@@ -86,9 +86,9 @@ fn outcome(doc: &Document) -> Result<Plates, String> {
 /// Second kind of edit (diff review of part 4, item 8): the dictionary of the form stream `/X1` is
 /// edited without changing its data (the data stay `Encoded`, the source's ASCIIHex as is; a new
 /// `/Matrix`), form `/X2` is freed (`free`). The in-memory render equals the render after saving
-/// and reopening: the plates byte for byte when the content draws only `/X1`; the same refusal
-/// when it draws `/X2` too: a resource that refers to a missing object is an undefined name (S1-95
-/// P2, B3), not ready with a gs repair.
+/// and reopening: the plates byte for byte, also when the content draws `/X2` too: a resource
+/// that refers to a missing object is an undefined name (S1-95 P2, B3), and `Do` of an undefined
+/// name with `/XObject` present is skipped with a gs repair, as gs draws it (S1-102 P1, K4).
 #[test]
 fn render_sees_stream_dict_edits_and_freed_resources_as_the_saved_file() {
     let hex: String = b"1 0 0 0 k 0 0 20 10 re f"
@@ -129,8 +129,14 @@ fn render_sees_stream_dict_edits_and_freed_resources_as_the_saved_file() {
         assert!(original.is_ok(), "{content}");
         assert_ne!(before, original, "{content}");
         if content.contains("X2") {
-            let error = before.as_ref().unwrap_err();
-            assert!(error.contains("GsRepair"), "{error}");
+            let page = doc.page(1).unwrap().unwrap();
+            let repairs = render(&doc, &page, &Options::new(72)).unwrap().repairs;
+            assert!(
+                repairs
+                    .iter()
+                    .any(|w| w.code == "pdf.gs_repair" && w.text.contains("/X2")),
+                "{repairs:?}"
+            );
         }
         for options in options() {
             let saved = doc.save(&options).unwrap();

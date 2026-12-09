@@ -653,6 +653,8 @@ impl Job<'_> {
             // The census of the render (brief S1-78-P3, item 9): `opaque` and `overprint_off` act,
             // nothing is dropped.
             interpreter.set_force(options.keys.force);
+            // The census of a drawn page: the gs reading of what gs draws (brief S1-102, D4).
+            interpreter.set_gs_reading(true);
             let outcome = interpreter
                 .inks(&page)
                 .map_err(|error| pdf_error(Some(number), &error))?;

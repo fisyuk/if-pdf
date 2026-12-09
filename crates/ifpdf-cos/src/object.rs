@@ -407,7 +407,33 @@ pub fn operand(
     token: Token,
     limits: &Limits,
 ) -> Result<(Object, Vec<Warning>), Error> {
-    let mut values = Values::new(lexer.clone(), None, limits, |at| at);
+    content_operand(lexer, token, limits, false)
+}
+
+impl Object {
+    /// [`operand`] under the gs reading of content (DECISIONS 2026-12-09, "gs repairs, general
+    /// rule"; brief S1-102, K5): a word in exponent form (`5e1`, `5E+1`, `.5e2`, `5.e1`) is read
+    /// as the real of its value, as an object value is read with `RepairKind::Number`, with the
+    /// warning `pdf.repair_number`; the other content rules of [`operand`] (`#00` in a name, a
+    /// reference out of range) are unchanged. An associated function, so that the entry point
+    /// sits next to [`operand`].
+    pub fn operand_gs(
+        lexer: &mut Lexer<'_>,
+        token: Token,
+        limits: &Limits,
+    ) -> Result<(Object, Vec<Warning>), Error> {
+        content_operand(lexer, token, limits, true)
+    }
+}
+
+/// A content operand; `numbers`: a word in exponent form is a real.
+fn content_operand(
+    lexer: &mut Lexer<'_>,
+    token: Token,
+    limits: &Limits,
+    numbers: bool,
+) -> Result<(Object, Vec<Warning>), Error> {
+    let mut values = Values::new(lexer.clone(), None, limits, |at| at).numbers(numbers);
     values.content = true;
     let result = values.token_value(token, 0);
     *lexer = values.lexer;
@@ -478,8 +504,9 @@ impl<'a, F: Fn(usize) -> usize> Values<'a, F> {
 
     /// A word in exponent form with `RepairKind::Number`: the real of its decimal value rounded once
     /// to `f64`, `pdf.repair_number` once per value (brief S1-95, R2); `None` — not such a word.
+    /// In content only under the gs reading ([`Object::operand_gs`]).
     fn exponent(&mut self, bytes: &[u8], at: usize) -> Option<Result<Object, Error>> {
-        if !self.numbers || self.content || !lexer::exponent_syntax(bytes) {
+        if !self.numbers || !lexer::exponent_syntax(bytes) {
             return None;
         }
         let value = std::str::from_utf8(bytes)

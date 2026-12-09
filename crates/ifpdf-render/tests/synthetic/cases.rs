@@ -133,7 +133,11 @@ fn research21() -> Vec<Case> {
         let small = (side[2] - side[0]).abs() <= 100.0 && (side[3] - side[1]).abs() <= 100.0;
         let list = dpis(own, small);
         match name {
-            "C04" | "D13" => cases.push(case(name, &pdf, vec![own], Expect::NotReady("Ilya"))),
+            "D13" => cases.push(case(name, &pdf, vec![own], Expect::NotReady("Ilya"))),
+            // C04 (`1e20`) is read as a number under the gs reading (S1-102 K5) and drawn: gs
+            // 10.08 draws it at its own resolution as the engine does (`tiffsep` over=0,
+            // `docs/tasks/S1-102/measurements.md`, measure `s1102_c04`).
+            "C04" => cases.push(case(name, &pdf, vec![own], Expect::Match)),
             // H26 (DeviceRGB) is R5: S1-15 draws it (the expectation changed by A1 of the S1-15
             // brief).
             "H26" => cases.push(case(name, &pdf, vec![own], Expect::Match)),

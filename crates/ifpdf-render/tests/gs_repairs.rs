@@ -3,6 +3,9 @@
 //! `Rendered::repairs`; any other kind fails the page without the draft option and the refusal
 //! names it (QUEUE line 1032). The cases are rebuilt from the measures `s196_repair_kinds` and
 //! `s196_review_dct` (`docs/tasks/S1-96/method/`); the expected probes are the gs column there.
+//! S1-102 P1 (DECISIONS 2026-12-09, "gs repairs, general rule") adds the kinds of measure
+//! `s1102_kinds` (`docs/tasks/S1-102/method/s1102_gen.py`): each case against its twin, the same
+//! input with the broken part removed, which gs draws as the case there.
 
 mod common;
 
@@ -30,8 +33,33 @@ const JPEG: [&str; 9] = [
     "aa91a2aa2285000fffd9",
 ];
 
+/// The 32 × 32 gray JPEG of measure `s1102_kinds` (`GRAY_JPEG` of `s1102_gen.py`); its entropy-coded
+/// data starts at [`GRAY_SCAN`].
+const GRAY_JPEG: [&str; 19] = [
+    "ffd8ffe000104a46494600010100004800480000ffc0000b080020002001011100ffc4001f0000010501010101010100",
+    "000000000000000102030405060708090a0bffc400b5100002010303020403050504040000017d010203000411051221",
+    "31410613516107227114328191a1082342b1c11552d1f02433627282090a161718191a25262728292a3435363738393a",
+    "434445464748494a535455565758595a636465666768696a737475767778797a838485868788898a9293949596979899",
+    "9aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae1e2e3e4e5e6e7e8e9eaf1",
+    "f2f3f4f5f6f7f8f9faffdb00430002020202020203020203040303030405040404040507050505050507080707070707",
+    "0708080808080808080a0a0a0a0a0a0b0b0b0b0b0d0d0d0d0d0d0d0d0d0dffdd00040004ffda0008010100003f00fc7d",
+    "f08aa689e77db97c8f2b6fd9fcd2b1fda33bb7797bbaf9795ce33db38dd5fa01e1154d13cefb72f91e56dfb3f9a563fb",
+    "46776ef2f775f2f2b9c67b671babf403c22a9a279df6e5f23cadbf67f34ac7f68ceedde5eeebe5e5738cf6ce3757e807",
+    "8455344f3bedcbe4795b7ecfe6958fed19ddbbcbddd7cbcae719ed9c6eafffd0fcddbcf825e27f1a7d9ffb12e34f83ec",
+    "fbfc9fb4caebb7ccc6fced85faed6eb9c64e3a57a05e7c69f0978cfecffd8965a841f67dfe4fda638176f998df9db2bf",
+    "5dadd738c9c74afdc0bcf825e27f1a7d9ffb12e34f83ecfbfc9fb4caebb7ccc6fced85faed6eb9c64e3a57a05e7c69f0",
+    "978cfecffd8965a841f67dfe4fda638176f998df9db2bf5dadd738c9c74affd1f9f5d53c23e66f5f3ffb576efc958fec",
+    "df66fbb9ceeddbf2b8cede83aeee3f3fdd53c23e66f5f3ff00b576efc958fecdf66fbb9ceeddbf2b8cede83aeee3fb00",
+    "754f08f99bd7cffed5dbbf2563fb37d9beee73bb76fcae33b7a0ebbb8fcff754f08f99bd7cff00ed5dbbf2563fb37d9b",
+    "eee73bb76fcae33b7a0ebbb8ffd2efb45f857e01f11fdaff00e126d2bed9f64f2fcec5c4b16ef3738c6c913d39e98e7a",
+    "e39fa0345fd81ff64bf11fdaff00e126f01fdb3ec9e5f9d8d63538b779b9c6365e27a73d31cf5c73f8ff00a2fede9fb5",
+    "7788fed7ff0009378dfed9f64f2fcec693a445bbcdce31b2c93d39e98e7ae39fa0345f8a1e38f11fdaff00e126d47ed9",
+    "f64f2fcec416d16ef3738c6c8d3d39e98e7ae39fffd9",
+];
+const GRAY_SCAN: usize = 334;
+
 /// The content texts of the kinds (the note texts the engine writes).
-const CS_TOO_FEW: &str = "too few operands for cs: operator skipped";
+const RE_TYPE: &str = "invalid operand type for re: operator skipped";
 const CS_TYPE: &str = "invalid operand type for cs: operator skipped";
 const TJ_SIZE0: &str = "Tj with font size 0 or Tz 0: skipped";
 const FORM_LOOP: &str = "form loop: repeated Do skipped";
@@ -39,10 +67,15 @@ const ANNOT_ZERO: &str = "annotation /Rect of zero width or height: gs writes 'A
                           scale factor of zero and was ignored' and draws the appearance without \
                           scaling";
 const DCT_FAILED: &str = "image: DCT: stream did not decompress";
+const EXPONENT: &str = "number in exponent form: read as its value, as gs does";
 const XXX_DRAWN: &str = "image: filter /XXXDecode: Ghostscript does not draw the image";
 
 fn jpeg() -> Vec<u8> {
-    let hex: String = JPEG.concat();
+    bytes(&JPEG)
+}
+
+fn bytes(hex: &[&str]) -> Vec<u8> {
+    let hex: String = hex.concat();
     (0..hex.len())
         .step_by(2)
         .map(|k| u8::from_str_radix(&hex[k..k + 2], 16).expect("hex"))
@@ -132,18 +165,18 @@ fn repair_texts(rendered: &Rendered) -> Vec<&str> {
         .collect()
 }
 
-/// T1. A refusing kind (`cs` without operands) and a drawn one (a form `Do` of itself) on one
-/// page: without the draft the refusal names the `cs` kind and not the form loop; in the draft the
-/// 'Ilya' entry of `skipped` has the same kind and `repairs` both notes. Catches the kind dropped
-/// on the refusal before the pass or in the draft (QUEUE line 1032), or a drawn kind named as a
-/// refusal cause.
+/// T1. A refusing kind (an invalid operand type for `re`; `cs` without operands is drawn since
+/// S1-102, K1) and a drawn one (a form `Do` of itself) on one page: without the draft the refusal
+/// names the `re` kind and not the form loop; in the draft the 'Ilya' entry of `skipped` has the
+/// same kind and `repairs` both notes. Catches the kind dropped on the refusal before the pass or
+/// in the draft (QUEUE line 1032), or a drawn kind named as a refusal cause.
 #[test]
 fn refusal_names_the_refusing_kind_only() {
-    let pdf = form_loop("cs");
+    let pdf = form_loop("10 10 (x) 10 re");
     match run(&pdf, false) {
         Err(Error::NotReady(missing)) => {
             let ilya = missing.iter().find(|m| m.task == "Ilya").expect("Ilya");
-            assert_eq!(ilya.kinds, [CS_TOO_FEW], "{missing:?}");
+            assert_eq!(ilya.kinds, [RE_TYPE], "{missing:?}");
             let text = Error::NotReady(missing.clone()).to_string();
             assert!(!text.contains(FORM_LOOP), "{text}");
         }
@@ -155,10 +188,10 @@ fn refusal_names_the_refusing_kind_only() {
         .iter()
         .find(|m| m.task == "Ilya")
         .expect("Ilya in skipped");
-    assert_eq!(ilya.kinds, [CS_TOO_FEW]);
+    assert_eq!(ilya.kinds, [RE_TYPE]);
     let texts = repair_texts(&rendered);
     assert!(
-        texts.contains(&CS_TOO_FEW) && texts.contains(&FORM_LOOP),
+        texts.contains(&RE_TYPE) && texts.contains(&FORM_LOOP),
         "{texts:?}"
     );
 }
@@ -228,43 +261,325 @@ fn drawn_kinds_draw_as_gs() {
             "{name}: {texts:?}"
         );
     }
+    for (name, pdf, twin, kinds) in twin_rows() {
+        let rendered = run(&pdf, false).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let expected = run(&twin, false).unwrap_or_else(|e| panic!("{name} twin: {e}"));
+        assert!(raster(&rendered) == raster(&expected), "{name}: raster");
+        let texts = repair_texts(&rendered);
+        for kind in kinds {
+            assert!(
+                texts.iter().any(|t| t.starts_with(kind.as_str())),
+                "{name}: {kind}: {texts:?}"
+            );
+        }
+    }
+}
+
+/// The planes of a render: the name and the samples.
+fn raster(rendered: &Rendered) -> Vec<(Vec<u8>, Vec<u16>)> {
+    rendered
+        .plates
+        .planes
+        .iter()
+        .map(|plane| {
+            let samples = match &plane.samples {
+                Samples::U8(v) => v.iter().map(|s| u16::from(*s)).collect(),
+                Samples::U16(v) => v.clone(),
+            };
+            (plane.name.as_bytes().to_vec(), samples)
+        })
+        .collect()
+}
+
+/// The colour operators of K1 with an invalid operand type or too few operands (`col_*` of
+/// `s1102_kinds`) and the note each writes.
+const COLOUR: [(&str, &str); 22] = [
+    ("cs", "too few operands for cs"),
+    ("0 0.6 (x) 0 sc", "invalid operand type for sc"),
+    ("0 0.6 0 sc", "too few operands for sc"),
+    ("0 0.6 0 scn", "too few operands for scn"),
+    ("(x) g", "invalid operand type for g"),
+    ("g", "too few operands for g"),
+    ("0 (x) 0 rg", "invalid operand type for rg"),
+    ("0 0.6 rg", "too few operands for rg"),
+    ("0 0.6 (x) 0 k", "invalid operand type for k"),
+    ("0 0.6 0 k", "too few operands for k"),
+    ("0 CS", "invalid operand type for CS"),
+    ("CS", "too few operands for CS"),
+    ("0 0.6 (x) 0 SC", "invalid operand type for SC"),
+    ("0 0.6 0 SC", "too few operands for SC"),
+    ("0 0.6 (x) 0 SCN", "invalid operand type for SCN"),
+    ("0 0.6 0 SCN", "too few operands for SCN"),
+    ("(x) G", "invalid operand type for G"),
+    ("G", "too few operands for G"),
+    ("0 (x) 0 RG", "invalid operand type for RG"),
+    ("0 0.6 RG", "too few operands for RG"),
+    ("0 0.6 (x) 0 K", "invalid operand type for K"),
+    ("0 0.6 0 K", "too few operands for K"),
+];
+
+/// A form XObject with `/Resources`; `extra` goes into its dictionary.
+fn form_object(extra: &str, content: &[u8]) -> Vec<u8> {
+    stream(
+        &format!("/Type /XObject /Subtype /Form /BBox [0 0 100 100] {extra}"),
+        content,
+    )
+}
+
+/// The T4 rows of S1-102: the case, its twin and the note texts the case writes.
+fn twin_rows() -> Vec<(&'static str, Pdf, Pdf, Vec<String>)> {
+    let mut rows = Vec::new();
+    // K1: one page with every broken colour operator between a cyan reference and the paint.
+    let reference = "/DeviceCMYK cs 1 0 0 0 sc /DeviceCMYK CS 1 0 0 0 SC";
+    let paint = "10 10 30 30 re f 20 w 10 70 m 40 70 l S";
+    let broken: Vec<&str> = COLOUR.iter().map(|(op, _)| *op).collect();
+    rows.push((
+        "colour_all",
+        page(
+            &format!("{reference} {} {paint}", broken.join(" ")),
+            "",
+            Vec::new(),
+        ),
+        page(&format!("{reference} {paint}"), "", Vec::new()),
+        COLOUR
+            .iter()
+            .map(|(_, text)| format!("{text}: operator skipped"))
+            .collect(),
+    ));
+    // K2: `"` at size 0 with Helvetica (`txt_dq0_h`). Its twin writes out the word and character
+    // spacing and the line move of `"`: the engine applies them and skips the show, and gs draws
+    // the case as the engine there (`over=0` against the draft).
+    let helvetica = || vec![b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec()];
+    rows.push((
+        "txt_dq0_h",
+        page(
+            "BT 0 0 0 1 k 30 TL /H 0 Tf 10 70 Td 0 30 (o) \" /H 20 Tf (oo) Tj ET",
+            "/Font << /H 5 0 R >>",
+            helvetica(),
+        ),
+        page(
+            "BT 0 0 0 1 k 30 TL /H 0 Tf 10 70 Td 0 Tw 30 Tc T* /H 20 Tf (oo) Tj ET",
+            "/Font << /H 5 0 R >>",
+            helvetica(),
+        ),
+        vec!["\" with font size 0 or Tz 0: skipped".into()],
+    ));
+    // K3: a form cycle through another form (`form_cycle`); the twin without the repeated `Do`.
+    let cycle = |repeat: &str| {
+        page(
+            "/X1 Do",
+            "/XObject << /X1 5 0 R >>",
+            vec![
+                form_object(
+                    "/Resources << /XObject << /X2 6 0 R >> >>",
+                    b"0 0 0 1 k 10 10 30 30 re f /X2 Do",
+                ),
+                form_object(
+                    "/Resources << /XObject << /X1 5 0 R >> >>",
+                    format!("1 0 0 0 k 30 30 30 30 re f {repeat} 0 1 0 0 k 60 60 30 30 re f")
+                        .as_bytes(),
+                ),
+            ],
+        )
+    };
+    rows.push((
+        "form_cycle",
+        cycle("/X1 Do"),
+        cycle(""),
+        vec![FORM_LOOP.into()],
+    ));
+    // K4: `/Nope` at each of the six sites, each category dictionary present (`undef_*`).
+    let resources = "/ColorSpace << /C0 /DeviceGray >> /ExtGState << /E << /ca 0.5 >> >> \
+                     /Pattern << >> /Shading << >> /XObject << /X1 5 0 R >> /Properties << >>";
+    let undef = |content: &str| {
+        page(
+            content,
+            resources,
+            vec![form_object("", b"0 1 0 0 k 0 0 5 5 re f")],
+        )
+    };
+    rows.push((
+        "undef_all",
+        undef(
+            "1 0 0 0 k /Nope cs /Nope gs /Nope sh /Nope Do /OC /Nope BDC 0 0 0 1 k 10 10 30 30 \
+             re f EMC q /Pattern cs /Nope scn 50 50 30 30 re f Q 1 0 0 0 k 60 10 30 30 re f",
+        ),
+        undef(
+            "1 0 0 0 k 0 0 0 1 k 10 10 30 30 re f q /Pattern cs 50 50 30 30 re f Q 1 0 0 0 k 60 \
+             10 30 30 re f",
+        ),
+        vec![
+            "cs: resource /ColorSpace /Nope not found".into(),
+            "gs: resource /ExtGState /Nope not found".into(),
+            "sh: resource /Shading /Nope not found".into(),
+            "Do: resource /XObject /Nope not found".into(),
+            "BDC /OC: property /Nope not found: visible".into(),
+            "scn: resource /Pattern /Nope not found".into(),
+        ],
+    ));
+    // K5: numbers in exponent form in content (`exp_forms`).
+    rows.push((
+        "exp_forms",
+        page("1 0 0 0 k .6e2 1E+1 3.e1 3000e-2 re f", "", Vec::new()),
+        page("1 0 0 0 k 60 10 30 30 re f", "", Vec::new()),
+        vec![EXPONENT.into()],
+    ));
+    // K6: a form with `/XXXDecode` (`xform_XXXDecode`); the twin without its `Do`.
+    let xform = |content: &str| {
+        page(
+            content,
+            "/XObject << /X1 5 0 R >>",
+            vec![form_object(
+                "/Filter /XXXDecode",
+                b"0 0 0 1 k 10 10 30 30 re f",
+            )],
+        )
+    };
+    rows.push((
+        "xform_XXXDecode",
+        xform("/X1 Do 1 0 0 0 k 60 60 30 30 re f"),
+        xform("1 0 0 0 k 60 60 30 30 re f"),
+        vec!["Do: form with filter /XXXDecode: Ghostscript does not draw the form".into()],
+    ));
+    // K7, K8 on four paths of measure `s1102_kinds`; gs draws none of the images, so the twin has
+    // no image.
+    const BACK: &str = "0.3 0 0 0 k 0 0 100 100 re f";
+    const PLACE: &str = "q 40 0 0 40 30 50 cm /Im1 Do Q";
+    const IMAGE2: &str = "/Type /XObject /Subtype /Image /Width 2 /Height 2";
+    let gray4: &[u8] = b"\x10\x80\xc0\xff";
+    let png: &[u8] = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR";
+    let ffffd8: &[u8] = b"\xff\xff\xd8\xff\xe0\x00\x10JFIF\x00";
+    let back = || page(BACK, "", Vec::new());
+    let with_image =
+        |content: &str, objects: Vec<Vec<u8>>| page(content, "/XObject << /Im1 5 0 R >>", objects);
+    let gray = format!("{IMAGE2} /ColorSpace /DeviceGray /BitsPerComponent 8");
+    rows.push((
+        "smask_XXXDecode",
+        with_image(
+            &format!("{BACK} {PLACE}"),
+            vec![
+                stream(&format!("{gray} /SMask 6 0 R"), gray4),
+                stream(&format!("{gray} /Filter /XXXDecode"), b"\x00\xff\xff\x00"),
+            ],
+        ),
+        back(),
+        vec![XXX_DRAWN.into()],
+    ));
+    rows.push((
+        "mask_png",
+        with_image(
+            &format!("{BACK} {PLACE}"),
+            vec![
+                stream(&format!("{gray} /Mask 6 0 R"), gray4),
+                stream(
+                    &format!("{IMAGE2} /ImageMask true /BitsPerComponent 1 /Filter /DCTDecode"),
+                    png,
+                ),
+            ],
+        ),
+        back(),
+        vec![DCT_FAILED.into()],
+    ));
+    rows.push((
+        "imask_ffffd8",
+        with_image(
+            &format!("{BACK} 0 0 0 1 k {PLACE}"),
+            vec![stream(
+                &format!("{IMAGE2} /ImageMask true /BitsPerComponent 1 /Filter /DCTDecode"),
+                ffffd8,
+            )],
+        ),
+        page(&format!("{BACK} 0 0 0 1 k"), "", Vec::new()),
+        vec![DCT_FAILED.into()],
+    ));
+    let after = "0 0 0 1 k 60 10 30 30 re f";
+    rows.push((
+        "inline_after_XXXDecode",
+        page(
+            &format!(
+                "{BACK} q 40 0 0 40 30 50 cm BI /W 2 /H 2 /CS /G /BPC 8 /F /XXXDecode ID \
+                 1234 EI Q {after}"
+            ),
+            "",
+            Vec::new(),
+        ),
+        page(
+            &format!("{BACK} q 40 0 0 40 30 50 cm Q {after}"),
+            "",
+            Vec::new(),
+        ),
+        vec![XXX_DRAWN.into()],
+    ));
+    // K9: DCT data with SOI and no image (`dct_soi_eoi`).
+    rows.push((
+        "dct_soi_eoi",
+        image("/Filter /DCTDecode", b"\xff\xd8\xff\xd9"),
+        back(),
+        vec![DCT_FAILED.into()],
+    ));
+    // K10: DCT data without EOI (`dctg_noeoi`); gs draws it as the whole JPEG (`dctg_ok`).
+    let full = bytes(&GRAY_JPEG);
+    rows.push((
+        "dctg_noeoi",
+        gray32(&full[..full.len() - 2]),
+        gray32(&full),
+        vec!["image: DCT: data ends without EOI: drawn whole, as gs does".into()],
+    ));
+    rows
+}
+
+/// A page with the 32 × 32 gray DCT image `/Im1` of measure `s1102_kinds` (`dctg_*`).
+fn gray32(data: &[u8]) -> Pdf {
+    page(
+        "0.3 0 0 0 k 0 0 100 100 re f q 40 0 0 40 30 50 cm /Im1 Do Q",
+        "/XObject << /Im1 5 0 R >>",
+        vec![stream(
+            "/Type /XObject /Subtype /Image /Width 32 /Height 32 /ColorSpace /DeviceGray \
+             /BitsPerComponent 8 /Filter /DCTDecode",
+            data,
+        )],
+    )
 }
 
 /// T5. One case per narrowing, each still `render.not_ready` naming its kind: another operator
-/// with an invalid operand type, `TJ` at size 0, a JPEG after one `00` byte (gs draws it), the
-/// filter `/BrotliDecode`, `/XXXDecode` on an `/SMask`, a soft mask group running `Do` on its own
-/// form; a form cycle through another form and `Tj` at size 0 with a Type 1 font (the corpus
-/// shapes of measure `s196_corpus_boxes`). Catches a narrowing that does not hold: an unmeasured
-/// kind drawn (four-case rule).
+/// with an invalid operand type, a JPEG after one `00` byte (gs draws it), the filter
+/// `/BrotliDecode`, a soft mask group running `Do` on its own form; of S1-102: `Tf` with a name
+/// the resources do not hold, a Type 0 font at size 0, a name at `cs` without `/ColorSpace` and at
+/// `Do` without `/XObject`, K9 on an `/ImageMask true` image XObject, a form whose `/Filter` is an
+/// array. Catches a narrowing that does not hold: an unmeasured kind or shape drawn (DECISIONS
+/// 2026-12-09, "gs repairs, general rule").
 #[test]
 fn narrowings_stay_refusals() {
     let mut lead = vec![0u8];
     lead.extend(jpeg());
     let gray = "/Type /XObject /Subtype /Image /Width 2 /Height 2 /ColorSpace /DeviceGray \
                 /BitsPerComponent 8";
-    let mut smasked = image("/SMask 6 0 R", b"\x10\x80\xc0\xff");
-    smasked.objects.push(stream(
-        &format!("{gray} /Filter /XXXDecode"),
-        b"\x10\x80\xc0\xff",
-    ));
-    let mut masked = image("/Mask 6 0 R", b"\x10\x80\xc0\xff");
-    masked.objects.push(stream(
-        "/Type /XObject /Subtype /Image /Width 2 /Height 2 /ImageMask true /Filter /XXXDecode",
-        b"\x40\x80",
-    ));
-    let stencil = page(
-        "q 40 0 0 40 30 50 cm /Im1 Do Q",
+    // K9 off the own data of an image XObject: `dct_soi` as an `/SMask`.
+    let mut soi_smask = image("/SMask 6 0 R", b"\x10\x80\xc0\xff");
+    soi_smask
+        .objects
+        .push(stream(&format!("{gray} /Filter /DCTDecode"), b"\xff\xd8"));
+    // K9 on an `/ImageMask true` image XObject: not the own data of a sampled image (diff review
+    // of S1-102 P1, item 1).
+    let soi_stencil = page(
+        "0.3 0 0 0 k 0 0 100 100 re f q 0 0 0 1 k 40 0 0 40 30 50 cm /Im1 Do Q",
         "/XObject << /Im1 5 0 R >>",
         vec![stream(
-            "/Type /XObject /Subtype /Image /Width 2 /Height 2 /ImageMask true /Filter /XXXDecode",
-            b"\x40\x80",
+            "/Type /XObject /Subtype /Image /Width 2 /Height 2 /ImageMask true \
+             /BitsPerComponent 1 /Filter /DCTDecode",
+            b"\xff\xd8\xff\xd9",
         )],
     );
-    let inline = page(
-        "q 40 0 0 40 30 50 cm BI /W 2 /H 2 /CS /G /BPC 8 /F /XXXDecode ID 1234 EI Q",
-        "",
-        Vec::new(),
-    );
+    // `inline_after_png`: gs paints nothing more of the stream.
+    let mut inline_png = page("", "", Vec::new());
+    inline_png.content = [
+        &b"q 40 0 0 40 30 50 cm BI /W 2 /H 2 /CS /G /BPC 8 /F /DCT ID "[..],
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR",
+        b" EI Q 0 0 0 1 k 60 10 30 30 re f",
+    ]
+    .concat();
+    // `dctg_trunc`: the scan data cut.
+    let full = bytes(&GRAY_JPEG);
     let mask_loop = page(
         "q /SM gs 0 0 0 1 k 10 10 50 50 re f Q",
         "/ExtGState << /SM 5 0 R >>",
@@ -275,24 +590,6 @@ fn narrowings_stay_refusals() {
                  /CS /DeviceGray >> /Resources << /XObject << /G 6 0 R >> >>",
                 b"1 g 0 0 100 100 re f /G Do",
             ),
-        ],
-    );
-    let form = |content: &[u8], other: u32| {
-        stream(
-            &format!(
-                "/Type /XObject /Subtype /Form /BBox [0 0 100 100] /Resources << /XObject << \
-                 /X{other} {} 0 R >> >>",
-                other + 4
-            ),
-            content,
-        )
-    };
-    let form_cycle = page(
-        "0 0 0 1 k /X1 Do",
-        "/XObject << /X1 5 0 R >>",
-        vec![
-            form(b"10 10 20 20 re f /X2 Do", 2),
-            form(b"40 40 20 20 re f /X1 Do", 1),
         ],
     );
     // A mask group that runs `Do` on itself (refused) and a form that does the same (drawn): one
@@ -314,21 +611,49 @@ fn narrowings_stay_refusals() {
             ),
         ],
     );
-    let tj_type1 = page(
-        "BT 0 0 0 1 k /H 0 Tf 10 10 Td (o) Tj ET",
+    // `undef_font` of `s1102_kinds`: gs paints with a font of its own.
+    let undef_font = page(
+        "BT 0 0 0 1 k /Nope 36 Tf 10 60 Td (o) Tj ET 1 0 0 0 k 60 10 30 30 re f",
         "/Font << /H 5 0 R >>",
         vec![b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec()],
     );
-    let cases: [(&str, Pdf, &str); 12] = [
+    // `txt_tj0_cid` of `s1102_kinds`: a Type 0 font at size 0.
+    let tj0_cid = page(
+        "BT 0 0 0 1 k /A 0 Tf 20 Tc 10 60 Td <00520052> Tj /A 36 Tf 0 Tc <0052> Tj ET",
+        "/Font << /A 5 0 R >>",
+        vec![
+            b"<< /Type /Font /Subtype /Type0 /BaseFont /Arial /Encoding /Identity-H \
+              /DescendantFonts [<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Arial \
+              /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /DW \
+              1000 >>] >>"
+                .to_vec(),
+        ],
+    );
+    let cases: [(&str, Pdf, &str); 13] = [
         (
             "re",
             page("/A 10 10 10 re f", "", Vec::new()),
             "invalid operand type for re: operator skipped",
         ),
         (
-            "TJ",
-            type3("BT 0 0 0 1 k /F 0 Tf 10 10 Td [(o)] TJ ET"),
-            "TJ with font size 0 or Tz 0: skipped",
+            "undef_font",
+            undef_font,
+            "Tf: resource /Font /Nope not found",
+        ),
+        (
+            "txt_tj0_cid",
+            tj0_cid,
+            "Tj with font size 0 or Tz 0: skipped",
+        ),
+        (
+            "nodict_cs",
+            page("/Nope cs 10 10 30 30 re f", "", Vec::new()),
+            "cs: resource /ColorSpace /Nope not found",
+        ),
+        (
+            "nodict_do",
+            page("/Nope Do", "/ExtGState << >>", Vec::new()),
+            "Do: resource /XObject /Nope not found",
         ),
         ("dct_lead00", image("/Filter /DCTDecode", &lead), DCT_FAILED),
         (
@@ -336,14 +661,16 @@ fn narrowings_stay_refusals() {
             image("/Filter /BrotliDecode", b"\x10\x80\xc0\xff"),
             "R7+ (S1-17): filter /BrotliDecode",
         ),
-        ("smask_xxx", smasked, "R7+ (S1-17): filter /XXXDecode"),
-        ("mask_xxx", masked, "R7+ (S1-17): filter /XXXDecode"),
-        ("inline_xxx", inline, "R7+ (S1-17): filter /XXXDecode"),
-        ("stencil_xxx", stencil, "R7+ (S1-17): filter /XXXDecode"),
+        (
+            "dctg_trunc",
+            gray32(&full[..GRAY_SCAN + 250]),
+            "R7+ (S1-17): DCT: data truncated (JWRN_JPEG_EOF)",
+        ),
+        ("inline_after_png", inline_png, DCT_FAILED),
+        ("dct_soi_smask", soi_smask, DCT_FAILED),
+        ("imask_soi", soi_stencil, DCT_FAILED),
         ("mask_loop", mask_loop, FORM_LOOP),
-        ("form_cycle", form_cycle, FORM_LOOP),
         ("mask_and_own", mask_and_own, FORM_LOOP),
-        ("tj_type1", tj_type1, TJ_SIZE0),
     ];
     for (name, pdf, kind) in cases {
         match run(&pdf, false) {
@@ -355,6 +682,29 @@ fn narrowings_stay_refusals() {
                 "{name}: expected render.not_ready: {:?}",
                 other.map(|r| r.repairs)
             ),
+        }
+    }
+    // A form with a filter outside the six names of K6, and a filter array whose first item is one
+    // of them (not measured; diff review of S1-102 P1, item 2): the page fails as
+    // `pdf.unsupported`.
+    for (filter, name) in [
+        ("/BrotliDecode", "/BrotliDecode"),
+        ("[/XXXDecode /FlateDecode]", "/XXXDecode"),
+    ] {
+        let form = page(
+            "/X1 Do",
+            "/XObject << /X1 5 0 R >>",
+            vec![form_object(
+                &format!("/Filter {filter}"),
+                b"0 0 0 1 k 10 10 30 30 re f",
+            )],
+        );
+        match run(&form, false) {
+            Err(error) => {
+                assert_eq!(error.code(), "pdf.unsupported", "{filter}: {error}");
+                assert!(error.to_string().contains(name), "{filter}: {error}");
+            }
+            Ok(rendered) => panic!("{filter} form: drawn: {:?}", rendered.repairs),
         }
     }
 }

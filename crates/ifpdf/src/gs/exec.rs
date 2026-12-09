@@ -479,7 +479,9 @@ fn census(opened: &[Opened], report: &mut Report) -> Result<(), CliError> {
         let (Some(first), Some(last)) = (o.pages.first(), o.pages.last()) else {
             continue;
         };
-        let read = Interpreter::new(doc, Options::default()).map_err(|e| model(&o.label, e))?;
+        let mut read = Interpreter::new(doc, Options::default()).map_err(|e| model(&o.label, e))?;
+        // The gs reading of what gs draws (brief S1-102, D4).
+        read.value.set_gs_reading(true);
         for w in read.warnings.iter().filter(|w| !repair_code(w.code)) {
             report
                 .warnings

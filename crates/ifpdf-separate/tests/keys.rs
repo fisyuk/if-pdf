@@ -197,11 +197,12 @@ fn opaque_reaches_the_census_of_the_pages() {
 }
 
 /// T6 of S1-96 (QUEUE line 1032): the separation refuses in its census, before `render`; the
-/// refusal names the refusing gs repair kind of the page (`cs` without operands) and not the drawn
-/// one (a form `Do` of itself). Catches the CLI raster path keeping a refusal without its kind.
+/// refusal names the refusing gs repair kind of the page (an invalid operand type for `re`; `cs`
+/// without operands is drawn since S1-102, K1) and not the drawn one (a form `Do` of itself).
+/// Catches the CLI raster path keeping a refusal without its kind.
 #[test]
 fn census_refusal_names_the_repair_kind() {
-    let content = "cs 0 0 0 1 k /X1 Do";
+    let content = "10 10 (x) 10 re 0 0 0 1 k /X1 Do";
     let form = "10 10 20 20 re f 1 0 0 1 40 0 cm /X1 Do";
     let page = assemble(&[
         b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
@@ -231,7 +232,7 @@ fn census_refusal_names_the_repair_kind() {
     assert_eq!(error_code(&refused).as_deref(), Some("render.not_ready"));
     let text = error_text(&refused);
     assert!(
-        text.contains("too few operands for cs: operator skipped"),
+        text.contains("invalid operand type for re: operator skipped"),
         "{text}"
     );
     assert!(!text.contains("form loop"), "{text}");

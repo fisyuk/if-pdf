@@ -1388,9 +1388,10 @@ pub struct Rendered {
     /// `pdf.content`, `pdf.gs_limit`, `pdf.by_standard`, `render.draft`).
     pub warnings: Vec<Warning>,
     /// `pdf.gs_repair` of the interpreter, colour conversion and images. Without the 'draft' only
-    /// the kinds drawn as gs draws them (DECISIONS 2026-12-09, "S1-96, R2": the content kinds of
-    /// [`ifpdf_content::Outcome::drawn`], the images of `ifpdf_image::Error::Drawn` with the prefix
-    /// `image: `); any other kind is a refusal naming it. In the 'draft' every kind.
+    /// the kinds drawn as gs draws them (DECISIONS 2026-12-09, "S1-96, R2" and "gs repairs,
+    /// general rule": the content kinds of [`ifpdf_content::Outcome::drawn`], the images of
+    /// `ifpdf_image::Error::Drawn` and `ifpdf_image::Notes::drawn` with the prefix `image: `); any
+    /// other kind is a refusal naming it. In the 'draft' every kind.
     pub repairs: Vec<Warning>,
     /// What was skipped in the 'draft', by task; without the 'draft' it is empty.
     pub skipped: Vec<Missing>,
@@ -1627,7 +1628,7 @@ pub(crate) fn compositor_enabled_with(
         Some(space) => page_cs_composes(doc, page, space, &color),
         None if page_group_channels(page).is_none() => Ok(false),
         None => {
-            let interpreter = Interpreter::new(
+            let mut interpreter = Interpreter::new(
                 doc,
                 ifpdf_content::Options {
                     annotations,
@@ -1635,6 +1636,8 @@ pub(crate) fn compositor_enabled_with(
                 },
             )?
             .value;
+            // The page is drawn: the gs reading of what gs draws (brief S1-102, D4).
+            interpreter.set_gs_reading(true);
             let outcome = interpreter.inks(page)?;
             page_cs_composes(doc, page, outcome.page_cs.as_deref(), &color)
         }
@@ -2405,6 +2408,9 @@ fn run(
     // The gs mode: `/DefaultGray`, `/DefaultRGB`, `/DefaultCMYK` by the gs chain (brief S1-34, R10;
     // brief S1-49, part 2).
     interpreter.set_gs_mode(options.gs_mode);
+    // What gs draws is read as gs (DECISIONS 2026-12-09, "gs repairs, general rule"; brief S1-102,
+    // D4): a number in exponent form in content, a form with a filter gs does not draw.
+    interpreter.set_gs_reading(true);
     // Ts6 (brief S1-50, part Ts6): a form without its own `/Resources` takes the page dictionary by
     // the standard (ISO 32000-2 §7.8.3); the kind in the set (and in the rollback) — the caller's
     // dictionary, as gs.

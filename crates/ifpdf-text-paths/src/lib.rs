@@ -350,6 +350,12 @@ pub fn run(doc: &mut Document, plan: &TextPaths, limits: &Limits) -> Result<Repo
             // Interpreter repair inside a text object (principle 7): the place is known, inside
             // BT…ET; unknown, with text on the page, is also a refusal.
             for w in &outcome.repairs {
+                // K15 (brief S1-102, D3, the coordinator's ruling on Q1): a name taken from the
+                // resources of the calling stream, as gs does, is converted as before; every other
+                // repair inside a text object still refuses.
+                if ifpdf_content::caller_resources(w) {
+                    continue;
+                }
                 let inside = match (w.object, w.offset) {
                     (Some(id), Some(at)) => pass
                         .objects

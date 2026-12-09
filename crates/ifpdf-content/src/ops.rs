@@ -3,7 +3,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use ifpdf_cos::lexer::{Lexer, TokenKind, whitespace};
-use ifpdf_model::{Annotation, Appearance, Category, Error, Name, ObjId, Object, Rect, Value};
+use ifpdf_model::{
+    Annotation, Appearance, Category, Error, ErrorKind, Name, ObjId, Object, Rect, Value,
+};
 
 use crate::census::Feature;
 use crate::color::{Color, ColorSpace, PatternRef, Src};
@@ -563,6 +565,26 @@ fn needs_text(name: &[u8]) -> bool {
     )
 }
 
+/// The filters outside ISO 32000-2 Table 6 that gs does not draw a form XObject with (K6; measure
+/// `s1102_kinds`, `xform_*`).
+const UNDRAWN_FILTERS: [&[u8]; 6] = [
+    b"XXXDecode",
+    b"BCPDecode",
+    b"TBCPDecode",
+    b"ReusableStreamDecode",
+    b"PixelDifferenceDecode",
+    b"NullEncode",
+];
+
+/// The refusal text of a name the resources of `category` do not hold.
+fn not_found(category: Category, name: &Name) -> Refusal {
+    format!(
+        "resource /{} /{} not found",
+        String::from_utf8_lossy(crate::memo::category_key(category)),
+        quoted(name.as_bytes())
+    )
+}
+
 /// All operators of Table A.1.
 fn known(name: &[u8]) -> bool {
     matches!(
@@ -652,9 +674,10 @@ impl<'i, 'd> Run<'i, 'd> {
     ) -> Option<&'o [Object]> {
         let need = kinds.len();
         if operands.len() < need {
-            self.repair(
+            self.operand_repair(
+                name,
                 format!("too few operands for {}: operator skipped", quoted(name)),
-                at.from,
+                at,
             );
             return None;
         }
@@ -664,17 +687,14 @@ impl<'i, 'd> Run<'i, 'd> {
             .zip(kinds)
             .any(|(object, kind)| !fits(object, *kind))
         {
-            let text = format!(
-                "invalid operand type for {}: operator skipped",
-                quoted(name)
+            self.operand_repair(
+                name,
+                format!(
+                    "invalid operand type for {}: operator skipped",
+                    quoted(name)
+                ),
+                at,
             );
-            // Drawn for `cs` and `scn` only (S1-96, R2: measure `s196_repair_kinds`, `cs_number`,
-            // `scn_string`); another operator is not measured and stays a refusal.
-            if matches!(name, b"cs" | b"scn") {
-                self.drawn_repair(text, at.from);
-            } else {
-                self.repair(text, at.from);
-            }
             return None;
         }
         if operands.len() > need {
@@ -723,13 +743,68 @@ impl<'i, 'd> Run<'i, 'd> {
     /// in `args`.
     fn enough(&mut self, name: &[u8], operands: &[Object], need: usize, at: At) -> bool {
         if operands.len() < need {
-            self.repair(
+            self.operand_repair(
+                name,
                 format!("too few operands for {}: operator skipped", quoted(name)),
-                at.from,
+                at,
             );
             return false;
         }
         true
+    }
+
+    /// Too few operands or an invalid operand type: the operator is skipped. K1 (DECISIONS
+    /// 2026-12-09, "gs repairs, general rule"; measure `s1102_kinds`, `col_*`; S1-96 `cs_number`,
+    /// `scn_string`): drawn for a colour operator (`cs CS sc SC scn SCN g G rg RG k K`); any other
+    /// operator is not measured and stays a refusal.
+    fn operand_repair(&mut self, name: &[u8], text: String, at: At) {
+        if matches!(
+            name,
+            b"cs"
+                | b"CS"
+                | b"sc"
+                | b"SC"
+                | b"scn"
+                | b"SCN"
+                | b"g"
+                | b"G"
+                | b"rg"
+                | b"RG"
+                | b"k"
+                | b"K"
+        ) {
+            self.drawn_repair(text, at.from);
+        } else {
+            self.repair(text, at.from);
+        }
+    }
+
+    /// K6 (DECISIONS 2026-12-09, "gs repairs, general rule"; measure `s1102_kinds`, `xform_*`): the
+    /// filter of the form stream `value` if `/Filter` is a name of [`UNDRAWN_FILTERS`]; gs draws
+    /// the page without such a form. Any other name and a filter array are not measured.
+    fn undrawn_filter(&mut self, value: &Value) -> Result<Option<String>, Error> {
+        let Some(filter) = self.key(value, b"Filter")? else {
+            return Ok(None);
+        };
+        Ok(filter
+            .object()
+            .and_then(Object::as_name)
+            .filter(|name| UNDRAWN_FILTERS.contains(name))
+            .map(quoted))
+    }
+
+    /// K4 (DECISIONS 2026-12-09, "gs repairs, general rule"; measure `s1102_kinds`, `undef_*`): a
+    /// name the resources do not hold at `cs`/`CS`, `gs`, `scn`/`SCN` in a Pattern space, `sh`,
+    /// `Do` and `BDC /OC`: gs skips the operator (the `/OC` content is visible). Drawn when the
+    /// resources of the top frame hold the dictionary of `category`, the measured shape; with
+    /// `/Resources` or that dictionary absent the kind is not measured and stays a refusal.
+    fn missing(&mut self, category: Category, text: String, at: usize) -> Result<(), Error> {
+        if self.holds_category(category)? {
+            self.drawn_repair(text, at);
+        } else {
+            self.repair(text, at);
+        }
+        Ok(())
     }
 
     /// Execute an operator.
@@ -1418,18 +1493,19 @@ impl<'i, 'd> Run<'i, 'd> {
 
     // ---- colour ----
 
-    /// The space of a resource or family by operand name.
-    fn space_named(&mut self, name: &Name) -> Result<Result<Arc<ColorSpace>, Refusal>, Error> {
+    /// The space of a resource or family by operand name; `None`: the resources do not hold the
+    /// name.
+    fn space_named(
+        &mut self,
+        name: &Name,
+    ) -> Result<Option<Result<Arc<ColorSpace>, Refusal>>, Error> {
         if let Some(space) = device(name.as_bytes(), false) {
-            return Ok(Ok(Arc::new(space)));
+            return Ok(Some(Ok(Arc::new(space))));
         }
         let Some((value, place, _)) = self.resolve(Category::ColorSpace, name)? else {
-            return Ok(Err(format!(
-                "resource /ColorSpace /{} not found",
-                quoted(name.as_bytes())
-            )));
+            return Ok(None);
         };
-        self.space_at(place, value)
+        self.space_at(place, value).map(Some)
     }
 
     /// The space of a value by place: one parse per place per run.
@@ -1496,15 +1572,13 @@ impl<'i, 'd> Run<'i, 'd> {
     }
 
     /// An ExtGState by resource name.
-    fn ext_named(&mut self, name: &Name) -> Result<Result<Arc<ExtG>, Refusal>, Error> {
+    /// `None`: the resources do not hold the name.
+    fn ext_named(&mut self, name: &Name) -> Result<Option<Result<Arc<ExtG>, Refusal>>, Error> {
         let Some((value, place, _)) = self.resolve(Category::ExtGState, name)? else {
-            return Ok(Err(format!(
-                "resource /ExtGState /{} not found",
-                quoted(name.as_bytes())
-            )));
+            return Ok(None);
         };
         if let Some(found) = self.cache.extgs.get(&place) {
-            return Ok(found.clone());
+            return Ok(Some(found.clone()));
         }
         let holder = value.holder();
         let found = self.ext_info(value, &place)?.map(Arc::new);
@@ -1514,7 +1588,7 @@ impl<'i, 'd> Run<'i, 'd> {
         };
         self.memo.retain(ENTRY + weight, Some(holder))?;
         self.cache.extgs.insert(place, found.clone());
-        Ok(found)
+        Ok(Some(found))
     }
 
     fn set_space(&mut self, name: &[u8], ops: &[Object], at: At) -> Result<(), Error> {
@@ -1526,10 +1600,15 @@ impl<'i, 'd> Run<'i, 'd> {
             .map(name_of)
             .unwrap_or_else(|| Name::new(Vec::new()));
         let space = match self.space_named(&resource)? {
-            Ok(space) => space,
-            Err(refusal) => {
+            Some(Ok(space)) => space,
+            Some(Err(refusal)) => {
                 self.repair(format!("{}: {refusal}", quoted(name)), at.from);
                 return Ok(());
+            }
+            None => {
+                let text = not_found(Category::ColorSpace, &resource);
+                let text = format!("{}: {text}", quoted(name));
+                return self.missing(Category::ColorSpace, text, at.from);
             }
         };
         let mode = self.frame().map(|frame| frame.mode).unwrap_or_default();
@@ -1635,7 +1714,7 @@ impl<'i, 'd> Run<'i, 'd> {
                 at,
             );
             match self.pattern_named(&resource)? {
-                Ok(info) => {
+                Some(Ok(info)) => {
                     let mut shading = info.shading.clone();
                     gs_differs = false;
                     if let Some((space, kind)) = &info.shading {
@@ -1669,9 +1748,14 @@ impl<'i, 'd> Run<'i, 'd> {
                         depth,
                     }));
                 }
-                Err(refusal) => {
+                Some(Err(refusal)) => {
                     self.repair(format!("{}: {refusal}", quoted(name)), at.from);
                     return Ok(());
+                }
+                None => {
+                    let text = not_found(Category::Pattern, &resource);
+                    let text = format!("{}: {text}", quoted(name));
+                    return self.missing(Category::Pattern, text, at.from);
                 }
             }
         } else {
@@ -1778,22 +1862,22 @@ impl<'i, 'd> Run<'i, 'd> {
         Ok(())
     }
 
-    /// A resource pattern.
-    fn pattern_named(&mut self, name: &Name) -> Result<Result<Arc<PatternInfo>, Refusal>, Error> {
+    /// A resource pattern; `None`: the resources do not hold the name.
+    fn pattern_named(
+        &mut self,
+        name: &Name,
+    ) -> Result<Option<Result<Arc<PatternInfo>, Refusal>>, Error> {
         let Some((value, place, _)) = self.resolve(Category::Pattern, name)? else {
-            return Ok(Err(format!(
-                "resource /Pattern /{} not found",
-                quoted(name.as_bytes())
-            )));
+            return Ok(None);
         };
         if let Some(found) = self.cache.patterns.get(&place) {
-            return Ok(found.clone());
+            return Ok(Some(found.clone()));
         }
         let holder = value.holder();
         let found = self.pattern_info(value)?.map(Arc::new);
         self.memo.retain(4 * ENTRY, Some(holder))?;
         self.cache.patterns.insert(place, found.clone());
-        Ok(found)
+        Ok(Some(found))
     }
 
     fn pattern_info(&mut self, value: Value) -> Result<Result<PatternInfo, Refusal>, Error> {
@@ -1913,21 +1997,22 @@ impl<'i, 'd> Run<'i, 'd> {
         Ok(Ok(ShadingInfo { value, space, kind }))
     }
 
-    fn shading_named(&mut self, name: &Name) -> Result<Result<Arc<ShadingInfo>, Refusal>, Error> {
+    /// `None`: the resources do not hold the name.
+    fn shading_named(
+        &mut self,
+        name: &Name,
+    ) -> Result<Option<Result<Arc<ShadingInfo>, Refusal>>, Error> {
         let Some((value, place, _)) = self.resolve(Category::Shading, name)? else {
-            return Ok(Err(format!(
-                "resource /Shading /{} not found",
-                quoted(name.as_bytes())
-            )));
+            return Ok(None);
         };
         if let Some(found) = self.cache.shadings.get(&place) {
-            return Ok(found.clone());
+            return Ok(Some(found.clone()));
         }
         let holder = value.holder();
         let found = self.shading_info(value)?.map(Arc::new);
         self.memo.retain(3 * ENTRY, Some(holder))?;
         self.cache.shadings.insert(place, found.clone());
-        Ok(found)
+        Ok(Some(found))
     }
 
     fn shading_feature(&mut self, kind: u8) {
@@ -1951,10 +2036,14 @@ impl<'i, 'd> Run<'i, 'd> {
             .map(name_of)
             .unwrap_or_else(|| Name::new(Vec::new()));
         let info = match self.shading_named(&resource)? {
-            Ok(info) => info,
-            Err(refusal) => {
+            Some(Ok(info)) => info,
+            Some(Err(refusal)) => {
                 self.repair(format!("sh: {refusal}"), at.from);
                 return Ok(());
+            }
+            None => {
+                let text = format!("sh: {}", not_found(Category::Shading, &resource));
+                return self.missing(Category::Shading, text, at.from);
             }
         };
         let Some(frame) = self.frame() else {
@@ -2011,10 +2100,14 @@ impl<'i, 'd> Run<'i, 'd> {
             .unwrap_or_else(|| Name::new(Vec::new()));
         let found = self.ext_named(&resource)?;
         let ext = match found {
-            Ok(ext) => ext,
-            Err(refusal) => {
+            Some(Ok(ext)) => ext,
+            Some(Err(refusal)) => {
                 self.repair(format!("gs: {refusal}"), at.from);
                 return Ok(());
+            }
+            None => {
+                let text = format!("gs: {}", not_found(Category::ExtGState, &resource));
+                return self.missing(Category::ExtGState, text, at.from);
             }
         };
         for (_, issue) in &ext.issues {
@@ -3159,14 +3252,8 @@ impl<'i, 'd> Run<'i, 'd> {
             .map(name_of)
             .unwrap_or_else(|| Name::new(Vec::new()));
         let Some(value) = self.lookup(Category::XObject, &resource)? else {
-            self.repair(
-                format!(
-                    "Do: resource /XObject /{} not found",
-                    quoted(resource.as_bytes())
-                ),
-                at.from,
-            );
-            return Ok(());
+            let text = format!("Do: {}", not_found(Category::XObject, &resource));
+            return self.missing(Category::XObject, text, at.from);
         };
         if value.stream().is_none() {
             self.repair("Do: XObject is not a stream", at.from);
@@ -3253,18 +3340,16 @@ impl<'i, 'd> Run<'i, 'd> {
             return Ok(());
         }
         if self.active(id) {
-            // Drawn only when the frames of the object were entered by a form `Do` and the `Do`
-            // is in the content of the form it names (S1-96, R2: measure `s196_repair_kinds`,
-            // `form_loop`); a mask group, an annotation appearance or a pattern running `Do` on
-            // itself, and a cycle through another form (measure `s196_corpus_boxes`), are not
-            // measured and stay a refusal.
+            // K3: drawn when every frame of the object was entered by a form `Do`, also through
+            // other forms (DECISIONS 2026-12-09, "gs repairs, general rule"; measure `s1102_kinds`,
+            // `form_cycle`; S1-96 `form_loop`); a mask group, an annotation appearance or a
+            // pattern among them is not measured and stays a refusal.
             let form = self
                 .frames
                 .iter()
                 .filter(|frame| frame.object == Some(id))
                 .all(|frame| frame.level == Level::Form);
-            let own = self.frame().is_some_and(|frame| frame.object == Some(id));
-            if form && own {
+            if form {
                 self.drawn_repair("form loop: repeated Do skipped", at.from);
             } else {
                 self.repair("form loop: repeated Do skipped", at.from);
@@ -3288,7 +3373,22 @@ impl<'i, 'd> Run<'i, 'd> {
             }
         }
         let (context, inherited) = self.resources_for(Owner::Object(id), &value)?;
-        let bytes = self.memo.decode(&value)?;
+        let bytes = match self.memo.decode(&value) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                if self.it.gs_reading
+                    && error.kind == ErrorKind::Unsupported
+                    && let Some(name) = self.undrawn_filter(&value)?
+                {
+                    self.drawn_repair(
+                        format!("Do: form with filter /{name}: Ghostscript does not draw the form"),
+                        at.from,
+                    );
+                    return Ok(());
+                }
+                return Err(error);
+            }
+        };
         self.emit(b"Do", ops, at);
         let Some(frame) = self.frame() else {
             return Ok(());
@@ -3919,13 +4019,14 @@ impl<'i, 'd> Run<'i, 'd> {
                         ),
                         Object::Name(resource) => {
                             match self.resolve(Category::Properties, resource)? {
-                                None => self.repair(
+                                None => self.missing(
+                                    Category::Properties,
                                     format!(
                                         "BDC /OC: property /{} not found: visible",
                                         quoted(resource.as_bytes())
                                     ),
                                     at.from,
-                                ),
+                                )?,
                                 Some((value, _, _))
                                     if value.stream().is_some() || value.dict().is_none() =>
                                 {
@@ -5490,12 +5591,15 @@ pub(crate) fn inline_image(
 }
 
 impl Run<'_, '_> {
-    /// The space of a resource by name (for an inline image).
+    /// The space of a resource by name (for an inline image): a name the resources do not hold is
+    /// a refusal (K4 does not reach this caller).
     pub(crate) fn space_named_pub(
         &mut self,
         name: &Name,
     ) -> Result<Result<Arc<ColorSpace>, Refusal>, Error> {
-        self.space_named(name)
+        Ok(self
+            .space_named(name)?
+            .unwrap_or_else(|| Err(not_found(Category::ColorSpace, name))))
     }
 }
 

@@ -1286,23 +1286,16 @@ impl<'i, 'd> Run<'i, 'd> {
         self.note("pdf.gs_repair", text, at);
     }
 
-    /// Class G drawn (DECISIONS 2026-12-09, "S1-96, R2"): a gs repair kind measured equal to gs on
-    /// synthetics is drawn as gs draws it, by default. The note `pdf.gs_repair` goes to
-    /// [`Outcome::repairs`](crate::Outcome::repairs) as for [`Run::repair`], without the census
-    /// flag `gs_repair` (the page does not refuse for it); its base text goes to
-    /// [`Outcome::drawn`](crate::Outcome::drawn). Only the kinds of the S1-96 table, each under its
-    /// narrowing; any other kind stays [`Run::repair`].
+    /// Class G drawn (DECISIONS 2026-12-09, "S1-96, R2" and "gs repairs, general rule"): a gs
+    /// repair kind measured equal to gs on synthetics is drawn as gs draws it, by default. The note
+    /// `pdf.gs_repair` goes to [`Outcome::repairs`](crate::Outcome::repairs) as for
+    /// [`Run::repair`], without the census flag `gs_repair` (the page does not refuse for it); its
+    /// base text goes to [`Outcome::drawn`](crate::Outcome::drawn). Only the kinds of the S1-96
+    /// and S1-102 tables, each under its narrowing; any other kind stays [`Run::repair`].
     pub(crate) fn drawn_repair(&mut self, text: impl Into<String>, at: usize) {
         let text = text.into();
         self.memo.notes.drawn(&text);
         self.push_note("pdf.gs_repair", text, at);
-    }
-
-    /// Class Gp: `pdf.gs_accepted`, a gs repair accepted by Ilya's decision on the appearance
-    /// (decision 2026-11-28): we read as gs does, the record is in `warnings`, the page does not
-    /// fail.
-    pub(crate) fn accepted(&mut self, text: impl Into<String>, at: usize) {
-        self.note("pdf.gs_accepted", text, at);
     }
 
     /// Class 1≠: `pdf.gs_reading`.
@@ -1394,6 +1387,9 @@ impl<'i, 'd> Run<'i, 'd> {
                 let word = token.bytes(bytes);
                 match word {
                     b"true" | b"false" | b"null" => self.operand(&content, lexer, token),
+                    _ if self.gs_number(word, &lexer, &token) => {
+                        self.operand(&content, lexer, token)
+                    }
                     b"BI" => {
                         if let Some(frame) = self.frames.last_mut() {
                             frame.pos = token.span.end;
@@ -1427,7 +1423,25 @@ impl<'i, 'd> Run<'i, 'd> {
         }
     }
 
-    /// An operand onto the stack: the value rules of `ifpdf-cos`, the last 128.
+    /// K5 (DECISIONS 2026-12-09, "gs repairs, general rule"; measure `s1102_kinds`, `exp_*`): under
+    /// the gs reading a word in exponent form is an operand, read by the gs operand read of
+    /// `ifpdf-cos` (the word is its oracle: `5e` and radix numbers stay operators, as before). Only
+    /// a word that starts with a digit, a sign or a dot is tried; no operator does.
+    fn gs_number(&self, word: &[u8], lexer: &Lexer<'_>, token: &Token) -> bool {
+        self.it.gs_reading
+            && word
+                .first()
+                .is_some_and(|b| b.is_ascii_digit() || matches!(b, b'.' | b'+' | b'-'))
+            && ifpdf_cos::Object::operand_gs(
+                &mut lexer.clone(),
+                token.clone(),
+                &self.it.options.limits.operands,
+            )
+            .is_ok()
+    }
+
+    /// An operand onto the stack: the value rules of `ifpdf-cos`, the last 128; under the gs reading
+    /// a number in exponent form is read as its value (K5).
     fn operand(
         &mut self,
         content: &Arc<Content>,
@@ -1438,7 +1452,11 @@ impl<'i, 'd> Run<'i, 'd> {
         let string = matches!(token.kind, TokenKind::LiteralString | TokenKind::HexString);
         let token_end = token.span.end;
         let limits = self.it.options.limits.operands;
-        let result = ifpdf_cos::operand(&mut lexer, token, &limits);
+        let result = if self.it.gs_reading {
+            ifpdf_cos::Object::operand_gs(&mut lexer, token, &limits)
+        } else {
+            ifpdf_cos::operand(&mut lexer, token, &limits)
+        };
         let end = lexer.position();
         if result.is_err() {
             // A failed parse managed to build part of the value: the elements are not more than the
@@ -1450,7 +1468,14 @@ impl<'i, 'd> Run<'i, 'd> {
             Ok((object, warnings)) => {
                 for warning in warnings {
                     let at = warning.offset.unwrap_or(start);
-                    self.note(warning.code, warning.text, at);
+                    if warning.code == ifpdf_cos::RepairKind::Number.code() {
+                        // K5 (DECISIONS 2026-12-09, "gs repairs, general rule"; measure
+                        // `s1102_kinds`, `exp_content`, `exp_forms`): only under the gs reading;
+                        // the object-level warning is dropped.
+                        self.drawn_repair(EXPONENT, at);
+                    } else {
+                        self.note(warning.code, warning.text, at);
+                    }
                 }
                 if string && content.crosses(start, token_end) {
                     self.repair("string cut by a boundary of the /Contents parts", start);
@@ -1926,3 +1951,6 @@ pub(crate) fn cached(level: Level, d1: bool) -> bool {
 pub(crate) fn frame_d1(frames: &[Frame<'_>]) -> bool {
     frames.last().is_some_and(|frame| frame.mode.d1)
 }
+
+/// The K5 note (brief S1-102, D1).
+const EXPONENT: &str = "number in exponent form: read as its value, as gs does";

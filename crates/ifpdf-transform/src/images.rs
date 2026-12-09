@@ -878,8 +878,10 @@ fn convert(
     };
     // A kind drawn as gs draws it (S1-96 P2: the bytes before `endstream`, a partial predictor
     // row) can bring short data to its full size: it is not re-encoded into the written file. So
-    // can an inline image read past its first `EI` (rule I, `Image::past_ei`).
-    if data.len() as u64 != need || !notes.drawn.is_empty() || image.past_ei {
+    // can an inline image read past its first `EI` (rule I, `Image::past_ei`). A drawn kind that
+    // stands for a `not_ready` entry (S1-102, K10) keeps the reading it had before.
+    let completed = notes.drawn.iter().any(|note| note.was.is_none());
+    if data.len() as u64 != need || completed || image.past_ei {
         return Ok(Err((
             code::NOT_READY,
             "image data shorter than its size".to_string(),

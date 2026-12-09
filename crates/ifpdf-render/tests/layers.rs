@@ -101,8 +101,10 @@ fn with_ocmd(props: Option<&str>, l2: &str, body: &str) -> Vec<u8> {
 // ---------------------------------------------------------------- layer_cases rows
 
 /// The model's 'Layers' rows: the accepted ones — 'matched' (except 'by the standard' — their twins
-/// are below, and `oc_prop_missing` — the content class of an undefined name), the refusals — a
-/// model error. The gs complaint — by the row column.
+/// are below), the refusals — a model error. The gs complaint — by the row column.
+/// `oc_prop_missing` (S1-95 P2, K0 `oc_prop_m`): its property name refers to a missing object
+/// (§7.3.10), the content class of an undefined name; at `BDC /OC` with `/Properties` present that
+/// class is drawn as gs draws it (S1-102 P1, K4), so the row is 'matched' too.
 fn model_rows() -> Vec<Case> {
     let standard: [(&str, &str, Vec<u8>); 4] = [
         (
@@ -154,10 +156,6 @@ fn model_rows() -> Vec<Case> {
             model::Expect::Refuse(..) | model::Expect::Limit(..)
         ) {
             c = c.expect(Expect::Error);
-        } else if row.name == "oc_prop_missing" {
-            // The property name refers to a missing object (§7.3.10): the name is undefined, the
-            // content class of an undefined name (S1-95 P2, K0 `oc_prop_m`).
-            c = c.expect(Expect::NotReady("Ilya"));
         }
         cases.push(c);
     }

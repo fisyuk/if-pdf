@@ -48,11 +48,12 @@ pub(crate) struct Notes {
     pub(crate) not_ready: Vec<String>,
     /// By the standard, gs differently: `pdf.by_standard`.
     pub(crate) standard: Vec<String>,
-    /// G drawn (DECISIONS 2026-12-09, "S1-96, R2"): the kinds of the own data of an image XObject
-    /// that gs does not draw either ([`ifpdf_image::Error::Drawn`]); the page is drawn without the
-    /// image, the text goes to `Rendered::repairs`, never to a refusal; and (S1-96 P2) the kinds of
-    /// every image route that gs draws the same way ([`ifpdf_image::Notes::drawn`]): the image is
-    /// drawn as gs draws it.
+    /// G drawn (DECISIONS 2026-12-09, "S1-96, R2" and "gs repairs, general rule"): the kinds gs
+    /// does not draw either ([`ifpdf_image::Error::Drawn`]); the page is drawn without the image.
+    /// And the kinds gs draws the same way ([`ifpdf_image::Notes::drawn`]): those that stand alone
+    /// on every image route (S1-96 P2), DCT data without EOI drawn whole on the own data only
+    /// (S1-102, K10); the image is drawn as gs draws it. The text goes to `Rendered::repairs`,
+    /// never to a refusal.
     pub(crate) drawn: Vec<String>,
 }
 
@@ -313,9 +314,13 @@ pub(crate) struct Page<'d> {
     /// `/DefaultCMYK` applied to JPX `colr` 12 without `/ColorSpace`, once per space: the note
     /// `render.default_applied` (brief S1-49, part 2).
     pub(crate) default_cmyk: Vec<Arc<ColorSpace>>,
-    /// Whether a refusal of `ifpdf-image` now is of the own data of an image XObject (S1-96, R2):
-    /// false for an inline image and inside the `/Mask` and `/SMask` routes.
+    /// Whether a refusal or a note of `ifpdf-image` now is of the own data of a sampled image
+    /// XObject (S1-102, K9, K10): false for an inline image, an `/ImageMask true` image XObject and
+    /// inside the `/Mask` and `/SMask` routes.
     own: bool,
+    /// The texts of [`ifpdf_image::Error::Drawn`] added to `notes.drawn` (gs does not draw the
+    /// image): the `/SMask` route counts them, not the kinds drawn as gs (S1-96 P2, rule R).
+    not_drawn: usize,
 }
 
 impl<'d> Page<'d> {
@@ -328,6 +333,7 @@ impl<'d> Page<'d> {
             held: 0,
             default_cmyk: Vec::new(),
             own: false,
+            not_drawn: 0,
         }
     }
 
@@ -342,16 +348,26 @@ impl<'d> Page<'d> {
         for text in notes.repairs {
             push(&mut self.notes.repairs, text);
         }
+        // K10 (brief S1-102): for the own data of an image XObject a drawn kind with `was` stands
+        // for its `not_ready` entry; on another path the entry stays and the kind is not reported.
+        // S1-96 P2: a drawn kind without `was` is reported on every image route (own data,
+        // `/Mask`, `/SMask`, inline).
+        let own = self.own;
+        let drawn: Vec<_> = notes
+            .drawn
+            .into_iter()
+            .filter(|note| own || note.was.is_none())
+            .collect();
         for text in notes.not_ready {
-            push(&mut self.notes.not_ready, text);
+            if !drawn.iter().any(|note| note.was.as_ref() == Some(&text)) {
+                push(&mut self.notes.not_ready, text);
+            }
         }
         for text in notes.standard {
             push(&mut self.notes.standard, text);
         }
-        // S1-96 P2: kinds gs draws the same way, of every image route (own data, `/Mask`,
-        // `/SMask`, inline).
-        for text in notes.drawn {
-            push(&mut self.notes.drawn, text);
+        for note in drawn {
+            push(&mut self.notes.drawn, note.text);
         }
     }
 
@@ -392,10 +408,13 @@ fn refused(dev: &mut Device<'_>, error: ifpdf_image::Error) -> Result<(), Error>
             push(&mut dev.images.notes.not_ready, text);
             Ok(())
         }
-        // S1-96, R2: drawn only for the own data of an image XObject; a `/Mask`, an `/SMask` or an
-        // inline image is not measured and keeps the former kind.
-        ifpdf_image::Error::Drawn { text, .. } if dev.images.own => {
+        // DECISIONS 2026-12-09, "gs repairs, general rule" (brief S1-102, K7, K8): drawn on every
+        // path; a kind drawn only for the own data of an image XObject (K9) keeps its former kind
+        // on a `/Mask` or an `/SMask`.
+        ifpdf_image::Error::Drawn { text, own_only, .. } if !own_only || dev.images.own => {
+            let before = dev.images.notes.drawn.len();
             push(&mut dev.images.notes.drawn, text);
+            dev.images.not_drawn += dev.images.notes.drawn.len() - before;
             Ok(())
         }
         ifpdf_image::Error::Drawn { was, .. } => refused(dev, *was),
@@ -417,7 +436,7 @@ pub(crate) fn draw(dev: &mut Device<'_>, paint: &Paint<'_>, image: &Image) -> Re
     // N3).
     let area = dev.area(&paint.state.clip)?;
     let area = dev.glyph_cut(area);
-    dev.images.own = image.inline_data().is_none();
+    dev.images.own = image.inline_data().is_none() && !image.masks.stencil;
     let page = PixelRect {
         x0: 0,
         y0: 0,
@@ -558,14 +577,20 @@ fn composed(
                 let Some(matte) = matte_of(dev, &matte, image) else {
                     return consume(dev, image, work);
                 };
-                let before = dev.images.notes.repairs.len() + dev.images.notes.not_ready.len();
+                // A drawn kind of the mask that gs does not draw counts too: gs does not draw the
+                // image (S1-102, K7).
+                let before = dev.images.notes.repairs.len()
+                    + dev.images.notes.not_ready.len()
+                    + dev.images.not_drawn;
                 let target = dev.compose_smask_begin(frame)?;
                 let own = std::mem::replace(&mut dev.images.own, false);
                 let drawn = draw_in(dev, state, &smask, area, visible, work, true);
                 dev.images.own = own;
                 let mask = dev.compose_smask_end(target)?;
                 drawn?;
-                let after = dev.images.notes.repairs.len() + dev.images.notes.not_ready.len();
+                let after = dev.images.notes.repairs.len()
+                    + dev.images.notes.not_ready.len()
+                    + dev.images.not_drawn;
                 match mask {
                     // A mask with kind G or R7+ — the image is not drawn (as `/Mask`). Short data
                     // (E1, S1-96 P2, rule R on masks) is in `drawn`, not counted: the rows the

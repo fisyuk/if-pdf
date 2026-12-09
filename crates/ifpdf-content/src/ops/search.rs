@@ -15,6 +15,11 @@ use crate::events::Lookup;
 use crate::memo::Place;
 use crate::run::{Run, quoted};
 
+/// The mark of the two K15 notes (brief S1-102, D3): a name taken from the resources of the calling
+/// stream, drawn as gs draws it; [`crate::caller_resources`] keys on it.
+pub(crate) const CALLER: &str =
+    "it warns that the stream inherited a resource; DECISIONS 2026-12-09";
+
 /// The right to access the resource memory ([`crate::memo::Memo::lookup`]): built only here, and a
 /// search that bypasses the event cannot be assembled.
 pub(crate) struct Probe(());
@@ -27,8 +32,9 @@ impl Run<'_, '_> {
     ///    gs is silent, class 2;
     /// 3. the frames below T, from the nearest one towards the page; behind a bound frame at once
     ///    the page resources. A search that went below the frame of a cell, glyph or mask is class
-    ///    G (in gs, the errors section); otherwise Gp, `pdf.gs_accepted` (decision 2026-11-28; in
-    ///    gs, warnings).
+    ///    G (in gs, the errors section); otherwise a drawn `pdf.gs_repair` (K15: decision
+    ///    2026-11-28, DECISIONS 2026-12-09 "One warning code for gs repairs"; in gs, warnings),
+    ///    told apart by [`crate::caller_resources`].
     ///
     /// Each step 2–3 is counted into operators, and with the context repeat: otherwise depth ×
     /// names (diff review of S1-12, item 11). A context repeat is skipped without a probe. The
@@ -60,6 +66,19 @@ impl Run<'_, '_> {
             frame,
         });
         Ok(found)
+    }
+
+    /// Whether the resources of the top frame hold the dictionary of `category` (the K4 narrowing,
+    /// `missing` in `ops.rs`): no frame, empty resources or no such key is `false`. The
+    /// lookup before it has read the dictionary already, so its warnings are not repeated.
+    pub(crate) fn holds_category(&mut self, category: Category) -> Result<bool, Error> {
+        let Some(context) = self.frame().map(|frame| frame.context) else {
+            return Ok(false);
+        };
+        let Some(resources) = self.memo.resources(context).cloned() else {
+            return Ok(false);
+        };
+        Ok(resources.category(category)?.value.is_some())
     }
 
     /// The Ts6 count (part Ts6 of S1-50): if the stack has a frame whose gs context is not its own
@@ -136,8 +155,10 @@ impl Run<'_, '_> {
                     "stream without /Resources takes the page resources (§7.8.3, class A)",
                     at,
                 ),
-                Some(false) => self.accepted(
-                    "nested stream without /Resources takes the resources of the calling stream, as gs does (it warns that the stream inherited a resource; Gp, decision 2026-11-28); the standard says the page",
+                Some(false) => self.drawn_repair(
+                    format!(
+                        "nested stream without /Resources takes the resources of the calling stream, as gs does ({CALLER}); the standard says the page"
+                    ),
                     at,
                 ),
                 None => {}
@@ -181,9 +202,9 @@ impl Run<'_, '_> {
                 at,
             );
         } else {
-            self.accepted(
+            self.drawn_repair(
                 format!(
-                    "{}: taken from the calling stream, as gs does (it warns that the stream inherited a resource; Gp, decision 2026-11-28)",
+                    "{}: taken from the calling stream, as gs does ({CALLER})",
                     missing()
                 ),
                 at,

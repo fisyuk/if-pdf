@@ -69,8 +69,8 @@ const PAGE_NOTE: (&str, &str) = (
     "pdf.content",
     "stream without /Resources takes the page resources",
 );
-const CALLER_NOTE: (&str, &str) = ("pdf.gs_accepted", "resources of the calling stream");
-const FOUND_BELOW: (&str, &str) = ("pdf.gs_accepted", "taken from the calling stream");
+const CALLER_NOTE: (&str, &str) = ("pdf.gs_repair", "resources of the calling stream");
+const FOUND_BELOW: (&str, &str) = ("pdf.gs_repair", "taken from the calling stream");
 
 /// Scene 10: the page and F1 with its own `/Resources` have one `/CS0` with different colourants;
 /// F2 without `/Resources` from F1: the page, count 1; with the gs rule: F1.

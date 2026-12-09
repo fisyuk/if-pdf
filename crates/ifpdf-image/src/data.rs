@@ -162,16 +162,19 @@ const UNDRAWN_FILTERS: [&[u8]; 6] = [
     b"NullEncode",
 ];
 
-/// A filter the model does not know: R7+; for a name of [`UNDRAWN_FILTERS`] on a sampled image G
-/// drawn ([`Error::Drawn`], the R7+ error in `was`). Any other name, and a stencil mask
-/// (`/ImageMask true`, diff review of S1-96 P1, item 4), is not measured and stays R7+.
-fn unknown_filter(name: &[u8], stencil: bool) -> Error {
+/// A filter the model does not know: R7+; for a name of [`UNDRAWN_FILTERS`] G drawn on every path
+/// ([`Error::Drawn`], the R7+ error in `was`): a sampled image, an `/ImageMask` image, a `/Mask`,
+/// an `/SMask`, an inline image (DECISIONS 2026-12-09, "gs repairs, general rule"; measure
+/// `s1102_kinds`, `imask_*`, `mask_*`, `smask_*`, `inline_*`; brief S1-102, K7). Any other name
+/// is not measured and stays R7+.
+fn unknown_filter(name: &[u8]) -> Error {
     let quoted = ifpdf_cos::quote(name);
     let was = not_ready(format!("filter /{quoted}"));
-    if !stencil && UNDRAWN_FILTERS.contains(&name) {
+    if UNDRAWN_FILTERS.contains(&name) {
         drawn(
             format!("filter /{quoted}: Ghostscript does not draw the image"),
             was,
+            false,
         )
     } else {
         was
@@ -291,7 +294,7 @@ fn open_info<'a>(
             codec = found;
             continue;
         }
-        let filter = Filter::from_name(name).ok_or_else(|| unknown_filter(name, stencil))?;
+        let filter = Filter::from_name(name).ok_or_else(|| unknown_filter(name))?;
         let (params, link_predictor) = link_params(doc, filter, link_parms)?;
         let next_is_codec = names.get(index + 1).is_some_and(|n| is_codec(n).is_some());
         if link_predictor.is_some() && !(last || next_is_codec) {
@@ -980,8 +983,14 @@ impl Opened<'_> {
                         ccitt::decode(&input, params, rows, &mut notes)?
                     }
                     CodecState::Dct(transform) => {
-                        let (bytes, w, h) =
-                            crate::dct::decode(&input, *transform, &self.limits, work, &mut notes)?;
+                        let (bytes, w, h) = crate::dct::decode(
+                            &input,
+                            *transform,
+                            &self.limits,
+                            work,
+                            &mut notes,
+                            self.inline.is_some(),
+                        )?;
                         if (w, h) != (self.layout.width, self.layout.height) {
                             notes.warn("DCT: size is not as in the dictionary: a byte stream (M2)");
                         }

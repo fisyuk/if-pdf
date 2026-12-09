@@ -17,8 +17,9 @@ pub enum Class {
     A,
     /// G: gs complains and repairs.
     G,
-    /// Gp: a gs repair accepted by Ilya's decision on the appearance (decision 2026-11-28):
-    /// `pdf.gs_accepted`, the page does not fail.
+    /// Gp: a gs repair accepted by Ilya's decision on the appearance (decision 2026-11-28): a
+    /// drawn `pdf.gs_repair` (DECISIONS 2026-12-09, "One warning code for gs repairs"; brief
+    /// S1-102, K15), its text in `Outcome::drawn`, the page does not fail.
     Accepted,
     /// P: a gs limit.
     P,
@@ -621,7 +622,7 @@ pub fn k1() -> Vec<Case> {
         .spots(&[SPOT_A])
         .sections(IN_W)
         .stream(10, FILL)
-        .note("pdf.gs_accepted", "taken from the calling stream", 10, Some(b"/CSA cs")),
+        .note("pdf.gs_repair", "taken from the calling stream", 10, Some(b"/CSA cs")),
         Case::new(
             "form_nested_inherit",
             t,
@@ -640,7 +641,7 @@ pub fn k1() -> Vec<Case> {
         .spots(&[SPOT_B])
         .sections(IN_W)
         .stream(25, FILL)
-        .note("pdf.gs_accepted", "resources of the calling stream", 25, Some(b"/CSA cs")),
+        .note("pdf.gs_repair", "resources of the calling stream", 25, Some(b"/CSA cs")),
     ]);
     all.extend(missing_names());
     // Images and shadings.
@@ -1215,7 +1216,7 @@ fn missing_names() -> Vec<Case> {
         .sections(IN_W)
         .stream(10, FILL)
         .note(
-            "pdf.gs_accepted",
+            "pdf.gs_repair",
             "taken from the calling stream",
             10,
             Some(b"/CSA cs"),
@@ -1248,7 +1249,7 @@ fn missing_names() -> Vec<Case> {
         .sections(IN_W)
         .stream(25, FILL)
         .note(
-            "pdf.gs_accepted",
+            "pdf.gs_repair",
             "taken from the calling stream",
             25,
             Some(b"/CSA cs"),
@@ -1288,7 +1289,7 @@ fn missing_names() -> Vec<Case> {
         .sections(IN_W)
         .stream(10, b"/Fm2 Do")
         .note(
-            "pdf.gs_accepted",
+            "pdf.gs_repair",
             "taken from the calling stream",
             10,
             Some(b"/Fm2 Do"),
@@ -1310,7 +1311,7 @@ fn missing_names() -> Vec<Case> {
         .sections(IN_W)
         .stream(10, &cat(&[b"/G1 gs ", FILL]))
         .note(
-            "pdf.gs_accepted",
+            "pdf.gs_repair",
             "taken from the calling stream",
             10,
             Some(b"/G1 gs"),
@@ -1395,7 +1396,7 @@ fn missing_names() -> Vec<Case> {
         .sections(IN_W)
         .stream(30, cell)
         .note(
-            "pdf.gs_accepted",
+            "pdf.gs_repair",
             "taken from the calling stream",
             30,
             Some(b"/CSA cs"),
@@ -3052,10 +3053,10 @@ const IN_NONE: Sections = Sections {
 };
 
 /// The substrings of the S1-22 texts by the place of the finding (the brief, change 3).
-const ACCEPTED: &str = "taken from the calling stream, as gs does (it warns that the stream inherited a resource; Gp, decision 2026-11-28)";
+const ACCEPTED: &str = "taken from the calling stream, as gs does (it warns that the stream inherited a resource; DECISIONS 2026-12-09)";
 const BELOW: &str = "taken from the calling stream, as gs does (it warns that the stream inherited a resource): the search went below the frame of a cell, glyph or mask";
 const PAGE_FIRST: &str = "taken from the page resources, as gs does; gs is silent (class 2)";
-const CALLER_RES: &str = "resources of the calling stream, as gs does (it warns that the stream inherited a resource; Gp, decision 2026-11-28)";
+const CALLER_RES: &str = "resources of the calling stream, as gs does (it warns that the stream inherited a resource; DECISIONS 2026-12-09)";
 const PAGE_RES: &str = "the page resources (§7.8.3, class A)";
 
 /// `measure.py`: `FILL` of a cell and a glyph, drawing under a mask, an ExtGState with a mask.
@@ -3325,13 +3326,13 @@ pub fn mask_rows(left: &[u8], right: &[u8]) -> Vec<(Case, Page, Fw)> {
                     Some(b"/Fw Do"),
                 ),
                 "inh_B8a" | "inh_B8c" => case.sections(IN_W).stream(33, b"/Fw Do").note(
-                    "pdf.gs_accepted",
+                    "pdf.gs_repair",
                     ACCEPTED,
                     33,
                     Some(b"/Fw Do"),
                 ),
                 "inh_B8b" => case.sections(IN_W).stream(33, b"/Fw Do").note(
-                    "pdf.gs_accepted",
+                    "pdf.gs_repair",
                     CALLER_RES,
                     33,
                     Some(b"/Fw Do"),
@@ -3512,12 +3513,12 @@ pub fn inherited() -> Vec<Case> {
             .spots(&[SPOT_A])
             .sections(IN_W)
             .stream(25, FILL)
-            .note("pdf.gs_accepted", ACCEPTED, 25, Some(b"/CSA cs")),
+            .note("pdf.gs_repair", ACCEPTED, 25, Some(b"/CSA cs")),
         Case::new("inh_F6", t, fo_lacks(None), Accepted)
             .spots(&[SPOT_A])
             .sections(IN_W)
             .stream(25, FILL)
-            .note("pdf.gs_accepted", ACCEPTED, 25, Some(b"/CSA cs")),
+            .note("pdf.gs_repair", ACCEPTED, 25, Some(b"/CSA cs")),
         Case::new(
             "inh_F7",
             t,
@@ -3544,7 +3545,7 @@ pub fn inherited() -> Vec<Case> {
         .spots(&[SPOT_C])
         .sections(IN_W)
         .stream(26, FILL)
-        .note("pdf.gs_accepted", ACCEPTED, 26, Some(b"/CSA cs")),
+        .note("pdf.gs_repair", ACCEPTED, 26, Some(b"/CSA cs")),
         Case::new(
             "inh_F8",
             t,
@@ -3560,7 +3561,7 @@ pub fn inherited() -> Vec<Case> {
         .sections(IN_W)
         .stream(25, FILL)
         .stream(24, b"/Fi Do")
-        .note("pdf.gs_accepted", ACCEPTED, 25, Some(b"/CSA cs"))
+        .note("pdf.gs_repair", ACCEPTED, 25, Some(b"/CSA cs"))
         .note("pdf.content", PAGE_RES, 24, Some(b"/Fi Do")),
         Case::new(
             "inh_F9_tf",
@@ -3570,12 +3571,12 @@ pub fn inherited() -> Vec<Case> {
         )
         .sections(IN_W)
         .stream(23, b"0 g BT /F1 20 Tf 10 10 Td (A) Tj ET")
-        .note("pdf.gs_accepted", ACCEPTED, 23, Some(b"/F1 20 Tf")),
+        .note("pdf.gs_repair", ACCEPTED, 23, Some(b"/F1 20 Tf")),
         Case::new("inh_F9_sh", t, categories(b"/Sh1 sh"), Accepted)
             .spots(&[SPOT_A])
             .sections(IN_W)
             .stream(23, b"/Sh1 sh")
-            .note("pdf.gs_accepted", ACCEPTED, 23, Some(b"/Sh1 sh")),
+            .note("pdf.gs_repair", ACCEPTED, 23, Some(b"/Sh1 sh")),
         Case::new(
             "inh_F9_scn",
             t,
@@ -3585,7 +3586,7 @@ pub fn inherited() -> Vec<Case> {
         .spots(&[SPOT_A])
         .sections(IN_W)
         .stream(23, b"/Pattern cs /P1 scn 10 10 30 30 re f")
-        .note("pdf.gs_accepted", ACCEPTED, 23, Some(b"/P1 scn")),
+        .note("pdf.gs_repair", ACCEPTED, 23, Some(b"/P1 scn")),
         Case::new(
             "inh_F9_bdc",
             t,
@@ -3594,7 +3595,7 @@ pub fn inherited() -> Vec<Case> {
         )
         .sections(IN_W)
         .stream(23, b"/OC /oc1 BDC 0 0 0 1 k 0 0 50 50 re f EMC")
-        .note("pdf.gs_accepted", ACCEPTED, 23, Some(b"/OC /oc1 BDC")),
+        .note("pdf.gs_repair", ACCEPTED, 23, Some(b"/OC /oc1 BDC")),
         Case::new(
             "inh_F11b",
             t,
@@ -3623,7 +3624,7 @@ pub fn inherited() -> Vec<Case> {
         .spots(&[SPOT_A])
         .sections(IN_W)
         .stream(30, CELL_FILL)
-        .note("pdf.gs_accepted", ACCEPTED, 30, Some(b"/CSA cs")),
+        .note("pdf.gs_repair", ACCEPTED, 30, Some(b"/CSA cs")),
         Case::new(
             "inh_B3",
             t,
@@ -3665,7 +3666,7 @@ pub fn inherited() -> Vec<Case> {
         .spots(&[SPOT_B])
         .sections(IN_W)
         .stream(30, CELL_FILL)
-        .note("pdf.gs_accepted", CALLER_RES, 30, Some(b"/CSA cs")),
+        .note("pdf.gs_repair", CALLER_RES, 30, Some(b"/CSA cs")),
         Case::new(
             "inh_B5",
             t,
@@ -3689,7 +3690,7 @@ pub fn inherited() -> Vec<Case> {
         .spots(&[SPOT_A])
         .sections(IN_W)
         .stream(30, b"/CSA cs 1 scn 0 0 800 800 re f")
-        .note("pdf.gs_accepted", ACCEPTED, 30, Some(b"/CSA cs")),
+        .note("pdf.gs_repair", ACCEPTED, 30, Some(b"/CSA cs")),
         Case::new(
             "inh_B6",
             t,
@@ -3726,7 +3727,7 @@ pub fn inherited() -> Vec<Case> {
         .spots(&[SPOT_B])
         .sections(IN_W)
         .stream(30, CELL_FILL)
-        .note("pdf.gs_accepted", CALLER_RES, 30, Some(b"/CSA cs")),
+        .note("pdf.gs_repair", CALLER_RES, 30, Some(b"/CSA cs")),
         Case::new(
             "inh_B7b",
             t,
@@ -3739,7 +3740,7 @@ pub fn inherited() -> Vec<Case> {
         .spots(&[SPOT_A])
         .sections(IN_W)
         .stream(30, CELL_FILL)
-        .note("pdf.gs_accepted", ACCEPTED, 30, Some(b"/CSA cs")),
+        .note("pdf.gs_repair", ACCEPTED, 30, Some(b"/CSA cs")),
         // ---- a pattern cell
         Case::new("inh_P2a", t, scn_fs(empty_cell(), false, pa()), Two)
             .spots(&[SPOT_A])
@@ -3966,13 +3967,13 @@ pub fn inherited() -> Vec<Case> {
             .spots(&[SPOT_A, SPOT_B])
             .sections(IN_W)
             .stream(30, FILL)
-            .note("pdf.gs_accepted", ACCEPTED, 30, Some(b"/CSA cs")),
+            .note("pdf.gs_repair", ACCEPTED, 30, Some(b"/CSA cs")),
         Case::new("inh_N1", t, two_callers(b"/F Do /G Do", Vec::new()), G)
             .spots(&[SPOT_B])
             .sections(IN_W)
             .stream(30, FILL)
             .note("pdf.gs_repair", "not found", 30, Some(b"/CSA cs"))
-            .note("pdf.gs_accepted", ACCEPTED, 30, Some(b"/CSA cs")),
+            .note("pdf.gs_repair", ACCEPTED, 30, Some(b"/CSA cs")),
         Case::new(
             "inh_Z1",
             t,
@@ -4002,7 +4003,7 @@ pub fn inherited() -> Vec<Case> {
         .spots(&[SPOT_A, SPOT_B])
         .sections(IN_W)
         .stream(30, FILL)
-        .note("pdf.gs_accepted", ACCEPTED, 30, Some(b"/CSA cs")),
+        .note("pdf.gs_repair", ACCEPTED, 30, Some(b"/CSA cs")),
         Case::new(
             "inh_T8",
             t,

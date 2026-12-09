@@ -217,7 +217,9 @@ pub fn info_with(
     for warning in &read.warnings {
         notes.add(None, warning.code, &warning.text);
     }
-    let interpreter = read.value;
+    let mut interpreter = read.value;
+    // The page report agrees with the render: the gs reading of what gs draws (brief S1-102, D4).
+    interpreter.set_gs_reading(true);
     let intents = doc.output_intents()?;
     for warning in &intents.warnings {
         notes.add(None, warning.code, &warning.text);
@@ -274,13 +276,15 @@ pub fn inks_with(
     limits: &Limits,
     equivalent: Option<Equivalent>,
 ) -> Result<InkList, Error> {
-    let read = Interpreter::new(
+    let mut read = Interpreter::new(
         doc,
         Options {
             limits: limits.content,
             ..Options::default()
         },
     )?;
+    // The gs reading of what gs draws (brief S1-102, D4).
+    read.value.set_gs_reading(true);
     let mut notes = notes::Notes::default();
     let lists = pages::collect(doc, &read.value, limits, &mut notes, equivalent);
     Ok(InkList {

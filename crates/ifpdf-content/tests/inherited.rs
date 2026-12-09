@@ -386,7 +386,7 @@ fn deep_chain_with_a_million_finds() {
             outcome.spent.operators
         );
         assert!(
-            has(&outcome, "pdf.gs_accepted", "taken from the calling stream"),
+            has(&outcome, "pdf.gs_repair", "taken from the calling stream"),
             "{label}"
         );
         assert!(time < Duration::from_secs(2), "{label}: {time:?}");

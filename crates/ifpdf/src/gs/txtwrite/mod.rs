@@ -85,7 +85,7 @@ fn pages(
             options.page_box = page_box(&source.keys, doc, number, plan, &label)?;
             let geometry = ifpdf_render::geometry(&page, &options)
                 .map_err(|e| CliError::new(e.code(), format!("{label}: {e}")))?;
-            let read = Interpreter::new(
+            let mut read = Interpreter::new(
                 doc,
                 Options {
                     annotations: false,
@@ -94,6 +94,8 @@ fn pages(
                 },
             )
             .map_err(model)?;
+            // The gs reading of what gs draws (brief S1-102, D4).
+            read.value.set_gs_reading(true);
             let fonts = ifpdf_font::Fonts::new(doc, &library, &font_limits)
                 .map_err(|e| CliError::new("pdf.limit", format!("{label}: {e}")))?;
             let mut sink =

@@ -94,7 +94,7 @@ fn ccitt_kinds() {
     )
     .unwrap();
     assert!(
-        got.notes.drawn.iter().any(|r| r.contains("E1")),
+        got.notes.drawn.iter().any(|r| r.text.contains("E1")),
         "{:?}",
         got.notes
     );
@@ -307,7 +307,7 @@ fn short_and_long_data() {
     let data: Vec<u8> = (0..16u8).map(|i| 16 * i).collect();
     let got = xobject(dict, &data[..10]).unwrap();
     assert_eq!(got.rows, vec![data[..4].to_vec(), data[4..8].to_vec()]);
-    assert!(got.notes.drawn.iter().any(|r| r.contains("E1")));
+    assert!(got.notes.drawn.iter().any(|r| r.text.contains("E1")));
     let mut long = data.clone();
     long.extend_from_slice(&[0; 30]);
     let got = xobject(dict, &long).unwrap();
@@ -1003,6 +1003,9 @@ fn s196_bytes_before_endstream() {
             .any(|t| t.contains("(E1)") && t.contains("W·H"))
     };
     let taken = |notes: &[String]| notes.iter().any(|t| t.contains("before endstream taken"));
+    let texts = |notes: &[ifpdf_image::DrawnNote]| -> Vec<String> {
+        notes.iter().map(|note| note.text.clone()).collect()
+    };
     for (short, gap, last) in [
         (1, &b"\n"[..], &b"\x0a"[..]),
         (2, b"\r\n", b"\x0d\x0a"),
@@ -1015,7 +1018,7 @@ fn s196_bytes_before_endstream() {
         assert_eq!(all[..72 - short], raw[..72 - short], "{name}");
         assert_eq!(&all[72 - short..], last, "{name}");
         assert!(
-            taken(&got.notes.drawn) && !e1(&got.notes.drawn),
+            taken(&texts(&got.notes.drawn)) && !e1(&texts(&got.notes.drawn)),
             "{name}: {:?}",
             got.notes
         );
@@ -1029,7 +1032,7 @@ fn s196_bytes_before_endstream() {
     let got = short_before_endstream(2, b"\n");
     assert_eq!(got.rows.len(), 5);
     assert!(
-        taken(&got.notes.drawn) && e1(&got.notes.drawn),
+        taken(&texts(&got.notes.drawn)) && e1(&texts(&got.notes.drawn)),
         "{:?}",
         got.notes
     );

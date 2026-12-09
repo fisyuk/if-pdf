@@ -19,7 +19,7 @@ impl<'d> Composes<'d> {
     /// The interpreter with `ifpdf_content::Options { annotations, ..Default::default() }`;
     /// an error of `doc.layers()` is an error of `new`.
     pub fn new(doc: &'d Document, annotations: bool) -> Result<Composes<'d>, Error> {
-        let interpreter = Interpreter::new(
+        let mut interpreter = Interpreter::new(
             doc,
             ifpdf_content::Options {
                 annotations,
@@ -27,6 +27,8 @@ impl<'d> Composes<'d> {
             },
         )?
         .value;
+        // The page is drawn: the gs reading of what gs draws (brief S1-102, D4).
+        interpreter.set_gs_reading(true);
         Ok(Composes {
             doc,
             interpreter,

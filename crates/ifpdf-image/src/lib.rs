@@ -86,14 +86,20 @@ pub enum Error {
     Repair(String),
     /// R7+: not measured or not repeated.
     NotReady(String),
-    /// G drawn (DECISIONS 2026-12-09, "S1-96, R2"): a kind gs repairs silently, measured on
-    /// synthetics: gs does not draw the image and the page is drawn without it, by default, with
-    /// the warning `pdf.gs_repair`. `text` is the warning text; `was` is the error of the kind
-    /// before the decision ([`Error::Repair`] for DCT data with the PNG signature,
-    /// [`Error::NotReady`] for a filter gs does not draw). Only the own data of an image XObject
-    /// is drawn so; for a `/Mask`, an `/SMask` or an inline image the caller takes `was`
-    /// ([`Error::undrawn`]).
-    Drawn { text: String, was: Box<Error> },
+    /// G drawn (DECISIONS 2026-12-09, "S1-96, R2" and "gs repairs, general rule"): a kind gs
+    /// repairs, measured on synthetics: gs does not draw the image and the page is drawn without
+    /// it, by default, with the warning `pdf.gs_repair`. `text` is the warning text; `was` is the
+    /// error of the kind before the decision ([`Error::Repair`] for DCT data without SOI or
+    /// without an image, [`Error::NotReady`] for a filter gs does not draw), which a caller that
+    /// does not draw the kind takes ([`Error::undrawn`]). `own_only`: drawn only for the own data
+    /// of an image XObject (DCT data with SOI and no image, brief S1-102, K9); for a `/Mask` or an
+    /// `/SMask` the caller takes `was`. Otherwise drawn on every path: the own data, an
+    /// `/ImageMask` image, a `/Mask`, an `/SMask`, an inline image (K7, K8).
+    Drawn {
+        text: String,
+        was: Box<Error>,
+        own_only: bool,
+    },
 }
 
 impl Error {
@@ -139,11 +145,13 @@ pub(crate) fn repair(kind: impl Into<String>) -> Error {
     Error::Repair(kind.into())
 }
 
-/// G drawn with the warning text and the error of the kind before the decision.
-pub(crate) fn drawn(text: impl Into<String>, was: Error) -> Error {
+/// G drawn with the warning text and the error of the kind before the decision; `own_only` as in
+/// [`Error::Drawn`].
+pub(crate) fn drawn(text: impl Into<String>, was: Error, own_only: bool) -> Error {
     Error::Drawn {
         text: text.into(),
         was: Box::new(was),
+        own_only,
     }
 }
 
@@ -162,10 +170,23 @@ pub struct Notes {
     pub not_ready: Vec<String>,
     /// By the standard, where gs differs: a known discrepancy (`pdf.by_standard`).
     pub standard: Vec<String>,
-    /// G drawn (brief S1-96 P2): the texts of kinds gs draws the same way, measured on synthetics;
-    /// the rows are delivered as gs draws them and the image is drawn without a refusal (the
-    /// warning `pdf.gs_repair`). A reader that does not draw as gs calls [`Notes::undrawn`] first.
-    pub drawn: Vec<String>,
+    /// G drawn, as gs draws it: the rows are delivered as gs draws them and the image is drawn
+    /// without a refusal (the warning `pdf.gs_repair`). Two sorts, by [`DrawnNote::was`]: a kind
+    /// measured on synthetics that stands alone (brief S1-96 P2, `was` is `None`; a reader that
+    /// does not draw as gs calls [`Notes::undrawn`] first), and DCT data without EOI drawn whole
+    /// (DECISIONS 2026-12-09, "gs repairs, general rule"; brief S1-102, K10; `was` is the entry of
+    /// `not_ready` it stands for, which stays there for a caller that does not draw the kind).
+    pub drawn: Vec<DrawnNote>,
+}
+
+/// A kind of [`Notes::drawn`]: `text` is the `pdf.gs_repair` text. `was`: `None` for a kind of
+/// every image route that stands alone (brief S1-96 P2); `Some` the entry of [`Notes::not_ready`]
+/// the kind stands for (brief S1-102, K10), only for the own data of an image XObject; a caller
+/// that draws it so drops `was`.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct DrawnNote {
+    pub text: String,
+    pub was: Option<String>,
 }
 
 impl Notes {
@@ -181,14 +202,28 @@ impl Notes {
     pub(crate) fn by_standard(&mut self, text: impl Into<String>) {
         push_once(&mut self.standard, text.into());
     }
+    /// A kind drawn as gs draws it that stands alone (brief S1-96 P2).
     pub(crate) fn drawn(&mut self, text: impl Into<String>) {
-        push_once(&mut self.drawn, text.into());
+        self.drawn_note(DrawnNote {
+            text: text.into(),
+            was: None,
+        });
     }
-    /// The notes before the S1-96 P2 decision: `drawn` moved into `repairs` (the counterpart of
-    /// [`Error::undrawn`]), so a short image stays damaged for a reader that does not draw as gs.
+    pub(crate) fn drawn_note(&mut self, note: DrawnNote) {
+        if !self.drawn.contains(&note) {
+            self.drawn.push(note);
+        }
+    }
+    /// The notes before the S1-96 P2 decision: the kinds of `drawn` that stand alone moved into
+    /// `repairs` (the counterpart of [`Error::undrawn`]), so a short image stays damaged for a
+    /// reader that does not draw as gs. A kind that stands for a `not_ready` entry (S1-102, K10)
+    /// stays: its entry is still in `not_ready`.
     pub fn undrawn(mut self) -> Notes {
-        for text in std::mem::take(&mut self.drawn) {
-            self.repair(text);
+        for note in std::mem::take(&mut self.drawn) {
+            match note.was {
+                None => self.repair(note.text),
+                Some(_) => self.drawn_note(note),
+            }
         }
         self
     }
@@ -205,8 +240,8 @@ impl Notes {
         for text in other.standard {
             self.by_standard(text);
         }
-        for text in other.drawn {
-            self.drawn(text);
+        for note in other.drawn {
+            self.drawn_note(note);
         }
     }
 }

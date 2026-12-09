@@ -621,10 +621,14 @@ fn show(run: &mut Run<'_, '_>, name: &[u8], operands: Vec<Object>, at: At) -> Re
     };
     if frame.state.text.size == 0.0 || frame.state.text.scale == 0.0 {
         let text = format!("{} with font size 0 or Tz 0: skipped", quoted(name));
-        // Drawn for `Tj` with a Type 3 font only (S1-96, R2: measure `s196_repair_kinds`,
-        // `tj_size0_tc`, `tz0`); `TJ`, `'` and `"`, and other font types (measure
-        // `s196_corpus_boxes`), are not measured and stay a refusal.
-        if name == b"Tj" && font.type3.is_some() {
+        // K2: drawn for every show operator with a font of `/Subtype` `/Type1`, `/TrueType` or
+        // `/Type3` (DECISIONS 2026-12-09, "gs repairs, general rule"; measure `s1102_kinds`,
+        // `txt_*`; S1-96 `tj_size0_tc`, `tz0`); a `/Type0` font (`txt_tj0_cid`: the substitute
+        // fonts differ) and `/MMType1` are not measured and stay a refusal.
+        if matches!(
+            font.kind,
+            FontKind::Type1 | FontKind::TrueType | FontKind::Type3
+        ) {
             run.drawn_repair(text, at.from);
         } else {
             run.repair(text, at.from);

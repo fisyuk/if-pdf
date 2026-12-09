@@ -11,10 +11,11 @@
 //! `pdf.content`; A is as the standard, `pdf.content`; G is `pdf.gs_repair` in
 //! [`Outcome::repairs`], the operator is skipped; P is `pdf.gs_limit`, by the standard; C is a
 //! valid input where gs contradicts the standard: by the standard, [`BY_STANDARD`]
-//! (`pdf.by_standard`; Ilya's decision of 2026-11-29 'the standard outranks gs'). Gp is a
-//! gs repair accepted by Ilya's decision by kind (decision 2026-11-28: a name that is not in the
-//! form resources is taken from the calling streams): as gs, `pdf.gs_accepted` in
-//! [`Outcome::warnings`], the page does not refuse. A page refusal (`Err`) is only object-reading
+//! (`pdf.by_standard`; Ilya's decision of 2026-11-29 'the standard outranks gs'). A gs repair kind
+//! measured on synthetics is drawn as gs draws it (DECISIONS 2026-12-09, "gs repairs, general
+//! rule"): `pdf.gs_repair` in [`Outcome::repairs`], its text in [`Outcome::drawn`], the page does
+//! not refuse; among them a name that is not in the form resources, taken from the calling streams
+//! (decision 2026-11-28; [`caller_resources`]). A page refusal (`Err`) is only object-reading
 //! errors, decompression errors and the [`Limits`] limits.
 #![deny(unsafe_code)]
 #![cfg_attr(
@@ -226,8 +227,7 @@ pub struct Inks {
 #[derive(Clone, Debug, Default)]
 pub struct Outcome {
     /// `pdf.content`, `pdf.gs_reading`, `pdf.gs_limit`, `pdf.oc` and the warnings of the objects
-    /// read, without repeats, in order of appearance. Class Gp is `pdf.gs_accepted`: a gs repair
-    /// accepted by Ilya's decision (decision 2026-11-28), the page does not refuse.
+    /// read, without repeats, in order of appearance.
     pub warnings: Vec<Warning>,
     /// Only `pdf.gs_repair`.
     pub repairs: Vec<Warning>,
@@ -282,6 +282,16 @@ pub struct Outcome {
     pub inks: Inks,
 }
 
+/// Whether `warning` is one of the two notes of a name taken from the resources of the calling
+/// stream (decision 2026-11-28; DECISIONS 2026-12-09, "One warning code for gs repairs"; brief
+/// S1-102, K15): a nested stream without `/Resources` that takes the caller's, and a name missing
+/// from a form's resources found in a calling stream. A drawn `pdf.gs_repair`; the search that went
+/// below the frame of a cell, glyph or mask is not one of them. The rule changes what no program
+/// accepts, so a converter that refuses a repair inside a text object may let these pass.
+pub fn caller_resources(warning: &Warning) -> bool {
+    warning.code == "pdf.gs_repair" && warning.text.contains(ops::search::CALLER)
+}
+
 /// The document interpreter. Page runs are independent; `Send + Sync`.
 #[derive(Debug)]
 pub struct Interpreter<'d> {
@@ -294,6 +304,8 @@ pub struct Interpreter<'d> {
     /// The gs rule for a form without its own `/Resources` (part Ts6 of S1-50): the dictionary of
     /// the calling stream instead of the page.
     pub(crate) form_resources_gs: bool,
+    /// The gs reading of what gs draws ([`Interpreter::set_gs_reading`]).
+    pub(crate) gs_reading: bool,
     /// Forced painting rules ([`Interpreter::set_force`]); the default changes nothing.
     pub(crate) force: Force,
 }
@@ -317,6 +329,7 @@ impl<'d> Interpreter<'d> {
                 options,
                 gs_mode: false,
                 form_resources_gs: false,
+                gs_reading: false,
                 force: Force::default(),
             },
             warnings,
@@ -334,12 +347,26 @@ impl<'d> Interpreter<'d> {
 
     /// The gs rule for a form without its own `/Resources` is only for comparison with the
     /// reference (the test stand, tests; part Ts6 of S1-50): the form takes the dictionary of the
-    /// calling stream (as gs, measurement S1-22), a find at a caller with resources is
-    /// `pdf.gs_accepted`; the count [`Outcome::form_resources_differs`] is 0. By default the
+    /// calling stream (as gs, measurement S1-22), a find at a caller with resources is a drawn
+    /// `pdf.gs_repair` ([`caller_resources`]); the count [`Outcome::form_resources_differs`] is 0.
+    /// By default the
     /// standard applies: the page dictionary (ISO 32000-2 §7.8.3).
     #[doc(hidden)]
     pub fn set_form_resources_gs(&mut self, on: bool) {
         self.form_resources_gs = on;
+    }
+
+    /// The gs reading of the content kinds that gs draws and the standard does not define
+    /// (DECISIONS 2026-12-09, "gs repairs, general rule"; brief S1-102, D4), off by default: a
+    /// number in exponent form in content is read as its value (K5), and a form XObject whose
+    /// first filter is `/XXXDecode`, `/BCPDecode`, `/TBCPDecode`, `/ReusableStreamDecode`,
+    /// `/PixelDifferenceDecode` or `/NullEncode` is skipped (K6), each with a `pdf.gs_repair` note
+    /// in [`Outcome::repairs`] whose text is in [`Outcome::drawn`]. Off, the operand is not parsed
+    /// (a refusing `pdf.gs_repair`) and the form fails the page (`pdf.unsupported`), as before.
+    /// The renderer, `info` and the gs command-line devices that draw or read the page set it;
+    /// editing, conversion and checks keep the default.
+    pub fn set_gs_reading(&mut self, on: bool) {
+        self.gs_reading = on;
     }
 
     /// Forced painting rules of every later run of this interpreter: explicit printer's

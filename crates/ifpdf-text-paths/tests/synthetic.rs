@@ -695,6 +695,79 @@ fn repair_after_mask_with_text_is_refused() {
     assert_eq!(saved(&doc), before);
 }
 
+/// T8 (brief S1-102, D3, the coordinator's ruling on Q1): a page calls a form `/X1` with its own
+/// `/Resources` (`resources`) and `content`; `/F1` is in the page resources.
+fn form_page(resources: ifpdf_model::Dict, content: &[u8]) -> Document {
+    let mut doc = only("cases.pdf", "fill");
+    let page = doc.page(1).unwrap().unwrap().id().unwrap();
+    let res = {
+        let p = dict(&doc, page);
+        let Some(Object::Dict(res)) = p.get(b"Resources") else {
+            panic!()
+        };
+        res.clone()
+    };
+    let form = doc
+        .batch(|b| {
+            let mut d = ifpdf_model::Dict::default();
+            d.insert(Name::new("Type"), name("XObject"));
+            d.insert(Name::new("Subtype"), name("Form"));
+            d.insert(
+                Name::new("BBox"),
+                Object::Array([0, 0, 200, 200].map(Object::Int).to_vec()),
+            );
+            d.insert(Name::new("Resources"), Object::Dict(resources));
+            b.add(Put::Stream {
+                dict: d,
+                data: StreamData::Plain(ifpdf_model::Bytes::from(content.to_vec())),
+            })
+        })
+        .unwrap();
+    edit(&mut doc, page, |p| {
+        let mut res = res.clone();
+        let mut x = ifpdf_model::Dict::default();
+        x.insert(Name::new("X1"), Object::Ref(form));
+        res.insert(Name::new("XObject"), Object::Dict(x));
+        p.insert(Name::new("Resources"), Object::Dict(res));
+    });
+    set_content(&mut doc, b"/X1 Do");
+    doc
+}
+
+/// T8 (brief S1-102, D3): (a) `/F1` missing from a form's own resources inside `BT…ET` is taken
+/// from the calling stream, as gs does (K15): the page converts. (b) With `/F1` in the form's
+/// resources and a drawn kind inside `BT…ET` (`/Nope gs` with the form's `/ExtGState` present,
+/// K4): refused with `codes::REPAIR`. (a) catches the K15 notes refused after their move into
+/// `Outcome::repairs`; (b) an exception keyed on `Outcome::drawn` or on the code, which would let
+/// the drawn kinds inside a text object convert.
+#[test]
+fn caller_resources_inside_text_object_converts() {
+    let mut empty = ifpdf_model::Dict::default();
+    empty.insert(
+        Name::new("ExtGState"),
+        Object::Dict(ifpdf_model::Dict::default()),
+    );
+    let mut doc = form_page(empty.clone(), b"BT /F1 24 Tf 10 100 Td (A) Tj ET");
+    run(&mut doc, &plan(), &Limits::default()).expect("K15 inside BT…ET converts");
+    let mut own = empty;
+    let font = {
+        let probe = form_page(ifpdf_model::Dict::default(), b"");
+        let page = probe.page(1).unwrap().unwrap().id().unwrap();
+        let p = dict(&probe, page);
+        let Some(Object::Dict(res)) = p.get(b"Resources") else {
+            panic!()
+        };
+        res.get(b"Font").cloned().expect("/Font of the page")
+    };
+    own.insert(Name::new("Font"), font);
+    let mut doc = form_page(own, b"BT /F1 24 Tf 10 100 Td /Nope gs (A) Tj ET");
+    let before = saved(&doc);
+    let e = run(&mut doc, &plan(), &Limits::default()).unwrap_err();
+    assert_eq!(e.code, codes::REPAIR, "{e}");
+    assert!(e.text.contains("/Nope"), "{e}");
+    assert_eq!(saved(&doc), before);
+}
+
 /// Invisible text of an unembedded font is removed both without the `unembedded` choice and without
 /// a substitution warning: mode 3 is decided before the embedding check.
 #[test]

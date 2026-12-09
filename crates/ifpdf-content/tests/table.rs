@@ -23,6 +23,9 @@ const W: Sections = Sections {
     errors: false,
 };
 
+/// The mark of the two notes of class Gp (brief S1-102, K15).
+const K15: &str = "it warns that the stream inherited a resource; DECISIONS 2026-12-09";
+
 /// The first position of `needle` in `hay`.
 fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
     hay.windows(needle.len())
@@ -162,17 +165,23 @@ fn check(case: &Case, run: &Outcome, inks: &Outcome) -> Vec<String> {
             .chain(&run.repairs)
             .any(|warning| warning.code == code)
     };
-    let accepted = has("pdf.gs_accepted");
+    // Gp (brief S1-102, K15): a drawn `pdf.gs_repair` with the text of a name taken from the
+    // calling stream, its text in `drawn`; any other entry of `repairs` is another kind.
+    let gp = |warning: &&ifpdf_model::Warning| {
+        warning.code == "pdf.gs_repair"
+            && warning.text.contains(K15)
+            && run.drawn.contains(&warning.text)
+    };
+    let accepted = run.repairs.iter().any(|warning| gp(&warning));
+    let other = run.repairs.iter().any(|warning| !gp(&warning));
     let ok = match case.class {
-        Class::One => {
-            !has("pdf.content") && !has("pdf.gs_reading") && !accepted && run.repairs.is_empty()
-        }
-        Class::OneNe => has("pdf.gs_reading") && run.repairs.is_empty(),
-        Class::Two | Class::A => has("pdf.content") && !accepted && run.repairs.is_empty(),
-        Class::G => !run.repairs.is_empty(),
-        Class::P => has("pdf.gs_limit") && run.repairs.is_empty(),
-        Class::Accepted => accepted && run.repairs.is_empty(),
-        Class::Std => has("pdf.by_standard") && run.repairs.is_empty(),
+        Class::One => !has("pdf.content") && !has("pdf.gs_reading") && !accepted && !other,
+        Class::OneNe => has("pdf.gs_reading") && !other,
+        Class::Two | Class::A => has("pdf.content") && !accepted && !other,
+        Class::G => other,
+        Class::P => has("pdf.gs_limit") && !other,
+        Class::Accepted => accepted && !other,
+        Class::Std => has("pdf.by_standard") && !other,
     };
     if !ok {
         problems.push(format!(
