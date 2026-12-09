@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>ifPDF Engine</title>
+<meta name="description" content="ifPDF Engine (ifpdf) is an open prepress engine for PDF, written in Rust.">
+<meta name="theme-color" content="#F2F1EE" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#29203F" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="favicon.ico" sizes="32x32">
+<link rel="icon" href="brand/favicon/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="brand/github/avatar-square.png">
+<link rel="canonical" href="https://ifpdf.app/">
+<meta property="og:title" content="ifPDF Engine">
+<meta property="og:description" content="ifPDF Engine (ifpdf) is an open prepress engine for PDF, written in Rust.">
+<meta property="og:url" content="https://ifpdf.app/">
+<meta property="og:image" content="https://ifpdf.app/brand/social/social-preview.png">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta property="og:image:alt" content="The ifPDF logo">
+<style>
+body {
+  margin: 0;
+  background: #F2F1EE;
+  color: #372557;
+  font-family: system-ui, sans-serif;
+  line-height: 1.5;
+}
+.wrap {
+  max-width: 46rem;
+  margin: 0 auto;
+  padding: 0 1.25rem;
+}
+header.wrap { padding-top: 2rem; }
+footer.wrap { padding-bottom: 2.5rem; }
+img { max-width: 100%; height: auto; }
+h1, h2 { color: #2B2045; line-height: 1.2; }
+h1 { font-size: 2rem; margin: 1.5rem 0 0.75rem; }
+h2 { font-size: 1.35rem; margin: 2.25rem 0 0.75rem; }
+h2::before {
+  content: "";
+  display: inline-block;
+  width: 0.45em;
+  height: 0.45em;
+  margin-right: 0.5em;
+  vertical-align: 0.1em;
+  background: #779A24;
+}
+a { color: inherit; text-decoration: underline; }
+a:focus-visible, .scroll:focus-visible {
+  outline: 3px solid currentColor;
+  outline-offset: 2px;
+}
+code, pre { font-family: ui-monospace, monospace; font-size: 0.92em; }
+pre {
+  overflow-x: auto;
+  padding: 0.6rem 0.8rem;
+  border: 1px solid;
+  border-color: color-mix(in srgb, currentColor 30%, transparent);
+}
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; }
+th, td {
+  text-align: left;
+  vertical-align: top;
+  padding: 0.4rem 1rem 0.4rem 0;
+  border-bottom: 1px solid;
+  border-color: color-mix(in srgb, currentColor 30%, transparent);
+}
+th, td { white-space: nowrap; }
+footer {
+  margin-top: 3rem;
+  font-size: 0.9rem;
+}
+@media (prefers-color-scheme: dark) {
+  body { background: #29203F; color: #EEE3FF; }
+  h1, h2 { color: #FFFFFF; }
+  h2::before { background: #CFFA79; }
+  a { color: #CFFA79; }
+}
+</style>
+</head>
+<body>
+<header class="wrap">
+<picture>
+<source media="(prefers-color-scheme: dark)" srcset="brand/lockup/lockup-dark.svg">
+<img src="brand/lockup/lockup.svg" alt="ifPDF" width="270" height="74">
+</picture>
+</header>
+<main class="wrap">
+<h1>ifPDF Engine</h1>
+<p>ifPDF Engine (<code>ifpdf</code>) is an open prepress engine for PDF, written in Rust. It is
+made for prepress work, and for developers who build print automation systems around PDF: it
+works on native PDF, with no intermediate format, and changes only what it is asked to
+change.</p>
+
+<h2 id="what-it-does">What it does</h2>
+<ul>
+<li><strong>Read:</strong> parser, document model, content interpreter, colour, fonts and
+images (ISO 32000-2).</li>
+<li><strong>Render:</strong> pages to separations, one plate per ink, and composite
+previews.</li>
+<li><strong>Inspect:</strong> file information without rendering: pages and boxes, inks,
+colour spaces, fonts, PDF/X facts.</li>
+<li><strong>Write and edit:</strong> writing, page and content editing, moving objects
+between documents, creating PDF; inks are first-class objects.</li>
+<li><strong>Command line:</strong> <code>ifpdf</code> has a subcommand of its own,
+<code>info</code>, and a command line compatible with the Ghostscript command line for PDF
+work, within what the engine does.</li>
+</ul>
+<p>In detail: <a href="https://github.com/fisyuk/if-pdf/blob/v0.2.0/docs/guide/features.md">what
+the engine does</a>.</p>
+
+<h2 id="download">Download</h2>
+<p>Version 0.2.0. Early development, version 0.x: while the major version is 0, the
+command line and the API may change in any version.</p>
+<div class="scroll" role="region" aria-label="Release archives" tabindex="0">
+<table>
+<thead>
+<tr><th scope="col">Archive</th><th scope="col">System</th></tr>
+</thead>
+<tbody>
+<tr><td><a href="https://github.com/fisyuk/if-pdf/releases/download/v0.2.0/if-pdf-0.2.0-aarch64-apple-darwin.tar.gz"><code>if-pdf-0.2.0-aarch64-apple-darwin.tar.gz</code></a></td><td>macOS 11 or later, Apple silicon</td></tr>
+<tr><td><a href="https://github.com/fisyuk/if-pdf/releases/download/v0.2.0/if-pdf-0.2.0-x86_64-apple-darwin.tar.gz"><code>if-pdf-0.2.0-x86_64-apple-darwin.tar.gz</code></a></td><td>macOS 10.12 or later, Intel</td></tr>
+<tr><td><a href="https://github.com/fisyuk/if-pdf/releases/download/v0.2.0/if-pdf-0.2.0-x86_64-unknown-linux-gnu.tar.gz"><code>if-pdf-0.2.0-x86_64-unknown-linux-gnu.tar.gz</code></a></td><td>Linux x86_64 with glibc 2.17 or later</td></tr>
+<tr><td><a href="https://github.com/fisyuk/if-pdf/releases/download/v0.2.0/if-pdf-0.2.0-x86_64-pc-windows-msvc.zip"><code>if-pdf-0.2.0-x86_64-pc-windows-msvc.zip</code></a></td><td>Windows 10 or later, x86_64</td></tr>
+</tbody>
+</table>
+</div>
+<p>Check the download in the folder where it lies next to
+<a href="https://github.com/fisyuk/if-pdf/releases/download/v0.2.0/SHA256SUMS"><code>SHA256SUMS</code></a>:</p>
+<pre><code>shasum -a 256 -c SHA256SUMS --ignore-missing</code></pre>
+<p>The programs are not signed; the
+<a href="https://github.com/fisyuk/if-pdf/blob/v0.2.0/README.md#install">install notes</a>
+say how to run them on macOS and what Windows does.</p>
+<p>Building from source: see
+<a href="https://github.com/fisyuk/if-pdf/blob/v0.2.0/README.md#from-source">From source</a>
+in the README.</p>
+<p><a href="https://github.com/fisyuk/if-pdf/releases/tag/v0.2.0">Release notes of version
+0.2.0</a> &middot; <a href="https://github.com/fisyuk/if-pdf/releases">All releases</a></p>
+
+<h2 id="documentation">Documentation</h2>
+<ul>
+<li><a href="https://github.com/fisyuk/if-pdf/blob/v0.2.0/docs/guide/README.md">The
+guide</a>: the command line, output files and determinism, diagnostic codes, limits and
+protection, using the engine as a library.</li>
+<li><a href="https://github.com/fisyuk/if-pdf/blob/v0.2.0/docs/guide/compatibility.md">Ghostscript
+compatibility</a>: what is checked against Ghostscript and where the engine differs.</li>
+<li><a href="https://github.com/fisyuk/if-pdf/blob/v0.2.0/CHANGELOG.md">Changelog</a>:
+changes between versions.</li>
+</ul>
+
+<h2 id="license">License</h2>
+<p>Apache License 2.0; see
+<a href="https://github.com/fisyuk/if-pdf/blob/v0.2.0/LICENSE"><code>LICENSE</code></a> and
+<a href="https://github.com/fisyuk/if-pdf/blob/v0.2.0/NOTICE"><code>NOTICE</code></a>.
+Bundled third-party code and the Rust crates built into the program keep their own licenses:
+see <a href="https://github.com/fisyuk/if-pdf/blob/v0.2.0/THIRD-PARTY-LICENSES.md"><code>THIRD-PARTY-LICENSES.md</code></a>.</p>
+</main>
+<footer class="wrap">
+<p><a href="https://github.com/fisyuk/if-pdf">github.com/fisyuk/if-pdf</a></p>
+<p>Ghostscript is a trademark of Artifex Software, Inc.; ifPDF Engine is not affiliated with Artifex.</p>
+<p>The logo files in <code>docs/brand/</code> are not under the Apache License 2.0: they are © 2026 Fisyuk Ilya, all rights reserved, and may be used unchanged to refer to ifPDF.</p>
+</footer>
+</body>
+</html>
