@@ -187,3 +187,51 @@ fn compact_save_numbers_skip_referenced_ones() {
     let output = File::open(saved.bytes.clone(), &Limits::default()).unwrap();
     assert!(output.get(ObjId::new(9, 0)).unwrap().is_none());
 }
+
+/// Brief S1-107, T4: the full save of a file whose `/ObjStm` lost compressed objects where its
+/// FlateDecode data breaks (opened with `gs()`). (a) A written object refers to a lost one: the R8
+/// refusal. (b) Only unreferenced ones are lost: the kept ones are written with equal values, the
+/// lost numbers are free, and the output opens with `off()` without warnings.
+#[test]
+fn broken_object_stream_saves_kept_members_and_refuses_a_reference_to_a_lost_one() {
+    use crate::repair::Repair;
+    use crate::testing::broken::cases::{BROKEN_MEMBERS, objstm_broken, objstm_upto, os_brk_mid};
+    let open = |bytes: Vec<u8>, repair: Repair| {
+        File::open_with(Bytes::from(bytes), &Limits::default(), repair).unwrap()
+    };
+    // (a) Page 4 refers to 9, which is beyond the break.
+    let members = [BROKEN_MEMBERS[1], BROKEN_MEMBERS[0]];
+    let keep = objstm_upto(&members, 0) + 1;
+    let file = open(objstm_broken(&members, keep, true), Repair::gs());
+    let error = Store::from_file(file)
+        .save(&SaveOptions::default())
+        .unwrap_err();
+    assert!(
+        error.message.contains("reference to object 9 0")
+            && error.message.contains("not in use in the input")
+            && error.message.contains("from object 4"),
+        "{error}"
+    );
+    // (b) 11 and 12 are beyond the break and nothing refers to them.
+    let input = open(os_brk_mid(), Repair::gs());
+    let kept = [9, 10].map(|number| {
+        let parsed = input.get(ObjId::new(number, 0)).unwrap().unwrap();
+        parsed.body.clone()
+    });
+    let saved = Store::from_file(input)
+        .save(&SaveOptions::default())
+        .unwrap();
+    let output = open(saved.bytes.to_vec(), Repair::off());
+    assert!(output.warnings().is_empty(), "{:?}", output.warnings());
+    for (number, body) in [9, 10].into_iter().zip(kept) {
+        let read = output.get(ObjId::new(number, 0)).unwrap().unwrap();
+        assert_eq!(read.body, body, "{number}");
+    }
+    for number in [11, 12] {
+        assert!(output.get(ObjId::new(number, 0)).unwrap().is_none());
+        assert!(matches!(
+            output.index().entries.get(&number),
+            None | Some(crate::Entry::Free { .. })
+        ));
+    }
+}

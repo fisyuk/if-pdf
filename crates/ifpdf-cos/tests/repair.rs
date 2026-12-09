@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use ifpdf_cos::testing::compare::roundtrip;
 use ifpdf_cos::{
-    Body, Bytes, Error, ErrorKind, File, Limits, ObjId, Repair, RepairKind, SaveOptions,
+    Body, Bytes, Entry, Error, ErrorKind, File, Limits, ObjId, Repair, RepairKind, SaveOptions,
 };
 
 /// A classic PDF: `prefix`, `%PDF-1.7`, the bodies `objects` (number, body) in order, the table by
@@ -1379,10 +1379,11 @@ fn exponent_numbers_are_read_and_written_as_source_bytes() {
 /// Brief S1-95, U6: `Objstm` and the `Xref` cause. (a) A readable xref stream, the `/ObjStm` 7 with
 /// `/XXXDecode`: with the kind its object 9 reads as an undefined object, one `pdf.repair_objstm`,
 /// the other objects read, a full save refuses by R8 (page 4 refers to 9); without the kind
-/// `pdf.unsupported`. (b) `/LZWDecode` (Table 6) stays `pdf.unsupported` with `gs()`. (c) The xref
-/// stream with `/XXXDecode`: with `xref` a rebuild, with `/LZWDecode` `pdf.unsupported`. (d) The
-/// rebuild finds the `/XXXDecode` `/ObjStm`: with `objstm` no members and no refusal, without it the
-/// refusal as before; a full save refuses as in (a), though object 9 has no index entry.
+/// `pdf.unsupported`. (b) The xref stream with `/XXXDecode`: with `xref` a rebuild, with
+/// `/DCTDecode` `pdf.unsupported`. (c) The rebuild finds the `/XXXDecode` `/ObjStm`: with `objstm`
+/// no members and no refusal, without it the refusal as before; a full save refuses as in (a),
+/// though object 9 has no index entry. An image filter on the `/ObjStm` is the row of
+/// `image_and_crypt_filters_on_structural_streams`.
 #[test]
 fn object_streams_with_an_unknown_filter() {
     use ifpdf_cos::testing::broken::cases::objstm_filter;
@@ -1424,18 +1425,15 @@ fn object_streams_with_an_unknown_filter() {
         "{saved}"
     );
     // (b)
-    let error = open(&objstm_filter("LZWDecode", "FlateDecode"), Repair::gs()).unwrap_err();
-    assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
-    // (c)
     let bytes = objstm_filter("FlateDecode", "XXXDecode");
     let refusal = open(&bytes, Repair::off()).unwrap_err();
     assert_eq!(refusal.kind, ErrorKind::Unsupported, "{refusal}");
     let file = open(&bytes, Repair::only([RepairKind::Xref])).unwrap();
     assert!(codes(&file).contains(RepairKind::Xref.code()));
     assert!(file.get(member).unwrap().is_some());
-    let error = open(&objstm_filter("FlateDecode", "LZWDecode"), Repair::gs()).unwrap_err();
+    let error = open(&objstm_filter("FlateDecode", "DCTDecode"), Repair::gs()).unwrap_err();
     assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
-    // (d)
+    // (c)
     let bytes = objstm_filter("XXXDecode", "XXXDecode");
     let refusal = open(&bytes, Repair::only([RepairKind::Xref])).unwrap_err();
     assert_eq!(refusal.kind, ErrorKind::Unsupported, "{refusal}");
@@ -1445,4 +1443,587 @@ fn object_streams_with_an_unknown_filter() {
     assert!(file.get(member).unwrap().is_none());
     assert!(others_read(&file));
     assert_eq!(save(file), saved);
+}
+
+// --- S1-107: structural streams under the general filters (D1, D2) ---
+
+/// What two encodings of one content share: per number the kind of the index entry and the value.
+/// The `/ObjStm` 7 and the xref stream 8 differ by their data, a direct body by its offset, the
+/// free entry 0 by the width of its generation field.
+fn sight(file: &File) -> Vec<(u32, String)> {
+    let kinds = file.index().entries.iter().map(|(&number, entry)| {
+        let kind = match entry {
+            Entry::Packed { stream, index } => format!("packed {stream} {index}"),
+            Entry::Direct { r#gen, .. } => format!("direct {gen}"),
+            other => format!("{other:?}"),
+        };
+        (number, kind)
+    });
+    kinds
+        .chain(values(file))
+        .filter(|(number, _)| !matches!(number, 0 | 7 | 8))
+        .collect()
+}
+
+/// The members of the T1 files: 9 is the `/Resources` of page 4; 10 is a string long enough for
+/// LZW codes to pass the first width change; with 11 the table has an even number of rows.
+fn t1_members() -> [(u32, Vec<u8>); 3] {
+    let noise = ifpdf_cos::testing::noise(900, 60, 7);
+    let text: Vec<u8> = noise.iter().map(|byte| b'A' + byte % 26).collect();
+    [
+        (9, b"<< /ProcSet [/PDF] >>".to_vec()),
+        (10, [b"(".as_slice(), &text, b")"].concat()),
+        (11, b"true".to_vec()),
+    ]
+}
+
+/// T1, F1 on an `/ObjStm`: with `Repair::off()` a chain with a parallel `/DecodeParms` array, LZW
+/// with `/EarlyChange 0` and LZW with a PNG predictor read as the Flate control does, with no
+/// warning; Flate with a PNG predictor cut inside its last row is `pdf.malformed`.
+#[test]
+fn object_stream_under_general_filters_reads_as_the_flate_control() {
+    use ifpdf_cos::testing::broken::cases::{
+        Encode, FLATE_XREF, objstm_raw, png_up, structural, structural_flate,
+    };
+    use ifpdf_cos::testing::{ascii85, lzw_encode, zlib};
+    let members = t1_members();
+    let members: Vec<(u32, &[u8])> = members.iter().map(|(n, v)| (*n, v.as_slice())).collect();
+    let control = open(&structural_flate(&members, &[]), Repair::off()).unwrap();
+    assert!(control.warnings().is_empty(), "{:?}", control.warnings());
+    let build = |objstm: Encode<'_>| structural(&members, &[], objstm, FLATE_XREF, b"");
+    // A whole number of 16-byte rows: the white space after the last member is not a part of it.
+    let padded = |raw: &[u8]| {
+        let mut raw = raw.to_vec();
+        raw.resize(raw.len().next_multiple_of(16), b' ');
+        raw
+    };
+    let early = lzw_encode(&objstm_raw(&members), false, 0);
+    assert!(
+        early.widths.contains(&10),
+        "the codes pass the first change"
+    );
+    assert_ne!(
+        early.bytes,
+        lzw_encode(&objstm_raw(&members), true, 0).bytes
+    );
+    let rows: [(&str, Vec<u8>); 3] = [
+        (
+            "a85fl",
+            build(&|raw| {
+                (
+                    ascii85(&zlib(raw)),
+                    " /Filter [/ASCII85Decode /FlateDecode] /DecodeParms [null null]".into(),
+                )
+            }),
+        ),
+        (
+            "lzw0",
+            build(&|raw| {
+                (
+                    lzw_encode(raw, false, 0).bytes,
+                    " /Filter /LZWDecode /DecodeParms << /EarlyChange 0 >>".into(),
+                )
+            }),
+        ),
+        (
+            "lzwp12",
+            build(&|raw| {
+                (
+                    lzw_encode(&png_up(&padded(raw), 16), true, 0).bytes,
+                    " /Filter /LZWDecode /DecodeParms << /Predictor 12 /Columns 16 >>".into(),
+                )
+            }),
+        ),
+    ];
+    for (name, bytes) in rows {
+        let file = open(&bytes, Repair::off()).unwrap_or_else(|error| panic!("{name}: {error}"));
+        assert!(file.warnings().is_empty(), "{name}: {:?}", file.warnings());
+        assert_eq!(sight(&file), sight(&control), "{name}");
+    }
+    let cut = build(&|raw| {
+        let rows = png_up(&padded(raw), 16);
+        (
+            zlib(&rows[..rows.len() - 5]),
+            " /Filter /FlateDecode /DecodeParms << /Predictor 12 /Columns 16 >>".into(),
+        )
+    });
+    for repair in sets() {
+        let error = open(&cut, repair).unwrap_err();
+        assert_eq!(error.kind, ErrorKind::Malformed, "{error}");
+        assert!(error.message.contains("predictor row"), "{error}");
+    }
+}
+
+/// T1, F1 on an xref stream, the three legs that leave the present path, with `Repair::off()`: a
+/// chain whose leading link gives more bytes than the table holds; a TIFF predictor; a PNG
+/// predictor whose `/Columns` is twice the row width. Each reads as the Flate control.
+#[test]
+fn xref_stream_under_general_filters_reads_as_the_flate_control() {
+    use ifpdf_cos::testing::broken::cases::{
+        Encode, FLATE_OBJSTM, png_up, structural, structural_flate, tiff2,
+    };
+    use ifpdf_cos::testing::{ascii85, zlib};
+    let members = t1_members();
+    let members: Vec<(u32, &[u8])> = members.iter().map(|(n, v)| (*n, v.as_slice())).collect();
+    let control = open(&structural_flate(&members, &[]), Repair::off()).unwrap();
+    let build = |xref: Encode<'_>| structural(&members, &[], FLATE_OBJSTM, xref, b"");
+    // Rows of `/W [1 2 1]`: the type and the low bytes of the second and the third field.
+    let narrow = |table: &[u8]| -> Vec<u8> {
+        let rows = table.chunks(7);
+        rows.flat_map(|row| [row[0], row[3], row[4], row[6]])
+            .collect()
+    };
+    let rows: [(&str, Vec<u8>); 3] = [
+        (
+            "a85fl",
+            build(&|table| {
+                let table = narrow(table);
+                let packed = zlib(&table);
+                assert!(packed.len() > table.len(), "the leading link gives more");
+                (
+                    ascii85(&packed),
+                    " /W [1 2 1] /Filter [/ASCII85Decode /FlateDecode]".into(),
+                )
+            }),
+        ),
+        (
+            "flp2",
+            build(&|table| {
+                (
+                    zlib(&tiff2(table, 7)),
+                    " /W [1 4 2] /Filter /FlateDecode /DecodeParms << /Predictor 2 /Columns 7 >>"
+                        .into(),
+                )
+            }),
+        ),
+        (
+            "flp12_c14",
+            build(&|table| {
+                assert_eq!(table.len() % 14, 0, "a whole number of predictor rows");
+                (
+                    zlib(&png_up(table, 14)),
+                    " /W [1 4 2] /Filter /FlateDecode /DecodeParms << /Predictor 12 /Columns 14 >>"
+                        .into(),
+                )
+            }),
+        ),
+    ];
+    for (name, bytes) in rows {
+        let file = open(&bytes, Repair::off()).unwrap_or_else(|error| panic!("{name}: {error}"));
+        assert!(file.warnings().is_empty(), "{name}: {:?}", file.warnings());
+        assert_eq!(sight(&file), sight(&control), "{name}");
+    }
+}
+
+/// T1: an image filter and `/Crypt` on an `/ObjStm` refuse with every set, naming the filter and
+/// the stream; `/Crypt` on an xref stream (F3, §7.5.8.2) refuses with `off()` and is a rebuild with
+/// `pdf.repair_xref` under `gs()`.
+#[test]
+fn image_and_crypt_filters_on_structural_streams() {
+    use ifpdf_cos::testing::broken::cases::objstm_filter;
+    for name in ["DCTDecode", "Crypt"] {
+        for repair in sets() {
+            let error = open(&objstm_filter(name, "FlateDecode"), repair).unwrap_err();
+            assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
+            assert!(
+                error.message.contains(name) && error.message.contains("object stream"),
+                "{error}"
+            );
+        }
+    }
+    let bytes = objstm_filter("FlateDecode", "Crypt");
+    let error = open(&bytes, Repair::off()).unwrap_err();
+    assert!(
+        error.message.contains("Crypt") && error.message.contains("xref stream"),
+        "{error}"
+    );
+    let file = open(&bytes, Repair::gs()).unwrap();
+    assert!(codes(&file).contains(RepairKind::Xref.code()));
+    assert!(file.get(ObjId::new(9, 0)).unwrap().is_some());
+}
+
+/// T1, F2: `/Filter` or `/DecodeParms` of an `/ObjStm` by a reference to a plain uncompressed
+/// object reads as the direct value; a reference to a compressed object and a reference inside
+/// the array are `pdf.unsupported`.
+#[test]
+fn object_stream_filter_by_reference() {
+    use ifpdf_cos::testing::broken::cases::{FLATE_XREF, structural, structural_flate};
+    use ifpdf_cos::testing::{lzw_encode, zlib};
+    let members = t1_members();
+    let members: Vec<(u32, &[u8])> = members.iter().map(|(n, v)| (*n, v.as_slice())).collect();
+    let flate = |tail: &'static str| move |raw: &[u8]| (zlib(raw), String::from(tail));
+    for (name, target, objstm) in [
+        (
+            "filter",
+            b"/FlateDecode".as_slice(),
+            &flate(" /Filter 12 0 R") as &dyn Fn(&[u8]) -> (Vec<u8>, String),
+        ),
+        ("parms", b"<< /EarlyChange 0 >>", &|raw: &[u8]| {
+            (
+                lzw_encode(raw, false, 0).bytes,
+                String::from(" /Filter /LZWDecode /DecodeParms 12 0 R"),
+            )
+        }),
+    ] {
+        let extra = [(12, 0, target.to_vec())];
+        let control = open(&structural_flate(&members, &extra), Repair::off()).unwrap();
+        let bytes = structural(&members, &extra, objstm, FLATE_XREF, b"");
+        let file = open(&bytes, Repair::off()).unwrap_or_else(|error| panic!("{name}: {error}"));
+        assert!(file.warnings().is_empty(), "{name}: {:?}", file.warnings());
+        assert_eq!(sight(&file), sight(&control), "{name}");
+    }
+    let extra = [(12, 0, b"/FlateDecode".to_vec())];
+    for (tail, reference) in [
+        (" /Filter 11 0 R", "11 0 R"),
+        (" /Filter [12 0 R]", "12 0 R"),
+    ] {
+        let bytes = structural(&members, &extra, &flate(tail), FLATE_XREF, b"");
+        for repair in sets() {
+            let error = open(&bytes, repair).unwrap_err();
+            assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
+            assert!(error.message.contains(reference), "{error}");
+        }
+    }
+}
+
+/// T1, S1, with `Repair::off()`: a `startxref` offset at white space before the xref stream object
+/// or at a comment before the `xref` keyword reads the section there with `pdf.startxref`; white
+/// space before an object that is no xref stream refuses, and is a rebuild under `gs()`.
+#[test]
+fn startxref_at_white_space_or_a_comment_before_the_section() {
+    use ifpdf_cos::testing::broken::cases::{
+        FLATE_OBJSTM, FLATE_XREF, structural, structural_flate,
+    };
+    use ifpdf_cos::testing::broken::{Classic, base, find, replace1};
+    let start = |file: &File| {
+        file.warnings()
+            .iter()
+            .filter(|warning| {
+                warning.code.starts_with("pdf.repair_") || warning.code == "pdf.startxref"
+            })
+            .map(|warning| (warning.code, warning.text.clone()))
+            .collect::<Vec<_>>()
+    };
+    let members = t1_members();
+    let members: Vec<(u32, &[u8])> = members.iter().map(|(n, v)| (*n, v.as_slice())).collect();
+    let whole = structural_flate(&members, &[]);
+    let control = open(&whole, Repair::off()).unwrap();
+    let spaced = structural(&members, &[], FLATE_OBJSTM, FLATE_XREF, b"   ");
+    let file = open(&spaced, Repair::off()).unwrap();
+    assert_eq!(
+        start(&file),
+        [(
+            "pdf.startxref",
+            String::from("startxref points to white-space before the xref stream")
+        )]
+    );
+    assert_eq!(sight(&file), sight(&control));
+    // The classic branch: a comment line between the last body and `xref`.
+    let plain = Classic::of(base()).build();
+    let table = find(&plain, b"xref\n", 0).unwrap();
+    let commented = [&plain[..table], b"% a comment\n", &plain[table..]].concat();
+    assert!(find(&commented, format!("startxref\n{table}\n").as_bytes(), 0).is_some());
+    let file = open(&commented, Repair::off()).unwrap();
+    assert_eq!(
+        start(&file),
+        [(
+            "pdf.startxref",
+            String::from("startxref points to a comment before xref")
+        )]
+    );
+    assert_eq!(values(&file), values(&open(&plain, Repair::off()).unwrap()));
+    // White space before the `/ObjStm` 7.
+    let at = find(&whole, b"\n7 0 obj", 0).unwrap();
+    let section = find(&whole, b"\n8 0 obj", 0).unwrap() + 1;
+    let astray = replace1(
+        &whole,
+        format!("startxref\n{section}\n").as_bytes(),
+        format!("startxref\n{at}\n").as_bytes(),
+    );
+    assert_ne!(astray, whole);
+    let error = open(&astray, Repair::off()).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Malformed, "{error}");
+    let file = open(&astray, Repair::gs()).unwrap();
+    assert!(codes(&file).contains(RepairKind::Xref.code()));
+    assert!(!codes(&file).contains("pdf.startxref"));
+}
+
+/// T2: the bytes every link of a chain gives count in `Limits::structural`, the intermediate ones
+/// included. Two `/ObjStm` under `[/FlateDecode /ASCIIHexDecode]`, each with a Flate output of
+/// about 3,000 bytes of hex text and a final output of a few bytes: over the limit the second is
+/// `pdf.limit`; within it the file costs the Flate control plus exactly the two hex texts.
+#[test]
+fn structural_budget_counts_every_link_of_a_chain() {
+    use ifpdf_cos::testing::{Builder, RED, Row, ascii_hex, stream_object, zlib};
+    // The `/ObjStm` `number` holds one compressed object, `number + 2`.
+    let raw = |number: u32| -> Vec<u8> { format!("{} 0\n(a)", number + 2).into_bytes() };
+    let hex = |number: u32| -> Vec<u8> {
+        let mut text = Vec::new();
+        for byte in ascii_hex(&raw(number)) {
+            text.push(byte);
+            text.resize(text.len() + 200, b' ');
+        }
+        text.push(b'>');
+        text
+    };
+    let file = |chain: bool| -> Vec<u8> {
+        let mut pdf = Builder::new("1.5");
+        let mut rows = pdf.base(RED);
+        for number in [5, 6] {
+            let (data, filter) = if chain {
+                (zlib(&hex(number)), "[/FlateDecode /ASCIIHexDecode]")
+            } else {
+                (zlib(&raw(number)), "/FlateDecode")
+            };
+            let first = raw(number).len() - 3;
+            let entries = format!("/Type /ObjStm /N 1 /First {first} /Filter {filter}");
+            let at = pdf.obj(number, 0, &stream_object(&data, &entries));
+            rows.push((number, Row::At(at, 0)));
+            rows.push((number + 2, Row::Packed(number, 0)));
+        }
+        let at = pdf.stream(9, &rows, "/Size 10 /Root 1 0 R", true);
+        pdf.startxref(at);
+        pdf.0
+    };
+    let texts = hex(5).len() + hex(6).len();
+    assert!((5_000..7_000).contains(&texts), "{texts}");
+    let open_with = |bytes: Vec<u8>, structural: usize| {
+        let limits = Limits {
+            structural,
+            ..Limits::default()
+        };
+        File::open_with(Bytes::from(bytes), &limits, Repair::off())
+    };
+    let error = open_with(file(true), 4_096).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Limit, "{error}");
+    let chained = open_with(file(true), 8_192).unwrap();
+    let control = open_with(file(false), 8_192).unwrap();
+    assert_eq!(values(&chained).len(), values(&control).len());
+    assert_eq!(chained.structural_used(), control.structural_used() + texts);
+}
+
+// --- S1-107: an object stream whose FlateDecode data breaks (D3) ---
+
+/// The `pdf.repair_objstm` texts of an opened file.
+fn objstm_texts(file: &File) -> Vec<String> {
+    file.warnings()
+        .iter()
+        .filter(|warning| warning.code == RepairKind::Objstm.code())
+        .map(|warning| warning.text.clone())
+        .collect()
+}
+
+/// The value of a compressed object: `None` — an undefined object.
+fn member(file: &File, number: u32) -> Option<String> {
+    let parsed = file.get(ObjId::new(number, 0)).unwrap()?;
+    match &parsed.body {
+        Body::Object(object) => Some(format!("{object:?}")),
+        Body::Stream(_) => panic!("a stream as a compressed object"),
+    }
+}
+
+const BREAKS: &str = "object stream 7 0: FlateDecode data breaks";
+
+/// T3, the two entries (`os_brk_mid`, `os_trunc_mid`): the data breaks after the compressed object
+/// 10 and its line feed. With `off()` a data error is `pdf.malformed` and data that ends early
+/// refuses as before (a pair starts beyond the data); with `gs()` 9 and 10 read as in the whole
+/// stream, 11 and 12 are undefined, one warning. The rebuild route reads the same.
+#[test]
+fn object_stream_broken_in_the_middle_keeps_the_members_before_the_break() {
+    use ifpdf_cos::testing::broken::cases::{
+        BROKEN_MEMBERS, objstm_broken, objstm_upto, os_brk_mid, structural_flate,
+    };
+    use ifpdf_cos::testing::broken::replace1;
+    let control = open(&structural_flate(&BROKEN_MEMBERS, &[]), Repair::off()).unwrap();
+    let by_default = || Repair::only(RepairKind::ALL.into_iter().filter(|kind| kind.by_default()));
+    let keep = objstm_upto(&BROKEN_MEMBERS, 1) + 1;
+    let partly = format!(
+        "{BREAKS}: 2 of 4 compressed objects are read, a reference to another is null (§7.3.10)"
+    );
+    let check = |file: &File| {
+        assert_eq!(objstm_texts(file), std::slice::from_ref(&partly));
+        for number in [9, 10] {
+            assert_eq!(member(file, number), member(&control, number), "{number}");
+        }
+        for number in [11, 12] {
+            assert_eq!(member(file, number), None, "{number}");
+            assert!(file.raw(ObjId::new(number, 0)).unwrap().is_none());
+        }
+    };
+    for error in [true, false] {
+        let bytes = objstm_broken(&BROKEN_MEMBERS, keep, error);
+        let refusal = open(&bytes, Repair::off()).unwrap_err();
+        assert_eq!(refusal.kind, ErrorKind::Malformed, "{refusal}");
+        let text = match error {
+            true => "unreadable FlateDecode",
+            false => "invalid number or offset of a compressed object",
+        };
+        assert!(refusal.message.contains(text), "{refusal}");
+        assert_eq!(open(&bytes, by_default()).unwrap_err(), refusal);
+        check(&open(&bytes, Repair::gs()).unwrap());
+    }
+    // A wrong `startxref`: the rebuild reads the stream by the same rules.
+    let bytes = os_brk_mid();
+    let astray = replace1(&bytes, b"startxref\n", b"startxref\n1");
+    assert_ne!(astray, bytes);
+    let refusal = open(&astray, by_default()).unwrap_err();
+    assert!(
+        refusal.message.contains("unreadable FlateDecode"),
+        "{refusal}"
+    );
+    let file = open(&astray, Repair::gs()).unwrap();
+    assert!(codes(&file).contains(RepairKind::Xref.code()));
+    check(&file);
+}
+
+/// T3, the boundary: the data breaks right after the body of the last compressed object, 10.
+/// After an inflater error an integer or a real there is lost, a name or a dictionary is kept, and
+/// an integer with one byte of white space inflated after it is kept (all are read: its own
+/// text). Data that ends early there reads the integer with every set and no `pdf.repair_objstm`.
+#[test]
+fn object_stream_broken_after_its_last_member() {
+    use ifpdf_cos::testing::broken::cases::{objstm_broken, objstm_raw, structural_flate};
+    let res: &[u8] = b"<< /ProcSet [/PDF] >>";
+    let one = format!(
+        "{BREAKS}: 1 of 2 compressed objects are read, a reference to another is null (§7.3.10)"
+    );
+    let all = format!("{BREAKS} after its last compressed object: all 2 are read");
+    let rows: [(&str, &[u8], bool); 5] = [
+        ("ov_int_brk", b"90", false),
+        ("ov_real_brk", b"1.5", false),
+        ("ov_int_brk_sp", b"90 ", true),
+        ("ov_name_brk", b"/Name", true),
+        ("ov_dict_brk", b"<< /A 1 >>", true),
+    ];
+    for (name, last, kept) in rows {
+        let members = [(9, res), (10, last)];
+        let control = open(&structural_flate(&members, &[]), Repair::off()).unwrap();
+        let value = member(&control, 10).filter(|_| kept);
+        assert_eq!(value.is_some(), kept, "{name}");
+        let bytes = objstm_broken(&members, objstm_raw(&members).len(), true);
+        let refusal = open(&bytes, Repair::off()).unwrap_err();
+        assert!(
+            refusal.message.contains("unreadable FlateDecode"),
+            "{name}: {refusal}"
+        );
+        let file = open(&bytes, Repair::gs()).unwrap();
+        assert_eq!(member(&file, 10), value, "{name}");
+        assert_eq!(member(&file, 9), member(&control, 9), "{name}");
+        let text = if kept { &all } else { &one };
+        assert_eq!(objstm_texts(&file), std::slice::from_ref(text), "{name}");
+    }
+    // `ov_int_trunc`: the data ends right after the integer.
+    let members = [(9, res), (10, b"90".as_slice())];
+    let control = open(&structural_flate(&members, &[]), Repair::off()).unwrap();
+    let bytes = objstm_broken(&members, objstm_raw(&members).len(), false);
+    for repair in sets() {
+        let file = open(&bytes, repair).unwrap();
+        assert_eq!(member(&file, 10), member(&control, 10));
+        assert!(codes(&file).contains("pdf.flate_truncated"));
+        assert!(objstm_texts(&file).is_empty());
+    }
+    // The data ends inside the last dictionary, which nothing refers to: as before with `off()`
+    // (the value fails when read), lost with `gs()`.
+    let members = [(9, res), (10, b"<< /A 1 /B 2 >>".as_slice())];
+    let bytes = objstm_broken(&members, objstm_raw(&members).len() - 3, false);
+    let file = open(&bytes, Repair::off()).unwrap();
+    assert!(file.get(ObjId::new(10, 0)).is_err());
+    let file = open(&bytes, Repair::gs()).unwrap();
+    assert_eq!(member(&file, 10), None);
+    assert_eq!(objstm_texts(&file), [one]);
+}
+
+/// T3, D3.2: the compressed objects of a broken stream count toward `Limits::value_items` one by
+/// one, as when fetched, not together. Two arrays of 300 integers in data that ends early after
+/// the last, under a limit of 400 items: every set opens the file and reads both as the whole
+/// stream does, with no `pdf.repair_objstm`.
+#[test]
+fn object_stream_broken_counts_each_member_on_its_own() {
+    use ifpdf_cos::testing::broken::cases::{objstm_broken, objstm_raw, structural_flate};
+    let array = format!("[{}]", "7 ".repeat(300));
+    let members = [(9, array.as_bytes()), (10, array.as_bytes())];
+    let limits = Limits {
+        value_items: 400,
+        ..Limits::default()
+    };
+    let open_with =
+        |bytes: Vec<u8>, repair: Repair| File::open_with(Bytes::from(bytes), &limits, repair);
+    let control = open_with(structural_flate(&members, &[]), Repair::off()).unwrap();
+    assert!(member(&control, 10).is_some());
+    let bytes = objstm_broken(&members, objstm_raw(&members).len(), false);
+    for repair in sets() {
+        let file = open_with(bytes.clone(), repair).unwrap();
+        for number in [9, 10] {
+            assert_eq!(member(&file, number), member(&control, number), "{number}");
+        }
+        assert!(objstm_texts(&file).is_empty());
+    }
+}
+
+/// T3: a data error past `Limits::structural` is the limit, as for whole data, not a break at an
+/// earlier byte. Under a limit of 1,024 bytes a stream that breaks after a 3-byte first object
+/// reads it with `gs()`; with a first object of about 3,000 bytes the broken stream and the whole
+/// one are both `pdf.limit` with every set.
+#[test]
+fn object_stream_broken_past_the_structural_limit_is_the_limit() {
+    use ifpdf_cos::testing::broken::cases::{objstm_broken, objstm_upto, structural_flate};
+    let limits = Limits {
+        structural: 1_024,
+        ..Limits::default()
+    };
+    let open_with =
+        |bytes: Vec<u8>, repair: Repair| File::open_with(Bytes::from(bytes), &limits, repair);
+    let files = |first: &str| {
+        let members = [(9, first.as_bytes()), (10, b"90".as_slice())];
+        let keep = objstm_upto(&members, 0) + 1;
+        [
+            objstm_broken(&members, keep, true),
+            structural_flate(&members, &[]),
+        ]
+    };
+    let [broken, _] = files("(a)");
+    let file = open_with(broken, Repair::gs()).unwrap();
+    assert!(member(&file, 9).is_some() && member(&file, 10).is_none());
+    for repair in sets() {
+        for bytes in files(&format!("({})", "a".repeat(3_000))) {
+            let error = open_with(bytes, repair).unwrap_err();
+            assert_eq!(error.kind, ErrorKind::Limit, "{error}");
+        }
+    }
+}
+
+/// T3: a break inside the pairs gives no objects (`os_brk_pairs`); a lost catalog refuses with
+/// every set (`os_cat_last_brk_mid`); broken data under `/LZWDecode` refuses with every set.
+#[test]
+fn object_stream_broken_in_its_pairs_or_before_the_catalog() {
+    use ifpdf_cos::testing::broken::cases::{
+        BROKEN_MEMBERS, objstm_broken, objstm_filter, objstm_upto,
+    };
+    let bytes = objstm_broken(&BROKEN_MEMBERS, 3, true);
+    let refusal = open(&bytes, Repair::off()).unwrap_err();
+    assert_eq!(refusal.kind, ErrorKind::Malformed, "{refusal}");
+    let file = open(&bytes, Repair::gs()).unwrap();
+    assert_eq!(
+        objstm_texts(&file),
+        [format!(
+            "{BREAKS}: 0 of 4 compressed objects are read, a reference to another is null \
+             (§7.3.10)"
+        )]
+    );
+    assert!((9..=12).all(|number| member(&file, number).is_none()));
+    let members: [(u32, &[u8]); 3] = [
+        (9, b"<< /ProcSet [/PDF] >>"),
+        (10, b"90"),
+        (1, b"<< /Type /Catalog /Pages 2 0 R >>"),
+    ];
+    let keep = objstm_upto(&members, 1) + 1;
+    let lost_catalog = objstm_broken(&members, keep, true);
+    let unencoded = objstm_filter("LZWDecode", "FlateDecode");
+    for repair in sets() {
+        let error = open(&lost_catalog, repair).unwrap_err();
+        assert_eq!(error.kind, ErrorKind::Malformed, "{error}");
+        let error = open(&unencoded, repair).unwrap_err();
+        assert_eq!(error.kind, ErrorKind::Malformed, "{error}");
+        assert!(error.message.contains("LZWDecode"), "{error}");
+    }
 }

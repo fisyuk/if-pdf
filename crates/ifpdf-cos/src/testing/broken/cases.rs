@@ -10,7 +10,7 @@ use super::{
     default_trailer, dup_bodies, dup_with, find, linearized_like, page, rebuild_cases, replace_obj,
     replace1, second, stream, table, xref_stream_file, xref_stream_with,
 };
-use crate::testing::zlib;
+use crate::testing::{zlib, zlib_unfinished};
 
 /// A case: the name of `measurements.md` and the bytes.
 pub type Case = (&'static str, Vec<u8>);
@@ -179,22 +179,51 @@ fn under(filter: &str, data: &[u8]) -> Vec<u8> {
 /// the only compressed object of the `/ObjStm` 7 with `/Filter /{objstm}`; the xref stream 8 with
 /// `/Filter /{xref}`. Data under a filter other than `FlateDecode` is not encoded.
 pub fn objstm_filter(objstm: &str, xref: &str) -> Vec<u8> {
-    let member = b"<< /ProcSet [/PDF] >>";
-    let head = b"9 0\n";
+    structural(
+        &[(9, b"<< /ProcSet [/PDF] >>")],
+        &[],
+        &|raw| (under(objstm, raw), format!(" /Filter /{objstm}")),
+        &|table| (under(xref, table), format!(" /W [1 4 2] /Filter /{xref}")),
+        b"",
+    )
+}
+
+/// What encodes a structural stream of [`structural`]: the decoded bytes to the stream data and the
+/// tail of its dictionary.
+pub type Encode<'a> = &'a dyn Fn(&[u8]) -> (Vec<u8>, String);
+
+/// Brief S1-107, T1–T4: the file of [`objstm_filter`] by parts. Bodies 1–6 of the base and `extra`
+/// are direct, page 4 has `/Resources 9 0 R`; `members` (number, value; the numbers above 8) are
+/// the compressed objects of the `/ObjStm` 7, whose decoded bytes ([`objstm_raw`]) `objstm` encodes;
+/// the xref stream 8 holds what `xref` makes of the table in rows of `/W [1 4 2]` (the dictionary
+/// tail names `/W`). `gap` goes before the xref stream object, and `startxref` points at its start. A base
+/// body whose number is among `members` is left out.
+pub fn structural(
+    members: &[(u32, &[u8])],
+    extra: &[Obj],
+    objstm: Encode<'_>,
+    xref: Encode<'_>,
+    gap: &[u8],
+) -> Vec<u8> {
+    let raw = objstm_raw(members);
+    let first = raw
+        .iter()
+        .position(|byte| *byte == b'\n')
+        .map_or(0, |at| at + 1);
+    let (packed, tail) = objstm(&raw);
     let container = stream(
-        &under(objstm, &cat(&[head, member])),
-        format!(
-            " /Type /ObjStm /N 1 /First {} /Filter /{objstm}",
-            head.len()
-        )
-        .as_bytes(),
+        &packed,
+        format!(" /Type /ObjStm /N {} /First {first}{tail}", members.len()).as_bytes(),
         None,
     );
     let mut objs = base();
     if let Some(page) = objs.iter_mut().find(|obj| obj.0 == 4) {
         page.2 = replace1(&page.2, b"/Resources << >>", b"/Resources 9 0 R");
     }
+    // A base body whose number is a compressed object is not written.
+    objs.retain(|obj| !members.iter().any(|(num, _)| *num == obj.0));
     objs.push((7, 0, container));
+    objs.extend(extra.iter().cloned());
     let mut data = b"%PDF-1.5\n%\xe2\xe3\xcf\xd3\n".to_vec();
     let mut offsets = BTreeMap::new();
     for (num, _, value) in &objs {
@@ -205,33 +234,145 @@ pub fn objstm_filter(objstm: &str, xref: &str) -> Vec<u8> {
             b"\nendobj\n",
         ]));
     }
-    let at = data.len();
+    let start = data.len();
+    let at = start + gap.len();
+    let size = members
+        .iter()
+        .map(|(num, _)| *num)
+        .chain(offsets.keys().copied())
+        .fold(8, u32::max)
+        + 1;
     let mut table = vec![0u8, 0, 0, 0, 0, 0xFF, 0xFF];
-    for num in 1..10u32 {
-        let (kind, field2, field3) = match num {
-            8 => (1u8, at, 0u16),
-            9 => (2, 7, 0),
-            _ => (1, offsets.get(&num).copied().unwrap_or_default(), 0),
+    for num in 1..size {
+        let member = members.iter().position(|(member, _)| *member == num);
+        let (kind, field2, field3) = match (num, member, offsets.get(&num)) {
+            (8, _, _) => (1u8, at, 0u16),
+            (_, Some(index), _) => (2, 7, u16::try_from(index).unwrap_or_default()),
+            (_, None, Some(offset)) => (1, *offset, 0),
+            (_, None, None) => (0, 0, 0),
         };
         table.push(kind);
         table.extend_from_slice(&u32::try_from(field2).unwrap_or_default().to_be_bytes());
         table.extend_from_slice(&field3.to_be_bytes());
     }
+    let (packed, tail) = xref(&table);
     let section = stream(
-        &under(xref, &table),
+        &packed,
         &cat(&[
-            b" /Type /XRef /Size 10 /W [1 4 2] /Root 1 0 R ",
+            format!(" /Type /XRef /Size {size} /Root 1 0 R ").as_bytes(),
             ID,
-            format!(" /Filter /{xref}").as_bytes(),
+            tail.as_bytes(),
         ]),
         None,
     );
     cat(&[
         &data,
+        gap,
         b"8 0 obj\n",
         &section,
-        format!("\nendobj\nstartxref\n{at}\n%%EOF\n").as_bytes(),
+        format!("\nendobj\nstartxref\n{start}\n%%EOF\n").as_bytes(),
     ])
+}
+
+/// The decoded bytes of the `/ObjStm` of [`structural`]: the pairs 'number, offset' on one line,
+/// then the values, each ended by a line feed except the last.
+pub fn objstm_raw(members: &[(u32, &[u8])]) -> Vec<u8> {
+    let mut heads = Vec::new();
+    let mut payload = Vec::new();
+    for (index, (num, value)) in members.iter().enumerate() {
+        if index > 0 {
+            payload.push(b'\n');
+        }
+        heads.push(format!("{num} {}", payload.len()));
+        payload.extend_from_slice(value);
+    }
+    cat(&[heads.join(" ").as_bytes(), b"\n", &payload])
+}
+
+/// The Flate control of [`structural`]: both streams under `/FlateDecode` alone.
+pub fn structural_flate(members: &[(u32, &[u8])], extra: &[Obj]) -> Vec<u8> {
+    structural(members, extra, FLATE_OBJSTM, FLATE_XREF, b"")
+}
+
+/// The `/ObjStm` of [`structural`] under `/FlateDecode` alone.
+pub const FLATE_OBJSTM: Encode<'static> = &|raw| (zlib(raw), String::from(" /Filter /FlateDecode"));
+/// The xref stream of [`structural`] under `/FlateDecode` alone, rows of `/W [1 4 2]`.
+pub const FLATE_XREF: Encode<'static> = &|table| {
+    (
+        zlib(table),
+        String::from(" /W [1 4 2] /Filter /FlateDecode"),
+    )
+};
+
+/// Brief S1-107, T3–T4: [`structural`] whose `/ObjStm` 7 under `/FlateDecode` holds deflate data
+/// that breaks after the first `keep` decoded bytes of [`objstm_raw`]: with `error` a block of the
+/// reserved type follows them (RFC 1951 §3.2.3: BTYPE 11), so the inflater reports an error;
+/// without it the data ends there with no final block and no checksum.
+pub fn objstm_broken(members: &[(u32, &[u8])], keep: usize, error: bool) -> Vec<u8> {
+    structural(
+        members,
+        &[],
+        &|raw| {
+            let mut data = zlib_unfinished(raw.get(..keep).unwrap_or(raw));
+            if error {
+                data.extend_from_slice(&[0x07, 0xFF, 0xFF, 0xFF, 0xFF]);
+            }
+            (data, String::from(" /Filter /FlateDecode"))
+        },
+        FLATE_XREF,
+        b"",
+    )
+}
+
+/// The members of `os_brk_mid` (brief S1-107, T3): 9 is the `/Resources` of page 4.
+pub const BROKEN_MEMBERS: [(u32, &[u8]); 4] = [
+    (9, b"<< /ProcSet [/PDF] >>"),
+    (10, b"90"),
+    (11, b"/Lost"),
+    (12, b"<< /A 1 /B [2 3] >>"),
+];
+
+/// `os_brk_mid` (brief S1-107, T3): the data of the `/ObjStm` breaks with an inflater error after
+/// the compressed object 10 and the line feed that follows it; 11 and 12 are beyond the break.
+pub fn os_brk_mid() -> Vec<u8> {
+    objstm_broken(&BROKEN_MEMBERS, objstm_upto(&BROKEN_MEMBERS, 1) + 1, true)
+}
+
+/// The length of [`objstm_raw`] up to the end of the value of the member at `index`.
+pub fn objstm_upto(members: &[(u32, &[u8])], index: usize) -> usize {
+    let rest = members.iter().skip(index + 1);
+    objstm_raw(members).len() - rest.map(|(_, value)| value.len() + 1).sum::<usize>()
+}
+
+/// PNG rows of `columns` bytes with the tag 2 (Up, RFC 2083 §6.5): each byte less the byte above.
+/// `data` is a whole number of rows.
+pub fn png_up(data: &[u8], columns: usize) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut above = vec![0u8; columns];
+    for row in data.chunks(columns.max(1)) {
+        out.push(2);
+        out.extend(
+            row.iter()
+                .zip(&above)
+                .map(|(byte, up)| byte.wrapping_sub(*up)),
+        );
+        above = row.to_vec();
+    }
+    out
+}
+
+/// TIFF predictor 2 rows of `columns` one-byte samples (`/Colors 1`, `/BitsPerComponent 8`): each
+/// byte less the byte to its left.
+pub fn tiff2(data: &[u8], columns: usize) -> Vec<u8> {
+    let mut out = Vec::new();
+    for row in data.chunks(columns.max(1)) {
+        let mut left = 0u8;
+        for byte in row {
+            out.push(byte.wrapping_sub(left));
+            left = *byte;
+        }
+    }
+    out
 }
 
 /// 50 000 and 200 000 objects without xref and trailer (`big_noxref` of the script).

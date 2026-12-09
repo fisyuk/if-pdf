@@ -19,10 +19,16 @@ pub(crate) struct Container {
     /// The filter is outside Table 6 of ISO 32000-2 and the set holds `objstm`: the stream gives
     /// no objects, its compressed objects read as undefined ones (brief S1-95, R6).
     pub(crate) dropped: bool,
+    /// The slots of the compressed objects lost where the FlateDecode data breaks, read with the
+    /// kind `objstm`: undefined objects, as those of a dropped stream (brief S1-107, D3).
+    pub(crate) lost: BTreeSet<u32>,
 }
 
 /// The `/ObjStm` table of contents: N pairs 'number, offset'; the offsets increase, the first is 0,
 /// the numbers are not 0, less than `/Size` and not repeated.
+///
+/// `partial`: `data` is what FlateDecode gave before its data broke (brief S1-107, D3.3). A pair
+/// may then start at or beyond the end of the data: its compressed object is lost.
 pub(crate) fn read(
     id: ObjId,
     offset: usize,
@@ -30,6 +36,7 @@ pub(crate) fn read(
     count: usize,
     first: usize,
     size: u32,
+    partial: bool,
 ) -> Result<Container, Error> {
     let broken = || malformed("/ObjStm number–offset pairs do not match /N or /First");
     let bad_member = || malformed("invalid number or offset of a compressed object in /ObjStm");
@@ -51,7 +58,7 @@ pub(crate) fn read(
             || number >= size
             || !numbers.insert(number)
             || !ordered
-            || start >= body.len()
+            || (start >= body.len() && !partial)
         {
             return Err(bad_member());
         }
@@ -66,9 +73,17 @@ pub(crate) fn read(
         return Err(broken());
     }
     let mut members = Vec::with_capacity(pairs.len());
+    let mut lost = BTreeSet::new();
     let mut ordered = pairs.iter().peekable();
     while let Some(&(number, start)) = ordered.next() {
-        let end = ordered.peek().map_or(body.len(), |(_, next)| *next);
+        if start >= body.len() {
+            lost.extend(u32::try_from(members.len()));
+            members.push((number, data.len()..data.len()));
+            continue;
+        }
+        let end = ordered
+            .peek()
+            .map_or(body.len(), |(_, next)| (*next).min(body.len()));
         let span = body
             .get(start..end)
             .ok_or_else(|| malformed("compressed object of /ObjStm is out of bounds"))?;
@@ -94,6 +109,7 @@ pub(crate) fn read(
         data,
         members,
         dropped: false,
+        lost,
     })
 }
 
@@ -118,6 +134,32 @@ impl Container {
             data: Vec::new(),
             members: Vec::new(),
             dropped: true,
+            lost: BTreeSet::new(),
+        }
+    }
+
+    /// The compressed object of the slot `index` is an undefined object: the stream is dropped or
+    /// the object is lost where the data breaks.
+    pub(crate) fn gone(&self, index: u32) -> bool {
+        self.dropped || self.lost.contains(&index)
+    }
+
+    /// Whether the value of the slot `index` reads whole from its bytes, and whether it is a number
+    /// (an integer or a real) that ends at the last byte of the data. The value counts toward a
+    /// `Limits::value_items` of its own, as when it is fetched. A value that hits a limit and a
+    /// single reference read whole here: they are refused when fetched, as in a whole stream. Any
+    /// other failure is a value that does not read.
+    pub(crate) fn whole(&self, index: u32, limits: &Limits, numbers: bool) -> Option<bool> {
+        let (number, span) = self.members.get(index as usize)?;
+        let bytes = self.data.get(span.clone())?;
+        let id = ObjId::new(*number, 0);
+        let mut values =
+            Values::new(Lexer::new(bytes, 0), Some(id), limits, |at| at).numbers(numbers);
+        match values.single() {
+            Ok(Object::Int(_) | Object::Real(_)) => Some(span.end == self.data.len()),
+            Ok(_) => Some(false),
+            Err(error) if error.kind == crate::ErrorKind::Limit => Some(false),
+            Err(_) => None,
         }
     }
 

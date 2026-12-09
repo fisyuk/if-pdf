@@ -185,13 +185,95 @@ pub fn inflate(
     flate::inflate(data, budget, append, flate::Tail::Exact)
 }
 
-/// Decoding a structural stream (xref, `/ObjStm`): FlateDecode by the Flate table.
+/// Decoding a structural stream (xref, `/ObjStm`): FlateDecode by the Flate table. On a data error
+/// `append` has received every byte inflated before it ([`inflater_error`] tells such an error).
 pub(crate) fn inflate_structural(
     data: &[u8],
     budget: usize,
     append: impl FnMut(&[u8]),
 ) -> Result<Vec<Warning>, Error> {
-    flate::inflate(data, budget, append, flate::Tail::Padded)
+    flate::inflate_with(data, budget, append, flate::Tail::Padded, true)
+}
+
+/// The inflater reported a data error: a bad zlib header or deflate data that does not decode. A
+/// wrong or missing checksum and a limit are not such errors.
+pub(crate) fn inflater_error(error: &Error) -> bool {
+    error.kind == crate::ErrorKind::Malformed && error.message == flate::UNREADABLE
+}
+
+/// The structural entry: an xref stream or an `/ObjStm` under any chain of the general filters,
+/// over [`decode`] and [`decode_predicted`] (ISO 32000-2 §7.5.7, §7.5.8.2; brief S1-107, D1).
+///
+/// `work` is the remainder of `Limits::structural`: the output of every link, the intermediate ones
+/// included, is subtracted from it. A link before the last is capped by that remainder only, since
+/// its output may be longer than the final one. The last link is capped by `xref_size`, the size
+/// of an xref stream before the predictor, or by the remainder for an `/ObjStm`. An output of the
+/// last link longer than `xref_size` is `pdf.malformed`; the remainder exceeded is `pdf.limit`. A
+/// last predictor row that ends inside the row is `pdf.malformed`.
+pub(crate) fn decode_structural(
+    data: &[u8],
+    filters: &[Filter],
+    params: &[Params],
+    predictor: Option<Predictor>,
+    xref_size: Option<usize>,
+    work: &mut Work,
+) -> Result<(Vec<u8>, Vec<Warning>), Error> {
+    if filters.len() > MAX_FILTERS {
+        return Err(unsupported("filter chain longer than 4"));
+    }
+    let split = filters.len().saturating_sub(1);
+    let (Some((leading, last)), Some((leading_params, last_params))) = (
+        filters.split_at_checked(split),
+        params.split_at_checked(split),
+    ) else {
+        return Err(malformed("/DecodeParms length differs from /Filter length"));
+    };
+    if last.is_empty() {
+        // No filter: the bytes themselves count.
+        work.left = work.left.checked_sub(data.len()).ok_or_else(over_budget)?;
+        return Ok((data.to_vec(), Vec::new()));
+    }
+    let mut warnings = Vec::new();
+    let mut middle = Vec::new();
+    let input = if leading.is_empty() {
+        data
+    } else {
+        let remainder = work.left;
+        warnings.extend(decode(
+            data,
+            leading,
+            leading_params,
+            remainder,
+            work,
+            |block| middle.extend_from_slice(block),
+        )?);
+        &middle
+    };
+    let before = work.left;
+    let budget = xref_size.unwrap_or(before);
+    let mut out = Vec::new();
+    warnings.extend(
+        decode_predicted(input, last, last_params, predictor, budget, work, |block| {
+            out.extend_from_slice(block)
+        })
+        .map_err(|error| {
+            if error.kind == crate::ErrorKind::Limit && xref_size.is_some() && budget <= before {
+                malformed("decoded xref size exceeds /W and /Index")
+            } else {
+                error
+            }
+        })?,
+    );
+    if let Some(predictor) = predictor {
+        let row = predictor.row_bytes() + u64::from(predictor.kind == PredictorKind::Png);
+        let produced = (before - work.left) as u64;
+        if row == 0 || !produced.is_multiple_of(row) {
+            return Err(malformed(
+                "last predictor row of a structural stream is incomplete",
+            ));
+        }
+    }
+    Ok((out, warnings))
 }
 
 /// A link with the limit `min(budget, work)`; its output is subtracted from `work`. If the link hit

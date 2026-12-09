@@ -249,8 +249,9 @@ what Ghostscript does.
   read by the standard instead. The three repairs where several candidates exist
   (several bodies for one object number, several trailers, several catalogs) are made
   only with `--repair`, and so are the two repairs that drop objects (a body that cannot
-  be read at a correct xref entry, an object stream with an unknown filter); without it
-  the run stops with an error. The `info` subcommand repairs the same way.
+  be read at a correct xref entry, an object stream with an unknown filter or broken
+  Flate data); without it the run stops with an error. The `info` subcommand repairs the
+  same way.
 - `-dPDFACompatibilityPolicy=2` with `-dPDFX` or `-dPDFA`: a file that cannot conform
   stops the run with exit code 1 and no file; Ghostscript writes the file with the claim
   and exit code 0.

@@ -19,14 +19,27 @@ pub(super) enum Tail {
     Padded,
 }
 
-const UNREADABLE: &str = "unreadable FlateDecode";
+pub(super) const UNREADABLE: &str = "unreadable FlateDecode";
 const TRUNCATED: &str = "incomplete FlateDecode";
 
 pub(super) fn inflate(
     data: &[u8],
     budget: usize,
+    append: impl FnMut(&[u8]),
+    tail: Tail,
+) -> Result<Vec<Warning>, Error> {
+    inflate_with(data, budget, append, tail, false)
+}
+
+/// The same; with `partial`, the bytes inflated by the call that reports a data error go to
+/// `append` before the error (brief S1-107, D3: the bytes before the break of an `/ObjStm`); if
+/// they take the output over `budget`, the error is the limit.
+pub(super) fn inflate_with(
+    data: &[u8],
+    budget: usize,
     mut append: impl FnMut(&[u8]),
     tail: Tail,
+    partial: bool,
 ) -> Result<Vec<Warning>, Error> {
     let Some((header, body)) = data.split_first_chunk::<2>() else {
         // An empty stream or data shorter than the 2-byte header (RFC 1950 §2.2): a truncated
@@ -46,9 +59,23 @@ pub(super) fn inflate(
         let input = body
             .get(previous_in as usize..)
             .ok_or_else(|| malformed(UNREADABLE))?;
-        let status = decoder
-            .decompress(input, &mut buffer, FlushDecompress::None)
-            .map_err(|_| malformed(UNREADABLE))?;
+        let result = decoder.decompress(input, &mut buffer, FlushDecompress::None);
+        let status = match result {
+            Ok(status) => status,
+            Err(_) if partial => {
+                // Over the budget the limit is reported, as for whole data: the bytes kept must
+                // not depend on the limit.
+                if decoder.total_out() > budget as u64 {
+                    return Err(limit("FlateDecode budget exceeded"));
+                }
+                let count = (decoder.total_out() - previous_out) as usize;
+                if let Some(block) = buffer.get(..count) {
+                    append(block);
+                }
+                return Err(malformed(UNREADABLE));
+            }
+            Err(_) => return Err(malformed(UNREADABLE)),
+        };
         if decoder.total_out() > budget as u64 {
             return Err(limit("FlateDecode budget exceeded"));
         }

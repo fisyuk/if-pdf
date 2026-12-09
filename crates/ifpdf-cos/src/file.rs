@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::bytes::Bytes;
 use crate::error::{Error, ErrorKind, Limits, Warning, limit, malformed, quote, unsupported};
-use crate::filter::{self, Filter, Params, Predictor, Work};
+use crate::filter::{self, Filter, Params, Predictor, PredictorKind, Work};
 use crate::indirect::{self, Closing, Fix, Head, HeadKind, Length, Word};
 use crate::lexer::{Lexer, boundary, whitespace};
 use crate::object::{Body, Dict, Name, ObjId, Object, Parsed, Stream, Version};
@@ -20,7 +20,7 @@ use crate::repair::{Repair, RepairKind, is_repair_code};
 use crate::scan;
 use crate::xref::{
     self, Raw, direct_name, keyword_at, optional_int, required_int, root_of, skip_whitespace,
-    structural_filter, structural_limit,
+    structural_limit,
 };
 
 /// An entry of the merged index or of a section.
@@ -527,7 +527,7 @@ impl File {
                 let container = self.containers.get(stream).ok_or_else(|| {
                     malformed("no /ObjStm for the compressed object").at(Some(id), 0)
                 })?;
-                if container.dropped {
+                if container.gone(*index) {
                     return Ok(None);
                 }
                 container.parse(
@@ -831,7 +831,7 @@ impl File {
                 let container = self
                     .containers
                     .get(stream)
-                    .filter(|container| !container.dropped)
+                    .filter(|container| !container.gone(*index))
                     .ok_or_else(unresolved)?;
                 let member = container.member(target.num, *index)?;
                 (member, 0, member.len())
@@ -887,20 +887,21 @@ impl File {
         }
     }
 
-    /// A compressed object of an `/ObjStm` with an unknown filter read with the kind `objstm`: not
-    /// in use in the input (brief S1-95, R6, R9).
+    /// A compressed object of an `/ObjStm` with an unknown filter, or one lost where the
+    /// FlateDecode data of its `/ObjStm` breaks, read with the kind `objstm`: not in use in the
+    /// input (brief S1-95, R6, R9; brief S1-107, D3.4).
     pub(crate) fn dropped_member(&self, number: u32) -> bool {
         match self.index.entries.get(&number) {
-            Some(Entry::Packed { stream, .. }) => self
+            Some(Entry::Packed { stream, index }) => self
                 .containers
                 .get(stream)
-                .is_some_and(|container| container.dropped),
+                .is_some_and(|container| container.gone(*index)),
             _ => false,
         }
     }
 
-    /// The index was rebuilt and holds an `/ObjStm` dropped for an unknown filter: its object list
-    /// is not read, so its members have no index entry and a number without one may be a member
+    /// The index was rebuilt and holds an `/ObjStm` dropped for an unknown filter or for broken
+    /// Flate data whose pairs do not read (brief S1-107, D3.3): its object list is not read, so its members have no index entry and a number without one may be a member
     /// (brief S1-95, R9).
     pub(crate) fn rebuilt_with_dropped(&self) -> bool {
         self.containers.values().any(|container| container.dropped)
@@ -973,7 +974,7 @@ impl File {
                 let container = self.containers.get(stream).ok_or_else(|| {
                     malformed("no /ObjStm for the compressed object").at(Some(id), 0)
                 })?;
-                if container.dropped {
+                if container.gone(*index) {
                     return Ok(None);
                 }
                 container
@@ -1165,7 +1166,22 @@ fn resolve_with(value: &Object, get: &Getter<'_>) -> Result<Object, Error> {
 
 fn codec(dict: &Dict, get: &Getter<'_>) -> Result<Chain, Error> {
     let resolve = |value: &Object| resolve_with(value, get);
-    let names = match dict.get(b"Filter").map(resolve).transpose()? {
+    chain_of(
+        dict.get(b"Filter").map(resolve).transpose()?,
+        dict.get(b"DecodeParms").map(resolve).transpose()?,
+        get,
+    )
+}
+
+/// The chain by the values of `/Filter` and `/DecodeParms`, themselves resolved: the mapping of
+/// names to links for every stream, the structural ones included (brief S1-107, D1).
+fn chain_of(
+    filter: Option<Object>,
+    parms: Option<Object>,
+    get: &Getter<'_>,
+) -> Result<Chain, Error> {
+    let resolve = |value: &Object| resolve_with(value, get);
+    let names = match filter {
         None | Some(Object::Null) => Vec::new(),
         Some(Object::Name(name)) => vec![name],
         Some(Object::Array(items)) => items
@@ -1180,7 +1196,7 @@ fn codec(dict: &Dict, get: &Getter<'_>) -> Result<Chain, Error> {
     if names.iter().any(|name| name.as_bytes() == b"Crypt") {
         return Err(unsupported("encrypted /Crypt stream"));
     }
-    let dicts = match dict.get(b"DecodeParms").map(resolve).transpose()? {
+    let dicts = match parms {
         None | Some(Object::Null) => vec![None; names.len()],
         Some(Object::Dict(params)) => vec![Some(params)],
         Some(Object::Array(items)) => items
@@ -1314,6 +1330,65 @@ fn integer(value: &Object, what: &'static str, get: &Getter<'_>) -> Result<(i64,
         }
         _ => Err(malformed(what)),
     }
+}
+
+/// How a structural stream (an xref stream, an `/ObjStm`) is decoded (brief S1-107, D1).
+enum Route {
+    /// The present path: the bytes as they are or one FlateDecode with no predictor (on an xref
+    /// stream also with PNG rows of the `/W` width, undone by the reader of the entries).
+    Present { flate: bool },
+    /// Every other shape of the general filters: the general decoder.
+    General(Chain),
+}
+
+/// The route by the values of `/Filter` and `/DecodeParms`, themselves direct. `kind` names the
+/// stream in the texts; `row` is the row width of an xref stream by `/W`. A filter name other than
+/// the five general ones of ISO 32000-2 Table 6 (an image filter, `/Crypt`, an abbreviation, an
+/// unknown name) and a reference nested in either value are `pdf.unsupported` naming themselves.
+fn structural_route(
+    filter: Option<&Object>,
+    parms: Option<&Object>,
+    kind: &'static str,
+    row: Option<usize>,
+) -> Result<Route, Error> {
+    if let Some((flate, _)) = xref::present(filter, parms, row) {
+        return Ok(Route::Present { flate });
+    }
+    for name in filter_names(filter) {
+        if !matches!(
+            name,
+            b"FlateDecode"
+                | b"LZWDecode"
+                | b"ASCIIHexDecode"
+                | b"ASCII85Decode"
+                | b"RunLengthDecode"
+        ) {
+            return Err(unsupported(format!(
+                "filter /{} on the {kind}",
+                quote(name)
+            )));
+        }
+    }
+    let nested = |id: ObjId| {
+        Err(unsupported(format!(
+            "reference {} {} R inside /Filter or /DecodeParms of the {kind}",
+            id.num, id.r#gen
+        )))
+    };
+    chain_of(filter.cloned(), parms.cloned(), &nested).map(Route::General)
+}
+
+/// The direct names of a `/Filter` value: the name itself or the names of the array.
+fn filter_names(filter: Option<&Object>) -> impl Iterator<Item = &[u8]> {
+    let items = match filter {
+        Some(Object::Array(items)) => items.as_slice(),
+        Some(other) => std::slice::from_ref(other),
+        None => &[],
+    };
+    items.iter().filter_map(|item| match item {
+        Object::Name(name) => Some(name.as_bytes()),
+        _ => None,
+    })
 }
 
 /// Image codecs and their abbreviations (§7.4, Table 6; §8.9.7, Table 94).
@@ -1826,18 +1901,26 @@ impl Opener {
                 return Err(self.tag(error, Cause::NotSection));
             }
             inside(&extents, offset)?;
-            let classic_at = if newest {
-                let at = skip_whitespace(&self.bytes, offset);
-                (at < self.marker && keyword_at(&self.bytes, at, b"xref")).then_some(at)
+            // S1 of S1-107: the `startxref` offset of the newest section may hold white space or
+            // the `%` of a comment before the section, as gs reads it without a repair.
+            let at = if newest {
+                skip_blank(&self.bytes, offset, self.marker)
             } else {
-                keyword_at(&self.bytes, offset, b"xref").then_some(offset)
+                offset
             };
+            let holds = if self.bytes.get(offset) == Some(&b'%') {
+                "a comment"
+            } else {
+                "white-space"
+            };
+            let classic_at =
+                (at < self.marker && keyword_at(&self.bytes, at, b"xref")).then_some(at);
             let section = if let Some(at) = classic_at {
                 if at != offset {
                     self.warnings.push(
                         Warning::new(
                             "pdf.startxref",
-                            "startxref points to white-space before xref",
+                            format!("startxref points to {holds} before xref"),
                         )
                         .at(None, offset),
                     );
@@ -1911,9 +1994,24 @@ impl Opener {
                 } else {
                     "/Prev does not point to an xref section"
                 };
+                // No xref stream after the white space or the comment: the refusal of the offset
+                // itself, as before.
                 let (id, dict, part) = self
-                    .stream_section(offset, message, &mut remaining)
+                    .stream_section(at, message, &mut remaining)
+                    .map_err(|error| match at != offset && error.message == message {
+                        true => error.offset(offset),
+                        false => error,
+                    })
                     .map_err(|error| self.tag(error, Cause::BadSection))?;
+                if at != offset {
+                    self.warnings.push(
+                        Warning::new(
+                            "pdf.startxref",
+                            format!("startxref points to {holds} before the xref stream"),
+                        )
+                        .at(None, offset),
+                    );
+                }
                 cover(&mut extents, part.start, part.end)?;
                 // A stream section is from PDF 1.5 (§7.5.8.1); the `/XRefStm` of a hybrid is
                 // allowed at any 1.x.
@@ -2009,12 +2107,19 @@ impl Opener {
         }
         let size =
             u32::try_from(size).map_err(|_| place(limit("invalid /Size of the xref stream")))?;
-        // R6 of S1-95: an xref stream with an unknown filter is unreadable (cause 3); the error
-        // (from the predictor parameters of the layout) stays `pdf.unsupported`, with the kind
-        // `xref` a rebuild.
-        let layout = xref::stream_layout(&dict, size, self.limits.entries.min(*remaining))
-            .map_err(|error| {
-                if xref::unknown_filter(&dict).is_some() && self.cause.is_none() {
+        let layout =
+            xref::stream_layout(&dict, size, self.limits.entries.min(*remaining)).map_err(place)?;
+        // `/Filter` and `/DecodeParms` are direct (§7.5.8.2). R6 of S1-95: an xref stream with an
+        // unknown filter is unreadable (cause 3); so is one that names `/Crypt` ("shall not have a
+        // Filter entry that specifies a Crypt filter", §7.5.8.2; brief S1-107, F3). The error stays
+        // `pdf.unsupported`, with the kind `xref` a rebuild.
+        let filter = xref::direct(&dict, b"Filter").map_err(place)?;
+        let parms = xref::direct(&dict, b"DecodeParms").map_err(place)?;
+        let route =
+            structural_route(filter, parms, "xref stream", Some(layout.row)).map_err(|error| {
+                let unreadable = xref::unknown_filter(filter).is_some()
+                    || filter_names(filter).any(|name| name == b"Crypt");
+                if unreadable && self.cause.is_none() {
                     self.cause = Some(Cause::BadSection);
                 }
                 place(error)
@@ -2029,13 +2134,18 @@ impl Opener {
             Closing::Section,
         )?;
         self.warnings.extend(frame.warnings);
-        let filter = structural_filter(&dict).map_err(place)?;
         let expected = layout.expected().ok_or_else(structural_limit)?;
         let bytes = self.bytes.clone();
         let data = bytes.get(frame.data.clone()).unwrap_or_default();
-        let decoded = self
-            .structural(data, filter.flate, Some(expected), id, frame.data.start)
-            .map_err(|error| error.at(id, frame.data.start))?;
+        let decoded = match &route {
+            Route::Present { flate } => {
+                self.structural(data, *flate, Some(expected), id, frame.data.start)
+            }
+            Route::General(chain) => {
+                self.structural_chain(data, chain, Some(expected), id, frame.data.start)
+            }
+        }
+        .map_err(|error| error.at(id, frame.data.start))?;
         let (entries, warnings) = xref::stream_entries(&decoded, &layout, size).map_err(place)?;
         // Entry warnings (brief S1-34, R6) are at the start of the xref stream.
         self.warnings
@@ -2090,6 +2200,60 @@ impl Opener {
             .structural_left
             .checked_sub(decoded.len())
             .ok_or_else(structural_limit)?;
+        Ok(decoded)
+    }
+
+    /// The same through the general decoder (brief S1-107, D1): the output of every link of the
+    /// chain counts in `Limits::structural`. `expected` is the size of an xref stream by `/W` and
+    /// `/Index`: the decoded size must equal it, and the last link is capped by the size before
+    /// the predictor (PNG: a tag byte per predictor row).
+    fn structural_chain(
+        &mut self,
+        data: &[u8],
+        chain: &Chain,
+        expected: Option<usize>,
+        id: Option<ObjId>,
+        at: usize,
+    ) -> Result<Vec<u8>, Error> {
+        if expected.is_some_and(|size| size > self.structural_left) {
+            return Err(structural_limit());
+        }
+        let xref_size = match (expected, chain.predictor) {
+            (Some(size), Some(predictor)) if predictor.kind == PredictorKind::Png => {
+                let row = predictor.row_bytes();
+                let rows = (size as u64).div_ceil(row.max(1));
+                Some(
+                    rows.checked_mul(row + 1)
+                        .and_then(|bytes| usize::try_from(bytes).ok())
+                        .ok_or_else(structural_limit)?,
+                )
+            }
+            (expected, _) => expected,
+        };
+        let mut work = Work::new(self.structural_left);
+        let result = filter::decode_structural(
+            data,
+            &chain.filters,
+            &chain.params,
+            chain.predictor,
+            xref_size,
+            &mut work,
+        );
+        self.structural_left = work.left();
+        let (decoded, warnings) = result.map_err(|error| match error.kind {
+            ErrorKind::Limit => structural_limit(),
+            _ => error,
+        })?;
+        self.warnings
+            .extend(warnings.into_iter().map(|warning| warning.at(id, at)));
+        if chain.real_predictor {
+            self.warnings.push(
+                Warning::new("pdf.predictor_real", "/Predictor in fractional notation").at(id, at),
+            );
+        }
+        if expected.is_some_and(|size| size != decoded.len()) {
+            return Err(malformed("decoded xref size does not match /W and /Index"));
+        }
         Ok(decoded)
     }
 
@@ -2324,12 +2488,20 @@ impl Opener {
             body.end = Some(frame.end);
             body.data = Some(frame.data.clone());
         }
-        let filter = match structural_filter(&dict) {
-            Ok(filter) => filter,
+        // F2 of S1-107: either value may be a reference (§7.5.7: "the regular keys for streams").
+        let filter = self
+            .objstm_value(found, history, &dict, b"Filter")
+            .map_err(place)?;
+        let parms = self
+            .objstm_value(found, history, &dict, b"DecodeParms")
+            .map_err(place)?;
+        let (filter, parms) = (filter.as_ref(), parms.as_ref());
+        let route = match structural_route(filter, parms, "object stream", None) {
+            Ok(route) => route,
             Err(error) => {
                 // R6 of S1-95: an unknown filter with the kind `objstm` — the stream gives no
                 // objects; its compressed objects read as undefined ones (§7.3.10).
-                let Some(name) = xref::unknown_filter(&dict)
+                let Some(name) = xref::unknown_filter(filter)
                     .filter(|_| self.repair.contains(RepairKind::Objstm))
                 else {
                     return Err(place(error));
@@ -2350,15 +2522,161 @@ impl Opener {
                 return Ok(Container::dropped(id, offset));
             }
         };
-        if filter.parameter(b"Predictor", 1).map_err(place)? != 1 {
-            return Err(place(unsupported("/ObjStm stream predictor")));
-        }
         let bytes = self.bytes.clone();
         let data = bytes.get(frame.data.clone()).unwrap_or_default();
-        let decoded = self
-            .structural(data, filter.flate, None, Some(id), frame.data.start)
-            .map_err(|error| error.at(Some(id), frame.data.start))?;
-        objstm::read(id, offset, decoded, count, first, size).map_err(place)
+        let at = frame.data.start;
+        let (decoded, ended) = match &route {
+            Route::Present { flate: true } => self.inflate_objstm(data, id, at),
+            Route::Present { flate: false } => self
+                .structural(data, false, None, Some(id), at)
+                .map(|decoded| (decoded, None)),
+            Route::General(chain) => self
+                .structural_chain(data, chain, None, Some(id), at)
+                .map(|decoded| (decoded, None)),
+        }
+        .map_err(|error| error.at(Some(id), at))?;
+        match ended {
+            Some(error) => self.read_broken(id, offset, decoded, count, first, size, error),
+            None => objstm::read(id, offset, decoded, count, first, size, false).map_err(place),
+        }
+    }
+
+    /// The only filter of an `/ObjStm` is FlateDecode with no predictor (brief S1-107, D3): the
+    /// bytes inflated and, with the kind `objstm`, how the data broke: `Some(true)` — the inflater
+    /// reported a data error, the bytes are those before it; `Some(false)` — the data ended early
+    /// (`pdf.flate_truncated`). Without the kind a data error is the refusal it was.
+    fn inflate_objstm(
+        &mut self,
+        data: &[u8],
+        id: ObjId,
+        at: usize,
+    ) -> Result<(Vec<u8>, Option<bool>), Error> {
+        let mut out = Vec::new();
+        let cap = self.structural_left;
+        let result = filter::inflate_structural(data, cap, |block| out.extend_from_slice(block));
+        let kind = self.repair.contains(RepairKind::Objstm);
+        let ended = match result {
+            Ok(warnings) => {
+                let truncated = warnings
+                    .iter()
+                    .any(|warning| warning.code == "pdf.flate_truncated");
+                self.warnings
+                    .extend(warnings.into_iter().map(|w| w.at(Some(id), at)));
+                (kind && truncated).then_some(false)
+            }
+            Err(error) if kind && filter::inflater_error(&error) => Some(true),
+            Err(error) if error.kind == ErrorKind::Limit => return Err(structural_limit()),
+            Err(error) => return Err(error),
+        };
+        self.structural_left = self
+            .structural_left
+            .checked_sub(out.len())
+            .ok_or_else(structural_limit)?;
+        Ok((out, ended))
+    }
+
+    /// An `/ObjStm` whose FlateDecode data breaks, read with the kind `objstm` (brief S1-107,
+    /// D3.2–D3.5). `data` is every byte inflated before the break; `error`: the inflater reported
+    /// a data error, otherwise the data ended early. Every compressed object is read once from its
+    /// extent in `data`, each against a `Limits::value_items` of its own (not the open counter: a
+    /// file the default set reads must not hit a limit here), and kept when its value reads whole
+    /// or hits a limit (it is refused when fetched); after a data error a number that ends
+    /// at the last byte of `data` is lost too. Data that ends early with every object whole reads
+    /// as before, with no repair warning. Pairs that do not read give no objects.
+    #[allow(clippy::too_many_arguments)]
+    fn read_broken(
+        &mut self,
+        id: ObjId,
+        offset: usize,
+        data: Vec<u8>,
+        count: usize,
+        first: usize,
+        size: u32,
+        error: bool,
+    ) -> Result<Container, Error> {
+        let warning = |outcome: String| {
+            Warning::new(
+                RepairKind::Objstm.code(),
+                format!(
+                    "object stream {} {}: FlateDecode data breaks{outcome}",
+                    id.num, id.r#gen
+                ),
+            )
+            .at(Some(id), offset)
+        };
+        let partly = |kept: usize| {
+            format!(
+                ": {kept} of {count} compressed objects are read, a reference to another is null \
+                 (§7.3.10)"
+            )
+        };
+        let Ok(mut container) = objstm::read(id, offset, data, count, first, size, true) else {
+            self.warnings.push(warning(partly(0)));
+            return Ok(Container::dropped(id, offset));
+        };
+        let numbers = self.repair.contains(RepairKind::Number);
+        for index in 0..u32::try_from(count).unwrap_or(u32::MAX) {
+            if container.lost.contains(&index) {
+                continue;
+            }
+            let whole = container.whole(index, &self.limits, numbers);
+            if whole.is_none_or(|last_number| last_number && error) {
+                container.lost.insert(index);
+            }
+        }
+        match (container.lost.len(), error) {
+            (0, false) => {}
+            (0, true) => self.warnings.push(warning(format!(
+                " after its last compressed object: all {count} are read"
+            ))),
+            (lost, _) => self.warnings.push(warning(partly(count - lost))),
+        }
+        Ok(container)
+    }
+
+    /// `/Filter` or `/DecodeParms` of an `/ObjStm`: the value itself or, by a reference, the value
+    /// of a live, uncompressed, plain object, found as the target of an indirect `/Length` is
+    /// (brief S1-107, F2). Another target is `pdf.unsupported` naming the reference.
+    fn objstm_value(
+        &mut self,
+        found: &BTreeMap<usize, Found>,
+        history: &History,
+        dict: &Dict,
+        key: &[u8],
+    ) -> Result<Option<Object>, Error> {
+        let Some(Object::Ref(target)) = dict.get(key) else {
+            return Ok(dict.get(key).cloned());
+        };
+        let unresolved = || {
+            unsupported(format!(
+                "/{} {} {} R of the object stream does not point to a plain uncompressed object",
+                quote(key),
+                target.num,
+                target.r#gen
+            ))
+        };
+        let body = match lookup(history, 0, target.num) {
+            Some(Kind::Live(Raw::Direct { offset, r#gen })) if r#gen == target.r#gen => {
+                found.get(&offset).ok_or_else(unresolved)?
+            }
+            _ => return Err(unresolved()),
+        };
+        if !matches!(body.head.kind, HeadKind::Plain { .. }) {
+            return Err(unresolved());
+        }
+        let parsed = indirect::parse_counted(
+            &self.bytes,
+            &body.head,
+            None,
+            &self.limits,
+            &mut self.items_left,
+            false,
+        )?;
+        self.warnings.extend(parsed.warnings);
+        match parsed.body {
+            Body::Object(object) => Ok(Some(object)),
+            Body::Stream(_) => Err(unresolved()),
+        }
     }
 
     /// The integer of a direct, not compressed, object `target` as the section `view` sees it.
@@ -2485,7 +2803,7 @@ impl Opener {
             Some(Kind::Live(Raw::Packed { stream, index })) if target.r#gen == 0 => {
                 let (offset, container) = container_offset(history, view, stream)
                     .and_then(|offset| containers.get_key_value(&offset))
-                    .filter(|(_, container)| !container.dropped)
+                    .filter(|(_, container)| !container.gone(index))
                     .ok_or_else(unresolved)?;
                 let key = (*offset, index, target.num);
                 if let Some(known) = self.packed_lengths.get(&key) {
@@ -2576,6 +2894,21 @@ impl Opener {
         self.warnings
             .push(Warning::new("pdf.gap", text).at(None, start + garbage));
         Ok(())
+    }
+}
+
+/// The end of the run of white space and comments from `from`, not past `end`.
+fn skip_blank(bytes: &[u8], from: usize, end: usize) -> usize {
+    let mut at = from;
+    loop {
+        at = skip_whitespace(bytes, at).min(end);
+        if at >= end || bytes.get(at) != Some(&b'%') {
+            return at;
+        }
+        at = bytes
+            .get(at..end)
+            .and_then(|rest| rest.iter().position(|byte| matches!(byte, b'\r' | b'\n')))
+            .map_or(end, |eol| at + eol);
     }
 }
 

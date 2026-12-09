@@ -705,8 +705,8 @@ fn saved(bytes: &[u8]) -> String {
 /// different processes: a dependence of the order on the hash gives different lines. The cases are
 /// all from (a), (a′), `tt_*` and the volume ones. The SHA of the saved bytes is P2 (the write of
 /// the repaired file is there).
-/// The S1-95 builders pushed by [`cases_are_deterministic_across_processes`].
-const EXTRA: usize = 8;
+/// The S1-95 and S1-107 builders pushed by [`cases_are_deterministic_across_processes`].
+const EXTRA: usize = 9;
 
 #[test]
 fn cases_are_deterministic_across_processes() {
@@ -728,6 +728,8 @@ fn cases_are_deterministic_across_processes() {
         ] {
             built.push((name, cases::objstm_filter(objstm, xref)));
         }
+        // S1-107: the lost set of a broken `/ObjStm` must not depend on the hash order.
+        built.push(("os_brk_mid", cases::os_brk_mid()));
         for (name, bytes) in built {
             for (set, repair) in [("off", Repair::off()), ("gs", Repair::gs())] {
                 println!("{MARK}\t{name}\t{set}\t{}", digest(&bytes, repair));

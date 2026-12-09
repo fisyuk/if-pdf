@@ -2,9 +2,9 @@
 //! section entries are parsed here, the merge of the chain is in [`crate::file`].
 use std::collections::BTreeMap;
 
-use crate::error::{Error, ErrorKind, Limits, Warning, limit, malformed, quote, unsupported};
+use crate::error::{Error, ErrorKind, Limits, Warning, limit, malformed, quote};
 use crate::lexer::{Lexer, boundary, whitespace};
-use crate::object::{Dict, ObjId, Object, Values};
+use crate::object::{Dict, Name, ObjId, Object, Values};
 use crate::repair::RepairKind;
 
 /// A section entry before the merge.
@@ -65,7 +65,7 @@ pub(crate) fn read_table(
 }
 
 /// A classic table at `offset`. The word `xref` stands exactly at `offset`; for the newest section
-/// white space is allowed before it (`pdf.startxref`) — the caller checks that. The trailer items
+/// white space or comments are allowed before it (`pdf.startxref`) — the caller checks that. The trailer items
 /// count toward the shared open counter `items_left`. `fix_entry` — the kind `xref_entry` (G7): a
 /// 19-byte entry (one EOL byte) and an in-use object 0 are read (as free), one warning
 /// `pdf.repair_xref_entry` per section.
@@ -376,7 +376,11 @@ pub(crate) fn stream_layout(
         }
         ranges.push((start as u32, length as u32));
     }
-    let predictor = png_predictor(dict, row)?;
+    // A reference is refused by the caller; here it is the general path.
+    let predictor = matches!(
+        present(dict.get(b"Filter"), dict.get(b"DecodeParms"), Some(row)),
+        Some((_, true))
+    );
     Ok(StreamLayout {
         widths: [*kind, *data, *generation],
         row,
@@ -478,8 +482,8 @@ const STANDARD_FILTERS: [&[u8]; 10] = [
 /// The first `/Filter` name of a structural stream outside Table 6 of ISO 32000-2, a name or an
 /// item of an array: an unknown filter (brief S1-95, R6). A standard filter the engine does not
 /// decode here is not unknown: it stays `pdf.unsupported` with any set.
-pub(crate) fn unknown_filter(dict: &Dict) -> Option<&[u8]> {
-    match dict.get(b"Filter")? {
+pub(crate) fn unknown_filter(filter: Option<&Object>) -> Option<&[u8]> {
+    match filter? {
         Object::Array(filters) => filters.iter().find_map(unknown_name),
         other => unknown_name(other),
     }
@@ -492,61 +496,54 @@ fn unknown_name(object: &Object) -> Option<&[u8]> {
     }
 }
 
-/// The filter of a structural stream: none or one FlateDecode; `/DecodeParms` is a dictionary.
-pub(crate) struct StructuralFilter {
-    pub(crate) flate: bool,
-    pub(crate) params: Option<Dict>,
-}
-
-/// `/Filter` and `/DecodeParms` of a structural stream are direct values.
-pub(crate) fn structural_filter(dict: &Dict) -> Result<StructuralFilter, Error> {
-    let mut array = false;
-    let flate = match direct(dict, b"Filter")? {
-        None | Some(Object::Null) => false,
-        Some(Object::Name(name)) if name.as_bytes() == b"FlateDecode" => true,
-        Some(Object::Array(filters)) => {
-            array = true;
-            match filters.as_slice() {
-                [Object::Name(name)] if name.as_bytes() == b"FlateDecode" => true,
-                _ => return Err(unsupported("structural stream filter chain")),
+/// The present path of a structural stream (brief S1-107, D1): no filter, or `/FlateDecode` alone
+/// (a name or a one-item array) with no predictor; with `row`, the row width of an xref stream by
+/// `/W`, also a PNG predictor 10–15 with `/Colors 1`, `/BitsPerComponent 8` and `/Columns` equal to
+/// it. The answer is (FlateDecode, PNG rows); `None` — every other shape, read by the general
+/// decoder. `filter` and `parms` are the direct values of `/Filter` and `/DecodeParms`.
+pub(crate) fn present(
+    filter: Option<&Object>,
+    parms: Option<&Object>,
+    row: Option<usize>,
+) -> Option<(bool, bool)> {
+    let flate = |name: &Name| name.as_bytes() == b"FlateDecode";
+    let params = match (filter, parms) {
+        (None | Some(Object::Null), None | Some(Object::Null)) => return Some((false, false)),
+        (Some(Object::Name(name)), None | Some(Object::Null)) if flate(name) => None,
+        (Some(Object::Name(name)), Some(Object::Dict(params))) if flate(name) => Some(params),
+        (Some(Object::Array(filters)), parms) => {
+            let [Object::Name(name)] = filters.as_slice() else {
+                return None;
+            };
+            if !flate(name) {
+                return None;
+            }
+            match parms {
+                None | Some(Object::Null) => None,
+                Some(Object::Array(items)) => match items.as_slice() {
+                    [Object::Dict(params)] => Some(params),
+                    [Object::Null] => None,
+                    _ => return None,
+                },
+                _ => return None,
             }
         }
-        _ => return Err(unsupported("structural stream filter")),
+        _ => return None,
     };
-    let params = match direct(dict, b"DecodeParms")? {
-        None | Some(Object::Null) => None,
-        Some(Object::Dict(params)) if flate && !array => Some(params.clone()),
-        Some(Object::Array(items)) if array => match items.as_slice() {
-            [Object::Dict(params)] => Some(params.clone()),
-            [Object::Null] => None,
-            _ => return Err(unsupported("structural stream /DecodeParms")),
-        },
-        _ => return Err(unsupported("structural stream /DecodeParms")),
+    let parameter = |key: &[u8], default: usize| match params {
+        Some(params) => optional_int(params, key).ok().map(|v| v.unwrap_or(default)),
+        None => Some(default),
     };
-    Ok(StructuralFilter { flate, params })
-}
-
-impl StructuralFilter {
-    pub(crate) fn parameter(&self, key: &[u8], default: usize) -> Result<usize, Error> {
-        match &self.params {
-            Some(params) => Ok(optional_int(params, key)?.unwrap_or(default)),
-            None => Ok(default),
-        }
-    }
-}
-
-fn png_predictor(dict: &Dict, width: usize) -> Result<bool, Error> {
-    let filter = structural_filter(dict)?;
-    match filter.parameter(b"Predictor", 1)? {
-        1 => Ok(false),
-        10..=15
-            if filter.parameter(b"Colors", 1)? == 1
-                && filter.parameter(b"BitsPerComponent", 8)? == 8
-                && filter.parameter(b"Columns", 1)? == width =>
+    match (parameter(b"Predictor", 1)?, row) {
+        (1, _) => Some((true, false)),
+        (10..=15, Some(width))
+            if parameter(b"Colors", 1)? == 1
+                && parameter(b"BitsPerComponent", 8)? == 8
+                && parameter(b"Columns", 1)? == width =>
         {
-            Ok(true)
+            Some((true, true))
         }
-        _ => Err(unsupported("xref stream predictor parameters")),
+        _ => None,
     }
 }
 

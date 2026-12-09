@@ -363,7 +363,7 @@ Raised while a PDF file is read: syntax, cross-reference table and streams (`ifp
 | `pdf.repair_generation` | Warning: the generation number of a cross-reference entry differs from the one in the object header. |  |
 | `pdf.repair_length` | Warning: the `/Length` of a stream is wrong; the stream ends at the first `endstream`. |  |
 | `pdf.repair_number` | Warning: an object holds a number in exponent form, such as `5e1`; it is read as a real number. |  |
-| `pdf.repair_objstm` | Warning: an object stream has a filter outside the standard ones; its objects are not read, and a reference to one is null. |  |
+| `pdf.repair_objstm` | Warning: an object stream has a filter outside the standard ones, or its Flate data breaks; the objects that are not read (all of them, or those after the break) are null where referenced. |  |
 | `pdf.repair_size` | Warning: the cross-reference data has an entry numbered `/Size`, one past the last. |  |
 | `pdf.repair_stream_keyword` | Warning: the `stream` keyword is followed by a single carriage return instead of an end-of-line. |  |
 | `pdf.repair_trailer` | Warning: several trailers give `/Root` to different objects; the last is used. |  |
@@ -375,7 +375,7 @@ Raised while a PDF file is read: syntax, cross-reference table and streams (`ifp
 | `pdf.rotate` | Warning: the page `/Rotate` is not a number or not finite (rotation 0 is used), or not an integer multiple of 90 (it is taken to a multiple of 90 as Ghostscript does; the message gives the rotation). |  |
 | `pdf.signature` | Warning, on saving: a full save of a signed document makes its digital signatures invalid (and a certifying signature forbids any change), or the signature fields could not be read. | Sign the document again after the change if the signatures must stay valid. |
 | `pdf.size` | Warning: object numbers above `/Size` are referenced; those objects count as absent. |  |
-| `pdf.startxref` | Warning: `startxref` points at white-space before the cross-reference section. |  |
+| `pdf.startxref` | Warning: `startxref` points at white-space or a comment before the cross-reference section. |  |
 | `pdf.stream_end` | Warning: more white-space than one end-of-line stands before `endstream`. |  |
 | `pdf.stream_keyword` | Warning: spaces stand between the `stream` keyword and the end of the line. |  |
 | `pdf.unsupported` | Error: the file uses a feature the engine does not support; the message names it. |  |
