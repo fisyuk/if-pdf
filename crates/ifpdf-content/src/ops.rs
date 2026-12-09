@@ -262,6 +262,8 @@ pub(crate) struct ExtG {
 enum Issue {
     Repair(String),
     Content(String),
+    /// R5 of S1-109: a repair drawn where `gs` stands in a content stream of the page.
+    PageRepair(String),
 }
 
 /// The result of checking a device parameter (`research/22` §16.2).
@@ -449,7 +451,9 @@ impl ExtG {
             .issues
             .iter()
             .map(|(_, issue)| match issue {
-                Issue::Repair(text) | Issue::Content(text) => ENTRY + text.len(),
+                Issue::Repair(text) | Issue::Content(text) | Issue::PageRepair(text) => {
+                    ENTRY + text.len()
+                }
             })
             .sum();
         4 * ENTRY + dash + blend + device + mask + issues
@@ -566,8 +570,9 @@ fn needs_text(name: &[u8]) -> bool {
 }
 
 /// The filters outside ISO 32000-2 Table 6 that gs does not draw a form XObject with (K6; measure
-/// `s1102_kinds`, `xform_*`).
-const UNDRAWN_FILTERS: [&[u8]; 6] = [
+/// `s1102_kinds`, `xform_*`) and does not read a font program with (D4 of S1-109; measure
+/// `s1109_font`).
+pub(crate) const UNDRAWN_FILTERS: [&[u8]; 6] = [
     b"XXXDecode",
     b"BCPDecode",
     b"TBCPDecode",
@@ -583,6 +588,42 @@ fn not_found(category: Category, name: &Name) -> Refusal {
         String::from_utf8_lossy(crate::memo::category_key(category)),
         quoted(name.as_bytes())
     )
+}
+
+/// R4 of S1-109 (measures `s1109_kinds`, `s1109_shapes`, `rp_op*`): whether gs skips the unknown
+/// operator `name` as one token. Not when the name can be cut into two or more operators of
+/// Table A.1 (gs executes the parts: `rp_op_glued_*`, `rp_op_pre_fill`), when its first byte is
+/// a digit, a sign or a dot (gs reads a number first: `rp_op_num*`), or when the token is a
+/// delimiter (`]`, `>>`, `{`, `}`: not measured).
+fn skipped_whole(name: &[u8]) -> bool {
+    let Some(first) = name.first() else {
+        return false;
+    };
+    if first.is_ascii_digit() || matches!(first, b'+' | b'-' | b'.') {
+        return false;
+    }
+    if matches!(name, b"]" | b">>" | b"{" | b"}") {
+        return false;
+    }
+    !glued(name)
+}
+
+/// Whether `name` is two or more operators of Table A.1 written together. The longest operator
+/// has three bytes: one pass, three bits of state.
+fn glued(name: &[u8]) -> bool {
+    // Whether the prefixes that end 0, 1 and 2 bytes before the current byte are rows of whole
+    // operators.
+    let mut cut = [true, false, false];
+    for end in 1..=name.len() {
+        let whole = cut
+            .iter()
+            .zip(1..=3_usize)
+            .any(|(&row, len)| row && end >= len && name.get(end - len..end).is_some_and(known));
+        let [one, two, _] = cut;
+        cut = [whole, one, two];
+    }
+    let [whole, ..] = cut;
+    whole && !known(name)
 }
 
 /// All operators of Table A.1.
@@ -832,10 +873,12 @@ impl<'i, 'd> Run<'i, 'd> {
                     at.from,
                 );
             } else {
-                self.repair(
-                    format!("unknown operator {}: skipped", quoted(name)),
-                    at.from,
-                );
+                let text = format!("unknown operator {}: skipped", quoted(name));
+                if skipped_whole(name) {
+                    self.page_repair(text, at.from);
+                } else {
+                    self.repair(text, at.from);
+                }
             }
             return Ok(());
         }
@@ -970,7 +1013,7 @@ impl<'i, 'd> Run<'i, 'd> {
             None => false,
         };
         if !restored {
-            self.repair("Q without q: skipped", at.from);
+            self.page_repair("Q without q: skipped", at.from);
             return Ok(());
         }
         self.saves = self.saves.saturating_sub(1);
@@ -2114,6 +2157,7 @@ impl<'i, 'd> Run<'i, 'd> {
             match issue {
                 Issue::Repair(text) => self.repair(format!("gs: {text}"), at.from),
                 Issue::Content(text) => self.content(format!("gs: {text}"), at.from),
+                Issue::PageRepair(text) => self.page_repair(format!("gs: {text}"), at.from),
             }
         }
         // gs parses `AIS` and `TK` after `/SMask` (`research/27` §18.3 item 6): the mask snapshot
@@ -2195,6 +2239,9 @@ impl<'i, 'd> Run<'i, 'd> {
             let bad = |what: &str| format!("/{what} ExtGState has an invalid type");
             let wrong = |what: &str| format!("/{} ExtGState {what}", quoted(key.as_bytes()));
             // The reason for the gs parse stop at this key.
+            // R5 of S1-109 (measure `s1109_kinds`, `rp_bm`, `rp_bm_stroke`): of the texts that
+            // leave through the shared exit below only the unknown `/BM` name is drawn.
+            let mut unknown_blend = false;
             let failure: Option<String> = 'key: {
                 match key.as_bytes() {
                     // The line keys are by `research/22` §16.2 (brief S1-24, R10 item 6;
@@ -2445,6 +2492,7 @@ impl<'i, 'd> Run<'i, 'd> {
                         }
                         Some(blend @ Object::Array(_)) => ext.blend = Some(Arc::new(blend.clone())),
                         Some(Object::Name(name)) => {
+                            unknown_blend = true;
                             break 'key Some(format!(
                                 "/BM /{}: unknown mode (error executing PDF token)",
                                 quoted(name.as_bytes())
@@ -2532,12 +2580,15 @@ impl<'i, 'd> Run<'i, 'd> {
             };
             if let Some(reason) = failure {
                 stop = Some(stop.map_or(rank, |stop| stop.min(rank)));
-                ext.issues.push((
-                    rank,
-                    Issue::Repair(format!(
-                        "{reason}: gs stops parsing ExtGState at this key; it and the keys after it in gs order have no effect"
-                    )),
-                ));
+                let text = format!(
+                    "{reason}: gs stops parsing ExtGState at this key; it and the keys after it in gs order have no effect"
+                );
+                let issue = if unknown_blend {
+                    Issue::PageRepair(text)
+                } else {
+                    Issue::Repair(text)
+                };
+                ext.issues.push((rank, issue));
             }
         }
         // The font only if gs reaches `/Font`; if it did not load, a stop at it (`research/22`
@@ -3297,15 +3348,33 @@ impl<'i, 'd> Run<'i, 'd> {
                 }
             }
         }
+        // R2 of S1-109 (measures `s1109_kinds`, `s1109_shapes`, `rp_xsub*`): gs draws as the
+        // engine does when the stream has `/BBox` and neither `/Width` nor `/Height`; a stream
+        // with image keys or without `/BBox` is drawn otherwise by gs and stays a refusal.
+        let form_like = holder.dict().is_some_and(|dict| {
+            dict.get(b"BBox").is_some()
+                && dict.get(b"Width").is_none()
+                && dict.get(b"Height").is_none()
+        });
         match kind {
             XKind::Image => self.image_xobject(value, ops, at),
             XKind::Form => self.form(value, ops, at),
             XKind::Absent => {
-                self.repair("XObject without /Subtype: executed as a form", at.from);
+                let text = "XObject without /Subtype: executed as a form";
+                if form_like {
+                    self.page_repair(text, at.from);
+                } else {
+                    self.repair(text, at.from);
+                }
                 self.form(value, ops, at)
             }
             XKind::Other => {
-                self.repair("XObject of unknown /Subtype: skipped", at.from);
+                let text = "XObject of unknown /Subtype: skipped";
+                if form_like {
+                    self.page_repair(text, at.from);
+                } else {
+                    self.repair(text, at.from);
+                }
                 Ok(())
             }
         }
@@ -4964,15 +5033,136 @@ const CIRCULAR: &str = "Widget without /AP with its own /FT /Tx or /Ch, /Parent 
 /// font, as in gs. With `/Parent` and a found `/DA` gs writes `circular reference to indirect
 /// object`: such an appearance is empty with a warning if there is no `/V` also along the `/Parent`
 /// chain.
+///
+/// Brief S1-109, D1 (measures `s1109_kinds`, `s1109_shapes`): the shapes of the rows N1–N6 for
+/// which gs draws nothing and prints nothing are empty too; ISO 32000-2 Table 166 and §12.5.5 give
+/// nothing to draw for an annotation without an appearance. A shape outside the rows stays 'R11+'.
 fn own_view(run: &mut Run<'_, '_>, annotation: &Annotation) -> Result<OwnView, Error> {
+    let value = &annotation.value;
+    let empty = |empty: bool| {
+        if empty {
+            OwnView::Empty
+        } else {
+            OwnView::Synth
+        }
+    };
     match annotation.subtype.as_bytes() {
-        b"Link" => Ok(match border_width(run, &annotation.value)? {
+        b"Link" => Ok(match border_width(run, value)? {
             Some(width) if width <= 0.0 => OwnView::Empty,
             _ => OwnView::Synth,
         }),
         b"Widget" => widget_view(run, annotation),
-        _ => Ok(OwnView::Synth),
+        // Not touched: gs draws them or they are not measured.
+        b"Text" | b"FreeText" | b"Popup" => Ok(OwnView::Synth),
+        // N2: no `/Name`, no stamp to draw.
+        b"Stamp" => Ok(empty(value.key(b"Name").is_none())),
+        // N3: no interior colour, and no border colour or a border of zero width.
+        subtype @ (b"Square" | b"Circle" | b"Polygon") => {
+            let geometry = subtype != b"Polygon" || array_or_absent(run, value, b"Vertices")?;
+            let drawn = match color_key(run, value, b"C")? {
+                KeyShape::Absent => false,
+                KeyShape::Listed => !zero_width(run, value)?,
+                KeyShape::Other => true,
+            };
+            Ok(empty(value.key(b"IC").is_none() && geometry && !drawn))
+        }
+        // N4: a line of zero width without an interior colour. A `PolyLine` without `/Vertices`
+        // is a gs message (`an_polyline_nogeo_b0`): not here.
+        subtype @ (b"Line" | b"PolyLine") => {
+            let geometry = if subtype == b"Line" {
+                array_or_absent(run, value, b"L")?
+            } else {
+                value.key(b"Vertices").is_some() && array_or_absent(run, value, b"Vertices")?
+            };
+            let color = !matches!(color_key(run, value, b"C")?, KeyShape::Other);
+            Ok(empty(
+                value.key(b"IC").is_none() && geometry && color && zero_width(run, value)?,
+            ))
+        }
+        // N5, N6: no colour; the border keys do not matter.
+        subtype @ (b"Ink" | b"Highlight" | b"Underline" | b"StrikeOut" | b"Squiggly") => {
+            let key: &[u8] = if subtype == b"Ink" {
+                b"InkList"
+            } else {
+                b"QuadPoints"
+            };
+            Ok(empty(
+                value.key(b"C").is_none() && array_or_absent(run, value, key)?,
+            ))
+        }
+        // N1: gs has no own appearance for any other subtype.
+        _ => Ok(OwnView::Empty),
     }
+}
+
+/// How a colour key of an annotation reads (brief S1-109, D1).
+enum KeyShape {
+    /// The key is not in the dictionary.
+    Absent,
+    /// An array of 1, 3 or 4 numbers.
+    Listed,
+    /// Any other value: not measured.
+    Other,
+}
+
+/// The shape of the colour key `key` (`/C`, `/IC`) of an annotation.
+fn color_key(run: &mut Run<'_, '_>, value: &Value, key: &[u8]) -> Result<KeyShape, Error> {
+    let Some(child) = value.key(key) else {
+        return Ok(KeyShape::Absent);
+    };
+    let Some(found) = resolve(&mut run.memo, child)? else {
+        return Ok(KeyShape::Other);
+    };
+    let Some(Object::Array(items)) = found.object() else {
+        return Ok(KeyShape::Other);
+    };
+    if !matches!(items.len(), 1 | 3 | 4) {
+        return Ok(KeyShape::Other);
+    }
+    for index in 0..items.len() {
+        let item = match found.item(index) {
+            Some(item) => resolve(&mut run.memo, item)?,
+            None => None,
+        };
+        if item
+            .and_then(|item| item.object().and_then(number))
+            .is_none()
+        {
+            return Ok(KeyShape::Other);
+        }
+    }
+    Ok(KeyShape::Listed)
+}
+
+/// The geometry key of an annotation is absent or an array (brief S1-109, D1).
+fn array_or_absent(run: &mut Run<'_, '_>, value: &Value, key: &[u8]) -> Result<bool, Error> {
+    Ok(match value.key(key) {
+        Some(child) => resolve(&mut run.memo, child)?
+            .is_some_and(|found| matches!(found.object(), Some(Object::Array(_)))),
+        None => true,
+    })
+}
+
+/// A border of zero width (brief S1-109, D1): no `/BS` key, and `/Border` an array of three or four
+/// items whose third is the number 0.
+fn zero_width(run: &mut Run<'_, '_>, value: &Value) -> Result<bool, Error> {
+    if value.key(b"BS").is_some() {
+        return Ok(false);
+    }
+    let Some(border) = run.key(value, b"Border")? else {
+        return Ok(false);
+    };
+    let Some(Object::Array(items)) = border.object() else {
+        return Ok(false);
+    };
+    if !matches!(items.len(), 3 | 4) {
+        return Ok(false);
+    }
+    let width = match border.item(2) {
+        Some(width) => resolve(&mut run.memo, width)?,
+        None => None,
+    };
+    Ok(width.and_then(|width| width.object().and_then(number)) == Some(0.0))
 }
 
 /// The border width of a `Link` (`research/29` §1.6.2): with a `/BS` dictionary, `/BS /W` (none

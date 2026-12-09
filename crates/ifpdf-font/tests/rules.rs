@@ -1231,3 +1231,47 @@ fn charpath_at_saturated_origin() {
         .collect();
     assert_eq!(points(&far), expected);
 }
+
+/// T5 (brief S1-109, D4), the half of `ifpdf-font`: `tt_unk` of the measure `s1109_font`, a
+/// `/TrueType` font whose `/FontFile2` has the filter `/XXXDecode`, opens the substitute its twin
+/// without a program opens, and the stream is never decoded. A filter after a known one, another
+/// unknown name and a descendant of `/Type0` with the same stream keep `pdf.unsupported`. Catches
+/// `ifpdf-font` still decoding the stream and the predicate applied beyond the measured shapes.
+#[test]
+fn undecodable_program_opens_the_substitute_of_the_twin() {
+    let dict = format!("/Subtype /TrueType /BaseFont /BCDEEE+Unknown-Regular {WIN}");
+    let program = |filter: &str| {
+        Some(Embed::new(
+            "FontFile2",
+            &format!(" /Filter {filter}"),
+            b"not a font program ".repeat(20),
+        ))
+    };
+    let twin = program_of(FontSpec::simple(&dict, 32, None)).unwrap();
+    let case = program_of(FontSpec::simple(&dict, 32, program("/XXXDecode"))).unwrap();
+    assert!(twin.substitute.is_some());
+    assert_eq!(
+        (case.format, case.substitute, case.how),
+        (twin.format, twin.substitute, twin.how)
+    );
+    let unsupported = |spec: FontSpec| match program_of(spec) {
+        Err(Refusal::Pdf(error)) => error.kind == ifpdf_model::ErrorKind::Unsupported,
+        _ => false,
+    };
+    assert!(unsupported(FontSpec::simple(
+        &dict,
+        32,
+        program("[/FlateDecode /XXXDecode]")
+    )));
+    assert!(unsupported(FontSpec::simple(
+        &dict,
+        32,
+        program("/YYYDecode")
+    )));
+    assert!(unsupported(FontSpec::type0(
+        "Unknown",
+        "/Subtype /CIDFontType2 /BaseFont /Unknown \
+         /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >>",
+        program("/XXXDecode"),
+    )));
+}

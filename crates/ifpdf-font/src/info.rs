@@ -395,6 +395,19 @@ fn differences(
     Ok(Some(Arc::from(list)))
 }
 
+/// Whether the first filter of the font program `stream` is one of
+/// [`ifpdf_content::undrawn_font_filter`].
+fn undrawn(doc: &Document, stream: &Value) -> Result<bool, Refusal> {
+    let Some(filter) = get(doc, stream, b"Filter")? else {
+        return Ok(false);
+    };
+    let first = match filter.item(0) {
+        Some(item) => resolve(doc, item)?,
+        None => Some(filter),
+    };
+    Ok(name_of(&first).is_some_and(|name| ifpdf_content::undrawn_font_filter(&name)))
+}
+
 fn program_of(doc: &Document, descriptor: &Value) -> Result<Option<(Value, Key)>, Refusal> {
     for (name, key) in [
         (&b"FontFile"[..], Key::FontFile),
@@ -461,6 +474,14 @@ pub(crate) fn read(
     let program = match &descriptor {
         Some(d) => program_of(doc, d)?,
         None => None,
+    };
+    // D4 of S1-109 (measure `s1109_font`): a simple `/Type1` or `/TrueType` font whose program
+    // has a filter gs cannot decode is read as a font without a program, as `ifpdf-content`
+    // reads it; the stream is never decoded.
+    let simple = cid.is_none() && (subtype == b"Type1" || subtype == b"TrueType");
+    let program = match program {
+        Some((stream, _)) if simple && undrawn(doc, &stream)? => None,
+        other => other,
     };
     let tounicode = if cid.is_some() && program.is_none() {
         tounicode(doc, font, budget, memo, meter)?

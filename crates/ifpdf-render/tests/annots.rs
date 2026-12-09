@@ -644,28 +644,33 @@ fn z3_rows() -> Vec<Case> {
     let wp = "/Subtype /Widget /Parent 8 0 R";
     let parent_tx = "<< /FT /Tx /T (p) /Kids [7 0 R] >>";
     let mut v = Vec::new();
-    // Subtypes: gs draws its own appearance — 'R11+'; draws nothing — also 'R11+' (they have no
-    // 'empty' branches, R3).
+    // Subtypes: gs draws its own appearance — 'R11+'.
     for (name, keys, complaint) in [
         ("text", "/Subtype /Text", false),
         ("link", "/Subtype /Link", false),
         ("square_c", "/Subtype /Square /C [0 0 1]", false),
-        ("square_bare", "/Subtype /Square", false),
         (
             "highlight",
             "/Subtype /Highlight /QuadPoints [100 100 200 100 100 0 200 0] /C [1 1 0]",
             false,
         ),
-        ("stamp", "/Subtype /Stamp", false),
         ("stamp_draft", "/Subtype /Stamp /Name /Draft", true),
-        ("redact", "/Subtype /Redact /C [0 0 1]", false),
-        ("caret", "/Subtype /Caret /C [0 0 1]", false),
     ] {
         let mut c = case(format!("З3-{name}"), plain(keys)).expect(Expect::NotReady(R11_PLUS));
         if complaint {
             c = c.complaint();
         }
         v.push(c);
+    }
+    // Brief S1-109, D1 (rows N1–N3; measures `s1109_kinds`, `s1109_shapes`): gs draws nothing and
+    // prints nothing, the own appearance is empty: 'matched' with gs.
+    for (name, keys) in [
+        ("square_bare", "/Subtype /Square"),
+        ("stamp", "/Subtype /Stamp"),
+        ("redact", "/Subtype /Redact /C [0 0 1]"),
+        ("caret", "/Subtype /Caret /C [0 0 1]"),
+    ] {
+        v.push(case(format!("З3-{name}"), plain(keys)));
     }
     // The R3 branches: `Widget`.
     v.extend([

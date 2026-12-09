@@ -274,6 +274,10 @@ what Ghostscript does.
   with `version.lower`. Ghostscript writes such a page as one RGB image.
 - `-dCompatibilityLevel=2` on a file with transfer functions stops with `version.lower`;
   Ghostscript applies them and writes the colour under them as DeviceRGB.
+- Encrypted input is refused with `pdf.encrypted`. Ghostscript draws files encrypted
+  with the standard security handler when they open without a password (measured on
+  five test files: RC4 (`/V 2`, `/R 3`), AES-128 (`/AESV2`, `/R 4`) and AES-256
+  (`/AESV3`, `/R 6`)).
 
 ## CPU requirements
 

@@ -73,7 +73,9 @@ pub use events::{
     Caller, CellTransparency, Flow, Lookup, NoSink, Operator, Paint, PaintKind, Pos, Scope, Sink,
     Span, StreamRef, Tile, TileAt, Tiling,
 };
-pub use font::{CMapKind, Font, FontKind, Glyph, GlyphGs, Type3, encoding_names};
+pub use font::{
+    CMapKind, Font, FontKind, Glyph, GlyphGs, Type3, encoding_names, undrawn_font_filter,
+};
 pub use force::Force;
 pub use image::{Image, Masks};
 pub use inks::First;

@@ -304,6 +304,9 @@ pub struct Font {
     vertical: Option<Vertical>,
     /// The warnings of reading the font (code, text): set at `Tf`.
     pub(crate) notes: Vec<(&'static str, String)>,
+    /// D4 of S1-109: the filter name of a font program that gs cannot decode; the font is read
+    /// as not embedded, and the run says so once, where it loads the font.
+    pub(crate) unread: Option<Vec<u8>>,
     /// The place of the dictionary: the key of the font memory and the owner of the resources of a
     /// direct Type 3 (diff review S1-12, items 2 and 10).
     pub(crate) place: Place,
@@ -593,7 +596,12 @@ pub(crate) fn load(
                 Ok(widths) => widths,
                 Err(refusal) => return Ok(Err(refusal)),
             };
-            let embedded = embedded(reads, &value)?;
+            // D4 of S1-109: `/Type1` and `/TrueType` only; `/MMType1` is not measured.
+            let unread = match kind {
+                FontKind::Type1 | FontKind::TrueType => unread_program(reads, &value)?,
+                _ => None,
+            };
+            let embedded = unread.is_none() && embedded(reads, &value)?;
             let substitute = match kind {
                 FontKind::Type1 | FontKind::TrueType if !embedded => {
                     Some(substitute_of(reads, &value)?)
@@ -611,6 +619,7 @@ pub(crate) fn load(
                 widths,
                 vertical: None,
                 notes,
+                unread,
                 place,
             }))
         }
@@ -667,6 +676,47 @@ fn embedded(reads: &mut dyn Reads, font: &Value) -> Result<bool, Error> {
         }
     }
     Ok(false)
+}
+
+/// D4 of S1-109 (DECISIONS 2026-12-09, "gs repairs, general rule"; measure `s1109_font`): whether
+/// `filter`, the first filter name of a font program stream, is one that gs cannot decode, so
+/// that it draws the font as one without a program. ISO 32000-2 §7.4 does not list these names
+/// and §9.8 makes the font program of a descriptor optional. The caller finds the stream (the
+/// first of `/FontFile`, `/FontFile2`, `/FontFile3` that is a stream) and the name (`/Filter`, or
+/// the first item of its array) with its own reader; it holds for a `/Type1` or `/TrueType` font,
+/// not for `/MMType1` and not for a descendant of `/Type0`.
+pub fn undrawn_font_filter(filter: &[u8]) -> bool {
+    crate::ops::UNDRAWN_FILTERS.contains(&filter)
+}
+
+/// The filter name of the font program of the simple font `font` for which
+/// [`undrawn_font_filter`] holds.
+fn unread_program(reads: &mut dyn Reads, font: &Value) -> Result<Option<Vec<u8>>, Error> {
+    let Some(descriptor) = get(reads, font, b"FontDescriptor")? else {
+        return Ok(None);
+    };
+    for key in [&b"FontFile"[..], b"FontFile2", b"FontFile3"] {
+        let Some(program) = get(reads, &descriptor, key)? else {
+            continue;
+        };
+        if program.stream().is_none() {
+            continue;
+        }
+        let Some(filter) = get(reads, &program, b"Filter")? else {
+            return Ok(None);
+        };
+        let first = match filter.item(0) {
+            Some(item) => resolve(reads, item)?,
+            None => Some(filter),
+        };
+        return Ok(first
+            .as_ref()
+            .and_then(Value::object)
+            .and_then(Object::as_name)
+            .filter(|name| undrawn_font_filter(name))
+            .map(<[u8]>::to_vec));
+    }
+    Ok(None)
 }
 
 /// Substitution of a non-embedded simple font by `/BaseFont` and the descriptor's `/Flags` (brief
@@ -887,6 +937,7 @@ fn type0(memo: &mut Memo<'_>, value: Value, place: Place) -> Result<Result<Font,
         widths,
         vertical,
         notes,
+        unread: None,
         place,
     }))
 }
@@ -1283,6 +1334,7 @@ fn type3(memo: &mut Memo<'_>, value: Value, place: Place) -> Result<Result<Font,
         widths,
         vertical: None,
         notes,
+        unread: None,
         place,
     }))
 }

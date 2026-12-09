@@ -546,6 +546,9 @@ pub(crate) struct Frame<'d> {
     pub(crate) first: Option<usize>,
     pub(crate) dropped: bool,
     pub(crate) poisoned: bool,
+    /// R3 of S1-109: the note of an operand that was not parsed, held until the next operator
+    /// names its kind (`Run::operator`); at most one, only in a page content stream.
+    pub(crate) held: Option<(String, usize)>,
     pub(crate) compat: usize,
     pub(crate) mode: Mode,
     pub(crate) cont: Option<Cont<'d>>,
@@ -1185,6 +1188,7 @@ impl<'i, 'd> Run<'i, 'd> {
             first: None,
             dropped: false,
             poisoned: false,
+            held: None,
             compat: 0,
             mode: new.mode,
             cont: None,
@@ -1251,6 +1255,7 @@ impl<'i, 'd> Run<'i, 'd> {
 
     /// A warning at the place `at` of the current frame.
     pub(crate) fn note(&mut self, code: &'static str, text: impl Into<String>, at: usize) {
+        self.flush_held();
         let text = text.into();
         if code == "pdf.gs_repair" {
             self.memo.feature(Feature::GsRepair);
@@ -1293,9 +1298,35 @@ impl<'i, 'd> Run<'i, 'd> {
     /// base text goes to [`Outcome::drawn`](crate::Outcome::drawn). Only the kinds of the S1-96
     /// and S1-102 tables, each under its narrowing; any other kind stays [`Run::repair`].
     pub(crate) fn drawn_repair(&mut self, text: impl Into<String>, at: usize) {
+        self.flush_held();
         let text = text.into();
         self.memo.notes.drawn(&text);
         self.push_note("pdf.gs_repair", text, at);
+    }
+
+    /// Whether the top frame is a content stream of the page (`/Contents`), not a form XObject, a
+    /// pattern, a Type 3 glyph procedure, a soft mask group or an annotation appearance.
+    pub(crate) fn page_level(&self) -> bool {
+        self.frame().is_some_and(|frame| frame.level == Level::Page)
+    }
+
+    /// The kinds R1–R5 of S1-109 (DECISIONS 2026-12-09, "gs repairs, general rule"; measures
+    /// `s1109_kinds`, `s1109_shapes`, `rp_*`): [`Run::drawn_repair`] in a content stream of the
+    /// page, where gs draws as the engine does; inside any other stream the kind is not measured
+    /// and stays [`Run::repair`].
+    pub(crate) fn page_repair(&mut self, text: impl Into<String>, at: usize) {
+        if self.page_level() {
+            self.drawn_repair(text, at);
+        } else {
+            self.repair(text, at);
+        }
+    }
+
+    /// The held note of the top frame raised as refusing, in its place before any later note.
+    fn flush_held(&mut self) {
+        if let Some((text, at)) = self.frames.last_mut().and_then(|frame| frame.held.take()) {
+            self.repair(text, at);
+        }
     }
 
     /// Class 1≠: `pdf.gs_reading`.
@@ -1391,6 +1422,7 @@ impl<'i, 'd> Run<'i, 'd> {
                         self.operand(&content, lexer, token)
                     }
                     b"BI" => {
+                        self.flush_held();
                         if let Some(frame) = self.frames.last_mut() {
                             frame.pos = token.span.end;
                             frame.current = token.span.start;
@@ -1450,6 +1482,7 @@ impl<'i, 'd> Run<'i, 'd> {
     ) -> Result<(), Error> {
         let start = token.span.start;
         let string = matches!(token.kind, TokenKind::LiteralString | TokenKind::HexString);
+        let hex = token.kind == TokenKind::HexString;
         let token_end = token.span.end;
         let limits = self.it.options.limits.operands;
         let result = if self.it.gs_reading {
@@ -1541,7 +1574,25 @@ impl<'i, 'd> Run<'i, 'd> {
                         start,
                     );
                 } else {
-                    self.repair(format!("operand not parsed: {}", error.message), at);
+                    let text = format!("operand not parsed: {}", error.message);
+                    // R3 of S1-109 (measures `s1109_kinds`, `s1109_shapes`, `rp_hex*`): the first
+                    // such note of an operator, for a hexadecimal string that is itself the
+                    // operand, in a page content stream, waits for the operator, which draws
+                    // it only as the only operand of `Tj`. Any other note, a second one included,
+                    // raises it as refusing first.
+                    let hold = hex
+                        && error.message == HEX_CHARACTER
+                        && self.page_level()
+                        && self
+                            .frame()
+                            .is_some_and(|frame| !frame.poisoned && frame.held.is_none());
+                    if hold {
+                        if let Some(frame) = self.frames.last_mut() {
+                            frame.held = Some((text, at));
+                        }
+                    } else {
+                        self.repair(text, at);
+                    }
                     if let Some(frame) = self.frames.last_mut() {
                         frame.poisoned = true;
                     }
@@ -1572,14 +1623,28 @@ impl<'i, 'd> Run<'i, 'd> {
         let dropped = std::mem::replace(&mut frame.dropped, false);
         let heavy = std::mem::replace(&mut frame.heavy, false);
         let poisoned = std::mem::replace(&mut frame.poisoned, false);
+        let held = frame.held.take();
         frame.executed += 1;
         frame.current = first;
         let at = At { from: first, to };
         if poisoned {
-            self.repair(
-                format!("operator {} skipped: operand not parsed", quoted(name)),
-                from,
-            );
+            let text = format!("operator {} skipped: operand not parsed", quoted(name));
+            match held {
+                // R3 of S1-109: gs shows nothing for a `Tj` whose hexadecimal string has an
+                // invalid character and goes on, as the engine does; both notes are drawn ones.
+                // Only when the string is the only operand: every operand parsed before or after
+                // it is on the stack here, and with another string gs differs (measure
+                // `s1109_review`, `hx_str_before`, `hx_str_after`).
+                Some((first, first_at)) if name == b"Tj" && operands.is_empty() => {
+                    self.drawn_repair(first, first_at);
+                    self.drawn_repair(text, from);
+                }
+                Some((first, first_at)) => {
+                    self.repair(first, first_at);
+                    self.repair(text, from);
+                }
+                None => self.repair(text, from),
+            }
             return Ok(());
         }
         if dropped {
@@ -1725,6 +1790,7 @@ impl<'i, 'd> Run<'i, 'd> {
         let end = frame.content.len();
         let level = frame.level;
         let page = level == Level::Page;
+        let held = frame.held.take();
         let open_path = frame.path.open();
         let open_text = frame.text.is_some();
         let unbalanced = !frame.saved.is_empty();
@@ -1732,6 +1798,9 @@ impl<'i, 'd> Run<'i, 'd> {
         frame.clear_operands();
         let compat = frame.compat;
         let open_marks = self.marks.len() > frame.marks_at.0;
+        if let Some((text, at)) = held {
+            self.repair(text, at);
+        }
         if leftover {
             self.content(
                 "operands without an operator at the end of the stream (class 2)",
@@ -1953,4 +2022,7 @@ pub(crate) fn frame_d1(frames: &[Frame<'_>]) -> bool {
 }
 
 /// The K5 note (brief S1-102, D1).
+/// The message of `ifpdf-cos` for a hexadecimal string with a byte that is not a digit (R3 of
+/// S1-109).
+const HEX_CHARACTER: &str = "invalid character in a hexadecimal string";
 const EXPONENT: &str = "number in exponent form: read as its value, as gs does";

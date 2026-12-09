@@ -629,6 +629,26 @@ fn selection_matches_gs() {
                 (5..=11).map(|place| pairs.by_view(place)).collect(),
             ),
         ),
+        // Brief S1-109, D1 (T1; measure `s1109_kinds`, `an_fileattachment`): gs draws nothing for
+        // a `FileAttachment` without `/AP`, so its own appearance is empty: removed as empty, not
+        // refused.
+        (
+            "FileAttachment without /AP -dPreserveAnnots=false",
+            {
+                let mut d = Doc::new();
+                d.annot(
+                    String::from(
+                        "<< /Type /Annot /Subtype /FileAttachment /Rect [40 50 60 70] /F 4 >>",
+                    ),
+                    "FileAttachment",
+                    None,
+                    true,
+                );
+                d.build("")
+            },
+            flat(),
+            Expect::Stamped(Vec::new(), Vec::new()),
+        ),
     ];
     for (label, input, keys, expect) in &cases {
         run_case(label, input, keys, expect);

@@ -912,3 +912,44 @@ fn bombs() {
     }
     assert!(took[1] <= 30.0 * took[0] + 0.5, "time {took:?}");
 }
+
+/// T6 (brief S1-109, D4): `tt_unk` of the measure `s1109_font`, a font read as not embedded
+/// although its descriptor has a `/FontFile2` key, a state embedding had not met. The written
+/// descriptor has exactly one font program, the embedded one, and it decodes to a font with the
+/// glyph of a shown code. Catches a descriptor left with the undecodable stream beside or instead
+/// of the new one.
+#[test]
+fn undecodable_program_is_replaced_by_the_embedded_one() {
+    let data = "not a font program ".repeat(20);
+    let input = pdf(
+        "<< /Type /Font /Subtype /TrueType /BaseFont /BCDEEE+Unknown-Regular \
+         /Encoding /WinAnsiEncoding /FontDescriptor 6 0 R >>",
+        &[
+            desc("BCDEEE+Unknown-Regular", 32, " /FontFile2 7 0 R"),
+            format!(
+                "<< /Filter /XXXDecode /Length {0} /Length1 {0} >>stream\n{data}\nendstream",
+                data.len()
+            ),
+        ],
+        &lines(HAMBURG),
+    );
+    let (output, report) = embed(&input, &all(Unavailable::Fail));
+    assert_eq!(report.embedded.len(), 1);
+    let doc = open(&output);
+    let fd = doc
+        .value(ObjId::new(6, 0))
+        .expect("descriptor")
+        .expect("the descriptor exists");
+    let fd = fd.dict().expect("dictionary");
+    let programs: Vec<_> = [&b"FontFile"[..], b"FontFile2", b"FontFile3"]
+        .into_iter()
+        .filter_map(|key| fd.get(key))
+        .collect();
+    assert_eq!(programs.len(), 1, "{programs:?}");
+    assert_ne!(
+        programs.first().and_then(|o| o.as_ref_id()),
+        Some(ObjId::new(7, 0))
+    );
+    // The embedded font is symbolic: the code `H` of the page is at U+F048 of its (3,0) table.
+    assert!(gid_of(&program(&output, 5), 0xF000 + u16::from(b'H')) > 0);
+}

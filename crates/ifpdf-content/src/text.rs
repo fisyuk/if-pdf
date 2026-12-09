@@ -478,6 +478,19 @@ pub(crate) fn font_of(
     }
     let holder = value.holder();
     let found = crate::font::load(&mut run.memo, value, place.clone())?.map(Arc::new);
+    // D4 of S1-109: once for the font in the run, at the operator that loads it.
+    if let Ok(font) = &found
+        && let Some(filter) = &font.unread
+    {
+        let at = run.frame().map_or(0, |frame| frame.current);
+        run.drawn_repair(
+            format!(
+                "font program with filter /{}: read as not embedded, as gs does",
+                quoted(filter)
+            ),
+            at,
+        );
+    }
     let weight = match &found {
         Ok(font) => font.weight(),
         Err(refusal) => refusal.len(),
