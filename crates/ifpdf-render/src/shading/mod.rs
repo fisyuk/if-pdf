@@ -877,9 +877,12 @@ fn draw(
         intent,
         planes,
         mono_shift,
+        // S1-136 P1 D1: the screen input of a gray device keeps the 8-bit full level.
         match dev.target.bits() {
-            crate::Bits::Eight => 255.0,
-            crate::Bits::Sixteen => 65535.0,
+            crate::Bits::Sixteen if !dev.compose.as_ref().is_some_and(|c| c.screen_input()) => {
+                65535.0
+            }
+            _ => 255.0,
         },
     );
     let left = dev.limits.pixels.saturating_sub(dev.spent.pixels);

@@ -92,6 +92,14 @@ pub use shading::SHADE_DEPTH;
 pub enum Bits {
     #[default]
     Eight,
+    /// 16-bit plates with [`Process::Cmyk`]. With [`Process::Gray`] it is not a 16-bit gray image
+    /// but the screen input of `pbmraw` and `pngmono` (brief S1-136 P1, D2): per pixel the value
+    /// `w` the default screen takes (`research/35` §1.5 step 1, 65535 is white) — a solid paint
+    /// (a fill, a stroke, a glyph, a stencil mask, an uncoloured tiling pattern) by the 16-bit
+    /// level of its colour, an image, a shading or a paint inside a coloured tiling cell by its
+    /// 8-bit sample `s` as `257·s`; a page the render composes for gs (transparency in the
+    /// resources, a painted `/BM` array, a page group colour space other than the output) renders
+    /// at 8 bits and comes back as `U8` samples.
     Sixteen,
 }
 
@@ -106,6 +114,8 @@ pub enum Process {
     #[default]
     Cmyk,
     Rgb,
+    /// The gray device; with [`Bits::Sixteen`] the screen input of `pbmraw` and `pngmono`, not a
+    /// 16-bit gray image (brief S1-136 P1, D2).
     Gray,
 }
 
@@ -1745,9 +1755,9 @@ pub(crate) fn check_geometry(options: &Options) -> Result<(), Error> {
 
 /// The options are compatible (brief S1-71, step 3 item 1): the model of the output profile —
 /// [`Options::process`] (a profile that cannot be read refuses by the former path), `alpha` — only
-/// with `Rgb`, 16 bit — only with `Cmyk`. With `Cmyk` a non-CMYK output — the former refusal
-/// `pdf.unsupported` (S1-15, R13; test `rules.rs` `engine_profiles_are_checked`), with `Rgb` and
-/// `Gray` — `render.options`.
+/// with `Rgb`, 16 bit — only with `Cmyk` and `Gray` (the screen input, brief S1-136 P1, D2).
+/// With `Cmyk` a non-CMYK output — the former refusal `pdf.unsupported` (S1-15, R13; test
+/// `rules.rs` `engine_profiles_are_checked`), with `Rgb` and `Gray` — `render.options`.
 fn check_options(options: &Options) -> Result<(), Error> {
     use ifpdf_color::link::Model;
     check_geometry(options)?;
@@ -1757,9 +1767,10 @@ fn check_options(options: &Options) -> Result<(), Error> {
             options.process
         )));
     }
-    if options.bits == Bits::Sixteen && options.process != Process::Cmyk {
+    // S1-136 P1 D2: 16 bits with `Gray` are the screen input of `pbmraw` and `pngmono`.
+    if options.bits == Bits::Sixteen && options.process == Process::Rgb {
         return Err(Error::Options(format!(
-            "16 bits only with process Cmyk, got {:?}",
+            "16 bits only with process Cmyk or Gray, got {:?}",
             options.process
         )));
     }
@@ -2499,6 +2510,19 @@ fn run(
     // flag is not set (the compositor has no not-ready of its own, brief S1-73 P2).
     let gs_composing = composing;
     let composing = composing || device_planes.is_some();
+    // S1-136 P1 D1: the screen input of a gray device (16 bits) on a page the render composes for
+    // gs is its 8-bit composite — the page renders at 8 bits and comes back `U8`.
+    let eight_bit;
+    let options =
+        if gs_composing && options.bits == Bits::Sixteen && options.process == Process::Gray {
+            eight_bit = Options {
+                bits: Bits::Eight,
+                ..options.clone()
+            };
+            &eight_bit
+        } else {
+            options
+        };
     let mut missing = census::missing_of(&census);
     // A proof profile on a page that goes to the compositor is refused in this part (brief
     // S1-78-P3, item 6); under `opaque` the page does not go there.

@@ -478,3 +478,48 @@ fn k5_gray_path() {
     assert_eq!(file(&["-r72", "-dMinFeatureSize=3"]), two, "M = 3 as M = 2");
     assert_ne!(file(&["-r72"]), two, "M = 2 changes this page");
 }
+
+/// U2 of brief S1-136 P1 (D1, D2), engine only: one 16 × 16 dither tile (a 16 × 16 pt page at
+/// `-r72` on `pngmono`, 1 = white). The white pixels are the level k = ⌊n·257 / 32761⌋ of
+/// `research/35` §1.5, n = ⌊w/2⌋ − ⌊w/8192⌋: a solid `0.5 g` fill goes by its 16-bit colour
+/// (u = 32767, n = 16380, k = 128); a composed page, an image and a shading go by their 8-bit
+/// sample 127 (w = 257·127, n = 16316, k = 127).
+#[test]
+fn k6_screen_takes_16_bits() {
+    let d = dir("s1136-k6");
+    let pages = [
+        // (a) a solid fill: the 16-bit level.
+        ("a", "0.5 g 0 0 16 16 re f", "", 128),
+        // (b) the same on a page the render composes for gs: its 8-bit composite.
+        (
+            "b",
+            "/A gs 0.5 g 0 0 16 16 re f",
+            "/ExtGState << /A << /Type /ExtGState /BM /Multiply >> >>",
+            127,
+        ),
+        // (c) an 8-bit image, sample 255 by `/Decode [0 0.5]`: its 8-bit sample.
+        (
+            "c",
+            "q 16 0 0 16 0 0 cm BI /W 1 /H 1 /CS /DeviceGray /BPC 8 /Decode [0 0.5] /F /AHx ID ff> EI Q",
+            "",
+            127,
+        ),
+        // (d) the solid pieces of an axial shading of 0.5: the 8-bit sample.
+        (
+            "d",
+            "/S0 sh",
+            "/Shading << /S0 << /ShadingType 2 /ColorSpace /DeviceGray /Coords [0 0 16 0] \
+             /Function << /FunctionType 2 /Domain [0 1] /C0 [0.5] /C1 [0.5] /N 1 >> \
+             /Extend [true true] >> >>",
+            127,
+        ),
+    ];
+    for (name, content, resources, white) in pages {
+        let input = format!("{name}.pdf");
+        std::fs::write(d.join(&input), page(16, 16, content, resources)).expect("input");
+        let png = onebit::png(&written(&bin(), &d, "pngmono", &["-r72"], &input)["o.png"]);
+        assert_eq!((png.0, png.1), (16, 16), "({name}) one tile");
+        let count = png.5.iter().filter(|&&bit| bit == 1).count();
+        assert_eq!(count, white, "({name}) white pixels");
+    }
+}

@@ -306,7 +306,8 @@ The file of `tiffgray` with `-dDownScaleFactor` applied, as `tiffscaled24` is th
 ### `pbmraw`
 
 PBM (P4) with 1 = black: the `tiffgray` image of the page, with or without
-`-difPDFProof`, put through the default gray screen (see 1-bit output below). Without a
+`-difPDFProof`, put through the default gray screen (see 1-bit output below); without
+`-difPDFProof` solid paints keep the 16-bit level of their colour there. Without a
 number in the output name the images of all pages follow each other in one file.
 `-dDownScaleFactor`, `-dTextAlphaBits` and `-dGraphicsAlphaBits` have no effect, as in gs.
 
@@ -336,7 +337,14 @@ image, with the profile of `tiffgray`. `-sCompression` takes `none` (the default
 ISO 32000-2 leaves the halftone and the transfer function to the output device and fixes
 their order: colour conversion, then transfer, then halftone (10.5, 10.6). The 1-bit
 devices take the 8-bit image of their family after every colour step and follow gs's
-default device choices:
+default device choices. One exception: on `pbmraw` and `pngmono` without
+`-difPDFProof`, on a page whose resources carry no transparency sign (used or not), that
+paints no `/BM` array and whose page group colour space, if any, is the output's, fills,
+strokes, glyphs, stencil masks and uncoloured patterns go to the screen at the 16-bit
+level of their colour; images, shadings, coloured patterns and every other page go at the
+8-bit sample. On a page that paints a `/BM` array or whose page group colour space differs
+from the output's, gs keeps the 16-bit level; the engine composes such a page by the
+standard and screens its 8-bit composite.
 
 - Screen (`pbmraw`, `pngmono`, `tiffsep1`): below 150 dpi a 16 × 16 dispersed dither;
   from 150 dpi a dot screen at 45°, on `tiffsep1` cyan 75°, magenta 15°, yellow 90°, black

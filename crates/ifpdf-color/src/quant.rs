@@ -113,6 +113,31 @@ pub fn cv(frac: u16) -> u16 {
     2 * frac + (frac >> 11)
 }
 
+/// The input `w` of the default screen (`research/35` §1.5 step 1, n = ⌊w/2⌋ − ⌊w/8192⌋) that
+/// recovers the frac of a 16-bit value `v` (brief S1-136 P1, D3): frac is the largest f ≤
+/// [`FRAC_MAX`] with [`cv`]`(f)` ≤ v, `w` the least value with ⌊w/2⌋ − ⌊w/8192⌋ = frac. On the
+/// values of [`cv`] the screen gets the colour's frac exactly; `v` itself misses it on 21 of them.
+pub fn screen_w(v: u16) -> u16 {
+    let v = u32::from(v);
+    let cv32 = |f: u32| 2 * f + (f >> 11);
+    let mut frac = (v * 2048 / 4097).min(u32::from(FRAC_MAX));
+    while frac < u32::from(FRAC_MAX) && cv32(frac + 1) <= v {
+        frac += 1;
+    }
+    while frac > 0 && cv32(frac) > v {
+        frac -= 1;
+    }
+    let n = |w: u32| w / 2 - w / 8192;
+    let mut w = (frac * 8192 / 4095).min(65_535);
+    while w < 65_535 && n(w) < frac {
+        w += 1;
+    }
+    while w > 0 && n(w - 1) >= frac {
+        w -= 1;
+    }
+    w as u16
+}
+
 /// The frac of path C (§5.3 item 3): ⌊u′·32760/65535 + ½⌋, in integers (65520·u′ + 65535) div
 /// 131070.
 pub fn frac_c(u: u16) -> u16 {

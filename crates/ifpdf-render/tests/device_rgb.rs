@@ -1005,9 +1005,6 @@ fn options_errors() {
     let mut o = options(Col::Rgb, None);
     o.bits = Bits::Sixteen;
     cases.push(("16 bits with Rgb", o));
-    let mut o = options(Col::Gray, None);
-    o.bits = Bits::Sixteen;
-    cases.push(("16 bits with Gray", o));
     let mut o = Options::new(72);
     o.process = Process::Rgb;
     cases.push(("Rgb with CMYK output", o));

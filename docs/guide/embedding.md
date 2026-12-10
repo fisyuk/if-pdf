@@ -53,7 +53,7 @@ and a report of its own; the rustdoc of the crate gives them.
 | File information | `ifpdf-info` | `info` |
 | Plates | `ifpdf-separate` | `Separate::run`, with `ifpdf_host::Resources` and an output sink (`ifpdf_host::MemorySink`) |
 | Plates | `ifpdf-render` | `Options::new`, `geometry` (page geometry by render options), `device_link` |
-| Preview | `ifpdf-preview` | `preview_max_k`, `device_max_k`, `gray_from_composite` |
+| Preview | `ifpdf-preview` | `preview_max_k`, `device_max_k`, `screen_page`, `gray_from_composite` |
 | Colour profiles | `ifpdf-color` | `Profiles::builtin`, `Profiles::new`, `proof_chains` |
 | Conversion | `ifpdf-transform` | `run` with a `Plan`: colour, black, inks, transparency flattening, annotations |
 | Conversion | `ifpdf-downsample` | `run`: image resolution and compression |

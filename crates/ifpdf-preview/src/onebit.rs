@@ -3,7 +3,8 @@
 //! its files through the `ifpdf_plates` 1-bit writers.
 //!
 //! - [`Halftone::Screen`] (`pbmraw`, `pngmono`): the default gray screen at the render
-//!   resolution, built once per run by the caller;
+//!   resolution, built once per run by the caller; on the device path it screens the 16-bit
+//!   [`ScreenPage`] instead (brief S1-136 P1, D2);
 //! - [`Halftone::Diffuse`] (`pngmonod`, `tiffscaled`): the error diffusion of the plain sums of
 //!   the N × N blocks of the full-size image (the mean of [`Image::downscale`] never runs before
 //!   it); the right and bottom remainders are dropped.
@@ -100,6 +101,49 @@ impl Image {
                 })
             }
         }
+    }
+}
+
+/// The screen input of `pbmraw` and `pngmono` (brief S1-136 P1, D2; [`crate::screen_page`]): per
+/// pixel the 16-bit value `w` the default screen takes (`research/35` §1.5 step 1), 65535 is
+/// white, rows top to bottom; not a 16-bit gray image.
+#[derive(Clone, Debug)]
+pub struct ScreenPage {
+    pub width: u32,
+    pub height: u32,
+    pub data: Vec<u16>,
+    /// The warnings and repairs of the render.
+    pub warnings: Vec<ifpdf_model::Warning>,
+    /// What was skipped in 'draft'.
+    pub skipped: Vec<ifpdf_render::Missing>,
+}
+
+impl ScreenPage {
+    /// The 1-bit image of this page by the default screen `screen` ([`Screen::row16`]); a wrong
+    /// sample length is an error.
+    pub fn halftone(&self, screen: &Screen) -> Result<OneBitImage, EncodeError> {
+        let w = self.width as usize;
+        if self.data.len() as u64 != u64::from(self.width).saturating_mul(u64::from(self.height)) {
+            return Err(EncodeError(format!(
+                "halftone: screen page {} × {} of {} samples",
+                self.width,
+                self.height,
+                self.data.len()
+            )));
+        }
+        let bytes = w.div_ceil(8);
+        let mut plane = vec![0u8; bytes * self.height as usize];
+        for ((y, line), out) in (0u32..)
+            .zip(self.data.chunks_exact(w.max(1)))
+            .zip(plane.chunks_exact_mut(bytes.max(1)))
+        {
+            screen.row16(y, line, out);
+        }
+        Ok(OneBitImage {
+            width: self.width,
+            height: self.height,
+            plane,
+        })
     }
 }
 

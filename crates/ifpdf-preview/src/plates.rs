@@ -7,12 +7,14 @@
 
 use ifpdf_model::{Document, Page, Warning};
 use ifpdf_render::{
-    Bits, Error, Limits, Missing, Options, Plates, Process, Rendered, geometry, render, render_rows,
+    Bits, Error, Limits, Missing, Options, Plates, Process, Rendered, Samples as Plane, geometry,
+    render, render_rows,
 };
 
 use crate::composite::{Composed, Composer, compose};
 use crate::device::Averager;
 use crate::image::{Image, Samples};
+use crate::onebit::ScreenPage;
 use crate::srgb::Link;
 
 /// Smoothing had to be switched off: k × dpi did not pass the limits that grow with the resolution
@@ -280,6 +282,106 @@ pub fn device_max_k(
     Ok(DevicePage {
         image,
         k,
+        warnings,
+        skipped,
+    })
+}
+
+/// The screen input of `pbmraw` and `pngmono` (brief S1-136 P1, D2): the gray device page at
+/// `render.dpi`, rendered at k = 1 (the screened devices never anti-alias) with
+/// [`Bits::Sixteen`]; per pixel the value `w` the default screen takes, 65535 is white
+/// ([`Bits::Sixteen`] with [`Process::Gray`] says which paint gives which value). A page the
+/// render composes for gs comes back with 8-bit samples; they are widened by 257. The limits and
+/// refusals are those of [`device_max_k`] at `max_k` 1; its own memory is 2 bytes per pixel.
+/// `render.process` is `Gray` and `transparent` is off, otherwise `render.options`. The fields
+/// `antialias` and `render.bits` are not read.
+///
+/// # Examples
+///
+/// ```no_run
+/// use ifpdf_model::{Bytes, Document, Limits};
+/// use ifpdf_preview::{PreviewOptions, Screen, ScreenInk, screen_page};
+/// use ifpdf_render::Process;
+///
+/// let bytes = std::fs::read("input.pdf")?;
+/// let doc = Document::open(Bytes::from(bytes), &Limits::default())?;
+/// let page = doc.page(1).ok_or("no page 1")??;
+/// let mut options = PreviewOptions::default();
+/// options.render.process = Process::Gray;
+/// let page = screen_page(&doc, &page, &options)?;
+/// let dpi = f64::from(options.render.dpi);
+/// let screen = Screen::new(dpi, dpi, ScreenInk::Gray)?;
+/// let one = page.halftone(&screen)?;
+/// println!("{} x {} pixels", one.width, one.height);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+pub fn screen_page(
+    doc: &Document,
+    page: &Page<'_>,
+    o: &PreviewOptions,
+) -> Result<ScreenPage, Error> {
+    if o.render.process != Process::Gray || o.transparent {
+        return Err(Error::Options(format!(
+            "screen page: process must be Gray without a transparent background, got {:?}{}",
+            o.render.process,
+            if o.transparent { " with one" } else { "" }
+        )));
+    }
+    let mut base = o.render.clone();
+    base.bits = Bits::Sixteen;
+    base.smooth_mask = false;
+    base.alpha = false;
+    let (rendered, (width, height, data), _, _) = by_k(
+        doc,
+        page,
+        &base,
+        1,
+        |w, h| u64::from(w).saturating_mul(u64::from(h)).saturating_mul(2),
+        |options, _, _, width, height| {
+            let (w, h) = (width as usize, height as usize);
+            let mut data = vec![u16::MAX; w.saturating_mul(h)];
+            let mut sink = |y0: u32, rows: Plates| {
+                let Some(plane) = rows.planes.first() else {
+                    return Err(Error::Options("screen page: no gray plane".into()));
+                };
+                let width = rows.width as usize;
+                for j in 0..rows.height as usize {
+                    let y = y0 as usize + j;
+                    let Some(dst) = data.get_mut(y * w..(y + 1) * w) else {
+                        break;
+                    };
+                    match &plane.samples {
+                        Plane::U8(v) => {
+                            let src = v.get(j * width..(j + 1) * width).unwrap_or_default();
+                            for (d, &s) in dst.iter_mut().zip(src) {
+                                *d = 257 * u16::from(s);
+                            }
+                        }
+                        Plane::U16(v) => {
+                            let src = v.get(j * width..(j + 1) * width).unwrap_or_default();
+                            for (d, &s) in dst.iter_mut().zip(src) {
+                                *d = s;
+                            }
+                        }
+                    }
+                }
+                Ok(())
+            };
+            let rendered = render_rows(doc, page, options, &mut sink)?;
+            Ok((rendered, (width, height, data)))
+        },
+    )?;
+    let Rendered {
+        mut warnings,
+        repairs,
+        skipped,
+        ..
+    } = rendered;
+    warnings.extend(repairs);
+    Ok(ScreenPage {
+        width,
+        height,
+        data,
         warnings,
         skipped,
     })

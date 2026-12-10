@@ -558,6 +558,8 @@ fn composed(
         if !dev.compose_image_begin(state, &space, opm1, frame, None, false, intent)? {
             return consume(dev, image, work);
         }
+        // S1-136 P1 D1: the fill colour of a stencil mask is a solid paint on the screen input.
+        dev.compose_stencil_solid();
         let result = draw_in(dev, state, image, area, visible, work, true);
         let end = dev.compose_image_end();
         return result.and(end);
@@ -1745,9 +1747,12 @@ struct Colors {
     mask16: Option<u8>,
 }
 
-/// A 16-bit compositor stack (brief S1-30).
+/// A 16-bit compositor stack (brief S1-30); not the screen input of a gray device, whose images
+/// convert as on the 8-bit render (brief S1-136 P1, D1).
 fn compose_sixteen(dev: &Device<'_>) -> bool {
-    dev.compose.as_ref().is_some_and(|c| c.sixteen())
+    dev.compose
+        .as_ref()
+        .is_some_and(|c| c.sixteen() && !c.screen_input())
 }
 
 /// The mask value of a 16-bit stack from an image sample (brief S1-30, R3; measurements M2 and M2g,

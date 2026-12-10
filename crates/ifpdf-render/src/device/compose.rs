@@ -1667,6 +1667,30 @@ struct Marking {
     /// The gs mode (brief S1-39, R3): the gs shading group frame for a fill with a pattern
     /// (`research/27` §18.5) — outside it the object's segments are not painted.
     cut: Option<PixelRect>,
+    /// The value of its [`SpanInk::Planes`] on the screen input ([`Compose::screen_input`]).
+    screen: ScreenValue,
+}
+
+/// The 16-bit value a paint gives the screen input of `pbmraw` and `pngmono` (brief S1-136 P1,
+/// D1): the producer of the paint chooses it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ScreenValue {
+    /// A solid colour (a fill, a stroke, a glyph, a stencil mask, an uncoloured tiling pattern):
+    /// `quant::screen_w` of its cv, the level of the 16-bit colour (`research/35` §1.5 step 1).
+    Solid,
+    /// An image, a shading, any paint inside a coloured tiling cell: 257 · `eight`(cv), the 8-bit
+    /// sample the screen takes today.
+    Eight,
+}
+
+impl ScreenValue {
+    /// The screen input of cv; `eight` — [`Compose::eight`].
+    pub(crate) fn of(self, cv: u16, eight: fn(u16) -> u8) -> u16 {
+        match self {
+            ScreenValue::Solid => ifpdf_color::quant::screen_w(cv),
+            ScreenValue::Eight => 257 * u16::from(eight(cv)),
+        }
+    }
 }
 
 /// An image or stencil with `op` under a mask — its own `/SMask` or a state mask (brief S1-40,
@@ -2627,6 +2651,13 @@ impl Compose {
         self.sixteen
     }
 
+    /// The 16-bit buffer of a gray device: the screen input of `pbmraw` and `pngmono`, not a
+    /// 16-bit gray image (brief S1-136 P1, D2); every paint gives it its [`ScreenValue`]. Only
+    /// on a page the render does not compose for gs (that one renders at 8 bits).
+    pub(crate) fn screen_input(&self) -> bool {
+        self.sixteen && self.device.is_some()
+    }
+
     /// The channels of the top buffer for [`SpanInk::Row`]: process colourants and spot colourants
     /// (in a mask — without spot colourants).
     pub(crate) fn span_channels(&self) -> (usize, usize) {
@@ -2707,6 +2738,9 @@ impl Compose {
         // A per-pixel segment starts at the x0 of the call: clipping on the left shifts the start.
         let n = process + if in_mask { 0 } else { layout.spots };
         let skip = (a - x0) as usize * n;
+        let screen = (self.sixteen && self.device.is_some())
+            .then(|| self.object.as_ref().map(|m| m.screen))
+            .flatten();
         let paint = match ink {
             SpanInk::Planes(values) => {
                 let spots = if in_mask { 0 } else { layout.spots };
@@ -2721,6 +2755,13 @@ impl Compose {
                     &mut self.ink16,
                     cv,
                 );
+                // S1-136 P1 D1: the screen input takes the value the producer chose.
+                if let Some(screen) = screen {
+                    let eight = self.eight;
+                    for v in &mut self.ink16 {
+                        *v = screen.of(*v, eight);
+                    }
+                }
                 const_paint(self.sixteen, &self.ink, &self.ink16)
             }
             SpanInk::Row(row) => Paint::Row8(row.get(skip..).unwrap_or_default()),
@@ -3649,6 +3690,7 @@ impl Device<'_> {
         let twice = std::mem::take(&mut self.twice);
         // A drawing operation of a Type 3 glyph procedure without a cache (`d0`; gs error O9).
         let glyph_d0 = self.in_glyph() && !self.glyph_collecting();
+        let screen = self.solid_screen();
         let Some(compose) = self.compose.as_mut() else {
             return Ok(());
         };
@@ -3683,6 +3725,14 @@ impl Device<'_> {
             &mut compose.ink16,
             cv,
         );
+        // S1-136 P1 D1: fills, strokes and glyphs on the screen input — the level of the 16-bit
+        // colour; inside a coloured tiling cell the 8-bit sample.
+        if compose.screen_input() {
+            let eight = compose.eight;
+            for v in &mut compose.ink16 {
+                *v = screen.of(*v, eight);
+            }
+        }
         let ca = unit(state.alpha);
         let (opacity, shape) = if state.is_shape { (1.0, ca) } else { (ca, 1.0) };
         let mut mode = state.mode;
@@ -4551,6 +4601,7 @@ impl Device<'_> {
                     close,
                     image,
                     cut: None,
+                    screen: ScreenValue::Eight,
                 }
             }
             None => Marking {
@@ -4561,6 +4612,7 @@ impl Device<'_> {
                 close,
                 image,
                 cut: None,
+                screen: ScreenValue::Eight,
             },
         };
         compose.object = Some(marking);
@@ -4569,6 +4621,15 @@ impl Device<'_> {
             self.set_target(target);
         }
         Ok(true)
+    }
+
+    /// A stencil mask paints the fill colour (brief S1-136 P1, D1): its segments give the screen
+    /// input the value of a solid paint ([`Device::solid_screen`]), not of an image.
+    pub(crate) fn compose_stencil_solid(&mut self) {
+        let screen = self.solid_screen();
+        if let Some(marking) = self.compose.as_mut().and_then(|c| c.object.as_mut()) {
+            marking.screen = screen;
+        }
     }
 
     /// A segment [x0, x1) of row y of an image: the plane values `values` (16 bit) and the drawn
@@ -4824,6 +4885,7 @@ impl Device<'_> {
                     close: Close::Group(mask),
                     image: None,
                     cut,
+                    screen: ScreenValue::Eight,
                 }
             }
             None => Marking {
@@ -4838,6 +4900,7 @@ impl Device<'_> {
                 close: Close::Nothing,
                 image: None,
                 cut,
+                screen: ScreenValue::Eight,
             },
         };
         compose.object = Some(marking);
@@ -4862,6 +4925,7 @@ impl Device<'_> {
             close: Close::Nothing,
             image: None,
             cut: None,
+            screen: ScreenValue::Eight,
         });
         self.set_target(Target::MaskGray);
         Ok(target)

@@ -20,14 +20,16 @@
 //!
 //! Without `-d<PREFIX>Proof` the same page loop writes output in the device colour space
 //! (brief S1-71 P2b, items 3–5): `ifpdf_preview::device_max_k` with `process` `Rgb` or `Gray`,
-//! the device profile ([`device_profiles`]) and the file profile of the pixels.
+//! the device profile ([`device_profiles`]) and the file profile of the pixels; `pbmraw` and
+//! `pngmono` screen `ifpdf_preview::screen_page` there, the 16-bit screen input (brief S1-136
+//! P1, D2).
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use ifpdf_preview::{
-    EncodeError, FileProfile, Halftone, Image, OneBitCompression, Preview, PreviewOptions, Samples,
-    Screen, ScreenInk, TiffCompression,
+    EncodeError, FileProfile, Halftone, Image, OneBitCompression, OneBitImage, Preview,
+    PreviewOptions, Samples, Screen, ScreenInk, TiffCompression,
 };
 
 use super::boxes;
@@ -203,7 +205,16 @@ fn onebit_file(
     o: &FileParams,
     compression: OneBitCompression,
 ) -> Result<Vec<u8>, EncodeError> {
-    let one = image.halftone(halftone)?;
+    onebit_bytes(&image.halftone(halftone)?, format, o, compression)
+}
+
+/// The file of a 1-bit page.
+fn onebit_bytes(
+    one: &OneBitImage,
+    format: Format,
+    o: &FileParams,
+    compression: OneBitCompression,
+) -> Result<Vec<u8>, EncodeError> {
     match format {
         Format::Pbm => one.pbm(),
         Format::Png => one.png(o.resolution, Some(file_profile(Samples::Gray, o)), o.cap),
@@ -513,6 +524,28 @@ fn pages(
             // The render itself puts the page warnings into `Preview::warnings` — a loop of our own
             // over them would repeat them (diff review P5a, item 1); the document's do not, they
             // are above.
+            // S1-136 P1 D2: the default screen on the device path takes the 16-bit screen input.
+            if let (true, Some(screen)) = (device_path, &screen) {
+                let page = ifpdf_preview::screen_page(doc, &page, &options)
+                    .map_err(|e| api(&e, &o.label, number))?;
+                let bytes = page
+                    .halftone(screen)
+                    .and_then(|one| onebit_bytes(&one, format, &file, compression1))
+                    .map_err(|e| {
+                        CliError::new(
+                            "internal.encode",
+                            format!("{}: page {number}: {}", o.label, e.0),
+                        )
+                    })?;
+                for w in page.warnings.iter().filter(|w| !repair_code(w.code)) {
+                    report.warnings.push(format!(
+                        "Warning: {}: {}: page {number}: {}",
+                        w.code, o.label, w.text
+                    ));
+                }
+                emit(output, n, &bytes, &mut stream, created)?;
+                continue;
+            }
             let (image, warnings) = if device_path {
                 let page = ifpdf_preview::device_max_k(doc, &page, &options, k)
                     .map_err(|e| api(&e, &o.label, number))?;

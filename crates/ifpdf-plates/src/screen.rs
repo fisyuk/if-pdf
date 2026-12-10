@@ -14,10 +14,11 @@
 //!   origin.
 //!
 //! A screen is a function of (rx, ry, component): build it once per run and share it. Its
-//! input is an 8-bit sample: on a gray device the stored sample (255 = white, additive), on a
-//! plate the ink amount (0 = no ink, subtractive); the 8-bit sample `s` is the component value
-//! `s/255`, so `w = 257·s`. Its output is a packed row, 1 = ink (on a gray device 1 = black), as
-//! the 1-bit writers take it.
+//! input is an 8-bit sample ([`Screen::row`]) or a 16-bit component value `w`
+//! ([`Screen::row16`], brief S1-136 P1): on a gray device the stored sample (255 = white,
+//! additive), on a plate the ink amount (0 = no ink, subtractive); the 8-bit sample `s` is the
+//! component value `s/255`, so `w = 257·s`. Its output is a packed row, 1 = ink (on a gray
+//! device 1 = black), as the 1-bit writers take it.
 
 use crate::error::Error;
 
@@ -210,6 +211,48 @@ impl Screen {
             for (bit, &s) in chunk.iter().enumerate() {
                 let rank = strip.get(p).copied().unwrap_or(0);
                 let thr = self.thresholds.get(usize::from(s)).copied().unwrap_or(0);
+                if rank >= thr {
+                    b |= 0x80 >> bit;
+                }
+                p += 1;
+                if p == w {
+                    p = 0;
+                }
+            }
+            *byte = b;
+        }
+    }
+}
+
+impl Screen {
+    /// Screens row `y` of 16-bit component values `w` (R35 §1.5 step 1; on a gray device 65535 =
+    /// white) into the packed row `out`, as [`Screen::row`] screens 8-bit samples: `w = 257·s`
+    /// gives the bits of sample `s` (brief S1-136 P1, D2: the screen input of a solid paint
+    /// keeps the level of its 16-bit colour).
+    pub fn row16(&self, y: u32, samples: &[u16], out: &mut [u8]) {
+        let yy = y % self.height;
+        let (q, j) = (yy % self.strip, yy / self.strip);
+        let w = self.width as usize;
+        let start = q as usize * w;
+        let strip = self.ranks.get(start..start + w).unwrap_or(&[]);
+        if strip.len() != w {
+            return;
+        }
+        let mut p = (u64::from(j) * u64::from(self.shift) % w as u64) as usize;
+        // The threshold of the last value: a page is mostly runs of one value.
+        let mut last: Option<(u16, u32)> = None;
+        for (byte, chunk) in out.iter_mut().zip(samples.chunks(8)) {
+            let mut b = 0u8;
+            for (bit, &v) in chunk.iter().enumerate() {
+                let thr = match last {
+                    Some((value, thr)) if value == v => thr,
+                    _ => {
+                        let thr = screen_threshold(self, u32::from(v));
+                        last = Some((v, thr));
+                        thr
+                    }
+                };
+                let rank = strip.get(p).copied().unwrap_or(0);
                 if rank >= thr {
                     b |= 0x80 >> bit;
                 }

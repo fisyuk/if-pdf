@@ -175,3 +175,14 @@ fn intents_differ_where_measured() {
         .count();
     assert_eq!((sixteen, eight_bit), (65_263, 29_151));
 }
+
+/// S1-136 P1, U1 (D3): the screen input of every colour value recovers its frac by `research/35`
+/// §1.5 step 1, n = ⌊w/2⌋ − ⌊w/8192⌋.
+#[test]
+fn screen_w_recovers_frac() {
+    let n = |w: u16| w / 2 - w / 8192;
+    let missed: Vec<u16> = (0..=FRAC_MAX)
+        .filter(|&frac| n(screen_w(cv(frac))) != frac)
+        .collect();
+    assert!(missed.is_empty(), "frac missed: {missed:?}");
+}
