@@ -13,6 +13,7 @@ use crate::file::{Decoded, Entry, File, decode_with};
 use crate::filter::Work;
 use crate::lexer::{Lexer, Token};
 use crate::object::{Body, Dict, Name, ObjId, Object, Parsed, Stream, Version};
+use crate::repair::RepairKind;
 use crate::write::{SaveOptions, Saved};
 
 /// Stream data in an edit.
@@ -335,6 +336,8 @@ impl Store {
 
     /// Decompress a stream, as [`File::decode`]; references of `/Filter` and `/DecodeParms` go
     /// through [`Store::get`]. The error place is the source object, if the data are its bytes.
+    /// Data of the source is read with its repair kind `adler32`, and the warning of that kind is
+    /// also kept for [`File::repair_warnings`]; other data is read without it.
     pub fn decode(
         &self,
         stream: &Stream,
@@ -342,8 +345,22 @@ impl Store {
         work: &mut Work,
         append: impl FnMut(&[u8]),
     ) -> Result<Decoded, Error> {
-        let object = self.file.as_ref().and_then(|file| file.owner(&stream.data));
-        decode_with(stream, object, budget, work, append, &|id| self.get(id))
+        let source = self.file.as_ref().filter(|file| file.owns(&stream.data));
+        let object = source.and_then(|file| file.owner(&stream.data));
+        let adler32 = source.is_some_and(|file| file.repair().contains(RepairKind::Adler32));
+        let decoded = decode_with(
+            stream,
+            object,
+            budget,
+            work,
+            append,
+            &|id| self.get(id),
+            adler32,
+        )?;
+        if let Some(file) = source {
+            file.record_adler32(object, &decoded.warnings);
+        }
+        Ok(decoded)
     }
 
     /// The start of the body in the source (for a compressed one, its `/ObjStm`); for a changed,
@@ -605,6 +622,16 @@ impl Store {
                 _ => None,
             },
         }
+    }
+
+    /// A number of the source with an in-use entry above `/Size` ([`File::above_size`]): missing
+    /// by ISO 32000-2 Table 15. An edited, freed or new number gives `false`.
+    pub fn above_size(&self, number: u32) -> bool {
+        !self.changes.contains_key(&number)
+            && self
+                .file
+                .as_ref()
+                .is_some_and(|file| file.above_size(number))
     }
 
     /// A service stream of the source.

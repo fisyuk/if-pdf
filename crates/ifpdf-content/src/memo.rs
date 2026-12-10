@@ -28,10 +28,13 @@ use crate::{Limits, Spent};
 
 /// How an entry that defines nothing reads (brief S1-121, D5; ISO 32000-2 §7.3.10): a direct
 /// `null` (or a reference to a null object), a reference to an undefined object, or another value.
+/// A reference whose chain ends at a number with an in-use entry above `/Size` is `AboveSize` with
+/// that number: missing by ISO 32000-2 Table 15, where gs reads the object (S1-133 D1).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Null {
     Direct,
     Undefined,
+    AboveSize(ObjId),
     Other,
 }
 
@@ -719,7 +722,9 @@ impl<'d> Memo<'d> {
             // Past a reference chain (S1-131 D1). Under the gs reading a member that is a single
             // reference or a loop reads as a value that defines nothing (D5 (c)), as `<< >>`.
             Some(Object::Ref(id)) => Some(match self.end_value(*id) {
-                Ok(None) => Null::Undefined,
+                Ok(None) => self
+                    .above_size(raw)
+                    .map_or(Null::Undefined, Null::AboveSize),
                 Ok(Some(value)) if matches!(value.object(), Some(Object::Null)) => Null::Direct,
                 Ok(Some(_)) => Null::Other,
                 Err(error) if self.doc.gs_reading() && self.unusable(*id, &error)? => Null::Other,
@@ -727,6 +732,20 @@ impl<'d> Memo<'d> {
             }),
             Some(_) => Some(Null::Other),
         })
+    }
+
+    /// The number above `/Size` that the reference `raw` leads to past a reference chain: an
+    /// in-use entry there and no object, missing by ISO 32000-2 Table 15 (S1-133 D1). `None` for
+    /// any other value, a loop and a chain whose read fails included: such a reference is no
+    /// number above `/Size`, and its error is met where its value is read.
+    pub(crate) fn above_size(&self, raw: Option<&Object>) -> Option<ObjId> {
+        let Some(Object::Ref(id)) = raw else {
+            return None;
+        };
+        match self.doc.follow(*id) {
+            Ok(Chain::End(end)) if self.doc.above_size(end) => Some(end),
+            _ => None,
+        }
     }
 
     /// The object at the end of the reference chain of `id` as a value (S1-131 D1); a loop

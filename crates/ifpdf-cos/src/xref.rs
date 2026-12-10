@@ -365,16 +365,22 @@ pub(crate) fn stream_layout(
         let next = start
             .checked_add(length)
             .ok_or_else(|| malformed("/Index overflow"))?;
-        // A subsection of zero entries is allowed (Table 17).
-        if start < end || next > size as usize {
+        // A subsection of zero entries is allowed (Table 17). A range may reach above `/Size`:
+        // Table 17 makes `/Size` the trailer's, so those numbers are missing by Table 15, a rule of
+        // the caller. The bound is the object number: the end of a range fits a `u32`.
+        let fits = |value: usize| {
+            u32::try_from(value).map_err(|_| malformed("overlapping or invalid /Index ranges"))
+        };
+        if start < end {
             return Err(malformed("overlapping or invalid /Index ranges"));
         }
+        fits(next)?;
         end = next;
         count += length;
         if count > max_entries {
             return Err(limit("too many xref stream entries"));
         }
-        ranges.push((start as u32, length as u32));
+        ranges.push((fits(start)?, fits(length)?));
     }
     // A reference is refused by the caller; here it is the general path.
     let predictor = matches!(

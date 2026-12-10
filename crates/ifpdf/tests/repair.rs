@@ -22,18 +22,10 @@ const NOT_PDF: [&str; 5] = [
 
 /// Cases the `pdfwrite` check under `-dPDFSTOPONERROR` refuses (S1-130): code 1, no file,
 /// `pdf.malformed`, where the API oracle writes; the repair lines stay the oracle's.
-const CONTENT_STOP: [&str; 3] = [
+const CONTENT_STOP: [&str; 1] = [
     // `/Contents` of page 2 refers to a missing object: gs `pdfwrite` with the switch exits 1
     // (S1-61 `measurements.md`, the exit codes).
     "ref_missing_contents",
-    // Known gap: gs reads objects beyond `/Size` and exits 0 (S1-61 `measurements.md`, `/Size`);
-    // the stop read takes object 6 as missing, as the raster and `nullpage` under the switch do.
-    // A `For QUEUE` line of S1-130 `result.md`.
-    "size_small",
-    // Known gap: gs `pdfwrite` takes Flate data with a wrong adler32 and exits 0 (S1-61
-    // `measurements.md`, Flate); the check stops on the checksum error of page 1. A `For QUEUE`
-    // line of S1-130 `result.md`.
-    "flate_badsum",
 ];
 
 /// The default gs mode: the default kinds (S1-95, R1).
@@ -282,7 +274,7 @@ fn named_cases() {
         let code = oracle(&case(name), stop()).0.expect_err("STOP: refusal");
         format!("Error: {code}: ")
     };
-    // `size_small` refuses in the check under the switch: `CONTENT_STOP` (S1-130).
+    // `size_small` is not here: `pdfwrite_against_api` checks the same input under the switch.
     let stop_ok = [
         "ok",
         "head_junk_abs",
@@ -673,4 +665,399 @@ fn opening_warnings_by_device() {
     assert_eq!(ran.code, 0, "{}", ran.err);
     let truncated = lines(&ran.err, "Warning: pdf.flate_truncated: ");
     assert_eq!(truncated, 1, "{}", ran.err);
+}
+
+/// S1-133 T3: a PDF 1.7 file with a classic table from 0 (free entries in the gaps) and the
+/// trailer's `/Size`, as the generator of measure `s1133_m` writes it.
+fn sized(objs: &[(u32, Vec<u8>)], size: u32) -> Vec<u8> {
+    let mut out = b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n".to_vec();
+    let mut offsets = std::collections::BTreeMap::new();
+    let mut sorted: Vec<_> = objs.iter().collect();
+    sorted.sort_by_key(|(num, _)| *num);
+    for (num, body) in sorted {
+        offsets.insert(*num, out.len());
+        out.extend_from_slice(format!("{num} 0 obj\n").as_bytes());
+        out.extend_from_slice(body);
+        out.extend_from_slice(b"\nendobj\n");
+    }
+    let last = offsets.keys().max().copied().unwrap_or(0);
+    let at = out.len();
+    out.extend_from_slice(format!("xref\n0 {}\n", last + 1).as_bytes());
+    for num in 0..=last {
+        let entry = match offsets.get(&num) {
+            Some(offset) => format!("{offset:010} 00000 n\r\n"),
+            None => String::from("0000000000 65535 f\r\n"),
+        };
+        out.extend_from_slice(entry.as_bytes());
+    }
+    out.extend_from_slice(
+        format!("trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{at}\n%%EOF\n").as_bytes(),
+    );
+    out
+}
+
+/// A page of the two-page base of `s1133_m`, with `/Resources << >>` unless `extra` has one.
+fn sz_page(extra: &str) -> Vec<u8> {
+    let resources = if extra.contains("/Resources") {
+        ""
+    } else {
+        " /Resources << >>"
+    };
+    format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] {extra}{resources} >>")
+        .into_bytes()
+}
+
+/// A stream; with `bad` the data is Flate with its adler32 inverted, with `Some(false)` Flate with
+/// the right sum.
+fn sz_stream(data: &[u8], extra: &str, flate: Option<bool>) -> Vec<u8> {
+    let (data, extra) = match flate {
+        Some(bad) => {
+            let mut z = ifpdf_cos::testing::zlib(data);
+            if bad {
+                let start = z.len().saturating_sub(4);
+                for byte in &mut z[start..] {
+                    *byte ^= 0xFF;
+                }
+            }
+            (z, format!("/Filter /FlateDecode {extra}"))
+        }
+        None => (data.to_vec(), extra.to_owned()),
+    };
+    common::stream_bytes(&extra, &data)
+}
+
+/// The base of `s1133_m`: page 1 draws cyan and yellow, page 2 magenta; `extra` replaces or adds.
+fn sz_base(p2: &str, kids: &str, extra: Vec<(u32, Vec<u8>)>) -> Vec<(u32, Vec<u8>)> {
+    let mut objs = vec![
+        (1, b"<< /Type /Catalog /Pages 2 0 R >>".to_vec()),
+        (
+            2,
+            format!("<< /Type /Pages /Kids {kids} /Count 2 >>").into_bytes(),
+        ),
+        (3, sz_page("/Contents 5 0 R")),
+        (4, sz_page(p2)),
+        (
+            5,
+            sz_stream(
+                b"1 0 0 0 k 10 10 40 40 re f 0 0 1 0 k 50 50 40 40 re f",
+                "",
+                None,
+            ),
+        ),
+        (6, sz_stream(b"0 1 0 0 k 10 10 80 80 re f", "", None)),
+    ];
+    for (num, body) in extra {
+        objs.retain(|(n, _)| *n != num);
+        objs.push((num, body));
+    }
+    objs
+}
+
+/// `tiff32nc` at 36 dpi with the keys into the page files `out-%d.tif` of the folder `out`: code,
+/// stderr, the page files in order (none written: `None`).
+fn tiff(keys: &[&str], input: &Path, out: &Path) -> (Ran, Option<Vec<Vec<u8>>>) {
+    let page = |n: usize| out.join(format!("out-{n}.tif"));
+    for n in 1..=4 {
+        let _ = std::fs::remove_file(page(n));
+    }
+    let template = out.join("out-%d.tif");
+    let mut args = vec!["-q", "-sDEVICE=tiff32nc", "-r36", "-o", path(&template)];
+    args.extend_from_slice(keys);
+    args.push(path(input));
+    let ran = run(&args);
+    let pages: Vec<Vec<u8>> = (1..=4).map_while(|n| std::fs::read(page(n)).ok()).collect();
+    (ran, (!pages.is_empty()).then_some(pages))
+}
+
+/// S1-133 T3: under `-dPDFSTOPONERROR` an object above `/Size` with an in-use entry is missing
+/// (ISO 32000-2 Table 15) and never stops, as gs never stops on it (measure `s1133_m`); Flate data
+/// with a wrong adler32 is read whole by the repair kind `adler32` in every consumer, with its end
+/// line. One raster device: the read and the stop path are shared.
+#[test]
+fn stop_read_above_size_and_adler32() {
+    let d = dir("s1133-t3");
+    let out = d.clone();
+    let form = || {
+        sz_stream(
+            b"0 0 0 1 k 0 0 10 10 re f",
+            "/Type /XObject /Subtype /Form /BBox [0 0 100 100] ",
+            None,
+        )
+    };
+    let k8 = || vec![(8, sz_stream(b"0 0 0 1 k 0 0 10 10 re f", "", None))];
+    let do_x = || (6, sz_stream(b"/X Do", "", None));
+    let above: Vec<(&str, Vec<u8>)> = vec![
+        ("size_small", case("size_small")),
+        (
+            "sz_arr",
+            sized(&sz_base("/Contents [8 0 R 6 0 R]", "[3 0 R 4 0 R]", k8()), 7),
+        ),
+        (
+            "sz_kids",
+            sized(
+                &sz_base(
+                    "/Contents 6 0 R",
+                    "[3 0 R 8 0 R]",
+                    vec![(8, sz_page("/Contents 6 0 R"))],
+                ),
+                7,
+            ),
+        ),
+        (
+            "sz_annot",
+            sized(
+                &sz_base(
+                    "/Contents 6 0 R /Annots [8 0 R]",
+                    "[3 0 R 4 0 R]",
+                    vec![
+                        (
+                            8,
+                            b"<< /Type /Annot /Subtype /Square /Rect [0 0 100 100] /F 4 /AP << /N 9 0 R >> >>"
+                                .to_vec(),
+                        ),
+                        (9, form()),
+                    ],
+                ),
+                7,
+            ),
+        ),
+        (
+            "sz_form",
+            sized(
+                &sz_base(
+                    "/Contents 6 0 R /Resources << /XObject << /X 8 0 R >> >>",
+                    "[3 0 R 4 0 R]",
+                    vec![do_x(), (8, form())],
+                ),
+                7,
+            ),
+        ),
+        (
+            "sz_cat",
+            sized(
+                &sz_base(
+                    "/Contents 6 0 R /Resources << /XObject 8 0 R >>",
+                    "[3 0 R 4 0 R]",
+                    vec![do_x(), (8, b"<< /X 9 0 R >>".to_vec()), (9, form())],
+                ),
+                7,
+            ),
+        ),
+        (
+            "sz_res",
+            sized(
+                &sz_base(
+                    "/Contents 6 0 R /Resources 8 0 R",
+                    "[3 0 R 4 0 R]",
+                    vec![
+                        do_x(),
+                        (8, b"<< /XObject << /X 9 0 R >> >>".to_vec()),
+                        (9, form()),
+                    ],
+                ),
+                7,
+            ),
+        ),
+        (
+            "sz_formres",
+            sized(
+                &sz_base(
+                    "/Contents 6 0 R /Resources << /XObject << /X 7 0 R >> >>",
+                    "[3 0 R 4 0 R]",
+                    vec![
+                        do_x(),
+                        (
+                            7,
+                            sz_stream(
+                                b"/Im Do",
+                                "/Type /XObject /Subtype /Form /BBox [0 0 100 100] \
+                                 /Resources 9 0 R ",
+                                None,
+                            ),
+                        ),
+                        (9, b"<< /XObject << /Im 10 0 R >> >>".to_vec()),
+                        (10, form()),
+                    ],
+                ),
+                8,
+            ),
+        ),
+    ];
+    let mut failures = Vec::new();
+    for (name, data) in &above {
+        let input = d.join(format!("{name}.pdf"));
+        std::fs::write(&input, data).expect("input");
+        let (plain, plain_out) = tiff(&[], &input, &out);
+        let (stopped, stopped_out) = tiff(&["-dPDFSTOPONERROR"], &input, &out);
+        if plain.code != 0 || stopped.code != 0 || plain_out.is_none() || plain_out != stopped_out {
+            failures.push(format!(
+                "{name}: codes {} {}, the same raster {}: {}",
+                plain.code,
+                stopped.code,
+                plain_out.is_some() && plain_out == stopped_out,
+                stopped.err
+            ));
+        }
+        let gs_notes = match *name {
+            "sz_arr" | "sz_kids" => ["pdf.beyond_gs", "pdf.gs_repair"].as_slice(),
+            "sz_form" | "sz_formres" => ["pdf.gs_repair"].as_slice(),
+            _ => continue,
+        };
+        if !plain.err.contains("pdf.by_standard")
+            || gs_notes.iter().any(|code| plain.err.contains(code))
+        {
+            failures.push(format!(
+                "{name}: expected pdf.by_standard and none of {gs_notes:?}: {}",
+                plain.err
+            ));
+        }
+    }
+
+    // Flate rows, with the switch: each against its twin with the right sum.
+    let badsum = case("flate_badsum");
+    let mut wrong = ifpdf_cos::testing::zlib(ifpdf_cos::testing::broken::C1);
+    let right = wrong.clone();
+    if let Some(last) = wrong.last_mut() {
+        *last ^= 0xFF;
+    }
+    let at = badsum
+        .windows(wrong.len())
+        .position(|window| window == wrong.as_slice())
+        .expect("the wrong sum data of flate_badsum");
+    let mut twin = badsum.clone();
+    twin.splice(at..at + right.len(), right);
+    let font = std::fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../ifpdf-font/fonts/liberation-2.1.5/LiberationSerif-Bold.ttf"),
+    )
+    .expect("font");
+    let image = [255, 0, 0, 0, 0, 255, 0, 0, 0, 0, 255, 0, 0, 0, 0, 255u8];
+    let flate = |bad: bool| -> Vec<(&str, Vec<u8>)> {
+        let z = Some(bad);
+        vec![
+            (
+                "fl_image",
+                sized(
+                    &sz_base(
+                        "/Contents 6 0 R /Resources << /XObject << /Im 7 0 R >> >>",
+                        "[3 0 R 4 0 R]",
+                        vec![
+                            (6, sz_stream(b"q 80 0 0 80 10 10 cm /Im Do Q", "", None)),
+                            (
+                                7,
+                                sz_stream(
+                                    &image,
+                                    "/Type /XObject /Subtype /Image /Width 2 /Height 2 \
+                                     /ColorSpace /DeviceCMYK /BitsPerComponent 8 ",
+                                    z,
+                                ),
+                            ),
+                        ],
+                    ),
+                    8,
+                ),
+            ),
+            (
+                "fl_font",
+                sized(
+                    &sz_base(
+                        "/Contents 6 0 R /Resources << /Font << /F1 7 0 R >> >>",
+                        "[3 0 R 4 0 R]",
+                        vec![
+                            (
+                                6,
+                                sz_stream(b"0 0 0 1 k BT /F1 80 Tf 10 20 Td (A) Tj ET", "", None),
+                            ),
+                            (
+                                7,
+                                b"<< /Type /Font /Subtype /TrueType /BaseFont /LiberationSerif-Bold \
+                                  /FirstChar 65 /LastChar 65 /Widths [722] /Encoding /WinAnsiEncoding \
+                                  /FontDescriptor 8 0 R >>"
+                                    .to_vec(),
+                            ),
+                            (
+                                8,
+                                b"<< /Type /FontDescriptor /FontName /LiberationSerif-Bold /Flags 34 \
+                                  /FontBBox [-182 -303 1084 1007] /ItalicAngle 0 /Ascent 891 \
+                                  /Descent -216 /CapHeight 662 /StemV 140 /FontFile2 9 0 R >>"
+                                    .to_vec(),
+                            ),
+                            (
+                                9,
+                                sz_stream(&font, &format!("/Length1 {} ", font.len()), z),
+                            ),
+                        ],
+                    ),
+                    10,
+                ),
+            ),
+            (
+                "fl_func",
+                sized(
+                    &sz_base(
+                        "/Contents 6 0 R /Resources << /Shading << /Sh 7 0 R >> >>",
+                        "[3 0 R 4 0 R]",
+                        vec![
+                            (6, sz_stream(b"/Sh sh", "", None)),
+                            (
+                                7,
+                                b"<< /ShadingType 2 /ColorSpace /DeviceCMYK /Coords [0 0 100 0] \
+                                  /Function 8 0 R >>"
+                                    .to_vec(),
+                            ),
+                            (
+                                8,
+                                sz_stream(
+                                    &[0, 0, 0, 0, 0, 255, 0, 0],
+                                    "/FunctionType 0 /Domain [0 1] /Range [0 1 0 1 0 1 0 1] \
+                                     /Size [2] /BitsPerSample 8 ",
+                                    z,
+                                ),
+                            ),
+                        ],
+                    ),
+                    9,
+                ),
+            ),
+        ]
+    };
+    let rows = [("flate_badsum", badsum, twin)].into_iter().chain(
+        flate(true)
+            .into_iter()
+            .zip(flate(false))
+            .map(|((name, bad), (_, good))| (name, bad, good)),
+    );
+    for (name, bad, good) in rows {
+        let (bad_in, good_in) = (
+            d.join(format!("{name}.pdf")),
+            d.join(format!("{name}_ok.pdf")),
+        );
+        std::fs::write(&bad_in, &bad).expect("input");
+        std::fs::write(&good_in, &good).expect("input");
+        let (ran, raster) = tiff(&["-dPDFSTOPONERROR"], &bad_in, &out);
+        let (twin, twin_raster) = tiff(&["-dPDFSTOPONERROR"], &good_in, &out);
+        // The repair is printed once, as the end line (a consumer's own note would repeat it).
+        let named: Vec<&str> = ran
+            .err
+            .lines()
+            .filter(|line| line.contains("pdf.repair_adler32"))
+            .collect();
+        let lines = named.len();
+        if ran.code != 0
+            || twin.code != 0
+            || raster.is_none()
+            || raster != twin_raster
+            || lines != 1
+            || !named[0].starts_with("Warning: pdf.repair_adler32:")
+        {
+            failures.push(format!(
+                "{name}: codes {} {}, the same raster {}, adler32 lines {lines}: {}",
+                ran.code,
+                twin.code,
+                raster.is_some() && raster == twin_raster,
+                ran.err
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

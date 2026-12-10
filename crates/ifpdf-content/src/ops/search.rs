@@ -101,6 +101,9 @@ impl Run<'_, '_> {
     ) -> Result<Option<(Value, Place, usize)>, Error> {
         self.form_resources_probe(category, name, dangling)?;
         let (found, frame) = self.search(category, name, dangling)?;
+        if found.is_some() {
+            self.above = None;
+        }
         let resources = found
             .as_ref()
             .and_then(|(_, _, context)| self.memo.contexts.get(*context))
@@ -234,6 +237,29 @@ impl Run<'_, '_> {
         self.memo.dangling(context, category, name)
     }
 
+    /// The miss of `name` in the context `context` searched (S1-133 D1): the first reference on
+    /// the search path that points to a number above `/Size` goes to `Run::above` (the page's own
+    /// `/Resources` for the page context, the category entry, the entry for the name), with and
+    /// without the stop variant. The entries are read as [`Run::stops`] reads them.
+    fn above_in(&mut self, context: usize, category: Category, name: &Name) -> Result<(), Error> {
+        if self.above.is_some() {
+            return Ok(());
+        }
+        if context == self.page_context {
+            let raw = self.page.dict().get(b"Resources").cloned();
+            if let Some(end) = self.memo.above_size(raw.as_ref()) {
+                self.above = Some(end);
+                return Ok(());
+            }
+        }
+        if let Some(Dangle::Category(Null::AboveSize(end)) | Dangle::Item(Null::AboveSize(end))) =
+            self.memo.dangling(context, category, name)?
+        {
+            self.above = Some(end);
+        }
+        Ok(())
+    }
+
     /// The shape of a miss for `Run::missing` (brief S1-121, D5), read only under the stop variant
     /// of the document: an undefined item and a calling form's dangling entry with the probe of
     /// [`Run::held_below`].
@@ -286,6 +312,7 @@ impl Run<'_, '_> {
         dangling: Dangling,
     ) -> Result<(Option<Found>, usize), Error> {
         self.miss = Default::default();
+        self.above = None;
         let top = self.frames.len().saturating_sub(1);
         let Some(frame) = self.frame() else {
             return Ok((None, 0));
@@ -317,11 +344,18 @@ impl Run<'_, '_> {
             return Ok((Some((found, place, context)), top));
         }
         if void.is_some() {
+            // The own `/Resources` above `/Size` comes first on the path (S1-133 D1).
+            let shape = match object {
+                Some(id) => self.memo.resources_null(id)?,
+                None => None,
+            };
+            if let Some(Null::AboveSize(end)) = shape {
+                self.above = Some(end);
+            }
+            if void == Some(true) {
+                self.above_in(context, category, name)?;
+            }
             if self.it.gs_stop {
-                let shape = match object {
-                    Some(id) => self.memo.resources_null(id)?,
-                    None => None,
-                };
                 self.note_miss(
                     Miss::Resources(shape.unwrap_or(Null::Other)),
                     category,
@@ -330,6 +364,7 @@ impl Run<'_, '_> {
             }
             return Ok((None, 0));
         }
+        self.above_in(context, category, name)?;
         if own && let Some(dangle) = self.stops(dangling, context, category, name)? {
             self.note_miss(Miss::Own(dangle), category, name)?;
             return Ok((None, 0));
@@ -415,6 +450,7 @@ impl Run<'_, '_> {
                 {
                     return Ok(Some(((found, place, context), cut, index)));
                 }
+                self.above_in(context, category, name)?;
                 if !bound(level) && own && self.stops(dangling, context, category, name)?.is_some()
                 {
                     if !gs {
@@ -445,10 +481,11 @@ impl Run<'_, '_> {
         if !seen.insert(page) {
             return Ok(None);
         }
-        Ok(self
-            .memo
-            .lookup(Probe(()), page, category, name)?
-            .map(|(found, place)| (found, place, page)))
+        let found = self.memo.lookup(Probe(()), page, category, name)?;
+        if found.is_none() {
+            self.above_in(page, category, name)?;
+        }
+        Ok(found.map(|(found, place)| (found, place, page)))
     }
 
     /// A search in one resource dictionary: of the context `context` of the frame `frame` (the

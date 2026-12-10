@@ -119,7 +119,26 @@ pub fn decode_predicted(
     predictor: Option<Predictor>,
     budget: usize,
     work: &mut Work,
+    append: impl FnMut(&[u8]),
+) -> Result<Vec<Warning>, Error> {
+    decode_predicted_with(
+        data, filters, params, predictor, budget, work, append, false,
+    )
+}
+
+/// The same; `adler32` is the repair kind of that name for every FlateDecode link: a wrong sum is
+/// `pdf.repair_adler32` and the data whole (S1-133 P1, D3). The callers set it from the repair set
+/// of the file the data belongs to.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn decode_predicted_with(
+    data: &[u8],
+    filters: &[Filter],
+    params: &[Params],
+    predictor: Option<Predictor>,
+    budget: usize,
+    work: &mut Work,
     mut append: impl FnMut(&[u8]),
+    adler32: bool,
 ) -> Result<Vec<Warning>, Error> {
     if filters.len() > MAX_FILTERS {
         return Err(unsupported("filter chain longer than 4"));
@@ -143,9 +162,14 @@ pub fn decode_predicted(
     for (filter, params) in links {
         let mut next = Vec::new();
         charged(budget, work, |cap| {
-            warnings.extend(link(*filter, *params, &current, cap, |block| {
-                next.extend_from_slice(block)
-            })?);
+            warnings.extend(link(
+                *filter,
+                *params,
+                &current,
+                cap,
+                |block| next.extend_from_slice(block),
+                adler32,
+            )?);
             Ok(next.len())
         })?;
         current = Cow::Owned(next);
@@ -155,13 +179,20 @@ pub fn decode_predicted(
         .transpose()?;
     charged(budget, work, |cap| {
         let mut produced = 0;
-        warnings.extend(link(*last, *last_params, &current, cap, |block| {
-            produced += block.len();
-            match unpredict.as_mut() {
-                Some(unpredict) => unpredict.push(block, &mut append),
-                None => append(block),
-            }
-        })?);
+        warnings.extend(link(
+            *last,
+            *last_params,
+            &current,
+            cap,
+            |block| {
+                produced += block.len();
+                match unpredict.as_mut() {
+                    Some(unpredict) => unpredict.push(block, &mut append),
+                    None => append(block),
+                }
+            },
+            adler32,
+        )?);
         Ok(produced)
     })?;
     if let Some(mut unpredict) = unpredict {
@@ -182,17 +213,19 @@ pub fn inflate(
     budget: usize,
     append: impl FnMut(&[u8]),
 ) -> Result<Vec<Warning>, Error> {
-    flate::inflate(data, budget, append, flate::Tail::Exact)
+    flate::inflate(data, budget, append, flate::Tail::Exact, false)
 }
 
 /// Decoding a structural stream (xref, `/ObjStm`): FlateDecode by the Flate table. On a data error
 /// `append` has received every byte inflated before it ([`inflater_error`] tells such an error).
+/// `adler32`: the repair kind of that name in the opener's set.
 pub(crate) fn inflate_structural(
     data: &[u8],
     budget: usize,
     append: impl FnMut(&[u8]),
+    adler32: bool,
 ) -> Result<Vec<Warning>, Error> {
-    flate::inflate_with(data, budget, append, flate::Tail::Padded, true)
+    flate::inflate_with(data, budget, append, flate::Tail::Padded, true, adler32)
 }
 
 /// The inflater reported a data error: a bad zlib header or deflate data that does not decode. A
@@ -209,7 +242,8 @@ pub(crate) fn inflater_error(error: &Error) -> bool {
 /// its output may be longer than the final one. The last link is capped by `xref_size`, the size
 /// of an xref stream before the predictor, or by the remainder for an `/ObjStm`. An output of the
 /// last link longer than `xref_size` is `pdf.malformed`; the remainder exceeded is `pdf.limit`. A
-/// last predictor row that ends inside the row is `pdf.malformed`.
+/// last predictor row that ends inside the row is `pdf.malformed`. `adler32`: the repair kind of
+/// that name in the opener's set, for every FlateDecode link.
 pub(crate) fn decode_structural(
     data: &[u8],
     filters: &[Filter],
@@ -217,6 +251,7 @@ pub(crate) fn decode_structural(
     predictor: Option<Predictor>,
     xref_size: Option<usize>,
     work: &mut Work,
+    adler32: bool,
 ) -> Result<(Vec<u8>, Vec<Warning>), Error> {
     if filters.len() > MAX_FILTERS {
         return Err(unsupported("filter chain longer than 4"));
@@ -239,13 +274,15 @@ pub(crate) fn decode_structural(
         data
     } else {
         let remainder = work.left;
-        warnings.extend(decode(
+        warnings.extend(decode_predicted_with(
             data,
             leading,
             leading_params,
+            None,
             remainder,
             work,
             |block| middle.extend_from_slice(block),
+            adler32,
         )?);
         &middle
     };
@@ -253,9 +290,16 @@ pub(crate) fn decode_structural(
     let budget = xref_size.unwrap_or(before);
     let mut out = Vec::new();
     warnings.extend(
-        decode_predicted(input, last, last_params, predictor, budget, work, |block| {
-            out.extend_from_slice(block)
-        })
+        decode_predicted_with(
+            input,
+            last,
+            last_params,
+            predictor,
+            budget,
+            work,
+            |block| out.extend_from_slice(block),
+            adler32,
+        )
         .map_err(|error| {
             if error.kind == crate::ErrorKind::Limit && xref_size.is_some() && budget <= before {
                 malformed("decoded xref size exceeds /W and /Index")
@@ -301,9 +345,10 @@ fn link(
     data: &[u8],
     budget: usize,
     append: impl FnMut(&[u8]),
+    adler32: bool,
 ) -> Result<Vec<Warning>, Error> {
     if filter == Filter::Flate {
-        return flate::inflate(data, budget, append, flate::Tail::Padded);
+        return flate::inflate(data, budget, append, flate::Tail::Padded, adler32);
     }
     let mut out = Output {
         append,

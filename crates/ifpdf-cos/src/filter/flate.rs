@@ -4,11 +4,13 @@
 //! decompressed by `flate2` without the zlib wrapper. So it is visible where the stream ended:
 //! inside the deflate data (`pdf.flate_truncated`), at the place of the sum (`pdf.flate_checksum`)
 //! or before the end of `/Length` (the tail: one EOL — silently, more white space —
-//! `pdf.flate_padding`, anything else — `pdf.flate_tail`). A wrong sum is a refusal.
+//! `pdf.flate_padding`, anything else — `pdf.flate_tail`). A wrong sum is a refusal, with the
+//! repair kind `adler32` a warning (`pdf.repair_adler32`) and the data whole.
 use flate2::{Decompress, FlushDecompress, Status};
 
 use crate::error::{Error, Warning, limit, malformed};
 use crate::lexer::whitespace;
+use crate::repair::RepairKind;
 
 /// What is allowed after the end of zlib inside the data.
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -21,25 +23,30 @@ pub(super) enum Tail {
 
 pub(super) const UNREADABLE: &str = "unreadable FlateDecode";
 const TRUNCATED: &str = "incomplete FlateDecode";
+const WRONG_SUM: &str =
+    "FlateDecode: adler32 checksum differs from the data; the data is read whole, as gs does";
 
 pub(super) fn inflate(
     data: &[u8],
     budget: usize,
     append: impl FnMut(&[u8]),
     tail: Tail,
+    adler32: bool,
 ) -> Result<Vec<Warning>, Error> {
-    inflate_with(data, budget, append, tail, false)
+    inflate_with(data, budget, append, tail, false, adler32)
 }
 
 /// The same; with `partial`, the bytes inflated by the call that reports a data error go to
 /// `append` before the error (brief S1-107, D3: the bytes before the break of an `/ObjStm`); if
-/// they take the output over `budget`, the error is the limit.
+/// they take the output over `budget`, the error is the limit. `adler32` is the repair kind of
+/// that name: a wrong sum is read on ([`finish`]).
 pub(super) fn inflate_with(
     data: &[u8],
     budget: usize,
     mut append: impl FnMut(&[u8]),
     tail: Tail,
     partial: bool,
+    adler32: bool,
 ) -> Result<Vec<Warning>, Error> {
     let Some((header, body)) = data.split_first_chunk::<2>() else {
         // An empty stream or data shorter than the 2-byte header (RFC 1950 §2.2): a truncated
@@ -87,7 +94,7 @@ pub(super) fn inflate_with(
             let rest = body
                 .get(decoder.total_in() as usize..)
                 .ok_or_else(|| malformed(UNREADABLE))?;
-            return finish(rest, adler.value().to_be_bytes(), tail);
+            return finish(rest, adler.value().to_be_bytes(), tail, adler32);
         }
         if decoder.total_in() == previous_in && decoder.total_out() == previous_out {
             return Ok(vec![truncated()]);
@@ -100,24 +107,38 @@ fn valid_cmf(cmf: u8) -> bool {
     cmf & 0x0f == 8 && cmf >> 4 <= 7
 }
 
-/// The checksum and the tail after the end of the deflate data.
-fn finish(rest: &[u8], expected: [u8; 4], tail: Tail) -> Result<Vec<Warning>, Error> {
+/// The checksum and the tail after the end of the deflate data. A sum that is neither the data's
+/// nor a cut start of it followed by white space only is wrong: a refusal, with `adler32` the first
+/// four bytes (all, if fewer) are the wrong sum, `pdf.repair_adler32`, and the rest reads as the
+/// tail after a right sum (S1-133 P1, D3; RFC 1950 §2.3 asks for an error indication).
+fn finish(
+    rest: &[u8],
+    expected: [u8; 4],
+    tail: Tail,
+    adler32: bool,
+) -> Result<Vec<Warning>, Error> {
     let mut warnings = Vec::new();
     let after = if let Some(after) = rest.strip_prefix(&expected) {
         after
     } else {
         // The sum is missing or cut: the start of the sum, then only white space.
-        let known = (0..expected.len().min(rest.len() + 1))
-            .rev()
-            .find(|count| {
-                expected.get(..*count) == rest.get(..*count)
-                    && rest
-                        .get(*count..)
-                        .is_some_and(|after| after.iter().all(|byte| whitespace(*byte)))
-            })
-            .ok_or_else(|| malformed("invalid adler32 checksum in FlateDecode"))?;
-        warnings.push(Warning::new("pdf.flate_checksum", TRUNCATED));
-        rest.get(known..).unwrap_or_default()
+        let known = (0..expected.len().min(rest.len() + 1)).rev().find(|count| {
+            expected.get(..*count) == rest.get(..*count)
+                && rest
+                    .get(*count..)
+                    .is_some_and(|after| after.iter().all(|byte| whitespace(*byte)))
+        });
+        match known {
+            Some(known) => {
+                warnings.push(Warning::new("pdf.flate_checksum", TRUNCATED));
+                rest.get(known..).unwrap_or_default()
+            }
+            None if adler32 => {
+                warnings.push(Warning::new(RepairKind::Adler32.code(), WRONG_SUM));
+                rest.get(expected.len()..).unwrap_or_default()
+            }
+            None => return Err(malformed("invalid adler32 checksum in FlateDecode")),
+        }
     };
     match tail {
         _ if after.is_empty() => {}

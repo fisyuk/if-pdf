@@ -146,6 +146,30 @@ fn stream_free_generation_above_limit_is_clamped() {
     assert!(stream_entries(&data, &layout(3), 2).is_err());
 }
 
+/// An xref stream `/Index` may reach above `/Size` (Table 15 is the caller's rule), but an object
+/// number is a `u32`: a range that ends beyond it is refused, not truncated or overflowed.
+#[test]
+fn stream_index_beyond_u32_is_refused() {
+    let int = |value: i64| Object::Int(value);
+    let dict = Dict::from_pairs(vec![
+        (Name::new("W"), Object::Array(vec![int(1), int(1), int(1)])),
+        (
+            Name::new("Index"),
+            Object::Array(vec![int(i64::from(u32::MAX)), int(2)]),
+        ),
+    ])
+    .unwrap();
+    let Err(error) = stream_layout(&dict, 8, 100) else {
+        panic!("/Index [4294967295 2] is read");
+    };
+    assert!(
+        error
+            .to_string()
+            .contains("overlapping or invalid /Index ranges"),
+        "{error}"
+    );
+}
+
 #[test]
 fn object_zero_and_zero_offsets() {
     // `n` for object 0 (`Bears.pdf`, Ghostscript: 'not a free entry') — case 3.

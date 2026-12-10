@@ -747,6 +747,10 @@ pub(crate) struct Run<'i, 'd> {
     /// The shape of the entry that made the last name search miss and whether a stream below
     /// holds the name, read by `Run::missing` (brief S1-121, D5).
     pub(crate) miss: (crate::ops::search::Miss, bool),
+    /// The object above `/Size` that a reference on the search path of the last name search
+    /// points to, if that search missed (S1-133 D1): read by `Run::missing`, with and without the
+    /// stop variant.
+    pub(crate) above: Option<ObjId>,
     /// An empty operand buffer with the capacity from the previous operator: the frame's operand
     /// stack is not allocated anew for every operator (brief S1-37, R8). It is not in the memory
     /// estimate, as before: that counts the operands, not the capacity.
@@ -850,6 +854,7 @@ impl<'i, 'd> Run<'i, 'd> {
             said: crate::text::Clauses::default(),
             void_said: [false; 2],
             miss: Default::default(),
+            above: None,
             spare: Vec::new(),
             default_gs_differs: 0,
             pattern_nested: 0,

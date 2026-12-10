@@ -942,8 +942,31 @@ impl<'i, 'd> Run<'i, 'd> {
     /// pattern cell or an annotation appearance always, but not for a pattern cell's null
     /// `/Resources`, and for an undefined item or a calling stream's dangling entry only when no
     /// stream below holds the name.
-    fn missing(&mut self, category: Category, text: String, at: usize) -> Result<(), Error> {
+    ///
+    /// A miss where a reference on the search path points to a number above `/Size` (S1-133 D1;
+    /// `Run::above`) never stops, at any level: the object is missing by ISO 32000-2 Table 15 and
+    /// gs reads it, so the note is `pdf.by_standard` about that object, with and without the stop
+    /// variant; the operator is skipped as before. `operator` and `name` name it.
+    fn missing(
+        &mut self,
+        operator: &str,
+        category: Category,
+        name: &Name,
+        text: String,
+        at: usize,
+    ) -> Result<(), Error> {
         let (miss, held) = std::mem::take(&mut self.miss);
+        if let Some(end) = self.above.take() {
+            let note = format!(
+                "{operator}: resource /{} /{}: object {} is above /Size: missing (ISO 32000-2 \
+                 Table 15); gs reads the object",
+                String::from_utf8_lossy(crate::memo::category_key(category)),
+                quoted(name.as_bytes()),
+                end.num
+            );
+            self.note(crate::BY_STANDARD, note, at);
+            return Ok(());
+        }
         // The appearance of a kept annotation (brief S1-130, D1): only a category its own
         // `/Resources` holds null stops (`n117-ap_cat_n`; undefined does not, `ap_cat_m`).
         let kept_stop = self.kept()
@@ -1886,7 +1909,13 @@ impl<'i, 'd> Run<'i, 'd> {
             None => {
                 let text = not_found(Category::ColorSpace, &resource);
                 let text = format!("{}: {text}", quoted(name));
-                return self.missing(Category::ColorSpace, text, at.from);
+                return self.missing(
+                    &quoted(name),
+                    Category::ColorSpace,
+                    &resource,
+                    text,
+                    at.from,
+                );
             }
         };
         let space = match space {
@@ -2052,7 +2081,13 @@ impl<'i, 'd> Run<'i, 'd> {
                 None => {
                     let text = not_found(Category::Pattern, &resource);
                     let text = format!("{}: {text}", quoted(name));
-                    return self.missing(Category::Pattern, text, at.from);
+                    return self.missing(
+                        &quoted(name),
+                        Category::Pattern,
+                        &resource,
+                        text,
+                        at.from,
+                    );
                 }
             }
         } else {
@@ -2342,7 +2377,7 @@ impl<'i, 'd> Run<'i, 'd> {
             }
             None => {
                 let text = format!("sh: {}", not_found(Category::Shading, &resource));
-                return self.missing(Category::Shading, text, at.from);
+                return self.missing("sh", Category::Shading, &resource, text, at.from);
             }
         };
         let Some(frame) = self.frame() else {
@@ -2406,7 +2441,7 @@ impl<'i, 'd> Run<'i, 'd> {
             }
             None => {
                 let text = format!("gs: {}", not_found(Category::ExtGState, &resource));
-                return self.missing(Category::ExtGState, text, at.from);
+                return self.missing("gs", Category::ExtGState, &resource, text, at.from);
             }
         };
         for (_, issue) in &ext.issues {
@@ -3591,7 +3626,7 @@ impl<'i, 'd> Run<'i, 'd> {
         };
         let Some(value) = found else {
             let text = format!("Do: {}", not_found(Category::XObject, &resource));
-            return self.missing(Category::XObject, text, at.from);
+            return self.missing("Do", Category::XObject, &resource, text, at.from);
         };
         if value.stream().is_none() {
             self.repair("Do: XObject is not a stream", at.from);
@@ -4430,7 +4465,9 @@ impl<'i, 'd> Run<'i, 'd> {
                         Object::Name(resource) => {
                             match self.resolve(Category::Properties, resource, Dangling::Stops)? {
                                 None => self.missing(
+                                    "BDC",
                                     Category::Properties,
+                                    resource,
                                     format!(
                                         "BDC /OC: property /{} not found: visible",
                                         quoted(resource.as_bytes())

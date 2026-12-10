@@ -48,14 +48,17 @@ pub enum RepairKind {
     /// (brief S1-107, D3). A break that loses no object asks for no kind (`pdf.flate_broken`,
     /// brief S1-111, D1).
     Objstm,
+    /// FlateDecode data whose adler32 differs from the data (RFC 1950 §2.3): the data is read whole,
+    /// the four bytes after the end of the deflate data are taken as the wrong sum (S1-133 P1, D3).
+    Adler32,
 }
 
-// The set is a `u16` bit set.
-const _: () = assert!(RepairKind::ALL.len() <= 16);
+// The set is a `u32` bit set.
+const _: () = assert!(RepairKind::ALL.len() <= 32);
 
 impl RepairKind {
     /// All kinds in order.
-    pub const ALL: [RepairKind; 16] = [
+    pub const ALL: [RepairKind; 17] = [
         RepairKind::Xref,
         RepairKind::Duplicate,
         RepairKind::Trailer,
@@ -72,6 +75,7 @@ impl RepairKind {
         RepairKind::Number,
         RepairKind::Body,
         RepairKind::Objstm,
+        RepairKind::Adler32,
     ];
 
     /// The kind name: `xref`, `catalog_choice`, …
@@ -93,6 +97,7 @@ impl RepairKind {
             RepairKind::Number => "number",
             RepairKind::Body => "body",
             RepairKind::Objstm => "objstm",
+            RepairKind::Adler32 => "adler32",
         }
     }
 
@@ -115,6 +120,7 @@ impl RepairKind {
             RepairKind::Number => "pdf.repair_number",
             RepairKind::Body => "pdf.repair_body",
             RepairKind::Objstm => "pdf.repair_objstm",
+            RepairKind::Adler32 => "pdf.repair_adler32",
         }
     }
 
@@ -138,6 +144,7 @@ impl RepairKind {
                 | RepairKind::Generation
                 | RepairKind::Number
                 | RepairKind::Objstm
+                | RepairKind::Adler32
         )
     }
 
@@ -148,15 +155,15 @@ impl RepairKind {
         !self.choice() && !matches!(self, RepairKind::Body | RepairKind::Objstm)
     }
 
-    const fn bit(self) -> u16 {
-        1 << self as u16
+    const fn bit(self) -> u32 {
+        1 << self as u32
     }
 }
 
 /// A set of repair kinds.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub struct Repair {
-    bits: u16,
+    bits: u32,
 }
 
 impl Repair {
@@ -236,7 +243,8 @@ mod tests {
                 "length",
                 "truncated",
                 "endobj",
-                "number"
+                "number",
+                "adler32"
             ]
         );
         let stop = Repair::only(RepairKind::ALL.into_iter().filter(|kind| kind.stop()));
@@ -248,7 +256,8 @@ mod tests {
                 "stream_keyword",
                 "generation",
                 "number",
-                "objstm"
+                "objstm",
+                "adler32"
             ]
         );
     }

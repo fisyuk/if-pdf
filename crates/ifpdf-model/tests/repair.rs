@@ -203,15 +203,25 @@ fn body_fixed(file: &File) -> BTreeSet<u32> {
         .collect()
 }
 
-/// The output is opened by `File::open` and `Document::open`: the same pages and colourants as the
-/// input for the set; the bytes of numbers without a body repair are the original.
+/// The output is opened by `File::open_with` and `Document::open_with` under `Repair::off()`, plus
+/// the `adler32` kind when the input's set holds it: the same pages and colourants as the input for
+/// the set; the bytes of numbers without a body repair are the original.
 fn check_output(name: &str, input: &File, before: &[String], saved: &Saved) -> Vec<String> {
     let mut failures = Vec::new();
-    let out = match File::open(saved.bytes.clone(), &Limits::default()) {
+    // The save copies an untouched stream byte for byte (engine principle 1), so a wrong adler32 in
+    // its data (`flate_badsum`) stays in the output, and only the `adler32` kind reads it. Every
+    // other kind is still read under `off()`: a broken structure in the output stays a failure.
+    let repair = Repair::only(
+        input
+            .repair()
+            .contains(RepairKind::Adler32)
+            .then_some(RepairKind::Adler32),
+    );
+    let out = match File::open_with(saved.bytes.clone(), &Limits::default(), repair) {
         Ok(out) => out,
         Err(error) => return vec![format!("{name}: the output does not open: {error}")],
     };
-    match Document::open(saved.bytes.clone(), &Limits::default()) {
+    match Document::open_with(saved.bytes.clone(), &Limits::default(), repair) {
         Ok(out_doc) => {
             let after = model_inks(&out_doc);
             if after != before {

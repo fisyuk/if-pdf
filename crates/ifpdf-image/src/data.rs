@@ -752,8 +752,11 @@ fn before_endstream(after: &[u8]) -> Option<usize> {
 
 /// A decompression warning → kind R3 (M1, M9). `pdf.gs_repair` (a passed predictor tail, brief
 /// S1-96 P2, rule P) is drawn as gs draws it; `excess` — the tail lies past the image: class 2.
+/// `pdf.repair_adler32` gives no note: the decode records it for the source file, whose repair
+/// warnings carry it once (brief S1-133, D3).
 fn note_warning(notes: &mut Notes, warning: &Warning, excess: bool) {
     match warning.code {
+        "pdf.repair_adler32" => {}
         "pdf.predictor_real" => notes.repair("/Predictor in fractional notation (M9)"),
         "pdf.gs_repair" if excess => notes.warn(warning.text.clone()),
         "pdf.gs_repair" => notes.drawn(warning.text.clone()),

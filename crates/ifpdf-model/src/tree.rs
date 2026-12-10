@@ -435,7 +435,8 @@ impl Tree {
     /// or CropBox) of the entry `record` (S1-119 D2, D3): a direct `null`, or a reference to an
     /// undefined object with no cross-reference entry or with one and no object. Judged from the
     /// open view, no object read. `None` for any other shape: a rectangle by reference, not of 4
-    /// items, an item of another type or generation, or no such item.
+    /// items, an item of another type or generation, an item above `/Size` (missing by ISO 32000-2
+    /// Table 15, as one of another generation; S1-133 D1), or no such item.
     pub(crate) fn gs_null_item(&self, store: &Store, record: usize, key: usize) -> Option<usize> {
         let own = self.records.get(record)?;
         let Some(Raw::Value(Object::Array(items))) = own.attrs.get(key) else {

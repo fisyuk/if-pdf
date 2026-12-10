@@ -6,9 +6,10 @@
 use std::collections::BTreeMap;
 
 use super::{
-    C1, C2, CC, CK, Classic, ID, Obj, Offsets, Start, base, body, body_with, cut_after_last_obj,
-    default_trailer, dup_bodies, dup_with, find, linearized_like, page, rebuild_cases, replace_obj,
-    replace1, second, stream, table, xref_stream_file, xref_stream_with,
+    C1, C2, CC, CK, Classic, ID, Obj, Offsets, Start, XsDefect, base, body, body_with,
+    cut_after_last_obj, default_trailer, dup_bodies, dup_with, find, linearized_like, page,
+    rebuild_cases, replace_obj, replace1, second, stream, table, xref_stream_defect,
+    xref_stream_file, xref_stream_with,
 };
 use crate::testing::{zlib, zlib_unfinished};
 
@@ -1190,6 +1191,23 @@ pub fn trunc_table() -> Vec<Case> {
 /// All cases by name: `rebuild_cases`, §1, §5 and `tt_*`; without the bulky ones.
 pub fn all() -> Vec<Case> {
     [rebuild_cases(), section1(), section5(), trunc_table()].concat()
+}
+
+/// The cases of S1-133 P1, not part of [`all`]: an xref stream whose `/Index` lists a number above
+/// its `/Size` (ISO 32000-2 Table 15, Table 17); the data of the xref stream and of the object
+/// stream with a wrong adler32.
+pub fn size_adler32() -> Vec<Case> {
+    vec![
+        (
+            "xs_size_beyond",
+            xref_stream_defect(XsDefect::ContentAboveSize),
+        ),
+        ("xs_flate_badsum", xref_stream_defect(XsDefect::XrefBadSum)),
+        (
+            "objstm_flate_badsum",
+            xref_stream_defect(XsDefect::ObjStmBadSum),
+        ),
+    ]
 }
 
 /// Appending: the live body `num` — `value` with `endobj`, a section with `/Prev` to `base`.

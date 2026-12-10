@@ -184,6 +184,14 @@ what Ghostscript does.
   and hides such a group when it is in `/OFF`. An OCMD whose `/OCGs` is such an entry is
   visible, since `/P` then has no effect (table 97); Ghostscript reads it by `/BaseState`
   and hides it under `/BaseState /OFF`.
+- An object numbered above `/Size` of a trailer or of a cross-reference stream is missing
+  (ISO 32000-2, Table 15, Table 17), with and without `-dPDFSTOPONERROR`: a reference to it
+  is read as one to an undefined object, with `pdf.size`, and never stops the reading, also
+  with `-dPDFSTOPONERROR` (`pdfwrite` still refuses a page tree whose `/Kids` item is such an
+  object, and a resource name missing under a page's inherited `/Resources` that refers to
+  it still stops under the switch); an array item or a resource name that refers to it
+  reports `pdf.by_standard`. Ghostscript
+  reads and draws such an object (measure `s1133_m`).
 - An entry that refers to an object whose value is itself a reference, a chain the
   standard permits outside an object stream: the value is the object at the chain's end
   (ISO 32000-2, 7.3.10). The engine reads it so under a page's `/MediaBox`, `/CropBox`,
@@ -239,10 +247,7 @@ what Ghostscript does.
   that refers to an undefined object and on a name its appearance misses where the
   appearance's `/Resources` holds the category entry null; a flattened one
   (`-dPreserveAnnots=false`) stops it as on the raster devices; with `-dShowAnnots=false`
-  none does. Two kinds of input stop the engine where Ghostscript `pdfwrite` writes and
-  exits 0: an object numbered at or beyond `/Size` is missing (ISO 32000-2, Table 15;
-  Ghostscript reads it), and a page content stream whose Flate data has a wrong checksum is
-  an error (Ghostscript takes the data).
+  none does.
 - A `/Resources` entry that is null or refers to an object the file does not define, where
   the engine still finds the name by the standard: a page under an ancestor that holds the
   resources (ISO 32000-2, 7.3.7, 7.3.10, 7.7.3.4), and a form XObject or an annotation
@@ -355,7 +360,10 @@ what Ghostscript does.
   Flate data that loses an object); without it the run stops with an error. An object
   stream under `/FlateDecode` alone, with no predictor, whose data breaks with every
   object read whole from the data before the break is read without the key, with the
-  warning `pdf.flate_broken` on every device and in `info`.
+  warning `pdf.flate_broken` on every device and in `info`. Flate data whose adler32
+  checksum differs from the data is read whole without the key, with
+  `pdf.repair_adler32`, also with `-dPDFSTOPONERROR`, as Ghostscript takes it with a
+  warning (measure `s1133_m`); inline image data keeps the refusal.
   The `info` subcommand repairs the
   same way. Null and undefined items of the `/Annots`, `/AS`, `/OutputIntents`,
   `/Contents` and `/Kids` arrays are read as Ghostscript reads them where it loses

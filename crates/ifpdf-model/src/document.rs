@@ -11,7 +11,9 @@ use ifpdf_cos::{
 
 use crate::edit::Watch;
 use crate::page::{BoxKind, Page};
-use crate::read::{ABSENT, Ends, Got, Reach, Reader, STOP, kind_of, malformed, number, warning};
+use crate::read::{
+    self, ABSENT, Ends, Got, NullItem, Reach, Reader, STOP, kind_of, malformed, number, warning,
+};
 use crate::tree::{self, Tree};
 use crate::value::{Value, empty};
 
@@ -500,6 +502,14 @@ impl Document {
             Reach::At(end, _) => Chain::End(end),
             Reach::Loop(at) => Chain::Loop(at),
         })
+    }
+
+    /// Whether the reference to object `id` names a number with an in-use cross-reference entry
+    /// above `/Size` and no object: missing by ISO 32000-2 Table 15 (also an xref stream's
+    /// `/Size`, Table 17), where Ghostscript reads the object. Judged from the cross-reference
+    /// index, no object read; `id` is the end of a reference chain ([`Document::follow`]).
+    pub fn above_size(&self, id: ObjId) -> bool {
+        matches!(read::shape(&self.store, id), NullItem::AboveSize(_))
     }
 
     /// The context of a lazy step.

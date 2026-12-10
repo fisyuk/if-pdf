@@ -138,13 +138,19 @@ pub(crate) enum NullItem {
     /// Under the gs reading, an item of the root's `/Kids` that refers to a reference chain that
     /// loops at this object (S1-131 D5).
     Loop(ObjId),
+    /// A reference to a number with an in-use cross-reference entry above `/Size`: missing by ISO
+    /// 32000-2 Table 15, where Ghostscript reads the object (S1-133 D1).
+    AboveSize(ObjId),
 }
 
 impl NullItem {
     fn target(self) -> Option<ObjId> {
         match self {
             NullItem::Direct | NullItem::Member(..) | NullItem::Loop(_) => None,
-            NullItem::Lost(id) | NullItem::Unlisted(id) | NullItem::Generation(id) => Some(id),
+            NullItem::Lost(id)
+            | NullItem::Unlisted(id)
+            | NullItem::Generation(id)
+            | NullItem::AboveSize(id) => Some(id),
         }
     }
 }
@@ -185,6 +191,8 @@ pub(crate) struct Nulls {
     as_gs: Tally,
     /// The items that refer to a number in use with another generation, read by the standard.
     generation: Tally,
+    /// The items that refer to a number above `/Size`, missing by the standard (S1-133 D1).
+    above: Tally,
     /// `/AS`: the items that refer to a number with no cross-reference entry and stand before a
     /// later entry, read by the standard.
     unlisted: Tally,
@@ -214,6 +222,7 @@ impl Nulls {
             first: None,
             as_gs: Tally::default(),
             generation: Tally::default(),
+            above: Tally::default(),
             unlisted: Tally::default(),
             pending: Tally::default(),
             missing: 0,
@@ -258,6 +267,8 @@ impl Nulls {
             NullItem::Member(..) | NullItem::Loop(_) => self.unusable.add(index),
             // gs reads the object by its number in each of the five arrays.
             NullItem::Generation(_) => self.generation.add(index),
+            // gs reads the object above `/Size` and never stops on it (S1-133 D1).
+            NullItem::AboveSize(_) => self.above.add(index),
             NullItem::Unlisted(_) if self.stops_gs => self.pending.add(index),
             _ => self.as_gs.add(index),
         }
@@ -291,7 +302,8 @@ impl Nulls {
         self.first
     }
 
-    /// A null item gs stops at was met: any shape but a number in use with another generation.
+    /// A null item gs stops at was met: any shape but a number in use with another generation or
+    /// above `/Size`.
     pub(crate) fn halts_gs(&self) -> bool {
         self.as_gs.first.is_some() || self.unusable.first.is_some()
     }
@@ -334,6 +346,21 @@ impl Nulls {
                     "standard: {array}: {items} to an object number in use with another \
                      generation, the first at index {first}: null (ISO 32000-2 §7.3.10), skipped; \
                      gs reads the object by its number"
+                ),
+            ));
+        }
+        if let Some(first) = self.above.first {
+            let items = match self.above.count {
+                1 => String::from("1 item refers"),
+                count => format!("{count} items refer"),
+            };
+            reader.warn(warning(
+                file,
+                BY_STANDARD,
+                object,
+                format!(
+                    "standard: {array}: {items} to an object number above /Size, the first at \
+                     index {first}: missing (ISO 32000-2 Table 15), skipped; gs reads the object"
                 ),
             ));
         }
@@ -804,7 +831,8 @@ impl<'d> Reader<'d> {
     /// no page on a direct `null`, a reference to a null object or to a number with no
     /// cross-reference entry, and, if `free`, on a reference to a free entry or a lost member of
     /// an object stream. A number in use with another generation is not measured and does not
-    /// stop, as for the items (S1-119 D4). The caller refuses with [`Reader::stop_error`].
+    /// stop, as for the items (S1-119 D4), nor does a number above `/Size`, which gs reads (S1-133
+    /// D1). The caller refuses with [`Reader::stop_error`].
     pub(crate) fn stop_got(&self, got: &Got, free: bool) -> bool {
         self.gs_stop
             && match got {
@@ -814,6 +842,7 @@ impl<'d> Reader<'d> {
                     NullItem::Unlisted(_) => true,
                     NullItem::Direct
                     | NullItem::Generation(_)
+                    | NullItem::AboveSize(_)
                     | NullItem::Member(..)
                     | NullItem::Loop(_) => false,
                 },
@@ -965,11 +994,13 @@ impl<'d> Reader<'d> {
 }
 
 /// The shape of a reference to the undefined object `target` in `file`: by the cross-reference
-/// index, no object read.
+/// index, no object read. A number with an in-use entry above `/Size` is missing by ISO 32000-2
+/// Table 15 (S1-133 D1).
 pub(crate) fn shape(file: &Store, target: ObjId) -> NullItem {
     match file.live_gen(target.num) {
         Some(live) if live != target.r#gen => NullItem::Generation(target),
         Some(_) => NullItem::Lost(target),
+        None if file.above_size(target.num) => NullItem::AboveSize(target),
         None => {
             let listed = file
                 .file()

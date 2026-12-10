@@ -23,13 +23,15 @@ const L: &str = "pdf.repair_length";
 const TR: &str = "pdf.repair_truncated";
 const EO: &str = "pdf.repair_endobj";
 const BO: &str = "pdf.repair_body";
+const A32: &str = "pdf.repair_adler32";
 
 /// Two pages of the reference file.
 const P: &[&str] = &["C+Y", "M"];
 const PK: &[&str] = &["C+Y", "K"];
 const K1: &[&str] = &["K"];
 const NONE: &[&str] = &[];
-/// Invalid adler32: the data is decompressed in full, decompression is an error (G12, as now).
+/// Invalid adler32 under `off()`: the data is decompressed in full, decompression is an error; with
+/// the kind `adler32` it is read (S1-133 P1, D3).
 const BADSUM: &[&str] = &["C+Y (ошибка распаковки)", "M"];
 
 fn open(bytes: &[u8], repair: Repair) -> Result<File, Error> {
@@ -136,7 +138,7 @@ fn table() -> Vec<Row> {
         ),
         ("no_endobj_dict", None, read(1, &[X, EO], P), P),
         ("stream_cr", None, read(1, &[SK], P), P),
-        ("flate_badsum", Some(BADSUM), read(1, &[], BADSUM), P),
+        ("flate_badsum", Some(BADSUM), read(1, &[], P), P),
         (
             "flate_trunc",
             Some(&["C", "M"]),
@@ -405,6 +407,16 @@ fn table() -> Vec<Row> {
             read(1, &[TR], &["C+Y+K", "M"]),
             &["C+Y+K", "M"],
         ),
+        // S1-133 P1 (`cases::size_adler32`); gs pages measured as `sz_xs_cont`.
+        (
+            "xs_size_beyond",
+            Some(&["C+Y", "no object"]),
+            read(1, &[], &["C+Y", "no object"]),
+            P,
+        ),
+        // Measured as `fl_xref` and `fl_objstm`.
+        ("xs_flate_badsum", None, read(1, &[A32], P), P),
+        ("objstm_flate_badsum", None, read(1, &[A32], P), P),
     ]
 }
 
@@ -431,10 +443,6 @@ const DIFFERS: &[(&str, &str)] = &[
     (
         "ref_body_noentry",
         "T5: body without an entry — a read error",
-    ),
-    (
-        "flate_badsum",
-        "G12, as now: the data is the same, the checksum is wrong — a decompression error",
     ),
     (
         "unterm_string",
@@ -464,6 +472,10 @@ const DIFFERS: &[(&str, &str)] = &[
         "T8: offset 0 — pointwise, page 2 by the table",
     ),
     ("xref_zero_nobody", "T8: no body — a read error"),
+    (
+        "xs_size_beyond",
+        "Table 15, Table 17: above /Size is missing; gs reads it",
+    ),
     ("head_win_1019", "T4: own header window of 1 024"),
     (
         "tt_mid_noendobj_nolen",
@@ -502,10 +514,13 @@ fn strings(pages: &[&str]) -> Vec<String> {
 /// `DIFFERS`.
 #[test]
 fn cases_read_like_gs() {
-    let built = cases::all().into_iter().collect::<BTreeMap<_, _>>();
+    let built = cases::all()
+        .into_iter()
+        .chain(cases::size_adler32())
+        .collect::<BTreeMap<_, _>>();
     let rows = table();
     assert_eq!(built.len(), rows.len(), "cases and table rows");
-    assert_eq!(rows.len(), 80 - 3 + 58 + 18);
+    assert_eq!(rows.len(), 80 - 3 + 58 + 18 + 3);
     let differs = DIFFERS.iter().copied().collect::<BTreeMap<_, _>>();
     let no_choice = Repair::only(Repair::gs().kinds().filter(|kind| kind.by_default()));
     let mut wrong = Vec::new();
@@ -592,6 +607,25 @@ fn cases_read_like_gs() {
         "{} divergences:\n{}",
         wrong.len(),
         wrong.join("\n")
+    );
+    // Above `/Size` of an xref stream: missing with the note of Table 15, not a repair.
+    let file = open(&built["xs_size_beyond"], Repair::gs()).unwrap();
+    assert!(
+        file.warnings()
+            .iter()
+            .any(|warning| warning.code == "pdf.size"),
+        "xs_size_beyond: {:?}",
+        file.warnings()
+    );
+    // A wrong adler32 of page content is read lazily: no open code, a repair warning once read.
+    let file = open(&built["flate_badsum"], Repair::gs()).unwrap();
+    inks(&file);
+    assert!(
+        file.repair_warnings()
+            .iter()
+            .any(|warning| warning.code == A32),
+        "flate_badsum: {:?}",
+        file.repair_warnings()
     );
 }
 

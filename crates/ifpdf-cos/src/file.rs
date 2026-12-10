@@ -87,6 +87,21 @@ pub struct Index {
     pub orphans: BTreeSet<ObjId>,
 }
 
+impl Index {
+    /// Whether the number has an in-use entry above `/Size`: missing by ISO 32000-2 Table 15
+    /// (`pdf.size`), so it is not in `entries`, while the newest section that lists it holds a body
+    /// or a compressed object. A number with no entry, or with a free one, gives `false`; after a
+    /// rebuild `/Size` cuts nothing, so the answer is `false` for every number.
+    pub fn above_size(&self, number: u32) -> bool {
+        !self.entries.contains_key(&number)
+            && self
+                .revisions
+                .iter()
+                .find_map(|revision| revision.entries.get(&number))
+                .is_some_and(|entry| matches!(entry, Entry::Direct { .. } | Entry::Packed { .. }))
+    }
+}
+
 /// The result of [`File::decode`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct Decoded {
@@ -247,6 +262,10 @@ struct Lazy {
     lengths: Mutex<BTreeMap<ObjId, Result<usize, Error>>>,
     /// The repair warnings of bodies read by [`File::get`] (`pdf.repair_number`, brief S1-95, R2).
     read: Mutex<BTreeMap<ObjId, Vec<Warning>>>,
+    /// `pdf.repair_adler32` of stream data decoded after open ([`File::decode`], `Store::decode`),
+    /// one per object that owns the data (S1-133 P1, D3). A log of its own: a cache reread of a body
+    /// inserts its `read` entry again.
+    adler32: Mutex<BTreeMap<ObjId, Warning>>,
 }
 
 /// Body headers by scan and by number — the last body and whether the bodies of the number differ.
@@ -438,6 +457,12 @@ impl File {
         &self.index
     }
 
+    /// Whether the number has an in-use entry above `/Size` ([`Index::above_size`]): the object is
+    /// missing by ISO 32000-2 Table 15 and is not read, where Ghostscript reads it.
+    pub fn above_size(&self, number: u32) -> bool {
+        self.index.above_size(number)
+    }
+
     /// The trailer of the newest section; for a hybrid, the trailer of the table.
     pub fn trailer(&self) -> &Dict {
         static EMPTY: std::sync::OnceLock<Dict> = std::sync::OnceLock::new();
@@ -459,7 +484,9 @@ impl File {
 
     /// Repair warnings `pdf.repair_*` (S1-61 P4): first those of opening, then those of bodies with
     /// offset 0 (R3a) read by this time, by ascending number, then the other repair warnings of
-    /// bodies read by this time (`pdf.repair_number`, brief S1-95, R2), by ascending number.
+    /// bodies read by this time (`pdf.repair_number`, brief S1-95, R2), by ascending number, then
+    /// `pdf.repair_adler32` of the stream data decoded by this time, one per object, by ascending
+    /// number.
     pub fn repair_warnings(&self) -> Vec<Warning> {
         let repair = |warning: &&Warning| is_repair_code(warning.code);
         let mut warnings: Vec<Warning> = self.warnings.iter().filter(repair).cloned().collect();
@@ -478,7 +505,30 @@ impl File {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         warnings.extend(read.values().flatten().cloned());
+        drop(read);
+        let adler32 = self
+            .lazy
+            .adler32
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        warnings.extend(adler32.values().cloned());
         warnings
+    }
+
+    /// Record `pdf.repair_adler32` of a decode of data that `object` owns, once per object.
+    pub(crate) fn record_adler32(&self, object: Option<ObjId>, warnings: &[Warning]) {
+        let code = RepairKind::Adler32.code();
+        let (Some(object), Some(warning)) =
+            (object, warnings.iter().find(|warning| warning.code == code))
+        else {
+            return;
+        };
+        self.lazy
+            .adler32
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .entry(object)
+            .or_insert_with(|| warning.clone());
     }
 
     /// How much was taken from the structural decompression budget.
@@ -1107,7 +1157,9 @@ impl File {
     }
 
     /// Decompress a stream. `/Filter` and `/DecodeParms` are parsed with references; a chain ending
-    /// in an image filter is decompressed up to it. The work counter is held by the caller.
+    /// in an image filter is decompressed up to it. The work counter is held by the caller. Data of
+    /// this file is read with its repair kind `adler32`, and the warning of that kind is also kept
+    /// for [`File::repair_warnings`].
     pub fn decode(
         &self,
         stream: &Stream,
@@ -1116,7 +1168,18 @@ impl File {
         append: impl FnMut(&[u8]),
     ) -> Result<Decoded, Error> {
         let object = self.owners.get(&stream.data.range().start).copied();
-        decode_with(stream, object, budget, work, append, &|id| self.get(id))
+        let adler32 = self.owns(&stream.data) && self.repair.contains(RepairKind::Adler32);
+        let decoded = decode_with(
+            stream,
+            object,
+            budget,
+            work,
+            append,
+            &|id| self.get(id),
+            adler32,
+        )?;
+        self.record_adler32(object, &decoded.warnings);
+        Ok(decoded)
     }
 }
 
@@ -1124,7 +1187,8 @@ impl File {
 pub(crate) type Getter<'a> = dyn Fn(ObjId) -> Result<Option<Arc<Parsed>>, Error> + 'a;
 
 /// Decoding a stream (shared by [`File::decode`] and `Store::decode`): `get` dereferences the
-/// references, the place of errors is `object` and the start of the data.
+/// references, the place of errors is `object` and the start of the data. `adler32`: the repair
+/// kind of that name in the set of the file the data belongs to (off for data of no source file).
 pub(crate) fn decode_with(
     stream: &Stream,
     object: Option<ObjId>,
@@ -1132,6 +1196,7 @@ pub(crate) fn decode_with(
     work: &mut Work,
     append: impl FnMut(&[u8]),
     get: &Getter<'_>,
+    adler32: bool,
 ) -> Result<Decoded, Error> {
     let at = stream.data.range().start;
     let place = |error: Error| error.at(object, at);
@@ -1143,7 +1208,7 @@ pub(crate) fn decode_with(
         return Err(place(unsupported("external stream")));
     }
     let chain = codec(dict, get).map_err(place)?;
-    let mut warnings: Vec<Warning> = filter::decode_predicted(
+    let mut warnings: Vec<Warning> = filter::decode_predicted_with(
         &stream.data,
         &chain.filters,
         &chain.params,
@@ -1151,6 +1216,7 @@ pub(crate) fn decode_with(
         budget,
         work,
         append,
+        adler32,
     )
     .map_err(place)?
     .into_iter()
@@ -2195,15 +2261,18 @@ impl Opener {
         let decoded = if flate {
             let mut out = Vec::new();
             let cap = expected.unwrap_or(self.structural_left);
-            let warnings =
-                filter::inflate_structural(data, cap, |block| out.extend_from_slice(block))
-                    .map_err(|error| match (error.kind, expected) {
-                        (ErrorKind::Limit, Some(_)) => {
-                            malformed("decoded xref size exceeds /W and /Index")
-                        }
-                        (ErrorKind::Limit, None) => structural_limit(),
-                        _ => error,
-                    })?;
+            let adler32 = self.repair.contains(RepairKind::Adler32);
+            let warnings = filter::inflate_structural(
+                data,
+                cap,
+                |block| out.extend_from_slice(block),
+                adler32,
+            )
+            .map_err(|error| match (error.kind, expected) {
+                (ErrorKind::Limit, Some(_)) => malformed("decoded xref size exceeds /W and /Index"),
+                (ErrorKind::Limit, None) => structural_limit(),
+                _ => error,
+            })?;
             self.warnings
                 .extend(warnings.into_iter().map(|warning| warning.at(id, at)));
             out
@@ -2255,6 +2324,7 @@ impl Opener {
             chain.predictor,
             xref_size,
             &mut work,
+            self.repair.contains(RepairKind::Adler32),
         );
         self.structural_left = work.left();
         let (decoded, warnings) = result.map_err(|error| match error.kind {
@@ -2571,7 +2641,12 @@ impl Opener {
     ) -> Result<(Vec<u8>, Option<Option<Error>>), Error> {
         let mut out = Vec::new();
         let cap = self.structural_left;
-        let result = filter::inflate_structural(data, cap, |block| out.extend_from_slice(block));
+        let result = filter::inflate_structural(
+            data,
+            cap,
+            |block| out.extend_from_slice(block),
+            self.repair.contains(RepairKind::Adler32),
+        );
         let kind = self.repair.contains(RepairKind::Objstm);
         let ended = match result {
             Ok(warnings) => {

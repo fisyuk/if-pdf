@@ -395,9 +395,47 @@ fn spoil(data: &mut [u8], range: std::ops::Range<usize>) {
     }
 }
 
+/// The last four bytes of zlib data, its adler32, inverted (`b ^ 0xFF`): a wrong sum.
+fn wrong_sum(packed: &mut [u8]) {
+    let start = packed.len().saturating_sub(4);
+    for byte in packed.get_mut(start..).unwrap_or_default() {
+        *byte ^= 0xFF;
+    }
+}
+
+/// A defect of `xref_stream_file` beyond those of `xref_stream_with` (S1-133 P1).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum XsDefect {
+    /// The data of the object stream 7 with a wrong adler32.
+    ObjStmBadSum,
+    /// The data of the xref stream with a wrong adler32.
+    XrefBadSum,
+    /// `/Size 8`, the xref stream is 6 and the content of page 2 is 9, listed by `/Index [0 8 9 1]`:
+    /// above `/Size`.
+    ContentAboveSize,
+}
+
+/// `xref_stream_file` with a defect of [`XsDefect`].
+pub fn xref_stream_defect(defect: XsDefect) -> Vec<u8> {
+    xref_stream_build("", false, None, Some(defect))
+}
+
 /// `xref_stream_file` of the script with corruption: `objstm` — `bad_offset`, `bad_flate`, `bad_n`,
 /// `bad_first`; `xs_bad_flate` — the xref stream data; `startxref` — its own number.
 pub fn xref_stream_with(objstm: &str, xs_bad_flate: bool, startxref: Option<usize>) -> Vec<u8> {
+    xref_stream_build(objstm, xs_bad_flate, startxref, None)
+}
+
+#[allow(clippy::too_many_lines)]
+fn xref_stream_build(
+    objstm: &str,
+    xs_bad_flate: bool,
+    startxref: Option<usize>,
+    defect: Option<XsDefect>,
+) -> Vec<u8> {
+    let beyond = defect == Some(XsDefect::ContentAboveSize);
+    let content2 = if beyond { 9 } else { 6 };
+    let xs_num = if beyond { 6 } else { 8 };
     let members: [(u32, Vec<u8>); 4] = [
         (1, b"<< /Type /Catalog /Pages 2 0 R >>".to_vec()),
         (
@@ -405,7 +443,7 @@ pub fn xref_stream_with(objstm: &str, xs_bad_flate: bool, startxref: Option<usiz
             b"<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>".to_vec(),
         ),
         (3, page(5)),
-        (4, page(6)),
+        (4, page(content2)),
     ];
     let mut heads = Vec::new();
     let mut payload = Vec::new();
@@ -424,6 +462,9 @@ pub fn xref_stream_with(objstm: &str, xs_bad_flate: bool, startxref: Option<usiz
     if objstm == "bad_flate" {
         spoil(&mut packed, 10..30);
     }
+    if defect == Some(XsDefect::ObjStmBadSum) {
+        wrong_sum(&mut packed);
+    }
     let count = members.len() + if objstm == "bad_n" { 3 } else { 0 };
     let first = head.len() + if objstm == "bad_first" { 7 } else { 0 };
     let objstm = stream(
@@ -435,7 +476,7 @@ pub fn xref_stream_with(objstm: &str, xs_bad_flate: bool, startxref: Option<usiz
     let mut offsets = BTreeMap::new();
     for (num, value) in [
         (5u32, stream(C1, b"", None)),
-        (6, stream(C2, b"", None)),
+        (content2, stream(C2, b"", None)),
         (7, objstm),
     ] {
         offsets.insert(num, data.len());
@@ -445,10 +486,15 @@ pub fn xref_stream_with(objstm: &str, xs_bad_flate: bool, startxref: Option<usiz
     }
     let xref = data.len();
     let mut rows = vec![(0u8, 0usize, 65535u16)];
-    for num in 1..9u32 {
+    let numbers: Vec<u32> = if beyond {
+        (1..8).chain([9]).collect()
+    } else {
+        (1..9).collect()
+    };
+    for num in numbers {
         rows.push(match num {
             1..=4 => (2, 7, u16::try_from(num - 1).unwrap_or_default()),
-            8 => (1, xref, 0),
+            _ if num == xs_num => (1, xref, 0),
             _ => (1, offsets.get(&num).copied().unwrap_or_default(), 0),
         });
     }
@@ -462,17 +508,27 @@ pub fn xref_stream_with(objstm: &str, xs_bad_flate: bool, startxref: Option<usiz
     if xs_bad_flate {
         spoil(&mut packed, 4..20);
     }
+    if defect == Some(XsDefect::XrefBadSum) {
+        wrong_sum(&mut packed);
+    }
+    let size: &[u8] = if beyond {
+        b"/Size 8 /Index [0 8 9 1]"
+    } else {
+        b"/Size 9"
+    };
     let xs = stream(
         &packed,
         &[
-            b" /Type /XRef /Size 9 /W [1 4 2] /Root 1 0 R ".as_slice(),
+            b" /Type /XRef ".as_slice(),
+            size,
+            b" /W [1 4 2] /Root 1 0 R ",
             ID,
             b" /Filter /FlateDecode",
         ]
         .concat(),
         None,
     );
-    data.extend_from_slice(b"8 0 obj\n");
+    data.extend_from_slice(format!("{xs_num} 0 obj\n").as_bytes());
     data.extend_from_slice(&xs);
     data.extend_from_slice(
         format!(
