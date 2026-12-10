@@ -355,9 +355,10 @@ fn past_count(
 /// 16–19, `cond::icc_space`)
 /// must match the key: `DefaultGray` — `GRAY`, `DefaultRGB` — `RGB `, `DefaultCMYK` and
 /// `OutputICC` — `CMYK`; otherwise `profile.space`, code 1 before the render (diff review of P3,
-/// item 3; gs —
-/// code 0, a deliberate difference: the render will not take such a profile). On RGB and gray
-/// devices
+/// item 3), a deliberate difference: the render will not take such a profile. Gs 10.08.0 gives
+/// an `OutputICC` profile of another colour space code 255 on `png16m`, `pnggray`, `tiff32nc`
+/// and code 0 on `tiffsep` (`docs/FACTS.md`, S1-132); the `Default*` keys: `TO MEASURE`. On RGB
+/// and gray devices
 /// without the print proof `OutputICC` is the device profile: `RGB ` and `GRAY` (brief S1-71
 /// P2b, item 4).
 pub fn profile(name: &str, raw: &str, path: &str, kind: Kind) -> Result<(), CliError> {

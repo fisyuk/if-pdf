@@ -250,7 +250,7 @@ pub fn integer(lexeme: &[u8]) -> Result<i64, Error> {
 }
 
 /// The real of a number token; an infinite one is an error. Short decimals by the fast path
-/// ([`exact_real`]), the rest by `str::parse`.
+/// (`exact_real`), the rest by `str::parse`.
 pub fn real(lexeme: &[u8]) -> Result<f64, Error> {
     if let Some(value) = exact_real(lexeme) {
         return Ok(value);

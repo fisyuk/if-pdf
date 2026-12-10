@@ -228,7 +228,7 @@ impl Name {
 /// From how many pairs a dictionary gets an index by key.
 const INDEXED: usize = 32;
 
-/// A dictionary: pairs in file order, without repeated keys. A dictionary of [`INDEXED`] pairs or
+/// A dictionary: pairs in file order, without repeated keys. A dictionary of `INDEXED` pairs or
 /// more has an index: pair numbers in key order, a key lookup in O(log n). The index is 4 bytes per
 /// pair, which is already counted in `Limits::items` and `Limits::value_items`.
 #[derive(Clone, Default)]
@@ -347,7 +347,7 @@ impl Dict {
         None
     }
 
-    /// Remove a key; the previous value. The index of a dictionary of [`INDEXED`] pairs or more is
+    /// Remove a key; the previous value. The index of a dictionary of `INDEXED` pairs or more is
     /// recomputed.
     pub fn remove(&mut self, key: &[u8]) -> Option<Object> {
         let position = self.position(key)?;
