@@ -183,6 +183,13 @@ fn last<'s>(switches: &'s [Switch], name: &str) -> Option<&'s Switch> {
     switches.iter().rev().find(|s| s.name == name)
 }
 
+/// `switch`, one of `switches`, is named by `names` and is [`last`] of its name: the profile
+/// checks keep the line order and open only the value that acts (S1-132 P1).
+fn is_last_of(switches: &[Switch], switch: &Switch, names: &[&str]) -> bool {
+    names.contains(&switch.name.as_str())
+        && last(switches, &switch.name).is_some_and(|l| std::ptr::eq(l, switch))
+}
+
 /// `-dBlackText`, `-dBlackVector` → [`BlackPaint`] (brief S1-54, T14): the step exists if the
 /// effective value of at least one is `true`. Thresholds are the last `-dBlackThresholdL`,
 /// `-dBlackThresholdC`, without them 90 and 3 (`U`, measurement §2); sources are [`profiles`],
@@ -214,10 +221,12 @@ pub(crate) fn black(switches: &[Switch], converting: bool) -> Result<Option<Blac
         }
     }
     // The file and `acsp` are checked by `gs::exec::run` on any device, the space on
-    // `pdfwrite` is not: a foreign one would silently make objects 'out of class'.
+    // `pdfwrite` is not: a foreign one would silently make objects 'out of class'. Only the last
+    // switch of each name is checked, the value that acts; an earlier one is not opened, as in gs
+    // (S1-132 P1).
     for switch in switches
         .iter()
-        .filter(|s| !converting && PROFILES.contains(&s.name.as_str()))
+        .filter(|s| !converting && is_last_of(switches, s, &PROFILES))
     {
         if let Some(path) = switch.value.text() {
             exec::profile(&switch.name, &switch.raw, path, Kind::Cmyk)?;
@@ -350,10 +359,12 @@ pub fn colors(switches: &[Switch]) -> Result<Option<ColorTarget>, CliError> {
         }
     }
     // The file and `acsp` are checked by `gs::exec::run`, the space on `pdfwrite` is not: a foreign
-    // one would silently make a source of another N (as for [`black`]).
+    // one would silently make a source of another N (as for [`black`]). Only the last switch of
+    // each name is checked, the value that acts; an earlier one is not opened, as in gs (S1-132
+    // P1).
     for switch in switches
         .iter()
-        .filter(|s| PROFILES[..3].contains(&s.name.as_str()))
+        .filter(|s| is_last_of(switches, s, &PROFILES[..3]))
     {
         if let Some(path) = switch.value.text() {
             exec::profile(&switch.name, &switch.raw, path, Kind::Cmyk)?;

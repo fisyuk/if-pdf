@@ -499,6 +499,13 @@ fn t3_refusals() {
         fails(&d, &input, &[gray, switch], code);
         converted(&d, &input, &[switch]);
     }
+    // An earlier value of another space is not checked, only the last one acts (S1-132 P1; gs
+    // measure `s1132_twice`, `pw_cv_drgb_xw`, there with `=CMYK`).
+    let twice = ["-sDefaultRGBProfile={pso}", "-sDefaultRGBProfile={wide}"];
+    assert_eq!(
+        converted(&d, &input, &[gray, twice[0], twice[1]]),
+        converted(&d, &input, &[gray, twice[1]])
+    );
     // Gray P with `-dBlackText`: a `run` refusal, not the profile space of the black step.
     let err = fails(
         &d,

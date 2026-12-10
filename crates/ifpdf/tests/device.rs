@@ -389,6 +389,31 @@ fn profile_errors() {
     );
 }
 
+/// `-sOutputICCProfile` given twice before the input: only the last value is opened and checked,
+/// as in gs (S1-132 P1, measure `s1132_twice`: `rgb_o_xp2`, `rgb_o_mp2` code 0, the raster of the
+/// last value alone). An earlier profile of another space and an earlier missing file each give
+/// the bytes of the last value alone, its `iCCP` name included.
+#[test]
+fn profile_last_value() {
+    let d = dir("s1132_last");
+    let pdf = fill("0 1 0 rg");
+    let last = format!("-sOutputICCProfile={SRGB}");
+    let alone = cli(&d, &pdf, &["-sDEVICE=png16m", &last], "o.png").unwrap();
+    let outcomes: Vec<String> = [
+        format!("-sOutputICCProfile={COATED}"),
+        "-sOutputICCProfile=missing.icc".to_owned(),
+    ]
+    .iter()
+    .map(
+        |first| match cli(&d, &pdf, &["-sDEVICE=png16m", first, &last], "o.png") {
+            Ok(png) => format!("0, same bytes: {}", png == alone),
+            Err(e) => e.lines().next().unwrap_or_default().to_owned(),
+        },
+    )
+    .collect();
+    assert_eq!(outcomes, ["0, same bytes: true"; 2], "{last}");
+}
+
 /// Every row of the table of item 6, with and without `-difPDFProof`: refused (exit 1) or not;
 /// hints of `/simulate` and `-dUsePDFX3Profile`.
 #[test]

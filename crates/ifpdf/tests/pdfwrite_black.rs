@@ -352,6 +352,14 @@ fn default_cmyk_profile_sets_class() {
     let cgats = ["-dBlackText", "-sDefaultCMYKProfile={d}/cgats.icc"];
     assert_eq!(after(&d, content, "", vec![], &cgats), ["Tj 0 g"]);
     assert_eq!(after(&d, content, "", vec![], &["-dBlackText"]), ["Tj 1 g"]);
+    // An earlier value of another space is not checked, only the last one acts (S1-132 P1; gs
+    // measure `s1132_twice`, `pw_bt_dcmyk_su`: code 0, as the last value alone).
+    let twice = [
+        "-dBlackText",
+        "-sDefaultCMYKProfile={srgb}",
+        "-sDefaultCMYKProfile={d}/cgats.icc",
+    ];
+    assert_eq!(after(&d, content, "", vec![], &twice), ["Tj 0 g"]);
 }
 
 #[test]

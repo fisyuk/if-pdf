@@ -71,10 +71,10 @@ pub struct Plan {
     /// `/MediaBox` as gs reads it takes when it opens an input's run; the canvas of `media` has
     /// the same sides ([`Canvas::size`]).
     pub start: [f64; 2],
-    /// Profile keys `-sDefault*Profile`, `-sOutputICCProfile`: the key as in the line and the path.
-    /// The file is checked before the inputs on any device, also on `nullpage` (gs: 255 and 1 —
+    /// Profile keys [`PROFILE_KEYS`] and, on CMYK, [`COLOR_PROFILE_KEYS`]: (key name, the key as in
+    /// the line, path), the last value of each key before the first input, once. The file is
+    /// checked before the inputs on any device, also on `nullpage` (gs: 255 and 1 —
     /// `measurements.md`, part P1, Table G).
-    /// Profile keys: (key name as on the command line, path).
     pub profiles: Vec<(String, String, String)>,
     pub draft: bool,
     pub strict: bool,
@@ -299,6 +299,9 @@ pub fn plan(items: &[Item], gs_device: Option<&str>) -> Result<Plan, CliError> {
                 if PROFILE_KEYS.contains(&name)
                     || (kind == Kind::Cmyk && COLOR_PROFILE_KEYS.contains(&name)) =>
             {
+                // Only the last switch of the name before the first input is opened and checked,
+                // as in gs; an earlier one is dropped silently (S1-132 P1).
+                plan.profiles.retain(|(key, _, _)| key != name);
                 if let Some(path) = v.text() {
                     plan.profiles
                         .push((switch.name.clone(), switch.raw.clone(), path.to_owned()));
