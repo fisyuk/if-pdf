@@ -15,8 +15,9 @@ use common::slots::{
     Case, KINDS, METHOD, Request, case_pdf, closed_absent, equals_gs, equals_gs_on, files, near,
     ok, probes, repo, run,
 };
-use common::{dir, without_gs};
+use common::{dir, raw, stream_bytes, without_gs};
 use std::collections::BTreeMap;
+use std::path::Path;
 
 /// Case `order2` of `p3_kinds2`.
 const ORDER2: Case = Case {
@@ -832,4 +833,206 @@ fn k7_link_exchanges_the_plates_of_the_run() {
     assert_eq!(linked[&name("Magenta")], plain[&name("Cyan")]);
     assert_eq!(linked[&name("Yellow")], plain[&name("Yellow")]);
     assert_eq!(linked[&name("Black")], plain[&name("Black")]);
+}
+
+/// Brief S1-123: one page of 200 × 200 pt with `content` and `resources`; `more` are the
+/// objects from 5 on.
+fn page_200(content: &str, resources: &str, more: Vec<Vec<u8>>) -> Vec<u8> {
+    let mut objs = vec![
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R \
+             /Resources << {resources} >> >>"
+        )
+        .into_bytes(),
+        stream_bytes("", content.as_bytes()),
+    ];
+    objs.extend(more);
+    raw(&objs)
+}
+
+/// The S1-120 GRID (`docs/tasks/S1-120/method/s1120_why_gen.py`): 16 Helvetica glyphs of
+/// 20 pt, each by its own `Tj` at a whole point (a whole pixel at `-r72`).
+fn grid() -> String {
+    let mut out = String::from("BT /H 20 Tf 10 120 Td ");
+    for (i, glyph) in "HambugeofnstivBR".chars().enumerate() {
+        if i == 8 {
+            out += "-154 -50 Td ";
+        } else if i > 0 {
+            out += "22 0 Td ";
+        }
+        out += &format!("({glyph}) Tj ");
+    }
+    out + "ET"
+}
+
+/// Our run of `in.pdf` in `d` with `keys`, code 0: the bytes of the output file `out`. A PNG
+/// device runs without the profile keys of `run`, which name a CMYK output profile.
+fn ours(d: &Path, device: &str, keys: &[&str], out: &str) -> Vec<u8> {
+    let done = if device.starts_with("png") {
+        let line = format!("-sDEVICE={device}");
+        let mut args = vec!["-q", "-dBATCH", "-dNOPAUSE", "-r72", line.as_str()];
+        args.extend_from_slice(keys);
+        args.extend_from_slice(&["-o", out, "in.pdf"]);
+        common::call(&common::bin(), &args, d)
+    } else {
+        run(d, false, device, keys, out)
+    };
+    assert!(
+        done.status.success(),
+        "{device} {keys:?}: {}",
+        String::from_utf8_lossy(&done.stderr)
+    );
+    std::fs::read(d.join(out)).expect("output file")
+}
+
+/// U1 (S1-123 D2): with `-dNOCACHE` the GRID is the pixel-centre fill of its glyph outlines.
+/// At whole-pixel origins the integer and the exact origin coincide, so the outline fill
+/// equals the text clip of the twin (`7 Tr` at `0.2 i`, then K over the page; gs:
+/// `twin:nc_cmyk`, `twin:nc_rgb` 0 on `d_g`). `tiff32nc` takes the flag through
+/// `ifpdf-separate`, `png16m` through the device path of the preview.
+#[test]
+fn nocache_fills_glyph_outlines() {
+    let font = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec();
+    let resources = "/Font << /H 5 0 R >>";
+    let page = dir("s1123_u1_page");
+    let content = format!("0 0 0 1 k {}", grid());
+    std::fs::write(
+        page.join("in.pdf"),
+        page_200(&content, resources, vec![font.clone()]),
+    )
+    .unwrap();
+    let twin = dir("s1123_u1_twin");
+    let clip = format!(
+        "0.2 i {} 0 0 0 1 k 0 0 200 200 re f",
+        grid().replacen("BT ", "BT 7 Tr ", 1)
+    );
+    std::fs::write(twin.join("in.pdf"), page_200(&clip, resources, vec![font])).unwrap();
+    for (device, out) in [("tiff32nc", "r.tif"), ("png16m", "r.png")] {
+        let nocache = ours(&page, device, &["-dNOCACHE"], &format!("n{out}"));
+        let plain = ours(&page, device, &[], &format!("g{out}"));
+        let clipped = ours(&twin, device, &[], &format!("t{out}"));
+        assert!(
+            nocache == clipped,
+            "{device}: -dNOCACHE is not the clip twin"
+        );
+        assert!(nocache != plain, "{device}: -dNOCACHE changes nothing");
+    }
+}
+
+/// U2 (S1-123 D4): with text anti-aliasing `-dNOCACHE` changes nothing (gs `aa` 0).
+#[test]
+fn nocache_no_effect_with_text_antialiasing() {
+    let d = dir("s1123_u2");
+    let content = format!("0 0 0 1 k {}", grid());
+    let font = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec();
+    std::fs::write(
+        d.join("in.pdf"),
+        page_200(&content, "/Font << /H 5 0 R >>", vec![font]),
+    )
+    .unwrap();
+    let aa = "-dTextAlphaBits=4";
+    let nocache = ours(&d, "png16m", &[aa, "-dNOCACHE"], "n.png");
+    let plain = ours(&d, "png16m", &[aa], "g.png");
+    assert!(nocache == plain, "-dNOCACHE acts with anti-aliasing");
+}
+
+/// U3 (S1-123 D3): a Type 3 `d1` glyph that fills its box and then strokes a square inside
+/// it, with `-dNOCACHE`, equals the same glyph by `d0` without it: outside the cache a stroke
+/// is painted in the stroke colour over the fill (`research/25` §14; gs `f_t3stk`, under the
+/// compositor `c_stk` `twin:nc` 0; fill then stroke: diff review P1, `measurements.md`), the
+/// refused-cache cut does not touch it and both origins round alike at a whole point. Two
+/// arms: the opaque page and a page whose resources hold an unused `/BM /Multiply`, which
+/// turns the compositor on while the text is painted at Normal, where the paint order shows.
+#[test]
+fn nocache_type3_strokes_in_stroke_colour() {
+    let font = |proc_: &str| {
+        vec![
+            b"<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] \
+              /FontMatrix [0.001 0 0 0.001 0 0] /CharProcs << /D 6 0 R >> \
+              /Encoding << /Type /Encoding /Differences [68 /D] >> /FirstChar 68 \
+              /LastChar 68 /Widths [1000] /Resources << >> >>"
+                .to_vec(),
+            stream_bytes("", proc_.as_bytes()),
+            b"<< /Type /ExtGState /BM /Multiply >>".to_vec(),
+        ]
+    };
+    let show = "0 0 0 1 k 1 0 0 0 K BT /T 20 Tf 1 0 0 1 50 50 Tm (D) Tj ET";
+    for (arm, resources) in [
+        ("opaque", "/Font << /T 5 0 R >>"),
+        (
+            "compositor",
+            "/Font << /T 5 0 R >> /ExtGState << /A 7 0 R >>",
+        ),
+    ] {
+        let d1 = dir(&format!("s1123_u3_{arm}_d1"));
+        let proc_ = "1000 0 0 0 600 600 d1 0 0 600 600 re f 50 w 100 100 400 400 re S";
+        std::fs::write(d1.join("in.pdf"), page_200(show, resources, font(proc_))).unwrap();
+        let d0 = dir(&format!("s1123_u3_{arm}_d0"));
+        let proc_ = "1000 0 d0 0 0 600 600 re f 50 w 100 100 400 400 re S";
+        std::fs::write(d0.join("in.pdf"), page_200(show, resources, font(proc_))).unwrap();
+        let nocache = ours(&d1, "tiff32nc", &["-dNOCACHE"], "n.tif");
+        let plain = ours(&d1, "tiff32nc", &[], "g.tif");
+        let twin = ours(&d0, "tiff32nc", &[], "t.tif");
+        assert!(nocache == twin, "{arm}: -dNOCACHE is not the d0 twin");
+        assert!(nocache != plain, "{arm}: -dNOCACHE changes nothing");
+    }
+}
+
+/// U4 (S1-123 D5): `-dNOCACHE` on a page with a Type 0 font over a CIDFontType0 is refused
+/// before any render; over a CIDFontType2 it is not.
+#[test]
+fn nocache_refuses_cid_type0() {
+    let fixture = |name: &str| {
+        std::fs::read(repo(&format!("crates/ifpdf-font/tests/fixtures/{name}"))).expect("fixture")
+    };
+    let type0 = |sub: &str, key: &str, program: Vec<u8>| {
+        let map = if sub == "CIDFontType2" {
+            " /CIDToGIDMap /Identity"
+        } else {
+            ""
+        };
+        vec![
+            b"<< /Type /Font /Subtype /Type0 /BaseFont /S1123X /Encoding /Identity-H \
+              /DescendantFonts [6 0 R] >>"
+                .to_vec(),
+            format!(
+                "<< /Type /Font /Subtype /{sub} /BaseFont /S1123X /CIDSystemInfo << \
+                 /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /DW 600 \
+                 /FontDescriptor 7 0 R{map} >>"
+            )
+            .into_bytes(),
+            format!(
+                "<< /Type /FontDescriptor /FontName /S1123X /Flags 4 \
+                 /FontBBox [-200 -300 1200 1000] /ItalicAngle 0 /Ascent 900 /Descent -200 \
+                 /CapHeight 700 /StemV 80 /{key} 8 0 R >>"
+            )
+            .into_bytes(),
+            program,
+        ]
+    };
+    let content = "0 0 0 1 k BT /F 20 Tf 20 100 Td <0024002500260027> Tj ET";
+    let resources = "/Font << /F 5 0 R >>";
+    let c0 = dir("s1123_u4_c0");
+    let cff = stream_bytes("/Subtype /CIDFontType0C", &fixture("cid-fdarray.cff"));
+    std::fs::write(
+        c0.join("in.pdf"),
+        page_200(content, resources, type0("CIDFontType0", "FontFile3", cff)),
+    )
+    .unwrap();
+    let done = run(&c0, false, "tiff32nc", &["-dNOCACHE"], "r.tif");
+    let text = String::from_utf8_lossy(&done.stderr).into_owned();
+    assert_eq!(done.status.code(), Some(1), "{text}");
+    assert!(text.contains("switch.unsupported"), "{text}");
+    assert!(text.contains("CIDFontType0"), "{text}");
+    assert!(!c0.join("r.tif").exists(), "a file is written");
+    let c2 = dir("s1123_u4_c2");
+    let ttf = stream_bytes("", &fixture("pdfetest-sans.ttf"));
+    std::fs::write(
+        c2.join("in.pdf"),
+        page_200(content, resources, type0("CIDFontType2", "FontFile2", ttf)),
+    )
+    .unwrap();
+    ok(&c2, false, "tiff32nc", &["-dNOCACHE"], "r");
 }

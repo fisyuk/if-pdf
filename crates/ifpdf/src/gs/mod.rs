@@ -406,8 +406,13 @@ pub fn help() -> String {
         } else {
             format!(" on {}", row.devices.join(", "))
         };
+        // What the key does on RGB and gray devices, if not the row's hint (S1-122).
+        let additive = row
+            .rgb_hint
+            .map(|hint| format!("; on RGB and gray devices: {hint}"))
+            .unwrap_or_default();
         s.push_str(&format!(
-            "  {}{when}{on}: {classes}{gray}{device}{default}; {}\n",
+            "  {}{when}{on}: {classes}{gray}{device}{default}; {}{additive}\n",
             names.join(" "),
             row.hint
         ));
@@ -458,7 +463,7 @@ pub fn help() -> String {
          pdfwrite: objects of removed pages are not written\n  \
          pdfwrite -dUse<Box>Box: a page without the box keeps its CropBox and is seen at the CropBox size (gs keeps the MediaBox size and clips the content by the CropBox)\n  \
          pdfwrite -dFIXEDMEDIA (any value) and -g: refused (gs clips the content to the old MediaBox)\n  \
-         a page within 0.032 pt of a gs paper size, or of the -sPAPERSIZE, -dDEVICEWIDTHPOINTS, -dDEVICEWIDTH size without -dFIXEDMEDIA, -g or -dPDFFitPage, keeps its own size with a warning (gs resizes it to that size)\n  \
+         a page within 0.032 pt of a gs paper size, or, on the CMYK devices, of the -sPAPERSIZE, -dDEVICEWIDTHPOINTS, -dDEVICEWIDTH size without -dFIXEDMEDIA, -g or -dPDFFitPage, keeps its own size with a warning (gs resizes it to that size)\n  \
          pdfwrite with %d builds each page file from the whole input: on large files it is slower than gs\n  \
          tiff32nc, tiffscaled32, tiff64nc, psdcmyk, psdcmyk16 and jpegcmyk embed our output profile (ISO Coated v2 or -sOutputICCProfile), not the gs default profile\n  \
          tiffsep, tiff32nc, tiffscaled32, tiff64nc, tiff24nc, tiffscaled24, tiffgray and tiffscaled8 with more than one page need %d in the output name (gs: tiffsep writes page 1, the others a multi-page TIFF)\n  \

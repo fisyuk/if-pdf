@@ -5,8 +5,9 @@
 use std::io::Read;
 
 use ifpdf_content::{Interpreter, Options, Sink};
-use ifpdf_model::{Bytes, Document, Limits, Repair, RepairKind, Warning};
+use ifpdf_model::{BoxKind, Bytes, Document, Limits, Page, Repair, RepairKind, Warning};
 
+use super::boxes;
 use super::cond;
 use super::devices::Family;
 use super::pages;
@@ -149,7 +150,7 @@ fn read_file(path: &str, limit: usize) -> Result<Vec<u8>, CliError> {
 /// Open an input (R6, R7): no file — `input.not_found`; not a PDF — `input.not_pdf`; broken,
 /// encrypted — the core code; no pages — `pages.*`.
 pub fn open(source: &Source, stdin: &mut dyn Read) -> Result<Opened, CliError> {
-    match open_input(source, &[], false, stdin)? {
+    match open_input(source, &[], None, stdin)? {
         (_, Some(e)) => Err(e),
         (opened, None) => Ok(opened),
     }
@@ -161,11 +162,14 @@ pub fn open(source: &Source, stdin: &mut dyn Read) -> Result<Opened, CliError> {
 /// opened by [`Document::open_gs_reading`] (S1-102 P2, D3), or with `-dPDFSTOPONERROR` before the
 /// input by [`Document::open_gs_reading_stop`] (S1-119 D4). The selection is then the run of the
 /// document (`Document::set_run`, D1), and the pages gs does not draw leave it after that, with
-/// their notes (D2): the other pages keep their numbers.
+/// their notes (D2): the other pages keep their numbers. `gs_reading` holds the start size and
+/// whether it is a fixed canvas: the page sizes of a page with no `/MediaBox` follow it along the
+/// run, from the start of this input (`Document::set_page_sizes`, S1-122). `None` — the default
+/// reading.
 fn open_input(
     source: &Source,
     before: &[Switch],
-    gs_reading: bool,
+    gs_reading: Option<([f64; 2], bool)>,
     stdin: &mut dyn Read,
 ) -> Result<(Opened, Option<CliError>), CliError> {
     let limit = ifpdf_model::Limits::default().file_bytes;
@@ -225,9 +229,9 @@ fn open_input(
     let bytes = Bytes::from(bytes);
     let k = &source.keys;
     let open = match (gs_reading, k.stop) {
-        (true, true) => Document::open_gs_reading_stop,
-        (true, false) => Document::open_gs_reading,
-        (false, _) => Document::open_with,
+        (Some(_), true) => Document::open_gs_reading_stop,
+        (Some(_), false) => Document::open_gs_reading,
+        (None, _) => Document::open_with,
     };
     let mut doc = open(
         bytes.clone(),
@@ -245,7 +249,7 @@ fn open_input(
     };
     // The run first, then the pages gs does not draw: a stored box decides (S1-119 D1, D2).
     let mut skipped = Vec::new();
-    if gs_reading {
+    if let Some((start, fixed)) = gs_reading {
         let run: Vec<usize> = pages.iter().map(|&page| page as usize).collect();
         doc.set_run(&run);
         pages.retain(|&page| match doc.skipped_by_gs(page as usize) {
@@ -255,6 +259,13 @@ fn open_input(
             }
             None => true,
         });
+        // The box the device takes, as `raster::page_box` chooses it and the render reads it: a
+        // box that is not drawn is the MediaBox.
+        let page_box = |page: &Page<'_>| {
+            let chosen = boxes::choose(&k.boxes, |kind| boxes::drawn(page, kind));
+            chosen.name.map_or(BoxKind::Media, |_| chosen.kind)
+        };
+        doc.set_page_sizes(start, fixed, !k.no_user_unit, &page_box);
     }
     let opened = Opened {
         label,
@@ -387,8 +398,13 @@ pub fn run(plan: &Plan, stdin: &mut dyn Read, report: &mut Report) -> Result<(),
     let mut pages_error = None;
     for (index, source) in plan.inputs.iter().enumerate() {
         let before = plan.before.get(index).map_or(&[][..], Vec::as_slice);
-        // `pdfwrite` converts: it keeps the default reading and opens its pieces itself.
-        let gs_reading = plan.device.family != Family::Pdfwrite;
+        // `pdfwrite` converts: it keeps the default reading and opens its pieces itself. The
+        // start size, or the canvas, of a page with no `/MediaBox` (S1-122).
+        let fixed = matches!(
+            plan.media,
+            ifpdf_separate::Media::Fixed { .. } | ifpdf_separate::Media::Fit { .. }
+        );
+        let gs_reading = (plan.device.family != Family::Pdfwrite).then_some((plan.start, fixed));
         match open_input(source, before, gs_reading, stdin) {
             Ok((o, error)) => {
                 // A definition file's `print` and `=` text goes to stdout in command-line
@@ -528,6 +544,7 @@ fn checks(plan: &Plan, opened: &[Opened], report: &mut Report) -> Result<(), Cli
                 }
                 Cond::OutputIntent => cond::intent(doc, &plan.switches, &mut notes)?,
                 Cond::Halftone => cond::halftone(doc, &o.pages)?,
+                Cond::CidType0 => cond::cid_type0(known(slot, doc)?, &o.pages),
             };
             if plan.device.family != Family::Pdfwrite {
                 for w in notes.iter().filter(|w| !repair_code(w.code)) {

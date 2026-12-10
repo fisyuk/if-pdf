@@ -1454,6 +1454,14 @@ pub const KEYS: &[Key] = &[
         S147,
         "switch of another device",
     ),
+    // Brief S1-123 D1: measure s1123_font, `gs_pw:nc_pw`.
+    key(
+        &["NOCACHE"],
+        ANY,
+        NoAction,
+        "S1-123",
+        "gs output is the same with and without it, but for its %%Invocation comment (measured)",
+    ),
 ];
 
 /// The result of the key row search ([`find`]).

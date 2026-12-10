@@ -618,3 +618,88 @@ fn page_tree_as_gs_draws_it() {
         assert_eq!(code, Some(want), "{input}: {err}");
     }
 }
+
+/// The exit code, the page sizes in pixels of the PNG files written in output order and the
+/// standard error of `pnggray` at 9 dpi with the keys `keys` over the inputs `inputs` in `d`.
+fn pnggray(
+    d: &Path,
+    out: &str,
+    keys: &[&str],
+    inputs: &[&str],
+) -> (Option<i32>, Vec<(u32, u32)>, String) {
+    let pattern = format!("{out}_%d.png");
+    let mut args = vec!["-q", "-sDEVICE=pnggray", "-r9", "-o", pattern.as_str()];
+    args.extend_from_slice(keys);
+    let files: Vec<String> = inputs.iter().map(|input| format!("{input}.pdf")).collect();
+    args.extend(files.iter().map(String::as_str));
+    let o = call(&bin(), &args, d);
+    let mut sizes = Vec::new();
+    for n in 1.. {
+        let Ok(b) = std::fs::read(d.join(format!("{out}_{n}.png"))) else {
+            break;
+        };
+        let at = |i: usize| u32::from_be_bytes(b[i..i + 4].try_into().expect("4 bytes"));
+        sizes.push((at(16), at(20)));
+    }
+    let err = String::from_utf8_lossy(&o.stderr).into_owned();
+    (o.status.code(), sizes, err)
+}
+
+/// S1-122 T2: the gs command line gives a page with no `/MediaBox` the current page size: the
+/// start size of the size keys before the first input (`-sPAPERSIZE` ignored beside a POINTS
+/// key), the box the device took on the previous page (`-dUseCropBox`, `-dNoUserUnit`), and the
+/// start again on each input (`s1122_size`, `s1122_start`, `s1122_inputs`). Each size is that of a
+/// control file of the expected box drawn the same way.
+#[test]
+fn page_with_no_media_box_on_the_command_line() {
+    let d = dir("no_media_box");
+    let page = |own: &str| {
+        format!("<< /Type /Page /Parent 2 0 R {own} /Resources << >> /Contents 4 0 R >>")
+    };
+    let doc = |owns: &[&str]| {
+        let kids: Vec<String> = (0..owns.len()).map(|i| format!("{} 0 R", 10 + i)).collect();
+        let root = format!("/Kids [{}] /Count {}", kids.join(" "), owns.len());
+        let bodies: Vec<(u32, String)> = (10..).zip(owns).map(|(n, own)| (n, page(own))).collect();
+        let more: Vec<(u32, &str)> = bodies.iter().map(|(n, b)| (*n, b.as_str())).collect();
+        tree_pdf(&root, &more)
+    };
+    let boxed = "/MediaBox [0 0 100 60]";
+    let crop = format!("{boxed} /CropBox [10 10 60 50]");
+    let uup = format!("{boxed} /UserUnit 2");
+    for (name, owns) in [
+        ("n1", vec![""]),
+        ("n1f", vec!["", boxed]),
+        ("n2_crop", vec![crop.as_str(), ""]),
+        ("n2_uup", vec![uup.as_str(), ""]),
+        ("c_a4", vec!["/MediaBox [0 0 595 842]"]),
+        ("c_300x792", vec!["/MediaBox [0 0 300 792]"]),
+        ("c_100x60", vec![boxed]),
+    ] {
+        std::fs::write(d.join(format!("{name}.pdf")), doc(&owns)).expect("input");
+    }
+    let sized = |out: &str, keys: &[&str], inputs: &[&str]| {
+        let (code, sizes, err) = pnggray(&d, out, keys, inputs);
+        assert_eq!(code, Some(0), "{out}: {err}");
+        (sizes, err)
+    };
+    let a4 = ["-sPAPERSIZE=a4"];
+    let (sizes, err) = sized("a4", &a4, &["n1"]);
+    assert_eq!(sizes, sized("a4_c", &a4, &["c_a4"]).0, "{err}");
+    assert_eq!(err.matches("pdf.gs_repair").count(), 1, "{err}");
+    let keyed = ["-sPAPERSIZE=a4", "-dDEVICEWIDTHPOINTS=300"];
+    let (sizes, err) = sized("a4w", &keyed, &["n1"]);
+    assert_eq!(sizes, sized("a4w_c", &keyed, &["c_300x792"]).0, "{err}");
+
+    let (sizes, err) = sized("crop", &["-dUseCropBox"], &["n2_crop"]);
+    assert_eq!(sizes.len(), 2, "{err}");
+    assert_eq!(sizes[1], sizes[0], "{err}");
+
+    let (sizes, err) = sized("twice", &[], &["n1f", "n1f"]);
+    assert_eq!(sizes.len(), 4, "{err}");
+    assert_eq!(sizes[2], sizes[0], "{err}");
+
+    let no_uu = ["-dNoUserUnit"];
+    let (sizes, err) = sized("nuu", &no_uu, &["n2_uup"]);
+    let (control, _) = sized("nuu_c", &no_uu, &["c_100x60"]);
+    assert_eq!(sizes, [control[0], control[0]], "{err}");
+}

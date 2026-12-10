@@ -51,6 +51,14 @@ impl Error {
         self.kind.code()
     }
 
+    /// The refusal of a compressed object of an `/ObjStm` whose value is a single reference
+    /// (§7.3.10 NOTE: only an object outside an object stream can consist solely of a reference).
+    /// A reader that follows Ghostscript reads a key whose value is such an object as absent.
+    pub fn is_single_reference(&self) -> bool {
+        self.kind == ErrorKind::Malformed
+            && self.message.starts_with(crate::objstm::SINGLE_REFERENCE)
+    }
+
     pub(crate) fn kind(&self) -> ErrorKind {
         self.kind
     }

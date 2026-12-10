@@ -206,6 +206,10 @@ pub(crate) struct Device<'d> {
     /// The transparency compositor (brief S1-20): `Some` — on by the page resources, all drawing
     /// goes through it.
     pub(crate) compose: Option<compose::Compose>,
+    /// `Keys::no_glyph_cache` (brief S1-123 D2, D3): every FreeType glyph of a fill is the
+    /// outline fill of compositor rule T1 on every buffer, and a Type 3 `d1` glyph takes the
+    /// branch of a refused cache.
+    pub(crate) no_glyph_cache: bool,
     /// The rollbacks of the transparency rules (tests A3).
     rollback: crate::Rollback,
     /// The page stroke (brief S1-24): the recognizer memory, the count, the defaults.
@@ -491,6 +495,8 @@ impl<'d> Device<'d> {
             equivalents: Vec::new(),
             equivalent_kinds: Vec::new(),
             compose,
+            // S1-123 D2, D3: `-dNOCACHE`, beside the compositor setup.
+            no_glyph_cache: options.keys.no_glyph_cache,
             rollback: options.rollback,
             shading: crate::shading::Page::default(),
             color: ColorSpent::default(),

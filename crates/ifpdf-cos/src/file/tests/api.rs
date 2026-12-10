@@ -364,6 +364,7 @@ fn qpdf_bad_xref_is_refused_and_damaged_stream_fails_on_decode() {
         .unwrap_err();
     assert_eq!(error.kind, ErrorKind::Malformed);
     assert!(error.message.contains("invalid LZWDecode code"), "{error}");
+    assert!(!error.is_single_reference(), "{error}");
     assert_eq!(error.object, Some(ObjId::new(5, 0)));
 }
 
@@ -380,6 +381,7 @@ fn object_stream_member_is_not_a_bare_reference() {
     let file = open(&broken).unwrap();
     let error = file.get(ObjId::new(5, 0)).unwrap_err();
     assert!(error.message.contains("single reference"), "{error}");
+    assert!(error.is_single_reference(), "{error}");
 }
 
 /// A file of `count` array objects of 4 items each, numbers 5…

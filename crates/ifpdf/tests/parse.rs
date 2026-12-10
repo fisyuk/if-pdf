@@ -174,15 +174,16 @@ fn classes_by_row() {
         ("-dDeviceGrayToK=true", Cmyk, NoAction),
         ("-dTIFFDateTime=false", Cmyk, NoAction),
         ("-dMaxBitmap=500000000", Cmyk, NoAction),
-        // Brief S1-78 P2a, item 5: the canvas — on CMYK; for RGB and gray the class is as before.
+        // Brief S1-78 P2a, item 5: the canvas on CMYK; brief S1-122: on every device the start
+        // size of a page with no /MediaBox.
         ("-sPAPERSIZE=a4", Cmyk, Supported),
-        ("-sPAPERSIZE=a4", Rgb, NoAction),
+        ("-sPAPERSIZE=a4", Rgb, Supported),
         ("-sPAPERSIZE=foo", Cmyk, Ignored),
         ("-sPAPERSIZE=A4", Cmyk, Ignored),
-        ("-sPAPERSIZE=foo", Gray, NoAction),
+        ("-sPAPERSIZE=foo", Gray, Ignored),
         ("-dDEVICEWIDTHPOINTS=100", Cmyk, Supported),
         ("-dDEVICEHEIGHTPOINTS=0", Cmyk, Refused),
-        ("-dDEVICEWIDTHPOINTS=100", Rgb, NoAction),
+        ("-dDEVICEWIDTHPOINTS=100", Rgb, Supported),
         ("-dDEVICEWIDTH=50", Cmyk, Supported),
         ("-dDEVICEHEIGHT=0", Cmyk, Refused),
         ("-dDEVICEWIDTH=50", Rgb, Refused),
@@ -305,6 +306,13 @@ fn classes_by_row() {
         ("-SPageList=2", Cmyk, Supported),
         // The key is not in the help — 'not applied'.
         ("-dFooBar", Cmyk, Ignored),
+        // Brief S1-123 D1, I1: any value turns it on; gray takes the RGB class.
+        ("-dNOCACHE", Cmyk, Supported),
+        ("-dNOCACHE", Rgb, Supported),
+        ("-dNOCACHE=false", Cmyk, Supported),
+        ("-dNOCACHE=0", Cmyk, Supported),
+        ("-dNOCACHE", Null, NoAction),
+        ("-dNOCACHE", Pdfwrite, NoAction),
     ];
     for &(arg, kind, expected) in rows {
         assert_eq!(class(arg, kind), expected, "{arg} on {kind:?}");
@@ -315,6 +323,8 @@ fn classes_by_row() {
         ("-dMaxSpots=3", Cond::MaxSpots),
         ("-sFONTPATH=/f", Cond::Fonts),
         ("-sCIDFSubstFont=X", Cond::Fonts),
+        // Brief S1-123 D5: on every raster family.
+        ("-dNOCACHE", Cond::CidType0),
     ];
     for &(arg, c) in conds {
         assert_eq!(

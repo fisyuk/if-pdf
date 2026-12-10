@@ -1,5 +1,5 @@
 //! The document: catalog, version, trailer `/Info`, page tree (§7.7).
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -10,6 +10,7 @@ use ifpdf_cos::{
 };
 
 use crate::edit::Watch;
+use crate::page::{BoxKind, Page};
 use crate::read::{ABSENT, Got, Reader, STOP, kind_of, malformed, number, warning};
 use crate::tree::{self, Tree};
 use crate::value::{Value, empty};
@@ -41,7 +42,17 @@ pub struct Document {
     drawing_copy: bool,
     /// The run set by [`Document::set_run`]; `None` — all pages in order.
     run: Option<Vec<usize>>,
+    /// The start size of [`Document::set_page_sizes`]: the size of a page with no `/MediaBox` as
+    /// Ghostscript reads it that the walk does not reach.
+    start: [f64; 2],
+    /// The sizes of the pages with no `/MediaBox` as Ghostscript reads it, by page number, that
+    /// the walk of [`Document::set_page_sizes`] reached.
+    sizes: BTreeMap<usize, [f64; 2]>,
 }
+
+/// The default gs page size, Letter (`docs/FACTS.md`, "gs CLI"): the start size of
+/// [`Document::set_page_sizes`] after open and [`Document::set_run`].
+const LETTER: [f64; 2] = [612.0, 792.0];
 
 /// The counter of [`Document`] instances in the process: `open` and `new` take the next number.
 static INSTANCES: AtomicU64 = AtomicU64::new(0);
@@ -175,6 +186,83 @@ impl Document {
         }
         self.tree.run(pages.iter().copied());
         self.run = Some(pages.to_vec());
+        self.set_page_sizes(LETTER, false, true, &|_| BoxKind::Media);
+    }
+
+    /// Set the sizes of the pages that have no `/MediaBox` as Ghostscript reads it, under the gs
+    /// reading: the page and its ancestors give none (absent, `null` or a reference to an
+    /// undefined object, ISO 32000-2 §7.3.9, §7.3.10), or the entry the page takes refers to a
+    /// compressed object whose value is a single reference (§7.3.10 NOTE). Such a page has the
+    /// media box `[0 0 W H]`, W × H the current page size S, with a page-level `pdf.gs_repair`
+    /// note; its own `/Rotate`, `/UserUnit` and boxes then apply as on any page.
+    ///
+    /// S is kept along the run ([`Document::set_run`]) in drawing order, from `start`: a page
+    /// with no `/MediaBox` takes S, then every page drawn sets S to its size on the device, the
+    /// box `page_box` names times its `/UserUnit` when `user_unit` is true, the sides swapped at
+    /// `/Rotate` 90 and 270. A page [`Document::skipped_by_gs`] names, a page that refuses and a
+    /// page whose box refuses leave S as it was. With `fixed` S stays `start`, the canvas. A page
+    /// with no `/MediaBox` outside the run takes `start`.
+    ///
+    /// After open and after [`Document::set_run`] the sizes are those of `start` Letter
+    /// (612 × 792), not `fixed`, `user_unit` true and the MediaBox; a view rebuilt after an edit
+    /// keeps them. A document with no such page pays one check. Under the default reading it does
+    /// nothing: such a page is refused.
+    pub fn set_page_sizes(
+        &mut self,
+        start: [f64; 2],
+        fixed: bool,
+        user_unit: bool,
+        page_box: &dyn Fn(&Page<'_>) -> BoxKind,
+    ) {
+        if !self.gs_reading {
+            return;
+        }
+        self.start = start;
+        self.sizes.clear();
+        if self.tree.no_box.is_empty() || fixed {
+            return;
+        }
+        let count = self.page_count();
+        let run: Vec<usize> = match &self.run {
+            Some(run) => run.clone(),
+            None => (1..=count).collect(),
+        };
+        let no_box = |number: usize| {
+            number
+                .checked_sub(1)
+                .is_some_and(|index| self.tree.no_box.contains_key(&index))
+        };
+        let Some(end) = run.iter().rposition(|&number| no_box(number)) else {
+            return;
+        };
+        let mut size = start;
+        for &number in run.iter().take(end + 1) {
+            if number == 0 || number > count || self.skipped_by_gs(number).is_some() {
+                continue;
+            }
+            if no_box(number) {
+                self.sizes.insert(number, size);
+            }
+            let Some(Ok(page)) = self.page(number) else {
+                continue;
+            };
+            let Ok(rect) = page.effective(page_box(&page)) else {
+                continue;
+            };
+            let unit = if user_unit { page.user_unit() } else { 1.0 };
+            let (width, height) = (rect.value.width() * unit, rect.value.height() * unit);
+            size = if page.rotate() % 180 == 90 {
+                [height, width]
+            } else {
+                [width, height]
+            };
+        }
+    }
+
+    /// The current page size S of the page `number` that has no `/MediaBox` as Ghostscript reads
+    /// it ([`Document::set_page_sizes`]).
+    pub(crate) fn page_size(&self, number: usize) -> [f64; 2] {
+        self.sizes.get(&number).copied().unwrap_or(self.start)
     }
 
     /// Declare the document a drawing copy: it can be edited in memory, to be drawn, not saved.
@@ -243,7 +331,7 @@ impl Document {
         gs_stop: bool,
     ) -> Result<Document, Error> {
         let view = View::build(&store, limits, gs_reading, gs_stop)?;
-        Ok(Document {
+        let mut doc = Document {
             store,
             limits: *limits,
             catalog: view.catalog,
@@ -259,7 +347,11 @@ impl Document {
             gs_stop,
             drawing_copy: false,
             run: None,
-        })
+            start: LETTER,
+            sizes: BTreeMap::new(),
+        };
+        doc.set_page_sizes(LETTER, false, true, &|_| BoxKind::Media);
+        Ok(doc)
     }
 
     /// The instance number in the process: every document from `open` and `new` has its own (brief
@@ -396,7 +488,8 @@ impl Document {
         self.opened = view.opened;
         self.tree = view.tree;
         self.watch = view.watch;
-        // The new view has the run of all pages; the run set before applies again.
+        // The new view has the run of all pages; the run set before applies again. The page sizes
+        // of `set_page_sizes` stay: they were taken before the edit, with the keys of the caller.
         if let Some(run) = &self.run {
             self.tree.run(run.iter().copied());
         }

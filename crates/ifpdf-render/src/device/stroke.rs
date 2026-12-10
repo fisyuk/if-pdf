@@ -534,7 +534,8 @@ impl Device<'_> {
     /// (`f`), a stroke (`S`) or both by one operator (`B`, `b`, ISO 32000-1 §11.7.4.4). A stroke is
     /// the union of the pieces, composed once (§11.6.2). In a Type 3 glyph with a cache (`d1`) the
     /// stroke is part of the glyph: it goes into its union and is painted with the fill colour of
-    /// the text (measurement Z1–Z3).
+    /// the text (measurement Z1–Z3). With `Keys::no_glyph_cache` (S1-123 D3) a `d1` glyph
+    /// collects its fills but not its strokes, and `cached` is false.
     pub(super) fn compose_path(
         &mut self,
         path: &ifpdf_content::Path,
@@ -547,6 +548,25 @@ impl Device<'_> {
                 && self.color(state)?
             {
                 self.fill(path, rule, state)?;
+            }
+            // S1-123 D3: with `Keys::no_glyph_cache` (`-dNOCACHE`) the stroke is not joined into
+            // the union: it is painted where it stands in the stroke colour, with the cut of a
+            // refused cache, as on a page without the compositor (gs 10.08 measured). The fills
+            // collected before it are painted first, and the fill ink is back after it: gs paints
+            // the stroke over the fill (diff review P1, finding 1).
+            if stroke && self.no_glyph_cache {
+                self.paint_glyph_union()?;
+                let fill_ink = (self.ink.clone(), self.mask.clone());
+                let drawn = match self.stroke_color(state)? {
+                    Draw::Skip => Ok(()),
+                    Draw::Trace => self.stroke_pass(path, state, Pass::Trace).map(|_| ()),
+                    Draw::Paint => {
+                        let runs = self.stroke_area_of(path, state)?;
+                        self.compose_stroke(&runs, state)
+                    }
+                };
+                (self.ink, self.mask) = fill_ink;
+                return drawn;
             }
             // A glyph with a cache is rasterized into the cache mask without transparency: the thin
             // line — by the opaque rule.

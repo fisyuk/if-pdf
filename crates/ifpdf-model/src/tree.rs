@@ -157,6 +157,19 @@ pub(crate) struct Repeat {
     occurrences: Vec<usize>,
 }
 
+/// A page that has no `/MediaBox` as Ghostscript reads it, under the gs reading (S1-122): gs draws
+/// it at its current page size. Not for a page whose `/MediaBox` differs on its paths (S1-119 D1):
+/// that shape is not measured.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum NoBox {
+    /// L1: no entry on the page's chain holds `/MediaBox`: the key is absent on the page and every
+    /// ancestor, or every entry that has it is passed (§7.3.9, §7.3.10).
+    Absent,
+    /// L2: the entry the page takes refers to this member of an object stream whose value is a
+    /// single reference (§7.3.10 NOTE); gs reads the key as absent and does not inherit past it.
+    SingleReference(ObjId),
+}
+
 /// One entry of an attribute chain: the entry that holds the key and the next holder above it. The
 /// chains of all pages share their links: one link per node visit and key, not per page and depth.
 ///
@@ -281,6 +294,9 @@ pub(crate) struct Tree {
     /// Under the gs reading, the repeated page objects (entry numbers) whose inheritable
     /// attributes differ on their paths (S1-119 D1); empty under the default reading.
     pub(crate) repeats: BTreeMap<usize, Repeat>,
+    /// Under the gs reading, the pages (indices from 0) that have no `/MediaBox` as Ghostscript
+    /// reads it (S1-122); empty under the default reading.
+    pub(crate) no_box: BTreeMap<usize, NoBox>,
 }
 
 impl Tree {
@@ -484,6 +500,11 @@ pub(crate) fn read(
     let derefs = derefs(builder.reader, &builder.records)?;
     let (mut pages, links) = builder.expand(root, &derefs)?;
     let repeats = builder.repeats(&mut pages, &links, &derefs)?;
+    let no_box = if builder.reader.gs_reading {
+        no_box(&builder.records, &pages, &links, &derefs, &repeats)
+    } else {
+        BTreeMap::new()
+    };
     let kids = builder
         .kinds
         .into_iter()
@@ -499,11 +520,50 @@ pub(crate) fn read(
         links,
         kids,
         repeats,
+        no_box,
     };
     // After open the run is all pages in order (S1-119 D1).
     let count = tree.pages.len();
     tree.run(1..=count);
     Ok(tree)
+}
+
+/// The pages that have no `/MediaBox` as Ghostscript reads it ([`NoBox`]), judged from the open
+/// view: the chains' [`Link::held`] and the objects read at open, no object read. A page whose
+/// `/MediaBox` differs on its paths is not one of them.
+fn no_box(
+    records: &[Record],
+    pages: &[PageEntry],
+    links: &[Link],
+    derefs: &BTreeMap<ObjId, Deref>,
+    repeats: &BTreeMap<usize, Repeat>,
+) -> BTreeMap<usize, NoBox> {
+    let mut found = BTreeMap::new();
+    for (index, entry) in pages.iter().enumerate() {
+        let differs = repeats
+            .get(&entry.record)
+            .is_some_and(|repeat| repeat.keys.get(MEDIA).is_some_and(|differs| *differs));
+        if differs {
+            continue;
+        }
+        let chain = entry.chains.get(MEDIA).copied().flatten();
+        let kind = match held(links, chain) {
+            None => Some(NoBox::Absent),
+            Some(record) => match records.get(record).and_then(|own| own.attrs.get(MEDIA)) {
+                Some(Raw::Value(Object::Ref(id))) => match derefs.get(id) {
+                    Some(Deref::Failed(error)) if error.is_single_reference() => {
+                        Some(NoBox::SingleReference(*id))
+                    }
+                    _ => None,
+                },
+                _ => None,
+            },
+        };
+        if let Some(kind) = kind {
+            found.insert(index, kind);
+        }
+    }
+    found
 }
 
 /// The references from the MediaBox, CropBox, `/Rotate` and `/UserUnit` of all entries and from the

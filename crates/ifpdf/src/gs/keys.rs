@@ -29,6 +29,8 @@ pub(super) fn keys(switches: &[Switch]) -> Keys {
         },
         // The colour keys are read by `color`: they open files and can fail.
         color: None,
+        // S1-123 I1: any value turns it on, `=false` and `=0` too, as gs.
+        no_glyph_cache: last(switches, "NOCACHE").is_some(),
     }
 }
 

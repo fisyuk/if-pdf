@@ -1893,3 +1893,207 @@ fn stop_variant_refuses_the_keys_gs_stops_on() {
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
+
+/// S1-122: the box of the first page of the `s1122_gen.py` shapes.
+const BOX: &str = "/MediaBox [0 0 100 60]";
+
+/// S1-122 (`s1122_gen.py`): the pages 10, 11, … under the root 2 with the keys `owns`, the root keys
+/// `root`, the content 4.
+fn run_doc(owns: &[&str], root: &str) -> Vec<u8> {
+    let kids: Vec<String> = (0..owns.len()).map(|i| format!("{} 0 R", 10 + i)).collect();
+    let mut list = objects(&[(1, "<< /Type /Catalog /Pages 2 0 R >>")]);
+    list.push((
+        2,
+        format!(
+            "<< /Type /Pages /Kids [{}] /Count {} {root} >>",
+            kids.join(" "),
+            owns.len()
+        ),
+    ));
+    list.push((4, stream("", MARK)));
+    for (number, own) in (10..).zip(owns) {
+        list.push((
+            number,
+            format!("<< /Type /Page /Parent 2 0 R /Resources << >> /Contents 4 0 R {own} >>"),
+        ));
+    }
+    build("1.7", &list, "", &[])
+}
+
+/// S1-122 (`chain_os` of `s1122_gen.py`): the pages 3 (`BOX`) and 12 (keys `own`) under the root 2
+/// (keys `root`); object 10 is a member of the object stream 7 whose value is `11 0 R`, object 11
+/// is `[0 0 50 100]`. The object stream and the cross-reference stream 13 are unfiltered (§7.5.7,
+/// §7.5.8).
+fn object_stream_doc(root: &str, own: &str) -> Vec<u8> {
+    let page = |keys: &str| {
+        format!("<< /Type /Page /Parent 2 0 R /Resources << >> /Contents 4 0 R {keys} >>")
+    };
+    let (header, member) = ("10 0 ", "11 0 R");
+    let bodies = [
+        (1, "<< /Type /Catalog /Pages 2 0 R >>".to_owned()),
+        (
+            2,
+            format!("<< /Type /Pages /Kids [3 0 R 12 0 R] /Count 2 {root} >>"),
+        ),
+        (3, page(BOX)),
+        (4, stream("", MARK)),
+        (
+            7,
+            format!(
+                "<< /Type /ObjStm /N 1 /First {} /Length {} >>\nstream\n{header}{member}\nendstream",
+                header.len(),
+                header.len() + member.len()
+            ),
+        ),
+        (11, "[0 0 50 100]".to_owned()),
+        (12, page(own)),
+    ];
+    // Rows of `/W [1 4 2]`: the type, the offset or the object stream, the generation or index.
+    let row = |kind: u8, field: usize, last: u16| {
+        let mut row = vec![kind];
+        row.extend(u32::try_from(field).expect("small").to_be_bytes());
+        row.extend(last.to_be_bytes());
+        row
+    };
+    let mut rows = vec![row(0, 0, 0); 14];
+    rows[0] = row(0, 0, 65535);
+    rows[10] = row(2, 7, 0);
+    let mut out = b"%PDF-1.7\n".to_vec();
+    for (number, body) in &bodies {
+        rows[*number] = row(1, out.len(), 0);
+        out.extend(format!("{number} 0 obj\n{body}\nendobj\n").as_bytes());
+    }
+    let at = out.len();
+    rows[13] = row(1, at, 0);
+    let data = rows.concat();
+    out.extend(
+        format!(
+            "13 0 obj\n<< /Type /XRef /Size 14 /W [1 4 2] /Root 1 0 R /Length {} >>\nstream\n",
+            data.len()
+        )
+        .as_bytes(),
+    );
+    out.extend(&data);
+    out.extend(format!("\nendstream\nendobj\nstartxref\n{at}\n%%EOF\n").as_bytes());
+    out
+}
+
+/// The corners of the normalized media box of the page `number`.
+fn media(doc: &Document, number: usize) -> [f64; 4] {
+    let page = doc.page(number).expect("a page").expect("the page reads");
+    let media = page.media_box();
+    [media.left, media.bottom, media.right, media.top]
+}
+
+/// The `pdf.gs_repair` notes of the page `number`.
+fn repairs(doc: &Document, number: usize) -> Vec<String> {
+    let page = doc.page(number).expect("a page").expect("the page reads");
+    texts(page.warnings(), "pdf.gs_repair")
+        .into_iter()
+        .map(str::to_owned)
+        .collect()
+}
+
+/// T1, L1 (S1-122): under the gs reading a page with no `/MediaBox` on its path is drawn at the
+/// current page size S: the size on the device of the previous page drawn in the run, Letter at the
+/// start (`s1122_size`: gs code, dims and raster); its own `/Rotate` and `/UserUnit` then apply.
+#[test]
+fn page_with_no_media_box_takes_the_current_page_size() {
+    let gs = |owns: &[&str]| open_gs(run_doc(owns, "")).expect("opens");
+    let mut doc = gs(&[BOX, ""]);
+    assert_eq!(media(&doc, 2), [0.0, 0.0, 100.0, 60.0]);
+    assert_eq!(
+        repairs(&doc, 2),
+        ["page has no /MediaBox: the current page size 100 x 60 is used, as gs does"]
+    );
+    doc.set_run(&[2]);
+    assert_eq!(media(&doc, 2), [0.0, 0.0, 612.0, 792.0]);
+
+    let rotp = format!("{BOX} /Rotate 90");
+    assert_eq!(media(&gs(&[&rotp, ""]), 2), [0.0, 0.0, 60.0, 100.0]);
+    let uup = format!("{BOX} /UserUnit 2");
+    assert_eq!(media(&gs(&[&uup, ""]), 2), [0.0, 0.0, 200.0, 120.0]);
+
+    let doc = gs(&[BOX, "/Rotate 90"]);
+    assert_eq!(media(&doc, 2), [0.0, 0.0, 100.0, 60.0]);
+    assert_eq!(rotations(&doc, &[2]), [90]);
+    let doc = gs(&[BOX, "/UserUnit 2"]);
+    assert_eq!(media(&doc, 2), [0.0, 0.0, 100.0, 60.0]);
+    let page = doc.page(2).expect("a page").expect("reads");
+    assert_eq!(page.user_unit(), 2.0);
+
+    assert_eq!(
+        media(&gs(&[BOX, "/Rotate 90", ""]), 3),
+        [0.0, 0.0, 60.0, 100.0]
+    );
+    let mut doc = gs(&[BOX, "/MediaBox [0 0 80 80]", ""]);
+    doc.set_run(&[1, 3]);
+    assert_eq!(media(&doc, 3), [0.0, 0.0, 100.0, 60.0]);
+
+    // The stop variant reads it as the gs reading (`gsstop` code 0).
+    let doc = open_stop(run_doc(&[BOX, ""], "")).expect("opens");
+    assert_eq!(media(&doc, 2), [0.0, 0.0, 100.0, 60.0]);
+
+    // A page whose `/MediaBox` differs on its paths and one path gives none: not measured, the
+    // refusal of today (S1-119 `rp_media` without the box of node 11).
+    let boxes = ["", "/MediaBox [0 0 60 100]", "/MediaBox [0 0 80 80]"];
+    let doc = open_gs(rp3("", boxes, "/Resources << >>")).expect("opens");
+    assert_eq!(
+        page_refusal(&doc, 1),
+        "the page and its ancestors have no /MediaBox"
+    );
+}
+
+/// T1 (S1-122): `set_page_sizes` keeps S from its start along the run, stores it page by page, keeps
+/// the canvas under `fixed`; a view rebuilt after an edit keeps the sizes.
+#[test]
+fn page_sizes_follow_the_start_the_canvas_and_the_rebuild() {
+    let media_box = |_: &ifpdf_model::Page<'_>| BoxKind::Media;
+    let mut doc = open_gs(run_doc(&[BOX, "", ""], "")).expect("opens");
+    doc.set_run(&[2, 3]);
+    doc.set_page_sizes([595.0, 842.0], false, true, &media_box);
+    assert_eq!(media(&doc, 3), [0.0, 0.0, 595.0, 842.0]);
+
+    let mut doc = open_gs(run_doc(&[BOX, ""], "")).expect("opens");
+    doc.set_page_sizes([400.0, 300.0], true, true, &media_box);
+    assert_eq!(media(&doc, 2), [0.0, 0.0, 400.0, 300.0]);
+
+    let third = "/MediaBox [0 0 100 100] /UserUnit 2";
+    let mut doc = open_gs(run_doc(&[BOX, "/UserUnit 2", third], "")).expect("opens");
+    doc.set_run(&[2, 3]);
+    doc.set_page_sizes([595.0, 842.0], false, true, &media_box);
+    doc.edits_for_drawing();
+    doc.remove_user_units(&[2, 3]).expect("the edit");
+    assert_eq!(media(&doc, 2), [0.0, 0.0, 595.0, 842.0]);
+    let page = doc.page(2).expect("a page").expect("reads");
+    assert_eq!(page.user_unit(), 1.0);
+}
+
+/// T1, L2 (S1-122): a `/MediaBox` that refers to a member of an object stream whose value is a
+/// single reference reads as no `/MediaBox` under the gs reading, without inheriting past it
+/// (`nr_os`, `nr_os_root`: gs 100 × 60 twice); the default reading keeps its refusal.
+#[test]
+fn single_reference_media_box_reads_as_none() {
+    let note = "/MediaBox refers to object 10 0, a compressed object that is a single reference: \
+                read as no /MediaBox; the current page size 100 x 60 is used, as gs does";
+    let shapes = [
+        ("/MediaBox [0 0 80 80]", "/MediaBox 10 0 R"),
+        ("/MediaBox 10 0 R", ""),
+    ];
+    for (root, own) in shapes {
+        let doc = open_gs(object_stream_doc(root, own)).expect("opens");
+        assert_eq!(media(&doc, 2), [0.0, 0.0, 100.0, 60.0], "{root} {own}");
+        assert_eq!(repairs(&doc, 2), [note], "{root} {own}");
+    }
+    let (root, own) = shapes[0];
+    let doc = Document::open(
+        Bytes::from(object_stream_doc(root, own)),
+        &Limits::default(),
+    )
+    .expect("opens");
+    assert!(
+        page_refusal(&doc, 2).contains("single reference"),
+        "{}",
+        page_refusal(&doc, 2)
+    );
+}

@@ -742,10 +742,13 @@ impl Device<'_> {
         if let Some(compose) = self.compose.as_mut() {
             compose.next_glyph();
         }
-        if self
-            .compose
-            .as_ref()
-            .is_some_and(|compose| compose.glyph_outline())
+        // S1-123 D2: with `Keys::no_glyph_cache` (`-dNOCACHE`) the same outline fill on every
+        // buffer, with and without the compositor (gs 10.08 measured).
+        if self.no_glyph_cache
+            || self
+                .compose
+                .as_ref()
+                .is_some_and(|compose| compose.glyph_outline())
         {
             let [ox, oy] = integral(gs.origin);
             let origin = [i64::from(ox) * 256, i64::from(oy) * 256];
@@ -2160,6 +2163,25 @@ impl Device<'_> {
         self.compose_look(&runs, &look)
     }
 
+    /// S1-123 D3 (diff review P1, finding 1): with `Keys::no_glyph_cache` a stroke inside a
+    /// collecting `d1` glyph is painted where it stands, so the fills collected before it are
+    /// painted first, as one object with their look in the current ink (the fill ink of the
+    /// glyph), and the union starts empty again (gs 10.08 measured: the stroke over the fill).
+    pub(super) fn paint_glyph_union(&mut self) -> Result<(), Error> {
+        let Some(collect) = self.collecting() else {
+            return Ok(());
+        };
+        let parts = std::mem::take(&mut collect.parts);
+        let Some(look) = collect.look.take() else {
+            return Ok(());
+        };
+        let runs = self.union_counted(&parts)?;
+        if runs.is_empty() {
+            return Ok(());
+        }
+        self.compose_look(&runs, &look)
+    }
+
     /// A part into the union of a glyph with a cache; after [`MERGE_PARTS`] parts — a merge.
     fn collect_add(&mut self, runs: Runs) -> Result<(), Error> {
         let Some(full) = self.collecting().and_then(|c| c.add(runs)) else {
@@ -2228,6 +2250,8 @@ impl Device<'_> {
     }
 
     /// A Type 3 glyph with a cache accumulates fills (the compositor) at the current stack level.
+    /// With `Keys::no_glyph_cache` (S1-123 D3) a `d1` glyph collects its fills but not its
+    /// strokes, and `cached` is false.
     pub(crate) fn glyph_collecting(&self) -> bool {
         let depth = self.compose.as_ref().map_or(0, |c| c.stack_depth());
         self.text
@@ -2301,7 +2325,10 @@ impl Device<'_> {
         // The cache frame: the shift ⌈−min⌉ + 1, the size trunc(max − min) + 3 (§14).
         let shift = [(-x_lo).ceil() + 1.0, (-y_lo).ceil() + 1.0];
         let size = [(x_hi - x_lo).trunc() + 3.0, (y_hi - y_lo).trunc() + 3.0];
-        let cut = if ifpdf_font::would_cache(cdim, res) {
+        // S1-123 D3: with `Keys::no_glyph_cache` (`-dNOCACHE`) the glyph takes the branch of a
+        // refused cache for its cut and for `cached` (gs 10.08 measured).
+        let cached = !self.no_glyph_cache && ifpdf_font::would_cache(cdim, res);
+        let cut = if cached {
             let to = |v: f64| v.clamp(f64::from(i32::MIN), f64::from(i32::MAX)) as i32;
             let x0 = f64::from(ox) - shift[0];
             let y0 = f64::from(oy) - shift[1];
@@ -2338,8 +2365,8 @@ impl Device<'_> {
                 None => return Ok(()),
             }
         };
-        let cached = ifpdf_font::would_cache(cdim, res);
-        let collect = self.composing() && cached;
+        // Rule T2 for the fills stays by the cache itself, the switch or not (S1-123 D3).
+        let collect = self.composing() && ifpdf_font::would_cache(cdim, res);
         let depth = self.compose.as_ref().map_or(0, |c| c.stack_depth());
         if let Some(frame) = self.text.as_mut().and_then(|t| t.frames.last_mut()) {
             frame.cut = Some(Arc::new(cut));

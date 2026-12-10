@@ -416,6 +416,9 @@ pub enum Cond {
     /// `pdfwrite`, `-dPreserveHalftoneInfo=false`: the `ExtGState` of the selected pages has
     /// `/HT` (gs removes it; S1-52 table, refusal — queue 11).
     Halftone,
+    /// `-dNOCACHE`: a selected page has a font whose Type 0 descendant is `CIDFontType0` (gs draws
+    /// its glyphs without the glyph cache in a shape not described yet; S1-123 D5).
+    CidType0,
 }
 
 /// Which values a row of the key takes.
@@ -505,6 +508,9 @@ pub struct Row {
     /// The gs default and its source: the value at which the class is the absence of the key (C-4).
     pub default: Option<(&'static str, &'static str)>,
     pub hint: &'static str,
+    /// The hint on RGB and gray devices, with or without `-d<PREFIX>Proof`, if not the row's
+    /// (S1-122): what the key does there.
+    pub rgb_hint: Option<&'static str>,
 }
 
 const fn all(
@@ -527,6 +533,7 @@ const fn all(
         devices: &[],
         default: None,
         hint,
+        rgb_hint: None,
     }
 }
 
@@ -540,6 +547,14 @@ const fn cond(names: &'static [&'static str], when: When, cond: Cond, hint: &'st
 const fn by_default(row: Row, value: &'static str, source: &'static str) -> Row {
     Row {
         default: Some((value, source)),
+        ..row
+    }
+}
+
+/// The hint on RGB and gray devices, with or without the proof (S1-122).
+const fn rgb_hint(row: Row, hint: &'static str) -> Row {
+    Row {
+        rgb_hint: Some(hint),
         ..row
     }
 }
@@ -1482,41 +1497,36 @@ pub const ROWS: &[Row] = &[
         "memory: the output does not depend on it",
     ),
     // Paper size (brief S1-78 P2a, item 5): on CMYK the canvas at `-dFIXEDMEDIA`, `-g` and
-    // fitting, without them the raster follows the page. For RGB and gray the class is as before.
-    split(
+    // fitting, without them the raster follows the page. On every device the start size of a
+    // page with no `/MediaBox` (S1-122); RGB and gray have no canvas, their hints name only that.
+    rgb_hint(
         all(
             &["PAPERSIZE"],
             When::Names(super::paper::NAMES),
             Supported,
             true,
-            "canvas size with -dFIXEDMEDIA or -dPDFFitPage; without them the PDF page size wins",
+            "canvas size with -dFIXEDMEDIA or -dPDFFitPage; without them the PDF page size wins; the size of a page with no /MediaBox that opens an input's run; ignored beside -dDEVICEWIDTHPOINTS or -dDEVICEHEIGHTPOINTS",
         ),
-        Supported,
-        NoAction,
+        "the size of a page with no /MediaBox that opens an input's run; ignored beside -dDEVICEWIDTHPOINTS or -dDEVICEHEIGHTPOINTS",
     ),
-    split(
-        all(
-            &["PAPERSIZE"],
-            When::Any,
-            Ignored,
-            true,
-            "unknown paper size: Letter, as gs; names are case-sensitive",
-        ),
+    all(
+        &["PAPERSIZE"],
+        When::Any,
         Ignored,
-        NoAction,
+        true,
+        "unknown paper size: Letter, as gs; names are case-sensitive",
     ),
-    split(
+    rgb_hint(
         all(
             &["DEVICEWIDTHPOINTS", "DEVICEHEIGHTPOINTS"],
             When::Range(1, 1_000_000_000),
             Supported,
             true,
-            "canvas side in points with -dFIXEDMEDIA, -g or -dPDFFitPage; without them the PDF page size wins",
+            "canvas side in points with -dFIXEDMEDIA, -g or -dPDFFitPage; without them the PDF page size wins; a side in points of a page with no /MediaBox that opens an input's run; -sPAPERSIZE is then ignored",
         ),
-        Supported,
-        NoAction,
+        "a side in points of a page with no /MediaBox that opens an input's run; -sPAPERSIZE is then ignored",
     ),
-    split(
+    rgb_hint(
         all(
             &["DEVICEWIDTHPOINTS", "DEVICEHEIGHTPOINTS"],
             When::Any,
@@ -1524,8 +1534,7 @@ pub const ROWS: &[Row] = &[
             true,
             "a canvas side is a number of points above 0",
         ),
-        Refused,
-        NoAction,
+        "a page side is a number of points above 0",
     ),
     all(
         PDFWRITE_KEYS,
@@ -1567,6 +1576,18 @@ pub const ROWS: &[Row] = &[
         Cond::Fonts,
         "substitute fonts: refused if a selected page has a font that is not embedded",
     ),
+    // Brief S1-123 D1, D5, I1: any value turns the switch on; the condition is pushed for the
+    // `Supported` class too (`plan.rs`).
+    Row {
+        cond: Some(Cond::CidType0),
+        ..all(
+            &["NOCACHE"],
+            When::Any,
+            Supported,
+            true,
+            "glyphs as gs draws them without its glyph cache: Tr 0 and the fill of Tr 4 are the pixel-centre fill of the glyph outline at the whole-pixel origin, a Type 3 glyph with d1 is cut and stroked as when the cache refuses; any value, false too, as gs; no effect with anti-aliasing (-dTextAlphaBits or -dGraphicsAlphaBits above 1, pngalpha); refused if a selected page has a CIDFontType0 font, with anti-aliasing too",
+        )
+    },
     all(
         &[
             "DeviceNProfile",
@@ -1818,17 +1839,21 @@ pub fn classify(switch: &Switch, kind: Kind, device: &str) -> Decision {
             Kind::Gray | Kind::GrayDevice => row.gray.unwrap_or(row.rgb),
             Kind::Rgb | Kind::RgbDevice | Kind::Null | Kind::Text => row.rgb,
         };
-        let (class, hint) = match (kind, row.device) {
-            (Kind::RgbDevice | Kind::GrayDevice, Some((class, hint))) if !hint.is_empty() => {
-                (class, hint)
-            }
-            (Kind::RgbDevice | Kind::GrayDevice, Some((class, _))) => (class, row.hint),
-            _ => (proof, row.hint),
-        };
         let additive = matches!(
             kind,
             Kind::Rgb | Kind::Gray | Kind::RgbDevice | Kind::GrayDevice
         );
+        let own = match row.rgb_hint {
+            Some(hint) if additive => hint,
+            _ => row.hint,
+        };
+        let (class, hint) = match (kind, row.device) {
+            (Kind::RgbDevice | Kind::GrayDevice, Some((class, hint))) if !hint.is_empty() => {
+                (class, hint)
+            }
+            (Kind::RgbDevice | Kind::GrayDevice, Some((class, _))) => (class, own),
+            _ => (proof, own),
+        };
         let cond = if additive && !row.rgb_cond {
             None
         } else {

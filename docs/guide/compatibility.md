@@ -161,8 +161,10 @@ what Ghostscript does.
   and none when null or undefined. A page `/Resources`, `/MediaBox`, `/CropBox` or
   `/Rotate` is then inherited from the nearest ancestor with a value (7.7.3.4), and the
   page reports `pdf.by_standard` where the result differs. Ghostscript does not inherit
-  past such an entry: no resources, no crop, rotation 0, and for `/MediaBox` its own page
-  size with an error. So a page that stands in the page tree under two nodes, with its own
+  past such an entry: no resources, no crop, rotation 0, and for `/MediaBox` its current
+  page size, the size of the page it drew before in the run, with an error (measure
+  `s1122_size`, `n2_ukroot`: 100 × 60 after a 100 × 60 page, where the engine inherits the
+  root's 80 × 80). So a page that stands in the page tree under two nodes, with its own
   `/Rotate null` and the nodes' `/Rotate 90` and `/Rotate 180`, is rotated by 90 twice by
   the engine and by 0 by Ghostscript (measure `s1119_tree`, `rp_rotnull`). A form XObject (an annotation appearance and a soft mask group
   included) or a Type 3 font whose `/Resources` is such an entry takes the page
@@ -296,6 +298,9 @@ what Ghostscript does.
   `switch.unsupported`, since Ghostscript is not measured for these together.
 - A colour key with a value outside its list (`-dRenderIntent=4`, `-dVectorBlackPt=2`)
   stops the run with `switch.value`; Ghostscript runs on with exit code 0.
+- `-dNOCACHE` on a page with a CIDFontType0 font is refused with `switch.unsupported`,
+  with anti-aliasing too: Ghostscript draws those glyphs without its glyph cache in a
+  shape not yet described.
 - The engine does not stand in for the `gs` program: it has its own name, the file name
   of the binary changes nothing, and `--version` prints the engine version.
 - Damaged input is repaired on the command line the way Ghostscript reads it, with one

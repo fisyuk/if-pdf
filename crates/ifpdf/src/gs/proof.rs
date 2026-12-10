@@ -459,6 +459,9 @@ fn pages(
         let mut render = ifpdf_render::Options::new(plan.dpi);
         render.annotations = !source.keys.hide_annots;
         render.draft = plan.draft;
+        // S1-123 D4, I2: `-dNOCACHE` (any value) on the device path and the print proof alike,
+        // only without anti-aliasing: gs text with it does not change there.
+        render.keys.no_glyph_cache = k == 1 && last(&plan.switches, "NOCACHE").is_some();
         if device_path {
             // Standard mode: `gs_mode` and `color_gs` stay off (brief S1-71 P2b, item 3).
             render.process = match samples {

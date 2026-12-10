@@ -67,6 +67,10 @@ pub struct Plan {
     /// (brief
     /// S1-78 P2a, item 5) — on CMYK only; otherwise `Page`.
     pub media: ifpdf_separate::Media,
+    /// The start size in pt (S1-122, item 1), on every device: the size a page with no
+    /// `/MediaBox` as gs reads it takes when it opens an input's run; the canvas of `media` has
+    /// the same sides ([`Canvas::size`]).
+    pub start: [f64; 2],
     /// Profile keys `-sDefault*Profile`, `-sOutputICCProfile`: the key as in the line and the path.
     /// The file is checked before the inputs on any device, also on `nullpage` (gs: 255 and 1 —
     /// `measurements.md`, part P1, Table G).
@@ -129,6 +133,7 @@ pub fn plan(items: &[Item], gs_device: Option<&str>) -> Result<Plan, CliError> {
         dpi: device.dpi,
         resolution: None,
         media: ifpdf_separate::Media::Page,
+        start: LETTER,
         profiles: Vec::new(),
         draft: own("Draft"),
         strict: own("Strict"),
@@ -307,14 +312,15 @@ pub fn plan(items: &[Item], gs_device: Option<&str>) -> Result<Plan, CliError> {
                     plan.resolution = Some([*x, *y]);
                 }
             }
-            _ if matches!(kind, Kind::Cmyk | Kind::Text) && plan.inputs.is_empty() => {
-                canvas.take(switch)
-            }
+            // The size keys before the first input: the canvas on CMYK and `txtwrite`, the start
+            // size on every device (S1-122).
+            _ if plan.inputs.is_empty() => canvas.take(switch),
             _ => {}
         }
     }
+    let axes = plan.resolution.unwrap_or([f64::from(plan.dpi); 2]);
+    plan.start = canvas.size(axes);
     if matches!(kind, Kind::Cmyk | Kind::Text) {
-        let axes = plan.resolution.unwrap_or([f64::from(plan.dpi); 2]);
         plan.media = canvas.media(axes);
     }
     if kind != Kind::Null {
@@ -390,17 +396,24 @@ impl Canvas {
         }
     }
 
-    /// The canvas at resolution `axes`: by the POINTS axis, then pixels · 72 / r, then
-    /// `-sPAPERSIZE`, then Letter.
-    fn media(&self, axes: [f64; 2]) -> ifpdf_separate::Media {
-        use ifpdf_separate::Media;
+    /// The size at resolution `axes` (S1-122, item 1 and C1): per axis the POINTS key, then pixels
+    /// · 72 / r, then Letter's side; `-sPAPERSIZE` only when none of these keys is given, on
+    /// either axis, in any order (`s1122_start`, `s1122_keys`).
+    fn size(&self, axes: [f64; 2]) -> [f64; 2] {
+        let keyed = self.points.iter().chain(&self.pixels).any(Option::is_some);
+        let paper = self.paper.filter(|_| !keyed).unwrap_or(LETTER);
         let side = |i: usize| {
             self.points[i]
                 .or(self.pixels[i].map(|p| p * 72.0 / axes[i]))
-                .or(self.paper.map(|p| p[i]))
-                .unwrap_or(LETTER[i])
+                .unwrap_or(paper[i])
         };
-        let (width, height) = (side(0), side(1));
+        [side(0), side(1)]
+    }
+
+    /// The canvas at resolution `axes`, of the sides of [`Canvas::size`].
+    fn media(&self, axes: [f64; 2]) -> ifpdf_separate::Media {
+        use ifpdf_separate::Media;
+        let [width, height] = self.size(axes);
         if self.fit {
             Media::Fit { width, height }
         } else if self.fixed {
@@ -533,4 +546,27 @@ fn input_keys(keys: &mut InputKeys, switch: &Switch) -> Result<(), CliError> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::parse::parse;
+    use super::plan;
+
+    /// T3 (S1-122, C1): on the fixed canvas `-sPAPERSIZE` is ignored beside a POINTS key; the
+    /// other axis is Letter's (`s1122_start` `gscfw`: 300 × 792).
+    #[test]
+    fn paper_size_is_ignored_beside_a_size_key_on_the_canvas() {
+        let line = "-sDEVICE=tiff32nc -dFIXEDMEDIA -sPAPERSIZE=a4 -dDEVICEWIDTHPOINTS=300 -o Out.tif In.pdf";
+        let args: Vec<String> = line.split_whitespace().map(str::to_owned).collect();
+        let items = parse(&args, &mut |_| Err(String::new())).expect("the line parses");
+        let plan = plan(&items, None).expect("the plan builds");
+        assert_eq!(
+            plan.media,
+            ifpdf_separate::Media::Fixed {
+                width: 300.0,
+                height: 792.0
+            }
+        );
+    }
 }

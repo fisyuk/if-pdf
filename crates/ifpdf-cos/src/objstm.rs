@@ -7,6 +7,10 @@ use crate::error::{Error, Limits, limit, malformed};
 use crate::lexer::{self, Lexer, delimiter, whitespace};
 use crate::object::{ObjId, Object, Parsed, Values};
 
+/// The refusal of a compressed object whose value is a single reference (S1-107 D3.3), raised by
+/// [`Container::parse`] and tested by [`Error::is_single_reference`].
+pub(crate) const SINGLE_REFERENCE: &str = "compressed object of /ObjStm is a single reference";
+
 /// A decoded `/ObjStm` and the ranges of its compressed objects in the decoded data.
 #[derive(Debug)]
 pub(crate) struct Container {
@@ -221,10 +225,7 @@ impl Container {
             ..error
         })?;
         if matches!(object, Object::Ref(_)) {
-            return Err(
-                malformed("compressed object of /ObjStm is a single reference")
-                    .at(Some(id), offset),
-            );
+            return Err(malformed(SINGLE_REFERENCE).at(Some(id), offset));
         }
         let warnings = values
             .warnings

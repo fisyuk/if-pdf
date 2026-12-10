@@ -10,7 +10,7 @@ use crate::read::{
     ABSENT, GS_REPAIR, Got, Nulls, Reader, STOP, kind_of, malformed, number, warning,
 };
 use crate::resources::Resources;
-use crate::tree::{CROP, Deref, Link, MEDIA, PageEntry, RESOURCES, ROTATE, Raw, Record};
+use crate::tree::{CROP, Deref, Link, MEDIA, NoBox, PageEntry, RESOURCES, ROTATE, Raw, Record};
 use crate::value::{Step, Value, empty};
 
 /// The greatest page side that Ghostscript 10.08.0 still draws: 524,292 pt with `/UserUnit` in a
@@ -316,6 +316,7 @@ impl<'a> Page<'a> {
         let (media_gs, crop_gs, rotate, user_unit_gs, resources) = {
             let mut attributes = Attributes {
                 doc,
+                number,
                 entry,
                 page: record,
                 reader: &mut reader,
@@ -652,6 +653,8 @@ impl<'a> Page<'a> {
 /// The inheritable attributes of one page from the entries of the source nodes.
 struct Attributes<'r, 'd> {
     doc: &'d Document,
+    /// The page number from 1.
+    number: usize,
     entry: &'d PageEntry,
     page: &'d Record,
     reader: &'r mut Reader<'d>,
@@ -848,10 +851,15 @@ impl<'d> Attributes<'_, 'd> {
 
     /// MediaBox: required, inherited past passed entries (S1-103 P2); none — a refusal; a zero
     /// width or height — a refusal. Taken past a passed entry — `pdf.by_standard`: gs uses its own
-    /// page size with an error.
+    /// page size with an error. Under the gs reading a page with no `/MediaBox` as gs reads it
+    /// (S1-122) takes `[0 0 W H]`, W × H the current page size of
+    /// [`Document::set_page_sizes`], with `pdf.gs_repair`.
     fn media(&mut self) -> Result<[Num; 4], Error> {
         let file = &self.doc.store;
         let (record, passed) = self.taken(MEDIA, "/MediaBox");
+        if let Some(corners) = self.gs_no_box() {
+            return Ok(corners);
+        }
         let Some(record) = record else {
             let text = if passed.any() {
                 "the page and its ancestors have no /MediaBox but null or a missing object (§7.3.7, §7.3.10)"
@@ -875,6 +883,32 @@ impl<'d> Attributes<'_, 'd> {
             self.by_standard("MediaBox", passed, "its current page size with an error");
         }
         Ok(corners)
+    }
+
+    /// The media box of a page with no `/MediaBox` as Ghostscript reads it (S1-122): `[0 0 W H]`,
+    /// W × H the current page size, with its page-level note. Such pages are recorded only under
+    /// the gs reading ([`crate::tree::NoBox`]).
+    fn gs_no_box(&mut self) -> Option<[Num; 4]> {
+        let doc = self.doc;
+        let kind = *doc.tree.no_box.get(&self.number.checked_sub(1)?)?;
+        let [width, height] = doc.page_size(self.number);
+        let size = format!("the current page size {width} x {height} is used, as gs does");
+        let text = match kind {
+            NoBox::Absent => format!("page has no /MediaBox: {size}"),
+            NoBox::SingleReference(id) => format!(
+                "/MediaBox refers to object {}, a compressed object that is a single reference: \
+                 read as no /MediaBox; {size}",
+                number(id)
+            ),
+        };
+        self.reader
+            .warn(warning(&doc.store, GS_REPAIR, Some(self.page.holder), text));
+        let num = |value: f64| Num {
+            exact: value,
+            gs: f64::from(value as f32),
+            beyond: false,
+        };
+        Some([num(0.0), num(0.0), num(width), num(height)])
     }
 
     /// CropBox, inherited past passed entries (S1-103 P2); none — no CropBox. Taken past a passed

@@ -89,7 +89,8 @@ fn on(ranges: &[[u32; 2]], pages: &[u32]) -> Option<u32> {
 }
 
 /// The file information of one input for the font and spot conditions: one full `ifpdf-info`
-/// pass. `exec::checks` computes it once per input and passes it to [`fonts`] and [`spots`].
+/// pass. `exec::checks` computes it once per input and passes it to [`fonts`], [`spots`] and
+/// [`cid_type0`].
 pub fn facts(doc: &Document) -> Result<ifpdf_info::Data, CliError> {
     ifpdf_info::info(doc, &ifpdf_info::Limits::default())
         .map(|r| r.data)
@@ -103,6 +104,21 @@ pub fn fonts(data: &ifpdf_info::Data, pages: &[u32]) -> Option<String> {
         (!f.embedded).then(|| {
             format!(
                 "page {page}: font {} is not embedded; substitute glyphs differ",
+                f.name.as_deref().unwrap_or("?")
+            )
+        })
+    })
+}
+
+/// `-dNOCACHE`: the first font of the selected pages whose Type 0 descendant is `CIDFontType0`,
+/// embedded or not (S1-123 D5).
+pub fn cid_type0(data: &ifpdf_info::Data, pages: &[u32]) -> Option<String> {
+    data.fonts.iter().find_map(|f| {
+        let page = on(&f.pages, pages)?;
+        (f.descendant.as_deref() == Some("CIDFontType0")).then(|| {
+            format!(
+                "page {page}: font {} is CIDFontType0: gs draws its glyphs without the glyph \
+                 cache in a shape not described yet",
                 f.name.as_deref().unwrap_or("?")
             )
         })

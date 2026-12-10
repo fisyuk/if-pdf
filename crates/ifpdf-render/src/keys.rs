@@ -16,6 +16,11 @@ pub struct Keys {
     /// image, vector (paths and shadings) — and everything painted inside a Type 3 glyph
     /// procedure is text; the order of objects does not matter.
     pub color: Option<std::sync::Arc<ifpdf_color::Overrides>>,
+    /// Glyphs as Ghostscript 10.08 draws them with `-dNOCACHE` (brief S1-123 D2, D3): a
+    /// FreeType glyph of a fill is the pixel-centre fill of its outline at the integer origin
+    /// on every buffer, and a Type 3 glyph with `d1` is cut and stroked as when its cache
+    /// refuses. The caller leaves it off with anti-aliasing (S1-123 D4).
+    pub no_glyph_cache: bool,
 }
 
 pub use ifpdf_color::{DeviceLink, DeviceLinkError};
