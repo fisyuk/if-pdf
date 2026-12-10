@@ -355,6 +355,9 @@ impl<'d> Device<'d> {
             );
             if device_planes {
                 compose.set_device(converter.output_space(), options.alpha, !gs_composing);
+            } else {
+                // S1-120 D1: the CMYK page buffer, the glyph raster of its device class.
+                compose.set_glyph_bitmap(options.glyph_bitmap_in_compositor);
             }
             compose.set_eight(converter.eight());
             compose

@@ -638,7 +638,9 @@ fn text_without_transparency_as_on_cmyk() {
 /// `Cmyk` under the compositor — the T1 rule (an outline with the 'centre' fill), like `tiffsep`.
 /// The relation (the synthetics `method/glyph_synth.py`, variants 1 and 2): a page with a `/ca 0.5`
 /// square outside the text against the same page with an opaque square — the coverage on `Rgb` and
-/// `Gray` is equal, on `Cmyk` it is not (the page turns the compositor on).
+/// `Gray` is equal, on `Cmyk` it is not (the page turns the compositor on). S1-120 D1 (U1): on
+/// `Cmyk` with `glyph_bitmap_in_compositor` (the gs CMYK composite class, `tiff32nc`) the coverage
+/// is equal too, as on `Rgb` and `Gray`.
 #[test]
 fn text_with_transparency_as_without_on_device() {
     let square = "1 0 0 0 k 150 1 80 18 re f Q ";
@@ -647,20 +649,25 @@ fn text_with_transparency_as_without_on_device() {
         &format!("q /T gs {square}"),
         "/ExtGState << /T << /ca 0.5 >> >>",
     );
-    let cmyk = |bytes: &[u8]| {
-        painted(
-            &render(bytes, &Options::new(72)).expect("Cmyk render"),
-            false,
-        )
+    let cmyk_differ = |options: &Options| {
+        let cmyk = |bytes: &[u8]| painted(&render(bytes, options).expect("Cmyk render"), false);
+        cmyk(&opaque)
+            .iter()
+            .zip(&cmyk(&transparent))
+            .filter(|(a, b)| a != b)
+            .count()
     };
-    let cmyk_differ = cmyk(&opaque)
-        .iter()
-        .zip(&cmyk(&transparent))
-        .filter(|(a, b)| a != b)
-        .count();
     assert!(
-        cmyk_differ > 0,
+        cmyk_differ(&Options::new(72)) > 0,
         "Cmyk: the T1 rule under the compositor did not fire"
+    );
+    let mut composite = Options::new(72);
+    composite.glyph_bitmap_in_compositor = true;
+    assert_eq!(
+        cmyk_differ(&composite),
+        0,
+        "Cmyk with glyph_bitmap_in_compositor: the text coverage depends on the transparency on \
+         the page"
     );
     for col in [Col::Rgb, Col::Gray] {
         let got =

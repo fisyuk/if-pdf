@@ -484,6 +484,9 @@ impl Job<'_> {
         options.unavailable = s.unavailable.clone();
         options.profiles = s.profiles.clone();
         options.keys = s.keys.clone();
+        // S1-120 D1: without plate files the output is a CMYK composite device, and gs keeps the
+        // glyph bitmap under the compositor there; with them it fills the glyph path (rule T1).
+        options.glyph_bitmap_in_compositor = !s.plates;
         if let Some(tune) = self.render_tune {
             tune(&mut options);
         }

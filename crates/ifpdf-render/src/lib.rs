@@ -576,6 +576,13 @@ pub struct Options {
     /// Alpha as a separate plane `Alpha` (brief S1-71, step 2 item 3): no; only with `Rgb`.
     /// The colour is unassociated, white for an empty pixel.
     pub alpha: bool,
+    /// The glyph raster under the transparency compositor (S1-120 D1): `true` keeps a FreeType
+    /// glyph on a page with the compositor on the same bitmap as without it, the gs CMYK composite
+    /// class (`tiff32nc`, `pamcmyk32`, `tiffscaled32`, `jpegcmyk`, …); `false` (the default) is the
+    /// glyph-path fill of compositor rule T1 (S1-20), the separation class (`tiffsep`, `tiffsep1`,
+    /// `psdcmyk`, `psdcmyk16`). Read only with [`Process::Cmyk`]: on `Rgb` and `Gray` a glyph is
+    /// always the bitmap.
+    pub glyph_bitmap_in_compositor: bool,
     /// Printer's keys (brief S1-78-P3, item 9): all off — the plates are the bytes of a
     /// render without them.
     pub keys: Keys,
@@ -1077,6 +1084,7 @@ impl Default for Options {
             unavailable: Vec::new(),
             process: Process::Cmyk,
             alpha: false,
+            glyph_bitmap_in_compositor: false,
             keys: Keys::default(),
         }
     }

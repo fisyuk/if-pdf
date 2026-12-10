@@ -30,7 +30,7 @@ mod util;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU64, AtomicUsize, Ordering};
 
 use cases::{Case, Expect};
 use ifpdf_plates::{Equivalent, Ink as PlateInk, TiffCompression, tiff_composite};
@@ -1649,6 +1649,59 @@ fn first_partial_pass_is_written_at_once() {
         !sink.files().is_empty(),
         "no page file before the second pass: the first pass waited for it"
     );
+}
+
+/// The `glyph_bitmap_in_compositor` the render options carry into the `render_tune` hook of
+/// [`glyph_bitmap_follows_plates`]: 0 unset, 1 `false`, 2 `true`.
+static GLYPH_BITMAP: AtomicU8 = AtomicU8::new(0);
+
+fn glyph_bitmap_of_test(options: &mut ifpdf_render::Options) {
+    GLYPH_BITMAP.store(
+        1 + u8::from(options.glyph_bitmap_in_compositor),
+        Ordering::Relaxed,
+    );
+}
+
+/// S1-120 D1 (U2; rollbacks R2, R3): the glyph raster under the compositor follows `plates`, the
+/// split between the separation devices (glyph-path fill) and the CMYK composite devices (bitmap),
+/// not `composite`, which is true in both arms. `Job::options` is the one place that builds the
+/// render options, so the hook sees the options of the render.
+#[test]
+fn glyph_bitmap_follows_plates() {
+    let pdf = pdf(&[page("0 0 100 100", "0 0 0 1 k 0 0 100 100 re f")]);
+    let engine = sep::Separate {
+        render_tune: Some(glyph_bitmap_of_test),
+        ..engine()
+    };
+    for (plates, want) in [(false, 2), (true, 1)] {
+        GLYPH_BITMAP.store(0, Ordering::Relaxed);
+        let options = sep::Options {
+            dpi: 72,
+            format: sep::Format::Tiff,
+            plates,
+            composite: true,
+            ..Default::default()
+        };
+        let sink = Memory::default();
+        let done = run_with(
+            &engine,
+            &options,
+            &pdf,
+            &sink,
+            ifpdf_host::Resources::default(),
+        );
+        assert_eq!(
+            error_code(&done),
+            None,
+            "plates {plates}: {}",
+            error_text(&done)
+        );
+        assert_eq!(
+            GLYPH_BITMAP.load(Ordering::Relaxed),
+            want,
+            "plates {plates}: glyph_bitmap_in_compositor seen by the render (1 false, 2 true)"
+        );
+    }
 }
 
 /// S1-94, decision 4 (rollbacks R4, R4-check): the page reserve is counted before the render, and

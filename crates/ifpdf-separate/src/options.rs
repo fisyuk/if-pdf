@@ -110,6 +110,12 @@ pub struct Options {
     /// output is unchanged.
     pub compression: Compression,
     /// The plate files are written (the default); if not, only the composite (brief S1-47, P3).
+    /// It also picks the glyph raster under the transparency compositor (S1-120 D1,
+    /// `ifpdf_render::Options::glyph_bitmap_in_compositor` = `!plates`): with plate files the
+    /// glyph-path fill of the separation devices (`tiffsep`, `tiffsep1`, `psdcmyk`, `psdcmyk16`),
+    /// without them the bitmap of the CMYK composite devices (`tiff32nc`, `pamcmyk32`, …). A
+    /// separation output written without plate files (`-dNoSeparationFiles`, refused today) must
+    /// keep the glyph-path fill, so it cannot reach the render as `plates: false` alone.
     pub plates: bool,
     /// The composite format: TIFF (the default), PAM or JPEG CMYK (`jpegcmyk`, brief S1-78, P1).
     pub composite_format: CompositeFormat,

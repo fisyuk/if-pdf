@@ -59,6 +59,9 @@ pub(crate) struct Compose {
     /// (brief S1-71, N1): the gs raster rules under the compositor (a glyph — an outline with a
     /// fill 'centre', rule T1) do not act, the raster — as without the compositor.
     plain: bool,
+    /// A glyph on the CMYK page buffer is the bitmap, as without the compositor
+    /// (`Options::glyph_bitmap_in_compositor`, S1-120 D1): the gs CMYK composite class.
+    glyph_bitmap: bool,
     /// cv → 8 bit of the top buffer: [`ifpdf_color::Converter::eight`] at the target of the top
     /// buffer (set by `Device::set_target`; brief S1-71, step 1 item 4).
     eight: fn(u16) -> u8,
@@ -2139,6 +2142,7 @@ impl Compose {
             output: GroupSpace::output(),
             device: None,
             plain: false,
+            glyph_bitmap: false,
             eight: ifpdf_color::quant::eight,
             sealed: false,
             spaces: Vec::new(),
@@ -2188,15 +2192,25 @@ impl Compose {
         self.plain
     }
 
+    /// The CMYK page buffer keeps the glyph bitmap of a page without the compositor
+    /// (`Options::glyph_bitmap_in_compositor`, S1-120 D1); not read on the buffer of an RGB or
+    /// gray device ([`Compose::set_device`]), which keeps its bitmap anyway.
+    pub(crate) fn set_glyph_bitmap(&mut self, on: bool) {
+        self.glyph_bitmap = on;
+    }
+
     /// A glyph — an outline with the 'centre' fill (compositor rule T1, measurement S1-20, step
-    /// 5b): only on CMYK. On an RGB or gray device a glyph is always a bitmap, as without a
-    /// compositor (decision of the S1-71 coordinator P2a, variant (A)): ISO 32000-2 §10.7.4 does
-    /// not specify the glyph raster algorithm, and gs on `png16m` and `pnggray` rasterizes glyphs
-    /// the same with a transparency page and without one (`docs/FACTS.md`, R10). The flag
+    /// 5b): only on the CMYK page buffer of the separation class. ISO 32000-2 §10.7.4 does not
+    /// specify the glyph raster algorithm, and gs 10.08 splits by device (S1-120 D1, its
+    /// `measurements.md`): the separation devices (`tiffsep`, `tiffsep1`, `psdcmyk`, `psdcmyk16`)
+    /// fill the glyph path; the CMYK composite devices (`tiff32nc`, `pamcmyk32`, `tiffscaled32`,
+    /// …) keep the bitmap of a page without the compositor ([`Compose::set_glyph_bitmap`]); on an
+    /// RGB or gray device a glyph is always a bitmap (decision of the S1-71 coordinator P2a,
+    /// variant (A); gs on `png16m` and `pnggray`, `docs/FACTS.md`, R10). The flag
     /// [`Compose::plain`] (the stroke fill variant) is not changed by this: a stroke with `/CA` on
     /// a page with transparency and on `png16m` — 'transparent painting' (measurement P2a).
     pub(crate) fn glyph_outline(&self) -> bool {
-        self.device.is_none()
+        self.device.is_none() && !self.glyph_bitmap
     }
 
     /// cv → 8 bit of the top buffer ([`ifpdf_color::Converter::eight`] at its target).

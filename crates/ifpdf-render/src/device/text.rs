@@ -735,9 +735,10 @@ impl Device<'_> {
             return Ok(());
         };
         // Compositor (measurement S1-20, step 5b, rule T1): a glyph is an outline at an integer
-        // origin with the 'centre' fill, without the cache bitmap. The buffer of an RGB or gray
-        // device — always a bitmap, as without a compositor ([`Compose::glyph_outline`], S1-71
-        // P2a).
+        // origin with the 'centre' fill, without the cache bitmap — only on the CMYK page buffer
+        // of the separation class (S1-120 D1). The CMYK composite class
+        // (`Options::glyph_bitmap_in_compositor`) and the buffer of an RGB or gray device —
+        // always a bitmap, as without a compositor ([`Compose::glyph_outline`], S1-71 P2a).
         if let Some(compose) = self.compose.as_mut() {
             compose.next_glyph();
         }
