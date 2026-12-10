@@ -1246,8 +1246,9 @@ pub const KEYS: &[Key] = &[
         &["PDFSTOPONERROR"],
         ANY,
         Base,
-        "S1-61",
-        "any value: inputs after it are repaired only where gs repairs them with this switch",
+        "S1-61; content check — S1-130",
+        "any value: inputs after it are repaired only where gs repairs them with this switch, \
+         and refused where gs pdfwrite stops on their written pages (exit 1, nothing is written)",
     ),
     key(
         &["PDFSTOPONWARNING"],

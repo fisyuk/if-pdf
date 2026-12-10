@@ -28,6 +28,7 @@ pub mod guard;
 pub mod keys;
 mod links;
 pub mod plan;
+mod stop;
 
 use std::collections::BTreeSet;
 use std::io::Write;
@@ -100,7 +101,7 @@ pub fn run(plan: &Plan, opened: &[Opened], report: &mut Report) -> Result<(), Cl
     // input, written by the transfer path of a repeated input (brief S1-126, D1: the last item of
     // a page list may walk down to a page drawn before).
     let mut pieces: Vec<Piece<'_>> = Vec::new();
-    for (index, keys, o) in inputs {
+    for &(index, keys, o) in &inputs {
         for run in o.pages.chunk_by(|a, b| a < b) {
             pieces.push(Piece {
                 index,
@@ -136,6 +137,9 @@ pub fn run(plan: &Plan, opened: &[Opened], report: &mut Report) -> Result<(), Cl
         .enumerate()
         .filter_map(|(index, o)| o.definition.as_ref().map(|run| (index, &run.definition)))
         .collect();
+    // `-dPDFSTOPONERROR` before an input: its pages are checked before anything is written (brief
+    // S1-130, D2, D3).
+    stop::check(plan, &inputs)?;
     let mut written = Vec::new();
     let result = emit(plan, output, &pieces, &definitions, report, &mut written);
     if result.is_err() {

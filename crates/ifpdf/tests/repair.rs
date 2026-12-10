@@ -6,7 +6,7 @@ mod common;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use common::{dir, raw_pdf, stream, synth};
+use common::{dir, synth};
 use ifpdf::GsEnv;
 use ifpdf_cos::testing::broken::cases;
 use ifpdf_model::{Bytes, Document, Layout, Limits, Repair, RepairKind, SaveOptions};
@@ -18,6 +18,22 @@ const NOT_PDF: [&str; 5] = [
     "head_win_1024",
     "head_win_1025",
     "head_tok_1025",
+];
+
+/// Cases the `pdfwrite` check under `-dPDFSTOPONERROR` refuses (S1-130): code 1, no file,
+/// `pdf.malformed`, where the API oracle writes; the repair lines stay the oracle's.
+const CONTENT_STOP: [&str; 3] = [
+    // `/Contents` of page 2 refers to a missing object: gs `pdfwrite` with the switch exits 1
+    // (S1-61 `measurements.md`, the exit codes).
+    "ref_missing_contents",
+    // Known gap: gs reads objects beyond `/Size` and exits 0 (S1-61 `measurements.md`, `/Size`);
+    // the stop read takes object 6 as missing, as the raster and `nullpage` under the switch do.
+    // A `For QUEUE` line of S1-130 `result.md`.
+    "size_small",
+    // Known gap: gs `pdfwrite` takes Flate data with a wrong adler32 and exits 0 (S1-61
+    // `measurements.md`, Flate); the check stops on the checksum error of page 1. A `For QUEUE`
+    // line of S1-130 `result.md`.
+    "flate_badsum",
 ];
 
 /// The default gs mode: the default kinds (S1-95, R1).
@@ -159,7 +175,19 @@ fn pdfwrite_against_api() {
                 continue;
             }
             let (expected, codes) = oracle(&data, *repair);
+            let stops = keys.contains(&"-dPDFSTOPONERROR") && CONTENT_STOP.contains(&name);
             match expected {
+                Ok(_) if stops => {
+                    if ran.code != 1
+                        || file.is_some()
+                        || !ran.err.contains("Error: pdf.malformed: ")
+                    {
+                        fail(format!(
+                            "expected the check's pdf.malformed: {} {}",
+                            ran.code, ran.err
+                        ));
+                    }
+                }
                 Ok(bytes) => {
                     if ran.code != 0 || file.as_deref() != Some(&bytes[..]) {
                         fail(format!(
@@ -191,7 +219,7 @@ fn inkcov(input: &Path) -> Ran {
     run(&["-q", "-sDEVICE=inkcov", "-o", "-", path(input)])
 }
 
-/// Check (b): without keys, `--repair`, STOP by inputs (G15, G16), G17, the header,
+/// Check (b): without keys, `--repair`, STOP by inputs (G15, G16), the header,
 /// `nullpage`, two inputs.
 #[test]
 fn named_cases() {
@@ -203,7 +231,6 @@ fn named_cases() {
         "head_junk_abs",
         "xref_entry19",
         "xref_obj0_n",
-        "size_small",
         "stream_cr",
         "gen_mismatch",
         "gen_entry1_body0",
@@ -255,12 +282,12 @@ fn named_cases() {
         let code = oracle(&case(name), stop()).0.expect_err("STOP: refusal");
         format!("Error: {code}: ")
     };
+    // `size_small` refuses in the check under the switch: `CONTENT_STOP` (S1-130).
     let stop_ok = [
         "ok",
         "head_junk_abs",
         "xref_entry19",
         "xref_obj0_n",
-        "size_small",
         "stream_cr",
         "gen_mismatch",
         "gen_entry1_body0",
@@ -364,19 +391,6 @@ fn named_cases() {
         .unwrap_or_else(|| panic!("no Error: {}", ran.err));
     assert!(error.starts_with("pages."), "{}", ran.err);
     assert_eq!(repair_codes(before), ["pdf.repair_length"], "{}", ran.err);
-
-    // G17: a `Do` has no resource — a content error, the key does not look for it.
-    let noxobj = raw_pdf(&[
-        "<< /Type /Catalog /Pages 2 0 R >>".into(),
-        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".into(),
-        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 72 36] /Resources << >> /Contents 4 0 R >>"
-            .into(),
-        stream("", "/X1 Do"),
-    ]);
-    let noxobj_path = d.join("noxobj.pdf");
-    std::fs::write(&noxobj_path, noxobj).expect("input");
-    let (ran, written) = pdfwrite(&["-dPDFSTOPONERROR"], &noxobj_path, &out);
-    assert!(ran.code == 0 && written.is_some(), "G17: {}", ran.err);
 
     // The header: `%PDF-` begins in the window of 1,024 bytes.
     let head = |junk: usize| {

@@ -13,7 +13,7 @@ use super::devices::Family;
 use super::pages;
 use super::parse::{Input, Switch};
 use super::pdfmark;
-use super::plan::{Plan, Source};
+use super::plan::{InputKeys, Plan, Source};
 use super::switches::{Cond, Kind};
 use crate::CliError;
 
@@ -256,26 +256,10 @@ fn open_input(
             Some(CliError::new(e.code, format!("{label}: {}", e.text))),
         ),
     };
-    // The run first, then the pages gs does not draw: a stored box decides (S1-119 D1, D2).
-    let mut skipped = Vec::new();
-    if let Some((start, fixed)) = gs_reading {
-        let run: Vec<usize> = pages.iter().map(|&page| page as usize).collect();
-        doc.set_run(&run);
-        pages.retain(|&page| match doc.skipped_by_gs(page as usize) {
-            Some(note) => {
-                skipped.push(note);
-                false
-            }
-            None => true,
-        });
-        // The box the device takes, as `raster::page_box` chooses it and the render reads it: a
-        // box that is not drawn is the MediaBox.
-        let page_box = |page: &Page<'_>| {
-            let chosen = boxes::choose(&k.boxes, |kind| boxes::drawn(page, kind));
-            chosen.name.map_or(BoxKind::Media, |_| chosen.kind)
-        };
-        doc.set_page_sizes(start, fixed, !k.no_user_unit, &page_box);
-    }
+    let skipped = match gs_reading {
+        Some(canvas) => gs_selection(&mut doc, k, &mut pages, canvas),
+        None => Vec::new(),
+    };
     let opened = Opened {
         label,
         doc: Some(doc),
@@ -286,6 +270,49 @@ fn open_input(
         definition: None,
     };
     Ok((opened, error))
+}
+
+/// The start size of a page with no `/MediaBox` and whether the canvas is fixed (S1-122), for a
+/// document of the gs reading: every device but `pdfwrite` draws by it, and the `pdfwrite` check
+/// of `-dPDFSTOPONERROR` reads by it (brief S1-130, D3).
+pub(crate) fn canvas(plan: &Plan) -> ([f64; 2], bool) {
+    let fixed = matches!(
+        plan.media,
+        ifpdf_separate::Media::Fixed { .. } | ifpdf_separate::Media::Fit { .. }
+    );
+    (plan.start, fixed)
+}
+
+/// The selection `pages` of a document of the gs reading (S1-102 P2, D3; S1-119 D1, D2; S1-122):
+/// the run of the document, then the pages gs does not draw leave `pages`, their notes returned in
+/// page order, then the page sizes along the run from `canvas` ([`canvas`]). Every device but
+/// `pdfwrite` draws by it; the `pdfwrite` check of `-dPDFSTOPONERROR` reads by it (brief S1-130,
+/// D3).
+pub(crate) fn gs_selection(
+    doc: &mut Document,
+    k: &InputKeys,
+    pages: &mut Vec<u32>,
+    (start, fixed): ([f64; 2], bool),
+) -> Vec<Warning> {
+    // The run first, then the pages gs does not draw: a stored box decides (S1-119 D1, D2).
+    let mut skipped = Vec::new();
+    let run: Vec<usize> = pages.iter().map(|&page| page as usize).collect();
+    doc.set_run(&run);
+    pages.retain(|&page| match doc.skipped_by_gs(page as usize) {
+        Some(note) => {
+            skipped.push(note);
+            false
+        }
+        None => true,
+    });
+    // The box the device takes, as `raster::page_box` chooses it and the render reads it: a box
+    // that is not drawn is the MediaBox.
+    let page_box = |page: &Page<'_>| {
+        let chosen = boxes::choose(&k.boxes, |kind| boxes::drawn(page, kind));
+        chosen.name.map_or(BoxKind::Media, |_| chosen.kind)
+    };
+    doc.set_page_sizes(start, fixed, !k.no_user_unit, &page_box);
+    skipped
 }
 
 /// `-sPageList` numbers past the page count (brief S1-126): under `-dPDFSTOPONERROR` before the
@@ -440,11 +467,7 @@ pub fn run(plan: &Plan, stdin: &mut dyn Read, report: &mut Report) -> Result<(),
         let before = plan.before.get(index).map_or(&[][..], Vec::as_slice);
         // `pdfwrite` converts: it keeps the default reading and opens its pieces itself. The
         // start size, or the canvas, of a page with no `/MediaBox` (S1-122).
-        let fixed = matches!(
-            plan.media,
-            ifpdf_separate::Media::Fixed { .. } | ifpdf_separate::Media::Fit { .. }
-        );
-        let gs_reading = (plan.device.family != Family::Pdfwrite).then_some((plan.start, fixed));
+        let gs_reading = (plan.device.family != Family::Pdfwrite).then(|| canvas(plan));
         match open_input(source, before, gs_reading, stdin) {
             Ok((o, error)) => {
                 // A definition file's `print` and `=` text goes to stdout in command-line

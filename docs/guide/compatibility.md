@@ -219,13 +219,28 @@ what Ghostscript does.
   `/Group`, `/Contents`, `/Annots`, an annotation's `/Rect` and `/AP`, the trailer `/Info`
   and an inherited `/Rotate`, null or undefined where Ghostscript stops on them (ISO
   32000-2, 7.3.10 reads them as null). Without the switch both draw these pages.
+- With `-dPDFSTOPONERROR` before an input, `pdfwrite` checks the pages it writes as the
+  raster devices read them under the switch and refuses the run where Ghostscript
+  `pdfwrite` stops: exit 1 and no file, where Ghostscript writes its file all the same (the
+  pages before the error, or one Letter page), then exits 1 (measures `s1130_pw`,
+  `s1130_pw2`, `s1130_pw125`; the rule is in `codes.md`, "The kinds of `pdf.gs_repair`").
+  An annotation Ghostscript `pdfwrite` keeps stops it only on its own entries, on an `/F`
+  that refers to an undefined object and on a name its appearance misses where the
+  appearance's `/Resources` holds the category entry null; a flattened one
+  (`-dPreserveAnnots=false`) stops it as on the raster devices; with `-dShowAnnots=false`
+  none does. Three kinds of input stop the engine where Ghostscript `pdfwrite` writes and
+  exits 0: an object numbered at or beyond `/Size` is missing (ISO 32000-2, Table 15;
+  Ghostscript reads it), a page content stream whose Flate data has a wrong checksum is an
+  error (Ghostscript takes the data), and a chain of references under `/Contents` or under
+  an XObject entry (the raster devices refuse it too; measure `s1130_pw125`).
 - A `/Resources` entry that is null or refers to an object the file does not define, where
   the engine still finds the name by the standard: a page under an ancestor that holds the
   resources (ISO 32000-2, 7.3.7, 7.3.10, 7.7.3.4), and a form XObject or an annotation
   appearance that takes the page resources (7.3.10, 7.8.3). Ghostscript reads no resources
   there and, with `-dPDFSTOPONERROR`, stops at the lookup (exit 1, no page); the engine draws
-  the name it finds, with `pdf.by_standard`, also under the switch (measure `s1121_stop`,
-  `res_m_anc`, `form_res_m`, `ap_res_m`). On `p95-oc_as_ocgs_m` of that measure Ghostscript
+  the name it finds, with `pdf.by_standard`, also under the switch, and `pdfwrite` writes
+  such a page where Ghostscript `pdfwrite` exits 1 (measures `s1121_stop`, `res_m_anc`,
+  `form_res_m`, `ap_res_m`; `s1130_pw`). On `p95-oc_as_ocgs_m` of that measure Ghostscript
   ends by signal 11 under the switch; the engine exits 0.
 - A reference whose generation differs from that of the object in use, as an item of
   `/Annots`, `/AS`, `/OutputIntents`, `/Contents` or `/Kids`: the object is not defined,

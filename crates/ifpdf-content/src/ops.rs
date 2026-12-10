@@ -679,6 +679,14 @@ fn not_found(category: Category, name: &Name) -> Refusal {
 /// a digit, a sign or a dot (gs reads a number first: `rp_op_num*`), or when the token is a
 /// closing delimiter that reaches the operators (`]`, `>>`, `}`: gs ignores it and keeps the
 /// operands, D1 of S1-112, which only the gs reading does). `{` is D2 of S1-112, in `dispatch`.
+/// S1-130 D4, table rows 2 and 3 (measures `s1130_pw`, `s1130_pw2`): an unknown operator gs
+/// `pdfwrite` never stops on under `-dPDFSTOPONERROR` — one of the six glued tokens measured so
+/// (`s109-rp_op_glued_*`, `rp_op_pre_fill`; any other glued token stops, `rp_op_glued_res`), or a
+/// `}` after a `{` in the run (`d112-pair_ops`; `brace`, [`Run::brace`]).
+fn lenient_token(name: &[u8], brace: bool) -> bool {
+    matches!(name, b"fQ" | b"Qq" | b"ETQ" | b"TjET" | b"Wn" | b"fill") || (name == b"}" && brace)
+}
+
 fn skipped_whole(name: &[u8]) -> bool {
     let Some(first) = name.first() else {
         return false;
@@ -898,6 +906,10 @@ impl<'i, 'd> Run<'i, 'd> {
             } else {
                 self.stop_repair(text, at.from);
             }
+        } else if name == b"'" || (few && self.bx_args) {
+            // S1-130 D4, table rows 5 (`h112-q_*`) and 4 (`d112-rc_bx_args`: the operands a `}`
+            // in `BX`…`EX` dropped, which gs keeps): gs `pdfwrite` never stops on them.
+            self.lenient_repair(text, at.from);
         } else {
             self.repair(text, at.from);
         }
@@ -932,7 +944,15 @@ impl<'i, 'd> Run<'i, 'd> {
     /// stream below holds the name.
     fn missing(&mut self, category: Category, text: String, at: usize) -> Result<(), Error> {
         let (miss, held) = std::mem::take(&mut self.miss);
-        if self.stops_here() && self.miss_stops(category, miss, held)? {
+        // The appearance of a kept annotation (brief S1-130, D1): only a category its own
+        // `/Resources` holds null stops (`n117-ap_cat_n`; undefined does not, `ap_cat_m`).
+        let kept_stop = self.kept()
+            && self.it.gs_stop
+            && self
+                .frame()
+                .is_some_and(|frame| frame.level == Level::Annotation)
+            && miss == Miss::Own(Dangle::Category(Null::Direct));
+        if kept_stop || (self.stops_here() && self.miss_stops(category, miss, held)?) {
             self.repair(format!("{text}{}", ifpdf_model::GS_STOP), at);
         } else {
             self.drawn_repair(text, at);
@@ -988,8 +1008,12 @@ impl<'i, 'd> Run<'i, 'd> {
         let compat = frame.compat > 0;
         let in_path = frame.path.open();
         let in_text = frame.text.is_some();
+        self.bx_args = std::mem::take(&mut self.bx_dropped);
         if !known(name) {
             if compat {
+                if name == b"}" {
+                    self.bx_dropped = !ops.is_empty();
+                }
                 self.content(
                     format!(
                         "unknown operator {} in BX…EX skipped (§7.8.2, class A)",
@@ -1012,6 +1036,8 @@ impl<'i, 'd> Run<'i, 'd> {
                     self.repair(text, at.from);
                 } else if skipped_whole(name) {
                     self.drawn_repair(text, at.from);
+                } else if lenient_token(name, self.brace) {
+                    self.lenient_repair(text, at.from);
                 } else {
                     self.repair(text, at.from);
                 }
@@ -1070,7 +1096,8 @@ impl<'i, 'd> Run<'i, 'd> {
                 || painting(name)
                 || matches!(name, b"cm" | b"W" | b"W*" | b"sh" | b"Do" | b"BT")
             {
-                self.repair(
+                // S1-130 D4, table row 7 (`h112-inner_str`): gs `pdfwrite` never stops on it.
+                self.lenient_repair(
                     format!("{} inside a text object: executed", quoted(name)),
                     at.from,
                 );
@@ -3531,7 +3558,8 @@ impl<'i, 'd> Run<'i, 'd> {
                 .as_ref()
                 .is_some_and(|found| found.stream().is_some() || found.dict().is_none());
             if not_dict {
-                self.repair(
+                // S1-130 D4, table row 8 (`p95-form_oc_n`): gs `pdfwrite` never stops on it.
+                self.lenient_repair(
                     "Do: /OC of the XObject is not a dictionary (§8.11.3.3): gs draws with a message",
                     at.from,
                 );
@@ -4876,7 +4904,13 @@ pub(crate) fn annotation(
     annotation: Annotation,
     index: usize,
 ) -> Result<(), Error> {
-    if !annotation.printed() {
+    // The run of one annotation (brief S1-130, D3) takes it as visible in the reading mode of
+    // its list: under `-dPrinted=false` the plan flattens a shown annotation without `Print`.
+    let drawn = match run.pick {
+        Some(_) => annotation.shown(),
+        None => annotation.printed(),
+    };
+    if !drawn {
         return Ok(());
     }
     let place = annotation.id.unwrap_or_else(|| annotation.value.holder());
@@ -4943,6 +4977,13 @@ pub(crate) fn annotation(
     if let Some(repair) = annotation.repair() {
         note(run, "pdf.gs_repair", repair);
         run.memo.feature(Feature::GsRepair);
+        run.memo.notes.refused(repair);
+        // S1-130 D4, table rows 9 and 10: the absent `/AP /N` and `/AS` never stop `pdfwrite`.
+        if [ifpdf_model::ANNOT_NO_N, ifpdf_model::ANNOT_NO_AS].contains(&repair) {
+            run.memo.notes.lenient(repair);
+        } else {
+            run.memo.notes.strict(repair);
+        }
     }
     let appearance = match annotation.appearance() {
         Appearance::Stream(stream) => stream.clone(),

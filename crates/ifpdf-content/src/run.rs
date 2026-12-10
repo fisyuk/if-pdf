@@ -567,6 +567,9 @@ pub(crate) struct Frame<'d> {
     /// the operand, which gs reports and skips the operator for: the operator's skip note is
     /// drawn. Cleared with `poisoned`.
     pub(crate) gs_skip: bool,
+    /// Every operand that poisoned the frame since the last operator is a hexadecimal string
+    /// with an invalid character the gs reading refuses at once (brief S1-130, D4, table row 6).
+    pub(crate) poisoned_hex: bool,
     /// R3 of S1-109: the note of an operand that was not parsed, held until the next operator
     /// names its kind (`Run::operator`); at most one, only in a page content stream and only
     /// without the gs reading.
@@ -772,6 +775,22 @@ pub(crate) struct Run<'i, 'd> {
     pub(crate) icc: Option<&'i mut dyn FnMut(&ColorSpace) -> bool>,
     /// The page group colour space ([`crate::Outcome::page_cs`]).
     pub(crate) page_cs: Option<Arc<ColorSpace>>,
+    /// The one annotation of the run ([`crate::Interpreter::annotation_inks`]; brief S1-130,
+    /// D3): no page content.
+    pub(crate) pick: Option<usize>,
+    /// The annotation of [`Run::pick`] stays an annotation in the output; `false` — it is
+    /// flattened.
+    pub(crate) kept_form: bool,
+    /// The page annotations of [`Run::pick`], read by the caller ([`Memo::given_annotations`]).
+    pub(crate) given: Option<Arc<Vec<ifpdf_model::Annotation>>>,
+    /// A `}` in `BX`…`EX` dropped operands since the last operator (brief S1-130, D4, table row
+    /// 4: gs keeps them).
+    pub(crate) bx_dropped: bool,
+    /// [`Run::bx_dropped`] as the operator now executing found it.
+    pub(crate) bx_args: bool,
+    /// The work of the page this run shares with its other runs ([`crate::PageWork`]): taken at
+    /// the start, given back at the end.
+    pub(crate) work: Option<&'i mut crate::PageWork<'d>>,
 }
 
 /// The text of `pdf.by_standard` for `/DefaultGray`, `/DefaultRGB`, `/DefaultCMYK` (brief S1-34,
@@ -840,7 +859,73 @@ impl<'i, 'd> Run<'i, 'd> {
             default_applied: Vec::new(),
             icc: None,
             page_cs: None,
+            pick: None,
+            kept_form: false,
+            given: None,
+            bx_dropped: false,
+            bx_args: false,
+            work: None,
         }
+    }
+
+    /// The run of a page that shares `work` with its other runs ([`crate::PageWork`]): the memory
+    /// of the objects read and the work spent go on from the runs before it; the run caches and
+    /// the repeat skip keys go on from those of the same kind (kept, or not). Call it after
+    /// [`Run::with_pick`].
+    pub(crate) fn with_work(mut self, work: &'i mut crate::PageWork<'d>) -> Self {
+        if let Some(mut memo) = work.memo.take() {
+            memo.notes = crate::memo::Notes::new(self.it.options.limits.warnings);
+            memo.features = BTreeSet::new();
+            self.memo = memo;
+        }
+        let kind = work.kind(self.kept());
+        self.cache = std::mem::take(&mut kind.cache);
+        self.done = std::mem::take(&mut kind.done);
+        self.never = std::mem::take(&mut kind.never);
+        self.tiles = work.tiles;
+        self.work = Some(work);
+        self
+    }
+
+    /// Give the shared page work back ([`Run::with_work`]): the notes, features and work stay with
+    /// this run's outcome.
+    fn give_back(&mut self) {
+        let Some(work) = self.work.take() else {
+            return;
+        };
+        let fresh = Memo::new(self.it.doc, self.it.options.limits);
+        let mut memo = std::mem::replace(&mut self.memo, fresh);
+        self.memo.notes = std::mem::replace(
+            &mut memo.notes,
+            crate::memo::Notes::new(self.it.options.limits.warnings),
+        );
+        self.memo.features = std::mem::take(&mut memo.features);
+        self.memo.spent = memo.spent;
+        work.memo = Some(memo);
+        let kind = work.kind(self.kept());
+        kind.cache = std::mem::take(&mut self.cache);
+        kind.done = std::mem::take(&mut self.done);
+        kind.never = std::mem::take(&mut self.never);
+        work.tiles = self.tiles;
+    }
+
+    /// The run of the annotation `index` of `list` alone ([`Run::pick`]), kept if `kept`
+    /// ([`Run::kept_form`]).
+    pub(crate) fn with_pick(
+        mut self,
+        index: usize,
+        list: Arc<Vec<ifpdf_model::Annotation>>,
+        kept: bool,
+    ) -> Self {
+        self.pick = Some(index);
+        self.given = Some(list);
+        self.kept_form = kept;
+        self
+    }
+
+    /// Whether the run is the appearance of a kept annotation ([`Run::kept_form`]).
+    pub(crate) fn kept(&self) -> bool {
+        self.pick.is_some() && self.kept_form
     }
 
     /// The ICCBased check of the census ([`Run::icc`]).
@@ -870,6 +955,7 @@ impl<'i, 'd> Run<'i, 'd> {
     pub(crate) fn execute(mut self) -> (Result<Outcome, Error>, Spent) {
         let result = self.drive();
         self.measure();
+        self.give_back();
         let spent = self.memo.spent;
         match result {
             Ok(()) => (Ok(self.outcome()), spent),
@@ -943,6 +1029,14 @@ impl<'i, 'd> Run<'i, 'd> {
                 .into_iter()
                 .filter(|t| !memo.notes.refused.contains(t))
                 .collect(),
+            refused: memo.notes.refused.clone(),
+            // A text also written by a refusal that is not one of these keeps that refusal.
+            lenient: memo
+                .notes
+                .lenient
+                .into_iter()
+                .filter(|t| !memo.notes.strict.contains(t))
+                .collect(),
             features: memo.features,
             spent: memo.spent,
             default_gs_differs: self.default_gs_differs,
@@ -964,13 +1058,29 @@ impl<'i, 'd> Run<'i, 'd> {
     /// The page frame: the `/Contents` parts as one stream.
     fn start(&mut self) -> Result<(), Error> {
         let page = self.page;
+        // The run of one annotation takes the page object as measured by the page's own run
+        // before it ([`Memo::page_measured`]).
+        if self.given.is_some() {
+            self.memo.page_measured(page)?;
+        }
         self.memo.page(page)?;
         for warning in page.warnings() {
             self.memo.notes.push(warning.clone());
         }
         self.page_context = self.memo.page_context(page)?;
-        let read = page.contents()?;
-        let parts = self.memo.absorb(read);
+        // The run of one annotation takes the list its caller read once per page (diff review
+        // of S1-130 P1, item 1: a read per annotation grew as the square of their number).
+        if let (Some(list), Some(index)) = (self.given.take(), self.pick) {
+            self.memo.given_annotations(list, index)?;
+        }
+        // The run of one annotation reads no page content.
+        let parts = match self.pick {
+            Some(_) => Vec::new(),
+            None => {
+                let read = page.contents()?;
+                self.memo.absorb(read)
+            }
+        };
         let page_id = page.id().unwrap_or(ObjId::new(0, 0));
         let mut decoded = Vec::with_capacity(parts.len());
         // The join of the parts is a copy: repeats of one part in `/Contents` do not spend the
@@ -1236,6 +1346,7 @@ impl<'i, 'd> Run<'i, 'd> {
             dropped: false,
             poisoned: false,
             gs_skip: false,
+            poisoned_hex: false,
             held: None,
             compat: 0,
             mode: new.mode,
@@ -1309,8 +1420,21 @@ impl<'i, 'd> Run<'i, 'd> {
         if code == "pdf.gs_repair" {
             self.memo.feature(Feature::GsRepair);
             self.memo.notes.refused(&text);
+            self.memo.notes.strict(&text);
         }
         self.push_note(code, text, at);
+    }
+
+    /// Class G that gs `pdfwrite` never stops on under `-dPDFSTOPONERROR` (brief S1-130, D4, the
+    /// rows 2 to 8 of its table): [`Run::repair`], the page refuses as before, and the text goes
+    /// to [`Outcome::lenient`](crate::Outcome::lenient), which only the `pdfwrite` check reads.
+    pub(crate) fn lenient_repair(&mut self, text: impl Into<String>, at: usize) {
+        self.flush_held();
+        let text = text.into();
+        self.memo.feature(Feature::GsRepair);
+        self.memo.notes.refused(&text);
+        self.memo.notes.lenient(&text);
+        self.push_note("pdf.gs_repair", text, at);
     }
 
     /// The entry of [`Run::note`] without the census flag.
@@ -1379,14 +1503,30 @@ impl<'i, 'd> Run<'i, 'd> {
         }
     }
 
+    /// [`Run::stop_repair_everywhere`] for the read-on note of a hexadecimal string with an
+    /// invalid character inside an array or a dictionary operand: inside a text object of the
+    /// current frame the stop note gets the never-stops mark of [`Run::lenient_repair`] (brief
+    /// S1-130 P1, D4 table row 6, `h112-tj_in`: gs `pdfwrite` exits 0 there, measure `s1130_pw`;
+    /// the coordinator's ruling in the catch-up with S1-127). The page refuses as before.
+    pub(crate) fn read_on_repair(&mut self, text: impl Into<String>, at: usize) {
+        let in_text = self.frame().is_some_and(|frame| frame.text.is_some());
+        if self.it.gs_stop && in_text {
+            self.lenient_repair(format!("{}{}", text.into(), ifpdf_model::GS_STOP), at);
+        } else {
+            self.stop_repair_everywhere(text, at);
+        }
+    }
+
     /// Whether a kind gs stops on refuses here: the stop variant of the document, no Type 3 glyph
     /// procedure or soft mask group anywhere in the stack (measure `s1121_stop2`: gs does not stop
     /// inside them, nor in a form they call), and not while the top frame reads the rest of a
     /// hexadecimal string with an invalid character ([`Frame::rest`]; measure `s1121_stop`,
     /// `s109-rp_hex_only`: gs does not stop on `<GG> Tj`, whose read-on gives `G` without its
     /// operand).
+    /// The appearance of a kept annotation never stops here (brief S1-130, D1; [`Run::kept`]).
     pub(crate) fn stops_here(&self) -> bool {
         self.it.gs_stop
+            && !self.kept()
             && self.frame().is_none_or(|frame| frame.rest.is_none())
             && !self
                 .frames
@@ -1616,6 +1756,7 @@ impl<'i, 'd> Run<'i, 'd> {
         }
         frame.rest = None;
         frame.poisoned = true;
+        frame.poisoned_hex = false;
         self.repair(format!("operand not parsed: {HEX_CHARACTER}"), at);
         true
     }
@@ -1705,6 +1846,7 @@ impl<'i, 'd> Run<'i, 'd> {
                     self.repair(format!("operand not parsed: {HEX_CHARACTER}"), at);
                     if let Some(frame) = self.frames.last_mut() {
                         frame.poisoned = true;
+                        frame.poisoned_hex = false;
                     }
                     return Ok(());
                 }
@@ -1717,8 +1859,9 @@ impl<'i, 'd> Run<'i, 'd> {
                         self.drawn_repair(EXPONENT, at);
                     } else if warning.code == GS_REPAIR {
                         // D2 of S1-127 (measures `s1127_inner`, `s1127_levels`): drawn in every
-                        // stream kind; gs stops on it under `-dPDFSTOPONERROR`.
-                        self.stop_repair_everywhere(warning.text, at);
+                        // stream kind; gs stops on it under `-dPDFSTOPONERROR`. Inside a text
+                        // object gs `pdfwrite` does not (S1-130 P1, `Run::read_on_repair`).
+                        self.read_on_repair(warning.text, at);
                     } else {
                         self.note(warning.code, warning.text, at);
                     }
@@ -1727,6 +1870,7 @@ impl<'i, 'd> Run<'i, 'd> {
                     self.repair("string cut by a boundary of the /Contents parts", start);
                     if let Some(frame) = self.frames.last_mut() {
                         frame.poisoned = true;
+                        frame.poisoned_hex = false;
                     }
                 }
                 let Some(frame) = self.frames.last_mut() else {
@@ -1813,6 +1957,7 @@ impl<'i, 'd> Run<'i, 'd> {
                     if let Some(frame) = self.frames.last_mut() {
                         frame.pos = end;
                         frame.poisoned = true;
+                        frame.poisoned_hex = false;
                         frame.gs_skip = true;
                     }
                     self.stop_repair_everywhere(
@@ -1853,14 +1998,21 @@ impl<'i, 'd> Run<'i, 'd> {
                         && self
                             .frame()
                             .is_some_and(|frame| !frame.poisoned && frame.held.is_none());
+                    // S1-130 D4, table row 6 (`h112-tj_in`): gs `pdfwrite` never stops on a
+                    // hexadecimal string with an invalid character, nor on the operator skipped
+                    // for it.
+                    let hex_kind = error.message == HEX_CHARACTER;
                     if hold {
                         if let Some(frame) = self.frames.last_mut() {
                             frame.held = Some((text, at));
                         }
+                    } else if hex_kind {
+                        self.lenient_repair(text, at);
                     } else {
                         self.repair(text, at);
                     }
                     if let Some(frame) = self.frames.last_mut() {
+                        frame.poisoned_hex = hex_kind && (!frame.poisoned || frame.poisoned_hex);
                         frame.poisoned = true;
                     }
                 }
@@ -1891,6 +2043,7 @@ impl<'i, 'd> Run<'i, 'd> {
         let heavy = std::mem::replace(&mut frame.heavy, false);
         let poisoned = std::mem::replace(&mut frame.poisoned, false);
         let gs_skip = std::mem::replace(&mut frame.gs_skip, false);
+        let poisoned_hex = std::mem::replace(&mut frame.poisoned_hex, false);
         let held = frame.held.take();
         frame.executed += 1;
         frame.current = first;
@@ -1914,6 +2067,7 @@ impl<'i, 'd> Run<'i, 'd> {
                 // D2 of S1-127: gs skips the operator; any other poisoning of the frame comes
                 // with a refusing note of its own.
                 None if gs_skip => self.drawn_repair(text, from),
+                None if poisoned_hex => self.lenient_repair(text, from),
                 None => self.repair(text, from),
             }
             return Ok(());
@@ -2127,13 +2281,15 @@ impl<'i, 'd> Run<'i, 'd> {
                 self.repair("q without Q at the end of the region stream", end);
             }
         }
-        if page && self.it.options.annotations {
-            // The printed annotations come after the page content, in the same frame.
+        if page && (self.it.options.annotations || self.pick.is_some()) {
+            // The printed annotations come after the page content, in the same frame; the run of
+            // one annotation starts at it.
+            let first = self.pick.unwrap_or(0);
             if let Some(frame) = self.frames.last_mut()
                 && frame.level == Level::Page
                 && !matches!(frame.cont, Some(Cont::Annotations(_)))
             {
-                frame.cont = Some(Cont::Annotations(0));
+                frame.cont = Some(Cont::Annotations(first));
                 frame.path = PathBuild::default();
                 frame.text = None;
                 return Ok(());
@@ -2207,7 +2363,8 @@ impl<'i, 'd> Run<'i, 'd> {
     /// The annotation `next` and the continuation with the next one.
     fn annotation(&mut self, next: usize) -> Result<(), Error> {
         let list = self.memo.annotations(self.page)?;
-        let Some(annotation) = list.get(next) else {
+        let past = self.pick.is_some_and(|index| next != index);
+        let Some(annotation) = list.get(next).filter(|_| !past) else {
             return self.leave();
         };
         if let Some(frame) = self.frames.last_mut() {

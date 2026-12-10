@@ -55,7 +55,7 @@ mod text;
 
 use std::collections::BTreeSet;
 
-use ifpdf_model::{Document, Error, Layers, Name, Page, Read, Warning};
+use ifpdf_model::{Annotation, Document, Error, Layers, Name, Page, Read, Warning};
 
 /// The code of class C 'by the standard, gs differs' (Ilya's decision of 2026-11-29 'the standard
 /// outranks gs'; the code is the coordinator's decision, `docs/tasks/S1-15/review.md`): on
@@ -241,6 +241,16 @@ pub struct Outcome {
     /// A note of [`Outcome::repairs`] whose text is not one of these is a kind that fails the page
     /// without the draft option.
     pub drawn: Vec<String>,
+    /// The base texts of the refused gs repair kinds met on the page (the census flag
+    /// `gs_repair`), without repeats: the notes of [`Outcome::repairs`] that fail the page. A
+    /// `pdf.gs_repair` warning of the model read is not one of them.
+    pub refused: Vec<String>,
+    /// Those of [`Outcome::refused`] that gs `pdfwrite` never stops on under `-dPDFSTOPONERROR`
+    /// (brief S1-130, D4: the rows 2 to 8 of its table and the absent `/AP /N` and `/AS`; the
+    /// read-on note of a hexadecimal string inside an array or a dictionary operand in a text
+    /// object, whose text ends with `GS_STOP`); a text also written by another refused shape is
+    /// left out. Only the `pdfwrite` check reads it.
+    pub lenient: Vec<String>,
     pub features: BTreeSet<Feature>,
     pub spent: Spent,
     /// The paint operations where the space by `/DefaultGray`, `/DefaultRGB`, `/DefaultCMYK` by the
@@ -294,6 +304,50 @@ pub struct Outcome {
 /// accepts, so a converter that refuses a repair inside a text object may let these pass.
 pub fn caller_resources(warning: &Warning) -> bool {
     warning.code == "pdf.gs_repair" && warning.text.contains(ops::search::CALLER)
+}
+
+/// The work of one page shared by several runs of it, as if they were one run (the
+/// `-dPDFSTOPONERROR` check of `pdfwrite`, brief S1-130: the page content, then each annotation
+/// alone): the objects read and measured, the decoded streams and the work spent (`Spent`) go on
+/// from run to run, so the page limits ([`Limits`]) bound all of them together, as they bound the
+/// one run of [`Interpreter::inks`] with its annotations. The run caches and the repeat skip keys
+/// go on between the runs of the same kind: a kept annotation's run refuses less than the others,
+/// so a region it ran is not skipped in them. A new value starts each page.
+#[derive(Default)]
+pub struct PageWork<'d> {
+    pub(crate) memo: Option<memo::Memo<'d>>,
+    pub(crate) tiles: u64,
+    /// The runs of the page content and of the flattened annotations.
+    pub(crate) flattened: RunKind<'d>,
+    /// The runs of the kept annotations ([`run::Run::kept`]).
+    pub(crate) kept: RunKind<'d>,
+}
+
+impl<'d> PageWork<'d> {
+    /// What the runs of the kind of `kept` share.
+    pub(crate) fn kind(&mut self, kept: bool) -> &mut RunKind<'d> {
+        if kept {
+            &mut self.kept
+        } else {
+            &mut self.flattened
+        }
+    }
+}
+
+/// What runs of one kind share ([`PageWork`]).
+#[derive(Default)]
+pub(crate) struct RunKind<'d> {
+    pub(crate) cache: ops::Caches<'d>,
+    pub(crate) done: BTreeSet<ScopeKey>,
+    pub(crate) never: BTreeSet<ScopeKey>,
+}
+
+impl std::fmt::Debug for PageWork<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PageWork")
+            .field("spent", &self.memo.as_ref().map(|memo| memo.spent))
+            .finish_non_exhaustive()
+    }
 }
 
 /// The document interpreter. Page runs are independent; `Send + Sync`.
@@ -435,6 +489,41 @@ impl<'d> Interpreter<'d> {
         run::Run::new(self, page, sink, run::Repeats::Run).execute()
     }
 
+    /// As [`Interpreter::inks`], the first run of a page that shares `work` with its later runs
+    /// ([`Interpreter::annotation_inks`]).
+    pub fn inks_shared(&self, page: &Page<'d>, work: &mut PageWork<'d>) -> Result<Outcome, Error> {
+        let mut sink = NoSink;
+        run::Run::new(self, page, &mut sink, run::Repeats::Inks)
+            .with_work(work)
+            .execute()
+            .0
+    }
+
+    /// The annotation `index` of `list`, the annotations of `page` its caller read once for all of
+    /// them, alone, as [`Interpreter::inks`] runs it after the page content, with no page content
+    /// (brief S1-130, D3: the `pdfwrite` check of `-dPDFSTOPONERROR`). The notes of the list read
+    /// are the caller's; the run holds the picked annotation alone. It is drawn if it is visible in
+    /// the reading mode of the list ([`Annotation::shown`]). `kept`: the annotation stays an
+    /// annotation in the output, and nothing of its appearance refuses as gs stops on it
+    /// ([`ifpdf_model::GS_STOP`]) but a name missing where the appearance's own `/Resources` holds
+    /// its category null (measure `s1130_pw`, `n117-ap_cat_n`). The run goes on with `work`, the
+    /// page's runs before it: one budget for the page ([`PageWork`]).
+    pub fn annotation_inks(
+        &self,
+        page: &Page<'d>,
+        list: &std::sync::Arc<Vec<Annotation>>,
+        index: usize,
+        kept: bool,
+        work: &mut PageWork<'d>,
+    ) -> Result<Outcome, Error> {
+        let mut sink = NoSink;
+        run::Run::new(self, page, &mut sink, run::Repeats::Inks)
+            .with_pick(index, list.clone(), kept)
+            .with_work(work)
+            .execute()
+            .0
+    }
+
     /// As [`Interpreter::inks`], and the run work, also on a refusal.
     pub fn inks_measured(&self, page: &Page<'d>) -> (Result<Outcome, Error>, Spent) {
         let mut sink = NoSink;
@@ -465,5 +554,89 @@ impl<'d> Interpreter<'d> {
         sink: &mut dyn Sink,
     ) -> (Result<Outcome, Error>, Spent) {
         run::Run::new(self, page, sink, run::Repeats::Census).execute()
+    }
+}
+
+#[cfg(test)]
+mod page_work {
+    use super::*;
+    use ifpdf_model::Bytes;
+
+    /// One page with `n` annotations whose appearances are all the form 5 of `k` operators `n`.
+    fn shared(n: usize, k: usize) -> Document {
+        let annots: Vec<String> = (0..n).map(|i| format!("{} 0 R", 6 + i)).collect();
+        let form = "n\n".repeat(k);
+        let mut objects = vec![
+            "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+            format!(
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << >> /Contents 4 0 R /Annots [{}] >>",
+                annots.join(" ")
+            ),
+            "<< /Length 3 >>\nstream\n0 g\nendstream".to_owned(),
+            format!(
+                "<< /Type /XObject /Subtype /Form /BBox [0 0 10 10] /Resources << >> /Length {} >>\nstream\n{form}\nendstream",
+                form.len()
+            ),
+        ];
+        objects.extend((0..n).map(|_| {
+            "<< /Type /Annot /Subtype /Square /F 4 /Rect [0 0 10 10] /AP << /N 5 0 R >> >>"
+                .to_owned()
+        }));
+        let mut out = b"%PDF-1.7\n".to_vec();
+        let mut offsets = Vec::new();
+        for (index, object) in objects.iter().enumerate() {
+            offsets.push(out.len());
+            out.extend_from_slice(format!("{} 0 obj\n{object}\nendobj\n", index + 1).as_bytes());
+        }
+        let xref = out.len();
+        let size = objects.len() + 1;
+        out.extend_from_slice(format!("xref\n0 {size}\n0000000000 65535 f\r\n").as_bytes());
+        for offset in offsets {
+            out.extend_from_slice(format!("{offset:010} 00000 n\r\n").as_bytes());
+        }
+        out.extend_from_slice(
+            format!("trailer\n<</Size {size} /Root 1 0 R>>\nstartxref\n{xref}\n%%EOF\n").as_bytes(),
+        );
+        Document::open(Bytes::from(out), &ifpdf_model::Limits::default()).expect("file")
+    }
+
+    /// The coordinator's ruling before landing of S1-130: the runs of a page that share one
+    /// [`PageWork`] (its content, then each annotation alone) spend one page budget, and refuse
+    /// with the error of the one run of the raster route ([`Interpreter::inks`] with the
+    /// annotations), though each annotation's run alone stays within it.
+    #[test]
+    fn annotation_runs_share_the_page_budget() {
+        let limits = Limits {
+            operators: 100_000,
+            ..Limits::default()
+        };
+        let doc = shared(2_000, 100);
+        let page = doc.page(1).expect("page 1").expect("page 1");
+        let options = |annotations| Options {
+            annotations,
+            limits,
+            ..Options::default()
+        };
+        let raster = Interpreter::new(&doc, options(true)).expect("raster").value;
+        let raster = raster.inks(&page).expect_err("the raster run refuses");
+        let check = Interpreter::new(&doc, options(false)).expect("check").value;
+        let list = std::sync::Arc::new(page.annotations().expect("list").value);
+        let mut work = PageWork::default();
+        check.inks_shared(&page, &mut work).expect("page content");
+        let refused = (0..list.len())
+            .find_map(|index| {
+                check
+                    .annotation_inks(&page, &list, index, false, &mut work)
+                    .err()
+            })
+            .expect("the page's runs refuse together");
+        assert_eq!(
+            (refused.kind, refused.message, refused.object),
+            (raster.kind, raster.message, raster.object)
+        );
+        check
+            .annotation_inks(&page, &list, 0, false, &mut PageWork::default())
+            .expect("one annotation's run alone");
     }
 }

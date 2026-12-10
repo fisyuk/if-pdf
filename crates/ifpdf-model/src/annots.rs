@@ -56,10 +56,41 @@ struct States {
 #[derive(Clone)]
 enum Normal {
     Absent,
-    Empty,
-    Stream(Value, bool),
-    States(Value, bool),
+    /// No appearance: the repair text.
+    Empty(&'static str),
+    /// The stream or the state dictionary, and the repair text where it is not `/N`.
+    Stream(Value, Option<&'static str>),
+    States(Value, Option<&'static str>),
 }
+
+/// The text after `text` that every refusal of the stop variant ends with ([`STOP`]), as a
+/// literal: the repair of an annotation is a `&'static str`.
+macro_rules! stopped {
+    ($text:literal) => {
+        concat!($text, "; gs stops on it under -dPDFSTOPONERROR")
+    };
+}
+
+/// The repair of an annotation with no `/AP /N` (`research/29` §1.4): gs `pdfwrite` under
+/// `-dPDFSTOPONERROR` writes the file where the key is absent (brief S1-130, D4, table row 9).
+pub const NO_N: &str = "no /AP /N: gs prints a message and takes the /R appearance, then /D, if there are none it draws its own";
+const NO_N_STOP: &str = stopped!(
+    "no /AP /N: gs prints a message and takes the /R appearance, then /D, if there are none it draws its own"
+);
+
+/// The repair of an `/AP /N` state dictionary with no `/AS`: gs `pdfwrite` under
+/// `-dPDFSTOPONERROR` writes the file where the key is absent (brief S1-130, D4, table row 10).
+pub const NO_AS: &str =
+    "/AP /N state dictionary without /AS: gs prints a message and draws its own appearance";
+const NO_AS_STOP: &str = stopped!(
+    "/AP /N state dictionary without /AS: gs prints a message and draws its own appearance"
+);
+
+/// The refusal of a shown widget with no `/FT` or `/T` along its `/Parent` chain: gs `pdfwrite`
+/// under `-dPDFSTOPONERROR` writes the file where the chain ends at an absent `/Parent` (brief
+/// S1-130, D4, table row 11).
+pub const WIDGET_NO_FIELD: &str =
+    "widget has no /FT or /T along the /Parent chain: Ghostscript does not draw it";
 
 /// The chosen appearance.
 struct Chosen {
@@ -184,6 +215,7 @@ pub struct Annotation {
     view: View,
     repair: Option<&'static str>,
     pending: Pending,
+    no_field: bool,
 }
 
 impl Annotation {
@@ -232,6 +264,13 @@ impl Annotation {
     /// Not-ready 'R11+' of an annotation visible in the reading mode.
     pub fn pending(&self) -> Pending {
         self.pending
+    }
+
+    /// A shown widget with no `/FT` or `/T` along its `/Parent` chain, read in the kept form
+    /// ([`Page::annotations_kept`]): the list keeps it, with nothing to draw, where the other
+    /// reads refuse with [`WIDGET_NO_FIELD`] (brief S1-130, D4, table row 11).
+    pub fn no_field(&self) -> bool {
+        self.no_field
     }
 
     /// How to flatten the appearance into the page content (§12.5.5) — common to the transfer of a
@@ -371,6 +410,30 @@ impl Page<'_> {
     /// `/Annots`, `null` and a reference to a missing object (§7.3.7, §7.3.10; S1-95 P2, E1) —
     /// empty.
     pub fn annotations_for(&self, purpose: Purpose) -> Result<Read<Vec<Annotation>>, Error> {
+        self.read_annotations(purpose, None)
+    }
+
+    /// [`Page::annotations_for`] in the kept form of the stop variant (brief S1-130, D4): an
+    /// annotation whose `/Subtype` `kept` takes stays an annotation in the output of a converter,
+    /// so its `/F` referring to an undefined object refuses with [`STOP`] (gs `pdfwrite` stops on
+    /// it, measure `s1130_pw`, `p95-annot_f_m`), and its null `/AS` reads as without the variant
+    /// (gs `pdfwrite` writes it, `annot_as_n`). A shown widget with no field stays in the list,
+    /// marked ([`Annotation::no_field`]), where [`Page::annotations_for`] refuses the list with
+    /// [`WIDGET_NO_FIELD`]. Outside the stop variant otherwise the same as
+    /// [`Page::annotations_for`].
+    pub fn annotations_kept(
+        &self,
+        purpose: Purpose,
+        kept: &dyn Fn(&Name) -> bool,
+    ) -> Result<Read<Vec<Annotation>>, Error> {
+        self.read_annotations(purpose, Some(kept))
+    }
+
+    fn read_annotations(
+        &self,
+        purpose: Purpose,
+        kept: Option<&dyn Fn(&Name) -> bool>,
+    ) -> Result<Read<Vec<Annotation>>, Error> {
         let doc = self.document();
         let mut reader = doc.reader();
         let file = reader.file();
@@ -465,13 +528,27 @@ impl Page<'_> {
                 ));
             }
             if let Some(id) = value.id() {
-                let parsed = annotation(&mut reader, &mut memo, value, context, doc.limits.depth)?;
+                let parsed = annotation(
+                    &mut reader,
+                    &mut memo,
+                    value,
+                    context,
+                    kept,
+                    doc.limits.depth,
+                )?;
                 copies.spend(file, place, parsed.subtype.as_bytes().len(), "annotations")?;
                 known.insert(id, annotations.len());
                 annotations.push(parsed);
                 continue;
             }
-            let parsed = annotation(&mut reader, &mut memo, value, context, doc.limits.depth)?;
+            let parsed = annotation(
+                &mut reader,
+                &mut memo,
+                value,
+                context,
+                kept,
+                doc.limits.depth,
+            )?;
             // Each annotation has its own copy of the `/Subtype` name: by a reference to a shared
             // name it would repeat on every item (diff review of S1-11, recheck, item 1).
             copies.spend(file, place, parsed.subtype.as_bytes().len(), "annotations")?;
@@ -487,6 +564,7 @@ fn annotation(
     memo: &mut Memo,
     value: Value,
     context: Context,
+    kept: Option<&dyn Fn(&Name) -> bool>,
     depth: usize,
 ) -> Result<Annotation, Error> {
     let file = reader.file();
@@ -515,9 +593,16 @@ fn annotation(
             }
         },
     };
+    let kept_form = kept.is_some();
+    let kept = kept.is_some_and(|kept| kept(&subtype));
     // `/F`, `/Rect`: null and a reference to a missing object are the absent key (§7.3.7,
     // §7.3.10; S1-95 P2, E2, E3).
     let got = reader.key(&value, b"F")?;
+    // S1-130 D4: in the kept form an undefined `/F` refuses (`annot_f_m`; null does not,
+    // `annot_f_n`).
+    if kept && matches!(got, Got::Missing(_)) && reader.stop_got(&got, true) {
+        return Err(reader.stop_error(&got, place, "/F of the annotation"));
+    }
     let flags = match reader.absent(got, place, "/F of the annotation") {
         Got::Absent | Got::Missing(_) => 0,
         Got::Found(found) => match found.object() {
@@ -568,9 +653,25 @@ fn annotation(
     };
     // An invisible widget without `/FT` or `/T` is skipped silently by Ghostscript.
     if name == b"Widget" && shown && !field(reader, memo, &value, depth)? {
-        return Err(refuse(String::from(
-            "widget has no /FT or /T along the /Parent chain: Ghostscript does not draw it",
-        )));
+        // S1-130 D4, table row 11: the kept form marks the widget alone, so the annotations
+        // beside it are still read ([`Annotation::no_field`]).
+        if !kept_form {
+            return Err(refuse(String::from(WIDGET_NO_FIELD)));
+        }
+        return Ok(Annotation {
+            id: value.id(),
+            subtype,
+            flags,
+            rect,
+            appearance: None,
+            value,
+            printed,
+            shown,
+            view: View::Empty,
+            repair: None,
+            pending: Pending::default(),
+            no_field: true,
+        });
     }
     if shown && !STANDARD.contains(&name) && flags & INVISIBLE != 0 {
         reader.warn(warning(
@@ -596,7 +697,7 @@ fn annotation(
             "annotation: by the standard a 3D annotation without Print is not printed (Table 165, 'If clear, never print the annotation'); gs: 3D is printed even without Print",
         ));
     }
-    let chosen = appearance(reader, memo, &value)?;
+    let chosen = appearance(reader, memo, &value, kept)?;
     let mut view = chosen.view;
     let mut repair = None;
     let mut pending = Pending::default();
@@ -654,6 +755,7 @@ fn annotation(
         view,
         repair,
         pending,
+        no_field: false,
     })
 }
 
@@ -881,6 +983,11 @@ fn chain(
         // Null and a reference to a missing object end the chain as the absent key (§7.3.7,
         // §7.3.10; S1-95 P2, E4).
         let got = reader.key(&current, b"Parent")?;
+        // S1-130 D4, table row 11: under the stop variant a null or undefined `/Parent` ends the
+        // chain with [`STOP`] (`widget_parent_m`; the absent key does not, `widget_parent_a`).
+        if reader.stop_got(&got, true) {
+            return Ok(Err(format!("{WIDGET_NO_FIELD}{STOP}")));
+        }
         let place = Some(current.holder());
         let parent = match reader.absent(got, place, "widget /Parent") {
             Got::Absent | Got::Missing(_) => break,
@@ -913,7 +1020,15 @@ fn chain(
 /// same); no `/AP` — an own appearance; a state dictionary without `/AS` — an own appearance with
 /// the gs repair; `/AS` not in the dictionary — empty. `null` and a reference to a missing object
 /// are the absent key (§7.3.7, §7.3.10; S1-95 P2, E3). Other types — a refusal.
-fn appearance(reader: &mut Reader<'_>, memo: &mut Memo, value: &Value) -> Result<Chosen, Error> {
+/// Under the stop variant (brief S1-130, D4, table rows 9 and 10) a null or undefined `/AP /N`
+/// gives [`NO_N`] with [`STOP`], and so does `/AS` for a state dictionary, but a null one in the
+/// kept form (`kept`); the absent keys keep [`NO_N`] and [`NO_AS`].
+fn appearance(
+    reader: &mut Reader<'_>,
+    memo: &mut Memo,
+    value: &Value,
+    kept: bool,
+) -> Result<Chosen, Error> {
     let file = reader.file();
     let place = Some(value.holder());
     let refuse = |what: &str, got: &Got| {
@@ -944,9 +1059,9 @@ fn appearance(reader: &mut Reader<'_>, memo: &mut Memo, value: &Value) -> Result
             let normal = match reader.absent(got, place, "/AP of the annotation") {
                 Got::Absent => Normal::Absent,
                 Got::Found(ap) if ap.stream().is_none() && ap.dict().is_some() => {
-                    let mut normal = Normal::Empty;
+                    let mut normal = Normal::Empty(NO_N);
+                    let mut fallback = None;
                     for (key, what) in [(b"N", "/AP /N"), (b"R", "/AP /R"), (b"D", "/AP /D")] {
-                        let fallback = key != b"N";
                         // An appearance by reference — once per call (brief S1-32, R1, place 3).
                         let target = ap
                             .dict()
@@ -962,14 +1077,23 @@ fn appearance(reader: &mut Reader<'_>, memo: &mut Memo, value: &Value) -> Result
                                 got
                             }
                         };
+                        if key == b"N" {
+                            let text = if reader.stop_got(&got, true) {
+                                NO_N_STOP
+                            } else {
+                                NO_N
+                            };
+                            normal = Normal::Empty(text);
+                            fallback = Some(text);
+                        }
                         let named = format!("{what} of the annotation");
                         normal = match reader.absent(got, Some(ap.holder()), &named) {
                             Got::Absent => continue,
                             Got::Found(found) if found.stream().is_some() => {
-                                Normal::Stream(found, fallback)
+                                Normal::Stream(found, fallback.filter(|_| key != b"N"))
                             }
                             Got::Found(found) if found.dict().is_some() => {
-                                Normal::States(found, fallback)
+                                Normal::States(found, fallback.filter(|_| key != b"N"))
                             }
                             other => return Err(refuse(what, &other)),
                         };
@@ -985,7 +1109,6 @@ fn appearance(reader: &mut Reader<'_>, memo: &mut Memo, value: &Value) -> Result
             normal
         }
     };
-    const FALLBACK: &str = "no /AP /N: gs prints a message and takes the /R appearance, then /D, if there are none it draws its own";
     let own = |repair| Chosen {
         stream: None,
         view: View::Own,
@@ -994,18 +1117,17 @@ fn appearance(reader: &mut Reader<'_>, memo: &mut Memo, value: &Value) -> Result
     };
     let (normal, fallback) = match normal {
         Normal::Absent => return Ok(own(None)),
-        Normal::Empty => return Ok(own(Some(FALLBACK))),
+        Normal::Empty(text) => return Ok(own(Some(text))),
         Normal::Stream(stream, fallback) => {
             return Ok(Chosen {
                 stream: Some(stream),
                 view: View::Stream,
-                repair: fallback.then_some(FALLBACK),
+                repair: fallback,
                 missing_state: false,
             });
         }
         Normal::States(normal, fallback) => (normal, fallback),
     };
-    let fallback = fallback.then_some(FALLBACK);
     // A state in a shared `/N` dictionary — once per call: an `/AS` by reference is recognized by
     // number before reading (brief S1-32, R1, place 10).
     let states = memo
@@ -1030,12 +1152,10 @@ fn appearance(reader: &mut Reader<'_>, memo: &mut Memo, value: &Value) -> Result
         return Ok(chosen(found.clone()));
     }
     let got = reader.key(value, b"AS")?;
+    let stop = reader.stop_got(&got, true) && !(kept && matches!(got, Got::Found(_)));
     let holder = match reader.absent(got, place, "/AS of the annotation") {
-        Got::Absent => {
-            return Ok(own(fallback.or(Some(
-                "/AP /N state dictionary without /AS: gs prints a message and draws its own appearance",
-            ))));
-        }
+        Got::Absent if stop => return Ok(own(Some(NO_AS_STOP))),
+        Got::Absent => return Ok(own(fallback.or(Some(NO_AS)))),
         Got::Found(state) => state,
         other => return Err(refuse("/AS", &other)),
     };

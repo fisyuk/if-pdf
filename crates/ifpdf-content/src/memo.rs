@@ -77,6 +77,12 @@ pub(crate) struct Notes {
     /// The base texts of the refused gs repair kinds met in the run ([`Notes::refused`]): a drawn
     /// and a refused shape of one kind write the same text, and the refusal keeps it as its kind.
     pub(crate) refused: Vec<String>,
+    /// The base texts of the refused gs repair kinds that gs `pdfwrite` never stops on
+    /// ([`Notes::lenient`]; brief S1-130, D4).
+    pub(crate) lenient: Vec<String>,
+    /// The base texts of the other refused gs repair kinds ([`Notes::strict`]): a text in both
+    /// stops.
+    pub(crate) strict: Vec<String>,
     cap: usize,
     exact: BTreeSet<(&'static str, String, Option<ObjId>, Option<usize>)>,
     /// Code and text → how many there were and where the summary is.
@@ -153,6 +159,21 @@ impl Notes {
     pub(crate) fn refused(&mut self, text: &str) {
         if self.refused.len() < self.cap && !self.refused.iter().any(|t| t == text) {
             self.refused.push(text.to_owned());
+        }
+    }
+
+    /// The base text of a refused gs repair kind gs `pdfwrite` never stops on, as for
+    /// [`Notes::refused`].
+    pub(crate) fn lenient(&mut self, text: &str) {
+        if self.lenient.len() < self.cap && !self.lenient.iter().any(|t| t == text) {
+            self.lenient.push(text.to_owned());
+        }
+    }
+
+    /// The base text of any other refused gs repair kind, as for [`Notes::refused`].
+    pub(crate) fn strict(&mut self, text: &str) {
+        if self.strict.len() < self.cap && !self.strict.iter().any(|t| t == text) {
+            self.strict.push(text.to_owned());
         }
     }
 
@@ -407,6 +428,28 @@ impl<'d> Memo<'d> {
         self.objects += crate::read::parsed_bytes(&parsed) + ENTRY;
         self.parsed.insert(id, parsed.clone());
         Ok(Some(parsed))
+    }
+
+    /// The indirect page object of the run of one annotation (brief S1-130, D3): its elements are
+    /// charged as at [`Memo::touch`], its bytes not, as the page's own run measured them before;
+    /// that measure, a walk of `/Annots` too, made the check of a page grow as the square of its
+    /// annotations (diff review of S1-130 P1, item 1).
+    pub(crate) fn page_measured(&mut self, page: &Page<'d>) -> Result<(), Error> {
+        let Some(id) = page.id() else {
+            return Ok(());
+        };
+        if self.parsed.contains_key(&id) {
+            return Ok(());
+        }
+        let Some(parsed) = self.doc.get(id)? else {
+            return Ok(());
+        };
+        self.charge(parsed.items, Some(id))?;
+        for warning in &parsed.warnings {
+            self.notes.push(warning.clone());
+        }
+        self.parsed.insert(id, parsed);
+        Ok(())
     }
 
     /// Touch a value: an indirect object as a whole, a direct one by the holder rule
@@ -826,6 +869,32 @@ impl<'d> Memo<'d> {
             return Ok(found.clone());
         }
         let read = page.annotations()?;
+        self.keep_annotations(read)
+    }
+
+    /// The list of [`Memo::annotations`] read by the caller of the run of its annotation `index`
+    /// alone (brief S1-130, D3): every later call of the run takes it; only that annotation is
+    /// held, the notes of the read are the caller's.
+    pub(crate) fn given_annotations(
+        &mut self,
+        list: Arc<Vec<Annotation>>,
+        index: usize,
+    ) -> Result<(), Error> {
+        if let Some(annotation) = list.get(index) {
+            self.hold(&annotation.value)?;
+            if let Some(appearance) = &annotation.appearance {
+                self.hold(appearance)?;
+            }
+        }
+        self.annotations = Some(list);
+        Ok(())
+    }
+
+    /// The read list held and kept for the run.
+    fn keep_annotations(
+        &mut self,
+        read: ifpdf_model::Read<Vec<Annotation>>,
+    ) -> Result<Arc<Vec<Annotation>>, Error> {
         let list = self.absorb(read);
         for annotation in &list {
             self.hold(&annotation.value)?;

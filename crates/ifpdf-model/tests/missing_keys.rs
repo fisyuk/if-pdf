@@ -1808,6 +1808,9 @@ fn stop_variant_of_the_gs_reading() {
 /// of `/Contents` and `/Info`, an absent `/AP` and the page's own undefined `/Rotate` do not stop.
 /// Catches a key left unread by the stop variant, a free entry refused, and the inherited
 /// `/Rotate` stop applied to the page's own key: seven read sites, each a different function.
+/// T2 of S1-130 (D4, table rows 10 and 11): an undefined `/AS` and an undefined widget `/Parent`
+/// give their texts with the tail (gs `pdfwrite` stops, `annot_as_m`, `widget_parent_m`), the
+/// absent keys keep their texts (it does not, `annot_as_a`, `widget_parent_a`).
 #[test]
 fn stop_variant_refuses_the_keys_gs_stops_on() {
     type Read = fn(&Document) -> Result<(), String>;
@@ -1821,7 +1824,35 @@ fn stop_variant_refuses_the_keys_gs_stops_on() {
     let group: Read = |doc| first(doc).group().map(|_| ()).map_err(|e| e.message);
     let annots: Read = |doc| first(doc).annotations().map(|_| ()).map_err(|e| e.message);
     let opened: Read = |_| Ok(());
+    // The repair note of the annotation as the refusal it is under the stop variant.
+    let state: Read = |doc| {
+        let read = first(doc).annotations().map_err(|e| e.message)?;
+        match read
+            .value
+            .first()
+            .and_then(|annotation| annotation.repair())
+        {
+            Some(text) if text == ifpdf_model::ANNOT_NO_AS => Ok(()),
+            Some(text) => Err(text.to_owned()),
+            None => Err(String::from("no repair")),
+        }
+    };
+    // The absent chain refuses in every reading: here it is the text kept.
+    let widget: Read = |doc| match first(doc).annotations() {
+        Err(e) if e.message == ifpdf_model::WIDGET_NO_FIELD => Ok(()),
+        other => other.map(|_| ()).map_err(|e| e.message),
+    };
     let square = |keys: &str| annotated(&format!("/Subtype /Square /F 4 {keys}"));
+    let states = |keys: &str| {
+        square(&format!(
+            "/Rect [0 0 10 10] /AP << /N << /On 6 0 R >> >> {keys}"
+        ))
+    };
+    let field = |keys: &str| {
+        annotated(&format!(
+            "/Subtype /Widget /F 4 /Rect [0 0 10 10] /AP << /N 6 0 R >> {keys}"
+        ))
+    };
     let info = |value: &str| {
         let list = objects(&[
             (1, "<< /Type /Catalog /Pages 2 0 R >>"),
@@ -1865,6 +1896,10 @@ fn stop_variant_refuses_the_keys_gs_stops_on() {
             true,
         ),
         ("annot_ap_a", square("/Rect [0 0 10 10]"), annots, false),
+        ("annot_as_m", states("/AS 9 0 R"), state, true),
+        ("annot_as_a", states(""), state, false),
+        ("widget_parent_m", field("/Parent 9 0 R"), widget, true),
+        ("widget_parent_a", field(""), widget, false),
         (
             "rot_anc_m",
             deep("", "/Rotate 9 0 R", "/Resources << >>"),
