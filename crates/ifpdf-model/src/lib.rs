@@ -65,6 +65,10 @@ pub use edit::{Batch, EditOptions, Edited, PageEdit, PageSpec, Removed};
 pub use intents::OutputIntent;
 pub use layers::Layers;
 pub use page::{BoxKind, Corners, GsBox, Page, Rect};
+/// The tail of a refusal of the stop variant of the gs reading
+/// ([`Document::open_gs_reading_stop`]): the model's and the content interpreter's (brief S1-121,
+/// D5).
+pub use read::STOP as GS_STOP;
 pub use resources::{Category, ResourceCategory, Resources};
 pub use transfer::steps as transfer_steps;
 pub use transfer::{Form, FormBoxes, FormGroup, FormOptions, Moved, Report, Stamp, Transfer};

@@ -10,7 +10,7 @@ use ifpdf_cos::{
 };
 
 use crate::edit::Watch;
-use crate::read::{ABSENT, Got, Reader, kind_of, malformed, number, warning};
+use crate::read::{ABSENT, Got, Reader, STOP, kind_of, malformed, number, warning};
 use crate::tree::{self, Tree};
 use crate::value::{Value, empty};
 
@@ -152,8 +152,9 @@ impl Document {
     }
 
     /// The document is opened with the stop variant of the gs reading
-    /// ([`Document::open_gs_reading_stop`]).
-    pub(crate) fn gs_stop(&self) -> bool {
+    /// ([`Document::open_gs_reading_stop`]). The content interpreter reads it too: a content kind
+    /// Ghostscript stops on under `-dPDFSTOPONERROR` refuses there (brief S1-121, D5).
+    pub fn gs_stop(&self) -> bool {
         self.gs_stop
     }
 
@@ -564,6 +565,10 @@ fn info(reader: &mut Reader<'_>) -> Result<Option<Value>, Error> {
     };
     let raw = file.trailer().get(b"Info");
     let id = match raw {
+        // S1-121 D6: under the stop variant a null `/Info` refuses (`info_n`).
+        Some(Object::Null) if reader.gs_stop => {
+            return Err(refuse(None, format!("trailer /Info is null{STOP}")));
+        }
         None | Some(Object::Null) => return Ok(None),
         Some(Object::Ref(id)) => *id,
         Some(Object::Dict(_)) => {
@@ -583,6 +588,17 @@ fn info(reader: &mut Reader<'_>) -> Result<Option<Value>, Error> {
         }
     };
     let Some(parsed) = reader.get(id)? else {
+        // S1-121 D6: a free entry does not stop (`info_m`); a number with no cross-reference
+        // entry is not measured and stops as the other keys.
+        if reader.stop_got(&Got::Missing(id), false) {
+            return Err(refuse(
+                None,
+                format!(
+                    "trailer /Info refers to a missing object {}{STOP}",
+                    number(id)
+                ),
+            ));
+        }
         reader.missing(None, "trailer /Info", id, ABSENT);
         return Ok(None);
     };

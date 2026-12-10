@@ -376,7 +376,10 @@ impl Page<'_> {
         let file = reader.file();
         let place = Some(self.value().holder());
         let mut annotations = Vec::new();
-        let Some(array) = reader.present(self.value(), b"Annots", place, "/Annots")? else {
+        // S1-121 D6: under the stop variant null and undefined refuse (`annots_m`, `annots_n`).
+        let Some(array) =
+            reader.present_or_stop(self.value(), b"Annots", place, "/Annots", true)?
+        else {
             return Ok(reader.finish(annotations));
         };
         let len = match array.object() {
@@ -528,6 +531,10 @@ fn annotation(
         },
     };
     let got = reader.key(&value, b"Rect")?;
+    // S1-121 D6: under the stop variant null and undefined refuse (`annot_rect_m`, `_n`).
+    if reader.stop_got(&got, true) {
+        return Err(reader.stop_error(&got, place, "/Rect of the annotation"));
+    }
     let rect = match reader.absent(got, place, "/Rect of the annotation") {
         Got::Absent | Got::Missing(_) => {
             reader.warn(warning(
@@ -929,6 +936,11 @@ fn appearance(reader: &mut Reader<'_>, memo: &mut Memo, value: &Value) -> Result
         Some(normal) => normal,
         None => {
             let got = reader.key(value, b"AP")?;
+            // S1-121 D6: under the stop variant null and undefined refuse (`annot_ap_m`, `_n`);
+            // an absent `/AP` does not (`annot_ap_a`).
+            if reader.stop_got(&got, true) {
+                return Err(reader.stop_error(&got, place, "/AP of the annotation"));
+            }
             let normal = match reader.absent(got, place, "/AP of the annotation") {
                 Got::Absent => Normal::Absent,
                 Got::Found(ap) if ap.stream().is_none() && ap.dict().is_some() => {

@@ -36,8 +36,9 @@ const BY_STANDARD: &str = "pdf.by_standard";
 /// (S1-102 P3, D5).
 pub(crate) const BEYOND_GS: &str = "pdf.beyond_gs";
 
-/// The tail of a refusal of a null item under the stop variant of the gs reading (S1-119 D4).
-pub(crate) const STOP: &str = "; gs stops on it under -dPDFSTOPONERROR";
+/// The tail of a refusal of a null item under the stop variant of the gs reading (S1-119 D4), and
+/// of every refusal of that variant (S1-121 D5, D6); exported as [`crate::GS_STOP`].
+pub const STOP: &str = "; gs stops on it under -dPDFSTOPONERROR";
 
 /// A null item of an array (S1-102 P2, D1): a direct `null` or a reference to an undefined
 /// object, null by §7.3.10.
@@ -536,6 +537,54 @@ impl<'d> Reader<'d> {
                 item,
                 NullItem::Direct | NullItem::Lost(_) | NullItem::Unlisted(_)
             )
+    }
+
+    /// Whether the key read as `got` refuses under the stop variant of the gs reading (brief
+    /// S1-121, D6; measures `s1121_stop`, `p95`, `n117`, and `s1119_tree`): gs exits 1 and writes
+    /// no page on a direct `null`, a reference to a null object or to a number with no
+    /// cross-reference entry, and, if `free`, on a reference to a free entry or a lost member of
+    /// an object stream. A number in use with another generation is not measured and does not
+    /// stop, as for the items (S1-119 D4). The caller refuses with [`Reader::stop_error`].
+    pub(crate) fn stop_got(&self, got: &Got, free: bool) -> bool {
+        self.gs_stop
+            && match got {
+                Got::Found(found) => matches!(found.object(), Some(Object::Null)),
+                Got::Missing(target) => match self.shape(*target) {
+                    NullItem::Lost(_) => free,
+                    NullItem::Unlisted(_) => true,
+                    NullItem::Direct | NullItem::Generation(_) => false,
+                },
+                Got::Absent => false,
+            }
+    }
+
+    /// The refusal of [`Reader::stop_got`] in `object`: `what` names the key, [`STOP`] ends the
+    /// text.
+    pub(crate) fn stop_error(&self, got: &Got, object: Option<ObjId>, what: &str) -> Error {
+        let detail = match got {
+            Got::Missing(target) => format!("refers to a missing object {}", number(*target)),
+            _ => String::from("is null"),
+        };
+        malformed(self.file, object, format!("{what} {detail}{STOP}"))
+    }
+
+    /// [`Reader::present`] that refuses first by [`Reader::stop_got`] (brief S1-121, D6).
+    pub(crate) fn present_or_stop(
+        &mut self,
+        base: &Value,
+        key: &[u8],
+        object: Option<ObjId>,
+        what: &str,
+        free: bool,
+    ) -> Result<Option<Value>, Error> {
+        let got = self.key(base, key)?;
+        if self.stop_got(&got, free) {
+            return Err(self.stop_error(&got, object, what));
+        }
+        Ok(match self.absent(got, object, what) {
+            Got::Found(found) => Some(found),
+            _ => None,
+        })
     }
 
     /// The shape of a reference to the undefined object `target`.

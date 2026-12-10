@@ -736,6 +736,9 @@ pub(crate) struct Run<'i, 'd> {
     /// The D2 notes of brief S1-117 already said on the page, by text: a form XObject's (an
     /// annotation appearance and a soft mask group included) and a Type 3 font's.
     pub(crate) void_said: [bool; 2],
+    /// The shape of the entry that made the last name search miss and whether a stream below
+    /// holds the name, read by `Run::missing` (brief S1-121, D5).
+    pub(crate) miss: (crate::ops::search::Miss, bool),
     /// An empty operand buffer with the capacity from the previous operator: the frame's operand
     /// stack is not allocated anew for every operator (brief S1-37, R8). It is not in the memory
     /// estimate, as before: that counts the operands, not the capacity.
@@ -822,6 +825,7 @@ impl<'i, 'd> Run<'i, 'd> {
             below_state: 0,
             said: crate::text::Clauses::default(),
             void_said: [false; 2],
+            miss: Default::default(),
             spare: Vec::new(),
             default_gs_differs: 0,
             pattern_nested: 0,
@@ -1343,22 +1347,37 @@ impl<'i, 'd> Run<'i, 'd> {
         self.push_note("pdf.gs_repair", text, at);
     }
 
+    /// A drawn gs repair kind that gs stops on under `-dPDFSTOPONERROR` (brief S1-121, D5; measures
+    /// `s1121_stop`, `s1121_stop2`): [`Run::drawn_repair`], but with the stop variant of the
+    /// document ([`Run::stops_here`]) the note refuses, with [`ifpdf_model::GS_STOP`] after the
+    /// text. [`Run::drawn_repair`] is the class gs never stops on.
+    pub(crate) fn stop_repair(&mut self, text: impl Into<String>, at: usize) {
+        if self.stops_here() {
+            self.repair(format!("{}{}", text.into(), ifpdf_model::GS_STOP), at);
+        } else {
+            self.drawn_repair(text, at);
+        }
+    }
+
+    /// Whether a kind gs stops on refuses here: the stop variant of the document, no Type 3 glyph
+    /// procedure or soft mask group anywhere in the stack (measure `s1121_stop2`: gs does not stop
+    /// inside them, nor in a form they call), and not while the top frame reads the rest of a
+    /// hexadecimal string with an invalid character ([`Frame::rest`]; measure `s1121_stop`,
+    /// `s109-rp_hex_only`: gs does not stop on `<GG> Tj`, whose read-on gives `G` without its
+    /// operand).
+    pub(crate) fn stops_here(&self) -> bool {
+        self.it.gs_stop
+            && self.frame().is_none_or(|frame| frame.rest.is_none())
+            && !self
+                .frames
+                .iter()
+                .any(|frame| matches!(frame.level, Level::Glyph | Level::Mask))
+    }
+
     /// Whether the top frame is a content stream of the page (`/Contents`), not a form XObject, a
     /// pattern, a Type 3 glyph procedure, a soft mask group or an annotation appearance.
     pub(crate) fn page_level(&self) -> bool {
         self.frame().is_some_and(|frame| frame.level == Level::Page)
-    }
-
-    /// The kinds R1–R5 of S1-109 (DECISIONS 2026-12-09, "gs repairs, general rule"; measures
-    /// `s1109_kinds`, `s1109_shapes`, `rp_*`): [`Run::drawn_repair`] in a content stream of the
-    /// page, where gs draws as the engine does; inside any other stream the kind is not measured
-    /// and stays [`Run::repair`].
-    pub(crate) fn page_repair(&mut self, text: impl Into<String>, at: usize) {
-        if self.page_level() {
-            self.drawn_repair(text, at);
-        } else {
-            self.repair(text, at);
-        }
     }
 
     /// The held note of the top frame raised as refusing, in its place before any later note.
@@ -1537,19 +1556,25 @@ impl<'i, 'd> Run<'i, 'd> {
     /// operands before it, the place of the first one, the poisoned state and the operator count
     /// stay.
     fn closer(&mut self, token: &[u8], from: usize, to: usize) {
+        let mut in_text = false;
         if let Some(frame) = self.frames.last_mut() {
             frame.pos = to;
             if token == b"}" {
                 frame.borrowed = true;
             }
+            in_text = frame.text.is_some();
         }
-        self.drawn_repair(
-            format!(
-                "closing delimiter {} without an opening one: ignored, as gs does",
-                quoted(token)
-            ),
-            from,
+        let text = format!(
+            "closing delimiter {} without an opening one: ignored, as gs does",
+            quoted(token)
         );
+        // S1-121 D5 (measure `s1121_stop`, `d112`): gs stops on `]`, `>>`, `)`, `>` outside a
+        // text object, not on `}` nor inside one.
+        if token == b"}" || in_text {
+            self.drawn_repair(text, from);
+        } else {
+            self.stop_repair(text, from);
+        }
     }
 
     /// D3 of S1-112, the limit of the reading: while the run reads the rest of a hexadecimal

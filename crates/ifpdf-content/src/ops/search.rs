@@ -12,7 +12,7 @@ use ifpdf_model::{Category, Error, ErrorKind, Name, Value, Warning};
 
 use super::{Found, bound, cuts};
 use crate::events::Lookup;
-use crate::memo::Place;
+use crate::memo::{Dangle, Null, Place};
 use crate::run::{Frame, Level, Run, quoted};
 
 /// The mark of the two K15 notes (brief S1-102, D3): a name taken from the resources of the calling
@@ -39,6 +39,23 @@ pub(crate) const VOID_BY_STANDARD: [&str; 2] = [
 pub(crate) enum Dangling {
     Stops,
     Passes,
+}
+
+/// The shape of the entry that made a name search miss (brief S1-121, D5), kept for
+/// `Run::missing` by [`Run::resolve`] under the stop variant of the document: gs stops on a miss
+/// by it (measures `s1121_stop`, `n117`, `p95`; `s1121_stop2`).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum Miss {
+    /// No entry defines the name: the resources or the category absent, or the category a
+    /// dictionary without it.
+    #[default]
+    Plain,
+    /// The own `/Resources` of the top frame reads as null ([`crate::run::Frame::void`]).
+    Resources(Null),
+    /// A dangling entry of the own dictionary of the top frame.
+    Own(Dangle),
+    /// A dangling entry of the dictionary of a calling form.
+    Caller,
 }
 
 /// Whether `context`, searched for `frame`, is a resource dictionary of its own for the D3 stop
@@ -149,7 +166,7 @@ impl Run<'_, '_> {
         {
             return Ok(Some(place));
         }
-        if void.is_some() || (own && self.stops(dangling, first, category, name)?) {
+        if void.is_some() || (own && self.stops(dangling, first, category, name)?.is_some()) {
             return Ok(None);
         }
         let mut seen = BTreeSet::from([first]);
@@ -203,15 +220,61 @@ impl Run<'_, '_> {
     }
 
     /// The D3 stop (brief S1-117): a lookup that stops at a dangling entry missed `name` in the
-    /// context, and its dictionary holds a dangling entry for it.
+    /// context, and its dictionary holds a dangling entry for it: its shape.
     fn stops(
         &mut self,
         dangling: Dangling,
         context: usize,
         category: Category,
         name: &Name,
-    ) -> Result<bool, Error> {
-        Ok(dangling == Dangling::Stops && self.memo.dangling(context, category, name)?)
+    ) -> Result<Option<Dangle>, Error> {
+        if dangling != Dangling::Stops {
+            return Ok(None);
+        }
+        self.memo.dangling(context, category, name)
+    }
+
+    /// The shape of a miss for `Run::missing` (brief S1-121, D5), read only under the stop variant
+    /// of the document: an undefined item and a calling form's dangling entry with the probe of
+    /// [`Run::held_below`].
+    fn note_miss(&mut self, miss: Miss, category: Category, name: &Name) -> Result<(), Error> {
+        if !self.it.gs_stop {
+            return Ok(());
+        }
+        let held = match miss {
+            Miss::Own(Dangle::Item(Null::Undefined)) | Miss::Caller => {
+                self.held_below(category, name)?
+            }
+            _ => false,
+        };
+        self.miss = (miss, held);
+        Ok(())
+    }
+
+    /// Whether a stream below the top frame or the page holds `name`, past any dangling entry
+    /// (brief S1-121, D5; measures `s1121_stop2`, `form_item_m_x`, and `s1121_stop`,
+    /// `form_item_m`, `form2_item_mid`, `form2_cat_mid`): gs stops on a miss at an undefined item
+    /// or at a calling form's dangling entry only when none does. Each step is an operator, as in
+    /// the search.
+    fn held_below(&mut self, category: Category, name: &Name) -> Result<bool, Error> {
+        let top = self.frames.len().saturating_sub(1);
+        let mut contexts: Vec<usize> = self.frames.iter().take(top).map(|f| f.context).collect();
+        contexts.push(self.page_context);
+        let mut seen = BTreeSet::new();
+        for context in contexts {
+            if !seen.insert(context) {
+                continue;
+            }
+            self.walk()?;
+            if self
+                .memo
+                .lookup(Probe(()), context, category, name)?
+                .is_some()
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// The search [`Run::resolve`]: the found value and the frame number of the find (the page step
@@ -222,11 +285,13 @@ impl Run<'_, '_> {
         name: &Name,
         dangling: Dangling,
     ) -> Result<(Option<Found>, usize), Error> {
+        self.miss = Default::default();
         let top = self.frames.len().saturating_sub(1);
         let Some(frame) = self.frame() else {
             return Ok((None, 0));
         };
         let context = frame.context;
+        let object = frame.object;
         let inherited = frame.inherited;
         let level = frame.level;
         let at = frame.current;
@@ -251,7 +316,22 @@ impl Run<'_, '_> {
             }
             return Ok((Some((found, place, context)), top));
         }
-        if void.is_some() || (own && self.stops(dangling, context, category, name)?) {
+        if void.is_some() {
+            if self.it.gs_stop {
+                let shape = match object {
+                    Some(id) => self.memo.resources_null(id)?,
+                    None => None,
+                };
+                self.note_miss(
+                    Miss::Resources(shape.unwrap_or(Null::Other)),
+                    category,
+                    name,
+                )?;
+            }
+            return Ok((None, 0));
+        }
+        if own && let Some(dangle) = self.stops(dangling, context, category, name)? {
+            self.note_miss(Miss::Own(dangle), category, name)?;
             return Ok((None, 0));
         }
         let missing = || {
@@ -335,7 +415,11 @@ impl Run<'_, '_> {
                 {
                     return Ok(Some(((found, place, context), cut, index)));
                 }
-                if !bound(level) && own && self.stops(dangling, context, category, name)? {
+                if !bound(level) && own && self.stops(dangling, context, category, name)?.is_some()
+                {
+                    if !gs {
+                        self.note_miss(Miss::Caller, category, name)?;
+                    }
                     return Ok(None);
                 }
             }

@@ -522,7 +522,11 @@ impl<'a> Page<'a> {
         let file = reader.file();
         let place = self.place();
         let mut streams = Vec::new();
-        let Some(found) = reader.present(&self.value, b"Contents", place, "/Contents")? else {
+        // S1-121 D6: under the stop variant null and a number past /Size refuse (`contents_n`,
+        // `contents_beyond`), a free entry does not (`contents_m`).
+        let Some(found) =
+            reader.present_or_stop(&self.value, b"Contents", place, "/Contents", false)?
+        else {
             return Ok(reader.finish(streams));
         };
         if found.stream().is_some() {
@@ -620,24 +624,27 @@ impl<'a> Page<'a> {
     pub fn group(&self) -> Result<Read<Option<Value>>, Error> {
         let mut reader = self.doc.reader();
         let file = reader.file();
-        let group = match reader.present(&self.value, b"Group", self.place(), "/Group")? {
-            None => None,
-            Some(found)
-                if found.stream().is_none() && matches!(found.object(), Some(Object::Dict(_))) =>
-            {
+        // S1-121 D6: under the stop variant null and undefined refuse (`group_m`, `group_n`).
+        let group =
+            match reader.present_or_stop(&self.value, b"Group", self.place(), "/Group", true)? {
+                None => None,
                 Some(found)
-            }
-            Some(found) => {
-                return Err(malformed(
-                    file,
-                    self.place(),
-                    format!(
-                        "page /Group is not a dictionary: {}",
-                        kind_of(found.object())
-                    ),
-                ));
-            }
-        };
+                    if found.stream().is_none()
+                        && matches!(found.object(), Some(Object::Dict(_))) =>
+                {
+                    Some(found)
+                }
+                Some(found) => {
+                    return Err(malformed(
+                        file,
+                        self.place(),
+                        format!(
+                            "page /Group is not a dictionary: {}",
+                            kind_of(found.object())
+                        ),
+                    ));
+                }
+            };
         Ok(reader.finish(group))
     }
 }
@@ -922,6 +929,21 @@ impl<'d> Attributes<'_, 'd> {
     /// and not 0 — `pdf.by_standard`: gs rotates by 0 there.
     fn rotate(&mut self) -> Result<u16, Error> {
         let (record, passed) = self.taken(ROTATE, "/Rotate");
+        // S1-121 D6 (measure `s1121_stop`, `n117-rot_anc_m`): under the stop variant a page without
+        // its own `/Rotate` that passes an ancestor's null or undefined one refuses; the page's own
+        // passed entry does not stop (`rot_m`, `rot_n`, `rot_n_anc`; `p95-rotate_m_anc`).
+        if self.reader.gs_stop
+            && passed.any()
+            && matches!(self.page.attrs.get(ROTATE), Some(Raw::Absent))
+        {
+            return Err(malformed(
+                &self.doc.store,
+                Some(self.page.holder),
+                format!(
+                    "/Rotate inherited from an ancestor whose entry is null or refers to a missing object{STOP}"
+                ),
+            ));
+        }
         let Some(record) = record else {
             return Ok(0);
         };

@@ -196,6 +196,53 @@ fn refusal_names_the_refusing_kind_only() {
     );
 }
 
+/// T2 of S1-121 (D3): an image XObject in a three-member `/Indexed` space keeps refusing with
+/// the text a four-member one with an undefined lookup also has (not measured; ISO 32000-2
+/// §7.3.10 reads a missing array member as nothing). Catches an image `Do` that compares the text
+/// without the array length.
+#[test]
+fn three_member_indexed_image_refuses() {
+    let pdf = page(
+        "q 40 0 0 40 30 50 cm /Im1 Do Q",
+        "/XObject << /Im1 5 0 R >>",
+        vec![stream(
+            "/Type /XObject /Subtype /Image /Width 1 /Height 1 /BitsPerComponent 8 /ColorSpace \
+             [/Indexed /DeviceRGB 1]",
+            b"\x01",
+        )],
+    );
+    match run(&pdf, false) {
+        Err(Error::NotReady(missing)) => {
+            let ilya = missing.iter().find(|m| m.task == "Ilya").expect("Ilya");
+            assert_eq!(
+                ilya.kinds,
+                ["Do: image: Indexed has no table"],
+                "{missing:?}"
+            );
+        }
+        other => panic!("expected render.not_ready: {:?}", other.map(|r| r.repairs)),
+    }
+}
+
+/// T2 of S1-121 (D3, diff review): `cs` of a Pattern space whose base is an `/Indexed` without a
+/// table keeps refusing with the text the space's parse gives (a nested shape, not measured).
+/// Catches a `cs` site that draws on the text alone, whatever space it comes from.
+#[test]
+fn nested_indexed_without_table_refuses() {
+    let pdf = page(
+        "/CS0 cs 0 sc 10 10 30 30 re f",
+        "/ColorSpace << /CS0 [/Pattern [/Indexed /DeviceRGB 1]] >>",
+        Vec::new(),
+    );
+    match run(&pdf, false) {
+        Err(Error::NotReady(missing)) => {
+            let ilya = missing.iter().find(|m| m.task == "Ilya").expect("Ilya");
+            assert_eq!(ilya.kinds, ["cs: Indexed has no table"], "{missing:?}");
+        }
+        other => panic!("expected render.not_ready: {:?}", other.map(|r| r.repairs)),
+    }
+}
+
 /// T4. The five drawn kinds, one case each (`cs_number`, `form_loop`, `annot_zero_w`, `dct_png`,
 /// `xxx_image` of `s196_repair_kinds`): without the draft the page is drawn, the probes are those
 /// of gs there, and `repairs` names the kind. Catches a site that still refuses (each kind is its
@@ -713,6 +760,58 @@ fn twin_rows() -> Vec<(&'static str, Pdf, Pdf, Vec<String>)> {
                 .into(),
             "closing delimiter > without an opening one: ignored, as gs does".into(),
         ],
+    ));
+    // T2 of S1-121 (measure `s1121_kinds`): an image XObject without `/ColorSpace` (`e5_absent`,
+    // D2) and with a four-member `/Indexed` space whose lookup is null (`ix_image`, D3), the
+    // twin without the `Do`; `cs` of an `/Indexed` space without a table, with each of the two
+    // texts (`ix_absent`, three members; `ix_null`), the twin without the `cs`.
+    let image_page = |space: &str, draw: bool| {
+        page(
+            if draw {
+                "0.3 0 0 0 k 0 0 100 100 re f q 40 0 0 40 30 50 cm /Im1 Do Q"
+            } else {
+                "0.3 0 0 0 k 0 0 100 100 re f"
+            },
+            "/XObject << /Im1 5 0 R >>",
+            vec![stream(
+                &format!(
+                    "/Type /XObject /Subtype /Image /Width 1 /Height 1 /BitsPerComponent 8 {space}"
+                ),
+                b"\x01",
+            )],
+        )
+    };
+    rows.push((
+        "e5_absent",
+        image_page("", true),
+        image_page("", false),
+        vec!["image XObject without /ColorSpace: not drawn (E5)".into()],
+    ));
+    let indexed = "/ColorSpace [/Indexed /DeviceGray 1 null]";
+    rows.push((
+        "ix_image",
+        image_page(indexed, true),
+        image_page(indexed, false),
+        vec!["Do: image: Indexed table is neither a string nor a stream".into()],
+    ));
+    let space = |lookup: &str, set: bool| {
+        page(
+            &format!("{}0 sc 10 10 30 30 re f", if set { "/CS0 cs " } else { "" }),
+            &format!("/ColorSpace << /CS0 [/Indexed /DeviceCMYK 0{lookup}] >>"),
+            Vec::new(),
+        )
+    };
+    rows.push((
+        "ix_absent",
+        space("", true),
+        space("", false),
+        vec!["cs: Indexed has no table".into()],
+    ));
+    rows.push((
+        "ix_null",
+        space(" null", true),
+        space(" null", false),
+        vec!["cs: Indexed table is neither a string nor a stream".into()],
     ));
     rows
 }

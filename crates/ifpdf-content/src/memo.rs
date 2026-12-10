@@ -26,6 +26,23 @@ use crate::census::Feature;
 use crate::read::Reads;
 use crate::{Limits, Spent};
 
+/// How an entry that defines nothing reads (brief S1-121, D5; ISO 32000-2 §7.3.10): a direct
+/// `null` (or a reference to a null object), a reference to an undefined object, or another value.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Null {
+    Direct,
+    Undefined,
+    Other,
+}
+
+/// The level of a dangling entry of a resource dictionary ([`Memo::dangling`]) and its reading.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Dangle {
+    /// The category entry (`/XObject`, `/Pattern`, …).
+    Category(Null),
+    /// The entry for the name in the category.
+    Item(Null),
+}
 /// The largest number of warnings of one code and text; beyond that, one summary.
 const SAME: usize = 16;
 
@@ -595,17 +612,18 @@ impl<'d> Memo<'d> {
         Ok(self.category_entry(context, category)?.0)
     }
 
-    /// Whether the resource dictionary of the context defines no `name` of `category` through a
-    /// dangling entry (brief S1-117, D3), after a lookup miss: the category entry present and null
-    /// or a reference to an undefined object (the flag held with the subdictionary), or the entry
-    /// for the name present in the subdictionary (a raw get; on a miss the model read it as null
-    /// or undefined). A truly absent entry is `false`. The item is not remembered: a miss is not.
+    /// The dangling entry by which the resource dictionary of the context defines no `name` of
+    /// `category` (brief S1-117, D3), after a lookup miss: the category entry present and null or
+    /// a reference to an undefined object (the flag held with the subdictionary), or the entry for
+    /// the name present in the subdictionary (a raw get; on a miss the model read it as null or
+    /// undefined). A truly absent entry is `None`. The item is not remembered: a miss is not. The
+    /// level and the reading of the entry are its shape (brief S1-121, D5).
     pub(crate) fn dangling(
         &mut self,
         context: usize,
         category: Category,
         name: &Name,
-    ) -> Result<bool, Error> {
+    ) -> Result<Option<Dangle>, Error> {
         // The entry is read by reference where the lookup before has cached it: this runs at every
         // miss of a search step (K3 of brief S1-117).
         let cached = self
@@ -621,24 +639,52 @@ impl<'d> Memo<'d> {
             }
         };
         if dangling {
-            return Ok(true);
+            let raw = self
+                .contexts
+                .get(context)
+                .and_then(|found| found.resources.dict().get(category_key(category)).cloned());
+            return Ok(self.null_of(raw.as_ref())?.map(Dangle::Category));
         }
         let Some(reference) = sub else {
-            return Ok(false);
+            return Ok(None);
         };
-        let held = match reference {
-            Some(id) => self.doc.value(id)?.is_some_and(|sub| {
+        let raw = match reference {
+            Some(id) => self.doc.value(id)?.and_then(|sub| {
                 sub.dict()
-                    .is_some_and(|dict| dict.get(name.as_bytes()).is_some())
+                    .and_then(|dict| dict.get(name.as_bytes()).cloned())
             }),
-            None => self.contexts.get(context).is_some_and(|found| {
+            None => self.contexts.get(context).and_then(|found| {
                 match found.resources.dict().get(category_key(category)) {
-                    Some(Object::Dict(dict)) => dict.get(name.as_bytes()).is_some(),
-                    _ => false,
+                    Some(Object::Dict(dict)) => dict.get(name.as_bytes()).cloned(),
+                    _ => None,
                 }
             }),
         };
-        Ok(held)
+        Ok(self.null_of(raw.as_ref())?.map(Dangle::Item))
+    }
+
+    /// How a raw entry that defines nothing reads (brief S1-121, D5): `None` for an absent one.
+    pub(crate) fn null_of(&mut self, raw: Option<&Object>) -> Result<Option<Null>, Error> {
+        Ok(match raw {
+            None => None,
+            Some(Object::Null) => Some(Null::Direct),
+            Some(Object::Ref(id)) => Some(match self.doc.value(*id)? {
+                None => Null::Undefined,
+                Some(value) if matches!(value.object(), Some(Object::Null)) => Null::Direct,
+                Some(_) => Null::Other,
+            }),
+            Some(_) => Some(Null::Other),
+        })
+    }
+
+    /// The reading of the own `/Resources` entry of the stream object `id` (brief S1-121, D5).
+    pub(crate) fn resources_null(&mut self, id: ObjId) -> Result<Option<Null>, Error> {
+        let raw = self.doc.value(id)?.and_then(|value| {
+            value
+                .dict()
+                .and_then(|dict| dict.get(b"Resources").cloned())
+        });
+        self.null_of(raw.as_ref())
     }
 
     /// [`Memo::category`] with the dangling flag of the category entry, read once per context and

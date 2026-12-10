@@ -188,6 +188,25 @@ what Ghostscript does.
   then exits 1 (measure `s1119_more`, `mi_n_mid`, `mi_b_mid`). A null or undefined item of
   `/Contents` or `/Annots` gives exit 1 in both, with no page where it stands on the first
   page.
+- With `-dPDFSTOPONERROR` before an input (every device but `pdfwrite`), the content kinds
+  Ghostscript stops on refuse the page: exit 1 and no page, where Ghostscript writes the
+  pages before it, then exits 1 (measures `s1121_stop`, `s1121_stop2`; the list is in
+  `codes.md`, "The kinds of `pdf.gs_repair`"): a colour operator fault, a form that calls
+  itself, a form with an undrawn filter, `]`, `>>`, `)`, `>` outside an operand and a text
+  object, the two `/BBox` XObject kinds, an unknown `/BM`, an `/Indexed` space without a
+  table at `cs` or `CS`, and a name the resources do not hold, by the shape of the entry and
+  the stream kind; none inside a Type 3 glyph procedure or a soft mask group. So do the page
+  `/Group`, `/Contents`, `/Annots`, an annotation's `/Rect` and `/AP`, the trailer `/Info`
+  and an inherited `/Rotate`, null or undefined where Ghostscript stops on them (ISO
+  32000-2, 7.3.10 reads them as null). Without the switch both draw these pages.
+- A `/Resources` entry that is null or refers to an object the file does not define, where
+  the engine still finds the name by the standard: a page under an ancestor that holds the
+  resources (ISO 32000-2, 7.3.7, 7.3.10, 7.7.3.4), and a form XObject or an annotation
+  appearance that takes the page resources (7.3.10, 7.8.3). Ghostscript reads no resources
+  there and, with `-dPDFSTOPONERROR`, stops at the lookup (exit 1, no page); the engine draws
+  the name it finds, with `pdf.by_standard`, also under the switch (measure `s1121_stop`,
+  `res_m_anc`, `form_res_m`, `ap_res_m`). On `p95-oc_as_ocgs_m` of that measure Ghostscript
+  ends by signal 11 under the switch; the engine exits 0.
 - A reference whose generation differs from that of the object in use, as an item of
   `/Annots`, `/AS`, `/OutputIntents`, `/Contents` or `/Kids`: the object is not defined,
   so the item is null (ISO 32000-2, 7.3.10) and is read as a null item, with

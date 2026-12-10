@@ -12,17 +12,24 @@ use crate::color::{Color, ColorSpace, PatternRef, Src};
 use crate::content::{Content, InlineEnd, inline_end, past_ei};
 use crate::events::{Caller, PaintKind, StreamRef};
 use crate::font::{Font, Refusal};
-use crate::image::{DictKeys, DictNote, Image, Masks, Shape, Skip, check_dict};
+use crate::image::{DictKeys, DictNote, Image, Masks, NoteKind, Shape, Skip, check_dict};
 use crate::matrix::{Matrix, apply, scale32, translate32};
+use crate::memo::{Dangle, Null};
 use crate::memo::{ENTRY, OcPlace, Owner, Place, limit};
-use crate::ops::search::Dangling;
+use crate::ops::search::{Dangling, Miss};
 use crate::read::{Reads, gs_number, number, resolve};
 use crate::run::{At, Cont, Level, Mark, NewFrame, Run, ScopeData, ScopeKey, quoted};
-use crate::space::{DefaultKey, DefaultValue, Node, device, parse};
+use crate::space::{
+    DefaultKey, DefaultValue, INDEXED_NO_TABLE, INDEXED_NOT_A_TABLE, Node, device, parse,
+    table_refused_here,
+};
 use crate::state::{BlackPoint, Clip, Dash, FillRule, GState, Group, Segment, SoftMask};
 
 /// A found resource: the value, the place and the context where it was found.
 type Found = (Value, Place, usize);
+
+/// A space by operand name and the resource it resolved (`None` for a family name).
+type Named = (Result<Arc<ColorSpace>, Refusal>, Option<Value>);
 
 pub(crate) mod search;
 
@@ -272,8 +279,9 @@ pub(crate) struct ExtG {
 enum Issue {
     Repair(String),
     Content(String),
-    /// R5 of S1-109: a repair drawn where `gs` stands in a content stream of the page.
-    PageRepair(String),
+    /// R5 of S1-109: a repair drawn where `gs` stands, in every stream kind (S1-121, D1); gs stops
+    /// on it under `-dPDFSTOPONERROR` (D5).
+    Stop(String),
 }
 
 /// The result of checking a device parameter (`research/22` §16.2).
@@ -461,7 +469,7 @@ impl ExtG {
             .issues
             .iter()
             .map(|(_, issue)| match issue {
-                Issue::Repair(text) | Issue::Content(text) | Issue::PageRepair(text) => {
+                Issue::Repair(text) | Issue::Content(text) | Issue::Stop(text) => {
                     ENTRY + text.len()
                 }
             })
@@ -881,9 +889,15 @@ impl<'i, 'd> Run<'i, 'd> {
     /// draws the page as without the operator. `"` with an operand of a wrong type and `'` with
     /// either fault are drawn by gs otherwise (`f_dq_name_first`, `f_q_*`) and stay a refusal, as
     /// does any other operator, not measured.
+    /// S1-121 D5 (measure `s1121_stop`, `col_*`): gs stops on the colour operators under
+    /// `-dPDFSTOPONERROR`, not on the text operators.
     fn operand_repair(&mut self, name: &[u8], few: bool, text: String, at: At) {
         if drawn_fault(name, few) {
-            self.drawn_repair(text, at.from);
+            if matches!(name, b"Tj" | b"TJ" | b"\"") {
+                self.drawn_repair(text, at.from);
+            } else {
+                self.stop_repair(text, at.from);
+            }
         } else {
             self.repair(text, at.from);
         }
@@ -909,9 +923,54 @@ impl<'i, 'd> Run<'i, 'd> {
     /// without the dictionary of the category or `/Resources` (absent, null or referring to an
     /// object the file does not define), on the page, inherited and in nested streams (brief
     /// S1-117, D1; measure `s1117_names`), so the category no longer narrows it.
-    fn missing(&mut self, _category: Category, text: String, at: usize) -> Result<(), Error> {
-        self.drawn_repair(text, at);
+    ///
+    /// Under the stop variant (S1-121 D5; measures `s1121_stop`, `s1121_stop2`) gs stops on the
+    /// miss by the shape of the entry that made it ([`search::Miss`]): on the page always, but for
+    /// `scn` only with the page `/Resources` null or undefined or the category null; in a form, a
+    /// pattern cell or an annotation appearance always, but not for a pattern cell's null
+    /// `/Resources`, and for an undefined item or a calling stream's dangling entry only when no
+    /// stream below holds the name.
+    fn missing(&mut self, category: Category, text: String, at: usize) -> Result<(), Error> {
+        let (miss, held) = std::mem::take(&mut self.miss);
+        if self.stops_here() && self.miss_stops(category, miss, held)? {
+            self.repair(format!("{text}{}", ifpdf_model::GS_STOP), at);
+        } else {
+            self.drawn_repair(text, at);
+        }
         Ok(())
+    }
+
+    /// The rows of the missing name of S1-121 D5 ([`Run::missing`]).
+    fn miss_stops(&mut self, category: Category, miss: Miss, held: bool) -> Result<bool, Error> {
+        if self.page_level() {
+            if category != Category::Pattern {
+                return Ok(true);
+            }
+            return Ok(match miss {
+                // `pat_res_n`, `pat_res_m` stop; `pat_res_a`, `pat_cat_a`, `undef_pattern` not.
+                Miss::Plain => {
+                    let raw = self.page.dict().get(b"Resources").cloned();
+                    matches!(
+                        self.memo.null_of(raw.as_ref())?,
+                        Some(Null::Direct | Null::Undefined)
+                    )
+                }
+                // `pat_cat_m`, `pat_item_m`.
+                Miss::Own(Dangle::Category(Null::Undefined) | Dangle::Item(Null::Undefined)) => {
+                    false
+                }
+                _ => true,
+            });
+        }
+        Ok(match miss {
+            // `patc_res_n`, `patc_res_n_x`.
+            Miss::Resources(Null::Direct) => self
+                .frame()
+                .is_none_or(|frame| frame.level != Level::Pattern),
+            // `form_item_m` against `form_item_m_x`; `form2_cat_mid`, `form2_item_mid`.
+            Miss::Own(Dangle::Item(Null::Undefined)) | Miss::Caller => !held,
+            _ => true,
+        })
     }
 
     /// Execute an operator.
@@ -952,7 +1011,7 @@ impl<'i, 'd> Run<'i, 'd> {
                     // no operand before the token skipping and ignoring coincide: R4 below.
                     self.repair(text, at.from);
                 } else if skipped_whole(name) {
-                    self.page_repair(text, at.from);
+                    self.drawn_repair(text, at.from);
                 } else {
                     self.repair(text, at.from);
                 }
@@ -1113,7 +1172,7 @@ impl<'i, 'd> Run<'i, 'd> {
             None => false,
         };
         if !restored {
-            self.page_repair("Q without q: skipped", at.from);
+            self.drawn_repair("Q without q: skipped", at.from);
             return Ok(());
         }
         self.saves = self.saves.saturating_sub(1);
@@ -1643,13 +1702,19 @@ impl<'i, 'd> Run<'i, 'd> {
         name: &Name,
         dangling: Dangling,
     ) -> Result<Option<Result<Arc<ColorSpace>, Refusal>>, Error> {
+        Ok(self.space_found(name, dangling)?.map(|(space, _)| space))
+    }
+
+    /// [`Self::space_named`] with the resource it resolved (`None` for a family name).
+    fn space_found(&mut self, name: &Name, dangling: Dangling) -> Result<Option<Named>, Error> {
         if let Some(space) = device(name.as_bytes(), false) {
-            return Ok(Some(Ok(Arc::new(space))));
+            return Ok(Some((Ok(Arc::new(space)), None)));
         }
         let Some((value, place, _)) = self.resolve(Category::ColorSpace, name, dangling)? else {
             return Ok(None);
         };
-        self.space_at(place, value).map(Some)
+        let space = self.space_at(place, value.clone())?;
+        Ok(Some((space, Some(value))))
     }
 
     /// The space of a value by place: one parse per place per run.
@@ -1747,16 +1812,31 @@ impl<'i, 'd> Run<'i, 'd> {
             .first()
             .map(name_of)
             .unwrap_or_else(|| Name::new(Vec::new()));
-        let space = match self.space_named(&resource, Dangling::Stops)? {
-            Some(Ok(space)) => space,
-            Some(Err(refusal)) => {
-                self.repair(format!("{}: {refusal}", quoted(name)), at.from);
-                return Ok(());
-            }
+        let (space, value) = match self.space_found(&resource, Dangling::Stops)? {
+            Some(found) => found,
             None => {
                 let text = not_found(Category::ColorSpace, &resource);
                 let text = format!("{}: {text}", quoted(name));
                 return self.missing(Category::ColorSpace, text, at.from);
+            }
+        };
+        let space = match space {
+            Ok(space) => space,
+            Err(refusal) => {
+                let text = format!("{}: {refusal}", quoted(name));
+                // An `/Indexed` without a table nested in the resource keeps refusing.
+                let own = match value {
+                    Some(value) => table_refused_here(&mut self.memo, Node::File(value), &refusal)?,
+                    None => false,
+                };
+                if own {
+                    // S1-121 D3 (measure `s1121_kinds`, `ix_*`): gs skips the operator, the
+                    // current space and colour stay; it stops on it under `-dPDFSTOPONERROR`.
+                    self.stop_repair(text, at.from);
+                } else {
+                    self.repair(text, at.from);
+                }
+                return Ok(());
             }
         };
         let mode = self.frame().map(|frame| frame.mode).unwrap_or_default();
@@ -2264,7 +2344,7 @@ impl<'i, 'd> Run<'i, 'd> {
             match issue {
                 Issue::Repair(text) => self.repair(format!("gs: {text}"), at.from),
                 Issue::Content(text) => self.content(format!("gs: {text}"), at.from),
-                Issue::PageRepair(text) => self.page_repair(format!("gs: {text}"), at.from),
+                Issue::Stop(text) => self.stop_repair(format!("gs: {text}"), at.from),
             }
         }
         // gs parses `AIS` and `TK` after `/SMask` (`research/27` §18.3 item 6): the mask snapshot
@@ -2694,7 +2774,7 @@ impl<'i, 'd> Run<'i, 'd> {
                     "{reason}: gs stops parsing ExtGState at this key; it and the keys after it in gs order have no effect"
                 );
                 let issue = if unknown_blend {
-                    Issue::PageRepair(text)
+                    Issue::Stop(text)
                 } else {
                     Issue::Repair(text)
                 };
@@ -3466,8 +3546,10 @@ impl<'i, 'd> Run<'i, 'd> {
             }
         }
         // R2 of S1-109 (measures `s1109_kinds`, `s1109_shapes`, `rp_xsub*`): gs draws as the
-        // engine does when the stream has `/BBox` and neither `/Width` nor `/Height`; a stream
-        // with image keys or without `/BBox` is drawn otherwise by gs and stays a refusal.
+        // engine does when the stream has `/BBox` and neither `/Width` nor `/Height`, in every
+        // stream kind (S1-121 D1, measure `s1121_kinds`); a stream with image keys or without
+        // `/BBox` is drawn otherwise by gs and stays a refusal. gs stops on it under
+        // `-dPDFSTOPONERROR` (S1-121 D5).
         let form_like = holder.dict().is_some_and(|dict| {
             dict.get(b"BBox").is_some()
                 && dict.get(b"Width").is_none()
@@ -3479,7 +3561,7 @@ impl<'i, 'd> Run<'i, 'd> {
             XKind::Absent => {
                 let text = "XObject without /Subtype: executed as a form";
                 if form_like {
-                    self.page_repair(text, at.from);
+                    self.stop_repair(text, at.from);
                 } else {
                     self.repair(text, at.from);
                 }
@@ -3488,7 +3570,7 @@ impl<'i, 'd> Run<'i, 'd> {
             XKind::Other => {
                 let text = "XObject of unknown /Subtype: skipped";
                 if form_like {
-                    self.page_repair(text, at.from);
+                    self.stop_repair(text, at.from);
                 } else {
                     self.repair(text, at.from);
                 }
@@ -3536,7 +3618,8 @@ impl<'i, 'd> Run<'i, 'd> {
                 .filter(|frame| frame.object == Some(id))
                 .all(|frame| frame.level == Level::Form);
             if form {
-                self.drawn_repair("form loop: repeated Do skipped", at.from);
+                // S1-121 D5: gs stops on it under `-dPDFSTOPONERROR`.
+                self.stop_repair("form loop: repeated Do skipped", at.from);
             } else {
                 self.repair("form loop: repeated Do skipped", at.from);
             }
@@ -3566,7 +3649,8 @@ impl<'i, 'd> Run<'i, 'd> {
                     && error.kind == ErrorKind::Unsupported
                     && let Some(name) = self.undrawn_filter(&value)?
                 {
-                    self.drawn_repair(
+                    // S1-121 D5: gs stops on it under `-dPDFSTOPONERROR`.
+                    self.stop_repair(
                         format!("Do: form with filter /{name}: Ghostscript does not draw the form"),
                         at.from,
                     );
@@ -3719,6 +3803,10 @@ impl<'i, 'd> Run<'i, 'd> {
         let jpx = filters
             .last()
             .is_some_and(|name| name.as_bytes() == b"JPXDecode");
+        // ISO 32000-2 §7.3.10: a null `/ColorSpace` is an absent one for the E5 shape alone (below,
+        // `e5_cs_null`); an image mask and a JPX one keep the reading of a null (not measured).
+        let space_key = space_key
+            .filter(|found| image_mask || jpx || !matches!(found.object(), Some(Object::Null)));
         // E8, E9: an `ImageMask` with `/ColorSpace` is a mask at BPC 1 without `/Mask`, otherwise
         // an ordinary image; gs gives a message in both cases.
         let bpc_one = bits
@@ -3768,13 +3856,15 @@ impl<'i, 'd> Run<'i, 'd> {
         );
         if both {
             checked.notes.push(DictNote {
-                repair: true,
+                kind: NoteKind::Repair,
                 text: "ImageMask together with /ColorSpace (E8, E9)".into(),
             });
         }
         if !stencil && space.is_none() && !jpx {
+            // E5, S1-121 D2 (measure `s1121_kinds`, `e5_*`): gs draws the page without the image,
+            // in every stream kind, also under `-dPDFSTOPONERROR`.
             checked.notes.push(DictNote {
-                repair: true,
+                kind: NoteKind::DrawnRepair,
                 text: "image XObject without /ColorSpace: not drawn (E5)".into(),
             });
             checked.skip = Skip::All;
@@ -3954,7 +4044,12 @@ impl<'i, 'd> Run<'i, 'd> {
         let image = match self.image_info(&value)? {
             Ok(image) => image,
             Err(refusal) => {
-                self.repair(format!("Do: image: {refusal}"), at.from);
+                let text = format!("Do: image: {refusal}");
+                if self.indexed_without_table(&value, &refusal)? {
+                    self.drawn_repair(text, at.from);
+                } else {
+                    self.repair(text, at.from);
+                }
                 return Ok(());
             }
         };
@@ -3963,13 +4058,50 @@ impl<'i, 'd> Run<'i, 'd> {
         Ok(())
     }
 
+    /// S1-121 D3 (measure `s1121_kinds`, `ix_image`): the `/ColorSpace` of an image XObject is a
+    /// four-member `/Indexed` array whose lookup is null or refers to an undefined object, one
+    /// reading by ISO 32000-2 §7.3.10; gs draws the page without the image. A three-member array,
+    /// a lookup of another type and a base refusing with the same text keep refusing (not
+    /// measured).
+    fn indexed_without_table(&mut self, value: &Value, refusal: &str) -> Result<bool, Error> {
+        if refusal != INDEXED_NO_TABLE && refusal != INDEXED_NOT_A_TABLE {
+            return Ok(false);
+        }
+        let space = match self.key(value, b"ColorSpace")? {
+            Some(space) => space,
+            None => match self.key(value, b"CS")? {
+                Some(space) => space,
+                None => return Ok(false),
+            },
+        };
+        let Some(Object::Array(items)) = space.object() else {
+            return Ok(false);
+        };
+        if items.len() != 4
+            || !matches!(items.first(), Some(Object::Name(name)) if name.as_bytes() == b"Indexed")
+        {
+            return Ok(false);
+        }
+        // A base refusing with one of the texts (an `/Indexed` without a table) keeps refusing.
+        if !table_refused_here(&mut self.memo, Node::File(space.clone()), refusal)? {
+            return Ok(false);
+        }
+        // An absent lookup reads as no value, as an undefined one: only the length above keeps a
+        // three-member array refusing.
+        let lookup = match space.item(3) {
+            Some(lookup) => resolve(&mut self.memo, lookup)?,
+            None => None,
+        };
+        Ok(lookup.is_none_or(|found| matches!(found.object(), Some(Object::Null))))
+    }
+
     /// The drawing of an image: the space is registered only in a visible one.
     fn draw_image(&mut self, image: &Image, at: At) -> Result<(), Error> {
         for note in image.notes.iter() {
-            if note.repair {
-                self.repair(note.text.clone(), at.from);
-            } else {
-                self.content(note.text.clone(), at.from);
+            match note.kind {
+                NoteKind::Repair => self.repair(note.text.clone(), at.from),
+                NoteKind::DrawnRepair => self.drawn_repair(note.text.clone(), at.from),
+                NoteKind::Content => self.content(note.text.clone(), at.from),
             }
         }
         if image.skip == Skip::All {
@@ -5947,7 +6079,7 @@ pub(crate) fn inline_image(
     let mut extra = Vec::new();
     if both {
         extra.push(DictNote {
-            repair: true,
+            kind: NoteKind::Repair,
             text: "ImageMask together with /ColorSpace (E8, E9)".into(),
         });
     }
@@ -5955,7 +6087,7 @@ pub(crate) fn inline_image(
         // E12: gs draws an inline image without `/ColorSpace` as DeviceRGB.
         space = device(b"DeviceRGB", false).map(Arc::new);
         extra.push(DictNote {
-            repair: true,
+            kind: NoteKind::Repair,
             text: "inline image without /ColorSpace: DeviceRGB (E12)".into(),
         });
     }

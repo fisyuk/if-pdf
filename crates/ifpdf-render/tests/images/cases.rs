@@ -1322,7 +1322,9 @@ pub fn table9() -> Vec<Case> {
             "/Width 4 /Height 4 /BitsPerComponent 8",
             &[0x40; 48],
         ),
-        Expect::Repair,
+        // An image XObject without /ColorSpace (not a mask, not JPX) is drawn as gs draws it, the
+        // page without the image, since S1-121 D2.
+        Expect::Match,
     );
     t.push(
         "E6",

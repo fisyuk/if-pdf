@@ -310,6 +310,9 @@ pub struct Interpreter<'d> {
     pub(crate) form_resources_gs: bool,
     /// The gs reading of what gs draws ([`Interpreter::set_gs_reading`]).
     pub(crate) gs_reading: bool,
+    /// The stop variant of the document ([`Document::gs_stop`]): a content kind gs stops on under
+    /// `-dPDFSTOPONERROR` refuses ([`crate::run::Run::stop_repair`]; brief S1-121, D5).
+    pub(crate) gs_stop: bool,
     /// The appearances a viewer makes ([`Interpreter::set_viewer_appearances`]).
     pub(crate) viewer_appearances: bool,
     /// Forced painting rules ([`Interpreter::set_force`]); the default changes nothing.
@@ -336,6 +339,7 @@ impl<'d> Interpreter<'d> {
                 gs_mode: false,
                 form_resources_gs: false,
                 gs_reading: false,
+                gs_stop: doc.gs_stop(),
                 viewer_appearances: false,
                 force: Force::default(),
             },

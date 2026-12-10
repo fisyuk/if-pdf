@@ -204,9 +204,10 @@ fn nested(content: &[u8], resources: &[u8], five: &[u8]) -> Vec<u8> {
 }
 
 /// T4 (brief S1-109, D3): the repairs R1–R5. `true`: a case gs draws as the engine does (measures
-/// `s1109_kinds`, `s1109_shapes`): the note stays, with today's text, and is a drawn one. `false`:
-/// the same kind in a shape gs draws otherwise or that is not measured: the page keeps the
-/// refusing kind. Catches the switch made too wide: a nested stream, the `TJ` array, another
+/// `s1109_kinds`, `s1109_shapes`, `s1121_kinds`): the note stays, with today's text, and is a
+/// drawn one. `false`: the same kind in a shape gs draws otherwise or that is not measured: the
+/// page keeps the refusing kind. T1 of S1-121: the form rows of R1, R2 (both XObject sites), R4,
+/// R5 are drawn. Catches the switch made too wide: a nested stream for R3, the `TJ` array, another
 /// operator, another operand, a held note lost at the end of the stream, two held notes moved as
 /// one, a token gs executes in parts, an image-like stream, the shared exit of the ExtGState keys.
 #[test]
@@ -343,12 +344,13 @@ fn repairs_are_drawn_only_in_the_measured_shapes() {
             &[MODE],
             true,
         ),
-        // The five kinds inside a form XObject.
+        // The five kinds inside a form XObject: R1, R2, R4, R5 are drawn in every stream kind
+        // (S1-121 D1, measure `s1121_kinds`); R3 keeps its page-level gate.
         (
             "form: R1",
             nested(&cat(&[b"Q ", RED]), b"<<>>", b"null"),
             &[Q],
-            false,
+            true,
         ),
         (
             "form: R2",
@@ -358,7 +360,13 @@ fn repairs_are_drawn_only_in_the_measured_shapes() {
                 &xobject(&format!("{form_like} /Subtype /Foo"), SQUARE),
             ),
             &[UNKNOWN],
-            false,
+            true,
+        ),
+        (
+            "form: R2 without /Subtype",
+            nested(DO, XOBJECT, &xobject(form_like, SQUARE)),
+            &[ABSENT],
+            true,
         ),
         (
             "form: R3",
@@ -370,13 +378,13 @@ fn repairs_are_drawn_only_in_the_measured_shapes() {
             "form: R4",
             nested(&cat(&[RED, b"Foo "]), b"<<>>", b"null"),
             &["unknown operator Foo: skipped"],
-            false,
+            true,
         ),
         (
             "form: R5",
             nested(&cat(&[b"/G gs ", RED]), STATE, blend),
             &[MODE],
-            false,
+            true,
         ),
         // R3: the string in a `TJ` array, before another operator, without an operator, two strings.
         (
@@ -492,7 +500,7 @@ fn repairs_are_drawn_only_in_the_measured_shapes() {
             false,
         ),
     ];
-    assert_eq!(cases.len(), 32);
+    assert_eq!(cases.len(), 33);
     let mut wrong = Vec::new();
     for (name, pdf, texts, drawn) in &cases {
         let (outcome, _) = run(pdf);

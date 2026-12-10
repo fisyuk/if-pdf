@@ -12,6 +12,15 @@ use crate::read::{Reads, number, resolve};
 use crate::run::{Level, Run};
 use crate::state::Group;
 
+/// The parse refusal of an `/Indexed` space without its fourth member or with one that refers to
+/// an undefined object (ISO 32000-2 §8.6.6.3, §7.3.10). S1-121 D3 (measure `s1121_kinds`, `ix_*`):
+/// gs skips `cs` and `CS` of such a space; the callers compare the text with this constant.
+pub(crate) const INDEXED_NO_TABLE: &str = "Indexed has no table";
+
+/// The parse refusal of an `/Indexed` lookup that is neither a byte string nor a stream, a direct
+/// null included (ISO 32000-2 §8.6.6.3). S1-121 D3: gs skips `cs` and `CS` of such a space.
+pub(crate) const INDEXED_NOT_A_TABLE: &str = "Indexed table is neither a string nor a stream";
+
 /// The largest nesting of spaces: the base, the alternate.
 const DEPTH: usize = 8;
 
@@ -81,6 +90,32 @@ pub(crate) fn device(name: &[u8], inline: bool) -> Option<ColorSpace> {
         b"CMYK" if inline => ColorSpace::DeviceCMYK,
         _ => return None,
     })
+}
+
+/// Whether a refusal with one of the two table texts is the lookup of this `/Indexed` array itself:
+/// [`parse`] passes a nested refusal up unchanged, so the text alone also names an `/Indexed`
+/// without a table in a Pattern base, an alternate or an Indexed base (not measured: those keep
+/// refusing). The array's family is `/Indexed` and its base parses, so the refusal comes after it,
+/// from its lookup (S1-121 D3).
+pub(crate) fn table_refused_here(
+    reads: &mut dyn Reads,
+    node: Node,
+    refusal: &str,
+) -> Result<bool, Error> {
+    if refusal != INDEXED_NO_TABLE && refusal != INDEXED_NOT_A_TABLE {
+        return Ok(false);
+    }
+    if node.inline() || !matches!(node.object(), Some(Object::Array(_))) {
+        return Ok(false);
+    }
+    let family = node.item(reads, 0)?.and_then(|item| item.name());
+    if !family.is_some_and(|name| name.as_bytes() == b"Indexed") {
+        return Ok(false);
+    }
+    let Some(base) = node.item(reads, 1)? else {
+        return Ok(false);
+    };
+    Ok(parse(reads, base, 1)?.is_ok())
 }
 
 /// Parse a space: a family name or an array.
@@ -197,12 +232,12 @@ pub(crate) fn parse(
                 _ => return Ok(Err("Indexed hival is not an integer 0…255".into())),
             };
             let Some(lookup) = item(reads, 3)? else {
-                return Ok(Err("Indexed has no table".into()));
+                return Ok(Err(INDEXED_NO_TABLE.into()));
             };
             let string = matches!(lookup.object(), Some(Object::Str(_)));
             let stream = matches!(&lookup, Node::File(value) if value.stream().is_some());
             if !string && !stream {
-                return Ok(Err("Indexed table is neither a string nor a stream".into()));
+                return Ok(Err(INDEXED_NOT_A_TABLE.into()));
             }
             ColorSpace::Indexed {
                 base: Box::new(base),

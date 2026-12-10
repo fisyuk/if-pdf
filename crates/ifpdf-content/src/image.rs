@@ -102,11 +102,22 @@ impl Image {
     }
 }
 
-/// The kind of an image dictionary: `repair` (G) or `content` (class 2).
+/// A note of an image dictionary and its kind.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct DictNote {
-    pub repair: bool,
+    pub kind: NoteKind,
     pub text: String,
+}
+
+/// The kind of a [`DictNote`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum NoteKind {
+    /// Class G, refusing (`Run::repair`).
+    Repair,
+    /// Class G drawn as gs draws it (`Run::drawn_repair`).
+    DrawnRepair,
+    /// Class 2 (`pdf.content`).
+    Content,
 }
 
 /// The values of the dictionary keys after dereferencing; arrays by elements (`None` means not a
@@ -162,11 +173,15 @@ pub(crate) fn check_dict(keys: &DictKeys<'_>, shape: &Shape) -> Checked {
             *skip = Skip::Paint;
         }
     };
-    let repair =
-        |notes: &mut Vec<DictNote>, text: String| notes.push(DictNote { repair: true, text });
+    let repair = |notes: &mut Vec<DictNote>, text: String| {
+        notes.push(DictNote {
+            kind: NoteKind::Repair,
+            text,
+        })
+    };
     let content = |notes: &mut Vec<DictNote>, text: String| {
         notes.push(DictNote {
-            repair: false,
+            kind: NoteKind::Content,
             text,
         })
     };

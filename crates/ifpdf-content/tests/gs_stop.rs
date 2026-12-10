@@ -1,0 +1,264 @@
+//! T3 of S1-121 (D5): the content kinds gs 10.08 stops on under `-dPDFSTOPONERROR` refuse in a
+//! document opened with the stop variant of the gs reading, by the rows of measures `s1121_stop`
+//! and `s1121_stop2` (`docs/tasks/S1-121/measurements.md`); the same document opened with the gs
+//! reading draws them. No render: the refusal is decided in the interpreter's outcome.
+mod common;
+
+use common::*;
+use ifpdf_content::{Feature, Interpreter, Options, Outcome};
+use ifpdf_model::{Bytes, Document, GS_STOP, Limits, Repair};
+
+/// The page `/XObject` entries that hold `/N0`, a form painting a square (object 9).
+const HOLDS: &[u8] = b"/N0 9 0 R";
+
+/// A page 100 x 100 that runs `content` in the stream kind `kind` (as `place` of
+/// `docs/tasks/S1-112/method/s1112_doc.py`), the nested stream with the `/Resources` entry `own`
+/// (absent if empty); the page resources hold `xobjects` in `/XObject` and the keys `extra`.
+fn place_page(kind: &str, content: &[u8], own: &[u8], xobjects: &[u8], extra: &[u8]) -> Page {
+    let cat = |parts: &[&[u8]]| parts.concat();
+    let own = if own.is_empty() {
+        Vec::new()
+    } else {
+        cat(&[b" /Resources ", own])
+    };
+    let (call, kind_x, kind_other): (&[u8], &[u8], &[u8]) = match kind {
+        "page" => (content, b"", b""),
+        "form" => (b"/X Do", b" /X 5 0 R", b""),
+        "pattern" => (
+            b"/Pattern cs /P scn 0 0 100 100 re f",
+            b"",
+            b" /Pattern << /P 5 0 R >>",
+        ),
+        "glyph" => (
+            b"BT /T 1 Tf 0 0 Td (a) Tj ET",
+            b"",
+            b" /Font << /T 6 0 R >>",
+        ),
+        "mask" => (
+            b"/G gs 0 0 0 1 k 0 0 100 100 re f",
+            b"",
+            b" /ExtGState << /G 6 0 R >>",
+        ),
+        _ => unreachable!("{kind}"),
+    };
+    let resources = cat(&[
+        b"<< /XObject << ",
+        xobjects,
+        kind_x,
+        b" >> ",
+        extra,
+        kind_other,
+        b" >>",
+    ]);
+    let page = Page::new(call, &resources).obj(9, &form(b"0 0 0 1 k 10 10 20 20 re f", None, b""));
+    let nested = |dict: &[u8]| stream(&cat(&[dict, &own]), content);
+    match kind {
+        "page" => page,
+        "form" => page.obj(5, &nested(b"/Type /XObject /Subtype /Form /BBox [0 0 100 100]")),
+        "pattern" => page.obj(
+            5,
+            &nested(
+                b"/PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 100 100] /XStep 100 \
+                  /YStep 100",
+            ),
+        ),
+        "glyph" => page.obj(5, &stream(b"", &cat(&[b"100 0 d0 ", content]))).obj(
+            6,
+            &cat(&[
+                b"<< /Type /Font /Subtype /Type3 /FontBBox [0 0 100 100] /FontMatrix [1 0 0 1 0 0] \
+                  /CharProcs << /a 5 0 R >> /Encoding << /Type /Encoding /Differences [97 /a] >> \
+                  /FirstChar 97 /LastChar 97 /Widths [100]",
+                &own,
+                b" >>",
+            ]),
+        ),
+        _ => page
+            .obj(
+                5,
+                &nested(
+                    b"/Type /XObject /Subtype /Form /BBox [0 0 100 100] /Group << /S /Transparency \
+                      /CS /DeviceGray >>",
+                ),
+            )
+            .obj(6, b"<< /Type /ExtGState /SMask << /Type /Mask /S /Luminosity /G 5 0 R >> >>"),
+    }
+}
+
+/// [`place_page`] as bytes.
+fn place(kind: &str, content: &[u8], own: &[u8], xobjects: &[u8], extra: &[u8]) -> Vec<u8> {
+    place_page(kind, content, own, xobjects, extra).bytes()
+}
+
+/// The outcome of page 1 with the gs reading, under its stop variant if `stop`.
+fn outcome(pdf: &[u8], stop: bool) -> Outcome {
+    let bytes = Bytes::from(pdf.to_vec());
+    let doc = if stop {
+        Document::open_gs_reading_stop(bytes, &Limits::default(), Repair::off())
+    } else {
+        Document::open_gs_reading(bytes, &Limits::default(), Repair::off())
+    }
+    .expect("the file opens");
+    let mut interpreter = Interpreter::new(&doc, Options::default())
+        .expect("interpreter")
+        .value;
+    interpreter.set_gs_reading(true);
+    let page = doc.page(1).expect("page 1").expect("page");
+    interpreter
+        .run(&page, &mut Recorder::default())
+        .expect("a run")
+}
+
+/// Whether the page refuses for a `pdf.gs_repair` note that contains `text` and ends with the stop
+/// tail (`true`), or draws it as a drawn note with no refusing one (`false`).
+fn stops(pdf: &[u8], stop: bool, text: &str) -> Option<bool> {
+    let outcome = outcome(pdf, stop);
+    let refused = outcome.features.contains(&Feature::GsRepair);
+    let noted = |stopped: bool| {
+        outcome.repairs.iter().any(|note| {
+            note.code == "pdf.gs_repair"
+                && note.text.contains(text)
+                && note.text.ends_with(GS_STOP) == stopped
+                && outcome.drawn.contains(&note.text) != stopped
+        })
+    };
+    match (refused, noted(true), noted(false)) {
+        (true, true, _) => Some(true),
+        (false, false, true) => Some(false),
+        _ => None,
+    }
+}
+
+/// T3. Each row: the input, the text of its note, whether gs stops on it (`s1121_stop`,
+/// `s1121_stop2`); without the switch every row is drawn. Catches the flag not read from the
+/// document, the glyph and mask exception lost or checked on the top frame only, a class wrong at
+/// a site (the closer inside and outside a text object), the stop applied without the switch,
+/// and the shape of the missing name lost at its three levels: the item (a form's `Do`, null
+/// against undefined), the stream's `/Resources` (a pattern cell) and the category (`scn`).
+#[test]
+fn content_kinds_stop_where_gs_stops() {
+    const MISSING: &str = "resource /XObject /N0";
+    const PATTERN: &str = "resource /Pattern /Q";
+    let do_n0 = b"/N0 Do".as_slice();
+    let scn = b"/Pattern cs /Q scn 0 0 50 50 re f".as_slice();
+    let rows: Vec<(&str, Vec<u8>, &str, bool)> = vec![
+        (
+            "page: Do missing",
+            place("page", do_n0, b"", b"", b""),
+            MISSING,
+            true,
+        ),
+        (
+            "glyph: Do missing",
+            place("glyph", do_n0, b"<< >>", b"", b""),
+            MISSING,
+            false,
+        ),
+        (
+            "mask: Do missing",
+            place("mask", do_n0, b"<< >>", b"", b""),
+            MISSING,
+            false,
+        ),
+        (
+            "form: Do missing",
+            place("form", do_n0, b"<< >>", b"", b""),
+            MISSING,
+            true,
+        ),
+        // `mask_call_miss`: a form called from a mask group; the mask is below the top frame.
+        (
+            "mask: form: Do missing",
+            place_page("mask", b"/F Do", b"<< /XObject << /F 7 0 R >> >>", b"", b"")
+                .obj(7, &form(b"/N0 Do", Some(b"<< >>"), b""))
+                .bytes(),
+            MISSING,
+            false,
+        ),
+        (
+            "page: unknown operator",
+            place("page", b"0 g Foo 10 10 20 20 re f", b"", b"", b""),
+            "unknown operator Foo",
+            false,
+        ),
+        // `s109-rp_hex_only`: `G` from the read-on of a bad hexadecimal string.
+        (
+            "page: G read on from <GG>",
+            place("page", b"BT <GG> Tj ET", b"", b"", b""),
+            "too few operands for G",
+            false,
+        ),
+        (
+            "page: ] in a text object",
+            place("page", b"BT ] ET", b"", b"", b""),
+            "closing delimiter ]",
+            false,
+        ),
+        (
+            "page: ] outside",
+            place("page", b"] 0 g 10 10 20 20 re f", b"", b"", b""),
+            "closing delimiter ]",
+            true,
+        ),
+        // `form_item_m`, `form_item_n`, `form_item_m_x`.
+        (
+            "form: item undefined",
+            place(
+                "form",
+                do_n0,
+                b"<< /XObject << /N0 99 0 R >> >>",
+                HOLDS,
+                b"",
+            ),
+            MISSING,
+            false,
+        ),
+        (
+            "form: item null",
+            place("form", do_n0, b"<< /XObject << /N0 null >> >>", HOLDS, b""),
+            MISSING,
+            true,
+        ),
+        (
+            "form: item undefined, page without",
+            place("form", do_n0, b"<< /XObject << /N0 99 0 R >> >>", b"", b""),
+            MISSING,
+            true,
+        ),
+        // `patc_res_m`, `patc_res_n_x`.
+        (
+            "pattern: /Resources undefined",
+            place("pattern", do_n0, b"99 0 R", b"", b""),
+            MISSING,
+            true,
+        ),
+        (
+            "pattern: /Resources null",
+            place("pattern", do_n0, b"null", b"", b""),
+            MISSING,
+            false,
+        ),
+        // `pat_cat_n`, `pat_cat_m`: the page's own `/Pattern` category (the pattern `/P` of the
+        // pattern kind is not used here).
+        (
+            "page: scn, /Pattern null",
+            place("page", scn, b"", b"", b"/Pattern null"),
+            PATTERN,
+            true,
+        ),
+        (
+            "page: scn, /Pattern undefined",
+            place("page", scn, b"", b"", b"/Pattern 99 0 R"),
+            PATTERN,
+            false,
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (name, pdf, text, gs) in &rows {
+        let without = stops(pdf, false, text);
+        let with = stops(pdf, true, text);
+        if without != Some(false) || with != Some(*gs) {
+            wrong.push(format!("{name}: without {without:?}, with {with:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}

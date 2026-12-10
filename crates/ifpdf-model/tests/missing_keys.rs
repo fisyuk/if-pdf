@@ -1802,3 +1802,94 @@ fn stop_variant_of_the_gs_reading() {
     let page = doc.page(4).expect("a page").expect("reads");
     assert_eq!(page.user_unit(), 1.0);
 }
+
+/// T4 of S1-121 (D6; measures `s1121_stop`, `p95`, `n117`): under the stop variant the keys gs
+/// stops on refuse where they are read, with the tail, and read without the variant; a free entry
+/// of `/Contents` and `/Info`, an absent `/AP` and the page's own undefined `/Rotate` do not stop.
+/// Catches a key left unread by the stop variant, a free entry refused, and the inherited
+/// `/Rotate` stop applied to the page's own key: seven read sites, each a different function.
+#[test]
+fn stop_variant_refuses_the_keys_gs_stops_on() {
+    type Read = fn(&Document) -> Result<(), String>;
+    let page: Read = |doc| {
+        doc.page(1)
+            .expect("a page")
+            .map(|_| ())
+            .map_err(|e| e.message)
+    };
+    let contents: Read = |doc| first(doc).contents().map(|_| ()).map_err(|e| e.message);
+    let group: Read = |doc| first(doc).group().map(|_| ()).map_err(|e| e.message);
+    let annots: Read = |doc| first(doc).annotations().map(|_| ()).map_err(|e| e.message);
+    let opened: Read = |_| Ok(());
+    let square = |keys: &str| annotated(&format!("/Subtype /Square /F 4 {keys}"));
+    let info = |value: &str| {
+        let list = objects(&[
+            (1, "<< /Type /Catalog /Pages 2 0 R >>"),
+            (2, "<< /Type /Pages /Count 1 /Kids [3 0 R] >>"),
+            (3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] >>"),
+        ]);
+        build("1.7", &list, &format!("/Info {value}"), &[FREE])
+    };
+    let rows: Vec<(&str, Vec<u8>, Read, bool)> = vec![
+        ("group_n", doc("", "", "/Group null", &[]), group, true),
+        ("group_m", doc("", "", "/Group 9 0 R", &[]), group, true),
+        ("contents_n", contents_doc("null"), contents, true),
+        ("contents_beyond", contents_doc("99 0 R"), contents, true),
+        ("contents_m", contents_doc("9 0 R"), contents, false),
+        ("info_n", info("null"), opened, true),
+        ("info_m", info("9 0 R"), opened, false),
+        ("annots_n", annots_doc("null"), annots, true),
+        ("annots_m", annots_doc("9 0 R"), annots, true),
+        (
+            "annot_rect_n",
+            square("/Rect null /AP << /N 6 0 R >>"),
+            annots,
+            true,
+        ),
+        (
+            "annot_rect_m",
+            square("/Rect 9 0 R /AP << /N 6 0 R >>"),
+            annots,
+            true,
+        ),
+        (
+            "annot_ap_n",
+            square("/Rect [0 0 10 10] /AP null"),
+            annots,
+            true,
+        ),
+        (
+            "annot_ap_m",
+            square("/Rect [0 0 10 10] /AP 9 0 R"),
+            annots,
+            true,
+        ),
+        ("annot_ap_a", square("/Rect [0 0 10 10]"), annots, false),
+        (
+            "rot_anc_m",
+            deep("", "/Rotate 9 0 R", "/Resources << >>"),
+            page,
+            true,
+        ),
+        (
+            "rot_m",
+            deep("", "", "/Resources << >> /Rotate 9 0 R"),
+            page,
+            false,
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (name, bytes, read, stops) in rows {
+        let gs = open_gs(bytes.clone())
+            .map_err(|e| e.message)
+            .and_then(|doc| read(&doc));
+        let stop = open_stop(bytes)
+            .map_err(|e| e.message)
+            .and_then(|doc| read(&doc));
+        let refused = matches!(&stop, Err(text) if text.ends_with(STOP));
+        if gs.is_err() || refused != stops || (!stops && stop.is_err()) {
+            wrong.push(format!("{name}: gs {gs:?}, stop {stop:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
