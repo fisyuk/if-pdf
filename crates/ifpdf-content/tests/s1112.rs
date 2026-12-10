@@ -1,0 +1,525 @@
+//! S1-112 P1: content gs reads on through. The inputs repeat the cases of the measures of
+//! `docs/tasks/S1-112/method` (`s1112_hex`, `s1112_hexend`, `s1112_hexrest`, `s1112_hexmodel`,
+//! `s1112_delim`, `s1112_levels`, `s1112_open`); the expectation of a row "as its twin" is the
+//! gs outcome of those measures: the page is drawn as the content without the broken token.
+mod common;
+
+use common::*;
+use ifpdf_content::{
+    Feature, Flow, Interpreter, Operator, Options, Outcome, Paint, PaintKind, Scope, Sink,
+};
+
+const FONT: &[u8] = b"<< /Font << /H 5 0 R >> >>";
+const HELV: &[u8] = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>";
+const TEXT: &str = "0 0 0 1 k BT /H 20 Tf 20 100 Td ";
+const TAIL: &str = " (AB) Tj ET 1 1 0 0 k 110 110 50 50 re f ";
+
+/// What a run did, without the byte offsets: the operators with their operands, the paints with
+/// their glyphs, the entries into nested streams. Two contents that differ by a token the run
+/// ignores give the same list.
+#[derive(Default)]
+struct Seen(Vec<String>);
+
+impl Sink for Seen {
+    fn operator(&mut self, op: &Operator<'_>) -> Flow {
+        self.0.push(format!(
+            "operator {} {:?} visible {} compat {}",
+            String::from_utf8_lossy(op.name),
+            op.operands,
+            op.visible,
+            op.compat
+        ));
+        Flow::Continue
+    }
+
+    fn paint(&mut self, paint: &Paint<'_>) -> Flow {
+        let kind = match &paint.kind {
+            PaintKind::Path { .. } => "path".to_string(),
+            PaintKind::Text { glyphs, .. } => format!(
+                "text {:?}",
+                glyphs
+                    .iter()
+                    .map(|glyph| (glyph.code, glyph.matrix.map(|m| m.exact)))
+                    .collect::<Vec<_>>()
+            ),
+            PaintKind::Image(_) => "image".to_string(),
+            PaintKind::Shading { .. } => "shading".to_string(),
+        };
+        self.0
+            .push(format!("paint {kind} visible {}", paint.visible));
+        Flow::Continue
+    }
+
+    fn enter(&mut self, scope: &Scope<'_>) -> Flow {
+        let name = match scope {
+            Scope::Page { .. } => "page",
+            Scope::Form { .. } => "form",
+            _ => "other",
+        };
+        self.0.push(format!("enter {name}"));
+        Flow::Continue
+    }
+}
+
+/// A page 200 × 200 with the font `/H`; several `parts` are the parts of `/Contents`.
+fn page(parts: &[&str]) -> Vec<u8> {
+    let parts: Vec<&[u8]> = parts.iter().map(|part| part.as_bytes()).collect();
+    Page::parts(&parts, FONT).size(200).obj(5, HELV).bytes()
+}
+
+/// The page content `content` that draws the form XObject `/F` (object 9) with the content
+/// `inner` wherever it says `/F Do`.
+fn with_form(content: &str, inner: &str) -> Vec<u8> {
+    Page::new(
+        content.as_bytes(),
+        b"<< /Font << /H 5 0 R >> /XObject << /F 9 0 R >> >>",
+    )
+    .size(200)
+    .obj(5, HELV)
+    .obj(9, &form(inner.as_bytes(), Some(FONT), b""))
+    .bytes()
+}
+
+/// A run of page 1 with the gs reading `gs`.
+fn go(pdf: &[u8], gs: bool) -> (Outcome, Vec<String>) {
+    let doc = open(pdf);
+    let mut interpreter = Interpreter::new(&doc, Options::default())
+        .expect("the interpreter")
+        .value;
+    interpreter.set_gs_reading(gs);
+    let page = doc.page(1).expect("page 1").expect("the page");
+    let mut sink = Seen::default();
+    let outcome = interpreter
+        .run(&page, &mut sink)
+        .expect("a run without a refusal");
+    (outcome, sink.0)
+}
+
+/// Whether the outcome has a `pdf.gs_repair` note with `text`, drawn or refusing as `drawn` says.
+fn noted(outcome: &Outcome, text: &str, drawn: bool) -> bool {
+    outcome.repairs.iter().any(|note| {
+        note.code == "pdf.gs_repair"
+            && note.text.contains(text)
+            && outcome.drawn.contains(&note.text) == drawn
+    })
+}
+
+/// Whether the page keeps a refusing kind.
+fn refusing(outcome: &Outcome) -> bool {
+    outcome.features.contains(&Feature::GsRepair)
+        || outcome
+            .repairs
+            .iter()
+            .any(|note| !outcome.drawn.contains(&note.text))
+}
+
+/// The page has the drawn notes `texts` and no refusing kind.
+fn drawn(outcome: &Outcome, texts: &[&str]) -> bool {
+    texts.iter().all(|text| noted(outcome, text, true)) && !refusing(outcome)
+}
+
+/// The page has the refusing note `text`.
+fn refused(outcome: &Outcome, text: &str) -> bool {
+    noted(outcome, text, false) && outcome.features.contains(&Feature::GsRepair)
+}
+
+/// T4 (brief S1-112, D4): an operand fault of `Tj`, `TJ` and too few operands of `"` are a drawn
+/// note (measure `s1112_hexend`, `f_*`: gs draws the page as without the operator), at page level
+/// and in a form XObject; `'`, the type fault of `"` and any other operator keep the refusing
+/// kind (`f_q_*`, `f_dq_name_first`: gs draws otherwise; `Td`: not measured). Outside a text
+/// object the fault is drawn the same way and `'` and the type fault of `"` keep "outside a text
+/// object" (the coordinator ruling on step 6; measure `s1112_nobt`, `nb_*`). Catches the list
+/// widened, the page-level switch used for it, and the check outside a text object lost.
+#[test]
+fn operand_faults_of_text_showing_operators_are_drawn() {
+    const FEW: &str = "too few operands for";
+    const KIND: &str = "invalid operand type for";
+    const ITEM: &str = "TJ with an element that is neither a string nor a number: skipped";
+    let shown: [(&str, &str); 6] = [
+        ("Tj", FEW),
+        ("5 Tj", KIND),
+        ("TJ", FEW),
+        ("5 TJ", KIND),
+        ("[/N (A)] TJ", ITEM),
+        ("3 5 \"", FEW),
+    ];
+    let kept: [(&str, &str); 4] = [
+        ("'", FEW),
+        ("5 '", KIND),
+        ("/N 5 (A) \"", KIND),
+        ("5 Td", FEW),
+    ];
+    let mut wrong = Vec::new();
+    for (case, text) in shown {
+        let (outcome, _) = go(&page(&[&format!("{TEXT}{case}{TAIL}")]), false);
+        if !drawn(&outcome, &[text]) {
+            wrong.push(format!("{case}: {:?}", outcome.repairs));
+        }
+    }
+    let inner = format!("{TEXT}5 Tj{TAIL}");
+    let (outcome, _) = go(&with_form("/F Do ", &inner), false);
+    if !drawn(&outcome, &[KIND]) {
+        wrong.push(format!("5 Tj in a form: {:?}", outcome.repairs));
+    }
+    let outside = |case: &str| page(&[&format!("0 0 0 1 k /H 20 Tf {case} BT 20 100 Td{TAIL}")]);
+    for (case, text) in [("5 Tj", KIND), ("[/N (A)] TJ", ITEM), ("3 5 \"", FEW)] {
+        let (outcome, _) = go(&outside(case), false);
+        if !drawn(&outcome, &[text]) {
+            wrong.push(format!("{case} outside BT: {:?}", outcome.repairs));
+        }
+    }
+    for case in ["5 '", "/N 5 (A) \""] {
+        let (outcome, _) = go(&outside(case), false);
+        if !refused(&outcome, "outside a text object: skipped") {
+            wrong.push(format!("{case} outside BT: {:?}", outcome.repairs));
+        }
+    }
+    for (case, text) in kept {
+        let (outcome, _) = go(&page(&[&format!("{TEXT}{case}{TAIL}")]), false);
+        if !refused(&outcome, text) {
+            wrong.push(format!("{case}: {:?}", outcome.repairs));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The notes without those that hold one of `texts`: the code and the text, sorted.
+fn others(outcome: &Outcome, texts: &[&str]) -> Vec<(&'static str, String)> {
+    let mut notes: Vec<_> = outcome
+        .warnings
+        .iter()
+        .chain(&outcome.repairs)
+        .filter(|note| !texts.iter().any(|text| note.text.contains(text)))
+        .map(|note| (note.code, note.text.clone()))
+        .collect();
+    notes.sort();
+    notes
+}
+
+/// "As its twin": the run of `shape` does what the run of `twin`, the content without the broken
+/// token, does (the operators with their operands, the paints, the features, the other notes),
+/// and has the drawn notes `texts` and no refusing kind.
+fn as_twin(shape: &[u8], twin: &[u8], gs: bool, texts: &[&str]) -> Result<(), String> {
+    let (got, seen) = go(shape, gs);
+    let (want, twin_seen) = go(twin, gs);
+    if seen != twin_seen {
+        return Err(format!("the run differs: {seen:#?} against {twin_seen:#?}"));
+    }
+    if !drawn(&got, texts) {
+        return Err(format!("notes {:?} drawn {:?}", got.repairs, got.drawn));
+    }
+    if others(&got, texts) != others(&want, texts) || got.features != want.features {
+        return Err(format!(
+            "other notes or features differ: {:?} {:?} against {:?} {:?}",
+            got.warnings, got.features, want.warnings, want.features
+        ));
+    }
+    Ok(())
+}
+
+const CLOSER: &str = "without an opening one: ignored, as gs does";
+const UNKNOWN_RC: &str = "unknown operator }: skipped";
+const UNKNOWN_LC: &str = "unknown operator {: skipped";
+const FEW_TJ: &str = "too few operands for Tj";
+
+/// T3 (brief S1-112, D1 and D2). Under the gs reading a closing delimiter outside an operand is
+/// ignored and the operands before it stay (measure `s1112_delim`: gs draws the page as without
+/// the token), at page level, in a form XObject and inside `BX`…`EX`; `}` inside `BX`…`EX` is
+/// skipped with its operands (ISO 32000-2 7.8.2, Table 33) and after a `{` anywhere in the run
+/// refuses (`pair_*`, `br_rc*`: gs drops the operands between them); `{` is a drawn note in every
+/// stream (`lc_*`). Without the gs reading `)` and `>` are drawn only with no operand before
+/// them. Catches the operands dropped, D1 limited to a level or lost in the compatibility
+/// branch, the `}` exceptions lost, the flag kept per frame, a repeat of the form skipped.
+#[test]
+fn closing_delimiters_outside_an_operand_are_ignored() {
+    let rect = |token: &str| format!("0 1 1 0 k 20 20 {token} 60 60 re f ");
+    let twin = rect("");
+    let mut wrong = Vec::new();
+    let mut check = |name: &str, result: Result<(), String>| {
+        if let Err(text) = result {
+            wrong.push(format!("{name}: {text}"));
+        }
+    };
+    for token in ["]", ">>", "}", ")", ">"] {
+        let note = format!("closing delimiter {token} {CLOSER}");
+        check(
+            token,
+            as_twin(&page(&[&rect(token)]), &page(&[&twin]), true, &[&note]),
+        );
+    }
+    check(
+        "] in a form",
+        as_twin(
+            &with_form("/F Do ", &rect("]")),
+            &with_form("/F Do ", &twin),
+            true,
+            &[CLOSER],
+        ),
+    );
+    check(
+        "] in BX…EX",
+        as_twin(
+            &page(&[&format!("BX {} EX", rect("]"))]),
+            &page(&[&format!("BX {twin} EX")]),
+            true,
+            &[CLOSER],
+        ),
+    );
+    // The test by the standard: the operand of `Tj` goes with the `}`.
+    let (outcome, _) = go(&page(&[&format!("{TEXT}BX (A) }} Tj EX{TAIL}")]), true);
+    let right = has(
+        &outcome,
+        "pdf.content",
+        "unknown operator } in BX…EX skipped",
+    ) && drawn(&outcome, &[FEW_TJ])
+        && !outcome
+            .repairs
+            .iter()
+            .any(|note| note.text.contains(CLOSER));
+    check(
+        "} in BX…EX",
+        right.then_some(()).ok_or(format!("{:?}", outcome.repairs)),
+    );
+    // `}` after a `{`: in one stream, across streams, and in a repeat of a form whose first run
+    // came before the `{`.
+    let inner = rect("}");
+    let after: [(&str, Outcome); 3] = [
+        ("{ … }", go(&page(&["{ 20 20 60 60 } re f "]), true).0),
+        (
+            "{ on the page, } in a form",
+            go(&with_form("{ /F Do ", &inner), true).0,
+        ),
+        ("/F Do { /F Do in the census", {
+            let pdf = with_form("/F Do { /F Do ", &inner);
+            let doc = open(&pdf);
+            let mut interpreter = Interpreter::new(&doc, Options::default())
+                .expect("the interpreter")
+                .value;
+            interpreter.set_gs_reading(true);
+            let page = doc.page(1).expect("page 1").expect("the page");
+            interpreter
+                .census(&page, &mut Seen::default())
+                .expect("a census without a refusal")
+        }),
+    ];
+    for (name, outcome) in after {
+        check(
+            name,
+            refused(&outcome, UNKNOWN_RC)
+                .then_some(())
+                .ok_or(format!("{:?}", outcome.repairs)),
+        );
+    }
+    let open_brace = "0 1 1 0 k 20 20 60 60 re { f ";
+    for (name, pdf) in [
+        ("{ on the page", page(&[open_brace])),
+        ("{ in a form", with_form("/F Do ", open_brace)),
+    ] {
+        let (outcome, _) = go(&pdf, true);
+        check(
+            name,
+            drawn(&outcome, &[UNKNOWN_LC])
+                .then_some(())
+                .ok_or(format!("{:?}", outcome.repairs)),
+        );
+    }
+    // Without the gs reading.
+    let (outcome, _) = go(&page(&[") 0 1 1 0 k 20 20 60 60 re f "]), false);
+    check(
+        ") with no operand, the reading off",
+        drawn(&outcome, &["unknown operator ): skipped"])
+            .then_some(())
+            .ok_or(format!("{:?}", outcome.repairs)),
+    );
+    for (content, text) in [
+        (
+            "0 1 1 ) 0 k 20 20 60 60 re f ",
+            "unknown operator ): skipped",
+        ),
+        (
+            "0 1 1 > 0 k 20 20 60 60 re f ",
+            "unknown operator >: skipped",
+        ),
+        (rect("]").as_str(), "unknown operator ]: skipped"),
+    ] {
+        let (outcome, _) = go(&page(&[content]), false);
+        check(
+            content,
+            refused(&outcome, text)
+                .then_some(())
+                .ok_or(format!("{:?}", outcome.repairs)),
+        );
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+const READ_ON: &str =
+    "hexadecimal string with an invalid character: no operand, read on after its bad pair";
+const NOT_PARSED: &str = "operand not parsed: invalid character in a hexadecimal string";
+const TJ_SKIPPED: &str = "operator Tj skipped: operand not parsed";
+const RECT: &str = "20 20 60 60 re f ";
+
+/// T2 (brief S1-112, D3). Under the gs reading a hexadecimal string with an invalid character
+/// that is itself an operand is no operand, and the content is read on after its bad pair
+/// (measures `s1112_hex`, `s1112_hexrest`, `s1112_hexmodel`: gs draws the page as the twin), at
+/// page level, in a form XObject and in a later part of `/Contents`; a shape the measures do not
+/// cover keeps the refusing note: a string inside an array, a string cut by a boundary of the
+/// parts, a step of the rest that runs past the `>` of the string (an array, an unclosed literal
+/// string, an inline image, a comment, a nested bad string). Without the gs reading R3 of S1-109
+/// stays, for a string the reading closes and no boundary cuts.
+#[test]
+fn bad_hexadecimal_string_is_read_on_through() {
+    let text = |case: &str| format!("{TEXT}{case}{TAIL}");
+    let mut wrong = Vec::new();
+    let mut check = |name: &str, result: Result<(), String>| {
+        if let Err(text) = result {
+            wrong.push(format!("{name}: {text}"));
+        }
+    };
+    let twins: [(&str, String, String, &[&str]); 8] = [
+        (
+            "after an operand",
+            text("(A) <48G5> Tj"),
+            text("(A) Tj"),
+            &[READ_ON],
+        ),
+        ("first", text("<48G5> (A) Tj"), text("(A) Tj"), &[READ_ON]),
+        (
+            "the only operand",
+            text("<48G5> Tj"),
+            text("Tj"),
+            &[READ_ON, FEW_TJ],
+        ),
+        (
+            "a number in the rest",
+            text("(A) <G865> Tj"),
+            text("(A) 865 > Tj"),
+            &[READ_ON],
+        ),
+        (
+            "white space before the >",
+            text("(A) <G865 > Tj"),
+            text("(A) 865 > Tj"),
+            &[READ_ON],
+        ),
+        (
+            "a literal string in the rest",
+            text("<G(B)> Tj"),
+            text("(B) > Tj"),
+            &[READ_ON],
+        ),
+        (
+            "an operator in the rest",
+            format!("<48G5 0 1 1 0 k> {RECT}"),
+            format!("0 1 1 0 k > {RECT}"),
+            &[READ_ON],
+        ),
+        (
+            "an operator in the rest, the last bytes",
+            format!("{RECT}<48G5 0 1 1 0 k>"),
+            format!("{RECT}0 1 1 0 k >"),
+            &[READ_ON],
+        ),
+    ];
+    for (name, shape, twin, notes) in &twins {
+        check(name, as_twin(&page(&[shape]), &page(&[twin]), true, notes));
+    }
+    let (_, shape, twin, notes) = &twins[0];
+    check(
+        "in a form",
+        as_twin(
+            &with_form("/F Do ", shape),
+            &with_form("/F Do ", twin),
+            true,
+            notes,
+        ),
+    );
+    let tail = |case: &str| format!("{case}{TAIL}");
+    check(
+        "in the second part",
+        as_twin(
+            &page(&[TEXT, &tail("(A) <48G5> Tj")]),
+            &page(&[TEXT, &tail("(A) Tj")]),
+            true,
+            notes,
+        ),
+    );
+    // Not read on: the refusing note of the string.
+    let image = format!("{RECT}<G BI /W 1 /H 1 /BPC 8 /CS /G ID > EI {RECT}");
+    let kept: [(&str, Vec<u8>); 9] = [
+        ("inside an array", page(&[&text("[(A) <4Z> (B)] TJ")])),
+        (
+            "cut by a boundary",
+            page(&[&format!("{TEXT}<48"), &tail("G5> Tj")]),
+        ),
+        ("an array past >", page(&[&text("<G[(B> Tj)] TJ")])),
+        (
+            "an unclosed literal string past >",
+            page(&[&format!("{TEXT}<G(B> Tj")]),
+        ),
+        ("an inline image past >", page(&[&image])),
+        (
+            "a comment past >",
+            page(&[&text("(A) <48G5 %> Tj\n(B) Tj")]),
+        ),
+        (
+            "a comment past > before an operator",
+            page(&[&text("(A) <48G5 %> Tj\nTj")]),
+        ),
+        (
+            "a comment past > before a delimiter",
+            page(&[&text("(A) <48G5 %> Tj\n] Tj")]),
+        ),
+        (
+            "a comment past > at the end of the stream",
+            page(&[&format!("{RECT}(A) <48G5 %>")]),
+        ),
+    ];
+    for (name, pdf) in &kept {
+        let (outcome, _) = go(pdf, true);
+        check(
+            name,
+            refused(&outcome, NOT_PARSED)
+                .then_some(())
+                .ok_or(format!("{:?}", outcome.repairs)),
+        );
+    }
+    let (outcome, _) = go(&page(&[&text("<G<G5> Tj")]), true);
+    let read_on = outcome
+        .repairs
+        .iter()
+        .filter(|note| note.text.contains(READ_ON))
+        .count();
+    check(
+        "a nested bad string",
+        (refused(&outcome, NOT_PARSED) && read_on == 1)
+            .then_some(())
+            .ok_or(format!("{:?}", outcome.repairs)),
+    );
+    // Without the gs reading.
+    let (outcome, _) = go(&page(&[&text("<48G5> Tj")]), false);
+    check(
+        "the reading off, the only operand of Tj",
+        drawn(&outcome, &[NOT_PARSED, TJ_SKIPPED])
+            .then_some(())
+            .ok_or(format!("{:?}", outcome.repairs)),
+    );
+    let off: [(&str, Vec<u8>); 3] = [
+        ("<G(B)> Tj", page(&[&text("<G(B)> Tj")])),
+        ("(A) <48G5> Tj", page(&[&text("(A) <48G5> Tj")])),
+        (
+            "<48 | G5> Tj",
+            page(&[&format!("{TEXT}<48"), &tail("G5> Tj")]),
+        ),
+    ];
+    for (name, pdf) in &off {
+        let (outcome, _) = go(pdf, false);
+        check(
+            &format!("the reading off, {name}"),
+            refused(&outcome, NOT_PARSED)
+                .then_some(())
+                .ok_or(format!("{:?}", outcome.repairs)),
+        );
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}

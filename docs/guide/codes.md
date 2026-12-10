@@ -343,7 +343,7 @@ The warnings raised when a file is opened (the cross-reference data, object stre
 | `pdf.gap` | Warning: bytes outside object bodies and cross-reference sections are skipped; the message counts object headers among them. |  |
 | `pdf.gs_limit` | Warning: the input reaches a limit or a refusal of Ghostscript itself; the engine follows the standard here, so its output may differ from Ghostscript. | None needed; expect a difference from Ghostscript output. |
 | `pdf.gs_reading` | Warning: the input is outside the standard or ambiguous, and the engine reads it as Ghostscript does; the message gives the standard reading and the one taken. | None needed if the output looks right; otherwise produce the file again from the authoring application. |
-| `pdf.gs_repair` | Warning, listed in `repairs`: content that Ghostscript reports as an error and repairs; the engine skips the operator. The kinds, and where each is read so, are listed under this table, in "The kinds of `pdf.gs_repair`". In rendering without the `draft` option, any other kind fails the page, and the refusal names the kind. | Produce the file again from the authoring application; to render it anyway, use the `draft` option. |
+| `pdf.gs_repair` | Warning, listed in `repairs`: content that Ghostscript reports as an error and repairs; the engine skips the operator; a few kinds Ghostscript reads on through, some without a message, and the engine reads on the same way. The kinds, and where each is read so, are listed under this table, in "The kinds of `pdf.gs_repair`". In rendering without the `draft` option, any other kind fails the page, and the refusal names the kind. | Produce the file again from the authoring application; to render it anyway, use the `draft` option. |
 | `pdf.header` | Warning: bytes stand before `%PDF-` (offsets are counted from `%`), or the header version is not one of 1.0–1.7 or 2.0. |  |
 | `pdf.id` | Warning, on saving: the first `/ID` string of the source is shorter than 16 bytes in PDF 2.0 and is kept as is, or `/ID` is not an array of two strings and its first part is written anew. |  |
 | `pdf.image` | Warning, from rendering: image data has a defect that the decoder reports or works around (a warning of the JPEG or JPEG 2000 decoder, a cut-short or broken JBIG2 stream, a part that is skipped); the image is drawn as Ghostscript draws such data, and the message names the defect. |  |
@@ -396,6 +396,8 @@ The warnings raised when a file is opened (the cross-reference data, object stre
 These kinds are drawn as Ghostscript draws them:
 
 - a colour operator (`cs`, `CS`, `sc`, `SC`, `scn`, `SCN`, `g`, `G`, `rg`, `RG`, `k`, `K`) with too few operands or an operand of the wrong type;
+- `Tj` or `TJ` with too few operands or an operand of the wrong type, `TJ` whose array has an item that is neither a string nor a number, and `"` with too few operands, also outside a text object (not `'`, and not `"` with an operand of the wrong type);
+- `{` outside an operand (skipped with the operands before it);
 - `Tj`, `TJ`, `'` or `"` at font size 0 or `Tz 0` with a Type 1, TrueType or Type 3 font;
 - a form that calls itself, directly or through other forms (not a soft mask group, an annotation appearance or a pattern);
 - a name the resources do not hold at `cs`, `CS`, `gs`, `scn` or `SCN` in a Pattern space, `sh`, `Do` or `BDC /OC`, the category dictionary present (not `Tf`);
@@ -413,8 +415,8 @@ Five more kinds are drawn only where the operator stands in a content stream of 
 
 - `Q` without `q`;
 - `Do` of a stream that has `/BBox` and neither `/Width` nor `/Height` and whose `/Subtype` is unknown (skipped) or absent (executed as a form);
-- `Tj` whose only operand is a hexadecimal string with an invalid character (nothing is shown; not inside a `TJ` array, not before another operator, not with another operand beside it);
-- an unknown operator outside `BX`…`EX` (skipped with its operands; not a name that is two or more operators written together, and not a name that starts with a digit, a sign or a dot);
+- `Tj` whose only operand is a hexadecimal string with an invalid character (nothing is shown; not inside a `TJ` array, not before another operator, not with another operand beside it; in editing, conversion and checks, and only when nothing but white space follows the bad pair inside the string and no boundary of the `/Contents` parts cuts it);
+- an unknown operator outside `BX`…`EX` (skipped with its operands; not a name that is two or more operators written together, not a name that starts with a digit, a sign or a dot, and not `]`, `>>` or `}`; `)` and `>` only with no operand before them);
 - an ExtGState with an unknown `/BM` name (that key and the keys after it in Ghostscript's order have no effect).
 
 Null and undefined array items, read by the document model:
@@ -423,7 +425,9 @@ Null and undefined array items, read by the document model:
 
 They are read so in rendering, previews, `info` and the Ghostscript command-line raster, `nullpage` and `txtwrite` devices, and through the API for a document opened with `Document::open_gs_reading`; the page-level kinds (`/Contents`, `/Annots`) are listed in `repairs`, the document-level ones among the warnings; editing, conversion and checks do not read them so: they refuse where they read the array and copy it unchanged where they do not.
 
-The number in exponent form and the form with such a filter are drawn so in rendering, `info` and the Ghostscript command-line raster, `nullpage` and `txtwrite` devices; editing, conversion (the command-line `pdfwrite` included) and checks keep refusing them.
+A hexadecimal string with an invalid character that is itself an operand is no operand, and the content is read on after its bad pair (not inside an array or a dictionary, not cut by a boundary of the `/Contents` parts, no token of its rest running past its `>`); `]`, `>>`, `)`, `>` outside an operand, and `}` outside `BX`…`EX` with no `{` before it on the page, are ignored and the operands stay; inside `BX`…`EX` a `}` is skipped with the operands before it, as ISO 32000-2 7.8.2 requires: Ghostscript keeps them, so an operator after it that needs them is drawn by Ghostscript and skipped by the engine.
+
+The number in exponent form, the form with such a filter, that hexadecimal string and those closing delimiters are read so in rendering, `info` and the Ghostscript command-line raster, `nullpage` and `txtwrite` devices; editing, conversion (the command-line `pdfwrite` included) and checks keep refusing them, except the two shapes they draw at page level: the string of the `Tj` clause above, and `)` or `>` with no operand before it.
 
 ## `pdfa` — PDF/A conformance
 

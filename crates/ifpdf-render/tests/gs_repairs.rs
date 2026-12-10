@@ -660,6 +660,28 @@ fn twin_rows() -> Vec<(&'static str, Pdf, Pdf, Vec<String>)> {
         gray32(&full),
         vec!["image: DCT: data ends without EOI: drawn whole, as gs does".into()],
     ));
+    // S1-112 P1, T5 (`w_only_lit` of measure `s1112_hexmodel`): the bad hexadecimal
+    // string is no operand, its rest is read on and its `>` ignored; the page is drawn as the
+    // twin without the broken tokens, the two notes in `repairs`.
+    rows.push((
+        "hex_read_on",
+        page(
+            "BT 0 0 0 1 k /H 20 Tf 10 40 Td <G(B)> Tj ET",
+            "/Font << /H 5 0 R >>",
+            helvetica(),
+        ),
+        page(
+            "BT 0 0 0 1 k /H 20 Tf 10 40 Td (B) Tj ET",
+            "/Font << /H 5 0 R >>",
+            helvetica(),
+        ),
+        vec![
+            "hexadecimal string with an invalid character: no operand, read on after its bad \
+             pair, as gs does"
+                .into(),
+            "closing delimiter > without an opening one: ignored, as gs does".into(),
+        ],
+    ));
     rows
 }
 

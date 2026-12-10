@@ -547,8 +547,14 @@ pub(crate) struct Frame<'d> {
     pub(crate) dropped: bool,
     pub(crate) poisoned: bool,
     /// R3 of S1-109: the note of an operand that was not parsed, held until the next operator
-    /// names its kind (`Run::operator`); at most one, only in a page content stream.
+    /// names its kind (`Run::operator`); at most one, only in a page content stream and only
+    /// without the gs reading.
     pub(crate) held: Option<(String, usize)>,
+    /// D3 of S1-112: the run reads the rest of a hexadecimal string with an invalid character
+    /// that the reading does not close: the position of the `>` of the string and the place of
+    /// its note. Forgotten when a token starts at the `>` or a step runs past it
+    /// ([`Run::past`]).
+    pub(crate) rest: Option<(usize, usize)>,
     pub(crate) compat: usize,
     pub(crate) mode: Mode,
     pub(crate) cont: Option<Cont<'d>>,
@@ -586,7 +592,9 @@ pub(crate) struct Frame<'d> {
     /// went to the calling streams: the result of the frame depends on the callers, and `ScopeKey`
     /// does not know them. On leaving, the frame key goes to `Run::never`, the feature to the
     /// calling frame, if it is not a page: one step per leave, without a walk over the frames at
-    /// every lookup.
+    /// every lookup. Also set where the frame ignored a `}` (D1 of S1-112, `Run::closer`): that
+    /// outcome depends on whether a `{` was met earlier in the run ([`Run::brace`]), which
+    /// `ScopeKey` does not know either, so a repeat of the frame is run and judged again.
     pub(crate) borrowed: bool,
     /// The frame is a Type 3 glyph shown in `Tr 3`/`Tr 7`, or inside one (brief S1-9, R2): set in
     /// [`Run::enter`], inherited downwards; a census key field.
@@ -676,6 +684,10 @@ pub(crate) struct Run<'i, 'd> {
     pub(crate) forms: usize,
     pub(crate) done: BTreeSet<ScopeKey>,
     pub(crate) never: BTreeSet<ScopeKey>,
+    /// A `{` token was met in the run, in any frame; never cleared (D1 of S1-112: a `}` after it
+    /// is not ignored, gs drops the operands between the two: measures `s1112_delim`, `pair_*`;
+    /// `s1112_open`, `br_rc*`; the two in different streams are not measured).
+    pub(crate) brace: bool,
     pub(crate) page_context: usize,
     pub(crate) cache: crate::ops::Caches<'d>,
     /// How many frames were created in the run.
@@ -775,6 +787,7 @@ impl<'i, 'd> Run<'i, 'd> {
             forms: 0,
             done: BTreeSet::new(),
             never: BTreeSet::new(),
+            brace: false,
             page_context: 0,
             cache: crate::ops::Caches::default(),
             made: 0,
@@ -1206,6 +1219,7 @@ impl<'i, 'd> Run<'i, 'd> {
             current: 0,
             shadow: [None, None],
             borrowed: false,
+            rest: None,
             glyph_hidden,
             gs_default: [None, None, None],
         });
@@ -1390,11 +1404,14 @@ impl<'i, 'd> Run<'i, 'd> {
         };
         let content = frame.content.clone();
         let bytes: &[u8] = &content.bytes;
+        // The start of the step: the white space and the comments before the token are its part.
+        let step = frame.pos;
         let mut lexer = Lexer::new(bytes, frame.pos);
         let token = match lexer.next() {
             Ok(Some(token)) => token,
             Ok(None) => {
                 frame.pos = bytes.len();
+                self.past(step, bytes.len());
                 return self.finish();
             }
             Err(error) => {
@@ -1402,6 +1419,7 @@ impl<'i, 'd> Run<'i, 'd> {
                 let at = error.offset.unwrap_or(frame.pos);
                 frame.pos = bytes.len();
                 frame.clear_operands();
+                self.past(step, bytes.len());
                 if content.in_last_part(at) {
                     self.content(
                         "unclosed string at the end of the stream dropped (class 2)",
@@ -1413,13 +1431,19 @@ impl<'i, 'd> Run<'i, 'd> {
                 return Ok(());
             }
         };
+        if frame
+            .rest
+            .is_some_and(|(close, _)| close == token.span.start)
+        {
+            frame.rest = None;
+        }
         match token.kind {
             TokenKind::Word => {
                 let word = token.bytes(bytes);
                 match word {
-                    b"true" | b"false" | b"null" => self.operand(&content, lexer, token),
+                    b"true" | b"false" | b"null" => self.operand(&content, lexer, token, step),
                     _ if self.gs_number(word, &lexer, &token) => {
-                        self.operand(&content, lexer, token)
+                        self.operand(&content, lexer, token, step)
                     }
                     b"BI" => {
                         self.flush_held();
@@ -1427,7 +1451,12 @@ impl<'i, 'd> Run<'i, 'd> {
                             frame.pos = token.span.end;
                             frame.current = token.span.start;
                         }
-                        self.inline_image(&content, token.span.start)
+                        self.inline_image(&content, token.span.start, step)
+                    }
+                    _ if self.past_token(step, token.span.end) => Ok(()),
+                    b")" | b">" if self.it.gs_reading => {
+                        self.closer(word, token.span.start, token.span.end);
+                        Ok(())
                     }
                     _ => {
                         if let Some(frame) = self.frames.last_mut() {
@@ -1442,17 +1471,93 @@ impl<'i, 'd> Run<'i, 'd> {
             | TokenKind::LiteralString
             | TokenKind::HexString
             | TokenKind::ArrayOpen
-            | TokenKind::DictOpen => self.operand(&content, lexer, token),
+            | TokenKind::DictOpen => self.operand(&content, lexer, token, step),
             TokenKind::ArrayClose
             | TokenKind::DictClose
             | TokenKind::BraceOpen
             | TokenKind::BraceClose => {
+                if self.past_token(step, token.span.end) {
+                    return Ok(());
+                }
+                let name = token.bytes(bytes);
+                // D1 of S1-112: `}` is ignored only outside `BX`…`EX` (ISO 32000-2 7.8.2,
+                // Table 33: an unrecognised operator there is skipped with its operands) and
+                // with no `{` met before it in the run (gs then drops the operands between them).
+                let ignored = self.it.gs_reading
+                    && match token.kind {
+                        TokenKind::ArrayClose | TokenKind::DictClose => true,
+                        TokenKind::BraceClose => {
+                            !self.brace && self.frame().is_some_and(|frame| frame.compat == 0)
+                        }
+                        _ => false,
+                    };
+                if token.kind == TokenKind::BraceOpen {
+                    self.brace = true;
+                }
+                if ignored {
+                    self.closer(name, token.span.start, token.span.end);
+                    return Ok(());
+                }
                 if let Some(frame) = self.frames.last_mut() {
                     frame.pos = token.span.end;
                 }
-                self.operator(token.bytes(bytes), token.span.start, token.span.end)
+                self.operator(name, token.span.start, token.span.end)
             }
         }
+    }
+
+    /// D1 of S1-112 (measures `s1112_delim`, `s1112_levels`, `s1112_open`; ISO 32000-2 7.2.3): a
+    /// closing delimiter (`]`, `>>`, `}`, `)`, `>`) with nothing open is neither an operand nor an
+    /// operator; under the gs reading it is ignored as gs ignores it, in every stream kind: the
+    /// operands before it, the place of the first one, the poisoned state and the operator count
+    /// stay.
+    fn closer(&mut self, token: &[u8], from: usize, to: usize) {
+        if let Some(frame) = self.frames.last_mut() {
+            frame.pos = to;
+            if token == b"}" {
+                frame.borrowed = true;
+            }
+        }
+        self.drawn_repair(
+            format!(
+                "closing delimiter {} without an opening one: ignored, as gs does",
+                quoted(token)
+            ),
+            from,
+        );
+    }
+
+    /// D3 of S1-112, the limit of the reading: while the run reads the rest of a hexadecimal
+    /// string with an invalid character ([`Frame::rest`]), a step (one token, with the white
+    /// space and the comments before it and everything it reads) that starts before the `>` of
+    /// the string shall end at or before it; only such rests are measured (`s1112_hexmodel`,
+    /// `s1112_hexrest`). Whether the step `start..end` ran past the `>`: then the string gets the
+    /// refusing note it has outside the reading, the frame is poisoned and the `>` forgotten;
+    /// the caller drops the step (no operand pushed, no operator executed) and goes on at `end`.
+    pub(crate) fn past(&mut self, start: usize, end: usize) -> bool {
+        let Some(frame) = self.frames.last_mut() else {
+            return false;
+        };
+        let Some((close, at)) = frame.rest else {
+            return false;
+        };
+        if start >= close || end <= close {
+            return false;
+        }
+        frame.rest = None;
+        frame.poisoned = true;
+        self.repair(format!("operand not parsed: {HEX_CHARACTER}"), at);
+        true
+    }
+
+    /// [`Run::past`] for a token that reads nothing after itself (an operator, a delimiter): a
+    /// comment before it swallowed the `>`. The token is dropped.
+    fn past_token(&mut self, step: usize, end: usize) -> bool {
+        let past = self.past(step, end);
+        if past && let Some(frame) = self.frames.last_mut() {
+            frame.pos = end;
+        }
+        past
     }
 
     /// K5 (DECISIONS 2026-12-09, "gs repairs, general rule"; measure `s1102_kinds`, `exp_*`): under
@@ -1479,6 +1584,7 @@ impl<'i, 'd> Run<'i, 'd> {
         content: &Arc<Content>,
         mut lexer: Lexer<'_>,
         token: Token,
+        step: usize,
     ) -> Result<(), Error> {
         let start = token.span.start;
         let string = matches!(token.kind, TokenKind::LiteralString | TokenKind::HexString);
@@ -1496,6 +1602,16 @@ impl<'i, 'd> Run<'i, 'd> {
             // limit and not more than the bytes read.
             let items = limits.value_items.min(end.saturating_sub(start) + 1);
             self.transient = self.transient.max(crate::read::bound(items));
+        }
+        // D3 of S1-112: the end of what the step read, not of its token (an array ends after
+        // its `[`); for a hexadecimal string that is its token end, so a bad string inside the
+        // rest of another is never read on.
+        let hard = matches!(&result, Err(error) if error.kind == ErrorKind::Limit);
+        if !hard && self.past(step, end.max(token_end)) {
+            if let Some(frame) = self.frames.last_mut() {
+                frame.pos = end.max(token_end);
+            }
+            return Ok(());
         }
         match result {
             Ok((object, warnings)) => {
@@ -1562,6 +1678,32 @@ impl<'i, 'd> Run<'i, 'd> {
             Err(error) => {
                 let at = error.offset.unwrap_or(start);
                 let at_end = end >= content.len();
+                // The hexadecimal string that is itself the operand has an invalid character.
+                let bad = hex && error.message == HEX_CHARACTER;
+                // ISO 32000-2 7.7.3.3, Table 31, `/Contents`: the parts split only between
+                // lexical tokens; a bad string cut by a boundary is not measured.
+                let cut = content.crosses(start, token_end);
+                let go_on = bad
+                    .then(|| content.bytes.get(start + 1..token_end.saturating_sub(1)))
+                    .flatten()
+                    .and_then(hex_go_on);
+                // D3 of S1-112 (measures `s1112_hex`, `s1112_hexend`, `s1112_hexrest`,
+                // `s1112_hexmodel`, `s1112_hexlong`, `s1112_levels`): under the gs reading the
+                // string is no operand and the content is read on after its bad pair, in every
+                // stream kind; nothing is pushed and the frame is not poisoned.
+                if self.it.gs_reading && bad && !cut {
+                    if let Some(frame) = self.frames.last_mut() {
+                        match go_on {
+                            None => frame.pos = token_end,
+                            Some(offset) => {
+                                frame.pos = start + 1 + offset;
+                                frame.rest = Some((token_end.saturating_sub(1), at));
+                            }
+                        }
+                    }
+                    self.drawn_repair(HEX_READ_ON, start);
+                    return Ok(());
+                }
                 if let Some(frame) = self.frames.last_mut() {
                     frame.pos = end.max(token_end);
                 }
@@ -1579,9 +1721,14 @@ impl<'i, 'd> Run<'i, 'd> {
                     // such note of an operator, for a hexadecimal string that is itself the
                     // operand, in a page content stream, waits for the operator, which draws
                     // it only as the only operand of `Tj`. Any other note, a second one included,
-                    // raises it as refusing first.
-                    let hold = hex
-                        && error.message == HEX_CHARACTER
+                    // raises it as refusing first. S1-112, D3: not under the gs reading (the
+                    // string is read on above, or refuses at once), and only for a string the
+                    // reading closes (`w_only_lit`: gs shows a literal string of the rest) that
+                    // no boundary of the `/Contents` parts cuts (not measured).
+                    let hold = !self.it.gs_reading
+                        && bad
+                        && go_on.is_none()
+                        && !cut
                         && self.page_level()
                         && self
                             .frame()
@@ -1946,8 +2093,13 @@ impl<'i, 'd> Run<'i, 'd> {
     }
 
     /// An inline image `BI … ID … EI` (§8.9.7).
-    fn inline_image(&mut self, content: &Arc<Content>, bi: usize) -> Result<(), Error> {
-        crate::ops::inline_image(self, content, bi)
+    fn inline_image(
+        &mut self,
+        content: &Arc<Content>,
+        bi: usize,
+        step: usize,
+    ) -> Result<(), Error> {
+        crate::ops::inline_image(self, content, bi, step)
     }
 
     /// The segment count: the path, the clip chain and the glyphs of a text clip.
@@ -2026,3 +2178,76 @@ pub(crate) fn frame_d1(frames: &[Frame<'_>]) -> bool {
 /// S1-109).
 const HEX_CHARACTER: &str = "invalid character in a hexadecimal string";
 const EXPONENT: &str = "number in exponent form: read as its value, as gs does";
+const HEX_READ_ON: &str = "hexadecimal string with an invalid character: no operand, read on after its bad pair, as gs does";
+
+/// D3 of S1-112 (measures `s1112_hexrest`, `s1112_hexmodel`, `s1112_hexlong`): where gs goes on
+/// reading after a hexadecimal string with an invalid character. `raw` is the bytes between `<`
+/// and the `>` that ends the token; white space is the six characters of ISO 32000-2 Table 1.
+/// With `k` the first byte that is neither white space nor a hexadecimal digit and `n` the count
+/// of bytes before it that are not white space, the go-on point is `k + 1` when `n` is 0 or odd
+/// (the invalid byte is the first byte of the string or the second of its pair), else right
+/// after the first byte after `k` that is not white space (the partner of the pair), or the end.
+/// `None`: only white space lies between the go-on point and the end, the string is closed and
+/// reading goes on after its `>` (also for a string without an invalid byte); `Some(offset)`:
+/// reading goes on at `raw[offset]`, inside the string.
+fn hex_go_on(raw: &[u8]) -> Option<usize> {
+    let white = |byte: &u8| ifpdf_cos::lexer::whitespace(*byte);
+    let k = raw
+        .iter()
+        .position(|byte| !white(byte) && !byte.is_ascii_hexdigit())?;
+    let n = raw.iter().take(k).filter(|byte| !white(byte)).count();
+    let go_on = if n == 0 || n % 2 == 1 {
+        k + 1
+    } else {
+        raw.iter()
+            .enumerate()
+            .skip(k + 1)
+            .find(|(_, byte)| !white(byte))
+            .map_or(raw.len(), |(index, _)| index + 1)
+    };
+    raw.iter()
+        .skip(go_on)
+        .any(|byte| !white(byte))
+        .then_some(go_on)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::hex_go_on;
+
+    /// T1 (brief S1-112, D3): the go-on point by the rule of the measures `s1112_hexrest` (`r_*`,
+    /// `p_*`) and `s1112_hexlong`: the closed strings are the shapes gs draws as the page without
+    /// the string, the offsets follow the two branches of the rule. Catches the parity counted
+    /// with white space, the first byte treated as a pair, the partner skipped past the end.
+    #[test]
+    fn hex_go_on_point() {
+        let mut closed: Vec<Vec<u8>> = [
+            "48G5", "4G", "485G", "G", "48G", "4865G", "48GG", "48G 5", "48 G 5", " 48G5", "48G5 ",
+        ]
+        .iter()
+        .map(|raw| raw.as_bytes().to_vec())
+        .collect();
+        for white in [0_u8, 9, 10, 12, 13, 32] {
+            closed.push([b"48G".as_slice(), &[white], b"5"].concat());
+        }
+        for raw in &closed {
+            assert_eq!(hex_go_on(raw), None, "{:?}", String::from_utf8_lossy(raw));
+        }
+        // The offset: one past the invalid byte (it is the first byte, or the second of its
+        // pair), or one past its partner.
+        let inside: [(&str, usize); 9] = [
+            ("G5", 1),
+            ("GG", 1),
+            ("G865", 1),
+            ("4G5", 2),
+            ("48G55", 4),
+            ("48GG65", 4),
+            ("48G B 5", 5),
+            ("48G(B)5", 4),
+            ("4848G55", 6),
+        ];
+        for (raw, offset) in inside {
+            assert_eq!(hex_go_on(raw.as_bytes()), Some(offset), "{raw}");
+        }
+    }
+}

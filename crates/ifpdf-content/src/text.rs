@@ -375,20 +375,20 @@ pub(crate) fn operator(
             Ok(())
         }
         b"Tj" => {
-            if run.args(name, &ops, &[Arg::Str], at).is_none() {
+            if run.args(name, &ops, show_kinds(name), at).is_none() {
                 return Ok(());
             }
             show(run, name, ops, at)
         }
         b"'" => {
-            if run.args(name, &ops, &[Arg::Str], at).is_none() {
+            if run.args(name, &ops, show_kinds(name), at).is_none() {
                 return Ok(());
             }
             next_line(run);
             show(run, name, ops, at)
         }
         b"\"" => {
-            let Some(args) = run.args(name, &ops, &[Arg::Num, Arg::Num, Arg::Str], at) else {
+            let Some(args) = run.args(name, &ops, show_kinds(name), at) else {
                 return Ok(());
             };
             let (aw, ac) = (args.first().map_or(0.0, num), args.get(1).map_or(0.0, num));
@@ -404,26 +404,44 @@ pub(crate) fn operator(
             show(run, name, ops, at)
         }
         b"TJ" => {
-            let Some(args) = run.args(name, &ops, &[Arg::Array], at) else {
+            let Some(args) = run.args(name, &ops, show_kinds(name), at) else {
                 return Ok(());
             };
             let Some(Object::Array(items)) = args.first() else {
                 return Ok(());
             };
-            if items
-                .iter()
-                .any(|item| !matches!(item, Object::Str(_)) && number(item).is_none())
-            {
-                run.repair(
-                    "TJ with an element that is neither a string nor a number: skipped",
-                    at.from,
-                );
+            if bad_item(items) {
+                // D4 of S1-112 (measures `s1112_hexend`, `f_tjarr_*`; `s1112_levels`): gs draws
+                // the page as without the operator, in every stream kind.
+                run.drawn_repair(TJ_ITEM, at.from);
                 return Ok(());
             }
             show(run, name, ops, at)
         }
         _ => Ok(()),
     }
+}
+
+/// The operand kinds of a text-showing operator (`Tj`, `'`, `TJ`, `"`), empty for any other name:
+/// one list for the check inside a text object and the one outside it (`ops::show_fault`).
+pub(crate) fn show_kinds(name: &[u8]) -> &'static [Arg] {
+    match name {
+        b"Tj" | b"'" => &[Arg::Str],
+        b"TJ" => &[Arg::Array],
+        b"\"" => &[Arg::Num, Arg::Num, Arg::Str],
+        _ => &[],
+    }
+}
+
+/// The note of a `TJ` array with an item that is neither a string nor a number (D4 of S1-112).
+pub(crate) const TJ_ITEM: &str =
+    "TJ with an element that is neither a string nor a number: skipped";
+
+/// Whether a `TJ` array has an item that is neither a string nor a number.
+pub(crate) fn bad_item(items: &[Object]) -> bool {
+    items
+        .iter()
+        .any(|item| !matches!(item, Object::Str(_)) && number(item).is_none())
 }
 
 /// The font features at `Tf` (R1, 'Fonts at Tf').

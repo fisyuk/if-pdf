@@ -569,6 +569,52 @@ fn needs_text(name: &[u8]) -> bool {
     )
 }
 
+/// Whether an operand fault of `name` is drawn (`few`: too few operands, else a wrong type): the
+/// list of `Run::operand_repair`, K1 and D4 of S1-112.
+fn drawn_fault(name: &[u8], few: bool) -> bool {
+    match name {
+        b"cs" | b"CS" | b"sc" | b"SC" | b"scn" | b"SCN" | b"g" | b"G" | b"rg" | b"RG" | b"k"
+        | b"K" | b"Tj" | b"TJ" => true,
+        b"\"" => few,
+        _ => false,
+    }
+}
+
+/// The operand fault of a text-showing operator, checked as `Run::args` and the `TJ` item check
+/// do, without a note: `Some((few, text))` with the text they raise, `None` when the operands
+/// fit or `name` shows no text.
+fn show_fault(name: &[u8], ops: &[Object]) -> Option<(bool, String)> {
+    let kinds = crate::text::show_kinds(name);
+    if kinds.is_empty() {
+        return None;
+    }
+    let Some(tail) = ops
+        .len()
+        .checked_sub(kinds.len())
+        .and_then(|from| ops.get(from..))
+    else {
+        let text = format!("too few operands for {}: operator skipped", quoted(name));
+        return Some((true, text));
+    };
+    if tail
+        .iter()
+        .zip(kinds)
+        .any(|(object, kind)| !fits(object, *kind))
+    {
+        let text = format!(
+            "invalid operand type for {}: operator skipped",
+            quoted(name)
+        );
+        return Some((false, text));
+    }
+    match tail.first() {
+        Some(Object::Array(items)) if crate::text::bad_item(items) => {
+            Some((false, crate::text::TJ_ITEM.to_owned()))
+        }
+        _ => None,
+    }
+}
+
 /// The filters outside ISO 32000-2 Table 6 that gs does not draw a form XObject with (K6; measure
 /// `s1102_kinds`, `xform_*`) and does not read a font program with (D4 of S1-109; measure
 /// `s1109_font`).
@@ -594,7 +640,8 @@ fn not_found(category: Category, name: &Name) -> Refusal {
 /// operator `name` as one token. Not when the name can be cut into two or more operators of
 /// Table A.1 (gs executes the parts: `rp_op_glued_*`, `rp_op_pre_fill`), when its first byte is
 /// a digit, a sign or a dot (gs reads a number first: `rp_op_num*`), or when the token is a
-/// delimiter (`]`, `>>`, `{`, `}`: not measured).
+/// closing delimiter that reaches the operators (`]`, `>>`, `}`: gs ignores it and keeps the
+/// operands, D1 of S1-112, which only the gs reading does). `{` is D2 of S1-112, in `dispatch`.
 fn skipped_whole(name: &[u8]) -> bool {
     let Some(first) = name.first() else {
         return false;
@@ -602,7 +649,7 @@ fn skipped_whole(name: &[u8]) -> bool {
     if first.is_ascii_digit() || matches!(first, b'+' | b'-' | b'.') {
         return false;
     }
-    if matches!(name, b"]" | b">>" | b"{" | b"}") {
+    if matches!(name, b"]" | b">>" | b"}") {
         return false;
     }
     !glued(name)
@@ -717,6 +764,7 @@ impl<'i, 'd> Run<'i, 'd> {
         if operands.len() < need {
             self.operand_repair(
                 name,
+                true,
                 format!("too few operands for {}: operator skipped", quoted(name)),
                 at,
             );
@@ -730,6 +778,7 @@ impl<'i, 'd> Run<'i, 'd> {
         {
             self.operand_repair(
                 name,
+                false,
                 format!(
                     "invalid operand type for {}: operator skipped",
                     quoted(name)
@@ -786,6 +835,7 @@ impl<'i, 'd> Run<'i, 'd> {
         if operands.len() < need {
             self.operand_repair(
                 name,
+                true,
                 format!("too few operands for {}: operator skipped", quoted(name)),
                 at,
             );
@@ -796,24 +846,14 @@ impl<'i, 'd> Run<'i, 'd> {
 
     /// Too few operands or an invalid operand type: the operator is skipped. K1 (DECISIONS
     /// 2026-12-09, "gs repairs, general rule"; measure `s1102_kinds`, `col_*`; S1-96 `cs_number`,
-    /// `scn_string`): drawn for a colour operator (`cs CS sc SC scn SCN g G rg RG k K`); any other
-    /// operator is not measured and stays a refusal.
-    fn operand_repair(&mut self, name: &[u8], text: String, at: At) {
-        if matches!(
-            name,
-            b"cs"
-                | b"CS"
-                | b"sc"
-                | b"SC"
-                | b"scn"
-                | b"SCN"
-                | b"g"
-                | b"G"
-                | b"rg"
-                | b"RG"
-                | b"k"
-                | b"K"
-        ) {
+    /// `scn_string`): drawn for a colour operator (`cs CS sc SC scn SCN g G rg RG k K`). D4 of
+    /// S1-112 (measures `s1112_hexend`, `f_*`; `s1112_hex`; `s1112_levels`): drawn for `Tj` and
+    /// `TJ` with either fault and for `"` with too few operands (`few`), in every stream kind: gs
+    /// draws the page as without the operator. `"` with an operand of a wrong type and `'` with
+    /// either fault are drawn by gs otherwise (`f_dq_name_first`, `f_q_*`) and stay a refusal, as
+    /// does any other operator, not measured.
+    fn operand_repair(&mut self, name: &[u8], few: bool, text: String, at: At) {
+        if drawn_fault(name, few) {
             self.drawn_repair(text, at.from);
         } else {
             self.repair(text, at.from);
@@ -874,7 +914,18 @@ impl<'i, 'd> Run<'i, 'd> {
                 );
             } else {
                 let text = format!("unknown operator {}: skipped", quoted(name));
-                if skipped_whole(name) {
+                if name == b"{" {
+                    // D2 of S1-112 (measures `s1112_delim`, `lc_*`; `s1112_levels`,
+                    // `mask_lc_*`): gs skips `{` with the operands before it, in every stream
+                    // kind.
+                    self.drawn_repair(text, at.from);
+                } else if matches!(name, b")" | b">") && !ops.is_empty() {
+                    // D1 of S1-112 (measure `s1112_hexmodel`, `w_rp_color`, `w_gt_color`): gs
+                    // ignores the token and keeps the operands before it, which only the gs
+                    // reading does (`Run::token`); here they are dropped, another drawing. With
+                    // no operand before the token skipping and ignoring coincide: R4 below.
+                    self.repair(text, at.from);
+                } else if skipped_whole(name) {
                     self.page_repair(text, at.from);
                 } else {
                     self.repair(text, at.from);
@@ -899,10 +950,17 @@ impl<'i, 'd> Run<'i, 'd> {
             );
         }
         if needs_text(name) && !in_text {
-            self.repair(
-                format!("{} outside a text object: skipped", quoted(name)),
-                at.from,
-            );
+            // The coordinator ruling on step 6 of S1-112 (measure `s1112_nobt`): outside a text
+            // object gs draws an operand fault of `Tj`, `TJ` and `"` as without the operator, so
+            // the operand check of D4 runs first. Fitting operands (gs shows the text), `'` and
+            // the type fault of `"` keep the refusal.
+            match show_fault(name, ops) {
+                Some((few, text)) if drawn_fault(name, few) => self.drawn_repair(text, at.from),
+                _ => self.repair(
+                    format!("{} outside a text object: skipped", quoted(name)),
+                    at.from,
+                ),
+            }
             return Ok(());
         }
         if in_text {
@@ -5671,6 +5729,7 @@ pub(crate) fn inline_image(
     run: &mut Run<'_, '_>,
     content: &Arc<Content>,
     bi: usize,
+    step: usize,
 ) -> Result<(), Error> {
     let limits = run.it.options.limits;
     run.memo.spent.operators += 1;
@@ -5707,6 +5766,7 @@ pub(crate) fn inline_image(
         if let Some(frame) = run.frame_mut() {
             frame.pos = bytes.len();
         }
+        run.past(step, bytes.len());
         run.repair("inline image without ID", bi);
         return Ok(());
     };
@@ -5756,6 +5816,7 @@ pub(crate) fn inline_image(
         if let Some(frame) = run.frame_mut() {
             frame.pos = end;
         }
+        run.past(step, end);
         run.repair("inline image dictionary not parsed", bi);
         return Ok(());
     };
@@ -5906,6 +5967,7 @@ pub(crate) fn inline_image(
             if let Some(frame) = run.frame_mut() {
                 frame.pos = next;
             }
+            run.past(step, next);
             if content.crosses(bi, next) {
                 run.repair(
                     "inline image is cut by a boundary of the /Contents parts",
@@ -5930,6 +5992,11 @@ pub(crate) fn inline_image(
     };
     if let Some(frame) = run.frame_mut() {
         frame.pos = next;
+    }
+    // D3 of S1-112: inside the rest of a bad hexadecimal string the data of the image shall end
+    // at or before the `>` of the string; an image that runs past it is not executed.
+    if run.past(step, data_end) {
+        return Ok(());
     }
     if content.crosses(bi, next) {
         run.repair(
