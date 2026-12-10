@@ -316,6 +316,8 @@ struct State {
     untricked: bool,
     /// The code choice and the standard's clause, if gs's glyph is different.
     picks: HashMap<u32, (Pick, Option<&'static str>)>,
+    /// The name of a Type 1 or CFF program, read once ([`Fonts::program_name`]).
+    name: Option<Vec<u8>>,
 }
 
 struct Slot<'l> {
@@ -379,6 +381,16 @@ fn cmaps_of(program: &Program, bytes: &[u8]) -> Option<Vec<(u16, u16)>> {
     (program.format == Format::TrueType)
         .then(|| sfnt::cmap_records(bytes))
         .flatten()
+}
+
+/// The name of a Type 1 or CFF program (brief S1-129, D2): Type 1 by `/FontName`, CFF by its Name
+/// INDEX, also when an OpenType file wraps it; none for TrueType outlines.
+fn program_name(program: &Program, bytes: &[u8]) -> Option<Vec<u8>> {
+    match program.format {
+        Format::Type1 => type1::font_name(bytes),
+        Format::Cff => cff::font_name(bytes),
+        Format::TrueType => None,
+    }
 }
 
 fn key_of(font: &Arc<Font>) -> usize {
@@ -688,9 +700,9 @@ impl<'d, 'l> Fonts<'d, 'l> {
         if self.states.contains_key(&key) {
             return;
         }
-        let (info, outcome, opened) = match self.read(font) {
-            Ok((info, program, opened)) => (Some(info), Ok(program), Some(opened)),
-            Err((info, refusal)) => (info, Err(refusal), None),
+        let (info, outcome, opened, name) = match self.read(font) {
+            Ok((info, program, opened, name)) => (Some(info), Ok(program), Some(opened), name),
+            Err((info, refusal)) => (info, Err(refusal), None, None),
         };
         self.states.insert(
             key,
@@ -702,6 +714,7 @@ impl<'d, 'l> Fonts<'d, 'l> {
                 gs: None,
                 untricked: false,
                 picks: HashMap::new(),
+                name,
             },
         );
         if let Some(opened) = opened
@@ -780,7 +793,7 @@ impl<'d, 'l> Fonts<'d, 'l> {
     fn read(
         &mut self,
         font: &Arc<Font>,
-    ) -> Result<(Info, Program, Opened<'l>), (Option<Info>, Refusal)> {
+    ) -> Result<(Info, Program, Opened<'l>, Option<Vec<u8>>), (Option<Info>, Refusal)> {
         match font.kind {
             FontKind::Type3 => return Err((None, Refusal::Later("Type 3 is not a program"))),
             // A non-embedded MMType1 — 'R8+', as before; an embedded one — like Type 1 (brief
@@ -824,6 +837,7 @@ impl<'d, 'l> Fonts<'d, 'l> {
         let before = self.library.memory();
         let len = bytes.len();
         let cmaps = cmaps_of(&program, &bytes);
+        let name = program_name(&program, &bytes);
         match Face::new(self.library, bytes) {
             Ok(face) => Ok((
                 info,
@@ -834,6 +848,7 @@ impl<'d, 'l> Fonts<'d, 'l> {
                     before,
                     cmaps,
                 },
+                name,
             )),
             Err(e) => Err((Some(info), face_error(&e))),
         }

@@ -205,6 +205,28 @@ pub(crate) fn normalize(data: &[u8]) -> Result<Normalized, Fault> {
     Ok(Normalized { bytes: out, matrix })
 }
 
+/// The program's own name (brief S1-129, D2): in the clear-text part (the first PFB segment, else
+/// the bytes before `eexec`), the name literal after the first `/FontName` token, without its `/`,
+/// up to PostScript white space or a delimiter `()<>[]{}/%`; `None` without a non-empty one.
+pub(crate) fn font_name(data: &[u8]) -> Option<Vec<u8>> {
+    let clear = if slice(data, 0, 2) == Some(&[0x80, 0x01]) {
+        pfb_segments(data).ok()?.first()?.1
+    } else {
+        data.get(..split(data).ok()?.0)?
+    };
+    let key = b"/FontName";
+    let rest = clear.get(find_key(clear, key, 0)? + key.len()..)?;
+    let at = rest.iter().position(|&b| !is_space(b))?;
+    let name = rest.get(at..)?.strip_prefix(b"/")?;
+    let end = name
+        .iter()
+        .position(|&b| is_space(b) || b"()<>[]{}/%".contains(&b))
+        .unwrap_or(name.len());
+    name.get(..end)
+        .filter(|n| !n.is_empty())
+        .map(<[u8]>::to_vec)
+}
+
 /// The `/FontName` and `/FamilyName` of the clear-text part — for the Reserved Font Name test.
 #[cfg(test)]
 pub(crate) fn names(data: &[u8]) -> Vec<Vec<u8>> {

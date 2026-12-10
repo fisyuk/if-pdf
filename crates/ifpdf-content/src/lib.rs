@@ -87,7 +87,7 @@ pub use state::{
     Segment, SoftMask, TextGs, TextState,
 };
 pub use substitute::Substitute;
-pub use text::{CLIP_NO_GLYPHS, CMAP_CODE_TEXT};
+pub use text::{CLIP_NO_GLYPHS, CMAP_CODE_TEXT, cid_gx};
 
 /// The limits of a page run (brief S1-12, item 9). All are inclusive: the limit value is `Ok`, one
 /// more is `ErrorKind::Limit`.

@@ -13,6 +13,10 @@
 //! - `names.f0.txt`: D4, the whole span, which gs drops; `sym.f0.txt`: D9, the span at y 92
 //!   (Helvetica without `/Encoding`) by StandardEncoding. Their char boxes come from the advances of
 //!   the substitute font program (`method/txt_fixtures.py`, derivation in `measurements.md`).
+//!
+//! The S1-129 files (`c0n`, `nm`, `c0h`, `c0e`) are the gs outputs of its K1 runs
+//! (`docs/tasks/S1-129/measurements.md`). `bare_cff_advances_by_widths` (U4) has no gs file: it
+//! holds the bare CFF departure of `docs/guide/compatibility.md` as a relation of two outputs.
 mod common;
 
 use std::path::{Path, PathBuf};
@@ -73,6 +77,12 @@ fn outputs_match_gs() {
         ("rotated", "f4", &["-dTextFormat=4"]),
         ("visible3", "f3", &["-dTextFormat=3"]),
         ("cjk", "f0", &["-dTextFormat=0"]),
+        // S1-129: U1 the Type 0 extent; U2 the program names; U3 the CID-keyed CFF width.
+        ("c0n", "f3", &["-dTextFormat=3"]),
+        ("nm", "f0", &["-dTextFormat=0"]),
+        ("c0h", "f0", &["-dTextFormat=0"]),
+        ("c0h", "f4", &["-dTextFormat=4"]),
+        ("c0e", "f0", &["-dTextFormat=0"]),
     ];
     for (case, f, keys) in runs {
         let (got, _, _) = txtwrite(case, keys, "out.txt");
@@ -82,6 +92,30 @@ fn outputs_match_gs() {
             String::from_utf8_lossy(&got)
         );
     }
+}
+
+/// U4 (brief S1-129, D4): glyph space is 1/1000 of text space for a bare CFF whatever its
+/// FontMatrix (ISO 32000-2 §9.2.4, table 109). `cff` (FontMatrix 1/2048) and `cffm` (0.001) show
+/// the same glyphs with the same `/Widths` and `Tf`, so their format 0 outputs are equal once the
+/// font names are removed; gs writes the first at 1000/2048 of the size and the advances.
+#[test]
+fn bare_cff_advances_by_widths() {
+    let unnamed = |case: &str| -> String {
+        let (got, _, _) = txtwrite(case, &["-dTextFormat=0"], "out.txt");
+        let text = String::from_utf8(got).expect("UTF-8");
+        let mut out = String::new();
+        let mut rest = text.as_str();
+        while let Some(at) = rest.find(" font=\"") {
+            out.push_str(&rest[..at]);
+            let value = &rest[at + 7..];
+            rest = &value[value.find('"').expect("closing quote") + 1..];
+        }
+        out.push_str(rest);
+        out
+    };
+    let (a, b) = (unnamed("cff"), unnamed("cffm"));
+    assert!(a.contains("<char "), "{a}");
+    assert_eq!(a, b);
 }
 
 /// The objects named by the warning lines of `code`.

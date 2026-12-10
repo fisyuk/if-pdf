@@ -1,0 +1,22 @@
+<page>
+<span bbox="20 92 32 92" font="PdfeTestCFF" size="10.0000">
+<char bbox="20 92 26 92" c="A"/>
+<char bbox="26 92 32 92" c="B"/>
+</span>
+<span bbox="20 122 32 122" font="PdfeTestT1Matrix" size="10.0000">
+<char bbox="20 122 26 122" c="B"/>
+<char bbox="26 122 32 122" c="B"/>
+</span>
+<span bbox="20 152 32 152" font="PdfeTestCFF" size="10.0000">
+<char bbox="20 152 26 152" c="A"/>
+<char bbox="26 152 32 152" c="B"/>
+</span>
+<span bbox="20 182 32 182" font="S1129F" size="10.0000">
+<char bbox="20 182 26 182" c="A"/>
+<char bbox="26 182 32 182" c="B"/>
+</span>
+<span bbox="20 212 32 212" font="S1129F" size="10.0000">
+<char bbox="20 212 26 212" c="A"/>
+<char bbox="26 212 32 212" c="B"/>
+</span>
+</page>

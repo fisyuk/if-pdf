@@ -1,0 +1,16 @@
+<page>
+<span bbox="21 92 61 92" font="S1129F-Identity-H" size="10.0000">
+<char bbox="21 92 24 92" c="A"/>
+<char bbox="24 92 27 92" c="A"/>
+<char bbox="27 92 31 92" c="A"/>
+<char bbox="31 92 34 92" c="A"/>
+<char bbox="34 92 37 92" c="A"/>
+<char bbox="37 92 41 92" c="A"/>
+<char bbox="41 92 44 92" c="A"/>
+<char bbox="44 92 47 92" c="A"/>
+<char bbox="47 92 51 92" c="A"/>
+<char bbox="51 92 54 92" c="A"/>
+<char bbox="54 92 57 92" c="A"/>
+<char bbox="57 92 61 92" c="A"/>
+</span>
+</page>

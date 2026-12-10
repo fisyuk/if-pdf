@@ -1185,10 +1185,7 @@ fn cid_advance(
     m: [f32; 4],
     space: bool,
 ) -> [i64; 2] {
-    let n = inverse(m);
-    let w = f64::from(raw.gs);
-    let gx = (w * f64::from(n[0]) / 1000.0) as f32;
-    let gy = (w * f64::from(n[1]) / 1000.0) as f32;
+    let [gx, gy] = cid_back(raw.gs, m);
     let [s0, s1, s2, s3] = chain.linear();
     let [m0, m1, m2, m3] = m.map(f64::from);
     let c = [
@@ -1205,6 +1202,28 @@ fn cid_advance(
     ];
     let b = chain.fixed(extra(text, space), 0.0);
     [a[0].saturating_add(b[0]), a[1].saturating_add(b[1])]
+}
+
+/// The width W of a CIDFontType0 glyph as gs read it, back through N = M⁻¹ (`research/25` §25.1
+/// items 1–4): gx = f32(W·N.xx/1000), gy = f32(W·N.xy/1000).
+fn cid_back(w: f32, m: [f32; 4]) -> [f32; 2] {
+    let n = inverse(m);
+    let w = f64::from(w);
+    [
+        (w * f64::from(n[0]) / 1000.0) as f32,
+        (w * f64::from(n[1]) / 1000.0) as f32,
+    ]
+}
+
+/// The gx of a glyph of a CIDFontType0 drawn with a CFF program whose matrix M = FD × CIDFont
+/// (xx, xy, yx, yy) is `m` (`research/25` §25.1 items 1–4), the value the gs chain advances the
+/// glyph by: the `/W` or `/DW` width of `code` back through M⁻¹ in `f32`. `None` unless the font
+/// has CID widths. Read-only: the interpreter's own advance takes the same function.
+pub fn cid_gx(font: &Font, code: u32, m: [f32; 4]) -> Option<f32> {
+    match font.raw_width(code) {
+        Width::Cid(w) => Some(cid_back(w.gs, m)[0]),
+        _ => None,
+    }
 }
 
 /// The inverse of the linear part of M in `f32` (`research/25` §25.1 item 3): for a diagonal one

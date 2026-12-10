@@ -388,6 +388,16 @@ pub(crate) fn parse(data: &[u8]) -> Result<Parsed, Fault> {
     })
 }
 
+/// The program's own name (brief S1-129, D2): entry 0 of the Name INDEX as bytes; `None` without
+/// a readable non-empty one.
+pub(crate) fn font_name(data: &[u8]) -> Option<Vec<u8>> {
+    let name = read_index(data, usize::from(byte(data, 2)?)).ok()?;
+    let &(s, t) = name.items.first()?;
+    slice(data, s, t)
+        .filter(|n| !n.is_empty())
+        .map(<[u8]>::to_vec)
+}
+
 /// Result of the CFF preparation.
 pub(crate) struct Normalized {
     pub bytes: Vec<u8>,

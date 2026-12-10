@@ -493,6 +493,23 @@ fn programs_and_map() {
     assert_eq!((p.format, p.matrix[0]), (Format::Cff, 1.0 / 2048.0));
 }
 
+/// A substitute has no program name (brief S1-129, U2b): a non-embedded `/Symbol` is drawn with
+/// the engine's own Type 1 file, yet `program_name` gives `None`, so `txtwrite` keeps BaseFont.
+#[test]
+fn substitute_has_no_program_name() {
+    let bytes = pdf(
+        &unembedded("Symbol"),
+        "BT /F1 12 Tf 10 15 Td <41> Tj ET",
+        200,
+        100,
+    );
+    let doc = open(&bytes);
+    let font = first_font(&doc);
+    let lib = Library::new(&Limits::default().freetype).unwrap();
+    let mut fonts = Fonts::new(&doc, &lib, &Limits::default()).unwrap();
+    assert_eq!(fonts.program_name(&font), None);
+}
+
 /// GID ≥ `num_glyphs` for a CIDFontType2 — the glyph of CID 0 and the 'by the standard' entry
 /// (brief S1-41, R2; before part 3 — `GsOnly` before FreeType).
 #[test]

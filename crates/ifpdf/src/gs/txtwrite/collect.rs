@@ -172,7 +172,32 @@ impl<'d, 'l> Collect<'d, 'l> {
         let font = shown.font.clone();
         let vertical = font.kind == FontKind::Type0 && is_vertical(&font, &shown.glyphs);
         let (ymin, ymax) = self.extent(&font, &a);
-        let name = font_name(self.doc, &font);
+        let name = font_name(self.doc, &mut self.fonts, &font);
+        // D3: w₀ of each glyph of a CIDFontType0 drawn with a CFF program, in WMode 0.
+        let cid: Vec<Option<f64>> = shown
+            .glyphs
+            .iter()
+            .map(|g| {
+                if vertical || font.kind != FontKind::Type0 {
+                    return None;
+                }
+                let m = self.fonts.cid_matrix(&font, g.code).ok().flatten()?;
+                let gx = ifpdf_content::cid_gx(&font, g.code, m)?;
+                Some(cid_w0(font.width(g.code)?, gx, m))
+            })
+            .collect();
+        // The device displacement of glyph `i` (research/34 §1.5) by its w₀.
+        let dv = |i: usize| -> [f64; 2] {
+            let g = &shown.glyphs[i];
+            let w0 = cid[i].or(g.width).unwrap_or(0.0);
+            let tw = if g.len == 1 && g.raw == 32 {
+                text.word_spacing
+            } else {
+                0.0
+            };
+            let tx = (w0 * tfs + text.char_spacing + tw) * th;
+            [tx * l[0], tx * l[1]]
+        };
         // Split the glyphs by the strings' byte lengths.
         let mut ranges: Vec<(usize, usize, f64)> = Vec::new();
         let mut at = 0usize;
@@ -213,7 +238,14 @@ impl<'d, 'l> Collect<'d, 'l> {
                     None => continue,
                 },
             };
-            let end = if k + 1 == count {
+            // A piece of D3 glyphs ends at its start + Σ of their displacements (research/34 §1.6).
+            let sum = cid[from..to].iter().any(Option::is_some);
+            let end = if sum {
+                (from..to).map(dv).fold(
+                    [start[0] as f64 / 256.0, start[1] as f64 / 256.0],
+                    |e, d| [e[0] + d[0], e[1] + d[1]],
+                )
+            } else if k + 1 == count {
                 [after[4], after[5]]
             } else {
                 let next = ranges[k + 1];
@@ -241,9 +273,13 @@ impl<'d, 'l> Collect<'d, 'l> {
                 } else {
                     Some(end)
                 };
-                let dx = match (pens[i], next) {
-                    (Some(p), Some(q)) => q[0] - p[0],
-                    _ => 0.0,
+                let dx = if sum {
+                    dv(from + i)[0]
+                } else {
+                    match (pens[i], next) {
+                        (Some(p), Some(q)) => q[0] - p[0],
+                        _ => 0.0,
+                    }
                 };
                 let mut chars = Vec::new();
                 if let Err(e) = self.fonts.unicode(&font, g, &mut chars) {
@@ -254,7 +290,11 @@ impl<'d, 'l> Collect<'d, 'l> {
                     chars.push(char::from_u32((g.raw & 0xFFFF) as u32).unwrap_or('\u{FFFD}'));
                 }
                 self.tally(chars.len())?;
-                let (step, adv) = self.format4(&font, g, vertical, text, &l, size);
+                let (step, adv) = if vertical {
+                    (0.0, 0.0)
+                } else {
+                    self.format4(&font, g, text, &l, size, cid[from + i])
+                };
                 for (j, &c) in chars.iter().enumerate() {
                     let first = j == 0;
                     units.push(Unit {
@@ -303,8 +343,15 @@ impl<'d, 'l> Collect<'d, 'l> {
         Some([m[4], m[5]])
     }
 
-    /// research/34 §1.8: the FontBBox through FontMatrix and `a`, three corners.
+    /// research/34 §1.8: the FontBBox through FontMatrix and `a`, three corners. A piece of a Type 0
+    /// font has the extent 0 … 0, the degenerate box of §1.8, whatever program draws it: gs 10.08
+    /// merges no line pair 0.5 pt apart at 10 pt over CIDFontType0 and CIDFontType2, embedded or
+    /// not, with or without ToUnicode, with an embedded CMap and next to Helvetica (S1-129 measures
+    /// `s1129_txt`, `s1129_more`).
     fn extent(&mut self, font: &Arc<Font>, a: &[f64; 4]) -> (f64, f64) {
+        if font.kind == FontKind::Type0 {
+            return (0.0, 0.0);
+        }
         let Some(fb) = self.fonts.font_box(font) else {
             return (0.0, 0.0);
         };
@@ -323,19 +370,17 @@ impl<'d, 'l> Collect<'d, 'l> {
         (lo, hi)
     }
 
-    /// Format 4 baseline advance and `adv` of a glyph (research/34 §6).
+    /// Format 4 baseline advance and `adv` of a glyph in WMode 0 (research/34 §6); `cid` is the
+    /// D3 w₀ of a CIDFontType0 glyph with a CFF program, which only the step takes.
     fn format4(
         &mut self,
         font: &Arc<Font>,
         g: &Glyph,
-        vertical: bool,
         text: &TextState,
         l: &[f64; 4],
         size: f64,
+        cid: Option<f64>,
     ) -> (f64, f64) {
-        if vertical {
-            return (0.0, 0.0);
-        }
         let th = text.scale / 100.0;
         let w0 = g.width.unwrap_or(0.0);
         let space = g.len == 1 && g.raw == 32;
@@ -347,7 +392,7 @@ impl<'d, 'l> Collect<'d, 'l> {
         let tfs = text.size;
         if font.kind == FontKind::Type0 {
             let tc = text.char_spacing * th * l[0];
-            return (w0 * size + tw, w0 + tc / size);
+            return (cid.unwrap_or(w0) * size + tw, w0 + tc / size);
         }
         let step = if tfs == 0.0 {
             tw
@@ -359,6 +404,21 @@ impl<'d, 'l> Collect<'d, 'l> {
             _ => w0,
         };
         (step, adv)
+    }
+}
+
+/// D3 (brief S1-129): the width w₀ `txtwrite` takes for a glyph of a CIDFontType0 drawn with a
+/// CFF program, in text units, from W/1000 (`w`, `Font::width`), the gx of the gs chain
+/// (`ifpdf_content::cid_gx`) and the glyph's matrix M (`Fonts::cid_matrix`). At M = [0.001 0 0
+/// 0.001] gs 10.08 takes gx/1000, one rounding of single precision off W/1000 (S1-129 measure
+/// `s1129_more`: `c0h` span end 92, `c0e` 61, every format 4 `x` of `c0w`). At any other M gx/1000
+/// would scale the advance with the FontMatrix, while a `/W` width is in glyph space, 1/1000 of
+/// text space (ISO 32000-2 §9.2.4): W/1000 stays.
+fn cid_w0(w: f64, gx: f32, m: [f32; 4]) -> f64 {
+    if m == [0.001, 0.0, 0.0, 0.001] {
+        f64::from(gx) / 1000.0
+    } else {
+        w
     }
 }
 
@@ -402,10 +462,16 @@ fn is_vertical(font: &Font, glyphs: &[Glyph]) -> bool {
         .unwrap_or(false)
 }
 
-/// research/34 §1.9: BaseFont as written; Type0 BaseFont `-` CMap name; Type 3 empty.
-fn font_name(doc: &Document, font: &Font) -> Vec<u8> {
+/// research/34 §1.9: BaseFont as written; Type0 BaseFont `-` CMap name; Type 3 empty. A simple
+/// font drawn with its own embedded Type 1, bare CFF or OpenType-CFF program is named by the
+/// program's name, as gs 10.08 does (S1-129 measures `s1129_txt`: `cffm`, `ocff`, `t1m`;
+/// `s1129_more`: `nm`); TrueType programs and substitutes keep BaseFont.
+fn font_name(doc: &Document, fonts: &mut Fonts<'_, '_>, font: &Arc<Font>) -> Vec<u8> {
     if font.type3.is_some() {
         return Vec::new();
+    }
+    if let Some(name) = fonts.program_name(font) {
+        return name;
     }
     let name = |v: Option<Value>| -> Option<Vec<u8>> {
         match resolve(doc, v?)?.object()? {
@@ -532,5 +598,18 @@ impl Sink for Collect<'_, '_> {
 
     fn cid_matrix(&mut self, font: &Arc<Font>, code: u32) -> Option<[f32; 4]> {
         self.fonts.cid_matrix(font, code).ok().flatten()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::cid_w0;
+
+    /// U3b (brief S1-129): the D3 guard on M; at M = 1/2048 gx/1000 would be 1.2288, the advance
+    /// scaled by 2.048.
+    #[test]
+    fn cid_w0_keeps_widths_off_the_default_matrix() {
+        let m = 1.0 / 2048.0;
+        assert_eq!(cid_w0(0.6, 1228.8, [m, 0.0, 0.0, m]), 0.6);
     }
 }

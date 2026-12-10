@@ -145,6 +145,23 @@ impl Fonts<'_, '_> {
         })
     }
 
+    /// The name of the embedded program a simple font is drawn with (brief S1-129, D2): a Type 1
+    /// by its `/FontName` literal, a bare or OpenType-wrapped CFF by its Name INDEX entry 0, as
+    /// bytes. `None` for Type 0 and Type 3, for TrueType outlines, for a program with
+    /// [`Program::substitute`](crate::Program::substitute) set and for a program without a
+    /// readable name. Read once per font with the program.
+    pub fn program_name(&mut self, font: &Arc<Font>) -> Option<Vec<u8>> {
+        if font.kind == FontKind::Type0 {
+            return None;
+        }
+        self.state(font);
+        let state = self.states.get(&key_of(font))?;
+        if state.outcome.as_ref().ok()?.substitute.is_some() {
+            return None;
+        }
+        state.name.clone()
+    }
+
     /// The `/ToUnicode` of any font kind for the text path: the memo and the meter of the render
     /// path; its warnings once per stream and page.
     fn text_tounicode(&mut self, font: &Arc<Font>) -> Result<Option<Arc<ToUnicode>>, Refusal> {

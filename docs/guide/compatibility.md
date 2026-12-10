@@ -101,6 +101,14 @@ what Ghostscript does.
 - `txtwrite`, the advance of a glyph (ISO 32000-2, 9.7.4.3): every glyph advances by its
   width; Ghostscript gives a glyph of a Type0 font no advance when its text comes from a
   character code of D7FF or above.
+- `txtwrite`, a simple font with a bare CFF program whose FontMatrix is not
+  [0.001 0 0 0.001] (ISO 32000-2, 9.2.4, and table 109, `/Widths`): glyph space is
+  one-thousandth of text space for every font type but Type 3, so the engine writes the
+  text size as the size and advances each glyph by its `/Widths` width over 1000 times the
+  size; a width of 600 at 10 pt advances 6 pt. Ghostscript, with a FontMatrix of 1/2048
+  (measured), writes the size as 1000/2048 of the text size (`4.8828` at 10 pt) and
+  advances by `/Widths` scaled the same way (2.93 pt), though its own drawing advances such
+  a glyph by 6 pt.
 - `txtwrite`, a font that is not embedded, is not symbolic and has no `/Encoding` (ISO
   32000-2, 9.6.5.1, table 112, and annex D.1): its codes are read by StandardEncoding;
   Ghostscript reads them by WinAnsiEncoding, so codes such as 80, 8A, A4, D0 and E9 give
