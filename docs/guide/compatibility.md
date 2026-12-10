@@ -176,6 +176,16 @@ what Ghostscript does.
   and hides such a group when it is in `/OFF`. An OCMD whose `/OCGs` is such an entry is
   visible, since `/P` then has no effect (table 97); Ghostscript reads it by `/BaseState`
   and hides it under `/BaseState /OFF`.
+- An entry that refers to an object whose value is itself a reference, a chain the
+  standard permits outside an object stream: the value is the object at the chain's end
+  (ISO 32000-2, 7.3.10). The engine reads it so under a page's `/MediaBox`, `/CropBox`,
+  `/Rotate`, `/UserUnit`, its own `/BleedBox`, `/TrimBox`, `/ArtBox` and the items of the
+  five boxes. Ghostscript reads the page's own such entry as absent and does not inherit
+  past it, but follows the chain in an ancestor's entry; the page reports
+  `pdf.by_standard` where its own entry is a chain. So a page whose `/MediaBox 20 0 R`
+  leads through object 20 to `[0 0 50 100]` is 50 × 100 in the engine, and in Ghostscript
+  the current page size with an error (measure `s1125_box`, `ch_mb`: 100 × 60 after a
+  100 × 60 page).
 - An `/AS` item of the default optional content configuration that refers to an object
   number with no cross-reference entry is null (ISO 32000-2, 7.3.10): where array items
   are read as Ghostscript reads them, the engine skips it and applies the later entries,

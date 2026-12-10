@@ -191,9 +191,12 @@ impl Document {
 
     /// Set the sizes of the pages that have no `/MediaBox` as Ghostscript reads it, under the gs
     /// reading: the page and its ancestors give none (absent, `null` or a reference to an
-    /// undefined object, ISO 32000-2 §7.3.9, §7.3.10), or the entry the page takes refers to a
-    /// compressed object whose value is a single reference (§7.3.10 NOTE). Such a page has the
-    /// media box `[0 0 W H]`, W × H the current page size S, with a page-level `pdf.gs_repair`
+    /// undefined object, ISO 32000-2 §7.3.9, §7.3.10), the entry the page takes refers to a
+    /// compressed object whose value is a single reference (§7.3.10 NOTE) or is of another type
+    /// than an array, or the page's own entry refers to a reference chain that loops; a page that
+    /// stands more than once with `/MediaBox` differing on its paths, by the chain it reads in the
+    /// run ([`Document::set_run`]), when that holds none or one of another type. Such a page has
+    /// the media box `[0 0 W H]`, W × H the current page size S, with a page-level `pdf.gs_repair`
     /// note; its own `/Rotate`, `/UserUnit` and boxes then apply as on any page.
     ///
     /// S is kept along the run ([`Document::set_run`]) in drawing order, from `start`: a page

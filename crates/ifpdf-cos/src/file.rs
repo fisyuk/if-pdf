@@ -606,6 +606,23 @@ impl File {
         result.map(Some)
     }
 
+    /// The reference the compressed object `id` holds when its value is a single reference: the
+    /// object [`File::get`] refuses with the error [`Error::is_single_reference`] names. `None`
+    /// for any other object.
+    pub(crate) fn single_reference(&self, id: ObjId) -> Option<ObjId> {
+        let Some(Entry::Packed { stream, index }) = self.index.entries.get(&id.num) else {
+            return None;
+        };
+        if id.r#gen != 0 {
+            return None;
+        }
+        let container = self.containers.get(stream)?;
+        if container.gone(*index) {
+            return None;
+        }
+        container.single_reference(id, *index, &self.limits)
+    }
+
     /// A point repair of offset 0 (R3a, kind `xref_zero`): the body of the number by lexical scan
     /// (once per file), the last one; if the bodies differ, kind `duplicate` is needed. The body,
     /// its end and the warning `pdf.repair_xref_zero`; the result is once per number.

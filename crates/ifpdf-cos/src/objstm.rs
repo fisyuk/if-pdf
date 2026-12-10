@@ -186,6 +186,18 @@ impl Container {
             .ok_or_else(|| malformed("compressed object of /ObjStm goes beyond the stream"))
     }
 
+    /// The reference the compressed object `index` holds when its value is a single reference,
+    /// the value [`Container::parse`] refuses with [`SINGLE_REFERENCE`]; `None` for any other
+    /// value or slot.
+    pub(crate) fn single_reference(&self, id: ObjId, index: u32, limits: &Limits) -> Option<ObjId> {
+        let bytes = self.member(id.num, index).ok()?;
+        let mut values = Values::new(Lexer::new(bytes, 0), Some(id), limits, |at| at);
+        match values.single() {
+            Ok(Object::Ref(target)) => Some(target),
+            _ => None,
+        }
+    }
+
     /// The value of a compressed object: exactly one value, not a single reference and not a
     /// stream. The items count toward `items_left`.
     pub(crate) fn parse(

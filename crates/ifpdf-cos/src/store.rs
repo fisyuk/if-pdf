@@ -320,6 +320,19 @@ impl Store {
         }
     }
 
+    /// The reference `N G R` that the compressed object `id` of the source holds when its value is
+    /// a single reference: the object [`Store::get`] refuses with the error that
+    /// [`Error::is_single_reference`] names (ISO 32000-2 §7.5.7: an object in an object stream
+    /// shall not consist solely of an object reference). `None` for any other object, and for an
+    /// edited, freed or new one. A reader that follows Ghostscript calls it after that refusal to
+    /// read the object as the integer N.
+    pub fn single_reference(&self, id: ObjId) -> Option<ObjId> {
+        if self.changes.contains_key(&id.num) {
+            return None;
+        }
+        self.file.as_ref()?.single_reference(id)
+    }
+
     /// Decompress a stream, as [`File::decode`]; references of `/Filter` and `/DecodeParms` go
     /// through [`Store::get`]. The error place is the source object, if the data are its bytes.
     pub fn decode(

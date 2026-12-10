@@ -90,6 +90,10 @@ pub(crate) struct Record {
     pub(crate) attrs: [Raw; 4],
     /// Its own `/UserUnit`: not inherited (Table 30), read only on a page.
     pub(crate) user_unit: Raw,
+    /// A page's own `/BleedBox`, `/TrimBox` and `/ArtBox` (not inherited, Table 30), in that order:
+    /// their references and items are read at open into [`Tree::derefs`] (S1-125 D2); absent on
+    /// a node. [`crate::Page`] reads the keys from the page dictionary itself.
+    pub(crate) boxes: [Raw; 3],
     /// Per attribute, the items of its direct array that are a direct `null` in the file, one bit
     /// per item (MediaBox and CropBox only): [`Raw::of`] writes an item of another type as `null`
     /// too (S1-119 D2).
@@ -111,9 +115,10 @@ impl fmt::Debug for Pinned {
     }
 }
 
-/// An object by reference from the attribute MediaBox, CropBox, `/Rotate`, `/UserUnit` or from an
-/// item of such a rectangle, read once per object at open (diff review of S1-11, item 4). A refusal
-/// on it is still at the `page` step.
+/// An object by reference from the attribute MediaBox, CropBox, `/Rotate`, `/UserUnit`, a page's
+/// own `/BleedBox`, `/TrimBox`, `/ArtBox` or from an item of such a rectangle, read once per object
+/// at open (diff review of S1-11, item 4), and every object of a chain such a reference starts
+/// (S1-125 D2). A refusal on it is still at the `page` step.
 #[derive(Clone, Debug)]
 pub(crate) enum Deref {
     /// A reference to a missing or free object.
@@ -123,6 +128,106 @@ pub(crate) enum Deref {
     Stream,
     /// A value in the same form as the raw value of an entry.
     Object(Raw),
+    /// An object whose value is a reference: the end of its chain, walked once at open.
+    Chain(End),
+}
+
+/// Where a chain of objects whose value is a reference ends (ISO 32000-2 §7.3.10: an indirect
+/// reference refers to the object; S1-125 D2).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum End {
+    /// At this object, whose value is not a reference: its [`Deref`] is in the same map.
+    At(ObjId),
+    /// Nowhere: the chain comes back to this object.
+    Loop(ObjId),
+}
+
+/// What a reference gives past a chain (S1-125 D2): the object at the end (the reference's own
+/// object when it is no chain) and what it holds, or the object a loop comes back to.
+#[derive(Clone, Debug)]
+pub(crate) enum Target<D> {
+    At(ObjId, D),
+    Loop(ObjId),
+}
+
+/// What the reference `id` gives past a chain, from the objects read at open: no walk, no read.
+/// `None` for a reference outside them.
+pub(crate) fn target(derefs: &BTreeMap<ObjId, Deref>, id: ObjId) -> Option<Target<&Deref>> {
+    Some(match derefs.get(&id)? {
+        Deref::Chain(End::At(end)) => Target::At(*end, derefs.get(end)?),
+        Deref::Chain(End::Loop(at)) => Target::Loop(*at),
+        deref => Target::At(id, deref),
+    })
+}
+
+/// [`target`] for a reference that may lie outside the objects read at open (a page key edited
+/// without a rebuild of the view): its chain is walked through `reader`, with a set of the objects
+/// seen, up to an object read at open or the end.
+pub(crate) fn follow(
+    reader: &mut Reader<'_>,
+    derefs: Option<&BTreeMap<ObjId, Deref>>,
+    id: ObjId,
+) -> Target<Deref> {
+    let mut seen = BTreeSet::new();
+    let mut at = id;
+    loop {
+        if let Some(found) = derefs.and_then(|derefs| target(derefs, at)) {
+            return match found {
+                Target::At(end, deref) => Target::At(end, deref.clone()),
+                Target::Loop(object) => Target::Loop(object),
+            };
+        }
+        if !seen.insert(at) {
+            return Target::Loop(at);
+        }
+        match read_deref(reader, at) {
+            Deref::Object(Raw::Value(Object::Ref(next))) => at = next,
+            deref => return Target::At(at, deref),
+        }
+    }
+}
+
+/// The object `id` as the open view holds it.
+fn read_deref(reader: &mut Reader<'_>, id: ObjId) -> Deref {
+    match reader.get(id) {
+        Err(error) => Deref::Failed(error),
+        Ok(None) => Deref::Missing,
+        Ok(Some(parsed)) => match &parsed.body {
+            Body::Stream(_) => Deref::Stream,
+            Body::Object(object) => Deref::Object(Raw::of(Some(object), false)),
+        },
+    }
+}
+
+/// The chain the raw value `raw` refers to, if any: the object it names and the object at the end
+/// (S1-125 D2). `None` for a value that is no reference, a reference to an object whose value is
+/// no reference, a loop and a reference outside the objects read at open.
+pub(crate) fn chain_of(derefs: &BTreeMap<ObjId, Deref>, raw: &Raw) -> Option<(ObjId, ObjId)> {
+    let Raw::Value(Object::Ref(id)) = raw else {
+        return None;
+    };
+    match derefs.get(id)? {
+        Deref::Chain(End::At(end)) => Some((*id, *end)),
+        _ => None,
+    }
+}
+
+/// The word for a box value of another type than an array (S1-125 D1): any value but an array,
+/// null or a reference; `None` for those.
+pub(crate) fn other_object(object: &Object) -> Option<&'static str> {
+    match object {
+        Object::Array(_) | Object::Null | Object::Ref(_) => None,
+        other => Some(kind_of(Some(other))),
+    }
+}
+
+/// [`other_object`] for a raw value; an array of more than 4 items is an array.
+pub(crate) fn other_type(raw: &Raw) -> Option<&'static str> {
+    match raw {
+        Raw::Absent | Raw::Holder => None,
+        Raw::Value(object) => other_object(object),
+        Raw::Bad { kind, .. } => (*kind != "array").then_some(*kind),
+    }
 }
 
 impl Record {
@@ -157,9 +262,9 @@ pub(crate) struct Repeat {
     occurrences: Vec<usize>,
 }
 
-/// A page that has no `/MediaBox` as Ghostscript reads it, under the gs reading (S1-122): gs draws
-/// it at its current page size. Not for a page whose `/MediaBox` differs on its paths (S1-119 D1):
-/// that shape is not measured.
+/// A page that has no `/MediaBox` as Ghostscript reads it, under the gs reading (S1-122, S1-125):
+/// gs draws it at its current page size. A page whose `/MediaBox` differs on its paths (S1-119 D1)
+/// is judged by the chain it reads in the run ([`Tree::run`], S1-125 D4): L1 and L3 only.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum NoBox {
     /// L1: no entry on the page's chain holds `/MediaBox`: the key is absent on the page and every
@@ -168,6 +273,13 @@ pub(crate) enum NoBox {
     /// L2: the entry the page takes refers to this member of an object stream whose value is a
     /// single reference (§7.3.10 NOTE); gs reads the key as absent and does not inherit past it.
     SingleReference(ObjId),
+    /// L3: the entry the page takes, its own or an ancestor's, is of another type than an array
+    /// (the word of the type); gs reads the key as absent and does not inherit past it (S1-125
+    /// D1a).
+    Other(&'static str),
+    /// The page's own entry refers to a reference chain that loops at this object; gs reads the
+    /// key as absent (S1-125 D2).
+    Loop(ObjId),
 }
 
 /// One entry of an attribute chain: the entry that holds the key and the next holder above it. The
@@ -222,9 +334,10 @@ fn judge(raw: &Raw, derefs: &BTreeMap<ObjId, Deref>) -> Option<Pass> {
     Some(match raw {
         Raw::Absent => Pass::Absent,
         Raw::Value(Object::Null) => Pass::Null,
-        Raw::Value(Object::Ref(id)) => match derefs.get(id)? {
-            Deref::Missing => Pass::Missing(*id),
-            Deref::Object(Raw::Value(Object::Null)) => Pass::Null,
+        // Past a chain: its end counts (§7.3.10, S1-125 D2); a loop holds, its reader judges it.
+        Raw::Value(Object::Ref(id)) => match target(derefs, *id)? {
+            Target::At(end, Deref::Missing) => Pass::Missing(end),
+            Target::At(_, Deref::Object(Raw::Value(Object::Null))) => Pass::Null,
             _ => Pass::Holds,
         },
         _ => Pass::Holds,
@@ -284,7 +397,9 @@ fn taken(
 pub(crate) struct Tree {
     pub(crate) records: Vec<Record>,
     pub(crate) pages: Vec<PageEntry>,
-    /// The references from the MediaBox, CropBox, `/Rotate` and `/UserUnit` of the entries.
+    /// The references from the MediaBox, CropBox, `/Rotate` and `/UserUnit` of the entries, from a
+    /// page's own `/BleedBox`, `/TrimBox` and `/ArtBox`, from the items of these rectangles, and
+    /// the objects of the reference chains they start, each with its end (S1-125 D2).
     pub(crate) derefs: BTreeMap<ObjId, Deref>,
     /// The links of the attribute chains of [`PageEntry::chains`].
     pub(crate) links: Vec<Link>,
@@ -357,7 +472,8 @@ impl Tree {
     /// occurrence in the run whose own path gives a value stores it, every later occurrence takes
     /// the stored value; an earlier one, and a page outside the run, takes its own path. Numbers
     /// outside the pages are ignored. Linear in the run plus the occurrences of the repeated
-    /// objects; a tree without such an object returns at once.
+    /// objects; a tree without such an object returns at once. An occurrence whose `/MediaBox`
+    /// differs is then judged a no-box page by the chain it reads (S1-125 D4, [`NoBox`]).
     pub(crate) fn run(&mut self, run: impl IntoIterator<Item = usize>) {
         if self.repeats.is_empty() {
             return;
@@ -398,6 +514,36 @@ impl Tree {
                     }
                     None => {}
                 }
+            }
+        }
+        self.repeated_gaps();
+    }
+
+    /// S1-125 D4: an occurrence whose `/MediaBox` differs on the paths is a no-box page when the
+    /// chain it reads in the run holds no entry (L1) or one of another type (L3); judged anew on
+    /// each run.
+    fn repeated_gaps(&mut self) {
+        for repeat in self.repeats.values() {
+            if !repeat.keys.get(MEDIA).is_some_and(|differs| *differs) {
+                continue;
+            }
+            for &index in &repeat.occurrences {
+                let Some(entry) = self.pages.get(index) else {
+                    continue;
+                };
+                let chain = entry.read.get(MEDIA).copied().flatten();
+                let gap = media_gap(
+                    &self.records,
+                    &self.links,
+                    &self.derefs,
+                    entry.record,
+                    chain,
+                    false,
+                );
+                match gap {
+                    Some(kind) => self.no_box.insert(index, kind),
+                    None => self.no_box.remove(&index),
+                };
             }
         }
     }
@@ -530,7 +676,7 @@ pub(crate) fn read(
 
 /// The pages that have no `/MediaBox` as Ghostscript reads it ([`NoBox`]), judged from the open
 /// view: the chains' [`Link::held`] and the objects read at open, no object read. A page whose
-/// `/MediaBox` differs on its paths is not one of them.
+/// `/MediaBox` differs on its paths is judged by [`Tree::run`].
 fn no_box(
     records: &[Record],
     pages: &[PageEntry],
@@ -547,52 +693,58 @@ fn no_box(
             continue;
         }
         let chain = entry.chains.get(MEDIA).copied().flatten();
-        let kind = match held(links, chain) {
-            None => Some(NoBox::Absent),
-            Some(record) => match records.get(record).and_then(|own| own.attrs.get(MEDIA)) {
-                Some(Raw::Value(Object::Ref(id))) => match derefs.get(id) {
-                    Some(Deref::Failed(error)) if error.is_single_reference() => {
-                        Some(NoBox::SingleReference(*id))
-                    }
-                    _ => None,
-                },
-                _ => None,
-            },
-        };
-        if let Some(kind) = kind {
+        if let Some(kind) = media_gap(records, links, derefs, entry.record, chain, true) {
             found.insert(index, kind);
         }
     }
     found
 }
 
-/// The references from the MediaBox, CropBox, `/Rotate` and `/UserUnit` of all entries and from the
-/// items of these rectangles — one `get` per object. A heavy object by reference from many pages is
-/// not re-read on each, even if the cache evicted it.
+/// How the page object `page` has no `/MediaBox` as Ghostscript reads it over the `/MediaBox`
+/// chain `chain`, from the open view: no entry holds (L1); the entry it takes refers to a member
+/// that is a single reference (L2, only with `single`), is of another type (L3) or is the page's
+/// own entry and refers to a loop. `None`: the page has a `/MediaBox` to read, or refuses.
+fn media_gap(
+    records: &[Record],
+    links: &[Link],
+    derefs: &BTreeMap<ObjId, Deref>,
+    page: usize,
+    chain: Option<usize>,
+    single: bool,
+) -> Option<NoBox> {
+    let Some(record) = held(links, chain) else {
+        return Some(NoBox::Absent);
+    };
+    let raw = records.get(record)?.attrs.get(MEDIA)?;
+    let Raw::Value(Object::Ref(id)) = raw else {
+        return other_type(raw).map(NoBox::Other);
+    };
+    match target(derefs, *id)? {
+        Target::Loop(at) => (record == page).then_some(NoBox::Loop(at)),
+        Target::At(end, Deref::Failed(error)) if error.is_single_reference() => {
+            single.then_some(NoBox::SingleReference(end))
+        }
+        Target::At(_, Deref::Stream) => Some(NoBox::Other(kind_of(None))),
+        Target::At(_, Deref::Object(raw)) => other_type(raw).map(NoBox::Other),
+        Target::At(..) => None,
+    }
+}
+
+/// The references from the MediaBox, CropBox, `/Rotate` and `/UserUnit` of all entries, from a
+/// page's own `/BleedBox`, `/TrimBox` and `/ArtBox` and from the items of these rectangles: one
+/// `get` per object. A heavy object by reference from many pages is not re-read on each, even if
+/// the cache evicted it. A reference to an object whose value is a reference is followed to the
+/// chain's end, each chain walked once (S1-125 D2): every object on it and its end are here.
 fn derefs(reader: &mut Reader<'_>, records: &[Record]) -> Result<BTreeMap<ObjId, Deref>, Error> {
     let mut derefs = BTreeMap::new();
-    let elements = |raw: &Raw| -> Vec<ObjId> {
-        match raw {
-            Raw::Value(Object::Array(items)) => {
-                items.iter().filter_map(Object::as_ref_id).collect()
-            }
-            _ => Vec::new(),
-        }
-    };
     // Only the numbers of the items of a rectangle by reference, without a copy of the value: a
     // huge name by reference from many entries is not copied for each (diff review of S1-11,
     // recheck, item 2).
-    let mut ensure = |reader: &mut Reader<'_>, id: ObjId| -> Vec<ObjId> {
-        let deref = derefs.entry(id).or_insert_with(|| match reader.get(id) {
-            Err(error) => Deref::Failed(error),
-            Ok(None) => Deref::Missing,
-            Ok(Some(parsed)) => match &parsed.body {
-                Body::Stream(_) => Deref::Stream,
-                Body::Object(object) => Deref::Object(Raw::of(Some(object), false)),
-            },
-        });
+    let elements = |deref: Option<&Deref>| -> Vec<ObjId> {
         match deref {
-            Deref::Object(inner) => elements(inner),
+            Some(Deref::Object(Raw::Value(Object::Array(items)))) => {
+                items.iter().filter_map(Object::as_ref_id).collect()
+            }
             _ => Vec::new(),
         }
     };
@@ -603,18 +755,60 @@ fn derefs(reader: &mut Reader<'_>, records: &[Record]) -> Result<BTreeMap<ObjId,
             record.attrs.get(ROTATE),
             Some(&record.user_unit),
         ];
-        for raw in raws.into_iter().flatten() {
-            // A rectangle by reference: its items too, one level.
+        for raw in raws.into_iter().flatten().chain(&record.boxes) {
+            // A rectangle by reference: the items of the array at the chain's end too, one level.
             let ids = match raw {
-                Raw::Value(Object::Ref(id)) => ensure(reader, *id),
-                _ => elements(raw),
+                Raw::Value(Object::Ref(id)) => match walk(reader, &mut derefs, *id) {
+                    Some(end) => elements(derefs.get(&end)),
+                    None => Vec::new(),
+                },
+                Raw::Value(Object::Array(items)) => {
+                    items.iter().filter_map(Object::as_ref_id).collect()
+                }
+                _ => Vec::new(),
             };
             for id in ids {
-                ensure(reader, id);
+                walk(reader, &mut derefs, id);
             }
         }
     }
     Ok(derefs)
+}
+
+/// Read the object `id` into `derefs` and, if its value is a reference, its chain up to the end:
+/// iteratively, with a set of the objects seen, stopping at an object already read. Every object
+/// on the path records the end ([`Deref::Chain`]). The object at the end, `None` for a loop.
+fn walk(reader: &mut Reader<'_>, derefs: &mut BTreeMap<ObjId, Deref>, id: ObjId) -> Option<ObjId> {
+    let mut path = Vec::new();
+    let mut seen = BTreeSet::new();
+    let mut at = id;
+    let end = loop {
+        match derefs.get(&at) {
+            Some(Deref::Chain(end)) => break *end,
+            Some(_) => break End::At(at),
+            None => {}
+        }
+        if !seen.insert(at) {
+            break End::Loop(at);
+        }
+        match read_deref(reader, at) {
+            Deref::Object(Raw::Value(Object::Ref(next))) => {
+                path.push(at);
+                at = next;
+            }
+            deref => {
+                derefs.insert(at, deref);
+                break End::At(at);
+            }
+        }
+    };
+    for link in path {
+        derefs.insert(link, Deref::Chain(end));
+    }
+    match end {
+        End::At(end) => Some(end),
+        End::Loop(_) => None,
+    }
 }
 
 impl Builder<'_, '_> {
@@ -721,11 +915,23 @@ impl Builder<'_, '_> {
         }
         let foreign = !value.path().is_empty();
         let own_resources = node && matches!(attrs.first(), Some(Raw::Holder));
+        let own_box = |key: &[u8]| {
+            if node {
+                Raw::Absent
+            } else {
+                Raw::of(dict.and_then(|dict| dict.get(key)), false)
+            }
+        };
         let record = Record {
             holder: value.holder(),
             path: value.path().to_vec(),
             attrs,
             user_unit: Raw::of(dict.and_then(|dict| dict.get(b"UserUnit")), false),
+            boxes: [
+                own_box(b"BleedBox"),
+                own_box(b"TrimBox"),
+                own_box(b"ArtBox"),
+            ],
             nulls,
             pinned: (foreign || own_resources).then(|| Pinned(value.parsed().clone())),
         };

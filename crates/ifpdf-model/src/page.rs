@@ -1,8 +1,9 @@
 //! A page: inheritable attributes (§7.7.3.3, Table 30), boxes (§14.11.2), rotation, `/UserUnit`,
 //! resources.
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
-use ifpdf_cos::{Body, Dict, Error, ObjId, Object, Warning};
+use ifpdf_cos::{Body, Dict, Error, ObjId, Object, Store, Warning};
 
 use crate::Read;
 use crate::document::Document;
@@ -10,7 +11,10 @@ use crate::read::{
     ABSENT, GS_REPAIR, Got, Nulls, Reader, STOP, kind_of, malformed, number, warning,
 };
 use crate::resources::Resources;
-use crate::tree::{CROP, Deref, Link, MEDIA, NoBox, PageEntry, RESOURCES, ROTATE, Raw, Record};
+use crate::tree::{
+    CROP, Deref, Link, MEDIA, NoBox, PageEntry, RESOURCES, ROTATE, Raw, Record, Target, chain_of,
+    follow, other_object, other_type, target,
+};
 use crate::value::{Step, Value, empty};
 
 /// The greatest page side that Ghostscript 10.08.0 still draws: 524,292 pt with `/UserUnit` in a
@@ -196,16 +200,34 @@ pub(crate) fn rect_of(
     place: Option<ObjId>,
     derefs: Option<&BTreeMap<ObjId, Deref>>,
 ) -> Result<Corners, Error> {
-    rect_nums(reader, object, key, place, derefs).map(|nums| Corners(nums.map(|n| n.exact)))
+    rect_nums(reader, object, key, place, derefs, None).map(|nums| Corners(nums.map(|n| n.exact)))
 }
 
-/// The same with the numbers as gs reads them.
+/// What a page box read met past its item references (S1-125 D2, D3).
+struct Met {
+    /// The page: the note of a member read as an integer stands there.
+    page: ObjId,
+    /// The first item that refers to a reference chain: the object it names and the object at the
+    /// chain's end.
+    chain: Option<(ObjId, ObjId)>,
+}
+
+impl Met {
+    fn new(page: ObjId) -> Met {
+        Met { page, chain: None }
+    }
+}
+
+/// The same with the numbers as gs reads them. `met`: the rectangle is a page box, whose item
+/// references are followed past a chain (S1-125 D2) and, under the gs reading, read a member that
+/// is a single reference as an integer (D3); without it an item reference is read one level.
 fn rect_nums(
     reader: &mut Reader<'_>,
     object: Option<&Object>,
     key: &str,
     place: Option<ObjId>,
     derefs: Option<&BTreeMap<ObjId, Deref>>,
+    mut met: Option<&mut Met>,
 ) -> Result<[Num; 4], Error> {
     let file = reader.file();
     let Some(Object::Array(items)) = object else {
@@ -235,8 +257,11 @@ fn rect_nums(
                 format!("/{key} item refers to a missing object {}", number(id)),
             )
         };
-        let value = match item {
-            Object::Ref(id) if derefs.is_some_and(|derefs| derefs.contains_key(id)) => {
+        let value = match (item, met.as_deref_mut()) {
+            (Object::Ref(id), Some(met)) => item_num(reader, derefs, *id, key, place, met)?,
+            // Only `rect_of` passes no `met`, and its one caller (`annots.rs`) passes no `derefs`
+            // since S1-125: no caller reaches this arm now (the diff review of S1-125 P1).
+            (Object::Ref(id), None) if derefs.is_some_and(|derefs| derefs.contains_key(id)) => {
                 match derefs.and_then(|derefs| derefs.get(id)) {
                     Some(Deref::Missing) => return Err(missing(*id)),
                     Some(Deref::Failed(error)) => return Err(error.clone()),
@@ -244,7 +269,7 @@ fn rect_nums(
                     _ => None,
                 }
             }
-            Object::Ref(id) => {
+            (Object::Ref(id), None) => {
                 let parsed = reader.get(*id)?.ok_or_else(|| {
                     malformed(
                         file,
@@ -257,13 +282,154 @@ fn rect_nums(
                     Body::Stream(_) => None,
                 }
             }
-            other => num_of(other),
+            (other, _) => num_of(other),
         };
         *slot = value
             .filter(|value| value.exact.is_finite())
             .ok_or_else(|| malformed(file, place, format!("/{key} item is not a number")))?;
     }
     Ok(corners)
+}
+
+/// What the reference `id` gives past a chain: from the objects read at open, else walked through
+/// `reader` (S1-125 D2).
+fn reach<'a>(
+    reader: &mut Reader<'_>,
+    derefs: Option<&'a BTreeMap<ObjId, Deref>>,
+    id: ObjId,
+) -> Target<Cow<'a, Deref>> {
+    match derefs.and_then(|derefs| target(derefs, id)) {
+        Some(Target::At(end, deref)) => Target::At(end, Cow::Borrowed(deref)),
+        Some(Target::Loop(at)) => Target::Loop(at),
+        None => match follow(reader, derefs, id) {
+            Target::At(end, deref) => Target::At(end, Cow::Owned(deref)),
+            Target::Loop(at) => Target::Loop(at),
+        },
+    }
+}
+
+/// The refusal of a reference chain that loops at the object `at` (S1-125 D2): `what` names the
+/// key or item.
+fn looped(file: &Store, place: Option<ObjId>, what: &str, at: ObjId) -> Error {
+    malformed(
+        file,
+        place,
+        format!(
+            "{what} refers to a reference chain that loops at object {}",
+            number(at)
+        ),
+    )
+}
+
+/// An item reference of a page box, past a chain (S1-125 D2): a direct reference to an undefined
+/// object refuses as before, a chain that ends at null or at an undefined object is no number, a
+/// loop refuses. Under the gs reading a member of an object stream that is a single reference
+/// `N G R`, named by the item itself, is the integer N, with its note at the page (D3).
+fn item_num(
+    reader: &mut Reader<'_>,
+    derefs: Option<&BTreeMap<ObjId, Deref>>,
+    id: ObjId,
+    key: &str,
+    place: Option<ObjId>,
+    met: &mut Met,
+) -> Result<Option<Num>, Error> {
+    let file = reader.file();
+    let (end, deref) = match reach(reader, derefs, id) {
+        Target::Loop(at) => return Err(looped(file, place, &format!("/{key} item"), at)),
+        Target::At(end, deref) => (end, deref),
+    };
+    if end != id && met.chain.is_none() {
+        met.chain = Some((id, end));
+    }
+    Ok(match deref.as_ref() {
+        Deref::Missing if end == id => {
+            return Err(malformed(
+                file,
+                place,
+                format!("/{key} item refers to a missing object {}", number(id)),
+            ));
+        }
+        Deref::Failed(error) => match single_of(reader, error, id, end) {
+            Some(reference) => {
+                reader.warn(single_note(file, met.page, end, reference));
+                num_of(&Object::Int(i64::from(reference.num)))
+            }
+            None => return Err(error.clone()),
+        },
+        Deref::Object(Raw::Value(object)) => num_of(object),
+        _ => None,
+    })
+}
+
+/// The reference `N G` the member `member` of an object stream holds when the refusal `error` of
+/// its read says its value is a single reference, under the gs reading (S1-125 D3): gs reads it as
+/// the integer N. Only when the reference `entry` names the member itself: a chain that ends at
+/// one is not measured in gs and keeps the refusal, as the standard (§7.5.7). `None` for another
+/// error, a chain or the default reading, which keep the refusal.
+fn single_of(reader: &Reader<'_>, error: &Error, entry: ObjId, member: ObjId) -> Option<ObjId> {
+    if !reader.gs_reading || !error.is_single_reference() || entry != member {
+        return None;
+    }
+    reader.file().single_reference(member)
+}
+
+/// The page-level note of a member read as an integer (S1-125 D3).
+fn single_note(file: &Store, page: ObjId, member: ObjId, reference: ObjId) -> Warning {
+    warning(
+        file,
+        GS_REPAIR,
+        Some(page),
+        format!(
+            "object {} is a compressed object that is a single reference to {}: read as the \
+             integer {}, as gs does",
+            number(member),
+            number(reference),
+            reference.num
+        ),
+    )
+}
+
+/// A box of another type than an array, read as no box in every reading (S1-125 D1b): the note at
+/// the object that holds it.
+fn not_a_rectangle(file: &Store, place: Option<ObjId>, key: &str, kind: &str) -> Warning {
+    warning(
+        file,
+        "pdf.gs_reading",
+        place,
+        format!(
+            "/{key} is not an array: {kind} (ISO 32000-2 Table 31: a rectangle): read as no \
+             /{key}, as gs does"
+        ),
+    )
+}
+
+/// `pdf.by_standard` at the page `page` for its own entry `what` that refers to a reference chain
+/// (S1-125 D2): the standard reads the object at the chain's end, gs does what the clause `gs`
+/// says ([`own_absent`] for an entry gs reads as absent).
+fn chained(
+    file: &Store,
+    page: ObjId,
+    what: &str,
+    (first, end): (ObjId, ObjId),
+    gs: &str,
+) -> Warning {
+    warning(
+        file,
+        "pdf.by_standard",
+        Some(page),
+        format!(
+            "standard: {what} refers to object {}, whose value is a reference: the value is object \
+             {} at the chain's end (§7.3.10); {gs}",
+            number(first),
+            number(end)
+        ),
+    )
+}
+
+/// The gs clause of [`chained`] for the page's own entry, which gs reads as absent and then
+/// does `then`.
+fn own_absent(then: &str) -> String {
+    format!("gs reads the page's own entry as absent: {then}")
 }
 
 /// The box and `/UserUnit` by Ghostscript's number reading (`docs/research/21_gs_fill_rules.md`
@@ -433,20 +599,97 @@ impl<'a> Page<'a> {
 
     fn own_box(&self, reader: &mut Reader<'_>, kind: BoxKind) -> Result<Option<Corners>, Error> {
         match kind {
-            BoxKind::Media => return Ok(Some(self.media)),
-            BoxKind::Crop => return Ok(self.crop),
-            _ => {}
+            BoxKind::Media => Ok(Some(self.media)),
+            BoxKind::Crop => Ok(self.crop),
+            _ => Ok(self
+                .own_nums(reader, kind)?
+                .map(|nums| Corners(nums.map(|n| n.exact)))),
         }
+    }
+
+    /// The page's own `/BleedBox`, `/TrimBox` or `/ArtBox` `kind` with numbers as gs reads them:
+    /// one reading for [`Page::declared`], [`Page::effective`] and [`Page::gs_box`]. Absent,
+    /// `null`, a reference to an undefined object and a chain that ends at one of these: no box. A
+    /// value of another type than an array: no box with `pdf.gs_reading`, in every reading, as gs
+    /// reads it (S1-125 D1b). A reference chain is followed to its end, with `pdf.by_standard`
+    /// where the box is read (D2); a chain that loops refuses. Under the gs reading a member of an
+    /// object stream that is a single reference, named by the entry itself, is the integer N (D3).
+    fn own_nums(&self, reader: &mut Reader<'_>, kind: BoxKind) -> Result<Option<[Num; 4]>, Error> {
         let key = kind.key();
-        match reader.present(
-            &self.value,
-            key.as_bytes(),
-            self.place(),
-            &format!("/{key}"),
-        )? {
-            None => Ok(None),
-            Some(found) => rect_of(reader, found.object(), key, self.place(), None).map(Some),
+        let file = reader.file();
+        let page = self.value.holder();
+        let place = self.place();
+        let derefs = &self.doc.tree.derefs;
+        let other = |reader: &mut Reader<'_>, kind: &str| {
+            reader.warn(not_a_rectangle(file, place, key, kind));
+            Ok(None)
+        };
+        let Some(entry) = self.dict().get(key.as_bytes()) else {
+            return Ok(None);
+        };
+        let mut chain = None;
+        let value: Cow<'_, Object> = match entry {
+            Object::Null => return Ok(None),
+            Object::Ref(id) => {
+                let (end, deref) = match reach(reader, Some(derefs), *id) {
+                    Target::Loop(at) => return Err(looped(file, place, &format!("/{key}"), at)),
+                    Target::At(end, deref) => (end, deref),
+                };
+                if end != *id {
+                    chain = Some((*id, end));
+                }
+                match deref.as_ref() {
+                    Deref::Missing => {
+                        reader.missing(place, &format!("/{key}"), end, ABSENT);
+                        return Ok(None);
+                    }
+                    Deref::Failed(error) => match single_of(reader, error, *id, end) {
+                        Some(reference) => {
+                            reader.warn(single_note(file, page, end, reference));
+                            return other(reader, "integer");
+                        }
+                        None => return Err(error.clone()),
+                    },
+                    Deref::Stream => return other(reader, kind_of(None)),
+                    Deref::Object(Raw::Value(Object::Null)) | Deref::Chain(_) => return Ok(None),
+                    Deref::Object(raw) => {
+                        if let Some(kind) = other_type(raw) {
+                            return other(reader, kind);
+                        }
+                        match raw {
+                            Raw::Value(object) => Cow::Owned(object.clone()),
+                            Raw::Bad { len, .. } => {
+                                return Err(malformed(
+                                    file,
+                                    place,
+                                    format!("/{key} is an array of {len} items, not of 4"),
+                                ));
+                            }
+                            Raw::Absent | Raw::Holder => return Ok(None),
+                        }
+                    }
+                }
+            }
+            direct => match other_object(direct) {
+                Some(kind) => return other(reader, kind),
+                None => Cow::Borrowed(direct),
+            },
+        };
+        let mut met = Met::new(page);
+        let nums = rect_nums(
+            reader,
+            Some(&value),
+            key,
+            place,
+            Some(derefs),
+            Some(&mut met),
+        )?;
+        if let Some(chain) = chain {
+            let what = format!("/{key}");
+            let gs = own_absent(&format!("no /{key}"));
+            reader.warn(chained(file, page, &what, chain, &gs));
         }
+        Ok(Some(nums))
     }
 
     /// The given box and `/UserUnit` with numbers as gs reads them ([`GsBox`]); no box — `None`. A
@@ -456,20 +699,7 @@ impl<'a> Page<'a> {
         let nums = match kind {
             BoxKind::Media => Some(self.gs.media),
             BoxKind::Crop => self.gs.crop,
-            _ => {
-                let key = kind.key();
-                let place = self.place();
-                match reader.present(&self.value, key.as_bytes(), place, &format!("/{key}"))? {
-                    None => None,
-                    Some(found) => Some(rect_nums(
-                        &mut reader,
-                        found.object(),
-                        key,
-                        self.place(),
-                        None,
-                    )?),
-                }
-            }
+            _ => self.own_nums(&mut reader, kind)?,
         };
         let Some(nums) = nums else {
             return Ok(reader.finish(None));
@@ -672,12 +902,17 @@ enum Resolved<'d> {
     Missing(ObjId),
     Object(&'d Object),
     Parsed(std::sync::Arc<ifpdf_cos::Parsed>),
+    /// A value made by the reader: the integer N of a member of an object stream that is a single
+    /// reference `N G R`, under the gs reading (S1-125 D3).
+    Owned(Object),
     Stream,
     Bad {
         kind: &'static str,
         len: usize,
     },
     Holder,
+    /// A reference chain that loops at this object (S1-125 D2).
+    Loop(ObjId),
 }
 
 impl<'d> Resolved<'d> {
@@ -688,6 +923,22 @@ impl<'d> Resolved<'d> {
             Raw::Value(object) => Resolved::Object(object),
             Raw::Bad { kind, len } => Resolved::Bad { kind, len: *len },
             Raw::Holder => Resolved::Holder,
+        }
+    }
+
+    /// The word of a box value of another type than an array (S1-125 D1); `None` for an array,
+    /// null, a missing object and a loop.
+    fn other(&self) -> Option<&'static str> {
+        match self {
+            Resolved::Object(object) => other_object(object),
+            Resolved::Owned(object) => other_object(object),
+            Resolved::Parsed(parsed) => match &parsed.body {
+                Body::Object(object) => other_object(object),
+                Body::Stream(_) => Some(kind_of(None)),
+            },
+            Resolved::Stream => Some(kind_of(None)),
+            Resolved::Bad { kind, .. } => (*kind != "array").then_some(*kind),
+            Resolved::Null | Resolved::Missing(_) | Resolved::Holder | Resolved::Loop(_) => None,
         }
     }
 }
@@ -729,7 +980,11 @@ impl<'d> Attributes<'_, 'd> {
             .and_then(|index| tree.links.get(index))
             .and_then(|link| tree.records.get(link.record))
             .and_then(|record| match record.attrs.get(key) {
-                Some(Raw::Value(Object::Ref(target))) => Some((record.holder, *target)),
+                // The undefined object at the end of a chain (S1-125 D2).
+                Some(Raw::Value(Object::Ref(id))) => match target(&tree.derefs, *id) {
+                    Some(Target::At(end, _)) => Some((record.holder, end)),
+                    _ => Some((record.holder, *id)),
+                },
                 _ => None,
             });
         if let Some((holder, target)) = nearest {
@@ -769,25 +1024,52 @@ impl<'d> Attributes<'_, 'd> {
     }
 
     /// The raw value of the source; a reference is dereferenced, a missing one is
-    /// `Resolved::Missing`.
-    fn resolve(&mut self, record: &'d Record, key: usize) -> Result<Resolved<'d>, Error> {
+    /// `Resolved::Missing`. `single`: [`Attributes::resolve_raw`].
+    fn resolve(
+        &mut self,
+        record: &'d Record,
+        key: usize,
+        single: bool,
+    ) -> Result<Resolved<'d>, Error> {
         match record.attrs.get(key) {
-            Some(raw) => self.resolve_raw(raw),
+            Some(raw) => self.resolve_raw(raw, single),
             None => Ok(Resolved::Null),
         }
     }
 
-    /// The raw value; a reference — by the objects read at open, and outside them (`/Resources`) —
-    /// through `reader`.
-    fn resolve_raw(&mut self, raw: &'d Raw) -> Result<Resolved<'d>, Error> {
+    /// The raw value; a reference — by the objects read at open, past a chain to its end (S1-125
+    /// D2), and outside them (`/Resources`) — through `reader`. With `single`, under the gs
+    /// reading a member of an object stream that is a single reference `N G R`, named by the
+    /// reference itself, is the integer N, with its note at the page (D3); otherwise, also at a
+    /// chain's end, its read refuses.
+    fn resolve_raw(&mut self, raw: &'d Raw, single: bool) -> Result<Resolved<'d>, Error> {
+        let doc = self.doc;
         if let Raw::Value(Object::Ref(id)) = raw
-            && let Some(deref) = self.doc.tree.derefs.get(id)
+            && let Some(found) = target(&doc.tree.derefs, *id)
         {
+            let (end, deref) = match found {
+                Target::Loop(at) => return Ok(Resolved::Loop(at)),
+                Target::At(end, deref) => (end, deref),
+            };
             return match deref {
-                Deref::Missing => Ok(Resolved::Missing(*id)),
-                Deref::Failed(error) => Err(error.clone()),
+                Deref::Missing => Ok(Resolved::Missing(end)),
+                Deref::Failed(error) => {
+                    match single
+                        .then(|| single_of(self.reader, error, *id, end))
+                        .flatten()
+                    {
+                        Some(reference) => {
+                            let note = single_note(&doc.store, self.page.holder, end, reference);
+                            self.reader.warn(note);
+                            Ok(Resolved::Owned(Object::Int(i64::from(reference.num))))
+                        }
+                        None => Err(error.clone()),
+                    }
+                }
                 Deref::Stream => Ok(Resolved::Stream),
-                Deref::Object(Raw::Value(Object::Null)) => Ok(Resolved::Object(&NULL)),
+                Deref::Object(Raw::Value(Object::Null)) | Deref::Chain(_) => {
+                    Ok(Resolved::Object(&NULL))
+                }
                 Deref::Object(raw) => Ok(Resolved::of(raw)),
             };
         }
@@ -804,22 +1086,28 @@ impl<'d> Attributes<'_, 'd> {
         })
     }
 
-    /// A rectangle from a resolved value.
+    /// A rectangle from a resolved value; its item references past a chain (S1-125 D2, D3).
     fn rect(
         &mut self,
         resolved: &Resolved<'_>,
         name: &str,
         place: ObjId,
+        met: &mut Met,
     ) -> Result<[Num; 4], Error> {
         let file = &self.doc.store;
         let derefs = Some(&self.doc.tree.derefs);
+        let met = Some(met);
         match resolved {
             Resolved::Object(object) => {
-                rect_nums(self.reader, Some(object), name, Some(place), derefs)
+                rect_nums(self.reader, Some(object), name, Some(place), derefs, met)
             }
+            Resolved::Owned(object) => {
+                rect_nums(self.reader, Some(object), name, Some(place), derefs, met)
+            }
+            Resolved::Loop(at) => Err(looped(file, Some(place), &format!("/{name}"), *at)),
             Resolved::Parsed(parsed) => match &parsed.body {
                 Body::Object(object) => {
-                    rect_nums(self.reader, Some(object), name, Some(place), derefs)
+                    rect_nums(self.reader, Some(object), name, Some(place), derefs, met)
                 }
                 Body::Stream(_) => {
                     Err(malformed(file, Some(place), format!("/{name} is a stream")))
@@ -852,8 +1140,9 @@ impl<'d> Attributes<'_, 'd> {
     /// MediaBox: required, inherited past passed entries (S1-103 P2); none — a refusal; a zero
     /// width or height — a refusal. Taken past a passed entry — `pdf.by_standard`: gs uses its own
     /// page size with an error. Under the gs reading a page with no `/MediaBox` as gs reads it
-    /// (S1-122) takes `[0 0 W H]`, W × H the current page size of
-    /// [`Document::set_page_sizes`], with `pdf.gs_repair`.
+    /// (S1-122, S1-125) takes `[0 0 W H]`, W × H the current page size of
+    /// [`Document::set_page_sizes`], with `pdf.gs_repair`. The page's own entry or item that
+    /// refers to a reference chain is read at the chain's end, with `pdf.by_standard` (S1-125 D2).
     fn media(&mut self) -> Result<[Num; 4], Error> {
         let file = &self.doc.store;
         let (record, passed) = self.taken(MEDIA, "/MediaBox");
@@ -869,8 +1158,11 @@ impl<'d> Attributes<'_, 'd> {
             return Err(malformed(file, Some(self.page.holder), text));
         };
         let place = record.holder;
-        let resolved = self.resolve(record, MEDIA)?;
-        let corners = self.rect(&resolved, "MediaBox", place)?;
+        // A `/MediaBox` entry that refers to a member that is a single reference refuses here:
+        // the gs reading takes such a page as L2 above (S1-125 D3).
+        let resolved = self.resolve(record, MEDIA, false)?;
+        let mut met = Met::new(self.page.holder);
+        let corners = self.rect(&resolved, "MediaBox", place, &mut met)?;
         let rect = Corners(corners.map(|n| n.exact)).normalized();
         if rect.width() == 0.0 || rect.height() == 0.0 {
             return Err(malformed(
@@ -882,7 +1174,25 @@ impl<'d> Attributes<'_, 'd> {
         if passed.any() {
             self.by_standard("MediaBox", passed, "its current page size with an error");
         }
+        if std::ptr::eq(record, self.page) {
+            let gs = own_absent("its current page size with an error");
+            if let Some(chain) = record.attrs.get(MEDIA).and_then(|raw| self.chain(raw)) {
+                self.reader
+                    .warn(chained(file, self.page.holder, "/MediaBox", chain, &gs));
+            }
+            if let Some(chain) = met.chain {
+                let gs = "gs does not draw the page";
+                let what = "a /MediaBox item";
+                self.reader
+                    .warn(chained(file, self.page.holder, what, chain, gs));
+            }
+        }
         Ok(corners)
+    }
+
+    /// The reference chain the raw value `raw` refers to (S1-125 D2).
+    fn chain(&self, raw: &Raw) -> Option<(ObjId, ObjId)> {
+        chain_of(&self.doc.tree.derefs, raw)
     }
 
     /// The media box of a page with no `/MediaBox` as Ghostscript reads it (S1-122): `[0 0 W H]`,
@@ -900,6 +1210,14 @@ impl<'d> Attributes<'_, 'd> {
                  read as no /MediaBox; {size}",
                 number(id)
             ),
+            NoBox::Other(kind) => {
+                format!("/MediaBox is not an array: {kind}: read as no /MediaBox; {size}")
+            }
+            NoBox::Loop(at) => format!(
+                "/MediaBox refers to a reference chain that loops at object {}: read as no \
+                 /MediaBox; {size}",
+                number(at)
+            ),
         };
         self.reader
             .warn(warning(&doc.store, GS_REPAIR, Some(self.page.holder), text));
@@ -913,6 +1231,9 @@ impl<'d> Attributes<'_, 'd> {
 
     /// CropBox, inherited past passed entries (S1-103 P2); none — no CropBox. Taken past a passed
     /// entry and not equal to the MediaBox `media` — `pdf.by_standard`: gs has no CropBox there.
+    /// The entry it takes of another type than an array: no CropBox, with `pdf.gs_reading`, in
+    /// every reading (S1-125 D1b). The page's own entry that refers to a reference chain is read at
+    /// the chain's end, with `pdf.by_standard` where its clip differs from the MediaBox (D2).
     /// Under the gs reading a direct array with an item gs reads as no number is the MediaBox, with
     /// `pdf.gs_repair`, when no `/CropBox` stands above its entry on the path and `/CropBox` does
     /// not differ on the page's paths (S1-119 D3).
@@ -933,13 +1254,33 @@ impl<'d> Attributes<'_, 'd> {
             ));
             return Ok(Some(media));
         }
+        let file = &self.doc.store;
         let media = Corners(media.map(|n| n.exact));
         let place = record.holder;
-        let resolved = self.resolve(record, CROP)?;
-        let corners = self.rect(&resolved, "CropBox", place)?;
+        let resolved = self.resolve(record, CROP, true)?;
+        if let Some(kind) = resolved.other() {
+            self.reader
+                .warn(not_a_rectangle(file, Some(place), "CropBox", kind));
+            return Ok(None);
+        }
+        let mut met = Met::new(self.page.holder);
+        let corners = self.rect(&resolved, "CropBox", place, &mut met)?;
         let media = media.normalized();
-        if passed.any() && clip(Corners(corners.map(|n| n.exact)), media) != media {
+        let clipped = clip(Corners(corners.map(|n| n.exact)), media) != media;
+        if passed.any() && clipped {
             self.by_standard("CropBox", passed, "no CropBox");
+        }
+        if clipped
+            && std::ptr::eq(record, self.page)
+            && let Some(chain) = record.attrs.get(CROP).and_then(|raw| self.chain(raw))
+        {
+            self.reader.warn(chained(
+                file,
+                self.page.holder,
+                "/CropBox",
+                chain,
+                &own_absent("no CropBox"),
+            ));
         }
         Ok(Some(corners))
     }
@@ -985,18 +1326,46 @@ impl<'d> Attributes<'_, 'd> {
         if passed.any() && rotate != 0 {
             self.by_standard("Rotate", passed, "rotation 0");
         }
+        // The page's own entry that refers to a reference chain (S1-125 D2).
+        if rotate != 0
+            && std::ptr::eq(record, self.page)
+            && let Some(chain) = record.attrs.get(ROTATE).and_then(|raw| self.chain(raw))
+        {
+            let file = &self.doc.store;
+            self.reader.warn(chained(
+                file,
+                self.page.holder,
+                "/Rotate",
+                chain,
+                &own_absent("rotation 0"),
+            ));
+        }
         Ok(rotate)
     }
 
     /// The `/Rotate` of the entry `record` by the Ghostscript rule: a name and other types — 0; not
     /// a multiple of 90 or real — `pdf.rotate`; outside the Ghostscript working range — also
-    /// `pdf.gs_limit`, the value exact by the formula.
+    /// `pdf.gs_limit`, the value exact by the formula. A reference chain is read at its end; one
+    /// that loops — 0 with `pdf.rotate` (S1-125 D2).
     fn rotate_of(&mut self, record: &'d Record) -> Result<u16, Error> {
         let file = &self.doc.store;
         let place = Some(record.holder);
-        let resolved = self.resolve(record, ROTATE)?;
+        let resolved = self.resolve(record, ROTATE, true)?;
+        if let Resolved::Loop(at) = resolved {
+            self.reader.warn(warning(
+                file,
+                "pdf.rotate",
+                place,
+                format!(
+                    "/Rotate refers to a reference chain that loops at object {}: rotation 0",
+                    number(at)
+                ),
+            ));
+            return Ok(0);
+        }
         let object = match &resolved {
             Resolved::Object(object) => Some(*object),
+            Resolved::Owned(object) => Some(object),
             Resolved::Parsed(parsed) => match &parsed.body {
                 Body::Object(object) => Some(object),
                 Body::Stream(_) => None,
@@ -1064,7 +1433,8 @@ impl<'d> Attributes<'_, 'd> {
 
     /// `/UserUnit` — only on a page (Table 30): none or `null` — 1.0; ≤ 0 — a refusal; another type
     /// — `pdf.user_unit` and 1.0, as in Ghostscript. The raw value is from the page entry, the
-    /// reference was read at open.
+    /// reference was read at open. A reference chain is read at its end, with `pdf.by_standard`
+    /// when the value is not 1; one that loops — 1.0 with `pdf.user_unit` (S1-125 D2).
     fn user_unit(&mut self) -> Result<Num, Error> {
         const ONE: Num = Num {
             exact: 1.0,
@@ -1073,8 +1443,20 @@ impl<'d> Attributes<'_, 'd> {
         };
         let file = &self.doc.store;
         let place = Some(self.page.holder);
-        let resolved = self.resolve_raw(&self.page.user_unit)?;
+        let resolved = self.resolve_raw(&self.page.user_unit, true)?;
         let kind = match &resolved {
+            Resolved::Loop(at) => {
+                self.reader.warn(warning(
+                    file,
+                    "pdf.user_unit",
+                    place,
+                    format!(
+                        "/UserUnit refers to a reference chain that loops at object {}: 1.0",
+                        number(*at)
+                    ),
+                ));
+                return Ok(ONE);
+            }
             Resolved::Null => return Ok(ONE),
             Resolved::Missing(target) => {
                 self.reader.missing(place, "/UserUnit", *target, ABSENT);
@@ -1082,6 +1464,7 @@ impl<'d> Attributes<'_, 'd> {
             }
             Resolved::Object(Object::Null) => return Ok(ONE),
             Resolved::Object(object) => kind_of(Some(object)),
+            Resolved::Owned(object) => kind_of(Some(object)),
             Resolved::Parsed(parsed) => match &parsed.body {
                 Body::Object(Object::Null) => return Ok(ONE),
                 Body::Object(object) => kind_of(Some(object)),
@@ -1093,6 +1476,7 @@ impl<'d> Attributes<'_, 'd> {
         };
         let number = match &resolved {
             Resolved::Object(object) => num_of(object),
+            Resolved::Owned(object) => num_of(object),
             Resolved::Parsed(parsed) => match &parsed.body {
                 Body::Object(object) => num_of(object),
                 Body::Stream(_) => None,
@@ -1112,7 +1496,16 @@ impl<'d> Attributes<'_, 'd> {
             }
         };
         match value {
-            Some(value) if value.exact > 0.0 && value.exact.is_finite() => Ok(value),
+            Some(value) if value.exact > 0.0 && value.exact.is_finite() => {
+                if value.exact != 1.0
+                    && let Some(chain) = self.chain(&self.page.user_unit)
+                {
+                    let page = self.page.holder;
+                    self.reader
+                        .warn(chained(file, page, "/UserUnit", chain, &own_absent("1.0")));
+                }
+                Ok(value)
+            }
             _ => Err(malformed(
                 file,
                 place,
@@ -1138,7 +1531,7 @@ impl<'d> Attributes<'_, 'd> {
             let Some(record) = doc.tree.records.get(*record) else {
                 continue;
             };
-            let resolved = self.resolve(record, RESOURCES)?;
+            let resolved = self.resolve(record, RESOURCES, false)?;
             let resolved = match resolved {
                 Resolved::Null => {
                     null = true;
@@ -1244,6 +1637,8 @@ impl<'d> Attributes<'_, 'd> {
                 Ok(Resources::new(doc, Value::new(parsed, record.holder, path)))
             }
             Resolved::Object(object) => Err(refuse(kind_of(Some(object)))),
+            Resolved::Owned(object) => Err(refuse(kind_of(Some(&object)))),
+            Resolved::Loop(_) => Err(refuse("reference")),
             Resolved::Stream => Err(refuse("stream")),
             Resolved::Bad { kind, .. } => Err(refuse(kind)),
         }

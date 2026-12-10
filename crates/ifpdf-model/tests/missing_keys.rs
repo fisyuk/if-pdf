@@ -2034,13 +2034,15 @@ fn page_with_no_media_box_takes_the_current_page_size() {
     let doc = open_stop(run_doc(&[BOX, ""], "")).expect("opens");
     assert_eq!(media(&doc, 2), [0.0, 0.0, 100.0, 60.0]);
 
-    // A page whose `/MediaBox` differs on its paths and one path gives none: not measured, the
-    // refusal of today (S1-119 `rp_media` without the box of node 11).
+    // A page whose `/MediaBox` differs on its paths and one path gives none (S1-119 `rp_media`
+    // without the box of node 11): the first occurrence reads its own path, which gives none, so
+    // it takes the current page size, Letter at the start (S1-125 D4, `rp_nb1`).
     let boxes = ["", "/MediaBox [0 0 60 100]", "/MediaBox [0 0 80 80]"];
     let doc = open_gs(rp3("", boxes, "/Resources << >>")).expect("opens");
+    assert_eq!(media(&doc, 1), [0.0, 0.0, 612.0, 792.0]);
     assert_eq!(
-        page_refusal(&doc, 1),
-        "the page and its ancestors have no /MediaBox"
+        repairs(&doc, 1),
+        ["page has no /MediaBox: the current page size 612 x 792 is used, as gs does"]
     );
 }
 
@@ -2096,4 +2098,423 @@ fn single_reference_media_box_reads_as_none() {
         "{}",
         page_refusal(&doc, 2)
     );
+}
+
+/// S1-125: the root `/MediaBox` of the `s1125_gen.py` shapes.
+const ROOT80: &str = "/MediaBox [0 0 80 80]";
+
+/// S1-125 (`two` of `s1125_gen.py`): the pages 10 (`BOX`) and 11 (keys `own`) under the root 2
+/// (keys `root`), the content 4 and the bodies `extra`.
+fn two(own: &str, root: &str, extra: &[(u32, &str)]) -> Vec<u8> {
+    let page = |keys: &str| {
+        format!("<< /Type /Page /Parent 2 0 R /Resources << >> /Contents 4 0 R {keys} >>")
+    };
+    let mut list = objects(extra);
+    list.extend([
+        (1, "<< /Type /Catalog /Pages 2 0 R >>".to_owned()),
+        (
+            2,
+            format!("<< /Type /Pages /Kids [10 0 R 11 0 R] /Count 2 {root} >>"),
+        ),
+        (4, stream("", MARK)),
+        (10, page(BOX)),
+        (11, page(own)),
+    ]);
+    build("1.7", &list, "", &[])
+}
+
+/// S1-125 (`two_os` of `s1125_gen.py`): the pages 3 (`BOX`) and 12 (keys `own`) under the root 2,
+/// the content 4 and the bodies `extra`; object 10 is the member `member` of the object stream 7.
+/// The object stream and the cross-reference stream are unfiltered (§7.5.7, §7.5.8).
+fn two_os(own: &str, member: &str, extra: &[(u32, &str)]) -> Vec<u8> {
+    let page = |keys: &str| {
+        format!("<< /Type /Page /Parent 2 0 R /Resources << >> /Contents 4 0 R {keys} >>")
+    };
+    let header = "10 0 ";
+    let mut bodies = objects(extra);
+    bodies.extend([
+        (1, "<< /Type /Catalog /Pages 2 0 R >>".to_owned()),
+        (2, "<< /Type /Pages /Kids [3 0 R 12 0 R] /Count 2 >>".to_owned()),
+        (3, page(BOX)),
+        (4, stream("", MARK)),
+        (
+            7,
+            format!(
+                "<< /Type /ObjStm /N 1 /First {} /Length {} >>\nstream\n{header}{member}\nendstream",
+                header.len(),
+                header.len() + member.len()
+            ),
+        ),
+        (12, page(own)),
+    ]);
+    let xref = bodies.iter().map(|(number, _)| *number).max().unwrap_or(12) as usize + 1;
+    // Rows of `/W [1 4 2]`: the type, the offset or the object stream, the generation or index.
+    let row = |kind: u8, field: usize, last: u16| {
+        let mut row = vec![kind];
+        row.extend(u32::try_from(field).expect("small").to_be_bytes());
+        row.extend(last.to_be_bytes());
+        row
+    };
+    let mut rows = vec![row(0, 0, 0); xref + 1];
+    rows[0] = row(0, 0, 65535);
+    rows[10] = row(2, 7, 0);
+    let mut out = b"%PDF-1.7\n".to_vec();
+    for (number, body) in &bodies {
+        rows[*number as usize] = row(1, out.len(), 0);
+        out.extend(format!("{number} 0 obj\n{body}\nendobj\n").as_bytes());
+    }
+    let at = out.len();
+    rows[xref] = row(1, at, 0);
+    let data = rows.concat();
+    out.extend(
+        format!(
+            "{xref} 0 obj\n<< /Type /XRef /Size {} /W [1 4 2] /Root 1 0 R /Length {} >>\nstream\n",
+            xref + 1,
+            data.len()
+        )
+        .as_bytes(),
+    );
+    out.extend(&data);
+    out.extend(format!("\nendstream\nendobj\nstartxref\n{at}\n%%EOF\n").as_bytes());
+    out
+}
+
+/// S1-125 (`repeat` of `s1125_gen.py`): the root 2 with `/Kids [{kids}] /Count 3`; the page 3 with
+/// no box of its own stands in the `/Kids` of the nodes 11 (`BOX`) and 12 (keys `node12`); the page
+/// 6 is `/MediaBox [0 0 70 50]`.
+fn repeat(kids: &str, node12: &str) -> Vec<u8> {
+    let page = |parent: u32, keys: &str| {
+        format!("<< /Type /Page /Parent {parent} 0 R /Resources << >> /Contents 4 0 R {keys} >>")
+    };
+    let node =
+        |keys: &str| format!("<< /Type /Pages /Parent 2 0 R /Kids [3 0 R] /Count 1 {keys} >>");
+    let list = vec![
+        (1, "<< /Type /Catalog /Pages 2 0 R >>".to_owned()),
+        (2, format!("<< /Type /Pages /Kids [{kids}] /Count 3 >>")),
+        (3, page(11, "")),
+        (4, stream("", MARK)),
+        (6, page(2, "/MediaBox [0 0 70 50]")),
+        (11, node(BOX)),
+        (12, node(node12)),
+    ];
+    build("1.7", &list, "", &[])
+}
+
+/// A shape of a page entry: the page's own keys, the bodies beside, the word of the value's type.
+type Shape<'a> = (&'a str, &'a [(u32, &'a str)], &'a str);
+
+/// The texts of the warnings with the code `code` on the page `number`.
+fn page_notes(doc: &Document, number: usize, code: &str) -> Vec<String> {
+    let page = doc.page(number).expect("a page").expect("the page reads");
+    texts(page.warnings(), code)
+        .into_iter()
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The `pdf.gs_repair` note of a page with no `/MediaBox` as gs reads it: `why`, then the size.
+fn no_box_note(why: &str, size: &str) -> String {
+    format!("{why}: read as no /MediaBox; the current page size {size} is used, as gs does")
+}
+
+/// The `pdf.by_standard` note of a page's own entry `what` that refers to the chain 20 -> 21.
+fn chain_note(what: &str, gs: &str) -> String {
+    format!(
+        "standard: {what} refers to object 20 0, whose value is a reference: the value is object \
+         21 0 at the chain's end (§7.3.10); gs reads the page's own entry as absent: {gs}"
+    )
+}
+
+/// T1, D1 (S1-125 P1): a page box of another type than an array is read as absent, not inheriting
+/// past it, as gs reads it (`s1125_box`: `mt_*`, `cb_*`, `bb_int`). `/MediaBox` under the gs
+/// reading: the page takes the current page size (L3); the other four boxes in every reading.
+#[test]
+fn page_box_of_another_type_reads_as_absent() {
+    // D1a: a direct value; an object of the open view; a stream by reference. Each catches a code
+    // path of the record left out: the root's 80 x 80 inherited past the entry, or a refusal.
+    let shapes: [Shape<'_>; 3] = [
+        ("/MediaBox 5", &[], "integer"),
+        ("/MediaBox 20 0 R", &[(20, "5")], "integer"),
+        (
+            "/MediaBox 20 0 R",
+            &[(20, "<< /Length 11 >>\nstream\n0 0 50 100\nendstream")],
+            "stream",
+        ),
+    ];
+    for (own, extra, kind) in shapes {
+        let doc = open_gs(two(own, ROOT80, extra)).expect("opens");
+        assert_eq!(media(&doc, 2), [0.0, 0.0, 100.0, 60.0], "{own} {kind}");
+        let why = format!("/MediaBox is not an array: {kind}");
+        assert_eq!(
+            repairs(&doc, 2),
+            [no_box_note(&why, "100 x 60")],
+            "{own} {kind}"
+        );
+    }
+    // `mt_anc`: an intermediate node's entry. Catches only the page's own entry judged.
+    let mut list = objects(&[
+        (1, "<< /Type /Catalog /Pages 2 0 R >>"),
+        (
+            2,
+            "<< /Type /Pages /Kids [10 0 R 30 0 R] /Count 2 /MediaBox [0 0 80 80] >>",
+        ),
+        (
+            11,
+            "<< /Type /Page /Parent 30 0 R /Resources << >> /Contents 4 0 R >>",
+        ),
+        (
+            30,
+            "<< /Type /Pages /Parent 2 0 R /Kids [11 0 R] /Count 1 /MediaBox 5 >>",
+        ),
+    ]);
+    list.push((4, stream("", MARK)));
+    list.push((
+        10,
+        format!("<< /Type /Page /Parent 2 0 R /Resources << >> /Contents 4 0 R {BOX} >>"),
+    ));
+    let doc = open_gs(build("1.7", &list, "", &[])).expect("opens");
+    assert_eq!(media(&doc, 2), [0.0, 0.0, 100.0, 60.0]);
+
+    // D1b in the default reading. `cb_int`, `cb_rstm`: catch the refusal kept, or kept in the
+    // stream branch.
+    let crop = |kind: &str| {
+        format!(
+            "/CropBox is not an array: {kind} (ISO 32000-2 Table 31: a rectangle): read as no \
+             /CropBox, as gs does"
+        )
+    };
+    let shapes: [Shape<'_>; 2] = [
+        ("/CropBox 5", &[], "integer"),
+        (
+            "/CropBox 20 0 R",
+            &[(20, "<< /Length 11 >>\nstream\n10 10 60 50\nendstream")],
+            "stream",
+        ),
+    ];
+    for (own, extra, kind) in shapes {
+        let doc = open(two(&format!("{BOX} {own}"), "", extra));
+        let page = doc.page(2).expect("a page").expect("reads");
+        assert_eq!(page.crop_box(), page.media_box(), "{own}");
+        assert_eq!(
+            texts(page.warnings(), "pdf.gs_reading"),
+            [crop(kind)],
+            "{own}"
+        );
+    }
+    // `cb_root`: catches the root's `/CropBox` inherited past the page's entry.
+    let doc = open(two(
+        &format!("{BOX} /CropBox 5"),
+        "/CropBox [10 10 60 50]",
+        &[],
+    ));
+    let rect = doc.page(2).expect("a page").expect("reads").crop_box();
+    assert_eq!(
+        [rect.left, rect.bottom, rect.right, rect.top],
+        [0.0, 0.0, 100.0, 60.0]
+    );
+    // `bb_int`: catches `own_box` and `gs_box`, which read the box apart, disagreeing.
+    let doc = open(two(&format!("{BOX} /BleedBox 5"), "", &[]));
+    let page = doc.page(2).expect("a page").expect("reads");
+    assert_eq!(page.declared(BoxKind::Bleed).expect("reads").value, None);
+    assert_eq!(page.gs_box(BoxKind::Bleed).expect("reads").value, None);
+    let effective = page.effective(BoxKind::Bleed).expect("reads").value;
+    assert_eq!(effective, page.crop_box());
+}
+
+/// T1, D2 (S1-125 P1): a reference to an object whose value is a reference is the object at the
+/// chain's end (ISO 32000-2 §7.3.10), in every reading, under the page box keys, `/Rotate`,
+/// `/UserUnit` and the box items; `pdf.by_standard` on the page's own entry, which gs reads as
+/// absent (`s1125_box`: `ch_*`). A loop refuses, but under `/Rotate` and `/UserUnit` and, under the
+/// gs reading, the page's own `/MediaBox`.
+#[test]
+fn reference_chains_are_followed_to_their_end() {
+    fn chain(end: &str) -> [(u32, &str); 2] {
+        [(20, "21 0 R"), (21, end)]
+    }
+    let array = chain("[0 0 50 100]");
+    // `ch_mb`: catches the chain not followed.
+    let doc = open(two("/MediaBox 20 0 R", ROOT80, &array));
+    assert_eq!(media(&doc, 2), [0.0, 0.0, 50.0, 100.0]);
+    assert_eq!(
+        page_notes(&doc, 2, "pdf.by_standard"),
+        [chain_note(
+            "/MediaBox",
+            "its current page size with an error"
+        )]
+    );
+    // `ch_mb3`: catches one link followed, not the chain.
+    let three = [(20, "21 0 R"), (21, "22 0 R"), (22, "[0 0 50 100]")];
+    let doc = open(two("/MediaBox 20 0 R", ROOT80, &three));
+    assert_eq!(media(&doc, 2), [0.0, 0.0, 50.0, 100.0]);
+    // `ch_mb_root`: catches the note on an ancestor's chain, where gs agrees.
+    let doc = open(two("", "/MediaBox 20 0 R", &array));
+    assert_eq!(media(&doc, 2), [0.0, 0.0, 50.0, 100.0]);
+    assert!(page_notes(&doc, 2, "pdf.by_standard").is_empty());
+    // `ch_mb_null`: catches the null end not judged as a passed entry.
+    let doc = open(two("/MediaBox 20 0 R", ROOT80, &chain("null")));
+    assert_eq!(media(&doc, 2), [0.0, 0.0, 80.0, 80.0]);
+    assert_eq!(
+        page_notes(&doc, 2, "pdf.by_standard"),
+        [
+            "standard: /MediaBox null is an absent key (§7.3.7), /MediaBox is inherited from an \
+             ancestor (§7.7.3.4); gs does not inherit past it: its current page size with an error"
+        ]
+    );
+    // `ch_mb_cyc`: catches the loop read as null.
+    let cycle = chain("20 0 R");
+    let doc = open(two("/MediaBox 20 0 R", ROOT80, &cycle));
+    assert_eq!(
+        page_refusal(&doc, 2),
+        "/MediaBox refers to a reference chain that loops at object 20 0"
+    );
+    let doc = open_gs(two("/MediaBox 20 0 R", ROOT80, &cycle)).expect("opens");
+    assert_eq!(media(&doc, 2), [0.0, 0.0, 100.0, 60.0]);
+    let why = "/MediaBox refers to a reference chain that loops at object 20 0";
+    assert_eq!(repairs(&doc, 2), [no_box_note(why, "100 x 60")]);
+    // `ch_rot_cyc`, `ch_uu_cyc` on one page: catches the loop refusal applied to these keys.
+    let own = format!("{BOX} /Rotate 20 0 R /UserUnit 20 0 R");
+    let doc = open(two(&own, "", &cycle));
+    let page = doc.page(2).expect("a page").expect("reads");
+    assert_eq!((page.rotate(), page.user_unit()), (0, 1.0));
+    assert_eq!(
+        texts(page.warnings(), "pdf.rotate"),
+        ["/Rotate refers to a reference chain that loops at object 20 0: rotation 0"]
+    );
+    assert_eq!(
+        texts(page.warnings(), "pdf.user_unit"),
+        ["/UserUnit refers to a reference chain that loops at object 20 0: 1.0"]
+    );
+    // `ch_crop`, `ch_uu`: catch the chain followed under `/MediaBox` only, and the note missing in
+    // one reader.
+    let doc = open(two(
+        &format!("{BOX} /CropBox 20 0 R"),
+        "",
+        &chain("[10 10 60 50]"),
+    ));
+    let page = doc.page(2).expect("a page").expect("reads");
+    let rect = page.crop_box();
+    assert_eq!(
+        [rect.left, rect.bottom, rect.right, rect.top],
+        [10.0, 10.0, 60.0, 50.0]
+    );
+    assert_eq!(
+        texts(page.warnings(), "pdf.by_standard"),
+        [chain_note("/CropBox", "no CropBox")]
+    );
+    let doc = open(two(&format!("{BOX} /UserUnit 20 0 R"), "", &chain("2")));
+    let page = doc.page(2).expect("a page").expect("reads");
+    assert_eq!(page.user_unit(), 2.0);
+    assert_eq!(
+        texts(page.warnings(), "pdf.by_standard"),
+        [chain_note("/UserUnit", "1.0")]
+    );
+    // `ch_rot`, `ch_rot_root`: catch the old "as gs does" text kept, and the note at an ancestor.
+    let doc = open(two(&format!("{BOX} /Rotate 20 0 R"), "", &chain("90")));
+    let page = doc.page(2).expect("a page").expect("reads");
+    assert_eq!(page.rotate(), 90);
+    assert_eq!(
+        texts(page.warnings(), "pdf.by_standard"),
+        [chain_note("/Rotate", "rotation 0")]
+    );
+    assert!(texts(page.warnings(), "pdf.rotate").is_empty());
+    let doc = open(two(BOX, "/Rotate 20 0 R", &chain("90")));
+    let page = doc.page(2).expect("a page").expect("reads");
+    assert_eq!(page.rotate(), 90);
+    assert!(texts(page.warnings(), "pdf.by_standard").is_empty());
+    assert!(texts(page.warnings(), "pdf.rotate").is_empty());
+    // `ch_bleed`: catches `own_box` or `gs_box`, which read the box apart, not following.
+    let doc = open(two(
+        &format!("{BOX} /BleedBox 20 0 R"),
+        "",
+        &chain("[0 0 90 55]"),
+    ));
+    let page = doc.page(2).expect("a page").expect("reads");
+    let declared = page.declared(BoxKind::Bleed).expect("reads").value;
+    assert_eq!(
+        declared.map(|corners| corners.0),
+        Some([0.0, 0.0, 90.0, 55.0])
+    );
+    let gs = page.gs_box(BoxKind::Bleed).expect("reads").value;
+    assert_eq!(gs.map(|gs| gs.corners), Some([0.0, 0.0, 90.0, 55.0]));
+    // `ch_mb_item`: catches items not followed.
+    let doc = open(two("/MediaBox [0 0 20 0 R 100]", ROOT80, &chain("50")));
+    assert_eq!(media(&doc, 2), [0.0, 0.0, 50.0, 100.0]);
+}
+
+/// T1, D3 (S1-125 P1): under the gs reading a member of an object stream that is a single
+/// reference `21 0 R` reads as the integer 21 under `/UserUnit`, a box item and `/BleedBox`, as gs
+/// reads it (`s1125_box`: `os_uu`, `os_item`, `os_bleed`); the default reading keeps the refusal.
+#[test]
+fn single_reference_member_reads_as_its_number() {
+    let note = "object 10 0 is a compressed object that is a single reference to 21 0: read as \
+                the integer 21, as gs does";
+    // `os_uu`: catches the member refused, or a wrong N (21 holds 2).
+    let uu = two_os(&format!("{BOX} /UserUnit 10 0 R"), "21 0 R", &[(21, "2")]);
+    let doc = open_gs(uu.clone()).expect("opens");
+    let page = doc.page(2).expect("a page").expect("reads");
+    assert_eq!(page.user_unit(), 21.0);
+    assert_eq!(texts(page.warnings(), "pdf.gs_repair"), [note]);
+    // `os_item`: catches the item path.
+    let item = two_os("/MediaBox [0 0 10 0 R 100]", "21 0 R", &[(21, "50")]);
+    let doc = open_gs(item).expect("opens");
+    assert_eq!(media(&doc, 2), [0.0, 0.0, 21.0, 100.0]);
+    // `os_bleed`: catches `gs_box` refusing; the page read does not touch `/BleedBox`.
+    let bleed = two_os(
+        &format!("{BOX} /BleedBox 10 0 R"),
+        "21 0 R",
+        &[(21, "[0 0 90 55]")],
+    );
+    let doc = open_gs(bleed).expect("opens");
+    let page = doc.page(2).expect("a page").expect("reads");
+    let read = page.gs_box(BoxKind::Bleed).expect("reads");
+    assert_eq!(read.value, None);
+    assert_eq!(texts(&read.warnings, "pdf.gs_repair"), [note]);
+    // `os_uu` in the default reading: catches D3 without the reading check.
+    let doc = open(uu);
+    let refusal = page_refusal(&doc, 2);
+    assert!(refusal.contains("single reference"), "{refusal}");
+    // `/UserUnit` by a chain 20 -> 10 that ends at the member, not measured in gs: catches D3
+    // applied at a chain's end; it keeps the refusal (§7.5.7).
+    let chain = two_os(
+        &format!("{BOX} /UserUnit 20 0 R"),
+        "21 0 R",
+        &[(20, "10 0 R"), (21, "2")],
+    );
+    let doc = open_gs(chain).expect("opens");
+    let refusal = page_refusal(&doc, 2);
+    assert!(refusal.contains("single reference"), "{refusal}");
+}
+
+/// T1, D4 (S1-125 P1): under the gs reading an occurrence of a repeated page whose `/MediaBox`
+/// differs on its paths, reading a chain that holds no `/MediaBox` (L1) or one of another type
+/// (L3), takes the current page size, judged on each run (`s1125_box`, `s1125_rp`: `rp_nb*`).
+#[test]
+fn repeated_page_with_no_media_box_on_its_path() {
+    let sizes = |doc: &Document| (1..=3).map(|number| media(doc, number)).collect::<Vec<_>>();
+    // `rp_nb1`: catches today's refusal.
+    let doc = open_gs(repeat("6 0 R 12 0 R 11 0 R", "")).expect("opens");
+    assert_eq!(
+        sizes(&doc),
+        [
+            [0.0, 0.0, 70.0, 50.0],
+            [0.0, 0.0, 70.0, 50.0],
+            [0.0, 0.0, 100.0, 60.0]
+        ]
+    );
+    assert_eq!(
+        repairs(&doc, 2),
+        ["page has no /MediaBox: the current page size 70 x 50 is used, as gs does"]
+    );
+    // `rp_nb2` with the run 2, 3: catches the record judged once at open from the page's own
+    // chain, where page 3 reads node 11's box.
+    let mut doc = open_gs(repeat("11 0 R 6 0 R 12 0 R", "")).expect("opens");
+    doc.set_run(&[2, 3]);
+    assert_eq!(media(&doc, 3), [0.0, 0.0, 70.0, 50.0]);
+    // `rp_nb3`: catches the L3 path counted as not giving (page 3 would read node 11's 100 x 60),
+    // or the later occurrence refusing.
+    let doc = open_gs(repeat("6 0 R 12 0 R 11 0 R", "/MediaBox 5")).expect("opens");
+    assert_eq!(sizes(&doc), [[0.0, 0.0, 70.0, 50.0]; 3]);
+    let note = no_box_note("/MediaBox is not an array: integer", "70 x 50");
+    assert_eq!(repairs(&doc, 2), std::slice::from_ref(&note));
+    assert_eq!(repairs(&doc, 3), [note]);
 }

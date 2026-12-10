@@ -832,6 +832,67 @@ fn a_chain_of_passed_entries_is_judged_once() {
     assert_eq!(document.page_count(), 20_000);
 }
 
+/// 20,000 nested nodes under the root, each with `/MediaBox 30000 0 R`; the objects 30000 to 49999
+/// each refer to the next, object 50000 is `[0 0 50 100]`; the bottom node holds one page 20,000
+/// times.
+fn chained_box() -> Vec<u8> {
+    let (depth, repeats) = (20_000u32, 20_000usize);
+    let (first, chain) = (100, 30_000u32);
+    let page = first + depth;
+    let mut bodies = vec![
+        (1, String::from("<< /Type /Catalog /Pages 2 0 R >>")),
+        (
+            2,
+            format!("<< /Type /Pages /Count {repeats} /Kids [{first} 0 R] /Resources << >> >>"),
+        ),
+        (chain + depth, String::from("[0 0 50 100]")),
+    ];
+    for level in 0..depth {
+        let number = first + level;
+        let parent = if level == 0 { 2 } else { number - 1 };
+        let kids = if level + 1 == depth {
+            format!("{page} 0 R ").repeat(repeats)
+        } else {
+            format!("{} 0 R", number + 1)
+        };
+        bodies.push((
+            number,
+            format!(
+                "<< /Type /Pages /Parent {parent} 0 R /Count {repeats} /Kids [{kids}] /MediaBox {chain} 0 R >>"
+            ),
+        ));
+        bodies.push((chain + level, format!("{} 0 R", chain + level + 1)));
+    }
+    bodies.push((page, format!("<< /Type /Page /Parent {} 0 R >>", page - 1)));
+    flat_file(&bodies)
+}
+
+/// T2 of S1-125 P1 (D2): a reference chain of 20,000 objects in the `/MediaBox` of 20,000 nested
+/// nodes over a page repeated 20,000 times. The chain is walked once at open and its end recorded,
+/// so each node's entry and each page read looks the end up: a walk per node visit or page read is
+/// 400,000,000 steps.
+#[test]
+fn a_reference_chain_is_walked_once() {
+    let started = Instant::now();
+    let document = Document::open(Bytes::from(chained_box()), &Limits::default()).unwrap();
+    let mut first = None;
+    for number in 1..=document.page_count() {
+        let page = document.page(number).unwrap().unwrap();
+        first.get_or_insert(page.media_box());
+    }
+    let elapsed = started.elapsed();
+    assert_eq!(document.page_count(), 20_000);
+    let media = first.expect("a page");
+    assert_eq!(
+        [media.left, media.bottom, media.right, media.top],
+        [0.0, 0.0, 50.0, 100.0]
+    );
+    assert!(
+        elapsed < Duration::from_secs(5),
+        "open and pages: {elapsed:?}"
+    );
+}
+
 /// Recheck of diff review of S1-11, the same class in the model: the `/Type` of an `/OC` dictionary
 /// is a reference to a name of 5,000,000 bytes; 50,000 `visible` calls do not copy it, otherwise
 /// 250 GB of copies.
