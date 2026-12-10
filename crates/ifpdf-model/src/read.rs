@@ -27,7 +27,7 @@ pub(crate) const ABSENT: &str = ", the key is absent";
 pub(crate) const SKIPPED: &str = ", the item is skipped";
 
 /// The warning code of a kind read as Ghostscript reads it.
-const GS_REPAIR: &str = "pdf.gs_repair";
+pub(crate) const GS_REPAIR: &str = "pdf.gs_repair";
 
 /// The warning code of a kind read by the standard where Ghostscript reads it otherwise.
 const BY_STANDARD: &str = "pdf.by_standard";
@@ -35,6 +35,9 @@ const BY_STANDARD: &str = "pdf.by_standard";
 /// The warning code of damaged input read past the place where Ghostscript stops reading
 /// (S1-102 P3, D5).
 pub(crate) const BEYOND_GS: &str = "pdf.beyond_gs";
+
+/// The tail of a refusal of a null item under the stop variant of the gs reading (S1-119 D4).
+pub(crate) const STOP: &str = "; gs stops on it under -dPDFSTOPONERROR";
 
 /// A null item of an array (S1-102 P2, D1): a direct `null` or a reference to an undefined
 /// object, null by §7.3.10.
@@ -284,6 +287,8 @@ pub(crate) struct Reader<'d> {
     /// The gs reading of the document (S1-102 P2, D3): the null items of the five arrays are read
     /// as Ghostscript reads them. Off — every such item is a refusal.
     pub(crate) gs_reading: bool,
+    /// The stop variant of the gs reading (S1-119 D4, `Document::open_gs_reading_stop`).
+    pub(crate) gs_stop: bool,
     pub(crate) seen: BTreeSet<ObjId>,
     pub(crate) warnings: Vec<Warning>,
     /// The step's own warnings: a repeat is looked up in a set, not by scanning `warnings` — the
@@ -314,6 +319,7 @@ impl<'d> Reader<'d> {
             file,
             skip,
             gs_reading: false,
+            gs_stop: false,
             seen: BTreeSet::new(),
             warnings: Vec::new(),
             own: BTreeSet::new(),
@@ -520,23 +526,21 @@ impl<'d> Reader<'d> {
         }
     }
 
+    /// Whether the null item `item` of `/Contents`, `/Annots` or `/Kids` refuses under the stop
+    /// variant of the gs reading (S1-119 D4): a direct `null`, or a reference with no object
+    /// (not one of another generation). The caller refuses as the default reading does, with
+    /// [`STOP`] after the text.
+    pub(crate) fn stops(&self, item: NullItem) -> bool {
+        self.gs_stop
+            && matches!(
+                item,
+                NullItem::Direct | NullItem::Lost(_) | NullItem::Unlisted(_)
+            )
+    }
+
     /// The shape of a reference to the undefined object `target`.
     fn shape(&self, target: ObjId) -> NullItem {
-        match self.file.live_gen(target.num) {
-            Some(live) if live != target.r#gen => NullItem::Generation(target),
-            Some(_) => NullItem::Lost(target),
-            None => {
-                let listed = self
-                    .file
-                    .file()
-                    .is_some_and(|source| source.index().entries.contains_key(&target.num));
-                if listed {
-                    NullItem::Lost(target)
-                } else {
-                    NullItem::Unlisted(target)
-                }
-            }
-        }
+        shape(self.file, target)
     }
 
     /// The value of a key where null and a reference to an undefined object are the absent key
@@ -560,6 +564,25 @@ impl<'d> Reader<'d> {
         Read {
             value,
             warnings: self.warnings,
+        }
+    }
+}
+
+/// The shape of a reference to the undefined object `target` in `file`: by the cross-reference
+/// index, no object read.
+pub(crate) fn shape(file: &Store, target: ObjId) -> NullItem {
+    match file.live_gen(target.num) {
+        Some(live) if live != target.r#gen => NullItem::Generation(target),
+        Some(_) => NullItem::Lost(target),
+        None => {
+            let listed = file
+                .file()
+                .is_some_and(|source| source.index().entries.contains_key(&target.num));
+            if listed {
+                NullItem::Lost(target)
+            } else {
+                NullItem::Unlisted(target)
+            }
         }
     }
 }

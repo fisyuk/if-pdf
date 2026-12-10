@@ -35,8 +35,12 @@ pub struct Document {
     instance: u64,
     /// The gs reading ([`Document::open_gs_reading`]).
     gs_reading: bool,
+    /// Its stop variant ([`Document::open_gs_reading_stop`]).
+    gs_stop: bool,
     /// A drawing copy ([`Document::edits_for_drawing`]).
     drawing_copy: bool,
+    /// The run set by [`Document::set_run`]; `None` — all pages in order.
+    run: Option<Vec<usize>>,
 }
 
 /// The counter of [`Document`] instances in the process: `open` and `new` take the next number.
@@ -118,12 +122,58 @@ impl Document {
             Store::from_file(File::open_with(bytes, limits, repair)?),
             limits,
             true,
+            false,
         )
     }
 
-    /// The document is opened with the gs reading ([`Document::open_gs_reading`]).
+    /// Open with the gs reading as Ghostscript reads under `-dPDFSTOPONERROR`: as
+    /// [`Document::open_gs_reading`], except that a direct `null` item of `/Contents`, `/Annots` and
+    /// `/Kids`, or one that refers to an object with no cross-reference entry or with one and no
+    /// object, refuses as in [`Document::open_with`], the text ending in "; gs stops on it under
+    /// -dPDFSTOPONERROR", and that [`Document::skipped_by_gs`] names no page: such a page refuses.
+    /// [`Document::gs_reading`] is true; a view rebuilt after an edit keeps the variant.
+    pub fn open_gs_reading_stop(
+        bytes: Bytes,
+        limits: &Limits,
+        repair: Repair,
+    ) -> Result<Document, Error> {
+        Document::build(
+            Store::from_file(File::open_with(bytes, limits, repair)?),
+            limits,
+            true,
+            true,
+        )
+    }
+
+    /// The document is opened with the gs reading ([`Document::open_gs_reading`],
+    /// [`Document::open_gs_reading_stop`]).
     pub fn gs_reading(&self) -> bool {
         self.gs_reading
+    }
+
+    /// The document is opened with the stop variant of the gs reading
+    /// ([`Document::open_gs_reading_stop`]).
+    pub(crate) fn gs_stop(&self) -> bool {
+        self.gs_stop
+    }
+
+    /// Set the run: the pages to be drawn, as numbers from 1 in drawing order. Under the gs reading
+    /// a page object that stands in the page tree more than once, with an inheritable attribute
+    /// (`/MediaBox`, `/CropBox`, `/Rotate`, `/Resources`) that differs on its paths, is read as
+    /// Ghostscript reads it: the first occurrence in the run whose own path gives a value stores
+    /// it, every later occurrence takes the stored value, an earlier one takes its own path. A page
+    /// outside the run takes its own path; numbers outside `1..=page_count()` are ignored. A page
+    /// number named more than once is read with one value for all its places in the run, the one
+    /// its last place gives; Ghostscript is not measured on such a run, and the gs command line
+    /// refuses a page list that is not increasing (`pages.list`). After open the run is all pages
+    /// in order; a view rebuilt after an edit keeps the run. Under the default reading it does
+    /// nothing: such a tree is refused at open.
+    pub fn set_run(&mut self, pages: &[usize]) {
+        if !self.gs_reading {
+            return;
+        }
+        self.tree.run(pages.iter().copied());
+        self.run = Some(pages.to_vec());
     }
 
     /// Declare the document a drawing copy: it can be edited in memory, to be drawn, not saved.
@@ -181,12 +231,17 @@ impl Document {
     /// A document from the change layer: the opening view by the same [`View::build`]. A tree
     /// without pages is allowed only for a document without a source (brief S1-27, R5).
     pub(crate) fn from_store(store: Store, limits: &Limits) -> Result<Document, Error> {
-        Document::build(store, limits, false)
+        Document::build(store, limits, false, false)
     }
 
-    /// [`Document::from_store`] with the gs reading `gs_reading`.
-    fn build(store: Store, limits: &Limits, gs_reading: bool) -> Result<Document, Error> {
-        let view = View::build(&store, limits, gs_reading)?;
+    /// [`Document::from_store`] with the gs reading `gs_reading` and its stop variant `gs_stop`.
+    fn build(
+        store: Store,
+        limits: &Limits,
+        gs_reading: bool,
+        gs_stop: bool,
+    ) -> Result<Document, Error> {
+        let view = View::build(&store, limits, gs_reading, gs_stop)?;
         Ok(Document {
             store,
             limits: *limits,
@@ -200,7 +255,9 @@ impl Document {
             save_options: SaveOptions::default(),
             instance: INSTANCES.fetch_add(1, Ordering::Relaxed) + 1,
             gs_reading,
+            gs_stop,
             drawing_copy: false,
+            run: None,
         })
     }
 
@@ -325,6 +382,7 @@ impl Document {
     pub(crate) fn reader(&self) -> Reader<'_> {
         let mut reader = Reader::new(&self.store, Some(&self.opened));
         reader.gs_reading = self.gs_reading;
+        reader.gs_stop = self.gs_stop;
         reader
     }
 
@@ -337,6 +395,10 @@ impl Document {
         self.opened = view.opened;
         self.tree = view.tree;
         self.watch = view.watch;
+        // The new view has the run of all pages; the run set before applies again.
+        if let Some(run) = &self.run {
+            self.tree.run(run.iter().copied());
+        }
     }
 }
 
@@ -355,10 +417,17 @@ impl View {
     /// The catalog, `/Version`, trailer `/Info`, the type of `/OutputIntents` and the whole page
     /// tree. The build memory and the `Limits::open_items` budget are for this build (brief S1-32,
     /// R2); an overflow is a refusal, even if the reader that got the error swallowed it.
-    /// `gs_reading` — the document's ([`Document::gs_reading`]): the null `/Kids` items.
-    pub(crate) fn build(store: &Store, limits: &Limits, gs_reading: bool) -> Result<View, Error> {
+    /// `gs_reading` — the document's ([`Document::gs_reading`]): the null `/Kids` items;
+    /// `gs_stop` — its stop variant ([`Document::open_gs_reading_stop`]).
+    pub(crate) fn build(
+        store: &Store,
+        limits: &Limits,
+        gs_reading: bool,
+        gs_stop: bool,
+    ) -> Result<View, Error> {
         let mut reader = Reader::building(store, limits.open_items);
         reader.gs_reading = gs_reading;
+        reader.gs_stop = gs_stop;
         let catalog = catalog(&mut reader)?;
         let version = version(&mut reader, &catalog)?;
         let info = info(&mut reader)?;

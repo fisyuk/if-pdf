@@ -22,7 +22,7 @@ use ifpdf_cos::{Dict, Error, Name, ObjId, Object};
 use crate::Read;
 use crate::document::Document;
 use crate::page::{Page, Rect, rect_of};
-use crate::read::{Copies, Got, Nulls, Reader, kind_of, malformed, number, warning};
+use crate::read::{Copies, Got, Nulls, Reader, STOP, kind_of, malformed, number, warning};
 use crate::value::{Step, Value, empty};
 
 /// The memory of one `annotations` call over shared objects: a shared object is read once per call,
@@ -420,9 +420,14 @@ impl Page<'_> {
                 continue;
             }
             let got = reader.item(&array, index)?;
+            // Under the stop variant the item refuses as in the default reading (S1-119 D4).
+            let mut tail = "";
             if let Some(item) = reader.null_item(&got, raw.is_none()) {
-                nulls.add(index, item);
-                continue;
+                if !reader.stops(item) {
+                    nulls.add(index, item);
+                    continue;
+                }
+                tail = STOP;
             }
             let value = match got {
                 Got::Found(value) => value,
@@ -430,7 +435,10 @@ impl Page<'_> {
                     return Err(malformed(
                         file,
                         place,
-                        format!("/Annots item refers to a missing object {}", number(target)),
+                        format!(
+                            "/Annots item refers to a missing object {}{tail}",
+                            number(target)
+                        ),
                     ));
                 }
                 Got::Absent => return Err(malformed(file, place, "no /Annots item")),
@@ -440,7 +448,7 @@ impl Page<'_> {
                     file,
                     place,
                     format!(
-                        "/Annots item is not a dictionary: {}",
+                        "/Annots item is not a dictionary: {}{tail}",
                         kind_of(value.object())
                     ),
                 ));

@@ -282,6 +282,7 @@ impl Open<'_> {
                 &self.doc.store,
                 &self.doc.limits,
                 self.doc.gs_reading(),
+                self.doc.gs_stop(),
             )?),
             _ => None,
         };

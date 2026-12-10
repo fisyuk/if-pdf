@@ -162,7 +162,9 @@ what Ghostscript does.
   `/Rotate` is then inherited from the nearest ancestor with a value (7.7.3.4), and the
   page reports `pdf.by_standard` where the result differs. Ghostscript does not inherit
   past such an entry: no resources, no crop, rotation 0, and for `/MediaBox` its own page
-  size with an error. A form XObject (an annotation appearance and a soft mask group
+  size with an error. So a page that stands in the page tree under two nodes, with its own
+  `/Rotate null` and the nodes' `/Rotate 90` and `/Rotate 180`, is rotated by 90 twice by
+  the engine and by 0 by Ghostscript (measure `s1119_tree`, `rp_rotnull`). A form XObject (an annotation appearance and a soft mask group
   included) or a Type 3 font whose `/Resources` is such an entry takes the page
   resources (7.8.3, 9.6.4) with `pdf.by_standard`, where Ghostscript takes none and
   skips the operator. In optional content, `/BaseState` of the default configuration is
@@ -178,6 +180,14 @@ what Ghostscript does.
   with `pdf.by_standard`; Ghostscript applies no later entry (measure `s1102_p2_items`).
   With `-dPDFSTOPONERROR` Ghostscript also applies no later entry after a reference to a
   free entry; the engine reads the array the same with and without the key.
+- With `-dPDFSTOPONERROR` before an input, a null item of `/Kids`, or one that refers to an
+  object the file does not define, gives exit 1 and no page: the engine refuses the input
+  when it opens it, where Ghostscript writes the pages before the item, then exits 1
+  (measure `s1119_tree`, `kids_*`). Such an item of a page's `/MediaBox` also gives exit 1
+  and no page: the engine refuses the page, where Ghostscript writes the pages before it,
+  then exits 1 (measure `s1119_more`, `mi_n_mid`, `mi_b_mid`). A null or undefined item of
+  `/Contents` or `/Annots` gives exit 1 in both, with no page where it stands on the first
+  page.
 - A reference whose generation differs from that of the object in use, as an item of
   `/Annots`, `/AS`, `/OutputIntents`, `/Contents` or `/Kids`: the object is not defined,
   so the item is null (ISO 32000-2, 7.3.10) and is read as a null item, with

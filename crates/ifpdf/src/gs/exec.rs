@@ -23,8 +23,11 @@ pub struct Opened {
     pub doc: Option<Document>,
     /// The bytes of the input: `pdfwrite` opens a fresh document from them for every output (R8).
     pub bytes: Bytes,
-    /// The selected pages.
+    /// The selected pages, without the pages gs does not draw (S1-119 D2).
     pub pages: Vec<u32>,
+    /// The notes of the selected pages gs does not draw (`Document::skipped_by_gs`), in page
+    /// order: one per page.
+    pub skipped: Vec<Warning>,
     /// A definition file (brief S1-86, C5): its run; no document, no pages.
     pub definition: Option<pdfmark::Run>,
 }
@@ -155,7 +158,10 @@ pub fn open(source: &Source, stdin: &mut dyn Read) -> Result<Opened, CliError> {
 /// [`open`] for [`run`]: a page selection error (`pages.*`) as the second element, the input
 /// document stays, its repair lines are printed before `Error:` (S1-61 P4, diff review item 3).
 /// `gs_reading` — the document is for drawing and reporting (every device but `pdfwrite`): it is
-/// opened by [`Document::open_gs_reading`] (S1-102 P2, D3).
+/// opened by [`Document::open_gs_reading`] (S1-102 P2, D3), or with `-dPDFSTOPONERROR` before the
+/// input by [`Document::open_gs_reading_stop`] (S1-119 D4). The selection is then the run of the
+/// document (`Document::set_run`, D1), and the pages gs does not draw leave it after that, with
+/// their notes (D2): the other pages keep their numbers.
 fn open_input(
     source: &Source,
     before: &[Switch],
@@ -180,6 +186,7 @@ fn open_input(
             doc: None,
             bytes: Bytes::from(bytes),
             pages: Vec::new(),
+            skipped: Vec::new(),
             definition: None,
         };
         return Ok((opened, None));
@@ -198,6 +205,7 @@ fn open_input(
             doc: None,
             bytes: Bytes::from(bytes),
             pages: Vec::new(),
+            skipped: Vec::new(),
             definition: Some(run),
         };
         return Ok((opened, None));
@@ -216,30 +224,44 @@ fn open_input(
     }
     let bytes = Bytes::from(bytes);
     let k = &source.keys;
-    let open = if gs_reading {
-        Document::open_gs_reading
-    } else {
-        Document::open_with
+    let open = match (gs_reading, k.stop) {
+        (true, true) => Document::open_gs_reading_stop,
+        (true, false) => Document::open_gs_reading,
+        (false, _) => Document::open_with,
     };
-    let doc = open(
+    let mut doc = open(
         bytes.clone(),
         &Limits::default(),
         repair_set(k.stop, k.repair),
     )
     .map_err(|e| model(&label, e))?;
     let count = u32::try_from(doc.page_count()).unwrap_or(u32::MAX);
-    let (pages, error) = match pages::select(k.first, k.last, k.list.as_deref(), count) {
+    let (mut pages, error) = match pages::select(k.first, k.last, k.list.as_deref(), count) {
         Ok(pages) => (pages, None),
         Err(e) => (
             Vec::new(),
             Some(CliError::new(e.code, format!("{label}: {}", e.text))),
         ),
     };
+    // The run first, then the pages gs does not draw: a stored box decides (S1-119 D1, D2).
+    let mut skipped = Vec::new();
+    if gs_reading {
+        let run: Vec<usize> = pages.iter().map(|&page| page as usize).collect();
+        doc.set_run(&run);
+        pages.retain(|&page| match doc.skipped_by_gs(page as usize) {
+            Some(note) => {
+                skipped.push(note);
+                false
+            }
+            None => true,
+        });
+    }
     let opened = Opened {
         label,
         doc: Some(doc),
         bytes,
         pages,
+        skipped,
         definition: None,
     };
     Ok((opened, error))
@@ -409,6 +431,12 @@ fn device(plan: &Plan, opened: &mut [Opened], report: &mut Report) -> Result<(),
         return Err(CliError::new("pages.none", "no pages selected"));
     }
     for o in opened.iter() {
+        // Once per page gs does not draw, whatever the device prints of the open (S1-119 D2).
+        for w in &o.skipped {
+            report
+                .warnings
+                .push(format!("Warning: {}: {}: {}", w.code, o.label, w.text));
+        }
         if o.doc.is_some() && o.pages.is_empty() {
             // Text per the brief (R5): without the file name.
             report

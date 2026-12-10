@@ -6,7 +6,9 @@ use ifpdf_cos::{Body, Dict, Error, ObjId, Object, Warning};
 
 use crate::Read;
 use crate::document::Document;
-use crate::read::{ABSENT, Got, Nulls, Reader, kind_of, malformed, number, warning};
+use crate::read::{
+    ABSENT, GS_REPAIR, Got, Nulls, Reader, STOP, kind_of, malformed, number, warning,
+};
 use crate::resources::Resources;
 use crate::tree::{CROP, Deref, Link, MEDIA, PageEntry, RESOURCES, ROTATE, Raw, Record};
 use crate::value::{Step, Value, empty};
@@ -125,6 +127,33 @@ impl Document {
     pub fn page(&self, number: usize) -> Option<Result<Page<'_>, Error>> {
         let entry = self.tree.pages.get(number.checked_sub(1)?)?;
         Some(Page::read(self, number, entry))
+    }
+
+    /// The page `number` that Ghostscript does not draw, under the gs reading
+    /// ([`Document::open_gs_reading`]), with its `pdf.gs_repair` note: the `/MediaBox` it takes in
+    /// the run ([`Document::set_run`]), own or inherited, is a direct array of 4 items, numbers
+    /// but at least one direct `null` or reference to an undefined object (ISO 32000-2 §7.9.5,
+    /// §7.3.10). Judged from the open view, no object read. `None` for any other page, a number
+    /// outside the pages, the default reading and its stop variant
+    /// ([`Document::open_gs_reading_stop`]: such a page refuses). [`Document::page`] still refuses
+    /// such a page.
+    pub fn skipped_by_gs(&self, number: usize) -> Option<Warning> {
+        if !self.gs_reading() || self.gs_stop() {
+            return None;
+        }
+        let entry = self.tree.pages.get(number.checked_sub(1)?)?;
+        let link = self.tree.holding(entry, MEDIA)?;
+        let item = self.tree.gs_null_item(&self.store, link.record, MEDIA)?;
+        let holder = self.tree.records.get(link.record)?.holder;
+        Some(warning(
+            &self.store,
+            GS_REPAIR,
+            Some(holder),
+            format!(
+                "page {number}: /MediaBox item {item} is null or refers to an undefined object: \
+                 the page is not drawn, as gs does"
+            ),
+        ))
     }
 }
 
@@ -294,7 +323,7 @@ impl<'a> Page<'a> {
             let media = attributes.media()?;
             (
                 media,
-                attributes.crop(Corners(media.map(|n| n.exact)))?,
+                attributes.crop(media)?,
                 attributes.rotate()?,
                 attributes.user_unit()?,
                 attributes.resources(&value)?,
@@ -542,9 +571,14 @@ impl<'a> Page<'a> {
                 continue;
             }
             let got = reader.item(&found, index)?;
+            // Under the stop variant the item refuses as in the default reading (S1-119 D4).
+            let mut tail = "";
             if let Some(item) = reader.null_item(&got, raw.is_none()) {
-                nulls.add(index, item);
-                continue;
+                if !reader.stops(item) {
+                    nulls.add(index, item);
+                    continue;
+                }
+                tail = STOP;
             }
             match got {
                 Got::Found(item) if item.stream().is_some() => {
@@ -558,7 +592,10 @@ impl<'a> Page<'a> {
                     return Err(malformed(
                         file,
                         place,
-                        format!("/Contents item is not a stream: {}", kind_of(item.object())),
+                        format!(
+                            "/Contents item is not a stream: {}{tail}",
+                            kind_of(item.object())
+                        ),
                     ));
                 }
                 Got::Missing(target) => {
@@ -566,7 +603,7 @@ impl<'a> Page<'a> {
                         file,
                         place,
                         format!(
-                            "/Contents item refers to a missing object {}",
+                            "/Contents item refers to a missing object {}{tail}",
                             number(target)
                         ),
                     ));
@@ -669,7 +706,7 @@ impl<'d> Attributes<'_, 'd> {
     fn taken(&mut self, key: usize, what: &str) -> (Option<&'d Record>, Passed) {
         let doc = self.doc;
         let tree = &doc.tree;
-        let chain = self.entry.chains.get(key).copied().flatten();
+        let chain = self.entry.read.get(key).copied().flatten();
         let Some(top) = chain.and_then(|index| tree.links.get(index)) else {
             return (None, Passed::default());
         };
@@ -835,11 +872,27 @@ impl<'d> Attributes<'_, 'd> {
 
     /// CropBox, inherited past passed entries (S1-103 P2); none — no CropBox. Taken past a passed
     /// entry and not equal to the MediaBox `media` — `pdf.by_standard`: gs has no CropBox there.
-    fn crop(&mut self, media: Corners) -> Result<Option<[Num; 4]>, Error> {
+    /// Under the gs reading a direct array with an item gs reads as no number is the MediaBox, with
+    /// `pdf.gs_repair`, when no `/CropBox` stands above its entry on the path and `/CropBox` does
+    /// not differ on the page's paths (S1-119 D3).
+    fn crop(&mut self, media: [Num; 4]) -> Result<Option<[Num; 4]>, Error> {
         let (record, passed) = self.taken(CROP, "/CropBox");
         let Some(record) = record else {
             return Ok(None);
         };
+        if let Some(item) = self.gs_null_crop() {
+            self.reader.warn(warning(
+                &self.doc.store,
+                GS_REPAIR,
+                Some(self.page.holder),
+                format!(
+                    "/CropBox item {item} is null or refers to an undefined object: the media box \
+                     is used, as gs does"
+                ),
+            ));
+            return Ok(Some(media));
+        }
+        let media = Corners(media.map(|n| n.exact));
         let place = record.holder;
         let resolved = self.resolve(record, CROP)?;
         let corners = self.rect(&resolved, "CropBox", place)?;
@@ -848,6 +901,21 @@ impl<'d> Attributes<'_, 'd> {
             self.by_standard("CropBox", passed, "no CropBox");
         }
         Ok(Some(corners))
+    }
+
+    /// The item of the page's `/CropBox` that gs reads as no number, where gs draws the page at its
+    /// MediaBox (S1-119 D3): the gs reading, nothing above the entry that holds it, no difference
+    /// on the page's paths.
+    fn gs_null_crop(&self) -> Option<usize> {
+        let tree = &self.doc.tree;
+        if !self.doc.gs_reading() || tree.differs(self.entry.record, CROP) {
+            return None;
+        }
+        let link = tree.holding(self.entry, CROP)?;
+        if link.up.is_some() {
+            return None;
+        }
+        tree.gs_null_item(&self.doc.store, link.record, CROP)
     }
 
     /// `/Rotate`, inherited past passed entries (S1-103 P2); none — 0. Taken past a passed entry
@@ -1008,7 +1076,7 @@ impl<'d> Attributes<'_, 'd> {
         // Passed entries: some null, some a reference to an undefined object.
         let mut null = false;
         let mut missing = false;
-        let mut at = self.entry.chains.get(RESOURCES).copied().flatten();
+        let mut at = self.entry.read.get(RESOURCES).copied().flatten();
         while let Some(Link { record, up, .. }) = at.and_then(|index| doc.tree.links.get(index)) {
             at = *up;
             let Some(record) = doc.tree.records.get(*record) else {

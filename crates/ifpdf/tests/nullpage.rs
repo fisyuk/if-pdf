@@ -485,3 +485,136 @@ fn null_items_with_the_keys_that_edit_before_drawing() {
         "{err}"
     );
 }
+
+/// A PDF of the objects `objs` by number; the numbers between them are free entries.
+fn numbered(objs: &[(u32, String)]) -> Vec<u8> {
+    let size = objs.iter().map(|(n, _)| n + 1).max().unwrap_or(1);
+    let mut out = b"%PDF-1.7\n".to_vec();
+    let mut offsets = vec![None; size as usize];
+    for (n, body) in objs {
+        offsets[*n as usize] = Some(out.len());
+        out.extend_from_slice(format!("{n} 0 obj\n{body}\nendobj\n").as_bytes());
+    }
+    let xref = out.len();
+    out.extend_from_slice(format!("xref\n0 {size}\n0000000000 65535 f \n").as_bytes());
+    for offset in offsets.into_iter().skip(1) {
+        let entry = match offset {
+            Some(o) => format!("{o:010} 00000 n \n"),
+            None => String::from("0000000000 00001 f \n"),
+        };
+        out.extend_from_slice(entry.as_bytes());
+    }
+    out.extend_from_slice(
+        format!("trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n").as_bytes(),
+    );
+    out
+}
+
+/// The catalog 1, the root 2 with the keys `root`, the content 4 and the objects `more`.
+fn tree_pdf(root: &str, more: &[(u32, &str)]) -> Vec<u8> {
+    let mark = "0 g 0 0 20 20 re f";
+    let mut objs = vec![
+        (1, String::from("<< /Type /Catalog /Pages 2 0 R >>")),
+        (2, format!("<< /Type /Pages {root} >>")),
+        (
+            4,
+            format!("<< /Length {} >>\nstream\n{mark}\nendstream", mark.len()),
+        ),
+    ];
+    objs.extend(more.iter().map(|(n, body)| (*n, String::from(*body))));
+    numbered(&objs)
+}
+
+/// S1-119 T2: the gs command line reads a page tree as gs 10.08 draws it (`s1119_more`,
+/// `s1119_rev`): the selection is the run of a repeated page, a page with a null `/MediaBox` item
+/// leaves the selection after the run without renumbering the others, and `-dPDFSTOPONERROR`
+/// before the input opens the stop variant. Page sizes from the PNG header at 9 dpi: 60 × 100 pt
+/// → 8 × 13, 100 × 100 → 13 × 13.
+#[test]
+fn page_tree_as_gs_draws_it() {
+    let d = dir("page_tree_as_gs");
+    let page = "/Resources << >> /Contents 4 0 R";
+    let node =
+        |keys: &str| format!("<< /Type /Pages /Parent 2 0 R /Kids [3 0 R] /Count 1 {keys} >>");
+    let leaf =
+        |parent: u32, keys: &str| format!("<< /Type /Page /Parent {parent} 0 R {keys} {page} >>");
+    let (n11, n12, n13) = (
+        node("/MediaBox [0 0 100 60]"),
+        node("/MediaBox [0 0 60 100]"),
+        node("/MediaBox [0 0 80 80]"),
+    );
+    let p3 = leaf(11, "");
+    let rp3_media = tree_pdf(
+        "/Kids [11 0 R 12 0 R 13 0 R] /Count 3",
+        &[(3, &p3), (11, &n11), (12, &n12), (13, &n13)],
+    );
+    let (q3, q10, q13) = (
+        leaf(2, "/MediaBox [0 0 100 100]"),
+        leaf(2, "/MediaBox [0 0 null 60]"),
+        leaf(2, "/MediaBox [0 0 60 100]"),
+    );
+    let mi_n_mid = tree_pdf(
+        "/Kids [3 0 R 10 0 R 13 0 R] /Count 3",
+        &[(3, &q3), (10, &q10), (13, &q13)],
+    );
+    let (m11, m12) = (
+        node("/MediaBox [0 0 null 60]"),
+        node("/MediaBox [0 0 60 100]"),
+    );
+    let rp_mi_first = tree_pdf(
+        "/Kids [11 0 R 12 0 R] /Count 2",
+        &[(3, &p3), (11, &m11), (12, &m12)],
+    );
+    for (name, bytes) in [
+        ("rp3_media", rp3_media),
+        ("mi_n_mid", mi_n_mid),
+        ("rp_mi_first", rp_mi_first),
+        ("kids_n_mid", item_pdf("", " null 3 0 R", 2)),
+        (
+            "ci_n_mid",
+            item_pdf_with("", "[4 0 R null 4 0 R]", "", "", 1),
+        ),
+    ] {
+        std::fs::write(d.join(format!("{name}.pdf")), bytes).expect("input");
+    }
+    // The exit code and the sizes of the files written, in page order.
+    let run = |out: &str, keys: &[&str], input: &str| {
+        let pattern = format!("{out}_%d.png");
+        let mut args = vec!["-q", "-sDEVICE=pnggray", "-r9", "-o", pattern.as_str()];
+        args.extend_from_slice(keys);
+        let file = format!("{input}.pdf");
+        args.push(file.as_str());
+        let o = call(&bin(), &args, &d);
+        let mut sizes = Vec::new();
+        for n in 1.. {
+            let Ok(b) = std::fs::read(d.join(format!("{out}_{n}.png"))) else {
+                break;
+            };
+            let at = |i: usize| u32::from_be_bytes(b[i..i + 4].try_into().expect("4 bytes"));
+            sizes.push((at(16), at(20)));
+        }
+        (
+            o.status.code(),
+            sizes,
+            String::from_utf8_lossy(&o.stderr).into_owned(),
+        )
+    };
+    let (tall, square) = ((8, 13), (13, 13));
+    let (code, sizes, err) = run("rp3_23", &["-dFirstPage=2", "-dLastPage=3"], "rp3_media");
+    assert_eq!((code, sizes), (Some(0), vec![tall, tall]), "{err}");
+    let (code, sizes, err) = run("mi_all", &[], "mi_n_mid");
+    assert_eq!((code, sizes), (Some(0), vec![square, tall]), "{err}");
+    assert_eq!(err.matches("pdf.gs_repair").count(), 1, "{err}");
+    let (code, sizes, err) = run("mi_3", &["-dFirstPage=3", "-dLastPage=3"], "mi_n_mid");
+    assert_eq!((code, sizes), (Some(0), vec![tall]), "{err}");
+    let (code, sizes, err) = run("rp_mi", &[], "rp_mi_first");
+    assert_eq!((code, sizes), (Some(0), vec![]), "{err}");
+    // Page 2 alone takes its own path: the run first, then the skip (`p2`: 60 × 100).
+    let (code, sizes, err) = run("rp_mi_2", &["-dFirstPage=2", "-dLastPage=2"], "rp_mi_first");
+    assert_eq!((code, sizes), (Some(0), vec![tall]), "{err}");
+    let stop = ["-dPDFSTOPONERROR"];
+    for (input, want) in [("kids_n_mid", 1), ("ci_n_mid", 1), ("rp3_media", 0)] {
+        let (code, _, err) = run(&format!("stop_{input}"), &stop, input);
+        assert_eq!(code, Some(want), "{input}: {err}");
+    }
+}

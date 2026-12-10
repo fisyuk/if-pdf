@@ -1447,3 +1447,358 @@ fn null_items_under_the_gs_reading() {
             .expect_err("transfer from a drawing copy"),
     );
 }
+
+/// S1-119: page 3 in the `/Kids` of the nodes 11, 12 and 13 (`objs3` of `s1119_more_gen.py`): the
+/// root `/Kids` and `/Count` `kids` and keys `root`, the node keys `nodes`, the page keys `page`;
+/// the forms 5, 6 and 7 and the bodies `extra`.
+fn objs3(kids: &str, root: &str, nodes: [&str; 3], page: &str, extra: &[(u32, &str)]) -> Vec<u8> {
+    let form = |mark: &str| stream("/Type /XObject /Subtype /Form /BBox [0 0 100 100]", mark);
+    let mut list = objects(&[
+        (1, "<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, &format!("<< /Type /Pages {kids} {root} >>")),
+        (
+            3,
+            &format!("<< /Type /Page /Parent 11 0 R {page} /Contents 4 0 R >>"),
+        ),
+    ]);
+    list.push((4, stream("", MARK)));
+    list.push((5, form(MARK)));
+    list.push((6, form(MARK)));
+    list.push((7, form(MARK)));
+    for (number, keys) in [11, 12, 13].into_iter().zip(nodes) {
+        list.push((
+            number,
+            format!("<< /Type /Pages /Parent 2 0 R /Kids [3 0 R] /Count 1 {keys} >>"),
+        ));
+    }
+    list.extend(objects(extra));
+    build("1.7", &list, "", &[FREE])
+}
+
+/// The three-node shape with the root `/Kids [11 0 R 12 0 R 13 0 R] /Count 3`.
+fn rp3(root: &str, nodes: [&str; 3], page: &str) -> Vec<u8> {
+    let kids = "/Kids [11 0 R 12 0 R 13 0 R] /Count 3";
+    objs3(kids, root, nodes, page, &[])
+}
+
+/// The node 13 holding the pages `pages` in the `/Kids` of the nodes 11 and 12 (`rn_media` of
+/// `s1119_more_gen.py`, `rn2_media` of `s1119_rev_gen.py`): the root `/MediaBox [0 0 100 60]`,
+/// the node 12 `/MediaBox [0 0 60 100]`; the pages 3 and 5 have no `/MediaBox`.
+fn node_twice(pages: &[u32]) -> Vec<u8> {
+    let kids: Vec<String> = pages.iter().map(|page| format!("{page} 0 R")).collect();
+    let (kids, count) = (kids.join(" "), pages.len());
+    let page = "<< /Type /Page /Parent 13 0 R /Resources << >> /Contents 4 0 R >>";
+    let mut list = objects(&[
+        (1, "<< /Type /Catalog /Pages 2 0 R >>"),
+        (
+            2,
+            &format!(
+                "<< /Type /Pages /Kids [11 0 R 12 0 R] /Count {} /MediaBox [0 0 100 60] >>",
+                2 * count
+            ),
+        ),
+        (3, page),
+        (5, page),
+        (
+            11,
+            &format!("<< /Type /Pages /Parent 2 0 R /Kids [13 0 R] /Count {count} >>"),
+        ),
+        (
+            12,
+            &format!(
+                "<< /Type /Pages /Parent 2 0 R /Kids [13 0 R] /Count {count} /MediaBox [0 0 60 100] >>"
+            ),
+        ),
+        (
+            13,
+            &format!("<< /Type /Pages /Parent 11 0 R /Kids [{kids}] /Count {count} >>"),
+        ),
+    ]);
+    list.push((4, stream("", MARK)));
+    build("1.7", &list, "", &[])
+}
+
+/// The width and height of each page `numbers` of `doc`.
+fn sizes(doc: &Document, numbers: &[usize]) -> Vec<(f64, f64)> {
+    numbers
+        .iter()
+        .map(|&number| {
+            let page = doc.page(number).expect("a page").expect("the page reads");
+            let media = page.media_box();
+            (media.right - media.left, media.top - media.bottom)
+        })
+        .collect()
+}
+
+/// The rotation of each page `numbers` of `doc`.
+fn rotations(doc: &Document, numbers: &[usize]) -> Vec<u16> {
+    numbers
+        .iter()
+        .map(|&number| doc.page(number).expect("a page").expect("reads").rotate())
+        .collect()
+}
+
+/// T1, D1 (S1-119): under the gs reading a page object standing more than once, an inheritable
+/// attribute differing on its paths, takes per occurrence the value of the first occurrence in the
+/// run whose own path gives one (`s1119_more`, `s1119_rev`: gs code, dims and raster).
+#[test]
+fn repeated_page_takes_the_first_value_of_the_run() {
+    const WIDE: (f64, f64) = (100.0, 60.0);
+    const TALL: (f64, f64) = (60.0, 100.0);
+    let own = "/Resources << >>";
+    let boxes = [
+        "/MediaBox [0 0 100 60]",
+        "/MediaBox [0 0 60 100]",
+        "/MediaBox [0 0 80 80]",
+    ];
+    // rp3_media: the first occurrence of the run stores its node's box.
+    let mut doc = open_gs(rp3("", boxes, own)).expect("rp3_media opens");
+    assert_eq!(sizes(&doc, &[1, 2, 3]), [WIDE; 3]);
+    let notes = texts(doc.warnings(), "pdf.gs_repair");
+    assert_eq!(
+        notes,
+        [
+            "page tree: object 3 0 stands more than once and /MediaBox differs on its paths: each \
+             occurrence takes the value of the first occurrence in the run whose path gives one, \
+             as gs does"
+        ]
+    );
+    doc.set_run(&[2, 3]);
+    assert_eq!(sizes(&doc, &[2, 3]), [TALL; 2]);
+    doc.set_run(&[3]);
+    assert_eq!(sizes(&doc, &[3]), [(80.0, 80.0)]);
+
+    // rp3_rot: a path with no /Rotate gives no value; rp3_rot0: an explicit 0 is a value.
+    let wide = "/MediaBox [0 0 100 60]";
+    let mut doc = open_gs(rp3(wide, ["", "/Rotate 90", "/Rotate 180"], own)).expect("rp3_rot");
+    assert_eq!(rotations(&doc, &[1, 2, 3]), [0, 90, 90]);
+    doc.set_run(&[1, 3]);
+    assert_eq!(rotations(&doc, &[1, 3]), [0, 180]);
+    let doc = open_gs(rp3(wide, ["/Rotate 0", "/Rotate 90", "/Rotate 180"], own)).expect("rot0");
+    assert_eq!(rotations(&doc, &[1, 2, 3]), [0, 0, 0]);
+
+    // rp3_res: the resources of node 11 on every occurrence.
+    let res = |form: u32| format!("/Resources << /XObject << /X0 {form} 0 R >> >>");
+    let nodes = [res(5), res(6), res(7)];
+    let nodes = [nodes[0].as_str(), nodes[1].as_str(), nodes[2].as_str()];
+    let doc = open_gs(rp3("/MediaBox [0 0 100 100]", nodes, "")).expect("rp3_res");
+    for number in [1, 2, 3] {
+        let page = doc.page(number).expect("a page").expect("reads");
+        let form = match page.resources().dict().get(b"XObject") {
+            Some(Object::Dict(xobjects)) => xobjects.get(b"X0").and_then(Object::as_ref_id),
+            _ => None,
+        };
+        assert_eq!(form.map(|id| id.num), Some(5), "rp3_res page {number}");
+    }
+
+    // rn_media, rn2_media: a node standing twice; the value is stored per page object.
+    let doc = open_gs(node_twice(&[3])).expect("rn_media");
+    assert_eq!(sizes(&doc, &[1, 2]), [WIDE; 2]);
+    let mut doc = open_gs(node_twice(&[3, 5])).expect("rn2_media");
+    assert_eq!(noted(doc.warnings(), "pdf.gs_repair"), [3, 5]);
+    doc.set_run(&[2, 3]);
+    assert_eq!(sizes(&doc, &[2, 3]), [WIDE, TALL]);
+}
+
+/// The pages 3 (the keys `first`), 10 (`/MediaBox {middle}`) and 13 (`/MediaBox [0 0 60 100]`)
+/// under the root 2 with the keys `root` (`mi_<shape>_mid`, `mi_root` of `s1119_more_gen.py`).
+fn three(root: &str, first: &str, middle: &str) -> Vec<u8> {
+    let page = |keys: &str| {
+        format!("<< /Type /Page /Parent 2 0 R {keys} /Resources << >> /Contents 4 0 R >>")
+    };
+    let mut list = objects(&[
+        (1, "<< /Type /Catalog /Pages 2 0 R >>"),
+        (
+            2,
+            &format!("<< /Type /Pages /Kids [3 0 R 10 0 R 13 0 R] /Count 3 {root} >>"),
+        ),
+    ]);
+    list.push((3, page(first)));
+    list.push((10, page(&format!("/MediaBox {middle}"))));
+    list.push((13, page("/MediaBox [0 0 60 100]")));
+    list.push((4, stream("", MARK)));
+    build("1.7", &list, "", &[FREE])
+}
+
+/// Page 3 in the `/Kids` of the nodes 11 and 12 with the keys `first` and `second` (`two` of
+/// `s1119_rev_gen.py`); the page has no `/MediaBox`.
+fn two_nodes(first: &str, second: &str) -> Vec<u8> {
+    let mut list = objects(&[
+        (1, "<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, "<< /Type /Pages /Kids [11 0 R 12 0 R] /Count 2 >>"),
+        (
+            3,
+            "<< /Type /Page /Parent 11 0 R /Resources << >> /Contents 4 0 R >>",
+        ),
+        (
+            11,
+            &format!("<< /Type /Pages /Parent 2 0 R /Kids [3 0 R] /Count 1 {first} >>"),
+        ),
+        (
+            12,
+            &format!("<< /Type /Pages /Parent 2 0 R /Kids [3 0 R] /Count 1 {second} >>"),
+        ),
+    ]);
+    list.push((4, stream("", MARK)));
+    build("1.7", &list, "", &[FREE])
+}
+
+/// The pages `skipped_by_gs` names among the first `count`, and the text of the first note.
+fn skipped(doc: &Document, count: usize) -> (Vec<usize>, Option<String>) {
+    let notes: Vec<(usize, Warning)> = (1..=count)
+        .filter_map(|number| doc.skipped_by_gs(number).map(|note| (number, note)))
+        .collect();
+    let text = notes.first().map(|(_, note)| note.text.clone());
+    (notes.into_iter().map(|(number, _)| number).collect(), text)
+}
+
+/// The refusal text of the page `number`.
+fn page_refusal(doc: &Document, number: usize) -> String {
+    doc.page(number)
+        .expect("a page")
+        .expect_err("a refusal")
+        .message
+}
+
+/// T1, D2 and D3 (S1-119): under the gs reading a `/MediaBox` with an item that is a direct `null`
+/// or refers to an undefined object names a page gs does not draw (`mi_*`, `rp_mi_*`: gs draws no
+/// such page, code 0); such a `/CropBox` item gives the MediaBox (`cb_*`: gs draws at the
+/// MediaBox). Unmeasured shapes keep the refusal of the default reading.
+#[test]
+fn null_box_items_under_the_gs_reading() {
+    let wide = "/MediaBox [0 0 100 100]";
+    // mi_n_mid, mi_root: the bad page only; the page itself still refuses.
+    let doc = open_gs(three("", wide, "[0 0 null 60]")).expect("mi_n_mid");
+    let (pages, text) = skipped(&doc, 3);
+    assert_eq!(pages, [2]);
+    assert_eq!(
+        text.as_deref(),
+        Some(
+            "page 2: /MediaBox item 2 is null or refers to an undefined object: the page is not \
+             drawn, as gs does"
+        )
+    );
+    assert_eq!(page_refusal(&doc, 2), "/MediaBox item is not a number");
+    let doc = open_gs(three("/MediaBox [0 0 100 null]", "", "[0 0 60 100]")).expect("mi_root");
+    assert_eq!(skipped(&doc, 3).0, [1]);
+
+    // rp_mi_first: the stored box counts, not the own path.
+    let mut doc = open_gs(two_nodes(
+        "/MediaBox [0 0 null 60]",
+        "/MediaBox [0 0 60 100]",
+    ))
+    .expect("rp_mi_first");
+    assert_eq!(skipped(&doc, 2).0, [1, 2]);
+    doc.set_run(&[2]);
+    assert_eq!(doc.skipped_by_gs(2), None);
+    assert_eq!(sizes(&doc, &[2]), [(60.0, 100.0)]);
+
+    // cb_n, cb_b: the MediaBox with one note; a /CropBox above the entry keeps the refusal.
+    for item in ["null", "99 0 R"] {
+        let crop = format!("/CropBox [0 0 {item} 60]");
+        let doc = open_gs(self::doc("", "", &crop, &[])).expect("cb");
+        let page = first(&doc);
+        assert_eq!(page.crop_box(), page.media_box(), "{item}");
+        assert_eq!(
+            texts(page.warnings(), "pdf.gs_repair"),
+            [
+                "/CropBox item 2 is null or refers to an undefined object: the media box is used, as gs does"
+            ],
+            "{item}"
+        );
+        let above = self::doc("", "/CropBox [0 0 100 100]", &crop, &[]);
+        let refusal = page_refusal(&open(above.clone()), 1);
+        assert_eq!(page_refusal(&open_gs(above).expect("opens"), 1), refusal);
+        // The default reading keeps its refusal.
+        let default = page_refusal(&open(self::doc("", "", &crop, &[])), 1);
+        assert!(default.starts_with("/CropBox item "), "{default}");
+    }
+
+    // An item of another type, written as null in the open view: the refusal of the default
+    // reading, no page skipped.
+    let doc = open_gs(three("", wide, "[0 0 (x) 60]")).expect("opens");
+    assert_eq!(skipped(&doc, 3).0, Vec::<usize>::new());
+    let default = open(three("", wide, "[0 0 (x) 60]"));
+    assert_eq!(page_refusal(&doc, 2), page_refusal(&default, 2));
+    let crop = "/CropBox [0 0 (x) 60]";
+    let refusal = page_refusal(&open(self::doc("", "", crop, &[])), 1);
+    let doc = open_gs(self::doc("", "", crop, &[])).expect("opens");
+    assert_eq!(page_refusal(&doc, 1), refusal);
+
+    // A D3 item on a page whose /CropBox differs on its paths: unmeasured, the page refusal.
+    let doc = open_gs(two_nodes(
+        &format!("{wide} /CropBox [0 0 null 60]"),
+        &format!("{wide} /CropBox [0 0 60 60]"),
+    ))
+    .expect("opens");
+    for number in [1, 2] {
+        assert_eq!(page_refusal(&doc, number), "/CropBox item is not a number");
+    }
+
+    // The default reading: no page skipped.
+    let doc = open(three("", wide, "[0 0 null 60]"));
+    assert_eq!(doc.skipped_by_gs(2), None);
+}
+
+/// S1-119 D4: a document with the stop variant of the gs reading.
+fn open_stop(bytes: Vec<u8>) -> Result<Document, ifpdf_model::Error> {
+    Document::open_gs_reading_stop(Bytes::from(bytes), &Limits::default(), Repair::off())
+}
+
+/// The tail of a refusal under the stop variant.
+const STOP: &str = "; gs stops on it under -dPDFSTOPONERROR";
+
+/// T1, D4 (S1-119): under the stop variant a null item of `/Kids` and `/Contents` refuses as in the
+/// default reading, with the tail (gs exits 1, `kids_*`, `ci_*`); `/AS` and a repeated page read
+/// as under the gs reading (gs exits 0, `as_m_then`, `rp3_*`); a page gs does not draw refuses
+/// (gs exits 1 on `mi_*`). A view rebuilt after an edit keeps the run.
+#[test]
+fn stop_variant_of_the_gs_reading() {
+    let kids = || tree_doc("/Kids [3 0 R null 10 0 R] /Count 2", None, None);
+    let default = Document::open(Bytes::from(kids()), &Limits::default())
+        .expect_err("refused")
+        .message;
+    let stop = open_stop(kids()).expect_err("kids_n_mid refuses").message;
+    assert_eq!(stop, format!("{default}{STOP}"));
+
+    let contents = || contents_doc("[4 0 R null 5 0 R]");
+    let default = first(&open(contents()))
+        .contents()
+        .expect_err("refused")
+        .message;
+    let doc = open_stop(contents()).expect("ci_n_mid opens");
+    let stop = first(&doc).contents().expect_err("refused").message;
+    assert_eq!(stop, format!("{default}{STOP}"));
+
+    let layered = || as_doc(&format!("/AS [9 0 R {ENTRY}]"));
+    let gs = group_seen(&open_gs(layered()).expect("opens"), 7).value;
+    let doc = open_stop(layered()).expect("as_m_then opens");
+    assert_eq!(group_seen(&doc, 7).value, gs);
+
+    let own = "/Resources << >>";
+    let boxes = [
+        "/MediaBox [0 0 100 60]",
+        "/MediaBox [0 0 60 100]",
+        "/MediaBox [0 0 80 80]",
+    ];
+    let doc = open_stop(rp3("", boxes, own)).expect("rp3_media opens");
+    assert!(doc.gs_reading());
+    assert_eq!(sizes(&doc, &[1, 2, 3]), [(100.0, 60.0); 3]);
+
+    let wide = "/MediaBox [0 0 100 100]";
+    let doc = open_stop(three("", wide, "[0 0 null 60]")).expect("mi_n_mid opens");
+    assert_eq!(page_refusal(&doc, 2), "/MediaBox item is not a number");
+    assert_eq!(doc.skipped_by_gs(2), None);
+
+    // Rebuild: an edit of a page standing once keeps the run of the gs reading.
+    let fourth = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /UserUnit 2 \
+                  /Resources << >> /Contents 4 0 R >>";
+    let kids = "/Kids [11 0 R 12 0 R 13 0 R 8 0 R] /Count 4";
+    let mut doc = open_gs(objs3(kids, "", boxes, own, &[(8, fourth)])).expect("opens");
+    doc.set_run(&[2, 3]);
+    doc.edits_for_drawing();
+    doc.remove_user_units(&[4]).expect("the edit");
+    assert_eq!(sizes(&doc, &[2]), [(60.0, 100.0)]);
+    let page = doc.page(4).expect("a page").expect("reads");
+    assert_eq!(page.user_unit(), 1.0);
+}
