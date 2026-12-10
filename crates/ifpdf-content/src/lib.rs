@@ -308,6 +308,8 @@ pub struct Interpreter<'d> {
     pub(crate) form_resources_gs: bool,
     /// The gs reading of what gs draws ([`Interpreter::set_gs_reading`]).
     pub(crate) gs_reading: bool,
+    /// The appearances a viewer makes ([`Interpreter::set_viewer_appearances`]).
+    pub(crate) viewer_appearances: bool,
     /// Forced painting rules ([`Interpreter::set_force`]); the default changes nothing.
     pub(crate) force: Force,
 }
@@ -332,6 +334,7 @@ impl<'d> Interpreter<'d> {
                 gs_mode: false,
                 form_resources_gs: false,
                 gs_reading: false,
+                viewer_appearances: false,
                 force: Force::default(),
             },
             warnings,
@@ -369,6 +372,17 @@ impl<'d> Interpreter<'d> {
     /// editing, conversion and checks keep the default.
     pub fn set_gs_reading(&mut self, on: bool) {
         self.gs_reading = on;
+    }
+
+    /// The appearance a viewer makes for a print annotation without `/AP`, where ISO 32000-2
+    /// defines it and gs 10.08 draws the same (brief S1-109 P2), off by default: the border of a
+    /// `Link` (ISO 32000-2 §12.5.4, Tables 166 and 168; the shapes of measure `s1109_link`). It
+    /// is executed after the page content as operators whose spans point to the annotation
+    /// dictionary, which is not a stream. So only a consumer that draws the page turns it on,
+    /// never one that checks, converts or edits by span: off, such an annotation stays
+    /// [`Feature::AnnotationSynth`] and no operator of it reaches the sink, as before.
+    pub fn set_viewer_appearances(&mut self, on: bool) {
+        self.viewer_appearances = on;
     }
 
     /// Forced painting rules of every later run of this interpreter: explicit printer's

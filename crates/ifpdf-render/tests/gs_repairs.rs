@@ -327,6 +327,62 @@ fn drawn_kinds_draw_as_gs() {
             other.map(|r| r.repairs)
         ),
     }
+    // S1-102 P3, T4 (`c3_split` against `c3_split_ctl`): a null `/Contents` item between two
+    // streams is skipped under the gs reading and the stream after it is drawn (the path the
+    // first stream ends with is filled by the second); the note is a warning with the code
+    // `pdf.beyond_gs`, not an entry of `repairs`: gs draws no stream after the item.
+    let split = |contents: &str, gs: bool| {
+        let bytes = with_contents(
+            &page(
+                "0 0 0 1 k 0 0 50 50 re f 50 50 50 50 re",
+                "",
+                vec![stream("", b"f")],
+            ),
+            contents,
+        );
+        let doc = if gs {
+            Document::open_gs_reading(Bytes::from(bytes), &Limits::default(), Repair::off())
+                .expect("c3_split opens")
+        } else {
+            open(&bytes)
+        };
+        let page = doc.page(1).expect("page 1").expect("the page reads");
+        render(&doc, &page, &gs_options(72)).unwrap_or_else(|e| panic!("{contents}: {e}"))
+    };
+    let rendered = split("[4 0 R null 5 0 R]", true);
+    let expected = split("[4 0 R 5 0 R]", false);
+    assert!(raster(&rendered) == raster(&expected), "c3_split: raster");
+    let beyond = |warnings: &[ifpdf_model::Warning]| {
+        warnings
+            .iter()
+            .filter(|w| w.code == "pdf.beyond_gs")
+            .count()
+    };
+    assert_eq!(
+        (beyond(&rendered.warnings), beyond(&rendered.repairs)),
+        (1, 0),
+        "c3_split: {:?}",
+        rendered.warnings
+    );
+}
+
+/// The file of `pdf` with `/Contents {contents}` on its page in place of `/Contents 4 0 R`: the
+/// page keys are padded by the growth of the value, so no object offset moves.
+fn with_contents(pdf: &Pdf, contents: &str) -> Vec<u8> {
+    let pad = " ".repeat(contents.len() - "4 0 R".len());
+    let mut padded = page("", &pdf.resources, pdf.objects.clone());
+    padded.content = pdf.content.clone();
+    padded.page = format!("{}{pad}", pdf.page);
+    let tail = format!(" /Resources << {} >> /Contents ", pdf.resources);
+    let old = format!("{pad}{tail}4 0 R");
+    let new = format!("{tail}{contents}");
+    let mut bytes = padded.bytes();
+    let at = bytes
+        .windows(old.len())
+        .position(|window| window == old.as_bytes())
+        .expect("the page keys");
+    bytes[at..at + old.len()].copy_from_slice(new.as_bytes());
+    bytes
 }
 
 /// The planes of a render: the name and the samples.

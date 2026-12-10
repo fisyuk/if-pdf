@@ -29,6 +29,8 @@ impl<'d> Composes<'d> {
         .value;
         // The page is drawn: the gs reading of what gs draws (brief S1-102, D4).
         interpreter.set_gs_reading(true);
+        // The page the render draws (brief S1-109 P2, E4).
+        interpreter.set_viewer_appearances(true);
         Ok(Composes {
             doc,
             interpreter,

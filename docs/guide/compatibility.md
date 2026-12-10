@@ -171,7 +171,10 @@ what Ghostscript does.
   `/Annots`, `/AS`, `/OutputIntents`, `/Contents` or `/Kids`: the object is not defined,
   so the item is null (ISO 32000-2, 7.3.10) and is read as a null item, with
   `pdf.by_standard`; Ghostscript reads the object by its number (measures
-  `s1102_p2_items`, `s1102_p2_kids` and `s1102_p2_oi`).
+  `s1102_p2_items`, `s1102_p2_kids` and `s1102_p2_oi`). In `/Contents` and `/Kids` the
+  items after it are read, so the page lacks a stream Ghostscript draws, or the document
+  a page, and the pages after it have lower numbers than in Ghostscript (cases `g_mid`,
+  `g_hole` and `c3_g_mid` of the measures `s1102_p3_kids` and `s1102_p3_ci`).
 
 ## Differs by decision
 
@@ -268,7 +271,17 @@ what Ghostscript does.
   The `info` subcommand repairs the
   same way. Null and undefined items of the `/Annots`, `/AS`, `/OutputIntents`,
   `/Contents` and `/Kids` arrays are read as Ghostscript reads them where it loses
-  nothing else; a null item followed by content streams or page tree items stops the run.
+  nothing else; a null item followed by content streams or page tree items: the next item.
+- A null or undefined item of `/Contents` or `/Kids` followed by other items: Ghostscript
+  draws none of the later streams and finds no page at or after the item in its array
+  (exit code 0); the engine skips only the item and reads the rest, with `pdf.beyond_gs`,
+  by a decision of the project of 2026-12-09, because nothing the file holds is lost.
+  Pages are then the page objects found (ISO 32000-2, table 30), so a page after such an
+  item, or after a node whose `/Count` counts a skipped item, can have another number
+  than in Ghostscript, which numbers by `/Count`: a page selection can give another page
+  or none. This does not cover a reference of another generation, which Ghostscript
+  reads (`pdf.by_standard`, under "Differs by the standard"). Measures `s1102_p3_kids`
+  and `s1102_p3_ci`.
 - `-dPDFACompatibilityPolicy=2` with `-dPDFX` or `-dPDFA`: a file that cannot conform
   stops the run with exit code 1 and no file; Ghostscript writes the file with the claim
   and exit code 0.

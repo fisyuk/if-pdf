@@ -325,3 +325,56 @@ fn k8_values_and_other_families() {
         assert_eq!(done.status.code(), Some(0), "{key} on nullpage");
     }
 }
+
+/// T8 (brief S1-109 P2, E8, and the coordinator's ruling of 2026-12-09 on the 'draft'): a page
+/// with a print `Link` without `/AP` and `/C [1 0 0]` (`ln_c` of measure `s1109_link`) on
+/// `tiffsep`. gs converts that border with `-dBlackVector` as the same border in content (measure
+/// `s1109_p2_black`), and the black step does not see it: the run is refused with the line of the
+/// render. Under `-difPDFDraft=true` the border is skipped with `render.draft`, as before this
+/// part: the raster is the one of the run with `-dShowAnnots=false`, which is what the engine
+/// drew there before (measured with the base engine, block K4 of `measurements.md`). With
+/// `-dShowAnnots=false` and without the step the run ends with code 0. Catches the border drawn
+/// in its `/C` colour after the black step, with or without the 'draft', a refusal under the
+/// 'draft', the census with annotations on whatever the run asks, and the condition firing
+/// without the step.
+#[test]
+fn s1109_link_border_is_not_drawn_after_the_black_step() {
+    const BV_ON: &str = "-dBlackVector=true";
+    const PLATES: [&str; 5] = ["", "(Cyan)", "(Magenta)", "(Yellow)", "(Black)"];
+    let d = dir("s1109_black_link");
+    let pdf = raw(&[
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R /Annots [5 0 R] >>"
+            .to_vec(),
+        stream_bytes("", b"0.2 0 0 0 k 0 0 200 200 re f"),
+        b"<< /Type /Annot /Subtype /Link /Rect [40 40 160 160] /F 4 /C [1 0 0] >>".to_vec(),
+    ]);
+    std::fs::write(d.join("in.pdf"), pdf).unwrap();
+    let tail = |out: &'static str| ["-o", out, "in.pdf"];
+    let done = |keys: &[&str], out: &'static str| {
+        let done = ours(&d, "tiffsep", keys, &tail(out));
+        let err = String::from_utf8_lossy(&done.stderr).into_owned();
+        assert_eq!(done.status.code(), Some(0), "{keys:?}: {err}");
+        err
+    };
+    let err = refused(&d, "tiffsep", &[BV_ON], &tail("a.tif"), "render.not_ready");
+    assert!(
+        err.contains("page 1: R11+ (S1-21): annotation_synth"),
+        "{err}"
+    );
+    done(&[BV_ON, "-dShowAnnots=false"], "off.tif");
+    let err = done(&[BV_ON, "-difPDFDraft=true"], "draft.tif");
+    assert!(
+        err.contains("Warning: render.draft: ") && err.contains("annotation_synth"),
+        "{err}"
+    );
+    for plate in PLATES {
+        assert_eq!(
+            read(&d, &format!("draft{plate}.tif")),
+            read(&d, &format!("off{plate}.tif")),
+            "draft{plate}.tif"
+        );
+    }
+    done(&[], "plain.tif");
+}

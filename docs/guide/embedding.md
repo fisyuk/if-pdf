@@ -49,7 +49,7 @@ and a report of its own; the rustdoc of the crate gives them.
 
 | Task | Crate | Entry function |
 |---|---|---|
-| Open and save | `ifpdf-model` | `Document::open`, `Document::open_with` (with repair), `Document::open_gs_reading` (for drawing and reporting), `Document::save`. A null or undefined item of `/Annots`, `/AS`, `/OutputIntents`, `/Contents` or `/Kids` is read as Ghostscript reads it only in a document opened with `open_gs_reading`; `open` and `open_with` refuse it. A document opened with `open_gs_reading` is never written: `Document::save` and a transfer from it refuse. It refuses edits too, unless `Document::edits_for_drawing` declares it a drawing copy that is edited in memory only to be drawn. |
+| Open and save | `ifpdf-model` | `Document::open`, `Document::open_with` (with repair), `Document::open_gs_reading` (for drawing and reporting), `Document::save`. A null or undefined item of `/Annots`, `/AS`, `/OutputIntents`, `/Contents` or `/Kids` is read as Ghostscript reads it or, in `/Contents` and `/Kids`, past it (`pdf.beyond_gs`) only in a document opened with `open_gs_reading`; `open` and `open_with` refuse it. A document opened with `open_gs_reading` is never written: `Document::save` and a transfer from it refuse. It refuses edits too, unless `Document::edits_for_drawing` declares it a drawing copy that is edited in memory only to be drawn. |
 | File information | `ifpdf-info` | `info` |
 | Plates | `ifpdf-separate` | `Separate::run`, with `ifpdf_host::Resources` and an output sink (`ifpdf_host::MemorySink`) |
 | Plates | `ifpdf-render` | `Options::new`, `geometry` (page geometry by render options), `device_link` |

@@ -647,7 +647,6 @@ fn z3_rows() -> Vec<Case> {
     // Subtypes: gs draws its own appearance — 'R11+'.
     for (name, keys, complaint) in [
         ("text", "/Subtype /Text", false),
-        ("link", "/Subtype /Link", false),
         ("square_c", "/Subtype /Square /C [0 0 1]", false),
         (
             "highlight",
@@ -818,16 +817,47 @@ fn z3_rows() -> Vec<Case> {
         ));
     }
     v.push(case("З3-link_c_empty", plain("/Subtype /Link /C []")).warns("pdf.gs_reading"));
-    for (name, keys) in [
-        ("link_bs_default", "/BS << >>"),
-        ("link_border2", "/Border [0 0 2]"),
+    // Brief S1-109 P2, E5: the border of a print `Link` without `/AP` is drawn (ISO 32000-2
+    // §12.5.4, Tables 166 and 168). gs adjusts the stroke below 150 dpi and the engine strokes
+    // by Table 52 (`/SA` false), so gs differs on the input and draws as the engine on the twin:
+    // the same page without the annotation, the border as content after an ExtGState
+    // `/SA false` (measure `s1109_p2_rows`; the twin of `method/s1109_p2_gen.py`).
+    let border_twin = |border: &str| {
+        model::build(
+            "1.7",
+            &[
+                (1, "<< /Type /Catalog /Pages 2 0 R >>".to_string()),
+                (2, "<< /Type /Pages /Count 1 /Kids [3 0 R] >>".to_string()),
+                (
+                    3,
+                    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Resources << \
+                     /ExtGState << /S0 << /SA false >> >> >> /Contents 4 0 R >>"
+                        .to_string(),
+                ),
+                (
+                    4,
+                    model::stream("", &format!("/S0 gs q 0 G {border} re S Q")),
+                ),
+            ],
+            "",
+            &[],
+        )
+    };
+    for (name, annot, border) in [
+        ("link", "/Subtype /Link", "1 w [] 0 d 100.5 0.5 99 99"),
+        (
+            "link_bs_default",
+            "/Subtype /Link /BS << >>",
+            "1 w [] 0 d 100.5 0.5 99 99",
+        ),
+        (
+            "link_border2",
+            "/Subtype /Link /Border [0 0 2]",
+            "2 w [] 0 d 101 1 98 98",
+        ),
     ] {
         v.push(
-            case(
-                format!("З3-{name}"),
-                plain(&format!("/Subtype /Link {keys}")),
-            )
-            .expect(Expect::NotReady(R11_PLUS)),
+            case(format!("З3-{name}"), plain(annot)).standard_as(STROKE_SA, border_twin(border)),
         );
     }
     v

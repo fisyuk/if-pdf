@@ -32,6 +32,10 @@ const GS_REPAIR: &str = "pdf.gs_repair";
 /// The warning code of a kind read by the standard where Ghostscript reads it otherwise.
 const BY_STANDARD: &str = "pdf.by_standard";
 
+/// The warning code of damaged input read past the place where Ghostscript stops reading
+/// (S1-102 P3, D5).
+pub(crate) const BEYOND_GS: &str = "pdf.beyond_gs";
+
 /// A null item of an array (S1-102 P2, D1): a direct `null` or a reference to an undefined
 /// object, null by §7.3.10.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -48,16 +52,6 @@ pub(crate) enum NullItem {
 }
 
 impl NullItem {
-    /// The item for a refusal text: "null" or "a reference to a missing object N G".
-    pub(crate) fn what(self) -> String {
-        match self {
-            NullItem::Direct => String::from("null"),
-            NullItem::Lost(id) | NullItem::Unlisted(id) | NullItem::Generation(id) => {
-                format!("a reference to a missing object {}", number(id))
-            }
-        }
-    }
-
     fn target(self) -> Option<ObjId> {
         match self {
             NullItem::Direct => None,
@@ -90,7 +84,8 @@ impl Tally {
 
 /// The null items of one array read under the gs reading (S1-102 P2, D2): counted item by item,
 /// written as at most one note of each code at the end of the read, so a file cannot buy notes by
-/// items.
+/// items. In `/Contents` and `/Kids` the items after a null item are read although gs reads none
+/// of them (S1-102 P3, D5): the note of such an array is `pdf.beyond_gs`, not `pdf.gs_repair`.
 #[derive(Debug)]
 pub(crate) struct Nulls {
     /// The array in the texts: "/Annots".
@@ -111,6 +106,10 @@ pub(crate) struct Nulls {
     target: Option<ObjId>,
     /// `/AS`: gs applies no entry after an item with no cross-reference entry.
     stops_gs: bool,
+    /// `/Contents` and `/Kids`: gs reads no item after a null item of `as_gs`, the engine does.
+    beyond: bool,
+    /// In such an array an item that is not a null item stood after the first item of `as_gs`.
+    past: bool,
 }
 
 impl Nulls {
@@ -125,6 +124,17 @@ impl Nulls {
             missing: 0,
             target: None,
             stops_gs: false,
+            beyond: false,
+            past: false,
+        }
+    }
+
+    /// The `/Contents` and `/Kids` collector (S1-102 P3, D5): the items after a null item are
+    /// read, where gs reads none of them.
+    pub(crate) fn read_past(array: &'static str) -> Nulls {
+        Nulls {
+            beyond: true,
+            ..Nulls::new(array)
         }
     }
 
@@ -161,14 +171,27 @@ impl Nulls {
         self.unlisted.join(pending);
     }
 
+    /// An item that is not a null item is read at this place of a `/Contents` or `/Kids` array.
+    /// After a null item gs stops at, the array is read beyond gs. An item of another generation
+    /// is not such an item: gs reads its object and goes on.
+    pub(crate) fn passed(&mut self) {
+        self.past |= self.beyond && self.as_gs.first.is_some();
+    }
+
     /// The first null item met: its index and shape.
     pub(crate) fn first(&self) -> Option<(usize, NullItem)> {
         self.first
     }
 
+    /// A null item gs stops at was met: any shape but a number in use with another generation.
+    pub(crate) fn halts_gs(&self) -> bool {
+        self.as_gs.first.is_some()
+    }
+
     /// The notes of the array read, in `object`: one `pdf.missing_object`, one `pdf.by_standard`
-    /// per cause, one `pdf.gs_repair`. `gs_text` gives the `pdf.gs_repair` text from the count and
-    /// the first index; `None` — the text of a skip.
+    /// per cause, and one `pdf.gs_repair` or, where an item was read after a null item gs stops
+    /// at, one `pdf.beyond_gs` in its place. `gs_text` gives the `pdf.gs_repair` text from the
+    /// count and the first index; `None` — the text of a skip.
     pub(crate) fn finish(
         mut self,
         reader: &mut Reader<'_>,
@@ -220,6 +243,19 @@ impl Nulls {
         }
         if let Some(first) = self.as_gs.first {
             let count = self.as_gs.count;
+            if self.past {
+                reader.warn(warning(
+                    file,
+                    BEYOND_GS,
+                    object,
+                    format!(
+                        "{array}: {} skipped, the first at index {first}; the items after it are \
+                         read, gs reads none of them",
+                        null_items(count)
+                    ),
+                ));
+                return;
+            }
             let text = match gs_text {
                 Some(text) => text(count, first),
                 None => format!(

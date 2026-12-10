@@ -503,6 +503,12 @@ pub struct Options {
     /// complaints go as
     /// gs does (brief S1-15, R11).
     pub draft: bool,
+    /// The appearances a viewer makes for a print annotation without `/AP`
+    /// (`ifpdf_content::Interpreter::set_viewer_appearances`; brief S1-109 P2): the border of a
+    /// `Link` is drawn. `true` by default, the drawing a render gives. `false` only where the
+    /// caller cannot draw that border as gs does and the 'draft' skips it instead: the page run
+    /// keeps `annotation_synth` (the black step of the gs command line under `-difPDFDraft`).
+    pub viewer_appearances: bool,
     pub limits: Limits,
     /// The paint and write threads (brief S1-36, R3): 1. The output does not depend on the number
     /// of threads;
@@ -1053,6 +1059,7 @@ impl Default for Options {
             bits: Bits::Eight,
             annotations: true,
             draft: false,
+            viewer_appearances: true,
             limits: Limits::default(),
             threads: 1,
             band_rows: 0,
@@ -1638,6 +1645,9 @@ pub(crate) fn compositor_enabled_with(
             .value;
             // The page is drawn: the gs reading of what gs draws (brief S1-102, D4).
             interpreter.set_gs_reading(true);
+            // The page the render draws (brief S1-109 P2, E4): the border of a `Link` changes
+            // neither the page colour space nor the compositor signs.
+            interpreter.set_viewer_appearances(true);
             let outcome = interpreter.inks(page)?;
             page_cs_composes(doc, page, outcome.page_cs.as_deref(), &color)
         }
@@ -2411,6 +2421,9 @@ fn run(
     // What gs draws is read as gs (DECISIONS 2026-12-09, "gs repairs, general rule"; brief S1-102,
     // D4): a number in exponent form in content, a form with a filter gs does not draw.
     interpreter.set_gs_reading(true);
+    // The appearance a viewer makes is drawn here (brief S1-109 P2, E4): the border of a print
+    // `Link` without `/AP`.
+    interpreter.set_viewer_appearances(options.viewer_appearances);
     // Ts6 (brief S1-50, part Ts6): a form without its own `/Resources` takes the page dictionary by
     // the standard (ISO 32000-2 §7.8.3); the kind in the set (and in the rollback) — the caller's
     // dictionary, as gs.

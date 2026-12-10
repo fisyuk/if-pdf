@@ -11,7 +11,9 @@ use std::sync::Arc;
 
 use ifpdf_cos::{Body, Error, Limits, ObjId, Object, Parsed, Store};
 
-use crate::read::{ABSENT, Got, Nulls, Reader, kind_of, limit, malformed, number, warning};
+use crate::read::{
+    ABSENT, BEYOND_GS, Got, Nulls, Reader, kind_of, limit, malformed, number, warning,
+};
 use crate::value::{Step, Value};
 
 /// The inheritable attributes (Table 30) and their numbers in an entry.
@@ -290,11 +292,12 @@ enum Kind {
         /// Open — stands on the path from the root.
         open: bool,
         leaves: usize,
-        /// The page numbers the node spans in the Ghostscript numbering (S1-102 P2, D4.2): its
-        /// leaves, or its `/Count` when a `/Kids` item is skipped in its subtree.
-        span: usize,
-        /// A null `/Kids` item is skipped in the node's subtree.
+        /// A null `/Kids` item of any shape is skipped in the node's subtree: its `/Count` may
+        /// exceed its leaves (S1-102 P3, D4.3).
         skipped: bool,
+        /// One of those items is an item gs stops at (not a number in use with another
+        /// generation): a `/Count` above the leaves is then a hole in the gs numbering (D5).
+        halted: bool,
     },
 }
 
@@ -319,11 +322,13 @@ struct Builder<'r, 'd> {
     references: usize,
     /// A tree without pages is allowed (brief S1-27, R5).
     allow_empty: bool,
-    /// A hole stands earlier in page order (S1-102 P2, D4.3): a closed node with a skipped
-    /// `/Kids` item whose `/Count` is above the page numbers its items span.
+    /// A hole stands earlier in page order (S1-102 P3, D5): a closed node with a skipped `/Kids`
+    /// item gs stops at in its subtree, whose `/Count` is above its leaves found. gs numbers
+    /// pages by `/Count`, so a page after the hole has another number there, or none.
     hole: bool,
-    /// The node whose `/Kids` array holds null items (D4.4): one node per tree.
-    null_node: Option<usize>,
+    /// A page was found after a hole: the pages are numbered by the pages found (ISO 32000-2
+    /// §7.7.3.1, §7.7.3.2), not as gs numbers them. One note per tree, at the root.
+    past_hole: bool,
 }
 
 /// Read the page tree of the catalog. A tree without pages is a refusal (the gs rule), except
@@ -343,7 +348,7 @@ pub(crate) fn read(
         references: 0,
         allow_empty,
         hole: false,
-        null_node: None,
+        past_hole: false,
     };
     let (root, value) = builder.root(catalog)?;
     builder.walk(root, &value)?;
@@ -603,7 +608,7 @@ impl Builder<'_, '_> {
             kids,
             len,
             next: 0,
-            nulls: Nulls::new("/Kids"),
+            nulls: Nulls::read_past("/Kids"),
         })
     }
 
@@ -614,8 +619,8 @@ impl Builder<'_, '_> {
             count: Count::Int(0),
             open: false,
             leaves: 0,
-            span: 0,
             skipped: false,
+            halted: false,
         });
         let frame = self.node(root, value, true)?;
         let mut stack = vec![frame];
@@ -626,10 +631,11 @@ impl Builder<'_, '_> {
                 };
                 // The notes of the array read: one of each code per node (S1-102 P2, D2).
                 let own = frame.nulls.first().is_some();
+                let halted = frame.nulls.halts_gs();
                 frame
                     .nulls
                     .finish(self.reader, self.holder(frame.record), None);
-                self.close(frame.record, own)?;
+                self.close(frame.record, own, halted)?;
                 continue;
             }
             let index = frame.next;
@@ -647,13 +653,23 @@ impl Builder<'_, '_> {
         if leaves == 0 && !self.allow_empty {
             return Err(self.refuse(self.holder(root), "no pages in the page tree"));
         }
+        if self.past_hole {
+            let warning = warning(
+                self.reader.file(),
+                BEYOND_GS,
+                self.holder(root),
+                "page tree: pages follow a node whose /Count counts a skipped /Kids item: they \
+                 are numbered by the pages found, gs numbers them by /Count",
+            );
+            self.reader.warn(warning);
+        }
         Ok(())
     }
 
     /// The item `index` of the `/Kids` array of the node `parent`. A new node is a frame for the
     /// walk. `nulls` — the null items of the array met so far: under the gs reading a null item
-    /// is skipped by the rules of S1-102 P2, D4, and every shape those rules do not read is a
-    /// refusal raised here, when it is met.
+    /// is skipped wherever it stands and every other item is read as in the array without the
+    /// null items (S1-102 P3, D4.1); the collector is told of each item read.
     fn kid(
         &mut self,
         parent: usize,
@@ -681,29 +697,15 @@ impl Builder<'_, '_> {
         if let Some(id) = raw
             && let Some(&known) = self.by_id.get(&id)
         {
-            self.after_null(at, nulls)?;
+            nulls.passed();
             if matches!(self.kinds.get(known), Some(Kind::Node { open: true, .. })) {
                 return Err(self.refuse(
                     at,
                     format!("cycle in /Kids: node {} stands on its own path", number(id)),
                 ));
             }
-            // D4.4: a node with a skipped item again in the tree is not measured.
-            if matches!(
-                self.kinds.get(known),
-                Some(Kind::Node { skipped: true, .. })
-            ) {
-                return Err(self.refuse(
-                    at,
-                    format!(
-                        "page tree: node {} with a skipped /Kids item stands in the tree more \
-                         than once: not supported",
-                        number(id)
-                    ),
-                ));
-            }
             if self.leaves(known) > 0 {
-                self.after_hole(at)?;
+                self.after_hole();
             }
             self.note(
                 Some(id),
@@ -719,24 +721,10 @@ impl Builder<'_, '_> {
         // node: the build parses a leaf object once and does not hold it (brief S1-32, R2).
         let got = self.reader.item_unsettled(kids, index)?;
         if let Some(item) = self.reader.null_item(&got, raw.is_none()) {
-            // D4.4: null items in the arrays of two nodes are not measured.
-            if let Some(other) = self.null_node.filter(|other| *other != parent) {
-                let name = |record| self.holder(record).map(number).unwrap_or_default();
-                return Err(self.refuse(
-                    at,
-                    format!(
-                        "page tree: null /Kids items in more than one node ({} and {}): not \
-                         supported",
-                        name(other),
-                        name(parent)
-                    ),
-                ));
-            }
-            self.null_node = Some(parent);
             nulls.add(index, item);
             return Ok(None);
         }
-        self.after_null(at, nulls)?;
+        nulls.passed();
         let value = match got {
             Got::Found(value) => value,
             Got::Missing(target) => {
@@ -776,7 +764,7 @@ impl Builder<'_, '_> {
         match kind {
             Some(TypeName::Page) => {
                 self.kinds.push(Kind::Leaf);
-                self.after_hole(place)?;
+                self.after_hole();
                 Ok(None)
             }
             Some(TypeName::Pages) => {
@@ -785,8 +773,8 @@ impl Builder<'_, '_> {
                     count: Count::Int(0),
                     open: false,
                     leaves: 0,
-                    span: 0,
                     skipped: false,
+                    halted: false,
                 });
                 let frame = self.node(record, &value, false)?;
                 Ok(Some(frame))
@@ -798,31 +786,10 @@ impl Builder<'_, '_> {
         }
     }
 
-    /// D4.1: a null item is skipped only as the tail of its array; gs finds no page at or after
-    /// it there, so an item after one is a refusal, raised when that item is met.
-    fn after_null(&self, at: Option<ObjId>, nulls: &Nulls) -> Result<(), Error> {
-        match nulls.first() {
-            None => Ok(()),
-            Some((index, item)) => Err(self.refuse(
-                at,
-                format!(
-                    "/Kids item {index} is a null item ({}) and an item follows it: not supported",
-                    item.what()
-                ),
-            )),
-        }
-    }
-
-    /// D4.3: a page after a hole has another number in gs, or is not drawn by it.
-    fn after_hole(&self, at: Option<ObjId>) -> Result<(), Error> {
-        if !self.hole {
-            return Ok(());
-        }
-        Err(self.refuse(
-            at,
-            "page tree: a page follows a node whose /Count counts a skipped /Kids item: gs gives \
-             it another page number or does not draw it; not supported",
-        ))
+    /// A page is found at this place: after a hole it has another number in gs, or none there
+    /// (S1-102 P3, D4.2, D5). Remembered for the one note of the tree.
+    fn after_hole(&mut self) {
+        self.past_hole |= self.hole;
     }
 
     /// A child's `/Parent` is a reference to the parent by `/Kids` (Tables 29, 30); otherwise
@@ -860,26 +827,28 @@ impl Builder<'_, '_> {
     }
 
     /// The node is passed: the number of leaves with repeats and the comparison with `/Count`
-    /// (Table 29). `own` — null items of the node's own `/Kids` array are skipped. At and above
-    /// such a node `/Count` is judged against the page numbers the items span (S1-102 P2, D4.2):
-    /// gs numbers pages by `/Count`, and the tree is read only where both give the same numbers.
-    fn close(&mut self, record: usize, own: bool) -> Result<(), Error> {
+    /// (Table 29). `own` — null items of the node's own `/Kids` array are skipped; `halted` — one
+    /// of them is an item gs stops at. At and above a node with a skipped item a whole `/Count`
+    /// at or above the leaves found is accepted (S1-102 P3, D4.3): the surplus is pages the file
+    /// counts and does not give.
+    fn close(&mut self, record: usize, own: bool, halted: bool) -> Result<(), Error> {
         let place = self.holder(record);
         let (kids, count) = match self.kinds.get(record) {
             Some(Kind::Node { kids, count, .. }) => (kids.clone(), *count),
             _ => return Ok(()),
         };
         let mut leaves = 0usize;
-        let mut reach = 0usize;
-        let mut below = false;
+        let mut skipped = own;
+        let mut halted = halted;
         for kid in kids {
-            match self.kinds.get(kid) {
-                Some(Kind::Node { span, skipped, .. }) => {
-                    reach = reach.saturating_add(*span);
-                    below |= *skipped;
-                }
-                Some(Kind::Leaf) => reach = reach.saturating_add(1),
-                None => {}
+            if let Some(Kind::Node {
+                skipped: below,
+                halted: stopped,
+                ..
+            }) = self.kinds.get(kid)
+            {
+                skipped |= *below;
+                halted |= *stopped;
             }
             leaves = leaves.saturating_add(self.leaves(kid));
             if leaves > self.limits.entries {
@@ -890,55 +859,38 @@ impl Builder<'_, '_> {
                 ));
             }
         }
-        // The `/Count` as a whole number of pages; a real one with a fraction is none.
-        let whole = match count {
-            Count::Int(count) => usize::try_from(count).ok(),
-            Count::Real(count) if count >= 0.0 && count.fract() == 0.0 => Some(count as usize),
-            Count::Real(_) => None,
-        };
-        let skipped = own || below;
         if let Some(Kind::Node {
             open,
             leaves: slot,
-            span,
-            skipped: mark,
+            skipped: any,
+            halted: stopped,
             ..
         }) = self.kinds.get_mut(record)
         {
             *open = false;
             *slot = leaves;
-            *span = if skipped {
-                whole.unwrap_or(reach)
-            } else {
-                leaves
-            };
-            *mark = skipped;
+            *any = skipped;
+            *stopped = halted;
         }
         if skipped && !matches!(count, Count::Real(real) if real.fract() != 0.0) {
-            let shown = match count {
-                Count::Int(count) => count.to_string(),
-                Count::Real(count) => count.to_string(),
+            // The `/Count` as a whole number of pages.
+            let (whole, shown) = match count {
+                Count::Int(count) => (usize::try_from(count).ok(), count.to_string()),
+                Count::Real(count) if count >= 0.0 => (Some(count as usize), count.to_string()),
+                Count::Real(count) => (None, count.to_string()),
             };
-            if own {
-                if !whole.is_some_and(|whole| whole >= reach) {
-                    return Err(self.refuse(
-                        place,
-                        format!(
-                            "node /Count {shown} is below the page numbers its /Kids span {reach}"
-                        ),
-                    ));
-                }
-                // The difference is a hole in the gs numbering.
-                self.hole |= whole.is_some_and(|whole| whole > reach);
-            } else if whole != Some(reach) {
+            if !whole.is_some_and(|whole| whole >= leaves) {
                 return Err(self.refuse(
                     place,
                     format!(
-                        "node /Count {shown} is not equal to the page numbers its /Kids span \
-                         {reach} (a node below skipped a /Kids item)"
+                        "node /Count {shown} is below the number of its leaves {leaves} (a /Kids \
+                         item is skipped at or below the node)"
                     ),
                 ));
             }
+            // The surplus is a hole in the gs numbering, unless only items of another generation
+            // explain it: gs reads those objects as pages (D5).
+            self.hole |= halted && whole.is_some_and(|whole| whole > leaves);
             if matches!(count, Count::Real(_)) {
                 self.note(place, "node /Count is real, not integer (Table 29)");
             }

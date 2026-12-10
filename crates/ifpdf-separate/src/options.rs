@@ -88,6 +88,11 @@ pub struct Options {
     pub annotations: bool,
     /// 'Draft': what is not ready is skipped with a list instead of a refusal.
     pub draft: bool,
+    /// The appearances a viewer makes for a print annotation without `/AP`
+    /// (`ifpdf_render::Options::viewer_appearances`; brief S1-109 P2): the border of a `Link` is
+    /// drawn. `true` by default; `false` keeps such a page `annotation_synth`, which the 'draft'
+    /// skips.
+    pub viewer_appearances: bool,
     /// Black point compensation of ICC conversions (brief S1-50, the coordinator's decision (v)):
     /// passed to the render unchanged; the default is as in `ifpdf_render::Options`.
     pub bpc: bool,
@@ -148,6 +153,7 @@ impl Default for Options {
             prefix: "p".to_string(),
             annotations: true,
             draft: false,
+            viewer_appearances: true,
             bpc: ifpdf_render::Options::default().bpc,
             keep_black: ifpdf_render::KeepBlack::OFF,
             unavailable: Vec::new(),

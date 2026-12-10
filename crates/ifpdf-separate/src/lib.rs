@@ -478,6 +478,7 @@ impl Job<'_> {
         };
         options.annotations = s.annotations;
         options.draft = s.draft;
+        options.viewer_appearances = s.viewer_appearances;
         options.bpc = s.bpc;
         options.keep_black = s.keep_black;
         options.unavailable = s.unavailable.clone();
@@ -655,6 +656,8 @@ impl Job<'_> {
             interpreter.set_force(options.keys.force);
             // The census of a drawn page: the gs reading of what gs draws (brief S1-102, D4).
             interpreter.set_gs_reading(true);
+            // The same page as the render draws (brief S1-109 P2, E4).
+            interpreter.set_viewer_appearances(options.viewer_appearances);
             let outcome = interpreter
                 .inks(&page)
                 .map_err(|error| pdf_error(Some(number), &error))?;

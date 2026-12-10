@@ -944,10 +944,37 @@ fn texts<'a>(warnings: &'a [Warning], code: &str) -> Vec<&'a str> {
         .collect()
 }
 
-/// How many `pdf.gs_repair`, `pdf.missing_object` and `pdf.by_standard` notes `warnings` hold.
-fn item_notes(warnings: &[Warning]) -> [usize; 3] {
-    ["pdf.gs_repair", "pdf.missing_object", "pdf.by_standard"]
-        .map(|code| texts(warnings, code).len())
+/// How many `pdf.gs_repair`, `pdf.missing_object`, `pdf.by_standard` and `pdf.beyond_gs` notes
+/// `warnings` hold.
+fn item_notes(warnings: &[Warning]) -> [usize; 4] {
+    [
+        "pdf.gs_repair",
+        "pdf.missing_object",
+        "pdf.by_standard",
+        "pdf.beyond_gs",
+    ]
+    .map(|code| texts(warnings, code).len())
+}
+
+/// The S1-102 P3 note of an array read beyond gs: `count` as "1 null item" or "N null items".
+fn beyond(array: &str, count: &str, first: usize) -> String {
+    format!(
+        "{array}: {count} skipped, the first at index {first}; the items after it are read, gs \
+         reads none of them"
+    )
+}
+
+/// The S1-102 P3 note of a tree whose pages follow a hole.
+const TREE_NOTE: &str = "page tree: pages follow a node whose /Count counts a skipped /Kids item: \
+                         they are numbered by the pages found, gs numbers them by /Count";
+
+/// The object numbers of the notes with the code `code`, in order.
+fn noted(warnings: &[Warning], code: &str) -> Vec<u32> {
+    warnings
+        .iter()
+        .filter(|warning| warning.code == code)
+        .filter_map(|warning| warning.object.map(|id| id.num))
+        .collect()
 }
 
 /// Annotations 5 and 13 (a link each) on the page with `/Annots {annots}`; 9 is a free entry of
@@ -988,9 +1015,10 @@ fn contents_doc(contents: &str) -> Vec<u8> {
     build("1.7", &list, "", &[FREE])
 }
 
-/// The page tree shapes of the measure `s1102_p2_kids`: the root 2 with the keys `root`, the pages
-/// 3, 10 and 13, and the node 11 with the keys `node` if any; 9 is a free entry.
-fn tree_doc(root: &str, node: Option<&str>) -> Vec<u8> {
+/// The page tree shapes of the measures `s1102_p2_kids` and `s1102_p3_kids`: the root 2 with the
+/// keys `root`, the pages 3, 10 and 13, and the nodes 11 and 14 with the keys `node` and `other`
+/// if any; 9 is a free entry.
+fn tree_doc(root: &str, node: Option<&str>, other: Option<&str>) -> Vec<u8> {
     let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R >>";
     let mut list = objects(&[
         (1, "<< /Type /Catalog /Pages 2 0 R >>"),
@@ -1001,6 +1029,9 @@ fn tree_doc(root: &str, node: Option<&str>) -> Vec<u8> {
     ]);
     if let Some(node) = node {
         list.push((11, format!("<< /Type /Pages /Parent 2 0 R {node} >>")));
+    }
+    if let Some(other) = other {
+        list.push((14, format!("<< /Type /Pages /Parent 2 0 R {other} >>")));
     }
     list.push((4, stream("", MARK)));
     build("1.7", &list, "", &[FREE])
@@ -1018,19 +1049,25 @@ fn pages_of(bytes: Vec<u8>) -> Result<(Vec<u32>, Vec<Warning>), String> {
     Ok((numbers, doc.warnings().to_vec()))
 }
 
-/// S1-102 P2, M1: under the gs reading a null item of `/Annots`, `/AS`, `/OutputIntents`,
+/// S1-102 P2 and P3, M1: under the gs reading a null item of `/Annots`, `/AS`, `/OutputIntents`,
 /// `/Contents` and `/Kids` (a direct null, a reference to a free entry, to a number outside the
 /// table or to a number in use with another generation) is read by the rule of its array, with at
-/// most one note of each code per array read; the shapes gs loses content on stay refusals that
-/// name their kind; the default reading keeps its texts; a document with the gs reading refuses
-/// edits and transfers.
+/// most one note of each code per array read; in `/Contents` and `/Kids` the items after a null
+/// item are read, with `pdf.beyond_gs` where gs reads none of them, and the pages are the leaves
+/// found; the default reading keeps its texts; a document with the gs reading refuses edits and
+/// transfers.
 #[test]
 fn null_items_under_the_gs_reading() {
     // /Annots: skipped wherever they stand, one note per code for four null items.
     let doc = open_gs(annots_doc("[null 5 0 R null 9 0 R 12 0 R 13 0 R]")).expect("opens");
     let read = first(&doc).annotations().expect("annotations");
     assert_eq!(read.value.len(), 2);
-    assert_eq!(item_notes(&read.warnings), [1, 1, 0], "{:?}", read.warnings);
+    assert_eq!(
+        item_notes(&read.warnings),
+        [1, 1, 0, 0],
+        "{:?}",
+        read.warnings
+    );
     let repair = texts(&read.warnings, "pdf.gs_repair")[0];
     assert!(
         repair.contains("4 null items skipped, the first at index 0"),
@@ -1045,7 +1082,12 @@ fn null_items_under_the_gs_reading() {
     let doc = open_gs(annots_doc("[5 0 R 13 1 R]")).expect("opens");
     let read = first(&doc).annotations().expect("annotations");
     assert_eq!(read.value.len(), 1);
-    assert_eq!(item_notes(&read.warnings), [0, 1, 1], "{:?}", read.warnings);
+    assert_eq!(
+        item_notes(&read.warnings),
+        [0, 1, 1, 0],
+        "{:?}",
+        read.warnings
+    );
 
     // /AS: the later entry applies; `pdf.by_standard` only for a number outside the table that
     // stands before an entry, where gs applies no later entry.
@@ -1058,10 +1100,10 @@ fn null_items_under_the_gs_reading() {
     let (idle, _) = seen(String::new());
     assert_ne!(applied, idle);
     for (items, notes) in [
-        (format!("null {ENTRY}"), [1, 0, 0]),
-        (format!("9 0 R {ENTRY}"), [1, 1, 0]),
-        (format!("500 0 R {ENTRY}"), [0, 1, 1]),
-        (format!("{ENTRY} 500 0 R"), [1, 1, 0]),
+        (format!("null {ENTRY}"), [1, 0, 0, 0]),
+        (format!("9 0 R {ENTRY}"), [1, 1, 0, 0]),
+        (format!("500 0 R {ENTRY}"), [0, 1, 1, 0]),
+        (format!("{ENTRY} 500 0 R"), [1, 1, 0, 0]),
     ] {
         let (value, found) = seen(format!("/AS [{items}]"));
         assert_eq!(value, applied, "{items}");
@@ -1074,115 +1116,285 @@ fn null_items_under_the_gs_reading() {
     let doc = open_gs(self::doc(&catalog, "", "/Resources << >>", &[])).expect("opens");
     let read = doc.output_intents().expect("output intents");
     assert_eq!(read.value.len(), 1);
-    assert_eq!(item_notes(&read.warnings), [1, 0, 0], "{:?}", read.warnings);
+    assert_eq!(
+        item_notes(&read.warnings),
+        [1, 0, 0, 0],
+        "{:?}",
+        read.warnings
+    );
 
-    // /Contents: null items are skipped only when no stream follows them in the array.
+    // /Contents: every null item is skipped and every stream is read in array order; the note
+    // is `pdf.gs_repair` when no stream follows the first null item, `pdf.beyond_gs` otherwise.
     let contents = |items: &str| {
         let doc = open_gs(contents_doc(items)).expect("opens");
-        first(&doc)
-            .contents()
-            .map(|read| {
-                let ids: Vec<u32> = read
-                    .value
-                    .iter()
-                    .filter_map(|s| s.id())
-                    .map(|id| id.num)
-                    .collect();
-                (ids, item_notes(&read.warnings))
-            })
-            .map_err(|error| error.message)
+        let read = first(&doc).contents().expect(items);
+        let ids: Vec<u32> = read
+            .value
+            .iter()
+            .filter_map(|s| s.id())
+            .map(|id| id.num)
+            .collect();
+        let texts: Vec<String> = texts(&read.warnings, "pdf.beyond_gs")
+            .into_iter()
+            .map(String::from)
+            .collect();
+        (ids, item_notes(&read.warnings), texts)
     };
-    assert_eq!(contents("[4 0 R null null]"), Ok((vec![4], [1, 0, 0])));
-    assert_eq!(contents("[null]"), Ok((vec![], [1, 0, 0])));
-    assert_eq!(
-        contents("[null 4 0 R]"),
-        Err(String::from(
-            "/Contents item 0 is a null item (null) and a stream follows it: not supported"
-        ))
-    );
-    assert_eq!(
-        contents("[4 0 R 9 0 R 5 0 R]"),
-        Err(String::from(
-            "/Contents item 1 is a null item (a reference to a missing object 9 0) and a stream \
-             follows it: not supported"
-        ))
-    );
+    let one = |count: &str, first: usize| vec![beyond("/Contents", count, first)];
+    for (items, streams, notes, text) in [
+        ("[4 0 R null null]", vec![4], [1, 0, 0, 0], vec![]),
+        ("[null]", vec![], [1, 0, 0, 0], vec![]),
+        ("[null 4 0 R]", vec![4], [0, 0, 0, 1], one("1 null item", 0)),
+        (
+            "[4 0 R 9 0 R 5 0 R null]",
+            vec![4, 5],
+            [0, 1, 0, 1],
+            one("2 null items", 1),
+        ),
+        // The stream after the null item is a repeat.
+        (
+            "[4 0 R null 4 0 R]",
+            vec![4, 4],
+            [0, 0, 0, 1],
+            one("1 null item", 1),
+        ),
+        // Another generation: gs does not stop at it.
+        ("[4 0 R 5 1 R 5 0 R]", vec![4, 5], [0, 1, 1, 0], vec![]),
+    ] {
+        assert_eq!(contents(items), (streams, notes, text), "{items}");
+    }
 
-    // /Kids: the trees where the `/Kids` order and the gs numbering by `/Count` give the same
-    // pages under the same numbers.
+    // /Kids: every null item is skipped, the pages are the leaves found in `/Kids` order. Each
+    // row: the pages, the four note counts, the nodes of the `pdf.gs_repair` notes, the nodes of
+    // the `pdf.beyond_gs` array notes, and whether the tree note is written.
     let node = Some("/Kids [3 0 R null] /Count 1");
     let hole = Some("/Kids [3 0 R null] /Count 2");
-    for (name, root, node, pages) in [
-        ("kids_m_last", "/Kids [3 0 R 9 0 R] /Count 2", None, vec![3]),
+    type KidsRow = (
+        &'static str,
+        &'static str,
+        Option<&'static str>,
+        Option<&'static str>,
+        Vec<u32>,
+        [usize; 4],
+        Vec<u32>,
+        Vec<u32>,
+        bool,
+    );
+    let rows: Vec<KidsRow> = vec![
+        // The trees gs reads as the engine does (S1-102 P2).
+        (
+            "kids_m_last",
+            "/Kids [3 0 R 9 0 R] /Count 2",
+            None,
+            None,
+            vec![3],
+            [1, 1, 0, 0],
+            vec![2],
+            vec![],
+            false,
+        ),
         (
             "kids_n_last_c1",
             "/Kids [3 0 R null] /Count 1",
             None,
+            None,
             vec![3],
+            [1, 0, 0, 0],
+            vec![2],
+            vec![],
+            false,
         ),
         (
             "kids_nest_last_c",
             "/Kids [11 0 R 10 0 R] /Count 2",
             node,
+            None,
             vec![3, 10],
+            [1, 0, 0, 0],
+            vec![11],
+            vec![],
+            false,
         ),
         (
             "kids_nest_end",
             "/Kids [10 0 R 11 0 R] /Count 3",
             hole,
-            vec![10, 3],
-        ),
-    ] {
-        let (found, warnings) = pages_of(tree_doc(root, node)).expect(name);
-        assert_eq!(found, pages, "{name}");
-        assert_eq!(item_notes(&warnings)[0], 1, "{name}: {warnings:?}");
-    }
-    let (found, warnings) =
-        pages_of(tree_doc("/Kids [3 0 R 10 1 R] /Count 2", None)).expect("kids_g_last");
-    assert_eq!(found, vec![3]);
-    assert_eq!(item_notes(&warnings), [0, 1, 1], "{warnings:?}");
-    let after_hole = "page tree: a page follows a node whose /Count counts a skipped /Kids item: \
-                      gs gives it another page number or does not draw it; not supported";
-    for (name, root, node, refusal) in [
-        (
-            "kids_n_mid",
-            "/Kids [3 0 R null 10 0 R] /Count 3",
             None,
-            "/Kids item 1 is a null item (null) and an item follows it: not supported",
+            vec![10, 3],
+            [1, 0, 0, 0],
+            vec![11],
+            vec![],
+            false,
         ),
+        (
+            "kids_g_last",
+            "/Kids [3 0 R 10 1 R] /Count 2",
+            None,
+            None,
+            vec![3],
+            [0, 1, 1, 0],
+            vec![],
+            vec![],
+            false,
+        ),
+        // An item after a null item, no hole: the array note only.
+        (
+            "kids_nest_mid_c",
+            "/Kids [11 0 R 10 0 R] /Count 3",
+            Some("/Kids [3 0 R null 13 0 R] /Count 2"),
+            None,
+            vec![3, 13, 10],
+            [0, 0, 0, 1],
+            vec![],
+            vec![11],
+            false,
+        ),
+        // A page after a hole, no item after the null item: the tree note only.
         (
             "kids_nest_last",
             "/Kids [11 0 R 10 0 R] /Count 3",
             hole,
-            after_hole,
+            None,
+            vec![3, 10],
+            [1, 0, 0, 1],
+            vec![11],
+            vec![],
+            true,
         ),
+        // A node with a skipped item stands twice: walked once, one note.
         (
-            "kids_nest_last_r2",
-            "/Kids [11 0 R 10 0 R] /Count 2",
-            hole,
-            after_hole,
-        ),
-        (
-            "a node with a skipped item twice",
+            "rep_tail",
             "/Kids [11 0 R 11 0 R] /Count 2",
             node,
-            "page tree: node 11 0 with a skipped /Kids item stands in the tree more than once: \
-             not supported",
+            None,
+            vec![3, 3],
+            [1, 0, 0, 0],
+            vec![11],
+            vec![],
+            false,
         ),
+        // The item after the null item is a repeat.
         (
-            "null items in two nodes",
+            "rep_null",
+            "/Kids [3 0 R null 3 0 R] /Count 2",
+            None,
+            None,
+            vec![3, 3],
+            [0, 0, 0, 1],
+            vec![],
+            vec![2],
+            false,
+        ),
+        // Null items in two nodes: a collector each.
+        (
+            "two_tail",
             "/Kids [11 0 R null] /Count 1",
             node,
-            "page tree: null /Kids items in more than one node (11 0 and 2 0): not supported",
+            None,
+            vec![3],
+            [2, 0, 0, 0],
+            vec![11, 2],
+            vec![],
+            false,
+        ),
+        (
+            "two_sib",
+            "/Kids [11 0 R 14 0 R] /Count 3",
+            node,
+            Some("/Kids [null 10 0 R 13 0 R] /Count 2"),
+            vec![3, 10, 13],
+            [1, 0, 0, 1],
+            vec![11],
+            vec![14],
+            false,
+        ),
+        // A `/Count` above the leaves found, above a node with a skipped item; no page follows.
+        (
+            "over_root",
+            "/Kids [11 0 R 10 0 R] /Count 5",
+            node,
+            None,
+            vec![3, 10],
+            [1, 0, 0, 0],
+            vec![11],
+            vec![],
+            false,
+        ),
+        // The surplus stands at node 14, one node above the null item; a page follows.
+        (
+            "over_mid",
+            "/Kids [14 0 R 10 0 R] /Count 4",
+            node,
+            Some("/Kids [11 0 R] /Count 3"),
+            vec![3, 10],
+            [1, 0, 0, 1],
+            vec![11],
+            vec![],
+            true,
+        ),
+        // Another generation: skipped by the standard; gs reads the object, so no code that
+        // says where gs stops, and a surplus it explains is no hole.
+        (
+            "g_mid",
+            "/Kids [3 0 R 10 1 R 13 0 R] /Count 3",
+            None,
+            None,
+            vec![3, 13],
+            [0, 1, 1, 0],
+            vec![],
+            vec![],
+            false,
+        ),
+        (
+            "g_hole",
+            "/Kids [11 0 R 10 0 R] /Count 3",
+            Some("/Kids [3 0 R 13 1 R] /Count 2"),
+            None,
+            vec![3, 10],
+            [0, 1, 1, 0],
+            vec![],
+            vec![],
+            false,
+        ),
+    ];
+    for (name, root, node, other, pages, notes, repaired, arrays, tree) in rows {
+        let (found, warnings) = pages_of(tree_doc(root, node, other)).expect(name);
+        assert_eq!(found, pages, "{name}");
+        assert_eq!(item_notes(&warnings), notes, "{name}: {warnings:?}");
+        assert_eq!(noted(&warnings, "pdf.gs_repair"), repaired, "{name}");
+        let (tree_notes, array_notes): (Vec<&Warning>, Vec<&Warning>) = warnings
+            .iter()
+            .filter(|warning| warning.code == "pdf.beyond_gs")
+            .partition(|warning| warning.text == TREE_NOTE);
+        let at: Vec<u32> = array_notes
+            .iter()
+            .filter_map(|warning| warning.object.map(|id| id.num))
+            .collect();
+        assert_eq!(at, arrays, "{name}: {array_notes:?}");
+        for note in array_notes {
+            assert!(note.text.starts_with("/Kids: "), "{name}: {}", note.text);
+        }
+        let roots: Vec<u32> = tree_notes
+            .iter()
+            .filter_map(|warning| warning.object.map(|id| id.num))
+            .collect();
+        let expected = if tree { vec![2] } else { vec![] };
+        assert_eq!(roots, expected, "{name}");
+    }
+    for (name, root, refusal) in [
+        (
+            "below",
+            "/Kids [3 0 R null 10 0 R] /Count 1",
+            "node /Count 1 is below the number of its leaves 2 (a /Kids item is skipped at or \
+             below the node)",
         ),
         (
             "kids_n_only",
             "/Kids [null] /Count 1",
-            None,
             "no pages in the page tree",
         ),
     ] {
-        let found = pages_of(tree_doc(root, node)).map(|(pages, _)| pages);
+        let found = pages_of(tree_doc(root, None, None)).map(|(pages, _)| pages);
         assert_eq!(found, Err(String::from(refusal)), "{name}");
     }
 
@@ -1211,7 +1423,7 @@ fn null_items_under_the_gs_reading() {
             .expect_err("batch"),
     );
     // Two pages: the removal of one passes the argument checks and reaches `edit_pages`.
-    let mut two = open_gs(tree_doc("/Kids [3 0 R 10 0 R] /Count 2", None)).expect("opens");
+    let mut two = open_gs(tree_doc("/Kids [3 0 R 10 0 R] /Count 2", None, None)).expect("opens");
     refused(two.remove_pages(&[1]).expect_err("edit_pages"));
     let mut target = open(control());
     refused(

@@ -483,7 +483,11 @@ impl<'a> Page<'a> {
     /// references to streams, direct or by reference. An empty array — `pdf.contents`; `null` and
     /// a reference to a missing object — the absent key, no streams (§7.3.7, §7.3.10; S1-95 P2);
     /// a dictionary, a non-stream in the array and an array item that refers to a missing object
-    /// — a refusal.
+    /// — a refusal. Under the gs reading ([`crate::Document::open_gs_reading`]) a null item of the
+    /// array is skipped wherever it stands and the other streams are returned in array order, as
+    /// for the array without the null items (ISO 32000-2 §7.7.3.3: the streams of the array are
+    /// concatenated in order); Ghostscript draws no stream after such an item, so a stream read
+    /// after one is reported with `pdf.beyond_gs` (S1-102 P3, D3).
     pub fn contents(&self) -> Result<Read<Vec<Value>>, Error> {
         let mut reader = self.doc.reader();
         let file = reader.file();
@@ -519,23 +523,10 @@ impl<'a> Page<'a> {
         }
         // A stream by number — once per call (brief S1-32, R1, place 4): a repeat is a clone.
         let mut known: BTreeMap<ObjId, usize> = BTreeMap::new();
-        // The null items under the gs reading (S1-102 P2, I4): skipped when no stream follows
-        // them in the array; gs draws no stream after the first of them, so a stream after one is
-        // a refusal. One pass: the refusal is raised when the stream is met.
-        let mut nulls = Nulls::new("/Contents");
-        let after_null = |nulls: &Nulls| {
-            nulls.first().map(|(at, item)| {
-                malformed(
-                    file,
-                    place,
-                    format!(
-                        "/Contents item {at} is a null item ({}) and a stream follows it: not \
-                         supported",
-                        item.what()
-                    ),
-                )
-            })
-        };
+        // The null items under the gs reading (S1-102 P3, D3): skipped wherever they stand. gs
+        // draws no stream after the first of them: the collector is told of each stream read, and
+        // its note says whether the array is read as gs reads it or beyond it.
+        let mut nulls = Nulls::read_past("/Contents");
         for index in 0..len {
             let raw = match found.object() {
                 Some(Object::Array(items)) => items.get(index).and_then(Object::as_ref_id),
@@ -545,9 +536,7 @@ impl<'a> Page<'a> {
                 .and_then(|id| known.get(&id))
                 .and_then(|&at| streams.get(at))
             {
-                if let Some(refusal) = after_null(&nulls) {
-                    return Err(refusal);
-                }
+                nulls.passed();
                 let seen = seen.clone();
                 streams.push(seen);
                 continue;
@@ -559,9 +548,7 @@ impl<'a> Page<'a> {
             }
             match got {
                 Got::Found(item) if item.stream().is_some() => {
-                    if let Some(refusal) = after_null(&nulls) {
-                        return Err(refusal);
-                    }
+                    nulls.passed();
                     if let Some(id) = raw {
                         known.insert(id, streams.len());
                     }

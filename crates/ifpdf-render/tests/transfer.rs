@@ -889,8 +889,8 @@ fn page_copy_plates_equal_source() {
 }
 
 /// Brief S1-35, A2 'render' (decision 15, class 'same failure'): a printable `Link` without an
-/// appearance with a border (`annotation_synth`): the copy has the same `render.not_ready` as the
-/// source.
+/// appearance with an underline border `/BS /S /U` (`annotation_synth`; a solid border is drawn
+/// since S1-109 P2): the copy has the same `render.not_ready` as the source.
 #[test]
 fn page_copy_not_ready_as_source() {
     let bytes = pdf(
@@ -900,7 +900,7 @@ fn page_copy_not_ready_as_source() {
             (4, stream("", b"0 1 0 0 k 0 0 60 60 re f")),
             (
                 5,
-                b"<< /Type /Annot /Subtype /Link /Rect [60 10 90 30] /F 4 /Border [0 0 1] >>"
+                b"<< /Type /Annot /Subtype /Link /Rect [60 10 90 30] /F 4 /BS << /S /U >> >>"
                     .to_vec(),
             ),
         ],

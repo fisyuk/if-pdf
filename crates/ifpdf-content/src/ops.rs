@@ -4707,6 +4707,7 @@ pub(crate) fn annotation(
                     run.memo.feature(Feature::GsRepair);
                 }
                 OwnView::Synth => run.memo.feature(Feature::AnnotationSynth),
+                OwnView::Border(border) => return border_run(run, annotation, &border, place),
             }
             return Ok(());
         }
@@ -5022,6 +5023,211 @@ enum OwnView {
     Repair(&'static str),
     /// The own gs appearance is 'R11+'.
     Synth,
+    /// The border of a `Link`, drawn with [`crate::Interpreter::set_viewer_appearances`] (brief
+    /// S1-109 P2, E1).
+    Border(LinkBorder),
+}
+
+/// The border of a `Link` without `/AP` (brief S1-109 P2): where ISO 32000-2 Table 166
+/// (`/Border`, its default `[0 0 1]`, `/C`) and Table 168 (`/BS`) and gs give the same solid or
+/// dashed rectangular frame. On the page it is `q <color> <width> w [<dash>] 0 d <rect> re S Q`
+/// in the default user space and the initial graphics state (measure `s1109_link`: gs draws the
+/// annotation byte-equal to this content).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct LinkBorder {
+    /// The stroke colour: 1 number for `G`, 3 for `RG`, 4 for `K`.
+    pub(crate) color: Vec<f64>,
+    pub(crate) width: f64,
+    /// The dash array; empty is a solid line.
+    pub(crate) dash: Vec<f64>,
+    /// The operands of `re`: the normalised `/Rect` reduced by half the width on each side.
+    pub(crate) rect: [f64; 4],
+}
+
+/// The number of a value after dereferencing.
+fn number_of(reads: &mut dyn Reads, value: Value) -> Result<Option<f64>, Error> {
+    Ok(resolve(reads, value)?.and_then(|found| found.object().and_then(number)))
+}
+
+/// The numbers of an array value; `None`: not an array, or an item that is not a number.
+fn numbers_of(reads: &mut dyn Reads, value: Value) -> Result<Option<Vec<f64>>, Error> {
+    let Some(found) = resolve(reads, value)? else {
+        return Ok(None);
+    };
+    let Some(Object::Array(items)) = found.object() else {
+        return Ok(None);
+    };
+    let mut out = Vec::with_capacity(items.len());
+    for index in 0..items.len() {
+        let item = match found.item(index) {
+            Some(item) => number_of(reads, item)?,
+            None => None,
+        };
+        match item {
+            Some(item) => out.push(item),
+            None => return Ok(None),
+        }
+    }
+    Ok(Some(out))
+}
+
+/// A dash array of a `Link` border: numbers, none negative, not all zeros; `[]` is solid.
+fn border_dash(reads: &mut dyn Reads, value: Value) -> Result<Option<Vec<f64>>, Error> {
+    Ok(numbers_of(reads, value)?.filter(|dash| {
+        dash.iter().all(|item| *item >= 0.0)
+            && (dash.is_empty() || dash.iter().any(|item| *item > 0.0))
+    }))
+}
+
+/// The border of a printable `Link` without `/AP` (brief S1-109 P2), or `None` for a shape that
+/// is not drawn here: a width ≤ 0 (empty), rounded corners, a `/BS /S` other than `/S` and `/D`,
+/// an `/RD` key, a value of another type, a width not below the smaller side of `/Rect`.
+pub(crate) fn link_border(
+    reads: &mut dyn Reads,
+    annotation: &Annotation,
+) -> Result<Option<LinkBorder>, Error> {
+    let value = &annotation.value;
+    if annotation.subtype.as_bytes() != b"Link" || value.key(b"RD").is_some() {
+        return Ok(None);
+    }
+    // The width and the dash: `/BS` if the key is there (`/Border` is not read), else `/Border`.
+    let (width, dash) = if let Some(style) = value.key(b"BS") {
+        let Some(style) = resolve(reads, style)? else {
+            return Ok(None);
+        };
+        if style.stream().is_some() || style.dict().is_none() {
+            return Ok(None);
+        }
+        let width = match style.key(b"W") {
+            Some(width) => number_of(reads, width)?,
+            None => Some(1.0),
+        };
+        let kind = match style.key(b"S") {
+            Some(kind) => resolve(reads, kind)?,
+            None => None,
+        };
+        let dash = match (
+            style.key(b"S").is_some(),
+            kind.as_ref()
+                .and_then(|kind| kind.object().and_then(Object::as_name)),
+        ) {
+            (false, _) | (true, Some(b"S")) => Some(Vec::new()),
+            (true, Some(b"D")) => match style.key(b"D") {
+                Some(dash) => border_dash(reads, dash)?,
+                None => Some(vec![3.0]),
+            },
+            (true, _) => None,
+        };
+        (width, dash)
+    } else if let Some(border) = value.key(b"Border") {
+        let Some(border) = resolve(reads, border)? else {
+            return Ok(None);
+        };
+        let Some(Object::Array(items)) = border.object() else {
+            return Ok(None);
+        };
+        if !matches!(items.len(), 3 | 4) {
+            return Ok(None);
+        }
+        let mut first = [None; 3];
+        for (index, slot) in first.iter_mut().enumerate() {
+            *slot = match border.item(index) {
+                Some(item) => number_of(reads, item)?,
+                None => None,
+            };
+        }
+        if first[0] != Some(0.0) || first[1] != Some(0.0) {
+            return Ok(None);
+        }
+        let dash = match border.item(3) {
+            Some(dash) => border_dash(reads, dash)?,
+            None => Some(Vec::new()),
+        };
+        (first[2], dash)
+    } else {
+        (Some(1.0), Some(Vec::new()))
+    };
+    let (Some(width), Some(dash)) = (width, dash) else {
+        return Ok(None);
+    };
+    let color = match value.key(b"C") {
+        Some(color) => match numbers_of(reads, color)? {
+            Some(color) if matches!(color.len(), 1 | 3 | 4) => color,
+            _ => return Ok(None),
+        },
+        None => vec![0.0],
+    };
+    let Some(rect) = annotation.rect else {
+        return Ok(None);
+    };
+    let (wide, tall) = (rect.right - rect.left, rect.top - rect.bottom);
+    // Written so that a NaN gives no border.
+    if !(width > 0.0 && width < wide.min(tall)) {
+        return Ok(None);
+    }
+    Ok(Some(LinkBorder {
+        color,
+        width,
+        dash,
+        rect: [
+            rect.left + width / 2.0,
+            rect.bottom + width / 2.0,
+            wide - width,
+            tall - width,
+        ],
+    }))
+}
+
+/// The border of a `Link` executed as page content (brief S1-109 P2): the seven operators in the
+/// initial graphics state, with the resources of the page, so that its `/Default` spaces apply as
+/// to those operators in the content.
+fn border_run(
+    run: &mut Run<'_, '_>,
+    annotation: Annotation,
+    border: &LinkBorder,
+    place: ObjId,
+) -> Result<(), Error> {
+    use std::fmt::Write as _;
+    let mut text = String::from("q ");
+    for component in &border.color {
+        let _ = write!(text, "{component} ");
+    }
+    text.push_str(match border.color.len() {
+        1 => "G ",
+        3 => "RG ",
+        _ => "K ",
+    });
+    let _ = write!(text, "{} w [", border.width);
+    for (index, item) in border.dash.iter().enumerate() {
+        let _ = write!(text, "{}{item}", if index == 0 { "" } else { " " });
+    }
+    let [x, y, wide, tall] = border.rect;
+    let _ = write!(text, "] 0 d {x} {y} {wide} {tall} re S Q");
+    let start = Matrix::start(run.it.options.device);
+    let mode = run.frame().map(|frame| frame.mode).unwrap_or_default();
+    if run.visible() {
+        run.memo.feature(Feature::Annotation);
+    }
+    run.enter(NewFrame {
+        scope: ScopeData::Annotation {
+            annotation: Box::new(annotation),
+            matrix: start,
+            _page: std::marker::PhantomData,
+        },
+        level: Level::Annotation,
+        content: Arc::new(Content::single(
+            Arc::from(text.as_bytes()),
+            StreamRef::Object(place),
+        )),
+        context: run.page_context,
+        inherited: None,
+        state: GState::new(start),
+        mode,
+        object: Some(place),
+        key: None,
+    })?;
+    run.segments()?;
+    Ok(())
 }
 
 /// The gs message for a `Widget` without `/AP` with its own `/FT` `/Tx` or `/Ch`, `/Parent` and a
@@ -5049,7 +5255,13 @@ fn own_view(run: &mut Run<'_, '_>, annotation: &Annotation) -> Result<OwnView, E
     match annotation.subtype.as_bytes() {
         b"Link" => Ok(match border_width(run, value)? {
             Some(width) if width <= 0.0 => OwnView::Empty,
-            _ => OwnView::Synth,
+            // Off, the builder is not called: it reads `/BS`, `/Border` and `/C` objects, which
+            // would change what a run that keeps the default spends.
+            _ if !run.it.viewer_appearances => OwnView::Synth,
+            _ => match link_border(&mut run.memo, annotation)? {
+                Some(border) => OwnView::Border(border),
+                None => OwnView::Synth,
+            },
         }),
         b"Widget" => widget_view(run, annotation),
         // Not touched: gs draws them or they are not measured.
@@ -5829,5 +6041,119 @@ fn cal_inside(space: &ColorSpace) -> bool {
             cal_inside(alternate)
         }
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{LinkBorder, Reads, link_border};
+    use ifpdf_model::{Bytes, Document, Error, Limits, ObjId, Value};
+
+    struct DocReads<'d>(&'d Document);
+
+    impl Reads for DocReads<'_> {
+        fn fetch(&mut self, id: ObjId) -> Result<Option<Value>, Error> {
+            self.0.value(id)
+        }
+    }
+
+    /// The border of a print `Link` without `/AP` with the keys `body`.
+    fn border(body: &str) -> Option<LinkBorder> {
+        let objects = [
+            b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Annots [4 0 R] >>".to_vec(),
+            format!("<< /Type /Annot /Subtype /Link {body} /F 4 >>").into_bytes(),
+        ];
+        let bytes = ifpdf_cos::testing::document(&objects);
+        let doc = Document::open(Bytes::from(bytes), &Limits::default()).expect("the file opens");
+        let page = doc.page(1).expect("page 1").expect("the page reads");
+        let annotations = page.annotations().expect("the annotations read").value;
+        link_border(&mut DocReads(&doc), &annotations[0]).expect("no error")
+    }
+
+    /// T2 (brief S1-109 P2): the border value for the cases of measure `s1109_link`; the
+    /// expectation is the twin content of the generator (`q <colour> <w> w <dash> d x y a b re S
+    /// Q`), which gs draws byte-equal to the annotation. Nothing for the shapes the standard
+    /// defines otherwise than gs draws, a gs message, a width that leaves no rectangle and `/RD`.
+    /// Catches a wrong width source, dash, colour operator or rectangle.
+    #[test]
+    fn link_border_value_is_the_twin_content() {
+        const RECT: &str = "/Rect [40 40 160 160]";
+        // `(case, keys, colour, width, dash)`; the rectangle follows from the width as in the twin.
+        type Row = (
+            &'static str,
+            &'static str,
+            &'static [f64],
+            f64,
+            &'static [f64],
+        );
+        let drawn: [Row; 13] = [
+            ("ln_plain", "", &[0.0], 1.0, &[]),
+            ("ln_b15", "/Border [0 0 1.5]", &[0.0], 1.5, &[]),
+            (
+                "ln_bs3_b1",
+                "/BS << /W 3 >> /Border [0 0 1]",
+                &[0.0],
+                3.0,
+                &[],
+            ),
+            (
+                "ln_bs_empty_b3",
+                "/BS << >> /Border [0 0 3]",
+                &[0.0],
+                1.0,
+                &[],
+            ),
+            ("ln_c", "/C [1 0 0]", &[1.0, 0.0, 0.0], 1.0, &[]),
+            ("ln_c_gray", "/C [0.5]", &[0.5], 1.0, &[]),
+            ("ln_c_cmyk", "/C [0 1 1 0]", &[0.0, 1.0, 1.0, 0.0], 1.0, &[]),
+            ("ln_dash", "/Border [0 0 2 [6 3]]", &[0.0], 2.0, &[6.0, 3.0]),
+            ("ln_dash_empty", "/Border [0 0 2 []]", &[0.0], 2.0, &[]),
+            (
+                "ln_bs_dash",
+                "/BS << /W 2 /S /D /D [6 3] >>",
+                &[0.0],
+                2.0,
+                &[6.0, 3.0],
+            ),
+            (
+                "ln_bs_dash_def",
+                "/BS << /W 2 /S /D >>",
+                &[0.0],
+                2.0,
+                &[3.0],
+            ),
+            ("ln_bs_d_solid", "/BS << /W 2 /D [6 3] >>", &[0.0], 2.0, &[]),
+            ("ln_rect_rev", "", &[0.0], 1.0, &[]),
+        ];
+        for (case, keys, color, width, dash) in drawn {
+            let rect = if case == "ln_rect_rev" {
+                "/Rect [160 160 40 40]"
+            } else {
+                RECT
+            };
+            let want = LinkBorder {
+                color: color.to_vec(),
+                width,
+                dash: dash.to_vec(),
+                rect: [
+                    40.0 + width / 2.0,
+                    40.0 + width / 2.0,
+                    120.0 - width,
+                    120.0 - width,
+                ],
+            };
+            assert_eq!(border(&format!("{keys} {rect}")), Some(want), "{case}");
+        }
+        for (case, keys) in [
+            ("ln_round", "/Border [10 10 2]"),
+            ("ln_bs_under", "/BS << /W 2 /S /U >>"),
+            ("ln_dash_bad", "/Border [0 0 2 5]"),
+            ("a width above the side", "/Border [0 0 130]"),
+            ("/RD", "/RD [1 1 1 1]"),
+        ] {
+            assert_eq!(border(&format!("{keys} {RECT}")), None, "{case}");
+        }
     }
 }

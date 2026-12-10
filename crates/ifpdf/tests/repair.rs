@@ -493,10 +493,12 @@ fn named_cases() {
 
 /// `info` via the API: code, JSON and notes (item 5 of the brief).
 fn info_api(data: &[u8], repair: Repair) -> (i32, String, String) {
-    let doc = match Document::open_with(Bytes::from(data.to_vec()), &Limits::default(), repair) {
-        Ok(doc) => doc,
-        Err(e) => return (1, String::new(), e.kind.code().to_owned()),
-    };
+    // The open `ifpdf info` itself makes since S1-102: both sides under one reading.
+    let doc =
+        match Document::open_gs_reading(Bytes::from(data.to_vec()), &Limits::default(), repair) {
+            Ok(doc) => doc,
+            Err(e) => return (1, String::new(), e.kind.code().to_owned()),
+        };
     match ifpdf_info::info(&doc, &ifpdf_info::Limits::default()) {
         Ok(report) => {
             let mut json = serde_json::to_string_pretty(&report.data).expect("JSON");

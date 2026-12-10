@@ -7,7 +7,10 @@ mod common;
 use std::sync::Arc;
 
 use common::*;
-use ifpdf_content::{Feature, Flow, Font, Interpreter, Options, Outcome, Paint, PaintKind, Sink};
+use ifpdf_content::{
+    Feature, Flow, Font, Interpreter, Operator, Options, Outcome, Paint, PaintKind, Sink, StreamRef,
+};
+use ifpdf_model::ObjId;
 
 /// One print annotation without `/AP` on a page 200 × 200, as `annot` of the generators.
 fn annot(body: &str) -> Vec<u8> {
@@ -708,4 +711,60 @@ fn font_program_with_an_undrawn_filter_is_read_as_not_embedded() {
     let (outcome, fonts) = shown(&type0);
     assert!(fonts.first().expect("a text show").embedded);
     assert!(outcome.drawn.is_empty(), "{:?}", outcome.drawn);
+}
+
+/// The operators of a page run: the name and the stream of the span, in order.
+#[derive(Default)]
+struct Operators(Vec<(Vec<u8>, StreamRef)>);
+
+impl Sink for Operators {
+    fn operator(&mut self, op: &Operator<'_>) -> Flow {
+        self.0.push((op.name.to_vec(), op.span.from.stream));
+        Flow::Continue
+    }
+}
+
+/// T7 (brief S1-109 P2, E1, E3): a page with a background fill and a print `Link` without `/AP`,
+/// `/BS`, `/Border`, `/C` (`ln_plain` of measure `s1109_link`), run twice. The default
+/// interpreter, the one of every consumer that checks, converts or edits, keeps
+/// `annotation_synth` and sees no operator of the annotation; with
+/// `set_viewer_appearances(true)` the feature is gone and the border is the seven operators
+/// whose spans point to the annotation dictionary. Catches the border reaching a consumer that
+/// keeps the default, and the switch read wrongly.
+#[test]
+fn link_border_is_run_only_with_viewer_appearances() {
+    let pdf = annot("/Subtype /Link");
+    let doc = open(&pdf);
+    let page = doc.page(1).expect("page 1").expect("the page reads");
+    let link = StreamRef::Object(ObjId::new(5, 0));
+    let run = |on: Option<bool>| {
+        let mut interpreter = Interpreter::new(&doc, Options::default())
+            .expect("an interpreter")
+            .value;
+        if let Some(on) = on {
+            interpreter.set_viewer_appearances(on);
+        }
+        let mut sink = Operators::default();
+        let outcome = interpreter.run(&page, &mut sink).expect("a run");
+        let border: Vec<Vec<u8>> = sink
+            .0
+            .iter()
+            .filter(|(_, stream)| *stream == link)
+            .map(|(name, _)| name.clone())
+            .collect();
+        (
+            outcome.features.contains(&Feature::AnnotationSynth),
+            border,
+            sink.0.len(),
+        )
+    };
+    let (synth, border, content) = run(None);
+    assert!(synth, "the default keeps annotation_synth");
+    assert!(border.is_empty(), "the default runs {border:?}");
+    assert_eq!(run(Some(false)), (true, Vec::new(), content));
+    let (synth, border, all) = run(Some(true));
+    assert!(!synth, "the border is drawn: no annotation_synth");
+    let names: Vec<&[u8]> = border.iter().map(Vec::as_slice).collect();
+    assert_eq!(names, [&b"q"[..], b"G", b"w", b"d", b"re", b"S", b"Q"]);
+    assert_eq!(all, content + 7, "the page content runs the same");
 }

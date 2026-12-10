@@ -269,6 +269,16 @@ fn render_in_passes(
         .collect::<BTreeSet<Name>>()
         .into_iter()
         .collect();
+    // Brief S1-109 P2, E6: the render draws the border of a print `Link` without `/AP`, an
+    // appearance the viewer makes. gs `pdfwrite -dHaveTransparency=false`, which `Render` models,
+    // leaves that border out of the raster (measure `s1109_p2_flatten`), and removing the `Link`
+    // silently would lose what ISO 32000-2 §12.5.4 says is printed: the page keeps its refusal,
+    // by this census, which runs without the viewer appearances.
+    if census.features.contains(&Feature::AnnotationSynth) {
+        let synth = BTreeSet::from([Feature::AnnotationSynth]);
+        let missing = ifpdf_render::missing(&synth);
+        return Err(fail(ifpdf_render::Error::NotReady(missing).to_string()));
+    }
 
     // The coordinator's ruling on step 0 of P1b: rows per pass — so that the pass raster (W ×
     // max_channels bytes per row) is at most `limits.memory / PASS_SHARE`.

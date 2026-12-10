@@ -87,10 +87,11 @@ impl Document {
     /// Open for drawing and reporting, with the gs reading: as [`Document::open_with`], and a null
     /// item of `/Annots`, of `/AS` of the default optional content configuration, of
     /// `/OutputIntents`, of `/Contents` and of `/Kids` (a direct `null` or a reference to an
-    /// undefined object, ISO 32000-2 §7.3.10) is read as Ghostscript reads it where Ghostscript
-    /// loses nothing else, with `pdf.gs_repair`; a null `/Contents` item followed by a stream and
-    /// a null `/Kids` item followed by an item stay refusals. [`Document::open`] and
-    /// [`Document::open_with`] refuse every such item.
+    /// undefined object, ISO 32000-2 §7.3.10) is read as Ghostscript reads it, with
+    /// `pdf.gs_repair`, or, in `/Contents` and `/Kids`, past it (`pdf.beyond_gs`): the item is
+    /// skipped and the items after it are read, where Ghostscript reads none of them; the pages
+    /// are the page objects found, so a page number can differ from the Ghostscript one.
+    /// [`Document::open`] and [`Document::open_with`] refuse every such item.
     ///
     /// Such a document is never written: [`Document::save`] and a transfer from it always refuse
     /// with `pdf.unsupported`, since a save would write the repair into the file. Its edits,

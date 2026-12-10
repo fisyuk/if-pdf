@@ -478,14 +478,18 @@ pub(super) fn page_box(
     Ok(chosen.kind)
 }
 
-/// Spot inks of the page by the interpreter census — the same as `separate` sees.
+/// Spot inks of the page by the interpreter census — the same as `separate` sees — and whether
+/// that census holds `annotation_synth`. `viewer` is the viewer-appearances switch of the run
+/// (brief S1-109 P2, E4, E8): off with the black step, whose page content the border of a `Link`
+/// is not part of; the spot list is the same either way.
 fn spots(
     doc: &Document,
     number: u32,
     annotations: bool,
+    viewer: bool,
     force: ifpdf_content::Force,
     label: &str,
-) -> Result<Vec<Vec<u8>>, CliError> {
+) -> Result<(Vec<Vec<u8>>, bool), CliError> {
     let at = |e: ifpdf_model::Error| {
         CliError::new(
             e.kind.code(),
@@ -510,13 +514,18 @@ fn spots(
     interpreter.set_force(force);
     // The gs reading of what gs draws (brief S1-102, D4).
     interpreter.set_gs_reading(true);
+    interpreter.set_viewer_appearances(viewer);
     let outcome = interpreter.inks(&page).map_err(at)?;
-    Ok(outcome
+    let synth = outcome
+        .features
+        .contains(&ifpdf_content::Feature::AnnotationSynth);
+    let spots = outcome
         .inks
         .spots
         .iter()
         .map(|n| n.as_bytes().to_vec())
-        .collect())
+        .collect();
+    Ok((spots, synth))
 }
 
 /// The `inkcov`/`ink_cov` line by an 8-bit CMYK PAM composite (§1, §2 A; the format — measurement
@@ -593,7 +602,15 @@ fn check_names(
             let mut all = vec![file.clone()];
             if plates {
                 let force = super::keys::keys(&plan.switches).force;
-                let spots = spots(doc, number, !source.keys.hide_annots, force, &o.label)?;
+                let black = crate::pdfwrite::plan::black(&plan.switches, false)?.is_some();
+                let (spots, _) = spots(
+                    doc,
+                    number,
+                    !source.keys.hide_annots,
+                    !black,
+                    force,
+                    &o.label,
+                )?;
                 let names = GsNames::new(file, &spots);
                 for ink in PROCESS {
                     all.push(names.plate(number, PlateKind::Process, 0, ink.as_bytes(), "tif"));
@@ -802,6 +819,9 @@ fn pages(
         _ => None,
     };
     let resources = resources(plan);
+    // The black step (`gs/black.rs`) has rewritten the page content, and the border of a print
+    // `Link` without `/AP` is not content (brief S1-109 P2, E8).
+    let black = crate::pdfwrite::plan::black(&plan.switches, false)?.is_some();
     let mut n = 0u32;
     let mut text = String::new();
     let mut stream = Vec::new();
@@ -818,7 +838,28 @@ fn pages(
         for &number in &o.pages {
             n += 1;
             report.progress.push(format!("Page {number}"));
-            let census = spots(doc, number, annotations, keys.force, &o.label)?;
+            let (census, synth) = spots(doc, number, annotations, !black, keys.force, &o.label)?;
+            // E8: gs converts that border with `-dBlackVector` as the same border in content
+            // (measure `s1109_p2_black`); the step would leave it in its `/C` colour. A shape not
+            // drawn as gs is refused by its kind, with the line of the render. Under the 'draft'
+            // (the coordinator's ruling of 2026-12-09) the border is skipped instead, as before
+            // this part: the run keeps the viewer appearances off and names the kind in its
+            // `render.draft` line.
+            if black && synth && !plan.draft {
+                let kinds =
+                    std::collections::BTreeSet::from([ifpdf_content::Feature::AnnotationSynth]);
+                let missing: Vec<String> = ifpdf_render::missing(&kinds)
+                    .iter()
+                    .map(|m| {
+                        let names: Vec<&str> = m.features.iter().map(|f| f.name()).collect();
+                        format!("{}: {}", m.task, names.join(", "))
+                    })
+                    .collect();
+                return Err(CliError::new(
+                    "render.not_ready",
+                    format!("{}: page {number}: {}", o.label, missing.join("; ")),
+                ));
+            }
             let unavailable = if dev.plates() || dev.psd() {
                 Vec::new()
             } else {
@@ -836,6 +877,8 @@ fn pages(
                 composite: !dev.psd() && dev != Dev::Tiffsep1,
                 annotations,
                 draft: plan.draft,
+                // Off only where the border is skipped: the black step under the 'draft'.
+                viewer_appearances: !(black && plan.draft),
                 bpc,
                 keep_black,
                 keys: keys.clone(),
