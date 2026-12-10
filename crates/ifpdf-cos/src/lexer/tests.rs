@@ -138,3 +138,39 @@ fn unterminated_strings_are_boundary_errors() {
         assert_eq!(error.offset, Some(offset), "{source:?}");
     }
 }
+
+/// T1 (brief S1-112, D3): the go-on point by the rule of the measures `s1112_hexrest` (`r_*`,
+/// `p_*`) and `s1112_hexlong`: the closed strings are the shapes gs draws as the page without
+/// the string, the offsets follow the two branches of the rule. Catches the parity counted
+/// with white space, the first byte treated as a pair, the partner skipped past the end.
+#[test]
+fn hex_go_on_point() {
+    let mut closed: Vec<Vec<u8>> = [
+        "48G5", "4G", "485G", "G", "48G", "4865G", "48GG", "48G 5", "48 G 5", " 48G5", "48G5 ",
+    ]
+    .iter()
+    .map(|raw| raw.as_bytes().to_vec())
+    .collect();
+    for white in [0_u8, 9, 10, 12, 13, 32] {
+        closed.push([b"48G".as_slice(), &[white], b"5"].concat());
+    }
+    for raw in &closed {
+        assert_eq!(hex_go_on(raw), None, "{:?}", String::from_utf8_lossy(raw));
+    }
+    // The offset: one past the invalid byte (it is the first byte, or the second of its
+    // pair), or one past its partner.
+    let inside: [(&str, usize); 9] = [
+        ("G5", 1),
+        ("GG", 1),
+        ("G865", 1),
+        ("4G5", 2),
+        ("48G55", 4),
+        ("48GG65", 4),
+        ("48G B 5", 5),
+        ("48G(B)5", 4),
+        ("4848G55", 6),
+    ];
+    for (raw, offset) in inside {
+        assert_eq!(hex_go_on(raw.as_bytes()), Some(offset), "{raw}");
+    }
+}

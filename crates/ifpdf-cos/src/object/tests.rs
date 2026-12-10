@@ -617,3 +617,143 @@ fn real_lexeme_short_and_long_compare_and_print_as_bytes() {
     assert_eq!(long.lexeme().len(), 303);
     assert_eq!(long.value(), 1e300);
 }
+
+/// A reading of a content operand: [`operand`] and its gs forms.
+type OperandRead = fn(&mut Lexer<'_>, Token, &Limits) -> Result<(Object, Vec<Warning>), Error>;
+
+/// The first operand of `source` read by `read` under `limits`, and where the lexer stands.
+fn first_with(
+    source: &[u8],
+    limits: &Limits,
+    read: OperandRead,
+) -> (Result<(Object, Vec<Warning>), Error>, usize) {
+    let mut lexer = Lexer::new(source, 0);
+    let token = lexer.next().unwrap().unwrap();
+    let result = read(&mut lexer, token, limits);
+    (result, lexer.position())
+}
+
+/// The offset of the first hexadecimal string (a `<` that is not part of `<<`).
+fn first_hex(source: &[u8]) -> usize {
+    (0..source.len())
+        .find(|&index| {
+            source[index] == b'<'
+                && source.get(index + 1) != Some(&b'<')
+                && (index == 0 || source[index - 1] != b'<')
+        })
+        .unwrap()
+}
+
+/// T1 (brief S1-127, D1; measures `s1127_inner`, `s1127_gt`): under the gs reading a
+/// hexadecimal string with an invalid character inside an array or a dictionary operand is no
+/// item; the tokens after its bad pair are items of the same array or dictionary, the `>` met
+/// later nothing, `>>` there at a key position the closer of the dictionary. Each shape is read
+/// as its twin (the page 2 of the measured cases): the same value, the lexer at the end of the
+/// shape, one warning `pdf.gs_repair` at the first bad string, the twin's limits and errors. The
+/// shapes outside the measured reading fail at the string. `operand` and object values of a file
+/// keep the error.
+#[test]
+fn gs_reading_of_a_bad_hexadecimal_string_inside_a_composite() {
+    let gs = Object::operand_gs;
+    let all = Limits::default();
+    let items = |value_items| Limits {
+        value_items,
+        ..Limits::default()
+    };
+    let twins: [(&[u8], &[u8], Limits); 14] = [
+        (b"[(A) <4Z> (B)]", b"[(A) (B)]", all),
+        (b"[(A) <G(B) -500 (C)> (D)]", b"[(A) (B) -500 (C) (D)]", all),
+        (b"[(A) <G(B)>(C)]", b"[(A) (B) (C)]", all),
+        (b"[(A) <G(B)>]", b"[(A) (B)]", all),
+        (b"[(A) <4Z> <G(B)> <G(C)> (D)]", b"[(A) (B) (C) (D)]", all),
+        (b"[1 [<G2> 3]]", b"[1 [2 3]]", all),
+        (b"<< <G/W> 2 >>", b"<< /W 2 >>", all),
+        (b"<< <4Z> /A 1 >>", b"<< /A 1 >>", all),
+        (b"<< /W <4Z> 2 >>", b"<< /W 2 >>", all),
+        (b"<< /D <G[1 0]> >>", b"<< /D [1 0] >>", all),
+        (b"<< /A <G/B>>", b"<< /A /B >>", all),
+        (b"[(A) <4Z> (B)]", b"[(A) (B)]", items(2)),
+        (b"[(A) <G(B)>]", b"[(A) (B)]", items(2)),
+        (b"<< <4Z> /A 1 >>", b"<< /A 1 >>", items(1)),
+    ];
+    for (shape, twin, limits) in twins {
+        let name = String::from_utf8_lossy(shape);
+        let source = [shape, b" TJ"].concat();
+        let (result, position) = first_with(&source, &limits, gs);
+        let (object, warnings) = result.unwrap_or_else(|error| panic!("{name}: {error}"));
+        let (expected, none) = first_with(twin, &limits, gs).0.unwrap();
+        assert!(none.is_empty());
+        assert_eq!(object, expected, "{name}");
+        assert_eq!(position, shape.len(), "{name}");
+        let found: Vec<_> = warnings.iter().map(|w| (w.code, w.offset)).collect();
+        assert_eq!(found, [("pdf.gs_repair", Some(first_hex(shape)))], "{name}");
+    }
+
+    // The twin's error: a dropped value moves the pairing.
+    for (shape, twin) in [
+        (&b"<< /A <4Z> >>"[..], &b"<< /A >>"[..]),
+        (b"<< /A <4Z> /B 1 >>", b"<< /A /B 1 >>"),
+    ] {
+        let error = first_with(shape, &all, gs).0.unwrap_err();
+        let expected = first_with(twin, &all, gs).0.unwrap_err();
+        assert_eq!(
+            error.message,
+            expected.message,
+            "{}",
+            String::from_utf8_lossy(shape)
+        );
+    }
+
+    // `>>` at the `>` inside the array that is the operand: its own message, the lexer after it.
+    let source = b"[(A) <G(B)>> (C)] TJ";
+    let (result, position) = first_with(source, &all, gs);
+    let error = result.unwrap_err();
+    assert_eq!(error.message, lexer::HEX_CLOSED_BY_DICT_CLOSE);
+    assert_eq!(error.offset, Some(5));
+    assert_eq!(position, 12);
+
+    // Outside the measured reading: the S1-112 refusal at the string.
+    for shape in [
+        &b"<< /A <G/B /C>>>"[..],
+        b"[1 [<G2>> 3]]",
+        b"<< /A [<G1>> 2] >>",
+        b"[(A) <G]> (B)]",
+        b"[(A) <G(B> C)]",
+        b"[(A) <G %>\n(B)]",
+        b"[(A) <G<4Z>> (B)]",
+        b"[(A) <G[<H1> ] (B)]",
+        b"[(A) <G[1> 2] (B)]",
+        // The diff review of `P1`: a token of the rest the reader rejects (item 2); the
+        // reference lookahead past the `>` (item 3).
+        b"[(A) <G)> (B)]",
+        b"[<G1 %>\n0 R]",
+    ] {
+        let name = String::from_utf8_lossy(shape);
+        let error = first_with(shape, &all, gs).0.unwrap_err();
+        assert_eq!(error.message, lexer::HEX_CHARACTER, "{name}");
+        assert_eq!(error.offset, Some(first_hex(shape)), "{name}");
+    }
+
+    // The dictionary of an inline image: the hexadecimal strings only.
+    let inline = Object::inline_dict_gs;
+    let (object, warnings) = first_with(b"<< /D [<4Z> 1 0] >>", &all, inline).0.unwrap();
+    assert_eq!(object, value(b"<< /D [1 0] >>"));
+    assert_eq!(warnings.len(), 1);
+    let error = first_with(b"<< /W 5e0 >>", &all, inline).0.unwrap_err();
+    let expected = first_with(b"<< /W 5e0 >>", &all, operand).0.unwrap_err();
+    assert_eq!(error.message, expected.message);
+
+    // As before: `operand` (a key that is not a name fails before its string is decoded) and
+    // object values of a file.
+    for (shape, message) in [
+        (&b"[(A) <4Z> (B)]"[..], lexer::HEX_CHARACTER),
+        (b"<< <G/W> 2 >>", "dictionary key is not a name"),
+    ] {
+        let error = first_with(shape, &all, operand).0.unwrap_err();
+        assert_eq!(error.message, message);
+    }
+    assert_eq!(
+        parse(b"[(A) <4Z> (B)]").unwrap_err().message,
+        lexer::HEX_CHARACTER
+    );
+}

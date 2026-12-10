@@ -562,6 +562,11 @@ pub(crate) struct Frame<'d> {
     pub(crate) first: Option<usize>,
     pub(crate) dropped: bool,
     pub(crate) poisoned: bool,
+    /// D2 of S1-127 (measure `s1127_gt`, `t_gt_dbl`, `g_dash`): the frame is poisoned by `>>` at
+    /// the `>` of a hexadecimal string with an invalid character inside an array that is itself
+    /// the operand, which gs reports and skips the operator for: the operator's skip note is
+    /// drawn. Cleared with `poisoned`.
+    pub(crate) gs_skip: bool,
     /// R3 of S1-109: the note of an operand that was not parsed, held until the next operator
     /// names its kind (`Run::operator`); at most one, only in a page content stream and only
     /// without the gs reading.
@@ -1230,6 +1235,7 @@ impl<'i, 'd> Run<'i, 'd> {
             first: None,
             dropped: false,
             poisoned: false,
+            gs_skip: false,
             held: None,
             compat: 0,
             mode: new.mode,
@@ -1353,6 +1359,20 @@ impl<'i, 'd> Run<'i, 'd> {
     /// text. [`Run::drawn_repair`] is the class gs never stops on.
     pub(crate) fn stop_repair(&mut self, text: impl Into<String>, at: usize) {
         if self.stops_here() {
+            self.repair(format!("{}{}", text.into(), ifpdf_model::GS_STOP), at);
+        } else {
+            self.drawn_repair(text, at);
+        }
+    }
+
+    /// A drawn gs repair kind that gs stops on under `-dPDFSTOPONERROR` in every stream kind (brief
+    /// S1-127, D2; measures `s1127_stop`, `s1127_levels`, `s1127_gt`): inside a text object, a
+    /// Type 3 glyph procedure and a soft mask group gs keeps exit code 0 there and draws the page
+    /// cut, which the engine does not draw. With the stop variant of the document the note
+    /// refuses, with [`ifpdf_model::GS_STOP`] after the text; otherwise [`Run::drawn_repair`].
+    /// Not [`Run::stop_repair`]: its glyph and mask exception does not hold for these kinds.
+    pub(crate) fn stop_repair_everywhere(&mut self, text: impl Into<String>, at: usize) {
+        if self.it.gs_stop {
             self.repair(format!("{}{}", text.into(), ifpdf_model::GS_STOP), at);
         } else {
             self.drawn_repair(text, at);
@@ -1665,6 +1685,29 @@ impl<'i, 'd> Run<'i, 'd> {
         }
         match result {
             Ok((object, warnings)) => {
+                // D2 of S1-127: a hexadecimal string with an invalid character inside an array
+                // or a dictionary read on by `ifpdf-cos` (its D1). A boundary of the `/Contents`
+                // parts inside the operand is not measured (for one inside the string ISO
+                // 32000-2 7.7.3.3, Table 31, `/Contents`: the parts split only between lexical
+                // tokens): the refusal of the string, nothing pushed.
+                let read_on = warnings
+                    .iter()
+                    .find(|warning| warning.code == GS_REPAIR)
+                    .map(|warning| warning.offset.unwrap_or(start));
+                if let Some(at) = read_on
+                    && content.crosses(start, end)
+                {
+                    // The value was built: its bytes go to the memory check as a parsed one.
+                    self.transient = self.transient.max(crate::read::measure(&object).1);
+                    if let Some(frame) = self.frames.last_mut() {
+                        frame.pos = end;
+                    }
+                    self.repair(format!("operand not parsed: {HEX_CHARACTER}"), at);
+                    if let Some(frame) = self.frames.last_mut() {
+                        frame.poisoned = true;
+                    }
+                    return Ok(());
+                }
                 for warning in warnings {
                     let at = warning.offset.unwrap_or(start);
                     if warning.code == ifpdf_cos::RepairKind::Number.code() {
@@ -1672,6 +1715,10 @@ impl<'i, 'd> Run<'i, 'd> {
                         // `s1102_kinds`, `exp_content`, `exp_forms`): only under the gs reading;
                         // the object-level warning is dropped.
                         self.drawn_repair(EXPONENT, at);
+                    } else if warning.code == GS_REPAIR {
+                        // D2 of S1-127 (measures `s1127_inner`, `s1127_levels`): drawn in every
+                        // stream kind; gs stops on it under `-dPDFSTOPONERROR`.
+                        self.stop_repair_everywhere(warning.text, at);
                     } else {
                         self.note(warning.code, warning.text, at);
                     }
@@ -1736,7 +1783,7 @@ impl<'i, 'd> Run<'i, 'd> {
                 let go_on = bad
                     .then(|| content.bytes.get(start + 1..token_end.saturating_sub(1)))
                     .flatten()
-                    .and_then(hex_go_on);
+                    .and_then(ifpdf_cos::lexer::hex_go_on);
                 // D3 of S1-112 (measures `s1112_hex`, `s1112_hexend`, `s1112_hexrest`,
                 // `s1112_hexmodel`, `s1112_hexlong`, `s1112_levels`): under the gs reading the
                 // string is no operand and the content is read on after its bad pair, in every
@@ -1752,6 +1799,29 @@ impl<'i, 'd> Run<'i, 'd> {
                         }
                     }
                     self.drawn_repair(HEX_READ_ON, start);
+                    return Ok(());
+                }
+                // D2 of S1-127 (measure `s1127_gt`, `t_gt_dbl`, `g_dash`): `>>` at the `>` of a
+                // bad string inside an array that is itself the operand; gs reports an error and
+                // skips the operator, in a text object and outside it. Nothing is pushed, the
+                // reading goes on after the `>>`, the operator is skipped by a drawn note. An
+                // operand that a boundary of the `/Contents` parts cuts is not measured.
+                if self.it.gs_reading
+                    && error.message == ifpdf_cos::lexer::HEX_CLOSED_BY_DICT_CLOSE
+                    && !content.crosses(start, end)
+                {
+                    if let Some(frame) = self.frames.last_mut() {
+                        frame.pos = end;
+                        frame.poisoned = true;
+                        frame.gs_skip = true;
+                    }
+                    self.stop_repair_everywhere(
+                        format!(
+                            "operand not parsed: {}: the operator is skipped, as gs does",
+                            error.message
+                        ),
+                        at,
+                    );
                     return Ok(());
                 }
                 if let Some(frame) = self.frames.last_mut() {
@@ -1820,6 +1890,7 @@ impl<'i, 'd> Run<'i, 'd> {
         let dropped = std::mem::replace(&mut frame.dropped, false);
         let heavy = std::mem::replace(&mut frame.heavy, false);
         let poisoned = std::mem::replace(&mut frame.poisoned, false);
+        let gs_skip = std::mem::replace(&mut frame.gs_skip, false);
         let held = frame.held.take();
         frame.executed += 1;
         frame.current = first;
@@ -1840,6 +1911,9 @@ impl<'i, 'd> Run<'i, 'd> {
                     self.repair(first, first_at);
                     self.repair(text, from);
                 }
+                // D2 of S1-127: gs skips the operator; any other poisoning of the frame comes
+                // with a refusing note of its own.
+                None if gs_skip => self.drawn_repair(text, from),
                 None => self.repair(text, from),
             }
             return Ok(());
@@ -2228,76 +2302,7 @@ pub(crate) fn frame_d1(frames: &[Frame<'_>]) -> bool {
 /// S1-109).
 const HEX_CHARACTER: &str = "invalid character in a hexadecimal string";
 const EXPONENT: &str = "number in exponent form: read as its value, as gs does";
+/// The code of the gs repairs; the reader gives it only for a hexadecimal string with an invalid
+/// character inside an array or a dictionary (brief S1-127, D1).
+const GS_REPAIR: &str = "pdf.gs_repair";
 const HEX_READ_ON: &str = "hexadecimal string with an invalid character: no operand, read on after its bad pair, as gs does";
-
-/// D3 of S1-112 (measures `s1112_hexrest`, `s1112_hexmodel`, `s1112_hexlong`): where gs goes on
-/// reading after a hexadecimal string with an invalid character. `raw` is the bytes between `<`
-/// and the `>` that ends the token; white space is the six characters of ISO 32000-2 Table 1.
-/// With `k` the first byte that is neither white space nor a hexadecimal digit and `n` the count
-/// of bytes before it that are not white space, the go-on point is `k + 1` when `n` is 0 or odd
-/// (the invalid byte is the first byte of the string or the second of its pair), else right
-/// after the first byte after `k` that is not white space (the partner of the pair), or the end.
-/// `None`: only white space lies between the go-on point and the end, the string is closed and
-/// reading goes on after its `>` (also for a string without an invalid byte); `Some(offset)`:
-/// reading goes on at `raw[offset]`, inside the string.
-fn hex_go_on(raw: &[u8]) -> Option<usize> {
-    let white = |byte: &u8| ifpdf_cos::lexer::whitespace(*byte);
-    let k = raw
-        .iter()
-        .position(|byte| !white(byte) && !byte.is_ascii_hexdigit())?;
-    let n = raw.iter().take(k).filter(|byte| !white(byte)).count();
-    let go_on = if n == 0 || n % 2 == 1 {
-        k + 1
-    } else {
-        raw.iter()
-            .enumerate()
-            .skip(k + 1)
-            .find(|(_, byte)| !white(byte))
-            .map_or(raw.len(), |(index, _)| index + 1)
-    };
-    raw.iter()
-        .skip(go_on)
-        .any(|byte| !white(byte))
-        .then_some(go_on)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::hex_go_on;
-
-    /// T1 (brief S1-112, D3): the go-on point by the rule of the measures `s1112_hexrest` (`r_*`,
-    /// `p_*`) and `s1112_hexlong`: the closed strings are the shapes gs draws as the page without
-    /// the string, the offsets follow the two branches of the rule. Catches the parity counted
-    /// with white space, the first byte treated as a pair, the partner skipped past the end.
-    #[test]
-    fn hex_go_on_point() {
-        let mut closed: Vec<Vec<u8>> = [
-            "48G5", "4G", "485G", "G", "48G", "4865G", "48GG", "48G 5", "48 G 5", " 48G5", "48G5 ",
-        ]
-        .iter()
-        .map(|raw| raw.as_bytes().to_vec())
-        .collect();
-        for white in [0_u8, 9, 10, 12, 13, 32] {
-            closed.push([b"48G".as_slice(), &[white], b"5"].concat());
-        }
-        for raw in &closed {
-            assert_eq!(hex_go_on(raw), None, "{:?}", String::from_utf8_lossy(raw));
-        }
-        // The offset: one past the invalid byte (it is the first byte, or the second of its
-        // pair), or one past its partner.
-        let inside: [(&str, usize); 9] = [
-            ("G5", 1),
-            ("GG", 1),
-            ("G865", 1),
-            ("4G5", 2),
-            ("48G55", 4),
-            ("48GG65", 4),
-            ("48G B 5", 5),
-            ("48G(B)5", 4),
-            ("4848G55", 6),
-        ];
-        for (raw, offset) in inside {
-            assert_eq!(hex_go_on(raw.as_bytes()), Some(offset), "{raw}");
-        }
-    }
-}

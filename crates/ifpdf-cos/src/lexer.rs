@@ -400,6 +400,16 @@ pub fn literal(raw: &[u8]) -> Vec<u8> {
     out
 }
 
+/// The message of [`hex`] for a byte that is neither white space nor a hexadecimal digit.
+pub(crate) const HEX_CHARACTER: &str = "invalid character in a hexadecimal string";
+
+/// The message of a content operand read with the gs reading of hexadecimal strings (brief S1-127,
+/// D1; measure `s1127_gt`, `g_dash`): inside an array that is itself the operand, a hexadecimal
+/// string with an invalid character whose `>` begins a `>>`. Ghostscript reports an error and
+/// skips the operator.
+pub const HEX_CLOSED_BY_DICT_CLOSE: &str =
+    "hexadecimal string with an invalid character closed by >> inside an array";
+
 /// Bytes of a hexadecimal string (§7.3.4.3); `raw` is without `<` and `>`. White-space is skipped,
 /// an odd last digit is padded with 0, any other character is an error.
 pub fn hex(raw: &[u8]) -> Result<Vec<u8>, Error> {
@@ -409,8 +419,7 @@ pub fn hex(raw: &[u8]) -> Result<Vec<u8>, Error> {
         if whitespace(byte) {
             continue;
         }
-        let digit = hex_digit(byte)
-            .ok_or_else(|| malformed("invalid character in a hexadecimal string"))?;
+        let digit = hex_digit(byte).ok_or_else(|| malformed(HEX_CHARACTER))?;
         match high.take() {
             Some(high) => out.push(high << 4 | digit),
             None => high = Some(digit),
@@ -420,6 +429,37 @@ pub fn hex(raw: &[u8]) -> Result<Vec<u8>, Error> {
         out.push(high << 4);
     }
     Ok(out)
+}
+
+/// D3 of S1-112 (measures `s1112_hexrest`, `s1112_hexmodel`, `s1112_hexlong`): where gs goes on
+/// reading after a hexadecimal string with an invalid character. `raw` is the bytes between `<`
+/// and the `>` that ends the token; white space is the six characters of ISO 32000-2 Table 1.
+/// With `k` the first byte that is neither white space nor a hexadecimal digit and `n` the count
+/// of bytes before it that are not white space, the go-on point is `k + 1` when `n` is 0 or odd
+/// (the invalid byte is the first byte of the string or the second of its pair), else right
+/// after the first byte after `k` that is not white space (the partner of the pair), or the end.
+/// `None`: only white space lies between the go-on point and the end, the string is closed and
+/// reading goes on after its `>` (also for a string without an invalid byte); `Some(offset)`:
+/// reading goes on at `raw[offset]`, inside the string.
+pub fn hex_go_on(raw: &[u8]) -> Option<usize> {
+    let white = |byte: &u8| whitespace(*byte);
+    let k = raw
+        .iter()
+        .position(|byte| !white(byte) && !byte.is_ascii_hexdigit())?;
+    let n = raw.iter().take(k).filter(|byte| !white(byte)).count();
+    let go_on = if n == 0 || n % 2 == 1 {
+        k + 1
+    } else {
+        raw.iter()
+            .enumerate()
+            .skip(k + 1)
+            .find(|(_, byte)| !white(byte))
+            .map_or(raw.len(), |(index, _)| index + 1)
+    };
+    raw.iter()
+        .skip(go_on)
+        .any(|byte| !white(byte))
+        .then_some(go_on)
 }
 
 #[cfg(test)]

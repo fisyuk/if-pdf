@@ -128,6 +128,12 @@ fn stops(pdf: &[u8], stop: bool, text: &str) -> Option<bool> {
     }
 }
 
+/// A stroked line after a `d` (measure `s1127_levels`).
+const STROKE: &[u8] = b" 0 0 0 1 K 6 w 20 50 m 80 50 l S";
+/// The note of a hexadecimal string with an invalid character inside an array or a dictionary
+/// (brief S1-127, D1).
+const HEX_ITEM: &str = "inside an array or a dictionary: no item";
+
 /// T3. Each row: the input, the text of its note, whether gs stops on it (`s1121_stop`,
 /// `s1121_stop2`); without the switch every row is drawn. Catches the flag not read from the
 /// document, the glyph and mask exception lost or checked on the top frame only, a class wrong at
@@ -250,6 +256,55 @@ fn content_kinds_stop_where_gs_stops() {
             place("page", scn, b"", b"", b"/Pattern 99 0 R"),
             PATTERN,
             false,
+        ),
+        // S1-127, D2 (measures `s1127_stop`, `s1127_levels`, `s1127_gt`): a hexadecimal string
+        // with an invalid character inside an array or a dictionary operand, in every stream
+        // kind; inside a text object, a glyph and a mask gs keeps exit code 0 and draws the page
+        // cut, which the engine refuses too. `d_drop`, `i_d_rest` in a mask, `t_two_closed`,
+        // `l_glyph`, `g_dash` in a mask.
+        (
+            "page: [<4Z> 12] 0 d",
+            place("page", &[b"[<4Z> 12] 0 d", STROKE].concat(), b"", b"", b""),
+            HEX_ITEM,
+            true,
+        ),
+        (
+            "mask: inline image /D [<Z1> 0]",
+            place(
+                "mask",
+                b"BI /W 2 /H 2 /BPC 8 /CS /G /D [<Z1> 0] ID abcd EI",
+                b"",
+                b"",
+                b"",
+            ),
+            HEX_ITEM,
+            true,
+        ),
+        (
+            "page: TJ in a text object",
+            place_page(
+                "page",
+                b"BT /H 12 Tf 10 50 Td [(A) <4Z> <48G5> (B)] TJ ET",
+                b"",
+                b"",
+                b"/Font << /H 7 0 R >>",
+            )
+            .obj(7, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
+            .bytes(),
+            HEX_ITEM,
+            true,
+        ),
+        (
+            "glyph: [12 <Z6>] 0 d",
+            place("glyph", &[b"[12 <Z6>] 0 d", STROKE].concat(), b"", b"", b""),
+            HEX_ITEM,
+            true,
+        ),
+        (
+            "mask: [<G6>> 3] 0 d",
+            place("mask", &[b"[<G6>> 3] 0 d", STROKE].concat(), b"", b"", b""),
+            "closed by >> inside an array",
+            true,
         ),
     ];
     let mut wrong = Vec::new();

@@ -5941,6 +5941,7 @@ pub(crate) fn inline_image(
     let leftover = !frame.operands.is_empty();
     frame.clear_operands();
     frame.poisoned = false;
+    frame.gs_skip = false;
     let dict_start = frame.pos;
     let in_path = frame.path.open();
     let in_text = frame.text.is_some();
@@ -5967,18 +5968,31 @@ pub(crate) fn inline_image(
     let region = bytes
         .get(dict_start..id_token.span.start)
         .unwrap_or_default();
-    let mut synthetic = Vec::with_capacity(region.len() + 4);
+    // D2 of S1-127 (measure `s1127_inner`, `i_*`): under the gs reading a hexadecimal string with
+    // an invalid character in the dictionary is read on as in an operand; a white space before the
+    // `>>`, so that the `>` of such a string glued to `ID` reads as in the stream.
+    let gs = run.it.gs_reading;
+    let mut synthetic = Vec::with_capacity(region.len() + 5);
     synthetic.extend_from_slice(b"<<");
     synthetic.extend_from_slice(region);
-    synthetic.extend_from_slice(b">>");
+    synthetic.extend_from_slice(if gs { b" >>" } else { b">>" });
     let mut dict_lexer = Lexer::new(&synthetic, 0);
     let parsed = match dict_lexer.next() {
         Ok(Some(token)) if token.kind == TokenKind::DictOpen => {
-            match ifpdf_cos::operand(&mut dict_lexer, token, &limits.operands) {
+            let read = if gs {
+                ifpdf_cos::Object::inline_dict_gs(&mut dict_lexer, token, &limits.operands)
+            } else {
+                ifpdf_cos::operand(&mut dict_lexer, token, &limits.operands)
+            };
+            match read {
                 Ok((object, warnings)) if dict_lexer.position() == synthetic.len() => {
                     for warning in warnings {
                         let at = warning.offset.unwrap_or(2) + dict_start - 2;
-                        run.note(warning.code, warning.text, at);
+                        if warning.code == "pdf.gs_repair" {
+                            run.stop_repair_everywhere(warning.text, at);
+                        } else {
+                            run.note(warning.code, warning.text, at);
+                        }
                     }
                     Some(object)
                 }

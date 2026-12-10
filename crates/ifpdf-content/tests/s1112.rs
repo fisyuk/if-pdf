@@ -447,7 +447,8 @@ fn bad_hexadecimal_string_is_read_on_through() {
     // Not read on: the refusing note of the string.
     let image = format!("{RECT}<G BI /W 1 /H 1 /BPC 8 /CS /G ID > EI {RECT}");
     let kept: [(&str, Vec<u8>); 9] = [
-        ("inside an array", page(&[&text("[(A) <4Z> (B)] TJ")])),
+        // S1-127: the array closes before the `>` of its string.
+        ("inside an array", page(&[&text("[(A) <G]> (B)] TJ")])),
         (
             "cut by a boundary",
             page(&[&format!("{TEXT}<48"), &tail("G5> Tj")]),
@@ -517,6 +518,144 @@ fn bad_hexadecimal_string_is_read_on_through() {
         check(
             &format!("the reading off, {name}"),
             refused(&outcome, NOT_PARSED)
+                .then_some(())
+                .ok_or(format!("{:?}", outcome.repairs)),
+        );
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+const HEX_ITEM: &str = "hexadecimal string with an invalid character inside an array or a dictionary: \
+                        no item, read on after its bad pair, as gs does";
+const CLOSED: &str = "operand not parsed: hexadecimal string with an invalid character closed by >> \
+                      inside an array";
+
+/// T2 (brief S1-127, D2). Under the gs reading a hexadecimal string with an invalid character
+/// inside an array or a dictionary operand is read on by `ifpdf-cos` and the page is drawn as its
+/// twin (measures `s1127_inner`, `s1127_levels`: gs draws page 1 as page 2), in a text object, a
+/// form XObject and the dictionary of an inline image, the note at the string; `>>` at the `>` of
+/// such a string inside the array that is the operand skips the operator (`t_gt_dbl`: gs draws the
+/// content without the `TJ`). An operand that a boundary of the `/Contents` parts cuts, and a
+/// composite read inside the rest of a string that is itself an operand, keep the refusal; the
+/// reading off keeps it everywhere. Catches a page-level gate, the inline image site not switched,
+/// its offset not mapped or its buffer without the white space, the cut check off at the run site,
+/// the warning mapped before the S1-112 limit of the rest or passed to `Run::note`, and the `>>`
+/// failure or its skip note refusing, or the frame not poisoned by it.
+#[test]
+fn bad_hexadecimal_string_inside_an_array_or_a_dictionary_is_read_on() {
+    let text = |case: &str| format!("{TEXT}{case}{TAIL}");
+    let tail = |case: &str| format!("{case}{TAIL}");
+    let mut wrong = Vec::new();
+    let mut check = |name: &str, result: Result<(), String>| {
+        if let Err(text) = result {
+            wrong.push(format!("{name}: {text}"));
+        }
+    };
+    let shape = text("[(A) <4Z> <G(B)> (C)] TJ");
+    let twin = text("[(A) (B) (C)] TJ");
+    check(
+        "TJ in a text object",
+        as_twin(&page(&[&shape]), &page(&[&twin]), true, &[HEX_ITEM]),
+    );
+    check(
+        "TJ in a form",
+        as_twin(
+            &with_form("/F Do ", &shape),
+            &with_form("/F Do ", &twin),
+            true,
+            &[HEX_ITEM],
+        ),
+    );
+    let image = |dict: &str| format!("{RECT}BI /W 2 /H 2 /BPC 8 /CS /G {dict}ID abcd EI {RECT}");
+    for (name, dict, string) in [
+        ("an inline image, /D [<Z1> 0]", "/D [<Z1> 0] ", "<Z1>"),
+        ("an inline image, /D <G[1 0]>ID", "/D <G[1 0]>", "<G["),
+    ] {
+        let content = image(dict);
+        let twin = image("/D [1 0] ");
+        let mut result = as_twin(&page(&[&content]), &page(&[&twin]), true, &[HEX_ITEM]);
+        let (outcome, _) = go(&page(&[&content]), true);
+        let offsets: Vec<_> = outcome
+            .repairs
+            .iter()
+            .filter(|note| note.text.contains(HEX_ITEM))
+            .map(|note| note.offset)
+            .collect();
+        if result.is_ok() && offsets != [content.find(string)] {
+            result = Err(format!("the note at {offsets:?}"));
+        }
+        check(name, result);
+    }
+    check(
+        "TJ with >> at the >",
+        as_twin(
+            &page(&[&text("[(A) <G(B)>> (C)] TJ")]),
+            &page(&[&text("")]),
+            true,
+            &[CLOSED, CLOSER, "operator TJ skipped: operand not parsed"],
+        ),
+    );
+    // Refused: the operand cut by a boundary of the parts.
+    let cut: [(&str, Vec<u8>, &str); 2] = [
+        (
+            "[(A) <4 | Z> (B)] TJ",
+            page(&[&format!("{TEXT}[(A) <4"), &tail("Z> (B)] TJ")]),
+            NOT_PARSED,
+        ),
+        (
+            "[(A) | <G(B)>> (C)] TJ",
+            page(&[&format!("{TEXT}[(A)"), &tail(" <G(B)>> (C)] TJ")]),
+            CLOSED,
+        ),
+    ];
+    for (name, pdf, note) in &cut {
+        let (outcome, _) = go(pdf, true);
+        check(
+            name,
+            refused(&outcome, note)
+                .then_some(())
+                .ok_or(format!("{:?}", outcome.repairs)),
+        );
+    }
+    // Refused: an array unclosed at the end of the last part after a read-on (not measured; the
+    // diff review of `P1`, item 1), not dropped as class 2.
+    let (outcome, _) = go(&page(&[&format!("{RECT}[<4Z> 12")]), true);
+    check(
+        "RECT [<4Z> 12 at the end",
+        refused(&outcome, NOT_PARSED)
+            .then_some(())
+            .ok_or(format!("{:?}", outcome.repairs)),
+    );
+    // Refused: an array read inside the rest of a string that is itself the operand.
+    let (outcome, _) = go(&page(&[&text("<G[<4Z>]> TJ")]), true);
+    let item = outcome
+        .repairs
+        .iter()
+        .any(|note| note.text.contains(HEX_ITEM));
+    check(
+        "<G[<4Z>]> TJ",
+        (refused(&outcome, NOT_PARSED) && noted(&outcome, READ_ON, true) && !item)
+            .then_some(())
+            .ok_or(format!("{:?}", outcome.repairs)),
+    );
+    // Without the gs reading.
+    let off: [(&str, Vec<u8>, &str); 2] = [
+        (
+            "[(A) <G(B)> (C)] TJ",
+            page(&[&text("[(A) <G(B)> (C)] TJ")]),
+            NOT_PARSED,
+        ),
+        (
+            "an inline image, /D [<Z1> 0]",
+            page(&[&image("/D [<Z1> 0] ")]),
+            "inline image dictionary not parsed",
+        ),
+    ];
+    for (name, pdf, note) in &off {
+        let (outcome, _) = go(pdf, false);
+        check(
+            &format!("the reading off, {name}"),
+            refused(&outcome, note)
                 .then_some(())
                 .ok_or(format!("{:?}", outcome.repairs)),
         );
