@@ -75,31 +75,40 @@ fn warn<'w>(report: &mut Report, label: &str, warnings: impl IntoIterator<Item =
 
 /// Execute `pdfwrite` by the plan: the inputs are already opened and checked.
 pub fn run(plan: &Plan, opened: &[Opened], report: &mut Report) -> Result<(), CliError> {
-    let pieces: Vec<Piece<'_>> = plan
+    let inputs: Vec<(usize, &InputKeys, &Opened)> = plan
         .inputs
         .iter()
         .zip(opened)
         .enumerate()
         .filter(|(_, (_, o))| o.doc.is_some() && !o.pages.is_empty())
-        .map(|(index, (source, o))| Piece {
-            index,
-            label: &o.label,
-            bytes: &o.bytes,
-            keys: &source.keys,
-            pages: o.pages.clone(),
-        })
+        .map(|(index, (source, o))| (index, &source.keys, o))
         .collect();
-    if pieces.is_empty() {
+    if inputs.is_empty() {
         return Err(CliError::new("pages.none", "no pages selected"));
     }
     // Progress lines as gs (R8): per input.
-    for piece in &pieces {
-        let (first, last) = (piece.pages[0], piece.pages[piece.pages.len() - 1]);
+    for (_, _, o) in &inputs {
+        let (first, last) = (o.pages[0], o.pages[o.pages.len() - 1]);
         report
             .progress
             .push(format!("Processing pages {first} through {last}."));
-        for p in &piece.pages {
+        for p in &o.pages {
             report.progress.push(format!("Page {p}"));
+        }
+    }
+    // Where the pages of an input stop rising, the page after starts a second piece of the same
+    // input, written by the transfer path of a repeated input (brief S1-126, D1: the last item of
+    // a page list may walk down to a page drawn before).
+    let mut pieces: Vec<Piece<'_>> = Vec::new();
+    for (index, keys, o) in inputs {
+        for run in o.pages.chunk_by(|a, b| a < b) {
+            pieces.push(Piece {
+                index,
+                label: &o.label,
+                bytes: &o.bytes,
+                keys,
+                pages: run.to_vec(),
+            });
         }
     }
     let output = plan
@@ -532,6 +541,11 @@ fn build(
     let mut target: Option<Document> = None;
     let mut watch = None;
     let mut strip = pieces.len() > 1;
+    // The warnings of an input come once, whatever its number of pieces (brief S1-126, step 3):
+    // the input number and the kind of the line.
+    let mut warned: BTreeSet<(usize, &str)> = BTreeSet::new();
+    // The transfer lines of an input by its number and text: a later piece repeats them.
+    let mut given: BTreeSet<(usize, String)> = BTreeSet::new();
     for piece in pieces {
         let at = |e| model(piece.label, e);
         let repair = repair_set(piece.keys.stop, piece.keys.repair);
@@ -582,15 +596,19 @@ fn build(
                 // Name trees of the output come from the first input: the named destinations of
                 // this input are made explicit before the transfer (diff review P2, decision 2).
                 let named = dests::expand(&mut doc, &piece.pages).map_err(at)?;
-                if named.missing > 0 {
+                if named.missing > 0 && warned.insert((piece.index, "named_missing")) {
                     report.warnings.push(format!(
                         "Warning: pdfwrite.named_dest: {}: named destinations not found in \
                          the input removed from links: {}",
                         piece.label, named.missing
                     ));
                 }
-                // `Transfer::pages` does not transfer the outline (diff review P2, decision 3).
-                if dests::has_outline(&doc).map_err(at)? {
+                // `Transfer::pages` does not transfer the outline (diff review P2, decision 3). A
+                // later piece of the first input brings none: the outline kept is its own.
+                if piece.index != pieces[0].index
+                    && dests::has_outline(&doc).map_err(at)?
+                    && warned.insert((piece.index, "outline"))
+                {
                     report.warnings.push(format!(
                         "Warning: pdfwrite.outline_dropped: {}: the outline of this input is \
                          not carried over; the output keeps the first input's outline",
@@ -619,6 +637,7 @@ fn build(
                 // `transfer.named_dest` counts the names left after the expansion above (outside
                 // `/Dest`, `/A`, `/AA` of annotations and `/AA` of a page): in the output they lead
                 // along the name trees of the first input (re-review P2, decision 1).
+                let from = report.warnings.len();
                 warn(
                     report,
                     piece.label,
@@ -627,7 +646,12 @@ fn build(
                         .iter()
                         .filter(|w| w.code != "transfer.named_dest"),
                 );
-                if moved.report.named_dests > 0 {
+                for line in report.warnings.split_off(from) {
+                    if given.insert((piece.index, line.clone())) {
+                        report.warnings.push(line);
+                    }
+                }
+                if moved.report.named_dests > 0 && warned.insert((piece.index, "named_left")) {
                     report.warnings.push(format!(
                         "Warning: pdfwrite.named_dest: {}: named destinations left as is; they \
                          resolve by the first input's names: {}",

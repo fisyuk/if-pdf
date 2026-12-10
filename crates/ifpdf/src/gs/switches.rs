@@ -992,7 +992,7 @@ pub const ROWS: &[Row] = &[
         When::Any,
         Supported,
         false,
-        "pages of each input after the switch, in increasing order; stronger than FirstPage and LastPage",
+        "pages of each input after the switch, items in increasing order; stronger than FirstPage and LastPage",
     ),
     all(
         BOXES,

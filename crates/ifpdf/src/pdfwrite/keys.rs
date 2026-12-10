@@ -295,7 +295,7 @@ pub const KEYS: &[Key] = &[
         ANY,
         Base,
         S147,
-        "pages of each input after the switch, in increasing order",
+        "pages of each input after the switch, items in increasing order",
     ),
     key(
         BOXES,

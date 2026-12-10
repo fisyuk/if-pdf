@@ -340,6 +340,13 @@ what Ghostscript does.
   with the standard security handler when they open without a password (measured on
   five test files: RC4 (`/V 2`, `/R 3`), AES-128 (`/AESV2`, `/R 4`) and AES-256
   (`/AESV3`, `/R 6`)).
+- With `-dPDFSTOPONERROR` before an input, a `-sPageList` page past the page count gives
+  exit 1 and no page, where Ghostscript writes the pages before it, then exits 1 (measure
+  `s1126_pages`, `glstop`). Without the switch both skip it: Ghostscript prints an error
+  block for each such number, the engine one warning per input.
+- A `-sPageList` number above 2147483647 is refused with `pages.list`. Ghostscript reads
+  the number modulo 2^32 as signed: `2147483648` is refused there too, `4294967298` draws
+  page 2 (measure `s1126_more`).
 
 ## CPU requirements
 

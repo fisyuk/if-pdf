@@ -390,7 +390,10 @@ fn merge_named_destinations() {
 }
 
 /// Page selection, a permutation by repeating an input, `%d`, stdout: the number and order of pages
-/// (by size), the render of the output pages equals the render of the same pages of the input.
+/// (by size), the render of the output pages equals the render of the same pages of the input. A
+/// `-sPageList` past the page count (brief S1-126, D1, D2; `s1126_down`): the numbers past it are
+/// skipped; an open item walking down repeats or precedes a page, written as a second piece of the
+/// input, which brings no `pdfwrite.outline_dropped` of the first input's own outline.
 #[test]
 fn pages_order_and_render() {
     let d = dir("pw-pages");
@@ -408,7 +411,7 @@ fn pages_order_and_render() {
     };
     let size = |p: usize| (f64::from(sizes[p - 1].0), f64::from(sizes[p - 1].1));
     let options = ifpdf_render::Options::default();
-    let cases: [(&[&str], &[usize]); 5] = [
+    let cases: [(&[&str], &[usize]); 8] = [
         (&["{d}/s.pdf"], &[1, 2, 3]),
         (&["-dFirstPage=2", "-dLastPage=3", "{d}/s.pdf"], &[2, 3]),
         (&["-sPageList=1,3", "{d}/s.pdf"], &[1, 3]),
@@ -417,6 +420,9 @@ fn pages_order_and_render() {
             &["-sPageList=3", "{d}/s.pdf", "-sPageList=1,2", "{d}/s.pdf"],
             &[3, 1, 2],
         ),
+        (&["-sPageList=1,5", "{d}/s.pdf"], &[1]),
+        (&["-sPageList=3,5-", "{d}/s.pdf"], &[3, 3]),
+        (&["-sPageList=3,even:4-", "{d}/s.pdf"], &[3, 2]),
     ];
     for (args, pages) in cases {
         let mut a = vec!["-o", "{d}/o.pdf"];
@@ -434,6 +440,11 @@ fn pages_order_and_render() {
             );
         }
     }
+    write(&d, "nav.pdf", &nav_pdf(""));
+    let r = pdfwrite(&d, &["-o", "{d}/n.pdf", "-sPageList=3,5-", "{d}/nav.pdf"]);
+    assert_eq!(r.code, 0, "{}", r.err);
+    assert_eq!(open(&read(&d, "n.pdf")).page_count(), 2);
+    assert!(!r.err.contains("pdfwrite.outline_dropped"), "{}", r.err);
     // `%d`: a file per page, numbers run through the inputs (measurement P2, step 0).
     let r = pdfwrite(
         &d,
@@ -974,9 +985,10 @@ fn halftone_deep_forms() {
     assert_eq!(code, Some(0), "{err}");
 }
 
-/// Without pages (`FirstPage > LastPage`, `FirstPage` past the end, without inputs; with `%d` and
-/// without) — code 1 `pages.none`, no file; a `PageList` number past the end — `pages.not_found`; a
-/// broken or missing input among several — code 1, no file.
+/// Without pages (`FirstPage > LastPage`, `FirstPage` past the end, without inputs, every
+/// `PageList` number past the end; with `%d` and without) — code 1 `pages.none`, no file; the
+/// skipped `PageList` numbers print their `pages.not_found` warning before the error (brief
+/// S1-126, D2); a broken or missing input among several — code 1, no file.
 #[test]
 fn nothing_written() {
     let d = dir("pw-none");
@@ -1018,8 +1030,8 @@ fn nothing_written() {
         (&["-o", "{d}/o.pdf"], "pages.none"),
         (&["-o", "{d}/o%d.pdf"], "pages.none"),
         (
-            &["-sPageList=1,3", "-o", "{d}/o.pdf", "{d}/two.pdf"],
-            "pages.not_found",
+            &["-sPageList=3", "-o", "{d}/o.pdf", "{d}/two.pdf"],
+            "pages.none",
         ),
         (
             &["-o", "{d}/o.pdf", "{d}/two.pdf", "{d}/bad.pdf"],
@@ -1034,11 +1046,19 @@ fn nothing_written() {
             "input.not_found",
         ),
     ];
+    let mut past = Vec::new();
     for (args, code) in cases {
         let r = pdfwrite(&d, args);
         assert_eq!(r.code, 1, "{args:?}");
+        let error = match r.err.split_once('\n') {
+            Some((line, rest)) if line.starts_with("Warning: pages.not_found:") => {
+                past.push(line.to_owned());
+                rest
+            }
+            _ => r.err.as_str(),
+        };
         assert!(
-            r.err.starts_with(&format!("Error: {code}: ")),
+            error.starts_with(&format!("Error: {code}: ")),
             "{args:?}: {}",
             r.err
         );
@@ -1050,6 +1070,12 @@ fn nothing_written() {
             .collect();
         assert!(left.is_empty(), "{args:?}: {left:?}");
     }
+    // The one `-sPageList=3` row: one warning, naming page 3 of the two.
+    assert_eq!(past.len(), 1, "{past:?}");
+    assert!(
+        past[0].contains("two.pdf: -sPageList=3: 1 listed page number is not in the document: 3;"),
+        "{past:?}"
+    );
     // One of the inputs without pages — a warning, the others are written.
     let r = pdfwrite(
         &d,

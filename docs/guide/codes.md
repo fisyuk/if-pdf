@@ -300,9 +300,9 @@ Raised by the command line for page selection (`-dFirstPage`, `-dLastPage`, `-sP
 | Code | Raised when | What to do |
 |---|---|---|
 | `pages.first` | Warning: `-dFirstPage` is less than 1; pages are taken from page 1. | Number pages from 1. |
-| `pages.list` | Error: `-sPageList` cannot be parsed. |  |
+| `pages.list` | Error: `-sPageList` cannot be parsed: a decreasing range or an item not above the end of the item before it, an item after an open range, a number above 2147483647. |  |
 | `pages.none` | Error: `pdfwrite` has no pages to write: no input, or the selection is empty. Warning: the selection of an input is empty for another device. |  |
-| `pages.not_found` | Error: a selected page is beyond the end of the document. |  |
+| `pages.not_found` | Warning: `-sPageList` numbers beyond the end of the document are skipped, one line per input with their count and the first of them. Error: the same under `-dPDFSTOPONERROR` before the input; nothing is drawn. |  |
 
 ## `parts` — Content parts
 

@@ -29,6 +29,9 @@ pub struct Opened {
     /// The notes of the selected pages gs does not draw (`Document::skipped_by_gs`), in page
     /// order: one per page.
     pub skipped: Vec<Warning>,
+    /// The `Warning: pages.not_found` line of `-sPageList` numbers past the page count, which
+    /// are skipped (brief S1-126, D2): printed at the top of the device run.
+    pub past: Option<String>,
     /// A definition file (brief S1-86, C5): its run; no document, no pages.
     pub definition: Option<pdfmark::Run>,
 }
@@ -191,6 +194,7 @@ fn open_input(
             bytes: Bytes::from(bytes),
             pages: Vec::new(),
             skipped: Vec::new(),
+            past: None,
             definition: None,
         };
         return Ok((opened, None));
@@ -210,6 +214,7 @@ fn open_input(
             bytes: Bytes::from(bytes),
             pages: Vec::new(),
             skipped: Vec::new(),
+            past: None,
             definition: Some(run),
         };
         return Ok((opened, None));
@@ -240,10 +245,14 @@ fn open_input(
     )
     .map_err(|e| model(&label, e))?;
     let count = u32::try_from(doc.page_count()).unwrap_or(u32::MAX);
-    let (mut pages, error) = match pages::select(k.first, k.last, k.list.as_deref(), count) {
-        Ok(pages) => (pages, None),
+    let (mut pages, past, error) = match pages::select(k.first, k.last, k.list.as_deref(), count) {
+        Ok(selection) => {
+            let (past, error) = past_count(&label, k.list.as_deref(), k.stop, &selection, count);
+            (selection.pages, past, error)
+        }
         Err(e) => (
             Vec::new(),
+            None,
             Some(CliError::new(e.code, format!("{label}: {}", e.text))),
         ),
     };
@@ -273,9 +282,40 @@ fn open_input(
         bytes,
         pages,
         skipped,
+        past,
         definition: None,
     };
     Ok((opened, error))
+}
+
+/// `-sPageList` numbers past the page count (brief S1-126): under `-dPDFSTOPONERROR` before the
+/// input an error naming the first of them (D3: gs draws the pages before it, then exits 1),
+/// otherwise skipped, with one warning line for the input (D2: gs prints an error block per
+/// number to stdout and exits 0).
+fn past_count(
+    label: &str,
+    list: Option<&str>,
+    stop: bool,
+    selection: &pages::Selection,
+    count: u32,
+) -> (Option<String>, Option<CliError>) {
+    let (Some(list), Some(first)) = (list, selection.first_past) else {
+        return (None, None);
+    };
+    if stop {
+        let text =
+            format!("{label}: -sPageList={list}: page {first} not found; the document has {count}");
+        return (None, Some(CliError::new("pages.not_found", text)));
+    }
+    let numbers = match selection.past {
+        1 => format!("1 listed page number is not in the document: {first}"),
+        k => format!("{k} listed page numbers are not in the document, the first is {first}"),
+    };
+    let has = if count == 1 { "page" } else { "pages" };
+    let line = format!(
+        "Warning: pages.not_found: {label}: -sPageList={list}: {numbers}; it has {count} {has}"
+    );
+    (Some(line), None)
 }
 
 /// The profile of a key: the file is read, the ICC header is 128 bytes and the signature `acsp` is
@@ -442,6 +482,10 @@ pub fn run(plan: &Plan, stdin: &mut dyn Read, report: &mut Report) -> Result<(),
 /// Inputs opened: checks and the device.
 fn device(plan: &Plan, opened: &mut [Opened], report: &mut Report) -> Result<(), CliError> {
     let pdfwrite = plan.device.family == Family::Pdfwrite;
+    // Before the `pdfwrite` refusal of no pages: gs prints its blocks there too (S1-126, D2).
+    report
+        .warnings
+        .extend(opened.iter().filter_map(|o| o.past.clone()));
     if pdfwrite && opened.iter().all(|o| o.doc.is_none() || o.pages.is_empty()) {
         // R8: without pages `pdfwrite` gives code 1, no file (gs writes an empty page).
         return Err(CliError::new("pages.none", "no pages selected"));

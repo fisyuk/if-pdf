@@ -450,7 +450,9 @@ pub fn help() -> String {
          -dPDFSTOPONERROR before an input: a null or undefined /Kids item, or such an item of a page's /MediaBox, a content kind gs stops on (a colour operator fault, a missing resource name, a form calling itself, a stray ] >> ) >, and the rest listed in docs/guide/codes.md), or a null or undefined page /Group, /Contents, /Annots, annotation /Rect or /AP, trailer /Info or inherited /Rotate where gs stops on it, gives exit 1 and no page (gs writes the pages before it, then exits 1); none of the content kinds inside a Type 3 glyph or a soft mask group\n  \
          %PDF- starting at bytes 1019 to 1023 is read (gs: not a PDF); an xref entry with offset 0 is repaired for that number only (gs rebuilds the whole table)\n  \
          pdfwrite without switches copies the selected pages: gs defaults that change content are not applied\n  \
-         an empty page selection on pdfwrite and a PageList page past the end are errors (exit 1)\n  \
+         an empty page selection on pdfwrite is an error (exit 1)\n  \
+         -sPageList pages past the end of a document are skipped with one warning per input on stderr (gs prints an error block for each to stdout); under -dPDFSTOPONERROR they give exit 1 and no page (gs writes the pages before them, then exits 1)\n  \
+         a -sPageList number above 2147483647 is refused (gs reads it modulo 2^32)\n  \
          MaxSpots: without the switch every spot plate is written (gs: 10)\n  \
          spot colours on CMYK devices without spot plates go through the alternate colour space\n  \
          default profiles are ours: sGrey, sRGB, ISO Coated v2\n  \

@@ -50,7 +50,7 @@ Switches (class on CMYK / RGB and gray devices; on nullpage, and on txtwrite exc
   -sNupControl (value: , 1x1): no action / refused (exit 1); one page per sheet, as without the switch; device geometry on RGB and gray devices is not supported
   -sNupControl: refused (exit 1); device geometry is not supported
   -dFirstPage -dLastPage (value: an integer): supported; pages of each input after the switch
-  -sPageList: supported; pages of each input after the switch, in increasing order; stronger than FirstPage and LastPage
+  -sPageList: supported; pages of each input after the switch, items in increasing order; stronger than FirstPage and LastPage
   -dUseCropBox -dUseTrimBox -dUseBleedBox -dUseArtBox (value: true): supported; page box; with several, per page the first of Bleed, Trim, Art, Crop that the page has with an area, else MediaBox
   -dUseCropBox -dUseTrimBox -dUseBleedBox -dUseArtBox (value: false): no action; gs default false; MediaBox
   -dShowAnnots (value: false): supported; no annotations
@@ -136,7 +136,7 @@ pdfwrite switches (base: done by the pdfwrite pipeline):
   -sDEVICE: base; device
   -dNODISPLAY (value: true): base; null device; stronger than -sDEVICE
   -dFirstPage -dLastPage (value: an integer): base; pages of each input after the switch
-  -sPageList: base; pages of each input after the switch, in increasing order
+  -sPageList: base; pages of each input after the switch, items in increasing order
   -dUseCropBox -dUseTrimBox -dUseBleedBox -dUseArtBox (value: true): base; MediaBox is the box clipped to MediaBox, other boxes removed; without the box the CropBox stays; with several, the box is chosen per page as on raster devices
   -dUseCropBox -dUseTrimBox -dUseBleedBox -dUseArtBox (value: false): no action; gs default false; MediaBox
   -dNoUserUnit (value: true): base; /UserUnit removed
@@ -299,7 +299,9 @@ Differences from gs:
   -dPDFSTOPONERROR before an input: a null or undefined /Kids item, or such an item of a page's /MediaBox, a content kind gs stops on (a colour operator fault, a missing resource name, a form calling itself, a stray ] >> ) >, and the rest listed in docs/guide/codes.md), or a null or undefined page /Group, /Contents, /Annots, annotation /Rect or /AP, trailer /Info or inherited /Rotate where gs stops on it, gives exit 1 and no page (gs writes the pages before it, then exits 1); none of the content kinds inside a Type 3 glyph or a soft mask group
   %PDF- starting at bytes 1019 to 1023 is read (gs: not a PDF); an xref entry with offset 0 is repaired for that number only (gs rebuilds the whole table)
   pdfwrite without switches copies the selected pages: gs defaults that change content are not applied
-  an empty page selection on pdfwrite and a PageList page past the end are errors (exit 1)
+  an empty page selection on pdfwrite is an error (exit 1)
+  -sPageList pages past the end of a document are skipped with one warning per input on stderr (gs prints an error block for each to stdout); under -dPDFSTOPONERROR they give exit 1 and no page (gs writes the pages before them, then exits 1)
+  a -sPageList number above 2147483647 is refused (gs reads it modulo 2^32)
   MaxSpots: without the switch every spot plate is written (gs: 10)
   spot colours on CMYK devices without spot plates go through the alternate colour space
   default profiles are ours: sGrey, sRGB, ISO Coated v2

@@ -6,7 +6,7 @@ mod common;
 
 use std::path::Path;
 
-use common::{bin, call, dir, raw_pdf, stream};
+use common::{bin, call, dir, raw_pdf, sizes_pdf, stream};
 use ifpdf_host::Resources;
 use ifpdf_model::{BoxKind, Bytes, Document, Limits};
 use ifpdf_preview::{FileProfile, PreviewOptions, device_max_k, device_memory, png_keyword};
@@ -570,4 +570,45 @@ fn memory_switch_on_device() {
             "{device}: {e}"
         );
     }
+}
+
+/// `-sPageList` past the page count on a raster device (brief S1-126, D1–D3): (a) the numbers
+/// past it are skipped with one warning per input, code 0; (b) under `-dPDFSTOPONERROR` they are
+/// the `pages.not_found` error, code 1, no file; (c) an open item walking down repeats a page,
+/// drawn twice, also under `-dNoUserUnit`, whose edit takes each page once.
+#[test]
+fn page_list_past_count() {
+    let sizes = [(100, 60), (80, 80), (60, 100)];
+    let run = |name: &str, args: &[&str]| {
+        let d = dir(name);
+        std::fs::write(d.join("a.pdf"), sizes_pdf(&sizes)).expect("a.pdf");
+        std::fs::write(d.join("b.pdf"), sizes_pdf(&sizes[..2])).expect("b.pdf");
+        let mut all = vec!["-sDEVICE=png16m", "-r72", "-o", "o%d.png"];
+        all.extend(args);
+        let out = call(&bin(), &all, &d);
+        let files: Vec<Vec<u8>> = (1..)
+            .map_while(|n| std::fs::read(d.join(format!("o{n}.png"))).ok())
+            .collect();
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        (out.status.code(), files, stderr)
+    };
+    let (code, files, stderr) = run("s1126_skip", &["-sPageList=2,5", "a.pdf", "a.pdf"]);
+    let warnings = stderr
+        .lines()
+        .filter(|l| l.starts_with("Warning: pages.not_found:"))
+        .count();
+    assert_eq!((code, files.len(), warnings), (Some(0), 2, 2), "{stderr}");
+    assert!(!stderr.contains("Error:"), "{stderr}");
+    let (code, files, stderr) = run(
+        "s1126_stop",
+        &["-dPDFSTOPONERROR", "-sPageList=2,5", "a.pdf"],
+    );
+    assert_eq!((code, files.len()), (Some(1), 0), "{stderr}");
+    assert!(stderr.contains("Error: pages.not_found:"), "{stderr}");
+    let (code, files, stderr) = run(
+        "s1126_repeat",
+        &["-dNoUserUnit", "-sPageList=2,3-", "b.pdf"],
+    );
+    assert_eq!((code, files.len()), (Some(0), 2), "{stderr}");
+    assert!(files[0] == files[1], "the repeated page differs");
 }

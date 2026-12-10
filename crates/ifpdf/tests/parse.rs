@@ -753,33 +753,108 @@ fn order() {
     assert!(e.text.contains("after the first input"), "{e}");
 }
 
-/// Pages: `PageList` is stronger than `FirstPage`/`LastPage` in any order; `1,1` —
-/// `pages.list`; a number past the end — `pages.not_found`; `LastPage` past the end — clipping.
+/// Pages: `PageList` is stronger than `FirstPage`/`LastPage` in any order; `LastPage` past the
+/// end — clipping. `PageList` is walked as gs 10.08.0 walks it (brief S1-126, D1, D4): a row is
+/// (list, page count) → (pages in walk order, number of listed numbers past the count, the first
+/// of them) or `pages.list`, each from its measure in `docs/tasks/S1-126/measurements.md` (the
+/// number past is gs's count of `page not found` blocks; the first past, named by the D2 line, is
+/// the first walked number outside 1…count by the walk of D1), the rows of part P1, Table E, and
+/// two rows by the rule.
 #[test]
 fn page_selection() {
     for line in ["-sPageList=1 -dFirstPage=3", "-dFirstPage=3 -sPageList=1"] {
         let p = plan_of(&format!("-sDEVICE=nullpage {line} a.pdf")).expect("plan");
         let k = &p.inputs[0].keys;
         assert_eq!(
-            pages::select(k.first, k.last, k.list.as_deref(), 3).unwrap(),
+            pages::select(k.first, k.last, k.list.as_deref(), 3)
+                .unwrap()
+                .pages,
             [1]
         );
     }
-    let sel = |l: &str| pages::page_list(l, 3).map_err(|e| e.code);
-    assert_eq!(sel("1,1"), Err("pages.list"));
-    assert_eq!(sel("3,1"), Err("pages.list"));
-    assert_eq!(sel("5"), Err("pages.not_found"));
-    // Table E of part P1 (`measurements.md`).
-    assert_eq!(sel("2-"), Ok(vec![2, 3]));
-    assert_eq!(sel("even"), Ok(vec![2]));
-    assert_eq!(sel("odd"), Ok(vec![1, 3]));
-    assert_eq!(sel("odd:1-3"), Ok(vec![1, 3]));
-    assert_eq!(sel("2,3"), Ok(vec![2, 3]));
-    assert_eq!(sel("-1"), Err("pages.list"));
-    assert_eq!(sel("0"), Err("pages.list"));
-    assert_eq!(sel("x"), Err("pages.list"));
-    assert_eq!(sel("1-9"), Err("pages.not_found"));
-    assert_eq!(pages::select(Some(2), Some(9), None, 3).unwrap(), [2, 3]);
+    let walked = |l: &str, count: u32| {
+        pages::page_list(l, count)
+            .map(|s| (s.pages, s.past, s.first_past))
+            .map_err(|e| e.code)
+    };
+    // (list, page count, pages, number past, first past).
+    type Row = (&'static str, u32, &'static [u32], u64, Option<u64>);
+    let rows: &[Row] = &[
+        // s1126_pages
+        ("5", 3, &[], 1, Some(5)),
+        ("2,5", 3, &[2], 1, Some(5)),
+        ("1-9", 3, &[1, 2, 3], 6, Some(4)),
+        ("4-6", 3, &[], 3, Some(4)),
+        ("4-", 3, &[3], 1, Some(4)),
+        ("even:2-6", 3, &[2], 2, Some(4)),
+        ("odd:4-9", 3, &[], 3, Some(4)),
+        // s1126_open
+        ("6-", 4, &[4], 2, Some(6)),
+        ("even:6-", 3, &[2], 2, Some(6)),
+        ("odd:6-", 3, &[], 2, Some(6)),
+        ("odd:6-", 4, &[4], 1, Some(6)),
+        ("even:3-", 3, &[3], 0, None),
+        // s1126_parity
+        ("odd:4-9", 4, &[4], 2, Some(6)),
+        ("even:1-4", 4, &[1, 3], 0, None),
+        ("odd:2-3", 4, &[2], 0, None),
+        // s1126_short
+        ("even", 1, &[], 2, Some(2)),
+        ("even:3-", 1, &[1], 1, Some(3)),
+        // s1126_back, s1126_down
+        ("2,3-", 2, &[2, 2], 1, Some(3)),
+        ("3,even:4-", 3, &[3, 2], 1, Some(4)),
+        ("1,5-", 1, &[1, 1], 4, Some(5)),
+        // s1126_order
+        ("even:2-6,7", 4, &[2, 4], 2, Some(6)),
+        // s1126_plus
+        ("1,+3", 3, &[1, 3], 0, None),
+        // Part P1, Table E.
+        ("2-", 3, &[2, 3], 0, None),
+        ("even", 3, &[2], 0, None),
+        ("odd", 3, &[1, 3], 0, None),
+        ("odd:1-3", 3, &[1, 3], 0, None),
+        ("2,3", 3, &[2, 3], 0, None),
+        // By the rule, not measured: gs would print two billion blocks.
+        ("1-2147483647", 3, &[1, 2, 3], 2_147_483_644, Some(4)),
+        ("2147483647-", 3, &[3], 2_147_483_644, Some(2_147_483_647)),
+    ];
+    for &(list, count, pages, past, first) in rows {
+        assert_eq!(
+            walked(list, count),
+            Ok((pages.to_vec(), past, first)),
+            "{list} on {count}"
+        );
+    }
+    for list in [
+        // s1126_pages, s1126_more, s1126_order, s1126_open
+        "5,2",
+        "1,4,3",
+        "3-1",
+        "5-4",
+        "even:6-4",
+        "4-,2",
+        "even:1-4,4",
+        "odd:2-3,3",
+        "odd:1-4,4",
+        // D4: above 2147483647 (s1126_pages, s1126_more).
+        "2147483648",
+        "4294967298",
+        "1-4294967298",
+        // Part P1, Table E.
+        "1,1",
+        "3,1",
+        "-1",
+        "0",
+        "x",
+    ] {
+        assert_eq!(walked(list, 3), Err("pages.list"), "{list}");
+    }
+    assert_eq!(walked("4-,5", 4), Err("pages.list"));
+    assert_eq!(
+        pages::select(Some(2), Some(9), None, 3).unwrap().pages,
+        [2, 3]
+    );
     // A number below 1 (part P1, Table G): `FirstPage` — from the first page, with a
     // warning; `LastPage` — no pages; `LastPage` and `PageList` apply.
     let p = plan_of("-sDEVICE=nullpage -dFirstPage=0 -dLastPage=2 a.pdf").expect("plan");
@@ -792,21 +867,40 @@ fn page_selection() {
     );
     let k = &p.inputs[0].keys;
     assert_eq!(
-        pages::select(k.first, k.last, k.list.as_deref(), 3).unwrap(),
+        pages::select(k.first, k.last, k.list.as_deref(), 3)
+            .unwrap()
+            .pages,
         [1, 2]
     );
-    assert_eq!(pages::select(Some(-1), None, None, 3).unwrap(), [1, 2, 3]);
-    assert_eq!(pages::select(Some(0), None, Some("2"), 3).unwrap(), [2]);
+    assert_eq!(
+        pages::select(Some(-1), None, None, 3).unwrap().pages,
+        [1, 2, 3]
+    );
+    assert_eq!(
+        pages::select(Some(0), None, Some("2"), 3).unwrap().pages,
+        [2]
+    );
     let p = plan_of("-sDEVICE=nullpage -dLastPage=0 a.pdf").expect("plan");
     assert!(p.warnings.iter().all(|w| !w.contains("pages.first")));
     let k = &p.inputs[0].keys;
     assert!(
         pages::select(k.first, k.last, k.list.as_deref(), 3)
             .unwrap()
+            .pages
             .is_empty()
     );
-    assert!(pages::select(Some(3), Some(1), None, 3).unwrap().is_empty());
-    assert!(pages::select(Some(5), None, None, 3).unwrap().is_empty());
+    assert!(
+        pages::select(Some(3), Some(1), None, 3)
+            .unwrap()
+            .pages
+            .is_empty()
+    );
+    assert!(
+        pages::select(Some(5), None, None, 3)
+            .unwrap()
+            .pages
+            .is_empty()
+    );
 }
 
 /// Output: templates (§1; measurement P1, step 0), `-o` = three keys, `-oFILE`, `-o-`.

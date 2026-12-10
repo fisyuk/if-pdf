@@ -635,7 +635,15 @@ pub(super) fn remove_user_units(plan: &Plan, opened: &mut [Opened]) -> Result<()
     for (source, o) in plan.inputs.iter().zip(opened.iter_mut()) {
         let Some(doc) = &mut o.doc else { continue };
         if source.keys.no_user_unit {
-            let pages: Vec<usize> = o.pages.iter().map(|&p| p as usize).collect();
+            // The distinct pages: a page list may draw a page twice (brief S1-126, D1), the edit
+            // takes each page once; the run keeps the repeat.
+            let mut seen = std::collections::BTreeSet::new();
+            let pages: Vec<usize> = o
+                .pages
+                .iter()
+                .filter(|&&p| seen.insert(p))
+                .map(|&p| p as usize)
+                .collect();
             // The edit of a document that is only drawn (S1-102 P2, D3).
             doc.edits_for_drawing();
             doc.remove_user_units(&pages)

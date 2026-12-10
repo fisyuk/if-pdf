@@ -176,8 +176,8 @@ impl Document {
     /// it, every later occurrence takes the stored value, an earlier one takes its own path. A page
     /// outside the run takes its own path; numbers outside `1..=page_count()` are ignored. A page
     /// number named more than once is read with one value for all its places in the run, the one
-    /// its last place gives; Ghostscript is not measured on such a run, and the gs command line
-    /// refuses a page list that is not increasing (`pages.list`). After open the run is all pages
+    /// its last place gives; Ghostscript is not measured on such a run, which the gs command line
+    /// reaches when a `-sPageList` item walks down (`s1126_back`). After open the run is all pages
     /// in order; a view rebuilt after an edit keeps the run. Under the default reading it does
     /// nothing: such a tree is refused at open.
     pub fn set_run(&mut self, pages: &[usize]) {
