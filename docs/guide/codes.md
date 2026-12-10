@@ -400,8 +400,8 @@ These kinds are drawn as Ghostscript draws them:
 - `{` outside an operand (skipped with the operands before it);
 - `Tj`, `TJ`, `'` or `"` at font size 0 or `Tz 0` with a Type 1, TrueType or Type 3 font;
 - a form that calls itself, directly or through other forms (not a soft mask group, an annotation appearance or a pattern);
-- a name the resources do not hold at `cs`, `CS`, `gs`, `scn` or `SCN` in a Pattern space, `sh`, `Do` or `BDC /OC`, the category dictionary present (not `Tf`);
-- a name missing from a form's resources taken from the calling streams (not below a pattern cell, a Type 3 glyph or a soft mask);
+- a name the resources do not hold at `cs`, `CS`, `gs`, `scn` or `SCN` in a Pattern space, `sh`, `Do` or `BDC /OC`, with or without the category dictionary or `/Resources` (absent, null or referring to an object the file does not define), on the page, inherited and in nested streams (not `Tf`);
+- a name missing from a form's resources taken from the calling streams (not below a pattern cell, a Type 3 glyph or a soft mask); for the operators of the item above the search stops at the stream's own dictionary, or a calling form's, whose category entry or entry for the name is null or refers to an object the file does not define;
 - a number in exponent form in content, read as its value;
 - a form XObject whose filter is `/XXXDecode`, `/BCPDecode`, `/TBCPDecode`, `/ReusableStreamDecode`, `/PixelDifferenceDecode` or `/NullEncode` (Ghostscript draws no such form);
 - an annotation `/Rect` of zero width or height;

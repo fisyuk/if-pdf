@@ -15,6 +15,7 @@ use crate::font::{Font, Refusal};
 use crate::image::{DictKeys, DictNote, Image, Masks, Shape, Skip, check_dict};
 use crate::matrix::{Matrix, apply, scale32, translate32};
 use crate::memo::{ENTRY, OcPlace, Owner, Place, limit};
+use crate::ops::search::Dangling;
 use crate::read::{Reads, gs_number, number, resolve};
 use crate::run::{At, Cont, Level, Mark, NewFrame, Run, ScopeData, ScopeKey, quoted};
 use crate::space::{DefaultKey, DefaultValue, Node, device, parse};
@@ -33,6 +34,14 @@ fn bound(level: Level) -> bool {
         level,
         Level::Pattern | Level::Glyph | Level::Mask | Level::Annotation
     )
+}
+
+/// The holder's own `/Resources` is present while the model reads none: null or a reference to an
+/// undefined object (brief S1-117, D2; [`crate::run::Frame::void`]).
+fn void(holder: &Value) -> bool {
+    holder
+        .dict()
+        .is_some_and(|dict| dict.get(b"Resources").is_some())
 }
 
 /// A frame below which the lookup is class G (decision 2026-11-28; in gs, the errors section): a
@@ -197,6 +206,7 @@ pub(crate) struct Ready<'d> {
     ctm: Matrix,
     context: usize,
     inherited: Option<bool>,
+    void: bool,
     content: Arc<Content>,
     mode: crate::run::Mode,
     /// The start of a cell (brief S1-73 P1, T2) with the matrix `ctm`, without the `BBox` clip and
@@ -876,15 +886,12 @@ impl<'i, 'd> Run<'i, 'd> {
 
     /// K4 (DECISIONS 2026-12-09, "gs repairs, general rule"; measure `s1102_kinds`, `undef_*`): a
     /// name the resources do not hold at `cs`/`CS`, `gs`, `scn`/`SCN` in a Pattern space, `sh`,
-    /// `Do` and `BDC /OC`: gs skips the operator (the `/OC` content is visible). Drawn when the
-    /// resources of the top frame hold the dictionary of `category`, the measured shape; with
-    /// `/Resources` or that dictionary absent the kind is not measured and stays a refusal.
-    fn missing(&mut self, category: Category, text: String, at: usize) -> Result<(), Error> {
-        if self.holds_category(category)? {
-            self.drawn_repair(text, at);
-        } else {
-            self.repair(text, at);
-        }
+    /// `Do` and `BDC /OC`: gs skips the operator (the `/OC` content is visible). Drawn with or
+    /// without the dictionary of the category or `/Resources` (absent, null or referring to an
+    /// object the file does not define), on the page, inherited and in nested streams (brief
+    /// S1-117, D1; measure `s1117_names`), so the category no longer narrows it.
+    fn missing(&mut self, _category: Category, text: String, at: usize) -> Result<(), Error> {
+        self.drawn_repair(text, at);
         Ok(())
     }
 
@@ -1599,11 +1606,12 @@ impl<'i, 'd> Run<'i, 'd> {
     fn space_named(
         &mut self,
         name: &Name,
+        dangling: Dangling,
     ) -> Result<Option<Result<Arc<ColorSpace>, Refusal>>, Error> {
         if let Some(space) = device(name.as_bytes(), false) {
             return Ok(Some(Ok(Arc::new(space))));
         }
-        let Some((value, place, _)) = self.resolve(Category::ColorSpace, name)? else {
+        let Some((value, place, _)) = self.resolve(Category::ColorSpace, name, dangling)? else {
             return Ok(None);
         };
         self.space_at(place, value).map(Some)
@@ -1652,8 +1660,11 @@ impl<'i, 'd> Run<'i, 'd> {
         &mut self,
         category: Category,
         name: &Name,
+        dangling: Dangling,
     ) -> Result<Option<Value>, Error> {
-        Ok(self.resolve(category, name)?.map(|(value, _, _)| value))
+        Ok(self
+            .resolve(category, name, dangling)?
+            .map(|(value, _, _)| value))
     }
 
     /// A lookup step beyond the resources of the top frame is an operator (diff review of S1-12,
@@ -1675,7 +1686,8 @@ impl<'i, 'd> Run<'i, 'd> {
     /// An ExtGState by resource name.
     /// `None`: the resources do not hold the name.
     fn ext_named(&mut self, name: &Name) -> Result<Option<Result<Arc<ExtG>, Refusal>>, Error> {
-        let Some((value, place, _)) = self.resolve(Category::ExtGState, name)? else {
+        let Some((value, place, _)) = self.resolve(Category::ExtGState, name, Dangling::Stops)?
+        else {
             return Ok(None);
         };
         if let Some(found) = self.cache.extgs.get(&place) {
@@ -1700,7 +1712,7 @@ impl<'i, 'd> Run<'i, 'd> {
             .first()
             .map(name_of)
             .unwrap_or_else(|| Name::new(Vec::new()));
-        let space = match self.space_named(&resource)? {
+        let space = match self.space_named(&resource, Dangling::Stops)? {
             Some(Ok(space)) => space,
             Some(Err(refusal)) => {
                 self.repair(format!("{}: {refusal}", quoted(name)), at.from);
@@ -1968,7 +1980,8 @@ impl<'i, 'd> Run<'i, 'd> {
         &mut self,
         name: &Name,
     ) -> Result<Option<Result<Arc<PatternInfo>, Refusal>>, Error> {
-        let Some((value, place, _)) = self.resolve(Category::Pattern, name)? else {
+        let Some((value, place, _)) = self.resolve(Category::Pattern, name, Dangling::Stops)?
+        else {
             return Ok(None);
         };
         if let Some(found) = self.cache.patterns.get(&place) {
@@ -2103,7 +2116,8 @@ impl<'i, 'd> Run<'i, 'd> {
         &mut self,
         name: &Name,
     ) -> Result<Option<Result<Arc<ShadingInfo>, Refusal>>, Error> {
-        let Some((value, place, _)) = self.resolve(Category::Shading, name)? else {
+        let Some((value, place, _)) = self.resolve(Category::Shading, name, Dangling::Stops)?
+        else {
             return Ok(None);
         };
         if let Some(found) = self.cache.shadings.get(&place) {
@@ -2568,7 +2582,10 @@ impl<'i, 'd> Run<'i, 'd> {
                             ext.mask = Some(None)
                         }
                         Some(Object::Name(name)) => {
-                            if self.resolve(Category::ExtGState, name)?.is_none() {
+                            if self
+                                .resolve(Category::ExtGState, name, Dangling::Passes)?
+                                .is_none()
+                            {
                                 break 'key Some(format!(
                                     "/SMask /{}: no such resource (gs does not find a resource by name)",
                                     quoted(name.as_bytes())
@@ -3179,7 +3196,7 @@ impl<'i, 'd> Run<'i, 'd> {
         {
             self.memo.feature(Feature::SoftMaskCie);
         }
-        let (context, inherited) = self.bound_resources(Owner::Object(id), &group)?;
+        let (context, inherited, void) = self.bound_resources(Owner::Object(id), &group)?;
         let bytes = self.memo.decode(&group)?;
         // A mask set in a Type 3 glyph procedure is `R10+` for the render (gs draws it not with the
         // taken colour, measurement of the step 6 diff review, S1): here it is as outside a glyph.
@@ -3228,6 +3245,7 @@ impl<'i, 'd> Run<'i, 'd> {
             content: Arc::new(Content::single(bytes, StreamRef::Object(id))),
             context,
             inherited,
+            void,
             state,
             mode,
             object: Some(id),
@@ -3236,37 +3254,43 @@ impl<'i, 'd> Run<'i, 'd> {
         Ok(())
     }
 
-    /// The own `/Resources` of a cell, a Type 3 glyph or a mask group; none gives the page
-    /// resources, as in gs (S1-22, fix 2; an annotation appearance is the same).
+    /// The own `/Resources` of a cell, a Type 3 glyph, a mask group or an annotation appearance;
+    /// none gives the page resources, as in gs (S1-22, fix 2). The flag: the own `/Resources` is
+    /// null or refers to an undefined object (brief S1-117, D2): the context is the page's too, and
+    /// the search ends after the own step ([`crate::run::Frame::void`]).
     pub(crate) fn bound_resources(
         &mut self,
         owner: Owner,
         holder: &Value,
-    ) -> Result<(usize, Option<bool>), Error> {
+    ) -> Result<(usize, Option<bool>, bool), Error> {
         match self.memo.resources_of(owner, holder)? {
-            Some(context) => Ok((context, None)),
-            None => Ok((self.page_context, Some(true))),
+            Some(context) => Ok((context, None, false)),
+            None => Ok((self.page_context, Some(true), void(holder))),
         }
     }
 
     /// The own `/Resources` of a form; none gives the page resources, from wherever it is called
     /// (ISO 32000-2 §7.8.3; decision 2026-12-05, part Ts6 of S1-50). With the gs rule
     /// ([`crate::Interpreter::set_form_resources_gs`]) it is the gs context of the calling frame
-    /// (S1-22 measurement; decision 2026-11-28).
+    /// (S1-22 measurement; decision 2026-11-28). A form whose own `/Resources` is null or refers to
+    /// an undefined object takes the page context under both rules, with the flag (brief S1-117,
+    /// D2): by the standard the entry is omitted (§7.3.9, §7.3.10); with the gs rule its search
+    /// takes no step at all ([`crate::run::Frame::void`]).
     pub(crate) fn resources_for(
         &mut self,
         owner: Owner,
         holder: &Value,
-    ) -> Result<(usize, Option<bool>), Error> {
+    ) -> Result<(usize, Option<bool>, bool), Error> {
         match self.memo.resources_of(owner, holder)? {
-            Some(context) => Ok((context, None)),
+            Some(context) => Ok((context, None, false)),
+            None if void(holder) => Ok((self.page_context, Some(true), true)),
             None => {
                 let context = if self.it.form_resources_gs {
                     self.caller_gs_context()
                 } else {
                     self.page_context
                 };
-                Ok((context, Some(context == self.page_context)))
+                Ok((context, Some(context == self.page_context), false))
             }
         }
     }
@@ -3360,7 +3384,7 @@ impl<'i, 'd> Run<'i, 'd> {
             .first()
             .map(name_of)
             .unwrap_or_else(|| Name::new(Vec::new()));
-        let Some(value) = self.lookup(Category::XObject, &resource)? else {
+        let Some(value) = self.lookup(Category::XObject, &resource, Dangling::Stops)? else {
             let text = format!("Do: {}", not_found(Category::XObject, &resource));
             return self.missing(Category::XObject, text, at.from);
         };
@@ -3499,7 +3523,7 @@ impl<'i, 'd> Run<'i, 'd> {
                 self.memo.feature(Feature::GroupSubtype);
             }
         }
-        let (context, inherited) = self.resources_for(Owner::Object(id), &value)?;
+        let (context, inherited, void) = self.resources_for(Owner::Object(id), &value)?;
         let bytes = match self.memo.decode(&value) {
             Ok(bytes) => bytes,
             Err(error) => {
@@ -3559,6 +3583,7 @@ impl<'i, 'd> Run<'i, 'd> {
             content: Arc::new(Content::single(bytes, StreamRef::Object(id))),
             context,
             inherited,
+            void,
             state,
             mode,
             object: Some(id),
@@ -4145,7 +4170,7 @@ impl<'i, 'd> Run<'i, 'd> {
                             at.from,
                         ),
                         Object::Name(resource) => {
-                            match self.resolve(Category::Properties, resource)? {
+                            match self.resolve(Category::Properties, resource, Dangling::Stops)? {
                                 None => self.missing(
                                     Category::Properties,
                                     format!(
@@ -4362,6 +4387,7 @@ pub(crate) fn cells<'d>(run: &mut Run<'_, 'd>, mut cells: Vec<Cell<'d>>) -> Resu
         content: Arc::clone(&ready.content),
         context: ready.context,
         inherited: ready.inherited,
+        void: ready.void,
         state,
         mode: ready.mode,
         object: Some(ready.id),
@@ -4511,7 +4537,7 @@ fn ready_cell<'d>(run: &mut Run<'_, 'd>, cell: &Cell<'d>) -> Result<Option<Ready
         _ => 1,
     };
     let ctm = Matrix::read(matrix, matrix_gs).then(&pattern.base);
-    let (context, inherited) = run.bound_resources(Owner::Object(id), &value)?;
+    let (context, inherited, void) = run.bound_resources(Owner::Object(id), &value)?;
     let bytes = run.memo.decode(&value)?;
     let Some(frame) = run.frame() else {
         return Ok(None);
@@ -4572,6 +4598,7 @@ fn ready_cell<'d>(run: &mut Run<'_, 'd>, cell: &Cell<'d>) -> Result<Option<Ready
         ctm,
         context,
         inherited,
+        void,
         content: Arc::new(Content::single(bytes, StreamRef::Object(id))),
         mode,
         start,
@@ -4972,10 +4999,7 @@ pub(crate) fn annotation(
     // The appearance is executed as a form: `/Matrix` by the `cm` rule, the `BBox` clip, the group
     // (`research/29` §1.5 item 5); the state is the initial page state (§1.1).
     let ctm = Matrix::read(matrix, matrix_gs).then(&placed);
-    let (context, inherited) = match run.memo.resources_of(Owner::Object(id), &appearance)? {
-        Some(context) => (context, None),
-        None => (run.page_context, Some(true)),
-    };
+    let (context, inherited, void) = run.bound_resources(Owner::Object(id), &appearance)?;
     let mut group = run.form_group(id, &appearance)?;
     if let Some(group) = &mut group {
         run.group_select(group, false, 0)?;
@@ -5016,6 +5040,7 @@ pub(crate) fn annotation(
         content: Arc::new(Content::single(Arc::from(&b""[..]), StreamRef::Object(id))),
         context,
         inherited,
+        void,
         state: GState::new(placed),
         mode,
         object: Some(id),
@@ -5036,6 +5061,7 @@ pub(crate) fn annotation(
         content: Arc::new(Content::single(bytes, StreamRef::Object(id))),
         context,
         inherited,
+        void,
         state,
         mode,
         object: Some(id),
@@ -5279,6 +5305,7 @@ fn border_run(
         )),
         context: run.page_context,
         inherited: None,
+        void: false,
         state: GState::new(start),
         mode,
         object: Some(place),
@@ -6067,7 +6094,7 @@ impl Run<'_, '_> {
         name: &Name,
     ) -> Result<Result<Arc<ColorSpace>, Refusal>, Error> {
         Ok(self
-            .space_named(name)?
+            .space_named(name, Dangling::Passes)?
             .unwrap_or_else(|| Err(not_found(Category::ColorSpace, name))))
     }
 }

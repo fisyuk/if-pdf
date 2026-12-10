@@ -260,7 +260,9 @@ type Sub<'d> = Option<(ResourceCategory<'d>, Option<ObjId>)>;
 /// The resource context of a stream.
 pub(crate) struct Context<'d> {
     pub(crate) resources: Resources<'d>,
-    categories: BTreeMap<Category, Sub<'d>>,
+    /// The category subdictionary and the flag 'the key is present while the model reads no
+    /// subdictionary': null or a reference to an undefined object (brief S1-117, D3).
+    categories: BTreeMap<Category, (Sub<'d>, bool)>,
     /// Only the found names: a miss is not remembered (diff review of S1-12, item 7).
     lookups: BTreeMap<(Category, Name), (Value, Place)>,
 }
@@ -587,16 +589,73 @@ impl<'d> Memo<'d> {
 
     /// A subdictionary of a context category and its number, if it is indirect.
     fn category(&mut self, context: usize, category: Category) -> Result<Sub<'d>, Error> {
-        let Some(found) = self.contexts.get(context) else {
-            return Ok(None);
+        Ok(self.category_entry(context, category)?.0)
+    }
+
+    /// Whether the resource dictionary of the context defines no `name` of `category` through a
+    /// dangling entry (brief S1-117, D3), after a lookup miss: the category entry present and null
+    /// or a reference to an undefined object (the flag held with the subdictionary), or the entry
+    /// for the name present in the subdictionary (a raw get; on a miss the model read it as null
+    /// or undefined). A truly absent entry is `false`. The item is not remembered: a miss is not.
+    pub(crate) fn dangling(
+        &mut self,
+        context: usize,
+        category: Category,
+        name: &Name,
+    ) -> Result<bool, Error> {
+        // The entry is read by reference where the lookup before has cached it: this runs at every
+        // miss of a search step (K3 of brief S1-117).
+        let cached = self
+            .contexts
+            .get(context)
+            .and_then(|found| found.categories.get(&category))
+            .map(|(sub, dangling)| (sub.as_ref().map(|(_, reference)| *reference), *dangling));
+        let (sub, dangling) = match cached {
+            Some(cached) => cached,
+            None => {
+                let (sub, dangling) = self.category_entry(context, category)?;
+                (sub.map(|(_, reference)| reference), dangling)
+            }
         };
-        if let Some(sub) = found.categories.get(&category) {
-            return Ok(sub.clone());
+        if dangling {
+            return Ok(true);
+        }
+        let Some(reference) = sub else {
+            return Ok(false);
+        };
+        let held = match reference {
+            Some(id) => self.doc.value(id)?.is_some_and(|sub| {
+                sub.dict()
+                    .is_some_and(|dict| dict.get(name.as_bytes()).is_some())
+            }),
+            None => self.contexts.get(context).is_some_and(|found| {
+                match found.resources.dict().get(category_key(category)) {
+                    Some(Object::Dict(dict)) => dict.get(name.as_bytes()).is_some(),
+                    _ => false,
+                }
+            }),
+        };
+        Ok(held)
+    }
+
+    /// [`Memo::category`] with the dangling flag of the category entry, read once per context and
+    /// category.
+    fn category_entry(
+        &mut self,
+        context: usize,
+        category: Category,
+    ) -> Result<(Sub<'d>, bool), Error> {
+        let Some(found) = self.contexts.get(context) else {
+            return Ok((None, false));
+        };
+        if let Some(entry) = found.categories.get(&category) {
+            return Ok(entry.clone());
         }
         let resources = found.resources.clone();
         // The holder of a subdictionary: an object by reference or the holder of the resource
         // dictionary.
         let key = category_key(category);
+        let present = resources.dict().get(key).is_some();
         let reference = match resources.dict().get(key) {
             Some(Object::Ref(id)) => {
                 self.touch(*id)?;
@@ -610,11 +669,12 @@ impl<'d> Memo<'d> {
         };
         let read = resources.category(category)?;
         let sub = self.absorb(read).map(|sub| (sub, reference));
+        let entry = (sub.clone(), present && sub.is_none());
         self.retain(2 * ENTRY, resources.holder())?;
         if let Some(found) = self.contexts.get_mut(context) {
-            found.categories.insert(category, sub.clone());
+            found.categories.insert(category, entry.clone());
         }
-        Ok(sub)
+        Ok(entry)
     }
 
     /// The place of the direct entry `name` of the subdictionary `reference` (or of a direct

@@ -8,17 +8,46 @@
 
 use std::collections::BTreeSet;
 
-use ifpdf_model::{Category, Error, ErrorKind, Name, Value};
+use ifpdf_model::{Category, Error, ErrorKind, Name, Value, Warning};
 
 use super::{Found, bound, cuts};
 use crate::events::Lookup;
 use crate::memo::Place;
-use crate::run::{Run, quoted};
+use crate::run::{Frame, Level, Run, quoted};
 
 /// The mark of the two K15 notes (brief S1-102, D3): a name taken from the resources of the calling
 /// stream, drawn as gs draws it; [`crate::caller_resources`] keys on it.
 pub(crate) const CALLER: &str =
     "it warns that the stream inherited a resource; DECISIONS 2026-12-09";
+
+/// The D2 notes of brief S1-117 (`pdf.by_standard`, once per page and text): a name found through
+/// the page reading of a nested stream whose own `/Resources` is null or refers to an undefined
+/// object. First a form XObject's, an annotation appearance and a soft mask group included; then a
+/// Type 3 font's.
+pub(crate) const VOID_BY_STANDARD: [&str; 2] = [
+    "by the standard (ISO 32000-2 §7.3.9, §7.3.10: a /Resources entry that is null or refers to an undefined object is omitted; §7.8.3: a form XObject without /Resources, an annotation appearance or a soft mask group included, takes the page resources), gs differs: it takes no resources there and skips the operator naming one",
+    "by the standard (ISO 32000-2 §7.3.9, §7.3.10: a /Resources entry that is null or refers to an undefined object is omitted; §7.8.3, §9.6.4: a Type 3 font without /Resources takes the page resources), gs differs: it takes no resources there and skips the operator naming one",
+];
+
+/// Whether a name search stops at a dangling entry (brief S1-117, D3): at the own resource
+/// dictionary of the stream and at a calling form XObject's, a category entry or an entry for the
+/// name that is null or refers to an undefined object defines no such name (ISO 32000-2 §7.3.9,
+/// §7.3.10), and the search ends there (measure `s1117_names`: gs skips the operator). Only the
+/// lookups whose miss is K4 (`Run::missing`) stop; `Tf`, the `/SMask` name of an ExtGState and the
+/// `/CS` of an inline image pass, as before.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Dangling {
+    Stops,
+    Passes,
+}
+
+/// Whether `context`, searched for `frame`, is a resource dictionary of its own for the D3 stop
+/// ([`Dangling`]): not the page dictionary that the frame takes because its own `/Resources` is
+/// omitted (ISO 32000-2 §7.8.3), whose reading stays as before (brief S1-117, D3 and
+/// Prohibitions). A gs context of a calling form (the Ts6 split frame) is that form's own.
+fn own_dictionary(frame: &Frame<'_>, context: usize) -> bool {
+    frame.inherited != Some(true) || context != frame.context
+}
 
 /// The right to access the resource memory ([`crate::memo::Memo::lookup`]): built only here, and a
 /// search that bypasses the event cannot be assembled.
@@ -51,9 +80,10 @@ impl Run<'_, '_> {
         &mut self,
         category: Category,
         name: &Name,
+        dangling: Dangling,
     ) -> Result<Option<(Value, Place, usize)>, Error> {
-        self.form_resources_probe(category, name)?;
-        let (found, frame) = self.search(category, name)?;
+        self.form_resources_probe(category, name, dangling)?;
+        let (found, frame) = self.search(category, name, dangling)?;
         let resources = found
             .as_ref()
             .and_then(|(_, _, context)| self.memo.contexts.get(*context))
@@ -68,19 +98,6 @@ impl Run<'_, '_> {
         Ok(found)
     }
 
-    /// Whether the resources of the top frame hold the dictionary of `category` (the K4 narrowing,
-    /// `missing` in `ops.rs`): no frame, empty resources or no such key is `false`. The
-    /// lookup before it has read the dictionary already, so its warnings are not repeated.
-    pub(crate) fn holds_category(&mut self, category: Category) -> Result<bool, Error> {
-        let Some(context) = self.frame().map(|frame| frame.context) else {
-            return Ok(false);
-        };
-        let Some(resources) = self.memo.resources(context).cloned() else {
-            return Ok(false);
-        };
-        Ok(resources.category(category)?.value.is_some())
-    }
-
     /// The Ts6 count (part Ts6 of S1-50): if the stack has a frame whose gs context is not its own
     /// context (a form without its own `/Resources` called not from a page), the result of the gs
     /// chain (the search [`Run::search`] by the gs contexts of the frames, as with the gs rule) is
@@ -91,15 +108,20 @@ impl Run<'_, '_> {
     /// the search. Without the event [`crate::Sink::lookup`] and notes; the steps along the callers
     /// go into the operator count, as in the search; a probe that went to the callers sets the
     /// 'took from the callers' feature on the frame. With the gs rule, none.
-    fn form_resources_probe(&mut self, category: Category, name: &Name) -> Result<(), Error> {
+    fn form_resources_probe(
+        &mut self,
+        category: Category,
+        name: &Name,
+        dangling: Dangling,
+    ) -> Result<(), Error> {
         if self.it.form_resources_gs || self.gs_split == 0 {
             return Ok(());
         }
-        let by_gs = match self.probe_chain(true, category, name) {
+        let by_gs = match self.probe_chain(true, category, name, dangling) {
             Err(error) if error.kind != ErrorKind::Limit => None,
             by_gs => Some(by_gs?),
         };
-        let by_standard = self.probe_chain(false, category, name)?;
+        let by_standard = self.probe_chain(false, category, name, dangling)?;
         if by_gs != Some(by_standard) {
             self.form_resources_differs += 1;
         }
@@ -107,20 +129,28 @@ impl Run<'_, '_> {
     }
 
     /// The Ts6 probe chain: the steps of [`Run::search`] by the gs contexts of the frames (`gs`) or
-    /// by their contexts: the find place.
+    /// by their contexts: the find place. Both chains stop at a dangling entry as the search does.
     fn probe_chain(
         &mut self,
         gs: bool,
         category: Category,
         name: &Name,
+        dangling: Dangling,
     ) -> Result<Option<Place>, Error> {
         let Some(frame) = self.frame() else {
             return Ok(None);
         };
         let first = if gs { frame.gs_context } else { frame.context };
         let level = frame.level;
-        if let Some((_, place)) = self.memo.lookup(Probe(()), first, category, name)? {
+        let own = own_dictionary(frame, first);
+        let void = self.void_step();
+        if void != Some(false)
+            && let Some((_, place)) = self.memo.lookup(Probe(()), first, category, name)?
+        {
             return Ok(Some(place));
+        }
+        if void.is_some() || (own && self.stops(dangling, first, category, name)?) {
+            return Ok(None);
         }
         let mut seen = BTreeSet::from([first]);
         if bound(level)
@@ -134,13 +164,64 @@ impl Run<'_, '_> {
             frame.borrowed = true;
         }
         Ok(self
-            .callers(gs, &mut seen, category, name)?
+            .callers(gs, &mut seen, category, name, dangling)?
             .map(|((_, place, _), _, _)| place))
+    }
+
+    /// The D2 stop (brief S1-117) of the top frame, whose own `/Resources` is null or refers to an
+    /// undefined object ([`crate::run::Frame::void`]): `None` for any other frame; `Some(own)`: the
+    /// search ends after its own step, at the page's dictionary, which a form under the gs rule
+    /// and a pattern cell do not take (`own` false).
+    fn void_step(&self) -> Option<bool> {
+        let frame = self.frame()?;
+        let own = match frame.level {
+            Level::Pattern => false,
+            Level::Form => !self.it.form_resources_gs,
+            _ => true,
+        };
+        frame.void.then_some(own)
+    }
+
+    /// The D2 note (brief S1-117, [`VOID_BY_STANDARD`]) at a find through the page reading of a
+    /// frame of `level`: once per page and text, without a place.
+    fn void_note(&mut self, level: Level) {
+        let index = usize::from(level == Level::Glyph);
+        let (Some(said), Some(text)) = (self.void_said.get_mut(index), VOID_BY_STANDARD.get(index))
+        else {
+            return;
+        };
+        if std::mem::replace(said, true) {
+            return;
+        }
+        let object = self.page.id();
+        self.memo.notes.push(Warning {
+            code: crate::BY_STANDARD,
+            text: (*text).into(),
+            object,
+            offset: None,
+        });
+    }
+
+    /// The D3 stop (brief S1-117): a lookup that stops at a dangling entry missed `name` in the
+    /// context, and its dictionary holds a dangling entry for it.
+    fn stops(
+        &mut self,
+        dangling: Dangling,
+        context: usize,
+        category: Category,
+        name: &Name,
+    ) -> Result<bool, Error> {
+        Ok(dangling == Dangling::Stops && self.memo.dangling(context, category, name)?)
     }
 
     /// The search [`Run::resolve`]: the found value and the frame number of the find (the page step
     /// and 'not found' are 0).
-    fn search(&mut self, category: Category, name: &Name) -> Result<(Option<Found>, usize), Error> {
+    fn search(
+        &mut self,
+        category: Category,
+        name: &Name,
+        dangling: Dangling,
+    ) -> Result<(Option<Found>, usize), Error> {
         let top = self.frames.len().saturating_sub(1);
         let Some(frame) = self.frame() else {
             return Ok((None, 0));
@@ -149,8 +230,13 @@ impl Run<'_, '_> {
         let inherited = frame.inherited;
         let level = frame.level;
         let at = frame.current;
-        if let Some((found, place)) = self.memo.lookup(Probe(()), context, category, name)? {
+        let own = own_dictionary(frame, context);
+        let void = self.void_step();
+        if void != Some(false)
+            && let Some((found, place)) = self.memo.lookup(Probe(()), context, category, name)?
+        {
             match inherited {
+                _ if void.is_some() => self.void_note(level),
                 Some(true) => self.content(
                     "stream without /Resources takes the page resources (§7.8.3, class A)",
                     at,
@@ -164,6 +250,9 @@ impl Run<'_, '_> {
                 None => {}
             }
             return Ok((Some((found, place, context)), top));
+        }
+        if void.is_some() || (own && self.stops(dangling, context, category, name)?) {
+            return Ok((None, 0));
         }
         let missing = || {
             format!(
@@ -190,7 +279,8 @@ impl Run<'_, '_> {
         {
             frame.borrowed = true;
         }
-        let Some((found, cut, index)) = self.callers(false, &mut seen, category, name)? else {
+        let Some((found, cut, index)) = self.callers(false, &mut seen, category, name, dangling)?
+        else {
             return Ok((None, 0));
         };
         if cut {
@@ -218,29 +308,36 @@ impl Run<'_, '_> {
     /// the flag 'among the frames from the top one inclusive to the find place, not including it,
     /// there is a frame of a cell, a glyph or a mask group', and the frame number of the find (the
     /// page step is 0). `gs` is by the gs contexts of the frames (the gs chain of the Ts6 probe),
-    /// otherwise by their contexts.
+    /// otherwise by their contexts. A lookup that stops at a dangling entry ends at a calling form
+    /// (or the page frame) whose own dictionary holds one ([`own_dictionary`]); a calling cell,
+    /// glyph, mask or appearance is passed as before (brief S1-117, D3: not measured).
     fn callers(
         &mut self,
         gs: bool,
         seen: &mut BTreeSet<usize>,
         category: Category,
         name: &Name,
+        dangling: Dangling,
     ) -> Result<Option<(Found, bool, usize)>, Error> {
         let top = self.frames.len().saturating_sub(1);
         let mut cut = self.frame().is_some_and(|frame| cuts(frame.level));
         for index in (0..top).rev() {
             self.walk()?;
-            let Some((context, level)) = self.frames.get(index).map(|frame| {
+            let Some((context, level, own)) = self.frames.get(index).map(|frame| {
                 let context = if gs { frame.gs_context } else { frame.context };
-                (context, frame.level)
+                (context, frame.level, own_dictionary(frame, context))
             }) else {
                 continue;
             };
-            if seen.insert(context)
-                && let Some((found, place)) =
+            if seen.insert(context) {
+                if let Some((found, place)) =
                     self.memo.lookup(Probe(()), context, category, name)?
-            {
-                return Ok(Some(((found, place, context), cut, index)));
+                {
+                    return Ok(Some(((found, place, context), cut, index)));
+                }
+                if !bound(level) && own && self.stops(dangling, context, category, name)? {
+                    return Ok(None);
+                }
             }
             if bound(level)
                 && let Some(found) = self.page_step(seen, category, name)?

@@ -268,7 +268,9 @@ pub struct Outcome {
     /// dictionary, ISO 32000-2 §7.8.3; decision 2026-12-05) something other is found than by the gs
     /// rule (the dictionary of the calling stream, measurement S1-22): the objects differ, only one
     /// search missed, or the search by the gs rule ends with a read error (part Ts6 of S1-50; diff
-    /// review of Ts6). With the gs rule ([`Interpreter::set_form_resources_gs`]) it is 0.
+    /// review of Ts6). With the gs rule ([`Interpreter::set_form_resources_gs`]) it is 0. A form
+    /// whose `/Resources` is null or refers to an undefined object is not counted: its difference
+    /// is its own `pdf.by_standard` (brief S1-117, D2).
     pub form_resources_differs: u64,
     /// The replaced `/DefaultGray` and `/DefaultCMYK` with a profile (ICCBased, CalGray): the key
     /// and the default space, once per space, in order of the first replacement (brief S1-49, part
@@ -354,7 +356,8 @@ impl<'d> Interpreter<'d> {
     /// reference (the test stand, tests; part Ts6 of S1-50): the form takes the dictionary of the
     /// calling stream (as gs, measurement S1-22), a find at a caller with resources is a drawn
     /// `pdf.gs_repair` ([`caller_resources`]); the count [`Outcome::form_resources_differs`] is 0.
-    /// By default the
+    /// A form whose `/Resources` is null or refers to an undefined object takes no resources under
+    /// this rule, not the caller's: its names are undefined (brief S1-117, D2). By default the
     /// standard applies: the page dictionary (ISO 32000-2 §7.8.3).
     #[doc(hidden)]
     pub fn set_form_resources_gs(&mut self, on: bool) {

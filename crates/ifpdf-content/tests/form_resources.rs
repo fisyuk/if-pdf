@@ -306,9 +306,9 @@ fn own_resources_above_a_bare_form_are_probed() {
 }
 
 /// Diff review of Ts6, item 2: the `/CS0` of F1 is a reference to a missing object, F2 without
-/// `/Resources` paints with `/CS0`. The model reads such a resource as absent (S1-95 P2, B3), so
-/// the gs chain finds the page's `/CS0` past F1, as the standard does: PageSpot, count 0; with the
-/// gs rule the run reads the page too.
+/// `/Resources` paints with `/CS0`. The gs chain stops at F1's dangling `/CS0` (brief S1-117, D3)
+/// where the standard finds the page's: PageSpot, count 1; with the gs rule the run reads no
+/// `/CS0` (the K4 note) and no error either.
 #[test]
 fn broken_caller_dictionary_is_a_count_not_an_error() {
     let page = Page::new(
@@ -331,19 +331,24 @@ fn broken_caller_dictionary_is_a_count_not_an_error() {
     let (run, _) = both(&page, false);
     assert_eq!(spots(&run), ["PageSpot"], "colourants by the standard");
     assert_eq!(
-        run.form_resources_differs, 0,
+        run.form_resources_differs, 1,
         "the Ts6 count by the standard"
     );
-    let bytes = page.bytes();
-    let doc = open(&bytes);
-    let mut interpreter = Interpreter::new(&doc, Options::default())
-        .expect("interpreter")
-        .value;
-    interpreter.set_form_resources_gs(true);
-    let page = doc.page(1).expect("page 1").expect("the page is readable");
-    interpreter
-        .run(&page, &mut ifpdf_content::NoSink)
-        .expect("with the gs rule: F1's /CS0 is absent, the page's is found");
+    let (run, _) = both(&page, true);
+    assert!(
+        spots(&run).is_empty(),
+        "with the gs rule: {:?}",
+        spots(&run)
+    );
+    assert!(
+        has(
+            &run,
+            "pdf.gs_repair",
+            "cs: resource /ColorSpace /CS0 not found"
+        ),
+        "with the gs rule: {:?}",
+        run.repairs
+    );
 }
 
 /// Repeat skipping: F2 from F1 and from F1′ with different `/CS0`: the count and the `inks`
@@ -676,4 +681,300 @@ fn default_space_follows_the_page_and_gs_mode() {
         sink.seen
     );
     assert_eq!(outcome.default_gs_differs, 0, "gs mode");
+}
+
+// ---- S1-117 P1: null and missing resource entries ----
+
+/// The K4 note of `/N0 Do` when the search ends without a find (brief S1-117, D1).
+const N0_K4: (&str, &str) = ("pdf.gs_repair", "Do: resource /XObject /N0 not found");
+
+/// `/N0`, a form painting with the page's `PageSpot`: its colourant tells whether `/N0` was found.
+fn n0() -> Vec<u8> {
+    form(
+        FILL,
+        Some(format!("<</ColorSpace <</CS0 {}>>>>", space("PageSpot")).as_bytes()),
+        b"",
+    )
+}
+
+/// The colourants and whether the K4 note of `/N0` is given, under both rules; the Ts6 count is
+/// 0 under both.
+fn n0_outcome(page: &Page) -> [(Vec<String>, bool); 2] {
+    [false, true].map(|gs_rule| {
+        let (run, _) = both(page, gs_rule);
+        assert_eq!(
+            run.form_resources_differs, 0,
+            "the Ts6 count, gs rule {gs_rule}"
+        );
+        (spots(&run), has(&run, N0_K4.0, N0_K4.1))
+    })
+}
+
+/// T3 (brief S1-117, D3; measure `s1117_names`, `form_cat_n`, `form_item_m`, `form2_item_mid`):
+/// the page holds `/N0`, and the search for it stops at a dangling entry: (a) the form's own
+/// `/XObject null`, (b) its own `/N0 99 0 R`, (c) `/N0 99 0 R` of the calling form, the called form
+/// with `<< >>`. Not found under both rules, the K4 note. The twin of (a) with `<< >>` finds the
+/// page's `/N0` (`FOUND_BELOW`). (d) `Tf` passes a dangling `/Font null` as before. (e) The page
+/// holds `/N0 99 0 R` and a form without `/Resources` is called from a form holding `/N0`: found
+/// there as before, the K15 notes, a Ts6 count of 0. Catches the search passing a dangling entry,
+/// or stopping at an absent one, at each place the stop is checked; the stop applied to every
+/// lookup of the shared search ((d)); and the stop at the page dictionary that a stream without
+/// `/Resources` takes ((e), diff review S1-117 P1).
+#[test]
+fn dangling_entry_stops_the_search() {
+    let page = |f1: &[u8], body: &[u8], f2: Option<&[u8]>| {
+        let mut page = Page::new(b"/F1 Do", b"<</XObject <</F1 10 0 R /N0 20 0 R>>>>")
+            .obj(10, &form(body, Some(f1), b""))
+            .obj(20, &n0());
+        if let Some(f2) = f2 {
+            page = page.obj(11, &form(b"/N0 Do", Some(f2), b""));
+        }
+        page
+    };
+    let not_found = [(Vec::new(), true), (Vec::new(), true)];
+    for (what, case) in [
+        (
+            "(a) /XObject null",
+            page(b"<</XObject null>>", b"/N0 Do", None),
+        ),
+        (
+            "(b) /N0 99 0 R",
+            page(b"<</XObject <</N0 99 0 R>>>>", b"/N0 Do", None),
+        ),
+        (
+            "(c) the caller's /N0 99 0 R",
+            page(
+                b"<</XObject <</N0 99 0 R /F2 11 0 R>>>>",
+                b"/F2 Do",
+                Some(b"<< >>"),
+            ),
+        ),
+    ] {
+        assert_eq!(n0_outcome(&case), not_found, "{what}");
+    }
+    let twin = page(b"<< >>", b"/N0 Do", None);
+    let page_spot = (vec!["PageSpot".to_string()], false);
+    assert_eq!(
+        n0_outcome(&twin),
+        [page_spot.clone(), page_spot],
+        "twin of (a)"
+    );
+    for gs_rule in [false, true] {
+        let (run, _) = both(&twin, gs_rule);
+        assert!(
+            has(&run, FOUND_BELOW.0, FOUND_BELOW.1),
+            "twin of (a): {:?}",
+            run.warnings
+        );
+    }
+    // (e): the page dictionary that a form without `/Resources` takes is not its own, so its
+    // dangling `/N0 99 0 R` does not stop the search; the caller's `/N0` as before (diff review
+    // S1-117 P1, 1).
+    let inherited = Page::new(b"/F1 Do", b"<</XObject <</F1 10 0 R /N0 99 0 R>>>>")
+        .obj(
+            10,
+            &form(
+                b"/F2 Do",
+                Some(b"<</XObject <</F2 11 0 R /N0 21 0 R>>>>"),
+                b"",
+            ),
+        )
+        .obj(11, &form(b"/N0 Do", None, b""))
+        .obj(
+            21,
+            &form(
+                FILL,
+                Some(format!("<</ColorSpace <</CS0 {}>>>>", space("FormSpot")).as_bytes()),
+                b"",
+            ),
+        );
+    expect(
+        &inherited,
+        (&["FormSpot"], 0, FOUND_BELOW),
+        (&["FormSpot"], CALLER_NOTE),
+    );
+    // (d): the page's Helvetica `/F0` from a form with `/Font null`, the K15 note as before.
+    let font = Page::new(
+        b"/F1 Do",
+        b"<</Font <</F0 20 0 R>> /XObject <</F1 10 0 R>>>>",
+    )
+    .obj(
+        10,
+        &form(
+            b"BT /F0 12 Tf 0 0 Td (o) Tj ET",
+            Some(b"<</Font null>>"),
+            b"",
+        ),
+    )
+    .obj(20, b"<</Type /Font /Subtype /Type1 /BaseFont /Helvetica>>")
+    .bytes();
+    for gs_rule in [false, true] {
+        let (sink, outcome) = lookups(&font, gs_rule, false);
+        assert_eq!(
+            found(&sink.seen, "F0"),
+            [(Some((20, Some(3))), 0)],
+            "(d), gs rule {gs_rule}: {:?}",
+            sink.seen
+        );
+        assert!(
+            has(&outcome, FOUND_BELOW.0, FOUND_BELOW.1),
+            "(d), gs rule {gs_rule}: {:?}",
+            outcome.repairs
+        );
+    }
+}
+
+/// The substring of both D2 notes (brief S1-117, D2).
+const VOID_NOTE: &str =
+    "a /Resources entry that is null or refers to an undefined object is omitted";
+
+/// The texts of `pdf.by_standard`, counted over `warnings` and `repairs`.
+fn by_standard(run: &Outcome) -> Vec<String> {
+    run.warnings
+        .iter()
+        .chain(&run.repairs)
+        .filter(|warning| warning.code == "pdf.by_standard")
+        .map(|warning| warning.text.clone())
+        .collect()
+}
+
+/// The colourants, the Ts6 count, whether the K4 note of `/N0` is given and the `pdf.by_standard`
+/// texts of a run under the rule.
+fn void_outcome(page: &Page, gs_rule: bool) -> (Vec<String>, u64, bool, Vec<String>) {
+    let (run, _) = both(page, gs_rule);
+    (
+        spots(&run),
+        run.form_resources_differs,
+        has(&run, N0_K4.0, N0_K4.1),
+        by_standard(&run),
+    )
+}
+
+/// One D2 note naming the clauses, as the only `pdf.by_standard`.
+fn one_void_note(texts: &[String], clause: &str) -> bool {
+    matches!(texts, [text] if text.contains(VOID_NOTE) && text.contains(clause))
+}
+
+/// T2 (brief S1-117, D2; measure `s1117_names`, `form_res_n`, `form2_res_m`, `t3_res_n`,
+/// `patc_res_n`): a nested stream whose own `/Resources` is null or refers to an undefined object.
+/// (a) A form from the page: by the standard the page's `/N0` with one D2 note, the Ts6 count 0;
+/// with the gs rule not found; its absent twin gives the class A note and no `pdf.by_standard`.
+/// (b) F2 with `/Resources 99 0 R` from F1, which holds a `/N0` of its own: the page's by the
+/// standard, neither with the gs rule. (c) A Type 3 glyph: the page's under both rules. (d) A
+/// pattern cell: not found under both rules. (e) (a) with a name the page lacks: no note. (f) (b)
+/// with the page lacking `/N0`: not found, no note. Catches the note missing, given for the omitted
+/// entry or at frame entry; the frame split into a Ts6 frame; the gs rule or the cell taking a
+/// caller or the page; the caller step taken past the stop.
+#[test]
+fn null_or_missing_resources_read_as_omitted() {
+    let spot = |name: &str| {
+        form(
+            FILL,
+            Some(format!("<</ColorSpace <</CS0 {}>>>>", space(name)).as_bytes()),
+            b"",
+        )
+    };
+    let page_n0 = "/N0 20 0 R";
+    let one_level = |f1: Option<&[u8]>, name: &str, page: &str| {
+        Page::new(
+            b"/F1 Do",
+            format!("<</XObject <</F1 10 0 R {page}>>>>").as_bytes(),
+        )
+        .obj(10, &form(format!("/{name} Do").as_bytes(), f1, b""))
+        .obj(20, &spot("PageSpot"))
+    };
+    let two_levels = |page: &str| {
+        Page::new(
+            b"/F1 Do",
+            format!("<</XObject <</F1 10 0 R {page}>>>>").as_bytes(),
+        )
+        .obj(
+            10,
+            &form(
+                b"/F2 Do",
+                Some(b"<</XObject <</F2 11 0 R /N0 21 0 R>>>>"),
+                b"",
+            ),
+        )
+        .obj(11, &form(b"/N0 Do", Some(b"99 0 R"), b""))
+        .obj(20, &spot("PageSpot"))
+        .obj(21, &spot("FormSpot"))
+    };
+    let page_spot = vec!["PageSpot".to_string()];
+    for (what, case) in [
+        ("(a)", one_level(Some(b"null"), "N0", page_n0)),
+        ("(b)", two_levels(page_n0)),
+    ] {
+        let (spots, count, k4, texts) = void_outcome(&case, false);
+        assert_eq!((spots, count, k4), (page_spot.clone(), 0, false), "{what}");
+        assert!(one_void_note(&texts, "§7.8.3"), "{what}: {texts:?}");
+        let gs = void_outcome(&case, true);
+        assert_eq!(gs, (Vec::new(), 0, true, Vec::new()), "{what}, gs rule");
+    }
+    let twin = one_level(None, "N0", page_n0);
+    let (run, _) = both(&twin, false);
+    assert!(
+        by_standard(&run).is_empty(),
+        "twin of (a): {:?}",
+        run.warnings
+    );
+    assert!(
+        has(&run, PAGE_NOTE.0, PAGE_NOTE.1),
+        "twin of (a): {:?}",
+        run.warnings
+    );
+    // (c), (d): the page holds `/N0`; a glyph and a cell with `/Resources null` paint it.
+    let t3 = Page::new(
+        b"BT /T3 100 Tf 0 0 Td (o) Tj ET",
+        b"<</Font <</T3 10 0 R>> /XObject <</N0 20 0 R>>>>",
+    )
+    .obj(
+        10,
+        b"<</Type /Font /Subtype /Type3 /FontBBox [0 0 100 100] /FontMatrix [0.01 0 0 0.01 0 0] \
+          /CharProcs <</o 11 0 R>> /Encoding <</Type /Encoding /Differences [111 /o]>> \
+          /FirstChar 111 /LastChar 111 /Widths [100] /Resources null>>",
+    )
+    .obj(11, &stream(b"", b"100 0 d0 /N0 Do"))
+    .obj(20, &spot("PageSpot"));
+    let cell = Page::new(
+        b"/Pattern cs /P0 scn 0 0 50 50 re f",
+        b"<</Pattern <</P0 10 0 R>> /XObject <</N0 20 0 R>>>>",
+    )
+    .obj(
+        10,
+        &stream(
+            b"/PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 100 100] /XStep 100 \
+              /YStep 100 /Resources null",
+            b"/N0 Do",
+        ),
+    )
+    .obj(20, &spot("PageSpot"));
+    for gs_rule in [false, true] {
+        let (spots, count, k4, texts) = void_outcome(&t3, gs_rule);
+        assert_eq!(
+            (spots, count, k4),
+            (page_spot.clone(), 0, false),
+            "(c), {gs_rule}"
+        );
+        assert!(one_void_note(&texts, "§9.6.4"), "(c), {gs_rule}: {texts:?}");
+        let none = (Vec::new(), 0, true, Vec::new());
+        assert_eq!(void_outcome(&cell, gs_rule), none, "(d), {gs_rule}");
+    }
+    // (e): the page lacks `/N1`; (f): the page lacks `/N0`, which F1 holds.
+    let lacks = one_level(Some(b"null"), "N1", page_n0);
+    let (run, _) = both(&lacks, false);
+    assert!(by_standard(&run).is_empty(), "(e): {:?}", run.warnings);
+    assert!(
+        has(&run, "pdf.gs_repair", "Do: resource /XObject /N1 not found"),
+        "(e): {:?}",
+        run.repairs
+    );
+    for gs_rule in [false, true] {
+        let none = (Vec::new(), 0, true, Vec::new());
+        assert_eq!(
+            void_outcome(&two_levels(""), gs_rule),
+            none,
+            "(f), {gs_rule}"
+        );
+    }
 }

@@ -527,6 +527,25 @@ fn twin_rows() -> Vec<(&'static str, Pdf, Pdf, Vec<String>)> {
             "scn: resource /Pattern /Nope not found".into(),
         ],
     ));
+    // S1-117 P1, T1 (measure `s1117_names`, `cs_cat_a`, `do_cat_a`): K4 without the category
+    // dictionary, `/ColorSpace` at `cs` and `/XObject` at `Do`; the twin is the page without the
+    // operator.
+    rows.push((
+        "nodict_cs",
+        page("/Nope cs 10 10 30 30 re f", "", Vec::new()),
+        page("10 10 30 30 re f", "", Vec::new()),
+        vec!["cs: resource /ColorSpace /Nope not found".into()],
+    ));
+    rows.push((
+        "nodict_do",
+        page(
+            "/Nope Do 0 0 0 1 k 10 10 30 30 re f",
+            "/ExtGState << >>",
+            Vec::new(),
+        ),
+        page("0 0 0 1 k 10 10 30 30 re f", "/ExtGState << >>", Vec::new()),
+        vec!["Do: resource /XObject /Nope not found".into()],
+    ));
     // S1-102 P2, D5: K4 on a dangling resource item (`99 0 R`, no such object) at each of the
     // four sites, as on a name the resources do not hold (measure `s1102_p2_k4`).
     let dangling = "/ColorSpace << /C 99 0 R >> /ExtGState << /G 99 0 R >> /Shading << /S 99 0 R \
@@ -701,10 +720,9 @@ fn gray32(data: &[u8]) -> Pdf {
 /// T5. One case per narrowing, each still `render.not_ready` naming its kind: another operator
 /// with an invalid operand type, a JPEG after one `00` byte (gs draws it), the filter
 /// `/BrotliDecode`, a soft mask group running `Do` on its own form; of S1-102: `Tf` with a name
-/// the resources do not hold, a Type 0 font at size 0, a name at `cs` without `/ColorSpace` and at
-/// `Do` without `/XObject`, K9 on an `/ImageMask true` image XObject, a form whose `/Filter` is an
-/// array. Catches a narrowing that does not hold: an unmeasured kind or shape drawn (DECISIONS
-/// 2026-12-09, "gs repairs, general rule").
+/// the resources do not hold, a Type 0 font at size 0, K9 on an `/ImageMask true` image XObject, a
+/// form whose `/Filter` is an array. Catches a narrowing that does not hold: an unmeasured kind or
+/// shape drawn (DECISIONS 2026-12-09, "gs repairs, general rule").
 #[test]
 fn narrowings_stay_refusals() {
     let mut lead = vec![0u8];
@@ -786,7 +804,7 @@ fn narrowings_stay_refusals() {
                 .to_vec(),
         ],
     );
-    let cases: [(&str, Pdf, &str); 13] = [
+    let cases: [(&str, Pdf, &str); 11] = [
         (
             "re",
             page("/A 10 10 10 re f", "", Vec::new()),
@@ -801,16 +819,6 @@ fn narrowings_stay_refusals() {
             "txt_tj0_cid",
             tj0_cid,
             "Tj with font size 0 or Tz 0: skipped",
-        ),
-        (
-            "nodict_cs",
-            page("/Nope cs 10 10 30 30 re f", "", Vec::new()),
-            "cs: resource /ColorSpace /Nope not found",
-        ),
-        (
-            "nodict_do",
-            page("/Nope Do", "/ExtGState << >>", Vec::new()),
-            "Do: resource /XObject /Nope not found",
         ),
         ("dct_lead00", image("/Filter /DCTDecode", &lead), DCT_FAILED),
         (

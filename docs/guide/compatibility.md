@@ -150,11 +150,16 @@ what Ghostscript does.
   Ghostscript ignores it, so `/OFF` at RelativeColorimetric is drawn with black point
   compensation.
 - An entry that is null or refers to an object the file does not define counts as
-  absent (ISO 32000-2, 7.3.7, 7.3.10). A page `/Resources`, `/MediaBox`, `/CropBox` or
+  absent (ISO 32000-2, 7.3.7, 7.3.10), except a pattern's `/Resources`, which table 74
+  requires: it is read as Ghostscript reads each shape, the page resources when absent
+  and none when null or undefined. A page `/Resources`, `/MediaBox`, `/CropBox` or
   `/Rotate` is then inherited from the nearest ancestor with a value (7.7.3.4), and the
   page reports `pdf.by_standard` where the result differs. Ghostscript does not inherit
   past such an entry: no resources, no crop, rotation 0, and for `/MediaBox` its own page
-  size with an error. In optional content, `/BaseState` of the default configuration is
+  size with an error. A form XObject (an annotation appearance and a soft mask group
+  included) or a Type 3 font whose `/Resources` is such an entry takes the page
+  resources (7.8.3, 9.6.4) with `pdf.by_standard`, where Ghostscript takes none and
+  skips the operator. In optional content, `/BaseState` of the default configuration is
   `ON`, so the groups of `/OFF` are hidden (table 99), an OCMD `/P` is `AnyOn` (table 97),
   and the configuration's `/Intent` is `View`, so a group without the `View` intent does
   not affect visibility (8.11.2.3). Ghostscript draws the groups of `/OFF` and the OCMD,

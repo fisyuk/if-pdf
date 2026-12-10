@@ -538,6 +538,11 @@ pub(crate) struct Frame<'d> {
     pub(crate) gs_context: usize,
     /// The resources are inherited: `Some(true)` means from the page.
     pub(crate) inherited: Option<bool>,
+    /// The own `/Resources` is null or refers to an undefined object (brief S1-117, D2): the
+    /// context is the page's, and the search ends after the own step, which a form under the gs
+    /// rule and a pattern cell do not take; the frame is no Ts6 frame (its gs context is its
+    /// context).
+    pub(crate) void: bool,
     pub(crate) state: GState<'d>,
     pub(crate) saved: Vec<GState<'d>>,
     pub(crate) path: PathBuild,
@@ -650,6 +655,8 @@ pub(crate) struct NewFrame<'d> {
     pub(crate) content: Arc<Content>,
     pub(crate) context: usize,
     pub(crate) inherited: Option<bool>,
+    /// [`Frame::void`].
+    pub(crate) void: bool,
     pub(crate) state: GState<'d>,
     pub(crate) mode: Mode,
     pub(crate) object: Option<ObjId>,
@@ -715,6 +722,9 @@ pub(crate) struct Run<'i, 'd> {
     pub(crate) below_state: usize,
     /// The `pdf.by_standard` items of text reading that have already been said on the page.
     pub(crate) said: crate::text::Clauses,
+    /// The D2 notes of brief S1-117 already said on the page, by text: a form XObject's (an
+    /// annotation appearance and a soft mask group included) and a Type 3 font's.
+    pub(crate) void_said: [bool; 2],
     /// An empty operand buffer with the capacity from the previous operator: the frame's operand
     /// stack is not allocated anew for every operator (brief S1-37, R8). It is not in the memory
     /// estimate, as before: that counts the operands, not the capacity.
@@ -800,6 +810,7 @@ impl<'i, 'd> Run<'i, 'd> {
             transient: 0,
             below_state: 0,
             said: crate::text::Clauses::default(),
+            void_said: [false; 2],
             spare: Vec::new(),
             default_gs_differs: 0,
             pattern_nested: 0,
@@ -1001,6 +1012,7 @@ impl<'i, 'd> Run<'i, 'd> {
             content,
             context: self.page_context,
             inherited: None,
+            void: false,
             state: GState::new(start),
             mode: Mode::default(),
             object: None,
@@ -1176,8 +1188,9 @@ impl<'i, 'd> Run<'i, 'd> {
         // pattern cell.
         let entered = (!matches!(new.level, Level::Glyph | Level::Pattern)).then_some(new.context);
         // The gs context (part Ts6 of S1-50): a form without its own `/Resources` has the gs
-        // context of the caller, the others have the context of their own frame.
-        let gs_context = if new.level == Level::Form && new.inherited.is_some() {
+        // context of the caller, the others have the context of their own frame; so does a form
+        // whose `/Resources` is null or refers to an undefined object (brief S1-117, D2).
+        let gs_context = if new.level == Level::Form && new.inherited.is_some() && !new.void {
             self.caller_gs_context()
         } else {
             new.context
@@ -1193,6 +1206,7 @@ impl<'i, 'd> Run<'i, 'd> {
             context: new.context,
             gs_context,
             inherited: new.inherited,
+            void: new.void,
             state: new.state,
             saved: Vec::new(),
             path: PathBuild::default(),

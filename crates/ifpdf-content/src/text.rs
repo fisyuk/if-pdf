@@ -304,7 +304,12 @@ pub(crate) fn operator(
                 .gs_values(name, args.get(1..).unwrap_or_default(), at)
                 .first()
                 .map_or(0.0, |v| *v as f32);
-            let Some((value, place, _)) = run.resolve(Category::Font, &resource)? else {
+            let Some((value, place, _)) = run.resolve(
+                Category::Font,
+                &resource,
+                crate::ops::search::Dangling::Passes,
+            )?
+            else {
                 run.repair(
                     format!(
                         "Tf: resource /Font /{} not found",
@@ -1362,7 +1367,7 @@ pub(crate) fn resume(run: &mut Run<'_, '_>, mut show: Show) -> Result<(), Error>
                 Some(id) => Owner::Object(id),
                 None => Owner::Font(font.place.clone()),
             };
-            let (context, inherited) = run.bound_resources(owner, &font.value)?;
+            let (context, inherited, void) = run.bound_resources(owner, &font.value)?;
             let bytes = run.memo.decode(&proc)?;
             let Some(frame) = run.frame() else {
                 return Ok(());
@@ -1407,6 +1412,7 @@ pub(crate) fn resume(run: &mut Run<'_, '_>, mut show: Show) -> Result<(), Error>
                 content: Arc::new(Content::single(bytes, StreamRef::Object(id))),
                 context,
                 inherited,
+                void,
                 state,
                 mode,
                 object: Some(id),
