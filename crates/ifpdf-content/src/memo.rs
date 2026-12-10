@@ -18,8 +18,8 @@ use std::sync::Arc;
 
 use ifpdf_model::filter::Work;
 use ifpdf_model::{
-    Annotation, Category, Dict, Document, Error, ErrorKind, Layers, Name, ObjId, Object, Page,
-    Parsed, Read, ResourceCategory, Resources, Value, Warning,
+    Annotation, Category, Chain, Dict, Document, Error, ErrorKind, Layers, Name, ObjId, Object,
+    Page, Parsed, Read, ResourceCategory, Resources, Value, Warning,
 };
 
 use crate::census::Feature;
@@ -632,7 +632,11 @@ impl<'d> Memo<'d> {
         match self.absorb(read) {
             Some(resources) => {
                 let shared = match holder.dict().and_then(|dict| dict.get(b"Resources")) {
-                    Some(Object::Ref(id)) => Shared::Object(*id),
+                    // Shared by the object at the end of a reference chain (S1-131 D1).
+                    Some(Object::Ref(id)) => match self.doc.follow(*id)? {
+                        Chain::End(end) => Shared::Object(end),
+                        Chain::Loop(_) => Shared::Object(*id),
+                    },
                     _ => Shared::Owner(owner.clone()),
                 };
                 if let Some(index) = self.shared.get(&shared).copied() {
@@ -692,7 +696,8 @@ impl<'d> Memo<'d> {
             return Ok(None);
         };
         let raw = match reference {
-            Some(id) => self.doc.value(id)?.and_then(|sub| {
+            // Past a reference chain (S1-131 D1).
+            Some(id) => self.end_value(id)?.and_then(|sub| {
                 sub.dict()
                     .and_then(|dict| dict.get(name.as_bytes()).cloned())
             }),
@@ -711,13 +716,35 @@ impl<'d> Memo<'d> {
         Ok(match raw {
             None => None,
             Some(Object::Null) => Some(Null::Direct),
-            Some(Object::Ref(id)) => Some(match self.doc.value(*id)? {
-                None => Null::Undefined,
-                Some(value) if matches!(value.object(), Some(Object::Null)) => Null::Direct,
-                Some(_) => Null::Other,
+            // Past a reference chain (S1-131 D1). Under the gs reading a member that is a single
+            // reference or a loop reads as a value that defines nothing (D5 (c)), as `<< >>`.
+            Some(Object::Ref(id)) => Some(match self.end_value(*id) {
+                Ok(None) => Null::Undefined,
+                Ok(Some(value)) if matches!(value.object(), Some(Object::Null)) => Null::Direct,
+                Ok(Some(_)) => Null::Other,
+                Err(error) if self.doc.gs_reading() && self.unusable(*id, &error)? => Null::Other,
+                Err(error) => return Err(error),
             }),
             Some(_) => Some(Null::Other),
         })
+    }
+
+    /// The object at the end of the reference chain of `id` as a value (S1-131 D1); a loop
+    /// refuses (D4).
+    pub(crate) fn end_value(&mut self, id: ObjId) -> Result<Option<Value>, Error> {
+        match self.doc.follow(id)? {
+            Chain::End(end) => self.doc.value(end),
+            Chain::Loop(at) => Err(crate::read::looped(id, at)),
+        }
+    }
+
+    /// Whether the read of the reference `id` failed with `error` because gs reads it as no value
+    /// (S1-131 D5): `id` names a compressed object that is a single reference, or its chain loops.
+    pub(crate) fn unusable(&mut self, id: ObjId, error: &Error) -> Result<bool, Error> {
+        if error.is_single_reference() {
+            return Ok(self.doc.store().single_reference(id).is_some());
+        }
+        Ok(matches!(self.doc.follow(id), Ok(Chain::Loop(_))))
     }
 
     /// The reading of the own `/Resources` entry of the stream object `id` (brief S1-121, D5).
@@ -977,6 +1004,10 @@ impl Reads for Memo<'_> {
         };
         self.values.insert(id, value.clone());
         Ok(value)
+    }
+
+    fn follow(&mut self, id: ObjId) -> Result<Chain, Error> {
+        self.doc.follow(id)
     }
 }
 

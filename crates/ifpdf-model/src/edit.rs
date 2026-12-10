@@ -56,10 +56,12 @@ pub(crate) struct Watch {
 }
 
 impl Watch {
-    pub(crate) fn new(info: Option<ObjId>, tree: &Tree) -> Watch {
+    /// `chained`: the objects of the reference chains the build walked (S1-131 D1).
+    pub(crate) fn new(info: Option<ObjId>, tree: &Tree, chained: &BTreeSet<ObjId>) -> Watch {
         let mut watch = Watch::default();
         watch.always.extend(info.map(|id| id.num));
         watch.always.extend(tree.derefs.keys().map(|id| id.num));
+        watch.always.extend(chained.iter().map(|id| id.num));
         for record in &tree.records {
             if let Some(id) = record.id() {
                 watch.records.insert(id.num, id);
@@ -277,12 +279,16 @@ struct Open<'a> {
 impl Open<'_> {
     /// Rebuild the open view if the edits touched it, and close the transaction.
     fn finish(mut self) -> Result<(), Error> {
+        // Every edit may change a chain: the ends walked before are forgotten (S1-131 D1).
+        // `Document::batch` and `Document::edit_pages` both end here; `f` sees only the store.
+        self.doc.ends.clear();
         let view = match &self.txn {
             Some(txn) if self.doc.affected(txn) => Some(View::build(
                 &self.doc.store,
                 &self.doc.limits,
                 self.doc.gs_reading(),
                 self.doc.gs_stop(),
+                &self.doc.ends,
             )?),
             _ => None,
         };
@@ -300,6 +306,8 @@ impl Drop for Open<'_> {
     fn drop(&mut self) {
         if let Some(txn) = self.txn.take() {
             self.doc.store.rollback(txn);
+            // The failed rebuild may have walked the rolled-back objects (S1-131 D1).
+            self.doc.ends.clear();
         }
     }
 }

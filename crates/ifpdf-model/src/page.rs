@@ -8,7 +8,8 @@ use ifpdf_cos::{Body, Dict, Error, ObjId, Object, Store, Warning};
 use crate::Read;
 use crate::document::Document;
 use crate::read::{
-    ABSENT, GS_REPAIR, Got, Nulls, Reader, STOP, kind_of, malformed, number, warning,
+    ABSENT, GS_REPAIR, Got, NullItem, Nulls, Reach, Reader, STOP, Unusable, kind_of, looped,
+    malformed, number, warning,
 };
 use crate::resources::Resources;
 use crate::tree::{
@@ -306,19 +307,6 @@ fn reach<'a>(
             Target::Loop(at) => Target::Loop(at),
         },
     }
-}
-
-/// The refusal of a reference chain that loops at the object `at` (S1-125 D2): `what` names the
-/// key or item.
-fn looped(file: &Store, place: Option<ObjId>, what: &str, at: ObjId) -> Error {
-    malformed(
-        file,
-        place,
-        format!(
-            "{what} refers to a reference chain that loops at object {}",
-            number(at)
-        ),
-    )
 }
 
 /// An item reference of a page box, past a chain (S1-125 D2): a direct reference to an undefined
@@ -755,9 +743,25 @@ impl<'a> Page<'a> {
         let mut streams = Vec::new();
         // S1-121 D6: under the stop variant null and a number past /Size refuse (`contents_n`,
         // `contents_beyond`), a free entry does not (`contents_m`).
-        let Some(found) =
-            reader.present_or_stop(&self.value, b"Contents", place, "/Contents", false)?
-        else {
+        // S1-131 D5 (a): under the gs reading a member that is a single reference or a chain
+        // that loops is no content, as gs draws it; the stop variant refuses.
+        let got = match reader.key_or_unusable(&self.value, b"Contents")? {
+            Ok(got) => got,
+            Err(unusable) => {
+                let text = unusable.text("/Contents");
+                if reader.gs_stop {
+                    return Err(malformed(file, place, format!("{text}{STOP}")));
+                }
+                reader.warn(warning(
+                    file,
+                    GS_REPAIR,
+                    place,
+                    format!("{text}: no content is drawn, as gs does"),
+                ));
+                return Ok(reader.finish(streams));
+            }
+        };
+        let Some(found) = reader.present_or_stop_got(got, place, "/Contents", false)? else {
             return Ok(reader.finish(streams));
         };
         if found.stream().is_some() {
@@ -805,7 +809,30 @@ impl<'a> Page<'a> {
                 streams.push(seen);
                 continue;
             }
-            let got = reader.item(&found, index)?;
+            // S1-131 D5 (b): under the gs reading an item that names a member that is a single
+            // reference is skipped as a null item; a loop is not measured and refuses (D4).
+            let got = match reader.item_or_unusable(&found, index, true)? {
+                Ok(got) => got,
+                Err(Unusable::Loop(at)) => {
+                    return Err(looped(file, place, "/Contents item", at));
+                }
+                Err(unusable) => {
+                    let text = unusable.text("/Contents item");
+                    if reader.gs_stop {
+                        return Err(malformed(file, place, format!("{text}{STOP}")));
+                    }
+                    reader.warn(warning(
+                        file,
+                        GS_REPAIR,
+                        place,
+                        format!("{text}: the item is skipped, as gs does"),
+                    ));
+                    if let Unusable::Member(member, reference) = unusable {
+                        nulls.add(index, NullItem::Member(member, reference));
+                    }
+                    continue;
+                }
+            };
             // Under the stop variant the item refuses as in the default reading (S1-119 D4).
             let mut tail = "";
             if let Some(item) = reader.null_item(&got, raw.is_none()) {
@@ -818,6 +845,12 @@ impl<'a> Page<'a> {
             match got {
                 Got::Found(item) if item.stream().is_some() => {
                     nulls.passed();
+                    // An item by a reference chain: gs draws no stream from it on (S1-131 D2).
+                    if let (Some(first), Some(end)) = (raw, item.id())
+                        && first != end
+                    {
+                        nulls.chained(index, first, end);
+                    }
                     if let Some(id) = raw {
                         known.insert(id, streams.len());
                     }
@@ -901,7 +934,8 @@ enum Resolved<'d> {
     /// A reference to an undefined object: null (§7.3.10); the caller warns or refuses.
     Missing(ObjId),
     Object(&'d Object),
-    Parsed(std::sync::Arc<ifpdf_cos::Parsed>),
+    /// An object by reference, past a reference chain (S1-131 D1): the object at its end.
+    Parsed(ObjId, std::sync::Arc<ifpdf_cos::Parsed>),
     /// A value made by the reader: the integer N of a member of an object stream that is a single
     /// reference `N G R`, under the gs reading (S1-125 D3).
     Owned(Object),
@@ -932,7 +966,7 @@ impl<'d> Resolved<'d> {
         match self {
             Resolved::Object(object) => other_object(object),
             Resolved::Owned(object) => other_object(object),
-            Resolved::Parsed(parsed) => match &parsed.body {
+            Resolved::Parsed(_, parsed) => match &parsed.body {
                 Body::Object(object) => other_object(object),
                 Body::Stream(_) => Some(kind_of(None)),
             },
@@ -1076,9 +1110,11 @@ impl<'d> Attributes<'_, 'd> {
         Ok(match raw {
             Raw::Absent => Resolved::Null,
             Raw::Value(Object::Null) => Resolved::Null,
-            Raw::Value(Object::Ref(id)) => match self.reader.get(*id)? {
-                Some(parsed) => Resolved::Parsed(parsed),
-                None => Resolved::Missing(*id),
+            // Past a reference chain (S1-131 D1).
+            Raw::Value(Object::Ref(id)) => match self.reader.reach(*id, true)? {
+                Reach::At(end, Some(parsed)) => Resolved::Parsed(end, parsed),
+                Reach::At(end, None) => Resolved::Missing(end),
+                Reach::Loop(at) => Resolved::Loop(at),
             },
             Raw::Value(object) => Resolved::Object(object),
             Raw::Bad { kind, len } => Resolved::Bad { kind, len: *len },
@@ -1105,7 +1141,7 @@ impl<'d> Attributes<'_, 'd> {
                 rect_nums(self.reader, Some(object), name, Some(place), derefs, met)
             }
             Resolved::Loop(at) => Err(looped(file, Some(place), &format!("/{name}"), *at)),
-            Resolved::Parsed(parsed) => match &parsed.body {
+            Resolved::Parsed(_, parsed) => match &parsed.body {
                 Body::Object(object) => {
                     rect_nums(self.reader, Some(object), name, Some(place), derefs, met)
                 }
@@ -1366,7 +1402,7 @@ impl<'d> Attributes<'_, 'd> {
         let object = match &resolved {
             Resolved::Object(object) => Some(*object),
             Resolved::Owned(object) => Some(object),
-            Resolved::Parsed(parsed) => match &parsed.body {
+            Resolved::Parsed(_, parsed) => match &parsed.body {
                 Body::Object(object) => Some(object),
                 Body::Stream(_) => None,
             },
@@ -1465,7 +1501,7 @@ impl<'d> Attributes<'_, 'd> {
             Resolved::Object(Object::Null) => return Ok(ONE),
             Resolved::Object(object) => kind_of(Some(object)),
             Resolved::Owned(object) => kind_of(Some(object)),
-            Resolved::Parsed(parsed) => match &parsed.body {
+            Resolved::Parsed(_, parsed) => match &parsed.body {
                 Body::Object(Object::Null) => return Ok(ONE),
                 Body::Object(object) => kind_of(Some(object)),
                 Body::Stream(_) => kind_of(None),
@@ -1477,7 +1513,7 @@ impl<'d> Attributes<'_, 'd> {
         let number = match &resolved {
             Resolved::Object(object) => num_of(object),
             Resolved::Owned(object) => num_of(object),
-            Resolved::Parsed(parsed) => match &parsed.body {
+            Resolved::Parsed(_, parsed) => match &parsed.body {
                 Body::Object(object) => num_of(object),
                 Body::Stream(_) => None,
             },
@@ -1531,6 +1567,37 @@ impl<'d> Attributes<'_, 'd> {
             let Some(record) = doc.tree.records.get(*record) else {
                 continue;
             };
+            // The page's own entry by reference under the gs reading (S1-131 D3, D5 (c)).
+            if std::ptr::eq(record, self.page)
+                && self.reader.gs_reading
+                && let Some(Raw::Value(Object::Ref(id))) = record.attrs.get(RESOURCES)
+            {
+                let place = Some(record.holder);
+                match self.reader.usable(*id, true)? {
+                    Err(unusable) => {
+                        let text = unusable.text("/Resources");
+                        if self.reader.gs_stop {
+                            return Err(malformed(file, place, format!("{text}{STOP}")));
+                        }
+                        self.reader.warn(warning(
+                            file,
+                            GS_REPAIR,
+                            place,
+                            format!("{text}: read as no resources, as gs does"),
+                        ));
+                        return Ok(Resources::empty(doc));
+                    }
+                    Ok(got) => {
+                        let end = match &got {
+                            Got::Found(found) => found.id(),
+                            Got::Missing(end) => Some(*end),
+                            Got::Absent => None,
+                        };
+                        self.reader
+                            .chain_stop(Some(*id), end, place, "/Resources")?;
+                    }
+                }
+            }
             let resolved = self.resolve(record, RESOURCES, false)?;
             let resolved = match resolved {
                 Resolved::Null => {
@@ -1543,7 +1610,9 @@ impl<'d> Attributes<'_, 'd> {
                     missing = true;
                     continue;
                 }
-                Resolved::Parsed(parsed) if matches!(parsed.body, Body::Object(Object::Null)) => {
+                Resolved::Parsed(_, parsed)
+                    if matches!(parsed.body, Body::Object(Object::Null)) =>
+                {
                     null = true;
                     continue;
                 }
@@ -1607,19 +1676,11 @@ impl<'d> Attributes<'_, 'd> {
                 place,
                 format!("/Resources refers to a missing object {}", number(target)),
             )),
-            Resolved::Parsed(parsed) => {
-                let id = match record.attrs.get(RESOURCES) {
-                    Some(Raw::Value(Object::Ref(id))) => *id,
-                    _ => return Err(refuse("reference")),
-                };
-                match &parsed.body {
-                    Body::Object(Object::Dict(_)) => {
-                        Ok(Resources::new(doc, Value::whole(parsed, id)))
-                    }
-                    Body::Object(other) => Err(refuse(kind_of(Some(other)))),
-                    Body::Stream(_) => Err(refuse("stream")),
-                }
-            }
+            Resolved::Parsed(id, parsed) => match &parsed.body {
+                Body::Object(Object::Dict(_)) => Ok(Resources::new(doc, Value::whole(parsed, id))),
+                Body::Object(other) => Err(refuse(kind_of(Some(other)))),
+                Body::Stream(_) => Err(refuse("stream")),
+            },
             Resolved::Holder if std::ptr::eq(record, self.page) => {
                 Ok(Resources::new(doc, page.child(Step::key(b"Resources"))))
             }
@@ -1638,7 +1699,7 @@ impl<'d> Attributes<'_, 'd> {
             }
             Resolved::Object(object) => Err(refuse(kind_of(Some(object)))),
             Resolved::Owned(object) => Err(refuse(kind_of(Some(&object)))),
-            Resolved::Loop(_) => Err(refuse("reference")),
+            Resolved::Loop(at) => Err(looped(file, place, "/Resources", at)),
             Resolved::Stream => Err(refuse("stream")),
             Resolved::Bad { kind, .. } => Err(refuse(kind)),
         }

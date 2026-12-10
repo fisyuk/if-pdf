@@ -445,6 +445,13 @@ impl Page<'_> {
         else {
             return Ok(reader.finish(annotations));
         };
+        // S1-131 D3: gs follows a chain here with an error and stops on it under the switch.
+        let first = self
+            .value()
+            .dict()
+            .and_then(|dict| dict.get(b"Annots"))
+            .and_then(Object::as_ref_id);
+        reader.chain_stop(first, array.id(), place, "/Annots")?;
         let len = match array.object() {
             Some(Object::Array(items)) => items.len(),
             other => {
@@ -486,6 +493,9 @@ impl Page<'_> {
                 continue;
             }
             let got = reader.item(&array, index)?;
+            if let Got::Found(found) = &got {
+                reader.chain_stop(raw, found.id(), place, "an /Annots item")?;
+            }
             // Under the stop variant the item refuses as in the default reading (S1-119 D4).
             let mut tail = "";
             if let Some(item) = reader.null_item(&got, raw.is_none()) {
@@ -1186,9 +1196,9 @@ fn appearance(
 /// Appearance place helpers (from the form transfer of S1-33; brief S1-57, P2 step 1): numbers —
 /// exact and as gs reads them into a `float`, boxes, matrices.
 pub(crate) mod geometry {
-    use ifpdf_cos::{Body, Error, Object};
+    use ifpdf_cos::{Body, Error, ObjId, Object};
 
-    use crate::document::Document;
+    use crate::document::{Chain, Document};
     use crate::page::Rect;
     use crate::transfer::malformed;
 
@@ -1199,12 +1209,31 @@ pub(crate) mod geometry {
     ) -> Result<Option<Object>, Error> {
         match object {
             None | Some(Object::Null) => Ok(None),
-            Some(Object::Ref(id)) => match source.get(*id)?.as_deref().map(|p| &p.body) {
+            // Past a reference chain (S1-131 D1); one that loops refuses (D4).
+            Some(Object::Ref(id)) => match source
+                .get(chain_end(source, *id)?)?
+                .as_deref()
+                .map(|p| &p.body)
+            {
                 Some(Body::Object(Object::Null)) | None => Ok(None),
                 Some(Body::Object(object)) => Ok(Some(object.clone())),
                 Some(Body::Stream(_)) => Err(malformed(Some(*id), "a non-stream was expected")),
             },
             Some(other) => Ok(Some(other.clone())),
+        }
+    }
+
+    /// The object at the end of the reference chain of `id` (S1-131 D1); a loop refuses (D4).
+    fn chain_end(source: &Document, id: ObjId) -> Result<ObjId, Error> {
+        match source.follow(id)? {
+            Chain::End(end) => Ok(end),
+            Chain::Loop(at) => Err(malformed(
+                Some(id),
+                format!(
+                    "a value refers to a reference chain that loops at object {} {}",
+                    at.num, at.r#gen
+                ),
+            )),
         }
     }
 

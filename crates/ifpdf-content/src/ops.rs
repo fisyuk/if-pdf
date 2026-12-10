@@ -993,6 +993,48 @@ impl<'i, 'd> Run<'i, 'd> {
         })
     }
 
+    /// The start of the note of the XObject entry `name` of the top frame's resources whose lookup
+    /// failed with `error` because gs reads it as no value (S1-131 D5 (d)): a reference that names
+    /// a compressed object that is a single reference, or a chain that loops. `None` for any other
+    /// failure or an entry not in those resources: the lookup refuses as before.
+    fn unusable_entry(&mut self, name: &Name, error: &Error) -> Result<Option<String>, Error> {
+        let Some(context) = self.frame().map(|frame| frame.context) else {
+            return Ok(None);
+        };
+        let category = self
+            .memo
+            .resources(context)
+            .and_then(|resources| resources.dict().get(b"XObject").cloned());
+        let entry = match category {
+            Some(Object::Dict(dict)) => dict.get(name.as_bytes()).cloned(),
+            Some(Object::Ref(id)) => self.memo.end_value(id)?.and_then(|sub| {
+                sub.dict()
+                    .and_then(|dict| dict.get(name.as_bytes()).cloned())
+            }),
+            _ => None,
+        };
+        let Some(Object::Ref(id)) = entry else {
+            return Ok(None);
+        };
+        let key = format!("/XObject /{}", String::from_utf8_lossy(name.as_bytes()));
+        if error.is_single_reference() {
+            return Ok(self.memo.doc.store().single_reference(id).map(|reference| {
+                format!(
+                    "{key} refers to object {} {}, a compressed object that is a single \
+                     reference to {} {}",
+                    id.num, id.r#gen, reference.num, reference.r#gen
+                )
+            }));
+        }
+        Ok(match self.memo.doc.follow(id) {
+            Ok(ifpdf_model::Chain::Loop(at)) => Some(format!(
+                "{key} refers to a reference chain that loops at object {} {}",
+                at.num, at.r#gen
+            )),
+            _ => None,
+        })
+    }
+
     /// Execute an operator.
     /// The execution of an operator. The operands stay in `ops` (the run buffer is reused); text
     /// operators are given them whole.
@@ -3526,7 +3568,28 @@ impl<'i, 'd> Run<'i, 'd> {
             .first()
             .map(name_of)
             .unwrap_or_else(|| Name::new(Vec::new()));
-        let Some(value) = self.lookup(Category::XObject, &resource, Dangling::Stops)? else {
+        let found = match self.lookup(Category::XObject, &resource, Dangling::Stops) {
+            Ok(found) => found,
+            // S1-131 D5 (d): under the gs reading an entry gs reads as no value skips `Do`; drawn
+            // as gs draws it in a page content stream, not drawn elsewhere (not measured).
+            Err(error) if self.memo.doc.gs_reading() => {
+                match self.unusable_entry(&resource, &error)? {
+                    Some(text) => {
+                        let name = String::from_utf8_lossy(resource.as_bytes()).into_owned();
+                        let text = format!("{text}: Do /{name} is skipped, as gs does");
+                        if self.page_level() {
+                            self.stop_repair(text, at.from);
+                        } else {
+                            self.repair(text, at.from);
+                        }
+                        return Ok(());
+                    }
+                    None => return Err(error),
+                }
+            }
+            Err(error) => return Err(error),
+        };
+        let Some(value) = found else {
             let text = format!("Do: {}", not_found(Category::XObject, &resource));
             return self.missing(Category::XObject, text, at.from);
         };

@@ -1963,3 +1963,65 @@ fn ten_thousand_glyphs_with_tiling_stroke_cells() {
         }
     }
 }
+
+/// T4 of S1-131 P1 (D1): a page whose `/XObject` holds 20,000 names, name i referring to object
+/// 30000 + i of one chain of 20,000 links that ends at an empty form; the content calls them in
+/// order, so each `Do` starts one link after the previous one. `Do` looks the name up through the
+/// model, whose resource-entry read follows the chain by the document's end memo: a walk per `Do`
+/// without the memo, or a memo keyed only by where a walk started, is 2 x 10^8 reads.
+#[test]
+fn xobject_entries_along_one_chain_are_walked_once() {
+    // Its allocations would count in the peak of a measured test run beside it.
+    let _serial = serial();
+    const LINKS: u32 = 20_000;
+    let names = (0..LINKS)
+        .map(|index| format!("/N{index} {} 0 R", 30_000 + index))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let content = (0..LINKS)
+        .map(|index| format!("/N{index} Do"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut objects = BTreeMap::from([
+        (1, b"<< /Type /Catalog /Pages 2 0 R >>".to_vec()),
+        (2, b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec()),
+        (
+            3,
+            format!(
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Resources << /XObject << \
+                 {names} >> >> /Contents 4 0 R >>"
+            )
+            .into_bytes(),
+        ),
+        (4, stream(b"", content.as_bytes())),
+        (
+            50_000,
+            stream(b"/Type /XObject /Subtype /Form /BBox [0 0 1 1]", b""),
+        ),
+    ]);
+    for number in 30_000..30_000 + LINKS {
+        let next = if number + 1 == 30_000 + LINKS {
+            50_000
+        } else {
+            number + 1
+        };
+        objects.insert(number, format!("{next} 0 R").into_bytes());
+    }
+    let bytes = build(&objects, b"");
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let doc = document(bytes, Limits::default());
+        let interpreter = Interpreter::new(&doc, Options::default())
+            .expect("interpreter")
+            .value;
+        let page = doc.page(1).expect("page 1").expect("page");
+        let outcome = interpreter
+            .run(&page, &mut NoSink)
+            .map(|outcome| outcome.repairs.len());
+        let _ = sender.send(outcome);
+    });
+    let outcome = receiver
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("the run within 5 s");
+    assert_eq!(outcome.expect("the run"), 0);
+}

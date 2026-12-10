@@ -1,18 +1,49 @@
 //! Reading objects by the run: only through `Document::get`, `value` and the model API, with the
 //! run memory by `ObjId` (brief S1-12, item 9).
-use ifpdf_model::{Error, ObjId, Object, Value};
+use ifpdf_model::{Chain, Error, ErrorKind, ObjId, Object, Value};
 
 /// Dereferencing through the run memory.
 pub(crate) trait Reads {
     /// An indirect object as a value; `None` means the object is missing (§7.3.10).
     fn fetch(&mut self, id: ObjId) -> Result<Option<Value>, Error>;
+
+    /// Where the reference `id` leads past a reference chain: [`ifpdf_model::Document::follow`],
+    /// with the document's end memo (S1-131 D1). By default the reference's own object: a reader
+    /// that does not follow chains (the content edits, not in S1-131) reads one level, as before.
+    fn follow(&mut self, id: ObjId) -> Result<Chain, Error> {
+        Ok(Chain::End(id))
+    }
 }
 
-/// The value after dereferencing a reference; a reference to a missing object gives `None`.
+/// The value after dereferencing a reference, past a reference chain to the object at its end
+/// (ISO 32000-2 §7.3.10; S1-131 D1); a reference to a missing object gives `None`. A chain that
+/// loops refuses (D4).
 pub(crate) fn resolve(reads: &mut dyn Reads, value: Value) -> Result<Option<Value>, Error> {
-    match value.object() {
-        Some(Object::Ref(id)) => reads.fetch(*id),
-        _ => Ok(Some(value)),
+    let Some(Object::Ref(id)) = value.object() else {
+        return Ok(Some(value));
+    };
+    let id = *id;
+    let found = reads.fetch(id)?;
+    if !matches!(found.as_ref().and_then(Value::object), Some(Object::Ref(_))) {
+        return Ok(found);
+    }
+    match reads.follow(id)? {
+        Chain::End(end) => reads.fetch(end),
+        Chain::Loop(at) => Err(looped(id, at)),
+    }
+}
+
+/// The refusal of a reference to the object `id` whose chain loops at the object `at` (S1-131
+/// D4).
+pub(crate) fn looped(id: ObjId, at: ObjId) -> Error {
+    Error {
+        kind: ErrorKind::Malformed,
+        message: format!(
+            "object {} {} refers to a reference chain that loops at object {} {}",
+            id.num, id.r#gen, at.num, at.r#gen
+        ),
+        object: Some(id),
+        offset: None,
     }
 }
 

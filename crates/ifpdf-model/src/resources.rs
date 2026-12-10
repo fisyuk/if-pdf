@@ -5,7 +5,7 @@ use ifpdf_cos::{Dict, Error, Name, ObjId, Object};
 
 use crate::Read;
 use crate::document::Document;
-use crate::read::{ABSENT, Reader, kind_of, malformed};
+use crate::read::{ABSENT, Got, Reader, kind_of, malformed};
 use crate::value::{Step, Value, empty};
 
 /// A resource category (Table 33).
@@ -172,12 +172,14 @@ impl<'a> Resources<'a> {
         let key = category.key();
         let place = Some(sub.holder());
         let found = match object.as_ref_id() {
-            Some(target) => match reader.value(target)? {
-                Some(found) => found,
-                None => {
-                    reader.missing(place, &format!("resource /{key}"), target, ABSENT);
+            // Past a reference chain (S1-131 D1); one that loops refuses (D4).
+            Some(target) => match reader.reference(target, place, &format!("resource /{key}"))? {
+                Got::Found(found) => found,
+                Got::Missing(end) => {
+                    reader.missing(place, &format!("resource /{key}"), end, ABSENT);
                     return Ok(None);
                 }
+                Got::Absent => return Ok(None),
             },
             None => sub.child(Step::key(name)),
         };

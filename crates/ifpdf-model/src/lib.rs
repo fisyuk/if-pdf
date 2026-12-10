@@ -63,7 +63,7 @@ pub use annots::{
     Annotation, Appearance, NO_AS as ANNOT_NO_AS, NO_N as ANNOT_NO_N, Pending, Place, Purpose,
     WIDGET_NO_FIELD,
 };
-pub use document::Document;
+pub use document::{Chain, Document};
 pub use edit::{Batch, EditOptions, Edited, PageEdit, PageSpec, Removed};
 pub use intents::OutputIntent;
 pub use layers::Layers;

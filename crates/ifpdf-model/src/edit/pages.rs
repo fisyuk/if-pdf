@@ -363,11 +363,31 @@ fn dict_of(doc: &Document, id: ObjId) -> Result<Dict, Error> {
     }
 }
 
+/// The object at the end of the reference chain of `id` (S1-131 D1); a loop refuses (D4).
+fn chain_end(doc: &Document, id: ObjId) -> Result<ObjId, Error> {
+    match doc.follow(id)? {
+        crate::document::Chain::End(end) => Ok(end),
+        crate::document::Chain::Loop(at) => Err(malformed(
+            Some(id),
+            format!(
+                "/Kids refers to a reference chain that loops at object {}",
+                number(at)
+            ),
+        )),
+    }
+}
+
 /// The `/Kids` items of a node (a direct array or by reference).
 fn kids_of(doc: &Document, id: ObjId, dict: &Dict) -> Result<Vec<Object>, Error> {
     match dict.get(b"Kids") {
         Some(Object::Array(items)) => Ok(items.clone()),
-        Some(Object::Ref(target)) => match doc.store.get(*target)?.as_deref().map(|p| &p.body) {
+        // Past a reference chain (S1-131 D1).
+        Some(Object::Ref(target)) => match doc
+            .store
+            .get(chain_end(doc, *target)?)?
+            .as_deref()
+            .map(|p| &p.body)
+        {
             Some(Body::Object(Object::Array(items))) => Ok(items.clone()),
             _ => Err(malformed(Some(id), "/Kids of the node is not an array")),
         },

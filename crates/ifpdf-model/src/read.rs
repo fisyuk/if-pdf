@@ -1,11 +1,12 @@
 //! Reading of one step: dereferencing references, the warnings of the objects read, the place of
 //! errors and warnings.
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
-use ifpdf_cos::{Error, ErrorKind, ObjId, Object, Parsed, Store, Warning};
+use ifpdf_cos::{Body, Error, ErrorKind, ObjId, Object, Parsed, Store, Warning};
 
 use crate::Read;
+use crate::tree::End;
 use crate::value::{Step, Value};
 
 /// A value by key or index after dereferencing.
@@ -15,6 +16,84 @@ pub(crate) enum Got {
     /// A reference to a missing or free object (§7.3.10).
     Missing(ObjId),
     Found(Value),
+}
+
+/// What a reference gives past a reference chain (ISO 32000-2 §7.3.10; S1-131 D1): the object at
+/// the chain's end (the reference's own object when it is no chain) with its number, `None` for an
+/// undefined one; or the object a loop comes back to.
+pub(crate) enum Reach {
+    At(ObjId, Option<Arc<Parsed>>),
+    Loop(ObjId),
+}
+
+/// A value under the gs reading that Ghostscript reads as no value (S1-131 D5): a reference to a
+/// compressed object that is a single reference, or to a reference chain that loops.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Unusable {
+    /// The member, named by the reference itself, and the reference it holds.
+    Member(ObjId, ObjId),
+    /// The object the loop comes back to.
+    Loop(ObjId),
+}
+
+impl Unusable {
+    /// The start of its note and refusal: `what` names the key or item (D5).
+    pub(crate) fn text(self, what: &str) -> String {
+        match self {
+            Unusable::Member(member, reference) => format!(
+                "{what} refers to object {}, a compressed object that is a single reference to {}",
+                number(member),
+                number(reference)
+            ),
+            Unusable::Loop(at) => format!(
+                "{what} refers to a reference chain that loops at object {}",
+                number(at)
+            ),
+        }
+    }
+}
+
+/// The end memo of reference chains of one document (S1-131 D1): every object on a walked path,
+/// whose value is a reference, by where its chain ends. A loop is named as a fresh walk names it:
+/// each object of the cycle by itself, each object before it by the first cycle object it
+/// reaches. Emptied by every edit ([`crate::Document::batch`]) and on its rollback.
+#[derive(Debug, Default)]
+pub(crate) struct Ends(Mutex<BTreeMap<ObjId, End>>);
+
+impl Ends {
+    fn get(&self, id: ObjId) -> Option<End> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&id)
+            .copied()
+    }
+
+    fn put(&self, entries: impl IntoIterator<Item = (ObjId, End)>) {
+        let mut memo = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        memo.extend(entries);
+    }
+
+    /// Forget every walk: the objects may have changed.
+    pub(crate) fn clear(&self) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+    }
+}
+
+/// The refusal of a reference chain that loops at the object `at` (S1-131 D4): `what` names the
+/// key or item, `place` the object that holds it.
+pub(crate) fn looped(file: &Store, place: Option<ObjId>, what: &str, at: ObjId) -> Error {
+    malformed(
+        file,
+        place,
+        format!(
+            "{what} refers to a reference chain that loops at object {}",
+            number(at)
+        ),
+    )
 }
 
 /// The warning code of a reference to an undefined object read as null (S1-95 P2, N6).
@@ -30,7 +109,7 @@ pub(crate) const SKIPPED: &str = ", the item is skipped";
 pub(crate) const GS_REPAIR: &str = "pdf.gs_repair";
 
 /// The warning code of a kind read by the standard where Ghostscript reads it otherwise.
-const BY_STANDARD: &str = "pdf.by_standard";
+pub(crate) const BY_STANDARD: &str = "pdf.by_standard";
 
 /// The warning code of damaged input read past the place where Ghostscript stops reading
 /// (S1-102 P3, D5).
@@ -53,12 +132,18 @@ pub(crate) enum NullItem {
     Unlisted(ObjId),
     /// A reference to a number in use with another generation.
     Generation(ObjId),
+    /// Under the gs reading, an item of the root's `/Kids` or of `/Contents` that refers to a
+    /// compressed object that is a single reference: the member and its reference (S1-131 D5).
+    Member(ObjId, ObjId),
+    /// Under the gs reading, an item of the root's `/Kids` that refers to a reference chain that
+    /// loops at this object (S1-131 D5).
+    Loop(ObjId),
 }
 
 impl NullItem {
     fn target(self) -> Option<ObjId> {
         match self {
-            NullItem::Direct => None,
+            NullItem::Direct | NullItem::Member(..) | NullItem::Loop(_) => None,
             NullItem::Lost(id) | NullItem::Unlisted(id) | NullItem::Generation(id) => Some(id),
         }
     }
@@ -112,6 +197,12 @@ pub(crate) struct Nulls {
     stops_gs: bool,
     /// `/Contents` and `/Kids`: gs reads no item after a null item of `as_gs`, the engine does.
     beyond: bool,
+    /// The items gs reads as no value (S1-131 D5): skipped, their notes written by the caller.
+    unusable: Tally,
+    /// The items that refer to a reference chain (S1-131 D2): the first one's index, the object it
+    /// names and the object at the end.
+    chains: Tally,
+    chain: Option<(usize, ObjId, ObjId)>,
     /// In such an array an item that is not a null item stood after the first item of `as_gs`.
     past: bool,
 }
@@ -130,6 +221,9 @@ impl Nulls {
             stops_gs: false,
             beyond: false,
             past: false,
+            unusable: Tally::default(),
+            chains: Tally::default(),
+            chain: None,
         }
     }
 
@@ -161,6 +255,7 @@ impl Nulls {
             self.target.get_or_insert(target);
         }
         match item {
+            NullItem::Member(..) | NullItem::Loop(_) => self.unusable.add(index),
             // gs reads the object by its number in each of the five arrays.
             NullItem::Generation(_) => self.generation.add(index),
             NullItem::Unlisted(_) if self.stops_gs => self.pending.add(index),
@@ -179,7 +274,16 @@ impl Nulls {
     /// After a null item gs stops at, the array is read beyond gs. An item of another generation
     /// is not such an item: gs reads its object and goes on.
     pub(crate) fn passed(&mut self) {
-        self.past |= self.beyond && self.as_gs.first.is_some();
+        self.past |= self.beyond && self.halts_gs();
+    }
+
+    /// The item at `index` refers to the object `first`, whose value is a reference, and is read
+    /// at the chain's end `end` (S1-131 D2): the note of the array names the first such item.
+    pub(crate) fn chained(&mut self, index: usize, first: ObjId, end: ObjId) {
+        if self.chain.is_none() {
+            self.chain = Some((index, first, end));
+        }
+        self.chains.add(index);
     }
 
     /// The first null item met: its index and shape.
@@ -189,7 +293,7 @@ impl Nulls {
 
     /// A null item gs stops at was met: any shape but a number in use with another generation.
     pub(crate) fn halts_gs(&self) -> bool {
-        self.as_gs.first.is_some()
+        self.as_gs.first.is_some() || self.unusable.first.is_some()
     }
 
     /// The notes of the array read, in `object`: one `pdf.missing_object`, one `pdf.by_standard`
@@ -245,21 +349,55 @@ impl Nulls {
                 ),
             ));
         }
-        if let Some(first) = self.as_gs.first {
-            let count = self.as_gs.count;
-            if self.past {
+        if let Some((index, first, end)) = self.chain {
+            let gs = match array {
+                "/Kids" => Some("draws neither that page nor the pages after it in this /Kids"),
+                "/Contents" => Some("draws no stream from this item on"),
+                _ => None,
+            };
+            let more = match self.chains.count - 1 {
+                0 => String::new(),
+                1 => String::from("; 1 more item refers to a reference chain"),
+                more => format!("; {more} more items refer to reference chains"),
+            };
+            if let Some(gs) = gs {
                 reader.warn(warning(
                     file,
-                    BEYOND_GS,
+                    BY_STANDARD,
                     object,
                     format!(
-                        "{array}: {} skipped, the first at index {first}; the items after it are \
-                         read, gs reads none of them",
-                        null_items(count)
+                        "standard: {array} item {index} refers to object {}, whose value is a \
+                         reference: the value is object {} at the chain's end (§7.3.10){more}; \
+                         gs {gs}",
+                        number(first),
+                        number(end)
                     ),
                 ));
-                return;
             }
+        }
+        let mut halted = self.as_gs;
+        halted.join(self.unusable);
+        if self.past
+            && let Some(first) = halted.first
+        {
+            let items = match (self.unusable.count, halted.count) {
+                (0, count) => null_items(count),
+                (_, 1) => String::from("1 item"),
+                (_, count) => format!("{count} items"),
+            };
+            reader.warn(warning(
+                file,
+                BEYOND_GS,
+                object,
+                format!(
+                    "{array}: {items} skipped, the first at index {first}; the items after it \
+                     are read, gs reads none of them"
+                ),
+            ));
+            return;
+        }
+        if let Some(first) = self.as_gs.first {
+            let count = self.as_gs.count;
             let text = match gs_text {
                 Some(text) => text(count, first),
                 None => format!(
@@ -297,6 +435,11 @@ pub(crate) struct Reader<'d> {
     own: BTreeSet<(&'static str, String, Option<ObjId>, Option<usize>)>,
     /// The open view build: memory and budget. For lazy steps — `None`.
     build: Option<Build>,
+    /// The document's end memo of reference chains (S1-131 D1).
+    ends: &'d Ends,
+    /// The objects of the reference chains this step walked, the ends included: the open view
+    /// watches their numbers (S1-131 D1, edits).
+    pub(crate) chained: BTreeSet<ObjId>,
 }
 
 /// The state of the open view build (brief S1-32, R2). The memory holds the `Arc` of each object
@@ -315,7 +458,7 @@ struct Build {
 }
 
 impl<'d> Reader<'d> {
-    pub(crate) fn new(file: &'d Store, skip: Option<&'d BTreeSet<ObjId>>) -> Self {
+    pub(crate) fn new(file: &'d Store, skip: Option<&'d BTreeSet<ObjId>>, ends: &'d Ends) -> Self {
         Self {
             file,
             skip,
@@ -325,11 +468,13 @@ impl<'d> Reader<'d> {
             warnings: Vec::new(),
             own: BTreeSet::new(),
             build: None,
+            ends,
+            chained: BTreeSet::new(),
         }
     }
 
     /// The open view build context: the build memory and the budget `limit` (brief S1-32, R2).
-    pub(crate) fn building(file: &'d Store, limit: usize) -> Self {
+    pub(crate) fn building(file: &'d Store, limit: usize, ends: &'d Ends) -> Self {
         Self {
             build: Some(Build {
                 memo: BTreeMap::new(),
@@ -337,7 +482,7 @@ impl<'d> Reader<'d> {
                 limit,
                 overflow: None,
             }),
-            ..Self::new(file, None)
+            ..Self::new(file, None, ends)
         }
     }
 
@@ -414,39 +559,147 @@ impl<'d> Reader<'d> {
         Ok(self.get(id)?.map(|parsed| Value::whole(parsed, id)))
     }
 
-    /// A reference is dereferenced, a direct value is taken along the path without a copy. `raw` —
-    /// `None` if there is no value; `Some(Some(id))` for a reference. `settle` — charge the object
-    /// by reference at once.
+    /// A reference is dereferenced past a reference chain (S1-131 D1), a direct value is taken
+    /// along the path without a copy. `raw` — `None` if there is no value; `Some(Some(id))` for a
+    /// reference. `settle` — charge the object at the chain's end at once. A chain that loops
+    /// refuses in `place`, `what` naming the key or item (D4).
     fn follow(
         &mut self,
         raw: Option<Option<ObjId>>,
         direct: impl FnOnce() -> Value,
         settle: bool,
+        place: Option<ObjId>,
+        what: &dyn Fn() -> String,
     ) -> Result<Got, Error> {
         match raw {
             None => Ok(Got::Absent),
-            Some(Some(id)) => {
-                let parsed = if settle {
-                    self.get(id)?
-                } else {
-                    self.load(id)?
-                };
-                Ok(match parsed {
-                    Some(parsed) => Got::Found(Value::whole(parsed, id)),
-                    None => Got::Missing(id),
-                })
-            }
+            Some(Some(id)) => self.chain(id, settle, place, &what()),
             Some(None) => Ok(Got::Found(direct())),
         }
     }
 
-    /// The value of a key of the dictionary (or stream dictionary) `base`.
+    /// What the reference `id` gives past a reference chain (S1-131 D1): the object read; if its
+    /// value is a reference, the end of its chain by the document's end memo, walked once per
+    /// document. `settle` — charge the end at once; every link of a walk is charged in a build.
+    pub(crate) fn reach(&mut self, id: ObjId, settle: bool) -> Result<Reach, Error> {
+        let Some(parsed) = self.load(id)? else {
+            return Ok(Reach::At(id, None));
+        };
+        let Body::Object(Object::Ref(next)) = &parsed.body else {
+            if settle {
+                self.settle(id, &parsed)?;
+            }
+            return Ok(Reach::At(id, Some(parsed)));
+        };
+        let next = *next;
+        self.settle(id, &parsed)?;
+        self.chained.insert(id);
+        match self.walk(id, next)? {
+            End::Loop(at) => Ok(Reach::Loop(at)),
+            End::At(end) => {
+                self.chained.insert(end);
+                let parsed = if settle {
+                    self.get(end)?
+                } else {
+                    self.load(end)?
+                };
+                Ok(Reach::At(end, parsed))
+            }
+        }
+    }
+
+    /// The end of the chain of `start`, whose value is the reference `next`: from the end memo,
+    /// else walked link by link up to an object in the memo, an object whose value is no
+    /// reference, an undefined one, one whose read fails or one met a second time; every object of
+    /// the path is then in the memo.
+    fn walk(&mut self, start: ObjId, next: ObjId) -> Result<End, Error> {
+        if let Some(end) = self.ends.get(start) {
+            return Ok(end);
+        }
+        let mut path = vec![start];
+        let mut places = BTreeMap::from([(start, 0usize)]);
+        let mut at = next;
+        let end = loop {
+            if let Some(end) = self.ends.get(at) {
+                break end;
+            }
+            if let Some(&first) = places.get(&at) {
+                // A cycle: its objects name themselves, the objects before it its first one.
+                let entries = path.iter().enumerate().map(|(index, id)| {
+                    let named = if index < first { at } else { *id };
+                    (*id, End::Loop(named))
+                });
+                self.ends.put(entries.collect::<Vec<_>>());
+                return Ok(End::Loop(if first == 0 { start } else { at }));
+            }
+            let parsed = match self.load(at) {
+                Ok(parsed) => parsed,
+                // A build budget overflow says nothing of the object: no memo.
+                Err(error) if self.build.as_ref().is_some_and(|b| b.overflow.is_some()) => {
+                    return Err(error);
+                }
+                // The read of the end refuses again, for every caller.
+                Err(_) => break End::At(at),
+            };
+            match parsed.as_deref().map(|parsed| &parsed.body) {
+                Some(Body::Object(Object::Ref(link))) => {
+                    let link = *link;
+                    if let Some(parsed) = &parsed {
+                        self.settle(at, parsed)?;
+                    }
+                    self.chained.insert(at);
+                    places.insert(at, path.len());
+                    path.push(at);
+                    at = link;
+                }
+                _ => break End::At(at),
+            }
+        };
+        self.ends
+            .put(path.into_iter().map(|id| (id, end)).collect::<Vec<_>>());
+        Ok(end)
+    }
+
+    /// The value of a key of the dictionary (or stream dictionary) `base`, past a reference chain.
     pub(crate) fn key(&mut self, base: &Value, key: &[u8]) -> Result<Got, Error> {
         let raw = base
             .dict()
             .and_then(|dict| dict.get(key))
             .map(Object::as_ref_id);
-        self.follow(raw, || base.child(Step::key(key)), true)
+        let what = || format!("/{}", String::from_utf8_lossy(key));
+        self.follow(
+            raw,
+            || base.child(Step::key(key)),
+            true,
+            Some(base.holder()),
+            &what,
+        )
+    }
+
+    /// The object by the reference `id`, past a reference chain, charged; `what` names the key or
+    /// item in the refusal of a loop, held by `place`.
+    pub(crate) fn reference(
+        &mut self,
+        id: ObjId,
+        place: Option<ObjId>,
+        what: &str,
+    ) -> Result<Got, Error> {
+        self.chain(id, true, place, what)
+    }
+
+    /// [`Reader::reach`] as a value; a loop refuses (D4).
+    fn chain(
+        &mut self,
+        id: ObjId,
+        settle: bool,
+        place: Option<ObjId>,
+        what: &str,
+    ) -> Result<Got, Error> {
+        Ok(match self.reach(id, settle)? {
+            Reach::At(end, Some(parsed)) => Got::Found(Value::whole(parsed, end)),
+            Reach::At(end, None) => Got::Missing(end),
+            Reach::Loop(at) => return Err(looped(self.file, place, what, at)),
+        })
     }
 
     /// An item of the array `base`.
@@ -456,7 +709,7 @@ impl<'d> Reader<'d> {
 
     /// An item of the array `base`; an object by reference is not charged: the caller charges it
     /// with `settle` when it learns the kind (a `/Kids` item: a node — yes, a leaf — no; brief
-    /// S1-32, R2).
+    /// S1-32, R2). The links of a reference chain are charged (S1-131 D1).
     pub(crate) fn item_unsettled(&mut self, base: &Value, index: usize) -> Result<Got, Error> {
         self.element(base, index, false)
     }
@@ -466,7 +719,14 @@ impl<'d> Reader<'d> {
             Some(Object::Array(items)) => items.get(index).map(Object::as_ref_id),
             _ => None,
         };
-        self.follow(raw, || base.child(Step::Index(index)), settle)
+        let what = || String::from("an array item");
+        self.follow(
+            raw,
+            || base.child(Step::Index(index)),
+            settle,
+            Some(base.holder()),
+            &what,
+        )
     }
 
     /// Its own warning; a repeat of the same one — once per step.
@@ -552,7 +812,10 @@ impl<'d> Reader<'d> {
                 Got::Missing(target) => match self.shape(*target) {
                     NullItem::Lost(_) => free,
                     NullItem::Unlisted(_) => true,
-                    NullItem::Direct | NullItem::Generation(_) => false,
+                    NullItem::Direct
+                    | NullItem::Generation(_)
+                    | NullItem::Member(..)
+                    | NullItem::Loop(_) => false,
                 },
                 Got::Absent => false,
             }
@@ -578,6 +841,17 @@ impl<'d> Reader<'d> {
         free: bool,
     ) -> Result<Option<Value>, Error> {
         let got = self.key(base, key)?;
+        self.present_or_stop_got(got, object, what, free)
+    }
+
+    /// [`Reader::present_or_stop`] of a key read as `got`.
+    pub(crate) fn present_or_stop_got(
+        &mut self,
+        got: Got,
+        object: Option<ObjId>,
+        what: &str,
+        free: bool,
+    ) -> Result<Option<Value>, Error> {
         if self.stop_got(&got, free) {
             return Err(self.stop_error(&got, object, what));
         }
@@ -585,6 +859,79 @@ impl<'d> Reader<'d> {
             Got::Found(found) => Some(found),
             _ => None,
         })
+    }
+
+    /// The value of the key `key` of `base` at a place of S1-131 D5: under the gs reading a
+    /// reference that names a compressed object that is a single reference, or a chain that
+    /// loops, is `Err(Unusable)`; otherwise, and in the default reading, as [`Reader::key`].
+    pub(crate) fn key_or_unusable(
+        &mut self,
+        base: &Value,
+        key: &[u8],
+    ) -> Result<Result<Got, Unusable>, Error> {
+        match base.dict().and_then(|dict| dict.get(key)) {
+            Some(Object::Ref(id)) if self.gs_reading => self.usable(*id, true),
+            _ => self.key(base, key).map(Ok),
+        }
+    }
+
+    /// [`Reader::key_or_unusable`] for the item `index` of the array `base`; `settle` as in
+    /// [`Reader::item_unsettled`].
+    pub(crate) fn item_or_unusable(
+        &mut self,
+        base: &Value,
+        index: usize,
+        settle: bool,
+    ) -> Result<Result<Got, Unusable>, Error> {
+        match base.object() {
+            Some(Object::Array(items)) if self.gs_reading => match items.get(index) {
+                Some(Object::Ref(id)) => self.usable(*id, settle),
+                _ => self.element(base, index, settle).map(Ok),
+            },
+            _ => self.element(base, index, settle).map(Ok),
+        }
+    }
+
+    /// What the reference `id` gives under the gs reading (S1-131 D5): a member it names itself
+    /// that is a single reference, or a chain that loops, is `Err(Unusable)`.
+    pub(crate) fn usable(
+        &mut self,
+        id: ObjId,
+        settle: bool,
+    ) -> Result<Result<Got, Unusable>, Error> {
+        match self.reach(id, settle) {
+            Ok(Reach::At(end, Some(parsed))) => Ok(Ok(Got::Found(Value::whole(parsed, end)))),
+            Ok(Reach::At(end, None)) => Ok(Ok(Got::Missing(end))),
+            Ok(Reach::Loop(at)) => Ok(Err(Unusable::Loop(at))),
+            Err(error) if error.is_single_reference() => match self.file.single_reference(id) {
+                Some(reference) => Ok(Err(Unusable::Member(id, reference))),
+                None => Err(error),
+            },
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Under the stop variant of the gs reading, the refusal of a key or item that gs follows past
+    /// a reference chain with an error (S1-131 D3): `raw` is the reference read, `end` the object
+    /// reached; `what` names the key or item in `place`.
+    pub(crate) fn chain_stop(
+        &self,
+        raw: Option<ObjId>,
+        end: Option<ObjId>,
+        place: Option<ObjId>,
+        what: &str,
+    ) -> Result<(), Error> {
+        match raw {
+            Some(raw) if self.gs_stop && end != Some(raw) => Err(malformed(
+                self.file,
+                place,
+                format!(
+                    "{what} refers to object {}, whose value is a reference{STOP}",
+                    number(raw)
+                ),
+            )),
+            _ => Ok(()),
+        }
     }
 
     /// The shape of a reference to the undefined object `target`.

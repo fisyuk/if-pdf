@@ -193,7 +193,14 @@ what Ghostscript does.
   `pdf.by_standard` where its own entry is a chain. So a page whose `/MediaBox 20 0 R`
   leads through object 20 to `[0 0 50 100]` is 50 × 100 in the engine, and in Ghostscript
   the current page size with an error (measure `s1125_box`, `ch_mb`: 100 × 60 after a
-  100 × 60 page).
+  100 × 60 page). The engine follows such a chain in the page tree, under `/Contents`,
+  `/Resources`, `/Annots` and in the resource entries a content stream names too, where
+  Ghostscript follows it at some keys and not at others: it draws neither a `/Kids` item
+  that is a chain nor the pages after it in that `/Kids`, reads no page from a root
+  `/Kids` that is a chain, and draws no stream of `/Contents` from an item that is a
+  chain on; the engine reads them by the standard, with `pdf.by_standard` (measure
+  `s1131_keys`, `ch_kid`: page 2 of 50 × 100 drawn by the engine, not by Ghostscript;
+  `ch_kids_key`, `ch_cont_item`).
 - An `/AS` item of the default optional content configuration that refers to an object
   number with no cross-reference entry is null (ISO 32000-2, 7.3.10): where array items
   are read as Ghostscript reads them, the engine skips it and applies the later entries,
@@ -218,7 +225,11 @@ what Ghostscript does.
   the stream kind; none inside a Type 3 glyph procedure or a soft mask group. So do the page
   `/Group`, `/Contents`, `/Annots`, an annotation's `/Rect` and `/AP`, the trailer `/Info`
   and an inherited `/Rotate`, null or undefined where Ghostscript stops on them (ISO
-  32000-2, 7.3.10 reads them as null). Without the switch both draw these pages.
+  32000-2, 7.3.10 reads them as null). So do the page's own `/Resources`, `/Annots` and an
+  `/Annots` item that refer to a reference chain: Ghostscript follows the chain there,
+  reports an error and stops on it (measure `s1131_keys`, `ch_res`, `ch_annots`,
+  `ch_annot`); a chain in an ancestor's `/Resources` is followed silently and does not stop
+  (`ch_res_root`). Without the switch both draw these pages.
 - With `-dPDFSTOPONERROR` before an input, `pdfwrite` checks the pages it writes as the
   raster devices read them under the switch and refuses the run where Ghostscript
   `pdfwrite` stops: exit 1 and no file, where Ghostscript writes its file all the same (the
@@ -228,11 +239,10 @@ what Ghostscript does.
   that refers to an undefined object and on a name its appearance misses where the
   appearance's `/Resources` holds the category entry null; a flattened one
   (`-dPreserveAnnots=false`) stops it as on the raster devices; with `-dShowAnnots=false`
-  none does. Three kinds of input stop the engine where Ghostscript `pdfwrite` writes and
+  none does. Two kinds of input stop the engine where Ghostscript `pdfwrite` writes and
   exits 0: an object numbered at or beyond `/Size` is missing (ISO 32000-2, Table 15;
-  Ghostscript reads it), a page content stream whose Flate data has a wrong checksum is an
-  error (Ghostscript takes the data), and a chain of references under `/Contents` or under
-  an XObject entry (the raster devices refuse it too; measure `s1130_pw125`).
+  Ghostscript reads it), and a page content stream whose Flate data has a wrong checksum is
+  an error (Ghostscript takes the data).
 - A `/Resources` entry that is null or refers to an object the file does not define, where
   the engine still finds the name by the standard: a page under an ancestor that holds the
   resources (ISO 32000-2, 7.3.7, 7.3.10, 7.7.3.4), and a form XObject or an annotation

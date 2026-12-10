@@ -893,6 +893,85 @@ fn a_reference_chain_is_walked_once() {
     );
 }
 
+/// T2 of S1-131 P1 (D1): the root's `/Kids` holds 20,000 references to the objects 30000 to 49999,
+/// each referring to the next, 49999 to the page 50000; the page's `/Contents` and the root's
+/// `/Resources` are chains of 20,000 links. The chains are walked once per document and their
+/// ends remembered: a walk per `/Kids` item is 2 x 10^8 reads at open, a memo per read and not
+/// per document 8 x 10^8 over the page reads.
+fn chained_keys() -> Vec<u8> {
+    const LINKS: u32 = 20_000;
+    let kids = (30_000..30_000 + LINKS)
+        .map(|number| format!("{number} 0 R"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut bodies = vec![
+        (1, String::from("<< /Type /Catalog /Pages 2 0 R >>")),
+        (
+            2,
+            format!("<< /Type /Pages /Kids [{kids}] /Count {LINKS} /Resources 80000 0 R >>"),
+        ),
+        (4, String::from("<< /Length 0 >>\nstream\n\nendstream")),
+        (
+            5,
+            String::from(
+                "<< /Type /XObject /Subtype /Form /BBox [0 0 1 1] /Length 0 >>\nstream\n\nendstream",
+            ),
+        ),
+        (
+            50_000,
+            String::from(
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 50 100] /Contents 60000 0 R >>",
+            ),
+        ),
+        (100_000, String::from("<< /XObject << /X0 5 0 R >> >>")),
+    ];
+    for (start, end) in [(30_000, 50_000), (60_000, 4), (80_000, 100_000)] {
+        for number in start..start + LINKS {
+            let next = if number + 1 == start + LINKS {
+                end
+            } else {
+                number + 1
+            };
+            bodies.push((number, format!("{next} 0 R")));
+        }
+    }
+    flat_file(&bodies)
+}
+
+#[test]
+fn reference_chains_under_tree_and_page_keys_are_walked_once() {
+    let bytes = chained_keys();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let document = Document::open(Bytes::from(bytes), &Limits::default()).unwrap();
+        let mut found = Vec::new();
+        for number in 1..=document.page_count() {
+            let page = document.page(number).unwrap().unwrap();
+            let contents = page.contents().unwrap().value;
+            let form = page
+                .resources()
+                .lookup(Category::XObject, b"X0")
+                .unwrap()
+                .value;
+            found.push((
+                contents.iter().map(|value| value.id()).collect::<Vec<_>>(),
+                form.and_then(|value| value.id()),
+            ));
+        }
+        let _ = sender.send(found);
+    });
+    let found = receiver
+        .recv_timeout(Duration::from_secs(5))
+        .expect("open and page reads within 5 s");
+    assert_eq!(found.len(), 20_000);
+    assert!(
+        found
+            .iter()
+            .all(|(contents, form)| contents == &vec![Some(ObjId::new(4, 0))]
+                && *form == Some(ObjId::new(5, 0)))
+    );
+}
+
 /// Recheck of diff review of S1-11, the same class in the model: the `/Type` of an `/OC` dictionary
 /// is a reference to a name of 5,000,000 bytes; 50,000 `visible` calls do not copy it, otherwise
 /// 250 GB of copies.

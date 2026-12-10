@@ -11,7 +11,7 @@ use ifpdf_cos::{
 
 use crate::edit::Watch;
 use crate::page::{BoxKind, Page};
-use crate::read::{ABSENT, Got, Reader, STOP, kind_of, malformed, number, warning};
+use crate::read::{ABSENT, Ends, Got, Reach, Reader, STOP, kind_of, malformed, number, warning};
 use crate::tree::{self, Tree};
 use crate::value::{Value, empty};
 
@@ -30,6 +30,9 @@ pub struct Document {
     pub(crate) tree: Tree,
     /// Numbers whose edit touches the opening view (R3).
     pub(crate) watch: Watch,
+    /// The end memo of reference chains (S1-131 D1): filled by the open view build and every later
+    /// read, emptied by every edit.
+    pub(crate) ends: Ends,
     /// Document save parameters by the operation registry (brief S1-26, R4).
     save_options: SaveOptions,
     /// The instance number in the process (brief S1-27, R4).
@@ -48,6 +51,15 @@ pub struct Document {
     /// The sizes of the pages with no `/MediaBox` as Ghostscript reads it, by page number, that
     /// the walk of [`Document::set_page_sizes`] reached.
     sizes: BTreeMap<usize, [f64; 2]>,
+}
+
+/// Where a reference leads past a reference chain ([`Document::follow`]).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Chain {
+    /// The object at the chain's end, whose value is no reference, or an undefined object.
+    End(ObjId),
+    /// The chain loops: the object a walk meets a second time.
+    Loop(ObjId),
 }
 
 /// The default gs page size, Letter (`docs/FACTS.md`, "gs CLI"): the start size of
@@ -333,7 +345,8 @@ impl Document {
         gs_reading: bool,
         gs_stop: bool,
     ) -> Result<Document, Error> {
-        let view = View::build(&store, limits, gs_reading, gs_stop)?;
+        let ends = Ends::default();
+        let view = View::build(&store, limits, gs_reading, gs_stop, &ends)?;
         let mut doc = Document {
             store,
             limits: *limits,
@@ -344,6 +357,7 @@ impl Document {
             opened: view.opened,
             tree: view.tree,
             watch: view.watch,
+            ends,
             save_options: SaveOptions::default(),
             instance: INSTANCES.fetch_add(1, Ordering::Relaxed) + 1,
             gs_reading,
@@ -474,9 +488,23 @@ impl Document {
         &self.catalog
     }
 
+    /// Where the reference to object `id` leads past a reference chain, objects whose value is a
+    /// reference (ISO 32000-2 §7.3.10; S1-131 D1): [`Chain::End`] with the object at the chain's
+    /// end, `id` itself when its value is no reference, or [`Chain::Loop`] with the object the
+    /// chain comes back to, the object a walk from `id` meets a second time. Each chain is walked
+    /// once per document: the ends are remembered until the next edit. A read that fails on `id`
+    /// is its error; on a later link the chain ends there, and the read of that end fails.
+    pub fn follow(&self, id: ObjId) -> Result<Chain, Error> {
+        let mut reader = self.reader();
+        Ok(match reader.reach(id, false)? {
+            Reach::At(end, _) => Chain::End(end),
+            Reach::Loop(at) => Chain::Loop(at),
+        })
+    }
+
     /// The context of a lazy step.
     pub(crate) fn reader(&self) -> Reader<'_> {
-        let mut reader = Reader::new(&self.store, Some(&self.opened));
+        let mut reader = Reader::new(&self.store, Some(&self.opened), &self.ends);
         reader.gs_reading = self.gs_reading;
         reader.gs_stop = self.gs_stop;
         reader
@@ -521,8 +549,9 @@ impl View {
         limits: &Limits,
         gs_reading: bool,
         gs_stop: bool,
+        ends: &Ends,
     ) -> Result<View, Error> {
-        let mut reader = Reader::building(store, limits.open_items);
+        let mut reader = Reader::building(store, limits.open_items, ends);
         reader.gs_reading = gs_reading;
         reader.gs_stop = gs_stop;
         let catalog = catalog(&mut reader)?;
@@ -536,7 +565,7 @@ impl View {
         let tree = tree?;
         let mut warnings = store.warnings().to_vec();
         warnings.extend(reader.warnings);
-        let watch = Watch::new(info.as_ref().map(Value::holder), &tree);
+        let watch = Watch::new(info.as_ref().map(Value::holder), &tree, &reader.chained);
         Ok(View {
             catalog,
             info,

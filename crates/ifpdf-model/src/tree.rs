@@ -14,8 +14,8 @@ use std::sync::Arc;
 use ifpdf_cos::{Body, Error, Limits, ObjId, Object, Parsed, Store};
 
 use crate::read::{
-    ABSENT, BEYOND_GS, GS_REPAIR, Got, NullItem, Nulls, Reader, STOP, kind_of, limit, malformed,
-    number, shape, warning,
+    ABSENT, BEYOND_GS, BY_STANDARD, GS_REPAIR, Got, NullItem, Nulls, Reach, Reader, STOP, Unusable,
+    kind_of, limit, malformed, number, shape, warning,
 };
 use crate::value::{Step, Value};
 
@@ -602,6 +602,9 @@ struct Frame {
     nulls: Nulls,
 }
 
+/// The entry of the root: the first the build records ([`Builder::root`]).
+const ROOT: usize = 0;
+
 struct Builder<'r, 'd> {
     reader: &'r mut Reader<'d>,
     limits: Limits,
@@ -1010,6 +1013,25 @@ impl Builder<'_, '_> {
                 }
             },
         };
+        // The root's `/Kids` by a reference chain (S1-131 D2): gs reads no page.
+        if root
+            && let Some(Object::Ref(first)) = value.dict().and_then(|dict| dict.get(b"Kids"))
+            && let Some(end) = kids.as_ref().and_then(Value::id)
+            && end != *first
+        {
+            let note = warning(
+                self.reader.file(),
+                BY_STANDARD,
+                place,
+                format!(
+                    "standard: /Kids refers to object {}, whose value is a reference: the value is \
+                     object {} at the chain's end (§7.3.10); gs reads no page",
+                    number(*first),
+                    number(end)
+                ),
+            );
+            self.reader.warn(note);
+        }
         let len = match kids.as_ref().and_then(Value::object) {
             Some(Object::Array(items)) => items.len(),
             _ => 0,
@@ -1112,28 +1134,42 @@ impl Builder<'_, '_> {
             && let Some(&known) = self.by_id.get(&id)
         {
             nulls.passed();
-            if matches!(self.kinds.get(known), Some(Kind::Node { open: true, .. })) {
-                return Err(self.refuse(
-                    at,
-                    format!("cycle in /Kids: node {} stands on its own path", number(id)),
-                ));
-            }
-            if self.leaves(known) > 0 {
-                self.after_hole();
-            }
-            self.note(
-                Some(id),
-                format!(
-                    "object {} stands in the page tree more than once",
-                    number(id)
-                ),
-            );
-            self.push_kid(parent, known);
-            return Ok(None);
+            return self.repeat(parent, id, known);
         }
         // An object by reference is charged to the build budget after `type_of`, and only for a
         // node: the build parses a leaf object once and does not hold it (brief S1-32, R2).
-        let got = self.reader.item_unsettled(kids, index)?;
+        // An item of the root's `/Kids` that gs reads as no value, under the gs reading (S1-131
+        // D5 (e)): skipped as a null item; at any other depth it refuses as before.
+        let got = if parent == ROOT {
+            match self.reader.item_or_unusable(kids, index, false)? {
+                Ok(got) => got,
+                Err(unusable) => {
+                    let text = unusable.text("/Kids item");
+                    if self.reader.gs_stop {
+                        return Err(self.refuse(at, format!("{text}{STOP}")));
+                    }
+                    let note = warning(
+                        self.reader.file(),
+                        GS_REPAIR,
+                        at,
+                        format!("{text}: the item is skipped, as gs does"),
+                    );
+                    self.reader.warn(note);
+                    nulls.add(
+                        index,
+                        match unusable {
+                            Unusable::Member(member, reference) => {
+                                NullItem::Member(member, reference)
+                            }
+                            Unusable::Loop(object) => NullItem::Loop(object),
+                        },
+                    );
+                    return Ok(None);
+                }
+            }
+        } else {
+            self.reader.item_unsettled(kids, index)?
+        };
         // Under the stop variant the item refuses as in the default reading (S1-119 D4).
         let mut tail = "";
         if let Some(item) = self.reader.null_item(&got, raw.is_none()) {
@@ -1157,6 +1193,22 @@ impl Builder<'_, '_> {
             }
             Got::Absent => return Err(self.refuse(at, "no /Kids item")),
         };
+        // An item of the root's `/Kids` that refers to a reference chain: gs reads neither it nor
+        // the items after it (S1-131 D2).
+        if parent == ROOT
+            && let (Some(first), Some(end)) = (raw, value.id())
+            && first != end
+        {
+            nulls.chained(index, first, end);
+        }
+        // An item that refers to a reference chain (S1-131 D1): a repeat is recognized by the
+        // object at its end.
+        if let (Some(_), Some(end)) = (raw, value.id())
+            && raw != Some(end)
+            && let Some(&known) = self.by_id.get(&end)
+        {
+            return self.repeat(parent, end, known);
+        }
         let place = Some(value.holder());
         if value.stream().is_some() {
             return Err(self.refuse(place, "/Kids item is a stream, not a dictionary"));
@@ -1206,6 +1258,30 @@ impl Builder<'_, '_> {
                 Err(self.refuse(place, "/Kids item /Type is neither /Page nor /Pages"))
             }
         }
+    }
+
+    /// The item `id` of the node `parent` stands in the tree already as the entry `known`: a node
+    /// on the path is a cycle, otherwise the same pages again.
+    fn repeat(&mut self, parent: usize, id: ObjId, known: usize) -> Result<Option<Frame>, Error> {
+        let at = self.holder(parent);
+        if matches!(self.kinds.get(known), Some(Kind::Node { open: true, .. })) {
+            return Err(self.refuse(
+                at,
+                format!("cycle in /Kids: node {} stands on its own path", number(id)),
+            ));
+        }
+        if self.leaves(known) > 0 {
+            self.after_hole();
+        }
+        self.note(
+            Some(id),
+            format!(
+                "object {} stands in the page tree more than once",
+                number(id)
+            ),
+        );
+        self.push_kid(parent, known);
+        Ok(None)
     }
 
     /// A page is found at this place: after a hole it has another number in gs, or none there
@@ -1580,10 +1656,18 @@ impl Builder<'_, '_> {
                 None => Pass::Absent,
                 Some(raw) => match (judge(raw, derefs), raw) {
                     (Some(pass), _) => pass,
-                    (None, Raw::Value(Object::Ref(id))) => *given
-                        .read
-                        .entry(*id)
-                        .or_insert_with(|| read_pass(*id, self.reader.get(*id))),
+                    (None, Raw::Value(Object::Ref(id))) => match given.read.get(id) {
+                        Some(pass) => *pass,
+                        None => {
+                            // Past a reference chain (S1-131 D1): its end counts.
+                            let pass = match self.reader.reach(*id, true) {
+                                Ok(Reach::At(end, parsed)) => read_pass(end, Ok(parsed)),
+                                _ => Pass::Holds,
+                            };
+                            given.read.insert(*id, pass);
+                            pass
+                        }
+                    },
                     (None, _) => Pass::Holds,
                 },
             };
