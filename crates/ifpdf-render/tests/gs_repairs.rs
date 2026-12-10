@@ -62,7 +62,6 @@ const GRAY_SCAN: usize = 334;
 /// The content texts of the kinds (the note texts the engine writes).
 const RE_TYPE: &str = "invalid operand type for re: operator skipped";
 const CS_TYPE: &str = "invalid operand type for cs: operator skipped";
-const TJ_SIZE0: &str = "Tj with font size 0 or Tz 0: skipped";
 const FORM_LOOP: &str = "form loop: repeated Do skipped";
 const ANNOT_ZERO: &str = "annotation /Rect of zero width or height: gs writes 'Annotation has a \
                           scale factor of zero and was ignored' and draws the appearance without \
@@ -197,10 +196,12 @@ fn refusal_names_the_refusing_kind_only() {
     );
 }
 
-/// T4. The six drawn kinds, one case each (`cs_number`, `tj_size0_tc`, `form_loop`,
-/// `annot_zero_w`, `dct_png`, `xxx_image` of `s196_repair_kinds`): without the draft the page is
-/// drawn, the probes are those of gs there, and `repairs` names the kind. Catches a site that still
-/// refuses (each kind is its own site) or a drawn route that loses the warning.
+/// T4. The five drawn kinds, one case each (`cs_number`, `form_loop`, `annot_zero_w`, `dct_png`,
+/// `xxx_image` of `s196_repair_kinds`): without the draft the page is drawn, the probes are those
+/// of gs there, and `repairs` names the kind. Catches a site that still refuses (each kind is its
+/// own site) or a drawn route that loses the warning. `tj_size0_tc` is read by the standard since
+/// S1-118 (D4): the 36 pt glyph stands at x = 50, moved by the `20 Tc` of the two codes shown at
+/// size 0 (ISO 32000-2 9.4.4), with the `pdf.by_standard` note and no repair.
 #[test]
 fn drawn_kinds_draw_as_gs() {
     const K: [u8; 4] = [0, 0, 0, 255];
@@ -220,7 +221,7 @@ fn drawn_kinds_draw_as_gs() {
     );
     annotated.page = format!("/MediaBox [{MEDIA}] /Annots [5 0 R]");
     let png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR";
-    let cases: [(&str, Pdf, [[u8; 4]; 4], &str); 6] = [
+    let cases: [(&str, Pdf, [[u8; 4]; 4], &str); 5] = [
         (
             "cs_number",
             page(
@@ -230,12 +231,6 @@ fn drawn_kinds_draw_as_gs() {
             ),
             [K, K, NONE, C],
             CS_TYPE,
-        ),
-        (
-            "tj_size0_tc",
-            type3("BT 0 0 0 1 k /F 0 Tf 20 Tc 10 10 Td (oo) Tj /F 36 Tf 0 Tc (o) Tj ET"),
-            [K, K, NONE, NONE],
-            TJ_SIZE0,
         ),
         ("form_loop", form_loop(""), [K, K, NONE, NONE], FORM_LOOP),
         ("annot_zero_w", annotated, [NONE, K, NONE, NONE], ANNOT_ZERO),
@@ -262,6 +257,24 @@ fn drawn_kinds_draw_as_gs() {
             "{name}: {texts:?}"
         );
     }
+    let size0 = type3("BT 0 0 0 1 k /F 0 Tf 20 Tc 10 10 Td (oo) Tj /F 36 Tf 0 Tc (o) Tj ET");
+    let rendered = run(&size0, false).unwrap_or_else(|e| panic!("tj_size0_tc: {e}"));
+    let got = [(11, 70), (48, 70), (51, 70), (60, 70)].map(|(x, y)| probe(&rendered, x, y));
+    assert_eq!(got, [NONE, NONE, K, K], "tj_size0_tc");
+    assert!(
+        rendered
+            .warnings
+            .iter()
+            .any(|w| w.code == "pdf.by_standard"
+                && w.text.starts_with("showing at font size 0 or Tz 0")),
+        "tj_size0_tc: {:?}",
+        rendered.warnings
+    );
+    assert!(
+        rendered.repairs.is_empty(),
+        "tj_size0_tc: {:?}",
+        rendered.repairs
+    );
     for (name, pdf, twin, kinds) in twin_rows() {
         let rendered = run(&pdf, false).unwrap_or_else(|e| panic!("{name}: {e}"));
         let expected = run(&twin, false).unwrap_or_else(|e| panic!("{name} twin: {e}"));
@@ -457,8 +470,8 @@ fn twin_rows() -> Vec<(&'static str, Pdf, Pdf, Vec<String>)> {
             .collect(),
     ));
     // K2: `"` at size 0 with Helvetica (`txt_dq0_h`). Its twin writes out the word and character
-    // spacing and the line move of `"`: the engine applies them and skips the show, and gs draws
-    // the case as the engine there (`over=0` against the draft).
+    // spacing, the line move of `"` and the advance of `(o)` at `30 Tc` by ISO 32000-2 9.4.4 (D4 of
+    // S1-118): the valid input is read by the standard, with no repair.
     let helvetica = || vec![b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec()];
     rows.push((
         "txt_dq0_h",
@@ -468,11 +481,11 @@ fn twin_rows() -> Vec<(&'static str, Pdf, Pdf, Vec<String>)> {
             helvetica(),
         ),
         page(
-            "BT 0 0 0 1 k 30 TL /H 0 Tf 10 70 Td 0 Tw 30 Tc T* /H 20 Tf (oo) Tj ET",
+            "BT 0 0 0 1 k 30 TL /H 0 Tf 10 70 Td 0 Tw 30 Tc T* 30 0 Td /H 20 Tf (oo) Tj ET",
             "/Font << /H 5 0 R >>",
             helvetica(),
         ),
-        vec!["\" with font size 0 or Tz 0: skipped".into()],
+        Vec::new(),
     ));
     // K3: a form cycle through another form (`form_cycle`); the twin without the repeated `Do`.
     let cycle = |repeat: &str| {
@@ -719,10 +732,10 @@ fn gray32(data: &[u8]) -> Pdf {
 
 /// T5. One case per narrowing, each still `render.not_ready` naming its kind: another operator
 /// with an invalid operand type, a JPEG after one `00` byte (gs draws it), the filter
-/// `/BrotliDecode`, a soft mask group running `Do` on its own form; of S1-102: `Tf` with a name
-/// the resources do not hold, a Type 0 font at size 0, K9 on an `/ImageMask true` image XObject, a
-/// form whose `/Filter` is an array. Catches a narrowing that does not hold: an unmeasured kind or
-/// shape drawn (DECISIONS 2026-12-09, "gs repairs, general rule").
+/// `/BrotliDecode`, a soft mask group running `Do` on its own form; of S1-102: K9 on an
+/// `/ImageMask true` image XObject, a form whose `/Filter` is an array. Catches a narrowing that
+/// does not hold: an unmeasured kind or shape drawn (DECISIONS 2026-12-09, "gs repairs, general
+/// rule").
 #[test]
 fn narrowings_stay_refusals() {
     let mut lead = vec![0u8];
@@ -786,39 +799,11 @@ fn narrowings_stay_refusals() {
             ),
         ],
     );
-    // `undef_font` of `s1102_kinds`: gs paints with a font of its own.
-    let undef_font = page(
-        "BT 0 0 0 1 k /Nope 36 Tf 10 60 Td (o) Tj ET 1 0 0 0 k 60 10 30 30 re f",
-        "/Font << /H 5 0 R >>",
-        vec![b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec()],
-    );
-    // `txt_tj0_cid` of `s1102_kinds`: a Type 0 font at size 0.
-    let tj0_cid = page(
-        "BT 0 0 0 1 k /A 0 Tf 20 Tc 10 60 Td <00520052> Tj /A 36 Tf 0 Tc <0052> Tj ET",
-        "/Font << /A 5 0 R >>",
-        vec![
-            b"<< /Type /Font /Subtype /Type0 /BaseFont /Arial /Encoding /Identity-H \
-              /DescendantFonts [<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Arial \
-              /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /DW \
-              1000 >>] >>"
-                .to_vec(),
-        ],
-    );
-    let cases: [(&str, Pdf, &str); 11] = [
+    let cases: [(&str, Pdf, &str); 9] = [
         (
             "re",
             page("/A 10 10 10 re f", "", Vec::new()),
             "invalid operand type for re: operator skipped",
-        ),
-        (
-            "undef_font",
-            undef_font,
-            "Tf: resource /Font /Nope not found",
-        ),
-        (
-            "txt_tj0_cid",
-            tj0_cid,
-            "Tj with font size 0 or Tz 0: skipped",
         ),
         ("dct_lead00", image("/Filter /DCTDecode", &lead), DCT_FAILED),
         (

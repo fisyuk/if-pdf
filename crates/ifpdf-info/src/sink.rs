@@ -206,6 +206,10 @@ impl<'d> Census<'d> {
     }
 
     fn font(&mut self, font: &Arc<Font>, context: Context) {
+        // The font of a `Tf` whose name is not found is no font of the document (S1-118 D1).
+        if font.stands_in() {
+            return;
+        }
         let address = Arc::as_ptr(font) as usize;
         let key = match self.fonts.get(&address) {
             Some((_, key)) => key.clone(),

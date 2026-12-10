@@ -182,6 +182,7 @@ fn check(case: &Case, run: &Outcome, inks: &Outcome) -> Vec<String> {
         Class::P => has("pdf.gs_limit") && !other,
         Class::Accepted => accepted && !other,
         Class::Std => has("pdf.by_standard") && !other,
+        Class::StdG => !has("pdf.content") && !has("pdf.gs_reading") && !accepted && !other,
     };
     if !ok {
         problems.push(format!(
@@ -304,7 +305,7 @@ fn rows_match_ghostscript() {
         let silent = !gs.complains() && !gs.skipping();
         let class_ok = match case.class {
             Class::One | Class::OneNe | Class::Two | Class::Std => silent && gs.code == 0,
-            Class::A | Class::G | Class::Accepted => !silent && gs.code == 0,
+            Class::A | Class::G | Class::Accepted | Class::StdG => !silent && gs.code == 0,
             Class::P => gs.code != 0,
         };
         if !class_ok {

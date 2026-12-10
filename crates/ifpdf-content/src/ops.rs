@@ -579,6 +579,25 @@ fn needs_text(name: &[u8]) -> bool {
     )
 }
 
+/// Whether the operands of a text operator met outside a text object fit it (D3 of S1-118): those
+/// of a text-showing operator are checked by [`show_fault`]; a positioning operator or `ET` needs
+/// its kinds at the end of the operands, as the text operators read them.
+fn fitting(name: &[u8], ops: &[Object]) -> bool {
+    let kinds: &[Arg] = match name {
+        b"Td" | b"TD" => &[Arg::Num; 2],
+        b"Tm" => &[Arg::Num; 6],
+        _ => &[],
+    };
+    ops.len()
+        .checked_sub(kinds.len())
+        .and_then(|from| ops.get(from..))
+        .is_some_and(|tail| {
+            tail.iter()
+                .zip(kinds)
+                .all(|(object, kind)| fits(object, *kind))
+        })
+}
+
 /// Whether an operand fault of `name` is drawn (`few`: too few operands, else a wrong type): the
 /// list of `Run::operand_repair`, K1 and D4 of S1-112.
 fn drawn_fault(name: &[u8], few: bool) -> bool {
@@ -959,16 +978,28 @@ impl<'i, 'd> Run<'i, 'd> {
         if needs_text(name) && !in_text {
             // The coordinator ruling on step 6 of S1-112 (measure `s1112_nobt`): outside a text
             // object gs draws an operand fault of `Tj`, `TJ` and `"` as without the operator, so
-            // the operand check of D4 runs first. Fitting operands (gs shows the text), `'` and
-            // the type fault of `"` keep the refusal.
+            // the operand check of D4 runs first; `'` and the type fault of `"` keep the refusal.
+            // D3 of S1-118 (measures `s1118_scope`, `s1118_more`, `s1118_last`, `n_*`, `t_*`):
+            // with fitting operands gs reads the operator; ISO 32000-2 9.4.1 and Figure 9 give no
+            // reading. The positioning operators act as inside, `ET` does nothing, a show runs as
+            // `crate::text` reads it outside a text object.
             match show_fault(name, ops) {
-                Some((few, text)) if drawn_fault(name, few) => self.drawn_repair(text, at.from),
-                _ => self.repair(
-                    format!("{} outside a text object: skipped", quoted(name)),
+                Some((few, text)) if drawn_fault(name, few) => {
+                    self.drawn_repair(text, at.from);
+                    return Ok(());
+                }
+                None if fitting(name, ops) => self.drawn_repair(
+                    format!("{} outside a text object: read as gs does", quoted(name)),
                     at.from,
                 ),
+                _ => {
+                    self.repair(
+                        format!("{} outside a text object: skipped", quoted(name)),
+                        at.from,
+                    );
+                    return Ok(());
+                }
             }
-            return Ok(());
         }
         if in_text {
             if matches!(name, b"q" | b"Q") {
@@ -1066,10 +1097,14 @@ impl<'i, 'd> Run<'i, 'd> {
                 Some(mut state) => {
                     self.saved_dash = self.saved_dash.saturating_sub(state.saved_dash);
                     self.saved_bytes = self.saved_bytes.saturating_sub(state.saved_bytes);
-                    // The text matrices are the state of the text object, not of the graphics.
-                    state.text.matrix = frame.state.text.matrix;
-                    state.text.line = frame.state.text.line;
-                    state.text.known = frame.state.text.known;
+                    // Inside a text object the text matrices are its state, not of the graphics;
+                    // outside one `Q` restores those its `q` saved, as gs does (D3e of S1-118,
+                    // measure `s1118_scope`, `n_qQ_restored`).
+                    if frame.text.is_some() {
+                        state.text.matrix = frame.state.text.matrix;
+                        state.text.line = frame.state.text.line;
+                        state.text.known = frame.state.text.known;
+                    }
                     frame.state = state;
                     true
                 }

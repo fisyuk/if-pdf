@@ -339,8 +339,13 @@ impl Receiver<'_> {
 }
 
 impl Receiver<'_> {
-    /// A text show: its font, codes and rendering mode (decision C2).
+    /// A text show: its font, codes and rendering mode (decision C2). The Helvetica drawn for a
+    /// `Tf` whose name is not found is a repair of the rendering, no font of the document
+    /// (S1-118 D1): no font rule sees it.
     fn text(&mut self, font: &Arc<Font>, glyphs: &[ifpdf_content::Glyph], render: u8) {
+        if font.stands_in() {
+            return;
+        }
         let id = font.value.id();
         let key = (
             id,

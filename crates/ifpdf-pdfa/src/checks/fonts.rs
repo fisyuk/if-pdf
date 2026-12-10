@@ -292,7 +292,8 @@ impl FontFacts {
         first: First,
         covered: bool,
     ) {
-        if glyphs.is_empty() {
+        // The font of a `Tf` whose name is not found is no font of the document (S1-118 D1).
+        if glyphs.is_empty() || font.stands_in() {
             return;
         }
         let key = self.key_of(font);

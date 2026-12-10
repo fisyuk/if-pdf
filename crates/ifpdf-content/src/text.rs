@@ -8,7 +8,7 @@
 //! `f32` after the string.
 use std::sync::Arc;
 
-use ifpdf_model::{Category, Error, Name, Object, Value};
+use ifpdf_model::{Bytes, Category, Document, Error, Limits, Name, ObjId, Object, Value};
 
 use crate::census::Feature;
 use crate::content::Content;
@@ -62,7 +62,12 @@ const CMAP_CODE: Clause = Clause {
     bit: 1 << 6,
     text: CMAP_CODE_TEXT,
 };
-const CLAUSES: [Clause; 7] = [
+/// D4 of S1-118: a show at font size 0 or `Tz 0` moves the position by §9.4.4; gs skips it.
+const ZERO_ADVANCE: Clause = Clause {
+    bit: 1 << 7,
+    text: "showing at font size 0 or Tz 0 moves the position by Tc and Tw (ISO 32000-2 Table 103, 9.4.4); gs shows nothing and does not move: the following glyphs of the BT are in another place",
+};
+const CLAUSES: [Clause; 8] = [
     TR3_ADVANCE,
     HIDDEN_ADVANCE,
     HIDDEN_CLIP,
@@ -70,6 +75,7 @@ const CLAUSES: [Clause; 7] = [
     T3_NO_PROC,
     CLIP_EMPTY,
     CMAP_CODE,
+    ZERO_ADVANCE,
 ];
 
 /// A `pdf.by_standard` item of text reading: a bit in the set [`Clauses`] and the record text.
@@ -131,6 +137,9 @@ pub(crate) struct Show {
     /// `Tr` 2, 6 with a tiling pattern fill: a batch whose stroke is drawn after the fill tiles
     /// (brief S1-49, part 3). A batch is one glyph (§9.3.6), in gs mode a string.
     stroke_late: Option<Vec<Glyph>>,
+    /// A show outside a text object (D3 of S1-118): the index of the last element shown, the
+    /// first string ([`first_string`]); `None` inside one.
+    outside: Option<usize>,
 }
 
 /// The gs position chain for the time of a string (`research/25` §10.1): the show matrix M = [fs·Th
@@ -304,22 +313,26 @@ pub(crate) fn operator(
                 .gs_values(name, args.get(1..).unwrap_or_default(), at)
                 .first()
                 .map_or(0.0, |v| *v as f32);
-            let Some((value, place, _)) = run.resolve(
+            let found = match run.resolve(
                 Category::Font,
                 &resource,
                 crate::ops::search::Dangling::Passes,
-            )?
-            else {
-                run.repair(
-                    format!(
-                        "Tf: resource /Font /{} not found",
-                        quoted(resource.as_bytes())
-                    ),
-                    at.from,
-                );
-                return Ok(());
+            )? {
+                Some((value, place, _)) => font_of(run, value, place)?,
+                None => {
+                    // D1 of S1-118: ISO 32000-2 Table 103 gives no reading of a name the
+                    // resources do not hold; gs paints with Helvetica at the operand's size.
+                    run.drawn_repair(
+                        format!(
+                            "Tf: resource /Font /{} not found: Helvetica with WinAnsiEncoding, as gs does",
+                            quoted(resource.as_bytes())
+                        ),
+                        at.from,
+                    );
+                    substitute(run)?
+                }
             };
-            let font = match font_of(run, value, place)? {
+            let font = match found {
                 Ok(font) => font,
                 Err(refusal) => {
                     run.repair(format!("Tf: {refusal}"), at.from);
@@ -499,7 +512,79 @@ pub(crate) fn font_of(
     if let Some(found) = run.cache.fonts.get(&place) {
         return Ok(found.clone());
     }
-    let holder = value.holder();
+    let holder = Some(value.holder());
+    loaded(run, value, place, holder)
+}
+
+/// D1 of S1-118: the font of a `Tf` whose name is not found, a non-embedded Type 1 `/Helvetica`
+/// with `/WinAnsiEncoding` and no `/Widths`, as gs paints it (measure `s1118_review`, `u_*_H`,
+/// `e_win`). Its dictionary is the direct `/F` of the page `/Resources /Font` of
+/// [`substitute_pdf`], opened only when the run has not loaded it yet ([`Place::Substitute`], one
+/// entry per run) and dropped after: the [`Value`] holds its object. The dictionary has direct
+/// values only, so nothing in it resolves against the document of the page; being direct, it has
+/// no object number (`value.id()` is `None`) a consumer could take for one of the document (the
+/// ruling on finding 1 of the diff review of S1-118 P1).
+fn substitute(run: &mut Run<'_, '_>) -> Result<Result<Arc<Font>, Refusal>, Error> {
+    if let Some(found) = run.cache.fonts.get(&Place::Substitute) {
+        return Ok(found.clone());
+    }
+    let doc = Document::open(Bytes::from(substitute_pdf()), &Limits::default())?;
+    let found = doc.value(ObjId::new(3, 0))?.and_then(|page| {
+        page.key(b"Resources")
+            .and_then(|resources| resources.key(b"Font"))
+            .and_then(|fonts| fonts.key(b"F"))
+    });
+    let Some(value) = found else {
+        return Ok(Err("the substitute font dictionary is missing".into()));
+    };
+    // The holder belongs to the in-memory PDF, not to the document of the page.
+    loaded(run, value, Place::Substitute, None)
+}
+
+impl Font {
+    /// Whether the font stands in for a `Tf` whose name is not found (D1 of S1-118): a repair of
+    /// the rendering, no font of the document. Consumers outside rendering skip it (`ifpdf info`,
+    /// the PDF/A font check, the font scan of embedding).
+    pub fn stands_in(&self) -> bool {
+        self.place == Place::Substitute
+    }
+}
+
+/// The PDF of [`substitute`]: a catalog, a page tree of one page whose `/Resources /Font /F` is
+/// the font dictionary of D1 of S1-118, a direct value.
+fn substitute_pdf() -> Vec<u8> {
+    const OBJECTS: [&str; 3] = [
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 1 1] /Resources << /Font << /F << /Type \
+         /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >> >> >> >>",
+    ];
+    let mut out = b"%PDF-1.7\n".to_vec();
+    let mut offsets = Vec::with_capacity(OBJECTS.len());
+    for (index, object) in OBJECTS.iter().enumerate() {
+        offsets.push(out.len());
+        out.extend_from_slice(format!("{} 0 obj\n{object}\nendobj\n", index + 1).as_bytes());
+    }
+    let xref = out.len();
+    let size = OBJECTS.len() + 1;
+    out.extend_from_slice(format!("xref\n0 {size}\n0000000000 65535 f\r\n").as_bytes());
+    for offset in offsets {
+        out.extend_from_slice(format!("{offset:010} 00000 n\r\n").as_bytes());
+    }
+    out.extend_from_slice(
+        format!("trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n").as_bytes(),
+    );
+    out
+}
+
+/// The load of [`font_of`] on a miss of the font memory: the font, its note of D4 of S1-109, the
+/// retained bytes (`holder`: the object a limit names) and the memory entry.
+fn loaded(
+    run: &mut Run<'_, '_>,
+    value: Value,
+    place: Place,
+    holder: Option<ObjId>,
+) -> Result<Result<Arc<Font>, Refusal>, Error> {
     let found = crate::font::load(&mut run.memo, value, place.clone())?.map(Arc::new);
     // D4 of S1-109: once for the font in the run, at the operator that loads it.
     if let Ok(font) = &found
@@ -518,7 +603,7 @@ pub(crate) fn font_of(
         Ok(font) => font.weight(),
         Err(refusal) => refusal.len(),
     };
-    run.memo.retain(ENTRY + weight, Some(holder))?;
+    run.memo.retain(ENTRY + weight, holder)?;
     run.cache.fonts.insert(place, found.clone());
     Ok(found)
 }
@@ -652,24 +737,24 @@ fn show(run: &mut Run<'_, '_>, name: &[u8], operands: Vec<Object>, at: At) -> Re
         return Ok(());
     };
     let Some(font) = frame.state.text.font.clone() else {
-        run.repair(format!("{} without a font: skipped", quoted(name)), at.from);
+        // D2 of S1-118: Table 103 gives the font no initial value; gs draws the page without the
+        // show and does not move.
+        run.drawn_repair(format!("{} without a font: skipped", quoted(name)), at.from);
         return Ok(());
     };
+    let outside = frame.text.is_none().then(|| first_string(&operands));
     if frame.state.text.size == 0.0 || frame.state.text.scale == 0.0 {
-        let text = format!("{} with font size 0 or Tz 0: skipped", quoted(name));
-        // K2: drawn for every show operator with a font of `/Subtype` `/Type1`, `/TrueType` or
-        // `/Type3` (DECISIONS 2026-12-09, "gs repairs, general rule"; measure `s1102_kinds`,
-        // `txt_*`; S1-96 `tj_size0_tc`, `tz0`); a `/Type0` font (`txt_tj0_cid`: the substitute
-        // fonts differ) and `/MMType1` are not measured and stay a refusal.
-        if matches!(
-            font.kind,
-            FontKind::Type1 | FontKind::TrueType | FontKind::Type3
-        ) {
-            run.drawn_repair(text, at.from);
-        } else {
-            run.repair(text, at.from);
-        }
-        return Ok(());
+        let Some(last) = outside else {
+            return show_zero(run, &font, name, &operands, usize::MAX, at);
+        };
+        // D3b of S1-118 wins over the move of D4: the show outside does not move.
+        let before = (frame.state.text.matrix, frame.state.text.known);
+        open_outside(run);
+        show_zero(run, &font, name, &operands, last, at)?;
+        return close_outside(run, before, at.from);
+    }
+    if outside.is_some() {
+        open_outside(run);
     }
     // The `/Widths` width of a Type 1 and CFF program goes through FontMatrix (§13).
     let program = if font.type3.is_none() && font.single_byte() && !font.program_widths() {
@@ -704,8 +789,177 @@ fn show(run: &mut Run<'_, '_>, name: &[u8], operands: Vec<Object>, at: At) -> Re
             chain,
             before,
             stroke_late: None,
+            outside,
         },
     )
+}
+
+/// The index of the first string among the elements of a show: a `TJ` outside a text object shows
+/// the numbers before it and that string, nothing after it (D3b of S1-118, measures `s1118_more`,
+/// `t_kern_first`, `t_lead_kfirst`; `s1118_last`, `n_t3`, `n_cid`). No string: every element.
+fn first_string(operands: &[Object]) -> usize {
+    let items = match operands.last() {
+        Some(Object::Array(items)) => items.as_slice(),
+        Some(last) => std::slice::from_ref(last),
+        None => &[],
+    };
+    items
+        .iter()
+        .position(|item| matches!(item, Object::Str(_)))
+        .unwrap_or(usize::MAX)
+}
+
+/// D3 of S1-118: a show outside a text object runs in a text object of its own, so that its
+/// glyphs in a clipping mode clip what follows as a text object holding only that show would at
+/// its `ET` (D3c, measure `s1118_last`, `n_clip7_clip`).
+fn open_outside(run: &mut Run<'_, '_>) {
+    if let Some(frame) = run.frame_mut() {
+        frame.text = Some(TextObject::default());
+    }
+}
+
+/// The end of a show outside a text object (D3 of S1-118): the text matrix and whether the
+/// position is known are as before the show, gs does not move them (D3b, measures `s1118_more`,
+/// `t_tjtj_same`; `s1118_last`, `t_lead_after_start`); the text object of [`open_outside`] ends as
+/// at `ET`.
+fn close_outside(run: &mut Run<'_, '_>, before: (Matrix, bool), at: usize) -> Result<(), Error> {
+    if let Some(frame) = run.frame_mut() {
+        (frame.state.text.matrix, frame.state.text.known) = before;
+    }
+    end_text(run, at, false)
+}
+
+/// A show at font size 0 or `Tz 0`, every font kind (D4 of S1-118): ISO 32000-2 Table 103, 'Zero
+/// sized text shall not mark or clip any pixels'. No glyph is painted, enters the text clip or goes
+/// to the sink, and no Type 3 glyph procedure runs; the position moves by §9.4.4 per code:
+/// horizontally ((w0 − Tj/1000)·Tfs + Tc + Tw)·Th, vertically (w1 − Tj/1000)·Tfs + Tc + Tw, `Tw`
+/// only for a one-byte code 32 (§9.3.3). With Tfs = 0 or Th = 0 the horizontal width term is 0,
+/// so only the vertical move at `Tz 0` reads a width. gs shows nothing and does not move: a later
+/// glyph of the text object after a non-zero move gets [`ZERO_ADVANCE`]. `last`: the index of the
+/// last element read ([`first_string`] outside a text object).
+fn show_zero(
+    run: &mut Run<'_, '_>,
+    font: &Arc<Font>,
+    name: &[u8],
+    operands: &[Object],
+    last: usize,
+    at: At,
+) -> Result<(), Error> {
+    let visible = run.visible();
+    let vertical = font.vertical();
+    let items = match operands.last() {
+        Some(Object::Array(items)) => items.as_slice(),
+        Some(last) => std::slice::from_ref(last),
+        None => &[],
+    };
+    let items = items.get(..=last).unwrap_or(items);
+    let Some(frame) = run.frame() else {
+        return Ok(());
+    };
+    let text = &frame.state.text;
+    let (size, th, tc, tw) = (
+        text.size,
+        text.scale / 100.0,
+        text.char_spacing,
+        text.word_spacing,
+    );
+    let g = &text.gs;
+    let (size_gs, th_gs, tc_gs, tw_gs) = (
+        f64::from(g.size),
+        f64::from(g.scale) / 100.0,
+        f64::from(g.char_spacing),
+        f64::from(g.word_spacing),
+    );
+    // The move along the writing direction: exact and by the gs reading of the numbers.
+    let (mut exact, mut gs) = (0.0_f64, 0.0_f64);
+    let mut known = true;
+    for item in items {
+        let Object::Str(bytes) = item else {
+            // A `TJ` number: −Tj/1000·Tfs·Th horizontally (0 here), −Tj/1000·Tfs vertically.
+            if vertical && let Some(adjust) = number(item) {
+                let gs_adjust = gs_number(item).map_or(adjust, |(v, _)| v);
+                exact -= adjust / 1000.0 * size;
+                gs -= gs_adjust / 1000.0 * size_gs;
+            }
+            continue;
+        };
+        let mut rest: &[u8] = bytes;
+        while !rest.is_empty() {
+            let next = font.next_code(rest);
+            rest = rest.get(next.len.max(1)..).unwrap_or_default();
+            if next.partial {
+                run.content(
+                    "incomplete code of a Type0 string: CID 0, as gs does (research/25 §12.4)",
+                    at.from,
+                );
+            }
+            if next.by_standard {
+                by_standard(run, CMAP_CODE);
+            }
+            let space = !next.partial && next.len == 1 && next.raw == 32;
+            let (spacing, spacing_gs) = if space {
+                (tc + tw, tc_gs + tw_gs)
+            } else {
+                (tc, tc_gs)
+            };
+            if !vertical {
+                exact += spacing * th;
+                gs += spacing_gs * th_gs;
+                continue;
+            }
+            // Vertically w1·Tfs, which only `Tz 0` at a non-zero size reads.
+            let w1 = if size == 0.0 {
+                Some((0.0, 0.0))
+            } else {
+                width_of(run, font, next.code, !visible)
+                    .and_then(|(w0, _)| font.vmetrics(next.code, w0))
+                    .map(|v| {
+                        (
+                            v.w1y.exact / 1000.0 * size,
+                            f64::from(v.w1y.gs) / 1000.0 * size_gs,
+                        )
+                    })
+            };
+            match w1 {
+                Some((w, w_gs)) => {
+                    exact += w + spacing;
+                    gs += w_gs + spacing_gs;
+                }
+                None => known = false,
+            }
+        }
+    }
+    if let Some(frame) = run.frame_mut() {
+        let text = &mut frame.state.text;
+        if exact != 0.0 || gs != 0.0 {
+            let (by, by_gs) = if vertical {
+                (
+                    [1.0, 0.0, 0.0, 1.0, 0.0, exact],
+                    [1.0, 0.0, 0.0, 1.0, 0.0, gs],
+                )
+            } else {
+                (
+                    [1.0, 0.0, 0.0, 1.0, exact, 0.0],
+                    [1.0, 0.0, 0.0, 1.0, gs, 0.0],
+                )
+            };
+            text.matrix = Matrix::read(by, by_gs).then(&text.matrix);
+            if let Some(object) = &mut frame.text
+                && exact != 0.0
+            {
+                object.moved.insert(if visible {
+                    ZERO_ADVANCE
+                } else {
+                    HIDDEN_ADVANCE
+                });
+            }
+        }
+        if !known {
+            text.known = false;
+        }
+    }
+    run.emit(name, operands, at);
+    Ok(())
 }
 
 /// Hand a batch of glyphs to the sink. A tiling pattern fill (not Type 3, visible text, `Tr` 0, 2,
@@ -1051,6 +1305,8 @@ pub(crate) fn resume(run: &mut Run<'_, '_>, mut show: Show) -> Result<(), Error>
         // held longer.
         let next = match show.items().get(show.item) {
             None => break,
+            // D3b of S1-118: outside a text object nothing after the first string.
+            Some(_) if show.outside.is_some_and(|last| show.item > last) => break,
             Some(Object::Str(bytes)) => {
                 let rest = bytes.get(show.byte..).unwrap_or_default();
                 Ok((!rest.is_empty()).then(|| font.next_code(rest)))
@@ -1124,6 +1380,9 @@ pub(crate) fn resume(run: &mut Run<'_, '_>, mut show: Show) -> Result<(), Error>
                 "/CharProcs value of a Type 3 font is not a stream: gs gives a showing operator error, the rest of the string is not drawn, the position is as before the operator",
                 show.at.from,
             );
+            if show.outside.is_some() {
+                close_outside(run, show.before, show.at.from)?;
+            }
             run.emit(&show.name, &show.operands, show.at);
             return Ok(());
         }
@@ -1375,6 +1634,10 @@ pub(crate) fn resume(run: &mut Run<'_, '_>, mut show: Show) -> Result<(), Error>
             let mut state: GState<'_> = frame.state.clone();
             state.ctm = ctm;
             state.base = ctm;
+            // D3e of S1-118 (measures `s1118_more`, `i_glyph_keep`; `s1118_review`,
+            // `i_glyph2_start`): every glyph procedure starts with the text matrix of the show
+            // start, as gs does for text outside a text object.
+            (state.text.matrix, state.text.known) = show.before;
             let mut mode = frame.mode;
             mode.paint_off |= degenerate;
             let key = run.key_for(Level::Glyph, id, code, inherited.map(|_| context));
@@ -1429,6 +1692,9 @@ pub(crate) fn resume(run: &mut Run<'_, '_>, mut show: Show) -> Result<(), Error>
         && frame.state.text.known
     {
         gs_return(&mut frame.state.text, chain);
+    }
+    if show.outside.is_some() {
+        close_outside(run, show.before, show.at.from)?;
     }
     run.emit(&show.name, &show.operands, show.at);
     Ok(())

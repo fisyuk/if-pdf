@@ -174,6 +174,9 @@ pub(crate) enum Place {
     Local(usize, Category, Name),
     /// A direct font dictionary in the `/Font` of an ExtGState, by the place of the ExtGState.
     ExtFont(Box<Place>),
+    /// The font of a `Tf` whose name is not found (D1 of S1-118): a Helvetica with
+    /// `/WinAnsiEncoding` of no dictionary of the document, one per run.
+    Substitute,
 }
 
 impl Place {

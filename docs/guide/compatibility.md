@@ -79,6 +79,12 @@ what Ghostscript does.
   colour space and then into luminosity. Ghostscript takes the first device component of
   the text colour when the mask content paints with it. Where the glyph or the mask content
   sets its own colour, both agree. The page reports `pdf.by_standard`.
+- Text at font size 0 or with `Tz 0` (ISO 32000-2, table 103 and 9.4.4): no glyph is
+  drawn or clips, and the text position moves by the character and word spacing as 9.4.4
+  gives it (vertically also by the glyph's vertical displacement at `Tz 0`), for every
+  font kind. Ghostscript shows nothing and does not move, so the later glyphs of the same
+  text object stand elsewhere. The page reports `pdf.by_standard` when such a glyph
+  follows a move.
 - `txtwrite`, the Unicode of a glyph (ISO 32000-2, 9.10.2 and 9.10.3; Unicode 3.9). The
   engine writes Unicode scalar values where Ghostscript writes UTF-16 units:
   - a `/ToUnicode` surrogate pair such as `<D83DDE00>` is one character, U+1F600;

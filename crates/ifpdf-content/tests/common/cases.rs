@@ -27,6 +27,9 @@ pub enum Class {
     /// R1–R2): gs is silent and draws differently from the standard; its own colourants are
     /// `own_spots`, `pdf.by_standard`.
     Std,
+    /// StdG: valid input read by the standard, gs complains and draws otherwise (S1-118 D4): the
+    /// engine is silent or writes `pdf.by_standard`.
+    StdG,
 }
 
 /// The expected warning: the code, the text substring, the stream object and the place: the first
@@ -976,16 +979,14 @@ pub fn k1() -> Vec<Case> {
             "t3_size0",
             t,
             text(b"0 0 0 1 k BT /T3 0 Tf 10 10 Td (A) Tj ET", D0, MATRIX),
-            G,
-        )
-        .note("pdf.gs_repair", "font size 0", 4, Some(b"(A) Tj")),
+            StdG,
+        ),
         Case::new(
             "t3_tz0",
             t,
             text(b"0 0 0 1 k BT /T3 20 Tf 0 Tz 10 10 Td (A) Tj ET", D0, MATRIX),
-            G,
-        )
-        .note("pdf.gs_repair", "Tz 0", 4, Some(b"(A) Tj")),
+            StdG,
+        ),
         Case::new(
             "t3_degenerate_matrix",
             t,
@@ -1177,14 +1178,12 @@ pub fn k1() -> Vec<Case> {
             "key2_size0_then_20",
             t,
             key2(b"BT /T3 0 Tf ET /F Do BT /T3 20 Tf ET /F Do"),
-            G,
+            StdG,
         )
         .spots(&[SPOT_B])
-        .stream(30, b"BT 10 10 Td (A) Tj ET")
-        .note("pdf.gs_repair", "font size 0", 30, Some(b"(A) Tj")),
-        Case::new("key2b_size0_only", t, key2(b"BT /T3 0 Tf ET /F Do"), G)
-            .stream(30, b"BT 10 10 Td (A) Tj ET")
-            .note("pdf.gs_repair", "font size 0", 30, Some(b"(A) Tj")),
+        .stream(30, b"BT 10 10 Td (A) Tj ET"),
+        Case::new("key2b_size0_only", t, key2(b"BT /T3 0 Tf ET /F Do"), StdG)
+            .stream(30, b"BT 10 10 Td (A) Tj ET"),
     ]);
     all.extend(hidden());
     all

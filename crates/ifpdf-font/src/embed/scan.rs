@@ -41,7 +41,10 @@ struct Collect<'a> {
 impl Sink for Collect<'_> {
     fn paint(&mut self, paint: &Paint<'_>) -> Flow {
         // Text events come also with `visible = false` (T8).
-        if let PaintKind::Text { font, glyphs } = &paint.kind {
+        // The font of a `Tf` whose name is not found is no font of the document (S1-118 D1).
+        if let PaintKind::Text { font, glyphs } = &paint.kind
+            && !font.stands_in()
+        {
             match font.value.id() {
                 Some(id) => {
                     let seen = self.pass.fonts.entry(id).or_insert_with(|| Seen {

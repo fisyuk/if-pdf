@@ -264,6 +264,9 @@ pub struct ScopeKey {
     pub(crate) font: Option<usize>,
     pub(crate) size: bool,
     pub(crate) scale: bool,
+    /// `Tc` or `Tw` is not 0: a show at size 0 or `Tz 0` then moves the position, and its
+    /// `pdf.by_standard` note depends on it (D5 of S1-118).
+    pub(crate) spacing: bool,
     /// Beyond decision 9, what the features and the warnings of a repeat depend on: the colour
     /// families, the `Tr` mode, the degeneracy of the CTM.
     pub(crate) spaces: (&'static str, &'static str),
@@ -282,8 +285,8 @@ pub struct ScopeKey {
 
 /// The repeat key fields that [`ScopeKey::of`] reads from the state, for the start of a colour
 /// pattern (brief S1-73 P1, T5): the number and context of the patterns, the space families, the
-/// font address, `size`, `scale`, `Tr`, the degeneracy of the CTM. There are no colour values, as
-/// in [`ScopeKey`].
+/// font address, `size`, `scale`, `spacing`, `Tr`, the degeneracy of the CTM. There are no colour
+/// values, as in [`ScopeKey`].
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub(crate) struct StartKey {
     fill: Option<(Option<ObjId>, usize)>,
@@ -291,9 +294,15 @@ pub(crate) struct StartKey {
     font: Option<usize>,
     size: bool,
     scale: bool,
+    spacing: bool,
     spaces: (&'static str, &'static str),
     render: u8,
     singular: bool,
+}
+
+/// The repeat key field `spacing` (D5 of S1-118): `Tc` or `Tw` is not 0.
+fn spacing(state: &GState<'_>) -> bool {
+    state.text.char_spacing != 0.0 || state.text.word_spacing != 0.0
 }
 
 /// The number and context of a colour pattern: a repeat key field.
@@ -316,6 +325,7 @@ impl StartKey {
                 .map(|font| Arc::as_ptr(font) as usize),
             size: state.text.size != 0.0,
             scale: state.text.scale != 0.0,
+            spacing: spacing(state),
             spaces: (state.fill.space.family(), state.stroke.space.family()),
             render: state.text.render,
             singular: state.ctm.singular(),
@@ -380,6 +390,7 @@ impl ScopeKey {
                 .map(|font| Arc::as_ptr(font) as usize),
             size: state.text.size != 0.0,
             scale: state.text.scale != 0.0,
+            spacing: spacing(state),
             spaces: (state.fill.space.family(), state.stroke.space.family()),
             render: state.text.render,
             singular: state.ctm.singular(),
