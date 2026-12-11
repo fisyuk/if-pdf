@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use ifpdf_cos::lexer::{Lexer, Token, TokenKind};
+use ifpdf_cos::lexer::{DICT_UNPAIRED, DICT_UNPAIRED_ITEM, Lexer, Token, TokenKind};
 use ifpdf_model::{Annotation, Error, ErrorKind, ObjId, Object, Page, Rect, Value, Warning};
 
 use crate::census::Feature;
@@ -567,6 +567,11 @@ pub(crate) struct Frame<'d> {
     /// the operand, which gs reports and skips the operator for: the operator's skip note is
     /// drawn. Cleared with `poisoned`.
     pub(crate) gs_skip: bool,
+    /// D3 of S1-137 (measure `s1137_skip`, `p_oc`, `o_shift`): a dictionary whose items do not
+    /// pair was dropped with an operand on the stack since the last operator: `BDC` or `DP` left
+    /// without its property list is skipped by a drawn note. Cleared at every operator and at
+    /// `BI`.
+    pub(crate) unpaired: bool,
     /// Every operand that poisoned the frame since the last operator is a hexadecimal string
     /// with an invalid character the gs reading refuses at once (brief S1-130, D4, table row 6).
     pub(crate) poisoned_hex: bool,
@@ -792,6 +797,8 @@ pub(crate) struct Run<'i, 'd> {
     pub(crate) bx_dropped: bool,
     /// [`Run::bx_dropped`] as the operator now executing found it.
     pub(crate) bx_args: bool,
+    /// [`Frame::unpaired`] as the operator now executing found it.
+    pub(crate) unpaired_args: bool,
     /// The work of the page this run shares with its other runs ([`crate::PageWork`]): taken at
     /// the start, given back at the end.
     pub(crate) work: Option<&'i mut crate::PageWork<'d>>,
@@ -869,6 +876,7 @@ impl<'i, 'd> Run<'i, 'd> {
             given: None,
             bx_dropped: false,
             bx_args: false,
+            unpaired_args: false,
             work: None,
         }
     }
@@ -1351,6 +1359,7 @@ impl<'i, 'd> Run<'i, 'd> {
             dropped: false,
             poisoned: false,
             gs_skip: false,
+            unpaired: false,
             poisoned_hex: false,
             held: None,
             compat: 0,
@@ -1519,6 +1528,33 @@ impl<'i, 'd> Run<'i, 'd> {
             self.lenient_repair(format!("{}{}", text.into(), ifpdf_model::GS_STOP), at);
         } else {
             self.stop_repair_everywhere(text, at);
+        }
+    }
+
+    /// D5 of S1-137 (measures `s1137_twin`, `s1137_skip`): the note of a dictionary whose items
+    /// do not pair, dropped as an operand, inside an operand or as the dictionary of an inline
+    /// image. Without the stop variant [`Run::drawn_repair`]. With it the note refuses, with
+    /// [`ifpdf_model::GS_STOP`] after the text: inside a text object of the current frame or with
+    /// a Type 3 glyph procedure or a soft mask group anywhere in the stack (the stack test of
+    /// [`Run::stops_here`]) gs keeps exit code 0 and draws the page cut, and gs `pdfwrite` exits
+    /// 0, so the note gets the never-stops mark of [`Run::lenient_repair`]; elsewhere
+    /// [`Run::repair`]. The appearance of a kept annotation never stops, as in
+    /// [`Run::stops_here`] (`l_p_annot`, `l_i_annot`: gs `pdfwrite` exits 0).
+    pub(crate) fn unpaired_repair(&mut self, text: impl Into<String>, at: usize) {
+        if !self.it.gs_stop || self.kept() {
+            self.drawn_repair(text, at);
+            return;
+        }
+        let text = format!("{}{}", text.into(), ifpdf_model::GS_STOP);
+        let in_text = self.frame().is_some_and(|frame| frame.text.is_some());
+        let cut = self
+            .frames
+            .iter()
+            .any(|frame| matches!(frame.level, Level::Glyph | Level::Mask));
+        if in_text || cut {
+            self.lenient_repair(text, at);
+        } else {
+            self.repair(text, at);
         }
     }
 
@@ -1835,12 +1871,19 @@ impl<'i, 'd> Run<'i, 'd> {
                 // or a dictionary read on by `ifpdf-cos` (its D1). A boundary of the `/Contents`
                 // parts inside the operand is not measured (for one inside the string ISO
                 // 32000-2 7.7.3.3, Table 31, `/Contents`: the parts split only between lexical
-                // tokens): the refusal of the string, nothing pushed.
-                let read_on = warnings
-                    .iter()
-                    .find(|warning| warning.code == GS_REPAIR)
-                    .map(|warning| warning.offset.unwrap_or(start));
-                if let Some(at) = read_on
+                // tokens): the refusal of the string, nothing pushed. D3 of S1-137: a dictionary
+                // whose items do not pair dropped inside the operand likewise (not measured).
+                let unpaired = |warning: &Warning| warning.text == DICT_UNPAIRED_ITEM;
+                let first = |dict: bool| {
+                    warnings
+                        .iter()
+                        .find(|warning| warning.code == GS_REPAIR && unpaired(warning) == dict)
+                        .map(|warning| warning.offset.unwrap_or(start))
+                };
+                let read_on = first(false)
+                    .map(|at| (HEX_CHARACTER, at))
+                    .or_else(|| first(true).map(|at| (DICT_UNPAIRED, at)));
+                if let Some((message, at)) = read_on
                     && content.crosses(start, end)
                 {
                     // The value was built: its bytes go to the memory check as a parsed one.
@@ -1848,7 +1891,7 @@ impl<'i, 'd> Run<'i, 'd> {
                     if let Some(frame) = self.frames.last_mut() {
                         frame.pos = end;
                     }
-                    self.repair(format!("operand not parsed: {HEX_CHARACTER}"), at);
+                    self.repair(format!("operand not parsed: {message}"), at);
                     if let Some(frame) = self.frames.last_mut() {
                         frame.poisoned = true;
                         frame.poisoned_hex = false;
@@ -1862,6 +1905,9 @@ impl<'i, 'd> Run<'i, 'd> {
                         // `s1102_kinds`, `exp_content`, `exp_forms`): only under the gs reading;
                         // the object-level warning is dropped.
                         self.drawn_repair(EXPONENT, at);
+                    } else if warning.code == GS_REPAIR && unpaired(&warning) {
+                        // D3 of S1-137 (measures `s1137_twin`, `s1137_skip`): no item, drawn.
+                        self.unpaired_repair(warning.text, at);
                     } else if warning.code == GS_REPAIR {
                         // D2 of S1-127 (measures `s1127_inner`, `s1127_levels`): drawn in every
                         // stream kind; gs stops on it under `-dPDFSTOPONERROR`. Inside a text
@@ -1965,13 +2011,32 @@ impl<'i, 'd> Run<'i, 'd> {
                         frame.poisoned_hex = false;
                         frame.gs_skip = true;
                     }
-                    self.stop_repair_everywhere(
+                    // S1-137 D6 (measure `s1137_skip`, `t_gt_dbl`): inside a text object gs
+                    // `pdfwrite` does not stop on it.
+                    self.read_on_repair(
                         format!(
                             "operand not parsed: {}: the operator is skipped, as gs does",
                             error.message
                         ),
                         at,
                     );
+                    return Ok(());
+                }
+                // D3 of S1-137 (measures `s1137_twin`, `s1137_skip`): a dictionary whose items do
+                // not pair is no operand; gs reads on after its `>>`, also when no operator
+                // follows (`e_twin`, `e_hex`). Nothing pushed, the frame not poisoned; with an
+                // operand on the stack `BDC` and `DP` left without their property list are
+                // skipped ([`Frame::unpaired`]). An operand that a boundary of the `/Contents`
+                // parts cuts is not measured.
+                if self.it.gs_reading
+                    && error.message == DICT_UNPAIRED
+                    && !content.crosses(start, end)
+                {
+                    if let Some(frame) = self.frames.last_mut() {
+                        frame.pos = end;
+                        frame.unpaired |= !frame.operands.is_empty();
+                    }
+                    self.unpaired_repair(UNPAIRED_DROPPED, start);
                     return Ok(());
                 }
                 if let Some(frame) = self.frames.last_mut() {
@@ -2048,6 +2113,7 @@ impl<'i, 'd> Run<'i, 'd> {
         let heavy = std::mem::replace(&mut frame.heavy, false);
         let poisoned = std::mem::replace(&mut frame.poisoned, false);
         let gs_skip = std::mem::replace(&mut frame.gs_skip, false);
+        self.unpaired_args = std::mem::replace(&mut frame.unpaired, false);
         let poisoned_hex = std::mem::replace(&mut frame.poisoned_hex, false);
         let held = frame.held.take();
         frame.executed += 1;
@@ -2467,4 +2533,7 @@ const EXPONENT: &str = "number in exponent form: read as its value, as gs does";
 /// The code of the gs repairs; the reader gives it only for a hexadecimal string with an invalid
 /// character inside an array or a dictionary (brief S1-127, D1).
 const GS_REPAIR: &str = "pdf.gs_repair";
+
+/// The note of a dictionary whose items do not pair dropped as an operand (brief S1-137, D3).
+const UNPAIRED_DROPPED: &str = "dictionary whose items do not pair: dropped, as gs does";
 const HEX_READ_ON: &str = "hexadecimal string with an invalid character: no operand, read on after its bad pair, as gs does";

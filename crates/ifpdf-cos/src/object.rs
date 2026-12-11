@@ -495,6 +495,12 @@ pub(crate) struct Values<'a, F: Fn(usize) -> usize> {
     /// The codes already warned in this value: `pdf.name_nul`, `pdf.reference_range` — once per
     /// parsed object (brief S1-95, R3, R4).
     warned: BTreeSet<&'static str>,
+    /// The place in `warnings` of the warning [`lexer::DICT_UNPAIRED_ITEM`], once per value,
+    /// apart from the `pdf.gs_repair` of [`Values::gs_hex`] (brief S1-137, D1).
+    unpaired: Option<usize>,
+    /// The dictionaries open in the value: none — every holder of an array is an array (brief
+    /// S1-137, D2).
+    dicts: usize,
 }
 
 /// The error of a value that reaches the end of the lexer slice inside an array or a dictionary.
@@ -523,6 +529,19 @@ enum Read {
     Nothing,
     /// The `>>` that closes a rest at a key position: the dictionary closes.
     Close,
+    /// The `>>` that closes a rest in an array below the operand's own whose holders are all
+    /// arrays (brief S1-137, D2): the array judges its items; the position of the string's `<`.
+    Nested(usize),
+}
+
+/// Whether `items` pair as the items of a dictionary (ISO 32000-2 7.3.7): an even number, a name
+/// at every key position (brief S1-137).
+fn pair(items: &[Object]) -> bool {
+    items.len().is_multiple_of(2)
+        && items
+            .iter()
+            .step_by(2)
+            .all(|item| matches!(item, Object::Name(_)))
 }
 
 /// The rest of a hexadecimal string with an invalid character inside an array or a dictionary
@@ -560,6 +579,8 @@ impl<'a, F: Fn(usize) -> usize> Values<'a, F> {
             rest: None,
             first: None,
             warned: BTreeSet::new(),
+            unpaired: None,
+            dicts: 0,
         }
     }
 
@@ -600,6 +621,25 @@ impl<'a, F: Fn(usize) -> usize> Values<'a, F> {
         if self.warned.insert(code) {
             self.warnings
                 .push(Warning::new(code, text).at(self.object, (self.locate)(at)));
+        }
+    }
+
+    /// The warning [`lexer::DICT_UNPAIRED_ITEM`] for a dictionary dropped at `at` below the
+    /// operand (brief S1-137, D1): once per value, at the first such `<<` (an outer dictionary
+    /// closes after the inner ones it holds).
+    fn unpaired_item(&mut self, at: usize) {
+        let offset = (self.locate)(at);
+        match self.unpaired.and_then(|index| self.warnings.get_mut(index)) {
+            Some(warning) => {
+                warning.offset = warning.offset.map(|old| old.min(offset));
+            }
+            None => {
+                self.unpaired = Some(self.warnings.len());
+                self.warnings.push(
+                    Warning::new("pdf.gs_repair", lexer::DICT_UNPAIRED_ITEM)
+                        .at(self.object, offset),
+                );
+            }
         }
     }
 
@@ -720,14 +760,27 @@ impl<'a, F: Fn(usize) -> usize> Values<'a, F> {
             .ok_or_else(|| self.fail(malformed(UNCLOSED), position))
     }
 
+    /// The value of `token` at depth `depth`. Under the gs reading a dictionary whose items do not
+    /// pair (brief S1-137, D1) is no value: as the operand itself it fails with
+    /// [`lexer::DICT_UNPAIRED`] at its `<<`, the lexer after its `>>`.
     fn token_value(&mut self, token: Token, depth: usize) -> Result<Object, Error> {
+        let at = token.span.start;
+        self.item(token, depth)?
+            .ok_or_else(|| self.fail(malformed(lexer::DICT_UNPAIRED), at))
+    }
+
+    /// [`Values::token_value`] for an item of an array or a dictionary; `None`, only under the gs
+    /// reading: no item (brief S1-137) — a dictionary whose items do not pair (D1; below the
+    /// operand with the warning of [`Values::unpaired_item`]), an array dropped at the `>>` of
+    /// [`Read::Nested`] (D2).
+    fn item(&mut self, token: Token, depth: usize) -> Result<Option<Object>, Error> {
         let bytes = self.bytes(&token);
         let at = token.span.start;
         let fail = |error: Error| error.at(self.object, (self.locate)(at));
-        match token.kind {
+        let value = match token.kind {
             TokenKind::Number if token.is_integer(self.lexer.source()) => {
                 if let Some(reference) = self.reference(&token)? {
-                    return Ok(reference);
+                    return Ok(Some(reference));
                 }
                 lexer::integer(bytes)
                     .map(Object::Int)
@@ -765,17 +818,31 @@ impl<'a, F: Fn(usize) -> usize> Values<'a, F> {
                     match self.gs_hex(&token, step, depth + 1, Slot::Item)? {
                         Read::Item => {}
                         Read::Nothing | Read::Close => continue,
+                        Read::Nested(at) => return self.nested(&items, at),
                     }
                     if token.kind == TokenKind::ArrayClose {
-                        return Ok(Object::Array(items));
+                        return Ok(Some(Object::Array(items)));
                     }
                     self.count(items.len(), token.span.start)?;
-                    items.push(self.token_value(token, depth + 1)?);
+                    if let Some(item) = self.item(token, depth + 1)? {
+                        items.push(item);
+                    }
                 }
             }
             TokenKind::DictOpen => {
                 self.nest(depth, at)?;
-                self.dict(depth + 1).map(Object::Dict)
+                self.dicts += 1;
+                let dict = self.dict(depth + 1);
+                self.dicts -= 1;
+                return match dict? {
+                    Some(dict) => Ok(Some(Object::Dict(dict))),
+                    None => {
+                        if depth > 0 {
+                            self.unpaired_item(at);
+                        }
+                        Ok(None)
+                    }
+                };
             }
             TokenKind::Word => match bytes {
                 b"true" => Ok(Object::Bool(true)),
@@ -794,7 +861,21 @@ impl<'a, F: Fn(usize) -> usize> Values<'a, F> {
             TokenKind::ArrayClose | TokenKind::DictClose => {
                 Err(self.fail(malformed("unmatched closing bracket"), at))
             }
+        };
+        value.map(Some)
+    }
+
+    /// D2 of S1-137 (measures `s1137_skip`, `n_dash_pop`; `s1137_pair`): the array at `>>` of
+    /// [`Read::Nested`], holding `items`. Items that do not pair ([`pair`]) — the array is no
+    /// item of its holder, the rest closes, the lexer after the `>>`; items that pair (none
+    /// included; gs does not run the operator) — "invalid character in a hexadecimal string" at
+    /// the string, as before.
+    fn nested(&mut self, items: &[Object], at: usize) -> Result<Option<Object>, Error> {
+        if pair(items) {
+            return Err(self.fail(malformed(lexer::HEX_CHARACTER), at));
         }
+        self.rest = None;
+        Ok(None)
     }
 
     /// D1 of S1-127 (measures `s1127_inner`, `s1127_levels`, `s1127_gt`), under the gs reading of
@@ -806,7 +887,8 @@ impl<'a, F: Fn(usize) -> usize> Values<'a, F> {
     /// bytes up to the string's `>` at `p`, read as items of the same array or dictionary. While
     /// the rest is open, at the depth of the string the token at `p` closes it: the word `>` is
     /// nothing, `>>` at a key position closes the dictionary, `>>` in the array that is the
-    /// operand fails the value with [`lexer::HEX_CLOSED_BY_DICT_CLOSE`] (gs skips the operator).
+    /// operand fails the value with [`lexer::HEX_CLOSED_BY_DICT_CLOSE`] (gs skips the operator),
+    /// `>>` in an array below it whose holders are all arrays is [`Read::Nested`] (S1-137, D2).
     /// Every other token at `p`, a token whose step starts before `p` and that ends after it, and
     /// the array or dictionary that holds the string closing before `p` fail the value with
     /// "invalid character in a hexadecimal string" (not measured). Neither the string nor the `>`
@@ -834,6 +916,10 @@ impl<'a, F: Fn(usize) -> usize> Values<'a, F> {
                     }
                     (TokenKind::DictClose, Slot::Item) if level == 1 => {
                         Err(bad(self, lexer::HEX_CLOSED_BY_DICT_CLOSE))
+                    }
+                    // D2 of S1-137: below the operand's own array, every holder an array.
+                    (TokenKind::DictClose, Slot::Item) if self.dicts == 0 => {
+                        Ok(Read::Nested(rest.at))
                     }
                     (TokenKind::DictClose, _) => Err(bad(self, lexer::HEX_CHARACTER)),
                     // The only other token at a `>`: the word `>`.
@@ -973,41 +1059,63 @@ impl<'a, F: Fn(usize) -> usize> Values<'a, F> {
         }
     }
 
-    fn dict(&mut self, depth: usize) -> Result<Dict, Error> {
+    /// The items of a dictionary after its `<<`. D1 of S1-137 (measures `s1137_twin`,
+    /// `s1137_skip`), under the gs reading (`hex`): two faults wait for the closer — an item at a
+    /// key position that is not a name (read whole, and the reading goes on) and `>>` at a value
+    /// position (the closer itself); with either the dictionary does not pair, `None`. An item
+    /// that is no item ([`Values::item`]) leaves its key or value position to the next one.
+    /// Every other fault fails the value at once, as without the gs reading.
+    fn dict(&mut self, depth: usize) -> Result<Option<Dict>, Error> {
         let mut entries: Vec<(Name, Object)> = Vec::new();
         // A repeat is looked up in a set of keys: the check is not quadratic in their number.
         let mut keys = BTreeSet::new();
         let mut pairs = 0;
+        let mut paired = true;
         loop {
             let step = self.lexer.position();
             let token = self.next_token()?;
             match self.gs_hex(&token, step, depth, Slot::Key)? {
                 Read::Item => {}
-                Read::Nothing => continue,
-                Read::Close => return Ok(Dict::new(entries)),
+                Read::Nothing | Read::Nested(_) => continue,
+                Read::Close => return Ok(paired.then(|| Dict::new(entries))),
             }
             if token.kind == TokenKind::DictClose {
-                return Ok(Dict::new(entries));
+                return Ok(paired.then(|| Dict::new(entries)));
             }
             let at = token.span.start;
             self.count(pairs, at)?;
             pairs += 1;
-            if token.kind != TokenKind::Name {
+            let key = if token.kind == TokenKind::Name {
+                Some(self.name(self.bytes(&token), at)?)
+            } else if self.hex {
+                if self.item(token, depth)?.is_none() {
+                    continue;
+                }
+                paired = false;
+                None
+            } else {
                 return Err(self.fail(malformed("dictionary key is not a name"), at));
-            }
-            let key = self.name(self.bytes(&token), at)?;
-            let value_token = loop {
+            };
+            let value = loop {
                 let step = self.lexer.position();
                 let value_token = self.next_token()?;
                 match self.gs_hex(&value_token, step, depth, Slot::Value)? {
-                    Read::Item => break value_token,
-                    Read::Nothing | Read::Close => {}
+                    Read::Item => {}
+                    Read::Nothing | Read::Close | Read::Nested(_) => continue,
+                }
+                if value_token.kind == TokenKind::DictClose {
+                    if self.hex {
+                        return Ok(None);
+                    }
+                    return Err(self.fail(malformed("dictionary key has no value"), at));
+                }
+                if let Some(value) = self.item(value_token, depth)? {
+                    break value;
                 }
             };
-            if value_token.kind == TokenKind::DictClose {
-                return Err(self.fail(malformed("dictionary key has no value"), at));
-            }
-            let value = self.token_value(value_token, depth)?;
+            let Some(key) = key else {
+                continue;
+            };
             if !keys.insert(key.clone()) {
                 self.duplicate(&key, at);
             } else {

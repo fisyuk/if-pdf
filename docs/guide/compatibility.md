@@ -79,6 +79,28 @@ what Ghostscript does.
   colour space and then into luminosity. Ghostscript takes the first device component of
   the text colour when the mask content paints with it. Where the glyph or the mask content
   sets its own colour, both agree. The page reports `pdf.by_standard`.
+- Strokes (ISO 32000-2, table 51, 10.7.4, 10.7.5, 8.4.3.6 and 9.3.6). The page reports
+  `pdf.by_standard` once, with the number of strokes where one of the rules below
+  applies; the message names the clauses by their ISO 32000-1 numbers (table 52, 10.6.4,
+  8.4.3.6 and, for text, 9.3.6):
+  - stroke adjustment: unless the file sets `/SA`, the engine does not adjust strokes,
+    at any resolution (table 51: initial value false; 10.7.5). Ghostscript adjusts them
+    when the lower of the horizontal and vertical resolutions is below 150 dpi, path
+    strokes and the strokes of text alike. When the file sets `/SA`, both follow it;
+  - thin lines: without stroke adjustment, a stroke thinner than a device pixel marks
+    every pixel it touches (10.7.4); Ghostscript draws one pixel per row. The engine
+    draws them as Ghostscript does in three cases: with `/SA true`, inside a Type 3
+    glyph, and at width 0;
+  - dash patterns: dashes are drawn at any length, and the array is taken in order
+    (8.4.3.6). Ghostscript draws a stroke solid when every element of its dash array is
+    shorter than half a device pixel (0.5/h pixels when half the line width, h, exceeds
+    1 in user space); and with an odd dash array, when its first element ends
+    exactly at a vertex as a gap, Ghostscript takes the first element again instead of
+    the second;
+  - text strokes: the line width and the dash pattern are in user space, and the glyphs
+    are filled and stroked one at a time (9.3.6); Ghostscript strokes with the pen and
+    the dash pattern of text space, an ellipse when `Tz` is not 100 or the text matrix
+    is skewed, and in modes 2 and 6 fills a whole string before it strokes it.
 - Text at font size 0 or with `Tz 0` (ISO 32000-2, table 103 and 9.4.4): no glyph is
   drawn or clips, and the text position moves by the character and word spacing as 9.4.4
   gives it (vertically also by the glyph's vertical displacement at `Tz 0`), for every

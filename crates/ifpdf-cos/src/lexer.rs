@@ -410,6 +410,18 @@ pub(crate) const HEX_CHARACTER: &str = "invalid character in a hexadecimal strin
 pub const HEX_CLOSED_BY_DICT_CLOSE: &str =
     "hexadecimal string with an invalid character closed by >> inside an array";
 
+/// The message of a content operand read with the gs reading (brief S1-137, D1; measures
+/// `s1137_twin`, `s1137_skip`) that is a dictionary whose items do not pair: an odd number, or an
+/// item at a key position that is not a name, counted after the items dropped. Ghostscript drops
+/// such a dictionary and reads on after its `>>`.
+pub const DICT_UNPAIRED: &str = "dictionary whose items do not pair";
+
+/// The warning `pdf.gs_repair` of a content operand read with the gs reading (brief S1-137, D1)
+/// that holds a dictionary of [`DICT_UNPAIRED`] inside an array or a dictionary: that dictionary
+/// is no item. Once per operand, at the first such `<<`.
+pub const DICT_UNPAIRED_ITEM: &str =
+    "dictionary whose items do not pair inside an array or a dictionary: no item, as gs does";
+
 /// Bytes of a hexadecimal string (§7.3.4.3); `raw` is without `<` and `>`. White-space is skipped,
 /// an odd last digit is padded with 0, any other character is an error.
 pub fn hex(raw: &[u8]) -> Result<Vec<u8>, Error> {

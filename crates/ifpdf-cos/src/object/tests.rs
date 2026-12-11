@@ -715,7 +715,6 @@ fn gs_reading_of_a_bad_hexadecimal_string_inside_a_composite() {
     // Outside the measured reading: the S1-112 refusal at the string.
     for shape in [
         &b"<< /A <G/B /C>>>"[..],
-        b"[1 [<G2>> 3]]",
         b"<< /A [<G1>> 2] >>",
         b"[(A) <G]> (B)]",
         b"[(A) <G(B> C)]",
@@ -756,4 +755,139 @@ fn gs_reading_of_a_bad_hexadecimal_string_inside_a_composite() {
         parse(b"[(A) <4Z> (B)]").unwrap_err().message,
         lexer::HEX_CHARACTER
     );
+}
+
+/// T1 (brief S1-137, D1, D2; measures `s1137_twin`, `s1137_skip`, `s1137_pair`): under the gs
+/// reading a dictionary whose items do not pair is no item of its array or dictionary, read as
+/// its twin (the page 2 of the measured cases) with one warning at its first `<<`; as the operand
+/// itself it fails with its own message at its `<<`, the lexer after its last `>>`. `>>` at the
+/// `>` of a bad string in an array held only by arrays drops that array where its items do not
+/// pair. Every other fault and `operand` as before.
+#[test]
+fn gs_reading_drops_an_unpaired_dictionary() {
+    let gs = Object::operand_gs;
+    let all = Limits::default();
+    let unpaired = |warning: &Warning| warning.text == lexer::DICT_UNPAIRED_ITEM;
+
+    // As the twin, with one warning at the first dropped `<<`.
+    for (shape, twin, at) in [
+        (&b"[(A) << /B >> (C)]"[..], &b"[(A) (C)]"[..], 5),
+        (b"<< /A [<< /B >>] >>", b"<< /A [] >>", 7),
+        (b"<< << /k >> /A 1 >>", b"<< /A 1 >>", 3),
+        (b"[<< /A >> << /B >>]", b"[]", 1),
+    ] {
+        let name = String::from_utf8_lossy(shape);
+        let source = [shape, b" BDC"].concat();
+        let (result, position) = first_with(&source, &all, gs);
+        let (object, warnings) = result.unwrap_or_else(|error| panic!("{name}: {error}"));
+        let (expected, none) = first_with(twin, &all, gs).0.unwrap();
+        assert!(none.is_empty());
+        assert_eq!(object, expected, "{name}");
+        assert_eq!(position, shape.len(), "{name}");
+        let found: Vec<_> = warnings
+            .iter()
+            .map(|w| (w.code, w.offset, unpaired(w)))
+            .collect();
+        assert_eq!(found, [("pdf.gs_repair", Some(at), true)], "{name}");
+    }
+
+    // Both warnings, each once: the bad string's at 5, the dropped dictionary's at 10.
+    let (object, warnings) = first_with(b"[(A) <4Z> << /B >> (C)] TJ", &all, gs)
+        .0
+        .unwrap();
+    assert_eq!(object, value(b"[(A) (C)]"));
+    let found: Vec<_> = warnings
+        .iter()
+        .map(|w| (w.code, w.offset, unpaired(w)))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("pdf.gs_repair", Some(5), false),
+            ("pdf.gs_repair", Some(10), true)
+        ]
+    );
+
+    // As the operand itself: its own message at its `<<`, the lexer after its last `>>`.
+    for shape in [
+        &b"<< /A >>"[..],
+        b"<< /A /B 1 >>",
+        b"<< (k) /A >>",
+        b"<< [/k 1] /A >>",
+        b"<< << /k 1 >> /A >>",
+        b"<< /A << /B >> >>",
+        b"<< /A <4Z> >>",
+        b"<< /A <4Z> /B 1 >>",
+        b"<< 1 2 /A <G/B>>",
+    ] {
+        let name = String::from_utf8_lossy(shape);
+        let source = [shape, b" BDC"].concat();
+        let (result, position) = first_with(&source, &all, gs);
+        let error = result.unwrap_err();
+        assert_eq!(error.message, lexer::DICT_UNPAIRED, "{name}");
+        assert_eq!(error.offset, Some(0), "{name}");
+        assert_eq!(position, shape.len(), "{name}");
+    }
+
+    // D2: the nested array whose items do not pair is no item; the lexer after the holder's `]`.
+    for (shape, twin, end) in [
+        (&b"[12 [<G6>> 3]]"[..], &b"[12 3]"[..], 13),
+        (b"[(A) [(B) <G(C)>> (D)] (E)]", b"[(A) (D)]", 22),
+    ] {
+        let name = String::from_utf8_lossy(shape);
+        let (result, position) = first_with(shape, &all, gs);
+        let (object, warnings) = result.unwrap_or_else(|error| panic!("{name}: {error}"));
+        assert_eq!(object, value(twin), "{name}");
+        assert_eq!(position, end, "{name}");
+        let found: Vec<_> = warnings
+            .iter()
+            .map(|w| (w.code, w.offset, unpaired(w)))
+            .collect();
+        assert_eq!(
+            found,
+            [("pdf.gs_repair", Some(first_hex(shape)), false)],
+            "{name}"
+        );
+    }
+
+    // Kept: an array held by a dictionary, nested items that pair.
+    for shape in [&b"<< /A [<G1>> 2] >>"[..], b"[12 [/A <G6>> 3]]"] {
+        let name = String::from_utf8_lossy(shape);
+        let error = first_with(shape, &all, gs).0.unwrap_err();
+        assert_eq!(error.message, lexer::HEX_CHARACTER, "{name}");
+        assert_eq!(error.offset, Some(first_hex(shape)), "{name}");
+    }
+
+    // Kept: an unclosed dictionary, any other fault of an item.
+    let error = first_with(b"<< /A", &all, gs).0.unwrap_err();
+    assert_eq!(error.message, "unclosed array or dictionary");
+    let error = first_with(b"<< /A foo /B >>", &all, gs).0.unwrap_err();
+    assert_eq!(error.message, "unknown word 'foo' in the value");
+
+    // The limits see every key position read, after the deferred fault at `1`.
+    let one = Limits {
+        items: 1,
+        ..Limits::default()
+    };
+    let error = first_with(b"<< 1 2 3 4 >>", &one, gs).0.unwrap_err();
+    assert_eq!(
+        (error.message.as_str(), error.offset),
+        ("too many elements in a PDF array or dictionary", Some(7))
+    );
+
+    // The dictionary of an inline image.
+    let error = first_with(b"<< /W 2 /X >>", &all, Object::inline_dict_gs)
+        .0
+        .unwrap_err();
+    assert_eq!(error.message, lexer::DICT_UNPAIRED);
+
+    // `operand`: the first fault's message, as before.
+    for (shape, message) in [
+        (&b"<< /A >>"[..], "dictionary key has no value"),
+        (b"<< /A /B 1 >>", "dictionary key is not a name"),
+        (b"[(A) << /B >> (C)]", "dictionary key has no value"),
+    ] {
+        let error = first_with(shape, &all, operand).0.unwrap_err();
+        assert_eq!(error.message, message, "{}", String::from_utf8_lossy(shape));
+    }
 }

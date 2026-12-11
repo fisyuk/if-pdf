@@ -662,3 +662,149 @@ fn bad_hexadecimal_string_inside_an_array_or_a_dictionary_is_read_on() {
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
+
+const UNPAIRED: &str = "dictionary whose items do not pair: dropped, as gs does";
+const UNPAIRED_ITEM: &str =
+    "dictionary whose items do not pair inside an array or a dictionary: no item, as gs does";
+const UNPAIRED_IMAGE: &str =
+    "inline image dictionary whose items do not pair: not drawn, as gs does";
+const NO_BMC: &str = "EMC without BMC (class 2)";
+
+/// T2 (brief S1-137, D1 to D4; measures `s1137_twin`, `s1137_skip`: gs draws page 1 as page 2).
+/// Under the gs reading a dictionary whose items do not pair is dropped and the content read on
+/// after its `>>`: as an operand it is no operand, `BDC` left with only its tag is skipped, the
+/// operators beside it run with the operands they have; inside an array or a dictionary it is no
+/// item; an inline image with such a dictionary is not drawn; at the end of the content it gets
+/// the drop note, not class 2. `>>` at the `>` of a bad string in a nested array whose items do
+/// not pair drops that array. Refused as before: another operator left without operands, `BDC`
+/// with an empty stack at the drop, the inline image in a text object, the operand cut by a
+/// boundary of the parts, an array held by a dictionary. Catches the frame poisoned by the drop,
+/// the `BDC` flag reaching another operator, not reaching `BDC` or set with an empty stack, the
+/// whole operand dropped for a nested drop, the inline site not switched or drawn in a text
+/// object, the end branch before the drop, the cut check off, D2 not reaching the run.
+#[test]
+fn unpaired_dictionary_is_dropped() {
+    let text = |case: &str| format!("{TEXT}{case}{TAIL}");
+    let mut wrong = Vec::new();
+    let mut check = |name: &str, result: Result<(), String>| {
+        if let Err(text) = result {
+            wrong.push(format!("{name}: {text}"));
+        }
+    };
+    let class2 = |pdf: &[u8], note: &str| {
+        let (outcome, _) = go(pdf, true);
+        outcome.warnings.iter().any(|warning| warning.text == note)
+    };
+    let image = |dict: &str| format!("BI /W 2 /H 2 /BPC 8 /CS /G {dict}ID abcd EI ");
+    let twins: [(&str, String, String, &[&str]); 7] = [
+        (
+            "/P << /A >> BDC",
+            format!("/P << /A >> BDC {RECT}EMC"),
+            format!("{RECT}EMC"),
+            &[UNPAIRED, "too few operands for BDC"],
+        ),
+        (
+            "<< /A >> re",
+            "<< /A >> 0 0 10 10 re f".into(),
+            "0 0 10 10 re f".into(),
+            &[UNPAIRED],
+        ),
+        (
+            "<< /A >> beside re",
+            "0 0 10 10 << /A >> re f".into(),
+            "0 0 10 10 re f".into(),
+            &[UNPAIRED],
+        ),
+        (
+            "/P << /A [<< /B >>] >> BDC",
+            format!("/P << /A [<< /B >>] >> BDC {RECT}EMC"),
+            format!("/P << /A [] >> BDC {RECT}EMC"),
+            &[UNPAIRED_ITEM],
+        ),
+        (
+            "TJ in a text object",
+            text("[(A) << /B >> (C)] TJ"),
+            text("[(A) (C)] TJ"),
+            &[UNPAIRED_ITEM],
+        ),
+        (
+            "an inline image with /X",
+            format!("{}{RECT}", image("/X ")),
+            RECT.into(),
+            &[UNPAIRED_IMAGE],
+        ),
+        (
+            "[12 [<G6>> 3]] 0 d",
+            "[12 [<G6>> 3]] 0 d 10 10 m 100 100 l S".into(),
+            "[12 3] 0 d 10 10 m 100 100 l S".into(),
+            &[HEX_ITEM, CLOSER],
+        ),
+    ];
+    for (name, shape, twin, texts) in &twins {
+        check(name, as_twin(&page(&[shape]), &page(&[twin]), true, texts));
+    }
+    let (bdc, nested) = (&twins[0].1, &twins[3].1);
+    check(
+        "/P << /A >> BDC: EMC without BMC",
+        class2(&page(&[bdc]), NO_BMC)
+            .then_some(())
+            .ok_or_else(|| "no class 2 note".to_owned()),
+    );
+    check(
+        "/P << /A [<< /B >>] >> BDC: no EMC without BMC",
+        (!class2(&page(&[nested]), NO_BMC))
+            .then_some(())
+            .ok_or_else(|| "a class 2 note".to_owned()),
+    );
+    let end = format!("{RECT}<< /A >>");
+    let mut result = as_twin(&page(&[&end]), &page(&[RECT]), true, &[UNPAIRED]);
+    if result.is_ok() && class2(&page(&[&end]), "(class 2)") {
+        result = Err("a class 2 note".to_owned());
+    }
+    check("<< /A >> at the end", result);
+    // Refused as before.
+    let refusals: [(&str, Vec<u8>, &str); 6] = [
+        (
+            "0 0 << /A >> 10 re f",
+            page(&["0 0 << /A >> 10 re f"]),
+            "too few operands for re",
+        ),
+        (
+            "<< /A >> /P BDC",
+            page(&[&format!("<< /A >> /P BDC {RECT}EMC")]),
+            "too few operands for BDC",
+        ),
+        (
+            "an inline image with /X in a text object",
+            page(&[&format!("BT {}ET {RECT}", image("/X "))]),
+            "inline image dictionary not parsed",
+        ),
+        (
+            // A `>>` inside the region closes the dictionary before its end (diff review P1,
+            // item 3): not measured, refused.
+            "an inline image with /X >> inside its dictionary",
+            page(&[&format!("{}{RECT}", image("/X >> /Y 1 "))]),
+            "inline image dictionary not parsed",
+        ),
+        (
+            "/P << /A | >> BDC",
+            page(&["/P << /A", &format!(" >> BDC {RECT}EMC")]),
+            "operand not parsed: dictionary whose items do not pair",
+        ),
+        (
+            "/P << /A [<G1>> 2] >> BDC",
+            page(&[&format!("/P << /A [<G1>> 2] >> BDC {RECT}EMC")]),
+            NOT_PARSED,
+        ),
+    ];
+    for (name, pdf, note) in &refusals {
+        let (outcome, _) = go(pdf, true);
+        check(
+            name,
+            refused(&outcome, note)
+                .then_some(())
+                .ok_or(format!("{:?}", outcome.repairs)),
+        );
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}

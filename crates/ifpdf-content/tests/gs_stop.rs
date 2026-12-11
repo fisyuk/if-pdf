@@ -5,8 +5,8 @@
 mod common;
 
 use common::*;
-use ifpdf_content::{Feature, Interpreter, Options, Outcome};
-use ifpdf_model::{Bytes, Document, GS_STOP, Limits, Repair};
+use ifpdf_content::{Feature, Interpreter, Options, Outcome, PageWork};
+use ifpdf_model::{Bytes, Document, GS_STOP, Limits, Purpose, Repair};
 
 /// The page `/XObject` entries that hold `/N0`, a form painting a square (object 9).
 const HOLDS: &[u8] = b"/N0 9 0 R";
@@ -111,7 +111,11 @@ fn outcome(pdf: &[u8], stop: bool) -> Outcome {
 /// Whether the page refuses for a `pdf.gs_repair` note that contains `text` and ends with the stop
 /// tail (`true`), or draws it as a drawn note with no refusing one (`false`).
 fn stops(pdf: &[u8], stop: bool, text: &str) -> Option<bool> {
-    let outcome = outcome(pdf, stop);
+    class(&outcome(pdf, stop), text)
+}
+
+/// [`stops`] on an outcome.
+fn class(outcome: &Outcome, text: &str) -> Option<bool> {
     let refused = outcome.features.contains(&Feature::GsRepair);
     let noted = |stopped: bool| {
         outcome.repairs.iter().any(|note| {
@@ -313,6 +317,143 @@ fn content_kinds_stop_where_gs_stops() {
         let with = stops(pdf, true, text);
         if without != Some(false) || with != Some(*gs) {
             wrong.push(format!("{name}: without {without:?}, with {with:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// T3 of S1-137 (D5, D6; measures `s1137_twin`, `s1137_skip`): a dictionary whose items do not
+/// pair refuses under the switch in every stream kind; inside a text object, a Type 3 glyph
+/// procedure and a soft mask group gs keeps exit code 0 and draws the page cut, and gs `pdfwrite`
+/// exits 0, so the note goes to `Outcome::lenient` too; on the page, in a form and for the inline
+/// image it does not. The `>>` note of S1-127 is lenient inside a text object only (`t_gt_dbl`).
+/// Without the switch every row is drawn. Catches `Run::stop_repair` as the class (its glyph and
+/// mask exception draws there), `Run::drawn_repair` (never refuses), the mark at page level, the
+/// mark inside a text object only, the `>>` note left on `Run::stop_repair_everywhere`, the stop
+/// without the switch. The appearance of a kept annotation is drawn under the switch (`l_p_annot`,
+/// `l_i_annot`: gs `pdfwrite` exits 0), flattened it refuses (diff review P1, item 1): catches
+/// the kept check lost.
+#[test]
+fn unpaired_dictionary_stop_class() {
+    const DROPPED: &str = "dictionary whose items do not pair: dropped";
+    const IMAGE: &str = "inline image dictionary whose items do not pair";
+    const CLOSED: &str = "closed by >> inside an array";
+    let bdc = b"/P << /A >> BDC 0 0 0 1 k 10 10 20 20 re f EMC".as_slice();
+    let font = |content: &[u8]| {
+        place_page("page", content, b"", b"", b"/Font << /H 7 0 R >>")
+            .obj(7, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
+            .bytes()
+    };
+    // The input, the text of its note, whether the note is lenient under the switch.
+    let rows: Vec<(&str, Vec<u8>, &str, bool)> = vec![
+        (
+            "page: BDC in a text object",
+            place("page", b"BT /P << /A >> BDC EMC ET", b"", b"", b""),
+            DROPPED,
+            true,
+        ),
+        (
+            "glyph: BDC",
+            place("glyph", bdc, b"", b"", b""),
+            DROPPED,
+            true,
+        ),
+        (
+            "mask: BDC",
+            place("mask", bdc, b"", b"", b""),
+            DROPPED,
+            true,
+        ),
+        (
+            "page: TJ with >> at the > in a text object",
+            font(b"BT /H 12 Tf 10 50 Td [(A) <G(B)>> (C)] TJ ET"),
+            CLOSED,
+            true,
+        ),
+        (
+            "page: BDC",
+            place("page", bdc, b"", b"", b""),
+            DROPPED,
+            false,
+        ),
+        (
+            "form: BDC",
+            place("form", bdc, b"", b"", b""),
+            DROPPED,
+            false,
+        ),
+        (
+            "page: inline image with /X",
+            place(
+                "page",
+                b"BI /W 2 /H 2 /BPC 8 /CS /G /X ID abcd EI",
+                b"",
+                b"",
+                b"",
+            ),
+            IMAGE,
+            false,
+        ),
+        (
+            "page: [<G6>> 3] 0 d",
+            place("page", &[b"[<G6>> 3] 0 d", STROKE].concat(), b"", b"", b""),
+            CLOSED,
+            false,
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (name, pdf, text, lenient) in &rows {
+        let without = stops(pdf, false, text);
+        let with = stops(pdf, true, text);
+        let marked = outcome(pdf, true)
+            .lenient
+            .iter()
+            .any(|note| note.contains(text) && note.ends_with(GS_STOP));
+        let unmarked = !outcome(pdf, false)
+            .lenient
+            .iter()
+            .any(|note| note.contains(text));
+        if without != Some(false) || with != Some(true) || marked != *lenient || !unmarked {
+            wrong.push(format!(
+                "{name}: without {without:?}, with {with:?}, lenient {marked}, without the \
+                 switch {}",
+                !unmarked
+            ));
+        }
+    }
+    // The annotation alone, as the `pdfwrite` check runs it: kept, then flattened.
+    let annotated = Page::new(b"", b"<< >>")
+        .page_extra(b"/Annots [8 0 R]")
+        .obj(
+            8,
+            b"<< /Type /Annot /Subtype /Stamp /Rect [10 10 90 90] /F 4 /AP << /N 5 0 R >> >>",
+        )
+        .obj(5, &form(bdc, None, b""))
+        .bytes();
+    let doc =
+        Document::open_gs_reading_stop(Bytes::from(annotated), &Limits::default(), Repair::off())
+            .expect("the file opens");
+    let mut interpreter = Interpreter::new(&doc, Options::default())
+        .expect("interpreter")
+        .value;
+    interpreter.set_gs_reading(true);
+    let page = doc.page(1).expect("page 1").expect("page");
+    for (kept, expected) in [(true, Some(false)), (false, Some(true))] {
+        let list = page
+            .annotations_kept(Purpose::Print, &|_| kept)
+            .expect("the annotations")
+            .value;
+        let got = interpreter
+            .annotation_inks(
+                &page,
+                &std::sync::Arc::new(list),
+                0,
+                kept,
+                &mut PageWork::default(),
+            )
+            .map(|outcome| class(&outcome, DROPPED));
+        if !matches!(got, Ok(found) if found == expected) {
+            wrong.push(format!("annotation kept {kept}: {got:?}"));
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");

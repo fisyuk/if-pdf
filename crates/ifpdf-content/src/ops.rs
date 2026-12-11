@@ -900,7 +900,12 @@ impl<'i, 'd> Run<'i, 'd> {
     /// S1-121 D5 (measure `s1121_stop`, `col_*`): gs stops on the colour operators under
     /// `-dPDFSTOPONERROR`, not on the text operators.
     fn operand_repair(&mut self, name: &[u8], few: bool, text: String, at: At) {
-        if drawn_fault(name, few) {
+        if few && self.unpaired_args && matches!(name, b"BDC" | b"DP") {
+            // D3 of S1-137 (measures `s1137_twin`, `p_odd`, `p_dp_odd`, `p_oc`; `s1137_skip`):
+            // the property list was a dictionary whose items do not pair, dropped with its tag
+            // on the stack; gs skips the operator. The note of the drop carries the stop class.
+            self.drawn_repair(text, at.from);
+        } else if drawn_fault(name, few) {
             if matches!(name, b"Tj" | b"TJ" | b"\"") {
                 self.drawn_repair(text, at.from);
             } else {
@@ -6083,6 +6088,7 @@ pub(crate) fn inline_image(
     frame.clear_operands();
     frame.poisoned = false;
     frame.gs_skip = false;
+    frame.unpaired = false;
     let dict_start = frame.pos;
     let in_path = frame.path.open();
     let in_text = frame.text.is_some();
@@ -6118,6 +6124,8 @@ pub(crate) fn inline_image(
     synthetic.extend_from_slice(region);
     synthetic.extend_from_slice(if gs { b" >>" } else { b">>" });
     let mut dict_lexer = Lexer::new(&synthetic, 0);
+    // D4 of S1-137: the dictionary does not pair, read up to the end of the buffer.
+    let mut unpaired = false;
     let parsed = match dict_lexer.next() {
         Ok(Some(token)) if token.kind == TokenKind::DictOpen => {
             let read = if gs {
@@ -6129,7 +6137,11 @@ pub(crate) fn inline_image(
                 Ok((object, warnings)) if dict_lexer.position() == synthetic.len() => {
                     for warning in warnings {
                         let at = warning.offset.unwrap_or(2) + dict_start - 2;
-                        if warning.code == "pdf.gs_repair" {
+                        if warning.code == "pdf.gs_repair"
+                            && warning.text == ifpdf_cos::lexer::DICT_UNPAIRED_ITEM
+                        {
+                            run.unpaired_repair(warning.text, at);
+                        } else if warning.code == "pdf.gs_repair" {
                             run.stop_repair_everywhere(warning.text, at);
                         } else {
                             run.note(warning.code, warning.text, at);
@@ -6145,6 +6157,14 @@ pub(crate) fn inline_image(
                         offset: Some(pos.offset as usize),
                         ..error
                     });
+                }
+                Err(error)
+                    if gs
+                        && error.message == ifpdf_cos::lexer::DICT_UNPAIRED
+                        && dict_lexer.position() == synthetic.len() =>
+                {
+                    unpaired = true;
+                    None
                 }
                 Err(_) => None,
             }
@@ -6166,7 +6186,16 @@ pub(crate) fn inline_image(
             frame.pos = end;
         }
         run.past(step, end);
-        run.repair("inline image dictionary not parsed", bi);
+        if unpaired && !in_path && !in_text {
+            // D4 of S1-137 (measure `s1137_twin`, `i_*`, `l_i_*`): gs does not draw the image
+            // and reads on after its `EI`. In a path or a text object not measured.
+            run.unpaired_repair(
+                "inline image dictionary whose items do not pair: not drawn, as gs does",
+                bi,
+            );
+        } else {
+            run.repair("inline image dictionary not parsed", bi);
+        }
         return Ok(());
     };
     let filtered = inline_get(&dict, b"F", b"Filter").is_some_and(|f| !matches!(f, Object::Null));
