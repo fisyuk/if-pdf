@@ -3,12 +3,17 @@
 //! dictionaries, ancestors and annotations are read through `Document::get`. `TrimBox`, `ArtBox`
 //! and `BleedBox` count only when explicit on the leaf; `MediaBox` and `CropBox` are inherited
 //! (T11; PDF Reference 1.6, table 3.27).
+//!
+//! A box, its items, an annotation's `/Rect` and the `/BleedBox` whose presence `ViewerPreferences`
+//! asks are read past a reference chain, as the document model reads them (ISO 32000-2 §7.3.10;
+//! S1-140 P1): the value is the object at the chain's end, a `null` or undefined end is absent. A
+//! box whose chain loops is no value: its page's box rules are `unchecked`, naming the loop.
 use std::collections::BTreeMap;
 
 use ifpdf_conform::{Cause, Collector, Level, Place};
 use ifpdf_model::{Dict, ObjId, Object};
 
-use crate::facts::{Facts, Got, got, named};
+use crate::facts::{Facts, Got, got, got_past, named};
 
 const TRIM_XOR_ART: &str = "pdfx.boxes.trim_xor_art";
 const NESTING: &str = "pdfx.boxes.nesting";
@@ -75,18 +80,25 @@ fn dict_of(facts: &Facts<'_>, id: ObjId) -> Result<Dict, String> {
     }
 }
 
-/// A number, one reference resolved.
+/// A number, past a reference chain; a chain that loops or fails to read is no number.
 fn number(facts: &Facts<'_>, object: &Object) -> Option<f64> {
-    match got(facts.doc, Some(object)).object()? {
+    match got_past(facts.doc, Some(object)).ok()?.object()? {
         Object::Int(value) => Some(*value as f64),
         Object::Real(real) => Some(real.value()),
         _ => None,
     }
 }
 
-/// Rectangle by key: absent (`null`, missing object) — `None`; not 4 numbers — the reason.
+/// Rectangle by key, the entry and each item read past a reference chain (ISO 32000-2 §7.3.10;
+/// S1-140 P1): absent (`null`, missing object, a chain ending at either) — `None`; not 4 numbers,
+/// a chain that loops or an unreadable entry — the reason.
 fn rect(facts: &Facts<'_>, dict: &Dict, key: &str) -> Result<Option<Rect>, String> {
-    let found = got(facts.doc, dict.get(key.as_bytes()));
+    let found = got_past(facts.doc, dict.get(key.as_bytes())).map_err(|at| {
+        format!(
+            "/{key} refers to a reference chain that loops at object {} {}",
+            at.num, at.r#gen
+        )
+    })?;
     let items = match (&found, found.object()) {
         (Got::Missing, _) => return Ok(None),
         (Got::Broken(reason), _) => return Err(format!("/{key}: {reason}")),
@@ -116,8 +128,11 @@ fn boxes(
         }
         for node in &leaf.up {
             match nodes.entry(*node).or_insert_with(|| dict_of(facts, *node)) {
-                Ok(node) if got(facts.doc, node.get(key.as_bytes())).missing() => {}
-                Ok(node) => return rect(facts, node, key),
+                Ok(node) => {
+                    if let Some(found) = rect(facts, node, key)? {
+                        return Ok(Some(found));
+                    }
+                }
                 Err(reason) => return Err(reason.clone()),
             }
         }
@@ -386,7 +401,9 @@ pub(crate) fn viewer_prefs(facts: &Facts<'_>, out: &mut Collector) {
         let mut any = false;
         for page in facts.pages() {
             match &page.dict {
-                Ok(dict) if !got(facts.doc, dict.get(b"BleedBox")).missing() => {
+                Ok(dict)
+                    if !matches!(got_past(facts.doc, dict.get(b"BleedBox")), Ok(Got::Missing)) =>
+                {
                     any = true;
                     break;
                 }
@@ -415,7 +432,12 @@ pub(crate) fn viewer_prefs(facts: &Facts<'_>, out: &mut Collector) {
                 let mut lacking = None;
                 for page in facts.pages() {
                     match &page.dict {
-                        Ok(dict) if got(facts.doc, dict.get(b"BleedBox")).missing() => {
+                        Ok(dict)
+                            if matches!(
+                                got_past(facts.doc, dict.get(b"BleedBox")),
+                                Ok(Got::Missing)
+                            ) =>
+                        {
                             lacking = Some(page.id);
                             break;
                         }

@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use ifpdf_conform::{Cause, Limits, Part};
 use ifpdf_model::filter::Work;
-use ifpdf_model::{Annotation, Dict, Document, ErrorKind, ObjId, Object, Stream, Value};
+use ifpdf_model::{Annotation, Chain, Dict, Document, ErrorKind, ObjId, Object, Stream, Value};
 use ifpdf_xmp::{Packet, Violation};
 
 /// The URI of the `pdfxid` namespace (15930-7 Table 2).
@@ -82,6 +82,26 @@ pub(crate) fn got(doc: &Document, object: Option<&Object>) -> Got {
             Err(error) => Got::Broken(format!("object {} {}: {error}", id.num, id.r#gen)),
         },
         Some(other) => Got::Direct(other.clone()),
+    }
+}
+
+/// Dereference a key value past a reference chain (ISO 32000-2 §7.3.10; S1-140 P1, D1): as
+/// [`got`], but when the referred object's value is itself a reference, the value of the object
+/// at the end of its chain, walked by the document model ([`Document::follow`] of the first
+/// link). A `null` or undefined end is [`Got::Missing`]. `Err` — the chain loops at that object.
+/// A failed walk is [`Got::Broken`] naming the first link; a failed read of the end, the end.
+pub(crate) fn got_past(doc: &Document, object: Option<&Object>) -> Result<Got, ObjId> {
+    let found = got(doc, object);
+    let (Some(Object::Ref(id)), Some(Object::Ref(_))) = (object, found.object()) else {
+        return Ok(found);
+    };
+    match doc.follow(*id) {
+        Ok(Chain::End(end)) => Ok(got(doc, Some(&Object::Ref(end)))),
+        Ok(Chain::Loop(at)) => Err(at),
+        Err(error) => Ok(Got::Broken(format!(
+            "object {} {}: {error}",
+            id.num, id.r#gen
+        ))),
     }
 }
 

@@ -3,11 +3,11 @@
 //! minus those of the base = E_r.
 use std::collections::BTreeSet;
 
-use ifpdf_conform::{Cause, Level, Report};
-use ifpdf_pdfx::X4;
+use ifpdf_conform::{Cause, Level, Limits, Report};
+use ifpdf_pdfx::{X1a2003, X4};
 
 mod common;
-use common::{Base, swap, trapped};
+use common::{Base, report_bytes, swap, trapped, x1a2003};
 
 const TRIM_XOR_ART: &str = "pdfx.boxes.trim_xor_art";
 const NESTING: &str = "pdfx.boxes.nesting";
@@ -278,4 +278,160 @@ fn viewer_prefs() {
         "/BleedBox [5 5 607 787] /TrimBox",
     );
     pair(&both, &[], &[], |m| prefs(m, "/ViewClip /BleedBox"));
+}
+
+/// Reference chains in page boxes (S1-140 P1, T1): a value at a chain's end is the value of the
+/// key (ISO 32000-2 §7.3.10), as the document model reads it. A chain is two links unless a row
+/// says otherwise: 10 `11 0 R`, 11 the value.
+#[test]
+fn box_reference_chains() {
+    /// The four box rules of the page are `unchecked` `File` with a reason holding every one of
+    /// `needles`, and give no finding.
+    #[track_caller]
+    fn box_rules_unchecked(report: &Report, needles: &[&str]) {
+        for rule in BOX_RULES {
+            assert!(
+                report.unchecked.iter().any(|u| u.rule == rule
+                    && u.cause == Cause::File
+                    && needles.iter().all(|n| u.reason.contains(n))),
+                "{rule}: {:#?}",
+                report.unchecked
+            );
+            assert!(
+                report.findings.iter().all(|f| f.rule != rule),
+                "{:#?}",
+                report.findings
+            );
+        }
+    }
+    let chain = |m: &mut Base, value: &str| m.extra = vec!["11 0 R".into(), value.into()];
+    let b = Base::x4();
+
+    // 1. The entry read one link deep: the TrimBox at the chain's end is checked.
+    let report = pair(&b, &[], &[], |m| {
+        swap(&mut m.page, "/TrimBox [10 10 602 782]", "/TrimBox 10 0 R");
+        chain(m, "[10 10 602 782]");
+    });
+    assert!(
+        report
+            .unchecked
+            .iter()
+            .all(|u| !BOX_RULES.contains(&u.rule)),
+        "{:#?}",
+        report.unchecked
+    );
+
+    // 2. An item read one link deep.
+    let report = pair(&b, &[], &[], |m| {
+        swap(
+            &mut m.page,
+            "/MediaBox [0 0 612 792]",
+            "/MediaBox [0 0 10 0 R 792]",
+        );
+        chain(m, "612");
+    });
+    assert!(
+        report
+            .unchecked
+            .iter()
+            .all(|u| !BOX_RULES.contains(&u.rule)),
+        "{:#?}",
+        report.unchecked
+    );
+
+    // 3. A chain ending at null is the absent key: the node's CropBox is inherited, as in
+    // "Bleed beyond an inherited Crop" of `nesting`.
+    pair(&b, &[NESTING], &[], |m| {
+        page(m, " /BleedBox [0 0 612 792] /CropBox 10 0 R");
+        chain(m, "null");
+        m.pages.push_str(" /CropBox [0 0 610 792]");
+    });
+
+    // 4. A middle node 10 whose CropBox is a chain to null passes the inheritance on to node 2.
+    pair(&b, &[NESTING], &[], |m| {
+        m.pages = "/Type /Pages /Count 1 /Kids [10 0 R] /CropBox [0 0 610 792]".into();
+        swap(&mut m.page, "/Parent 2 0 R", "/Parent 10 0 R");
+        page(m, " /BleedBox [0 0 612 792]");
+        m.extra = vec![
+            "<< /Type /Pages /Parent 2 0 R /Kids [3 0 R] /Count 1 /CropBox 11 0 R >>".into(),
+            "12 0 R".into(),
+            "null".into(),
+        ];
+    });
+
+    // 5. A loop: no value, named by the entry's own object.
+    let mut m = b.clone();
+    swap(&mut m.page, "/TrimBox [10 10 602 782]", "/TrimBox 10 0 R");
+    chain(&mut m, "10 0 R");
+    box_rules_unchecked(
+        &m.report(Some(&X4)),
+        &["page 3 0: /TrimBox refers to a reference chain that loops at object 10 0"],
+    );
+
+    // 6. Another type at the chain's end stays unchecked, not absent: the ArtBox alone would
+    // give a `prefer_trim` warning.
+    let mut m = b.clone();
+    swap(
+        &mut m.page,
+        "/TrimBox [10 10 602 782]",
+        "/TrimBox 10 0 R /ArtBox [10 10 602 782]",
+    );
+    chain(&mut m, "5");
+    box_rules_unchecked(
+        &m.report(Some(&X4)),
+        &["/TrimBox is not an array of 4 numbers"],
+    );
+
+    // 7. X-4: a BleedBox chain ending at null is no BleedBox for `/ViewClip /BleedBox`.
+    let mut two = two_pages();
+    swap(
+        &mut two.extra[0],
+        "/TrimBox [10 10 602 782]",
+        "/TrimBox [10 10 602 782] /BleedBox 11 0 R",
+    );
+    let mut to_null = two.clone();
+    to_null
+        .extra
+        .extend(["12 0 R".to_string(), "null".to_string()]);
+    pair(&to_null, &[VIEWER_PREFS], &[], |m| {
+        prefs(m, "/ViewClip /BleedBox")
+    });
+
+    // 8. A BleedBox chain that loops counts as present: no `viewer_prefs` finding or unchecked.
+    let mut looped = two;
+    looped.extra.push("11 0 R".into());
+    let report = pair(&looped, &[], &[], |m| prefs(m, "/ViewClip /BleedBox"));
+    assert!(
+        report.unchecked.iter().all(|u| u.rule != VIEWER_PREFS),
+        "{:#?}",
+        report.unchecked
+    );
+
+    // 9. An old part: a BleedBox chain ending at null is no BleedBox, so the keys are not
+    // limited (15930-4 and 15930-6 §6.17).
+    let mut old = x1a2003();
+    old.pages = "/Type /Pages /Count 2 /Kids [3 0 R 10 0 R]".into();
+    old.extra = vec![
+        format!("<< {} /BleedBox 11 0 R >>", old.page),
+        "12 0 R".into(),
+        "null".into(),
+    ];
+    prefs(&mut old, "/PrintArea /CropBox");
+    let report = old.report(Some(&X1a2003));
+    assert_eq!(count(&report, VIEWER_PREFS, Level::Error), 0);
+    assert!(
+        report.unchecked.iter().all(|u| u.rule != VIEWER_PREFS),
+        "{:#?}",
+        report.unchecked
+    );
+
+    // 10. A chain whose end cannot be read: object 11, packed, is a single reference.
+    let mut m = b.clone();
+    swap(&mut m.page, "/TrimBox [10 10 602 782]", "/TrimBox 10 0 R");
+    m.extra = vec!["11 0 R".into(), "12 0 R".into(), "[10 10 602 782]".into()];
+    let report = report_bytes(m.objstm(&[11], ""), Some(&X4), Limits::default());
+    box_rules_unchecked(
+        &report,
+        &["/TrimBox: object 10 0: ", "single reference (object 11 0)"],
+    );
 }
