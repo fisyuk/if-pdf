@@ -520,13 +520,13 @@ fn selection_matches_gs() {
                     .collect(),
             ),
         ),
-        // §3 item 7: appearance 12 (`/Rect` of zero width) gs draws without scaling: ours refuses
-        // with `annots.zero_rect`; appearance 13 (`/BBox` of zero width) is not flattened.
+        // §3 item 7: appearance 12 (`/Rect` of zero width) gs draws without scaling: stamped so
+        // (S1-134 D7); appearance 13 (`/BBox` of zero width) is not flattened.
         (
             "zero -dPreserveAnnots=false",
             inputs::zero(),
             flat(),
-            Expect::Refused("annots.zero_rect", vec![inputs::zero().by_view(12)]),
+            Expect::Stamped(Vec::new(), vec![inputs::zero().by_view(12)]),
         ),
         (
             "zero without 12 -dPreserveAnnots=false",
@@ -745,11 +745,11 @@ fn model_error_only_on_candidate_pages() {
     );
     d.page_extra = String::new();
     let mut input = d.build("");
-    // `/Annots [N 0 R null]`.
+    // `/Annots [N 0 R 7]`: the model refuses an item that is not a dictionary.
     let text = String::from_utf8_lossy(&input.bytes).into_owned();
     let patched = text.replace(
         &format!("/Annots [{square} 0 R]"),
-        &format!("/Annots [{square} 0 R null]"),
+        &format!("/Annots [{square} 0 R 7]"),
     );
     assert_ne!(text, patched);
     input.bytes = inputs::pdf(&split_objects(&patched), "1.7");
@@ -769,12 +769,145 @@ fn model_error_only_on_candidate_pages() {
         &EditOptions::default(),
     )
     .unwrap();
-    assert_eq!(annots(&doc, 1), [Object::Null]);
+    assert_eq!(annots(&doc, 1), [Object::Int(7)]);
     assert!(
         report
             .warnings
             .iter()
             .any(|w| w.code == "annots.not_annotation")
+    );
+}
+
+/// S1-134 D6: under flattening a `null` `/Annots` item is skipped as the gs reading skips it: it
+/// stays in `/Annots` with `annots.not_annotation`, the annotation after it is stamped.
+#[test]
+fn null_item_stays_under_flattening() {
+    let mut d = Doc::new();
+    let ap = d.ap(1, "");
+    let square = d.annot(
+        format!(
+            "<< /Type /Annot /Subtype /Square /Rect [10 10 30 30] /F 4 /AP << /N {ap} 0 R >> >>"
+        ),
+        "Square",
+        Some(1),
+        true,
+    );
+    let mut doc = patched(
+        d,
+        &format!("/Annots [{square} 0 R]"),
+        &format!("/Annots [null {square} 0 R]"),
+    );
+    let report = annots::apply(
+        &mut doc,
+        &plan(Types::None, Types::All),
+        &EditOptions::default(),
+    )
+    .expect("the null item is skipped");
+    assert_eq!(annots(&doc, 1), [Object::Null]);
+    assert_eq!(report.stamped.values().sum::<usize>(), 1, "{report:?}");
+    assert!(page_xobjects(&doc).contains(&ap), "{report:?}");
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|w| w.code == "annots.not_annotation")
+    );
+}
+
+/// S1-134 D5: the operation reads a page with no `/MediaBox` only where it flattens there: with no
+/// annotation it applies under both plans and leaves the page as written; a `/Square` to flatten
+/// keeps the refusal of the page model.
+#[test]
+fn page_without_media_box() {
+    let bare = || patched(Doc::new(), "/MediaBox [0 0 200 200] ", "");
+    for (label, keep, stamp) in [
+        ("hide", Types::None, Types::None),
+        ("flatten", Types::None, Types::All),
+    ] {
+        let mut doc = bare();
+        annots::apply(&mut doc, &plan(keep, stamp), &EditOptions::default())
+            .unwrap_or_else(|e| panic!("{label}: {e:?}"));
+        assert!(changed(&doc).is_empty(), "{label}");
+    }
+    let mut d = Doc::new();
+    let ap = d.ap(1, "");
+    d.annot(
+        format!(
+            "<< /Type /Annot /Subtype /Square /Rect [10 10 30 30] /F 4 /AP << /N {ap} 0 R >> >>"
+        ),
+        "Square",
+        Some(1),
+        true,
+    );
+    let mut doc = patched(d, "/MediaBox [0 0 200 200] ", "");
+    let error = annots::apply(
+        &mut doc,
+        &plan(Types::None, Types::All),
+        &EditOptions::default(),
+    )
+    .expect_err("the page model refuses the page");
+    assert_eq!(error.kind, ErrorKind::Malformed, "{}", error.message);
+    assert!(error.message.starts_with("page 1: "), "{}", error.message);
+    assert!(changed(&doc).is_empty());
+}
+
+/// S1-134 D7: appearances without `/Resources` take the page resources (ISO 32000-2 §7.8.3) and are
+/// stamped; an annotation with no `/Rect` leaves `/Annots` with nothing stamped.
+#[test]
+fn page_entry_of_the_placement() {
+    let mut d = Doc::new();
+    let form = "/Type /XObject /Subtype /Form /BBox [0 0 20 20]";
+    let x0 = d.ap(9, "");
+    let fill = d.add(inputs::stream(form, b"0 0 1 rg 0 0 10 10 re f"));
+    let call = d.add(inputs::stream(form, b"/X0 Do"));
+    for (view, at) in [(fill, 10), (call, 40)] {
+        d.annot(
+            format!(
+                "<< /Type /Annot /Subtype /Square /Rect [{at} 10 {} 30] /F 4 /AP << /N {view} 0 R >> >>",
+                at + 20
+            ),
+            "Square",
+            Some(view),
+            true,
+        );
+    }
+    let mut doc = patched(
+        d,
+        "/Resources << >> /Contents",
+        &format!("/Resources << /XObject << /X0 {x0} 0 R >> >> /Contents"),
+    );
+    let report = annots::apply(
+        &mut doc,
+        &plan(Types::None, Types::All),
+        &EditOptions::default(),
+    )
+    .expect("stamped");
+    assert_eq!(report.stamped.values().sum::<usize>(), 2, "{report:?}");
+    let drawn = page_xobjects(&doc);
+    assert!(drawn.contains(&fill) && drawn.contains(&call), "{drawn:?}");
+    assert!(annots(&doc, 1).is_empty());
+
+    let mut d = Doc::new();
+    let ap = d.ap(1, "");
+    d.annot(
+        format!("<< /Type /Annot /Subtype /Square /F 4 /AP << /N {ap} 0 R >> >>"),
+        "Square",
+        Some(1),
+        true,
+    );
+    let mut doc = open(&d.build("").bytes);
+    let report = annots::apply(
+        &mut doc,
+        &plan(Types::None, Types::All),
+        &EditOptions::default(),
+    )
+    .expect("nothing to flatten");
+    assert!(annots(&doc, 1).is_empty());
+    assert_eq!(report.stamped.values().sum::<usize>(), 0, "{report:?}");
+    assert_eq!(
+        report.stamped_empty.values().sum::<usize>(),
+        1,
+        "{report:?}"
     );
 }
 
@@ -891,8 +1024,8 @@ fn repeated_page_is_refused() {
     assert_eq!(listed(&doc), [square]);
 }
 
-/// The refusal list `annots.zero_rect`: 52 visible candidates: a heading with the number, 50 lines
-/// and '… and 2 more'.
+/// The refusal list `annots.unsupported`: 52 visible candidates with `/BM /Multiply`: a heading
+/// with the number, 50 lines and '… and 2 more'.
 #[test]
 fn refusal_list_is_cut() {
     let mut d = Doc::new();
@@ -900,8 +1033,9 @@ fn refusal_list_is_cut() {
     for place in 0..52 {
         d.annot(
             format!(
-                "<< /Type /Annot /Subtype /Polygon /Rect [{x} 10 {x} 30] /F 4 /AP << /N {ap} 0 R >> >>",
-                x = 10 + place
+                "<< /Type /Annot /Subtype /Polygon /Rect [{x} 10 {right} 30] /BM /Multiply /F 4 /AP << /N {ap} 0 R >> >>",
+                x = 10 + place,
+                right = 15 + place
             ),
             "Polygon",
             Some(1),
@@ -917,12 +1051,16 @@ fn refusal_list_is_cut() {
     .unwrap_err();
     let lines: Vec<&str> = error.message.lines().collect();
     assert_eq!(lines.len(), 52, "{}", error.message);
-    assert!(lines[0].starts_with("annots.zero_rect") && lines[0].ends_with(": 52"));
+    assert!(lines[0].starts_with("annots.unsupported") && lines[0].ends_with(": 52"));
     assert_eq!(lines[51], "… and 2 more");
     assert!(changed(&doc).is_empty());
 }
 
-/// A broken `/Annots` and subtype: a `Malformed` error with a code, the document unchanged.
+/// A broken `/Annots` and subtype under the hide plan (S1-134 D6): `/Annots` null or undefined is
+/// no annotations (§7.3.7, §7.3.10), the page untouched; a dictionary with no `/Subtype` or one
+/// that is not a name leaves `/Annots`, where the type decides nothing; `/Annots` of another type
+/// is a `Malformed` error with a code, the document unchanged. Under flattening a missing
+/// `/Subtype` keeps `annots.subtype`.
 #[test]
 fn broken_annots_are_errors() {
     let annot = |body: &str| {
@@ -938,46 +1076,57 @@ fn broken_annots_are_errors() {
         d.page_extra = String::from(extra);
         d
     };
-    let cases = [
+    let hide = || plan(Types::None, Types::None);
+    let applied = [
         (
-            "нет /Subtype",
+            "no /Subtype",
             annot("<< /Type /Annot /Rect [0 0 20 20] /F 4 >>"),
-            "annots.subtype",
+            true,
         ),
         (
-            "/Subtype — строка",
+            "/Subtype a string",
             annot("<< /Type /Annot /Subtype (Square) /Rect [0 0 20 20] /F 4 >>"),
-            "annots.subtype",
+            true,
         ),
+        ("/Annots null", page("/Annots null", None), false),
         (
-            "/Annots — число",
-            page("/Annots 7", None),
-            "annots.malformed",
-        ),
-        (
-            "/Annots null",
-            page("/Annots null", None),
-            "annots.malformed",
-        ),
-        (
-            "/Annots — ссылка на словарь",
-            page("/Annots 5 0 R", Some("<< /A 1 >>")),
-            "annots.malformed",
-        ),
-        (
-            "/Annots — ссылка на отсутствующий",
+            "/Annots to a missing object",
             page("/Annots 9 0 R", None),
-            "annots.malformed",
+            false,
         ),
     ];
-    for (label, d, code) in cases {
+    for (label, d, edited) in applied {
         let mut doc = open(&d.build("").bytes);
-        let error = annots::apply(
-            &mut doc,
-            &plan(Types::None, Types::None),
-            &EditOptions::default(),
-        )
-        .expect_err(label);
+        annots::apply(&mut doc, &hide(), &EditOptions::default())
+            .unwrap_or_else(|e| panic!("{label}: {e:?}"));
+        assert_eq!(!changed(&doc).is_empty(), edited, "{label}");
+        if edited {
+            assert!(annots(&doc, 1).is_empty(), "{label}");
+        }
+    }
+    let refused = [
+        (
+            "/Annots a number",
+            page("/Annots 7", None),
+            hide(),
+            "annots.malformed",
+        ),
+        (
+            "/Annots to a dictionary",
+            page("/Annots 5 0 R", Some("<< /A 1 >>")),
+            hide(),
+            "annots.malformed",
+        ),
+        (
+            "no /Subtype, flattening",
+            annot("<< /Type /Annot /Rect [0 0 20 20] /F 4 >>"),
+            plan(Types::None, Types::All),
+            "annots.subtype",
+        ),
+    ];
+    for (label, d, plan, code) in refused {
+        let mut doc = open(&d.build("").bytes);
+        let error = annots::apply(&mut doc, &plan, &EditOptions::default()).expect_err(label);
         assert_eq!(
             error.kind,
             ErrorKind::Malformed,

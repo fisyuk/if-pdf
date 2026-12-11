@@ -2,11 +2,13 @@
 //! recursion.
 //!
 //! Stricter than Ghostscript (an interpretation for the tree, `docs/DECISIONS.md`, 2026-11-27): the
-//! whole tree is checked at open; a repeat of a page or node with different inheritable attributes
-//! on the paths, a cycle in `/Kids` and a `/Count` of a node that is not equal to the number of its
-//! leaves — a refusal, although Ghostscript is silent on some such files. The refusal of a repeat
-//! holds for the default reading; under the gs reading such a page is read as Ghostscript reads it
-//! (S1-119 D1, [`Tree::run`]).
+//! whole tree is checked at open; a cycle in `/Kids` and a `/Count` of a node that is not equal to
+//! the number of its leaves — a refusal, although Ghostscript is silent on some such files. A page
+//! object that stands in the tree more than once with an inheritable attribute differing on its
+//! paths is read as Ghostscript reads it, in every reading, with a `pdf.gs_repair` note (S1-119 D1,
+//! S1-134 D1, [`Tree::run`]): ISO 32000-2 Table 31 gives a page one parent and no reading for such
+//! a tree. Editing refuses an occurrence of such an object until
+//! [`crate::Document::split_repeated_pages`].
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::Arc;
@@ -244,16 +246,16 @@ pub(crate) struct PageEntry {
     /// as an index into [`Tree::links`]: the page takes the first holder whose value is not passed
     /// ([`pass`]; §7.3.7, §7.3.10, §7.7.3.4; S1-95 P2, N5 A2; S1-103 P1, P2).
     pub(crate) chains: [Option<usize>; 4],
-    /// Per attribute, the chain the page reads: its own, or under the gs reading the chain of the
-    /// occurrence of the same page object whose value the run stores (S1-119 D1, [`Tree::run`]).
+    /// Per attribute, the chain the page reads: its own, or the chain of the occurrence of the same
+    /// page object whose value the run stores (S1-119 D1, S1-134 D1, [`Tree::run`]).
     pub(crate) read: [Option<usize>; 4],
-    /// Per attribute that differs on the paths of a repeated page object (gs reading), whether
+    /// Per attribute that differs on the paths of a repeated page object, whether
     /// this occurrence's own path gives a value: the entry it takes there exists (S1-119 D1).
     pub(crate) gives: [bool; 4],
 }
 
-/// A page object that stands more than once with an inheritable attribute differing on its paths,
-/// under the gs reading (S1-119 D1).
+/// A page object that stands more than once with an inheritable attribute differing on its paths
+/// (S1-119 D1; in every reading, S1-134 D1).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Repeat {
     /// The attributes, by number, that differ on the paths.
@@ -406,12 +408,14 @@ pub(crate) struct Tree {
     /// The children of an entry in `/Kids` order (entry numbers, with repeats): for a node —
     /// `Some`, for a page — `None`. Needed by tree editing (brief S1-26, R5); the root is entry 0.
     pub(crate) kids: Vec<Option<Vec<usize>>>,
-    /// Under the gs reading, the repeated page objects (entry numbers) whose inheritable
-    /// attributes differ on their paths (S1-119 D1); empty under the default reading.
+    /// The repeated page objects (entry numbers) whose inheritable attributes differ on their
+    /// paths, in every reading (S1-119 D1, S1-134 D1).
     pub(crate) repeats: BTreeMap<usize, Repeat>,
     /// Under the gs reading, the pages (indices from 0) that have no `/MediaBox` as Ghostscript
     /// reads it (S1-122); empty under the default reading.
     pub(crate) no_box: BTreeMap<usize, NoBox>,
+    /// The tree is read with the gs reading: [`Tree::run`] judges no-box pages only then.
+    pub(crate) gs_reading: bool,
 }
 
 impl Tree {
@@ -524,6 +528,9 @@ impl Tree {
     /// chain it reads in the run holds no entry (L1) or one of another type (L3); judged anew on
     /// each run.
     fn repeated_gaps(&mut self) {
+        if !self.gs_reading {
+            return;
+        }
         for repeat in self.repeats.values() {
             if !repeat.keys.get(MEDIA).is_some_and(|differs| *differs) {
                 continue;
@@ -547,6 +554,16 @@ impl Tree {
                 };
             }
         }
+    }
+
+    /// The entry the page `entry` takes for the attribute `key` in the run ([`PageEntry::read`]),
+    /// past passed entries (S1-134 D2).
+    pub(crate) fn read_taken(&self, entry: &PageEntry, key: usize, store: &Store) -> Option<usize> {
+        let chain = entry.read.get(key).copied().flatten();
+        if key == RESOURCES {
+            return taken(&self.records, &self.links, &self.derefs, store, chain, key);
+        }
+        held(&self.links, chain)
     }
 
     /// The entry the page `entry` takes for the attribute `key`, past passed entries (S1-103 P1).
@@ -671,6 +688,7 @@ pub(crate) fn read(
         kids,
         repeats,
         no_box,
+        gs_reading: builder.reader.gs_reading,
     };
     // After open the run is all pages in order (S1-119 D1).
     let count = tree.pages.len();
@@ -1521,11 +1539,10 @@ impl Builder<'_, '_> {
     }
 
     /// A page repeat: the inheritable attributes on all its paths are equal — one taken entry or
-    /// equal raw values; otherwise a refusal (the tree interpretation, deviation (a)). The entry a
-    /// path gives is the one its page takes, past passed entries (S1-103 P1, P3). Under the gs
-    /// reading a difference is no refusal: the page object and the attribute are returned, with
-    /// one `pdf.gs_repair` each, and each occurrence of the object learns whether its own path
-    /// gives a value (S1-119 D1).
+    /// equal raw values. The entry a path gives is the one its page takes, past passed entries
+    /// (S1-103 P1, P3). A difference is no refusal, in every reading (S1-119 D1, S1-134 D1): the
+    /// page object and the attribute are returned, with one `pdf.gs_repair` each, and each
+    /// occurrence of the object learns whether its own path gives a value.
     fn repeats(
         &mut self,
         pages: &mut [PageEntry],
@@ -1569,14 +1586,6 @@ impl Builder<'_, '_> {
                 }
                 if !self.same(key, a, b) {
                     let place = self.holder(page.record);
-                    if !self.reader.gs_reading {
-                        return Err(self.refuse(
-                            place,
-                            format!(
-                                "page stands in the tree more than once, and /{name} differs on its paths"
-                            ),
-                        ));
-                    }
                     let shown = place.map(number).unwrap_or_default();
                     let warning = warning(
                         self.reader.file(),

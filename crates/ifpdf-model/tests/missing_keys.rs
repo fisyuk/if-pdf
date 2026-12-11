@@ -745,8 +745,9 @@ fn twice(page: &str, first: &str, second: &str) -> Vec<u8> {
 }
 
 /// T3 (S1-103 P3): a page standing twice compares the entry each path's page takes, past its own
-/// passed entry: different values on the two paths — a refusal; equal ones — it opens and both
-/// pages read the value.
+/// passed entry: different values on the two paths — the open with one `pdf.gs_repair` note and
+/// both pages the value of the first path, by the run (S1-134 D1); equal ones — it opens with no
+/// note and both pages read the value.
 #[test]
 fn repeated_page_compares_the_taken_entries() {
     for (key, own, a, b) in [
@@ -754,27 +755,38 @@ fn repeated_page_compares_the_taken_entries() {
         ("Resources", "6 0 R", "50 0 R", "51 0 R"),
     ] {
         let page = format!("/{key} {own}");
-        let differ = Document::open(
-            Bytes::from(twice(&page, &format!("/{key} {a}"), &format!("/{key} {b}"))),
-            &Limits::default(),
-        )
-        .err()
-        .map(|error| error.message);
-        assert!(
-            differ
-                .as_deref()
-                .is_some_and(|text| text.contains(&format!("/{key} differs on its paths"))),
-            "/{key}: {differ:?}"
-        );
-        let doc = open(twice(&page, &format!("/{key} {a}"), &format!("/{key} {a}")));
-        for number in [1, 2] {
-            let page = doc.page(number).expect("page").expect("page reads");
-            match key {
-                "Rotate" => assert_eq!(page.rotate(), 90, "/{key} page {number}"),
-                _ => assert!(
-                    page.resources().dict().contains_key(b"ProcSet"),
-                    "/{key} page {number}"
-                ),
+        for (second, notes) in [(b, 1), (a, 0)] {
+            let doc = open(twice(
+                &page,
+                &format!("/{key} {a}"),
+                &format!("/{key} {second}"),
+            ));
+            let found = doc
+                .warnings()
+                .iter()
+                .filter(|warning| {
+                    warning.code == "pdf.gs_repair"
+                        && warning
+                            .text
+                            .contains(&format!("/{key} differs on its paths"))
+                })
+                .count();
+            assert_eq!(found, notes, "/{key} {second}: {:?}", doc.warnings());
+            for number in [1, 2] {
+                let page = doc.page(number).expect("page").expect("page reads");
+                match key {
+                    "Rotate" => assert_eq!(page.rotate(), 90, "/{key} {second} page {number}"),
+                    // 50 0 R holds `/ProcSet [/PDF]`, 51 0 R `/ProcSet [/Text]`.
+                    _ => {
+                        let procset = match page.resources().dict().get(b"ProcSet") {
+                            Some(Object::Array(items)) => {
+                                items.iter().filter_map(Object::as_name).collect()
+                            }
+                            _ => Vec::new(),
+                        };
+                        assert_eq!(procset, [b"PDF"], "/{key} {second} page {number}");
+                    }
+                }
             }
         }
     }
@@ -1598,6 +1610,115 @@ fn repeated_page_takes_the_first_value_of_the_run() {
     assert_eq!(noted(doc.warnings(), "pdf.gs_repair"), [3, 5]);
     doc.set_run(&[2, 3]);
     assert_eq!(sizes(&doc, &[2, 3]), [WIDE, TALL]);
+}
+
+/// S1-119 `rp_<attr>_p<N>` (`tree` of `s1119_gen.py`): page 3 stands in the `/Kids` of the nodes 11
+/// and 12 under the root 2 (`/Kids [11 0 R 12 0 R] /Count 2`): the root keys `root`, the node keys
+/// `n11` and `n12`, the page keys `page`; 5 and 6 are forms (the LL and UR forms there).
+fn rp(root: &str, n11: &str, n12: &str, page: &str) -> Vec<u8> {
+    let node =
+        |keys: &str| format!("<< /Type /Pages /Parent 2 0 R /Kids [3 0 R] /Count 1 {keys} >>");
+    let form = "/Type /XObject /Subtype /Form /BBox [0 0 100 100]";
+    let list = vec![
+        (1, "<< /Type /Catalog /Pages 2 0 R >>".to_owned()),
+        (
+            2,
+            format!("<< /Type /Pages /Kids [11 0 R 12 0 R] /Count 2 {root} >>"),
+        ),
+        (3, format!("<< /Type /Page {page} /Contents 4 0 R >>")),
+        (4, stream("", MARK)),
+        (5, stream(form, MARK)),
+        (6, stream(form, MARK)),
+        (11, node(n11)),
+        (12, node(n12)),
+    ];
+    build("1.7", &list, "", &[])
+}
+
+/// The object `/X0` of the page resources names, per page `numbers`.
+fn forms(doc: &Document, numbers: &[usize]) -> Vec<Option<u32>> {
+    numbers
+        .iter()
+        .map(|&number| {
+            let page = doc.page(number).expect("a page").expect("the page reads");
+            match page.resources().dict().get(b"XObject") {
+                Some(Object::Dict(xobjects)) => xobjects
+                    .get(b"X0")
+                    .and_then(Object::as_ref_id)
+                    .map(|id| id.num),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+/// The `pdf.gs_repair` note of a page object 3 whose `/{key}` differs on its paths (S1-119 D1).
+fn repeat_note(key: &str) -> String {
+    format!(
+        "page tree: object 3 0 stands more than once and /{key} differs on its paths: each \
+         occurrence takes the value of the first occurrence in the run whose path gives one, as gs \
+         does"
+    )
+}
+
+/// T1 (S1-134 D1): under the default reading a page object standing more than once, an
+/// inheritable attribute differing on its paths, opens with one note per object and key and reads
+/// the value of the run (S1-119 `measurements.md`: `rp_media_p12`, `rp_res_p11`, `rn_media`); an
+/// edit of an occurrence still refuses.
+#[test]
+fn repeated_page_reads_the_run_under_the_default_reading() {
+    const WIDE: (f64, f64) = (100.0, 60.0);
+    const TALL: (f64, f64) = (60.0, 100.0);
+    let res = |form: u32| format!("/Resources << /XObject << /X0 {form} 0 R >> >>");
+    // rp_media_p12: node 11 gives 100 x 60, node 12 60 x 100; the run of all pages stores 100 x 60.
+    let mut doc = open(rp(
+        "",
+        "/MediaBox [0 0 100 60]",
+        "/MediaBox [0 0 60 100]",
+        "/Parent 12 0 R /Resources << >>",
+    ));
+    assert_eq!(
+        texts(doc.warnings(), "pdf.gs_repair"),
+        [repeat_note("MediaBox")]
+    );
+    assert_eq!(sizes(&doc, &[1, 2]), [WIDE; 2]);
+    doc.set_run(&[2]);
+    assert_eq!(sizes(&doc, &[2]), [TALL]);
+    let refusal = doc
+        .remove_pages(&[1])
+        .expect_err("an occurrence is not edited");
+    assert!(
+        refusal
+            .message
+            .contains("stands in the tree more than once"),
+        "{}",
+        refusal.message
+    );
+
+    // rp_res_p11: the LL form of node 11 on both pages; page 2 alone reads node 12's UR form.
+    let mut doc = open(rp(
+        "/MediaBox [0 0 100 100]",
+        &res(5),
+        &res(6),
+        "/Parent 11 0 R",
+    ));
+    assert_eq!(
+        texts(doc.warnings(), "pdf.gs_repair"),
+        [repeat_note("Resources")]
+    );
+    assert_eq!(forms(&doc, &[1, 2]), [Some(5), Some(5)]);
+    doc.set_run(&[2]);
+    assert_eq!(forms(&doc, &[2]), [Some(6)]);
+
+    // rn_media: node 13 stands under the nodes 11 and 12; the page reads the root's box first.
+    let mut doc = open(node_twice(&[3]));
+    assert_eq!(
+        texts(doc.warnings(), "pdf.gs_repair"),
+        [repeat_note("MediaBox")]
+    );
+    assert_eq!(sizes(&doc, &[1, 2]), [WIDE; 2]);
+    doc.set_run(&[2]);
+    assert_eq!(sizes(&doc, &[2]), [TALL]);
 }
 
 /// The pages 3 (the keys `first`), 10 (`/MediaBox {middle}`) and 13 (`/MediaBox [0 0 60 100]`)

@@ -13,7 +13,7 @@ use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::path::Path;
 
-use common::dir;
+use common::{dir, raw_pdf};
 use ifpdf::{GsEnv, run};
 use ifpdf_model::{Body, Dict, Document, ObjId, Object};
 use inputs::{Doc, Input, TYPES};
@@ -630,4 +630,34 @@ fn widget_without_field_keys() {
         r.err
     );
     assert!(!d.join("o.pdf").exists());
+}
+
+/// S1-134 T7 (D5): each annotation key on a page with no `/MediaBox` and no `/Annots`: written,
+/// the page dictionary as in the input (the key path reads no page model there).
+#[test]
+fn page_without_media_box() {
+    let d = dir("pwa-nomedia");
+    let page = "<< /Type /Page /Parent 2 0 R /Resources << >> /Contents 4 0 R >>";
+    let bytes = raw_pdf(&[
+        "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+        page.to_owned(),
+        "<< /Length 18 >>\nstream\n0 g 0 0 10 10 re f\nendstream".to_owned(),
+    ]);
+    write(&d, "in.pdf", &bytes);
+    let body = |bytes: &[u8]| {
+        let doc = Document::open(
+            ifpdf_model::Bytes::from(bytes.to_vec()),
+            &Default::default(),
+        )
+        .expect("opens");
+        doc.get(ObjId::new(3, 0))
+            .expect("reads")
+            .map(|parsed| parsed.body.clone())
+    };
+    for key in ["-dPreserveAnnots=false", "-dShowAnnots=false"] {
+        let r = pdfwrite(&d, &[key, "-o", "{d}/out.pdf", "{d}/in.pdf"]);
+        assert_eq!(r.code, 0, "{key}: {}", r.err);
+        assert_eq!(body(&read(&d, "out.pdf")), body(&bytes), "{key}");
+    }
 }

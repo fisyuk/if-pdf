@@ -1413,3 +1413,29 @@ fn bare_form_in_closure_is_refused_by_forms_only() {
         );
     }
 }
+
+/// S1-134 T6: the transfer of a page as a form keeps refusing an annotation appearance without
+/// `/Resources`, `/Type` and `/Subtype`: the form is used on another page, whose resources the
+/// appearance would take (the page entry of the placement stamps it, D7).
+#[test]
+fn appearance_without_resources_refuses_in_a_form() {
+    let src = simple(
+        "/MediaBox [0 0 50 50] /Annots [6 0 R]",
+        &[
+            (
+                6,
+                b"<< /Type /Annot /Subtype /Square /Rect [0 0 10 10] /F 4 /AP << /N 7 0 R >> >>"
+                    .to_vec(),
+            ),
+            (7, stream("/BBox [0 0 10 10]", b"0 0 1 rg 0 0 10 10 re f")),
+        ],
+    );
+    let mut target = fresh();
+    let error = form(&src, &mut target, FormGroup::Drop).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Unsupported);
+    assert!(
+        error.message.contains("appearance without /Resources"),
+        "{}",
+        error.message
+    );
+}

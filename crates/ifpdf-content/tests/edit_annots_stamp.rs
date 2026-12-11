@@ -126,14 +126,6 @@ fn refusals_leave_document_unchanged() {
         "annots.unsupported",
         &[input.annots[0].id],
     );
-    let zero = inputs::zero();
-    refused(
-        "zero: /Rect нулевой ширины",
-        &zero.bytes,
-        &print,
-        "annots.zero_rect",
-        &[zero.by_view(12)],
-    );
     // Screen: a `Link` without `/AP`, `/F` and `/Border`: the render does not execute it at print.
     let mut d = Doc::new();
     let link = d.annot(
@@ -207,6 +199,37 @@ fn dr_only_view_warns() {
     let (_, result) = run(&inputs::flags_with(false).bytes, &gs(Purpose::Print));
     let report = result.expect("operation");
     assert!(report.warnings.iter().all(|w| w.code != "annots.dr"));
+    // An appearance without `/Resources` takes the page's (§7.8.3, S1-134 D7): the font in the
+    // page resources and in `/DR` gives no warning.
+    let font = "/Font << /Helv 5 0 R >>";
+    let objects = [
+        format!(
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [6 0 R] /DR << {font} >> >> >>"
+        )
+        .into_bytes(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << {font} >> \
+             /Contents 4 0 R /Annots [6 0 R] >>"
+        )
+        .into_bytes(),
+        stream("", b"0 g 0 190 200 2 re f\n"),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"
+            .to_vec(),
+        b"<< /Type /Annot /Subtype /Widget /FT /Tx /T (dr) /V (x) /F 4 /Rect [100 100 160 120] \
+          /AP << /N 7 0 R >> >>"
+            .to_vec(),
+        stream(
+            "/Type /XObject /Subtype /Form /BBox [0 0 60 20]",
+            b"BT /Helv 10 Tf 2 6 Td (x) Tj ET",
+        ),
+    ];
+    let (_, result) = run(&inputs::pdf(&objects, "1.7"), &gs(Purpose::Print));
+    let report = result.expect("operation");
+    assert!(
+        report.warnings.iter().all(|w| w.code != "annots.dr"),
+        "{report:?}"
+    );
 }
 
 /// A field with its own appearance `Empty`: its own `/FT /Tx`, without `/AP`, `/Parent` and `/V`,
@@ -349,6 +372,45 @@ fn two_pages() -> (Vec<u8>, u32) {
         b"<< /Type /Annot /Subtype /Stamp /Rect [80 50 100 70] /F 4 /AP << /N 6 0 R >> >>".to_vec(),
     ];
     (inputs::pdf(&objs, "1.7"), 6)
+}
+
+/// S1-134 D7: an appearance on a `/Rect` of zero width is stamped as the raster draws it, by the
+/// translation to the `/Rect` corner (`/Rect [50 50 50 90]` of `inputs::zero`), with the note of
+/// the raster.
+#[test]
+fn zero_rect_is_stamped_by_translation() {
+    let zero = inputs::zero();
+    let (doc, result) = run(&zero.bytes, &gs(Purpose::Print));
+    let report = result.expect("stamped");
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|w| w.code == "pdf.gs_repair" && w.text.contains("/Rect of zero width or height")),
+        "{report:?}"
+    );
+    let page = doc
+        .page(1)
+        .expect("a page")
+        .expect("reads")
+        .id()
+        .expect("an indirect page");
+    let parts = contents(&doc, page.num);
+    let Some(Object::Ref(last)) = parts.last() else {
+        panic!("{parts:?}");
+    };
+    let parsed = doc.get(*last).expect("reads").expect("the part");
+    let Body::Stream(stream) = &parsed.body else {
+        panic!("not a stream");
+    };
+    let mut text = Vec::new();
+    let mut work = ifpdf_model::filter::Work::new(1 << 24);
+    doc.decode(stream, 1 << 20, &mut work, |chunk| {
+        text.extend_from_slice(chunk)
+    })
+    .expect("decoded");
+    let text = String::from_utf8_lossy(&text);
+    assert!(text.contains("1 0 0 1 50 50 cm"), "{text}");
 }
 
 fn contents(doc: &Document, page: u32) -> Vec<Object> {

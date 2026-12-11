@@ -1211,7 +1211,7 @@ fn placement(set: &str) -> ExitCode {
                         }
                         Ok(Place::Empty) => ("Empty".into(), false),
                         Ok(Place::FlatBBox) => ("FlatBBox".into(), false),
-                        Ok(Place::ZeroRect) => ("ZeroRect".into(), true),
+                        Ok(Place::ZeroRect { .. }) => ("ZeroRect".into(), true),
                         Ok(Place::Synth) => ("Synth".into(), true),
                         Ok(Place::Refuse(why)) => (format!("Refuse: {why}"), true),
                         Ok(Place::Own) => {

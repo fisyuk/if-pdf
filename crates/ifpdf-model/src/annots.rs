@@ -281,6 +281,23 @@ impl Annotation {
     /// refusal here: the standard does not forbid flattening it (brief S1-57, T6), the transfer
     /// refusal is its own check.
     pub fn placement(&self, doc: &Document) -> Result<Place, Error> {
+        self.place(doc, false)
+    }
+
+    /// [`Annotation::placement`] for an annotation flattened into the content of its own page (the
+    /// annotation operation, brief S1-134 D7); it differs in three places. An appearance without
+    /// `/Resources` is stamped: it takes the resources of the page on which it is used (ISO
+    /// 32000-2 §7.8.3), the page whose content calls it. A `/Rect` absent, `null` or undefined
+    /// (Table 166 requires it) gives [`Place::Empty`], checked before the appearance stream; a
+    /// `/Rect` of another shape still refuses. [`Place::ZeroRect`] is returned as by
+    /// [`Annotation::placement`]: its matrix places the appearance at the `/Rect` corner, as the
+    /// raster draws it.
+    pub fn placement_on_page(&self, doc: &Document) -> Result<Place, Error> {
+        self.place(doc, true)
+    }
+
+    /// [`Annotation::placement`], `own`: [`Annotation::placement_on_page`].
+    fn place(&self, doc: &Document, own: bool) -> Result<Place, Error> {
         use geometry::{IDENTITY, flat, framed, numbers, present, rect_of, resolve};
         let appearance = match self.appearance() {
             Appearance::Stream(value) => value,
@@ -308,13 +325,21 @@ impl Annotation {
         {
             return Ok(Place::Refuse("/BM is not /Normal"));
         }
+        if own
+            && matches!(
+                resolve(doc, self.dict().get(b"Rect"))?,
+                None | Some(Object::Null)
+            )
+        {
+            return Ok(Place::Empty);
+        }
         let Some(id) = appearance.id() else {
             return Ok(Place::Refuse("appearance without an object number"));
         };
         let Some(app) = appearance.dict() else {
             return Ok(Place::Refuse("appearance is not a stream"));
         };
-        if !app.contains_key(b"Resources") {
+        if !own && !app.contains_key(b"Resources") {
             return Ok(Place::Refuse("appearance without /Resources"));
         }
         let Some((bbox_exact, bbox_gs)) = numbers(doc, app.get(b"BBox"), 4)? else {
@@ -340,8 +365,21 @@ impl Annotation {
         if flat(&b_exact) || flat(&b_gs) {
             return Ok(Place::FlatBBox);
         }
+        // `/OC` acts only with the catalog's `/OCProperties` (§8.11.4).
+        let oc = if present(doc, doc.catalog().get(b"OCProperties")) {
+            self.oc().cloned()
+        } else {
+            None
+        };
         if rect_f32.left == rect_f32.right || rect_f32.bottom == rect_f32.top {
-            return Ok(Place::ZeroRect);
+            // The raster's translation only (`ifpdf-content` `ops.rs`, S1-96).
+            return Ok(Place::ZeroRect {
+                appearance: id,
+                matrix: [1.0, 0.0, 0.0, 1.0, rect.left, rect.bottom],
+                type_missing: !app.contains_key(b"Type"),
+                subtype_missing: !app.contains_key(b"Subtype"),
+                oc,
+            });
         }
         // The §12.5.5 algorithm: the appearance box after `/Matrix` lands in `/Rect` (A).
         let ex = (rect.right - rect.left) / (b_exact.right - b_exact.left);
@@ -354,12 +392,6 @@ impl Annotation {
             rect.left - b_exact.left * ex,
             rect.bottom - b_exact.bottom * ey,
         ];
-        // `/OC` acts only with the catalog's `/OCProperties` (§8.11.4).
-        let oc = if present(doc, doc.catalog().get(b"OCProperties")) {
-            self.oc().cloned()
-        } else {
-            None
-        };
         Ok(Place::Stamp {
             appearance: id,
             matrix,
@@ -390,9 +422,17 @@ pub enum Place {
     Empty,
     /// The own drawing of gs over the appearance or instead of it ([`Pending::synth`]).
     Synth,
-    /// A `/Rect` of zero area with an appearance: gs draws the appearance without scaling (a
-    /// repair).
-    ZeroRect,
+    /// A `/Rect` of zero width or height with an appearance: gs draws the appearance without
+    /// scaling (a repair), as the raster does: `matrix` is the translation to the `/Rect` corner,
+    /// the other fields as in [`Place::Stamp`]. The transfer of a page as a form drops it; the
+    /// annotation operation stamps it ([`Annotation::placement_on_page`]).
+    ZeroRect {
+        appearance: ObjId,
+        matrix: [f64; 6],
+        type_missing: bool,
+        subtype_missing: bool,
+        oc: Option<Object>,
+    },
     /// The appearance box after `/Matrix` has zero area: not drawn.
     FlatBBox,
     /// Cannot be flattened correctly: the reason.
@@ -410,7 +450,19 @@ impl Page<'_> {
     /// `/Annots`, `null` and a reference to a missing object (§7.3.7, §7.3.10; S1-95 P2, E1) —
     /// empty.
     pub fn annotations_for(&self, purpose: Purpose) -> Result<Read<Vec<Annotation>>, Error> {
-        self.read_annotations(purpose, None)
+        self.read_annotations(purpose, None, false)
+    }
+
+    /// [`Page::annotations_for`] without the `/Annots` items that are `null` or refer to a `null`
+    /// or undefined object (§7.3.7, §7.3.10): they are skipped, with no note, where the default
+    /// reading refuses them; the list holds the annotation dictionaries of `/Annots` in order. The
+    /// flattening of the annotation operation reads its page so, as the gs reading does (brief
+    /// S1-134 D6); the caller reports the skipped items.
+    pub fn annotations_without_nulls(
+        &self,
+        purpose: Purpose,
+    ) -> Result<Read<Vec<Annotation>>, Error> {
+        self.read_annotations(purpose, None, true)
     }
 
     /// [`Page::annotations_for`] in the kept form of the stop variant (brief S1-130, D4): an
@@ -426,13 +478,14 @@ impl Page<'_> {
         purpose: Purpose,
         kept: &dyn Fn(&Name) -> bool,
     ) -> Result<Read<Vec<Annotation>>, Error> {
-        self.read_annotations(purpose, Some(kept))
+        self.read_annotations(purpose, Some(kept), false)
     }
 
     fn read_annotations(
         &self,
         purpose: Purpose,
         kept: Option<&dyn Fn(&Name) -> bool>,
+        skip_nulls: bool,
     ) -> Result<Read<Vec<Annotation>>, Error> {
         let doc = self.document();
         let mut reader = doc.reader();
@@ -504,6 +557,14 @@ impl Page<'_> {
                     continue;
                 }
                 tail = STOP;
+            } else if skip_nulls
+                && match &got {
+                    Got::Missing(_) => true,
+                    Got::Found(found) => matches!(found.object(), Some(Object::Null)),
+                    Got::Absent => false,
+                }
+            {
+                continue;
             }
             let value = match got {
                 Got::Found(value) => value,

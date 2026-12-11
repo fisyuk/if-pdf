@@ -624,7 +624,7 @@ fn stamps(
                 return Err(refuse(&format!("gs repair ({what})")));
             }
             Place::Refuse(what) => return Err(refuse(what)),
-            Place::ZeroRect | Place::FlatBBox | Place::Own | Place::Empty | Place::Synth => {
+            Place::ZeroRect { .. } | Place::FlatBBox | Place::Own | Place::Empty | Place::Synth => {
                 drop("zero area", session);
                 continue;
             }

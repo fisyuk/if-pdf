@@ -926,7 +926,7 @@ fn tree() -> Vec<Case> {
                     "<< /Type /Page /Parent 5 0 R /Resources << >> /Contents 99 0 R >>",
                 ),
             ]),
-            Expect::Refuse(Open, "page stands in the tree more than once, and /Rotate differs on its paths", Some(3)),
+            Expect::Accept(&[(Open, "pdf.page_tree"), (Open, "pdf.gs_repair")]),
             CLEAN,
         )
         .pages(2),
@@ -948,7 +948,7 @@ fn tree() -> Vec<Case> {
                     "<< /Type /Page /Parent 6 0 R /Resources << >> /Contents 99 0 R >>",
                 ),
             ]),
-            Expect::Refuse(Open, "page stands in the tree more than once, and /Rotate differs on its paths", Some(3)),
+            Expect::Accept(&[(Open, "pdf.page_tree"), (Open, "pdf.gs_repair")]),
             CLEAN,
         )
         .pages(2),
@@ -970,7 +970,7 @@ fn tree() -> Vec<Case> {
                     "<< /Type /Page /Parent 5 0 R /Resources << >> /Contents 99 0 R >>",
                 ),
             ]),
-            Expect::Refuse(Open, "page stands in the tree more than once, and /MediaBox differs on its paths", Some(3)),
+            Expect::Accept(&[(Open, "pdf.page_tree"), (Open, "pdf.gs_repair")]),
             CLEAN,
         )
         .pages(2),
@@ -993,7 +993,7 @@ fn tree() -> Vec<Case> {
                     "<< /Type /Page /Parent 7 0 R /Resources << >> /Contents 99 0 R >>",
                 ),
             ]),
-            Expect::Refuse(Open, "page stands in the tree more than once, and /Rotate differs on its paths", Some(3)),
+            Expect::Accept(&[(Open, "pdf.page_tree"), (Open, "pdf.gs_repair")]),
             CLEAN,
         )
         .pages(2),

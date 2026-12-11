@@ -407,7 +407,8 @@ struct Item {
 
 /// An annotation dictionary: what the selection needs.
 struct Entry {
-    subtype: Name,
+    /// `None`: absent or not a name, under a plan where the type decides nothing.
+    subtype: Option<Name>,
     /// `/Parent` is a reference to a dictionary.
     parent: Option<ObjId>,
     /// `/Popup` is a reference.
@@ -459,17 +460,22 @@ pub fn prepare(
     let mut subtypes: BTreeMap<ObjId, Name> = BTreeMap::new();
     let mut occurrences: BTreeMap<ObjId, usize> = BTreeMap::new();
     let mut others = 0usize;
+    // `/Subtype` decides nothing when no type is kept or flattened (S1-134 D6).
+    let typeless = plan.keep == Types::None && plan.stamp == Types::None;
     for number in 1..=doc.page_count() {
-        let page = page_of(doc, number)?;
-        let id = page.id();
+        // The page dictionary without the page model: the operation needs only `/Annots` here
+        // (S1-134 D5); a page with a flattening candidate is read by the model in `choose`.
+        let (dict, id, holder) = page_dict_of(doc, number)?;
         if let Some(id) = id {
             *occurrences.entry(id).or_default() += 1;
         }
-        let items = raw_items(doc, page.dict().get(b"Annots"), page.holder(), number)?;
+        let items = raw_items(doc, dict.get(b"Annots"), holder, number, typeless)?;
         for item in &items {
             match (&item.entry, item.id) {
                 (Some(entry), Some(id)) => {
-                    subtypes.insert(id, entry.subtype.clone());
+                    if let Some(subtype) = &entry.subtype {
+                        subtypes.insert(id, subtype.clone());
+                    }
                 }
                 (None, _) => others += 1,
                 _ => {}
@@ -496,8 +502,13 @@ pub fn prepare(
                 row.push(Fate::Other);
                 continue;
             };
-            let mut kept = plan.keep.contains(&entry.subtype);
-            if kept && entry.subtype == popup {
+            // No type: only under a plan that keeps and flattens none, so it leaves.
+            let Some(subtype) = &entry.subtype else {
+                row.push(Fate::Drop);
+                continue;
+            };
+            let mut kept = plan.keep.contains(subtype);
+            if kept && *subtype == popup {
                 // The parent is by `/Parent`; without it, the page annotation whose `/Popup` points
                 // at it; a parent outside `/Annots` does not leave by the operation.
                 let parent = match entry.parent {
@@ -507,7 +518,7 @@ pub fn prepare(
                         .and_then(|me| by_popup.get(&me))
                         .and_then(|at| page.items.get(*at))
                         .and_then(|other| other.entry.as_ref())
-                        .map(|other| &other.subtype),
+                        .and_then(|other| other.subtype.as_ref()),
                 };
                 if parent.is_some_and(|parent| !plan.keep.contains(parent)) {
                     kept = false;
@@ -515,7 +526,7 @@ pub fn prepare(
             }
             row.push(if kept {
                 Fate::Keep
-            } else if plan.stamp.contains(&entry.subtype) {
+            } else if plan.stamp.contains(subtype) {
                 Fate::Candidate
             } else {
                 Fate::Drop
@@ -613,11 +624,20 @@ pub fn prepare(
     }
     let gone = |target: ObjId| leaving.contains(&target) && !staying.contains(&target);
     let mut prepared = Prepared::default();
+    // The dictionaries with no type that leave (S1-134 D6): counted under no subtype.
+    let mut untyped = 0usize;
     for (page, row) in pages.into_iter().zip(fates) {
         let mut changed = false;
         let mut items = Vec::with_capacity(page.items.len());
         for (item, fate) in page.items.into_iter().zip(row) {
-            let subtype = item.entry.as_ref().map(|entry| entry.subtype.clone());
+            let subtype = item.entry.as_ref().and_then(|entry| entry.subtype.clone());
+            if item
+                .entry
+                .as_ref()
+                .is_some_and(|entry| entry.subtype.is_none())
+            {
+                untyped += 1;
+            }
             match fate {
                 Fate::Other => items.push(item.object),
                 Fate::Keep => {
@@ -686,7 +706,8 @@ pub fn prepare(
             report.warnings.extend(warnings);
         }
     }
-    let removed: usize = report.dropped.values().sum::<usize>()
+    let removed: usize = untyped
+        + report.dropped.values().sum::<usize>()
         + report.stamped.values().sum::<usize>()
         + report.stamped_empty.values().sum::<usize>();
     if others > 0 {
@@ -789,6 +810,21 @@ fn page_of(doc: &Document, number: usize) -> Result<Page<'_>, Error> {
     }
 }
 
+/// The dictionary, object number and holder of the page `number`, without the page model
+/// ([`Document::page_dict`]); an error carries the page number.
+fn page_dict_of(doc: &Document, number: usize) -> Result<ifpdf_model::PageDict, Error> {
+    match doc.page_dict(number) {
+        Some(Ok(page)) => Ok(page),
+        Some(Err(failure)) => Err(on_page(failure, number)),
+        None => Err(error(
+            ErrorKind::Malformed,
+            "annots.page",
+            None,
+            format!("no page {number}"),
+        )),
+    }
+}
+
 /// A model error of the same kind, with the page number.
 fn on_page(failure: Error, number: usize) -> Error {
     Error {
@@ -817,13 +853,16 @@ fn present(doc: &Document, object: Option<&Object>) -> Result<Option<Object>, Er
 }
 
 /// The `/Annots` elements of a page, raw: the subtype is a name (missing or not a name gives
-/// `annots.subtype`); a non-dictionary is an element without an entry. `/Annots` that is not an
-/// array, `null` or a reference to a missing object gives `annots.malformed`.
+/// `annots.subtype`, but with `typeless`, where the type decides nothing: no subtype); a
+/// non-dictionary is an element without an entry. `/Annots` `null`, or a reference to a `null` or
+/// undefined object, is no annotations (§7.3.7, §7.3.10; S1-134 D6); `/Annots` of another type
+/// gives `annots.malformed`.
 fn raw_items(
     doc: &Document,
     annots: Option<&Object>,
     holder: ObjId,
     number: usize,
+    typeless: bool,
 ) -> Result<Vec<Item>, Error> {
     let bad = |what: &str| {
         error(
@@ -834,16 +873,16 @@ fn raw_items(
         )
     };
     let items: Vec<Object> = match annots {
-        None => return Ok(Vec::new()),
+        None | Some(Object::Null) => return Ok(Vec::new()),
         Some(Object::Array(items)) => items.clone(),
         Some(Object::Ref(id)) => match doc.get(*id)? {
-            None => return Err(bad("/Annots refers to a missing object")),
+            None => return Ok(Vec::new()),
             Some(parsed) => match &parsed.body {
                 Body::Object(Object::Array(items)) => items.clone(),
+                Body::Object(Object::Null) => return Ok(Vec::new()),
                 _ => return Err(bad("/Annots is not an array")),
             },
         },
-        Some(Object::Null) => return Err(bad("/Annots null")),
         Some(_) => return Err(bad("/Annots is not an array")),
     };
     let mut out = Vec::with_capacity(items.len());
@@ -853,13 +892,13 @@ fn raw_items(
             Object::Ref(target) => match doc.get(*target)? {
                 Some(parsed) => match &parsed.body {
                     Body::Object(Object::Dict(dict)) => {
-                        Some(entry(doc, dict, Some(*target), number)?)
+                        Some(entry(doc, dict, Some(*target), number, typeless)?)
                     }
                     _ => None,
                 },
                 None => None,
             },
-            Object::Dict(dict) => Some(entry(doc, dict, Some(holder), number)?),
+            Object::Dict(dict) => Some(entry(doc, dict, Some(holder), number, typeless)?),
             _ => None,
         };
         out.push(Item { object, id, entry });
@@ -867,10 +906,18 @@ fn raw_items(
     Ok(out)
 }
 
-/// An entry of an annotation dictionary: `/Subtype`, `/Parent`, `/Popup`.
-fn entry(doc: &Document, dict: &Dict, place: Option<ObjId>, number: usize) -> Result<Entry, Error> {
+/// An entry of an annotation dictionary: `/Subtype`, `/Parent`, `/Popup`; with `typeless` a
+/// `/Subtype` absent or not a name is no subtype.
+fn entry(
+    doc: &Document,
+    dict: &Dict,
+    place: Option<ObjId>,
+    number: usize,
+    typeless: bool,
+) -> Result<Entry, Error> {
     let subtype = match present(doc, dict.get(b"Subtype"))? {
-        Some(Object::Name(name)) => name,
+        Some(Object::Name(name)) => Some(name),
+        _ if typeless => None,
         _ => {
             return Err(error(
                 ErrorKind::Malformed,
@@ -917,6 +964,8 @@ struct Context<'d> {
     /// Appearances already checked for names only from `/DR`: a shared appearance is parsed once.
     dr_seen: BTreeMap<ObjId, bool>,
     dr_count: usize,
+    /// Appearances on a `/Rect` of zero width or height, stamped as the raster draws them.
+    zero_rect: usize,
     budget: super::Budget,
 }
 
@@ -936,6 +985,7 @@ impl<'d> Context<'d> {
             dr: None,
             dr_seen: BTreeMap::new(),
             dr_count: 0,
+            zero_rect: 0,
             budget: super::Budget::new(super::limits(doc).decoded),
         }
     }
@@ -978,13 +1028,19 @@ impl<'d> Context<'d> {
         let Body::Stream(stream) = &parsed.body else {
             return Ok(false);
         };
+        let own = match present(self.doc, stream.dict.get(b"Resources"))? {
+            Some(Object::Dict(own)) => own,
+            // Without `/Resources` the appearance takes the page's (§7.8.3, S1-134 D7), which
+            // differ per page while this count is kept per appearance: not counted.
+            None => {
+                self.dr_seen.insert(appearance, false);
+                return Ok(false);
+            }
+            _ => Dict::default(),
+        };
         let Ok(bytes) = self.budget.decode(self.doc, stream, appearance) else {
             self.dr_seen.insert(appearance, false);
             return Ok(false);
-        };
-        let own = match present(self.doc, stream.dict.get(b"Resources"))? {
-            Some(Object::Dict(own)) => own,
-            _ => Dict::default(),
         };
         let scan = super::scan_buffer(self.doc, &bytes, &own);
         let mut found = false;
@@ -1063,6 +1119,11 @@ impl<'d> Context<'d> {
             "annots.appearance_subtype",
             self.subtype.len(),
             "appearances without /Subtype got /Subtype /Form and /Type /XObject (§8.10.1, Table 93)",
+        );
+        add(
+            "pdf.gs_repair",
+            self.zero_rect,
+            "annotation /Rect of zero width or height: gs writes 'Annotation has a scale factor of zero and was ignored' and draws the appearance without scaling; flattened so, at the /Rect corner",
         );
         add(
             "annots.trapnet_stale",
@@ -1270,27 +1331,39 @@ fn choose<'d>(
     refusals: &mut Vec<(&'static str, String)>,
 ) -> Result<Vec<Call>, Error> {
     let model_page = page_of(doc, page.number)?;
+    // The null and undefined items stay `Fate::Other` with `annots.not_annotation`; the model
+    // reads the dictionaries (S1-134 D6).
     let model = model_page
-        .annotations_for(purpose)
+        .annotations_without_nulls(purpose)
         .map_err(|failure| on_page(failure, page.number))?
         .value;
-    if model.len() != page.items.len() {
+    let dicts: Vec<usize> = page
+        .items
+        .iter()
+        .enumerate()
+        .filter(|(_, item)| item.entry.is_some())
+        .map(|(index, _)| index)
+        .collect();
+    if model.len() != dicts.len() {
         return Err(error(
             ErrorKind::Malformed,
             "annots.malformed",
             page.id,
             format!(
-                "page {}: the model read {} annotations out of {} /Annots elements",
+                "page {}: the model read {} annotations out of {} /Annots dictionaries",
                 page.number,
                 model.len(),
-                page.items.len()
+                dicts.len()
             ),
         ));
     }
     let mut calls = Vec::new();
     let mut outcome: Option<Result<Outcome, Error>> = None;
     let mut overlap = Overlap::new(model.iter().filter_map(|annotation| annotation.rect));
-    for (index, (fate, annotation)) in row.iter_mut().zip(&model).enumerate() {
+    for (&index, annotation) in dicts.iter().zip(&model) {
+        let Some(fate) = row.get_mut(index) else {
+            continue;
+        };
         if *fate == Fate::Keep {
             if let Some(rect) = annotation.rect {
                 overlap.keep(rect);
@@ -1313,17 +1386,29 @@ fn choose<'d>(
         let mut refuse = |code: &'static str, why: &str| {
             refusals.push((code, format!("page {number}, {place}, {subtype}: {why}")));
         };
-        match annotation
-            .placement(doc)
-            .map_err(|failure| on_page(failure, number))?
-        {
+        let place = annotation
+            .placement_on_page(doc)
+            .map_err(|failure| on_page(failure, number))?;
+        // A `/Rect` of zero width or height is stamped as the raster draws it (S1-134 D7).
+        let zero_rect = matches!(place, Place::ZeroRect { .. });
+        match place {
             Place::Stamp {
                 appearance,
                 matrix,
                 subtype_missing,
                 oc,
                 ..
+            }
+            | Place::ZeroRect {
+                appearance,
+                matrix,
+                subtype_missing,
+                oc,
+                ..
             } => {
+                if zero_rect {
+                    ctx.zero_rect += 1;
+                }
                 if !ctx.v2 && translucent(doc, annotation.dict())? {
                     ctx.opacity_1x += 1;
                 }
@@ -1351,10 +1436,6 @@ fn choose<'d>(
                 *fate = Fate::Stamp;
             }
             Place::Empty | Place::FlatBBox => *fate = Fate::Empty,
-            Place::ZeroRect => refuse(
-                "annots.zero_rect",
-                "/Rect of zero area with an appearance: gs draws the appearance without scaling (a repair), the renderer does not",
-            ),
             Place::Synth => refuse(
                 "annots.own_view",
                 "gs's own drawing over the appearance or instead of it (R11+)",
@@ -1396,11 +1477,11 @@ fn choose<'d>(
         }
     }
     if !calls.is_empty() {
-        ctx.trapnet += row
+        ctx.trapnet += dicts
             .iter()
             .zip(&model)
-            .filter(|(fate, annotation)| {
-                **fate == Fate::Keep && annotation.subtype.as_bytes() == b"TrapNet"
+            .filter(|(index, annotation)| {
+                row.get(**index) == Some(&Fate::Keep) && annotation.subtype.as_bytes() == b"TrapNet"
             })
             .count();
     }

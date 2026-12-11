@@ -18,6 +18,7 @@ use crate::tree::Tree;
 mod dates;
 mod handle;
 mod pages;
+mod split;
 
 pub use handle::PageEdit;
 pub(crate) use handle::{free_pdfe, largest_pdfe};

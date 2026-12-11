@@ -1,0 +1,334 @@
+//! S1-134 T2: `Document::split_repeated_pages` (D2) and the transfer refusal of an unsplit
+//! occurrence (D1), on the S1-119 shapes (`s1119_gen.py`), each saved and opened anew.
+mod common;
+
+use common::{MARK, build, stream};
+use ifpdf_model::{
+    Body, Bytes, Document, Edited, ErrorKind, Limits, ObjId, Object, SaveOptions, Transfer, Version,
+};
+
+/// S1-119 `rp_<attr>_p<N>` (`tree` of `s1119_gen.py`): page 3 stands in the `/Kids` of the nodes 11
+/// and 12 under the root 2 (`/Kids [11 0 R 12 0 R] /Count 2`): the root keys `root`, the node keys
+/// `n11` and `n12`, the page keys `page`; 5 and 6 are forms, 7 a `/Square` annotation.
+fn rp(root: &str, n11: &str, n12: &str, page: &str) -> Vec<u8> {
+    let node =
+        |keys: &str| format!("<< /Type /Pages /Parent 2 0 R /Kids [3 0 R] /Count 1 {keys} >>");
+    let form = "/Type /XObject /Subtype /Form /BBox [0 0 100 100]";
+    let list = vec![
+        (1, "<< /Type /Catalog /Pages 2 0 R >>".to_owned()),
+        (
+            2,
+            format!("<< /Type /Pages /Kids [11 0 R 12 0 R] /Count 2 {root} >>"),
+        ),
+        (3, format!("<< /Type /Page {page} /Contents 4 0 R >>")),
+        (4, stream("", MARK)),
+        (5, stream(form, MARK)),
+        (6, stream(form, MARK)),
+        (
+            7,
+            "<< /Type /Annot /Subtype /Square /Rect [0 0 10 10] >>".to_owned(),
+        ),
+        (11, node(n11)),
+        (12, node(n12)),
+    ];
+    build("1.7", &list, "", &[])
+}
+
+/// S1-119 `rn_media` (`node_twice` of `missing_keys.rs`): node 13 with page 3 stands under the
+/// nodes 11 and 12; the root gives `/MediaBox [0 0 100 60]`, node 12 `/MediaBox [0 0 60 100]`.
+fn rn_media() -> Vec<u8> {
+    let list = vec![
+        (1, "<< /Type /Catalog /Pages 2 0 R >>".to_owned()),
+        (
+            2,
+            "<< /Type /Pages /Kids [11 0 R 12 0 R] /Count 2 /MediaBox [0 0 100 60] >>".to_owned(),
+        ),
+        (
+            3,
+            "<< /Type /Page /Parent 13 0 R /Resources << >> /Contents 4 0 R >>".to_owned(),
+        ),
+        (4, stream("", MARK)),
+        (
+            11,
+            "<< /Type /Pages /Parent 2 0 R /Kids [13 0 R] /Count 1 >>".to_owned(),
+        ),
+        (
+            12,
+            "<< /Type /Pages /Parent 2 0 R /Kids [13 0 R] /Count 1 /MediaBox [0 0 60 100] >>"
+                .to_owned(),
+        ),
+        (
+            13,
+            "<< /Type /Pages /Parent 11 0 R /Kids [3 0 R] /Count 1 >>".to_owned(),
+        ),
+    ];
+    build("1.7", &list, "", &[])
+}
+
+const MEDIA_P12: (&str, &str, &str, &str) = (
+    "",
+    "/MediaBox [0 0 100 60]",
+    "/MediaBox [0 0 60 100]",
+    "/Parent 12 0 R /Resources << >>",
+);
+
+fn open(bytes: Vec<u8>) -> Document {
+    Document::open(Bytes::from(bytes), &Limits::default()).expect("the document opens")
+}
+
+fn saved(doc: &Document) -> Vec<u8> {
+    doc.save(&SaveOptions::default())
+        .expect("saved")
+        .bytes
+        .to_vec()
+}
+
+/// The dictionary of object `id`.
+fn dict(doc: &Document, id: ObjId) -> ifpdf_model::Dict {
+    match doc
+        .get(id)
+        .expect("reads")
+        .as_deref()
+        .map(|parsed| &parsed.body)
+    {
+        Some(Body::Object(Object::Dict(dict))) => dict.clone(),
+        other => panic!("object {id:?} is not a dictionary: {other:?}"),
+    }
+}
+
+/// Per page: its object number, its `/Parent`, whether that node's `/Kids` names it, its
+/// `/Contents` and its own `/MediaBox`.
+#[derive(Debug, PartialEq)]
+struct Leaf {
+    id: u32,
+    parent: u32,
+    named: bool,
+    contents: Option<u32>,
+    media: Option<String>,
+}
+
+fn leaves(doc: &Document) -> Vec<Leaf> {
+    (1..=doc.page_count())
+        .map(|number| {
+            let page = doc.page(number).expect("a page").expect("the page reads");
+            let id = page.id().expect("an indirect page");
+            let own = dict(doc, id);
+            let parent = own
+                .get(b"Parent")
+                .and_then(Object::as_ref_id)
+                .expect("/Parent");
+            let named = match dict(doc, parent).get(b"Kids") {
+                Some(Object::Array(kids)) => kids.iter().any(|kid| kid.as_ref_id() == Some(id)),
+                _ => false,
+            };
+            Leaf {
+                id: id.num,
+                parent: parent.num,
+                named,
+                contents: own
+                    .get(b"Contents")
+                    .and_then(Object::as_ref_id)
+                    .map(|id| id.num),
+                media: own.get(b"MediaBox").map(|media| format!("{media:?}")),
+            }
+        })
+        .collect()
+}
+
+/// The width and height of each page.
+fn sizes(doc: &Document) -> Vec<(f64, f64)> {
+    (1..=doc.page_count())
+        .map(|number| {
+            let media = doc
+                .page(number)
+                .expect("a page")
+                .expect("reads")
+                .media_box();
+            (media.right - media.left, media.top - media.bottom)
+        })
+        .collect()
+}
+
+/// Split, save and open the bytes anew.
+fn split(mut doc: Document) -> Document {
+    doc.split_repeated_pages().expect("the split");
+    let reopened = open(saved(&doc));
+    let notes: Vec<_> = reopened
+        .warnings()
+        .iter()
+        .filter(|warning| warning.code == "pdf.gs_repair" || warning.code == "pdf.page_tree")
+        .collect();
+    assert!(notes.is_empty(), "{notes:?}");
+    reopened
+}
+
+const WIDE: (f64, f64) = (100.0, 60.0);
+const TALL: (f64, f64) = (60.0, 100.0);
+
+#[test]
+fn split_places_each_occurrence_with_its_run_value() {
+    let (root, n11, n12, page) = MEDIA_P12;
+    let wide = format!(
+        "{:?}",
+        Object::Array(vec![
+            Object::Int(0),
+            Object::Int(0),
+            Object::Int(100),
+            Object::Int(60)
+        ])
+    );
+    // All pages: the copy under node 11 reads its own path; the object under node 12, its
+    // `/Parent`, takes node 11's box as its own.
+    let doc = split(open(rp(root, n11, n12, page)));
+    let got = leaves(&doc);
+    assert_eq!(got.len(), 2);
+    let copy = got[0].id;
+    assert_ne!(copy, 3);
+    assert_eq!(
+        got,
+        [
+            Leaf {
+                id: copy,
+                parent: 11,
+                named: true,
+                contents: Some(4),
+                media: None
+            },
+            Leaf {
+                id: 3,
+                parent: 12,
+                named: true,
+                contents: Some(4),
+                media: Some(wide)
+            },
+        ]
+    );
+    assert_eq!(sizes(&doc), [WIDE; 2]);
+
+    // The run of page 2 alone: each occurrence reads its own path, no own box on either.
+    let mut doc = open(rp(root, n11, n12, page));
+    doc.set_run(&[2]);
+    let doc = split(doc);
+    let got = leaves(&doc);
+    assert_eq!(
+        got.iter()
+            .map(|leaf| leaf.media.clone())
+            .collect::<Vec<_>>(),
+        [None, None]
+    );
+    assert_eq!(sizes(&doc), [WIDE, TALL]);
+
+    // `/Parent` names the root, which no occurrence stands under: the first occurrence keeps the
+    // object and its `/Parent` becomes node 11.
+    let doc = split(open(rp(root, n11, n12, "/Parent 2 0 R /Resources << >>")));
+    let got = leaves(&doc);
+    assert_eq!(
+        got.iter()
+            .map(|leaf| (leaf.id == 3, leaf.parent, leaf.named))
+            .collect::<Vec<_>>(),
+        [(true, 11, true), (false, 12, true)]
+    );
+    assert_eq!(sizes(&doc), [WIDE; 2]);
+}
+
+#[test]
+fn split_copies_a_repeated_node_once() {
+    let doc = split(open(rn_media()));
+    let got = leaves(&doc);
+    assert_eq!(got[0].id, 3);
+    assert_eq!(got[0].parent, 13);
+    let node = ObjId::new(got[1].parent, 0);
+    assert_ne!(node.num, 13);
+    let copy = dict(&doc, node);
+    assert_eq!(
+        copy.get(b"Parent")
+            .and_then(Object::as_ref_id)
+            .map(|id| id.num),
+        Some(12)
+    );
+    assert_eq!(copy.get(b"Count"), Some(&Object::Int(1)));
+    let kids = match dict(&doc, ObjId::new(12, 0)).get(b"Kids") {
+        Some(Object::Array(kids)) => kids
+            .iter()
+            .filter_map(Object::as_ref_id)
+            .map(|id| id.num)
+            .collect(),
+        _ => Vec::new(),
+    };
+    assert_eq!(kids, [node.num]);
+    assert_eq!(sizes(&doc), [WIDE; 2]);
+}
+
+#[test]
+fn split_writes_the_run_value_past_an_own_null() {
+    // rp_rotnull: the own `/Rotate null` passes to the path (§7.3.7); gs would read 0 past a kept
+    // null, so both page objects get the value.
+    let doc = split(open(rp(
+        "/MediaBox [0 0 100 60]",
+        "/Rotate 90",
+        "/Rotate 180",
+        "/Parent 11 0 R /Rotate null /Resources << >>",
+    )));
+    for number in [1, 2] {
+        let page = doc.page(number).expect("a page").expect("reads");
+        assert_eq!(
+            page.dict().get(b"Rotate"),
+            Some(&Object::Int(90)),
+            "page {number}"
+        );
+    }
+}
+
+#[test]
+fn split_refuses_annotations_and_leaves_equal_repeats() {
+    let res = |form: u32| format!("/Resources << /XObject << /X0 {form} 0 R >> >>");
+    let bytes = rp(
+        "/MediaBox [0 0 100 100]",
+        &res(5),
+        &res(6),
+        "/Parent 11 0 R /Annots [7 0 R]",
+    );
+    let mut doc = open(bytes.clone());
+    let before = saved(&doc);
+    let refusal = doc
+        .split_repeated_pages()
+        .expect_err("annotations of two pages");
+    assert_eq!(refusal.kind, ErrorKind::Unsupported);
+    assert!(
+        refusal.message.contains("has /Annots"),
+        "{}",
+        refusal.message
+    );
+    assert_eq!(saved(&doc), before);
+
+    // rp_rot_same: equal values on both paths, not split.
+    let same = rp(
+        "/MediaBox [0 0 100 60]",
+        "/Rotate 90",
+        "/Rotate 90",
+        "/Parent 11 0 R /Resources << >>",
+    );
+    let mut doc = open(same.clone());
+    assert_eq!(
+        doc.split_repeated_pages().expect("no edit"),
+        Edited::default()
+    );
+    assert_eq!(saved(&doc), saved(&open(same)));
+}
+
+#[test]
+fn transfer_of_an_unsplit_occurrence_refuses() {
+    let (root, n11, n12, page) = MEDIA_P12;
+    let source = open(rp(root, n11, n12, page));
+    let mut target =
+        Document::new(Version { major: 1, minor: 7 }, &Limits::default()).expect("new");
+    let refusal = Transfer::new(&source)
+        .pages(&mut target, &[2], 1)
+        .expect_err("the occurrence's own path is not the run's");
+    assert_eq!(refusal.kind, ErrorKind::Unsupported);
+    assert!(
+        refusal.message.contains("split the repeated pages first"),
+        "{}",
+        refusal.message
+    );
+}

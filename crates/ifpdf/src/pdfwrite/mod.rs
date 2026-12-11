@@ -27,6 +27,7 @@ mod dests;
 pub mod guard;
 pub mod keys;
 mod links;
+mod member;
 pub mod plan;
 mod stop;
 
@@ -59,6 +60,9 @@ struct Piece<'a> {
     bytes: &'a Bytes,
     keys: &'a InputKeys,
     pages: Vec<u32>,
+    /// The input's whole selection: the run of its document (`Document::set_run`, brief S1-134,
+    /// D3), the same for each of its pieces and each page of `%d`.
+    run: &'a [u32],
 }
 
 fn model(label: &str, e: ifpdf_model::Error) -> CliError {
@@ -109,6 +113,7 @@ pub fn run(plan: &Plan, opened: &[Opened], report: &mut Report) -> Result<(), Cl
                 bytes: &o.bytes,
                 keys,
                 pages: run.to_vec(),
+                run: &o.pages,
             });
         }
     }
@@ -556,13 +561,21 @@ fn build(
         let mut doc =
             Document::open_with(piece.bytes.clone(), &Limits::default(), repair).map_err(at)?;
         if target.is_none() {
-            // Before edits (`base`, `remove_pages`): otherwise `conform.guard`.
+            // Before edits (the members, the split, `base`, `remove_pages`): otherwise
+            // `conform.guard`.
             watch = Some(if converting {
                 guard::converted(&mut doc, piece.label)?
             } else {
                 guard::start(&mut doc, &guard::SETS, piece.label, piece.index, starts)?
             });
         }
+        // Brief S1-134: a single-reference member under a page key as the integer gs reads (D4);
+        // a page object repeated with differing values, one page object per occurrence, by the
+        // run of the input's whole selection (D3).
+        member::integers(&mut doc, piece.label, report)?;
+        let run: Vec<usize> = piece.run.iter().map(|&p| p as usize).collect();
+        doc.set_run(&run);
+        doc.split_repeated_pages().map_err(at)?;
         base(&mut doc, piece)?;
         let numbers: Vec<usize> = piece.pages.iter().map(|&p| p as usize).collect();
         match target.as_mut() {

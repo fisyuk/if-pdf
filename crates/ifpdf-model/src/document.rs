@@ -77,6 +77,13 @@ impl Document {
     /// most once at any `cache_items`; its reads count against `Limits::open_items`, beyond it —
     /// `Limit`.
     ///
+    /// A page object that stands in the page tree more than once, with `/MediaBox`, `/CropBox`,
+    /// `/Rotate` or `/Resources` differing on its paths, opens with a `pdf.gs_repair` note per
+    /// object and key and is read as Ghostscript reads it, by the run ([`Document::set_run`]; all
+    /// pages after open): ISO 32000-2 Table 31 gives a page one parent and no reading for such a
+    /// tree (S1-134 D1). An edit of an occurrence refuses until
+    /// [`Document::split_repeated_pages`].
+    ///
     /// # Examples
     ///
     /// ```no_run
@@ -94,7 +101,8 @@ impl Document {
     }
 
     /// Open with a set of repair kinds (S1-61, R1): the file by [`File::open_with`], the page tree
-    /// as in `Repair::off()` for any set (R9).
+    /// as in `Repair::off()` for any set (R9), a page object repeated with differing values as in
+    /// [`Document::open`].
     ///
     /// # Examples
     ///
@@ -183,21 +191,19 @@ impl Document {
         self.gs_stop
     }
 
-    /// Set the run: the pages to be drawn, as numbers from 1 in drawing order. Under the gs reading
-    /// a page object that stands in the page tree more than once, with an inheritable attribute
+    /// Set the run: the pages to be drawn or written, as numbers from 1 in drawing order. A page
+    /// object that stands in the page tree more than once, with an inheritable attribute
     /// (`/MediaBox`, `/CropBox`, `/Rotate`, `/Resources`) that differs on its paths, is read as
-    /// Ghostscript reads it: the first occurrence in the run whose own path gives a value stores
-    /// it, every later occurrence takes the stored value, an earlier one takes its own path. A page
-    /// outside the run takes its own path; numbers outside `1..=page_count()` are ignored. A page
-    /// number named more than once is read with one value for all its places in the run, the one
-    /// its last place gives; Ghostscript is not measured on such a run, which the gs command line
-    /// reaches when a `-sPageList` item walks down (`s1126_back`). After open the run is all pages
-    /// in order; a view rebuilt after an edit keeps the run. Under the default reading it does
-    /// nothing: such a tree is refused at open.
+    /// Ghostscript reads it, in every reading (S1-134 D1): the first occurrence in the run whose
+    /// own path gives a value stores it, every later occurrence takes the stored value, an earlier
+    /// one takes its own path. A page outside the run takes its own path; numbers outside
+    /// `1..=page_count()` are ignored. A page number named more than once is read with one value
+    /// for all its places in the run, the one its last place gives; Ghostscript is not measured on
+    /// such a run, which the gs command line reaches when a `-sPageList` item walks down
+    /// (`s1126_back`). After open the run is all pages in order; a view rebuilt after an edit keeps
+    /// the run. The page sizes of the pages with no `/MediaBox` ([`Document::set_page_sizes`]) are
+    /// set anew under the gs reading only.
     pub fn set_run(&mut self, pages: &[usize]) {
-        if !self.gs_reading {
-            return;
-        }
         self.tree.run(pages.iter().copied());
         self.run = Some(pages.to_vec());
         self.set_page_sizes(LETTER, false, true, &|_| BoxKind::Media);
@@ -484,6 +490,19 @@ impl Document {
     /// The number of pages with repeats.
     pub fn page_count(&self) -> usize {
         self.tree.pages.len()
+    }
+
+    /// The page tree objects of the open view, pages and nodes, that are indirect objects, in
+    /// ascending order, each once; a page or node dictionary direct in `/Kids` or in the catalog is
+    /// not among them. No object is read.
+    pub fn page_tree_objects(&self) -> Vec<ObjId> {
+        let ids: BTreeSet<ObjId> = self
+            .tree
+            .records
+            .iter()
+            .filter_map(|record| record.id())
+            .collect();
+        ids.into_iter().collect()
     }
 
     pub(crate) fn catalog_value(&self) -> &Value {

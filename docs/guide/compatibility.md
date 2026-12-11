@@ -270,6 +270,22 @@ what Ghostscript does.
   appearance's `/Resources` holds the category entry null; a flattened one
   (`-dPreserveAnnots=false`) stops it as on the raster devices; with `-dShowAnnots=false`
   none does.
+- `pdfwrite` writes, as Ghostscript `pdfwrite` does, a page object that stands in the page
+  tree more than once with values differing on its paths (ISO 32000-2, Table 31 gives a page
+  one parent): one page object per occurrence, with the values Ghostscript reads along the
+  selected pages. That reading was measured on trees of two and three pages (`s1119_tree`); on
+  the 20,000-page tree of `s1134_k3` Ghostscript gives each occurrence its own path's value
+  where the engine gives the run value, and the tree size or shape where Ghostscript switches
+  is not yet measured. By the standard the page's own null `/Rotate` passes to the value of its
+  path (7.3.7): on `s119-rp_rotnull` the engine writes rotation 90 on both pages, Ghostscript
+  rotation 0 (measures `s1119_tree`, `s1134_k`). A member of an object stream that is a
+  single reference (7.5.7 forbids it), referred to only from page boxes, `/Rotate` or
+  `/UserUnit`, is written as the integer Ghostscript reads. With `-dPreserveAnnots=false` or
+  `-dShowAnnots=false`: a `/Annots` that is null or undefined is no annotations (7.3.7,
+  7.3.10); a null `/Annots` item stays; with `-dShowAnnots=false` an annotation with no
+  `/Subtype` (Table 166) leaves as every other; a flattened appearance without `/Resources`
+  takes the page resources (7.8.3), an annotation with no `/Rect` has nothing to flatten, and
+  one on a `/Rect` of zero width or height is flattened as both programs draw it.
 - A `/Resources` entry that is null or refers to an object the file does not define, where
   the engine still finds the name by the standard: a page under an ancestor that holds the
   resources (ISO 32000-2, 7.3.7, 7.3.10, 7.7.3.4), and a form XObject or an annotation

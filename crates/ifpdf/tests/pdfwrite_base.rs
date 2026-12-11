@@ -1223,3 +1223,320 @@ fn table_complete() {
         "{help}"
     );
 }
+
+/// A classic file of the bodies `objects` (numbers from 1, a gap free) with the trailer keys
+/// `trailer`.
+fn classic(objects: &[(u32, String)], trailer: &str) -> Vec<u8> {
+    let size = objects.iter().map(|(number, _)| *number).max().unwrap_or(0) + 1;
+    let mut offsets = vec![None; size as usize];
+    let mut out = b"%PDF-1.7\n".to_vec();
+    for (number, body) in objects {
+        offsets[*number as usize] = Some(out.len());
+        out.extend(format!("{number} 0 obj\n{body}\nendobj\n").as_bytes());
+    }
+    let at = out.len();
+    out.extend(format!("xref\n0 {size}\n").as_bytes());
+    for (number, offset) in offsets.iter().enumerate() {
+        out.extend(
+            match offset {
+                Some(offset) => format!("{offset:010} 00000 n \n"),
+                None if number == 0 => "0000000000 65535 f \n".to_owned(),
+                None => "0000000000 00000 f \n".to_owned(),
+            }
+            .as_bytes(),
+        );
+    }
+    out.extend(
+        format!("trailer\n<< /Size {size} /Root 1 0 R {trailer} >>\nstartxref\n{at}\n%%EOF\n")
+            .as_bytes(),
+    );
+    out
+}
+
+/// S1-119 `rp_<attr>_p<N>` (`tree` of `s1119_gen.py`): page 3 stands in the `/Kids` of the nodes 11
+/// and 12 under the root 2: the root keys `root`, the node keys `n11` and `n12`, the page keys
+/// `page`, the content `content`; 5 and 6 are forms named `/LL` and `/UR`; the catalog keys
+/// `catalog`, the document information 7 with the keys `info`, the output intent 8.
+fn repeated(root: &str, n11: &str, n12: &str, page: &str, content: &str, claim: bool) -> Vec<u8> {
+    let node =
+        |keys: &str| format!("<< /Type /Pages /Parent 2 0 R /Kids [3 0 R] /Count 1 {keys} >>");
+    let form = |name: &str| {
+        stream(
+            &format!("/Type /XObject /Subtype /Form /BBox [0 0 100 100] /Name /{name}"),
+            MARK,
+        )
+    };
+    let catalog = if claim { "/OutputIntents [8 0 R]" } else { "" };
+    let mut objects = vec![
+        (1, format!("<< /Type /Catalog /Pages 2 0 R {catalog} >>")),
+        (
+            2,
+            format!("<< /Type /Pages /Kids [11 0 R 12 0 R] /Count 2 {root} >>"),
+        ),
+        (3, format!("<< /Type /Page {page} /Contents 4 0 R >>")),
+        (4, stream("", content)),
+        (5, form("LL")),
+        (6, form("UR")),
+        (11, node(n11)),
+        (12, node(n12)),
+    ];
+    if !claim {
+        return classic(&objects, "");
+    }
+    objects.push((
+        7,
+        "<< /GTS_PDFXVersion (PDF/X-4) /CreationDate (D:20200101100000Z) >>".to_owned(),
+    ));
+    objects.push((
+        8,
+        "<< /Type /OutputIntent /S /GTS_PDFX /OutputConditionIdentifier (FOGRA39) >>".to_owned(),
+    ));
+    classic(&objects, "/Info 7 0 R")
+}
+
+const MARK: &str = "0 g 0 0 10 10 re f";
+const MEDIA_P12: [&str; 4] = [
+    "",
+    "/MediaBox [0 0 100 60]",
+    "/MediaBox [0 0 60 100]",
+    "/Parent 12 0 R /Resources << >>",
+];
+const NOTE: &str = "stands more than once and /";
+
+/// Per page of `bytes`: the width and height and the `/Name` of the form `/X0` names.
+fn written(bytes: &[u8]) -> Vec<((f64, f64), Option<String>)> {
+    let doc = open(bytes);
+    (1..=doc.page_count())
+        .map(|number| {
+            let page = doc.page(number).expect("a page").expect("reads");
+            let media = page.media_box();
+            let form = match page.resources().dict().get(b"XObject") {
+                Some(ifpdf_model::Object::Dict(xobjects)) => xobjects
+                    .get(b"X0")
+                    .and_then(ifpdf_model::Object::as_ref_id)
+                    .and_then(|id| doc.get(id).ok().flatten())
+                    .and_then(|parsed| match &parsed.body {
+                        ifpdf_model::Body::Stream(form) => form
+                            .dict
+                            .get(b"Name")
+                            .and_then(ifpdf_model::Object::as_name)
+                            .map(|name| String::from_utf8_lossy(name).into_owned()),
+                        _ => None,
+                    }),
+                _ => None,
+            };
+            ((media.right - media.left, media.top - media.bottom), form)
+        })
+        .collect()
+}
+
+/// S1-134 T3 (D1, D3): a page object standing more than once with differing values is written as
+/// one page per occurrence with the values of the run of the input's selection: all pages, a page
+/// range, `%d`; the edits come after the claims guard starts.
+#[test]
+fn repeated_pages_written_by_the_run() {
+    const WIDE: (f64, f64) = (100.0, 60.0);
+    const TALL: (f64, f64) = (60.0, 100.0);
+    let d = dir("pw-repeated");
+    let [root, n11, n12, page] = MEDIA_P12;
+    write(
+        &d,
+        "media.pdf",
+        &repeated(root, n11, n12, page, MARK, false),
+    );
+    let res = |form: u32| format!("/Resources << /XObject << /X0 {form} 0 R >> >>");
+    write(
+        &d,
+        "res.pdf",
+        &repeated(
+            "/MediaBox [0 0 100 100]",
+            &res(5),
+            &res(6),
+            "/Parent 11 0 R",
+            "/X0 Do",
+            false,
+        ),
+    );
+    let ll = Some("LL".to_owned());
+    let ur = Some("UR".to_owned());
+    for (name, all, alone) in [
+        ("media", [(WIDE, None), (WIDE, None)], (TALL, None)),
+        (
+            "res",
+            [((100.0, 100.0), ll.clone()), ((100.0, 100.0), ll.clone())],
+            ((100.0, 100.0), ur.clone()),
+        ),
+    ] {
+        let r = pdfwrite(&d, &["-o", "{d}/all.pdf", &format!("{{d}}/{name}.pdf")]);
+        assert_eq!(r.code, 0, "{name}: {}", r.err);
+        assert_eq!(r.err.matches(NOTE).count(), 1, "{name}: {}", r.err);
+        assert_eq!(written(&read(&d, "all.pdf")), all, "{name}");
+        let r = pdfwrite(
+            &d,
+            &[
+                "-dFirstPage=2",
+                "-dLastPage=2",
+                "-o",
+                "{d}/two.pdf",
+                &format!("{{d}}/{name}.pdf"),
+            ],
+        );
+        assert_eq!(r.code, 0, "{name} page 2: {}", r.err);
+        assert_eq!(written(&read(&d, "two.pdf")), [alone], "{name} page 2");
+    }
+    // `%d`: each file takes the run of the input's whole selection.
+    let r = pdfwrite(&d, &["-o", "{d}/out%d.pdf", "{d}/media.pdf"]);
+    assert_eq!(r.code, 0, "{}", r.err);
+    assert_eq!(written(&read(&d, "out2.pdf")), [(WIDE, None)]);
+    // A claim the guard identifies: the edits of the split come after it starts.
+    write(&d, "claim.pdf", &repeated(root, n11, n12, page, MARK, true));
+    let r = pdfwrite(&d, &["-o", "{d}/claim_out.pdf", "{d}/claim.pdf"]);
+    assert_eq!(r.code, 0, "{}", r.err);
+    assert!(!r.err.contains("conform.guard"), "{}", r.err);
+}
+
+/// An object stream 7 with the member 10 `member` (unfiltered) and a cross-reference stream, with
+/// the bodies `objects` (S1-122 `nr_os`, S1-125 `two_os` of `s1125_gen.py`).
+fn with_member(objects: &[(u32, String)], member: &str) -> Vec<u8> {
+    let header = "10 0 ";
+    let mut bodies = objects.to_vec();
+    bodies.push((
+        7,
+        format!(
+            "<< /Type /ObjStm /N 1 /First {} /Length {} >>\nstream\n{header}{member}\nendstream",
+            header.len(),
+            header.len() + member.len()
+        ),
+    ));
+    let xref = bodies.iter().map(|(number, _)| *number).max().unwrap_or(12) as usize + 1;
+    // Rows of `/W [1 4 2]`: the type, the offset or the object stream, the generation or index.
+    let row = |kind: u8, field: usize, last: u16| {
+        let mut row = vec![kind];
+        row.extend(u32::try_from(field).expect("small").to_be_bytes());
+        row.extend(last.to_be_bytes());
+        row
+    };
+    let mut rows = vec![row(0, 0, 0); xref + 1];
+    rows[0] = row(0, 0, 65535);
+    rows[10] = row(2, 7, 0);
+    let mut out = b"%PDF-1.7\n".to_vec();
+    for (number, body) in &bodies {
+        rows[*number as usize] = row(1, out.len(), 0);
+        out.extend(format!("{number} 0 obj\n{body}\nendobj\n").as_bytes());
+    }
+    let at = out.len();
+    rows[xref] = row(1, at, 0);
+    let data = rows.concat();
+    out.extend(
+        format!(
+            "{xref} 0 obj\n<< /Type /XRef /Size {} /W [1 4 2] /Root 1 0 R /Length {} >>\nstream\n",
+            xref + 1,
+            data.len()
+        )
+        .as_bytes(),
+    );
+    out.extend(&data);
+    out.extend(format!("\nendstream\nendobj\nstartxref\n{at}\n%%EOF\n").as_bytes());
+    out
+}
+
+/// Two pages under the root 2 (catalog keys `catalog`): page 3 `/MediaBox [0 0 100 60]`, page 12
+/// with the keys `own`; the bodies `more`.
+fn member_pages(catalog: &str, own: &str, more: &[(u32, &str)]) -> Vec<(u32, String)> {
+    let page = |keys: &str| {
+        format!("<< /Type /Page /Parent 2 0 R /Resources << >> /Contents 4 0 R {keys} >>")
+    };
+    let mut objects = vec![
+        (1, format!("<< /Type /Catalog /Pages 2 0 R {catalog} >>")),
+        (
+            2,
+            "<< /Type /Pages /Kids [3 0 R 12 0 R] /Count 2 /MediaBox [0 0 80 80] >>".to_owned(),
+        ),
+        (3, page("/MediaBox [0 0 100 60]")),
+        (4, stream("", MARK)),
+        (12, page(own)),
+    ];
+    objects.extend(
+        more.iter()
+            .map(|(number, body)| (*number, (*body).to_owned())),
+    );
+    objects
+}
+
+/// S1-134 T4 (D4): a member whose value is a single reference, referred to only from page boxes,
+/// `/Rotate`, `/UserUnit` or a box item of a page tree object, is written as the integer it
+/// refers to, with one note; a reference from elsewhere keeps the refusal.
+#[test]
+fn single_reference_members_written_as_integers() {
+    let d = dir("pw-members");
+    let nr_os = |catalog: &str| {
+        with_member(
+            &member_pages(catalog, "/MediaBox 10 0 R", &[(11, "[0 0 50 100]")]),
+            "11 0 R",
+        )
+    };
+    write(&d, "nr_os.pdf", &nr_os(""));
+    write(
+        &d,
+        "os_item.pdf",
+        &with_member(
+            &member_pages("", "/MediaBox [0 0 10 0 R 100]", &[(21, "50")]),
+            "21 0 R",
+        ),
+    );
+    write(
+        &d,
+        "os_crop.pdf",
+        &with_member(
+            &member_pages("", "/CropBox 10 0 R", &[(21, "[0 0 50 50]")]),
+            "21 0 R",
+        ),
+    );
+    write(&d, "nr_os_x.pdf", &nr_os("/X 10 0 R"));
+    // nr_os_root: the member under the root node's `/MediaBox`, inherited by page 12.
+    let mut root = member_pages("", "", &[(11, "[0 0 50 100]")]);
+    root[1].1 = "<< /Type /Pages /Kids [3 0 R 12 0 R] /Count 2 /MediaBox 10 0 R >>".to_owned();
+    write(&d, "nr_os_root.pdf", &with_member(&root, "11 0 R"));
+    for (name, value) in [("nr_os", 11), ("os_item", 21), ("nr_os_root", 11)] {
+        let r = pdfwrite(&d, &["-o", "{d}/out.pdf", &format!("{{d}}/{name}.pdf")]);
+        assert_eq!(r.code, 0, "{name}: {}", r.err);
+        assert_eq!(
+            r.err.matches("written as the integer").count(),
+            1,
+            "{name}: {}",
+            r.err
+        );
+        let doc = open(&read(&d, "out.pdf"));
+        let member = doc
+            .get(ifpdf_model::ObjId::new(10, 0))
+            .expect("reads")
+            .map(|parsed| parsed.body.clone());
+        assert_eq!(
+            member,
+            Some(ifpdf_model::Body::Object(ifpdf_model::Object::Int(value))),
+            "{name}"
+        );
+    }
+    // The member under a page that is not written is still a candidate.
+    let r = pdfwrite(
+        &d,
+        &[
+            "-dFirstPage=1",
+            "-dLastPage=1",
+            "-o",
+            "{d}/one.pdf",
+            "{d}/os_crop.pdf",
+        ],
+    );
+    assert_eq!(r.code, 0, "{}", r.err);
+    // A reference from the catalog: the refusal of the read, no file.
+    let r = pdfwrite(&d, &["-o", "{d}/x.pdf", "{d}/nr_os_x.pdf"]);
+    assert_eq!(r.code, 1);
+    assert!(
+        r.err
+            .contains("compressed object of /ObjStm is a single reference"),
+        "{}",
+        r.err
+    );
+    assert!(!d.join("x.pdf").exists());
+}

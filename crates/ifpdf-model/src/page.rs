@@ -127,11 +127,41 @@ struct GsNumbers {
     user_unit: Num,
 }
 
+/// A page dictionary read without the page model ([`Document::page_dict`]): the dictionary, its
+/// object number (`None` for a dictionary direct in `/Kids`) and the object that holds it.
+pub type PageDict = (Dict, Option<ObjId>, ObjId);
+
 impl Document {
     /// Page `number` from 1; outside `1..=page_count()` — `None`.
     pub fn page(&self, number: usize) -> Option<Result<Page<'_>, Error>> {
         let entry = self.tree.pages.get(number.checked_sub(1)?)?;
         Some(Page::read(self, number, entry))
+    }
+
+    /// The dictionary of the page `number` from 1, its object number (`None` for a dictionary
+    /// direct in `/Kids`) and the object that holds it ([`Page::holder`]), read without the page
+    /// model: no inherited attribute, box, rotation or resource is read, so a page whose box
+    /// [`Document::page`] refuses reads here (S1-134 D5). Outside `1..=page_count()` — `None`.
+    pub fn page_dict(&self, number: usize) -> Option<Result<PageDict, Error>> {
+        let entry = self.tree.pages.get(number.checked_sub(1)?)?;
+        let file = &self.store;
+        let read = || {
+            let record = self
+                .tree
+                .records
+                .get(entry.record)
+                .ok_or_else(|| malformed(file, None, "no page entry"))?;
+            let parsed = match &record.pinned {
+                Some(pinned) => pinned.0.clone(),
+                None => self.reader().get(record.holder)?.ok_or_else(|| {
+                    malformed(file, Some(record.holder), "page object is missing")
+                })?,
+            };
+            let value = Value::new(parsed, record.holder, record.path.clone());
+            let dict = value.dict().cloned().unwrap_or_default();
+            Ok((dict, value.id(), value.holder()))
+        };
+        Some(read())
     }
 
     /// The page `number` that Ghostscript does not draw, under the gs reading

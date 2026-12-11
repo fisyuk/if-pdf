@@ -12,7 +12,7 @@ use ifpdf_cos::{Dict, Error, Name, ObjId, Object, Put};
 
 use super::annots::is_widget;
 use super::walk::{Rewriter, Session};
-use super::{Report, argument};
+use super::{Report, argument, unsupported};
 use crate::edit::Batch;
 use crate::tree::{ATTRIBUTES, CROP, MEDIA, RESOURCES, ROTATE};
 
@@ -201,6 +201,19 @@ pub(crate) fn plan(
             .ok_or_else(|| argument(format!("no page {number}")))?
             .clone();
         let record = entry.record;
+        // The holders below are taken over the occurrence's own path, not the run's (S1-134 D1).
+        if let Some(repeat) = source.tree.repeats.get(&record)
+            && let Some(key) = repeat.keys.iter().position(|differs| *differs)
+        {
+            return Err(unsupported(
+                source.tree.records.get(record).and_then(|own| own.id()),
+                format!(
+                    "page {number} stands in the tree more than once and /{} differs on its \
+                     paths: split the repeated pages first (Document::split_repeated_pages)",
+                    attribute(key)
+                ),
+            ));
+        }
         let k = next_k(session, &counts, record);
         *counts.entry(record).or_default() += 1;
         session.planned.pages.insert(record);

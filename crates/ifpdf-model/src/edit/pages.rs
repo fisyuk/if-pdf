@@ -68,7 +68,7 @@ pub(crate) fn argument(message: impl Into<String>) -> Error {
     Error::new(ErrorKind::Argument, message)
 }
 
-fn unsupported(object: Option<ObjId>, message: impl Into<String>) -> Error {
+pub(super) fn unsupported(object: Option<ObjId>, message: impl Into<String>) -> Error {
     Error {
         kind: ErrorKind::Unsupported,
         message: message.into(),
@@ -77,7 +77,7 @@ fn unsupported(object: Option<ObjId>, message: impl Into<String>) -> Error {
     }
 }
 
-fn malformed(object: Option<ObjId>, message: impl Into<String>) -> Error {
+pub(super) fn malformed(object: Option<ObjId>, message: impl Into<String>) -> Error {
     Error {
         kind: ErrorKind::Malformed,
         message: message.into(),
@@ -353,7 +353,7 @@ impl<'t> Shape<'t> {
 }
 
 /// The dictionary of object `id`.
-fn dict_of(doc: &Document, id: ObjId) -> Result<Dict, Error> {
+pub(super) fn dict_of(doc: &Document, id: ObjId) -> Result<Dict, Error> {
     match doc.store.get(id)?.as_deref().map(|parsed| &parsed.body) {
         Some(Body::Object(Object::Dict(dict))) => Ok(dict.clone()),
         _ => Err(malformed(
@@ -378,7 +378,7 @@ fn chain_end(doc: &Document, id: ObjId) -> Result<ObjId, Error> {
 }
 
 /// The `/Kids` items of a node (a direct array or by reference).
-fn kids_of(doc: &Document, id: ObjId, dict: &Dict) -> Result<Vec<Object>, Error> {
+pub(super) fn kids_of(doc: &Document, id: ObjId, dict: &Dict) -> Result<Vec<Object>, Error> {
     match dict.get(b"Kids") {
         Some(Object::Array(items)) => Ok(items.clone()),
         // Past a reference chain (S1-131 D1).
