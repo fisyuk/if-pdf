@@ -173,7 +173,7 @@ fn kind_profile_equal_to_the_cmyk_profile_is_the_identity() {
 #[test]
 fn kind_bpc_and_keep_give_the_values_of_the_page_wide_run() {
     // Compensation on in the base run, so that the key `bpc = false` acts: the engine default
-    // is off since S1-50 landing 8 (DECISIONS 2026-12-03).
+    // is off since S1-50 landing 8.
     let base = Options {
         bpc: true,
         ..options(profiles(PSO, ISOCOATED))

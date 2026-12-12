@@ -92,6 +92,8 @@ pub(crate) fn separation(
             name,
             alternate: Box::new(alternate),
             tint: Src::Value(tint),
+            // A `/Colorants` entry by its key: no name read from a cut (brief S1-148, D5).
+            cut: false,
         }),
         device,
     })
@@ -133,7 +135,9 @@ pub(crate) fn simple(
                     Ok((
                         ColorSpace::IccBased {
                             n: n as u8,
+                            p: None,
                             alternate: None,
+                            alternate_dropped: false,
                             profile: Src::Value(second),
                         },
                         None,

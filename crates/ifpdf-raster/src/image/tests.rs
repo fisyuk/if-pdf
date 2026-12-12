@@ -4,6 +4,7 @@
 use super::place::{Dda, Edge, ceil_div, parallelogram};
 use super::*;
 use crate::region::PixelRect;
+use crate::stroke::cpu_time;
 
 /// A deterministic xorshift.
 struct Rng(u64);
@@ -1811,9 +1812,17 @@ fn skew_row_work_is_checked_before_walk() {
         y1: 2,
     };
     let left = u64::from(width) - 1;
-    let started = std::time::Instant::now();
-    let err = p.row_spans(0, &page, left, |_, _, _, _| {}).unwrap_err();
-    let elapsed = started.elapsed();
+    // The time is the least of `cpu_time::ROUNDS` thread-CPU samples (brief S1-152): one
+    // wall-clock sample also measures the load of the machine. The work runs on the calling
+    // thread.
+    let mut last = None;
+    let [elapsed] = cpu_time::least(cpu_time::ROUNDS, |_| {
+        let (spent, err) =
+            cpu_time::spent(|| p.row_spans(0, &page, left, |_, _, _, _| {}).unwrap_err());
+        last = Some(err);
+        spent
+    });
+    let err = last.expect("cpu_time::least takes at least one sample");
     assert_eq!(
         err,
         crate::Error::Limit {

@@ -806,8 +806,8 @@ static GS: Mutex<()> = Mutex::new(());
 fn parallel<T: Send>(jobs: &[Job<'_>], f: impl Fn(&Job<'_>) -> T + Sync) -> Vec<T> {
     let next = AtomicUsize::new(0);
     let out: Mutex<Vec<Option<T>>> = Mutex::new((0..jobs.len()).map(|_| None).collect());
-    // At most 4 threads; gs — one process at a time ([`GS`]), Ilya's decision on load of 2026-11-29
-    // (`docs/DECISIONS.md`).
+    // At most 4 threads; gs — one process at a time ([`GS`]), Ilya's decision on load
+    // of 2026-11-29.
     let threads = std::thread::available_parallelism()
         .map(|n| n.get())
         .unwrap_or(4)

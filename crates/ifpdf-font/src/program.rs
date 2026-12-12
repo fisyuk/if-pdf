@@ -86,27 +86,34 @@ pub(crate) struct Prepared {
     pub mismatch: bool,
     /// The `/W` width matrices of CIDFontType0 (CFF only).
     pub widths: Option<Arc<cff::CidMatrices>>,
-    /// Multiple Master data (brief S1-34, R4): for CFF — the Top DICT operator (12, 24)
-    /// MultipleMaster, for Type 1 — `/Blend` or `/WeightVector` in the clear-text part.
-    /// BaseFontName (12, 22) and BaseFontBlend (12, 23) are signs of an instance, not of masters.
+    /// Multiple Master data (brief S1-34, R4; brief S1-168, D9): for CFF — the Top DICT operator
+    /// (12, 24) MultipleMaster, for Type 1 — `/Blend` in the clear-text part. BaseFontName
+    /// (12, 22) and BaseFontBlend (12, 23) are signs of an instance, not of masters.
     pub masters: bool,
+    /// `/WeightVector` in the clear-text part of a Type 1 program (brief S1-168, D9, measure
+    /// `s1168_mm`): gs reads the font as not embedded, whatever else the clear text holds.
+    pub weight_vector: bool,
 }
 
 /// Multiple Master masters in a program (R4): ISO 32000-1 §9.6.2.3 requires of an embedded MMType1
 /// 'an ordinary Type 1 font program, not a multiple master font program'.
 fn cff_masters(data: &[u8]) -> bool {
-    cff::parse(data).is_ok_and(|p| p.entries.iter().any(|e| e.op == 1224))
+    cff::parse(data).is_ok_and(|p| p.entries.iter().any(|e| e.op == cff::MULTIPLE_MASTER))
 }
 
-fn type1_masters(data: &[u8]) -> bool {
-    let Some(clear) = type1::split(data)
+/// `key` in the clear-text part of a Type 1 program (before `eexec`).
+fn type1_clear_key(data: &[u8], key: &[u8]) -> bool {
+    type1::split(data)
         .ok()
         .and_then(|(eexec, _)| data.get(..eexec))
-    else {
-        return false;
-    };
-    type1::find_key(clear, b"/Blend", 0).is_some()
-        || type1::find_key(clear, b"/WeightVector", 0).is_some()
+        .is_some_and(|clear| type1::find_key(clear, key, 0).is_some())
+}
+
+/// The Type 1 masters sign: `/Blend` alone (brief S1-168, D9: gs draws a program with `/Blend` or
+/// the axis keys and without `/WeightVector` as a plain Type 1, measure `s1168_mm`, `mm_bo`,
+/// `mm_ax`).
+fn type1_masters(data: &[u8]) -> bool {
+    type1_clear_key(data, b"/Blend")
 }
 
 /// The type by bytes, then by key; bounds; an identity FontMatrix for Type 1 and CFF.
@@ -129,6 +136,7 @@ pub(crate) fn prepare(data: &[u8], key: Key) -> Result<Prepared, Fault> {
             mismatch,
             widths: None,
             masters: false,
+            weight_vector: false,
         })
     };
     let cff = |data: &[u8]| -> Result<Prepared, Fault> {
@@ -141,6 +149,7 @@ pub(crate) fn prepare(data: &[u8], key: Key) -> Result<Prepared, Fault> {
             mismatch,
             widths: n.widths.map(Arc::new),
             masters: cff_masters(data),
+            weight_vector: false,
         })
     };
     match kind {
@@ -163,6 +172,7 @@ pub(crate) fn prepare(data: &[u8], key: Key) -> Result<Prepared, Fault> {
                 mismatch,
                 widths: None,
                 masters: type1_masters(data),
+                weight_vector: type1_clear_key(data, b"/WeightVector"),
             })
         }
     }
@@ -171,4 +181,190 @@ pub(crate) fn prepare(data: &[u8], key: Key) -> Result<Prepared, Fault> {
 /// OpenType under `FontFile3/OpenType` with a TrueType header is not a mismatch.
 fn s_is_sfnt(s: Option<Sniffed>) -> bool {
     matches!(s, Some(Sniffed::TrueType | Sniffed::OpenTypeCff))
+}
+
+/// The dictionary that holds an embedded program, as the D1 list names it (brief S1-168, D1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Holder {
+    /// A simple `/TrueType` font.
+    TrueType,
+    /// A simple `/Type1` font.
+    Type1,
+    /// A `/CIDFontType2` descendant.
+    CidType2,
+    /// A `/CIDFontType0` descendant.
+    CidType0,
+}
+
+/// Why the engine does not read an embedded program, for the D1 list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Failure {
+    /// The fault text of [`prepare`].
+    Fault(&'static str),
+    /// The stream does not decode: an error of code `pdf.malformed` (never `pdf.limit`).
+    Undecoded,
+    /// FreeType does not open the prepared program: its `FT_Error`.
+    Unopened(i32),
+}
+
+/// What gs does with a D1 shape besides drawing the font as not embedded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Class {
+    /// "An embedded font is invalid": under `-dPDFSTOPONERROR` gs draws none of the font's text,
+    /// so the stop variant of the gs reading keeps the refusal.
+    A,
+    /// "cannot process embedded stream": the same under `-dPDFSTOPONERROR`.
+    B,
+}
+
+/// `FT_Err_Unknown_File_Format` (FreeType `fterrdef.h`, https://freetype.org/freetype2/docs/reference/ft2-error_code_values.html).
+const UNKNOWN_FILE_FORMAT: i32 = 0x02;
+
+/// D1 of brief S1-168: the measured shapes of an embedded program that gs 10.08 draws exactly as
+/// the same font without the program, at 72 and 300 dpi (`twin:gs`, `twin:gs3` 0; measures
+/// `s1168_bk` and `s1168_noopen` in `docs/tasks/S1-168/measurements.md`). Class A when gs draws
+/// none of the font's text under `-dPDFSTOPONERROR` (gs:gsstop ≠ 0), class B otherwise. A shape
+/// joins only by a measurement; any other key, fault, limit or FreeType error keeps the refusal.
+const SHAPES: &[(Holder, Key, Failure, Class)] = &[
+    // bk_tt_trunc, bk_tt_flate
+    (
+        Holder::TrueType,
+        Key::FontFile2,
+        Failure::Fault("sfnt: table past the end of the program"),
+        Class::A,
+    ),
+    // bk_t0_trunc
+    (
+        Holder::CidType2,
+        Key::FontFile2,
+        Failure::Fault("sfnt: table past the end of the program"),
+        Class::A,
+    ),
+    // bk_t1_junk
+    (
+        Holder::Type1,
+        Key::FontFile,
+        Failure::Fault("Type 1: no eexec"),
+        Class::A,
+    ),
+    // bk_cff_trunc
+    (
+        Holder::Type1,
+        Key::FontFile3Type1C,
+        Failure::Fault("CFF: INDEX past the end of the program"),
+        Class::A,
+    ),
+    // bk_c0_trunc
+    (
+        Holder::CidType0,
+        Key::FontFile3CidType0C,
+        Failure::Fault("CFF: INDEX past the end of the program"),
+        Class::A,
+    ),
+    // bk_otf_trunc
+    (
+        Holder::TrueType,
+        Key::FontFile3OpenType,
+        Failure::Fault("OpenType: CFF table past the end"),
+        Class::A,
+    ),
+    // c_tt_noopen, c_t0_noopen, c_t1_noopen (FT_Error 0x02; the S1-18 fixtures without `hmtx` and
+    // without `loca` give 0x8F and 0x90, and gs draws them otherwise)
+    (
+        Holder::TrueType,
+        Key::FontFile2,
+        Failure::Unopened(UNKNOWN_FILE_FORMAT),
+        Class::A,
+    ),
+    (
+        Holder::CidType2,
+        Key::FontFile2,
+        Failure::Unopened(UNKNOWN_FILE_FORMAT),
+        Class::A,
+    ),
+    (
+        Holder::Type1,
+        Key::FontFile,
+        Failure::Unopened(UNKNOWN_FILE_FORMAT),
+        Class::A,
+    ),
+    // bk_empty, bk_t1_empty, bk_cff_empty
+    (
+        Holder::TrueType,
+        Key::FontFile2,
+        Failure::Fault("empty font program"),
+        Class::B,
+    ),
+    (
+        Holder::Type1,
+        Key::FontFile,
+        Failure::Fault("empty font program"),
+        Class::B,
+    ),
+    (
+        Holder::Type1,
+        Key::FontFile3Type1C,
+        Failure::Fault("empty font program"),
+        Class::B,
+    ),
+    // bk_flate_bad, bk_t1_flate_bad, bk_cff_flate_bad
+    (
+        Holder::TrueType,
+        Key::FontFile2,
+        Failure::Undecoded,
+        Class::B,
+    ),
+    (Holder::Type1, Key::FontFile, Failure::Undecoded, Class::B),
+    (
+        Holder::Type1,
+        Key::FontFile3Type1C,
+        Failure::Undecoded,
+        Class::B,
+    ),
+];
+
+/// The D1 class of a program the engine does not read, with the text of the note; `None` keeps the
+/// refusal.
+pub(crate) fn unread(holder: Holder, key: Key, failure: Failure) -> Option<(Class, &'static str)> {
+    let (.., class) = SHAPES
+        .iter()
+        .find(|(h, k, f, _)| (*h, *k, *f) == (holder, key, failure))?;
+    let text = match failure {
+        Failure::Fault(why) => why,
+        Failure::Undecoded => "the stream does not decode",
+        Failure::Unopened(_) => "FreeType: unknown file format",
+    };
+    Some((*class, text))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The FreeType rows of D1 (brief S1-168, measure `s1168_noopen`; diff review P1, item 3):
+    /// `FT_Err_Unknown_File_Format` (0x02, https://freetype.org/freetype2/docs/reference/ft2-error_code_values.html)
+    /// under `/FontFile2` of a simple TrueType or a CIDFontType2 and under `/FontFile` of a Type 1
+    /// font is class A; the errors of the S1-18 fixtures without `hmtx` and without `loca` (0x8F,
+    /// 0x90), and 0x02 under a CIDFontType0, keep the refusal.
+    #[test]
+    fn unopened_rows() {
+        let rows = [
+            (Holder::TrueType, Key::FontFile2),
+            (Holder::CidType2, Key::FontFile2),
+            (Holder::Type1, Key::FontFile),
+        ];
+        for (holder, key) in rows {
+            assert_eq!(
+                unread(holder, key, Failure::Unopened(0x02)),
+                Some((Class::A, "FreeType: unknown file format")),
+                "{holder:?}"
+            );
+            for code in [0x8F, 0x90] {
+                assert_eq!(unread(holder, key, Failure::Unopened(code)), None);
+            }
+        }
+        for key in [Key::FontFile2, Key::FontFile3CidType0C] {
+            assert_eq!(unread(Holder::CidType0, key, Failure::Unopened(0x02)), None);
+        }
+    }
 }

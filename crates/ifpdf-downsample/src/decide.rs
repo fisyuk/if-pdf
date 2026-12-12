@@ -159,7 +159,10 @@ fn action(
         if in_data {
             return Err(Reason::SMaskInData);
         }
-        if !matches!(l.jpx, None | Some(JpxColor::Cmyk | JpxColor::Rgb)) {
+        if !matches!(
+            l.jpx,
+            None | Some(JpxColor::Cmyk | JpxColor::Rgb | JpxColor::Gray)
+        ) {
             return Err(Reason::Jpx);
         }
     }
@@ -610,6 +613,7 @@ fn new_dict(dict: &Dict, f: &Facts, shape: &Shape, enc: &Encoded, report: &mut R
     if f.layout.codec == Codec::Jpx && dict.get(b"ColorSpace").is_none() {
         let space = match f.layout.jpx {
             Some(JpxColor::Cmyk) => "DeviceCMYK",
+            Some(JpxColor::Gray) => "DeviceGray",
             _ => "DeviceRGB",
         };
         d.insert(Name::new("ColorSpace"), Object::Name(Name::new(space)));

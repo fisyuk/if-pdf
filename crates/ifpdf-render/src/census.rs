@@ -76,7 +76,7 @@ pub fn missing(features: &BTreeSet<Feature>) -> Vec<Missing> {
 /// features, the 'Ilya' group with the kinds of its gs repairs that fail the page
 /// ([`refusing_kinds`]: `default_space (<kind>)` of brief S1-34, R10, among them), at most
 /// [`KINDS`], then 'N more'. The group exists only by the flag `gs_repair`; a drawn kind
-/// (DECISIONS 2026-12-09, "S1-96, R2") neither sets it nor is named.
+/// (a measured gs repair kind is drawn as gs) neither sets it nor is named.
 pub fn missing_of(outcome: &ifpdf_content::Outcome) -> Vec<Missing> {
     let mut missing = missing(&outcome.features);
     let kinds = refusing_kinds(outcome);
@@ -131,6 +131,11 @@ fn group(items: impl IntoIterator<Item = (&'static str, Feature)>) -> Vec<Missin
         // A stroke with a pattern (brief S1-24, R10 item 8) — S1-19 paints the stroke region with
         // the shading; a tiling pattern stays 'R9 tiles' through its own flag.
         if task == "S1-19" && feature == Feature::StrokePattern {
+            continue;
+        }
+        // S1-166 P1 D5: a transfer function in an ExtGState is ignored by the standard (ISO
+        // 32000-2 3.15, 10.5); the page function turns the feature into `pdf.by_standard`.
+        if feature == Feature::Transfer {
             continue;
         }
         let Some((rank, task)) = label(task) else {
@@ -264,7 +269,7 @@ mod tests {
         ]
         .into();
         let missing = missing(&features);
-        assert_eq!(list(&missing), "R5+: transfer; Ilya: gs_repair");
+        assert_eq!(list(&missing), "Ilya: gs_repair");
         let ready: BTreeSet<Feature> = [
             Feature::Path,
             Feature::ClipPath,

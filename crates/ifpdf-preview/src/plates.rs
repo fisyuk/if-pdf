@@ -289,12 +289,13 @@ pub fn device_max_k(
 
 /// The screen input of `pbmraw` and `pngmono` (brief S1-136 P1, D2): the gray device page at
 /// `render.dpi`, rendered at k = 1 (the screened devices never anti-alias) with
-/// [`Bits::Sixteen`]; per pixel the value `w` the default screen takes, 65535 is white
-/// ([`Bits::Sixteen`] with [`Process::Gray`] says which paint gives which value). A page the
+/// [`Bits::Sixteen`] and `screen` (`ifpdf_render::Options::screen`, brief S1-154 P1, D3); per
+/// pixel the value `w` the default screen takes, 65535 is white (`Options::screen` says which
+/// paint gives which value). A page the
 /// render composes for gs comes back with 8-bit samples; they are widened by 257. The limits and
 /// refusals are those of [`device_max_k`] at `max_k` 1; its own memory is 2 bytes per pixel.
 /// `render.process` is `Gray` and `transparent` is off, otherwise `render.options`. The fields
-/// `antialias` and `render.bits` are not read.
+/// `antialias`, `render.bits` and `render.screen` are not read.
 ///
 /// # Examples
 ///
@@ -329,6 +330,7 @@ pub fn screen_page(
     }
     let mut base = o.render.clone();
     base.bits = Bits::Sixteen;
+    base.screen = true;
     base.smooth_mask = false;
     base.alpha = false;
     let (rendered, (width, height, data), _, _) = by_k(

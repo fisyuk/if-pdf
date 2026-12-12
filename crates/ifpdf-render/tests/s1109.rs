@@ -91,3 +91,91 @@ fn link_border_is_drawn_as_the_twin_content() {
     assert_ne!(cmyk(&link, FRAME.0, FRAME.1), BACKGROUND, "ln_dg_plain");
     assert_eq!(frame, pixel(&twin, FRAME.0, FRAME.1), "ln_dg_plain");
 }
+
+/// A page 200 × 200 with the content `content` and the resources `resources` (`DEFAULT_GRAY` and
+/// `/Ga` with `/CA 0.5 /ca 0.5`), with the print annotation `annot` (object 5) or none.
+fn own_page(content: &str, resources: &str, annot: Option<&str>) -> Plates {
+    let mut pdf = Pdf::new("0 0 200 200", content);
+    pdf.resources = format!("{resources} /ExtGState << /Ga << /CA 0.5 /ca 0.5 >> >>");
+    if annot.is_some() {
+        pdf.page.push_str(" /Annots [5 0 R]");
+    }
+    let annot = annot.unwrap_or("/Subtype /Link");
+    pdf.objects = vec![
+        format!("<< /Type /Annot {annot} /Rect [40 40 160 160] /F 4 >>").into_bytes(),
+        TINT.as_bytes().to_vec(),
+    ];
+    plates(&pdf)
+}
+
+/// Every plate, its name and samples.
+fn samples(plates: &Plates) -> Vec<(Vec<u8>, Vec<u8>)> {
+    plates
+        .planes
+        .iter()
+        .map(|plane| {
+            let samples = match &plane.samples {
+                Samples::U8(v) => v.clone(),
+                Samples::U16(v) => v.iter().map(|s| (s >> 8) as u8).collect(),
+            };
+            (plane.name.as_bytes().to_vec(), samples)
+        })
+        .collect()
+}
+
+/// T3 of brief S1-171 P1 (D1, D2; measure `s1171_twins`, whose generator writes the twins): the
+/// own appearance of an annotation without `/AP` draws equal to its twin content at 72 dpi,
+/// tolerance 0, one row per run path. `ci_ca`: two pieces, the opacity on the first only;
+/// `sq_ca`: one piece, the stroke at the opacity too; a gray `Square /C` on a page whose content
+/// leaves `cm`, `w`, `d`, a colour and a clip unrestored and whose `/DefaultGray` remaps the gray
+/// (the twin keeps that state inside `q … Q`); `ft_da_bad_c` and `lk_dash_num`, whose drawn
+/// `pdf.gs_repair` notes, from the `FreeText` and the `Link` arm of the builder, both go through
+/// the drawing branch of the run. Catches the opacity leaking to the next piece or set on the fill
+/// only, the pieces run in the page's leftover state or without its resources, and a note branch
+/// that drops the drawing or fails the page.
+#[test]
+fn own_appearance_is_drawn_as_the_twin_content() {
+    const CI_CA: &str = "q /Ga gs 1 1 0 0 k 40 100 m 40 133.110085 66.889915 160 100 160 c 133.110085 160 160 133.110085 160 100 c 160 66.889915 133.110085 40 100 40 c 66.889915 40 40 66.889915 40 100 c f Q 0 1 1 0 K 4 w 40 100 m 40 133.110085 66.889915 160 100 160 c 133.110085 160 160 133.110085 160 100 c 160 66.889915 133.110085 40 100 40 c 66.889915 40 40 66.889915 40 100 c S";
+    let dirty = "0.5 0 0 0.5 30 30 cm 5 w [2] 0 d 1 0 0 0 K 0 0 100 100 re W n";
+    for (case, annot, content, twin, resources) in [
+        (
+            "ci_ca",
+            "/Subtype /Circle /IC [1 1 0 0] /C [0 1 1 0] /CA 0.5 /BS << /W 4 >>",
+            BACK.to_string(),
+            CI_CA.to_string(),
+            "",
+        ),
+        (
+            "sq_ca",
+            "/Subtype /Square /IC [1 1 0 0] /C [0 1 1 0] /CA 0.5 /BS << /W 4 >>",
+            BACK.to_string(),
+            "/Ga gs 1 1 0 0 k 40 40 120 120 re f 0 1 1 0 K 4 w 42 42 116 116 re S".to_string(),
+            "",
+        ),
+        (
+            "sq_c_gray, the page state left",
+            "/Subtype /Square /C [0.5] /BS << /W 4 >>",
+            format!("{BACK}{dirty}"),
+            format!("q {dirty} Q 0.5 G 4 w 40 40 120 120 re S"),
+            DEFAULT_GRAY,
+        ),
+        (
+            "ft_da_bad_c",
+            "/Subtype /FreeText /DA (Some Text) /Border [0 0 0] /C [1 0 0 0]",
+            BACK.to_string(),
+            "1 0 0 0 k 40 40 120 120 re f".to_string(),
+            "",
+        ),
+        (
+            "lk_dash_num",
+            "/Subtype /Link /Border [0 0 2 5]",
+            BACK.to_string(),
+            "2 w 41 41 118 118 re S".to_string(),
+            "",
+        ),
+    ] {
+        let drawn = own_page(&content, resources, Some(annot));
+        let twin = own_page(&format!("{BACK}q {twin} Q"), resources, None);
+        assert!(samples(&drawn) == samples(&twin), "{case}");
+    }
+}

@@ -8,9 +8,12 @@ use std::sync::Arc;
 
 use common::*;
 use ifpdf_content::{
-    Feature, Flow, Font, Interpreter, Operator, Options, Outcome, Paint, PaintKind, Sink, StreamRef,
+    ANNOT_NO_VERTICES, Feature, Flow, Font, Interpreter, Operator, Options, Outcome, Paint,
+    PaintKind, Sink, StreamRef,
 };
-use ifpdf_model::ObjId;
+use ifpdf_model::{
+    ANNOT_LINK_BORDER_SHORT, ANNOT_LINK_NO_STYLE, Bytes, Document, GS_STOP, Limits, ObjId, Repair,
+};
 
 /// One print annotation without `/AP` on a page 200 × 200, as `annot` of the generators.
 fn annot(body: &str) -> Vec<u8> {
@@ -31,7 +34,13 @@ fn annot(body: &str) -> Vec<u8> {
 /// T1 (brief S1-109, D1): the `an_` cases of the rows N1–N6 of both generators. `true`: gs draws
 /// nothing, silently, and the page has no `annotation_synth`; `false`: a neighbour gs draws or
 /// reports, the feature stays. Catches a shape made empty that gs draws and a measured shape left
-/// refusing.
+/// refusing. T3 of S1-145 (D4; measures `s1145_polyline`, `s1145_polyoc`): a `PolyLine` without
+/// `/AP`, `/Path` and `/IC` whose `/Vertices` is absent, null, a number or of an odd count is
+/// empty with the `ANNOT_NO_VERTICES` note (drawn, no refusal without the switch); with `[]` or
+/// one point, and a `Polygon` without `/Vertices`, empty and silent; with `/Path` or `/IC`
+/// synthesized as before; hidden by its `/OC` (§8.11.3.3) not drawn and no note, under the
+/// switch too. Catches a shape in the wrong row, `/Path` or `/IC` ignored, and the stop noted for
+/// a hidden annotation.
 #[test]
 fn own_view_is_empty_where_gs_draws_nothing() {
     let mut cases: Vec<(String, String, bool)> = Vec::new();
@@ -144,6 +153,39 @@ fn own_view_is_empty_where_gs_draws_nothing() {
         (
             "an_polyline_nogeo_b0",
             "/Subtype /PolyLine /Border [0 0 0]",
+            true,
+        ),
+        // T3 of S1-145: the shapes of `s1145_polyline` and two not measured.
+        (
+            "pl_vnull",
+            "/Subtype /PolyLine /Vertices null /C [1 0 0]",
+            true,
+        ),
+        ("pl_vnum", "/Subtype /PolyLine /Vertices 5 /C [1 0 0]", true),
+        (
+            "pl_vodd",
+            "/Subtype /PolyLine /Vertices [50 50 150 60 100] /C [1 0 0]",
+            true,
+        ),
+        (
+            "pl_vempty",
+            "/Subtype /PolyLine /Vertices [] /C [1 0 0]",
+            true,
+        ),
+        (
+            "pl_vone",
+            "/Subtype /PolyLine /Vertices [50 50] /C [1 0 0]",
+            true,
+        ),
+        ("pg_nov_c", "/Subtype /Polygon /C [1 0 0]", true),
+        (
+            "pl_path",
+            "/Subtype /PolyLine /Path [[50 50] [150 60] [100 150]] /Border [0 0 0]",
+            false,
+        ),
+        (
+            "pl_ic",
+            "/Subtype /PolyLine /IC [0 1 0] /Border [0 0 0]",
             false,
         ),
         ("an_ink_nogeo_plain", "/Subtype /Ink", true),
@@ -165,15 +207,61 @@ fn own_view_is_empty_where_gs_draws_nothing() {
             case(format!("an_{low}_{tag}"), format!("{base}{tail}"), empty);
         }
     }
-    // 2 of N1, 3 of N2, 35 by the tails, 9 named, 20 of N6.
-    assert_eq!(cases.len(), 69);
+    // 2 of N1, 3 of N2, 35 by the tails, 17 named, 20 of N6.
+    assert_eq!(cases.len(), 77);
+    // Empty means no repair, but these: the one drawn note of D4 of S1-145.
+    let noted = ["an_polyline_nogeo_b0", "pl_vnull", "pl_vnum", "pl_vodd"];
     let mut wrong = Vec::new();
     for (name, body, empty) in &cases {
         let (outcome, _) = run(&annot(body));
         let synth = outcome.features.contains(&Feature::AnnotationSynth);
-        if synth == *empty || (*empty && !outcome.repairs.is_empty()) {
+        let repairs = if noted.contains(&name.as_str()) {
+            outcome.repairs.len() == 1
+                && outcome.repairs.iter().all(|note| {
+                    note.code == "pdf.gs_repair"
+                        && note.text == ANNOT_NO_VERTICES
+                        && note.object == Some(ObjId::new(5, 0))
+                })
+                && outcome.drawn == [ANNOT_NO_VERTICES]
+                && !outcome.features.contains(&Feature::GsRepair)
+        } else {
+            outcome.repairs.is_empty()
+        };
+        if synth == *empty || (*empty && !repairs) {
             wrong.push(name.as_str());
         }
+    }
+    // `oc_pl_off` (`method/s1145_polyoc_gen.py`): the group off by `/D /OFF`, under the switch.
+    let hidden = Page::new(b"0.2 0 0 0 k 0 0 200 200 re f ", b"<< >>")
+        .size(200)
+        .page_extra(b" /Annots [5 0 R]")
+        .catalog_extra(b" /OCProperties << /OCGs [6 0 R] /D << /OFF [6 0 R] >> >>")
+        .obj(
+            5,
+            b"<< /Type /Annot /Subtype /PolyLine /C [1 0 0] /Rect [40 40 160 160] /F 4 /OC 6 0 R >>",
+        )
+        .obj(6, b"<< /Type /OCG /Name (Hidden) >>")
+        .bytes();
+    let doc =
+        Document::open_gs_reading_stop(Bytes::from(hidden), &Limits::default(), Repair::off())
+            .expect("the file opens");
+    let interpreter = Interpreter::new(&doc, Options::default())
+        .expect("interpreter")
+        .value;
+    let page = doc.page(1).expect("page 1").expect("page");
+    let outcome = interpreter
+        .run(&page, &mut Recorder::default())
+        .expect("a run");
+    if !outcome.repairs.is_empty()
+        || !outcome
+            .features
+            .is_disjoint(&[Feature::GsRepair, Feature::AnnotationSynth].into())
+        || outcome
+            .warnings
+            .iter()
+            .any(|note| note.code == "pdf.by_standard")
+    {
+        wrong.push("oc_pl_off");
     }
     assert!(wrong.is_empty(), "{wrong:?}");
 }
@@ -488,7 +576,8 @@ fn repairs_are_drawn_only_in_the_measured_shapes() {
             &[ABSENT],
             false,
         ),
-        // R5: another text of the shared exit.
+        // R5: another text of the shared exit; drawn clamped since S1-172 D4 (measure
+        // `s1172_main`, `ca_*`).
         (
             "/CA 2",
             page(
@@ -497,7 +586,7 @@ fn repairs_are_drawn_only_in_the_measured_shapes() {
                 b"<< /Type /ExtGState /CA 2 >>",
             ),
             &["/CA"],
-            false,
+            true,
         ),
     ];
     assert_eq!(cases.len(), 33);
@@ -524,6 +613,121 @@ fn repairs_are_drawn_only_in_the_measured_shapes() {
                 outcome.repairs, outcome.drawn
             ));
         }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A run of page 1 of `pdf` with the gs reading `gs`, with the stop variant `stop`.
+fn run_gs(pdf: &[u8], gs: bool, stop: bool) -> (Outcome, Recorder) {
+    let bytes = Bytes::from(pdf.to_vec());
+    let doc = if stop {
+        Document::open_gs_reading_stop(bytes, &Limits::default(), Repair::off())
+    } else {
+        Document::open(bytes, &Limits::default())
+    }
+    .expect("the file opens");
+    let mut interpreter = Interpreter::new(&doc, Options::default())
+        .expect("interpreter")
+        .value;
+    interpreter.set_gs_reading(gs);
+    let page = doc.page(1).expect("page 1").expect("page");
+    let mut sink = Recorder::default();
+    let outcome = interpreter.run(&page, &mut sink).expect("a run");
+    (outcome, sink)
+}
+
+/// T10 (brief S1-165, D9; measure `s1165_main`, `xs_img`, `xs_ps`): an XObject of an unknown
+/// `/Subtype` without `/BBox`. With `/Width` and `/Height` it is drawn as an image under the gs
+/// reading with a note that stops with the stop variant, and refuses as before without the gs
+/// reading; with none of `/Width`, `/Height`, `/BBox` it is skipped with a drawn note naming the
+/// subtype, in both readings; with `/Width` only it refuses as before. Catches (a) drawn without
+/// the gs reading, (b) left refusing, partial keys swept in.
+#[test]
+fn unknown_subtype_xobjects_as_gs() {
+    const UNKNOWN: &str = "XObject of unknown /Subtype: skipped";
+    const AS_IMAGE: &str =
+        "XObject of unknown /Subtype with /Width and /Height: drawn as an image, as gs does";
+    const PS: &str =
+        "XObject of /Subtype /PS without /BBox, /Width and /Height: not drawn, as gs does";
+    let content = [b"q 50 0 0 50 20 20 cm /X Do Q ".as_slice(), BLUE].concat();
+    let xobject = |dict: &str| {
+        let data: &[u8] = b"\x00\x80\xff\x40";
+        page(&content, XOBJECT, &stream(dict.as_bytes(), data))
+    };
+    let images = |sink: &Recorder| {
+        sink.events
+            .iter()
+            .filter(|event| matches!(event, Event::Paint { kind: "image", .. }))
+            .count()
+    };
+    let noted = |outcome: &Outcome, text: &str, drawn: bool| {
+        outcome
+            .repairs
+            .iter()
+            .any(|note| note.text.contains(text) && outcome.drawn.contains(&note.text) == drawn)
+    };
+    let refusing = |outcome: &Outcome| outcome.features.contains(&Feature::GsRepair);
+    let mut wrong = Vec::new();
+    let foo = xobject(&format!("/Type /XObject /Subtype /Foo {IMAGE}"));
+    let (outcome, sink) = run_gs(&foo, true, false);
+    if images(&sink) != 1 || !noted(&outcome, AS_IMAGE, true) || refusing(&outcome) {
+        wrong.push(format!("/Foo, gs reading: {:?}", outcome.repairs));
+    }
+    let (outcome, _) = run_gs(&foo, true, true);
+    if !outcome
+        .repairs
+        .iter()
+        .any(|note| note.text == format!("{AS_IMAGE}{GS_STOP}"))
+    {
+        wrong.push(format!("/Foo, stop: {:?}", outcome.repairs));
+    }
+    let (outcome, sink) = run_gs(&foo, false, false);
+    if images(&sink) != 0 || !noted(&outcome, UNKNOWN, false) || !refusing(&outcome) {
+        wrong.push(format!("/Foo, no gs reading: {:?}", outcome.repairs));
+    }
+    let ps = page(
+        &content,
+        XOBJECT,
+        &stream(b"/Type /XObject /Subtype /PS", b"0 0 0 1 k 0 0 1 1 re f"),
+    );
+    for gs in [true, false] {
+        let (outcome, sink) = run_gs(&ps, gs, false);
+        if images(&sink) != 0 || !noted(&outcome, PS, true) || refusing(&outcome) {
+            wrong.push(format!("/PS, gs reading {gs}: {:?}", outcome.repairs));
+        }
+    }
+    let width = xobject("/Type /XObject /Subtype /Foo /Width 2 /BitsPerComponent 8");
+    let (outcome, sink) = run_gs(&width, true, false);
+    if images(&sink) != 0 || !noted(&outcome, UNKNOWN, false) || !refusing(&outcome) {
+        wrong.push(format!("/Width only: {:?}", outcome.repairs));
+    }
+    // In a text object the stop variant cuts there: no image, nothing after it (diff review P1
+    // of S1-165, DR4, DR9).
+    let in_text = page(
+        &[b"BT /X Do ET ".as_slice(), BLUE].concat(),
+        XOBJECT,
+        &stream(
+            format!("/Type /XObject /Subtype /Foo {IMAGE}").as_bytes(),
+            b"\x00\x80\xff\x40",
+        ),
+    );
+    let (outcome, sink) = run_gs(&in_text, true, true);
+    let paints = sink
+        .events
+        .iter()
+        .filter(|event| matches!(event, Event::Paint { .. }))
+        .count();
+    if paints != 0 {
+        wrong.push(format!(
+            "/Foo in a text object, stop: {:?}",
+            outcome.repairs
+        ));
+    }
+    // A `/Subtype` that is not a name is not measured: the repair of `main` (DR5, DR9).
+    let number = xobject(&format!("/Type /XObject /Subtype 5 {IMAGE}"));
+    let (outcome, sink) = run_gs(&number, true, false);
+    if images(&sink) != 0 || !noted(&outcome, UNKNOWN, false) || !refusing(&outcome) {
+        wrong.push(format!("/Subtype 5: {:?}", outcome.repairs));
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
@@ -591,7 +795,9 @@ fn shown(pdf: &[u8]) -> (Outcome, Vec<Arc<Font>>) {
 /// six filters gs cannot decode (measure `s1109_font`) is loaded as its twin without a program,
 /// with one drawn `pdf.gs_repair` note for the two `Tf`. A filter after a known one and another
 /// unknown name keep the font embedded, without the note. Catches the predicate applied to a
-/// filter that is not the first or not measured, and the note repeated per `Tf`.
+/// filter that is not the first or not measured, and the note repeated per `Tf`. T1 of S1-155
+/// (D2): a `/Type0` font whose CIDFont program has the filter is read as its twin without
+/// `/FontFile2`; catches `type0` not taking the filter.
 #[test]
 fn font_program_with_an_undrawn_filter_is_read_as_not_embedded() {
     const NOTE: &str = "font program with filter /XXXDecode: read as not embedded, as gs does";
@@ -688,37 +894,54 @@ fn font_program_with_an_undrawn_filter_is_read_as_not_embedded() {
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
-    // A `/Type0` font whose descendant has the same stream stays embedded.
-    let type0 = Page::new(
-        b"BT /F 24 Tf 10 40 Td <00410042> Tj ET",
-        b"<< /Font << /F 5 0 R >> >>",
-    )
-    .size(200)
-    .obj(
-        5,
-        b"<< /Type /Font /Subtype /Type0 /BaseFont /Unknown /Encoding /Identity-H \
-          /DescendantFonts [8 0 R] >>",
-    )
-    .obj(
-        6,
-        b"<< /Type /FontDescriptor /FontName /Unknown /Flags 4 /FontFile2 7 0 R >>",
-    )
-    .obj(
-        7,
-        &stream(
-            b"/Filter /XXXDecode /Length1 380",
-            &b"not a font program ".repeat(20),
-        ),
-    )
-    .obj(
-        8,
-        b"<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Unknown /FontDescriptor 6 0 R \
-          /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> >>",
-    )
-    .bytes();
-    let (outcome, fonts) = shown(&type0);
-    assert!(fonts.first().expect("a text show").embedded);
-    assert!(outcome.drawn.is_empty(), "{:?}", outcome.drawn);
+    // D2 of S1-155 (measures `s1155`, `s1155_cidf`): a `/Type0` font whose descendant has the
+    // same stream is read as its twin without `/FontFile2`.
+    let type0 = |program: bool| {
+        let file = if program { " /FontFile2 7 0 R" } else { "" };
+        Page::new(
+            b"BT /F 24 Tf 10 40 Td <00410042> Tj ET",
+            b"<< /Font << /F 5 0 R >> >>",
+        )
+        .size(200)
+        .obj(
+            5,
+            b"<< /Type /Font /Subtype /Type0 /BaseFont /Unknown /Encoding /Identity-H \
+              /DescendantFonts [8 0 R] >>",
+        )
+        .obj(
+            6,
+            format!("<< /Type /FontDescriptor /FontName /Unknown /Flags 4{file} >>").as_bytes(),
+        )
+        .obj(
+            7,
+            &stream(
+                b"/Filter /XXXDecode /Length1 380",
+                &b"not a font program ".repeat(20),
+            ),
+        )
+        .obj(
+            8,
+            b"<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Unknown /FontDescriptor 6 0 R \
+              /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> >>",
+        )
+        .bytes()
+    };
+    let (outcome, fonts) = shown(&type0(true));
+    let (twin, twin_fonts) = shown(&type0(false));
+    let first = fonts.first().expect("a text show");
+    let twin_first = twin_fonts.first().expect("a text show");
+    assert!(!first.embedded);
+    assert!(twin_first.substitute.is_some());
+    assert_eq!(first.substitute, twin_first.substitute);
+    assert_eq!(outcome.drawn, [NOTE]);
+    assert_eq!(
+        outcome.repairs.len(),
+        twin.repairs.len() + 1,
+        "{:?}",
+        outcome.repairs
+    );
+    assert_eq!(outcome.warnings, twin.warnings);
+    assert_eq!(outcome.features, twin.features);
 }
 
 /// The operators of a page run: the name and the stream of the span, in order.
@@ -775,4 +998,197 @@ fn link_border_is_run_only_with_viewer_appearances() {
     let names: Vec<&[u8]> = border.iter().map(Vec::as_slice).collect();
     assert_eq!(names, [&b"q"[..], b"G", b"w", b"d", b"re", b"S", b"Q"]);
     assert_eq!(all, content + 7, "the page content runs the same");
+}
+
+/// T3 of brief S1-171 P1 (D1): a print `Square /C` without `/AP` keeps `annotation_synth` and
+/// runs no operator of it with the viewer appearances off, as every consumer that checks,
+/// converts or edits runs it; on, its own appearance runs in their place. Catches the builder
+/// called with the switch off.
+#[test]
+fn own_appearance_is_run_only_with_viewer_appearances() {
+    let pdf = annot("/Subtype /Square /C [1 0 0] /BS << /W 4 >>");
+    let doc = open(&pdf);
+    let page = doc.page(1).expect("page 1").expect("the page reads");
+    let square = StreamRef::Object(ObjId::new(5, 0));
+    let run = |on: bool| {
+        let mut interpreter = Interpreter::new(&doc, Options::default())
+            .expect("an interpreter")
+            .value;
+        interpreter.set_viewer_appearances(on);
+        let mut sink = Operators::default();
+        let outcome = interpreter.run(&page, &mut sink).expect("a run");
+        let own = sink
+            .0
+            .iter()
+            .filter(|(_, stream)| *stream == square)
+            .count();
+        (outcome.features.contains(&Feature::AnnotationSynth), own)
+    };
+    assert_eq!(run(false), (true, 0), "off");
+    let (synth, own) = run(true);
+    assert!(!synth && own > 0, "on: {synth}, {own} operators");
+}
+
+/// T4 of brief S1-171 P1 (D5; measure `s1171_twins`, `ns_none`): a print annotation with an
+/// appearance stream and no `/Subtype`, in a document with the gs reading, runs no operator of
+/// the entry or of its appearance and gives exactly one note at its object, `pdf.gs_reading` with
+/// the D5 text. Catches the run writing `WIDGET_NO_FIELD` for it.
+#[test]
+fn annotation_without_a_subtype_is_skipped_with_its_note() {
+    let pdf = Page::new(b"0.2 0 0 0 k 0 0 200 200 re f", b"<< >>")
+        .size(200)
+        .page_extra(b" /Annots [5 0 R]")
+        .obj(
+            5,
+            b"<< /Type /Annot /AP << /N 6 0 R >> /Rect [40 40 160 160] /F 4 >>",
+        )
+        .obj(6, &form(b"0 1 0 0 k 0 0 100 100 re f", None, b""))
+        .bytes();
+    let doc = Document::open_gs_reading(Bytes::from(pdf), &Limits::default(), Repair::off())
+        .expect("the file opens");
+    let page = doc.page(1).expect("page 1").expect("the page reads");
+    let mut interpreter = Interpreter::new(&doc, Options::default())
+        .expect("an interpreter")
+        .value;
+    interpreter.set_gs_reading(true);
+    interpreter.set_viewer_appearances(true);
+    let mut sink = Operators::default();
+    let outcome = interpreter.run(&page, &mut sink).expect("a run");
+    let (entry, form) = (ObjId::new(5, 0), ObjId::new(6, 0));
+    assert!(
+        sink.0.iter().all(
+            |(_, stream)| ![StreamRef::Object(entry), StreamRef::Object(form)].contains(stream)
+        ),
+        "an operator of the entry ran"
+    );
+    let notes: Vec<(&str, &str)> = outcome
+        .warnings
+        .iter()
+        .chain(&outcome.repairs)
+        .filter(|note| note.object == Some(entry))
+        .map(|note| (note.code, note.text.as_str()))
+        .collect();
+    assert_eq!(notes, [("pdf.gs_reading", ifpdf_model::ANNOT_NO_SUBTYPE)]);
+}
+
+/// T2 (brief S1-156 P1, D3, D4; measures `s1156_bs`, `s1156_b0`): print `Link` pages without
+/// `/AP`, `/BS 5` and `/BS 5 /Border [0 0 0]` (D4) and `/BS null` (D3), run with
+/// `set_viewer_appearances(true)` on the document opened plainly and with
+/// `open_gs_reading_stop`. D4: no operator of the annotation, no `annotation_synth`, the one
+/// `pdf.gs_repair` note with `ANNOT_LINK_NO_STYLE` at the annotation, drawn when opened plainly,
+/// refused with `GS_STOP` under the switch. D3: the seven operators of the border and one
+/// `pdf.by_standard` note naming `/BS`, never refused. Catches the stop wired as
+/// `annotation_synth` or drawn, the stop ending lost, the width-0 test taken before the builder
+/// (the second page draws nothing either way: only its note shows it), and the D3 page refused.
+/// S1-162 P1 (diff review DR1, DR2): `c_2` (`/C [1 0]`, D5 (b)) and `c_2_ap_m` (the same with
+/// `/AP` referring to an undefined object, null by ISO 32000-2 §7.3.10; plainly opened only: the
+/// switch refuses that `/AP` with the list) as the D4 rows, one note; `b_short` (`/Border [0 0]`,
+/// D5 (c)): no operator, the one `pdf.gs_repair` note `ANNOT_LINK_BORDER_SHORT`, drawn, never
+/// refused. Catches the model's `/C` repair kept beside the builder, the `Noted` arm not marking
+/// the note drawn.
+#[test]
+fn link_style_stops_or_reads_null_as_absent() {
+    #[derive(PartialEq)]
+    enum Kind {
+        Stop,
+        Null,
+        Short,
+    }
+    let link = ObjId::new(5, 0);
+    let mut wrong = Vec::new();
+    let both = &[false, true][..];
+    for (case, body, kind, readings) in [
+        ("bs_num", "/Subtype /Link /BS 5", Kind::Stop, both),
+        (
+            "b0_bs_num",
+            "/Subtype /Link /BS 5 /Border [0 0 0]",
+            Kind::Stop,
+            both,
+        ),
+        ("bs_null", "/Subtype /Link /BS null", Kind::Null, both),
+        ("c_2", "/Subtype /Link /C [1 0]", Kind::Stop, both),
+        (
+            "c_2_ap_m",
+            "/Subtype /Link /C [1 0] /AP 99 0 R",
+            Kind::Stop,
+            &[false][..],
+        ),
+        ("b_short", "/Subtype /Link /Border [0 0]", Kind::Short, both),
+    ] {
+        for &gs_stop in readings {
+            let pdf = annot(body);
+            let doc = if gs_stop {
+                Document::open_gs_reading_stop(Bytes::from(pdf), &Limits::default(), Repair::off())
+                    .expect("the file opens")
+            } else {
+                open(&pdf)
+            };
+            let page = doc.page(1).expect("page 1").expect("the page reads");
+            let mut interpreter = Interpreter::new(&doc, Options::default())
+                .expect("an interpreter")
+                .value;
+            interpreter.set_viewer_appearances(true);
+            let mut sink = Operators::default();
+            let outcome = interpreter.run(&page, &mut sink).expect("a run");
+            let border: Vec<&[u8]> = sink
+                .0
+                .iter()
+                .filter(|(_, stream)| *stream == StreamRef::Object(link))
+                .map(|(name, _)| name.as_slice())
+                .collect();
+            let synth = outcome.features.contains(&Feature::AnnotationSynth);
+            let right = if kind == Kind::Short {
+                let text = ANNOT_LINK_BORDER_SHORT.to_string();
+                border.is_empty()
+                    && !synth
+                    && outcome.repairs.len() == 1
+                    && outcome.repairs.iter().all(|note| {
+                        note.code == "pdf.gs_repair"
+                            && note.text == text
+                            && note.object == Some(link)
+                    })
+                    && outcome.drawn == [text]
+                    && outcome.refused.is_empty()
+            } else if kind == Kind::Stop {
+                let text = if gs_stop {
+                    format!("{ANNOT_LINK_NO_STYLE}{GS_STOP}")
+                } else {
+                    ANNOT_LINK_NO_STYLE.to_string()
+                };
+                let (drawn, refused) = if gs_stop {
+                    (Vec::new(), vec![text.clone()])
+                } else {
+                    (vec![text.clone()], Vec::new())
+                };
+                border.is_empty()
+                    && !synth
+                    && outcome.repairs.len() == 1
+                    && outcome.repairs.iter().all(|note| {
+                        note.code == "pdf.gs_repair"
+                            && note.text == text
+                            && note.object == Some(link)
+                    })
+                    && outcome.drawn == drawn
+                    && outcome.refused == refused
+            } else {
+                let noted: Vec<_> = outcome
+                    .warnings
+                    .iter()
+                    .filter(|note| note.code == "pdf.by_standard" && note.object == Some(link))
+                    .collect();
+                border == [&b"q"[..], b"G", b"w", b"d", b"re", b"S", b"Q"]
+                    && !synth
+                    && noted.len() == 1
+                    && noted
+                        .iter()
+                        .all(|note| note.text.starts_with("/BS is null"))
+                    && outcome.repairs.is_empty()
+                    && outcome.refused.is_empty()
+            };
+            if !right {
+                wrong.push(format!("{case} stop={gs_stop}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
 }

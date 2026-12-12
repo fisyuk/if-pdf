@@ -208,6 +208,186 @@ pub(crate) fn exponent_syntax(word: &[u8]) -> bool {
     number_syntax(mantissa) && !digits.is_empty() && digits.iter().all(u8::is_ascii_digit)
 }
 
+/// The number gs 10.08 reads a content word of [`gs_word`] as.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum GsNumber {
+    /// An integer: the word has no point and no `e` or `E`, and the value is within `i64`.
+    Int(i64),
+    /// A real. Which of the two gs makes of a word is not measured (the drawing does not tell).
+    Real(f64),
+}
+
+/// How gs 10.08 reads a content word that starts like a number and is not one ([`gs_word`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GsWord {
+    /// The number the word is read as.
+    pub number: GsNumber,
+    /// The length of the number prefix; for row (a) the word read after the number starts there,
+    /// for every other row it is the length of the word (nothing after the number).
+    pub rest: usize,
+    /// gs reads the word silently, also under `-dPDFSTOPONERROR` (rows (b), (c), `++` and `+-` of
+    /// (f)); else it stops on it there.
+    pub silent: bool,
+}
+
+/// Words gs reads after a number prefix that no content operator run dispatches: such a word stays
+/// refused (not measured).
+const NOT_AN_OPERATOR: [&[u8]; 8] = [
+    b"true", b"false", b"null", b"BI", b"ID", b"EI", b"BX", b"EX",
+];
+
+/// Brief S1-160, D1 (measures `s1160_main`, `s1160_more`, `s1160_words`, `s1160_place`): how gs
+/// 10.08 reads a content word (a maximal run of regular characters, §7.2.3) that is neither a
+/// number (§7.3.3) nor a word in exponent form, `None` when it is none of these rows:
+///
+/// - (a) the number prefix P (an optional sign, digits with at most one point and at least one
+///   digit, then optionally `e` or `E`, an optional sign and digits), then a rest that starts with
+///   a letter or `#` and is no word of [`NOT_AN_OPERATOR`]: P, then the rest as a word (stops);
+/// - (b) `.`, `+`, `-`, `+.`, `-.`: 0 (silent);
+/// - (c) a mantissa with an optional sign, then `e` or `E`, an optional sign and nothing more: 0
+///   (silent);
+/// - (d) P without exponent, then `+` or `-`, then only signs and digits: P (stops);
+/// - (e) digits or none, a point, digits, a point, digits: 0 (stops);
+/// - (f) two signs, then digits: `++` the digits, `+-` and `-+` minus them (silent for `++`,
+///   `+-`), `--` 0 (stops).
+///
+/// The value of P is that of a word in exponent form in content (0 beyond the 32-bit float range,
+/// brief S1-153, D7), 0 when its exponent has no digit; without exponent that of the number P.
+pub fn gs_word(word: &[u8]) -> Option<GsWord> {
+    if number_syntax(word) || exponent_syntax(word) {
+        return None;
+    }
+    let whole = word.len();
+    let read = |number: GsNumber, rest: usize, silent: bool| {
+        Some(GsWord {
+            number,
+            rest,
+            silent,
+        })
+    };
+    // (b)
+    match word {
+        b"+" | b"-" => return read(GsNumber::Int(0), whole, true),
+        b"." | b"+." | b"-." => return read(GsNumber::Real(0.0), whole, true),
+        _ => {}
+    }
+    // (f)
+    if let [first @ (b'+' | b'-'), second @ (b'+' | b'-'), digits @ ..] = word
+        && !digits.is_empty()
+        && digits.iter().all(u8::is_ascii_digit)
+    {
+        let value = plain(digits)?;
+        let negative = match value {
+            GsNumber::Int(value) => GsNumber::Int(-value),
+            GsNumber::Real(value) => GsNumber::Real(-value),
+        };
+        return match (first, second) {
+            (b'+', b'+') => read(value, whole, true),
+            (b'+', _) => read(negative, whole, true),
+            (_, b'+') => read(negative, whole, false),
+            _ => read(GsNumber::Int(0), whole, false),
+        };
+    }
+    // (e)
+    if two_points(word) {
+        return read(GsNumber::Real(0.0), whole, false);
+    }
+    let (mantissa, exponent, digits) = prefix(word)?;
+    let p = word.get(..mantissa + exponent).unwrap_or_default();
+    let rest = word.get(mantissa + exponent..).unwrap_or_default();
+    let value = if exponent == 0 {
+        plain(p)?
+    } else if digits == 0 {
+        GsNumber::Real(0.0)
+    } else {
+        let value = std::str::from_utf8(p).ok()?.parse::<f64>().ok()?;
+        GsNumber::Real(if (value as f32).is_infinite() {
+            0.0
+        } else {
+            value
+        })
+    };
+    match rest.first() {
+        // (c)
+        None if exponent > 0 && digits == 0 => read(GsNumber::Real(0.0), whole, true),
+        // (a)
+        Some(byte) if byte.is_ascii_alphabetic() || *byte == b'#' => {
+            if NOT_AN_OPERATOR.contains(&rest) {
+                return None;
+            }
+            read(value, p.len(), false)
+        }
+        // (d)
+        Some(b'+' | b'-')
+            if exponent == 0
+                && rest
+                    .iter()
+                    .all(|byte| byte.is_ascii_digit() || matches!(byte, b'+' | b'-')) =>
+        {
+            read(value, whole, false)
+        }
+        _ => None,
+    }
+}
+
+/// The number of a token of §7.3.3 (an optional sign, digits, at most one point): an integer
+/// within `i64`, else the real of its decimal value; `None` when that is infinite.
+fn plain(lexeme: &[u8]) -> Option<GsNumber> {
+    if !lexeme.contains(&b'.')
+        && let Ok(value) = integer(lexeme)
+    {
+        return Some(GsNumber::Int(value));
+    }
+    real(lexeme).ok().map(GsNumber::Real)
+}
+
+/// Row (e) of [`gs_word`]: digits or none, a point, digits, a point, digits.
+fn two_points(word: &[u8]) -> bool {
+    let mut parts = word.split(|byte| *byte == b'.');
+    let (Some(head), Some(middle), Some(tail), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return false;
+    };
+    let digits = |part: &[u8]| part.iter().all(u8::is_ascii_digit);
+    digits(head) && !middle.is_empty() && digits(middle) && !tail.is_empty() && digits(tail)
+}
+
+/// The number prefix P of [`gs_word`]: the length of the sign and the mantissa, of the exponent
+/// part (`e` or `E` with its sign and digits, 0 without one) and of the exponent digits; `None`
+/// without a mantissa digit.
+fn prefix(word: &[u8]) -> Option<(usize, usize, usize)> {
+    let mut at = usize::from(matches!(word.first(), Some(b'+' | b'-')));
+    let mut count = 0;
+    let mut point = false;
+    while let Some(byte) = word.get(at) {
+        match byte {
+            b'0'..=b'9' => count += 1,
+            b'.' if !point => point = true,
+            _ => break,
+        }
+        at += 1;
+    }
+    if count == 0 {
+        return None;
+    }
+    let mantissa = at;
+    if !matches!(word.get(at), Some(b'e' | b'E')) {
+        return Some((mantissa, 0, 0));
+    }
+    at += 1;
+    if matches!(word.get(at), Some(b'+' | b'-')) {
+        at += 1;
+    }
+    let digits = word
+        .get(at..)
+        .unwrap_or_default()
+        .iter()
+        .take_while(|byte| byte.is_ascii_digit())
+        .count();
+    Some((mantissa, at + digits - mantissa, digits))
+}
+
 /// The length of a literal string with parentheses; `\` escapes the next byte (§7.3.4.2).
 fn literal_length(rest: &[u8], start: usize) -> Result<usize, Error> {
     let mut depth = 0usize;
@@ -240,8 +420,9 @@ fn hex_length(rest: &[u8], start: usize) -> Result<usize, Error> {
         .ok_or_else(|| malformed("unclosed hexadecimal string").offset(start))
 }
 
-/// The integer of a number token without a point. Greater than `i64` is an error: Ghostscript calls
-/// this an error (`integer overflowed`), not a limit.
+/// The integer of a number token without a point. Greater than `i64` is an error; a content operand
+/// read by [`crate::Object::operand_gs`] reads such a token as a real instead ([`INTEGER_AS_REAL`],
+/// brief S1-160, D2).
 pub fn integer(lexeme: &[u8]) -> Result<i64, Error> {
     std::str::from_utf8(lexeme)
         .ok()
@@ -415,6 +596,66 @@ pub const HEX_CLOSED_BY_DICT_CLOSE: &str =
 /// item at a key position that is not a name, counted after the items dropped. Ghostscript drops
 /// such a dictionary and reads on after its `>>`.
 pub const DICT_UNPAIRED: &str = "dictionary whose items do not pair";
+
+/// The warning `pdf.gs_repair` of a content operand read with the gs reading (brief S1-149,
+/// D2 (a); measures `s1149_more`, `t_dash`, `t_tj`; `s1149_a`, `s_*`): a `]` closed a dictionary
+/// as an array of the items read since its `<<`, as gs does. Once per operand, at the first such
+/// `]`.
+pub const DICT_CLOSED_BY_ARRAY_CLOSE: &str =
+    "dictionary closed by ]: read as an array of its items, as gs does";
+
+/// The warning `pdf.gs_repair` of an inline image dictionary read with the gs reading (brief
+/// S1-149, D2 (c); measure `s1149_a`, `s_bi`): a `]` at the dictionary's own level is no item and
+/// the reading goes on. Once per dictionary, at the first such `]`.
+pub const STRAY_ARRAY_CLOSE: &str =
+    "closing delimiter ] in an inline image dictionary without an opening one: ignored, as gs does";
+
+/// The warning `pdf.gs_repair` of a content operand read by [`crate::Object::operand_gs`] (brief
+/// S1-160, D2; measures `s1160_main`, `l_*`, `s1160_words`, `w_17`): an integer token beyond 64 bits
+/// at the operand's own level is the real of its decimal value, as gs reads it (§7.3.3: "a signed
+/// decimal integer"; the range is an implementation limit, Annex C). Once per operand.
+pub const INTEGER_AS_REAL: &str = "integer out of i64 range: read as a real, as gs does";
+
+/// The length from which gs 10.08 drops the first characters of a content number token, by
+/// blocks of this length (brief S1-165, D2; measures `s1165_main`, `kq_*`, `ki_*`, `pl_*`;
+/// `s1165_more`, `pl_r2`, `pl_i357r5`, `pl_i512`, `pl_i600`).
+pub const LONG_NUMBER_LEN: usize = 256;
+
+/// The end of the warning `pdf.gs_limit` of a content operand (brief S1-165, D2 (a)): a valid
+/// number token of [`LONG_NUMBER_LEN`] characters or more whose value is finite keeps that value
+/// (§7.3.3), where gs reads what follows its first 256 characters. The warning starts with
+/// `number token of N characters: `; once per operand.
+pub const LONG_NUMBER: &str = "Ghostscript reads only what follows its first 256 characters; the \
+                               value is taken by the standard";
+
+/// The middle of the warning `pdf.gs_repair` of a content operand read by
+/// [`crate::Object::operand_gs`] (brief S1-165, D2 (b)): an unsigned integer token of N
+/// characters beyond the `f64` range, at the operand's own level, is read as gs reads it: its
+/// first 256·(N div 256) characters dropped, the rest read as an integer token. The warning is
+/// `number token of N characters beyond the f64 range: the first M characters dropped`, then
+/// `, the rest read as V, as gs does` or [`NUMBER_DROPPED`].
+pub const BEYOND_F64: &str = "characters beyond the f64 range: the first ";
+
+/// The end of the warning of [`BEYOND_F64`] when nothing is left after the dropped characters:
+/// the operand is null and the run pushes no operand.
+pub const NUMBER_DROPPED: &str = " characters dropped: no operand, as gs does";
+
+/// The end of the warning `pdf.gs_repair` of a content operand read by
+/// [`crate::Object::operand_gs`] (brief S1-160, D3; measures `s1160_main`, `s1160_more`, `r_*`): a
+/// reference `N G R` with N or G an unsigned integer above 4294967299, bare or an item of an
+/// array operand, is null; the run drops the operand with the operands before it. The warning
+/// starts with `reference N G R `; once per operand, at the first such reference.
+pub const REFERENCE_BEYOND: &str =
+    "beyond 4294967299 in content: the operand dropped with the operands before it, as gs does";
+
+/// The warning `pdf.gs_repair` of a content operand read with the gs reading (brief S1-127, D1): a
+/// hexadecimal string with an invalid character inside an array or a dictionary is no item and the
+/// reading goes on after its bad pair. Once per operand.
+pub const HEX_ITEM: &str = "hexadecimal string with an invalid character inside an array or a \
+                            dictionary: no item, read on after its bad pair, as gs does";
+
+/// The error of a value that reaches the end of the lexer slice inside an array or a dictionary.
+pub const UNCLOSED: &str = "unclosed array or dictionary";
 
 /// The warning `pdf.gs_repair` of a content operand read with the gs reading (brief S1-137, D1)
 /// that holds a dictionary of [`DICT_UNPAIRED`] inside an array or a dictionary: that dictionary

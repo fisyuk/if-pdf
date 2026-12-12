@@ -1,12 +1,15 @@
 //! T3 of S1-121 (D5): the content kinds gs 10.08 stops on under `-dPDFSTOPONERROR` refuse in a
 //! document opened with the stop variant of the gs reading, by the rows of measures `s1121_stop`
 //! and `s1121_stop2` (`docs/tasks/S1-121/measurements.md`); the same document opened with the gs
-//! reading draws them. No render: the refusal is decided in the interpreter's outcome.
+//! reading draws them. No render: the refusal is decided in the interpreter's outcome. T1 of
+//! S1-139 (D1): where gs ends the page content instead.
 mod common;
 
 use common::*;
-use ifpdf_content::{Feature, Interpreter, Options, Outcome, PageWork};
-use ifpdf_model::{Bytes, Document, GS_STOP, Limits, Purpose, Repair};
+use ifpdf_content::{
+    Clip, ColorSpace, Feature, Interpreter, Options, Outcome, PageWork, PaintKind,
+};
+use ifpdf_model::{Bytes, Document, GS_CUT, GS_STOP, Limits, Purpose, Repair};
 
 /// The page `/XObject` entries that hold `/N0`, a form painting a square (object 9).
 const HOLDS: &[u8] = b"/N0 9 0 R";
@@ -91,6 +94,43 @@ fn place(kind: &str, content: &[u8], own: &[u8], xobjects: &[u8], extra: &[u8]) 
 
 /// The outcome of page 1 with the gs reading, under its stop variant if `stop`.
 fn outcome(pdf: &[u8], stop: bool) -> Outcome {
+    fills(pdf, stop, true).0
+}
+
+/// The outcome of page 1 of a document opened with the gs reading (under its stop variant if
+/// `stop`), the interpreter's gs reading `gs`, and the fill colour of each paint.
+fn fills(pdf: &[u8], stop: bool, gs: bool) -> (Outcome, Vec<Vec<f64>>) {
+    fills_with(pdf, stop, gs, Repair::off())
+}
+
+/// [`fills`] with the repair kinds `repair`.
+fn fills_with(pdf: &[u8], stop: bool, gs: bool, repair: Repair) -> (Outcome, Vec<Vec<f64>>) {
+    let bytes = Bytes::from(pdf.to_vec());
+    let doc = if stop {
+        Document::open_gs_reading_stop(bytes, &Limits::default(), repair)
+    } else {
+        Document::open_gs_reading(bytes, &Limits::default(), repair)
+    }
+    .expect("the file opens");
+    let mut interpreter = Interpreter::new(&doc, Options::default())
+        .expect("interpreter")
+        .value;
+    interpreter.set_gs_reading(gs);
+    let page = doc.page(1).expect("page 1").expect("page");
+    let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let mut recorder = Recorder::default();
+    let into = seen.clone();
+    recorder.check = Some(Box::new(move |paint| {
+        into.borrow_mut().push(paint.state.fill.components.to_vec());
+    }));
+    let outcome = interpreter.run(&page, &mut recorder).expect("a run");
+    drop(recorder);
+    let fills = seen.borrow().clone();
+    (outcome, fills)
+}
+
+/// The run of page 1 with the gs reading, under its stop variant if `stop`, with `options`.
+fn run_page(pdf: &[u8], stop: bool, options: Options) -> (Outcome, Recorder) {
     let bytes = Bytes::from(pdf.to_vec());
     let doc = if stop {
         Document::open_gs_reading_stop(bytes, &Limits::default(), Repair::off())
@@ -98,36 +138,48 @@ fn outcome(pdf: &[u8], stop: bool) -> Outcome {
         Document::open_gs_reading(bytes, &Limits::default(), Repair::off())
     }
     .expect("the file opens");
-    let mut interpreter = Interpreter::new(&doc, Options::default())
-        .expect("interpreter")
-        .value;
+    let mut interpreter = Interpreter::new(&doc, options).expect("interpreter").value;
     interpreter.set_gs_reading(true);
     let page = doc.page(1).expect("page 1").expect("page");
-    interpreter
-        .run(&page, &mut Recorder::default())
-        .expect("a run")
+    let mut sink = Recorder::default();
+    let outcome = interpreter.run(&page, &mut sink).expect("a run");
+    (outcome, sink)
 }
 
-/// Whether the page refuses for a `pdf.gs_repair` note that contains `text` and ends with the stop
-/// tail (`true`), or draws it as a drawn note with no refusing one (`false`).
-fn stops(pdf: &[u8], stop: bool, text: &str) -> Option<bool> {
-    class(&outcome(pdf, stop), text)
+/// What the page does with a kind gs stops on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Gs {
+    /// A drawn note, no refusing one, no cut.
+    Draws,
+    /// The page refuses for a note that ends with the stop tail.
+    Stops,
+    /// A drawn note that ends with the cut tail, [`Outcome::cut`] set, no refusing note.
+    Cuts,
+}
+
+/// The class of the `pdf.gs_repair` note that contains `text` on the page (`None`: none fits).
+fn stops(pdf: &[u8], stop: bool, text: &str) -> Option<Gs> {
+    stops_on(&outcome(pdf, stop), text)
 }
 
 /// [`stops`] on an outcome.
-fn class(outcome: &Outcome, text: &str) -> Option<bool> {
+fn stops_on(outcome: &Outcome, text: &str) -> Option<Gs> {
     let refused = outcome.features.contains(&Feature::GsRepair);
-    let noted = |stopped: bool| {
+    let noted = |tail: Option<&str>, drawn: bool| {
         outcome.repairs.iter().any(|note| {
             note.code == "pdf.gs_repair"
                 && note.text.contains(text)
-                && note.text.ends_with(GS_STOP) == stopped
-                && outcome.drawn.contains(&note.text) != stopped
+                && match tail {
+                    Some(tail) => note.text.ends_with(tail),
+                    None => !note.text.ends_with(GS_STOP) && !note.text.ends_with(GS_CUT),
+                }
+                && outcome.drawn.contains(&note.text) == drawn
         })
     };
-    match (refused, noted(true), noted(false)) {
-        (true, true, _) => Some(true),
-        (false, false, true) => Some(false),
+    match (refused, outcome.cut.is_some()) {
+        (true, _) if noted(Some(GS_STOP), false) => Some(Gs::Stops),
+        (false, true) if noted(Some(GS_CUT), true) => Some(Gs::Cuts),
+        (false, _) if noted(None, true) => Some(Gs::Draws),
         _ => None,
     }
 }
@@ -138,9 +190,10 @@ const STROKE: &[u8] = b" 0 0 0 1 K 6 w 20 50 m 80 50 l S";
 /// (brief S1-127, D1).
 const HEX_ITEM: &str = "inside an array or a dictionary: no item";
 
-/// T3. Each row: the input, the text of its note, whether gs stops on it (`s1121_stop`,
-/// `s1121_stop2`); without the switch every row is drawn. Catches the flag not read from the
-/// document, the glyph and mask exception lost or checked on the top frame only, a class wrong at
+/// T3. Each row: the input, the text of its note, what gs does with it (`s1121_stop`,
+/// `s1121_stop2`; S1-139 `s1139_cut`: inside a text object of the page or in a Type 3 glyph gs
+/// ends the page content there); without the switch every row is drawn. Catches the flag not read
+/// from the document, the mask exception lost or checked on the top frame only, a class wrong at
 /// a site (the closer inside and outside a text object), the stop applied without the switch,
 /// and the shape of the missing name lost at its three levels: the item (a form's `Do`, null
 /// against undefined), the stream's `/Resources` (a pattern cell) and the category (`scn`).
@@ -150,30 +203,30 @@ fn content_kinds_stop_where_gs_stops() {
     const PATTERN: &str = "resource /Pattern /Q";
     let do_n0 = b"/N0 Do".as_slice();
     let scn = b"/Pattern cs /Q scn 0 0 50 50 re f".as_slice();
-    let rows: Vec<(&str, Vec<u8>, &str, bool)> = vec![
+    let rows: Vec<(&str, Vec<u8>, &str, Gs)> = vec![
         (
             "page: Do missing",
             place("page", do_n0, b"", b"", b""),
             MISSING,
-            true,
+            Gs::Stops,
         ),
         (
             "glyph: Do missing",
             place("glyph", do_n0, b"<< >>", b"", b""),
             MISSING,
-            false,
+            Gs::Cuts,
         ),
         (
             "mask: Do missing",
             place("mask", do_n0, b"<< >>", b"", b""),
             MISSING,
-            false,
+            Gs::Draws,
         ),
         (
             "form: Do missing",
             place("form", do_n0, b"<< >>", b"", b""),
             MISSING,
-            true,
+            Gs::Stops,
         ),
         // `mask_call_miss`: a form called from a mask group; the mask is below the top frame.
         (
@@ -182,32 +235,32 @@ fn content_kinds_stop_where_gs_stops() {
                 .obj(7, &form(b"/N0 Do", Some(b"<< >>"), b""))
                 .bytes(),
             MISSING,
-            false,
+            Gs::Draws,
         ),
         (
             "page: unknown operator",
             place("page", b"0 g Foo 10 10 20 20 re f", b"", b"", b""),
             "unknown operator Foo",
-            false,
+            Gs::Draws,
         ),
         // `s109-rp_hex_only`: `G` from the read-on of a bad hexadecimal string.
         (
             "page: G read on from <GG>",
             place("page", b"BT <GG> Tj ET", b"", b"", b""),
             "too few operands for G",
-            false,
+            Gs::Draws,
         ),
         (
             "page: ] in a text object",
             place("page", b"BT ] ET", b"", b"", b""),
             "closing delimiter ]",
-            false,
+            Gs::Cuts,
         ),
         (
             "page: ] outside",
             place("page", b"] 0 g 10 10 20 20 re f", b"", b"", b""),
             "closing delimiter ]",
-            true,
+            Gs::Stops,
         ),
         // `form_item_m`, `form_item_n`, `form_item_m_x`.
         (
@@ -220,32 +273,32 @@ fn content_kinds_stop_where_gs_stops() {
                 b"",
             ),
             MISSING,
-            false,
+            Gs::Draws,
         ),
         (
             "form: item null",
             place("form", do_n0, b"<< /XObject << /N0 null >> >>", HOLDS, b""),
             MISSING,
-            true,
+            Gs::Stops,
         ),
         (
             "form: item undefined, page without",
             place("form", do_n0, b"<< /XObject << /N0 99 0 R >> >>", b"", b""),
             MISSING,
-            true,
+            Gs::Stops,
         ),
         // `patc_res_m`, `patc_res_n_x`.
         (
             "pattern: /Resources undefined",
             place("pattern", do_n0, b"99 0 R", b"", b""),
             MISSING,
-            true,
+            Gs::Stops,
         ),
         (
             "pattern: /Resources null",
             place("pattern", do_n0, b"null", b"", b""),
             MISSING,
-            false,
+            Gs::Draws,
         ),
         // `pat_cat_n`, `pat_cat_m`: the page's own `/Pattern` category (the pattern `/P` of the
         // pattern kind is not used here).
@@ -253,24 +306,25 @@ fn content_kinds_stop_where_gs_stops() {
             "page: scn, /Pattern null",
             place("page", scn, b"", b"", b"/Pattern null"),
             PATTERN,
-            true,
+            Gs::Stops,
         ),
         (
             "page: scn, /Pattern undefined",
             place("page", scn, b"", b"", b"/Pattern 99 0 R"),
             PATTERN,
-            false,
+            Gs::Draws,
         ),
         // S1-127, D2 (measures `s1127_stop`, `s1127_levels`, `s1127_gt`): a hexadecimal string
         // with an invalid character inside an array or a dictionary operand, in every stream
-        // kind; inside a text object, a glyph and a mask gs keeps exit code 0 and draws the page
-        // cut, which the engine refuses too. `d_drop`, `i_d_rest` in a mask, `t_two_closed`,
-        // `l_glyph`, `g_dash` in a mask.
+        // kind; inside a text object and a glyph gs ends the page content there (S1-139 D1), in
+        // a mask gs paints as with no soft mask, which the engine draws with the soft mask
+        // dropped (S1-149 D4). `d_drop`, `i_d_rest` in a mask, `t_two_closed`, `l_glyph`,
+        // `g_dash` in a mask.
         (
             "page: [<4Z> 12] 0 d",
             place("page", &[b"[<4Z> 12] 0 d", STROKE].concat(), b"", b"", b""),
             HEX_ITEM,
-            true,
+            Gs::Stops,
         ),
         (
             "mask: inline image /D [<Z1> 0]",
@@ -282,7 +336,7 @@ fn content_kinds_stop_where_gs_stops() {
                 b"",
             ),
             HEX_ITEM,
-            true,
+            Gs::Draws,
         ),
         (
             "page: TJ in a text object",
@@ -296,26 +350,26 @@ fn content_kinds_stop_where_gs_stops() {
             .obj(7, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
             .bytes(),
             HEX_ITEM,
-            true,
+            Gs::Cuts,
         ),
         (
             "glyph: [12 <Z6>] 0 d",
             place("glyph", &[b"[12 <Z6>] 0 d", STROKE].concat(), b"", b"", b""),
             HEX_ITEM,
-            true,
+            Gs::Cuts,
         ),
         (
             "mask: [<G6>> 3] 0 d",
             place("mask", &[b"[<G6>> 3] 0 d", STROKE].concat(), b"", b"", b""),
             "closed by >> inside an array",
-            true,
+            Gs::Draws,
         ),
     ];
     let mut wrong = Vec::new();
     for (name, pdf, text, gs) in &rows {
         let without = stops(pdf, false, text);
         let with = stops(pdf, true, text);
-        if without != Some(false) || with != Some(*gs) {
+        if without != Some(Gs::Draws) || with != Some(*gs) {
             wrong.push(format!("{name}: without {without:?}, with {with:?}"));
         }
     }
@@ -323,14 +377,13 @@ fn content_kinds_stop_where_gs_stops() {
 }
 
 /// T3 of S1-137 (D5, D6; measures `s1137_twin`, `s1137_skip`): a dictionary whose items do not
-/// pair refuses under the switch in every stream kind; inside a text object, a Type 3 glyph
-/// procedure and a soft mask group gs keeps exit code 0 and draws the page cut, and gs `pdfwrite`
-/// exits 0, so the note goes to `Outcome::lenient` too; on the page, in a form and for the inline
-/// image it does not. The `>>` note of S1-127 is lenient inside a text object only (`t_gt_dbl`).
-/// Without the switch every row is drawn. Catches `Run::stop_repair` as the class (its glyph and
-/// mask exception draws there), `Run::drawn_repair` (never refuses), the mark at page level, the
-/// mark inside a text object only, the `>>` note left on `Run::stop_repair_everywhere`, the stop
-/// without the switch. The appearance of a kept annotation is drawn under the switch (`l_p_annot`,
+/// pair refuses under the switch in every stream kind; inside a text object and a Type 3 glyph
+/// procedure gs ends the page content there (S1-139 D1, a cut); in a soft mask group gs keeps exit
+/// code 0 on every device and paints as with no soft mask (S1-149 D4: drawn, the soft mask
+/// dropped); on the page, in a form and for the inline image the note is not lenient. The `>>` note of S1-127 cuts inside a text object
+/// (`t_gt_dbl`). Without the switch every row is drawn. Catches `Run::stop_repair` as the class
+/// (its mask exception draws there), `Run::drawn_repair` (never refuses), the mark at page level,
+/// the mark lost in a mask, the stop without the switch. The appearance of a kept annotation is drawn under the switch (`l_p_annot`,
 /// `l_i_annot`: gs `pdfwrite` exits 0), flattened it refuses (diff review P1, item 1): catches
 /// the kept check lost.
 #[test]
@@ -344,42 +397,48 @@ fn unpaired_dictionary_stop_class() {
             .obj(7, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
             .bytes()
     };
-    // The input, the text of its note, whether the note is lenient under the switch.
-    let rows: Vec<(&str, Vec<u8>, &str, bool)> = vec![
+    // The input, the text of its note, its class under the switch, whether the note is lenient.
+    let rows: Vec<(&str, Vec<u8>, &str, Gs, bool)> = vec![
         (
             "page: BDC in a text object",
             place("page", b"BT /P << /A >> BDC EMC ET", b"", b"", b""),
             DROPPED,
-            true,
+            Gs::Cuts,
+            false,
         ),
         (
             "glyph: BDC",
             place("glyph", bdc, b"", b"", b""),
             DROPPED,
-            true,
+            Gs::Cuts,
+            false,
         ),
         (
             "mask: BDC",
             place("mask", bdc, b"", b"", b""),
             DROPPED,
-            true,
+            Gs::Draws,
+            false,
         ),
         (
             "page: TJ with >> at the > in a text object",
             font(b"BT /H 12 Tf 10 50 Td [(A) <G(B)>> (C)] TJ ET"),
             CLOSED,
-            true,
+            Gs::Cuts,
+            false,
         ),
         (
             "page: BDC",
             place("page", bdc, b"", b"", b""),
             DROPPED,
+            Gs::Stops,
             false,
         ),
         (
             "form: BDC",
             place("form", bdc, b"", b"", b""),
             DROPPED,
+            Gs::Stops,
             false,
         ),
         (
@@ -392,17 +451,19 @@ fn unpaired_dictionary_stop_class() {
                 b"",
             ),
             IMAGE,
+            Gs::Stops,
             false,
         ),
         (
             "page: [<G6>> 3] 0 d",
             place("page", &[b"[<G6>> 3] 0 d", STROKE].concat(), b"", b"", b""),
             CLOSED,
+            Gs::Stops,
             false,
         ),
     ];
     let mut wrong = Vec::new();
-    for (name, pdf, text, lenient) in &rows {
+    for (name, pdf, text, gs, lenient) in &rows {
         let without = stops(pdf, false, text);
         let with = stops(pdf, true, text);
         let marked = outcome(pdf, true)
@@ -413,7 +474,7 @@ fn unpaired_dictionary_stop_class() {
             .lenient
             .iter()
             .any(|note| note.contains(text));
-        if without != Some(false) || with != Some(true) || marked != *lenient || !unmarked {
+        if without != Some(Gs::Draws) || with != Some(*gs) || marked != *lenient || !unmarked {
             wrong.push(format!(
                 "{name}: without {without:?}, with {with:?}, lenient {marked}, without the \
                  switch {}",
@@ -438,7 +499,7 @@ fn unpaired_dictionary_stop_class() {
         .value;
     interpreter.set_gs_reading(true);
     let page = doc.page(1).expect("page 1").expect("page");
-    for (kept, expected) in [(true, Some(false)), (false, Some(true))] {
+    for (kept, expected) in [(true, Some(Gs::Draws)), (false, Some(Gs::Stops))] {
         let list = page
             .annotations_kept(Purpose::Print, &|_| kept)
             .expect("the annotations")
@@ -451,10 +512,2145 @@ fn unpaired_dictionary_stop_class() {
                 kept,
                 &mut PageWork::default(),
             )
-            .map(|outcome| class(&outcome, DROPPED));
+            .map(|outcome| stops_on(&outcome, DROPPED));
         if !matches!(got, Ok(found) if found == expected) {
             wrong.push(format!("annotation kept {kept}: {got:?}"));
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The class of the `pdf.gs_repair` note that contains `text` on page 1 with the gs reading, under
+/// its stop variant if `stop`: `stop` (refused with the stop tail), `refused` (refused without
+/// it), `drawn` (a drawn note, the page not refused), `none` (no such note) or `mixed`.
+fn class(pdf: &[u8], stop: bool, text: &str) -> &'static str {
+    let outcome = outcome(pdf, stop);
+    let refused = outcome.features.contains(&Feature::GsRepair);
+    let note = outcome
+        .repairs
+        .iter()
+        .find(|note| note.code == "pdf.gs_repair" && note.text.contains(text));
+    let Some(note) = note else {
+        return "none";
+    };
+    let drawn = outcome.drawn.contains(&note.text);
+    match (refused, drawn, note.text.ends_with(GS_STOP)) {
+        (true, false, true) => "stop",
+        (true, false, false) => "refused",
+        (false, true, false) => "drawn",
+        _ => "mixed",
+    }
+}
+
+/// A type 2 function 1 -> CMYK cyan (as F1 of `docs/tasks/S1-138/method/s1138_gen.py`).
+const F1: &[u8] = b"<< /FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [1 0 0 0] /N 1 >>";
+
+/// A page whose `/ColorSpace` resource `/CS0` is `space`, running `content`, with the page
+/// resources `more` and the objects `objs`.
+fn spaced(content: &[u8], space: &[u8], more: &[u8], objs: &[(u32, Vec<u8>)]) -> Vec<u8> {
+    let resources = [
+        b"<< /ColorSpace << /CS0 ".as_slice(),
+        space,
+        b" >> ",
+        more,
+        b" >>",
+    ]
+    .concat();
+    Page::new(content, &resources).objs(objs).bytes()
+}
+
+/// `/CS0 cs` and a fill with the space's initial colour.
+const CS_FILL: &[u8] = b"0 1 1 0 k /CS0 cs 10 10 50 50 re f";
+
+/// A page drawing the image XObject 5 1 x 1, 8 bits, whose dictionary ends with `keys`.
+fn image_page(keys: &[u8], data: &[u8]) -> Vec<u8> {
+    let dict = [
+        b"/Type /XObject /Subtype /Image /Width 1 /BitsPerComponent 8 ".as_slice(),
+        keys,
+    ]
+    .concat();
+    Page::new(
+        b"q 50 0 0 50 10 10 cm /Im Do Q",
+        b"<< /XObject << /Im 5 0 R >> >>",
+    )
+    .obj(5, &stream(&dict, data))
+    .bytes()
+}
+
+/// T1 of S1-138 (rows 1 to 5): a colour space that does not parse at `cs` is skipped (stopping
+/// under the switch), an image in it is not drawn (never stopping), the kept kinds and the
+/// refusals outside the colour space keep refusing. Each row: the input, the text of its note, its
+/// class without and with the switch (measures `s1138_spaces`, `s1138_more`, `s1138_gap`).
+#[test]
+fn space_parse_refusals_are_skipped_where_gs_skips() {
+    let sep_s = [b"[/Separation (S) /DeviceCMYK ".as_slice(), F1, b"]"].concat();
+    let sep_in_sep = [
+        b"[/Separation /S [/Separation /T /DeviceCMYK ".as_slice(),
+        F1,
+        b"] ",
+        F1,
+        b"]",
+    ]
+    .concat();
+    let inline = |cs: &[u8]| {
+        [
+            b"q 50 0 0 50 10 10 cm BI /W 1 /H 1 /BPC 8 /CS ".as_slice(),
+            cs,
+            b" ID \xff EI Q",
+        ]
+        .concat()
+    };
+    let rows: Vec<(&str, Vec<u8>, &str, &str, &str)> = vec![
+        // 1. `cs-ix_hi256`: one text of the D1 list; the class is decided at the site.
+        (
+            "cs: hival 256",
+            spaced(CS_FILL, b"[/Indexed /DeviceCMYK 256 <FF000000>]", b"", &[]),
+            "Indexed hival is not an integer",
+            "drawn",
+            "stop",
+        ),
+        // 2. `o_sepaltsep`: the inner Separation is set (S1-148 D1), a stop under the switch.
+        (
+            "cs: Separation alternate",
+            spaced(CS_FILL, &sep_in_sep, b"", &[]),
+            "Separation alternate of a Separation or DeviceN",
+            "drawn",
+            "stop",
+        ),
+        // 3. `img-ix_lkint`: an `/Indexed` table refusal in an image.
+        (
+            "image: lookup 5",
+            image_page(b"/Height 1 /ColorSpace [/Indexed /DeviceCMYK 0 5]", b"\x00"),
+            "Indexed table is neither a string nor a stream",
+            "drawn",
+            "drawn",
+        ),
+        // 4. `inl-sep_str`: the inline site; a resource it does not find is not drawn (brief
+        // S1-153, D5 (e); measure `s1153_more`, `n_inline_q`).
+        (
+            "inline: Separation (S)",
+            spaced(&inline(b"/CS0"), &sep_s, b"", &[]),
+            "Separation colourant name is not a name",
+            "drawn",
+            "drawn",
+        ),
+        (
+            "inline: /CS /Nope",
+            spaced(&inline(b"/Nope"), &sep_s, b"", &[]),
+            "resource /ColorSpace /Nope not found",
+            "drawn",
+            "drawn",
+        ),
+        // 5. An image refusal outside its colour space.
+        (
+            "image: no /Height",
+            image_page(b"/ColorSpace /DeviceGray", b"\x00"),
+            "image has no /Width or /Height",
+            "refused",
+            "refused",
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (name, pdf, text, without, with) in &rows {
+        let got = (class(pdf, false, text), class(pdf, true, text));
+        if got != (*without, *with) {
+            wrong.push(format!("{name}: {got:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// T6 of S1-172 (D6; measure `s1172_more` `lab_*`): a Lab space whose `/Range` is not 4 numbers
+/// does not parse at any depth. As in gs, `cs` is skipped and the colour stays DeviceCMYK
+/// magenta, the image is not drawn, and `sh` draws nothing; `cs` and `sh` stop under the switch.
+/// Each row: the page, the class without and with the switch, the fills that stay (the twin with a
+/// valid Lab draws one paint). Catches the `/Range` read as the default and a nested
+/// refusal missed (the `/Indexed` row).
+#[test]
+fn lab_broken_range_does_not_parse() {
+    const TEXT: &str = "Lab /Range is not an array of 4 numbers";
+    const MAGENTA: [f64; 4] = [0.0, 1.0, 0.0, 0.0];
+    let lab = |range: &str| format!("[/Lab << /WhitePoint [0.9505 1 1.089]{range} >>]");
+    let fill = b"0 1 0 0 k /CS0 cs 10 10 50 50 re f".as_slice();
+    let lab_f = b"<< /FunctionType 2 /Domain [0 1] /C0 [40 -60 40] /C1 [80 60 -40] /N 1 >>";
+    type Build = Box<dyn Fn(&str) -> Vec<u8>>;
+    // The last member: whether the fill stays (DeviceCMYK magenta) or nothing is painted.
+    let rows: Vec<(&str, Build, &str, &str, bool)> = vec![
+        (
+            "cs",
+            Box::new(move |space| spaced(fill, space.as_bytes(), b"", &[])),
+            "drawn",
+            "stop",
+            true,
+        ),
+        (
+            "cs, /Indexed base",
+            Box::new(move |space| {
+                let indexed = format!("[/Indexed {space} 0 <808080>]");
+                spaced(fill, indexed.as_bytes(), b"", &[])
+            }),
+            "drawn",
+            "stop",
+            true,
+        ),
+        (
+            "image",
+            Box::new(|space| {
+                let keys = format!("/Height 1 /ColorSpace {space}");
+                image_page(keys.as_bytes(), b"\x80\x80\x80")
+            }),
+            "drawn",
+            "drawn",
+            false,
+        ),
+        (
+            "sh",
+            Box::new(move |space| shaded(space.as_bytes(), lab_f, &[])),
+            "drawn",
+            "stop",
+            false,
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (name, page, without, with, kept) in &rows {
+        for range in [" /Range [-50 50]", " /Range [-50 50 -50 50 0]", " /Range 5"] {
+            let pdf = page(&lab(range));
+            let got = (class(&pdf, false, TEXT), class(&pdf, true, TEXT));
+            let painted = fills(&pdf, false, true).1;
+            let stays = if *kept {
+                vec![MAGENTA.to_vec()]
+            } else {
+                Vec::new()
+            };
+            if got != (*without, *with) || painted != stays {
+                wrong.push(format!("{name}{range}: {got:?}, {painted:?}"));
+            }
+        }
+        let twin = fills(&page(&lab("")), false, true).1;
+        if twin.len() != 1 {
+            wrong.push(format!("{name} without /Range: {twin:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// T4 of S1-172 under the switch (D4, D5; measure `s1172_main` `ca_*`, `tr_*`): `/ca` outside
+/// [0, 1] is drawn and never stops, an invalid `/TR` name is drawn without the switch and stops
+/// with it. Each row: the ExtGState, its note, the class without and with the switch. Catches the
+/// stop and drawn notes of the ExtGState block swapped (without the switch both read as drawn).
+#[test]
+fn extgstate_notes_stop_where_gs_stops() {
+    let content = b"/G gs 0 1 1 0 k 10 10 50 50 re f".as_slice();
+    let rows = [
+        (
+            b"<< /ca 1.5 >>".as_slice(),
+            "/ca 1.5 outside [0, 1]",
+            "drawn",
+            "drawn",
+        ),
+        (
+            b"<< /TR /Foo >>".as_slice(),
+            "/TR or /TR2 with an invalid name",
+            "drawn",
+            "stop",
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (ext, text, without, with) in rows {
+        let more = [b"/ExtGState << /G ".as_slice(), ext, b" >>"].concat();
+        let pdf = spaced(content, b"/DeviceCMYK", &more, &[]);
+        let got = (class(&pdf, false, text), class(&pdf, true, text));
+        if got != (without, with) {
+            wrong.push(format!("{}: {got:?}", String::from_utf8_lossy(ext)));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The sRGB profile of the repository.
+const SRGB: &[u8] = include_bytes!("../../ifpdf-color/profiles/sRGB.icc");
+
+/// Whether the page has a note `code` containing `text` and no refused gs repair, with and without
+/// the switch.
+fn read_both_ways(pdf: &[u8], code: &str, text: &str) -> bool {
+    [false, true].iter().all(|&stop| {
+        let outcome = outcome(pdf, stop);
+        has(&outcome, code, text) && !outcome.features.contains(&Feature::GsRepair)
+    })
+}
+
+/// A page painting the shading 6 (a type 2 shading in `space` with the function `function`).
+fn shaded(space: &[u8], function: &[u8], objs: &[(u32, Vec<u8>)]) -> Vec<u8> {
+    let shading = [
+        b"<< /ShadingType 2 /Coords [0 0 100 0] /ColorSpace ".as_slice(),
+        space,
+        b" /Function ",
+        function,
+        b" >>",
+    ]
+    .concat();
+    Page::new(b"/Sh0 sh", b"<< /Shading << /Sh0 6 0 R >> >>")
+        .obj(6, &shading)
+        .objs(objs)
+        .bytes()
+}
+
+/// T1 of S1-138 (rows 6 to 8): the readings of D3, D4, D5 hold at `cs` and nowhere else, and only
+/// for the measured shapes (measures `s1138_spaces`, `s1138_more`, `s1138_third`). Catches D4
+/// leaking to `sh` or to a member that is not a number, `readings` left on `repair` or drawn at
+/// every registration, D5 missing.
+#[test]
+fn space_readings_hold_where_gs_reads() {
+    const D4: &str = "DeviceRGB array with more members: read as /DeviceRGB";
+    const FAMILY: &str = "unknown colour space family /DeviceRGB";
+    const ALL: &str = "DeviceN with the name All";
+    let rgb_fn = b"<< /FunctionType 2 /Domain [0 1] /C0 [0 0 0] /C1 [1 1 1] /N 1 >>".as_slice();
+    let one_fn = b"<< /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [1] /N 1 >>".as_slice();
+    let dn_all = [b"[/DeviceN [/All] /DeviceCMYK ".as_slice(), F1, b"]"].concat();
+    let mut wrong = Vec::new();
+    // 6. `o_devarg`: read at `cs`; not for a name member; `sh` keeps the refusal.
+    let pdf = spaced(CS_FILL, b"[/DeviceRGB 1]", b"", &[]);
+    if !read_both_ways(&pdf, "pdf.gs_reading", D4) {
+        wrong.push("cs [/DeviceRGB 1]: not read".to_string());
+    }
+    let pdf = spaced(CS_FILL, b"[/DeviceRGB /Foo]", b"", &[]);
+    let got = (class(&pdf, false, FAMILY), class(&pdf, true, FAMILY));
+    if got != ("drawn", "stop") || has(&outcome(&pdf, false), "pdf.gs_reading", D4) {
+        wrong.push(format!("cs [/DeviceRGB /Foo]: {got:?}"));
+    }
+    let pdf = shaded(b"[/DeviceRGB 1]", rgb_fn, &[]);
+    let got = (class(&pdf, false, FAMILY), class(&pdf, true, FAMILY));
+    if got != ("refused", "refused") {
+        wrong.push(format!("sh [/DeviceRGB 1]: {got:?}"));
+    }
+    // 7. `dn_all1`: drawn at `cs`, refused at `sh`.
+    let pdf = spaced(CS_FILL, &dn_all, b"", &[]);
+    let got = (class(&pdf, false, ALL), class(&pdf, true, ALL));
+    if got != ("drawn", "drawn") {
+        wrong.push(format!("cs DeviceN [/All]: {got:?}"));
+    }
+    let pdf = shaded(&dn_all, one_fn, &[]);
+    let got = (class(&pdf, false, ALL), class(&pdf, true, ALL));
+    if got != ("refused", "refused") {
+        wrong.push(format!("sh DeviceN [/All]: {got:?}"));
+    }
+    // 8. `n_iccaltbad`: the `/Alternate` is not used.
+    let pdf = spaced(
+        CS_FILL,
+        b"[/ICCBased 7 0 R]",
+        b"",
+        &[(7, stream(b"/N 3 /Alternate /Foo", SRGB))],
+    );
+    if !read_both_ways(&pdf, "pdf.content", "ICCBased /Alternate does not parse") {
+        wrong.push("cs ICCBased /Alternate /Foo: not read".to_string());
+    }
+    // 6. `sh` in ICCBased sRGB `/N 4` (D6): refused with the `/N` text, with and without the
+    // switch.
+    let pdf = shaded(b"[/ICCBased 7 0 R]", F1, &[(7, stream(b"/N 4", SRGB))]);
+    let got = (class(&pdf, false, N_TEXT), class(&pdf, true, N_TEXT));
+    if got != ("refused", "refused") {
+        wrong.push(format!("sh ICCBased sRGB /N 4: {got:?}"));
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The refusal of an ICCBased space whose `/N` disagrees with its profile.
+const N_TEXT: &str = "ICCBased: /N is not equal to the number of profile channels";
+/// The start of the D6 note of sRGB with `/N 4`, with and without the switch.
+const D6: &str = "ICCBased /N 4 does not match the 3-component profile";
+/// The too-few note of `sc`.
+const FEW: &str = "too few operands for sc";
+
+/// `/CS0 cs`, `fill sc` and a fill.
+fn icc_fill(fill: &[u8], dict: &[u8], profile: &[u8]) -> Vec<u8> {
+    let content = [
+        b"0 1 1 0 k /CS0 cs ".as_slice(),
+        fill,
+        b" sc 10 10 50 50 re f",
+    ]
+    .concat();
+    spaced(
+        &content,
+        b"[/ICCBased 7 0 R]",
+        b"",
+        &[(7, stream(dict, profile))],
+    )
+}
+
+/// T1 of S1-138 (rows 9 to 11; D6 and the coordinator's ruling on it): ICCBased sRGB `/N 4` is read
+/// with the profile's 3 components without the switch and as DeviceCMYK under it (measures
+/// `s1138_more`, `s1138_third`, `s1138_gap` and its rerun); P is read only by an interpreter with
+/// the gs reading, also from a compressed profile. Catches the fewer-than-N stop missing or applied
+/// at P, P read for every interpreter user or keyed on `Document::gs_reading`, and a header read
+/// that never delivers the bytes of a compressed profile.
+#[test]
+fn icc_count_reads_where_gs_reads() {
+    let mut wrong = Vec::new();
+    // 9. `icc_n4rgb_sc3`: drawn by P without the switch, too few for `/N` under it.
+    let pdf = icc_fill(b"0 1 0", b"/N 4", SRGB);
+    let got = (class(&pdf, false, FEW), class(&pdf, true, FEW));
+    if got != ("none", "stop") {
+        wrong.push(format!("0 1 0 sc: {got:?}"));
+    }
+    // `icc_n4rgb_sc4`: drawn both ways, the last P operands without the switch, all four as
+    // DeviceCMYK under it.
+    let pdf = icc_fill(b"0 0 1 0", b"/N 4", SRGB);
+    let got = (class(&pdf, false, D6), class(&pdf, true, D6));
+    if got != ("drawn", "drawn") {
+        wrong.push(format!("0 0 1 0 sc: {got:?}"));
+    }
+    let (without, with) = (fills(&pdf, false, true).1, fills(&pdf, true, true).1);
+    if without != [vec![0.0, 1.0, 0.0]] || with != [vec![0.0, 0.0, 1.0, 0.0]] {
+        wrong.push(format!("0 0 1 0 sc: colours {without:?}, {with:?}"));
+    }
+    // `icc_n4rgb_sc2` (step 1): fewer than P and than N: skipped without the switch, stops under
+    // it.
+    let pdf = icc_fill(b"0 1", b"/N 4", SRGB);
+    let got = (class(&pdf, false, FEW), class(&pdf, true, FEW));
+    if got != ("drawn", "stop") {
+        wrong.push(format!("0 1 sc: {got:?}"));
+    }
+    // 10. An interpreter without the gs reading reads by `/N`, though the document has it.
+    let pdf = icc_fill(b"0 0 1 0", b"/N 4", SRGB);
+    let (outcome, colours) = fills(&pdf, false, false);
+    if has(&outcome, "pdf.gs_repair", D6) || colours != [vec![0.0, 0.0, 1.0, 0.0]] {
+        wrong.push(format!("no gs reading: {colours:?}"));
+    }
+    // 11. Row 9's `0 0 1 0 sc` with the profile compressed.
+    let pdf = icc_fill(
+        b"0 0 1 0",
+        b"/N 4 /Filter /FlateDecode",
+        &ifpdf_cos::testing::zlib(SRGB),
+    );
+    let (outcome, colours) = fills(&pdf, false, true);
+    if !has(&outcome, "pdf.gs_repair", D6) || colours != [vec![0.0, 1.0, 0.0]] {
+        wrong.push(format!("compressed profile: {colours:?}"));
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The name of the Separation fill space of each paint on page 1 with the gs reading, under its
+/// stop variant if `stop` (`-` for another space).
+fn fill_names(pdf: &[u8], stop: bool) -> Vec<String> {
+    let bytes = Bytes::from(pdf.to_vec());
+    let doc = if stop {
+        Document::open_gs_reading_stop(bytes, &Limits::default(), Repair::off())
+    } else {
+        Document::open_gs_reading(bytes, &Limits::default(), Repair::off())
+    }
+    .expect("the file opens");
+    let mut interpreter = Interpreter::new(&doc, Options::default())
+        .expect("interpreter")
+        .value;
+    interpreter.set_gs_reading(true);
+    let page = doc.page(1).expect("page 1").expect("page");
+    let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let mut recorder = Recorder::default();
+    let into = seen.clone();
+    recorder.check = Some(Box::new(move |paint| {
+        let name = match &*paint.state.fill.space {
+            ColorSpace::Separation { name, .. } => String::from_utf8_lossy(name.as_bytes()).into(),
+            _ => "-".to_string(),
+        };
+        into.borrow_mut().push(name);
+    }));
+    interpreter.run(&page, &mut recorder).expect("a run");
+    drop(recorder);
+    seen.borrow().clone()
+}
+
+/// `pdf` with the trailer `/Size` 6 for its objects 1 to 7: object 7 is above `/Size` (an in-use
+/// entry, missing by ISO 32000-2 Table 15; the number equal to `/Size` is the repair kind `size`).
+fn below_size(mut pdf: Vec<u8>) -> Vec<u8> {
+    let at = pdf
+        .windows(15)
+        .position(|window| window == b"<</Size 8 /Root")
+        .expect("objects 1 to 7");
+    pdf[at + 8] = b'6';
+    pdf
+}
+
+/// T1 of S1-148 (D1 to D4; measures `s1148`, `s1148b`): a Separation alternate at the top sets the
+/// inner Separation at `cs` (a stop under the switch) and does not draw an image; an `/Indexed`
+/// or DeviceN alternate is skipped; an integral real hival is read with a note at `cs` and
+/// silently at `sh`; the D4 and D5 shapes of S1-138 read at depth 1 and refuse deeper; a member
+/// above `/Size` is skipped by the standard, never a stop. The shapes the brief leaves unmeasured
+/// keep the refusal: a chain of special alternates, an outer `All` or `None` over a Separation
+/// alternate (diff review P1). Catches a parse that still refuses or sets the outer space, the
+/// split left kept, an image or inline image drawn through the inner space, a reading that
+/// `strict` turns into a refusal, readings at depth 0 only or below depth 1, an unmeasured shape
+/// read, the member miss taken for a gs stop at `cs` or in an image.
+#[test]
+fn alternates_and_nested_readings() {
+    const INNER: &str = "Separation alternate of a Separation or DeviceN";
+    const SPLIT: &str = "alternate colour space is Indexed or DeviceN";
+    const IMAGE: &str = "the image is not drawn, as gs does";
+    const HIVAL: &str = "Indexed hival is the real 1.0";
+    const D4: &str = "DeviceRGB array with more members: read as /DeviceRGB";
+    const D5: &str = "ICCBased /Alternate does not parse";
+    const FAMILY: &str = "unknown colour space family /DeviceRGB";
+    const ABOVE: &str = "object 7 is above /Size: missing (ISO 32000-2 Table 15)";
+    const NOT_DEVICE: &str = "alternate colour space is neither device nor CIE";
+    let rgb_fn = b"<< /FunctionType 2 /Domain [0 1] /C0 [0 0 0] /C1 [0 1 0] /N 1 >>".as_slice();
+    let sep_sep = [
+        b"[/Separation /S [/Separation /T /DeviceCMYK ".as_slice(),
+        F1,
+        b"] ",
+        F1,
+        b"]",
+    ]
+    .concat();
+    let mut wrong = Vec::new();
+    // `alt_sepsep`: the fill is in the inner Separation /T, drawn; a stop under the switch.
+    let pdf = spaced(CS_FILL, &sep_sep, b"", &[]);
+    let got = (class(&pdf, false, INNER), class(&pdf, true, INNER));
+    if got != ("drawn", "stop") || fill_names(&pdf, false) != ["T"] {
+        wrong.push(format!(
+            "cs alt_sepsep: {got:?} {:?}",
+            fill_names(&pdf, false)
+        ));
+    }
+    // `alt_dnix`: skipped, a stop under the switch.
+    let dn_ix = [
+        b"[/DeviceN [/A] [/Indexed /DeviceCMYK 0 <FF000000>] ".as_slice(),
+        F1,
+        b"]",
+    ]
+    .concat();
+    let pdf = spaced(CS_FILL, &dn_ix, b"", &[]);
+    let got = (class(&pdf, false, SPLIT), class(&pdf, true, SPLIT));
+    if got != ("drawn", "stop") {
+        wrong.push(format!("cs alt_dnix: {got:?}"));
+    }
+    // `alt_sepsep_img`: not drawn, never a stop.
+    let pdf = image_page(
+        &[b"/Height 1 /ColorSpace ".as_slice(), &sep_sep].concat(),
+        b"\x80",
+    );
+    let got = (class(&pdf, false, IMAGE), class(&pdf, true, IMAGE));
+    if got != ("drawn", "drawn") {
+        wrong.push(format!("image alt_sepsep: {got:?}"));
+    }
+    // The same at an inline image, by its resource name and inline.
+    let inline = |cs: &[u8]| {
+        [
+            b"q 50 0 0 50 10 10 cm BI /W 1 /H 1 /BPC 8 /CS ".as_slice(),
+            cs,
+            b" ID \x80 EI Q",
+        ]
+        .concat()
+    };
+    for (name, cs) in [
+        ("named", b"/CS0".as_slice()),
+        ("inline", sep_sep.as_slice()),
+    ] {
+        let pdf = spaced(&inline(cs), &sep_sep, b"", &[]);
+        let got = (class(&pdf, false, IMAGE), class(&pdf, true, IMAGE));
+        if got != ("drawn", "drawn") {
+            wrong.push(format!("inline image alt_sepsep {name}: {got:?}"));
+        }
+    }
+    // Unmeasured shapes keep `ALTERNATE_NOT_DEVICE_OR_CIE` (brief S1-148, D1): a chain of special
+    // alternates; an outer Separation `/All`, a DeviceN name `/None` over a Separation alternate.
+    let over = |outer: &[u8], alternate: &[u8]| {
+        [
+            outer,
+            b" [/Separation /T ".as_slice(),
+            alternate,
+            b" ",
+            F1,
+            b"] ",
+            F1,
+            b"]",
+        ]
+        .concat()
+    };
+    let rows = [
+        (
+            "chain",
+            over(b"[/Separation /S", b"[/Indexed /DeviceCMYK 0 <FF000000>]"),
+        ),
+        ("outer /All", over(b"[/Separation /All", b"/DeviceCMYK")),
+        (
+            "outer [/A /None]",
+            over(b"[/DeviceN [/A /None]", b"/DeviceCMYK"),
+        ),
+    ];
+    for (name, space) in &rows {
+        let pdf = spaced(CS_FILL, space, b"", &[]);
+        let got = (
+            class(&pdf, false, NOT_DEVICE),
+            class(&pdf, true, NOT_DEVICE),
+        );
+        if got != ("refused", "refused") {
+            wrong.push(format!("cs {name}: {got:?}"));
+        }
+    }
+    // `hr_1`: read with the note at `cs`; at `sh` (a strict site) silently.
+    let hr_1 = b"[/Indexed /DeviceCMYK 1.0 <0000000000FF0000>]".as_slice();
+    let pdf = spaced(b"/CS0 cs 1 sc 10 10 50 50 re f", hr_1, b"", &[]);
+    if !read_both_ways(&pdf, "pdf.gs_reading", HIVAL) {
+        wrong.push("cs hr_1: not read".to_string());
+    }
+    let mesh = stream(
+        &[
+            b"/ShadingType 4 /ColorSpace ".as_slice(),
+            hr_1,
+            b" /BitsPerCoordinate 8 /BitsPerComponent 8 /BitsPerFlag 8 /Decode [0 100 0 100 0 1]",
+        ]
+        .concat(),
+        b"\x00\x00\x00\x00\x00\x64\x00\x01\x00\x00\x64\x01",
+    );
+    let pdf = Page::new(b"/Sh0 sh", b"<< /Shading << /Sh0 6 0 R >> >>")
+        .obj(6, &mesh)
+        .bytes();
+    let mesh_out = outcome(&pdf, false);
+    if mesh_out.features.contains(&Feature::GsRepair) || has(&mesh_out, "pdf.gs_reading", HIVAL) {
+        wrong.push("sh hr_1: refused or noted".to_string());
+    }
+    // `n_ixdev`, `n_patdev`, `n_sepiccalt` at `cs` and `n_ixdev` in an image: read at depth 1.
+    let ix_dev = b"[/Indexed [/DeviceRGB 1] 0 <00FF00>]".as_slice();
+    let sep_icc = [
+        b"[/Separation /S [/ICCBased 7 0 R] ".as_slice(),
+        rgb_fn,
+        b"]",
+    ]
+    .concat();
+    let icc = [(7, stream(b"/N 3 /Alternate /Foo", SRGB))];
+    let rows: Vec<(&str, Vec<u8>, &str, &str)> = vec![
+        (
+            "cs n_ixdev",
+            spaced(CS_FILL, ix_dev, b"", &[]),
+            "pdf.gs_reading",
+            D4,
+        ),
+        (
+            "cs n_patdev",
+            spaced(b"/CS0 cs", b"[/Pattern [/DeviceRGB 1]]", b"", &[]),
+            "pdf.gs_reading",
+            D4,
+        ),
+        (
+            "cs n_sepiccalt",
+            spaced(CS_FILL, &sep_icc, b"", &icc),
+            "pdf.content",
+            D5,
+        ),
+        (
+            "image n_ixdev",
+            image_page(
+                &[b"/Height 1 /ColorSpace ".as_slice(), ix_dev].concat(),
+                b"\x00",
+            ),
+            "pdf.gs_reading",
+            D4,
+        ),
+    ];
+    for (name, pdf, code, text) in &rows {
+        if !read_both_ways(pdf, code, text) {
+            wrong.push(format!("{name}: not read"));
+        }
+    }
+    // Below depth 1: skipped through the S1-138 D1 list.
+    let deep = b"[/Pattern [/Indexed [/DeviceRGB 1] 0 <00FF00>]]".as_slice();
+    let pdf = spaced(b"/CS0 cs", deep, b"", &[]);
+    let got = (class(&pdf, false, FAMILY), class(&pdf, true, FAMILY));
+    if got != ("drawn", "stop") || has(&outcome(&pdf, false), "pdf.gs_reading", D4) {
+        wrong.push(format!("cs Pattern Indexed [/DeviceRGB 1]: {got:?}"));
+    }
+    // `sz_ixbase`, `sz_ixlook`: skipped by the standard, no stop under the switch.
+    let base = [(7, b"/DeviceCMYK".to_vec())];
+    let look = [(7, b"<FF000000>".to_vec())];
+    let rows: Vec<(&str, Vec<u8>)> = vec![
+        (
+            "sz_ixbase",
+            below_size(
+                Page::new(
+                    CS_FILL,
+                    b"<< /ColorSpace << /CS0 [/Indexed 7 0 R 0 <FF000000>] >> >>",
+                )
+                .objs(&base)
+                .bytes(),
+            ),
+        ),
+        (
+            "sz_ixlook",
+            below_size(
+                Page::new(
+                    CS_FILL,
+                    b"<< /ColorSpace << /CS0 [/Indexed /DeviceCMYK 0 7 0 R] >> >>",
+                )
+                .objs(&look)
+                .bytes(),
+            ),
+        ),
+    ];
+    for (name, pdf) in &rows {
+        // The gs repair kinds read the file with an entry above `/Size` (S1-133).
+        let skipped = [false, true].iter().all(|&stop| {
+            let (outcome, colours) = fills_with(pdf, stop, true, Repair::gs());
+            has(&outcome, "pdf.by_standard", ABOVE)
+                && !outcome.features.contains(&Feature::GsRepair)
+                && colours == [vec![0.0, 1.0, 1.0, 0.0]]
+        });
+        if !skipped {
+            let (outcome, colours) = fills_with(pdf, true, true, Repair::gs());
+            let notes: Vec<_> = outcome.repairs.iter().map(|note| &note.text).collect();
+            wrong.push(format!("{name}: {notes:?} {colours:?}"));
+        }
+    }
+    // `sz_ixbase` in an image: not drawn by the standard, never a stop.
+    let dict = b"/Type /XObject /Subtype /Image /Width 1 /BitsPerComponent 8 /Height 1 \
+                 /ColorSpace [/Indexed 7 0 R 0 <FF000000>]";
+    let pdf = below_size(
+        Page::new(
+            b"q 50 0 0 50 10 10 cm /Im Do Q",
+            b"<< /XObject << /Im 5 0 R >> >>",
+        )
+        .obj(5, &stream(dict, b"\x00"))
+        .objs(&base)
+        .bytes(),
+    );
+    let skipped = [false, true].iter().all(|&stop| {
+        let outcome = fills_with(&pdf, stop, true, Repair::gs()).0;
+        has(&outcome, "pdf.by_standard", "Do: image: colour space: ")
+            && has(&outcome, "pdf.by_standard", ABOVE)
+            && !outcome.features.contains(&Feature::GsRepair)
+    });
+    if !skipped {
+        wrong.push("image sz_ixbase: not skipped by the standard".to_string());
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// T1 of S1-148 (D6; measures `s1148` `k_n4_k`, `k_n4_rgb`): under the switch `cs` of ICCBased
+/// sRGB `/N 4`, read as DeviceCMYK, keeps the current colour after `k` and sets every component to
+/// 0 after `rg`; without the switch both give the initial colour of the space read with the
+/// profile's 3 components. With an `/Alternate /DeviceCMYK` that parses, under the switch it is
+/// the alternate's initial colour (S1-138 K2 `cs-icc_n4rgbalt` `0,0,0,255`). Catches the initial
+/// colour kept under the switch, the current colour kept across families or through a parsed
+/// `/Alternate`.
+#[test]
+fn icc_count_colour_under_the_switch() {
+    let mut wrong = Vec::new();
+    for (name, before, dict, with) in [
+        (
+            "k_n4_k",
+            b"0 1 1 0 k".as_slice(),
+            b"/N 4".as_slice(),
+            vec![0.0, 1.0, 1.0, 0.0],
+        ),
+        ("k_n4_rgb", b"1 0 0 rg", b"/N 4", vec![0.0, 0.0, 0.0, 0.0]),
+        (
+            "icc_n4rgbalt",
+            b"0 1 1 0 k",
+            b"/N 4 /Alternate /DeviceCMYK",
+            vec![0.0, 0.0, 0.0, 1.0],
+        ),
+    ] {
+        let content = [before, b" /CS0 cs 10 10 50 50 re f".as_slice()].concat();
+        let pdf = spaced(
+            &content,
+            b"[/ICCBased 7 0 R]",
+            b"",
+            &[(7, stream(dict, SRGB))],
+        );
+        let (without, under) = (fills(&pdf, false, true).1, fills(&pdf, true, true).1);
+        if without != [vec![0.0, 0.0, 0.0]] || under != [with.clone()] {
+            wrong.push(format!("{name}: {without:?}, {under:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The D7 mark of each paint on page 1 with the gs reading, under its stop variant if `stop`: an
+/// image's own mark, else the fill colour's.
+fn short_marks(pdf: &[u8], stop: bool) -> (Outcome, Vec<bool>) {
+    let bytes = Bytes::from(pdf.to_vec());
+    let doc = if stop {
+        Document::open_gs_reading_stop(bytes, &Limits::default(), Repair::off())
+    } else {
+        Document::open_gs_reading(bytes, &Limits::default(), Repair::off())
+    }
+    .expect("the file opens");
+    let mut interpreter = Interpreter::new(&doc, Options::default())
+        .expect("interpreter")
+        .value;
+    interpreter.set_gs_reading(true);
+    let page = doc.page(1).expect("page 1").expect("page");
+    let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let mut recorder = Recorder::default();
+    let into = seen.clone();
+    recorder.check = Some(Box::new(move |paint| {
+        let mark = match &paint.kind {
+            PaintKind::Image(image) => image.short_table(),
+            _ => paint.state.fill.short_table(),
+        };
+        into.borrow_mut().push(mark);
+    }));
+    let outcome = interpreter.run(&page, &mut recorder).expect("a run");
+    drop(recorder);
+    let marks = seen.borrow().clone();
+    (outcome, marks)
+}
+
+/// T1 of S1-148 (D7; measure `s1148` `sh_cs`, `sh_img0`): an `/Indexed` table shorter than
+/// (hival + 1)·m bytes at `cs` writes the drawn note and marks the colour, kept by `sc`, and
+/// stops under the switch; an image in it is marked, and under the switch not drawn and no stop; a
+/// stream table whose decode fails leaves the use unmarked, where the same table decoded is
+/// marked; in a soft mask's content nothing is read. Catches a missing registration or mark, a
+/// stop at the image, or the reading taken in a soft mask.
+#[test]
+fn short_indexed_table() {
+    const SHORT: &str = "Indexed table is shorter than (hival + 1)·m bytes";
+    let short = b"[/Indexed /DeviceCMYK 1 <FF000000>]".as_slice();
+    let mut wrong = Vec::new();
+    // `sh_cs`: drawn note and a marked colour, kept by `sc`; a stop under the switch.
+    let pdf = spaced(b"/CS0 cs 1 sc 10 10 50 50 re f", short, b"", &[]);
+    let got = (class(&pdf, false, SHORT), class(&pdf, true, SHORT));
+    let marks = short_marks(&pdf, false).1;
+    if got != ("drawn", "stop") || marks != [true] {
+        wrong.push(format!("cs sh_cs: {got:?} {marks:?}"));
+    }
+    // `sh_img0`: a marked image; under the switch not drawn, no stop.
+    let pdf = image_page(
+        &[b"/Height 1 /ColorSpace ".as_slice(), short].concat(),
+        b"\x00",
+    );
+    let got = (class(&pdf, false, SHORT), class(&pdf, true, SHORT));
+    let (without, with) = (short_marks(&pdf, false).1, short_marks(&pdf, true).1);
+    if got != ("drawn", "drawn") || without != [true] || !with.is_empty() {
+        wrong.push(format!("image sh_img0: {got:?} {without:?} {with:?}"));
+    }
+    // A stream table: decoded, marked; its decode failing, unmarked and no note.
+    let space = b"[/Indexed /DeviceCMYK 1 7 0 R]".as_slice();
+    let content = b"/CS0 cs 10 10 50 50 re f".as_slice();
+    let good = [(7, stream(b"", b"\xFF\x00\x00\x00"))];
+    let bad = [(7, stream(b"/Filter /FlateDecode", b"\xFF\x00\x00\x00"))];
+    let decoded = spaced(content, space, b"", &good);
+    let failed = spaced(content, space, b"", &bad);
+    let got = (
+        short_marks(&decoded, false).1,
+        short_marks(&failed, false).1,
+        class(&failed, false, SHORT),
+    );
+    if got != (vec![true], vec![false], "none") {
+        wrong.push(format!("stream table: {got:?}"));
+    }
+    // In a soft mask's content the refusal stays: no note, no mark (diff review P1).
+    let own = [b"<< /ColorSpace << /CS0 ".as_slice(), short, b" >> >>"].concat();
+    let pdf = place("mask", b"/CS0 cs 1 sc 10 10 50 50 re f", &own, b"", b"");
+    let got = (class(&pdf, false, SHORT), class(&pdf, true, SHORT));
+    let marks = short_marks(&pdf, false).1;
+    if got != ("none", "none") || marks.iter().any(|&mark| mark) {
+        wrong.push(format!("mask sh_cs: {got:?} {marks:?}"));
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The operations the sink records, without their places in the content (the twin of T1).
+fn operations(sink: &Recorder) -> Vec<String> {
+    sink.events
+        .iter()
+        .map(|event| match event {
+            Event::Operator { name, visible, .. } => {
+                format!("operator {} {visible}", String::from_utf8_lossy(name))
+            }
+            Event::Paint {
+                kind,
+                visible,
+                glyphs,
+                ..
+            } => format!("paint {kind} {visible} {glyphs}"),
+            Event::Enter(scope) => format!("enter {scope}"),
+            Event::Leave(scope) => format!("leave {scope}"),
+        })
+        .collect()
+}
+
+const HELV: &[u8] = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>";
+const RED: &[u8] = b"0 1 1 0 k 10 10 20 20 re f ";
+const BLUE: &[u8] = b" 1 1 0 0 k 60 60 20 20 re f";
+const SHOW: &[u8] = b"0 0 0 1 k BT /H 12 Tf 10 50 Td (A) Tj ";
+const CALL3: &[u8] = b"BT /T 1 Tf 0 0 Td (a) Tj";
+
+/// A page that runs `content` with the font `/H` (object 7) and the form `/X` (object 5, the
+/// content `form` with the font) if `form` is not empty, with a print `Stamp` if `annotated`.
+fn text_page(content: &[u8], form_body: &[u8], annotated: bool) -> Vec<u8> {
+    let page = Page::new(
+        content,
+        b"<< /Font << /H 7 0 R >> /XObject << /X 5 0 R >> >>",
+    )
+    .obj(7, HELV)
+    .obj(
+        5,
+        &form(form_body, Some(b"<< /Font << /H 7 0 R >> >>"), b""),
+    );
+    let page = if annotated {
+        page.page_extra(b"/Annots [8 0 R]")
+            .obj(
+                8,
+                b"<< /Type /Annot /Subtype /Stamp /Rect [80 0 100 20] /F 4 /AP << /N 9 0 R >> >>",
+            )
+            .obj(9, &form(b"0 1 0 0 k 0 0 20 20 re f", None, b""))
+    } else {
+        page
+    };
+    page.bytes()
+}
+
+/// A page that runs `content` with the Type 3 font `/T` (object 6), whose glyph `a` is `glyph`
+/// (object 5) and whose resources hold the form `/F` (object 8, `called`).
+fn glyph_page(content: &[u8], glyph: &[u8], called: &[u8]) -> Vec<u8> {
+    Page::new(content, b"<< /Font << /T 6 0 R >> >>")
+        .obj(5, &stream(b"", &[b"100 0 d0 ", glyph].concat()))
+        .obj(
+            6,
+            b"<< /Type /Font /Subtype /Type3 /FontBBox [0 0 100 100] /FontMatrix [1 0 0 1 0 0] \
+              /CharProcs << /a 5 0 R >> /Encoding << /Type /Encoding /Differences [97 /a] >> \
+              /FirstChar 97 /LastChar 97 /Widths [100] /Resources << /XObject << /F 8 0 R >> >> >>",
+        )
+        .obj(8, &form(called, None, b""))
+        .bytes()
+}
+
+/// T1 of S1-139 (D1; measures `s1139_cut`, `s1139_cut2`, `s1139_cut3`, `s1139_cut4`). Under the
+/// switch a kind gs stops on inside a text object of the page or of a form, or in a Type 3 glyph
+/// procedure or a form it calls, ends the page content there: the page draws as its twin cut at
+/// the fault, every calling stream ended (page 4 of `s1139_cut`), with no refusing note; without
+/// the switch it draws whole. With an annotation in `/Annots` the page refuses with the stop tail
+/// (page 1), but not when the run reads no annotation (`-dShowAnnots=false`). In a text object of
+/// a soft mask group the page draws with the soft mask dropped (S1-149 D4), as a hexadecimal kind
+/// there; in a text object of a pattern cell it refuses without the never-stops mark; in a text
+/// object of a print annotation's appearance it cuts (S1-145 D2, measure `s1145_sites`, `x_`; the
+/// engine's `c_rg_atext` of K2). Catches the cut site too wide
+/// (pattern, mask) or narrow (form, glyph, the form a glyph calls, appearance), a calling frame going on after
+/// the cut, the glyph exception kept, the annotation stop lost or raised with no annotation read,
+/// the cut without the switch. The show a cut in a glyph interrupts records no operator event: of
+/// the twin, whose show ends, its `Tj` after the glyph is left out. T2 of S1-150 (D3; measure
+/// `s1150_annots`): the cut page whose only annotation gs runs no appearance stream of cuts, with
+/// no refusal: a print `Link` without `/AP` with a border (`linkb`), a hidden `Stamp` (`hidden`), a
+/// print `Stamp` whose `/OC` is off (`oc`, by §8.11.3.3 where gs stops), a print `Stamp` whose
+/// `/AS` names no state (`asmiss`). T2 of S1-162 (D1; measure `s1162_cut`, `c_`: gs exits 0 on
+/// 25 kinds): a print `FreeText` without `/AP`, an own appearance the engine refuses as R11+,
+/// cuts as the `Link` does. Catches the stop on the first annotation read, the cut raise placed
+/// before the reading-mode or the `/OC` check, on an own or an empty appearance, and the subtype
+/// list of own appearances kept.
+#[test]
+fn cut_page() {
+    const RG: &str = "too few operands for rg";
+    let fault = b"0.5 0.5 rg (B) Tj ET 0 1 0 0 k 20 80 10 10 re f".as_slice();
+    let cat = |parts: &[&[u8]]| parts.concat();
+    let glyph_body = b"0 0 1 0 k 20 40 30 30 re f ".as_slice();
+    // The input, its twin, the text of the note.
+    let rows: Vec<(&str, Vec<u8>, Vec<u8>, &str)> = vec![
+        (
+            "page: text object",
+            text_page(&cat(&[RED, SHOW, fault, BLUE]), b"", false),
+            text_page(&cat(&[RED, SHOW]), b"", false),
+            RG,
+        ),
+        (
+            "form: text object",
+            text_page(&cat(&[RED, b"/X Do", BLUE]), &cat(&[SHOW, fault]), false),
+            text_page(&cat(&[RED, b"/X Do"]), SHOW, false),
+            RG,
+        ),
+        (
+            "glyph",
+            glyph_page(
+                &cat(&[RED, CALL3, b" ET", BLUE]),
+                &cat(&[glyph_body, b"0.5 0.5 rg 1 0 1 0 k 60 40 30 30 re f"]),
+                b"",
+            ),
+            glyph_page(&cat(&[RED, CALL3]), glyph_body, b""),
+            RG,
+        ),
+        (
+            "glyph: form",
+            glyph_page(
+                &cat(&[RED, CALL3, b" ET", BLUE]),
+                b"/F Do 1 0 1 0 k 60 40 30 30 re f",
+                &cat(&[glyph_body, b"0.5 0.5 rg 0 1 0 0 k 20 10 10 10 re f"]),
+            ),
+            glyph_page(&cat(&[RED, CALL3]), b"/F Do", glyph_body),
+            RG,
+        ),
+        (
+            "page: ] in a text object",
+            text_page(&cat(&[RED, SHOW, b"] (B) Tj ET", BLUE]), b"", false),
+            text_page(&cat(&[RED, SHOW]), b"", false),
+            "closing delimiter ]",
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (name, pdf, twin, text) in &rows {
+        let (cut, cut_ops) = run_page(pdf, true, Options::default());
+        let (_, twin_ops) = run_page(twin, true, Options::default());
+        let (whole, whole_ops) = run_page(pdf, false, Options::default());
+        let ops = operations(&cut_ops);
+        let mut twin_ops = operations(&twin_ops);
+        if let Some(at) = twin_ops.iter().position(|op| op == "leave glyph")
+            && twin_ops
+                .get(at + 1)
+                .is_some_and(|op| op == "operator Tj true")
+        {
+            twin_ops.remove(at + 1);
+        }
+        if stops_on(&cut, text) != Some(Gs::Cuts) || ops != twin_ops {
+            wrong.push(format!(
+                "{name}: {:?} {ops:#?} against {twin_ops:#?}",
+                cut.repairs
+            ));
+        }
+        if stops_on(&whole, text) != Some(Gs::Draws) || operations(&whole_ops) == ops {
+            wrong.push(format!("{name}: without the switch {:?}", whole.repairs));
+        }
+    }
+    // Page 1: the same with a print `Stamp`; the run that reads no annotation cuts only.
+    let annotated = text_page(&cat(&[RED, SHOW, fault, BLUE]), b"", true);
+    let got = stops_on(&outcome(&annotated, true), RG);
+    if got != Some(Gs::Stops) {
+        wrong.push(format!("annotated: {got:?}"));
+    }
+    let hidden = Options {
+        annotations: false,
+        ..Options::default()
+    };
+    let got = stops_on(&run_page(&annotated, true, hidden).0, RG);
+    if got != Some(Gs::Cuts) {
+        wrong.push(format!("annotated, no annotation read: {got:?}"));
+    }
+    // S1-150 D3: the same page with one annotation (object 8, its appearance 9, the group 10).
+    let uri = b" /A << /S /URI /URI (https://example.org/) >>".as_slice();
+    let shapes: [(&str, Vec<u8>, Gs); 5] = [
+        (
+            "linkb",
+            cat(&[b"/Subtype /Link /F 4 /Border [0 0 2] /C [1 0 0]", uri]),
+            Gs::Cuts,
+        ),
+        (
+            "hidden",
+            b"/Subtype /Stamp /F 2 /AP << /N 9 0 R >>".to_vec(),
+            Gs::Cuts,
+        ),
+        (
+            "oc",
+            b"/Subtype /Stamp /F 4 /AP << /N 9 0 R >> /OC 10 0 R".to_vec(),
+            Gs::Cuts,
+        ),
+        (
+            "asmiss",
+            b"/Subtype /Stamp /F 4 /AS /Off /AP << /N << /On 9 0 R >> >>".to_vec(),
+            Gs::Cuts,
+        ),
+        (
+            "freetext",
+            b"/Subtype /FreeText /F 4 /DA (0 g /H 12 Tf)".to_vec(),
+            Gs::Cuts,
+        ),
+    ];
+    for (name, keys, expected) in shapes {
+        let pdf = Page::new(
+            &cat(&[RED, SHOW, fault, BLUE]),
+            b"<< /Font << /H 7 0 R >> >>",
+        )
+        .obj(7, HELV)
+        .page_extra(b"/Annots [8 0 R]")
+        .catalog_extra(b" /OCProperties << /OCGs [10 0 R] /D << /OFF [10 0 R] >> >>")
+        .obj(
+            8,
+            &cat(&[b"<< /Type /Annot /Rect [80 0 100 20] ", &keys, b" >>"]),
+        )
+        .obj(9, &form(b"0 1 0 0 k 0 0 20 20 re f", None, b""))
+        .obj(10, b"<< /Type /OCG /Name (off) >>")
+        .bytes();
+        let got = outcome(&pdf, true);
+        if stops_on(&got, RG) != Some(expected) {
+            wrong.push(format!(
+                "{name}: {:?} refused {:?}",
+                got.repairs, got.refused
+            ));
+        }
+    }
+    // A text object of a mask draws with the soft mask dropped (S1-149 D4); of a pattern cell
+    // stops; of an appearance cuts (S1-145 D2); a hexadecimal kind in a mask drops as well.
+    let in_text = b"BT /H 12 Tf 10 50 Td (A) Tj 0.5 0.5 rg (B) Tj ET".as_slice();
+    let with_font = b"<< /Font << /H 7 0 R >> >>".as_slice();
+    let mask = place_page("mask", in_text, with_font, b"", b"")
+        .obj(7, HELV)
+        .bytes();
+    let hex = place("mask", &[b"[12 <Z6>] 0 d", STROKE].concat(), b"", b"", b"");
+    for (name, pdf, text) in [("mask", &mask, RG), ("mask: hex", &hex, HEX_ITEM)] {
+        let got = outcome(pdf, true);
+        let noted = got
+            .repairs
+            .iter()
+            .any(|note| note.text.contains(text) && note.text.ends_with(MASK_DROPPED));
+        if stops_on(&got, text) != Some(Gs::Draws) || !noted || !got.lenient.is_empty() {
+            wrong.push(format!("{name}: {:?}", got.repairs));
+        }
+    }
+    let pattern = place_page("pattern", in_text, with_font, b"", b"")
+        .obj(7, HELV)
+        .bytes();
+    let appearance = Page::new(RED, b"<< >>")
+        .page_extra(b"/Annots [8 0 R]")
+        .obj(
+            8,
+            b"<< /Type /Annot /Subtype /Stamp /Rect [80 0 100 20] /F 4 /AP << /N 9 0 R >> >>",
+        )
+        .obj(9, &form(in_text, Some(with_font), b""))
+        .obj(7, HELV)
+        .bytes();
+    let got = stops_on(&outcome(&appearance, true), RG);
+    if got != Some(Gs::Cuts) {
+        wrong.push(format!("appearance: {got:?}"));
+    }
+    let got = outcome(&pattern, true);
+    let marked = got.lenient.iter().any(|note| note.contains(RG));
+    if stops_on(&got, RG) != Some(Gs::Stops) || marked {
+        wrong.push(format!(
+            "pattern: {:?} lenient {:?}",
+            got.repairs, got.lenient
+        ));
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A page that runs `RED` and `BLUE`, with a print `Stamp` over the page (object 8) whose
+/// appearance (object 9) is `body` with the fonts `/H` (object 7) and `/T` (object 6, a Type 3 font
+/// whose glyph `a` is `glyph`, object 12) and the form `/X` (object 5, `called`, with `/H`); a second
+/// print `Stamp` in the corner (object 10) after it if `second`. As `method/s1145_sites_gen.py`.
+fn stamp_page(body: &[u8], glyph: &[u8], called: &[u8], second: bool) -> Vec<u8> {
+    let fonts: &[u8] = b"<< /Font << /H 7 0 R /T 6 0 R >> /XObject << /X 5 0 R >> >>";
+    let annots: &[u8] = if second {
+        b"/Annots [8 0 R 10 0 R]"
+    } else {
+        b"/Annots [8 0 R]"
+    };
+    Page::new(&[RED, BLUE].concat(), b"<< >>")
+        .page_extra(annots)
+        .obj(
+            8,
+            b"<< /Type /Annot /Subtype /Stamp /Rect [0 0 100 100] /F 4 /AP << /N 9 0 R >> >>",
+        )
+        .obj(9, &form(body, Some(fonts), b""))
+        .obj(7, HELV)
+        .obj(
+            6,
+            b"<< /Type /Font /Subtype /Type3 /FontBBox [0 0 100 100] /FontMatrix [1 0 0 1 0 0] \
+              /CharProcs << /a 12 0 R >> /Encoding << /Type /Encoding /Differences [97 /a] >> \
+              /FirstChar 97 /LastChar 97 /Widths [100] >>",
+        )
+        .obj(12, &stream(b"", &[b"100 0 d0 ", glyph].concat()))
+        .obj(5, &form(called, Some(b"<< /Font << /H 7 0 R >> >>"), b""))
+        .obj(
+            10,
+            b"<< /Type /Annot /Subtype /Stamp /Rect [80 0 100 20] /F 4 /AP << /N 11 0 R >> >>",
+        )
+        .obj(11, &form(b"0 1 0 0 k 0 0 20 20 re f", None, b""))
+        .bytes()
+}
+
+/// T1 of S1-145 (D2, D3; measure `s1145_sites`). Under the switch a kind gs stops on inside a text
+/// object of a print `Stamp` appearance (`x_rg`, `x_cl`), of a form it calls (`f_rg`), or in a
+/// Type 3 glyph shown from it (`a_rg`) cuts, with no refusing note: the appearance ends at the
+/// fault and no later annotation is drawn (page 5 as the twin page 7: the appearance cut, no
+/// second `Stamp`). At the appearance's top level (`k_rg`) and in a glyph shown from a text object
+/// of a pattern cell (`p_rg`) it refuses with the stop tail. In the appearance of a kept annotation,
+/// run as the `pdfwrite` check runs it, a hexadecimal kind in a text object is drawn (D3). Catches
+/// the cut site not extended to an appearance, or extended to its top level or a pattern cell; a
+/// later annotation drawn after an appearance cut, or S1-139's annotation stop raised for it (the
+/// re-arm of the annotation phase); the kept appearance stopping on the hexadecimal kind.
+#[test]
+fn appearance_cut() {
+    const RG: &str = "too few operands for rg";
+    let cat = |parts: &[&[u8]]| parts.concat();
+    let glyph_body = b"0 0 1 0 k 20 40 30 30 re f ".as_slice();
+    let green = b" 0 1 0 0 k 50 10 20 20 re f".as_slice();
+    // The input (page 5), its twin (page 7), the text of the note.
+    let rows: Vec<(&str, Vec<u8>, Vec<u8>, &str)> = vec![
+        (
+            "x_rg",
+            stamp_page(
+                &cat(&[SHOW, b"0.5 0.5 rg (B) Tj ET", green]),
+                b"",
+                b"",
+                true,
+            ),
+            stamp_page(SHOW, b"", b"", false),
+            RG,
+        ),
+        (
+            "f_rg",
+            stamp_page(
+                &cat(&[b"/X Do", green]),
+                b"",
+                &cat(&[SHOW, b"0.5 0.5 rg (B) Tj ET"]),
+                true,
+            ),
+            stamp_page(b"/X Do", b"", SHOW, false),
+            RG,
+        ),
+        (
+            "a_rg",
+            stamp_page(
+                &cat(&[CALL3, b" ET", green]),
+                &cat(&[glyph_body, b"0.5 0.5 rg 1 0 1 0 k 60 40 30 30 re f"]),
+                b"",
+                true,
+            ),
+            stamp_page(CALL3, glyph_body, b"", false),
+            RG,
+        ),
+        (
+            "x_cl",
+            stamp_page(&cat(&[SHOW, b"] (B) Tj ET", green]), b"", b"", true),
+            stamp_page(SHOW, b"", b"", false),
+            "closing delimiter ]",
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (name, pdf, twin, text) in &rows {
+        let (cut, cut_ops) = run_page(pdf, true, Options::default());
+        let (_, twin_ops) = run_page(twin, true, Options::default());
+        let ops = operations(&cut_ops);
+        let mut twin_ops = operations(&twin_ops);
+        if let Some(at) = twin_ops.iter().position(|op| op == "leave glyph")
+            && twin_ops
+                .get(at + 1)
+                .is_some_and(|op| op == "operator Tj true")
+        {
+            twin_ops.remove(at + 1);
+        }
+        if stops_on(&cut, text) != Some(Gs::Cuts) || ops != twin_ops {
+            wrong.push(format!(
+                "{name}: {:?} {ops:#?} against {twin_ops:#?}",
+                cut.repairs
+            ));
+        }
+    }
+    // Refused: the appearance's top level, a glyph shown from a pattern cell.
+    let top = stamp_page(
+        &cat(&[b"0 0 1 0 k 20 40 30 30 re f 0.5 0.5 rg", green]),
+        b"",
+        b"",
+        true,
+    );
+    let pattern = place_page(
+        "pattern",
+        &cat(&[CALL3, b" ET", green]),
+        b"<< /Font << /T 6 0 R >> >>",
+        b"",
+        b"",
+    )
+    .obj(
+        6,
+        b"<< /Type /Font /Subtype /Type3 /FontBBox [0 0 100 100] /FontMatrix [1 0 0 1 0 0] \
+          /CharProcs << /a 12 0 R >> /Encoding << /Type /Encoding /Differences [97 /a] >> \
+          /FirstChar 97 /LastChar 97 /Widths [100] >>",
+    )
+    .obj(
+        12,
+        &stream(
+            b"",
+            &cat(&[
+                b"100 0 d0 ",
+                glyph_body,
+                b"0.5 0.5 rg 1 0 1 0 k 60 40 30 30 re f",
+            ]),
+        ),
+    )
+    .bytes();
+    for (name, pdf) in [("k_rg", &top), ("p_rg", &pattern)] {
+        let got = outcome(pdf, true);
+        if stops_on(&got, RG) != Some(Gs::Stops) {
+            wrong.push(format!("{name}: {:?}", got.repairs));
+        }
+    }
+    // Kept: the hexadecimal kind in a text object of the appearance, as the `pdfwrite` check runs
+    // a kept annotation.
+    let hex = stamp_page(
+        &cat(&[SHOW, b"[12 <Z6>] 0 d (B) Tj ET", green]),
+        b"",
+        b"",
+        false,
+    );
+    let doc = Document::open_gs_reading_stop(Bytes::from(hex), &Limits::default(), Repair::off())
+        .expect("the file opens");
+    let mut interpreter = Interpreter::new(&doc, Options::default())
+        .expect("interpreter")
+        .value;
+    interpreter.set_gs_reading(true);
+    let page = doc.page(1).expect("page 1").expect("page");
+    let list = page
+        .annotations_kept(Purpose::Print, &|_| true)
+        .expect("the annotations")
+        .value;
+    let got = interpreter
+        .annotation_inks(
+            &page,
+            &std::sync::Arc::new(list),
+            0,
+            true,
+            &mut PageWork::default(),
+        )
+        .map(|outcome| stops_on(&outcome, HEX_ITEM));
+    if !matches!(got, Ok(Some(Gs::Draws))) {
+        wrong.push(format!("kept: hex {got:?}"));
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// T4 of S1-162 (D2 (b); measures `s1162_cut`, `k_rectn`, `k_wm`, `kc_rectn`, `kc_wm`): under the
+/// switch an entry the stop variant marks stops the page run where the run reaches its
+/// annotation, with the text of the list refusal: not after a cut in an earlier annotation's
+/// appearance, where gs reaches none ((a) `/Rect null`, (b) a widget whose `/Parent` refers to an
+/// undefined object); without the cut it stops (c); a hidden annotation with `/Rect null` on a
+/// clean page stops (d); the run of that annotation alone, as the `pdfwrite` check runs it,
+/// raises none (e). Catches a raise after the flags filter (d), a raise at the list (a, b) and in
+/// the run of one annotation (e). One device: `nullpage`, `txtwrite` and the raster share the
+/// run.
+#[test]
+fn entry_marks_stop_where_the_run_reaches_them() {
+    let rect_null: &[u8] =
+        b"<< /Type /Annot /Subtype /Stamp /Rect null /F 4 /AP << /N 11 0 R >> >>";
+    let widget: &[u8] =
+        b"<< /Type /Annot /Subtype /Widget /Parent 99 0 R /Rect [80 0 100 20] /F 4 \
+          /AP << /N 11 0 R >> >>";
+    let hidden: &[u8] = b"<< /Type /Annot /Subtype /Stamp /Rect null /F 2 /AP << /N 11 0 R >> >>";
+    let fonts: &[u8] = b"<< /Font << /H 7 0 R >> >>";
+    // A print `Stamp` over the page (object 8) whose appearance is cut in a text object if `cut`,
+    // then `second` (object 10).
+    let page =
+        |cut: bool, second: &[u8]| {
+            let fault: &[u8] = if cut { b"0.5 0.5 rg " } else { b"" };
+            Page::new(&[RED, BLUE].concat(), b"<< >>")
+            .page_extra(b"/Annots [8 0 R 10 0 R]")
+            .obj(
+                8,
+                b"<< /Type /Annot /Subtype /Stamp /Rect [0 0 100 100] /F 4 /AP << /N 9 0 R >> >>",
+            )
+            .obj(9, &form(&[SHOW, fault, b"(B) Tj ET"].concat(), Some(fonts), b""))
+            .obj(7, HELV)
+            .obj(10, second)
+            .obj(11, &form(b"0 1 0 0 k 0 0 20 20 re f", None, b""))
+            .bytes()
+        };
+    let clean = Page::new(&[RED, BLUE].concat(), b"<< >>")
+        .page_extra(b"/Annots [10 0 R]")
+        .obj(10, hidden)
+        .obj(11, &form(b"0 1 0 0 k 0 0 20 20 re f", None, b""))
+        .bytes();
+    let rect = format!("/Rect of the annotation is null{GS_STOP}");
+    let parent = format!("{}{GS_STOP}", ifpdf_model::WIDGET_NO_FIELD);
+    let rows: [(&str, Vec<u8>, Option<&str>); 5] = [
+        ("a_rect_after_cut", page(true, rect_null), None),
+        ("b_parent_after_cut", page(true, widget), None),
+        ("c_rect", page(false, rect_null), Some(&rect)),
+        ("c_parent", page(false, widget), Some(&parent)),
+        ("d_hidden_rect", clean, Some(&rect)),
+    ];
+    let mut wrong = Vec::new();
+    for (name, pdf, expected) in rows {
+        let doc =
+            Document::open_gs_reading_stop(Bytes::from(pdf), &Limits::default(), Repair::off())
+                .expect("the file opens");
+        let mut interpreter = Interpreter::new(&doc, Options::default())
+            .expect("interpreter")
+            .value;
+        interpreter.set_gs_reading(true);
+        let page = doc.page(1).expect("page 1").expect("page");
+        let got = interpreter
+            .run(&page, &mut Recorder::default())
+            .map(|_| ())
+            .map_err(|e| e.message);
+        if got.as_ref().err().map(String::as_str) != expected {
+            wrong.push(format!("{name}: {got:?}"));
+        }
+    }
+    // (e) The run of the marked annotation alone (`Interpreter::annotation_inks`).
+    let doc = Document::open_gs_reading_stop(
+        Bytes::from(page(false, rect_null)),
+        &Limits::default(),
+        Repair::off(),
+    )
+    .expect("the file opens");
+    let interpreter = Interpreter::new(&doc, Options::default())
+        .expect("interpreter")
+        .value;
+    let one = doc.page(1).expect("page 1").expect("page");
+    let list = std::sync::Arc::new(one.annotations().expect("the list reads").value);
+    let picked = interpreter.annotation_inks(&one, &list, 1, false, &mut PageWork::default());
+    if let Err(e) = picked {
+        wrong.push(format!("e_pick: {}", e.message));
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The clip chain of a paint, from the top node: each text clip node with the code and the gs
+/// origin of its glyphs.
+fn clip_chain(clip: &Clip) -> String {
+    let mut parts = Vec::new();
+    let mut at = Some(clip);
+    while let Some(node) = at {
+        match node {
+            Clip::Page => {}
+            Clip::Path { .. } => parts.push("path".to_string()),
+            Clip::Text { glyphs, .. } => parts.push(format!(
+                "text {:?}",
+                glyphs
+                    .iter()
+                    .map(|(_, glyph)| (glyph.code, glyph.gs.map(|gs| gs.origin)))
+                    .collect::<Vec<_>>()
+            )),
+        }
+        at = node.parent().map(|parent| parent.as_ref());
+    }
+    parts.join(" < ")
+}
+
+/// The run of page 1 under the stop variant of the gs reading: the path paints and the text paints
+/// apart, each in its order, with its clip chain.
+fn clipped_paints(pdf: &[u8]) -> (Outcome, Vec<String>, Vec<String>) {
+    let bytes = Bytes::from(pdf.to_vec());
+    let doc = Document::open_gs_reading_stop(bytes, &Limits::default(), Repair::off())
+        .expect("the file opens");
+    let mut interpreter = Interpreter::new(&doc, Options::default())
+        .expect("interpreter")
+        .value;
+    interpreter.set_gs_reading(true);
+    let page = doc.page(1).expect("page 1").expect("page");
+    let seen = std::rc::Rc::new(std::cell::RefCell::new((Vec::new(), Vec::new())));
+    let mut recorder = Recorder::default();
+    let into = seen.clone();
+    recorder.check = Some(Box::new(move |paint| {
+        let clip = clip_chain(&paint.state.clip);
+        let mut seen = into.borrow_mut();
+        match &paint.kind {
+            PaintKind::Path { fill, stroke, .. } => {
+                seen.0.push(format!("{fill:?} {stroke} clip [{clip}]"));
+            }
+            PaintKind::Text { glyphs, .. } => {
+                let codes: Vec<u32> = glyphs.iter().map(|glyph| glyph.code).collect();
+                seen.1.push(format!("{codes:?} clip [{clip}]"));
+            }
+            _ => seen.1.push(format!("other clip [{clip}]")),
+        }
+    }));
+    let outcome = interpreter.run(&page, &mut recorder).expect("a run");
+    drop(recorder);
+    let (paths, texts) = seen.borrow().clone();
+    (outcome, paths, texts)
+}
+
+/// T2 of S1-145 (D1; measures `s1145_textops`, `s1145_textclip`). Under the switch path painting
+/// inside a text object of the page is drawn in place with D1's note, no cut and no refusal (the
+/// page as its twin with the fill after `ET`), and the inner `ET` of a nested `BT` writes no note; after a show in a clipping mode it paints with no
+/// text clip, and a nested `BT … ET` ends nothing: the fill after the inner `ET` is unclipped, the
+/// one after the outer `ET` clipped by the glyphs of both shows in one node (`c7_bte`: the twin
+/// with the second show in the same text object). A second nested `BT` before the inner `ET`
+/// (depth 2, not measured) refuses as at the base. Catches D1 given a stop or a cut class (the
+/// page's text object is a cut site), the inner `ET` clipping or the mark never cleared, and depth
+/// 2 drawn.
+#[test]
+fn text_object_operators_drawn() {
+    const D1: &str = "inside a text object: drawn, as gs does";
+    let cat = |parts: &[&[u8]]| parts.concat();
+    let fill = b" 0 0 200 200 re f".as_slice();
+    let rows: Vec<(&str, Vec<u8>, Vec<u8>)> = vec![
+        (
+            "re f inside",
+            text_page(&cat(&[SHOW, b"20 20 60 60 re f (B) Tj ET"]), b"", false),
+            text_page(&cat(&[SHOW, b"(B) Tj ET 20 20 60 60 re f"]), b"", false),
+        ),
+        (
+            "nested BT",
+            text_page(
+                &cat(&[
+                    b"BT /H 120 Tf 7 Tr 20 40 Td (A) Tj BT 60 40 Td (B) Tj ET",
+                    fill,
+                    b" ET",
+                    fill,
+                ]),
+                b"",
+                false,
+            ),
+            text_page(
+                &cat(&[
+                    &fill[1..],
+                    b" BT /H 120 Tf 7 Tr 20 40 Td (A) Tj 40 0 Td (B) Tj ET",
+                    fill,
+                ]),
+                b"",
+                false,
+            ),
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (name, pdf, twin) in &rows {
+        let (got, paths, texts) = clipped_paints(pdf);
+        let (_, twin_paths, twin_texts) = clipped_paints(twin);
+        // Nested: one note each for `BT`, `re` and `f` inside, none at the inner `ET`.
+        let notes = got
+            .repairs
+            .iter()
+            .filter(|note| note.text.contains(D1))
+            .count();
+        if stops_on(&got, D1) != Some(Gs::Draws)
+            || notes != got.repairs.len()
+            || (*name == "nested BT" && notes != 3)
+            || paths != twin_paths
+            || texts != twin_texts
+        {
+            wrong.push(format!(
+                "{name}: {:?} {paths:#?} {texts:#?} against {twin_paths:#?} {twin_texts:#?}",
+                got.repairs
+            ));
+        }
+    }
+    let deeper = text_page(
+        &cat(&[
+            b"BT /H 120 Tf 7 Tr 20 40 Td (A) Tj BT BT 60 40 Td (B) Tj ET",
+            fill,
+            b" ET",
+            fill,
+        ]),
+        b"",
+        false,
+    );
+    let got = outcome(&deeper, true);
+    const BASE: &str = "BT inside a text object: executed";
+    if !got.features.contains(&Feature::GsRepair)
+        || !got.refused.iter().any(|text| text == BASE)
+        || !got.lenient.iter().any(|text| text == BASE)
+    {
+        wrong.push(format!(
+            "depth 2: {:?} lenient {:?}",
+            got.repairs, got.lenient
+        ));
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The tail of the note of the S1-149 D4 drop.
+const MASK_DROPPED: &str = ": the soft mask dropped, as gs does under -dPDFSTOPONERROR";
+
+/// T5 of S1-149 (D4; measures `s1149_mask`, `s1149_more` `n_two`: under `-dPDFSTOPONERROR` gs
+/// paints as with no soft mask, exit 0): a kind gs stops on in a luminosity soft mask group (one
+/// row each: `Run::stop_repair`, `Run::stop_repair_everywhere`, `Run::unpaired_repair`,
+/// `Run::missing` with the measured `m_gsn` shape `/Nx gs`) under the switch draws with the D4
+/// note, the group ended at the fault and both fills under the state recorded without a soft
+/// mask, as the twin without `/G gs`; without the switch both fills carry it. Catches the drop
+/// for one stop class only, the second paint masked, the drop without the switch, the refusal
+/// kept.
+#[test]
+fn soft_mask_dropped_under_the_switch() {
+    let fills = "0 0 0 1 k 0 0 100 200 re f 100 0 100 200 re f";
+    let shaped = |fault: &[u8], call: &str| {
+        Page::new(
+            format!("q {call}{fills} Q").as_bytes(),
+            b"<< /ExtGState << /G 6 0 R >> >>",
+        )
+        .size(200)
+        .obj(
+            6,
+            b"<< /Type /ExtGState /SMask << /Type /Mask /S /Luminosity /G 5 0 R >> >>",
+        )
+        .obj(
+            5,
+            &form(
+                &[fault, b" 0.5 g 0 0 100 100 re f"].concat(),
+                None,
+                b"/Group << /S /Transparency /CS /DeviceGray >>",
+            ),
+        )
+        .bytes()
+    };
+    // Whether each paint of page 1 carries a soft mask, and the outcome.
+    let masks = |pdf: &[u8], stop: bool| {
+        let bytes = Bytes::from(pdf.to_vec());
+        let doc = if stop {
+            Document::open_gs_reading_stop(bytes, &Limits::default(), Repair::off())
+        } else {
+            Document::open_gs_reading(bytes, &Limits::default(), Repair::off())
+        }
+        .expect("the file opens");
+        let mut interpreter = Interpreter::new(&doc, Options::default())
+            .expect("interpreter")
+            .value;
+        interpreter.set_gs_reading(true);
+        let page = doc.page(1).expect("page 1").expect("page");
+        let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let mut recorder = Recorder::default();
+        let into = seen.clone();
+        recorder.check = Some(Box::new(move |paint| {
+            into.borrow_mut().push(paint.state.soft_mask.is_some());
+        }));
+        let outcome = interpreter.run(&page, &mut recorder).expect("a run");
+        drop(recorder);
+        let masked = seen.borrow().clone();
+        (outcome, masked)
+    };
+    let mut wrong = Vec::new();
+    for fault in [
+        &b"0.5 0.5 rg"[..],
+        b"[12 <Z6>] 0 d",
+        b"/P << /A >> BDC EMC",
+        b"/Nx gs",
+    ] {
+        let name = String::from_utf8_lossy(fault);
+        let (with, masked) = masks(&shaped(fault, "/G gs "), true);
+        let (_, twin) = masks(&shaped(fault, ""), true);
+        let noted = with
+            .repairs
+            .iter()
+            .any(|note| note.text.ends_with(MASK_DROPPED) && with.drawn.contains(&note.text));
+        let refused = with.features.contains(&Feature::GsRepair);
+        if !noted || refused || masked != twin || masked != [false, false] {
+            wrong.push(format!("{name}: {masked:?} {:?}", with.repairs));
+        }
+        let (without, masked) = masks(&shaped(fault, "/G gs "), false);
+        let dropped = without
+            .repairs
+            .iter()
+            .any(|note| note.text.ends_with(MASK_DROPPED));
+        if dropped || !masked.ends_with(&[true, true]) {
+            wrong.push(format!("{name} without the switch: {masked:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A page 100 x 100 that paints `RED`, with `/Annots`: a print `Widget` with a blue appearance
+/// (objects 5, 6) and the keys `widget` if `widget` is `Some`, then a print `Stamp` in the corner
+/// (objects 8, 9). As `w_` of `docs/tasks/S1-150/method/s1150_gen.py`.
+fn widget_page(widget: Option<&[u8]>) -> Vec<u8> {
+    let page = Page::new(RED, b"<< >>")
+        .obj(
+            8,
+            b"<< /Type /Annot /Subtype /Stamp /Rect [80 0 100 20] /F 4 /AP << /N 9 0 R >> >>",
+        )
+        .obj(9, &form(b"0 1 0 0 k 0 0 20 20 re f", None, b""));
+    match widget {
+        Some(keys) => page
+            .page_extra(b"/Annots [5 0 R 8 0 R]")
+            .obj(
+                5,
+                &[
+                    b"<< /Type /Annot /Subtype /Widget /Rect [20 50 50 80] /F 4 /AP << /N 6 0 R >>"
+                        .as_slice(),
+                    keys,
+                    b" >>",
+                ]
+                .concat(),
+            )
+            .obj(6, &form(b"1 1 0 0 k 0 0 30 30 re f", None, b"")),
+        None => page.page_extra(b"/Annots [8 0 R]"),
+    }
+    .bytes()
+}
+
+/// T1 of S1-150 (D1; measure `s1150_widget`, `w_bare`: gs draws neither the widget nor anything
+/// else of it, draws the `Stamp` after it and exits 0 with and without `-dPDFSTOPONERROR`). Under
+/// the gs reading and its stop variant a print widget with no `/FT`, `/T` or `/Parent` draws as
+/// the page without it, with one drawn note [`ifpdf_model::WIDGET_NO_FIELD`] and none refused.
+/// Catches the list refused under the gs reading, the `Stamp` after the widget lost, the widget
+/// drawn, and the note refusing or stopping.
+#[test]
+fn widget_without_field() {
+    let bare = widget_page(Some(b""));
+    let twin = widget_page(None);
+    let mut wrong = Vec::new();
+    for stop in [false, true] {
+        let (got, got_ops) = run_page(&bare, stop, Options::default());
+        let (_, twin_ops) = run_page(&twin, stop, Options::default());
+        let notes: Vec<&str> = got
+            .repairs
+            .iter()
+            .filter(|note| note.text == ifpdf_model::WIDGET_NO_FIELD)
+            .map(|note| note.text.as_str())
+            .collect();
+        let drawn = got
+            .drawn
+            .iter()
+            .any(|text| text == ifpdf_model::WIDGET_NO_FIELD);
+        if operations(&got_ops) != operations(&twin_ops)
+            || notes.len() != 1
+            || !drawn
+            || !got.refused.is_empty()
+            || got.features.contains(&Feature::GsRepair)
+        {
+            wrong.push(format!(
+                "stop {stop}: {:?} refused {:?}",
+                got.repairs, got.refused
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// S1-159 T6 (D6, D8): under the gs reading an `/XObject` entry that is a direct integer makes
+/// `Do` in a page content stream a drawn repair, the rest of the page drawn; a form whose external
+/// file is missing is not drawn, with `pdf.external_file`. The stop variant refuses both.
+#[test]
+fn integer_xobject_and_missing_external_form() {
+    const NOT_STREAM: &str = "Do: XObject is not a stream";
+    let integer = Page::new(
+        b"0 0 0 1 k 10 10 20 20 re f /X0 Do",
+        b"<< /XObject << /X0 5 >> >>",
+    )
+    .bytes();
+    let (drawn, painted) = fills(&integer, false, true);
+    assert_eq!(painted.len(), 1);
+    assert_eq!(stops_on(&drawn, NOT_STREAM), Some(Gs::Draws));
+    assert_eq!(stops(&integer, true, NOT_STREAM), Some(Gs::Stops));
+
+    let folder = std::env::temp_dir().join(format!(
+        "integer_xobject_and_missing_external_form-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&folder).unwrap();
+    let _cleanup = Cleanup(folder.clone());
+    let external = Page::new(b"/X1 Do", b"<< /XObject << /X1 9 0 R >> >>")
+        .obj(
+            9,
+            &form(b"0 0 0 1 k 10 10 20 20 re f", None, b" /F (missing.bin)"),
+        )
+        .bytes();
+    let run = |stop: bool| {
+        let bytes = Bytes::from(external.clone());
+        let mut doc = if stop {
+            Document::open_gs_reading_stop(bytes, &Limits::default(), Repair::off())
+        } else {
+            Document::open_gs_reading(bytes, &Limits::default(), Repair::off())
+        }
+        .expect("the file opens");
+        doc.set_external_files(ifpdf_model::ExternalFiles::InFolder(folder.clone()));
+        let mut interpreter = Interpreter::new(&doc, Options::default())
+            .expect("interpreter")
+            .value;
+        interpreter.set_gs_reading(true);
+        let page = doc.page(1).expect("page 1").expect("page");
+        let mut recorder = Recorder::default();
+        let outcome = interpreter.run(&page, &mut recorder).expect("a run");
+        (outcome, recorder.paints)
+    };
+    let (outcome, paints) = run(false);
+    assert_eq!(paints, 0);
+    assert!(
+        has(&outcome, "pdf.external_file", "missing.bin"),
+        "{outcome:?}"
+    );
+    assert!(!outcome.features.contains(&Feature::GsRepair));
+    assert_eq!(stops_on(&run(true).0, "missing.bin"), Some(Gs::Stops));
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+/// S1-159 T5, its half without the gs reading (D8; coordinator ruling 4 (1)): a `/Contents` part
+/// whose external file is missing is skipped by the interpreter with `pdf.external_file` and the
+/// other part is drawn; under the gs reading the page model skips it, with the same outcome.
+#[test]
+fn missing_external_contents_part_skipped_in_every_reading() {
+    let folder = std::env::temp_dir().join(format!(
+        "missing_external_contents_part_skipped_in_every_reading-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&folder).unwrap();
+    let _cleanup = Cleanup(folder.clone());
+    let bytes = Page::parts(&[b"", b"0 0 0 1 k 10 10 20 20 re f"], b"<< >>")
+        .obj(
+            40,
+            &stream(b"/F (missing.bin)", b"0 0 0 1 k 50 50 20 20 re f"),
+        )
+        .bytes();
+    for gs in [false, true] {
+        let bytes = Bytes::from(bytes.clone());
+        let mut doc = if gs {
+            Document::open_gs_reading(bytes, &Limits::default(), Repair::off())
+        } else {
+            Document::open_with(bytes, &Limits::default(), Repair::off())
+        }
+        .expect("the file opens");
+        doc.set_external_files(ifpdf_model::ExternalFiles::InFolder(folder.clone()));
+        let mut interpreter = Interpreter::new(&doc, Options::default())
+            .expect("interpreter")
+            .value;
+        interpreter.set_gs_reading(gs);
+        let page = doc.page(1).expect("page 1").expect("page");
+        let mut recorder = Recorder::default();
+        let outcome = interpreter.run(&page, &mut recorder).expect("a run");
+        assert_eq!(recorder.paints, 1, "gs reading {gs}");
+        let notes: Vec<_> = outcome
+            .warnings
+            .iter()
+            .filter(|w| w.code == "pdf.external_file")
+            .collect();
+        assert!(
+            notes.len() == 1 && notes[0].text.contains("missing.bin"),
+            "gs reading {gs}: {outcome:?}"
+        );
+    }
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+/// Coordinator ruling 6 (b) and 7 of S1-159: the bytes read from an external file count against
+/// the content run's decode budget beside its decoded bytes. Of two external `/Contents` parts
+/// whose sum exceeds `Limits::decoded`, the second gives no data, with `pdf.external_file`; the
+/// page drawn twice, and after another page that reads the same files, gives the same result.
+#[test]
+fn external_parts_share_the_run_budget() {
+    // Each file is 1200 bytes, read raw: read and decoded it takes 2400 of the 3000, and the
+    // 600 left are below the second file.
+    const BUDGET: usize = 3000;
+    const PART: usize = 1200;
+    let folder = std::env::temp_dir().join(format!(
+        "external_parts_share_the_run_budget-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&folder).unwrap();
+    let _cleanup = Cleanup(folder.clone());
+    for (name, square) in [
+        ("a.bin", &b"0 0 0 1 k 10 10 20 20 re f"[..]),
+        ("b.bin", b"0 0 0 1 k 50 50 20 20 re f"),
+    ] {
+        let mut data = square.to_vec();
+        data.resize(PART, b' ');
+        std::fs::write(folder.join(name), data).unwrap();
+    }
+    // Page 1 reads b.bin, then a.bin; page 2 reads a.bin, then b.bin.
+    let bytes = Page::parts(&[b"", b""], b"<< >>")
+        .obj(40, &stream(b"/F (a.bin)", b"junk"))
+        .obj(41, &stream(b"/F (b.bin)", b"junk"))
+        .obj(2, b"<</Type /Pages /Kids [5 0 R 3 0 R] /Count 2>>")
+        .obj(
+            5,
+            b"<</Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Resources << >> \
+              /Contents [41 0 R 40 0 R]>>",
+        )
+        .bytes();
+    let mut doc = Document::open_with(Bytes::from(bytes), &Limits::default(), Repair::off())
+        .expect("the file opens");
+    doc.set_external_files(ifpdf_model::ExternalFiles::InFolder(folder.clone()));
+    let options = Options {
+        limits: ifpdf_content::Limits {
+            decoded: BUDGET,
+            ..ifpdf_content::Limits::default()
+        },
+        ..Options::default()
+    };
+    let interpreter = Interpreter::new(&doc, options).expect("interpreter").value;
+    let draw = |number: usize| {
+        let page = doc.page(number).expect("the page").expect("a page");
+        let mut recorder = Recorder::default();
+        let outcome = interpreter.run(&page, &mut recorder).expect("a run");
+        let notes: Vec<String> = outcome
+            .warnings
+            .iter()
+            .filter(|w| w.code == "pdf.external_file")
+            .map(|w| w.text.clone())
+            .collect();
+        (recorder.paints, notes)
+    };
+    let first = draw(2);
+    assert!(
+        first.0 == 1 && first.1.len() == 1 && first.1[0].contains("b.bin"),
+        "{first:?}"
+    );
+    let other = draw(1);
+    assert!(
+        other.0 == 1 && other.1.len() == 1 && other.1[0].contains("a.bin"),
+        "{other:?}"
+    );
+    assert_eq!(draw(2), first);
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+#[test]
+fn external_stream_read_once_per_run() {
+    // Third diff review of S1-159, item 1. Each file is 1200 bytes, read raw: the first read takes
+    // 2400 of the 3000 (ruling 7), a repeat is answered from the run's cache and takes nothing,
+    // and the remainder is below a second file.
+    const BUDGET: usize = 3000;
+    const PART: usize = 1200;
+    let folder = std::env::temp_dir().join(format!(
+        "external_stream_read_once_per_run-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&folder).unwrap();
+    let _cleanup = Cleanup(folder.clone());
+    for (name, square) in [
+        ("a.bin", &b"0 0 0 1 k 10 10 20 20 re f"[..]),
+        ("b.bin", b"0 0 0 1 k 50 50 20 20 re f"),
+    ] {
+        let mut data = square.to_vec();
+        data.resize(PART, b' ');
+        std::fs::write(folder.join(name), data).unwrap();
+    }
+    let form = |file: &[u8]| {
+        stream(
+            &[
+                b"/Type /XObject /Subtype /Form /BBox [0 0 100 100] /F (".as_slice(),
+                file,
+                b")",
+            ]
+            .concat(),
+            b"junk",
+        )
+    };
+    // Page 1 draws the form of a.bin twice, then the form of b.bin; page 2 lists the part of
+    // a.bin twice in `/Contents`.
+    let bytes = Page::new(
+        b"q /Fa Do Q q 1 0 0 1 40 40 cm /Fa Do Q /Fb Do",
+        b"<< /XObject << /Fa 40 0 R /Fb 41 0 R >> >>",
+    )
+    .obj(40, &form(b"a.bin"))
+    .obj(41, &form(b"b.bin"))
+    .obj(42, &stream(b"/F (a.bin)", b"junk"))
+    .obj(2, b"<</Type /Pages /Kids [3 0 R 5 0 R] /Count 2>>")
+    .obj(
+        5,
+        b"<</Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Resources << >> \
+          /Contents [42 0 R 42 0 R]>>",
+    )
+    .bytes();
+    let mut doc = Document::open_with(Bytes::from(bytes), &Limits::default(), Repair::off())
+        .expect("the file opens");
+    doc.set_external_files(ifpdf_model::ExternalFiles::InFolder(folder.clone()));
+    let options = Options {
+        limits: ifpdf_content::Limits {
+            decoded: BUDGET,
+            ..ifpdf_content::Limits::default()
+        },
+        ..Options::default()
+    };
+    let interpreter = Interpreter::new(&doc, options).expect("interpreter").value;
+    let draw = |number: usize| {
+        let page = doc.page(number).expect("the page").expect("a page");
+        let mut recorder = Recorder::default();
+        let outcome = interpreter.run(&page, &mut recorder).expect("a run");
+        let notes: Vec<String> = outcome
+            .warnings
+            .iter()
+            .filter(|w| w.code == "pdf.external_file")
+            .map(|w| w.text.clone())
+            .collect();
+        (recorder.paints, notes)
+    };
+    let forms = draw(1);
+    assert!(
+        forms.0 == 2 && forms.1.len() == 1 && forms.1[0].contains("b.bin"),
+        "{forms:?}"
+    );
+    assert_eq!(draw(2), (2, Vec::new()));
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+/// Coordinator ruling 8 of S1-159 (third diff review, item 2): an external stream whose bytes
+/// read plus decoded overflow what the run has left gives no data, with `pdf.external_file`, and
+/// the page is drawn, as one over the remainder; one within it is drawn. The reviewer's raw 100,
+/// 150 and 260 MiB under the default 256 MiB fall in three bands: read and decoded within the
+/// remainder, read within it and decoded past it, read past it. At 40/3 bytes per MiB, so that
+/// 150 MiB is the 2000 bytes of the ruling, under a budget of 3000 they fall in the same bands
+/// and give drawn, skipped, skipped. The same for a `/Contents` part and a form.
+#[test]
+fn external_stream_over_the_run_budget_skipped() {
+    const BUDGET: usize = 3000;
+    const SQUARE: &[u8] = b"0 0 0 1 k 10 10 20 20 re f";
+    const OWN: &[u8] = b"/Fc Do 0 0 0 1 k 50 50 20 20 re f";
+    let folder = std::env::temp_dir().join(format!(
+        "external_stream_over_the_run_budget_skipped-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&folder).unwrap();
+    let _cleanup = Cleanup(folder.clone());
+    // Page 1: the external part first, then an internal one; page 2: the external form, then a
+    // square of its own.
+    let bytes = Page::parts(&[b"", b"0 0 0 1 k 50 50 20 20 re f"], b"<< >>")
+        .obj(40, &stream(b"/F (c.bin)", b"junk"))
+        .obj(
+            42,
+            &stream(
+                b"/Type /XObject /Subtype /Form /BBox [0 0 100 100] /F (c.bin)",
+                b"junk",
+            ),
+        )
+        .obj(43, &stream(b"", OWN))
+        .obj(2, b"<</Type /Pages /Kids [3 0 R 5 0 R] /Count 2>>")
+        .obj(
+            5,
+            b"<</Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] \
+              /Resources << /XObject << /Fc 42 0 R >> >> /Contents 43 0 R>>",
+        )
+        .bytes();
+    let mut doc = Document::open_with(Bytes::from(bytes), &Limits::default(), Repair::off())
+        .expect("the file opens");
+    doc.set_external_files(ifpdf_model::ExternalFiles::InFolder(folder.clone()));
+    let options = Options {
+        limits: ifpdf_content::Limits {
+            decoded: BUDGET,
+            ..ifpdf_content::Limits::default()
+        },
+        ..Options::default()
+    };
+    let interpreter = Interpreter::new(&doc, options).expect("interpreter").value;
+    let mut drawn = Vec::new();
+    for size in [1333, 2000, 3467] {
+        let mut data = SQUARE.to_vec();
+        data.resize(size, b' ');
+        std::fs::write(folder.join("c.bin"), data).unwrap();
+        // What the run has left when it reaches the external stream: all of it on page 1, the
+        // budget less the page's own content on page 2. Read raw, the file takes its size twice.
+        for (number, left) in [(1, BUDGET), (2, BUDGET - OWN.len())] {
+            let page = doc.page(number).expect("the page").expect("a page");
+            let mut recorder = Recorder::default();
+            let outcome = interpreter.run(&page, &mut recorder).expect("a run");
+            let notes: Vec<_> = outcome
+                .warnings
+                .iter()
+                .filter(|w| w.code == "pdf.external_file")
+                .collect();
+            let within = 2 * size <= left;
+            assert_eq!(recorder.paints, 1 + u64::from(within), "{size} {number}");
+            assert!(
+                notes.len() == usize::from(!within)
+                    && notes.iter().all(|w| w.text.contains("c.bin")),
+                "{size} {number}: {outcome:?}"
+            );
+            drawn.push(within);
+        }
+    }
+    assert_eq!(drawn, [true, true, false, false, false, false]);
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+/// Fourth diff review of S1-159, item 1: an external form is checked after a failed decode
+/// against what the run has left at the decode, after its `/Group /CS` profile was charged under
+/// the gs reading. A raw file within the budget but over what the profile left of it is skipped
+/// with `pdf.external_file` (ruling 8), and the page is drawn.
+#[test]
+fn external_form_over_what_its_group_left_skipped() {
+    const BUDGET: usize = 3000;
+    const PROFILE: usize = 1000;
+    const SIZE: usize = 2500;
+    const { assert!(BUDGET - PROFILE < SIZE && SIZE <= BUDGET) };
+    let folder = std::env::temp_dir().join(format!(
+        "external_form_over_what_its_group_left_skipped-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&folder).unwrap();
+    let _cleanup = Cleanup(folder.clone());
+    let mut data = b"0 0 0 1 k 10 10 20 20 re f".to_vec();
+    data.resize(SIZE, b' ');
+    std::fs::write(folder.join("c.bin"), data).unwrap();
+    let bytes = Page::new(
+        b"/Fc Do 0 0 0 1 k 50 50 20 20 re f",
+        b"<< /XObject << /Fc 42 0 R >> >>",
+    )
+    .obj(
+        42,
+        &stream(
+            b"/Type /XObject /Subtype /Form /BBox [0 0 100 100] \
+              /Group << /S /Transparency /CS [/ICCBased 44 0 R] >> /F (c.bin)",
+            b"junk",
+        ),
+    )
+    .obj(44, &stream(b"/N 4", &[0; PROFILE]))
+    .bytes();
+    let mut doc = Document::open_gs_reading(Bytes::from(bytes), &Limits::default(), Repair::off())
+        .expect("the file opens");
+    doc.set_external_files(ifpdf_model::ExternalFiles::InFolder(folder.clone()));
+    let options = Options {
+        limits: ifpdf_content::Limits {
+            decoded: BUDGET,
+            ..ifpdf_content::Limits::default()
+        },
+        ..Options::default()
+    };
+    let mut interpreter = Interpreter::new(&doc, options).expect("interpreter").value;
+    interpreter.set_gs_reading(true);
+    let page = doc.page(1).expect("page 1").expect("page");
+    let mut recorder = Recorder::default();
+    let outcome = interpreter.run(&page, &mut recorder).expect("a run");
+    let notes: Vec<_> = outcome
+        .warnings
+        .iter()
+        .filter(|w| w.code == "pdf.external_file")
+        .collect();
+    assert!(
+        recorder.paints == 1 && notes.len() == 1 && notes[0].text.contains("c.bin"),
+        "{outcome:?}"
+    );
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+/// Removes a test's temporary folder when the test ends, also when an assertion fails first
+/// (a rollback run of the S1-159 tests fails them on purpose).
+struct Cleanup(std::path::PathBuf);
+
+impl Drop for Cleanup {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// T3 of brief S1-171 P1 (D1, D2 (d), D4 (b); measure `s1171_twins`: `gs_stop` 0 for both): the
+/// drawn `pdf.gs_repair` notes of an own appearance, `ft_da_bad_c` (the `FreeText` arm of the
+/// builder) and `lk_dash_num` (its `Link` arm), both through the drawing branch of the run, with
+/// the viewer appearances on, draw in the document opened with the gs reading and with its stop
+/// variant. Catches such a note left unmarked or refusing, which stops the page under the switch.
+#[test]
+fn own_appearance_notes_never_stop() {
+    for (case, body, text) in [
+        (
+            "ft_da_bad_c",
+            "/Subtype /FreeText /DA (Some Text) /Border [0 0 0] /C [1 0 0 0]",
+            ifpdf_model::ANNOT_OWN_FREETEXT_DA,
+        ),
+        (
+            "lk_dash_num",
+            "/Subtype /Link /Border [0 0 2 5]",
+            ifpdf_model::ANNOT_LINK_DASH_SCALAR,
+        ),
+    ] {
+        let pdf = Page::new(b"0.2 0 0 0 k 0 0 200 200 re f", b"<< >>")
+            .size(200)
+            .page_extra(b" /Annots [5 0 R]")
+            .obj(
+                5,
+                format!("<< /Type /Annot {body} /Rect [40 40 160 160] /F 4 >>").as_bytes(),
+            )
+            .bytes();
+        for stop in [false, true] {
+            let doc = if stop {
+                Document::open_gs_reading_stop(
+                    Bytes::from(pdf.clone()),
+                    &Limits::default(),
+                    Repair::off(),
+                )
+            } else {
+                Document::open_gs_reading(
+                    Bytes::from(pdf.clone()),
+                    &Limits::default(),
+                    Repair::off(),
+                )
+            }
+            .expect("the file opens");
+            let mut interpreter = Interpreter::new(&doc, Options::default())
+                .expect("interpreter")
+                .value;
+            interpreter.set_gs_reading(true);
+            interpreter.set_viewer_appearances(true);
+            let page = doc.page(1).expect("page 1").expect("page");
+            let outcome = interpreter
+                .run(&page, &mut Recorder::default())
+                .expect("a run");
+            assert_eq!(
+                stops_on(&outcome, text),
+                Some(Gs::Draws),
+                "{case}, stop {stop}"
+            );
+        }
+    }
 }

@@ -230,8 +230,32 @@ pub(crate) fn decode(
     notes: &mut Notes,
     inline: bool,
 ) -> Result<(Vec<u8>, u32, u32), Error> {
-    decode_jpeg(data, transform, limits, work, notes, inline)
-        .map_err(|error| undrawn_data(data, inline, error))
+    let lead = lead_before_soi(data);
+    let data = data.get(lead..).unwrap_or(data);
+    let decoded = decode_jpeg(data, transform, limits, work, notes, inline)
+        .map_err(|error| undrawn_data(data, inline, error))?;
+    if lead > 0 {
+        notes.warn(format!(
+            "DCT: {lead} bytes before SOI dropped, as gs does (ISO/IEC 10918-1 Annex B: the data \
+             starts with SOI)"
+        ));
+    }
+    Ok(decoded)
+}
+
+/// The bytes before SOI that gs drops silently (brief S1-172 D1; measure `s1172_main`, `dct_*`,
+/// `ii_l0a`; `s1172_more`, `dct_smask`): data that does not start with `FF` and whose first `FF`
+/// is followed by `D8`. Data whose first `FF` is followed by anything else (`FF 00`, `A FF A`
+/// before SOI), data without `FF`, and data that starts with `FF` keep their outcome: gs does not
+/// draw those. A scan for `FF D8` anywhere would draw `A FF A`, which gs does not.
+fn lead_before_soi(data: &[u8]) -> usize {
+    if data.first() == Some(&0xFF) {
+        return 0;
+    }
+    match data.iter().position(|b| *b == 0xFF) {
+        Some(at) if data.get(at + 1) == Some(&0xD8) => at,
+        _ => 0,
+    }
 }
 
 /// The PNG file signature (ISO/IEC 15948, 5.2; <https://www.w3.org/TR/png-3/#5PNG-file-signature>).
@@ -240,7 +264,7 @@ const PNG_SIGNATURE: [u8; 8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
 /// The libjpeg message of data with SOI and no image (`JERR_NO_IMAGE`), as the facade gives it.
 const NO_IMAGE: &str = "JPEG datastream contains no image";
 
-/// DCT data gs does not draw (DECISIONS 2026-12-09, "gs repairs, general rule"): the page is drawn
+/// DCT data gs does not draw (a measured gs repair kind is drawn as gs): the page is drawn
 /// without the image ([`Error::Drawn`], the G error in `was`).
 /// - K8 (measure `s1102_kinds`, `*_png`, `*_empty`, `*_ffffd8`; S1-96 `dct_png`, `dct_empty`,
 ///   `dct_ff_ff_d8`): data that starts with the PNG signature, is empty, or starts `FF FF D8`, on
@@ -249,8 +273,8 @@ const NO_IMAGE: &str = "JPEG datastream contains no image";
 /// - K9 (`dct_soi`, `dct_soi_eoi`): data with SOI and no image, for the own data of an image
 ///   XObject only (`own_only`); an inline image stays G.
 ///
-/// Any other decode failure is not measured as drawn (gs draws a JPEG after a `00` byte or spaces,
-/// measure `s196_review_dct`) and stays as it was.
+/// Any other decode failure is not measured as drawn and stays as it was. Non-`FF` bytes before
+/// SOI are dropped before decoding ([`lead_before_soi`]).
 fn undrawn_data(data: &[u8], inline: bool, error: Error) -> Error {
     let Error::Repair(text) = error else {
         return error;
@@ -302,7 +326,7 @@ fn decode_jpeg(
     let eof = ifpdf_jpeg::warning_code_eof();
     if decoded.warning_codes.contains(&eof) {
         notes.not_ready(TRUNCATED);
-        // K10 (DECISIONS 2026-12-09, "gs repairs, general rule"; measure `s1102_kinds`,
+        // K10 (a measured gs repair kind is drawn as gs; measure `s1102_kinds`,
         // `dctg_noeoi`): the only warning is `JWRN_JPEG_EOF` in the `dctg_noeoi` frame shape; gs
         // draws the image whole, silently. Scan data cut (`dctg_trunc`: another warning too) and
         // an inline image stay.
@@ -329,7 +353,23 @@ const TRUNCATED: &str = "DCT: data truncated (JWRN_JPEG_EOF)";
 
 #[cfg(test)]
 mod tests {
+    use ifpdf_model::filter::Work;
+
     use super::markers;
+    use crate::{Error, Limits, Notes};
+
+    /// A valid 2 × 2 gray JPEG (`dct_ok` of measure `s196_review_dct`, 394 bytes).
+    const JPEG: [&str; 9] = [
+        "ffd8ffe000104a46494600010100000100010000ffdb0043000101010101010101010101010101010101010101",
+        "0101010101010101010101010101010101010101010101010101010101010101010101010101010101010101ff",
+        "c0000b080002000201011100ffc4001f0000010501010101010100000000000000000102030405060708090a0b",
+        "ffc400b5100002010303020403050504040000017d01020300041105122131410613516107227114328191a108",
+        "2342b1c11552d1f02433627282090a161718191a25262728292a3435363738393a434445464748494a53545556",
+        "5758595a636465666768696a737475767778797a838485868788898a92939495969798999aa2a3a4a5a6a7a8a9",
+        "aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae1e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7",
+        "f8f9faffda0008010100003f00fecd3e0ffec8dfb28d9fc25f85d6969fb317ecf56b696bf0ebc136d6d6d6df05",
+        "be1bc16f6d6f0786b4c8a1820862f0d2c70c30c6ab1c5146aa91a2aa2285000fffd9",
+    ];
 
     /// SOI, a SOF segment `sof` with `components` components (8 bits, 16 × 16, H = V = 1), and a
     /// SOS segment with the first `scan` of them, then two bytes of entropy data and no EOI (ITU-T
@@ -370,5 +410,62 @@ mod tests {
         assert!(markers(&header(0xC0, 3, 3)).whole_at_eof());
         assert!(!markers(&header(0xC2, 1, 1)).whole_at_eof());
         assert!(!markers(&header(0xC0, 3, 1)).whole_at_eof());
+    }
+
+    fn jpeg() -> Vec<u8> {
+        let hex = JPEG.concat();
+        (0..hex.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+            .collect()
+    }
+
+    type Decoded = Result<(Vec<u8>, u32, u32), Error>;
+
+    fn decode(data: &[u8]) -> (Decoded, Notes) {
+        let mut notes = Notes::default();
+        let limits = Limits::default();
+        let mut work = Work::new(usize::MAX);
+        let result = super::decode(data, None, &limits, &mut work, &mut notes, false);
+        (result, notes)
+    }
+
+    /// T1 (brief S1-172, D1): non-`FF` bytes before SOI whose first `FF` starts SOI are dropped,
+    /// with one class 2 note, and the image equals the plain JPEG; `FF 00` and `A FF A` before SOI
+    /// keep the outcome of today (gs does not draw them). Catches a rule too narrow (spaces only)
+    /// or too wide (a scan for `FF D8`).
+    #[test]
+    fn bytes_before_soi_are_dropped_when_the_first_ff_starts_soi() {
+        let plain = decode(&jpeg());
+        let (Ok(image), notes) = plain else {
+            panic!("the plain JPEG decodes");
+        };
+        assert_eq!(notes, Notes::default());
+        let lead_100 = vec![b'x'; 100];
+        for lead in [&b"\n"[..], b"\r\n", b"A", &lead_100] {
+            let mut data = lead.to_vec();
+            data.extend(jpeg());
+            let (result, notes) = decode(&data);
+            assert_eq!(result.as_ref().ok(), Some(&image), "{lead:?}");
+            let text = format!(
+                "DCT: {} bytes before SOI dropped, as gs does (ISO/IEC 10918-1 Annex B: the data \
+                 starts with SOI)",
+                lead.len()
+            );
+            let expected = Notes {
+                warnings: vec![text],
+                ..Notes::default()
+            };
+            assert_eq!(notes, expected, "{lead:?}");
+        }
+        for lead in [&[0xFF, 0x00][..], &[b'A', 0xFF, b'A']] {
+            let mut data = lead.to_vec();
+            data.extend(jpeg());
+            let (result, _) = decode(&data);
+            assert!(
+                matches!(result, Err(Error::Repair(_))),
+                "{lead:?}: {result:?}"
+            );
+        }
     }
 }

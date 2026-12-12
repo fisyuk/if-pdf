@@ -3,9 +3,11 @@
 //! the processor, not by the wall clock, so other processes that load the machine do not
 //! enter the measurement. The engine calls measured with it run on the calling thread.
 //!
-//! Included by `#[path]` from the tests of `ifpdf-cos`, `ifpdf-content`, `ifpdf-flatten`,
-//! `ifpdf-pdfa` and `ifpdf-pdfx`, and from the unit tests of `ifpdf` (`src/gs/pdfmark.rs`);
-//! each of them has `libc` (Unix) and `windows-sys` (Windows) as dev-dependencies.
+//! Included by `#[path]` from the tests of `ifpdf-color`, `ifpdf-content`, `ifpdf-cos`,
+//! `ifpdf-draw`, `ifpdf-flatten`, `ifpdf-image`, `ifpdf-info`, `ifpdf-inks`, `ifpdf-pdfa`,
+//! `ifpdf-pdfx` and `ifpdf-render`, and from the unit tests of `ifpdf`
+//! (`src/gs/pdfmark.rs`), `ifpdf-cos`, `ifpdf-info` and `ifpdf-raster` (S1-152); each of
+//! them has `libc` (Unix) and `windows-sys` (Windows) as dev-dependencies.
 //!
 //! - Linux, macOS: `clock_gettime(CLOCK_THREAD_CPUTIME_ID)`, the CPU-time clock of the
 //!   calling thread (POSIX:
@@ -33,6 +35,15 @@
 //! difference of two samples 1.28 s on Linux CI, 31–62 ms idle on the Mac in
 //! `docs/tasks/S1-81-P6/measurements.md`); the least sample of several is the one load
 //! disturbed least.
+//!
+//! A ratio bound is asserted by [`assert_ratio_below`] (brief S1-158): even the least of
+//! [`ROUNDS`] samples per size moved under the load of four CI runs on one node (Linux CI,
+//! `ifpdf-pdfx` `escaped_names_in_one_object_are_linear`: 93.3 ms and 255.4 ms, ratio 2.74
+//! against the bound 2.5; on the Mac at most 2.16 in debug under 36 copies,
+//! `docs/tasks/S1-106/measurements.md`). A ratio at or above its bound is measured again, up
+//! to [`TRIES`] pairs, and passes on the first below: a stretch of load passes, a defect that
+//! changes the growth fails on every try (a scan of the held names: 3.47 to 4.04 on each of
+//! three tries, `docs/tasks/S1-158/measurements.md`).
 #![allow(dead_code)]
 
 use std::time::Duration;
@@ -47,6 +58,11 @@ const MAX_RUNS: u32 = 1_000;
 
 /// Samples per size of [`least`]: the brief S1-106 asks for at least five.
 pub const ROUNDS: u32 = 5;
+
+/// Most [`least`] pairs [`assert_ratio_below`] measures for one ratio (brief S1-158). Only a
+/// ratio at or above its bound on every try costs them all, as a scan does: the test is red
+/// after three full measurements.
+pub const TRIES: u32 = 3;
 
 /// The least of `rounds` samples of each of `N` measurements. The measurements take turns
 /// (the first sample of each, then the second of each, ...), so a stretch of load falls on all
@@ -63,6 +79,36 @@ pub fn least<const N: usize>(
         }
     }
     least
+}
+
+/// Asserts that the ratio of measurement 1 to measurement 0 of `sample` (each the [`least`]
+/// of [`ROUNDS`] samples) is below `bound`. A ratio at or above the bound is measured again,
+/// a fresh [`least`] pair each time, at most [`TRIES`] times in all, and the first ratio below
+/// the bound passes; when none is below, the test fails with every try. Each try is printed as
+/// `<sizes[0]>: <least>, <sizes[1]>: <least>, ratio <ratio>`. `sizes` only label the output.
+pub fn assert_ratio_below(
+    sizes: [usize; 2],
+    bound: f64,
+    mut sample: impl FnMut(usize) -> Duration,
+) {
+    let mut tries = Vec::new();
+    for _ in 0..TRIES {
+        let [first, second] = least(ROUNDS, &mut sample);
+        let ratio = second.as_secs_f64() / first.as_secs_f64();
+        let line = format!(
+            "{}: {first:?}, {}: {second:?}, ratio {ratio:.2}",
+            sizes[0], sizes[1]
+        );
+        println!("{line}");
+        if ratio < bound {
+            return;
+        }
+        tries.push(line);
+    }
+    panic!(
+        "ratio at or above {bound} in all {TRIES} tries: {}",
+        tries.join("; ")
+    );
 }
 
 /// CPU time the calling thread has used so far, user and system together.

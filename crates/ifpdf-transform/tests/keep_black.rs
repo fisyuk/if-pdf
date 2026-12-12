@@ -880,7 +880,7 @@ fn page_grouped_state() -> Document {
 }
 
 /// A kept RGB page group takes the keep-black correction away on every page that has it:
-/// since S1-50 C9 (ISO 32000-2 §11.4.7, Table 145; DECISIONS 2026-12-03, which replaces the
+/// since S1-50 C9 (ISO 32000-2 §11.4.7, Table 145; this replaces the
 /// gs-like rule of the S1-54 ruling on D2-A) a page group `/CS` not equal to the output turns
 /// the compositor on by itself, so a page with no sign, one with a blend mode set by the
 /// content (`/BM` as an array) and one with a blend mode the resource walk does not reach

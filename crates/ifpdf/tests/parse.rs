@@ -851,6 +851,32 @@ fn page_selection() {
         assert_eq!(walked(list, 3), Err("pages.list"), "{list}");
     }
     assert_eq!(walked("4-,5", 4), Err("pages.list"));
+    // S1-150 D5, T5 (measures `s1150_list`, `s1150_walk`): `nullpage` walks every item as a valid
+    // one is walked, with no order between items; a whole `0` or a word is the number 0, past the
+    // count. The other refusals stay.
+    let nullpage = |l: &str| {
+        pages::page_list_nullpage(l, 6)
+            .map(|s| (s.pages, s.past, s.first_past))
+            .map_err(|e| e.code)
+    };
+    let rows: &[Row] = &[
+        ("6,2", 6, &[6, 2], 0, None),
+        ("3-1", 6, &[3, 2, 1], 0, None),
+        ("4-,5", 6, &[4, 5, 6, 5], 0, None),
+        ("even:6-2", 6, &[6, 4, 2], 0, None),
+        ("2,0", 6, &[2], 1, Some(0)),
+        ("x,2", 6, &[2], 1, Some(0)),
+    ];
+    for &(list, _, pages, past, first) in rows {
+        assert_eq!(
+            nullpage(list),
+            Ok((pages.to_vec(), past, first)),
+            "nullpage {list}"
+        );
+    }
+    for list in ["-3", "2,,3", "2147483648", "0-3", "3-x", "2a"] {
+        assert_eq!(nullpage(list), Err("pages.list"), "nullpage {list}");
+    }
     assert_eq!(
         pages::select(Some(2), Some(9), None, 3).unwrap().pages,
         [2, 3]
@@ -1073,19 +1099,26 @@ fn devices_by_row() {
 }
 
 /// K6 (brief S1-78 P5b, decisions 5–8): the switch rows of the halftoned 1-bit devices.
-/// Refused by the class table: `-dMinFeatureSize` where it is not measured, `crle`, CCITT on
-/// `tiffscaled4`; `tiffsep -dBitsPerComponent=1` keeps its class. Code 1 and nothing written:
+/// Refused by the class table: `-dMinFeatureSize` where it is not measured, CCITT (`crle`
+/// included, S1-166 P1 D6) on `tiffscaled4`; `tiffsep -dBitsPerComponent=1` keeps its class;
+/// `crle` is accepted on `tiffscaled` and `tiffsep1`. Code 1 and nothing written:
 /// `-dMinFeatureSize=5` on `tiffscaled` (`switch.value`), a fractional `-r` on `pbmraw` (the
 /// gray path takes one whole dpi).
 #[test]
 fn p5b_onebit_classes() {
     for line in [
         "-sDEVICE=pbmraw -dMinFeatureSize=2 -o x.pbm a.pdf",
-        "-sDEVICE=tiffscaled -sCompression=crle -o x.tif a.pdf",
+        "-sDEVICE=tiffscaled4 -sCompression=crle -o x.tif a.pdf",
         "-sDEVICE=tiffscaled4 -sCompression=g4 -o x.tif a.pdf",
         "-sDEVICE=tiffsep -dBitsPerComponent=1 -o x.tif a.pdf",
     ] {
         assert_eq!(code(line), "switch.unsupported", "{line}");
+    }
+    for line in [
+        "-sDEVICE=tiffscaled -sCompression=crle -o x.tif a.pdf",
+        "-sDEVICE=tiffsep1 -sCompression=crle -o x.tif a.pdf",
+    ] {
+        assert_eq!(code(line), "ok", "{line}");
     }
     let d = dir("p5b_k6");
     std::fs::write(

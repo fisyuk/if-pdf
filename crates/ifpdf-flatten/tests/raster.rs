@@ -358,28 +358,26 @@ fn spots_are_not_lost() {
     };
     assert_eq!(channels.len(), 9);
 
-    // A spot colourant beyond the render capacity (T13): the capacity is the spot colourant names
-    // of the static traversal of resources (here two DeviceN names), while `/Colorants` of the
-    // attributes dictionary registers SpotC before them, and SpotA does not fit
-    // (`Feature::InkDrop`). The refusal is `flatten.spots` with its name before the render, not a
-    // render refusal (`flatten.render`).
+    // A spot colourant beyond the render capacity (T13): since S1-172 D8 only a colourant of a
+    // DeviceN that names `All` is dropped (S1-148). `All` does not enter the capacity (the spot
+    // colourant names of the static traversal of resources, here SpotB alone), while setting the
+    // space registers `All` first, and SpotB does not fit (`Feature::InkDrop`). The refusal is
+    // `flatten.spots` with its name before the render, not a render refusal (`flatten.render`).
     let objects = doc(
         "/MediaBox [0 0 100 100] /Resources << /ExtGState << /G 5 0 R >> /ColorSpace \
-         << /DN [/DeviceN [/SpotB /SpotA] /DeviceCMYK 6 0 R << /Colorants << /SpotC \
-         [/Separation /SpotC /DeviceCMYK << /FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] \
-         /C1 [0 1 0 0] /N 1 >>] >> >>] >> >>",
+         << /DN [/DeviceN [/All /SpotB] /DeviceCMYK 6 0 R] >> >>",
         "/G gs /DN cs 1 1 scn 10 10 30 30 re f",
         vec![
             obj(ALPHA),
             stream_object(
-                b"{ 0 0 }",
+                b"{ pop pop 0 1 0 0 }",
                 "/FunctionType 4 /Domain [0 1 0 1] /Range [0 1 0 1 0 1 0 1]",
             ),
         ],
     );
     let error = refused(&objects, &params());
     assert_eq!(error.code, error::SPOTS, "{error}");
-    assert!(error.to_string().contains("SpotA"), "{error}");
+    assert!(error.to_string().contains("SpotB"), "{error}");
 }
 
 #[test]

@@ -8,6 +8,8 @@
 //! overflow, shared subfunctions, DeviceN inputs) — the limit it hits.
 
 mod common;
+#[path = "../../ifpdf-cos/tests/cpu_time/mod.rs"]
+mod cpu_time;
 
 use std::collections::BTreeMap;
 use std::time::Instant;
@@ -119,22 +121,27 @@ fn sampled_overflow() {
 #[ignore]
 fn shared_subfunctions() {
     for depth in [8u32, 32] {
-        let start = Instant::now();
-        let mut objects = BTreeMap::new();
-        let bounds: Vec<String> = (1..10)
-            .map(|j| format!("{:.1}", f64::from(j) / 10.0))
-            .collect();
-        let encode: Vec<String> = (0..10)
-            .flat_map(|j| {
-                [
-                    format!("{:.1}", f64::from(j) / 10.0),
-                    format!("{:.1}", f64::from(j + 1) / 10.0),
-                ]
-            })
-            .collect();
-        for level in 0..depth {
-            let refs = vec![format!("{} 0 R", 11 + level); 10];
-            objects.insert(
+        // The time is the least of `cpu_time::ROUNDS` thread-CPU samples (brief S1-152): one
+        // wall-clock sample also measures the load of the machine. The parse and the evaluation
+        // run on the calling thread.
+        let mut memory = 0;
+        let [elapsed] = cpu_time::least(cpu_time::ROUNDS, |_| {
+            cpu_time::spent(|| {
+                let mut objects = BTreeMap::new();
+                let bounds: Vec<String> = (1..10)
+                    .map(|j| format!("{:.1}", f64::from(j) / 10.0))
+                    .collect();
+                let encode: Vec<String> = (0..10)
+                    .flat_map(|j| {
+                        [
+                            format!("{:.1}", f64::from(j) / 10.0),
+                            format!("{:.1}", f64::from(j + 1) / 10.0),
+                        ]
+                    })
+                    .collect();
+                for level in 0..depth {
+                    let refs = vec![format!("{} 0 R", 11 + level); 10];
+                    objects.insert(
                 10 + level,
                 format!(
                     "<</FunctionType 3 /Domain [0 1] /Functions [{}] /Bounds [{}] /Encode [{}]>>",
@@ -144,27 +151,27 @@ fn shared_subfunctions() {
                 )
                 .into_bytes(),
             );
-        }
-        objects.insert(
-            10 + depth,
-            b"<</FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [1 0 0 0] /N 1>>".to_vec(),
-        );
-        let doc = open(file(b"", "<<>>", &objects));
-        let function = parse_in(&doc, &Limits::default(), Reading::Gs)
-            .expect("within the limit")
-            .expect("function");
-        let mut out = [0f32; 4];
-        function
-            .eval(&[0.5], &mut out, Reading::Gs)
-            .expect("evaluation");
-        assert_eq!(common::alternate_c(out[0]), 32767);
-        assert!(function.memory() < 1 << 16, "memory {}", function.memory());
-        let elapsed = start.elapsed();
+                }
+                objects.insert(
+                    10 + depth,
+                    b"<</FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [1 0 0 0] /N 1>>".to_vec(),
+                );
+                let doc = open(file(b"", "<<>>", &objects));
+                let function = parse_in(&doc, &Limits::default(), Reading::Gs)
+                    .expect("within the limit")
+                    .expect("function");
+                let mut out = [0f32; 4];
+                function
+                    .eval(&[0.5], &mut out, Reading::Gs)
+                    .expect("evaluation");
+                assert_eq!(common::alternate_c(out[0]), 32767);
+                assert!(function.memory() < 1 << 16, "memory {}", function.memory());
+                memory = function.memory();
+            })
+            .0
+        });
         assert!(elapsed.as_secs_f64() < 1.0, "{elapsed:?}");
-        eprintln!(
-            "shared_subfunctions 10 × {depth}: {elapsed:?}, parse memory {} bytes",
-            function.memory()
-        );
+        eprintln!("shared_subfunctions 10 × {depth}: {elapsed:?}, parse memory {memory} bytes");
     }
 }
 

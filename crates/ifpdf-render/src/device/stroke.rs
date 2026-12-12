@@ -168,10 +168,11 @@ enum Draw {
 
 /// A space that never paints (ISO 32000-2 §8.6.6.4; S1-50 Ts5a): `Separation /None`, DeviceN of
 /// `None` only ([`ifpdf_content::no_ink`]). An empty name, `N`, `No`, `Non` paint their plate; the
-/// colour conversion counts an event of kind Ts5 at drawing.
+/// colour conversion counts an event of kind Ts5 at drawing. A Separation name cut at byte 0 to
+/// `None` paints through its alternate ([`ColorSpace::cut_name`]; brief S1-148, D5).
 fn never_marks(space: &ColorSpace) -> bool {
     match space {
-        ColorSpace::Separation { name, .. } => ifpdf_content::no_ink(name.as_bytes()),
+        ColorSpace::Separation { name, cut, .. } => !cut && ifpdf_content::no_ink(name.as_bytes()),
         ColorSpace::DeviceN { names, .. } => names
             .iter()
             .all(|name| ifpdf_content::no_ink(name.as_bytes())),
@@ -310,6 +311,7 @@ impl Device<'_> {
         self.strokes.work.gs_differs = self.strokes.work.gs_differs.saturating_add(1);
         self.spent.text_stroke_gs_differs = self.strokes.text_differs;
         self.spent.stroke_gs_differs = self.strokes.work.gs_differs;
+        self.spent.stroke_kinds = self.strokes.work.kinds;
     }
 
     /// The gs mode ([`Options::gs_mode`]).
@@ -501,6 +503,7 @@ impl Device<'_> {
         self.spent.stroke_thin_pixels = work.thin_pixels;
         self.spent.gradient_after = work.gradient_after;
         self.spent.stroke_gs_differs = work.gs_differs;
+        self.spent.stroke_kinds = work.kinds;
         self.spent.work = self
             .spent
             .work

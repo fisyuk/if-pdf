@@ -21,7 +21,6 @@ const M: &[&str] = &[
     "count_more",
     "count_less",
     "page_no_type",
-    "kids_missing_ref",
     // S1-95, R5: page 2 is an unreadable body (`body`), a `/Kids` item to it (R9).
     "unterm_string",
 ];
@@ -139,7 +138,16 @@ fn model_opens_like_file() {
             }
             match (f, d) {
                 (Ok(f), Ok(d)) => {
-                    let (left, right) = (file_inks(&f), model_inks(&d));
+                    let (mut left, right) = (file_inks(&f), model_inks(&d));
+                    if keeps_null_kids(name) {
+                        // S1-157 D1 (a): the model skips the `/Kids` item the file walk lists.
+                        let all = left.len();
+                        left.retain(|ink| ink != "no object");
+                        let skipped: usize = d.null_kids().iter().map(|(_, count)| count).sum();
+                        if skipped == 0 || all - left.len() != skipped {
+                            failures.push(format!("{name} {set}: skipped /Kids items {skipped}"));
+                        }
+                    }
                     if left != right {
                         failures.push(format!("{name} {set}: file {left:?}, model {right:?}"));
                     }
@@ -288,6 +296,13 @@ fn expected_refusal(name: &str, repair: Repair, strip: bool) -> Option<&'static 
     }
 }
 
+/// A case whose `/Kids` item the model skips (S1-157 D1 (a), coordinator ruling (3)) and the save
+/// keeps byte for byte (engine principle 1): the file-level ink walk of the output is the input
+/// file's, with the item as "no object", where the model's has no such page.
+fn keeps_null_kids(name: &str) -> bool {
+    name == "kids_missing_ref"
+}
+
 /// Check (b): the write of every case that the model opens under `gs()` and under `gs()` without
 /// 'Choice', in `Auto` and `Compact`, without cleaning and with it.
 #[test]
@@ -309,6 +324,17 @@ fn repaired_documents_save() {
                             "{label}: expected the refusal '{text}', result {:?}",
                             result.as_ref().err().map(|e| &e.message)
                         )),
+                        (None, Ok(saved)) if keeps_null_kids(name) => {
+                            // The one difference: the output file's walk is the input file's.
+                            let kept = format!(
+                                "{label}: colourants of the output file {:?}",
+                                file_inks(&input)
+                            );
+                            let found = check_output(&label, &input, &before, saved);
+                            if found != [kept] {
+                                failures.push(format!("{label}: {found:?}"));
+                            }
+                        }
                         (None, Ok(saved)) => {
                             failures.extend(check_output(&label, &input, &before, saved));
                         }

@@ -19,6 +19,14 @@
 //!   pages draws 2, 2: `s1126_back`, `s1126_down`).
 //! - A walked number in 1…count is a page, in walk order; any other is a page past the count (D2):
 //!   counted, the first kept, never visited one by one.
+//!
+//! `nullpage` (and `-dNODISPLAY`) walks a list the other devices refuse ([`select_nullpage`], brief
+//! S1-150 D5; measures `s1150_list`, `s1150_walk` of `docs/tasks/S1-150/measurements.md`): no
+//! rule between items (`6,2` is 6, then 2; an item after an open range is walked); a written range
+//! whose start is above its end is walked down by its step (`3-1` is 3, 2, 1; `even:6-2` is 6, 4,
+//! 2); a whole item that is the number 0 or a word with no digit (`0`, `x`) is the number 0, a
+//! page past the count. A leading `-`, an empty item, a number above 2147483647, a range or parity
+//! item with an end 0 or not a number, and a word mixing digits and others stay refused there.
 
 use crate::CliError;
 
@@ -42,8 +50,29 @@ pub fn select(
     list: Option<&str>,
     count: u32,
 ) -> Result<Selection, CliError> {
+    select_in(first, last, list, count, false)
+}
+
+/// [`select`] for the `nullpage` device: `-sPageList` by [`page_list_nullpage`] (brief S1-150 D5).
+pub fn select_nullpage(
+    first: Option<i64>,
+    last: Option<i64>,
+    list: Option<&str>,
+    count: u32,
+) -> Result<Selection, CliError> {
+    select_in(first, last, list, count, true)
+}
+
+/// [`select`], with the list walked in the `nullpage` mode if `nullpage`.
+fn select_in(
+    first: Option<i64>,
+    last: Option<i64>,
+    list: Option<&str>,
+    count: u32,
+    nullpage: bool,
+) -> Result<Selection, CliError> {
     if let Some(list) = list {
-        return page_list(list, count);
+        return walk_list(list, count, nullpage);
     }
     let first = first.unwrap_or(1).max(1);
     // `LastPage` past the end of the document is cut silently, as in gs (§3 C).
@@ -68,6 +97,17 @@ const MAX_NUMBER: i64 = 2_147_483_647;
 /// `pages.list` (gs: 'Bad PageList', 255); numbers past the page count are counted in
 /// [`Selection::past`], the caller decides between a warning and an error (D2, D3).
 pub fn page_list(list: &str, count: u32) -> Result<Selection, CliError> {
+    walk_list(list, count, false)
+}
+
+/// [`page_list`] as gs `nullpage` walks it (brief S1-150 D5; module doc): no order between items,
+/// a decreasing written range walked down, a whole item `0` or a word with no digit the number 0.
+pub fn page_list_nullpage(list: &str, count: u32) -> Result<Selection, CliError> {
+    walk_list(list, count, true)
+}
+
+/// The walk of [`page_list`], in the `nullpage` mode of [`page_list_nullpage`] if `nullpage`.
+fn walk_list(list: &str, count: u32, nullpage: bool) -> Result<Selection, CliError> {
     let bad = |why: &str| CliError::new("pages.list", format!("-sPageList={list}: {why}"));
     let number = |s: &str| -> Result<i64, CliError> {
         let digits = s.strip_prefix('+').unwrap_or(s);
@@ -94,6 +134,12 @@ pub fn page_list(list: &str, count: u32) -> Result<Selection, CliError> {
             None if matches!(item, "even" | "odd") => (Some(item == "even"), ""),
             _ => (None, item),
         };
+        // S1-150 D5 (measure `s1150_walk`): `nullpage` reads a whole item `0` or a word with no
+        // digit as the number 0, a page past the count.
+        if nullpage && parity.is_none() && zero_item(range) {
+            skip(&mut selection, 0, 1);
+            continue;
+        }
         // Start and written end; `None` — an open end.
         let (start, end) = match (parity, range.split_once('-')) {
             (Some(even), _) if range.is_empty() => (if even { 2 } else { 1 }, None),
@@ -106,13 +152,15 @@ pub fn page_list(list: &str, count: u32) -> Result<Selection, CliError> {
             }
         };
         match before {
+            _ if nullpage => {}
             Some(None) => return Err(bad("an item after an open range")),
             Some(Some(prev)) if start <= prev => {
                 return Err(bad("pages must be in increasing order"));
             }
             _ => {}
         }
-        if end.is_some_and(|end| start > end) {
+        // `nullpage` walks a decreasing written range down (S1-150 D5).
+        if !nullpage && end.is_some_and(|end| start > end) {
             return Err(bad("pages must be in increasing order"));
         }
         before = Some(end);
@@ -134,8 +182,17 @@ pub fn page_list(list: &str, count: u32) -> Result<Selection, CliError> {
     Ok(selection)
 }
 
+/// Whether the whole item `item` (no `-`, no parity) is the number 0 to `nullpage`: a number of
+/// zeros, or a word with no digit (brief S1-150 D5). An empty item is not.
+fn zero_item(item: &str) -> bool {
+    let digits = item.strip_prefix('+').unwrap_or(item);
+    let number_zero = !digits.is_empty() && digits.bytes().all(|b| b == b'0');
+    let word = !item.is_empty() && !item.contains('-') && !item.bytes().any(|b| b.is_ascii_digit());
+    number_zero || word
+}
+
 /// Walk from `start` by `step` to `end`: upwards when `start <= end`, else downwards (an open
-/// item). Only numbers in 0…`count` are visited one by one; the numbers above `count` are counted.
+/// item, or a decreasing written range on `nullpage`). Only numbers in 0…`count` are visited one by one; the numbers above `count` are counted.
 fn walk(start: i64, end: i64, step: i64, count: i64, selection: &mut Selection) {
     if start <= end {
         let mut n = start;

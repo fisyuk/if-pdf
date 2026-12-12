@@ -271,6 +271,39 @@ impl Decode {
     }
 }
 
+/// The image sample rules of S1-166 P1 (rules A and B of its design): the 8-bit sample an image
+/// reads in place of its own on some devices, and the number of that sample.
+impl Decode {
+    /// The sample of component `c` of pixel `x` of row `row` as the data holds it (0 to
+    /// 2^bpc − 1).
+    pub fn sample(&self, row: &[u8], x: u32, c: usize) -> u32 {
+        let comps = self.pairs.len().max(1);
+        sample(row, x as usize * comps + c, self.bits)
+    }
+
+    /// Every pair is [0 1] (the identity `/Decode` at any depth, 16 bits included).
+    pub fn unit(&self) -> bool {
+        !self.pairs.is_empty() && self.pairs.iter().all(|p| *p == (0.0, 1.0))
+    }
+
+    /// The number of the 8-bit sample `b` read with the identity `/Decode`: b·f32(1/255), the
+    /// number [`Decode::numbers`] gives it (§3.2).
+    pub fn byte_number(b: u8) -> f32 {
+        f32::from(b) * INV255
+    }
+
+    /// Rule B: the byte of a decoded float32 number f, clamp(⌊f64(f)·255⌋, 0, 255).
+    pub fn floor_byte(f: f32) -> u8 {
+        (f64::from(f) * 255.0).floor().clamp(0.0, 255.0) as u8
+    }
+
+    /// Rule A: the 8-bit sample round(v/257) = ⌊v/257 + ½⌋ of a 16-bit sample v; v/257 + ½ is
+    /// never an integer (257 is odd), so ⌊(v + 128)/257⌋ is the same on all 65,536 values.
+    pub fn round16(v: u32) -> u8 {
+        ((v.min(65535) + 128) / 257) as u8
+    }
+}
+
 impl Decode {
     /// The table number for sample number `s` of the row of component `c`: its own; with
     /// [`Rules::nibble_tables`], 1 and 2 bits and several components, by the nibble number (§3.4).

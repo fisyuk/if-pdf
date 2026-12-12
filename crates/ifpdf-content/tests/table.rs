@@ -24,7 +24,7 @@ const W: Sections = Sections {
 };
 
 /// The mark of the two notes of class Gp (brief S1-102, K15).
-const K15: &str = "it warns that the stream inherited a resource; DECISIONS 2026-12-09";
+const K15: &str = "it warns that the stream inherited a resource; drawn as a gs repair";
 
 /// The first position of `needle` in `hay`.
 fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
@@ -123,18 +123,19 @@ fn check(case: &Case, run: &Outcome, inks: &Outcome) -> Vec<String> {
     let mut problems = Vec::new();
     let got: Vec<&[u8]> = run.inks.spots.iter().map(|name| name.as_bytes()).collect();
     // A 'by the standard' row: its own colourants, otherwise the gs measurement (brief S1-21, the
-    // coordinator's answer on the stop of part 1).
+    // coordinator's answer on the stop of part 1). A gs limit not repeated (brief S1-172, D8): its
+    // own colourants too.
     let (want, of) = match (case.class, &case.own_spots) {
-        (Class::Std, Some(own)) => {
+        (Class::Std | Class::Limit, Some(own)) => {
             if *own == case.spots {
                 problems.push(String::from(
-                    "by the standard, but its own colourants equal the gs measurement: the row is outdated",
+                    "own colourants equal the gs measurement: the row is outdated",
                 ));
             }
-            (own, "по стандарту")
+            (own, "own")
         }
-        (Class::Std, None) => {
-            problems.push(String::from("class Std without own_spots"));
+        (Class::Std | Class::Limit, None) => {
+            problems.push(format!("class {:?} without own_spots", case.class));
             (&case.spots, "by the measurement")
         }
         _ => (&case.spots, "by the measurement"),
@@ -150,11 +151,13 @@ fn check(case: &Case, run: &Outcome, inks: &Outcome) -> Vec<String> {
                 .collect::<Vec<_>>()
         ));
     }
-    if run.inks.dropped.is_empty() == case.drop {
-        problems.push(format!(
-            "drop {:?}, by the measurement {}",
-            run.inks.dropped, case.drop
-        ));
+    // A gs limit not repeated: gs drops (`case.drop`), the engine does not.
+    let drop = case.drop && case.class != Class::Limit;
+    if case.class == Class::Limit && !case.drop {
+        problems.push(String::from("class Limit without the gs drop"));
+    }
+    if run.inks.dropped.is_empty() == drop {
+        problems.push(format!("drop {:?}, expected {drop}", run.inks.dropped));
     }
     if inks.inks != run.inks {
         problems.push(format!("inks {:?} ≠ run {:?}", inks.inks, run.inks));
@@ -183,6 +186,7 @@ fn check(case: &Case, run: &Outcome, inks: &Outcome) -> Vec<String> {
         Class::Accepted => accepted && !other,
         Class::Std => has("pdf.by_standard") && !other,
         Class::StdG => !has("pdf.content") && !has("pdf.gs_reading") && !accepted && !other,
+        Class::Limit => has("pdf.gs_limit") && !other,
     };
     if !ok {
         problems.push(format!(
@@ -305,7 +309,9 @@ fn rows_match_ghostscript() {
         let silent = !gs.complains() && !gs.skipping();
         let class_ok = match case.class {
             Class::One | Class::OneNe | Class::Two | Class::Std => silent && gs.code == 0,
-            Class::A | Class::G | Class::Accepted | Class::StdG => !silent && gs.code == 0,
+            Class::A | Class::G | Class::Accepted | Class::StdG | Class::Limit => {
+                !silent && gs.code == 0
+            }
             Class::P => gs.code != 0,
         };
         if !class_ok {

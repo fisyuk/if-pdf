@@ -326,12 +326,7 @@ fn decode_resolves_filter_references_and_checks_parameters() {
             "/Filter /FlateDecode /DecodeParms << /Predictor 7 >>",
             ErrorKind::Malformed,
         ),
-        ("/Filter /Crypt", ErrorKind::Unsupported),
         ("/Filter /JPEG2000", ErrorKind::Unsupported),
-        (
-            "/Filter /FlateDecode /DecodeParms [null null]",
-            ErrorKind::Malformed,
-        ),
         ("/Filter 7", ErrorKind::Malformed),
         ("/F (x.bin) /Filter /FlateDecode", ErrorKind::Unsupported),
         (
@@ -343,6 +338,29 @@ fn decode_resolves_filter_references_and_checks_parameters() {
         assert_eq!(error.kind, kind, "{entries}: {error}");
         assert_eq!(error.object, Some(ObjId::new(4, 0)), "{entries}");
         assert!(error.offset.is_some(), "{entries}");
+    }
+    // S1-159: `/Crypt` with no `/DecodeParms` is `/Identity` (D1); extra null `/DecodeParms`
+    // items are ignored as gs reads them (D3).
+    for (entries, input, code) in [
+        ("/Filter /Crypt", zlib(data), "pdf.by_standard"),
+        (
+            "/Filter /FlateDecode /DecodeParms [null null]",
+            zlib(data),
+            "pdf.gs_reading",
+        ),
+    ] {
+        let (out, decoded) = decode_with(entries, &input, &[]).unwrap();
+        let warnings = decoded.warnings;
+        let expected = if code == "pdf.by_standard" {
+            zlib(data)
+        } else {
+            data.to_vec()
+        };
+        assert_eq!(out, expected, "{entries}");
+        assert!(
+            warnings.iter().any(|w| w.code == code),
+            "{entries}: {warnings:?}"
+        );
     }
 }
 

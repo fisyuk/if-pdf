@@ -8,8 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
 use super::{
-    Base, Cache, Cause, Entry, File, Found, History, Index, Kind, Located, Opener, Revision,
-    SectionKind, container_offset, encrypted, header, is_catalog,
+    Base, Cache, Cause, Entry, File, Found, History, Index, Kept, Kind, Lazy, Located, Opener,
+    Revision, SectionKind, container_offset, encrypted, header, is_catalog,
 };
 use crate::bytes::Bytes;
 use crate::error::{Error, ErrorKind, Limits, Warning, limit, malformed};
@@ -28,6 +28,7 @@ pub(super) fn rebuild(
     repair: Repair,
     pct: usize,
     cause: Cause,
+    kept: Option<Box<Kept>>,
 ) -> Result<File, Error> {
     let base = if pct == 0 {
         Base::Start
@@ -49,13 +50,15 @@ pub(super) fn rebuild(
             .at(None, 0),
         );
     }
-    warnings.push(
-        Warning::new(
-            RepairKind::Xref.code(),
-            format!("xref table rebuilt by scanning the file: {}", cause.text()),
-        )
-        .at(None, 0),
-    );
+    let text = match &kept {
+        Some(kept) => format!(
+            "xref sections before the broken /Prev kept; the objects they do not list found by \
+             scanning: {}",
+            kept.cause
+        ),
+        None => format!("xref table rebuilt by scanning the file: {}", cause.text()),
+    };
+    warnings.push(Warning::new(RepairKind::Xref.code(), text).at(None, 0));
     let scan = scan::scan(&bytes, 0, limits)?;
     let opener = Opener {
         marker: bytes.len(),
@@ -76,8 +79,9 @@ pub(super) fn rebuild(
         unreadable: BTreeMap::new(),
         lost: BTreeMap::new(),
         keywords: None,
+        kept: None,
     };
-    opener.rebuild(&scan)
+    opener.rebuild(&scan, kept.as_deref())
 }
 
 /// A compressed object found by the rebuild.
@@ -102,25 +106,53 @@ impl Opener {
         }
     }
 
-    fn rebuild(mut self, scan: &Scan) -> Result<File, Error> {
+    #[allow(clippy::too_many_lines)]
+    fn rebuild(mut self, scan: &Scan, kept: Option<&Kept>) -> Result<File, Error> {
         let headers = &scan.headers;
         let length = self.bytes.len();
         // The boundary of a body is the start of the next scan header or the end of the file.
         let bound = |i: usize| headers.get(i + 1).map_or(length, |next| next.start);
         let span = |i: usize, header: &Header| header.start..header.end.unwrap_or_else(|| bound(i));
+        // D7 of S1-159: the entry a kept section lists for a number (§7.5.6).
+        let listed = |num: u32| kept.and_then(|kept| kept.entries.get(&num).copied());
 
         // Index, item 1: the last body of a number; the bodies differ — the kind `duplicate`.
         let mut winners: BTreeMap<u32, usize> = BTreeMap::new();
         let mut differ = BTreeSet::new();
+        // D7: the numbers a kept section frees that have a scanned body (`pv_del`).
+        let mut freed = BTreeSet::new();
+        // D7: a kept in-use entry whose offset is not a header of its number.
+        let mut astray = BTreeMap::new();
         for (i, head) in headers.iter().enumerate() {
             if head.id.num == 0 {
                 continue;
+            }
+            match listed(head.id.num) {
+                None => {}
+                Some(Raw::Direct { offset, r#gen }) => {
+                    if offset == head.start && r#gen == head.id.r#gen {
+                        winners.insert(head.id.num, i);
+                    }
+                    continue;
+                }
+                Some(Raw::Free { .. }) => {
+                    freed.insert(head.id.num);
+                    continue;
+                }
+                Some(_) => continue,
             }
             if let Some(previous) = winners.insert(head.id.num, i)
                 && let Some(before) = headers.get(previous)
                 && self.bytes.get(span(previous, before)) != self.bytes.get(span(i, head))
             {
                 differ.insert(head.id.num);
+            }
+        }
+        for (&num, raw) in kept.map(|kept| &kept.entries).into_iter().flatten() {
+            if let Raw::Direct { offset, r#gen } = *raw
+                && !winners.contains_key(&num)
+            {
+                astray.insert(num, (offset, r#gen));
             }
         }
         if winners.len() > self.limits.entries {
@@ -231,7 +263,7 @@ impl Opener {
             .collect::<BTreeSet<_>>();
         for (&offset, container) in &containers {
             for (index, (num, _)) in container.members.iter().enumerate() {
-                if holders.contains(num) {
+                if holders.contains(num) || listed(*num).is_some() {
                     continue;
                 }
                 let index = u32::try_from(index)
@@ -246,17 +278,54 @@ impl Opener {
                 );
             }
         }
+        // D7: a compressed object a kept section lists, in the `/ObjStm` of its number.
+        for (&num, raw) in kept.map(|kept| &kept.entries).into_iter().flatten() {
+            let Raw::Packed { stream, index } = *raw else {
+                continue;
+            };
+            let container = containers
+                .iter()
+                .find(|(_, container)| container.id.num == stream)
+                .map_or(usize::MAX, |(&offset, _)| offset);
+            packed.insert(
+                num,
+                Member {
+                    stream,
+                    index,
+                    container,
+                },
+            );
+        }
         for (&num, member) in &packed {
+            if listed(num).is_some() {
+                history.insert(
+                    num,
+                    vec![(
+                        0,
+                        Kind::Live(Raw::Packed {
+                            stream: member.stream,
+                            index: member.index,
+                        }),
+                    )],
+                );
+                continue;
+            }
             if let Some((_, head)) = winner(num) {
                 let direct = found.get(&head.start).and_then(|body| {
                     self.bytes
                         .get(body.head.value.clone())
                         .map(|value| trim(value).to_vec())
                 });
-                let packed_bytes = containers
-                    .get(&member.container)
-                    .and_then(|container| container.member(num, member.index).ok());
-                if direct.as_deref() != packed_bytes {
+                let container = containers.get(&member.container);
+                let packed_bytes =
+                    container.and_then(|container| container.member(num, member.index).ok());
+                // D9 of S1-159, coordinator ruling 5 (1): without the kind `objstm` a lost member
+                // keeps its number against a direct body, with no `duplicate`; its first read is
+                // refused naming `objstm`, and the direct body is never taken.
+                let unkinded_lost = container.is_some_and(|container| {
+                    container.unkinded && container.lost.contains(&member.index)
+                });
+                if direct.as_deref() != packed_bytes && !unkinded_lost {
                     differ.insert(num);
                 }
                 found.remove(&head.start);
@@ -299,6 +368,39 @@ impl Opener {
 
         // Merged entries: direct bodies (and unreadable ones) and compressed objects of `/ObjStm`.
         let mut entries = BTreeMap::new();
+        // D7: the free entries of the kept sections stay free; a reference to one is null.
+        for (&num, raw) in kept.map(|kept| &kept.entries).into_iter().flatten() {
+            if let Raw::Free { r#gen } = *raw {
+                entries.insert(num, Entry::Free { r#gen });
+            }
+        }
+        for (&num, &(offset, r#gen)) in &astray {
+            self.unreadable.insert(
+                num,
+                malformed("xref entry does not point to the header of its object")
+                    .at(Some(ObjId::new(num, r#gen)), offset),
+            );
+            entries.insert(
+                num,
+                Entry::Direct {
+                    r#gen,
+                    span: offset..offset,
+                },
+            );
+        }
+        if !freed.is_empty() {
+            self.warnings.push(
+                Warning::new(
+                    "pdf.by_standard",
+                    format!(
+                        "{} objects freed by a later section are read as null (ISO 32000-2, \
+                         7.5.6); Ghostscript reads their earlier bodies",
+                        freed.len()
+                    ),
+                )
+                .at(None, 0),
+            );
+        }
         for (&num, &i) in &winners {
             let Some(head) = headers.get(i) else {
                 continue;
@@ -370,8 +472,15 @@ impl Opener {
             .iter()
             .filter_map(|(at, dict)| root_of(dict).ok().flatten().map(|root| (*at, dict, root)))
             .collect::<Vec<_>>();
-        let (mut trailer, mut root, trailer_at) = match rooted.last() {
-            Some(&(at, dict, root)) => {
+        let kept_root = kept.and_then(|kept| {
+            root_of(&kept.trailer)
+                .ok()
+                .flatten()
+                .map(|root| (kept.at, &kept.trailer, root))
+        });
+        let (mut trailer, mut root, trailer_at) = match kept_root.or(rooted.last().copied()) {
+            Some((at, dict, root)) if kept_root.is_some() => (dict.clone(), Some(root), at),
+            Some((at, dict, root)) => {
                 if rooted.iter().any(|(_, _, other)| *other != root) {
                     self.need(
                         RepairKind::Trailer,
@@ -424,6 +533,43 @@ impl Opener {
         }
         // R3, 'Index', item 5: after a rebuild `/Size` cuts no numbers.
         let size = declared.unwrap_or(0).max(highest);
+        // D7, coordinator ruling 10: a kept compressed object whose object stream number does not
+        // fit a `u32` (`Raw::Beyond`) reads as the chain reads it (S1-157 D3 (b)): missing by ISO
+        // 32000-2 Table 15, never a member of the stream of its low 32 bits, kept only in its
+        // section, with the same `pdf.size` line. Its number is listed, so no scanned body or
+        // member takes it.
+        let far = kept
+            .map(|kept| &kept.entries)
+            .into_iter()
+            .flatten()
+            .filter_map(|(&num, raw)| match *raw {
+                Raw::Beyond { field, index } => Some((num, (field, index))),
+                _ => None,
+            })
+            .collect::<BTreeMap<_, _>>();
+        if let (Some((first, (stream, _))), Some(kept)) = (far.first_key_value(), kept) {
+            self.warnings.push(
+                Warning::new(
+                    "pdf.size",
+                    format!(
+                        "compressed objects in object streams above /Size {size}: {} (first {first} 0, \
+                         object stream {stream}); the objects are missing (Table 15)",
+                        far.len()
+                    ),
+                )
+                .at(None, kept.at),
+            );
+        }
+        let mut section = entries.clone();
+        for (&num, &(_, index)) in &far {
+            section.insert(
+                num,
+                Entry::Packed {
+                    stream: u32::MAX,
+                    index,
+                },
+            );
+        }
 
         let mut located = BTreeMap::new();
         let mut owners = BTreeMap::new();
@@ -461,12 +607,12 @@ impl Opener {
             header: self.header,
             index: Index {
                 size,
-                entries: entries.clone(),
+                entries,
                 revisions: vec![Revision {
                     offset: 0,
                     kind: SectionKind::Rebuilt,
                     trailer,
-                    entries,
+                    entries: section,
                 }],
                 orphans: BTreeSet::new(),
             },
@@ -481,10 +627,17 @@ impl Opener {
             orphan_offsets: BTreeMap::new(),
             length_holders,
             unreadable: self.unreadable,
-            lazy: Default::default(),
+            lazy: Lazy {
+                far: far
+                    .into_iter()
+                    .map(|(num, (field, _))| (num, field))
+                    .collect(),
+                ..Default::default()
+            },
             bytes: self.bytes,
             input: self.input,
             cache: Mutex::new(Cache::default()),
+            external_files: super::ExternalFiles::Off,
             #[cfg(any(test, feature = "testing"))]
             parses: Default::default(),
         })

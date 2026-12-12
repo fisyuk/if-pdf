@@ -8,7 +8,6 @@ mod common;
 mod cpu_time;
 
 use std::collections::BTreeSet;
-use std::time::Instant;
 
 use common::{ID, framed_pdf, full, pdf};
 use ifpdf_conform::testing::verapdf::{Flavour, VeraPdf};
@@ -1349,14 +1348,22 @@ fn layer_bomb_is_bounded() {
         "budget 100: {:?}",
         small.unchecked
     );
-    let start = Instant::now();
-    let tails = ours(&bytes, &A2B);
-    println!("layer bomb: {:.3} s", start.elapsed().as_secs_f64());
+    // The time is the least of `cpu_time::ROUNDS` thread-CPU samples (brief S1-152): one
+    // wall-clock sample also measures the load of the machine. The check runs on the calling
+    // thread.
+    let mut last = None;
+    let [elapsed] = cpu_time::least(cpu_time::ROUNDS, |_| {
+        let (spent, tails) = cpu_time::spent(|| ours(&bytes, &A2B));
+        last = Some(tails);
+        spent
+    });
+    let tails = last.expect("cpu_time::least takes at least one sample");
+    println!("layer bomb: {:.3} s", elapsed.as_secs_f64());
     assert!(
         tails.contains("6.9-2"),
         "repeated name of one configuration: {tails:?}"
     );
-    assert!(start.elapsed().as_secs_f64() < 2.0);
+    assert!(elapsed.as_secs_f64() < 2.0);
 }
 
 /// `/Order` bomb in the first layers configuration: the budget ran out on `/Order` — 6.9-3
@@ -1505,14 +1512,25 @@ fn annotation_bomb_is_bounded() {
     for rule in ["pdfa2:6.5.1-1", "pdfa2:6.5.1-2"] {
         assert!(is_unchecked(&small, rule), "budget 200, {rule}");
     }
-    let start = Instant::now();
-    let doc = Document::open(Bytes::from(bytes), &Limits::default()).expect("opening");
+    // The time of the open and the check is the least of `cpu_time::ROUNDS` thread-CPU samples
+    // (brief S1-152): one wall-clock sample also measures the load of the machine. Both run on
+    // the calling thread.
     let options = Options {
         part: Some(&A2B),
         ..Options::default()
     };
-    let report = ifpdf_conform::check(&doc, &EARLIER, &options).expect("check");
-    let elapsed = start.elapsed().as_secs_f64();
+    let mut last = None;
+    let [elapsed] = cpu_time::least(cpu_time::ROUNDS, |_| {
+        let input = Bytes::from(bytes.clone());
+        let (spent, report) = cpu_time::spent(|| {
+            let doc = Document::open(input, &Limits::default()).expect("opening");
+            ifpdf_conform::check(&doc, &EARLIER, &options).expect("check")
+        });
+        last = Some(report);
+        spent
+    });
+    let report = last.expect("cpu_time::least takes at least one sample");
+    let elapsed = elapsed.as_secs_f64();
     println!("annotation bomb: {elapsed:.3} s");
     let rules = p1_rules(&A2B);
     let failed: Vec<&str> = report

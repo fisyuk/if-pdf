@@ -6,14 +6,14 @@
 //! One pass over a page: the content, then the printable annotations. The events go to the sink
 //! [`Sink`]; at the entry into a region it may answer 'skip'.
 //!
-//! The defect rule is 'four cases' and the reading of 'outside the structure' (`docs/DECISIONS.md`,
-//! 2026-11-27; brief S1-12, item 8): 1 is executed; 1≠ is as gs, `pdf.gs_reading`; 2 is as gs,
+//! The defect rule is 'four cases' and the reading of 'outside the structure' (brief
+//! S1-12, item 8): 1 is executed; 1≠ is as gs, `pdf.gs_reading`; 2 is as gs,
 //! `pdf.content`; A is as the standard, `pdf.content`; G is `pdf.gs_repair` in
 //! [`Outcome::repairs`], the operator is skipped; P is `pdf.gs_limit`, by the standard; C is a
 //! valid input where gs contradicts the standard: by the standard, [`BY_STANDARD`]
 //! (`pdf.by_standard`; Ilya's decision of 2026-11-29 'the standard outranks gs'). A gs repair kind
-//! measured on synthetics is drawn as gs draws it (DECISIONS 2026-12-09, "gs repairs, general
-//! rule"): `pdf.gs_repair` in [`Outcome::repairs`], its text in [`Outcome::drawn`], the page does
+//! measured on synthetics is drawn as gs draws it:
+//! `pdf.gs_repair` in [`Outcome::repairs`], its text in [`Outcome::drawn`], the page does
 //! not refuse; among them a name that is not in the form resources, taken from the calling streams
 //! (decision 2026-11-28; [`caller_resources`]). A page refusal (`Err`) is only object-reading
 //! errors, decompression errors and the [`Limits`] limits.
@@ -63,6 +63,24 @@ use ifpdf_model::{Annotation, Document, Error, Layers, Name, Page, Read, Warning
 /// 'by the standard (ISO 32000-1 §…), gs differs: …'. `pdf.gs_limit` is only for the limits and
 /// refusals of gs itself.
 pub const BY_STANDARD: &str = "pdf.by_standard";
+
+/// The note of a `PolyLine` annotation without `/AP` and without usable `/Vertices` (absent,
+/// null, a number, or an odd count of numbers; ISO 32000-2 Table 181: required unless `/Path` is
+/// present), code `pdf.gs_repair`: nothing is drawn, as gs 10.08 draws it, which stops on it under
+/// `-dPDFSTOPONERROR` but when `pdfwrite` keeps the annotation (brief S1-145, D4; measure
+/// `s1145_polyline`). With the switch the note refuses with [`ifpdf_model::GS_STOP`] after it.
+pub const ANNOT_NO_VERTICES: &str =
+    "PolyLine without /AP and without usable /Vertices: nothing drawn, as gs does";
+
+/// Whether the annotation stops, under `-dPDFSTOPONERROR`, a page whose content gs ended at a fault
+/// ([`Outcome::cut`]; brief S1-150, D3, measure `s1150_annots`): gs stops where it runs an
+/// annotation's appearance stream. An empty appearance and every own appearance pass, whatever
+/// the subtype (brief S1-162, D1; measure `s1162_cut`, `c_`: gs exits 0 on 25 kinds); an
+/// appearance stream stops. The reading mode and `/OC` are the caller's: the run of a page and
+/// the `pdfwrite` check of the command line call it.
+pub fn stops_after_cut(annotation: &Annotation) -> bool {
+    matches!(annotation.appearance(), ifpdf_model::Appearance::Stream(_))
+}
 
 pub use census::Feature;
 pub use color::{
@@ -233,8 +251,8 @@ pub struct Outcome {
     pub warnings: Vec<Warning>,
     /// Only `pdf.gs_repair`.
     pub repairs: Vec<Warning>,
-    /// The base texts of the drawn gs repair kinds met on the page, without repeats (DECISIONS
-    /// 2026-12-09, "S1-96, R2"): a kind measured equal to gs on synthetics is drawn as gs draws it,
+    /// The base texts of the drawn gs repair kinds met on the page, without repeats:
+    /// a kind measured equal to gs on synthetics is drawn as gs draws it,
     /// by default; its note stays in [`Outcome::repairs`] (with the summary `… (more such cases:
     /// N)` beyond the first ones), without the census flag `gs_repair`. A text that a refused
     /// shape of the same kind also wrote on the page is left out, so the refusal keeps its kind.
@@ -245,14 +263,27 @@ pub struct Outcome {
     /// `gs_repair`), without repeats: the notes of [`Outcome::repairs`] that fail the page. A
     /// `pdf.gs_repair` warning of the model read is not one of them.
     pub refused: Vec<String>,
-    /// Those of [`Outcome::refused`] that gs `pdfwrite` never stops on under `-dPDFSTOPONERROR`
-    /// (brief S1-130, D4: the rows 2 to 8 of its table and the absent `/AP /N` and `/AS`; the
-    /// read-on note of a hexadecimal string inside an array or a dictionary operand in a text
-    /// object, whose text ends with `GS_STOP`); a text also written by another refused shape is
-    /// left out. Only the `pdfwrite` check reads it.
+    /// Those of [`Outcome::refused`] that gs never stops on under `-dPDFSTOPONERROR` (brief
+    /// S1-130, D4: the rows 3, 5, 6 and 8 of its table and the absent `/AP /N` and `/AS`, of row 7
+    /// only a `BT` while a nested one is pending, the operators of row 7 being drawn by brief
+    /// S1-145, D1; brief S1-139: a glued token of shape (c), the kinds that refuse in a soft mask
+    /// group, whose texts end with `GS_STOP`); a text also written by another refused shape is
+    /// left out. Only the checks of the gs devices under the switch read it.
     pub lenient: Vec<String>,
     pub features: BTreeSet<Feature>,
     pub spent: Spent,
+    /// The base text of the first fault where gs ends the page content under `-dPDFSTOPONERROR`
+    /// (brief S1-139, D1): inside a text object of the page, of a form XObject or of an annotation
+    /// appearance (brief S1-145, D2: then the appearance ends there and no later annotation is
+    /// drawn), or in a Type 3 glyph procedure; its drawn note ends with [`ifpdf_model::GS_CUT`].
+    /// `None` without the stop variant of the document.
+    pub cut: Option<String>,
+    /// The texts, each with [`ifpdf_model::GS_STOP`], of the shapes gs `pdfwrite` alone stops on
+    /// under `-dPDFSTOPONERROR` (brief S1-149, D2 (d): `BDC` or `DP` with a property list that is
+    /// neither a name nor a dictionary, `BDC` with an array tag and a number property; measure
+    /// `s1149_bdc`), without repeats. Their notes are class 2; only the `pdfwrite` check reads
+    /// this list.
+    pub pdfwrite_stops: Vec<String>,
     /// The paint operations where the space by `/DefaultGray`, `/DefaultRGB`, `/DefaultCMYK` by the
     /// standard (the resources of the current stream, ISO 32000-2 §8.6.5.6; Gray and CMYK in a soft
     /// mask group do not replace) is not the same as in gs (the stream chain, measurement Sh0.6 of
@@ -297,7 +328,7 @@ pub struct Outcome {
 }
 
 /// Whether `warning` is one of the two notes of a name taken from the resources of the calling
-/// stream (decision 2026-11-28; DECISIONS 2026-12-09, "One warning code for gs repairs"; brief
+/// stream (decision 2026-11-28; one warning code for every drawn gs repair; brief
 /// S1-102, K15): a nested stream without `/Resources` that takes the caller's, and a name missing
 /// from a form's resources found in a calling stream. A drawn `pdf.gs_repair`; the search that went
 /// below the frame of a cell, glyph or mask is not one of them. The rule changes what no program
@@ -369,6 +400,10 @@ pub struct Interpreter<'d> {
     pub(crate) gs_stop: bool,
     /// The appearances a viewer makes ([`Interpreter::set_viewer_appearances`]).
     pub(crate) viewer_appearances: bool,
+    /// Of them only the border of a `Link` ([`Interpreter::set_link_border_only`]).
+    pub(crate) link_border_only: bool,
+    /// A refusing note in a pattern cell never stops ([`Interpreter::set_patterns_never_stop`]).
+    pub(crate) patterns_never_stop: bool,
     /// Forced painting rules ([`Interpreter::set_force`]); the default changes nothing.
     pub(crate) force: Force,
 }
@@ -395,6 +430,8 @@ impl<'d> Interpreter<'d> {
                 gs_reading: false,
                 gs_stop: doc.gs_stop(),
                 viewer_appearances: false,
+                link_border_only: false,
+                patterns_never_stop: false,
                 force: Force::default(),
             },
             warnings,
@@ -423,7 +460,7 @@ impl<'d> Interpreter<'d> {
     }
 
     /// The gs reading of the content kinds that gs draws and the standard does not define
-    /// (DECISIONS 2026-12-09, "gs repairs, general rule"; brief S1-102, D4), off by default: a
+    /// (a measured gs repair kind is drawn as gs; brief S1-102, D4), off by default: a
     /// number in exponent form in content is read as its value (K5), and a form XObject whose
     /// first filter is `/XXXDecode`, `/BCPDecode`, `/TBCPDecode`, `/ReusableStreamDecode`,
     /// `/PixelDifferenceDecode` or `/NullEncode` is skipped (K6), each with a `pdf.gs_repair` note
@@ -444,6 +481,25 @@ impl<'d> Interpreter<'d> {
     /// [`Feature::AnnotationSynth`] and no operator of it reaches the sink, as before.
     pub fn set_viewer_appearances(&mut self, on: bool) {
         self.viewer_appearances = on;
+    }
+
+    /// Flattening's view of the viewer appearances (brief S1-171, D1), off by default: with
+    /// [`Interpreter::set_viewer_appearances`] on, only the border of a `Link`
+    /// ([`ifpdf_model::Annotation::link_view`]) is drawn, and every other annotation without `/AP`
+    /// answers as with the switch off, as before brief S1-171: the own appearances of
+    /// [`ifpdf_model::Annotation::own_appearance`] stay [`Feature::AnnotationSynth`]. The census
+    /// of flattening (`-dPreserveAnnots=false`) and the `pdfwrite` `-dPDFSTOPONERROR` check set
+    /// it: gs `pdfwrite` is not measured on those appearances.
+    pub fn set_link_border_only(&mut self, on: bool) {
+        self.link_border_only = on;
+    }
+
+    /// Every refusing `pdf.gs_repair` note raised with a pattern cell in the stack gets the
+    /// never-stops mark ([`Outcome::lenient`]), off by default: gs `nullpage` under
+    /// `-dPDFSTOPONERROR` does not stop on a kind in a pattern cell where its other devices do
+    /// (brief S1-139, D4; measure `s1139_dev`). Only the `nullpage` check turns it on.
+    pub fn set_patterns_never_stop(&mut self, on: bool) {
+        self.patterns_never_stop = on;
     }
 
     /// Forced painting rules of every later run of this interpreter: explicit printer's

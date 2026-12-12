@@ -1418,7 +1418,9 @@ pub fn inks() -> Vec<Case> {
             .expect(expect),
         );
     }
-    // A spot colourant beyond capacity (D5): without a flag and under a flag — the 'draft' as gs.
+    // A spot colourant beyond capacity (D5): without a flag and under a flag. gs loses SpotA (its
+    // complaint); the engine draws it as a colourant of its own, with `pdf.gs_limit` (ISO 32000-2
+    // §8.6.6.5; brief S1-172, D8), in both modes.
     let resources = format!(
         "/ColorSpace << /NV [/DeviceN [/SpotB /SpotA] /DeviceCMYK 6 0 R \
          << /Colorants << /SpotC {} >> >>] /SA {} /SB {} >> \
@@ -1442,8 +1444,8 @@ pub fn inks() -> Vec<Case> {
                     vec![K_FN.to_vec(), devn_fn(2)],
                 ),
             )
-            .expect(Expect::NotReady("Ilya"))
-            .draft(Draft::Match)
+            .expect(Expect::Own)
+            .draft(Draft::Own)
             .complaint_tiffsep(),
         );
     }
@@ -1491,14 +1493,14 @@ pub fn inks() -> Vec<Case> {
             vec![devn_fn(3)],
         ),
     ));
-    // `All` among the DeviceN names (R10 item 3): a gs complaint — a refusal; 'draft' — as gs.
+    // `All` among the DeviceN names (R10 item 3): a gs complaint. Drawn since S1-138 (D3, `cs`;
+    // measure `s1138_spaces` `dn_all`): gs still warns; the 'draft' rows already matched gs.
     let ops: Vec<String> = (0..8)
         .map(|_| format!("/NAZ cs {} {} scn", tone(&mut rng), tone(&mut rng)))
         .collect();
     let (content, media) = grid(&ops, "");
     cases.push(
         case("П-all-devn", pdf10(&media, &content, ""))
-            .expect(Expect::NotReady("Ilya"))
             .draft(Draft::Match)
             .complaint(),
     );
@@ -1763,19 +1765,21 @@ pub fn device_params() -> Vec<Case> {
             Draft::No,
             false,
         ),
-        // The transfer function changes the plates (P1) — `transfer`, `R5+`.
+        // The transfer function changes the plates in gs (P1); by the standard it is ignored
+        // (S1-166 P1, D5): the twin is the same page without `/TR`.
         (
             "Р-tr-function",
             format!("/TR {f}"),
-            Expect::NotReady("R5+"),
+            Expect::StandardAs("ISO 32000-2 3.15, 10.5; S1-166"),
             Draft::No,
             false,
         ),
-        // `/TR /Default` — a gs complaint without a plate change: a refusal; 'draft' — as gs.
+        // `/TR /Default` — a gs complaint without a plate change: drawn as without the key, a stop
+        // only under `-dPDFSTOPONERROR` (brief S1-172, D5); 'draft' — as gs.
         (
             "Р-tr-default",
             "/TR /Default".to_string(),
-            Expect::NotReady("Ilya"),
+            Expect::Match,
             Draft::Match,
             true,
         ),
@@ -1799,6 +1803,9 @@ pub fn device_params() -> Vec<Case> {
         let mut c = case(name, pdf10(&media, &content, &format!("/P << {params} >>")))
             .expect(expect)
             .draft(draft);
+        if let Expect::StandardAs(clause) = expect {
+            c = c.standard_as(clause, pdf10(&media, &content, "/P << >>"));
+        }
         if complaint {
             c = c.complaint();
         }

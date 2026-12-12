@@ -7,8 +7,13 @@
 //! check (e)) is `cases_are_deterministic_across_processes`.
 use std::collections::{BTreeMap, BTreeSet};
 
+use ifpdf_cos::filter::Work;
 use ifpdf_cos::testing::broken::{cases, inks};
-use ifpdf_cos::{Bytes, Error, ErrorKind, File, Limits, Repair, RepairKind, SaveOptions, Store};
+use ifpdf_cos::testing::{zlib, zlib_unfinished};
+use ifpdf_cos::{
+    Body, Bytes, Error, ErrorKind, ExternalFiles, File, Limits, ObjId, Object, Repair, RepairKind,
+    SaveOptions, Store,
+};
 
 const X: &str = "pdf.repair_xref";
 const D: &str = "pdf.repair_duplicate";
@@ -117,7 +122,8 @@ fn table() -> Vec<Row> {
         ("root_not_catalog", Some(tree), read(1, &[X, CAT], P), P),
         ("root_missing_obj", None, None, NONE),
         ("inc_ok", Some(PK), read(1, &[], PK), PK),
-        ("inc_prev_bad", None, read(1, &[X, D], PK), PK),
+        // S1-159, D7: the newest section is kept, only the numbers it does not list are scanned.
+        ("inc_prev_bad", None, read(1, &[X], PK), PK),
         ("inc_prev_missing", None, read(1, &[X, D], PK), PK),
         ("inc_upd_bad", None, read(1, &[X, D], PK), PK),
         ("inc_base_shift", None, read(1, &[X, D], PK), PK),
@@ -813,4 +819,1194 @@ fn cases_are_deterministic_across_processes() {
         differ.len(),
         differ.join("\n")
     );
+}
+
+// S1-159 P1: the reading shapes of `s1159_gen.py` (`docs/tasks/S1-159/method`).
+
+const CATALOG: &[u8] = b"<< /Type /Catalog /Pages 2 0 R >>";
+const PAGES: &[u8] = b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>";
+const PAGE: &[u8] =
+    b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Resources << >> /Contents 4 0 R >>";
+const SQUARE: &[u8] = b"0 0 0 1 k 10 10 20 20 re f";
+
+/// A classic file of the bodies `objs` (in this order) with a table of the right offsets.
+fn classic_file(objs: &[(u32, Vec<u8>)]) -> Vec<u8> {
+    let mut out = b"%PDF-1.7\n".to_vec();
+    let mut offsets = BTreeMap::new();
+    for (num, body) in objs {
+        offsets.insert(*num, out.len());
+        out.extend_from_slice(format!("{num} 0 obj\n").as_bytes());
+        out.extend_from_slice(body);
+        out.extend_from_slice(b"\nendobj\n");
+    }
+    let size = offsets.keys().max().map_or(1, |max| max + 1);
+    let xref = out.len();
+    out.extend_from_slice(format!("xref\n0 {size}\n0000000000 65535 f \n").as_bytes());
+    for num in 1..size {
+        let row = offsets.get(&num).map_or_else(
+            || "0000000000 00001 f \n".to_string(),
+            |offset| format!("{offset:010} 00000 n \n"),
+        );
+        out.extend_from_slice(row.as_bytes());
+    }
+    out.extend_from_slice(
+        format!("trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n").as_bytes(),
+    );
+    out
+}
+
+/// A stream body with the dictionary entries `entries`.
+fn stream_body(entries: &[u8], data: &[u8]) -> Vec<u8> {
+    [
+        format!("<< /Length {} ", data.len()).as_bytes(),
+        entries,
+        b" >>\nstream\n",
+        data,
+        b"\nendstream",
+    ]
+    .concat()
+}
+
+/// `objstm_file` of `s1159_gen.py`: `direct` bodies, `members` in the `/ObjStm` `osnum` encoded by
+/// `encode` (entries, data), an xref stream with `/W [1 4 2]`.
+fn objstm_file(
+    direct: &[(u32, Vec<u8>)],
+    members: &[(u32, Vec<u8>)],
+    osnum: u32,
+    encode: impl Fn(&[u8]) -> (Vec<u8>, Vec<u8>),
+) -> Vec<u8> {
+    let (mut pairs, mut data) = (Vec::new(), Vec::new());
+    for (num, body) in members {
+        pairs.extend_from_slice(format!("{num} {} ", data.len()).as_bytes());
+        data.extend_from_slice(body);
+        data.push(b' ');
+    }
+    let first = pairs.len();
+    let (entries, encoded) = encode(&[pairs, data].concat());
+    let mut objs: BTreeMap<u32, Vec<u8>> = direct.iter().cloned().collect();
+    let head = format!("/Type /ObjStm /N {} /First {first} ", members.len());
+    objs.insert(
+        osnum,
+        stream_body(&[head.as_bytes(), &entries].concat(), &encoded),
+    );
+    let mut out = b"%PDF-1.7\n".to_vec();
+    let mut offsets = BTreeMap::new();
+    for (num, body) in &objs {
+        offsets.insert(*num, out.len());
+        out.extend_from_slice(format!("{num} 0 obj\n").as_bytes());
+        out.extend_from_slice(body);
+        out.extend_from_slice(b"\nendobj\n");
+    }
+    let xnum = objs
+        .keys()
+        .chain(members.iter().map(|(num, _)| num))
+        .max()
+        .map_or(1, |max| max + 1);
+    let mut rows = Vec::new();
+    for num in 0..=xnum {
+        let index = members.iter().position(|(member, _)| *member == num);
+        let (kind, field, slot): (u8, usize, u16) = match (offsets.get(&num), index) {
+            (Some(offset), _) => (1, *offset, 0),
+            (None, Some(index)) => (2, osnum as usize, index as u16),
+            _ if num == xnum => (1, out.len(), 0),
+            _ => (0, 0, if num == 0 { 0xffff } else { 1 }),
+        };
+        rows.push(kind);
+        rows.extend_from_slice(&(field as u32).to_be_bytes());
+        rows.extend_from_slice(&slot.to_be_bytes());
+    }
+    let xref = out.len();
+    let dict = format!("/Type /XRef /Size {} /W [1 4 2] /Root 1 0 R", xnum + 1);
+    out.extend_from_slice(format!("{xnum} 0 obj\n").as_bytes());
+    out.extend_from_slice(&stream_body(dict.as_bytes(), &rows));
+    out.extend_from_slice(format!("\nendobj\nstartxref\n{xref}\n%%EOF\n").as_bytes());
+    out
+}
+
+/// `png_up` of `s1159_gen.py`: PNG Up rows of `columns` bytes, the data padded with spaces.
+fn png_up(data: &[u8], columns: usize) -> Vec<u8> {
+    let mut data = data.to_vec();
+    data.resize(data.len().div_ceil(columns) * columns, b' ');
+    let mut previous = vec![0u8; columns];
+    let mut out = Vec::new();
+    for row in data.chunks(columns) {
+        out.push(2);
+        out.extend(row.iter().zip(&previous).map(|(a, b)| a.wrapping_sub(*b)));
+        previous = row.to_vec();
+    }
+    out
+}
+
+/// The data of stream `num` decoded, with the decoding warnings.
+fn decoded(file: &File, num: u32) -> Result<(Vec<u8>, Vec<ifpdf_cos::Warning>), Error> {
+    let parsed = file
+        .get(ObjId::new(num, 0))?
+        .expect("the object is present");
+    let Body::Stream(stream) = &parsed.body else {
+        panic!("object {num} is not a stream");
+    };
+    let mut out = Vec::new();
+    let decoded = file.decode(stream, 1 << 20, &mut Work::new(usize::MAX), |block| {
+        out.extend_from_slice(block);
+    })?;
+    Ok((out, decoded.warnings))
+}
+
+fn codes(warnings: &[ifpdf_cos::Warning], code: &str) -> usize {
+    warnings
+        .iter()
+        .filter(|warning| warning.code == code)
+        .count()
+}
+
+/// A page whose content stream has the dictionary entries `entries` over `data`.
+fn content_file(entries: &[u8], data: &[u8]) -> Vec<u8> {
+    classic_file(&[
+        (1, CATALOG.to_vec()),
+        (2, PAGES.to_vec()),
+        (3, PAGE.to_vec()),
+        (4, stream_body(entries, data)),
+    ])
+}
+
+/// D1 of S1-159: `/Crypt` first, naming `/Identity` or no `/Name`, is dropped with its
+/// `/DecodeParms` item (ISO 32000-2, 7.4.10, Table 26); a late or a named one refuses.
+#[test]
+fn crypt_identity_reads_by_the_standard() {
+    let rows = png_up(SQUARE, 4);
+    let identity: [(&[u8], Vec<u8>); 3] = [
+        (
+            b"/Filter /Crypt /DecodeParms << /Name /Identity >>",
+            SQUARE.to_vec(),
+        ),
+        (b"/Filter /Crypt", SQUARE.to_vec()),
+        (
+            b"/Filter [/Crypt /FlateDecode] /DecodeParms [<< /Name /Identity >> \
+              << /Predictor 12 /Columns 4 >>]",
+            zlib(&rows),
+        ),
+    ];
+    for (entries, data) in identity {
+        let file = open(&content_file(entries, &data), Repair::off()).unwrap();
+        let (out, warnings) = decoded(&file, 4).unwrap();
+        let shown = String::from_utf8_lossy(entries);
+        // The square, padded by the predictor rows to whole rows of 4.
+        assert_eq!(&out[..SQUARE.len()], SQUARE, "{shown}");
+        assert_eq!(codes(&warnings, "pdf.by_standard"), 1, "{shown}");
+    }
+    let refused: [(&[u8], &str); 2] = [
+        (
+            b"/Filter [/FlateDecode /Crypt] /DecodeParms [null << /Name /Identity >>]",
+            "filter /Crypt is not the first filter",
+        ),
+        (
+            b"/Filter /Crypt /DecodeParms << /Name /StdCF >>",
+            "crypt filter /StdCF is not defined (no /Encrypt)",
+        ),
+    ];
+    for (entries, text) in refused {
+        let file = open(&content_file(entries, &zlib(SQUARE)), Repair::off()).unwrap();
+        let error = decoded(&file, 4).unwrap_err();
+        assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
+        assert!(error.message.contains(text), "{error}");
+    }
+}
+
+/// D3 of S1-159: with no `/Filter`, `/DecodeParms` is not read (Table 5), on a content stream, an
+/// `/ObjStm` and an xref stream; extra null items are read with `pdf.gs_reading`.
+#[test]
+fn decode_parms_without_filter_read_as_gs() {
+    let parms = b"/DecodeParms << /Predictor 12 /Columns 4 >>";
+    let file = open(&content_file(parms, SQUARE), Repair::off()).unwrap();
+    let (out, warnings) = decoded(&file, 4).unwrap();
+    assert_eq!((out.as_slice(), warnings.len()), (SQUARE, 0));
+    let direct = [
+        (1, CATALOG.to_vec()),
+        (2, PAGES.to_vec()),
+        (4, stream_body(b"", SQUARE)),
+    ];
+    let objstm = objstm_file(&direct, &[(3, PAGE.to_vec())], 5, |plain| {
+        (parms.to_vec(), plain.to_vec())
+    });
+    let file = open(&objstm, Repair::off()).unwrap();
+    let page = file.get(ObjId::new(3, 0)).unwrap().unwrap();
+    assert!(
+        matches!(&page.body, Body::Object(Object::Dict(dict)) if dict.contains_key(b"Contents"))
+    );
+    // An xref stream (`dp_xref`): rows not predicted, `/Predictor 12 /Columns 7`.
+    let mut xref_file = b"%PDF-1.7\n".to_vec();
+    let mut rows = vec![0, 0, 0, 0, 0, 0xff, 0xff];
+    for (num, body) in [
+        (1, CATALOG.to_vec()),
+        (2, PAGES.to_vec()),
+        (3, PAGE.to_vec()),
+        (4, stream_body(b"", SQUARE)),
+    ] {
+        rows.push(1);
+        rows.extend_from_slice(&(xref_file.len() as u32).to_be_bytes());
+        rows.extend_from_slice(&[0, 0]);
+        xref_file.extend_from_slice(format!("{num} 0 obj\n").as_bytes());
+        xref_file.extend_from_slice(&body);
+        xref_file.extend_from_slice(b"\nendobj\n");
+    }
+    let at = xref_file.len();
+    rows.push(1);
+    rows.extend_from_slice(&(at as u32).to_be_bytes());
+    rows.extend_from_slice(&[0, 0]);
+    xref_file.extend_from_slice(b"5 0 obj\n");
+    xref_file.extend_from_slice(&stream_body(
+        b"/Type /XRef /Size 6 /W [1 4 2] /Root 1 0 R /DecodeParms << /Predictor 12 /Columns 7 >>",
+        &rows,
+    ));
+    xref_file.extend_from_slice(format!("\nendobj\nstartxref\n{at}\n%%EOF\n").as_bytes());
+    let file = open(&xref_file, Repair::gs()).unwrap();
+    assert!(!repair_codes(&file).contains(X), "{:?}", file.warnings());
+    assert!(open(&xref_file, Repair::off()).is_ok());
+    // Extra items: null ones are read, a dictionary or too few refuse.
+    let file = open(
+        &content_file(
+            b"/Filter [/FlateDecode] /DecodeParms [null null]",
+            &zlib(SQUARE),
+        ),
+        Repair::off(),
+    )
+    .unwrap();
+    let (out, warnings) = decoded(&file, 4).unwrap();
+    assert_eq!(out, SQUARE);
+    assert_eq!(codes(&warnings, "pdf.gs_reading"), 1, "{warnings:?}");
+    for entries in [
+        &b"/Filter [/FlateDecode] /DecodeParms [null << >>]"[..],
+        b"/Filter [/ASCII85Decode /FlateDecode] /DecodeParms [null]",
+    ] {
+        let file = open(&content_file(entries, &zlib(SQUARE)), Repair::off()).unwrap();
+        assert!(
+            decoded(&file, 4).is_err(),
+            "{}",
+            String::from_utf8_lossy(entries)
+        );
+    }
+}
+
+/// D5 of S1-159: an `/ObjStm` under a PNG predictor or `[/ASCIIHexDecode /FlateDecode]` whose
+/// deflate data fail after the last member reads with every set (`osb_png_bad`,
+/// `osb_chain_bad`); a break inside a row and the TIFF predictor refuse.
+#[test]
+fn broken_object_stream_under_a_predictor_or_chain() {
+    let bad: Vec<u8> = [&[7u8][..], &[0xff; 16]].concat();
+    let fill: Vec<(u32, Vec<u8>)> = (6..16)
+        .map(|num| {
+            (
+                num,
+                format!("({})", format!("{num:02}").repeat(30)).into_bytes(),
+            )
+        })
+        .collect();
+    let members: Vec<(u32, Vec<u8>)> = [(3, PAGE.to_vec())].into_iter().chain(fill).collect();
+    let direct = [
+        (1, CATALOG.to_vec()),
+        (2, PAGES.to_vec()),
+        (4, stream_body(b"", SQUARE)),
+    ];
+    let png = b"/Filter /FlateDecode /DecodeParms << /Predictor 12 /Columns 8 >>".to_vec();
+    let png_bad = objstm_file(&direct, &members, 20, |plain| {
+        (
+            png.clone(),
+            [zlib_unfinished(&png_up(plain, 8)), bad.clone()].concat(),
+        )
+    });
+    let ahx = b"/Filter [/ASCIIHexDecode /FlateDecode]".to_vec();
+    let chain_bad = objstm_file(&direct, &members, 20, |plain| {
+        let flate = [zlib_unfinished(plain), bad.clone()].concat();
+        let hex: String = flate.iter().map(|byte| format!("{byte:02x}")).collect();
+        (ahx.clone(), format!("{hex}>").into_bytes())
+    });
+    for (name, bytes) in [("osb_png_bad", &png_bad), ("osb_chain_bad", &chain_bad)] {
+        let file = open(bytes, Repair::off()).unwrap_or_else(|error| panic!("{name}: {error}"));
+        assert!(
+            file.warnings().iter().any(|w| w.code == "pdf.flate_broken"),
+            "{name}: {:?}",
+            file.warnings()
+        );
+        let last = file.get(ObjId::new(15, 0)).unwrap().unwrap();
+        assert!(matches!(&last.body, Body::Object(Object::Str(_))), "{name}");
+    }
+    // Cut inside a row of trailing white space: every member whole, the inflated bytes end 3
+    // bytes into a row of 9.
+    let cut = objstm_file(&direct, &members, 20, |plain| {
+        let rows = png_up(&[plain, &[b' '; 16]].concat(), 8);
+        let short = &rows[..rows.len() - 6];
+        (png.clone(), [zlib_unfinished(short), bad.clone()].concat())
+    });
+    assert!(open(&cut, Repair::off()).is_err());
+    // The TIFF predictor is not measured: refused.
+    let tiff = objstm_file(&direct, &members, 20, |plain| {
+        (
+            b"/Filter /FlateDecode /DecodeParms << /Predictor 2 /Columns 8 >>".to_vec(),
+            [zlib_unfinished(plain), bad.clone()].concat(),
+        )
+    });
+    assert!(open(&tiff, Repair::off()).is_err());
+}
+
+/// The default set: every kind but the 'Choice' ones, `body` and `objstm`.
+fn default_set() -> Repair {
+    Repair::only(RepairKind::ALL.into_iter().filter(|kind| kind.by_default()))
+}
+
+/// `update` of `s1159_gen.py`: the bodies `objs` appended to `base`, a classic section for them
+/// and the `freed` numbers, `/Prev prev + shift`.
+fn classic_update(
+    base: &[u8],
+    objs: &[(u32, Vec<u8>)],
+    prev: usize,
+    freed: &[u32],
+    size: u32,
+    shift: usize,
+) -> (Vec<u8>, usize) {
+    let mut out = base.to_vec();
+    let mut rows = BTreeMap::new();
+    rows.insert(0, "0000000000 65535 f \n".to_string());
+    for (num, body) in objs {
+        rows.insert(*num, format!("{:010} 00000 n \n", out.len()));
+        out.extend_from_slice(format!("{num} 0 obj\n").as_bytes());
+        out.extend_from_slice(body);
+        out.extend_from_slice(b"\nendobj\n");
+    }
+    for num in freed {
+        rows.insert(*num, "0000000000 00001 f \n".to_string());
+    }
+    let xref = out.len();
+    out.extend_from_slice(b"xref\n");
+    for (num, row) in rows {
+        out.extend_from_slice(format!("{num} 1\n{row}").as_bytes());
+    }
+    let prev = prev + shift;
+    out.extend_from_slice(
+        format!("trailer\n<< /Size {size} /Root 1 0 R /Prev {prev} >>\nstartxref\n{xref}\n%%EOF\n")
+            .as_bytes(),
+    );
+    (out, xref)
+}
+
+/// The `startxref` offset of a file.
+fn startxref(bytes: &[u8]) -> usize {
+    let text = String::from_utf8_lossy(bytes);
+    let at = text.rfind("startxref").unwrap();
+    text[at + 9..]
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap()
+}
+
+/// The data of stream `num` as text.
+fn data_of(file: &File, num: u32) -> Vec<u8> {
+    decoded(file, num).unwrap().0
+}
+
+/// D7 of S1-159: with a broken `/Prev` (+ 7) the sections read before it are kept by 7.5.6, only
+/// the numbers they do not list are scanned.
+#[test]
+fn broken_prev_keeps_the_sections_read() {
+    const SQUARE2: &[u8] = b"0 0 0 1 k 60 60 20 20 re f";
+    const SQUARE3: &[u8] = b"0 0 0 1 k 60 10 20 20 re f";
+    let objs = |four: &[u8]| {
+        vec![
+            (1, CATALOG.to_vec()),
+            (2, PAGES.to_vec()),
+            (3, PAGE.to_vec()),
+            (4, stream_body(b"", four)),
+        ]
+    };
+    let base = classic_file(&objs(SQUARE));
+    let first = startxref(&base);
+    // A classic chain: object 4 in both revisions, the newest `/Prev` + 7.
+    let (classic, _) = classic_update(&base, &[(4, stream_body(b"", SQUARE2))], first, &[], 5, 7);
+    // An xref stream chain: the update is an xref stream section, its `/Prev` + 7.
+    let mut streamed = base.clone();
+    let four = streamed.len();
+    streamed.extend_from_slice(b"4 0 obj\n");
+    streamed.extend_from_slice(&stream_body(b"", SQUARE2));
+    streamed.extend_from_slice(b"\nendobj\n");
+    let at = streamed.len();
+    let mut rows = Vec::new();
+    for (num, offset) in [(4u32, four), (5, at)] {
+        let _ = num;
+        rows.push(1u8);
+        rows.extend_from_slice(&(offset as u32).to_be_bytes());
+        rows.extend_from_slice(&[0, 0]);
+    }
+    let dict = format!(
+        "/Type /XRef /Size 6 /W [1 4 2] /Index [4 2] /Root 1 0 R /Prev {}",
+        first + 7
+    );
+    streamed.extend_from_slice(b"5 0 obj\n");
+    streamed.extend_from_slice(&stream_body(dict.as_bytes(), &rows));
+    streamed.extend_from_slice(format!("\nendobj\nstartxref\n{at}\n%%EOF\n").as_bytes());
+    for (name, bytes) in [("classic", &classic), ("stream", &streamed)] {
+        let file = open(bytes, default_set()).unwrap_or_else(|error| panic!("{name}: {error}"));
+        let codes = repair_codes(&file);
+        assert!(codes.contains(X) && !codes.contains(D), "{name}: {codes:?}");
+        assert_eq!(data_of(&file, 4), SQUARE2, "{name}");
+        assert!(open(bytes, Repair::off()).is_err(), "{name}");
+    }
+    // `pv3_mid`: three revisions, 4 in revisions 1 and 2, the newest section lists only 3.
+    let (r2, second) = classic_update(&base, &[(4, stream_body(b"", SQUARE2))], first, &[], 5, 0);
+    let (mid, _) = classic_update(&r2, &[(3, PAGE.to_vec())], second, &[], 5, 7);
+    let error = open(&mid, default_set()).unwrap_err();
+    assert!(error.message.contains("needs kind duplicate"), "{error}");
+    let file = open(&mid, Repair::gs()).unwrap();
+    assert_eq!(data_of(&file, 4), SQUARE2);
+    // `pv3_new`'s sibling: 4 also in the newest section — no duplicate asked.
+    let (new, _) = classic_update(&r2, &[(4, stream_body(b"", SQUARE3))], second, &[], 5, 7);
+    let file = open(&new, default_set()).unwrap();
+    assert_eq!(data_of(&file, 4), SQUARE3);
+    // `pv_del`: the update frees 6; it reads as null with every set that opens the file.
+    let page6 = b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 50] /Resources << >> \
+                  /Contents 4 0 R /Rotate 6 0 R >>"
+        .to_vec();
+    let del_base = classic_file(&[
+        (1, CATALOG.to_vec()),
+        (2, PAGES.to_vec()),
+        (3, page6),
+        (4, stream_body(b"", SQUARE)),
+        (6, b"90".to_vec()),
+    ]);
+    let (del, _) = classic_update(
+        &del_base,
+        &[(4, stream_body(b"", SQUARE2))],
+        startxref(&del_base),
+        &[6],
+        7,
+        7,
+    );
+    for repair in [default_set(), Repair::gs()] {
+        let file = open(&del, repair).unwrap();
+        assert!(file.get(ObjId::new(6, 0)).unwrap().is_none(), "6 is free");
+        let notes = file
+            .warnings()
+            .iter()
+            .filter(|w| w.code == "pdf.by_standard");
+        assert_eq!(notes.count(), 1, "{:?}", file.warnings());
+    }
+    // A correct `/Prev` to a section with a broken entry: the whole rebuild, as before.
+    let mut wrong = base.clone();
+    let row = format!("{:010} 00000 n \n", first - 40);
+    let entry_at = first + "xref\n0 5\n0000000000 65535 f \n".len() + 3 * 20;
+    wrong[entry_at..entry_at + 20].copy_from_slice(row.as_bytes());
+    let (whole, _) = classic_update(&wrong, &[(3, PAGE.to_vec())], startxref(&wrong), &[], 5, 0);
+    let file = open(&whole, default_set()).unwrap();
+    let rebuilt = file.warnings().iter().find(|w| w.code == X).unwrap();
+    assert!(rebuilt.text.contains("rebuilt by scanning"), "{rebuilt:?}");
+}
+
+/// D7 of S1-159, coordinator ruling 10: a kept xref stream entry of type 2 whose object stream
+/// field does not fit a `u32` (`Raw::Beyond`, 2^32 + 6) reads as the same entry in a whole chain
+/// reads (S1-157 D3 (b)): the object is missing, not the member of the `/ObjStm` 6 of its low 32
+/// bits nor a scanned body, with the same `pdf.size` line and object stream where the kept `/Size`
+/// covers every number found. Field 6 on the same broken chain reads the member.
+#[test]
+fn broken_prev_keeps_a_beyond_entry_as_the_chain_reads_it() {
+    let objstm = stream_body(b"/Type /ObjStm /N 1 /First 4", b"7 0 (member) ");
+    let base = classic_file(&[
+        (1, CATALOG.to_vec()),
+        (2, PAGES.to_vec()),
+        (3, PAGE.to_vec()),
+        (4, stream_body(b"", SQUARE)),
+        (6, objstm),
+    ]);
+    let first = startxref(&base);
+    // The update: an xref stream 8, `/W [1 5 2]`, listing 7 (type 2, `field`) and itself.
+    let update = |field: u64, shift: usize| {
+        let mut out = base.clone();
+        let at = out.len();
+        let mut rows = Vec::new();
+        for (kind, value) in [(2u8, field), (1, at as u64)] {
+            rows.push(kind);
+            rows.extend_from_slice(&value.to_be_bytes()[3..]);
+            rows.extend_from_slice(&[0, 0]);
+        }
+        let dict = format!(
+            "/Type /XRef /Size 9 /W [1 5 2] /Index [7 2] /Root 1 0 R /Prev {}",
+            first + shift
+        );
+        out.extend_from_slice(b"8 0 obj\n");
+        out.extend_from_slice(&stream_body(dict.as_bytes(), &rows));
+        out.extend_from_slice(format!("\nendobj\nstartxref\n{at}\n%%EOF\n").as_bytes());
+        out
+    };
+    let size_lines = |file: &File| {
+        file.warnings()
+            .iter()
+            .filter(|w| w.code == "pdf.size")
+            .map(|w| w.text.clone())
+            .collect::<Vec<_>>()
+    };
+    let beyond = (1u64 << 32) + 6;
+    let chain = open(&update(beyond, 0), default_set()).unwrap();
+    assert!(!repair_codes(&chain).contains(X), "{:?}", chain.warnings());
+    assert!(chain.get(ObjId::new(7, 0)).unwrap().is_none());
+    assert_eq!(chain.above_size_stream(7), Some(beyond));
+    let file = open(&update(beyond, 7), default_set()).unwrap();
+    assert!(repair_codes(&file).contains(X), "{:?}", file.warnings());
+    assert!(file.get(ObjId::new(7, 0)).unwrap().is_none());
+    assert_eq!(file.above_size(7), chain.above_size(7));
+    assert_eq!(file.above_size_stream(7), chain.above_size_stream(7));
+    assert_eq!(size_lines(&file), size_lines(&chain));
+    let file = open(&update(6, 7), default_set()).unwrap();
+    let member = file.get(ObjId::new(7, 0)).unwrap().unwrap();
+    assert!(
+        matches!(&member.body, Body::Object(Object::Str(text)) if text == b"member"),
+        "{member:?}"
+    );
+}
+
+/// D9 of S1-159: an `/ObjStm` whose deflate data break and lose only members after the break
+/// (`os_end_sp`) opens without the kind `objstm`; the first read of a lost member refuses naming
+/// the kind. With the kind a lost member is null, as before.
+#[test]
+fn lost_members_refused_at_first_read() {
+    let bad: Vec<u8> = [&[7u8][..], &[0xff; 16]].concat();
+    let fill: Vec<(u32, Vec<u8>)> = (6..16)
+        .map(|num| {
+            (
+                num,
+                format!("({})", format!("{num:02}").repeat(30)).into_bytes(),
+            )
+        })
+        .collect();
+    let members: Vec<(u32, Vec<u8>)> = [(3, PAGE.to_vec())].into_iter().chain(fill).collect();
+    let direct = [
+        (1, CATALOG.to_vec()),
+        (2, PAGES.to_vec()),
+        (4, stream_body(b"", SQUARE)),
+    ];
+    // The data keep the pairs, the page and some strings: the break is in the middle of member 9.
+    let cut = |plain: &[u8], tail: &[u8]| {
+        let at = plain.len() - 7 * 63 - 30;
+        [zlib_unfinished(&plain[..at]), tail.to_vec()].concat()
+    };
+    let broken = objstm_file(&direct, &members, 20, |plain| {
+        (b"/Filter /FlateDecode".to_vec(), cut(plain, &bad))
+    });
+    let ended = objstm_file(&direct, &members, 20, |plain| {
+        (b"/Filter /FlateDecode".to_vec(), cut(plain, b""))
+    });
+    for (name, bytes) in [("data error", &broken), ("ends early", &ended)] {
+        let file = open(bytes, Repair::off()).unwrap_or_else(|error| panic!("{name}: {error}"));
+        assert!(
+            file.warnings().iter().any(|w| w.code == "pdf.flate_broken"
+                && w.text.contains("reading another needs kind objstm")),
+            "{name}: {:?}",
+            file.warnings()
+        );
+        assert!(file.get(ObjId::new(3, 0)).unwrap().is_some(), "{name}");
+        let error = file.get(ObjId::new(15, 0)).unwrap_err();
+        assert!(
+            error.message.contains("needs kind objstm"),
+            "{name}: {error}"
+        );
+        let file = open(bytes, Repair::only([RepairKind::Objstm])).unwrap();
+        assert!(file.get(ObjId::new(15, 0)).unwrap().is_none(), "{name}");
+        assert!(repair_codes(&file).contains("pdf.repair_objstm"), "{name}");
+    }
+    // Coordinator ruling 5 (1), the `osd_before` shape: a direct body of the lost member 15 and
+    // `startxref 0`. Without `objstm` the rebuild keeps the member against the direct body, and
+    // the read refuses naming `objstm`; with every kind the member reads null, as before.
+    let with_direct: Vec<(u32, Vec<u8>)> = direct
+        .iter()
+        .cloned()
+        .chain([(15, b"(direct)".to_vec())])
+        .collect();
+    let mut rebuilt = objstm_file(&with_direct, &members, 20, |plain| {
+        (b"/Filter /FlateDecode".to_vec(), cut(plain, &bad))
+    });
+    let at = rebuilt
+        .windows(10)
+        .rposition(|w| w == b"startxref\n")
+        .unwrap();
+    rebuilt.truncate(at);
+    rebuilt.extend_from_slice(b"startxref\n0\n%%EOF\n");
+    let by_default = Repair::only(RepairKind::ALL.into_iter().filter(|k| k.by_default()));
+    let file = open(&rebuilt, by_default).unwrap();
+    let error = file.get(ObjId::new(15, 0)).unwrap_err();
+    assert!(error.message.contains("needs kind objstm"), "{error}");
+    let file = open(&rebuilt, Repair::gs()).unwrap();
+    assert!(file.get(ObjId::new(15, 0)).unwrap().is_none());
+    // Pairs that do not read: the object list is lost, a refusal at open without the kind.
+    let pairs = objstm_file(&direct, &members, 20, |plain| {
+        (
+            b"/Filter /FlateDecode".to_vec(),
+            [zlib_unfinished(&plain[..10]), bad.clone()].concat(),
+        )
+    });
+    assert!(open(&pairs, Repair::off()).is_err());
+}
+
+/// D8 of S1-159: a stream with `/F` reads the named file by ISO 32000-2, 7.3.8.2, decoded by
+/// `/FFilter`; with external files off (brief S1-167), for a URL or a missing file `decode`
+/// refuses and the helper names the reason.
+#[test]
+fn external_stream_reads_the_named_file() {
+    let folder = std::env::temp_dir().join(format!(
+        "external_stream_reads_the_named_file-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(folder.join("sub")).unwrap();
+    let _cleanup = Cleanup(folder.clone());
+    std::fs::write(folder.join("d.bin"), zlib(SQUARE)).unwrap();
+    let junk = b"junk bytes between stream and endstream";
+    let opened = |entries: &[u8], data: &[u8], folder: Option<&std::path::Path>| {
+        let mut file = open(&content_file(entries, data), Repair::off()).unwrap();
+        file.set_external_files(folder.map_or(ExternalFiles::Off, |folder| {
+            ExternalFiles::InFolder(folder.to_path_buf())
+        }));
+        file
+    };
+    let stream_dict = |file: &File| {
+        let parsed = file.get(ObjId::new(4, 0)).unwrap().unwrap();
+        match &parsed.body {
+            Body::Stream(stream) => stream.dict.clone(),
+            Body::Object(_) => panic!("a stream expected"),
+        }
+    };
+    // An absolute specification starts with a solidus (7.11.2.1): a Unix path as it is.
+    let absolute = match cfg!(unix) {
+        true => format!(
+            "/F ({}) /FFilter /FlateDecode",
+            folder.join("d.bin").display()
+        ),
+        false => "/F (d.bin) /FFilter /FlateDecode".to_string(),
+    };
+    let read: [&[u8]; 3] = [
+        b"/F (d.bin) /FFilter /FlateDecode",
+        b"/F (sub/../d.bin) /FFilter /FlateDecode",
+        b"/F << /Type /Filespec /UF (d.bin) /F (x.bin) >> /FFilter /FlateDecode",
+    ];
+    for entries in read {
+        let shown = String::from_utf8_lossy(entries);
+        let file = opened(entries, junk, Some(&folder));
+        let (out, warnings) = decoded(&file, 4).unwrap_or_else(|error| panic!("{shown}: {error}"));
+        assert_eq!(out, SQUARE, "{shown}");
+        assert_eq!(codes(&warnings, "pdf.by_standard"), 1, "{shown}");
+        assert!(
+            matches!(
+                file.external_file(&stream_dict(&file), usize::MAX),
+                Some(Ok(_))
+            ),
+            "{shown}"
+        );
+    }
+    // No `/F`: the stream is internal, `/FFilter` is not read.
+    let file = opened(b"/FFilter /FlateDecode", SQUARE, Some(&folder));
+    assert_eq!(decoded(&file, 4).unwrap().0, SQUARE);
+    // No data: external files off (relative and absolute), a URL, a missing file.
+    let url = b"/F << /FS /URL /F (d.bin) >> /FFilter /FlateDecode";
+    let off = |spec: &str| format!("{spec}: external files are off");
+    let spec = folder.join("d.bin").display().to_string();
+    let none: [(&[u8], Option<&std::path::Path>, Option<String>); 4] = [
+        (
+            b"/F (d.bin) /FFilter /FlateDecode",
+            None,
+            Some(off("d.bin")),
+        ),
+        (
+            absolute.as_bytes(),
+            None,
+            Some(off(if cfg!(unix) { &spec } else { "d.bin" })),
+        ),
+        (url, Some(&folder), None),
+        (
+            b"/F (missing.bin) /FFilter /FlateDecode",
+            Some(&folder),
+            None,
+        ),
+    ];
+    for (entries, at, expected) in none {
+        let shown = String::from_utf8_lossy(entries);
+        let file = opened(entries, junk, at);
+        let error = decoded(&file, 4).unwrap_err();
+        assert_eq!(error.kind, ErrorKind::Unsupported, "{shown}: {error}");
+        assert!(
+            error.message.contains("external stream file"),
+            "{shown}: {error}"
+        );
+        let reason = file.external_file(&stream_dict(&file), usize::MAX);
+        assert!(
+            matches!(&reason, Some(Err(text)) if error.message.ends_with(text.as_str())),
+            "{shown}: {reason:?}"
+        );
+        if let Some(expected) = expected {
+            assert_eq!(reason, Some(Err(expected)), "{shown}");
+        }
+    }
+    // `/F` of another type: today's refusal, and no file specification for the helper.
+    let file = opened(b"/F 7 /FFilter /FlateDecode", junk, Some(&folder));
+    let error = decoded(&file, 4).unwrap_err();
+    assert!(error.message.contains("external stream"), "{error}");
+    assert!(
+        file.external_file(&stream_dict(&file), usize::MAX)
+            .is_none()
+    );
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+/// Coordinator ruling 4 (2) (a) of S1-159: every component of an external file specification, after
+/// the 7.11.2 unescaping, is one plain name; one holding a separator is not a local file. On Windows
+/// a drive, a UNC prefix and an absolute specification are an absolute path (brief S1-167, I1:
+/// 7.11.2 names no volume for it), and a device name gives no data.
+#[test]
+fn external_path_components_are_plain_names() {
+    let folder = std::env::temp_dir().join(format!(
+        "external_path_components_are_plain_names-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(folder.join("in")).unwrap();
+    let _cleanup = Cleanup(folder.clone());
+    std::fs::write(folder.join("in").join("out.bin"), SQUARE).unwrap();
+    let opened = |entries: &[u8]| {
+        let mut file = open(&content_file(entries, b"junk"), Repair::off()).unwrap();
+        file.set_external_files(ExternalFiles::InFolder(folder.clone()));
+        file
+    };
+    // Split at a solidus, the file is read; the same name with the solidus escaped (7.11.2.1,
+    // `(in\\/out)`) is one component holding a separator.
+    assert_eq!(decoded(&opened(b"/F (in/out.bin)"), 4).unwrap().0, SQUARE);
+    let mut refused: Vec<(&[u8], &str)> = vec![(br"/F (in\\/out.bin)", "not a local file")];
+    if cfg!(windows) {
+        refused.extend([
+            (b"/F (C:d.bin)".as_slice(), "absolute path"),
+            (br"/F (a\\\\b.bin)", "not a local file"),
+            (br"/F (\\\\\\\\server\\\\share)", "absolute path"),
+            (b"/F (/C/d.bin)", "absolute path"),
+            (b"/F (NUL)", ""),
+        ]);
+    }
+    for (entries, reason) in refused {
+        let shown = String::from_utf8_lossy(entries);
+        let file = opened(entries);
+        let error = decoded(&file, 4).unwrap_err();
+        assert_eq!(error.kind, ErrorKind::Unsupported, "{shown}: {error}");
+        assert!(error.message.ends_with(reason), "{shown}: {error}");
+        let parsed = file.get(ObjId::new(4, 0)).unwrap().unwrap();
+        let Body::Stream(stream) = &parsed.body else {
+            panic!("a stream expected");
+        };
+        assert!(
+            matches!(file.external_file(&stream.dict, usize::MAX), Some(Err(text)) if text.ends_with(reason)),
+            "{shown}"
+        );
+    }
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+/// Coordinator ruling 4 (2) (b) and 6 (a) of S1-159: an external file is read through one handle
+/// that must be a regular file within `Limits::file_bytes`; a file over the limit and a folder give
+/// no data.
+#[test]
+fn external_file_is_a_regular_file_within_the_limit() {
+    const LIMIT: usize = 4000;
+    let folder = std::env::temp_dir().join(format!(
+        "external_file_is_a_regular_file_within_the_limit-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(folder.join("dir")).unwrap();
+    let _cleanup = Cleanup(folder.clone());
+    std::fs::write(folder.join("over.bin"), vec![b'%'; LIMIT + 1]).unwrap();
+    let limits = Limits {
+        file_bytes: LIMIT,
+        ..Limits::default()
+    };
+    let opened = |bytes: Vec<u8>| {
+        let mut file = File::open_with(Bytes::from(bytes), &limits, Repair::off()).unwrap();
+        file.set_external_files(ExternalFiles::InFolder(folder.clone()));
+        file
+    };
+    let refused = |file: &File, reason: &str| {
+        let error = decoded(file, 4).unwrap_err();
+        assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
+        assert!(error.message.ends_with(reason), "{error}");
+        let parsed = file.get(ObjId::new(4, 0)).unwrap().unwrap();
+        let Body::Stream(stream) = &parsed.body else {
+            panic!("a stream expected");
+        };
+        let helper = file.external_file(&stream.dict, usize::MAX);
+        assert!(
+            matches!(&helper, Some(Err(text)) if text.ends_with(reason)),
+            "{helper:?}"
+        );
+    };
+    refused(
+        &opened(content_file(b"/F (over.bin)", b"junk")),
+        "file size limit exceeded",
+    );
+    refused(&opened(content_file(b"/F (dir)", b"junk")), "not a file");
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+/// Coordinator ruling 5 (3) of S1-159: a FIFO named as the external file is refused before it is
+/// opened, so neither `decode` nor the helper blocks on it (Unix only: made by `mkfifo`), under
+/// `InFolder` and under `Anywhere` (brief S1-169, D4), each with its own guard: a read still
+/// waiting after 5 s fails the test, and a writer's open lets it return.
+#[cfg(unix)]
+#[test]
+fn external_fifo_is_refused_unopened() {
+    let folder = std::env::temp_dir().join(format!(
+        "external_fifo_is_refused_unopened-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&folder).unwrap();
+    let _cleanup = Cleanup(folder.clone());
+    let fifo = folder.join("p.fifo");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    for setting in [
+        ExternalFiles::InFolder(folder.clone()),
+        ExternalFiles::Anywhere {
+            folder: Some(folder.clone()),
+        },
+    ] {
+        let (send, receive) = std::sync::mpsc::channel();
+        let bytes = content_file(b"/F (p.fifo)", b"junk");
+        let named = format!("{setting:?}");
+        std::thread::spawn(move || {
+            let mut file = open(&bytes, Repair::off()).unwrap();
+            file.set_external_files(setting);
+            let refusal = decoded(&file, 4)
+                .err()
+                .map(|error| (error.kind, error.message));
+            let parsed = file.get(ObjId::new(4, 0)).unwrap().unwrap();
+            let helper = match &parsed.body {
+                Body::Stream(stream) => file.external_file(&stream.dict, usize::MAX),
+                Body::Object(_) => None,
+            };
+            let _ = send.send((refusal, helper));
+        });
+        let outcome = receive.recv_timeout(std::time::Duration::from_secs(5));
+        if outcome.is_err() {
+            let writer = fifo.clone();
+            std::thread::spawn(move || drop(std::fs::OpenOptions::new().write(true).open(writer)));
+            let _ = receive.recv_timeout(std::time::Duration::from_secs(1));
+        }
+        let (refusal, helper) =
+            outcome.unwrap_or_else(|_| panic!("{named}: the read of a FIFO blocked"));
+        assert!(
+            matches!(&refusal, Some((ErrorKind::Unsupported, text)) if text.ends_with("not a file")),
+            "{named}: {refusal:?}"
+        );
+        assert!(
+            matches!(&helper, Some(Err(text)) if text.ends_with("not a file")),
+            "{named}: {helper:?}"
+        );
+    }
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+/// Brief S1-167: an external file is read only from inside the folder of the
+/// input. An absolute specification, a `..` that would leave the folder and a symbolic link out of
+/// it are refused; a link that resolves inside, through any form of target, and a folder named
+/// through a link are read. Layout: `R/in` is the folder, `R/in/d.bin` and `R/in/sub/s.bin` hold
+/// the data, and `R/out.bin` holds the same bytes outside, so that a wrongful read would succeed.
+#[test]
+fn external_files_stay_in_the_input_folder() {
+    let root = std::env::temp_dir().join(format!(
+        "external_files_stay_in_the_input_folder-{}",
+        std::process::id()
+    ));
+    let folder = root.join("in");
+    std::fs::create_dir_all(folder.join("sub")).unwrap();
+    let _cleanup = Cleanup(root.clone());
+    for at in [
+        folder.join("d.bin"),
+        folder.join("sub").join("s.bin"),
+        root.join("out.bin"),
+    ] {
+        std::fs::write(at, zlib(SQUARE)).unwrap();
+    }
+    let opened = |spec: &str, external_files: ExternalFiles| {
+        let entries = format!("/F ({spec}) /FFilter /FlateDecode");
+        let mut file = open(&content_file(entries.as_bytes(), b"junk"), Repair::off()).unwrap();
+        file.set_external_files(external_files);
+        file
+    };
+    let helper = |file: &File| {
+        let parsed = file.get(ObjId::new(4, 0)).unwrap().unwrap();
+        let Body::Stream(stream) = &parsed.body else {
+            panic!("a stream expected");
+        };
+        file.external_file(&stream.dict, usize::MAX)
+    };
+    let refused = |row: &str, file: &File, text: String| {
+        let error = decoded(file, 4)
+            .err()
+            .unwrap_or_else(|| panic!("{row}: data read"));
+        assert_eq!(error.kind, ErrorKind::Unsupported, "{row}: {error}");
+        assert!(
+            error
+                .message
+                .ends_with(&format!("external stream file {text}")),
+            "{row}: {error}"
+        );
+        assert_eq!(helper(file), Some(Err(text)), "{row}");
+    };
+    let inside = || ExternalFiles::InFolder(folder.clone());
+    let out = "outside the folder of the input";
+    // c: an absolute specification (7.11.2.1) of a file inside the folder; on Windows by the
+    // 7.11.2 form `/C/…` of the drive.
+    let absolute = folder.join("d.bin").display().to_string();
+    let absolute = match absolute.split_once(":\\") {
+        Some((drive, rest)) if cfg!(windows) => format!("/{drive}/{}", rest.replace('\\', "/")),
+        _ => absolute,
+    };
+    refused(
+        "c",
+        &opened(&absolute, inside()),
+        format!("{absolute}: absolute path"),
+    );
+    // d, e: a `..` with no component before it leaves the folder, also on the way back in.
+    for (row, spec) in [("d", "../out.bin"), ("e", "../in/d.bin")] {
+        refused(row, &opened(spec, inside()), format!("{spec}: {out}"));
+    }
+    // h: `Off` after a folder on the same file.
+    let mut file = opened("d.bin", inside());
+    file.set_external_files(ExternalFiles::Off);
+    refused("h", &file, "d.bin: external files are off".to_string());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        let read = |row: &str, file: &File| {
+            let (out, _) = decoded(file, 4).unwrap_or_else(|error| panic!("{row}: {error}"));
+            assert_eq!(out, SQUARE, "{row}");
+            let helper = helper(file);
+            assert!(matches!(helper, Some(Ok(_))), "{row}: {helper:?}");
+        };
+        // a, b: links inside the folder whose targets lie inside, relative and absolute.
+        symlink("sub/s.bin", folder.join("lnk.bin")).unwrap();
+        symlink(folder.join("sub").join("s.bin"), folder.join("abs.bin")).unwrap();
+        read("a", &opened("lnk.bin", inside()));
+        read("b", &opened("abs.bin", inside()));
+        // f: a link to a file outside; g: a link to a folder outside, as a middle component;
+        // k: a link to a sibling folder whose name begins with the folder's (I3: by components).
+        symlink("../out.bin", folder.join("out.lnk")).unwrap();
+        symlink("..", folder.join("up")).unwrap();
+        std::fs::create_dir(root.join("inx")).unwrap();
+        std::fs::write(root.join("inx").join("d.bin"), zlib(SQUARE)).unwrap();
+        symlink("../inx/d.bin", folder.join("sib.lnk")).unwrap();
+        for (row, spec) in [("f", "out.lnk"), ("g", "up/out.bin"), ("k", "sib.lnk")] {
+            let built = folder.join(spec).display().to_string();
+            refused(row, &opened(spec, inside()), format!("{built}: {out}"));
+        }
+        // i: the folder named through a link to it.
+        symlink("in", root.join("via")).unwrap();
+        read(
+            "i",
+            &opened("d.bin", ExternalFiles::InFolder(root.join("via"))),
+        );
+        // j: on macOS the folder named through the firmlink `/System/Volumes/Data`, where
+        // `realpath(3)` keeps the prefix and `F_GETPATH` drops it (measurements of S1-167).
+        #[cfg(target_os = "macos")]
+        {
+            let real = std::fs::canonicalize(&folder).unwrap();
+            let firm = std::path::PathBuf::from(format!("/System/Volumes/Data{}", real.display()));
+            if firm.is_dir() {
+                read("j", &opened("d.bin", ExternalFiles::InFolder(firm)));
+            } else {
+                println!("j skipped: {} is not a folder", firm.display());
+            }
+        }
+    }
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// Brief S1-169: under the gs file-access keys an external file is read
+/// inside the folder of the input and also at the permitted paths (`Permitted`), or anywhere
+/// (`Anywhere`); a `..` is walked lexically from the folder (7.11.2.2), and the gate is the real
+/// path of the opened handle. Layout under `R`: `R/in` is the folder; `R/in/d.bin`, `R/out.bin`
+/// and `R/px/x.bin` hold the data; `R/p` and `R/in/sub` are empty folders; on Unix `R/in/out.lnk`
+/// links to `../out.bin`, `R/in/up` to `..` and `R/in/pxl` to `../px`. Each message names its
+/// row (K2 of the brief).
+#[test]
+fn external_files_under_the_gs_file_access_keys() {
+    let root = std::env::temp_dir().join(format!(
+        "external_files_under_the_gs_file_access_keys-{}",
+        std::process::id()
+    ));
+    let folder = root.join("in");
+    for at in [folder.join("sub"), root.join("p"), root.join("px")] {
+        std::fs::create_dir_all(at).unwrap();
+    }
+    let _cleanup = Cleanup(root.clone());
+    for at in [
+        folder.join("d.bin"),
+        root.join("out.bin"),
+        root.join("px").join("x.bin"),
+    ] {
+        std::fs::write(at, zlib(SQUARE)).unwrap();
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        symlink("../out.bin", folder.join("out.lnk")).unwrap();
+        symlink("..", folder.join("up")).unwrap();
+        symlink("../px", folder.join("pxl")).unwrap();
+    }
+    let opened = |spec: &str, external_files: ExternalFiles| {
+        let entries = format!("/F ({spec}) /FFilter /FlateDecode");
+        let mut file = open(&content_file(entries.as_bytes(), b"junk"), Repair::off()).unwrap();
+        file.set_external_files(external_files);
+        file
+    };
+    let helper = |file: &File| {
+        let parsed = file.get(ObjId::new(4, 0)).unwrap().unwrap();
+        let Body::Stream(stream) = &parsed.body else {
+            panic!("a stream expected");
+        };
+        file.external_file(&stream.dict, usize::MAX)
+    };
+    let refused = |row: &str, file: &File, text: String| {
+        let error = decoded(file, 4)
+            .err()
+            .unwrap_or_else(|| panic!("{row}: data read"));
+        assert_eq!(error.kind, ErrorKind::Unsupported, "{row}: {error}");
+        assert!(
+            error
+                .message
+                .ends_with(&format!("external stream file {text}")),
+            "{row}: {error}"
+        );
+        assert_eq!(helper(file), Some(Err(text)), "{row}");
+    };
+    let read = |row: &str, file: &File| {
+        let (out, _) = decoded(file, 4).unwrap_or_else(|error| panic!("{row}: {error}"));
+        assert_eq!(out, SQUARE, "{row}");
+        let helper = helper(file);
+        assert!(matches!(helper, Some(Ok(_))), "{row}: {helper:?}");
+    };
+    let permitted = |folder: Option<std::path::PathBuf>, permits: &[(&std::path::Path, bool)]| {
+        ExternalFiles::Permitted {
+            folder,
+            permits: permits
+                .iter()
+                .map(|&(path, is_folder)| (path.to_path_buf(), is_folder))
+                .collect(),
+        }
+    };
+    let f = || Some(folder.clone());
+    let anywhere = || ExternalFiles::Anywhere { folder: f() };
+    let shown = |path: std::path::PathBuf| path.display().to_string();
+    let outside = "outside the folder of the input and the permitted paths";
+    let up = "../out.bin";
+    #[cfg(unix)]
+    let absolute = shown(root.join("out.bin"));
+    // l: an absolute specification of a file outside the folder, its folder permitted.
+    #[cfg(unix)]
+    read("l", &opened(&absolute, permitted(f(), &[(&root, true)])));
+    // m: a `..` that leaves the folder, into a permitted folder.
+    read("m", &opened(up, permitted(f(), &[(&root, true)])));
+    // m2: a folder that holds a `..`; m3 (Unix): one whose `..` follows a link.
+    let sub_up = folder.join("sub").join("..");
+    read("m2", &opened(up, permitted(Some(sub_up), &[(&root, true)])));
+    #[cfg(unix)]
+    {
+        let link_up = folder.join("pxl").join("..");
+        let p = root.join("p");
+        read(
+            "m3",
+            &opened("out.bin", permitted(Some(link_up), &[(&p, true)])),
+        );
+    }
+    // n: outside the folder and every permit; o (Unix): a link in the folder to a file outside;
+    // p: a permit whose name is a string prefix of the file's folder.
+    let p = root.join("p");
+    refused(
+        "n",
+        &opened(up, permitted(f(), &[(&p, true)])),
+        format!("{}: {outside}", shown(root.join("out.bin"))),
+    );
+    #[cfg(unix)]
+    refused(
+        "o",
+        &opened("out.lnk", permitted(f(), &[(&p, true)])),
+        format!("{}: {outside}", shown(folder.join("out.lnk"))),
+    );
+    let x = shown(root.join("px").join("x.bin"));
+    refused(
+        "p",
+        &opened("../px/x.bin", permitted(f(), &[(&p, true)])),
+        format!("{x}: {outside}"),
+    );
+    // p2: a folder permit reads the files directly inside it, not those of its subfolders.
+    refused(
+        "p2",
+        &opened("../px/x.bin", permitted(f(), &[(&root, true)])),
+        format!("{x}: {outside}"),
+    );
+    // q: a file permit; r: a folder given without a trailing solidus is a file permit.
+    let out = root.join("out.bin");
+    read("q", &opened(up, permitted(f(), &[(&out, false)])));
+    refused(
+        "r",
+        &opened(up, permitted(f(), &[(&root, false)])),
+        format!("{}: {outside}", shown(root.join("out.bin"))),
+    );
+    // s: a relative specification with no folder of the input; t (Unix): an absolute one.
+    refused(
+        "s",
+        &opened("d.bin", permitted(None, &[(&root, true)])),
+        "d.bin: relative path with no folder of the input".to_string(),
+    );
+    #[cfg(unix)]
+    {
+        read("t", &opened(&absolute, permitted(None, &[(&root, true)])));
+        // u: a folder permit named through a link to it.
+        let link = folder.join("up");
+        read("u", &opened(up, permitted(f(), &[(&link, true)])));
+    }
+    // v: on macOS a permit named through the firmlink `/System/Volumes/Data`, where
+    // `realpath(3)` keeps the prefix and `F_GETPATH` drops it (measurements of S1-167).
+    #[cfg(target_os = "macos")]
+    {
+        let real = std::fs::canonicalize(&root).unwrap();
+        let firm = std::path::PathBuf::from(format!("/System/Volumes/Data{}", real.display()));
+        if firm.is_dir() {
+            read("v", &opened(up, permitted(f(), &[(&firm, true)])));
+        } else {
+            println!("v skipped: {} is not a folder", firm.display());
+        }
+    }
+    // w (Unix), x: `Anywhere` reads an absolute specification and a `..` out of the folder.
+    #[cfg(unix)]
+    read("w", &opened(&absolute, anywhere()));
+    read("x", &opened(up, anywhere()));
+    // z: on Windows the 7.11.2 form `/C/…` of a drive stays an absolute path under both.
+    #[cfg(windows)]
+    {
+        let spec = shown(root.join("out.bin"));
+        let spec = match spec.split_once(":\\") {
+            Some((drive, rest)) => format!("/{drive}/{}", rest.replace('\\', "/")),
+            None => spec,
+        };
+        for setting in [permitted(f(), &[(&root, true)]), anywhere()] {
+            refused(
+                "z",
+                &opened(&spec, setting),
+                format!("{spec}: absolute path"),
+            );
+        }
+    }
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// Removes a test's temporary folder when the test ends, also when an assertion fails first
+/// (a rollback run of the S1-159 tests fails them on purpose).
+struct Cleanup(std::path::PathBuf);
+
+impl Drop for Cleanup {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }

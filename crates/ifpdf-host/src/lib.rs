@@ -15,6 +15,9 @@
 //! `/proc/self/mountinfo` and the cgroup memory limit files (the sources are in `cgroup.rs`);
 //! Windows — `GlobalMemoryStatusEx`, `GetDiskFreeSpaceExW`, `GetProcessMemoryInfo`
 //! (`PeakWorkingSetSize`), the Win32 API documentation.
+//!
+//! The real path of an opened file and of a folder (brief S1-167, I3, I4): [`open_read`],
+//! [`real_path`], [`real_folder`]; the calls per platform are in their documentation.
 #![cfg_attr(
     not(test),
     deny(
@@ -28,7 +31,7 @@
     )
 )]
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[cfg(any(target_os = "linux", test))]
 mod cgroup;
@@ -85,6 +88,61 @@ pub fn peak_rss() -> Option<u64> {
     }
     #[cfg(not(any(unix, windows)))]
     {
+        None
+    }
+}
+
+/// Open the file at `path` for reading without blocking on the open: on Unix with `O_NONBLOCK`
+/// (`open(2)`), so that a FIFO or a device opened in place of a regular file returns at once; on
+/// Windows a plain open. The caller checks the handle before reading from it.
+pub fn open_read(path: &Path) -> std::io::Result<std::fs::File> {
+    #[cfg(unix)]
+    {
+        sys::open_read(path)
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::File::open(path)
+    }
+}
+
+/// The real path of the opened `file`, as the system resolves it for the handle (symbolic links
+/// included): Linux — `readlink` of `/proc/self/fd/<fd>` (proc(5)); macOS —
+/// `fcntl(F_GETPATH)` (fcntl(2) of macOS); Windows — `GetFinalPathNameByHandleW` with
+/// `FILE_NAME_NORMALIZED | VOLUME_NAME_DOS` (the Win32 API documentation), the form
+/// `std::fs::canonicalize` gives. `None` where the system gives none (`/proc` not mounted, a
+/// handle with no path, another platform): the caller refuses.
+pub fn real_path(file: &std::fs::File) -> Option<PathBuf> {
+    #[cfg(any(target_os = "linux", target_vendor = "apple", windows))]
+    {
+        sys::real_path(file)
+    }
+    #[cfg(not(any(target_os = "linux", target_vendor = "apple", windows)))]
+    {
+        let _ = file;
+        None
+    }
+}
+
+/// The real path of the folder at `path`, in the form of [`real_path`]: on Unix [`real_path`] of
+/// the folder's own handle ([`open_read`]), not `realpath(3)`, which on macOS keeps a firmlink
+/// prefix (`/System/Volumes/Data`) that `F_GETPATH` drops; on Windows `std::fs::canonicalize`,
+/// which opens the folder and calls `GetFinalPathNameByHandleW` with the flags of [`real_path`];
+/// `None` where the folder cannot be opened or the platform gives no real path.
+pub fn real_folder(path: &Path) -> Option<PathBuf> {
+    #[cfg(any(target_os = "linux", target_vendor = "apple"))]
+    {
+        sys::open_read(path)
+            .ok()
+            .and_then(|folder| sys::real_path(&folder))
+    }
+    #[cfg(windows)]
+    {
+        std::fs::canonicalize(path).ok()
+    }
+    #[cfg(not(any(target_os = "linux", target_vendor = "apple", windows)))]
+    {
+        let _ = path;
         None
     }
 }

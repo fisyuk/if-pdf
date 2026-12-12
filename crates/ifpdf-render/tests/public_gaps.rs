@@ -22,8 +22,6 @@ const HINT: &str =
     "recompute: PDFE_RENDER_REGEN=1 cargo test --release -p ifpdf-render --test public_gaps";
 const TITLE: &str = "пробелы публичных наборов S1-34";
 
-const R8_PLUS: &str = "R8+";
-const R11_PLUS: &str = "R11+ (S1-21)";
 /// The label `group_space` (S1-20).
 const R10_PLUS: &str = "R10+ (S1-20)";
 /// The label of the not-ready image kinds (S1-17).
@@ -32,8 +30,9 @@ const R7_PLUS: &str = "R7+ (S1-17)";
 /// rule).
 const ILYA: &str = "Ilya";
 /// A part of the `pdf.by_standard` text of the S1-24 stroke count: at 72 dpi gs adjusts the stroke
-/// itself (`/SA` is `false` by default, Table 52), the pixels of these cases match.
-const STROKE_SA: &str = "Table 52 /SA";
+/// itself (`/SA` is `false` by default, ISO 32000-2 table 51 and 10.7.5; brief S1-151, D2), the
+/// pixels of these cases match.
+const STROKE_SA: &str = "table 51 and 10.7.5";
 
 // ---------------------------------------------------------------- PDF
 
@@ -741,10 +740,12 @@ fn mmtype1() -> Vec<Case> {
     vec![
         case("mm-cff", mm_page("MMType1", true, false)),
         case("mm-t1", mm_page("MMType1", false, false)),
-        case("mm-cff-masters", mm_page("MMType1", true, true)).expect(Expect::NotReady(R8_PLUS)),
-        case("mm-t1-masters", mm_page("MMType1", false, true))
-            .expect(Expect::NotReady(R8_PLUS))
-            .complaint(),
+        // T5 of brief S1-168, D9: CFF (12, 24) is read as the program without the operator, with a
+        // `pdf.gs_reading` note; `/WeightVector` with `/Blend` reads as the font without a program
+        // (its `pdf.gs_repair` goes to `Rendered::repairs`, which this harness does not check:
+        // coordinator ruling 2 on stop.md of P2).
+        case("mm-cff-masters", mm_page("MMType1", true, true)).warns("pdf.gs_reading"),
+        case("mm-t1-masters", mm_page("MMType1", false, true)).complaint(),
     ]
 }
 
@@ -809,23 +810,27 @@ fn widgets() -> Vec<Case> {
                 &[format!("<< /T (p) /FT /{ft} /Kids [2 0 R] >>")],
             ),
         ));
+        // Brief S1-171, D2 (e): the `/MK` border, drawn as gs draws it; the stroke of `/BC` on
+        // whole points gives the pixels of gs at 72 dpi with the stroke note.
         for (label, mk) in [
             ("bg", "/MK << /BG [1 0 0] >>"),
             ("bc", "/MK << /BC [0 0 1] >>"),
         ] {
-            out.push(
-                case(
-                    format!("w-{f}-{label}"),
-                    widget_page(
-                        &[format!(
-                            "<< /Type /Annot /Subtype /Widget /FT /{ft} /T (x) /F 4 {r} {mk} >>"
-                        )],
-                        "",
-                        &[],
-                    ),
-                )
-                .expect(Expect::NotReady(R11_PLUS)),
+            let one = case(
+                format!("w-{f}-{label}"),
+                widget_page(
+                    &[format!(
+                        "<< /Type /Annot /Subtype /Widget /FT /{ft} /T (x) /F 4 {r} {mk} >>"
+                    )],
+                    "",
+                    &[],
+                ),
             );
+            out.push(if label == "bc" {
+                one.match_counted(STROKE_SA)
+            } else {
+                one
+            });
         }
     }
     out.push(case(
@@ -2152,14 +2157,19 @@ fn dgc_page(cmyk: bool, kind: Dg, twin: bool, stroke: bool) -> Vec<u8> {
 /// `twin` — the same image with `/ColorSpace` of the default space, without `/Default*` (`kind`
 /// `None` — `/ColorSpace` Device*).
 fn dgc_jpx(cmyk: bool, kind: Dg, twin: bool) -> Vec<u8> {
-    let mut d = Doc::default();
-    let value = dg_value(&mut d, cmyk, kind);
-    let (key, dev) = dg_key(cmyk);
     let (data, w, h): (&[u8], u32, u32) = if cmyk {
         (JPX12, 40, 30)
     } else {
         (JPX17, 37, 23)
     };
+    dg_jpx_page(data, (w, h), cmyk, kind, twin)
+}
+
+/// [`dgc_jpx`] of the JPX `data` of `size`.
+fn dg_jpx_page(data: &[u8], (w, h): (u32, u32), cmyk: bool, kind: Dg, twin: bool) -> Vec<u8> {
+    let mut d = Doc::default();
+    let value = dg_value(&mut d, cmyk, kind);
+    let (key, dev) = dg_key(cmyk);
     let cs = if twin {
         format!("/ColorSpace {}", value.clone().unwrap_or(dev.into()))
     } else {
@@ -2933,6 +2943,24 @@ fn gray_cmyk_places_equal_twin() {
             assert_eq!(own.applied.len(), usize::from(note), "JPX {kind:?}: note");
         }
     }
+}
+
+/// Brief S1-172, D2: a 1-channel JPX whose only `colr` box is EnumCS 19 reads as DeviceGray (ISO
+/// 32000-2 §7.4.9), which a `/DefaultGray` that is not the output profile replaces (§8.6.5.6): the
+/// same samples tagged `/DefaultGray`, with its note (`colr` 17 is not replaced:
+/// [`gray_cmyk_places_equal_twin`]).
+#[test]
+fn jpx_gray_fallback_takes_gray_default_space() {
+    let mut jab = JPX17.to_vec();
+    let at = jab.windows(5).position(|w| w == b"colr\x01").expect("colr");
+    assert_eq!(jab[at + 7..at + 11], 17u32.to_be_bytes());
+    jab[at + 7..at + 11].copy_from_slice(&19u32.to_be_bytes());
+    let page = |kind, twin| own_render(&dg_jpx_page(&jab, (37, 23), false, kind, twin), false);
+    let own = page(Dg::Icc, false);
+    assert_eq!(own.hash, page(Dg::Icc, true).hash, "≠ the twin");
+    assert_ne!(own.hash, page(Dg::None, false).hash, "no replacement");
+    let note = ifpdf_render::default_applied_text(ifpdf_content::DefaultKey::Gray);
+    assert_eq!(own.applied, [note], "note");
 }
 
 #[test]

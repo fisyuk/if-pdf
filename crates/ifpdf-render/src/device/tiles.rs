@@ -113,9 +113,6 @@ pub(super) struct Active {
     probe: Option<Probe>,
     /// Tiles one by one after a sample that did not fit ([`Device::tiles_again`]).
     again: Option<usize>,
-    /// An uncoloured pattern (`/PaintType` 2): its cell paints the colour of the fill (S1-136 P1,
-    /// D1).
-    uncolored: bool,
 }
 
 /// The cell sample (brief S1-49, part 3, rule 7): the cell is executed once in the tile frame — [0,
@@ -356,16 +353,6 @@ impl Device<'_> {
     /// A tiling pattern cell is running (images in it — by the rule of the pattern accumulator).
     pub(crate) fn in_tile(&self) -> bool {
         !self.tilings.is_empty()
-    }
-
-    /// The screen input value of a solid paint here (brief S1-136 P1, D1): inside the cell of a
-    /// coloured tiling pattern (the active one) the 8-bit sample, otherwise the level of the
-    /// 16-bit colour.
-    pub(crate) fn solid_screen(&self) -> super::compose::ScreenValue {
-        match self.tilings.last() {
-            Some(active) if !active.uncolored => super::compose::ScreenValue::Eight,
-            _ => super::compose::ScreenValue::Solid,
-        }
     }
 
     /// The frame of the current tile of an axis-aligned lattice on the device (the cell raster: the
@@ -862,7 +849,6 @@ impl Device<'_> {
                     saved: None,
                 }),
                 again: None,
-                uncolored: tiling.uncolored,
             });
             return Some(1);
         }
@@ -952,7 +938,6 @@ impl Device<'_> {
             cell_alpha,
             probe: None,
             again: None,
-            uncolored: tiling.uncolored,
         });
         Some(count)
     }

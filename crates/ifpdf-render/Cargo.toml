@@ -24,6 +24,8 @@ ifpdf-content = { workspace = true }
 ifpdf-font = { workspace = true }
 ifpdf-image = { workspace = true }
 ifpdf-model = { workspace = true }
+# The code space of 8-bit plate bytes on the `tiffsep1` screen input (brief S1-166 P2, D2).
+ifpdf-plates = { workspace = true }
 ifpdf-raster = { workspace = true }
 libm = "0.2"
 
@@ -31,7 +33,13 @@ libm = "0.2"
 gsref = { path = "../gsref" }
 ifpdf-cos = { path = "../ifpdf-cos", features = ["testing"] }
 ifpdf-jpeg = { path = "../ifpdf-jpeg" }
-ifpdf-plates = { path = "../ifpdf-plates" }
+
+# Thread CPU clock of the timing tests (`ifpdf-cos/tests/cpu_time`, brief S1-152).
+[target.'cfg(unix)'.dev-dependencies]
+libc = "0.2.191"
+
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_System_WindowsProgramming"] }
 
 [features]
 # Builds the probe-only test files below (S1-81-P5, audit B9).

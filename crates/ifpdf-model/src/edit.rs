@@ -284,13 +284,18 @@ impl Open<'_> {
         // `Document::batch` and `Document::edit_pages` both end here; `f` sees only the store.
         self.doc.ends.clear();
         let view = match &self.txn {
-            Some(txn) if self.doc.affected(txn) => Some(View::build(
-                &self.doc.store,
-                &self.doc.limits,
-                self.doc.gs_reading(),
-                self.doc.gs_stop(),
-                &self.doc.ends,
-            )?),
+            Some(txn) if self.doc.affected(txn) => {
+                let view = View::build(
+                    &self.doc.store,
+                    &self.doc.limits,
+                    self.doc.gs_reading(),
+                    self.doc.gs_stop(),
+                    &self.doc.ends,
+                )?;
+                // An edit creates no skipped `/Kids` item the view before it lacked (S1-157).
+                view.refuse_new_null_kids(&self.doc.tree)?;
+                Some(view)
+            }
             _ => None,
         };
         if let Some(txn) = self.txn.take() {

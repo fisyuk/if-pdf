@@ -741,19 +741,23 @@ enum Broken {
     /// A `bfrange` whose first code is above its last, or whose array has other than
     /// srcCode2 − srcCode1 + 1 elements.
     Shape,
+    /// A `bfrange` destination, or an item of its destination array, that is a name (brief S1-168,
+    /// D4, measure `s1168_syn`, `tu_range`): skipped, as gs does.
+    Name,
 }
 
-const KINDS: [Broken; 5] = [
+const KINDS: [Broken; 6] = [
     Broken::Empty,
     Broken::Odd,
     Broken::Long,
     Broken::Bound,
     Broken::Shape,
+    Broken::Name,
 ];
 
 /// The count and the first code of each kind.
 #[derive(Debug, Default)]
-struct Tally([(usize, Vec<u8>); 5]);
+struct Tally([(usize, Vec<u8>); 6]);
 
 impl Tally {
     fn add(&mut self, kind: Broken, code: &[u8]) {
@@ -798,6 +802,11 @@ impl Tally {
                         "srcCode1 at most srcCode2 and an array of srcCode2 - srcCode1 + 1 strings",
                         "a one-element array grows like a string, other ranges apply in part or not at all",
                     ),
+                    Broken::Name => (
+                        "bfrange destination is a name (or an item of its array)",
+                        "a string or an array of strings",
+                        "skipped, as gs does: its codes have no text",
+                    ),
                 };
                 Warning {
                     code: "pdf.gs_reading",
@@ -813,12 +822,18 @@ impl Tally {
     }
 }
 
+/// The items of a destination array: a string, or `None` for a name (brief S1-168, D4).
+type Items = Vec<Option<Vec<u8>>>;
+
 /// An object of a `bfchar`/`bfrange` block for `text`, after empty strings drop out.
 #[derive(Debug)]
 enum Obj {
     Hex(Vec<u8>),
-    /// The non-empty strings of an array, and whether it held anything else.
-    Array(Vec<Vec<u8>>, bool),
+    /// The non-empty strings of an array (`None`: a name item, skipped, brief S1-168, D4), and
+    /// whether it held anything else.
+    Array(Items, bool),
+    /// A name (brief S1-168, D4).
+    Name,
     Other,
 }
 
@@ -903,6 +918,9 @@ fn block(
             }
             let (a, b) = (value(&lo), value(&hi));
             let (ka, kb) = (key(lo.len(), a), key(lo.len(), b));
+            if list_names(o2) {
+                tally.add(Broken::Name, &lo);
+            }
             let string = match o2 {
                 Obj::Hex(dest) => Some(dest),
                 Obj::Array(list, false) if list.len() == 1 => {
@@ -910,7 +928,7 @@ fn block(
                     if a < b {
                         tally.add(Broken::Shape, &lo);
                     }
-                    list.first()
+                    list.first().and_then(Option::as_ref)
                 }
                 Obj::Array(list, false) => {
                     let m = u128::from(b.saturating_sub(a)) + 1;
@@ -922,15 +940,20 @@ fn block(
                         continue;
                     }
                     for (i, dest) in list.iter().enumerate().take(m.min(n) as usize) {
+                        // A name item: its code has no text, the next items keep their codes.
+                        let Some(dest) = dest else {
+                            continue;
+                        };
                         let bytes = stored(dest, false, &lo, tally);
                         let k = key(lo.len(), a + i as u64);
                         runs.push((k, k, fixed(&bytes)));
                     }
                     None
                 }
-                // An array holding a non-string (`Obj::Array(_, true)`) cannot reach this
+                // An array holding another non-string (`Obj::Array(_, true)`) cannot reach this
                 // reading today: `load_tounicode` refuses the whole map first. Skipping only
-                // that range is kept for when the load does the same (gs: `TO MEASURE`).
+                // that range is kept for when the load does the same (gs: `TO MEASURE`). A name
+                // destination falls back for every code of the range (brief S1-168, D4).
                 _ => None,
             };
             let Some(dest) = string else {
@@ -954,6 +977,15 @@ fn block(
     Ok(())
 }
 
+/// A `bfrange` destination that is a name, or an array with a name item (brief S1-168, D4).
+fn list_names(o: &Obj) -> bool {
+    match o {
+        Obj::Name => true,
+        Obj::Array(list, false) => list.iter().any(Option::is_none),
+        _ => false,
+    }
+}
+
 /// The `text` entries and warnings of a ToUnicode stream (research/34 §2.1).
 fn text_entries(data: &[u8]) -> Result<(Spans<Dest>, Vec<Warning>), String> {
     let mut lex = Lexer { data, at: 0 };
@@ -966,8 +998,9 @@ fn text_entries(data: &[u8]) -> Result<(Spans<Dest>, Vec<Warning>), String> {
             _ => continue,
         };
         let mut objs: Vec<Obj> = Vec::new();
-        // The array being read: its strings, whether it held anything else, its depth.
-        let mut array: Option<(Vec<Vec<u8>>, bool, usize)> = None;
+        // The array being read: its strings (`None`: a name item), whether it held anything else,
+        // its depth.
+        let mut array: Option<(Items, bool, usize)> = None;
         // The last two strings of the block, for the code that a warning names.
         let mut last: [Vec<u8>; 2] = [Vec::new(), Vec::new()];
         while let Some(t) = lex.next()? {
@@ -977,9 +1010,10 @@ fn text_entries(data: &[u8]) -> Result<(Spans<Dest>, Vec<Warning>), String> {
                         if h.is_empty() {
                             tally.add(Broken::Empty, &last[0]);
                         } else {
-                            list.push(h);
+                            list.push(Some(h));
                         }
                     }
+                    Tok::Name(_) if *depth == 1 => list.push(None),
                     Tok::Word(b"[") => {
                         *depth += 1;
                         *bad = true;
@@ -998,6 +1032,7 @@ fn text_entries(data: &[u8]) -> Result<(Spans<Dest>, Vec<Warning>), String> {
                     objs.push(Obj::Hex(h));
                 }
                 (None, Tok::Word(b"[")) => array = Some((Vec::new(), false, 1)),
+                (None, Tok::Name(_)) => objs.push(Obj::Name),
                 (None, _) => objs.push(Obj::Other),
             }
             if objs.len() > 3 * MAX_RECORDS + 2 {
@@ -1036,7 +1071,8 @@ pub fn load_tounicode(data: &[u8]) -> Result<ToUnicode, String> {
             _ => continue,
         };
         let mut items: Vec<Tok<'_>> = Vec::with_capacity(3);
-        let mut array: Option<Vec<Vec<u8>>> = None;
+        // The destination array being read; `None` items are names (brief S1-168, D4).
+        let mut array: Option<Items> = None;
         loop {
             let Some(t) = lex.next()? else {
                 return Err("truncated in the middle of a ToUnicode section".into());
@@ -1045,7 +1081,10 @@ pub fn load_tounicode(data: &[u8]) -> Result<ToUnicode, String> {
                 break;
             }
             match (&mut array, t) {
-                (Some(list), Tok::Hex(h)) => list.push(h),
+                (Some(list), Tok::Hex(h)) => list.push(Some(h)),
+                // A name item: its code is skipped, as gs does (brief S1-168, D4, measure
+                // `s1168_syn`, `tu_range`); any other non-string refuses the map.
+                (Some(list), Tok::Name(_)) => list.push(None),
                 (Some(list), Tok::Word(b"]")) => {
                     let list = std::mem::take(list);
                     array = None;
@@ -1059,6 +1098,9 @@ pub fn load_tounicode(data: &[u8]) -> Result<ToUnicode, String> {
                             if code > b {
                                 break;
                             }
+                            let Some(dest) = dest else {
+                                continue;
+                            };
                             let entry = Subst {
                                 base: unit(dest),
                                 grows: false,
@@ -1561,6 +1603,44 @@ fn identity(name: &[u8]) -> Option<&'static [u8]> {
         ),
         _ => None,
     }
+}
+
+/// D3 of brief S1-168 (measure `s1168_cmap`, `docs/tasks/S1-168/measurements.md`): the Type 0
+/// `/Encoding` names outside ISO 32000-2 Table 116 that gs 10.08 reads exactly as `Identity-H`,
+/// silently, at 72 and 300 dpi, on codes below 0x0100, at or above it and `<FFFF>`. Every other
+/// unknown name keeps its refusal (`Adobe-CNS1-8`, `Adobe-Identity-0`, `Identity` and the `-UCS2`
+/// names are drawn otherwise by gs).
+const READ_AS_IDENTITY_H: [&str; 24] = [
+    "Adobe-CNS1-0",
+    "Adobe-CNS1-1",
+    "Adobe-CNS1-2",
+    "Adobe-CNS1-3",
+    "Adobe-CNS1-4",
+    "Adobe-CNS1-5",
+    "Adobe-CNS1-6",
+    "Adobe-CNS1-7",
+    "Adobe-GB1-0",
+    "Adobe-GB1-1",
+    "Adobe-GB1-2",
+    "Adobe-GB1-3",
+    "Adobe-GB1-4",
+    "Adobe-GB1-5",
+    "Adobe-Japan1-0",
+    "Adobe-Japan1-1",
+    "Adobe-Japan1-2",
+    "Adobe-Japan1-3",
+    "Adobe-Japan1-4",
+    "Adobe-Japan1-5",
+    "Adobe-Japan1-6",
+    "Adobe-Korea1-0",
+    "Adobe-Korea1-1",
+    "Adobe-Korea1-2",
+];
+
+/// An unknown Type 0 `/Encoding` name that is read as `Identity-H`, as gs does (brief S1-168,
+/// D3).
+pub(crate) fn read_as_identity_h(name: &[u8]) -> bool {
+    READ_AS_IDENTITY_H.iter().any(|n| n.as_bytes() == name)
 }
 
 /// A predefined CMap by name: once per process. `None` means the name is not among the 141 and not

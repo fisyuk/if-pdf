@@ -28,7 +28,7 @@ use ifpdf_content::{Pos, Span};
 /// the page resources ([`ifpdf_content::compositor::signs`], annotations looked through as the
 /// render does by default); with no sign found there, a blend mode other than Normal set by the
 /// content (the census of [`Interpreter::inks`], the one the render asks); and since S1-50 C9 (ISO
-/// 32000-2 §11.4.7, Table 145; DECISIONS 2026-12-03, which replaces the sign-only rule of the S1-54
+/// 32000-2 §11.4.7, Table 145; this replaces the sign-only rule of the S1-54
 /// ruling on D2-A) a page group colour space not equal to the output
 /// ([`ifpdf_color::page_group_composes`], the render's decision, here with `color`, the colour
 /// options of the transform's target). The walk does not find every blend mode: `/BM` as an array

@@ -229,7 +229,7 @@ fn unit_json(unit: &UnitResult) -> Value {
         );
     }
     // Sign test of the class 'anti-aliasing edge' (S1-21, R13) — only with anti-aliasing: without
-    // it the report is as before; it does not affect the result (DECISIONS 2026-11-30).
+    // it the report is as before; it does not affect the result.
     if let Some(sign) = &unit.marks.aa_sign
         && let Some(map) = value.as_object_mut()
     {

@@ -4,7 +4,7 @@
 //!
 //! The same parameters include black point compensation: the CLI is the gs compatibility mode and
 //! its proof path keeps `render.bpc = true`, while the engine default and so `preview_file` have it
-//! off (DECISIONS 2026-12-03; coordinator ruling 2026-12-07 on S1-50 Ts5b–Ts12). `k8_synthetic`
+//! off (coordinator ruling 2026-12-07 on S1-50 Ts5b–Ts12). `k8_synthetic`
 //! compares with `preview_file` where black point compensation does not show; on page 3 with print
 //! annotations (a DeviceRGB appearance through an ICC link at Relative) it compares with
 //! `ifpdf_preview::preview` at `render.bpc = true` ([`api_bpc`], the `preview_file` parameters
@@ -303,7 +303,7 @@ fn k8_on(grid: &[(u32, u32, PageBox, Annots, u8)]) {
                 png != Some(default(page, &r, false)),
                 "page 3, {dpi} dpi, {page_box:?}, aa {aa}: `preview_file` (engine default) \
                  equals the CLI proof, so either the API default turned black point \
-                 compensation on or the CLI proof lost it (DECISIONS 2026-12-03)"
+                 compensation on or the CLI proof lost it (the engine default is off)"
             );
         }
     }

@@ -63,7 +63,7 @@ pub const V14: Version = Version { major: 1, minor: 4 };
 pub const V15: Version = Version { major: 1, minor: 5 };
 /// PDF 2.0.
 pub const V20: Version = Version { major: 2, minor: 0 };
-/// The lowest level the engine writes (`docs/DECISIONS.md` 2026-12-07).
+/// The lowest level the engine writes.
 pub const LOWEST: Version = Version { major: 1, minor: 3 };
 
 /// The lowering: the target version and the flattening parameters (needed when a page has

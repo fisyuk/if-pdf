@@ -9,8 +9,8 @@ mod common;
 
 use common::{MARK, build, objects, stream};
 use ifpdf_model::{
-    Body, Bytes, Dict, Document, ErrorKind, Layout, Limits, Name, ObjId, Object, Put, SaveOptions,
-    StreamData, Version,
+    Body, Bytes, Dict, Document, ErrorKind, Layout, Limits, Name, ObjId, Object, Put, Repair,
+    SaveOptions, StreamData, Version,
 };
 
 /// Two pages 3 and 5 under root 2 (MediaBox and empty `/Resources` are at the root), content 4 and
@@ -426,13 +426,21 @@ fn record_inside_holder_rebuilds() {
     assert_eq!((media.right, media.top), (70.0, 80.0));
 }
 
-/// `free` of a page that stands in the tree — a rebuild and a refusal.
+/// `free` of a page that stands in the tree — a rebuild and a refusal: the edit would create a
+/// skipped `/Kids` item (S1-157 coordinator ruling (2)). The gs reading (a drawing copy, the only
+/// edit it takes) skips the freed item as before S1-157 (coordinator ruling 2 (2)).
 #[test]
 fn freeing_a_page_rebuilds() {
     let mut doc = open(&two_pages(&[]));
     let error = doc.free(id(5)).unwrap_err();
     assert_eq!(error.kind, ErrorKind::Malformed);
     assert!(doc.get(id(5)).unwrap().is_some());
+    let bytes = Bytes::from(two_pages(&[]));
+    let mut doc = Document::open_gs_reading(bytes, &Limits::default(), Repair::off()).unwrap();
+    doc.edits_for_drawing();
+    doc.free(id(5)).unwrap();
+    assert_eq!(doc.page_count(), 1);
+    assert_eq!(doc.null_kids(), vec![(id(2), 1)]);
 }
 
 /// A `batch` closure error — all edits are rolled back, the numbers of new objects too.
@@ -624,5 +632,62 @@ fn saved_document_has_the_edits() {
         assert_eq!(page.media_box(), doc.page(1).unwrap().unwrap().media_box());
         assert_eq!(page.contents().unwrap().value[0].id(), Some(contents));
         assert_eq!(dict_of(&reopened, 3), dict_of(&doc, 3));
+    }
+}
+
+/// S1-159 T10 (D8): an edit and a save copy a stream with `/F` as an untouched object, byte for
+/// byte, though its external file reads (ISO 32000-2, 7.3.8.2; engine principle 1); the file's data
+/// are never embedded.
+#[test]
+fn save_copies_an_external_stream() {
+    let folder = std::env::temp_dir().join(format!(
+        "save_copies_an_external_stream-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&folder).unwrap();
+    let _cleanup = Cleanup(folder.clone());
+    let data = b"0 0 0 1 k 1 1 5 5 re f % the data of the external file";
+    std::fs::write(folder.join("d.bin"), data).unwrap();
+    let external = stream("/F (d.bin)", "junk bytes between stream and endstream");
+    let bytes = two_pages(&[(4, &external)]);
+    let mut doc = open(&bytes);
+    doc.set_external_files(ifpdf_model::ExternalFiles::InFolder(folder.clone()));
+    let mut read = Vec::new();
+    let page = doc.page(1).unwrap().unwrap();
+    let part = page.contents().unwrap().value.remove(0);
+    let stream_of = part.stream().unwrap().clone();
+    doc.decode(
+        &stream_of,
+        usize::MAX,
+        &mut ifpdf_model::filter::Work::new(usize::MAX),
+        |b| read.extend_from_slice(b),
+    )
+    .unwrap();
+    assert_eq!(read, data);
+    set(&mut doc, 8, "Title", Object::Str(b"t".to_vec())).unwrap();
+    let saved = doc.save(&SaveOptions::default()).unwrap().bytes;
+    let object = |bytes: &[u8]| {
+        let from = bytes
+            .windows(8)
+            .position(|w| w == b"4 0 obj\n")
+            .expect("object 4");
+        let len = bytes[from..]
+            .windows(9)
+            .position(|w| w == b"endstream")
+            .expect("its end");
+        bytes[from..from + len].to_vec()
+    };
+    assert_eq!(object(saved.as_ref()), object(&bytes));
+    assert!(!saved.as_ref().windows(data.len()).any(|w| w == data));
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+/// Removes a test's temporary folder when the test ends, also when an assertion fails first
+/// (a rollback run of the S1-159 tests fails them on purpose).
+struct Cleanup(std::path::PathBuf);
+
+impl Drop for Cleanup {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
     }
 }

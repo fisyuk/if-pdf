@@ -2,9 +2,11 @@
 //!
 //! A spot colourant is registered when a space with it is set. Before the first registration (or
 //! the first setting of `All`) the run looks through the page resources once and finds the capacity
-//! N: the number of different spot colourant names by the gs count; a registration beyond N is
-//! discarded (class G). Which names are registered and counted is the gs rules (brief S1-15, R10
-//! items 1–3; `research/23` §1.1, §1.3, §1.4), not `color::spot()`.
+//! N: the number of different spot colourant names by the gs count. gs leaves a colourant beyond N
+//! off its separation; the engine registers it like any other, with a `pdf.gs_limit` note (ISO
+//! 32000-2 §8.6.6.5; brief S1-172, D8), except a colourant of a DeviceN that names `All`, which is
+//! discarded (class G, S1-148). Which names are registered and counted is the gs rules (brief
+//! S1-15, R10 items 1–3; `research/23` §1.1, §1.3, §1.4), not `color::spot()`.
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -15,7 +17,7 @@ use crate::color::{ColorSpace, Src, colorant_key};
 use crate::memo::{ENTRY, Owner, Place};
 use crate::read::{number, resolve};
 use crate::run::Run;
-use crate::space::{Node, declared, parse};
+use crate::space::{Node, declared, parse, parse_entry};
 
 /// gs sets at most 60 spot colourants (`-dMaxSpots`, S1-13, Z1).
 const MAX_SPOTS: usize = 60;
@@ -114,17 +116,20 @@ impl Run<'_, '_> {
     /// Setting the space `space`: the registration of its spot colourants. Inside a soft mask group
     /// and in a `d1` glyph, nothing.
     pub(crate) fn register(&mut self, space: &Arc<ColorSpace>, at: usize) -> Result<(), Error> {
-        self.register_as(space, at, true)
+        self.register_as(space, at, true, false)
     }
 
     /// Registration; `shared` is a space from the memory by place, its `Arc` is one per run and it
     /// can be remembered. The space of an inline image is new for every `BI`: a memory of it would
-    /// hold all of them (re-check of the diff review, N2).
+    /// hold all of them (re-check of the diff review, N2). `measured`: the space is set by `cs` or
+    /// `CS` or is the space of an image, the sites where gs draws the readings of [`Run::readings`]
+    /// measured (brief S1-138, D3).
     pub(crate) fn register_as(
         &mut self,
         space: &Arc<ColorSpace>,
         at: usize,
         shared: bool,
+        measured: bool,
     ) -> Result<(), Error> {
         let Some(frame) = self.frame() else {
             return Ok(());
@@ -137,7 +142,7 @@ impl Run<'_, '_> {
         if all {
             self.inks.all = true;
         }
-        self.readings(space, at);
+        self.readings(space, at, measured);
         let plates = owner.plates();
         if plates.is_empty() && !(all && self.inks.capacity.is_none()) {
             return Ok(());
@@ -159,6 +164,11 @@ impl Run<'_, '_> {
         // The copy of the base of Indexed or Pattern is one per registration, shared by its spot
         // colourants (interim diff review of S1-15, item 6).
         let mut base = None;
+        // Beyond the capacity gs leaves the colourant off its separation, a limit of its own making:
+        // the colourant is registered like any other (ISO 32000-2 §8.6.6.5; brief S1-172, D8). A
+        // colourant of a DeviceN that names `All` is broken by §8.6.6.5 and keeps the drop
+        // (S1-148), also where a later space sets it.
+        let all_named = matches!(owner, ColorSpace::DeviceN { derived, .. } if derived.all_name);
         for index in 0..plates.len() {
             let Some((name, component)) = plates.get(index) else {
                 continue;
@@ -166,12 +176,23 @@ impl Run<'_, '_> {
             if self.inks.set.contains(name) {
                 continue;
             }
-            if self.inks.spots.len() < capacity {
+            let beyond = self.inks.spots.len() >= capacity;
+            if !beyond || !(all_named || self.inks.dropped_set.contains(name)) {
                 self.memo.retain(3 * ENTRY, None)?;
                 let first = self.first(space, owner, name, component, &mut base)?;
                 self.inks.set.insert(name.clone());
                 self.inks.spots.push(name.clone());
                 self.inks.first.push(first);
+                if beyond {
+                    self.note(
+                        "pdf.gs_limit",
+                        format!(
+                            "spot colourant {} beyond the page capacity: gs leaves it off its separation; drawn as a colourant of its own (ISO 32000-2 8.6.6.5)",
+                            String::from_utf8_lossy(name.as_bytes())
+                        ),
+                        at,
+                    );
+                }
                 if self.inks.spots.len() == MAX_SPOTS + 1 {
                     self.note(
                         "pdf.gs_limit",
@@ -294,7 +315,7 @@ impl Run<'_, '_> {
             let Some(entry) = entry else {
                 return Ok(None);
             };
-            return Ok(match parse(&mut self.memo, Node::File(entry), 0) {
+            return Ok(match parse_entry(&mut self.memo, Node::File(entry)) {
                 Ok(Ok(separation @ ColorSpace::Separation { .. })) => {
                     self.memo.retain(separation.weight(), None)?;
                     Some(First {
@@ -332,7 +353,7 @@ impl Run<'_, '_> {
     /// `No`, `Non` of a Separation or DeviceN are inks (S1-50 Ts5a), the `/Process /Components`
     /// names of an NChannel with a CMYK `/Process` are process components (S1-50 C5b): the render's
     /// count of kind C5 carries that difference, there is no note.
-    fn readings(&mut self, space: &ColorSpace, at: usize) {
+    fn readings(&mut self, space: &ColorSpace, at: usize, measured: bool) {
         match space {
             ColorSpace::DeviceN { derived, .. } => {
                 if !space.nchannel() && derived.repeated {
@@ -342,14 +363,19 @@ impl Run<'_, '_> {
                     );
                 }
                 if derived.all_name {
-                    self.repair(
-                        "DeviceN with the name All: gs warns about the colourant name All in DeviceN; among several names All is a spot colourant, a lone one acts as Separation All",
-                        at,
-                    );
+                    let text = "DeviceN with the name All: gs warns about the colourant name All in DeviceN; among several names All is a spot colourant, a lone one acts as Separation All";
+                    if measured {
+                        // S1-138 D3 (measures `s1138_spaces`, `s1138_more` `dn_all`, `dn_all1`):
+                        // equal to gs at `cs`, `CS` and in an image, also under the switch;
+                        // only the space itself, not a base (not measured).
+                        self.drawn_repair(text, at);
+                    } else {
+                        self.repair(text, at);
+                    }
                 }
             }
-            ColorSpace::Indexed { base, .. } => self.readings(base, at),
-            ColorSpace::Pattern { base: Some(base) } => self.readings(base, at),
+            ColorSpace::Indexed { base, .. } => self.readings(base, at, false),
+            ColorSpace::Pattern { base: Some(base) } => self.readings(base, at, false),
             _ => {}
         }
     }

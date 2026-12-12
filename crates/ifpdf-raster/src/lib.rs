@@ -60,5 +60,6 @@ pub fn curve_split_depth(p: &[(i64, i64); 4], tolerance: i64) -> u32 {
 }
 
 pub use stroke::{
-    Cap, Dash, Gradient, Join, STROKE_WIDTH, Stroke, StrokeLimits, StrokeWork, stroke, stroke_area,
+    Cap, Dash, Gradient, Join, STROKE_WIDTH, Stroke, StrokeKinds, StrokeLimits, StrokeWork, stroke,
+    stroke_area,
 };

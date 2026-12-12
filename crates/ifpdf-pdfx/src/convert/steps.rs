@@ -5,9 +5,10 @@ use std::sync::Arc;
 
 use ifpdf_conform::Error;
 use ifpdf_cos::{Body, Dict, Name, ObjId, Object, Put, Real};
-use ifpdf_model::{Batch, BoxKind, Document};
+use ifpdf_model::{Batch, BoxKind, Document, Page};
 
 use super::{CANNOT_CONFORM, Mode, PdfxIntent};
+use crate::facts::{Got, got_past};
 
 /// A box as an array of four numbers.
 fn rect(rect: ifpdf_model::Rect) -> Result<Object, Error> {
@@ -33,12 +34,59 @@ struct PageBoxes {
     id: ObjId,
     add: Vec<(&'static str, Object)>,
     drop_art: bool,
+    /// The page's own TrimBox, ArtBox or BleedBox entries of another type than an array, or an
+    /// array with an item that refers to a reference chain that loops, or a reference chain that
+    /// ends at a single-reference member ([`other_type`]).
+    drop: Vec<&'static str>,
+}
+
+/// The page's own TrimBox, ArtBox and BleedBox entries of another type than an array (ISO 32000-2
+/// Table 31; S1-142 P1, D3), which the document model reads as absent: the entries [`boxes`]
+/// drops. So are, beside them, an array with an item that refers to a reference chain that loops
+/// and a reference chain that ends at a single-reference member, which the model reads as absent
+/// too, as Ghostscript does (S1-157 P2 D1 (c), (d)). An entry absent by the standard (`null`, an
+/// undefined object, a reference chain ending at either) is none of them.
+fn other_type(doc: &Document, page: &Page<'_>) -> Vec<&'static str> {
+    [
+        (BoxKind::Trim, "TrimBox"),
+        (BoxKind::Art, "ArtBox"),
+        (BoxKind::Bleed, "BleedBox"),
+    ]
+    .into_iter()
+    .filter(|&(kind, key)| {
+        matches!(page.declared(kind), Ok(read) if read.value.is_none())
+            && !matches!(
+                got_past(doc, page.dict().get(key.as_bytes())),
+                Ok(Got::Missing)
+            )
+    })
+    .map(|(_, key)| key)
+    .collect()
+}
+
+/// Whether [`boxes`] drops an entry on some page: a TrimBox, ArtBox or BleedBox of another type
+/// than an array, or one of the S1-157 P2 D1 shapes beside it: an array with an item that refers
+/// to a looping chain, a chain that ends at a single-reference member ([`other_type`]). The plan
+/// then leaves R0's page-box rules to R1 (S1-144 P1, D4).
+pub(crate) fn drops_a_box(doc: &Document) -> bool {
+    (1..=doc.page_count()).any(|number| {
+        matches!(doc.page(number), Some(Ok(page))
+            if page.id().is_some() && !other_type(doc, &page).is_empty())
+    })
 }
 
 /// D4: a page without TrimBox and ArtBox gets TrimBox = the effective CropBox (CropBox ∩
 /// MediaBox, ISO 32000-2, 14.11.2); under `X3`, `X4` also BleedBox = the same rectangle when
 /// it has none. A page with both TrimBox and ArtBox loses ArtBox. Returns the number of pages
 /// changed.
+///
+/// A page's own TrimBox, ArtBox or BleedBox of another type than an array (ISO 32000-2 Table 31
+/// gives them as rectangles, ISO 15930-7 6.1.1 asks the features as the PDF Reference prescribes
+/// them; S1-142 P1, D3), which the document model reads as absent, is removed before the boxes
+/// above are written, so a box written at that key replaces it; so is an array with an item that
+/// refers to a looping chain or a chain that ends at a single-reference member (S1-157 P2 D1),
+/// also where no box replaces it. An entry absent by the standard (`null`, an undefined object, a
+/// reference chain ending at either) stays as it is.
 pub(crate) fn boxes(doc: &mut Document, mode: Mode) -> Result<usize, Error> {
     let mut edits = Vec::new();
     for number in 1..=doc.page_count() {
@@ -56,10 +104,12 @@ pub(crate) fn boxes(doc: &mut Document, mode: Mode) -> Result<usize, Error> {
             declared(BoxKind::Art),
             declared(BoxKind::Bleed),
         );
+        let drop = other_type(doc, &page);
         let mut edit = PageBoxes {
             id,
             add: Vec::new(),
             drop_art: trim && art,
+            drop,
         };
         if !trim && !art {
             let crop = rect(page.crop_box())?;
@@ -68,7 +118,7 @@ pub(crate) fn boxes(doc: &mut Document, mode: Mode) -> Result<usize, Error> {
                 edit.add.push(("BleedBox", crop));
             }
         }
-        if edit.drop_art || !edit.add.is_empty() {
+        if edit.drop_art || !edit.add.is_empty() || !edit.drop.is_empty() {
             edits.push(edit);
         }
     }
@@ -81,6 +131,9 @@ pub(crate) fn boxes(doc: &mut Document, mode: Mode) -> Result<usize, Error> {
                 Put::Object(Object::Dict(dict)) => {
                     if edit.drop_art {
                         dict.remove(b"ArtBox");
+                    }
+                    for key in &edit.drop {
+                        dict.remove(key.as_bytes());
                     }
                     for (key, value) in &edit.add {
                         dict.insert(Name::new(*key), value.clone());

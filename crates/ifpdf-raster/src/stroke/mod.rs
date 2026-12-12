@@ -151,6 +151,62 @@ impl Gradient {
     }
 }
 
+/// The kinds of rules of ISO 32000-2 that replaced a gs rule in strokes ([`StrokeWork::gs_differs`];
+/// brief S1-151, D2): the page note names each kind that occurred, with its clause and what gs
+/// does.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct StrokeKinds {
+    /// No stroke adjustment where `/SA` is not set (ISO 32000-2 table 51 and 10.7.5); gs adjusts
+    /// below 150 dpi ([`Stroke::gs_adjust`]).
+    pub adjust: bool,
+    /// A non-zero width that is thin for gs marks every pixel it touches (ISO 32000-2 10.7.4); gs
+    /// draws one pixel per row (§4.1, §4.2).
+    pub thin: bool,
+    /// Dashes at any length and the array in order (ISO 32000-2 8.4.3.6); gs strokes solid under
+    /// half a pixel (§10.2) and takes the first element again after an odd gap ending at a vertex
+    /// (§10.3 item 4).
+    pub dash: bool,
+}
+
+/// One kind of [`StrokeKinds`], set at its mark site.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Kind {
+    /// [`StrokeKinds::adjust`].
+    Adjust,
+    /// [`StrokeKinds::thin`].
+    Thin,
+    /// [`StrokeKinds::dash`].
+    Dash,
+}
+
+impl StrokeKinds {
+    /// The set with `kind` added.
+    #[must_use]
+    pub(crate) fn with(mut self, kind: Kind) -> Self {
+        match kind {
+            Kind::Adjust => self.adjust = true,
+            Kind::Thin => self.thin = true,
+            Kind::Dash => self.dash = true,
+        }
+        self
+    }
+
+    /// No kind.
+    pub fn is_empty(self) -> bool {
+        !(self.adjust || self.thin || self.dash)
+    }
+
+    /// The kinds of both sets.
+    #[must_use]
+    pub fn union(self, other: Self) -> Self {
+        Self {
+            adjust: self.adjust || other.adjust,
+            thin: self.thin || other.thin,
+            dash: self.dash || other.dash,
+        }
+    }
+}
+
 /// The stroke count of a page (brief R14): accumulated over all strokes, the limits are checked
 /// against it.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -188,6 +244,8 @@ pub struct StrokeWork {
     /// Pixels of such a stroke may differ from gs; analysis — `docs/tasks/S1-24/measurements.md`
     /// §8. In the gs mode ([`Stroke::gs`]) it is 0.
     pub gs_differs: u64,
+    /// The kinds of the rules counted in [`StrokeWork::gs_differs`], over all strokes.
+    pub kinds: StrokeKinds,
 }
 
 /// A stroke of the path `path`: every piece and thin segment goes to `out` in the order of §2,
@@ -324,6 +382,14 @@ fn charge(what: &'static str, spent: &mut u64, need: u64, limit: u64) -> Result<
     Ok(())
 }
 
+/// Thread CPU time for the time bounds of the unit tests of the crate (brief S1-152): of the
+/// tests below and of `image/tests.rs`; one declaration, since a file loaded as two modules is
+/// a `clippy::duplicate_mod` error.
+#[cfg(test)]
+#[allow(unsafe_code)]
+#[path = "../../../ifpdf-cos/tests/cpu_time/mod.rs"]
+pub(crate) mod cpu_time;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -386,7 +452,8 @@ mod tests {
     /// in its own; the gs adjustment with `/SA` unset (`gs_adjust`) moves the polygon — a
     /// divergence count, as for a piece. A slanted polygon is not moved by the adjustment, and a
     /// thin line without the flag is never adjusted by gs (§17.6) — there is no count there,
-    /// although `adjust` ≠ `gs_adjust` (diff review of step 5v, item 1).
+    /// although `adjust` ≠ `gs_adjust` (diff review of step 5v, item 1). The count has the kind
+    /// `adjust` and no other (brief S1-151, T1).
     #[test]
     fn transparent_thin_adjust_counts_differs() {
         let path = device(&[(10.0, 40.0), (60.0, 40.0)]);
@@ -415,12 +482,21 @@ mod tests {
             };
             let mut spent = StrokeWork::default();
             let runs = stroke_area(path, &s, &mut Gradient::default(), &mut spent).unwrap();
-            (runs.bounds().map(|b| (b.y0, b.y1)), spent.gs_differs)
+            (
+                runs.bounds().map(|b| (b.y0, b.y1)),
+                spent.gs_differs,
+                spent.kinds,
+            )
         };
         let t = crate::Variant::Transparent;
-        assert_eq!(go(&path, t, false, true), (Some((39, 40)), 1));
-        assert_eq!(go(&path, t, true, true), (Some((40, 41)), 0));
-        assert_eq!(go(&path, t, false, false), (Some((39, 40)), 0));
+        let none = StrokeKinds::default();
+        let adjust = StrokeKinds {
+            adjust: true,
+            ..none
+        };
+        assert_eq!(go(&path, t, false, true), (Some((39, 40)), 1, adjust));
+        assert_eq!(go(&path, t, true, true), (Some((40, 41)), 0, none));
+        assert_eq!(go(&path, t, false, false), (Some((39, 40)), 0, none));
         // Slanted: the adjustment does not change it — the same pixels, no count.
         assert_eq!(go(&slant, t, false, true), go(&slant, t, true, true));
         assert_eq!(go(&slant, t, false, true).1, 0);
@@ -624,7 +700,7 @@ mod tests {
     /// A2: the dash `[]` = no dash on a polyline, a closed subpath and a curve. A dash finer than
     /// the gs threshold §10.2 (gs — solid) goes as dashes, as ISO 32000-1 §8.4.3.6 prescribes (the
     /// standard overrides gs, Ilya's decision of 2026-11-29), and is counted in `gs_differs`; a
-    /// coarse one is not counted.
+    /// coarse one is not counted. The count has the kind `dash` and no other (brief S1-151, T1).
     #[test]
     fn empty_dash_equals_solid() {
         let mut curve = Path::new([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
@@ -649,13 +725,16 @@ mod tests {
                 assert_eq!(dash(&[], 7.5), solid);
                 assert_ne!(dash(&[5.0, 4.0], 0.0), solid);
                 let counted = |array: &[f32]| {
-                    run_dash(&path, width, &limits, Some(Dash { array, phase: 0.3 }))
-                        .1
-                        .gs_differs
+                    let work = run_dash(&path, width, &limits, Some(Dash { array, phase: 0.3 })).1;
+                    (work.gs_differs, work.kinds)
+                };
+                let dash = StrokeKinds {
+                    dash: true,
+                    ..StrokeKinds::default()
                 };
                 // |det| = 1: the gs threshold — 0.5 px, at hw = 1.5 — 0.5/hw ≈ 0.33 px.
-                assert_eq!(counted(&[0.3, 0.2]), 1);
-                assert_eq!(counted(&[5.0, 4.0]), 0);
+                assert_eq!(counted(&[0.3, 0.2]), (1, dash));
+                assert_eq!(counted(&[5.0, 4.0]), (0, StrokeKinds::default()));
             }
         }
     }
@@ -663,7 +742,8 @@ mod tests {
     /// A dash finer than the gs threshold (§10.2) — the same pixels as its dashes written as
     /// subpaths (ISO 32000-1 §8.4.3.6): a polyline along the axes, binary numbers, the dash
     /// boundaries not at vertices; one vertex inside a dash (a join), the other in a gap (no join).
-    /// The rollback (solid at a fine dash) fails the test.
+    /// The rollback (solid at a fine dash) fails the test. The count has the kind `dash` and no
+    /// other (brief S1-151, T1).
     #[test]
     fn small_dash_equals_its_dashes() {
         let points: [(f64, f64); 4] = [(10.0, 20.0), (60.0, 20.0), (60.0, 70.0), (20.0, 70.0)];
@@ -717,6 +797,13 @@ mod tests {
                 }),
             );
             assert_eq!(spent.gs_differs, 1);
+            assert_eq!(
+                spent.kinds,
+                StrokeKinds {
+                    dash: true,
+                    ..StrokeKinds::default()
+                }
+            );
             let (own, spent) = run(&explicit, width, &limits);
             assert_eq!(spent.gs_differs, 0);
             assert_eq!(dashed.unwrap(), own.unwrap(), "{width}");
@@ -814,12 +901,22 @@ mod tests {
                 fill_limits: &Limits::default(),
                 limits: &limits,
             };
-            let mut spent = StrokeWork::default();
-            let start = std::time::Instant::now();
-            let got = stroke(path, &s, &mut Gradient::default(), &mut spent, &mut |_| {
-                Ok(())
+            // The time is the least of `cpu_time::ROUNDS` thread-CPU samples (brief S1-152): one
+            // wall-clock sample also measures the load of the machine. The stroke runs on the
+            // calling thread.
+            let mut last = None;
+            let [time] = cpu_time::least(cpu_time::ROUNDS, |_| {
+                let mut spent = StrokeWork::default();
+                let (time, got) = cpu_time::spent(|| {
+                    stroke(path, &s, &mut Gradient::default(), &mut spent, &mut |_| {
+                        Ok(())
+                    })
+                });
+                last = Some((got, spent));
+                time
             });
-            (got, start.elapsed(), spent)
+            let (got, spent) = last.expect("cpu_time::least takes at least one sample");
+            (got, time, spent)
         };
         // Curves back and forth along y = 50; the y spread is 1 `fixed`: at `hw` ≥ 1 px part of the
         // y tolerance is 0, that is `f = 0`, and k — by the spread of the ends.
@@ -923,7 +1020,8 @@ mod tests {
     /// non-zero width thinner than a pixel — as a thin path, like `0 w`; no count. Without the mode
     /// — dashes and pieces, count 1. The rollback of these two switches fails the test; the `a[0]`
     /// error in gs mode is caught by `gs_mode_equals_gs_canon` (`tests/stroke_table.rs`, Zh41), the
-    /// device adjustment in gs mode — by the stand and the random pages A3.
+    /// device adjustment in gs mode — by the stand and the random pages A3. Without the mode the
+    /// dash count has the kind `dash`, the thin width the kind `thin` (brief S1-151, T1).
     #[test]
     fn gs_mode_takes_gs_rules() {
         let path = device(&[(5.0, 5.0), (90.0, 40.0), (20.0, 80.0)]);
@@ -955,17 +1053,20 @@ mod tests {
             };
             let mut spent = StrokeWork::default();
             let runs = stroke_area(&path, &s, &mut Gradient::default(), &mut spent).unwrap();
-            (runs, spent.gs_differs)
+            (runs, spent.gs_differs, spent.kinds)
         };
-        let (solid, counted) = go(3.0, false, false);
+        let none = StrokeKinds::default();
+        let (solid, counted, _) = go(3.0, false, false);
         assert_eq!(counted, 0);
-        assert_eq!(go(3.0, true, true), (solid.clone(), 0));
-        let (dashes, counted) = go(3.0, true, false);
+        assert_eq!(go(3.0, true, true), (solid.clone(), 0, none));
+        let (dashes, counted, kinds) = go(3.0, true, false);
         assert!(dashes != solid && counted == 1);
-        let (zero, _) = go(0.0, false, false);
-        assert_eq!(go(0.5, false, true), (zero.clone(), 0));
-        let (pieces, counted) = go(0.5, false, false);
+        assert_eq!(kinds, StrokeKinds { dash: true, ..none });
+        let (zero, _, _) = go(0.0, false, false);
+        assert_eq!(go(0.5, false, true), (zero.clone(), 0, none));
+        let (pieces, counted, kinds) = go(0.5, false, false);
         assert!(pieces != zero && counted == 1);
+        assert_eq!(kinds, StrokeKinds { thin: true, ..none });
     }
 
     /// Diff review of steps 4–5, item 5 (principle 7): for `0 w` with `M` beyond f32 the stroke box

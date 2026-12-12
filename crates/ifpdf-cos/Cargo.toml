@@ -22,6 +22,8 @@ probes = []
 testing = []
 
 [dependencies]
+# The real path of an external stream file and of the input's folder (brief S1-167, I3).
+ifpdf-host = { workspace = true }
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 sha2 = "0.11"
 # the same build as that of `flate2` with `zlib-rs` (no defaults, `rust-allocator`): adler32 only

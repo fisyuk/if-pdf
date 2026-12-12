@@ -371,7 +371,8 @@ fn item_pdf_with(catalog: &str, contents: &str, page: &str, kids: &str, count: u
 
 /// S1-102 P2, C1: the opens of the command line. A raster-class device and `info` read a null
 /// array item as gs reads it (`an_n_mid`, `kids_m_last`); `pdfwrite` converts and keeps the
-/// default reading: the present refusal, no `pdf.gs_repair`.
+/// default reading, which skips a `/Kids` item and drops it from the output (S1-157 D1 (a), (d),
+/// T2 (a)).
 #[test]
 fn null_items_by_device() {
     let d = dir("null_items");
@@ -407,11 +408,19 @@ fn null_items_by_device() {
         "out.pdf",
         "kids_m_last.pdf",
     ]);
-    assert_eq!(code, Some(1), "{err}");
-    assert!(
-        err.contains("/Kids item refers to a missing object 9 0") && !err.contains("pdf.gs_repair"),
-        "{err}"
-    );
+    assert_eq!(code, Some(0), "{err}");
+    let bytes = std::fs::read(d.join("out.pdf")).expect("output");
+    let doc = ifpdf_model::Document::open(bytes.into(), &ifpdf_model::Limits::default())
+        .expect("the output opens");
+    assert_eq!(doc.page_count(), 1);
+    assert!(doc.null_kids().is_empty());
+    let notes: Vec<&str> = doc
+        .warnings()
+        .iter()
+        .filter(|w| w.text.contains("/Kids"))
+        .map(|w| w.text.as_str())
+        .collect();
+    assert_eq!(notes, Vec::<&str>::new());
     let (code, out, err) = run(&["info", "kids_m_last.pdf"]);
     assert_eq!(code, Some(0), "{err}");
     assert!(out.contains("\"page_count\": 1"), "{out}");
@@ -525,6 +534,16 @@ fn tree_pdf(root: &str, more: &[(u32, &str)]) -> Vec<u8> {
     numbered(&objs)
 }
 
+/// A page tree node under the root 2 with the page 3 as its only kid and the keys `keys`.
+fn node(keys: &str) -> String {
+    format!("<< /Type /Pages /Parent 2 0 R /Kids [3 0 R] /Count 1 {keys} >>")
+}
+
+/// A page under the node `parent` with the keys `keys`, empty resources and the content 4.
+fn leaf(parent: u32, keys: &str) -> String {
+    format!("<< /Type /Page /Parent {parent} 0 R {keys} /Resources << >> /Contents 4 0 R >>")
+}
+
 /// S1-119 T2: the gs command line reads a page tree as gs 10.08 draws it (`s1119_more`,
 /// `s1119_rev`): the selection is the run of a repeated page, a page with a null `/MediaBox` item
 /// leaves the selection after the run without renumbering the others, and `-dPDFSTOPONERROR`
@@ -533,11 +552,6 @@ fn tree_pdf(root: &str, more: &[(u32, &str)]) -> Vec<u8> {
 #[test]
 fn page_tree_as_gs_draws_it() {
     let d = dir("page_tree_as_gs");
-    let page = "/Resources << >> /Contents 4 0 R";
-    let node =
-        |keys: &str| format!("<< /Type /Pages /Parent 2 0 R /Kids [3 0 R] /Count 1 {keys} >>");
-    let leaf =
-        |parent: u32, keys: &str| format!("<< /Type /Page /Parent {parent} 0 R {keys} {page} >>");
     let (n11, n12, n13) = (
         node("/MediaBox [0 0 100 60]"),
         node("/MediaBox [0 0 60 100]"),
@@ -617,6 +631,95 @@ fn page_tree_as_gs_draws_it() {
         let (code, _, err) = run(&format!("stop_{input}"), &stop, input);
         assert_eq!(code, Some(want), "{input}: {err}");
     }
+}
+
+/// S1-147 T1 (D2): the command-line `pdfwrite` leaves out a selected page whose `/MediaBox` has a
+/// null item, by the run of the selection, with the note the raster prints, as gs 10.08 `pdfwrite`
+/// leaves it out (`s1147_pw`: `mi_n_mid` pages 1 and 3; `rp_mi_first` page 2 alone written, both
+/// pages left out of the whole selection); where every selected page leaves, the refusal of an
+/// empty selection (R8) follows the notes; under `-dPDFSTOPONERROR` the page refuses.
+#[test]
+fn pdfwrite_leaves_out_pages_gs_does_not_draw() {
+    let d = dir("pdfwrite_gs_skip");
+    let mi_n_mid = tree_pdf(
+        "/Kids [3 0 R 10 0 R 13 0 R] /Count 3",
+        &[
+            (3, &leaf(2, "/MediaBox [0 0 100 100]")),
+            (10, &leaf(2, "/MediaBox [0 0 null 60]")),
+            (13, &leaf(2, "/MediaBox [0 0 60 100]")),
+        ],
+    );
+    let rp_mi_first = tree_pdf(
+        "/Kids [11 0 R 12 0 R] /Count 2",
+        &[
+            (3, &leaf(11, "")),
+            (11, &node("/MediaBox [0 0 null 60]")),
+            (12, &node("/MediaBox [0 0 60 100]")),
+        ],
+    );
+    for (name, bytes) in [("mi_n_mid", mi_n_mid), ("rp_mi_first", rp_mi_first)] {
+        std::fs::write(d.join(format!("{name}.pdf")), bytes).expect("input");
+    }
+    // The exit code, the media boxes of the file written (`None`: no file), the lines of the note
+    // of a page gs does not draw and the standard error.
+    let run = |out: &str, keys: &[&str], input: &str| {
+        let file = format!("{out}.pdf");
+        let mut args = vec!["-q", "-sDEVICE=pdfwrite", "-o", file.as_str()];
+        args.extend_from_slice(keys);
+        let input = format!("{input}.pdf");
+        args.push(input.as_str());
+        let o = call(&bin(), &args, &d);
+        let boxes = std::fs::read(d.join(&file)).ok().map(|bytes| {
+            let doc = ifpdf_model::Document::open(bytes.into(), &ifpdf_model::Limits::default())
+                .expect("output opens");
+            (1..=doc.page_count())
+                .map(|n| {
+                    let m = doc.page(n).expect("page").expect("readable").media_box();
+                    [m.left, m.bottom, m.right, m.top]
+                })
+                .collect::<Vec<_>>()
+        });
+        let err = String::from_utf8_lossy(&o.stderr).into_owned();
+        let notes: Vec<String> = err
+            .lines()
+            .filter(|line| line.contains("the page is not drawn, as gs does"))
+            .map(str::to_owned)
+            .collect();
+        (o.status.code(), boxes, notes, err)
+    };
+    let (square, tall) = ([0.0, 0.0, 100.0, 100.0], [0.0, 0.0, 60.0, 100.0]);
+    // (a) Pages 1 and 3 of their own boxes, one note for page 2.
+    let (code, boxes, notes, err) = run("mi", &[], "mi_n_mid");
+    assert_eq!((code, boxes), (Some(0), Some(vec![square, tall])), "{err}");
+    assert_eq!(notes.len(), 1, "{err}");
+    assert!(notes[0].contains("page 2:"), "{err}");
+    // (b) Page 2 alone takes its own path: the run of the selection decides.
+    let pages = ["-dFirstPage=2", "-dLastPage=2"];
+    let (code, boxes, notes, err) = run("rp_2", &pages, "rp_mi_first");
+    assert_eq!((code, boxes), (Some(0), Some(vec![tall])), "{err}");
+    assert!(notes.is_empty(), "{err}");
+    // (c) Both pages take node 11's box: no page left, the notes before the refusal.
+    let (code, boxes, notes, err) = run("rp", &[], "rp_mi_first");
+    assert_eq!((code, boxes), (Some(1), None), "{err}");
+    assert_eq!(notes.len(), 2, "{err}");
+    assert!(
+        notes[0].contains("page 1:") && notes[1].contains("page 2:"),
+        "{err}"
+    );
+    let refusal = err.find("Error: pages.none").expect("the refusal");
+    assert!(err.find(&notes[1]).is_some_and(|at| at < refusal), "{err}");
+    // (d) Under -dPDFSTOPONERROR the page refuses.
+    let (code, boxes, _, err) = run("rp_stop", &["-dPDFSTOPONERROR"], "rp_mi_first");
+    assert_eq!((code, boxes), (Some(1), None), "{err}");
+    let error = err
+        .lines()
+        .find(|line| line.starts_with("Error:"))
+        .unwrap_or_else(|| panic!("no error line: {err}"));
+    assert!(
+        error.contains("pdf.malformed") && error.contains("page 1"),
+        "{err}"
+    );
+    assert!(!error.contains("pages.none"), "{err}");
 }
 
 /// The exit code, the page sizes in pixels of the PNG files written in output order and the
@@ -702,4 +805,49 @@ fn page_with_no_media_box_on_the_command_line() {
     let (sizes, err) = sized("nuu", &no_uu, &["n2_uup"]);
     let (control, _) = sized("nuu_c", &no_uu, &["c_100x60"]);
     assert_eq!(sizes, [control[0], control[0]], "{err}");
+}
+
+/// T5 of S1-150 (D5; measure `s1150_list`: gs `nullpage` reads `-sPageList=6,2` with exit 0,
+/// `tiff32nc` refuses it, 255 "Bad PageList"): the decreasing list is walked on `nullpage` only;
+/// `tiff32nc` keeps `pages.list`, exit 1.
+#[test]
+fn decreasing_page_list_on_nullpage_only() {
+    let d = dir("s1150-t5");
+    let pages: Vec<String> = (1..=6)
+        .map(|n| format!("0 0 0 1 k 10 10 {} 20 re f", 10 * n))
+        .collect();
+    let pages: Vec<&str> = pages.iter().map(String::as_str).collect();
+    std::fs::write(d.join("six.pdf"), common::pdf(&pages)).expect("input");
+    let null = call(
+        &bin(),
+        &[
+            "-q",
+            "-sDEVICE=nullpage",
+            "-o",
+            "/dev/null",
+            "-sPageList=6,2",
+            "six.pdf",
+        ],
+        &d,
+    );
+    let null_err = String::from_utf8_lossy(&null.stderr);
+    assert_eq!(null.status.code(), Some(0), "{null_err}");
+    let tiff = call(
+        &bin(),
+        &[
+            "-q",
+            "-sDEVICE=tiff32nc",
+            "-o",
+            "six.tif",
+            "-sPageList=6,2",
+            "six.pdf",
+        ],
+        &d,
+    );
+    let tiff_err = String::from_utf8_lossy(&tiff.stderr);
+    assert!(
+        tiff.status.code() == Some(1) && tiff_err.contains("pages.list"),
+        "{:?} {tiff_err}",
+        tiff.status.code()
+    );
 }

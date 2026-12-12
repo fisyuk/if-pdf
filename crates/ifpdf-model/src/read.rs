@@ -119,6 +119,11 @@ pub(crate) const BEYOND_GS: &str = "pdf.beyond_gs";
 /// of every refusal of that variant (S1-121 D5, D6); exported as [`crate::GS_STOP`].
 pub const STOP: &str = "; gs stops on it under -dPDFSTOPONERROR";
 
+/// The tail of the drawn note of a fault where gs ends the page content under the stop variant
+/// (brief S1-139, D1: inside a text object of the page or of a form XObject, or in a Type 3 glyph
+/// procedure); exported as [`crate::GS_CUT`].
+pub const CUT: &str = "; gs ends the page here under -dPDFSTOPONERROR";
+
 /// A null item of an array (S1-102 P2, D1): a direct `null` or a reference to an undefined
 /// object, null by §7.3.10.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -191,8 +196,10 @@ pub(crate) struct Nulls {
     as_gs: Tally,
     /// The items that refer to a number in use with another generation, read by the standard.
     generation: Tally,
-    /// The items that refer to a number above `/Size`, missing by the standard (S1-133 D1).
+    /// The items that refer to a number above `/Size`, missing by the standard (S1-133 D1), and
+    /// the target of the first.
     above: Tally,
+    above_target: Option<ObjId>,
     /// `/AS`: the items that refer to a number with no cross-reference entry and stand before a
     /// later entry, read by the standard.
     unlisted: Tally,
@@ -213,6 +220,9 @@ pub(crate) struct Nulls {
     chain: Option<(usize, ObjId, ObjId)>,
     /// In such an array an item that is not a null item stood after the first item of `as_gs`.
     past: bool,
+    /// The indices of the null items, in the order met: `/Kids` records them for
+    /// `Document::drop_null_kids` (S1-157 D1 (a)).
+    skipped: Vec<usize>,
 }
 
 impl Nulls {
@@ -223,6 +233,7 @@ impl Nulls {
             as_gs: Tally::default(),
             generation: Tally::default(),
             above: Tally::default(),
+            above_target: None,
             unlisted: Tally::default(),
             pending: Tally::default(),
             missing: 0,
@@ -233,6 +244,7 @@ impl Nulls {
             unusable: Tally::default(),
             chains: Tally::default(),
             chain: None,
+            skipped: Vec::new(),
         }
     }
 
@@ -259,6 +271,7 @@ impl Nulls {
         if self.first.is_none() {
             self.first = Some((index, item));
         }
+        self.skipped.push(index);
         if let Some(target) = item.target() {
             self.missing += 1;
             self.target.get_or_insert(target);
@@ -268,7 +281,10 @@ impl Nulls {
             // gs reads the object by its number in each of the five arrays.
             NullItem::Generation(_) => self.generation.add(index),
             // gs reads the object above `/Size` and never stops on it (S1-133 D1).
-            NullItem::AboveSize(_) => self.above.add(index),
+            NullItem::AboveSize(target) => {
+                self.above_target.get_or_insert(target);
+                self.above.add(index);
+            }
             NullItem::Unlisted(_) if self.stops_gs => self.pending.add(index),
             _ => self.as_gs.add(index),
         }
@@ -306,6 +322,17 @@ impl Nulls {
     /// above `/Size`.
     pub(crate) fn halts_gs(&self) -> bool {
         self.as_gs.first.is_some() || self.unusable.first.is_some()
+    }
+
+    /// A null item that refers to a number in use with another generation was met: gs reads its
+    /// object as a page, so the `/Count` it explains is no hole (S1-157 D1 (e)).
+    pub(crate) fn of_generation(&self) -> bool {
+        self.generation.first.is_some()
+    }
+
+    /// The indices of the null items met, in the order met; the list is left empty.
+    pub(crate) fn take_skipped(&mut self) -> Vec<usize> {
+        std::mem::take(&mut self.skipped)
     }
 
     /// The notes of the array read, in `object`: one `pdf.missing_object`, one `pdf.by_standard`
@@ -354,15 +381,24 @@ impl Nulls {
                 1 => String::from("1 item refers"),
                 count => format!("{count} items refer"),
             };
-            reader.warn(warning(
-                file,
-                BY_STANDARD,
-                object,
-                format!(
+            // S1-157 D3 (b): the first item is a compressed object of an object stream above
+            // `/Size`, its own number below it.
+            let stream = self.above_target.and_then(|target| {
+                file.file()
+                    .and_then(|source| source.above_size_stream(target.num))
+            });
+            let text = match stream {
+                Some(stream) => format!(
+                    "standard: {array}: {items} to an object above /Size or in an object stream \
+                     above it, the first at index {first} (object stream {stream}): missing \
+                     (ISO 32000-2 Table 15), skipped; gs reads the object"
+                ),
+                None => format!(
                     "standard: {array}: {items} to an object number above /Size, the first at \
                      index {first}: missing (ISO 32000-2 Table 15), skipped; gs reads the object"
                 ),
-            ));
+            };
+            reader.warn(warning(file, BY_STANDARD, object, text));
         }
         if let Some(first) = self.unlisted.first {
             reader.warn(warning(
@@ -451,7 +487,8 @@ pub(crate) struct Reader<'d> {
     file: &'d Store,
     skip: Option<&'d BTreeSet<ObjId>>,
     /// The gs reading of the document (S1-102 P2, D3): the null items of the five arrays are read
-    /// as Ghostscript reads them. Off — every such item is a refusal.
+    /// as Ghostscript reads them. Off — every such item but a `/Kids` one, which every reading
+    /// reads so (S1-157 D1 (a)), is a refusal.
     pub(crate) gs_reading: bool,
     /// The stop variant of the gs reading (S1-119 D4, `Document::open_gs_reading_stop`).
     pub(crate) gs_stop: bool,
@@ -741,6 +778,12 @@ impl<'d> Reader<'d> {
         self.element(base, index, false)
     }
 
+    /// The refusal the default reading gave before S1-157 on an item of the root's `/Kids` that
+    /// [`Reader::kids_item_or_unusable`] found unusable (S1-157, coordinator ruling (2)).
+    pub(crate) fn kids_item_refusal(&mut self, base: &Value, index: usize) -> Option<Error> {
+        self.element(base, index, false).err()
+    }
+
     fn element(&mut self, base: &Value, index: usize, settle: bool) -> Result<Got, Error> {
         let raw = match base.object() {
             Some(Object::Array(items)) => items.get(index).map(Object::as_ref_id),
@@ -805,6 +848,12 @@ impl<'d> Reader<'d> {
         if !self.gs_reading {
             return None;
         }
+        self.kids_null_item(got, direct)
+    }
+
+    /// [`Reader::null_item`] of a `/Kids` item, in every reading (S1-157 D1 (a)): the default
+    /// reading skips it as the gs reading does.
+    pub(crate) fn kids_null_item(&self, got: &Got, direct: bool) -> Option<NullItem> {
         match got {
             Got::Found(found) if direct && matches!(found.object(), Some(Object::Null)) => {
                 Some(NullItem::Direct)
@@ -912,8 +961,31 @@ impl<'d> Reader<'d> {
         index: usize,
         settle: bool,
     ) -> Result<Result<Got, Unusable>, Error> {
+        let gs_reading = self.gs_reading;
+        self.item_or_unusable_if(base, index, settle, gs_reading)
+    }
+
+    /// [`Reader::item_or_unusable`] of an item of the root's `/Kids`, in every reading (S1-157 D1
+    /// (a)).
+    pub(crate) fn kids_item_or_unusable(
+        &mut self,
+        base: &Value,
+        index: usize,
+        settle: bool,
+    ) -> Result<Result<Got, Unusable>, Error> {
+        self.item_or_unusable_if(base, index, settle, true)
+    }
+
+    /// [`Reader::item_or_unusable`] where `unusable` gives the gs reading's path.
+    fn item_or_unusable_if(
+        &mut self,
+        base: &Value,
+        index: usize,
+        settle: bool,
+        unusable: bool,
+    ) -> Result<Result<Got, Unusable>, Error> {
         match base.object() {
-            Some(Object::Array(items)) if self.gs_reading => match items.get(index) {
+            Some(Object::Array(items)) if unusable => match items.get(index) {
                 Some(Object::Ref(id)) => self.usable(*id, settle),
                 _ => self.element(base, index, settle).map(Ok),
             },

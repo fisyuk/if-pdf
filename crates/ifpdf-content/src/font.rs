@@ -293,9 +293,10 @@ pub struct Font {
     /// There is a program (`FontFile*` of the descriptor; for Type0, of the descendant). Type 3
     /// always has one.
     pub embedded: bool,
-    /// The substitution of a non-embedded font (brief S1-41): a simple `Type1`, `TrueType` is R6,
-    /// Type0 with a non-embedded descendant is [`Substitute::Cjk`] (R7; for a refusal by CMap,
-    /// `None`); for an embedded one, Type 3 and `MMType1`, `None`.
+    /// The substitution of a non-embedded font (brief S1-41): a simple `Type1`, `MMType1` (brief
+    /// S1-168, D2), `TrueType` is R6, Type0 with a non-embedded descendant is
+    /// [`Substitute::Cjk`] (R7; for a refusal by CMap, `None`); for an embedded one and Type 3,
+    /// `None`.
     pub substitute: Option<Substitute>,
     /// The parsed CMap of a Type0, not `Identity-*` (brief S1-41, R1, R2); `Err` is the text of the
     /// font refusal (an unknown name, a broken stream; R5).
@@ -378,6 +379,44 @@ impl Font {
         }
         let index = usize::try_from(code - first).ok()?;
         widths.get(index).map(|w| w.exact)
+    }
+
+    /// The `/Widths` element of a code as gs reads it: a real in single precision, an integer exact
+    /// up to 2²⁴ (`research/21` §1.1); the same codes as [`Font::listed_width`] (the width fit of a
+    /// substitute, brief S1-168, D7).
+    pub fn listed_width_gs(&self, code: u32) -> Option<f32> {
+        let Widths::Simple {
+            first,
+            last,
+            widths,
+            ..
+        } = &self.widths
+        else {
+            return None;
+        };
+        let code = i64::from(code);
+        if code < *first || code > *last {
+            return None;
+        }
+        let index = usize::try_from(code - first).ok()?;
+        widths.get(index).map(|w| w.gs)
+    }
+
+    /// The `/MissingWidth` of the descriptor that a code outside FirstChar…LastChar of a simple
+    /// font takes (ISO 32000-2 Table 109; brief S1-168, D5); `None` inside the range, for Type 0
+    /// and when the widths come from the program.
+    pub fn missing_width(&self, code: u32) -> Option<f64> {
+        let Widths::Simple {
+            first,
+            last,
+            missing,
+            ..
+        } = &self.widths
+        else {
+            return None;
+        };
+        let code = i64::from(code);
+        (code < *first || code > *last).then_some(missing.exact)
     }
 
     /// One-byte codes: a simple font.
@@ -602,8 +641,10 @@ pub(crate) fn load(
                 _ => None,
             };
             let embedded = unread.is_none() && embedded(reads, &value)?;
+            // A non-embedded `/MMType1` is substituted as the same dictionary under `/Type1`
+            // (brief S1-168, D2).
             let substitute = match kind {
-                FontKind::Type1 | FontKind::TrueType if !embedded => {
+                FontKind::Type1 | FontKind::MMType1 | FontKind::TrueType if !embedded => {
                     Some(substitute_of(reads, &value)?)
                 }
                 _ => None,
@@ -678,19 +719,20 @@ fn embedded(reads: &mut dyn Reads, font: &Value) -> Result<bool, Error> {
     Ok(false)
 }
 
-/// D4 of S1-109 (DECISIONS 2026-12-09, "gs repairs, general rule"; measure `s1109_font`): whether
+/// D4 of S1-109 (a measured gs repair kind is drawn as gs; measure `s1109_font`): whether
 /// `filter`, the first filter name of a font program stream, is one that gs cannot decode, so
 /// that it draws the font as one without a program. ISO 32000-2 §7.4 does not list these names
 /// and §9.8 makes the font program of a descriptor optional. The caller finds the stream (the
 /// first of `/FontFile`, `/FontFile2`, `/FontFile3` that is a stream) and the name (`/Filter`, or
-/// the first item of its array) with its own reader; it holds for a `/Type1` or `/TrueType` font,
-/// not for `/MMType1` and not for a descendant of `/Type0`.
+/// the first item of its array) with its own reader; it holds for a `/Type1` or `/TrueType` font
+/// and for the CIDFont of a `/Type0` font (D2 of S1-155, measures `s1155`, `s1155_cidf`), not for
+/// `/MMType1`.
 pub fn undrawn_font_filter(filter: &[u8]) -> bool {
     crate::ops::UNDRAWN_FILTERS.contains(&filter)
 }
 
-/// The filter name of the font program of the simple font `font` for which
-/// [`undrawn_font_filter`] holds.
+/// The filter name of the font program of `font`, a simple font or the CIDFont of a `/Type0`
+/// font, for which [`undrawn_font_filter`] holds.
 fn unread_program(reads: &mut dyn Reads, font: &Value) -> Result<Option<Vec<u8>>, Error> {
     let Some(descriptor) = get(reads, font, b"FontDescriptor")? else {
         return Ok(None);
@@ -834,16 +876,27 @@ fn type0(memo: &mut Memo<'_>, value: Value, place: Place) -> Result<Result<Font,
             Some(Object::Name(name)) => match name.as_bytes() {
                 b"Identity-H" => (CMapKind::IdentityH, None),
                 b"Identity-V" => (CMapKind::IdentityV, None),
-                other => {
-                    let table = match cmap::predefined(other) {
-                        Some(found) => found,
-                        None => Err(format!(
-                            "CMap /{} is unknown",
-                            String::from_utf8_lossy(other)
-                        )),
-                    };
-                    (CMapKind::Predefined(name.clone()), Some(table))
-                }
+                other => match cmap::predefined(other) {
+                    Some(table) => (CMapKind::Predefined(name.clone()), Some(table)),
+                    // D3 of brief S1-168 (measure `s1168_cmap`): an unknown name gs reads
+                    // exactly as `Identity-H`, silently; ISO 32000-2 §9.7.5.2 allows only the
+                    // names of Table 116.
+                    None if cmap::read_as_identity_h(other) => {
+                        notes.push((
+                            "pdf.gs_reading",
+                            format!(
+                                "CMap /{} is not predefined (ISO 32000-2 Table 116): read as Identity-H, as gs does",
+                                String::from_utf8_lossy(other)
+                            ),
+                        ));
+                        (CMapKind::IdentityH, None)
+                    }
+                    None => {
+                        let unknown =
+                            format!("CMap /{} is unknown", String::from_utf8_lossy(other));
+                        (CMapKind::Predefined(name.clone()), Some(Err(unknown)))
+                    }
+                },
             },
             _ => {
                 return Ok(Err(
@@ -923,7 +976,14 @@ fn type0(memo: &mut Memo<'_>, value: Value, place: Place) -> Result<Result<Font,
     } else {
         None
     };
-    let embedded = embedded(reads, &descendant)?;
+    // D2 of S1-155 (measures `s1155`, `s1155_cidf`): the CIDFont program with a filter gs cannot
+    // decode is read as no program, as for a simple font; a refusal by CMap keeps its descriptor.
+    let unread = if known {
+        unread_program(reads, &descendant)?
+    } else {
+        None
+    };
+    let embedded = unread.is_none() && embedded(reads, &descendant)?;
     // A non-embedded CID font is PDFE CJK Sans (brief S1-41, R7); a refusal by CMap has none.
     let substitute = (!embedded && known).then_some(Substitute::Cjk);
     Ok(Ok(Font {
@@ -937,7 +997,7 @@ fn type0(memo: &mut Memo<'_>, value: Value, place: Place) -> Result<Result<Font,
         widths,
         vertical,
         notes,
-        unread: None,
+        unread,
         place,
     }))
 }

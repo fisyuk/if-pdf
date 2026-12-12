@@ -33,6 +33,7 @@ fn both(space: ColorSpace, c: &[f32], flag: bool, mode: u8) -> ([u16; 4], [u16; 
             Intent::RelativeColorimetric,
             flag,
             mode,
+            false,
             &mut ink,
         )
         .unwrap();

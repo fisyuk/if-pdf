@@ -92,14 +92,9 @@ pub use shading::SHADE_DEPTH;
 pub enum Bits {
     #[default]
     Eight,
-    /// 16-bit plates with [`Process::Cmyk`]. With [`Process::Gray`] it is not a 16-bit gray image
-    /// but the screen input of `pbmraw` and `pngmono` (brief S1-136 P1, D2): per pixel the value
-    /// `w` the default screen takes (`research/35` §1.5 step 1, 65535 is white) — a solid paint
-    /// (a fill, a stroke, a glyph, a stencil mask, an uncoloured tiling pattern) by the 16-bit
-    /// level of its colour, an image, a shading or a paint inside a coloured tiling cell by its
-    /// 8-bit sample `s` as `257·s`; a page the render composes for gs (transparency in the
-    /// resources, a painted `/BM` array, a page group colour space other than the output) renders
-    /// at 8 bits and comes back as `U8` samples.
+    /// 16-bit plates with [`Process::Cmyk`]; with [`Options::screen`] the screen input of a 1-bit
+    /// device instead: with [`Process::Gray`] (`pbmraw`, `pngmono`) or [`Process::Cmyk`] (the
+    /// `tiffsep1` plates). With `Process::Gray` it is valid only under `screen`.
     Sixteen,
 }
 
@@ -114,8 +109,8 @@ pub enum Process {
     #[default]
     Cmyk,
     Rgb,
-    /// The gray device; with [`Bits::Sixteen`] the screen input of `pbmraw` and `pngmono`, not a
-    /// 16-bit gray image (brief S1-136 P1, D2).
+    /// The gray device; [`Bits::Sixteen`] only with [`Options::screen`], the screen input of
+    /// `pbmraw` and `pngmono`, not a 16-bit gray image.
     Gray,
 }
 
@@ -507,6 +502,27 @@ pub struct Options {
     pub page_space: bool,
     /// The plate bit depth: 8 bits.
     pub bits: Bits,
+    /// The samples are the input of the default screen of a 1-bit device (brief S1-154 P1, D3):
+    /// `false` by default. Valid only with [`Bits::Sixteen`] and [`Process::Gray`] (`pbmraw`,
+    /// `pngmono`) or [`Process::Cmyk`] (the `tiffsep1` plates); with [`Bits::Eight`] or
+    /// [`Process::Rgb`] it is `render.options`. Per pixel the value `w` the screen takes
+    /// (`research/35` §1.5 step 1; on a gray device 65535 is white, on a plate 0 is no ink): an
+    /// image of 8 bits per component (DCT, JPX delivered at 8 bits) by its 8-bit sample `s` as
+    /// `257·s`, every other paint (fills, strokes, glyphs, stencil masks, shadings, tiling
+    /// patterns, images of 1, 2, 4 and 16 bits) by the level of its 16-bit colour. A page the
+    /// render composes for gs (transparency in the resources, a painted `/BM` array, a page group
+    /// colour space other than the output) renders at 8 bits and comes back as `U8` samples.
+    pub screen: bool,
+    /// The image samples of a composite contone device (brief S1-166 P1, D1; rules A and B of
+    /// its design): `false` by default. Valid only with [`Bits::Eight`]; with [`Bits::Sixteen`]
+    /// it is `render.options`. Rule A: a 16-bit image with the identity `/Decode` whose space is
+    /// the device's own Device space with the output profile (no ICC transform) reads each sample
+    /// v as the 8-bit sample round(v/257). Rule B: an RGB or CMYK image (DeviceRGB, DeviceCMYK,
+    /// ICCBased of 3 or 4 components) of 1, 2, 4 or 8 bits with an arbitrary `/Decode` reads each
+    /// decoded number f as the 8-bit sample ⌊f·255⌋ (also under [`Options::screen`] with
+    /// [`Process::Gray`]). The CLI sets it on the gray, RGB and CMYK composite devices, never on
+    /// the plates, `tiff64nc`, the default screen or the print proof.
+    pub contone_samples: bool,
     /// Print annotations: yes (the recipe `annots=print`).
     pub annotations: bool,
     /// The 'draft': unfinished work is skipped instead of a refusal; the gs colour conversion
@@ -759,6 +775,9 @@ pub const SUBSTITUTE_ALIAS: &str = " by a gs alias";
 /// the class 'by decision' by it (the twin — gs with the same TTF).
 #[doc(hidden)]
 pub const SUBSTITUTE_CJK: &str = "substituted with PDFE CJK Sans (by decision)";
+
+/// The code of a gs repair (`docs/guide/codes.md`).
+pub(crate) const GS_REPAIR: &str = "pdf.gs_repair";
 /// The count of substituted CID characters drawn empty (no glyph in the set) — as a separate
 /// record.
 #[doc(hidden)]
@@ -948,18 +967,30 @@ pub fn default_applied_text(key: ifpdf_content::DefaultKey) -> &'static str {
 /// The [`DEFAULT_APPLIED`] notes of the page, once per key (Gray, then CMYK): `/DefaultGray`
 /// ICCBased or CalGray — always, `/DefaultCMYK` ICCBased — if the profile bytes are not equal to
 /// the bytes of the output one (as `Profiles::cmyk_identity`; the comparison — by the same path as
-/// the `/CS` of a group). The interpreter's list (`Outcome::default_applied`) and `/DefaultCMYK` of
-/// JPX `colr` 12 (image render). In both modes; it does not open the gs mode gate.
+/// the `/CS` of a group). The interpreter's list (`Outcome::default_applied`), `/DefaultCMYK` of
+/// JPX `colr` 12 and `/DefaultGray` of a 1-channel JPX without a supported `colr` box (image
+/// render; brief S1-172, D2). In both modes; it does not open the gs mode gate.
 fn default_applied(
     device: &mut device::Device<'_>,
     applied: &[(ifpdf_content::DefaultKey, Arc<ifpdf_content::ColorSpace>)],
 ) -> Result<Vec<ifpdf_model::Warning>, Error> {
-    use ifpdf_content::DefaultKey;
-    let jpx = std::mem::take(&mut device.images.default_cmyk);
-    let jpx = jpx
+    use ifpdf_content::{ColorSpace, DefaultKey};
+    let cmyk = std::mem::take(&mut device.images.default_cmyk);
+    let gray = std::mem::take(&mut device.images.gray_default_spaces);
+    let jpx = cmyk
         .iter()
-        .filter(|space| matches!(***space, ifpdf_content::ColorSpace::IccBased { .. }))
-        .map(|space| (DefaultKey::Cmyk, space));
+        .filter(|space| matches!(***space, ColorSpace::IccBased { .. }))
+        .map(|space| (DefaultKey::Cmyk, space))
+        .chain(
+            gray.iter()
+                .filter(|space| {
+                    matches!(
+                        ***space,
+                        ColorSpace::IccBased { .. } | ColorSpace::CalGray(_)
+                    )
+                })
+                .map(|space| (DefaultKey::Gray, space)),
+        );
     let mut keys = std::collections::BTreeSet::new();
     for (key, space) in applied.iter().map(|(key, space)| (*key, space)).chain(jpx) {
         if keys.contains(&key) {
@@ -1074,6 +1105,8 @@ impl Default for Options {
             page_box: BoxKind::Media,
             page_space: false,
             bits: Bits::Eight,
+            screen: false,
+            contone_samples: false,
             annotations: true,
             draft: false,
             viewer_appearances: true,
@@ -1256,6 +1289,9 @@ pub struct Spent {
     /// 2026-11-29 'the standard outranks gs'; `ifpdf_raster::StrokeWork::gs_differs`): their
     /// pixels may differ from the reference.
     pub stroke_gs_differs: u64,
+    /// The kinds of the rules counted in [`Spent::stroke_gs_differs`] (brief S1-151, D2): the
+    /// page note names each with its clause and what gs does.
+    pub stroke_kinds: ifpdf_raster::StrokeKinds,
     /// Of them, the glyph path strokes (`Tr` 1, 2, 5, 6) where the ISO 32000-1 §9.3.6 rule
     /// replaced the gs rule: the pen and the dash in user space, fill and stroke
     /// by glyph (brief S1-18, step 5). An upper estimate: the order of fill and stroke is counted
@@ -1413,10 +1449,11 @@ pub struct Rendered {
     /// `pdf.content`, `pdf.gs_limit`, `pdf.by_standard`, `render.draft`).
     pub warnings: Vec<Warning>,
     /// `pdf.gs_repair` of the interpreter, colour conversion and images. Without the 'draft' only
-    /// the kinds drawn as gs draws them (DECISIONS 2026-12-09, "S1-96, R2" and "gs repairs,
-    /// general rule": the content kinds of [`ifpdf_content::Outcome::drawn`], the images of
-    /// `ifpdf_image::Error::Drawn` and `ifpdf_image::Notes::drawn` with the prefix `image: `); any
-    /// other kind is a refusal naming it. In the 'draft' every kind.
+    /// the kinds drawn as gs draws them (the
+    /// content kinds of [`ifpdf_content::Outcome::drawn`], the images of
+    /// `ifpdf_image::Error::Drawn` and `ifpdf_image::Notes::drawn` with the prefix `image: `, the
+    /// colour kinds of `ifpdf_color::Notes::drawn`); any other kind is a refusal naming it. In the
+    /// 'draft' every kind.
     pub repairs: Vec<Warning>,
     /// What was skipped in the 'draft', by task; without the 'draft' it is empty.
     pub skipped: Vec<Missing>,
@@ -1500,28 +1537,52 @@ impl From<ifpdf_color::Error> for Error {
     }
 }
 
-/// The `pdf.by_standard` text of a stroke (S1-24; coordinator's answer of 2026-11-29): once per
-/// page, with the number of strokes drawn by ISO 32000-1 where gs differs
-/// ([`Spent::stroke_gs_differs`]); without such strokes — `None`.
-fn stroke_by_standard(count: u64, text: u64) -> Option<String> {
+/// The `pdf.by_standard` text of a stroke (S1-24; coordinator's answer of 2026-11-29; brief S1-151,
+/// D2): once per page, with the number of strokes drawn by ISO 32000-2 where gs differs
+/// ([`Spent::stroke_gs_differs`]). It names, in a fixed order, the kinds of rules that occurred on
+/// the page (`kinds`, and the glyph path strokes `text`), each with its clause and what gs does;
+/// without such strokes — `None`.
+fn stroke_by_standard(count: u64, kinds: ifpdf_raster::StrokeKinds, text: u64) -> Option<String> {
+    // Every count has a kind: text strokes enter it together with `text`
+    // (`Device::count_text_differs` and the pen of a glyph path stroke).
+    debug_assert!(count == 0 || !kinds.is_empty() || text > 0);
     if count == 0 {
         return None;
     }
-    let noun = match (count % 10, count % 100) {
-        (1, n) if n != 11 => "stroke",
-        (2..=4, n) if !(12..=14).contains(&n) => "strokes",
-        _ => "strokes",
-    };
-    // A stroke of a glyph path (brief S1-18, step 5): the pen and dash in user space, fill and
-    // stroke per glyph — its own item.
-    let glyphs = if text > 0 {
-        // An upper estimate (`Spent::text_stroke_gs_differs`): 'up to N'.
-        format!("; §9.3.6 text stroke in user space and by glyph, up to {text}")
-    } else {
-        String::new()
-    };
+    let noun = if count == 1 { "stroke" } else { "strokes" };
+    let mut items: Vec<String> = Vec::new();
+    if kinds.adjust {
+        items.push(
+            "table 51 and 10.7.5, no stroke adjustment unless /SA is set, gs adjusts below 150 dpi"
+                .into(),
+        );
+    }
+    if kinds.thin {
+        items.push(
+            "10.7.4, a stroke thinner than a pixel marks every pixel it touches, gs one pixel per \
+             row"
+            .into(),
+        );
+    }
+    if kinds.dash {
+        items.push(
+            "8.4.3.6, dashes at any length and the array in order, gs solid under half a pixel \
+             and the first element again after an odd gap ending at a vertex"
+                .into(),
+        );
+    }
+    // A stroke of a glyph path (brief S1-18, step 5): an upper estimate
+    // (`Spent::text_stroke_gs_differs`), 'up to N'.
+    if text > 0 {
+        items.push(format!(
+            "9.3.6, glyphs stroked one at a time with the user-space line width and dash, up to \
+             {text}, gs measures the line width along text space, lays the dash in text space and \
+             fills a whole string first"
+        ));
+    }
     Some(format!(
-        "by the standard (ISO 32000-1 Table 52 /SA; §10.6.4 thin lines without adjustment; §8.4.3.6 dash pattern{glyphs}), gs differs: {count} {noun}"
+        "by the standard (ISO 32000-2: {}), gs differs: {count} {noun}",
+        items.join("; ")
     ))
 }
 
@@ -1663,8 +1724,15 @@ pub(crate) fn compositor_enabled_with(
             .value;
             // The page is drawn: the gs reading of what gs draws (brief S1-102, D4).
             interpreter.set_gs_reading(true);
-            // The page the render draws (brief S1-109 P2, E4): the border of a `Link` changes
-            // neither the page colour space nor the compositor signs.
+            // The page the render draws (brief S1-109 P2, E4), whatever the render's
+            // `Options::viewer_appearances` (brief S1-156, D8): the border of a `Link`, and the
+            // nothing of its D4 shapes, changes neither the page colour space nor the compositor
+            // signs, so the answer is the same with the switch on or off. Nor do the own
+            // appearances of brief S1-171 (D7): their `/CA` or `/ca` is already a sign of every
+            // `/Annots` entry, drawn or not (`annotations` in `ifpdf_content::compositor`;
+            // `docs/research/29` §1.5), and the page colour space is the page group's. A later
+            // viewer appearance that adds a compositor sign or sets a page colour space must
+            // carry `Options::viewer_appearances` here and in `Composes::new`.
             interpreter.set_viewer_appearances(true);
             let outcome = interpreter.inks(page)?;
             page_cs_composes(doc, page, outcome.page_cs.as_deref(), &color)
@@ -1755,7 +1823,8 @@ pub(crate) fn check_geometry(options: &Options) -> Result<(), Error> {
 
 /// The options are compatible (brief S1-71, step 3 item 1): the model of the output profile —
 /// [`Options::process`] (a profile that cannot be read refuses by the former path), `alpha` — only
-/// with `Rgb`, 16 bit — only with `Cmyk` and `Gray` (the screen input, brief S1-136 P1, D2).
+/// with `Rgb`, 16 bit — only with `Cmyk`, or with `Gray` under [`Options::screen`]; `screen` —
+/// only with 16 bits and `Gray` or `Cmyk` (brief S1-154 P1, D3).
 /// With `Cmyk` a non-CMYK output — the former refusal `pdf.unsupported` (S1-15, R13; test
 /// `rules.rs` `engine_profiles_are_checked`), with `Rgb` and `Gray` — `render.options`.
 fn check_options(options: &Options) -> Result<(), Error> {
@@ -1767,11 +1836,27 @@ fn check_options(options: &Options) -> Result<(), Error> {
             options.process
         )));
     }
-    // S1-136 P1 D2: 16 bits with `Gray` are the screen input of `pbmraw` and `pngmono`.
-    if options.bits == Bits::Sixteen && options.process == Process::Rgb {
+    // S1-154 P1 D3: 16 bits with `Gray` are only the screen input of `pbmraw` and `pngmono`.
+    if options.bits == Bits::Sixteen
+        && (options.process == Process::Rgb
+            || (options.process == Process::Gray && !options.screen))
+    {
         return Err(Error::Options(format!(
-            "16 bits only with process Cmyk or Gray, got {:?}",
+            "16 bits only with process Cmyk, or Gray with the screen input, got {:?}",
             options.process
+        )));
+    }
+    if options.screen && (options.bits != Bits::Sixteen || options.process == Process::Rgb) {
+        return Err(Error::Options(format!(
+            "the screen input only with 16 bits and process Gray or Cmyk, got {:?} with {:?}",
+            options.bits, options.process
+        )));
+    }
+    // S1-166 P1 D1: the samples of a composite contone device are 8-bit samples.
+    if options.contone_samples && options.bits != Bits::Eight {
+        return Err(Error::Options(format!(
+            "the composite contone samples only with 8 bits, got {:?}",
+            options.bits
         )));
     }
     if let Ok(model) = options.profiles.0.output_model() {
@@ -2242,6 +2327,8 @@ fn pass_sum(a: &Spent, b: &Spent) -> Spent {
         stroke_thin_pixels: a.stroke_thin_pixels.saturating_add(b.stroke_thin_pixels),
         gradient_after: a.gradient_after.saturating_add(b.gradient_after),
         stroke_gs_differs: a.stroke_gs_differs.saturating_add(b.stroke_gs_differs),
+        // For consistency only: the note is built per pass in `run` (brief S1-151, D2).
+        stroke_kinds: a.stroke_kinds.union(b.stroke_kinds),
         text_stroke_gs_differs: a
             .text_stroke_gs_differs
             .saturating_add(b.text_stroke_gs_differs),
@@ -2300,6 +2387,7 @@ fn pass_max(a: &Spent, b: &Spent) -> Spent {
         stroke_thin_pixels: max(a.stroke_thin_pixels, b.stroke_thin_pixels),
         gradient_after: max(a.gradient_after, b.gradient_after),
         stroke_gs_differs: max(a.stroke_gs_differs, b.stroke_gs_differs),
+        stroke_kinds: a.stroke_kinds.union(b.stroke_kinds),
         text_stroke_gs_differs: max(a.text_stroke_gs_differs, b.text_stroke_gs_differs),
         fonts: FontSpent {
             loads: max(a.fonts.loads, b.fonts.loads),
@@ -2437,7 +2525,7 @@ fn run(
     // The gs mode: `/DefaultGray`, `/DefaultRGB`, `/DefaultCMYK` by the gs chain (brief S1-34, R10;
     // brief S1-49, part 2).
     interpreter.set_gs_mode(options.gs_mode);
-    // What gs draws is read as gs (DECISIONS 2026-12-09, "gs repairs, general rule"; brief S1-102,
+    // What gs draws is read as gs (a measured gs repair kind is drawn as gs; brief S1-102,
     // D4): a number in exponent form in content, a form with a filter gs does not draw.
     interpreter.set_gs_reading(true);
     // The appearance a viewer makes is drawn here (brief S1-109 P2, E4): the border of a print
@@ -2510,19 +2598,19 @@ fn run(
     // flag is not set (the compositor has no not-ready of its own, brief S1-73 P2).
     let gs_composing = composing;
     let composing = composing || device_planes.is_some();
-    // S1-136 P1 D1: the screen input of a gray device (16 bits) on a page the render composes for
-    // gs is its 8-bit composite — the page renders at 8 bits and comes back `U8`.
+    // S1-154 P1 D3: the screen input (`Options::screen`, gray or CMYK) on a page the render
+    // composes for gs is its 8-bit composite — the page renders at 8 bits and comes back `U8`.
     let eight_bit;
-    let options =
-        if gs_composing && options.bits == Bits::Sixteen && options.process == Process::Gray {
-            eight_bit = Options {
-                bits: Bits::Eight,
-                ..options.clone()
-            };
-            &eight_bit
-        } else {
-            options
+    let options = if gs_composing && options.screen {
+        eight_bit = Options {
+            bits: Bits::Eight,
+            screen: false,
+            ..options.clone()
         };
+        &eight_bit
+    } else {
+        options
+    };
     let mut missing = census::missing_of(&census);
     // A proof profile on a page that goes to the compositor is refused in this part (brief
     // S1-78-P3, item 6); under `opaque` the page does not go there.
@@ -2545,6 +2633,16 @@ fn run(
         warnings.push(warning(
             ifpdf_content::BY_STANDARD,
             "by the standard (ISO 32000-1 §11.3.5, §11.6.3), gs differs: /BM as an array blends, gs does not turn on the compositor for it"
+                .into(),
+        ));
+    }
+    // S1-166 P1 D5: a transfer function of an ExtGState (`/TR`, `/TR2`, alone or in an array) is
+    // deprecated in PDF 2.0 and ignored (ISO 32000-2 Table 57, 10.5, 3.15): the default transfer
+    // stays, one record per page.
+    if census.features.contains(&Feature::Transfer) {
+        warnings.push(warning(
+            ifpdf_content::BY_STANDARD,
+            "by the standard (ISO 32000-2 3.15, 10.5: /TR and /TR2 are deprecated and ignored), gs differs: it applies the transfer function"
                 .into(),
         ));
     }
@@ -2696,7 +2794,12 @@ fn run(
     let unready = device.unready();
     let unexpected = device.unexpected();
     let refused = device.refused();
-    let text_warnings = device.take_text_warnings();
+    // The embedded programs read as not embedded, as gs does (brief S1-168, D1): drawn kinds,
+    // never a refusal; into `repairs` below.
+    let (text_repairs, text_warnings): (Vec<Warning>, Vec<Warning>) = device
+        .take_text_warnings()
+        .into_iter()
+        .partition(|w| w.code == GS_REPAIR);
     let mut unready_kinds = kinds(&color_notes.skipped);
     let mut repair_kinds = kinds(&color_notes.repairs);
     // Colourants without an equivalent — after the cause (diff review of step 4 of S1-16, item 1).
@@ -2808,7 +2911,11 @@ fn run(
             .map(|t| warning("pdf.gs_reading", t)),
     );
     warnings.extend(text_warnings);
-    if let Some(text) = stroke_by_standard(spent.stroke_gs_differs, spent.text_stroke_gs_differs) {
+    if let Some(text) = stroke_by_standard(
+        spent.stroke_gs_differs,
+        spent.stroke_kinds,
+        spent.text_stroke_gs_differs,
+    ) {
         warnings.push(warning(ifpdf_content::BY_STANDARD, text));
     }
     // The kinds Ts1 (brief S1-50, part 1), Ts2, Ts3 (part 2), Ts4 (part 3), Ts5 (Ts5a), Ts6 (part
@@ -2910,6 +3017,8 @@ fn run(
             .map(|t| warning("pdf.gs_repair", t)),
     );
     repairs.extend(color_notes.repairs);
+    // The colour kinds drawn as gs draws them (brief S1-172, D3): never a refusal.
+    repairs.extend(color_notes.drawn);
     repairs.extend(
         compose_repairs
             .into_iter()
@@ -2921,13 +3030,14 @@ fn run(
             .into_iter()
             .map(|t| warning("pdf.gs_repair", t)),
     );
-    // The drawn image kinds (DECISIONS 2026-12-09, "S1-96, R2"): never a refusal.
+    // The drawn image kinds (a measured gs repair kind is drawn as gs): never a refusal.
     repairs.extend(
         images
             .drawn
             .into_iter()
             .map(|t| warning("pdf.gs_repair", format!("image: {t}"))),
     );
+    repairs.extend(text_repairs);
     let mut skipped = Vec::new();
     if options.draft {
         let mut all = census.features.clone();

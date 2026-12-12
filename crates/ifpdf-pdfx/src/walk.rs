@@ -10,10 +10,19 @@
 //! P3b (brief S1-53 P3b, items 1–5): the places of ExtGState, halftones, actions, pages and the
 //! colourants of the file are recorded in the pass ([`Spot`]); holders by place, indirect values by
 //! the snapshot and the filtering — after the pass ([`Gs`]).
+//!
+//! The page tree, the placed annotations and the place values are read past reference chains, as
+//! the document model reads them (ISO 32000-2 §7.3.10; S1-142 P1, S1-144 P1): the catalog
+//! `/Pages`, a `/Kids` key and its items, a page's `/Annots` and its items, and every reference a
+//! rule follows after the pass (filters, soft masks, groups, alternates, file specifications, the
+//! `/EmbeddedFiles` tree, graphics state entries, §6.6 names, appearances) lead to the object at
+//! the chain's end ([`Document::follow`]); a finding there has that object as its holder. A chain
+//! that ends at an undefined object or cannot be walked leads to no object; a chain that loops
+//! makes its link an object that cannot be read.
 use std::collections::{BTreeMap, BTreeSet};
 
 use ifpdf_conform::Part;
-use ifpdf_model::{Body, Dict, Document, ObjId, Object, Store};
+use ifpdf_model::{Body, Chain, Dict, Document, ObjId, Object, Store};
 
 use crate::X4p;
 use crate::facts::named;
@@ -545,6 +554,13 @@ struct Pass {
     held_whole: BTreeSet<ObjId>,
     /// Image XObjects whose `/Filter` names `JPXDecode`.
     jpx: Vec<usize>,
+    /// The ends of the links, objects whose value is a reference, by the link's index: the index
+    /// of the object at the chain's end (ISO 32000-2 §7.3.10; S1-144 P1). A link whose chain
+    /// loops, ends at an undefined object or one of another generation, or cannot be walked has
+    /// no entry.
+    ends: BTreeMap<usize, usize>,
+    /// A link's chain loops: the link is in `unread`.
+    looped: bool,
 }
 
 /// Parsing the value of one object.
@@ -961,6 +977,58 @@ impl Pass {
         self.lites.get(index).unwrap_or(&Lite::Other)
     }
 
+    /// The number of the object at `index`.
+    fn num(&self, index: usize) -> u32 {
+        self.nums.get(index).copied().unwrap_or(0)
+    }
+
+    /// The index of the object a reference to `num` leads to, past a reference chain as the
+    /// document model reads it (ISO 32000-2 §7.3.10; S1-142 P1, S1-144 P1): the object itself when
+    /// its value is no reference, else the object at the end of the chain ([`Pass::ends`]). None
+    /// for an undefined number, and for a chain that loops, ends at an undefined object or one of
+    /// another generation, or cannot be walked.
+    fn target(&self, num: u32) -> Option<usize> {
+        let index = self.index(num)?;
+        if matches!(self.lite(index), Lite::Ref(_)) {
+            return self.ends.get(&index).copied();
+        }
+        Some(index)
+    }
+
+    /// The ends of the links after the pass ([`Pass::ends`]), each walked by [`Document::follow`].
+    /// A chain that loops makes its link an object that cannot be read: the link joins `unread`.
+    /// A walk that fails does not: its read fails at the chain's end, an object already in
+    /// `unread`, which the closure reaches through the link's edge. A file with no link makes no
+    /// walk.
+    fn take_ends(&mut self, doc: &Document) {
+        for index in 0..self.lites.len() {
+            if !matches!(self.lite(index), Lite::Ref(_)) {
+                continue;
+            }
+            let Some(r#gen) = self.gens.get(index).copied() else {
+                continue;
+            };
+            match doc.follow(ObjId::new(self.num(index), r#gen)) {
+                Ok(Chain::End(end)) => {
+                    if let Some(at) = self
+                        .index(end.num)
+                        .filter(|&at| self.gens.get(at).copied() == Some(end.r#gen))
+                    {
+                        self.ends.insert(index, at);
+                    }
+                }
+                Ok(Chain::Loop(_)) => {
+                    self.unread.push(index);
+                    self.looped = true;
+                }
+                Err(_) => {}
+            }
+        }
+        if self.looped {
+            self.unread.sort_unstable();
+        }
+    }
+
     /// A place value: a reference — an object (a new holder, the path is empty), otherwise as is.
     fn deref<'a>(
         &'a self,
@@ -970,7 +1038,7 @@ impl Pass {
     ) -> Option<(usize, String, &'a Lite)> {
         match value {
             Lite::Ref(num) => {
-                let index = self.index(*num)?;
+                let index = self.target(*num)?;
                 Some((index, String::new(), self.lite(index)))
             }
             other => Some((holder, key.to_string(), other)),
@@ -1036,7 +1104,7 @@ impl Resolve<'_> {
     fn spec(&mut self, holder: usize, key: &str, value: &Lite) {
         match value {
             Lite::Ref(num) => {
-                let Some(index) = self.pass.index(*num) else {
+                let Some(index) = self.pass.target(*num) else {
                     return;
                 };
                 if self.exempt_objects.contains(&index) || !self.seen_objects.insert(index) {
@@ -1094,7 +1162,7 @@ impl Resolve<'_> {
     fn filter(&mut self, holder: usize, value: &Lite) {
         let (seen, direct) = match value {
             Lite::Ref(num) => {
-                let Some(index) = self.pass.index(*num) else {
+                let Some(index) = self.pass.target(*num) else {
                     return;
                 };
                 let seen = match self.filters_seen.get(&index) {
@@ -1173,7 +1241,7 @@ impl Resolve<'_> {
     fn alternates(&mut self, holder: usize, value: &Lite) {
         let found = match value {
             Lite::Ref(num) => {
-                let Some(index) = self.pass.index(*num) else {
+                let Some(index) = self.pass.target(*num) else {
                     return;
                 };
                 match self.alternates_seen.get(&index) {
@@ -1210,7 +1278,7 @@ impl Resolve<'_> {
 
     fn mcd(&mut self, holder: usize, key: &str, value: &Lite) {
         if let Lite::Ref(num) = value
-            && let Some(index) = self.pass.index(*num)
+            && let Some(index) = self.pass.target(*num)
             && matches!(self.pass.lite(index), Lite::Dict { stream: true, .. })
         {
             return;
@@ -1301,7 +1369,7 @@ fn filter_seen(pass: &Pass, top: &Lite, old: bool) -> FilterSeen {
                 (0..*len).map(|index| (Some(index), None)).collect();
             for (index, item) in items {
                 let resolved = match item {
-                    Lite::Ref(num) => pass.index(*num).map(|index| pass.lite(index)),
+                    Lite::Ref(num) => pass.target(*num).map(|index| pass.lite(index)),
                     other => Some(other),
                 };
                 if let (Some(slot), Some(Lite::Name(name))) = (list.get_mut(*index), resolved) {
@@ -1489,23 +1557,34 @@ impl Objects {
             .iter()
             .map(|targets| targets.iter().filter_map(|num| pass.index(*num)).collect())
             .collect();
+        pass.take_ends(doc);
+        // R holds the ends: a link is no level of an appearance (S1-144 P1). A link that leads to
+        // no object stays as it is, a dead end.
         let ap_index: Vec<Vec<usize>> = pass
             .annots
             .iter()
-            .map(|annot| annot.ap.iter().filter_map(|num| pass.index(*num)).collect())
+            .map(|annot| {
+                annot
+                    .ap
+                    .iter()
+                    .filter_map(|num| pass.target(*num).or_else(|| pass.index(*num)))
+                    .collect()
+            })
             .collect();
         for (annot, targets) in pass.annots.iter_mut().zip(ap_index) {
             annot.ap_index = targets;
         }
         // Brief P3v–P6, C2: an indirect §6.6 name, array of names or `/Colorants` dictionary spells
         // its names in its own body.
-        let mut refs = std::mem::take(&mut pass.held_refs);
+        // A reference is taken to the object at its chain's end (S1-144 P1): the end is the holder.
+        let mut refs: Vec<usize> = std::mem::take(&mut pass.held_refs)
+            .into_iter()
+            .filter_map(|num| pass.target(num))
+            .collect();
         refs.sort_unstable();
         refs.dedup();
-        for num in refs {
-            let Some(index) = pass.index(num) else {
-                continue;
-            };
+        for index in refs {
+            let num = pass.num(index);
             let Some(r#gen) = pass.gens.get(index).copied() else {
                 continue;
             };
@@ -1546,6 +1625,7 @@ impl Objects {
 }
 
 /// The page tree, closures, resolving the places and filtering (items 2–5).
+#[allow(clippy::too_many_arguments)]
 fn finish(
     mut pass: Pass,
     x4p: bool,
@@ -1564,7 +1644,7 @@ fn finish(
     let mut stack: Vec<(usize, Option<usize>, Option<usize>)> = Vec::new();
     if let Some(catalog) = catalog
         && let Some(Lite::Ref(pages)) = pass.lite(catalog).get(b"Pages")
-        && let Some(pages) = pass.index(*pages)
+        && let Some(pages) = pass.target(*pages)
     {
         stack.push((pages, None, None));
     }
@@ -1596,13 +1676,13 @@ fn finish(
         match node.get(b"Kids") {
             Some(kids) => {
                 let list = match kids {
-                    Lite::Ref(num) => pass.index(*num).map(|index| pass.lite(index)),
+                    Lite::Ref(num) => pass.target(*num).map(|index| pass.lite(index)),
                     other => Some(other),
                 };
                 if let Some(Lite::Array { items, .. }) = list {
                     for (_, kid) in items.iter().rev() {
                         if let Lite::Ref(num) = kid
-                            && let Some(kid) = pass.index(*num)
+                            && let Some(kid) = pass.target(*num)
                         {
                             stack.push((kid, resources, Some(index)));
                         }
@@ -1616,7 +1696,7 @@ fn finish(
     let mut placed: BTreeSet<(usize, String)> = BTreeSet::new();
     for &(page, _) in &leaves {
         let (holder, prefix, list) = match pass.lite(page).get(b"Annots") {
-            Some(Lite::Ref(num)) => match pass.index(*num) {
+            Some(Lite::Ref(num)) => match pass.target(*num) {
                 Some(index) => (index, String::new(), pass.lite(index)),
                 None => continue,
             },
@@ -1627,7 +1707,7 @@ fn finish(
             for (index, item) in items {
                 match item {
                     Lite::Ref(num) => {
-                        if let Some(annot) = pass.index(*num) {
+                        if let Some(annot) = pass.target(*num) {
                             placed.insert((annot, String::new()));
                         }
                     }
@@ -1694,9 +1774,11 @@ fn finish(
                 _ => continue,
             }
             if depth < 2 && pass.lite(index).dict() {
-                for next in pass.edges.get(index).into_iter().flatten() {
-                    if best.get(*next).is_some_and(|slot| depth + 1 < *slot) {
-                        work.push((*next, depth + 1));
+                for &next in pass.edges.get(index).into_iter().flatten() {
+                    // An edge to a link goes to its end at the same depth (S1-144 P1).
+                    let next = pass.ends.get(&next).copied().unwrap_or(next);
+                    if best.get(next).is_some_and(|slot| depth + 1 < *slot) {
+                        work.push((next, depth + 1));
                     }
                 }
             }
@@ -1767,7 +1849,7 @@ fn finish(
                 {
                     match value {
                         Lite::Ref(num) => {
-                            if let Some(index) = pass.index(num) {
+                            if let Some(index) = pass.target(num) {
                                 resolve.exempt_objects.insert(index);
                             }
                         }
@@ -1903,6 +1985,9 @@ fn finish(
         }
         if pass.ceiling {
             reason.push("over the walk cap".to_string());
+        }
+        if pass.looped {
+            reason.push("a reference chain loops".to_string());
         }
         format!(
             "objects not read: {} (first: {}); {}",
@@ -2073,7 +2158,7 @@ impl<'a> Gs<'a> {
     /// `None`.
     fn resolve(&self, value: &'a Lite) -> Option<&'a Lite> {
         let found = match value {
-            Lite::Ref(num) => self.pass.lite(self.pass.index(*num)?),
+            Lite::Ref(num) => self.pass.lite(self.pass.target(*num)?),
             other => other,
         };
         (!matches!(found, Lite::Null)).then_some(found)
@@ -2095,11 +2180,11 @@ impl<'a> Gs<'a> {
         value: &'a Lite,
     ) -> Option<(usize, String, &'a Lite)> {
         if let Lite::Ref(num) = value {
-            let index = self.pass.index(*num)?;
+            let index = self.pass.target(*num)?;
             if !self.maps.insert((kind, index)) {
                 return None;
             }
-            counted(*num);
+            counted(self.pass.num(index));
         }
         self.at(holder, key, value)
     }
@@ -2115,12 +2200,12 @@ impl<'a> Gs<'a> {
             return Seen::Absent;
         };
         if let Lite::Ref(num) = value
-            && let Some(index) = self.pass.index(*num)
+            && let Some(index) = self.pass.target(*num)
         {
             if let Some(seen) = self.values.get(&(want, index)) {
                 return seen.clone();
             }
-            counted(*num);
+            counted(self.pass.num(index));
             let seen = self.judge(value, want);
             self.values.insert((want, index), seen.clone());
             return seen;
@@ -2251,13 +2336,13 @@ impl<'a> Gs<'a> {
     fn ext(&mut self, holder: usize, key: &str, value: &'a Lite) {
         let (holder, key, dict) = match value {
             Lite::Ref(num) => {
-                let Some(index) = self.pass.index(*num) else {
+                let Some(index) = self.pass.target(*num) else {
                     return;
                 };
                 if !self.ext.insert((index, String::new())) {
                     return;
                 }
-                counted(*num);
+                counted(self.pass.num(index));
                 (index, String::new(), self.pass.lite(index))
             }
             Lite::Dict { stream: false, .. } => {
@@ -2370,7 +2455,7 @@ impl<'a> Gs<'a> {
         let mut work = vec![(holder, key.to_string(), value, pos)];
         while let Some((holder, key, value, pos)) = work.pop() {
             let (holder, key, lite) = match value {
-                Lite::Ref(num) => match self.pass.index(*num) {
+                Lite::Ref(num) => match self.pass.target(*num) {
                     Some(index) => (index, String::new(), self.pass.lite(index)),
                     None => continue,
                 },
@@ -2391,8 +2476,8 @@ impl<'a> Gs<'a> {
             if !fresh {
                 continue;
             }
-            if let Lite::Ref(num) = value {
-                counted(*num);
+            if matches!(value, Lite::Ref(_)) {
+                counted(self.pass.num(holder));
             }
             let five = lite
                 .get(b"HalftoneType")
@@ -2504,8 +2589,8 @@ impl<'a> Gs<'a> {
             if !lite.dict() || !self.actions.insert((holder, key.clone())) {
                 continue;
             }
-            if let Lite::Ref(num) = value {
-                counted(*num);
+            if matches!(value, Lite::Ref(_)) {
+                counted(self.pass.num(holder));
             }
             let text = match lite.get(b"S") {
                 Some(Lite::Name(kind)) => format!("action /S /{}", named(kind)),

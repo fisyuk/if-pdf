@@ -2,6 +2,8 @@
 //! rights, composite glyphs, set growth, `Whole`, `ToUnicode`, commit rollbacks, refusals and
 //! limits.
 mod common;
+#[path = "../../ifpdf-cos/tests/cpu_time/mod.rs"]
+mod cpu_time;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -1137,21 +1139,28 @@ fn fan_bomb_refused_fast() {
     // 30⁴: 120 unique references, 837,930 expanded — a refusal before FreeType loads.
     let fans = [30, 30, 30, 30];
     assert!(expanded(&fans) > DrawLimits::default().composite_refs);
-    let mut draw = draw();
-    let info = draw.font(fan(&fans), 0).unwrap();
-    let started = std::time::Instant::now();
-    let error = draw.measure(info.id, 12.0, "A", 0.0).unwrap_err();
-    assert_eq!(
-        (error.kind, error.code),
-        (ErrorKind::Limit, "draw.composite_refs")
-    );
-    let mut canvas = draw.canvas();
-    let error = canvas.text(&text(info.id, "A")).unwrap_err();
-    assert_eq!(
-        (error.kind, error.code),
-        (ErrorKind::Limit, "draw.composite_refs")
-    );
-    assert!(started.elapsed() < std::time::Duration::from_secs(1));
+    // The time is the least of `cpu_time::ROUNDS` thread-CPU samples (brief S1-152): one
+    // wall-clock sample also measures the load of the machine. Each sample has its own `Draw`; the refusals run on the calling
+    // thread.
+    let [elapsed] = cpu_time::least(cpu_time::ROUNDS, |_| {
+        let mut draw = draw();
+        let info = draw.font(fan(&fans), 0).unwrap();
+        let (spent, ()) = cpu_time::spent(|| {
+            let error = draw.measure(info.id, 12.0, "A", 0.0).unwrap_err();
+            assert_eq!(
+                (error.kind, error.code),
+                (ErrorKind::Limit, "draw.composite_refs")
+            );
+            let mut canvas = draw.canvas();
+            let error = canvas.text(&text(info.id, "A")).unwrap_err();
+            assert_eq!(
+                (error.kind, error.code),
+                (ErrorKind::Limit, "draw.composite_refs")
+            );
+        });
+        spent
+    });
+    assert!(elapsed < std::time::Duration::from_secs(1));
 }
 
 #[test]

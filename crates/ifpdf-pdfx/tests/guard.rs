@@ -18,7 +18,7 @@ use ifpdf_model::{
 use ifpdf_pdfx::{SET, X1a2001, X1a2003, X4, X5g};
 use ifpdf_xmp::Value;
 
-use common::Base;
+use common::{Base, swap};
 use relations::{Run, packet, relations};
 
 const OLD: &str = "2026-01-02T10:00:00+00:00";
@@ -785,4 +785,86 @@ fn raw(pdf: &[u8], id: ObjId) -> Vec<u8> {
             .position(|w| w == b"endobj")
             .unwrap();
     pdf[start..end].to_vec()
+}
+
+/// The `xmp:` properties `name` of the XMP packet in stream `id`.
+fn xmp_dates_at(doc: &Document, id: ObjId, name: &str) -> Vec<Value> {
+    let parsed = doc.get(id).unwrap().unwrap();
+    let Body::Stream(stream) = &parsed.body else {
+        panic!("object {id:?} is not a stream");
+    };
+    let mut bytes = Vec::new();
+    let mut work = ifpdf_model::filter::Work::new(ifpdf_xmp::XMP_BUDGET);
+    doc.decode(stream, ifpdf_xmp::XMP_BUDGET, &mut work, |block| {
+        bytes.extend_from_slice(block)
+    })
+    .unwrap();
+    let packet = ifpdf_xmp::parse(&bytes).unwrap();
+    packet
+        .properties()
+        .iter()
+        .filter(|p| p.uri == "http://ns.adobe.com/xap/1.0/" && p.name == name)
+        .map(|p| p.value.clone())
+        .collect()
+}
+
+/// Claim maintenance past reference chains (S1-144 P1, T3): the catalog `/Metadata` and the
+/// `/Info` values lead to the object at the chain's end (ISO 32000-2 §7.3.10); the links stay as
+/// they are, and a chain that loops refuses as an unread packet.
+#[test]
+fn claim_keys_past_reference_chains() {
+    let (metadata, link) = (ObjId::new(4, 0), ObjId::new(10, 0));
+    // 1. `/Metadata` through link 10 to the packet stream 4.
+    let mut base = Base::x4();
+    swap(&mut base.catalog, "/Metadata 4 0 R", "/Metadata 10 0 R");
+    base.extra.push("4 0 R".to_string());
+    let outcome = run(base.bytes(), &pdfx(), OnBreak::Refuse, edit_content);
+    let saved = outcome.result.as_ref().unwrap().saved.bytes.to_vec();
+    let out = open(&saved);
+    assert_eq!(xmp_dates_at(&out, metadata, "ModifyDate"), vec![d_xmp()]);
+    assert_eq!(xmp_dates_at(&out, metadata, "MetadataDate"), vec![d_xmp()]);
+    assert_eq!(raw(&saved, link), raw(&outcome.input, link));
+    assert_eq!(
+        out.get(link).unwrap().unwrap().body,
+        Body::Object(Object::Ref(metadata))
+    );
+    // 2. `/Info /ModDate` through link 10 to the date string 11.
+    let mut base = Base::x4();
+    swap(
+        &mut base.info,
+        "/ModDate (D:20260102100000Z)",
+        "/ModDate 10 0 R",
+    );
+    base.extra
+        .extend(["11 0 R".to_string(), "(D:20260102100000Z)".to_string()]);
+    let outcome = run(base.bytes(), &pdfx(), OnBreak::Refuse, edit_content);
+    let out = open(&outcome.result.as_ref().unwrap().saved.bytes);
+    assert_eq!(mod_date(&out), Some(d_pdf()));
+    // 3. `/Metadata` in a chain that loops: maintenance refuses.
+    let mut base = Base::x4();
+    swap(&mut base.catalog, "/Metadata 4 0 R", "/Metadata 10 0 R");
+    base.extra
+        .extend(["11 0 R".to_string(), "10 0 R".to_string()]);
+    let outcome = run(base.bytes(), &pdfx(), OnBreak::Refuse, edit_content);
+    let error = outcome.result.as_ref().expect_err("expected Err");
+    assert_eq!(error.code, "pdfx.maintain");
+    assert!(
+        error
+            .message
+            .contains("a reference chain that loops at object"),
+        "{error:?}"
+    );
+    // 4. `/Info /ModDate` in a chain that loops: read as no text, as the check reads it, so
+    // maintenance goes on and leaves the value as it is.
+    let mut base = Base::x4();
+    swap(
+        &mut base.info,
+        "/ModDate (D:20260102100000Z)",
+        "/ModDate 10 0 R",
+    );
+    base.extra
+        .extend(["11 0 R".to_string(), "10 0 R".to_string()]);
+    let outcome = run(base.bytes(), &pdfx(), OnBreak::Refuse, edit_content);
+    let out = open(&outcome.result.as_ref().unwrap().saved.bytes);
+    assert_eq!(mod_date(&out), Some(Object::Ref(link)));
 }

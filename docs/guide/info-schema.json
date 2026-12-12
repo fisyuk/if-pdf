@@ -522,7 +522,7 @@
             "type": "array"
           },
           "dropped": {
-            "description": "The pages where a spot ink beyond the Ghostscript plate capacity is dropped.",
+            "description": "The pages where a spot ink is dropped: a colourant of a DeviceN that names `All`, beyond\nthe Ghostscript plate capacity. Any other spot ink beyond that capacity gets a plate.",
             "items": {
               "items": {
                 "format": "uint32",

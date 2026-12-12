@@ -187,6 +187,7 @@ fn inks_key(inks: &Inks) -> InksKey {
                         name,
                         alternate,
                         tint,
+                        ..
                     } => format!("Separation {name:?} {alternate:?} {:?}", tint.object()),
                     other => format!("иное {other:?}"),
                 };

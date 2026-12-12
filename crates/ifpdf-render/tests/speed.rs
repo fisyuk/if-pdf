@@ -498,3 +498,119 @@ fn image_pages_against_gs() {
         "slower than gs by a factor of two or more: {slow:?}"
     );
 }
+
+/// K5 of S1-138 (D6, "Where P is read"): a document of 20 pages, each a full-page fill in one
+/// shared ICCBased `/N 4` space with the ISO Coated v2 profile `/FlateDecode` (N = P, so the
+/// drawing is as before and the only new work is the header read, a whole decode of the profile
+/// per page), at 72 dpi: the own render of the 20 pages against `gs -sDEVICE=tiff32nc -r72` of the
+/// file with the reference profiles, best of three, and `R` = 20 × the best of three decodes of
+/// the profile stream. Prints own, gs, own/gs and (own − R)/gs.
+#[test]
+#[ignore]
+fn icc_header_read_against_gs() {
+    if !gs_ready("icc_header_read_against_gs") {
+        return;
+    }
+    const PAGES: u32 = 20;
+    let profile = ifpdf_cos::testing::zlib(ISOCOATED);
+    let mut objects: Vec<Vec<u8>> = vec![
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        format!(
+            "<< /Type /Pages /Kids [{}] /Count {PAGES} >>",
+            (0..PAGES)
+                .map(|k| format!("{} 0 R", 4 + 2 * k))
+                .collect::<Vec<_>>()
+                .join(" ")
+        )
+        .into_bytes(),
+        stream("/N 4 /Filter /FlateDecode", &profile),
+    ];
+    for k in 0..PAGES {
+        objects.push(
+            format!(
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents {} 0 R \
+                 /Resources << /ColorSpace << /CS0 [/ICCBased 3 0 R] >> >> >>",
+                5 + 2 * k
+            )
+            .into_bytes(),
+        );
+        objects.push(stream("", b"/CS0 cs 0.2 0.4 0.6 0.8 sc 0 0 595 842 re f"));
+    }
+    let mut bytes = b"%PDF-1.7\n".to_vec();
+    let mut offsets = Vec::new();
+    for (k, object) in objects.iter().enumerate() {
+        offsets.push(bytes.len());
+        bytes.extend_from_slice(format!("{} 0 obj\n", k + 1).as_bytes());
+        bytes.extend_from_slice(object);
+        bytes.extend_from_slice(b"\nendobj\n");
+    }
+    let xref = bytes.len();
+    bytes.extend_from_slice(
+        format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes(),
+    );
+    for offset in &offsets {
+        bytes.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+    }
+    bytes.extend_from_slice(
+        format!(
+            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+            objects.len() + 1
+        )
+        .as_bytes(),
+    );
+    let doc = open(&bytes);
+    let ours = best(|| {
+        for number in 1..=PAGES as usize {
+            let page = doc.page(number).unwrap().unwrap();
+            render(&doc, &page, &Options::new(72)).unwrap();
+        }
+    });
+    let value = doc
+        .value(ifpdf_model::ObjId { num: 3, r#gen: 0 })
+        .unwrap()
+        .unwrap();
+    let decode = best(|| {
+        let mut work = ifpdf_model::filter::Work::new(usize::MAX);
+        let mut length = 0usize;
+        doc.decode(value.stream().unwrap(), usize::MAX, &mut work, |block| {
+            length += block.len();
+        })
+        .unwrap();
+        assert_eq!(length, ISOCOATED.len());
+    });
+    let read = decode.as_secs_f64() * f64::from(PAGES);
+    let dir = Temp::new("speed-icc-header");
+    let path = dir.0.join("pages.pdf");
+    std::fs::write(&path, &bytes).unwrap();
+    let profiles = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../ifpdf-color/profiles");
+    let profile = |name: &str| profiles.join(name).display().to_string();
+    let gs = best(|| {
+        let status = Command::new(GS)
+            .args([
+                "-q",
+                "-dSAFER",
+                "-dBATCH",
+                "-dNOPAUSE",
+                "-r72",
+                "-sDEVICE=tiff32nc",
+                &format!("-sDefaultGrayProfile={}", profile("sGrey-v4.icc")),
+                &format!("-sDefaultRGBProfile={}", profile("sRGB.icc")),
+                &format!("-sDefaultCMYKProfile={}", profile("ISOcoated_v2_bas.ICC")),
+                &format!("-sOutputICCProfile={}", profile("ISOcoated_v2_bas.ICC")),
+            ])
+            .arg(format!(
+                "-sOutputFile={}",
+                dir.0.join("p%02d.tif").display()
+            ))
+            .arg(&path)
+            .status()
+            .unwrap();
+        assert!(status.success());
+    });
+    let (own, gs) = (ours.as_secs_f64(), gs.as_secs_f64());
+    eprintln!(
+        "icc header read, {PAGES} pages, 72 dpi: own {own:.3} s, gs {gs:.3} s, R {read:.3} s, own/gs {:.2}, (own - R)/gs {:.2}",
+        own / gs,
+        (own - read) / gs
+    );
+}

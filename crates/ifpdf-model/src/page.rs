@@ -23,6 +23,56 @@ use crate::value::{Step, Value, empty};
 /// `float` is 524,292, gs is clean; 524,292.05 — no longer.
 const GS_PAGE_LIMIT: f32 = 524_292.0;
 
+/// The warning of an external stream file that gives no data: the stream is skipped (D8 of
+/// S1-159; ISO 32000-2, 7.3.8.2).
+const EXTERNAL_FILE: &str = "pdf.external_file";
+
+/// D2 and D8 of S1-159: whether a `/Contents` stream is skipped under the gs reading, its note
+/// written. An external file that gives no data (7.3.8.2) skips it with `pdf.external_file`; a
+/// filter the engine cannot read ([`ifpdf_cos::File::unreadable_filter`]) skips it with
+/// `pdf.gs_repair`, as gs draws no such stream (measure `s1159_kinds`, `uf_*`). The stop variant
+/// refuses both. Without the gs reading the part stays listed: the interpreter skips a part whose
+/// external file gives no data before decoding it, and Transfer and the content edits still see it
+/// (coordinator ruling 4 (1) of S1-159). The external file is checked against the file size limit
+/// only: the interpreter checks it again against what its run left of the decode budget (ruling 6).
+fn skipped_part(
+    reader: &mut Reader<'_>,
+    doc: &Document,
+    place: Option<ObjId>,
+    part: &Value,
+) -> Result<bool, Error> {
+    let file = reader.file();
+    let Some(stream) = part.stream().filter(|_| reader.gs_reading) else {
+        return Ok(false);
+    };
+    let (code, text) = match doc.external_file(&stream.dict, usize::MAX) {
+        Some(Err(text)) => (
+            EXTERNAL_FILE,
+            format!("/Contents: external stream file {text}"),
+        ),
+        Some(Ok(_)) => return Ok(false),
+        None => {
+            let unreadable = file.file().and_then(|f| f.unreadable_filter(&stream.dict));
+            let Some(name) = unreadable else {
+                return Ok(false);
+            };
+            (
+                GS_REPAIR,
+                format!("/Contents: stream with the filter {name}"),
+            )
+        }
+    };
+    if reader.gs_stop {
+        return Err(malformed(file, place, format!("{text}{STOP}")));
+    }
+    let text = match code {
+        GS_REPAIR => format!("{text} skipped, as gs does"),
+        _ => format!("{text}: the stream is skipped"),
+    };
+    reader.warn(warning(file, code, place, text));
+    Ok(true)
+}
+
 /// A page side outside the gs reference. As in gs, in a `float`: the corners, their difference and
 /// the multiplication by `/UserUnit` (diff review of S1-11, item 5: `[0.03 0 524292.06 100]` — in
 /// `f64` 524,292.03, in a `float` 524,292.0625, gs does not draw). The order of the multiplication
@@ -164,31 +214,83 @@ impl Document {
         Some(read())
     }
 
-    /// The page `number` that Ghostscript does not draw, under the gs reading
-    /// ([`Document::open_gs_reading`]), with its `pdf.gs_repair` note: the `/MediaBox` it takes in
-    /// the run ([`Document::set_run`]), own or inherited, is a direct array of 4 items, numbers
-    /// but at least one direct `null` or reference to an undefined object (ISO 32000-2 §7.9.5,
-    /// §7.3.10). Judged from the open view, no object read. `None` for any other page, a number
-    /// outside the pages, the default reading and its stop variant
+    /// Checks that the `/MediaBox` and `/CropBox` the page `number` from 1 takes, as
+    /// [`Document::page`] finds them (its own entry or one inherited by the run, a reference or a
+    /// chain followed to its end), are not arrays of other than four items (ISO 32000-2 §7.9.5:
+    /// a rectangle is an array of four numbers): such an array is the `pdf.malformed` error
+    /// [`Document::page`] gives there (S1-143 D2). Every other value, absent, null, of another
+    /// type or with bad items included, is `Ok`: no other entry of the page is read, so a page
+    /// whose box [`Document::page`] refuses for another reason passes. Outside
+    /// `1..=page_count()` — `None`.
+    pub fn check_box_arrays(&self, number: usize) -> Option<Result<(), Error>> {
+        let entry = self.tree.pages.get(number.checked_sub(1)?)?;
+        let check = |key: usize, name: &str| -> Result<(), Error> {
+            let Some(record) = self
+                .tree
+                .holding(entry, key)
+                .and_then(|link| self.tree.records.get(link.record))
+            else {
+                return Ok(());
+            };
+            let raw = match record.attrs.get(key) {
+                Some(Raw::Value(Object::Ref(id))) => {
+                    match follow(&mut self.reader(), Some(&self.tree.derefs), *id) {
+                        Target::At(_, Deref::Object(raw)) => Cow::Owned(raw),
+                        _ => return Ok(()),
+                    }
+                }
+                Some(raw) => Cow::Borrowed(raw),
+                None => return Ok(()),
+            };
+            let len = match raw.as_ref() {
+                Raw::Value(Object::Array(items)) => items.len(),
+                Raw::Bad { kind, len } if *kind == "array" => *len,
+                _ => return Ok(()),
+            };
+            if len == 4 {
+                return Ok(());
+            }
+            Err(malformed(
+                &self.store,
+                Some(record.holder),
+                format!("/{name} is an array of {len} items, not of 4"),
+            ))
+        };
+        Some(check(MEDIA, "MediaBox").and_then(|()| check(CROP, "CropBox")))
+    }
+
+    /// The page `number` that Ghostscript does not draw, with its `pdf.gs_repair` note, in the
+    /// default reading ([`Document::open`], [`Document::open_with`]) and the gs reading
+    /// ([`Document::open_gs_reading`]): the `/MediaBox` it takes in the run
+    /// ([`Document::set_run`]), own or inherited, is a direct array of 4 items, numbers but at
+    /// least one direct `null` or reference to an undefined object (ISO 32000-2 §7.9.5,
+    /// §7.3.10), or numbers but at least one reference to a reference chain that loops (S1-157
+    /// D2 (c)). Judged from the open view, no object read. `None` for any other page, a number
+    /// outside the pages, and under the stop variant of the gs reading
     /// ([`Document::open_gs_reading_stop`]: such a page refuses). [`Document::page`] still refuses
-    /// such a page.
+    /// such a page in every reading.
     pub fn skipped_by_gs(&self, number: usize) -> Option<Warning> {
-        if !self.gs_reading() || self.gs_stop() {
+        if self.gs_stop() {
             return None;
         }
         let entry = self.tree.pages.get(number.checked_sub(1)?)?;
         let link = self.tree.holding(entry, MEDIA)?;
-        let item = self.tree.gs_null_item(&self.store, link.record, MEDIA)?;
         let holder = self.tree.records.get(link.record)?.holder;
-        Some(warning(
-            &self.store,
-            GS_REPAIR,
-            Some(holder),
-            format!(
+        let text = match self.tree.gs_null_item(&self.store, link.record, MEDIA) {
+            Some(item) => format!(
                 "page {number}: /MediaBox item {item} is null or refers to an undefined object: \
                  the page is not drawn, as gs does"
             ),
-        ))
+            None => {
+                let (item, at) = self.tree.gs_loop_item(link.record, MEDIA)?;
+                format!(
+                    "page {number}: /MediaBox item {item} refers to a reference chain that loops \
+                     at object {}: the page is not drawn, as gs does",
+                    crate::read::number(at)
+                )
+            }
+        };
+        Some(warning(&self.store, GS_REPAIR, Some(holder), text))
     }
 }
 
@@ -241,11 +343,31 @@ struct Met {
     /// The first item that refers to a reference chain: the object it names and the object at the
     /// chain's end.
     chain: Option<(ObjId, ObjId)>,
+    /// An item that refers to a reference chain that loops makes the box absent, not a refusal:
+    /// the page's own `/CropBox`, `/BleedBox`, `/TrimBox`, `/ArtBox` and an ancestor's `/CropBox`
+    /// (S1-157 P2 D1 (c)); never a `/MediaBox`.
+    loops: bool,
+    /// The first such item: its index and the object where the chain loops. The numbers read are
+    /// then no box.
+    looped: Option<(usize, ObjId)>,
 }
 
 impl Met {
     fn new(page: ObjId) -> Met {
-        Met { page, chain: None }
+        Met {
+            page,
+            chain: None,
+            loops: false,
+            looped: None,
+        }
+    }
+
+    /// A box whose item loop reads as no box (S1-157 P2 D1 (c)).
+    fn boxed(page: ObjId) -> Met {
+        Met {
+            loops: true,
+            ..Met::new(page)
+        }
     }
 }
 
@@ -280,7 +402,7 @@ fn rect_nums(
         gs: 0.0,
         beyond: false,
     }; 4];
-    for (slot, item) in corners.iter_mut().zip(items) {
+    for (index, (slot, item)) in corners.iter_mut().zip(items).enumerate() {
         let missing = |id: ObjId| {
             malformed(
                 file,
@@ -289,7 +411,14 @@ fn rect_nums(
             )
         };
         let value = match (item, met.as_deref_mut()) {
-            (Object::Ref(id), Some(met)) => item_num(reader, derefs, *id, key, place, met)?,
+            (Object::Ref(id), Some(met)) => {
+                let value = item_num(reader, derefs, (index, *id), key, place, met)?;
+                // An item loop under a box gs reads as absent: no box, the caller's reading.
+                if met.looped.is_some() {
+                    return Ok(corners);
+                }
+                value
+            }
             // Only `rect_of` passes no `met`, and its one caller (`annots.rs`) passes no `derefs`
             // since S1-125: no caller reaches this arm now (the diff review of S1-125 P1).
             (Object::Ref(id), None) if derefs.is_some_and(|derefs| derefs.contains_key(id)) => {
@@ -341,18 +470,23 @@ fn reach<'a>(
 
 /// An item reference of a page box, past a chain (S1-125 D2): a direct reference to an undefined
 /// object refuses as before, a chain that ends at null or at an undefined object is no number, a
-/// loop refuses. Under the gs reading a member of an object stream that is a single reference
-/// `N G R`, named by the item itself, is the integer N, with its note at the page (D3).
+/// loop refuses, or with `met.loops` is recorded in `met.looped` (S1-157 P2 D1 (c)). A member of
+/// an object stream that is a single reference `N G R`, named by the item itself, is the integer
+/// N, with its note at the page, in every reading (D3; S1-157 P2 D1 (b)).
 fn item_num(
     reader: &mut Reader<'_>,
     derefs: Option<&BTreeMap<ObjId, Deref>>,
-    id: ObjId,
+    (index, id): (usize, ObjId),
     key: &str,
     place: Option<ObjId>,
     met: &mut Met,
 ) -> Result<Option<Num>, Error> {
     let file = reader.file();
     let (end, deref) = match reach(reader, derefs, id) {
+        Target::Loop(at) if met.loops => {
+            met.looped = Some((index, at));
+            return Ok(None);
+        }
         Target::Loop(at) => return Err(looped(file, place, &format!("/{key} item"), at)),
         Target::At(end, deref) => (end, deref),
     };
@@ -367,7 +501,7 @@ fn item_num(
                 format!("/{key} item refers to a missing object {}", number(id)),
             ));
         }
-        Deref::Failed(error) => match single_of(reader, error, id, end) {
+        Deref::Failed(error) => match single_of(reader, error, id, end, false) {
             Some(reference) => {
                 reader.warn(single_note(file, met.page, end, reference));
                 num_of(&Object::Int(i64::from(reference.num)))
@@ -380,15 +514,88 @@ fn item_num(
 }
 
 /// The reference `N G` the member `member` of an object stream holds when the refusal `error` of
-/// its read says its value is a single reference, under the gs reading (S1-125 D3): gs reads it as
-/// the integer N. Only when the reference `entry` names the member itself: a chain that ends at
-/// one is not measured in gs and keeps the refusal, as the standard (§7.5.7). `None` for another
-/// error, a chain or the default reading, which keep the refusal.
-fn single_of(reader: &Reader<'_>, error: &Error, entry: ObjId, member: ObjId) -> Option<ObjId> {
-    if !reader.gs_reading || !error.is_single_reference() || entry != member {
+/// its read says its value is a single reference (S1-125 D3): gs reads it as the integer N, and so
+/// does every reading (S1-157 P2 D1 (b)). Only when the reference `entry` names the member itself,
+/// or with `chained` at the end of a chain (the page's own `/CropBox`, S1-157 D3; an ancestor's
+/// `/CropBox` or `/Rotate`, S1-157 P2 D1 (d)); a chain that ends at one under the page's own
+/// `/BleedBox`, `/TrimBox`, `/ArtBox`, `/Rotate` or `/UserUnit` is the absent key, its caller's
+/// reading ([`member_chain`]), and any other keeps the refusal, as the standard (§7.5.7). `None`
+/// for another error or such a chain.
+fn single_of(
+    reader: &Reader<'_>,
+    error: &Error,
+    entry: ObjId,
+    member: ObjId,
+    chained: bool,
+) -> Option<ObjId> {
+    if !error.is_single_reference() || (entry != member && !chained) {
         return None;
     }
     reader.file().single_reference(member)
+}
+
+/// Where [`Attributes::resolve_raw`] reads a member of an object stream that is a single
+/// reference as the integer N, in every reading (S1-125 D3, S1-157 D3, S1-157 P2 D1 (b)).
+#[derive(Clone, Copy, PartialEq)]
+enum Single {
+    /// Nowhere: its read refuses.
+    No,
+    /// Named by the entry's reference or at the end of its chain.
+    Chained,
+    /// Named by the entry's reference itself; at the end of its chain the page's own key `/KEY`
+    /// is absent, with [`member_chain`] at the page (S1-157 P2 D1 (d)).
+    Own(&'static str),
+}
+
+/// A loop under a page box key read as no box in every reading, as gs reads it (S1-157 D2 (a)):
+/// the note at the object that holds it.
+fn looped_box(file: &Store, place: Option<ObjId>, key: &str, at: ObjId) -> Warning {
+    warning(
+        file,
+        "pdf.gs_reading",
+        place,
+        format!(
+            "/{key} refers to a reference chain that loops at object {}: read as no /{key}, as gs \
+             does",
+            number(at)
+        ),
+    )
+}
+
+/// The page's own key `/KEY` that refers to a reference chain ending at the single-reference
+/// member `member`, read as no `/KEY` in every reading, as gs reads it (S1-157 P2 D1 (d)): the
+/// note at the page.
+fn member_chain(file: &Store, page: Option<ObjId>, key: &str, member: ObjId) -> Warning {
+    warning(
+        file,
+        "pdf.gs_reading",
+        page,
+        format!(
+            "/{key} refers to a reference chain that ends at object {}, a compressed object that \
+             is a single reference: read as no /{key}, as gs does",
+            number(member)
+        ),
+    )
+}
+
+/// An item of the box `/KEY` that refers to a reference chain looping at `at`, read as no `/KEY`
+/// in every reading, as gs reads it (S1-157 P2 D1 (c)): the note at the object that holds it.
+fn looped_item(
+    file: &Store,
+    place: Option<ObjId>,
+    key: &str,
+    (item, at): (usize, ObjId),
+) -> Warning {
+    warning(
+        file,
+        "pdf.gs_reading",
+        place,
+        format!(
+            "/{key} item {item} refers to a reference chain that loops at object {}: read as no \
+             /{key}, as gs does",
+            number(at)
+        ),
+    )
 }
 
 /// The page-level note of a member read as an integer (S1-125 D3).
@@ -630,8 +837,11 @@ impl<'a> Page<'a> {
     /// `null`, a reference to an undefined object and a chain that ends at one of these: no box. A
     /// value of another type than an array: no box with `pdf.gs_reading`, in every reading, as gs
     /// reads it (S1-125 D1b). A reference chain is followed to its end, with `pdf.by_standard`
-    /// where the box is read (D2); a chain that loops refuses. Under the gs reading a member of an
-    /// object stream that is a single reference, named by the entry itself, is the integer N (D3).
+    /// where the box is read (D2); a chain that loops, or an item that refers to one, is no box,
+    /// with `pdf.gs_reading`, in every reading (S1-157 D2 (a); S1-157 P2 D1 (c)). A member of an
+    /// object stream that is a single reference, named by the entry itself, is the integer N, in
+    /// every reading (D3; S1-157 P2 D1 (b)); a chain that ends at one is no box, with
+    /// `pdf.gs_reading` (S1-157 P2 D1 (d)).
     fn own_nums(&self, reader: &mut Reader<'_>, kind: BoxKind) -> Result<Option<[Num; 4]>, Error> {
         let key = kind.key();
         let file = reader.file();
@@ -650,7 +860,10 @@ impl<'a> Page<'a> {
             Object::Null => return Ok(None),
             Object::Ref(id) => {
                 let (end, deref) = match reach(reader, Some(derefs), *id) {
-                    Target::Loop(at) => return Err(looped(file, place, &format!("/{key}"), at)),
+                    Target::Loop(at) => {
+                        reader.warn(looped_box(file, place, key, at));
+                        return Ok(None);
+                    }
                     Target::At(end, deref) => (end, deref),
                 };
                 if end != *id {
@@ -661,10 +874,14 @@ impl<'a> Page<'a> {
                         reader.missing(place, &format!("/{key}"), end, ABSENT);
                         return Ok(None);
                     }
-                    Deref::Failed(error) => match single_of(reader, error, *id, end) {
+                    Deref::Failed(error) => match single_of(reader, error, *id, end, false) {
                         Some(reference) => {
                             reader.warn(single_note(file, page, end, reference));
                             return other(reader, "integer");
+                        }
+                        None if end != *id && error.is_single_reference() => {
+                            reader.warn(member_chain(file, place, key, end));
+                            return Ok(None);
                         }
                         None => return Err(error.clone()),
                     },
@@ -693,7 +910,7 @@ impl<'a> Page<'a> {
                 None => Cow::Borrowed(direct),
             },
         };
-        let mut met = Met::new(page);
+        let mut met = Met::boxed(page);
         let nums = rect_nums(
             reader,
             Some(&value),
@@ -702,6 +919,10 @@ impl<'a> Page<'a> {
             Some(derefs),
             Some(&mut met),
         )?;
+        if let Some(looped) = met.looped {
+            reader.warn(looped_item(file, place, key, looped));
+            return Ok(None);
+        }
         if let Some(chain) = chain {
             let what = format!("/{key}");
             let gs = own_absent(&format!("no /{key}"));
@@ -795,11 +1016,31 @@ impl<'a> Page<'a> {
             return Ok(reader.finish(streams));
         };
         if found.stream().is_some() {
-            streams.push(found);
+            if !skipped_part(&mut reader, self.doc, place, &found)? {
+                streams.push(found);
+            }
             return Ok(reader.finish(streams));
         }
         let len = match found.object() {
             Some(Object::Array(items)) => items.len(),
+            // D6 of S1-159 (measure `s1159_kinds`, `di_*`): a direct integer under the gs reading
+            // is no content, as gs draws it; the stop variant refuses.
+            Some(Object::Int(_))
+                if reader.gs_reading
+                    && matches!(self.dict().get(b"Contents"), Some(Object::Int(_))) =>
+            {
+                let text = "/Contents is a direct integer";
+                if reader.gs_stop {
+                    return Err(malformed(file, place, format!("{text}{STOP}")));
+                }
+                reader.warn(warning(
+                    file,
+                    GS_REPAIR,
+                    place,
+                    format!("{text}: no content is drawn, as gs does"),
+                ));
+                return Ok(reader.finish(streams));
+            }
             other => {
                 return Err(malformed(
                     file,
@@ -874,6 +1115,10 @@ impl<'a> Page<'a> {
             }
             match got {
                 Got::Found(item) if item.stream().is_some() => {
+                    // D2 and D8 of S1-159: the item alone is skipped (`uf_cont_arr`).
+                    if skipped_part(&mut reader, self.doc, place, &item)? {
+                        continue;
+                    }
                     nulls.passed();
                     // An item by a reference chain: gs draws no stream from it on (S1-131 D2).
                     if let (Some(first), Some(end)) = (raw, item.id())
@@ -1093,7 +1338,7 @@ impl<'d> Attributes<'_, 'd> {
         &mut self,
         record: &'d Record,
         key: usize,
-        single: bool,
+        single: Single,
     ) -> Result<Resolved<'d>, Error> {
         match record.attrs.get(key) {
             Some(raw) => self.resolve_raw(raw, single),
@@ -1102,11 +1347,11 @@ impl<'d> Attributes<'_, 'd> {
     }
 
     /// The raw value; a reference — by the objects read at open, past a chain to its end (S1-125
-    /// D2), and outside them (`/Resources`) — through `reader`. With `single`, under the gs
-    /// reading a member of an object stream that is a single reference `N G R`, named by the
-    /// reference itself, is the integer N, with its note at the page (D3); otherwise, also at a
-    /// chain's end, its read refuses.
-    fn resolve_raw(&mut self, raw: &'d Raw, single: bool) -> Result<Resolved<'d>, Error> {
+    /// D2), and outside them (`/Resources`) — through `reader`. By `single`, in every reading a
+    /// member of an object stream that is a single reference `N G R` is the integer N, with its
+    /// note at the page (D3; S1-157 P2 D1 (b)), or, at the end of a chain under the page's own
+    /// key, `Resolved::Null` with [`member_chain`] (S1-157 P2 D1 (d)); otherwise its read refuses.
+    fn resolve_raw(&mut self, raw: &'d Raw, single: Single) -> Result<Resolved<'d>, Error> {
         let doc = self.doc;
         if let Raw::Value(Object::Ref(id)) = raw
             && let Some(found) = target(&doc.tree.derefs, *id)
@@ -1118,8 +1363,8 @@ impl<'d> Attributes<'_, 'd> {
             return match deref {
                 Deref::Missing => Ok(Resolved::Missing(end)),
                 Deref::Failed(error) => {
-                    match single
-                        .then(|| single_of(self.reader, error, *id, end))
+                    match (single != Single::No)
+                        .then(|| single_of(self.reader, error, *id, end, single == Single::Chained))
                         .flatten()
                     {
                         Some(reference) => {
@@ -1127,7 +1372,14 @@ impl<'d> Attributes<'_, 'd> {
                             self.reader.warn(note);
                             Ok(Resolved::Owned(Object::Int(i64::from(reference.num))))
                         }
-                        None => Err(error.clone()),
+                        None => match single {
+                            Single::Own(key) if end != *id && error.is_single_reference() => {
+                                let page = Some(self.page.holder);
+                                self.reader.warn(member_chain(&doc.store, page, key, end));
+                                Ok(Resolved::Null)
+                            }
+                            _ => Err(error.clone()),
+                        },
                     }
                 }
                 Deref::Stream => Ok(Resolved::Stream),
@@ -1207,8 +1459,9 @@ impl<'d> Attributes<'_, 'd> {
     /// width or height — a refusal. Taken past a passed entry — `pdf.by_standard`: gs uses its own
     /// page size with an error. Under the gs reading a page with no `/MediaBox` as gs reads it
     /// (S1-122, S1-125) takes `[0 0 W H]`, W × H the current page size of
-    /// [`Document::set_page_sizes`], with `pdf.gs_repair`. The page's own entry or item that
-    /// refers to a reference chain is read at the chain's end, with `pdf.by_standard` (S1-125 D2).
+    /// [`Document::set_page_sizes`], with `pdf.gs_repair`. The page's own entry or an item, own or
+    /// an ancestor's (S1-157 D2 (d)), that refers to a reference chain is read at the chain's end,
+    /// with `pdf.by_standard` (S1-125 D2).
     fn media(&mut self) -> Result<[Num; 4], Error> {
         let file = &self.doc.store;
         let (record, passed) = self.taken(MEDIA, "/MediaBox");
@@ -1226,7 +1479,7 @@ impl<'d> Attributes<'_, 'd> {
         let place = record.holder;
         // A `/MediaBox` entry that refers to a member that is a single reference refuses here:
         // the gs reading takes such a page as L2 above (S1-125 D3).
-        let resolved = self.resolve(record, MEDIA, false)?;
+        let resolved = self.resolve(record, MEDIA, Single::No)?;
         let mut met = Met::new(self.page.holder);
         let corners = self.rect(&resolved, "MediaBox", place, &mut met)?;
         let rect = Corners(corners.map(|n| n.exact)).normalized();
@@ -1246,12 +1499,13 @@ impl<'d> Attributes<'_, 'd> {
                 self.reader
                     .warn(chained(file, self.page.holder, "/MediaBox", chain, &gs));
             }
-            if let Some(chain) = met.chain {
-                let gs = "gs does not draw the page";
-                let what = "a /MediaBox item";
-                self.reader
-                    .warn(chained(file, self.page.holder, what, chain, gs));
-            }
+        }
+        // An item by a chain, own or an ancestor's (S1-157 D2 (d)): gs does not draw the page.
+        if let Some(chain) = met.chain {
+            let gs = "gs does not draw the page";
+            let what = "a /MediaBox item";
+            self.reader
+                .warn(chained(file, self.page.holder, what, chain, gs));
         }
         Ok(corners)
     }
@@ -1299,10 +1553,15 @@ impl<'d> Attributes<'_, 'd> {
     /// entry and not equal to the MediaBox `media` — `pdf.by_standard`: gs has no CropBox there.
     /// The entry it takes of another type than an array: no CropBox, with `pdf.gs_reading`, in
     /// every reading (S1-125 D1b). The page's own entry that refers to a reference chain is read at
-    /// the chain's end, with `pdf.by_standard` where its clip differs from the MediaBox (D2).
-    /// Under the gs reading a direct array with an item gs reads as no number is the MediaBox, with
-    /// `pdf.gs_repair`, when no `/CropBox` stands above its entry on the path and `/CropBox` does
-    /// not differ on the page's paths (S1-119 D3).
+    /// the chain's end, with `pdf.by_standard` where its clip differs from the MediaBox (D2). The
+    /// entry it takes that refers to a chain that loops: no CropBox, not inherited past it, with
+    /// `pdf.gs_reading`, in every reading (S1-157 D2 (a)); so is an item that refers to such a
+    /// chain (S1-157 P2 D1 (c)). The entry it takes by a chain that ends at a single-reference
+    /// member is the integer N, a CropBox of another type, in every reading (S1-157 D3: the page's
+    /// own; S1-157 P2 D1 (d): an ancestor's). A direct array with an item gs reads as no number is
+    /// the MediaBox, with `pdf.gs_repair`, in every reading (S1-157 P2 D1 (a)), when no `/CropBox`
+    /// stands above its entry on the path the run gives the page (S1-119 D3; S1-157 D4: also where
+    /// `/CropBox` differs on the page's paths).
     fn crop(&mut self, media: [Num; 4]) -> Result<Option<[Num; 4]>, Error> {
         let (record, passed) = self.taken(CROP, "/CropBox");
         let Some(record) = record else {
@@ -1323,14 +1582,27 @@ impl<'d> Attributes<'_, 'd> {
         let file = &self.doc.store;
         let media = Corners(media.map(|n| n.exact));
         let place = record.holder;
-        let resolved = self.resolve(record, CROP, true)?;
+        // A chain that ends at a single-reference member too: the page's own entry (S1-157 D3) and
+        // an ancestor's (S1-157 P2 D1 (d)).
+        let resolved = self.resolve(record, CROP, Single::Chained)?;
+        // A loop: no CropBox, not inherited past it, in every reading (S1-157 D2 (a)).
+        if let Resolved::Loop(at) = resolved {
+            self.reader
+                .warn(looped_box(file, Some(place), "CropBox", at));
+            return Ok(None);
+        }
         if let Some(kind) = resolved.other() {
             self.reader
                 .warn(not_a_rectangle(file, Some(place), "CropBox", kind));
             return Ok(None);
         }
-        let mut met = Met::new(self.page.holder);
+        let mut met = Met::boxed(self.page.holder);
         let corners = self.rect(&resolved, "CropBox", place, &mut met)?;
+        if let Some(looped) = met.looped {
+            self.reader
+                .warn(looped_item(file, Some(place), "CropBox", looped));
+            return Ok(None);
+        }
         let media = media.normalized();
         let clipped = clip(Corners(corners.map(|n| n.exact)), media) != media;
         if passed.any() && clipped {
@@ -1352,13 +1624,11 @@ impl<'d> Attributes<'_, 'd> {
     }
 
     /// The item of the page's `/CropBox` that gs reads as no number, where gs draws the page at its
-    /// MediaBox (S1-119 D3): the gs reading, nothing above the entry that holds it, no difference
-    /// on the page's paths.
+    /// MediaBox (S1-119 D3): in every reading (S1-157 P2 D1 (a)), nothing above the entry that
+    /// holds it, that entry the one the run gives the page, also where `/CropBox` differs on the
+    /// page's paths (S1-157 D4).
     fn gs_null_crop(&self) -> Option<usize> {
         let tree = &self.doc.tree;
-        if !self.doc.gs_reading() || tree.differs(self.entry.record, CROP) {
-            return None;
-        }
         let link = tree.holding(self.entry, CROP)?;
         if link.up.is_some() {
             return None;
@@ -1412,11 +1682,21 @@ impl<'d> Attributes<'_, 'd> {
     /// The `/Rotate` of the entry `record` by the Ghostscript rule: a name and other types — 0; not
     /// a multiple of 90 or real — `pdf.rotate`; outside the Ghostscript working range — also
     /// `pdf.gs_limit`, the value exact by the formula. A reference chain is read at its end; one
-    /// that loops — 0 with `pdf.rotate` (S1-125 D2).
+    /// that loops — 0 with `pdf.rotate` (S1-125 D2). One that ends at a single-reference member is
+    /// the integer N under an ancestor's entry and 0 (no `/Rotate`) under the page's own, as gs
+    /// reads them (S1-157 P2 D1 (d): `cos_anc_rot90` 90, `cos_rot90` 0).
     fn rotate_of(&mut self, record: &'d Record) -> Result<u16, Error> {
         let file = &self.doc.store;
         let place = Some(record.holder);
-        let resolved = self.resolve(record, ROTATE, true)?;
+        let single = if std::ptr::eq(record, self.page) {
+            Single::Own("Rotate")
+        } else {
+            Single::Chained
+        };
+        let resolved = self.resolve(record, ROTATE, single)?;
+        if let Resolved::Null = resolved {
+            return Ok(0);
+        }
         if let Resolved::Loop(at) = resolved {
             self.reader.warn(warning(
                 file,
@@ -1500,7 +1780,8 @@ impl<'d> Attributes<'_, 'd> {
     /// `/UserUnit` — only on a page (Table 30): none or `null` — 1.0; ≤ 0 — a refusal; another type
     /// — `pdf.user_unit` and 1.0, as in Ghostscript. The raw value is from the page entry, the
     /// reference was read at open. A reference chain is read at its end, with `pdf.by_standard`
-    /// when the value is not 1; one that loops — 1.0 with `pdf.user_unit` (S1-125 D2).
+    /// when the value is not 1; one that loops — 1.0 with `pdf.user_unit` (S1-125 D2); one that
+    /// ends at a single-reference member — 1.0, no `/UserUnit`, as gs reads it (S1-157 P2 D1 (d)).
     fn user_unit(&mut self) -> Result<Num, Error> {
         const ONE: Num = Num {
             exact: 1.0,
@@ -1509,7 +1790,7 @@ impl<'d> Attributes<'_, 'd> {
         };
         let file = &self.doc.store;
         let place = Some(self.page.holder);
-        let resolved = self.resolve_raw(&self.page.user_unit, true)?;
+        let resolved = self.resolve_raw(&self.page.user_unit, Single::Own("UserUnit"))?;
         let kind = match &resolved {
             Resolved::Loop(at) => {
                 self.reader.warn(warning(
@@ -1597,6 +1878,26 @@ impl<'d> Attributes<'_, 'd> {
             let Some(record) = doc.tree.records.get(*record) else {
                 continue;
             };
+            // D6 of S1-159 (measure `s1159_kinds`, `di_res_anc`): the page's own entry that is a
+            // direct integer, under the gs reading, is no resources and the ancestors' are not
+            // inherited, as gs draws it; the stop variant refuses.
+            if std::ptr::eq(record, self.page)
+                && self.reader.gs_reading
+                && let Some(Raw::Value(Object::Int(_))) = record.attrs.get(RESOURCES)
+            {
+                let place = Some(record.holder);
+                let text = "/Resources is a direct integer";
+                if self.reader.gs_stop {
+                    return Err(malformed(file, place, format!("{text}{STOP}")));
+                }
+                self.reader.warn(warning(
+                    file,
+                    GS_REPAIR,
+                    place,
+                    format!("{text}: read as no resources, as gs does"),
+                ));
+                return Ok(Resources::empty(doc));
+            }
             // The page's own entry by reference under the gs reading (S1-131 D3, D5 (c)).
             if std::ptr::eq(record, self.page)
                 && self.reader.gs_reading
@@ -1628,7 +1929,7 @@ impl<'d> Attributes<'_, 'd> {
                     }
                 }
             }
-            let resolved = self.resolve(record, RESOURCES, false)?;
+            let resolved = self.resolve(record, RESOURCES, Single::No)?;
             let resolved = match resolved {
                 Resolved::Null => {
                     null = true;

@@ -264,13 +264,13 @@ impl Job<'_> {
                 rows.width, page.next
             )));
         }
+        let need = w * rows.height as usize;
         let mut samples = Vec::with_capacity(rows.planes.len());
         for plane in &rows.planes {
             match &plane.samples {
-                Samples::U8(values) if values.len() >= w * rows.height as usize => {
-                    samples.push(values.as_slice());
-                }
-                _ => return Err(internal("1-bit output takes 8-bit plates".into())),
+                Samples::U8(values) if values.len() >= need => samples.push(&plane.samples),
+                Samples::U16(values) if values.len() >= need => samples.push(&plane.samples),
+                _ => return Err(internal("1-bit output takes 8- or 16-bit plates".into())),
             }
         }
         let out_bytes = row_bytes(page.width);
@@ -292,13 +292,26 @@ impl Job<'_> {
                     for r in 0..rows.height {
                         let y = y0 + r;
                         let at = y as usize * out_bytes;
-                        let (Some(line), Some(out)) = (
-                            values.get(r as usize * w..(r as usize + 1) * w),
-                            plane.get_mut(at..at + out_bytes),
-                        ) else {
+                        let span = r as usize * w..(r as usize + 1) * w;
+                        let Some(out) = plane.get_mut(at..at + out_bytes) else {
                             continue;
                         };
-                        screen.row(y, line, out);
+                        // S1-154 P1 D2: 16-bit rows are the screen input of the plate (the
+                        // render maps each paint; under a device link the link maps them,
+                        // S1-166 P2 D4); 8-bit rows (a page composed for gs) are screened by
+                        // their samples.
+                        match values {
+                            Samples::U16(v) => {
+                                if let Some(line) = v.get(span) {
+                                    screen.row16(y, line, out);
+                                }
+                            }
+                            Samples::U8(v) => {
+                                if let Some(line) = v.get(span) {
+                                    screen.row(y, line, out);
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -319,11 +332,20 @@ impl Job<'_> {
                         equivalents.len()
                     )));
                 }
+                let mut eight = Vec::with_capacity(samples.len());
+                for values in &samples {
+                    match values {
+                        Samples::U8(v) => eight.push(v.as_slice()),
+                        Samples::U16(_) => {
+                            return Err(internal("the 1-bit composite takes 8-bit plates".into()));
+                        }
+                    }
+                }
                 for r in 0..rows.height as usize {
                     if *y >= page.height {
                         break;
                     }
-                    let lines: Vec<(&[u8], Equivalent)> = samples
+                    let lines: Vec<(&[u8], Equivalent)> = eight
                         .iter()
                         .zip(equivalents.iter())
                         .filter_map(|(values, e)| Some((values.get(r * w..(r + 1) * w)?, (*e)?)))

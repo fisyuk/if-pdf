@@ -764,10 +764,35 @@ fn extgstate_stops_at_bad_key_in_gs_order() {
         paint("/CA /x /BM /Multiply /ca 0.5"),
         (0.3, 1.0, "Multiply".into(), 1.0, true)
     );
-    // Outside [0, 1] is a clamp with a remark, the parse goes on.
+    // Outside [0, 1] is a clamp with a note, the parse goes on; the notes are drawn, not refusing
+    // (brief S1-172, D4).
     assert_eq!(
         paint("/ca 1.5 /CA -1"),
         (1.0, 0.0, "Screen".into(), 1.0, true)
+    );
+    let (outcome, _) = glass(
+        &Page::new(
+            b"/E gs 0 0 0 1 k 0 0 50 50 re f",
+            b"<</ExtGState <</E <</ca 1.5 /CA -1>>>>>>",
+        )
+        .bytes(),
+    );
+    let mut texts: Vec<&str> = outcome.repairs.iter().map(|w| w.text.as_str()).collect();
+    texts.sort_unstable();
+    assert_eq!(
+        texts,
+        [
+            "gs: /CA -1 outside [0, 1]: clamped, as gs does",
+            "gs: /ca 1.5 outside [0, 1]: clamped, as gs does"
+        ]
+    );
+    assert!(
+        outcome
+            .repairs
+            .iter()
+            .all(|warning| outcome.drawn.contains(&warning.text)),
+        "{:?}",
+        outcome.drawn
     );
     // Without errors everything acts.
     assert_eq!(
@@ -1213,7 +1238,8 @@ fn none_prefix_names_are_inks() {
 /// Transfer (brief S1-15, R10 item 10, measurement P1; the coordinator's answer 1): the effective
 /// `/TR2`, and without it `/TR`, with a function is the feature `transfer` (`R5+`); `/Identity`,
 /// `/TR2 /Default` are not; `/TR2` overrides `/TR` (`research/22` §16.1); after a wrong `/OPM` the
-/// transfer is not read (§16.1); `/TR /Default` is a gs complaint, not a feature.
+/// transfer is not read (§16.1); `/TR /Default` is a gs complaint, not a feature, drawn as without
+/// the key (brief S1-172, D5: a refusing repair only under the stop reading).
 #[test]
 fn transfer_feature() {
     let f = "<</FunctionType 2 /Domain [0 1] /C0 [0] /C1 [1] /N 2>>";
@@ -1226,7 +1252,7 @@ fn transfer_feature() {
         (format!("<</TR {f} /TR2 /Default>>"), false, false),
         ("<</TR /Identity>>".to_string(), false, false),
         ("<</TR2 /Default>>".to_string(), false, false),
-        ("<</TR /Default>>".to_string(), false, true),
+        ("<</TR /Default>>".to_string(), false, false),
         (format!("<</OPM 2 /TR {f}>>"), false, true),
         // Intermediate diff review of S1-15, item 4: an array without a function is not a transfer;
         // a stop at `/LC` before `/TR`.
@@ -1250,7 +1276,11 @@ fn transfer_feature() {
             transfer,
             "{dict}"
         );
-        assert_eq!(!outcome.repairs.is_empty(), repaired, "{dict}");
+        let refusing = outcome
+            .repairs
+            .iter()
+            .any(|warning| !outcome.drawn.contains(&warning.text));
+        assert_eq!(refusing, repaired, "{dict}");
     }
     assert_eq!(Feature::Transfer.task(), "R5+");
 }
@@ -1372,7 +1402,13 @@ fn gs_reading_is_off_by_default() {
         "{:?}",
         outcome.repairs
     );
-    assert!(outcome.drawn.is_empty(), "{:?}", outcome.drawn);
+    // `re` is left short of operands by the unknown exponent words: the drawn skip of S1-153 D4
+    // is the only drawn note (a K5 or K6 shape read as gs would add none of its own here, but it
+    // would feed `re` its operands and drop this note).
+    assert_eq!(
+        outcome.drawn,
+        vec!["too few operands for re: operator skipped".to_string()]
+    );
     let form = Page::new(
         b"/X1 Do 1 0 0 0 k 60 60 30 30 re f",
         b"<< /XObject << /X1 5 0 R >> >>",

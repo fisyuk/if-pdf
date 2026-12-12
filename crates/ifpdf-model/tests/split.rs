@@ -11,11 +11,16 @@ use ifpdf_model::{
 /// and 12 under the root 2 (`/Kids [11 0 R 12 0 R] /Count 2`): the root keys `root`, the node keys
 /// `n11` and `n12`, the page keys `page`; 5 and 6 are forms, 7 a `/Square` annotation.
 fn rp(root: &str, n11: &str, n12: &str, page: &str) -> Vec<u8> {
+    rp_in("", root, n11, n12, page)
+}
+
+/// [`rp`] with the catalog keys `catalog`.
+fn rp_in(catalog: &str, root: &str, n11: &str, n12: &str, page: &str) -> Vec<u8> {
     let node =
         |keys: &str| format!("<< /Type /Pages /Parent 2 0 R /Kids [3 0 R] /Count 1 {keys} >>");
     let form = "/Type /XObject /Subtype /Form /BBox [0 0 100 100]";
     let list = vec![
-        (1, "<< /Type /Catalog /Pages 2 0 R >>".to_owned()),
+        (1, format!("<< /Type /Catalog /Pages 2 0 R {catalog} >>")),
         (
             2,
             format!("<< /Type /Pages /Kids [11 0 R 12 0 R] /Count 2 {root} >>"),
@@ -37,6 +42,11 @@ fn rp(root: &str, n11: &str, n12: &str, page: &str) -> Vec<u8> {
 /// S1-119 `rn_media` (`node_twice` of `missing_keys.rs`): node 13 with page 3 stands under the
 /// nodes 11 and 12; the root gives `/MediaBox [0 0 100 60]`, node 12 `/MediaBox [0 0 60 100]`.
 fn rn_media() -> Vec<u8> {
+    rn("/MediaBox [0 0 60 100]")
+}
+
+/// [`rn_media`] with the node 12 keys `n12`.
+fn rn(n12: &str) -> Vec<u8> {
     let list = vec![
         (1, "<< /Type /Catalog /Pages 2 0 R >>".to_owned()),
         (
@@ -54,8 +64,7 @@ fn rn_media() -> Vec<u8> {
         ),
         (
             12,
-            "<< /Type /Pages /Parent 2 0 R /Kids [13 0 R] /Count 1 /MediaBox [0 0 60 100] >>"
-                .to_owned(),
+            format!("<< /Type /Pages /Parent 2 0 R /Kids [13 0 R] /Count 1 {n12} >>"),
         ),
         (
             13,
@@ -331,4 +340,64 @@ fn transfer_of_an_unsplit_occurrence_refuses() {
         "{}",
         refusal.message
     );
+}
+
+/// S1-143 T3 (D3): `remove_pages` removes an occurrence of a page object that stands twice with
+/// equal values (`rp_rot_same`) from its own slot, keeps the object while an occurrence stays and
+/// points its `/Parent` at a node that holds it; the first kind unsplit and an occurrence under a
+/// repeated node keep the refusal.
+#[test]
+fn an_occurrence_of_an_equal_repeat_is_removed() {
+    let same = |catalog: &str| {
+        rp_in(
+            catalog,
+            "/MediaBox [0 0 100 60]",
+            "/Rotate 90",
+            "/Rotate 90",
+            "/Parent 11 0 R /Resources << >>",
+        )
+    };
+    let refers = |id: u32| Some(ObjId::new(id, 0));
+    let kids = |doc: &Document| match dict(doc, ObjId::new(2, 0)).get(b"Kids") {
+        Some(Object::Array(items)) => items.iter().map(Object::as_ref_id).collect::<Vec<_>>(),
+        other => panic!("root /Kids: {other:?}"),
+    };
+    let count = |doc: &Document| dict(doc, ObjId::new(2, 0)).get(b"Count").cloned();
+    let parent = |doc: &Document| dict(doc, ObjId::new(3, 0)).get(b"Parent").cloned();
+    // Page 1 leaves node 11: the object stays under node 12, its `/Parent` follows.
+    let mut doc = open(same("/OpenAction [3 0 R /Fit]"));
+    let removed = doc.remove_pages(&[1]).expect("an equal repeat");
+    let codes: Vec<_> = removed.warnings.iter().map(|w| w.code).collect();
+    assert!(!codes.contains(&"edit.page_referenced"), "{codes:?}");
+    let doc = open(saved(&doc));
+    assert_eq!(doc.page_count(), 1);
+    assert_eq!(doc.page(1).expect("a page").expect("reads").rotate(), 90);
+    assert_eq!(parent(&doc), Some(Object::Ref(ObjId::new(12, 0))));
+    assert_eq!(kids(&doc), [refers(12)]);
+    assert_eq!(count(&doc), Some(Object::Int(1)));
+    // Page 2 leaves node 12: `/Parent` 11 still holds an occurrence.
+    let mut doc = open(same(""));
+    doc.remove_pages(&[2]).expect("an equal repeat");
+    let doc = open(saved(&doc));
+    assert_eq!(parent(&doc), Some(Object::Ref(ObjId::new(11, 0))));
+    assert_eq!(kids(&doc), [refers(11)]);
+    assert_eq!(count(&doc), Some(Object::Int(1)));
+    // `rp_rot_p11`: values differ on the paths, unsplit; `rn_same`: node 13 stands twice.
+    let differing = rp(
+        "/MediaBox [0 0 100 60]",
+        "",
+        "/Rotate 90",
+        "/Parent 11 0 R /Resources << >>",
+    );
+    for (name, bytes) in [("rp_rot_p11", differing), ("rn_same", rn(""))] {
+        let refusal = open(bytes).remove_pages(&[1]).expect_err(name);
+        assert_eq!(refusal.kind, ErrorKind::Unsupported, "{name}");
+        assert!(
+            refusal
+                .message
+                .contains("stands in the tree more than once"),
+            "{name}: {}",
+            refusal.message
+        );
+    }
 }

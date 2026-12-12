@@ -632,7 +632,7 @@ fn draw(
             return Ok(());
         };
         // A short table — a gs complaint of the colour conversion (a refusal; a 'draft' — zeros).
-        let Some(table) = conv.indexed_table(base, *hival, lookup)? else {
+        let Some(table) = conv.indexed_table(base, *hival, lookup, false)? else {
             return Ok(());
         };
         palette = Some(mesh::Palette {
@@ -737,7 +737,7 @@ fn draw(
     };
     // The mask of drawn plates (OPM 0, §10.3; the flag `op`).
     let first = vec![0f32; n];
-    let painted = conv.image(&space, &first, intent, t.overprint, 0, &mut dev.ink)?;
+    let painted = conv.image(&space, &first, intent, t.overprint, 0, false, &mut dev.ink)?;
     match painted {
         Painted::Ink => {}
         Painted::Unready => {
@@ -750,25 +750,18 @@ fn draw(
     let shade = conv.shade_space(&space)?;
     let in_mask = matches!(conv.target(), ifpdf_color::Target::MaskGray);
     let limits = limits(doc, &space, n, shade.lab_profile())?;
-    // Not ready (diff review of S1-28, items 1–3): Lab with a `/Range` not of 4 numbers (the input
-    // is broken, ISO 32000-1 §8.6.5.4; gs complains and does not draw the shading); ICCBased not on
-    // Lab with a `/Range` beyond [0, 1] in a soft mask (ours ≠ the gs of the twin,
-    // `measurements.md` §14); for an Indexed mesh — an ICCBased base on Lab (as for a solid fill of
-    // S1-15) and an ICCBased base with a `/Range` that does not cover [0, 1] (the record b/255 is
-    // not clamped in gs, and the S1-15 vertex conversion clamps it into `/Range`). A 'draft' — the
-    // default `/Range`, the record — by the base domain, with `render.shade_approx`.
+    // Not ready (diff review of S1-28, items 1, 3; a Lab with a `/Range` not of 4 numbers does not
+    // parse, brief S1-172, D6): ICCBased not on Lab with a `/Range` beyond [0, 1] in a soft mask
+    // (ours ≠ the gs of the twin, `measurements.md` §14); for an Indexed mesh — an ICCBased base on
+    // Lab (as for a solid fill of S1-15). A 'draft' — the record by the base domain, with
+    // `render.shade_approx`.
     let icc = matches!(*space, ColorSpace::IccBased { .. }) && !shade.lab_profile();
     let icc_range = icc && limits.standard.iter().any(|&r| r != (0.0, 1.0));
     let icc_wide = icc && limits.standard.iter().any(|&(lo, hi)| lo < 0.0 || hi > 1.0);
-    let icc_narrow = icc && limits.standard.iter().any(|&(lo, hi)| lo > 0.0 || hi < 1.0);
-    let unready = if lab_range_broken(doc, &space)? {
-        Some(LAB_BROKEN_RANGE)
-    } else if icc_wide && in_mask {
+    let unready = if icc_wide && in_mask {
         Some(ICC_WIDE_MASK)
     } else if palette.is_some() && shade.lab_profile() {
         Some(INDEXED_LAB_PROFILE)
-    } else if palette.is_some() && icc_narrow {
-        Some(INDEXED_ICC_NARROW)
     } else {
         None
     };
@@ -786,8 +779,9 @@ fn draw(
     // Indexed for meshes (diff review of S1-28, item 1; `docs/tasks/S1-28/measurements.md` §14): gs
     // takes a table byte as the value of a base component, b/255, for any base. Lab — by the
     // standard (ISO 32000-1 §8.6.6.3: the byte — into the `/Range` of the base), `pdf.by_standard`;
-    // ICCBased not on Lab with a `/Range` wider than [0, 1] (the input is broken, §8.6.5.5) — as gs
-    // and as the solid fill of S1-15: the record b/255, `pdf.content`.
+    // ICCBased not on Lab with a `/Range` other than [0, 1] (the input is broken, §8.6.5.5) — as gs
+    // and as the solid fill of S1-15: the record b/255, not clamped into `/Range` (brief S1-172,
+    // D7; measure `s1172_more` `ixm_narrow`), `pdf.content`.
     if let Some(p) = palette.as_mut()
         && unready.is_none()
     {
@@ -807,6 +801,18 @@ fn draw(
             b.first().copied().unwrap_or(0.0),
             &limits.standard,
         )),
+        // The converter takes a shading value inside [0, 1] as it is (brief S1-172, D7), so an
+        // ICCBased `Background` is clamped into `/Range` here, as before.
+        (Some(b), None) if icc => Some(
+            b.iter()
+                .enumerate()
+                .map(|(k, &x)| match limits.standard.get(k) {
+                    Some(&(lo, _)) if x < lo => lo,
+                    Some(&(_, hi)) if x > hi => hi,
+                    _ => x,
+                })
+                .collect(),
+        ),
         (b, _) => b,
     };
     // The R11 branch (b): the 'lattice' by kinds (brief S1-28 R2).
@@ -859,6 +865,12 @@ fn draw(
             }
         }
     }
+    // S1-136 P1 D1, S1-154 P1 D1: the screen input (a gray device or the `tiffsep1` plates)
+    // keeps the 8-bit full level.
+    let full = match dev.target.bits() {
+        crate::Bits::Sixteen if !dev.screen_input() => 65535.0,
+        _ => 255.0,
+    };
     let Some(conv) = dev.converter.as_mut() else {
         return close(dev, composed, Ok(()));
     };
@@ -877,13 +889,7 @@ fn draw(
         intent,
         planes,
         mono_shift,
-        // S1-136 P1 D1: the screen input of a gray device keeps the 8-bit full level.
-        match dev.target.bits() {
-            crate::Bits::Sixteen if !dev.compose.as_ref().is_some_and(|c| c.screen_input()) => {
-                65535.0
-            }
-            _ => 255.0,
-        },
+        full,
     );
     let left = dev.limits.pixels.saturating_sub(dev.spent.pixels);
     let (smooth, compose) = if composed {
@@ -1029,19 +1035,12 @@ fn close(dev: &mut Device<'_>, composed: bool, result: Result<(), Error>) -> Res
     result
 }
 
-/// A refusal kind: Lab with a `/Range` not of 4 numbers (diff review of S1-28, item 2).
-const LAB_BROKEN_RANGE: &str = "Lab with a broken /Range";
-
 /// A refusal kind: ICCBased not on Lab with a `/Range` beyond [0, 1] in a soft mask (diff review of
 /// S1-28, item 3; `docs/tasks/S1-28/measurements.md` §14).
 const ICC_WIDE_MASK: &str = "ICC with a Range outside [0, 1] in a soft mask";
 
 /// A refusal kind: Indexed with an ICCBased base on Lab for a mesh (diff review of S1-28, item 1).
 const INDEXED_LAB_PROFILE: &str = "Indexed with an ICCBased Lab base";
-
-/// A refusal kind: Indexed with an ICCBased base whose `/Range` does not cover [0, 1], for a mesh
-/// (diff review of S1-28, item 1).
-const INDEXED_ICC_NARROW: &str = "Indexed with an ICCBased base: /Range is narrower than [0, 1]";
 
 /// The `pdf.by_standard` text: Indexed with a Lab base for a mesh (diff review of S1-28, item 1).
 const INDEXED_LAB: &str = "by the standard (ISO 32000-1 §8.6.6.3), gs differs: Indexed with a Lab base for a mesh: the table byte goes into the /Range of the base; gs takes b/255 as the value of the Lab component";
@@ -1142,8 +1141,8 @@ fn ranges(doc: &Document, space: &ColorSpace, n: usize) -> Result<Vec<(f32, f32)
     match space {
         ColorSpace::Lab(src) => {
             // One reading with the solid fill of S1-15 (diff review of S1-28, item 2): exactly 4
-            // numbers — `/Range`, otherwise the default [−100, 100] (a broken one — a refusal,
-            // [`lab_range_broken`]).
+            // numbers — `/Range`, otherwise the default [−100, 100] (a broken one does not parse,
+            // brief S1-172, D6).
             let r = match from(src, b"Range")? {
                 Some(r) if r.len() == 4 => r,
                 _ => vec![-100.0, 100.0, -100.0, 100.0],
@@ -1171,27 +1170,6 @@ fn ranges(doc: &Document, space: &ColorSpace, n: usize) -> Result<Vec<(f32, f32)
         _ => {}
     }
     Ok(out)
-}
-
-/// Lab with a `/Range` not of 4 numbers (ISO 32000-1 §8.6.5.4: an array of four numbers) — broken
-/// input; gs complains and does not draw the shading (measurement
-/// `docs/tasks/S1-28/measurements.md` §14).
-fn lab_range_broken(doc: &Document, space: &ColorSpace) -> Result<bool, Error> {
-    let ColorSpace::Lab(Src::Value(value)) = space else {
-        return Ok(false);
-    };
-    let dict = match value.object() {
-        Some(Object::Array(_)) => resolve(doc, value.item(1))?,
-        _ => Some(value.clone()),
-    };
-    let Some(dict) = dict else {
-        return Ok(false);
-    };
-    Ok(match numbers(doc, &dict, b"Range")? {
-        None => false,
-        Some(Ok(list)) => list.len() != 4,
-        Some(Err(())) => true,
-    })
 }
 
 /// Dereferencing a value (a reference chain no longer than 32).

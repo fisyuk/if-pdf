@@ -1,6 +1,10 @@
 //! A hostile input at `open` (diff review of S1-10): time and memory do not grow as the product of
 //! the sizes of the parts of the file (principle 7).
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+#[allow(unsafe_code)]
+#[path = "../../../tests/cpu_time/mod.rs"]
+mod cpu_time;
 
 use super::*;
 
@@ -49,9 +53,16 @@ fn shared_length(packed: bool) -> Vec<u8> {
 fn indirect_length_shared_by_many_streams_is_parsed_once() {
     for packed in [false, true] {
         let pdf = shared_length(packed);
-        let started = Instant::now();
-        let file = open(&pdf).unwrap();
-        let elapsed = started.elapsed();
+        // The time is the least of `cpu_time::ROUNDS` thread-CPU samples (brief S1-152): one
+        // wall-clock sample also measures the load of the machine. The work runs on the calling
+        // thread.
+        let mut last = None;
+        let [elapsed] = cpu_time::least(cpu_time::ROUNDS, |_| {
+            let (spent, file) = cpu_time::spent(|| open(&pdf).unwrap());
+            last = Some(file);
+            spent
+        });
+        let file = last.expect("cpu_time::least takes at least one sample");
         assert!(
             elapsed < Duration::from_secs(1),
             "compressed target {packed}: {elapsed:?}"

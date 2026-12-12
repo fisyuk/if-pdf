@@ -191,6 +191,13 @@ fn a_kids_item_by_a_chain_is_the_page_at_its_end() {
         vec![[0.0, 0.0, 100.0, 60.0], [0.0, 0.0, 50.0, 100.0]]
     );
     assert_eq!(doc.page(2).unwrap().unwrap().holder(), id(11));
+    // S1-143 T4 (D4): the stop variant reads it by the standard too (§7.3.10); gs follows no
+    // such item and exits 1 under `-dPDFSTOPONERROR` (`s1130_pw125`, `gsstop`, `pwstop`).
+    let doc = open_stop(kid_chain()).unwrap();
+    assert_eq!(
+        boxes(&doc),
+        vec![[0.0, 0.0, 100.0, 60.0], [0.0, 0.0, 50.0, 100.0]]
+    );
 }
 
 /// D1: the root's `/Kids` and the catalog `/Pages` by chains.
@@ -412,7 +419,8 @@ fn the_stop_variant_refuses_chains_gs_stops_on() {
 }
 
 /// D4: a loop refuses in the default reading, named by the object the walk meets again, also when
-/// an earlier read walked the cycle from another object.
+/// an earlier read walked the cycle from another object. An item of the root's `/Kids` that loops
+/// is skipped in every reading since S1-157 D1 (a), its note naming that object.
 #[test]
 fn a_loop_refuses_naming_the_object_met_again() {
     let names = |error: Error, at: &str| {
@@ -433,9 +441,11 @@ fn a_loop_refuses_naming_the_object_met_again() {
         LOOP[0],
         LOOP[1],
     ];
-    names(
-        open(two(TALL, "<< >>", "4 0 R", &kids)).unwrap_err(),
-        "20 0",
+    let doc = open(two(TALL, "<< >>", "4 0 R", &kids)).unwrap();
+    let notes = codes(doc.warnings(), "pdf.gs_repair");
+    assert!(
+        notes.len() == 1 && notes[0].contains("loops at object 20 0"),
+        "{notes:?}"
     );
 }
 
@@ -546,4 +556,105 @@ fn an_unusable_root_kids_item_is_skipped() {
     );
     bodies.remove(&13);
     assert!(open_gs(with_member(bodies, "12 0 R")).is_err());
+}
+
+/// S1-159 T5 (D2, D6, D8): under the gs reading a `/Contents` stream under a filter the engine
+/// cannot read is no part, alone or as an array item, and an abbreviation stays read; a direct
+/// integer `/Contents` is no content and a direct integer `/Resources` is no resources, not
+/// inherited. A `/Contents` stream whose external file gives no data is no part under the gs
+/// reading and stays listed without it (the interpreter skips it then: `ifpdf-content`
+/// `gs_stop.rs`, coordinator ruling 4 (1)). Without the gs reading the others refuse as before; the
+/// stop variant refuses each.
+#[test]
+fn contents_skipped_and_direct_integers_as_gs() {
+    let folder = std::env::temp_dir().join(format!(
+        "contents_skipped_and_direct_integers_as_gs-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&folder).unwrap();
+    let _cleanup = Cleanup(folder.clone());
+    let xxx = stream("/Filter /XXXDecode", "junk");
+    let fl = stream("/Filter /Fl", "junk");
+    let missing = stream("/F (missing.bin)", "junk");
+    let more = [
+        (30, xxx.as_str()),
+        (31, fl.as_str()),
+        (32, missing.as_str()),
+    ];
+    let page = |res: &str, contents: &str| two(BOX, res, contents, &more);
+    let with_folder = |opened: Result<Document, Error>| {
+        opened.map(|mut doc| {
+            doc.set_external_files(ifpdf_model::ExternalFiles::InFolder(folder.clone()));
+            doc
+        })
+    };
+    let read = |opened: Result<Document, Error>| streams(&with_folder(opened)?, 2);
+    // D2: alone and as an array item; the abbreviation `/Fl` is read.
+    for (contents, kept) in [
+        ("30 0 R", vec![]),
+        ("[4 0 R 30 0 R 6 0 R]", vec![Some(id(4)), Some(id(6))]),
+    ] {
+        let (got, warnings) = read(open_gs(page("<< >>", contents))).unwrap();
+        assert_eq!(got, kept, "{contents}");
+        let notes = codes(&warnings, "pdf.gs_repair");
+        assert!(
+            notes.len() == 1
+                && notes[0] == "/Contents: stream with the filter /XXXDecode skipped, as gs does",
+            "{notes:?}"
+        );
+        assert_eq!(
+            read(open(page("<< >>", contents))).unwrap().0.len(),
+            kept.len() + 1
+        );
+        assert!(stopped(
+            &read(open_stop(page("<< >>", contents))).unwrap_err()
+        ));
+    }
+    let (got, _) = read(open_gs(page("<< >>", "31 0 R"))).unwrap();
+    assert_eq!(got, vec![Some(id(31))]);
+    // D6: a direct integer `/Contents`.
+    let (got, warnings) = read(open_gs(page("<< >>", "5"))).unwrap();
+    assert!(got.is_empty() && codes(&warnings, "pdf.gs_repair").len() == 1);
+    assert!(read(open(page("<< >>", "5"))).is_err());
+    assert!(stopped(&read(open_stop(page("<< >>", "5"))).unwrap_err()));
+    // D6: a direct integer `/Resources` under a parent with `/Resources`.
+    let root = format!("<< /Type /Pages /Kids [10 0 R 11 0 R] /Count 2 /Resources {X0} >>");
+    let integer = two(BOX, "7", "6 0 R", &[(2, &root)]);
+    let doc = open_gs(integer.clone()).unwrap();
+    let got = doc.page(2).unwrap().unwrap();
+    let found = got.resources().lookup(Category::XObject, b"X0").unwrap();
+    assert!(found.value.is_none());
+    let notes = codes(got.warnings(), "pdf.gs_repair");
+    assert!(
+        notes.len() == 1 && notes[0].ends_with("read as no resources, as gs does"),
+        "{notes:?}"
+    );
+    assert!(open(integer.clone()).unwrap().page(2).unwrap().is_err());
+    let stop = open_stop(integer).unwrap();
+    assert!(stopped(&stop.page(2).unwrap().unwrap_err()));
+    // D8: an external file that gives no data: no part under the gs reading, listed without it.
+    let (got, warnings) = read(open_gs(page("<< >>", "32 0 R"))).unwrap();
+    assert!(got.is_empty());
+    assert_eq!(
+        codes(&warnings, "pdf.external_file").len(),
+        1,
+        "{warnings:?}"
+    );
+    let (got, warnings) = read(open(page("<< >>", "32 0 R"))).unwrap();
+    assert_eq!(got, vec![Some(id(32))]);
+    assert!(codes(&warnings, "pdf.external_file").is_empty());
+    assert!(stopped(
+        &read(open_stop(page("<< >>", "32 0 R"))).unwrap_err()
+    ));
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+/// Removes a test's temporary folder when the test ends, also when an assertion fails first
+/// (a rollback run of the S1-159 tests fails them on purpose).
+struct Cleanup(std::path::PathBuf);
+
+impl Drop for Cleanup {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }

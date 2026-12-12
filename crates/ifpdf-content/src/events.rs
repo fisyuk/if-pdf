@@ -93,6 +93,16 @@ pub trait Sink {
         None
     }
 
+    /// FontMatrix·(1, 0) of the Type 1 substitute program of a non-embedded simple font whose
+    /// widths come from the program (a, b as `f32`; brief S1-168, D8): with (0.001, 0), gs
+    /// advances such a glyph by trunc(256·W·C), C = f32(FontMatrix × M), W the program width in
+    /// font units (`research/37` §2.1). `None`: another program kind, an embedded program, or
+    /// unknown; the width then goes as f32(W/1000) through M.
+    fn substitute_type1(&mut self, font: &Arc<Font>) -> Option<[f32; 2]> {
+        let _ = font;
+        None
+    }
+
     /// The matrix M = FD × CIDFont (the linear part xx, xy, yx, yy as `f32`) of the glyph of the
     /// code `code` of a Type0 with a CIDFontType0 (CFF) program: gs carries the `/W` width back
     /// through M⁻¹ and forward by the symbol matrix M × S (`research/25` §25.1). `None`:

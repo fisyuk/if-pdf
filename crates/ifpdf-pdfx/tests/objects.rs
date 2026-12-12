@@ -7,6 +7,8 @@ use ifpdf_conform::{Cause, Level, Limits, Report, Status, Verdict};
 use ifpdf_pdfx::{RULES, X1_2001, X1a2001, X4, X4p, old_variant};
 
 mod common;
+#[path = "../../ifpdf-cos/tests/cpu_time/mod.rs"]
+mod cpu_time;
 use common::{
     Base, PAINTED, VeraCase, paint, painted, pattern2, report_bytes, stream, swap, trapped,
     verapdf_agrees, widget_gs,
@@ -506,16 +508,23 @@ fn far_number() {
     // 5b. Number 10⁸ in its own xref subsection: the full check takes < 1 s, since the numbers are
     // enumerated by index keys in both the walk of P3a (rollback 13) and the rule `meta.unfiltered`
     // of P1b. A stream `/Type /Metadata` with `LZWDecode` is unreachable: the findings of both
-    // rules are on it.
+    // rules are on it. The time is the least of `cpu_time::ROUNDS` thread-CPU samples (brief
+    // S1-106): one wall-clock sample reached 1.22 s on the Windows CI machine `windows2`, where
+    // the whole test binary took 20 s instead of 0.1 s (bundle top 8d695d2b18af, 2026-12-11);
+    // about 0.02 s at idle. The check runs on the calling thread.
     let mut far = page();
     far.far = Some((
         100_000_000,
         stream("/Type /Metadata /Subtype /XML /Filter /LZWDecode", "a"),
     ));
-    let start = std::time::Instant::now();
-    let report = far.report(Some(&X4));
-    let elapsed = start.elapsed();
+    let mut last = None;
+    let [elapsed] = cpu_time::least(cpu_time::ROUNDS, |_| {
+        let (spent, report) = cpu_time::spent(|| far.report(Some(&X4)));
+        last = Some(report);
+        spent
+    });
     assert!(elapsed.as_secs_f64() < 1.0, "{elapsed:?}");
+    let report = last.expect("cpu_time::least takes at least one sample");
     let on_far: BTreeSet<&str> = report
         .findings
         .iter()
@@ -755,11 +764,18 @@ fn shared_indirect() {
     names.extra.push(format!("[{}]", "(a) (x) ".repeat(k)));
     cases.push(("names", names, "pdfx.external.filespec_ef", k));
     for (name, base, rule, expected) in cases {
-        let start = std::time::Instant::now();
-        let report = base.report(Some(&X4));
-        let elapsed = start.elapsed();
+        // The time is the least of `cpu_time::ROUNDS` thread-CPU samples (brief S1-152): one
+        // wall-clock sample also measures the load of the machine. The check runs on the
+        // calling thread.
+        let mut last = None;
+        let [elapsed] = cpu_time::least(cpu_time::ROUNDS, |_| {
+            let (spent, report) = cpu_time::spent(|| base.report(Some(&X4)));
+            last = Some(report);
+            spent
+        });
         eprintln!("{name}: {elapsed:?}");
         assert!(elapsed.as_secs_f64() < 1.0, "{name}: {elapsed:?}");
+        let report = last.expect("cpu_time::least takes at least one sample");
         assert_eq!(count(&report, rule), expected, "{name}");
     }
 }
@@ -887,4 +903,266 @@ fn deterministic_report_p5() {
     for _ in 0..8 {
         assert_eq!(json(), first);
     }
+}
+
+/// Reference chains to the annotations of a page (S1-142 P1, T2): a chained `/Annots` or item
+/// leads to the object at the chain's end (ISO 32000-2 §7.3.10), so the TrapNet there is placed
+/// and its appearance prints (the setting of `exemption` v).
+#[test]
+fn annots_reference_chains() {
+    let mut t = trapped();
+    t.ap.push_str(" /Resources << /XObject << /X 10 0 R >> >>");
+    t.extra = vec![stream(IMAGE, "abcd")];
+    // 1. The page /Annots read one link deep.
+    let mut m = t.clone();
+    swap(&mut m.page, "/Annots [8 0 R]", "/Annots 11 0 R");
+    m.extra
+        .extend(["12 0 R".to_string(), "[8 0 R]".to_string()]);
+    pair(&m, &X4, &[FILTER], |m| lzw(m, 0));
+    // 2. An /Annots item read one link deep.
+    let mut m = t.clone();
+    swap(&mut m.page, "/Annots [8 0 R]", "/Annots [11 0 R]");
+    m.extra.push("8 0 R".to_string());
+    pair(&m, &X4, &[FILTER], |m| lzw(m, 0));
+    // 3. A direct TrapNet in a chained /Annots: the list at the chain's end is its holder.
+    let mut m = t.clone();
+    swap(&mut m.page, "/Annots [8 0 R]", "/Annots 11 0 R");
+    m.extra
+        .extend(["12 0 R".to_string(), format!("[<< {} >>]", t.trapnet)]);
+    pair(&m, &X4, &[FILTER], |m| lzw(m, 0));
+}
+
+/// The findings of `rule`: object number, key and text.
+fn findings_of(report: &Report, rule: &str) -> Vec<(u32, Option<String>, String)> {
+    report
+        .findings
+        .iter()
+        .filter(|f| f.rule == rule)
+        .map(|f| {
+            let object = f.place.object.map_or(0, |id| id.num);
+            (object, f.place.key.clone(), f.text.clone())
+        })
+        .collect()
+}
+
+/// Every walk rule of P3a is `unchecked` `File` with a reason that holds `text` (as
+/// [`unchecked_all`], the panic at the caller's row).
+#[track_caller]
+fn walk_unchecked(report: &Report, text: &str) {
+    for rule in P3A {
+        assert!(
+            report
+                .unchecked
+                .iter()
+                .any(|u| u.rule == rule && u.cause == Cause::File && u.reason.contains(text)),
+            "{rule}: {:#?}",
+            report.unchecked
+        );
+    }
+}
+
+/// A row of `place_value_reference_chains`: `fill` writes a place whose value is object `end`,
+/// given by the reference `fill` gets: `end` itself, or a link added as the last object, whose
+/// value is `end 0 R` (a chain, ISO 32000-2 §7.3.10). Both give the same findings of `rule`, all
+/// at `holder` (`None`: no finding).
+#[track_caller]
+fn past_chain(
+    base: &Base,
+    part: &'static ifpdf_conform::Part,
+    rule: &str,
+    end: u32,
+    holder: Option<u32>,
+    fill: impl Fn(&mut Base, &str),
+) {
+    let mut probe = base.clone();
+    fill(&mut probe, "0 0 R");
+    let link = 10 + probe.extra.len();
+    let report = |reference: String, value: String| {
+        let mut m = base.clone();
+        fill(&mut m, &reference);
+        m.extra.push(value);
+        m.report(Some(part))
+    };
+    let direct = findings_of(&report(format!("{end} 0 R"), "null".into()), rule);
+    let chained = findings_of(&report(format!("{link} 0 R"), format!("{end} 0 R")), rule);
+    assert_eq!(chained, direct, "{rule}");
+    match holder {
+        Some(holder) => assert!(
+            !direct.is_empty() && direct.iter().all(|(object, ..)| *object == holder),
+            "{rule}: {direct:#?}"
+        ),
+        None => assert!(direct.is_empty(), "{rule}: {direct:#?}"),
+    }
+}
+
+/// Place values past reference chains (S1-144 P1, T1): every reference a rule follows after the
+/// walk leads to the object at the chain's end (ISO 32000-2 §7.3.10), the holder of a finding
+/// there; a chain that loops is an object that cannot be read. Rows by the site of D1.
+#[test]
+fn place_value_reference_chains() {
+    let b = page();
+    let ef = "pdfx.external.filespec_ef";
+    let image = |m: &mut Base, add: &str| {
+        swap(
+            &mut m.extra[0],
+            "/BitsPerComponent 8",
+            &format!("/BitsPerComponent 8 {add}"),
+        )
+    };
+    // 1. S1, `Pass::deref`: the `/Names` array of the `/EmbeddedFiles` tree.
+    past_chain(&b, &X4, ef, 14, Some(14), |m, r| {
+        m.catalog
+            .push_str(&format!(" /Names << /EmbeddedFiles << /Names {r} >> >>"));
+        m.extra.push("[(a) (x)]".into());
+    });
+    // 2. S2, `Resolve::spec`: the `/FS` of a FileAttachment.
+    past_chain(&b, &X4, ef, 15, Some(15), |m, r| {
+        m.page.push_str(" /Annots [14 0 R]");
+        m.extra.extend([
+            format!("<< /Type /Annot /Subtype /FileAttachment /Rect [0 0 0 0] /FS {r} >>"),
+            "<< /F (x) >>".into(),
+        ]);
+    });
+    // 3. S3, `Resolve::filter`: an image `/Filter`.
+    past_chain(&b, &X4, FILTER, 14, Some(10), |m, r| {
+        image(m, &format!("/Filter {r}"));
+        m.extra.push("/LZWDecode".into());
+    });
+    // 4. S4, `filter_seen`: an item of a `/Filter` array.
+    past_chain(&b, &X4, FILTER, 14, Some(10), |m, r| {
+        image(m, &format!("/Filter [{r}]"));
+        m.extra.push("/LZWDecode".into());
+    });
+    // 5. S5, `Resolve::alternates`: an image `/Alternates`.
+    past_chain(
+        &b,
+        &X4,
+        "pdfx.image.alternates_default",
+        14,
+        Some(10),
+        |m, r| {
+            image(m, &format!("/Alternates {r}"));
+            m.extra.extend([
+                "[<< /Image 15 0 R /DefaultForPrinting true >>]".into(),
+                stream(IMAGE, "abcd"),
+            ]);
+        },
+    );
+    // 10. S10, the X-4p exemptions: a `/URLs` item of `DestOutputProfileRef` stays exempt.
+    let mut x4p = Base::x4p();
+    x4p.page = b.page.clone();
+    x4p.extra = b.extra.clone();
+    past_chain(&x4p, &X4p, ef, 14, None, |m, r| {
+        swap(
+            &mut m.intent,
+            "/URLs [<< /FS /URL /F (http://example.org/profile.icc) >>]",
+            &format!("/URLs [{r}]"),
+        );
+        m.extra
+            .push("<< /FS /URL /F (http://example.org/profile.icc) >>".into());
+    });
+    // 12. S12, R: the appearance of a widget, also named in `/AcroForm /DR`, stays exempt; a link
+    // is no level of an appearance, at `/AP /N` and inside an indirect `/AP` dictionary.
+    let mut w = widget();
+    swap(
+        &mut w.extra[5],
+        "/BBox [0 0 1 1]",
+        "/BBox [0 0 1 1] /Filter /LZWDecode",
+    );
+    w.catalog
+        .push_str(" /AcroForm << /Fields [14 0 R] /DR << /XObject << /X 15 0 R >> >> >>");
+    past_chain(&w, &X4, FILTER, 15, None, |m, r| {
+        swap(
+            &mut m.extra[4],
+            "/AP << /N 15 0 R >>",
+            &format!("/AP << /N {r} >>"),
+        );
+    });
+    past_chain(&w, &X4, FILTER, 15, None, |m, r| {
+        swap(&mut m.extra[4], "/AP << /N 15 0 R >>", "/AP 17 0 R");
+        m.extra.push(format!("<< /N {r} >>"));
+    });
+    // 13. S13: a chain that loops, from the page's `/XObject`, is an object that cannot be read.
+    let mut looped = b.clone();
+    swap(&mut looped.page, "/Fm0 13 0 R", "/Fm0 13 0 R /L 14 0 R");
+    looped.extra.extend(["15 0 R".into(), "14 0 R".into()]);
+    let report = looped.report(Some(&X4));
+    walk_unchecked(&report, "objects not read: 2 (first: 14 0, 15 0)");
+    walk_unchecked(&report, "a reference chain loops");
+    // 14. S14: a link to an undefined object is null: the report is that of the entry absent.
+    let mut absent = b.clone();
+    absent.extra.push("99 0 R".into());
+    let mut undefined = absent.clone();
+    swap(&mut undefined.page, "/Fm0 13 0 R", "/Fm0 13 0 R /L 14 0 R");
+    let report = undefined.report(Some(&X4));
+    assert!(
+        report.unchecked.iter().all(|u| !P3A.contains(&u.rule)),
+        "{:#?}",
+        report.unchecked
+    );
+    let shown = |report: &Report| format!("{:?}", (&report.findings, &report.unchecked));
+    assert_eq!(shown(&report), shown(&absent.report(Some(&X4))));
+    // 15. S15: a link to an object whose read fails: the text of the direct reference.
+    let mut broken = b.clone();
+    swap(&mut broken.extra[1], "<< ", "<< /Filter /LZWDecode ");
+    broken.extra.extend([
+        BROKEN.to_string(),
+        stream(IMAGE, "abcd").replace("/BitsPerComponent 8", LZW),
+    ]);
+    let walk = |report: &Report| -> Vec<String> {
+        report
+            .unchecked
+            .iter()
+            .filter(|u| P3A.contains(&u.rule))
+            .map(|u| u.reason.clone())
+            .collect()
+    };
+    let run = |key: &str, link: &str| {
+        let mut m = broken.clone();
+        swap(&mut m.page, "/Fm0 13 0 R", &format!("/Fm0 13 0 R /B {key}"));
+        m.extra.push(link.to_string());
+        m.report(Some(&X4))
+    };
+    let chained = run("16 0 R", "14 0 R");
+    assert_eq!(walk(&chained), walk(&run("14 0 R", "null")));
+    walk_unchecked(&chained, "objects not read: 1 (first: 14 0)");
+}
+
+/// T5 (S1-157 P2 D2 (a)): the check of a page tree with a skipped `/Kids` item (the `kids_n_mid`
+/// shape: a `null` between two pages), which the default reading reads, runs the rules on the
+/// pages found and lists the mechanism rule `conform.page_tree` unchecked: the verdict is never a
+/// pass (the base gives no error finding, so `Undetermined`).
+#[test]
+fn check_lists_a_tree_with_null_kids_unchecked() {
+    let mut b = Base::x4();
+    let second = 10 + b.extra.len();
+    b.extra.push(format!("<< {} >>", b.page));
+    b.pages = format!("/Type /Pages /Count 2 /Kids [3 0 R null {second} 0 R]");
+    let report = ifpdf_pdfx::check_bytes(
+        ifpdf_model::Bytes::from(b.bytes()),
+        &ifpdf_conform::Options {
+            part: Some(&X4),
+            limits: Limits::default(),
+        },
+    )
+    .expect("checks");
+    assert_eq!(
+        report.verdict,
+        Verdict::Undetermined,
+        "{:?}",
+        report.findings
+    );
+    let tree: Vec<_> = report
+        .unchecked
+        .iter()
+        .filter(|unchecked| unchecked.rule == ifpdf_conform::PAGE_TREE_RULE)
+        .map(|unchecked| (unchecked.cause, unchecked.reason.as_str()))
+        .collect();
+    assert_eq!(
+        tree,
+        [(
+            Cause::File,
+            "page tree: node 2 0 holds 1 null /Kids items: the rules read the pages found"
+        )]
+    );
 }

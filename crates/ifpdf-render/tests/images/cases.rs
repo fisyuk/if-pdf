@@ -799,7 +799,8 @@ pub fn table9() -> Vec<Case> {
         )
         .pdf(),
     );
-    // A short table — G (gs complaint, S1-15 §4.7); the 'draft' — zeros, as gs.
+    // A short table (gs complaint, S1-15 §4.7): an image XObject in it is drawn as gs draws it,
+    // the table padded with zeros, with the drawn note, since S1-148 D7.
     t.push(
         "X5",
         page(
@@ -808,7 +809,7 @@ pub fn table9() -> Vec<Case> {
             &ix(4, 8, &indexed(3, "00000010 0000005A"), ""),
             &[0, 1, 2, 3],
         ),
-        Expect::Repair,
+        Expect::Match,
     );
     // The index is the sample itself (§8.6.6.3), outside 0…hival — the nearest (§8.9.5.2): 0, 1, 2,
     // 3, 3; gs through `frac` — 0, 0, 2, 2, … Equivalent — 8 bits.
@@ -1271,7 +1272,9 @@ pub fn table9() -> Vec<Case> {
             ),
             &families::zlib(&families::png(&k27, 5, &[0, 1, 5, 0])),
         ),
-        Expect::Repair,
+        // The rows before the tag are drawn as gs draws them since S1-165 D6 (measure
+        // `s1165_main`, `im_png5`).
+        Expect::Match,
     );
     t.push(
         "K30",
@@ -1284,7 +1287,10 @@ pub fn table9() -> Vec<Case> {
             ),
             &families::zlib(&families::png(&k27, 5, &[1, 2, 3, 4])),
         ),
-        Expect::Repair,
+        // The default /Columns 1 reads sample bytes as row tags and meets a tag of 5 or more:
+        // the rows before it are drawn as gs draws them since S1-165 D6 (the `im_png5` shape
+        // of measure `s1165_main`).
+        Expect::Match,
     );
     // E — broken data and dictionary.
     let e16: Vec<u8> = (0..16).map(|i| 16 * i as u8).collect();

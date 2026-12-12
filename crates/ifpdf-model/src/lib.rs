@@ -1,7 +1,7 @@
 //! A PDF document model for reading on top of `ifpdf-cos`: the catalog, the page tree with
 //! inheritance, boxes, resources, `/Contents`, annotations, layers and output intents.
 //!
-//! The defect rule is the 'four cases' (`docs/DECISIONS.md`, 2026-11-27): what the standard allows
+//! The defect rule is the 'four cases': what the standard allows
 //! and Ghostscript 10.08.0 reads silently is opened; what the standard violates while Ghostscript
 //! reads silently is opened with a `pdf.*` warning and read the same way; what Ghostscript
 //! complains about and what is not measured is refused at the step where the model reads it. Where
@@ -60,14 +60,28 @@ mod tree;
 mod value;
 
 pub use annots::{
-    Annotation, Appearance, NO_AS as ANNOT_NO_AS, NO_N as ANNOT_NO_N, Pending, Place, Purpose,
-    WIDGET_NO_FIELD,
+    Annotation, Appearance, BorderNote, EntryStop, LINK_BORDER_SHORT as ANNOT_LINK_BORDER_SHORT,
+    LINK_DASH_SCALAR as ANNOT_LINK_DASH_SCALAR, LINK_NO_STYLE as ANNOT_LINK_NO_STYLE,
+    LINK_RD as ANNOT_LINK_RD, LinkBorder, LinkView, NO_AS as ANNOT_NO_AS, NO_N as ANNOT_NO_N,
+    NO_SUBTYPE as ANNOT_NO_SUBTYPE, NO_SUBTYPE_NO_AP as ANNOT_NO_SUBTYPE_NO_AP,
+    OWN_CIRCLE as ANNOT_OWN_CIRCLE, OWN_FREETEXT as ANNOT_OWN_FREETEXT,
+    OWN_FREETEXT_DA as ANNOT_OWN_FREETEXT_DA, OWN_FREETEXT_FONT as ANNOT_OWN_FREETEXT_FONT,
+    OWN_INK as ANNOT_OWN_INK, OWN_LINE as ANNOT_OWN_LINE, OWN_POLYGON as ANNOT_OWN_POLYGON,
+    OWN_POLYLINE as ANNOT_OWN_POLYLINE, OWN_RD_ORDER as ANNOT_OWN_RD_ORDER,
+    OWN_SQUARE as ANNOT_OWN_SQUARE, OWN_SQUIGGLY as ANNOT_OWN_SQUIGGLY,
+    OWN_STRIKEOUT as ANNOT_OWN_STRIKEOUT, OWN_TEXT as ANNOT_OWN_TEXT,
+    OWN_UNDERLINE as ANNOT_OWN_UNDERLINE, OWN_WIDGET as ANNOT_OWN_WIDGET,
+    OWN_WIDGET_FONT as ANNOT_OWN_WIDGET_FONT, OwnAppearance, OwnDrawing, OwnFont, OwnPiece,
+    Pending, Place, Purpose, Resolve, WIDGET_NO_FIELD,
 };
 pub use document::{Chain, Document};
 pub use edit::{Batch, EditOptions, Edited, PageEdit, PageSpec, Removed};
 pub use intents::OutputIntent;
 pub use layers::Layers;
 pub use page::{BoxKind, Corners, GsBox, Page, PageDict, Rect};
+/// The tail of the drawn note of a fault where gs ends the page content under the stop variant
+/// (brief S1-139, D1).
+pub use read::CUT as GS_CUT;
 /// The tail of a refusal of the stop variant of the gs reading
 /// ([`Document::open_gs_reading_stop`]): the model's and the content interpreter's (brief S1-121,
 /// D5).
@@ -78,8 +92,9 @@ pub use transfer::{Form, FormBoxes, FormGroup, FormOptions, Moved, Report, Stamp
 pub use value::Value;
 
 pub use ifpdf_cos::{
-    Body, Bytes, Decoded, Dict, Error, ErrorKind, Layout, Limits, Name, ObjId, Object, Parsed, Put,
-    Real, Repair, RepairKind, SaveOptions, Saved, Store, Stream, StreamData, Version, Warning,
+    Body, Bytes, Decoded, Dict, Error, ErrorKind, ExternalFiles, Layout, Limits, Name, ObjId,
+    Object, Parsed, Put, Real, Repair, RepairKind, SaveOptions, Saved, Store, Stream, StreamData,
+    Version, Warning,
 };
 
 /// A re-export of `ifpdf_cos::filter`: the decompression work counter.

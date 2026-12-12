@@ -184,14 +184,18 @@ fn escaped_names_in_one_object_are_linear() {
     // `cpu_time::ROUNDS` thread-CPU samples per size, the sizes taking turns (brief S1-106). On
     // the wall clock the ratio passed 2.5 with more runnable threads than cores (second diff
     // review of S1-106, 36 copies of this test on 18 cores: up to 4.69), and the 1 s bound of
-    // one sample asserted before reached 0.74 s there. The check runs on the calling thread.
+    // one sample asserted before reached 0.74 s there. On the thread CPU clock the least pair
+    // still reached 2.74 on Linux CI under four CI runs on one node (93.3 ms and 255.4 ms,
+    // S1-158), so a ratio at or above 2.5 is measured again, up to `cpu_time::TRIES` pairs
+    // (`cpu_time::assert_ratio_below`): a stretch of load passes, a scan is red on every try.
+    // The check runs on the calling thread.
     const COUNT: usize = 40_000;
     let sizes = [COUNT / 2, COUNT];
     let bases = sizes.map(|count| {
         let colorants: String = (0..count).map(|i| format!("/Caf\u{e9}{i} 0 ")).collect();
         with_entry(&format!("/PieceInfo << /Colorants << {colorants}>> >>"))
     });
-    let [half, whole] = cpu_time::least(cpu_time::ROUNDS, |index| {
+    cpu_time::assert_ratio_below(sizes, 2.5, |index| {
         let (spent, report) = cpu_time::spent(|| bases[index].report(Some(&X4)));
         assert_eq!(
             report.findings.iter().filter(|f| f.rule == ESCAPED).count(),
@@ -199,14 +203,31 @@ fn escaped_names_in_one_object_are_linear() {
         );
         spent
     });
-    let ratio = whole.as_secs_f64() / half.as_secs_f64();
-    println!(
-        "{}: {half:?}, {COUNT}: {whole:?}, ratio {ratio:.2}",
-        COUNT / 2
-    );
-    assert!(
-        ratio < 2.5,
-        "{}: {half:?}, {COUNT}: {whole:?}, ratio {ratio:.2}",
-        COUNT / 2
-    );
+}
+
+/// A §6.6 name past a reference chain (S1-144 P1, T1, row S11): a Separation name given through a
+/// link (object 16, whose value is `15 0 R`, ISO 32000-2 §7.3.10) is spelled in the object at the
+/// chain's end, the holder of its finding, as when given straight.
+#[test]
+fn held_name_reference_chains() {
+    let findings = |reference: &str, link: &str| {
+        let mut m = painted();
+        swap(
+            &mut m.page,
+            "/S [/Separation /Spot ",
+            &format!("/S [/Separation {reference} "),
+        );
+        m.extra.extend(["/Caf\u{e9}".to_string(), link.to_string()]);
+        let report = m.report(Some(&X4));
+        report
+            .findings
+            .iter()
+            .filter(|f| f.rule == ESCAPED)
+            .map(|f| (f.place.object.map(|id| id.num), f.place.key.clone()))
+            .collect::<Vec<_>>()
+    };
+    // 11. S11, the held names: the number is taken to its end before the object is read.
+    let direct = findings("15 0 R", "null");
+    assert_eq!(direct, vec![(Some(15), None)]);
+    assert_eq!(findings("16 0 R", "15 0 R"), direct);
 }

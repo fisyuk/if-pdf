@@ -196,7 +196,8 @@ Every raster device of the command line draws pages with this renderer
   - keeping, removing or stamping annotations into the page content (`ifpdf-content`);
     on `pdfwrite`, `-dPreserveAnnots`, `-dShowAnnots`, `-dPrinted` and `-dShowAcroForm`
     choose them as Ghostscript does: an annotation outside the kept set is stamped into
-    the content when it is printable and removed otherwise;
+    the content when it is printable and removed otherwise; a printable `Link` without an
+    appearance is stamped as the solid or dashed border the render draws;
   - embedding fonts that are not embedded, simple and CID fonts (`ifpdf-font`); on the
     command line `-dEmbedAllFonts` and `-dEmbedSubstituteFonts`;
   - text to outlines (`ifpdf-text-paths`); on the command line `-dNoOutputFonts` on
@@ -248,7 +249,8 @@ character code (ISO 32000-2, 9.10.2); positions follow `-r` and the page box swi
 
 ## Moving between documents
 
-- A page as a form XObject in another document (`ifpdf-model`).
+- A page as a form XObject in another document (`ifpdf-model`), its printable annotations
+  stamped into the form, the border of a `Link` without an appearance included.
 - A page as a page: annotations stay annotations and form fields go into `/AcroForm`.
   On the command line `pdfwrite` joins several inputs this way; what does not come
   along is reported with `transfer` warnings.

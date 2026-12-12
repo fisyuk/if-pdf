@@ -20,6 +20,7 @@
     )
 )]
 
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 use std::sync::Arc;
@@ -115,8 +116,8 @@ pub enum Refusal {
     /// gs draws, we do not: the Type0 CMap is unknown or the stream was not parsed (brief S1-41,
     /// R5): the text with the CMap name.
     CMap(String),
-    /// 'R8+': `MMType1`, `PaintType` ≠ 0, CFF2 and the rest.
-    Later(&'static str),
+    /// 'R8+': `PaintType` ≠ 0, CFF2 and the rest.
+    Later(Cow<'static, str>),
     /// A limit is exhausted: what and how much.
     Limit {
         what: &'static str,
@@ -129,7 +130,7 @@ impl Refusal {
     fn from_fault(fault: Fault) -> Self {
         match fault {
             Fault::Broken(why) => Refusal::Broken(why),
-            Fault::Later(why) => Refusal::Later(why),
+            Fault::Later(why) => Refusal::Later(why.into()),
             Fault::GsOnly(why) => Refusal::GsOnly(why),
         }
     }
@@ -150,6 +151,21 @@ impl fmt::Display for Refusal {
 }
 
 impl std::error::Error for Refusal {}
+
+/// The `/Flags` of the descriptor of a simple font: `Ok` for an integer, else `Err` with the text
+/// the refusal names (brief S1-168, D9): a real as written (no real value is measured, diff review
+/// P2), `none` without a descriptor or a numeric `/Flags`.
+fn descriptor_flags(doc: &Document, font: &ifpdf_model::Value) -> Result<i64, String> {
+    let flags = info::get(doc, font, b"FontDescriptor")
+        .ok()
+        .flatten()
+        .and_then(|d| info::get(doc, &d, b"Flags").ok().flatten());
+    match flags.as_ref().and_then(|f| f.object()) {
+        Some(ifpdf_model::Object::Int(i)) => Ok(*i),
+        Some(ifpdf_model::Object::Real(r)) => Err(String::from_utf8_lossy(r.lexeme()).into_owned()),
+        _ => Err("none".to_string()),
+    }
+}
 
 /// A PDF name for text: printable ASCII as is, other bytes as `#xx`.
 fn escape(name: &Name) -> String {
@@ -176,17 +192,29 @@ pub struct Program {
     pub substitute: Option<&'static str>,
     /// How the substitution was chosen: the map name, a gs alias or the flags (brief S1-41, R6).
     pub how: Option<Substitute>,
-    /// Width fitting of the substitution by flags (`research/25` §15.1 item 6): the FontMatrix
-    /// factor ww/fw < 1 on both axes; `None` means no fitting.
+    /// Width fitting of the substitution by flags (`research/25` §15.1 item 6; brief S1-168, D7):
+    /// the FontMatrix factor r = Sw/Sf < 1 on both axes, negative or tiny included; `None` means
+    /// no fitting.
     pub fit: Option<f64>,
     /// The type by bytes did not match the descriptor key (a class 2 warning).
     pub mismatch: bool,
     /// The width matrices `/W` of CIDFontType0 (CFF; `research/25` §25.2): `None` if it is not CFF
     /// or FDSelect is not readable.
     pub cid_widths: Option<Arc<CidMatrices>>,
-    /// The program holds Multiple Master data (brief S1-34, R4).
+    /// The program holds Multiple Master data (brief S1-34, R4): CFF (12, 24) or Type 1 `/Blend`
+    /// (brief S1-168, D9). Under `/MMType1` it is read as an ordinary Type 1 program, as gs does.
     pub masters: bool,
+    /// The embedded program is of a measured broken shape and is read as not embedded, as gs does
+    /// (brief S1-168, D1), or holds `/WeightVector` (D9, [`WEIGHT_VECTOR`]): the fault text. The
+    /// other fields describe the substitute.
+    pub unread: Option<&'static str>,
+    /// `/WeightVector` in the clear text of an embedded Type 1 program (brief S1-168, D9).
+    weight_vector: bool,
 }
+
+/// The [`Program::unread`] text of an embedded Type 1 program with `/WeightVector` (brief S1-168,
+/// D9, measure `s1168_mm`).
+pub const WEIGHT_VECTOR: &str = "Multiple Master program: /WeightVector";
 
 /// The glyph width from the program (R7; research/25 §13).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -335,6 +363,9 @@ struct GlyphKey {
     res: [u64; 2],
 }
 
+/// The message of the `ifpdf-cos` inflater error for a bad zlib header and for deflate data that
+/// do not decode after a valid one; class B takes only the first (brief S1-168, D1).
+const FLATE_UNREADABLE: &str = "unreadable FlateDecode";
 /// The `pdf.by_standard` clauses of glyph choice (brief S1-18, step 5; Ilya's decision 2026-11-29
 /// 'the standard beats gs'): the glyph by the standard is not the one gs has.
 const TRUETYPE_CLAUSE: &str = "TrueType glyph selection (ISO 32000-1 §9.6.6.4, Table 115)";
@@ -564,7 +595,7 @@ impl<'d, 'l> Fonts<'d, 'l> {
         let res = res.into();
         let program = self.program(font)?;
         let char_tm = char_tm(program.matrix, show, res).ok_or(Refusal::Later(
-            "16.16 overflow of the glyph matrix (outline with diag(256), not measured)",
+            "16.16 overflow of the glyph matrix (outline with diag(256), not measured)".into(),
         ))?;
         self.glyph_at(font, code, char_tm, res)
     }
@@ -584,7 +615,7 @@ impl<'d, 'l> Fonts<'d, 'l> {
         self.count_load()?;
         let program = self.program(font)?;
         let char_tm = char_tm(program.matrix, show, res).ok_or(Refusal::Later(
-            "16.16 overflow of the glyph matrix (outline with diag(256), not measured)",
+            "16.16 overflow of the glyph matrix (outline with diag(256), not measured)".into(),
         ))?;
         let key = key_of(font);
         self.count_pair(key, char_tm, res)?;
@@ -728,13 +759,17 @@ impl<'d, 'l> Fonts<'d, 'l> {
         }
     }
 
-    /// Width fitting of the substitution by flags (`research/25` §15.1 item 6; brief S1-41, R6):
-    /// over the codes 96…122 inside FirstChar…LastChar, the nonzero `/Widths` of the glyphs that
-    /// exist in the substituted font (the glyph by the gs rules, without a page selection entry),
-    /// ww is their sum, fw is the sum of the font's glyph widths (thousandths); 0 < ww/fw < 1 means
-    /// FontMatrix × ww/fw on both axes, the shifts by `/Widths`; ww ≤ 0 means no fitting (ww = 0 as
-    /// gs, a measurement of the diff review of part 1, M1). A face error means no fitting (the
-    /// glyphs of the same font will give a refusal on show).
+    /// Width fitting of the substitution by flags (`research/25` §15.1 item 6; brief S1-41, R6;
+    /// brief S1-168, D7, `research/37` §1.1): over the codes 96…122 inside FirstChar…LastChar in
+    /// ascending order, the nonzero `/Widths` W(c) as gs reads them (single precision) of the
+    /// glyphs that exist in the substituted font (the glyph by the gs rules, without a page
+    /// selection entry). Sw = Σ W(c)·0.001 and Sf = Σ linear advance / upem, both in `f64` in that
+    /// order, both in em; r = Sw/Sf. Sw ≠ 0, Sf ≠ 0 and r < 1 mean FontMatrix × r on both axes,
+    /// with no lower bound (r < 0 turns the glyph by 180° about its origin, a tiny r leaves nothing
+    /// to fill); the shifts stay by `/Widths`. An Sw of exactly 0.0 means no fitting. The factor
+    /// 0.001 is that of a TrueType substitute: every flags substitute of the map is a Liberation
+    /// TrueType program (`research/37` §1.1 item 2). A face error means no fitting (the glyphs of
+    /// the same font will give a refusal on show).
     fn fit(&mut self, font: &Arc<Font>, key: usize) {
         if self.limits.no_fit {
             return;
@@ -756,9 +791,9 @@ impl<'d, 'l> Fonts<'d, 'l> {
         selector.apply(&mut slot.face);
         let upem = f64::from(slot.face.units_per_em().max(1));
         let flags = glyph::flags(Format::TrueType, false) | ifpdf_freetype::LoadFlags::NO_HINTING;
-        let (mut ww, mut fw) = (0.0f64, 0.0f64);
+        let (mut sw, mut sf) = (0.0f64, 0.0f64);
         for code in 96u32..=122 {
-            let Some(w) = font.listed_width(code).filter(|w| *w != 0.0) else {
+            let Some(w) = font.listed_width_gs(code).filter(|w| *w != 0.0) else {
                 continue;
             };
             let Ok((pick, _)) = selector.pick(&mut slot.face, code, Hint::default()) else {
@@ -772,15 +807,15 @@ impl<'d, 'l> Fonts<'d, 'l> {
             else {
                 continue;
             };
-            ww += w;
-            fw += loaded.linear_advance as f64 * 1000.0 / upem;
+            sw += f64::from(w) * 0.001;
+            sf += loaded.linear_advance as f64 / upem;
         }
         if let Some(sel) = state.selector.as_ref() {
             sel.apply(&mut slot.face);
         }
-        let k = ww / fw;
-        if fw > 0.0
-            && k > 0.0
+        let k = sw / sf;
+        if sw != 0.0
+            && sf != 0.0
             && k < 1.0
             && let Ok(program) = &mut state.outcome
         {
@@ -794,13 +829,11 @@ impl<'d, 'l> Fonts<'d, 'l> {
         &mut self,
         font: &Arc<Font>,
     ) -> Result<(Info, Program, Opened<'l>, Option<Vec<u8>>), (Option<Info>, Refusal)> {
-        match font.kind {
-            FontKind::Type3 => return Err((None, Refusal::Later("Type 3 is not a program"))),
-            // A non-embedded MMType1 — 'R8+', as before; an embedded one — like Type 1 (brief
-            // S1-34, R4; ISO 32000-1 §9.6.2.3: the program is an ordinary Type 1; gs does the same,
-            // measurement Sh0.3).
-            FontKind::MMType1 if !font.embedded => return Err((None, Refusal::Later("MMType1"))),
-            _ => {}
+        // A non-embedded MMType1 is substituted as the same dictionary under `/Type1` (brief
+        // S1-168, D2: ISO 32000-2 §9.6.2.3; gs draws it so, measure `s1168_syn`); an embedded one
+        // is drawn like Type 1 (brief S1-34, R4).
+        if font.kind == FontKind::Type3 {
+            return Err((None, Refusal::Later("Type 3 is not a program".into())));
         }
         let budget = self.limits.freetype.program_bytes;
         let info = info::read(
@@ -816,15 +849,62 @@ impl<'d, 'l> Fonts<'d, 'l> {
         }
         let (bytes, program) = match self.bytes_of(&info, font.substitute) {
             Ok(v) => v,
-            Err(r) => return Err((Some(info), r)),
+            Err(r) => {
+                let failure = match &r {
+                    Refusal::Broken(why) => Some(program::Failure::Fault(why)),
+                    // Only the measured shape (`bk_flate_bad`): `/FlateDecode` alone and a bad
+                    // zlib header; any other filter or decode error keeps the refusal.
+                    Refusal::Pdf(e)
+                        if e.kind == ifpdf_model::ErrorKind::Malformed
+                            && e.message == FLATE_UNREADABLE
+                            && info.program.as_ref().is_some_and(|(stream, _)| {
+                                info::flate_bad_header(self.doc, stream)
+                            }) =>
+                    {
+                        Some(program::Failure::Undecoded)
+                    }
+                    _ => None,
+                };
+                return match failure.and_then(|f| self.unread(font, &info, f)) {
+                    Some(why) => self.unembedded(font, info, why, None),
+                    None => Err((Some(info), r)),
+                };
+            }
         };
-        // Masters in an embedded MMType1 program violate §9.6.2.3: gs draws silently, and we cannot
-        // repeat it — refusal 'R8+' (R4, the four-case rule).
-        if matches!(font.kind, FontKind::MMType1) && program.masters {
-            return Err((
-                Some(info),
-                Refusal::Later("MMType1 (masters in the program)"),
-            ));
+        // `/WeightVector` in an embedded Type 1 program (brief S1-168, D9, measure `s1168_mm`): gs
+        // says the embedded font is invalid and draws the same font without a program, under
+        // `/Type1` and `/MMType1` alike, whatever else the clear text holds; decided before
+        // FreeType opens the program (`mm_bb` does not open). Masters without it (`/Blend`, CFF
+        // (12, 24)) are drawn as an ordinary Type 1 program, as gs does (D9).
+        if program.weight_vector
+            && info.cid.is_none()
+            && matches!(font.kind, FontKind::Type1 | FontKind::MMType1)
+            && matches!(info.program, Some((_, Key::FontFile)))
+        {
+            if !self.doc.gs_stop() {
+                return self.unembedded(font, info, WEIGHT_VECTOR, None);
+            }
+            // Under `-dPDFSTOPONERROR` (measure `s1168_mmy`) gs draws, for `/Flags` 32 and 34, the
+            // font without a program of an unknown name and flags 32, whatever its own name; other
+            // values are not measured.
+            return match descriptor_flags(self.doc, &font.value) {
+                Ok(32 | 34) => {
+                    let unknown = ifpdf_content::substitute::choose(b"", 32);
+                    self.unembedded(font, info, WEIGHT_VECTOR, Some(unknown))
+                }
+                flags => {
+                    let n = flags.map_or_else(|written| written, |n| n.to_string());
+                    Err((
+                        Some(info),
+                        Refusal::Later(
+                            format!(
+                                "Multiple Master program (/WeightVector) under -dPDFSTOPONERROR with /Flags {n}: what gs draws is measured only for flags 32 and 34"
+                            )
+                            .into(),
+                        ),
+                    ))
+                }
+            };
         }
         // The `/W` width matrices (up to 64 Ki CIDs) count into `held`, once per font.
         let widths = program.cid_widths.as_ref().map_or(0, |w| w.weight());
@@ -832,24 +912,89 @@ impl<'d, 'l> Fonts<'d, 'l> {
             return Err((Some(info), r));
         }
         // Opening: the program passed the bounds, but FreeType does not open it — 'gs draws, we do
-        // not' (R5). The opened face goes into the cache (`install`) without a second
-        // decompression.
+        // not' (R5), or a D1 shape. The opened face goes into the cache (`install`) without a
+        // second decompression.
+        match self.open(bytes, &program) {
+            Ok((opened, name)) => Ok((info, program, opened, name)),
+            Err(e) => {
+                let failure = (e.kind == ifpdf_freetype::ErrorKind::Malformed)
+                    .then_some(program::Failure::Unopened(e.code));
+                match failure.and_then(|f| self.unread(font, &info, f)) {
+                    Some(why) => self.unembedded(font, info, why, None),
+                    None => Err((Some(info), face_error(&e))),
+                }
+            }
+        }
+    }
+
+    /// A face of the program bytes, with the `cmap` subtables and the program name.
+    fn open(
+        &mut self,
+        bytes: Arc<[u8]>,
+        program: &Program,
+    ) -> Result<(Opened<'l>, Option<Vec<u8>>), ifpdf_freetype::Error> {
         let before = self.library.memory();
         let len = bytes.len();
-        let cmaps = cmaps_of(&program, &bytes);
-        let name = program_name(&program, &bytes);
-        match Face::new(self.library, bytes) {
-            Ok(face) => Ok((
-                info,
-                program,
-                Opened {
-                    face,
-                    len,
-                    before,
-                    cmaps,
-                },
-                name,
-            )),
+        let cmaps = cmaps_of(program, &bytes);
+        let name = program_name(program, &bytes);
+        let face = Face::new(self.library, bytes)?;
+        Ok((
+            Opened {
+                face,
+                len,
+                before,
+                cmaps,
+            },
+            name,
+        ))
+    }
+
+    /// The note text of an embedded program of a D1 shape (brief S1-168, D1), or `None` when the
+    /// refusal stays: not a listed shape, or class A under the stop variant of the gs reading.
+    fn unread(&self, font: &Font, info: &Info, failure: program::Failure) -> Option<&'static str> {
+        let (_, key) = info.program.as_ref()?;
+        let holder = match (&info.cid, font.kind) {
+            (Some(cid), _) if cid.truetype => program::Holder::CidType2,
+            (Some(_), _) => program::Holder::CidType0,
+            (None, FontKind::TrueType) => program::Holder::TrueType,
+            (None, FontKind::Type1) => program::Holder::Type1,
+            (None, _) => return None,
+        };
+        match program::unread(holder, *key, failure)? {
+            (program::Class::A, _) if self.doc.gs_stop() => None,
+            (_, why) => Some(why),
+        }
+    }
+
+    /// A font of a D1 shape read as not embedded (brief S1-168, D1): the stored `Info` has no
+    /// program, so the substitute is that of the same font without a program, and a reopen after
+    /// an eviction opens it again. `substitute` replaces that choice (D9 under the stop variant);
+    /// a reopen takes it from [`Program::how`].
+    #[allow(clippy::type_complexity, clippy::result_large_err)]
+    fn unembedded(
+        &mut self,
+        font: &Font,
+        info: Info,
+        why: &'static str,
+        substitute: Option<Substitute>,
+    ) -> Result<(Info, Program, Opened<'l>, Option<Vec<u8>>), (Option<Info>, Refusal)> {
+        let budget = self.limits.freetype.program_bytes;
+        let info = info::without_program(
+            self.doc,
+            &font.value,
+            info,
+            budget,
+            &mut self.memo,
+            &mut self.meter,
+        )
+        .map_err(|r| (None, r))?;
+        let (bytes, mut program) = match self.bytes_of(&info, substitute.or(font.substitute)) {
+            Ok(v) => v,
+            Err(r) => return Err((Some(info), r)),
+        };
+        program.unread = Some(why);
+        match self.open(bytes, &program) {
+            Ok((opened, name)) => Ok((info, program, opened, name)),
             Err(e) => Err((Some(info), face_error(&e))),
         }
     }
@@ -892,6 +1037,8 @@ impl<'d, 'l> Fonts<'d, 'l> {
                         mismatch: p.mismatch,
                         cid_widths: p.widths,
                         masters: p.masters,
+                        unread: None,
+                        weight_vector: p.weight_vector,
                     },
                 ))
             }
@@ -911,6 +1058,8 @@ impl<'d, 'l> Fonts<'d, 'l> {
                         mismatch: false,
                         cid_widths: None,
                         masters: false,
+                        unread: None,
+                        weight_vector: false,
                     },
                 ))
             }
@@ -954,6 +1103,8 @@ impl<'d, 'l> Fonts<'d, 'l> {
                             mismatch: false,
                             cid_widths: None,
                             masters: false,
+                            unread: None,
+                            weight_vector: false,
                         },
                     ))
                 }
@@ -970,7 +1121,15 @@ impl<'d, 'l> Fonts<'d, 'l> {
         let (info, substitute) = self
             .states
             .get(&key)
-            .and_then(|s| Some((s.info.clone()?, s._font.substitute)))
+            .and_then(|s| {
+                // A program read as not embedded keeps the substitute of its first read (D9 under
+                // the stop variant takes another than the font's own).
+                let chosen = s.outcome.as_ref().ok().filter(|p| p.unread.is_some());
+                Some((
+                    s.info.clone()?,
+                    chosen.and_then(|p| p.how).or(s._font.substitute),
+                ))
+            })
             .ok_or(Refusal::Broken("no font information"))?;
         let (bytes, program) = self.bytes_of(&info, substitute)?;
         let before = self.library.memory();

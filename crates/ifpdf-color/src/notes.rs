@@ -16,6 +16,9 @@ pub struct Notes {
     pub warnings: Vec<Warning>,
     /// `pdf.gs_repair`: gs complaints (R11), the kind of a page refusal.
     pub repairs: Vec<Warning>,
+    /// `pdf.gs_repair`: gs complaints drawn as gs draws them (brief S1-172, D3): never the kind of a
+    /// page refusal.
+    pub drawn: Vec<Warning>,
     /// Kinds that are not ready (`R5+`): drawing is skipped, the page is not ready.
     pub skipped: Vec<Warning>,
     /// Entries beyond the limit, by the code.
@@ -27,6 +30,7 @@ pub struct Notes {
 pub(crate) enum Bucket {
     Warning,
     Repair,
+    Drawn,
     Skipped,
 }
 
@@ -72,6 +76,7 @@ impl Collector {
         match bucket {
             Bucket::Warning => self.notes.warnings.push(warning),
             Bucket::Repair => self.notes.repairs.push(warning),
+            Bucket::Drawn => self.notes.drawn.push(warning),
             Bucket::Skipped => self.notes.skipped.push(warning),
         }
     }

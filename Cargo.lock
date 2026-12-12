@@ -462,8 +462,10 @@ dependencies = [
  "ifpdf-content",
  "ifpdf-icc",
  "ifpdf-model",
+ "libc",
  "libm",
  "sha2",
+ "windows-sys",
 ]
 
 [[package]]
@@ -500,6 +502,7 @@ version = "0.3.0"
 dependencies = [
  "flate2",
  "ifpdf-cos",
+ "ifpdf-host",
  "libc",
  "sha2",
  "windows-sys",
@@ -534,10 +537,12 @@ dependencies = [
  "ifpdf-jpeg",
  "ifpdf-model",
  "ifpdf-render",
+ "libc",
  "libm",
  "png",
  "sha2",
  "subsetter",
+ "windows-sys",
 ]
 
 [[package]]
@@ -613,7 +618,9 @@ dependencies = [
  "ifpdf-jpx",
  "ifpdf-model",
  "ifpdf-raster",
+ "libc",
  "sha2",
+ "windows-sys",
 ]
 
 [[package]]
@@ -624,10 +631,12 @@ dependencies = [
  "ifpdf-cos",
  "ifpdf-model",
  "ifpdf-xmp",
+ "libc",
  "schemars",
  "serde",
  "serde_json",
  "sha2",
+ "windows-sys",
 ]
 
 [[package]]
@@ -642,10 +651,12 @@ dependencies = [
  "ifpdf-jpeg",
  "ifpdf-model",
  "ifpdf-render",
+ "libc",
  "schemars",
  "serde",
  "serde_json",
  "sha2",
+ "windows-sys",
 ]
 
 [[package]]
@@ -764,7 +775,9 @@ dependencies = [
  "ifpdf-content",
  "ifpdf-cos",
  "ifpdf-model",
+ "libc",
  "sha2",
+ "windows-sys",
 ]
 
 [[package]]
@@ -782,7 +795,9 @@ dependencies = [
  "ifpdf-model",
  "ifpdf-plates",
  "ifpdf-raster",
+ "libc",
  "libm",
+ "windows-sys",
 ]
 
 [[package]]

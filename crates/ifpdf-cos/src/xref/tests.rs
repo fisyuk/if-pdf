@@ -136,14 +136,14 @@ fn stream_free_generation_above_limit_is_clamped() {
         (65535, 4_294_967_296, 5),
     ] {
         let data = [row(0, 0, gen0, width), row(0, 0, gen1, width)].concat();
-        let (entries, warnings) = stream_entries(&data, &layout(width), 2).unwrap();
+        let (entries, warnings) = stream_entries(&data, &layout(width)).unwrap();
         assert_eq!(entries.get(&0), Some(&Raw::Free { r#gen: u16::MAX }));
         assert_eq!(entries.get(&1), Some(&Raw::Free { r#gen: u16::MAX }));
         let codes: Vec<_> = warnings.iter().map(|w| w.code).collect();
         assert_eq!(codes, ["pdf.xref_free_gen"], "{gen0} {gen1}");
     }
     let data = [row(0, 0, 65535, 3), row(1, 9, 65536, 3)].concat();
-    assert!(stream_entries(&data, &layout(3), 2).is_err());
+    assert!(stream_entries(&data, &layout(3)).is_err());
 }
 
 /// An xref stream `/Index` may reach above `/Size` (Table 15 is the caller's rule), but an object
@@ -214,4 +214,26 @@ fn table_counts_are_limited() {
     assert_eq!(error.kind, ErrorKind::Limit);
     let error = read_table(&bytes, 0, bytes.len(), &Limits::default(), &mut 1).unwrap_err();
     assert_eq!(error.kind, ErrorKind::Limit);
+}
+
+/// S1-157 D3 (b): an object stream field of a type 2 entry that does not fit a `u32` (`/W [1 5 2]`
+/// allows 2^32 + 7) names a stream above every `/Size`, not the stream of its low 32 bits.
+#[test]
+fn stream_object_stream_beyond_u32_is_not_truncated() {
+    let layout = StreamLayout {
+        widths: [1, 5, 2],
+        row: 8,
+        ranges: vec![(0, 2)],
+        predictor: false,
+    };
+    let field: u64 = (1 << 32) + 7;
+    let mut data = vec![0, 0, 0, 0, 0, 0, 0xff, 0xff, 2];
+    data.extend_from_slice(&field.to_be_bytes()[3..]);
+    data.extend_from_slice(&[0, 0]);
+    let (entries, _) = stream_entries(&data, &layout).unwrap();
+    assert!(
+        !matches!(entries.get(&1), Some(Raw::Packed { stream: 7, .. })),
+        "{:?}",
+        entries.get(&1)
+    );
 }

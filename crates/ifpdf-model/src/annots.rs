@@ -4,7 +4,8 @@
 //! brief; `research/29` §1.3): `Hidden` — never; the others — with `Print`; `Popup` — also with
 //! `/Open true`; `NoView` and `Invisible` do not act. A widget without `/FT` or `/T` along the
 //! `/Parent` chain Ghostscript does not draw and complains — where by the rule above it would be
-//! printed.
+//! printed. Under the gs reading the list keeps it, marked ([`Annotation::no_field`]); in the
+//! default reading it refuses the list (brief S1-150, D1).
 //!
 //! Differences from gs by brief S1-21, R2: a 3D without `Print` is not printed (Table 165,
 //! `pdf.by_standard`); a `Link` with an appearance and `/BS` — the appearance only (Table 173). gs
@@ -24,6 +25,19 @@ use crate::document::Document;
 use crate::page::{Page, Rect, rect_of};
 use crate::read::{Copies, Got, Nulls, Reader, STOP, kind_of, malformed, number, warning};
 use crate::value::{Step, Value, empty};
+
+mod border;
+mod own;
+
+pub use border::{
+    BorderNote, LINK_BORDER_SHORT, LINK_DASH_SCALAR, LINK_NO_STYLE, LINK_RD, LinkBorder, LinkView,
+    Resolve,
+};
+pub use own::{
+    OWN_CIRCLE, OWN_FREETEXT, OWN_FREETEXT_DA, OWN_FREETEXT_FONT, OWN_INK, OWN_LINE, OWN_POLYGON,
+    OWN_POLYLINE, OWN_RD_ORDER, OWN_SQUARE, OWN_SQUIGGLY, OWN_STRIKEOUT, OWN_TEXT, OWN_UNDERLINE,
+    OWN_WIDGET, OWN_WIDGET_FONT, OwnAppearance, OwnDrawing, OwnFont, OwnPiece,
+};
 
 /// The memory of one `annotations` call over shared objects: a shared object is read once per call,
 /// even if the `ifpdf-cos` cache evicted it (diff review of S1-11, item 3).
@@ -88,9 +102,24 @@ const NO_AS_STOP: &str = stopped!(
 
 /// The refusal of a shown widget with no `/FT` or `/T` along its `/Parent` chain: gs `pdfwrite`
 /// under `-dPDFSTOPONERROR` writes the file where the chain ends at an absent `/Parent` (brief
-/// S1-130, D4, table row 11).
+/// S1-130, D4, table row 11). Under the gs reading the widget is marked instead
+/// ([`Annotation::no_field`]) and the text is the note of the run that draws nothing of it (brief
+/// S1-150, D1; measure `s1150_widget`).
 pub const WIDGET_NO_FIELD: &str =
     "widget has no /FT or /T along the /Parent chain: Ghostscript does not draw it";
+
+/// The `pdf.gs_reading` note of an annotation with an appearance stream whose `/Subtype` is
+/// absent, null, undefined or not a name (ISO 32000-2 Table 166: required, a name), in the gs
+/// reading: nothing of it is drawn, as gs 10.08 skips it, silently, also under
+/// `-dPDFSTOPONERROR` (brief S1-171, D5; measure `s1171_twins`, `ns_none`, `ns_num`, `ns_str`,
+/// `ns_undef`).
+pub const NO_SUBTYPE: &str = "annotation /Subtype absent or not a name (ISO 32000-2 Table 166: required, a name): not drawn, as Ghostscript skips it";
+
+/// The drawn `pdf.gs_repair` note of such an annotation without `/AP`, in the gs reading: nothing
+/// is drawn, as gs 10.08 does, which reports it (S1-109 measure `s1109_shapes`,
+/// `an_nosubtype`) and does not stop under `-dPDFSTOPONERROR` (brief S1-171, D5; measure
+/// `s1171_twins`, `p0_ns_none_noap`, `p0_ns_num_noap`).
+pub const NO_SUBTYPE_NO_AP: &str = "annotation without /AP whose /Subtype is absent or not a name (ISO 32000-2 Table 166: required, a name): nothing drawn, as Ghostscript does";
 
 /// The chosen appearance.
 struct Chosen {
@@ -99,6 +128,8 @@ struct Chosen {
     repair: Option<&'static str>,
     /// `/AS` names a missing state.
     missing_state: bool,
+    /// `/AP` absent, null or referring to an undefined object (ISO 32000-2 §7.3.10).
+    absent: bool,
 }
 
 /// The `/F` bits (§12.5.3, Table 165).
@@ -216,6 +247,28 @@ pub struct Annotation {
     repair: Option<&'static str>,
     pending: Pending,
     no_field: bool,
+    /// No usable `/Subtype` in the gs reading (brief S1-171, D5): whether there is an appearance
+    /// stream (`/AP` with `/N`).
+    no_subtype: Option<bool>,
+    entry_stop: Option<Box<(EntryStop, Error)>>,
+}
+
+/// The kind of an entry gs stops on under `-dPDFSTOPONERROR` that the stop variant of the gs
+/// reading ([`Document::open_gs_reading_stop`]) reads as a mark on the annotation instead of a
+/// refusal of the list (brief S1-162, D2 (a); measures `s1162_cut`, `re_s1150_after`):
+///
+/// | Kind | Entry |
+/// |---|---|
+/// | `Rect` | `/Rect` null or referring to an undefined object |
+/// | `Parent` | a shown widget whose `/Parent` chain ends at an undefined or null object (not a direct `null`); the widget is also [`Annotation::no_field`] |
+/// | `Flags` | in the kept form ([`Page::annotations_kept`]), a kept annotation whose `/F` refers to an undefined object |
+///
+/// [`Document::open_gs_reading_stop`]: crate::Document::open_gs_reading_stop
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum EntryStop {
+    Rect,
+    Flags,
+    Parent,
 }
 
 impl Annotation {
@@ -267,10 +320,46 @@ impl Annotation {
     }
 
     /// A shown widget with no `/FT` or `/T` along its `/Parent` chain, read in the kept form
-    /// ([`Page::annotations_kept`]): the list keeps it, with nothing to draw, where the other
-    /// reads refuse with [`WIDGET_NO_FIELD`] (brief S1-130, D4, table row 11).
+    /// ([`Page::annotations_kept`]) or in a document with the gs reading: the list keeps it, with
+    /// nothing to draw, where the default reading refuses with [`WIDGET_NO_FIELD`] (brief S1-130,
+    /// D4, table row 11; S1-150, D1).
     pub fn no_field(&self) -> bool {
         self.no_field
+    }
+
+    /// The note of an entry whose `/Subtype` is absent, null, undefined or not a name, read in a
+    /// document with the gs reading (brief S1-171, D5): such an entry stays in the list with the
+    /// mark [`Annotation::no_field`] and an empty [`Annotation::subtype`], where the default
+    /// reading, the kept form and [`Page::annotations_without_nulls`] refuse the list. With an
+    /// appearance stream `pdf.gs_reading` [`NO_SUBTYPE`]; without, the drawn `pdf.gs_repair`
+    /// [`NO_SUBTYPE_NO_AP`]; neither stops under `-dPDFSTOPONERROR`. `None` for every other
+    /// entry.
+    pub fn subtype_note(&self) -> Option<BorderNote> {
+        self.no_subtype.map(|appearance| {
+            if appearance {
+                BorderNote {
+                    code: "pdf.gs_reading",
+                    text: NO_SUBTYPE,
+                }
+            } else {
+                BorderNote {
+                    code: "pdf.gs_repair",
+                    text: NO_SUBTYPE_NO_AP,
+                }
+            }
+        })
+    }
+
+    /// The mark of an entry gs stops on ([`EntryStop`]) and the refusal it is, with today's text
+    /// of the list refusal (it ends with [`STOP`]). One mark per annotation: `Rect` wins over
+    /// `Flags` and `Parent`, `Flags` over `Parent`. The rest of the annotation is read as without
+    /// the stop variant. Its readers raise it (brief S1-162, D2 (b), (c)): the page run of the
+    /// content interpreter where it reaches the annotation, before the flags, the reading mode and
+    /// `/OC`, and the `pdfwrite` check of the command line by the cuts before it on the page.
+    pub fn entry_stop(&self) -> Option<(EntryStop, &Error)> {
+        self.entry_stop
+            .as_deref()
+            .map(|(kind, error)| (*kind, error))
     }
 
     /// How to flatten the appearance into the page content (§12.5.5) — common to the transfer of a
@@ -296,9 +385,21 @@ impl Annotation {
         self.place(doc, true)
     }
 
+    /// The `/OC` a flattened annotation carries into the content (`/OC … BDC … EMC`): its own,
+    /// as it is, if the catalog has `/OCProperties` (§8.11.4: `/OC` acts only with it), else
+    /// none. The [`Place::Stamp`] and [`Place::ZeroRect`] of [`Annotation::placement`] carry it;
+    /// so does the inline border of a `Link` without `/AP` (brief S1-156, D6, D7).
+    pub fn stamp_oc(&self, doc: &Document) -> Option<Object> {
+        if geometry::present(doc, doc.catalog().get(b"OCProperties")) {
+            self.oc().cloned()
+        } else {
+            None
+        }
+    }
+
     /// [`Annotation::placement`], `own`: [`Annotation::placement_on_page`].
     fn place(&self, doc: &Document, own: bool) -> Result<Place, Error> {
-        use geometry::{IDENTITY, flat, framed, numbers, present, rect_of, resolve};
+        use geometry::{IDENTITY, flat, framed, numbers, rect_of, resolve};
         let appearance = match self.appearance() {
             Appearance::Stream(value) => value,
             Appearance::Own => return Ok(Place::Own),
@@ -365,12 +466,7 @@ impl Annotation {
         if flat(&b_exact) || flat(&b_gs) {
             return Ok(Place::FlatBBox);
         }
-        // `/OC` acts only with the catalog's `/OCProperties` (§8.11.4).
-        let oc = if present(doc, doc.catalog().get(b"OCProperties")) {
-            self.oc().cloned()
-        } else {
-            None
-        };
+        let oc = self.stamp_oc(doc);
         if rect_f32.left == rect_f32.right || rect_f32.bottom == rect_f32.top {
             // The raster's translation only (`ifpdf-content` `ops.rs`, S1-96).
             return Ok(Place::ZeroRect {
@@ -448,7 +544,12 @@ impl Page<'_> {
 
     /// The `/Annots` annotations in order in the reading mode `purpose` (brief S1-57, T4). No
     /// `/Annots`, `null` and a reference to a missing object (§7.3.7, §7.3.10; S1-95 P2, E1) —
-    /// empty.
+    /// empty. A shown widget with no `/FT` or `/T` along its `/Parent` chain refuses the list with
+    /// [`WIDGET_NO_FIELD`]; in a document with the gs reading it stays in the list, marked
+    /// ([`Annotation::no_field`]), as gs draws nothing of it and the annotations after it (brief
+    /// S1-150, D1; measure `s1150_widget`). Under the stop variant the entries of [`EntryStop`]
+    /// mark the annotation ([`Annotation::entry_stop`]) instead of refusing the list (brief
+    /// S1-162, D2 (a)).
     pub fn annotations_for(&self, purpose: Purpose) -> Result<Read<Vec<Annotation>>, Error> {
         self.read_annotations(purpose, None, false)
     }
@@ -457,7 +558,11 @@ impl Page<'_> {
     /// or undefined object (§7.3.7, §7.3.10): they are skipped, with no note, where the default
     /// reading refuses them; the list holds the annotation dictionaries of `/Annots` in order. The
     /// flattening of the annotation operation reads its page so, as the gs reading does (brief
-    /// S1-134 D6); the caller reports the skipped items.
+    /// S1-134 D6); the caller reports the skipped items. A shown widget with no `/FT` or `/T`
+    /// along its `/Parent` chain stays in the list, marked ([`Annotation::no_field`]), as the gs
+    /// reading and the kept form read it, where [`Page::annotations_for`] refuses the list with
+    /// [`WIDGET_NO_FIELD`] (brief S1-162, D4; measures `s1162_widget`, `s1162_wkeep`: gs
+    /// `pdfwrite` writes nothing of it, with a warning, and exits 0).
     pub fn annotations_without_nulls(
         &self,
         purpose: Purpose,
@@ -467,8 +572,9 @@ impl Page<'_> {
 
     /// [`Page::annotations_for`] in the kept form of the stop variant (brief S1-130, D4): an
     /// annotation whose `/Subtype` `kept` takes stays an annotation in the output of a converter,
-    /// so its `/F` referring to an undefined object refuses with [`STOP`] (gs `pdfwrite` stops on
-    /// it, measure `s1130_pw`, `p95-annot_f_m`), and its null `/AS` reads as without the variant
+    /// so its `/F` referring to an undefined object stops with [`STOP`] (gs `pdfwrite` stops on
+    /// it, measure `s1130_pw`, `p95-annot_f_m`): a mark ([`EntryStop::Flags`], brief S1-162, D2
+    /// (a)) the caller raises; its null `/AS` reads as without the variant
     /// (gs `pdfwrite` writes it, `annot_as_n`). A shown widget with no field stays in the list,
     /// marked ([`Annotation::no_field`]), where [`Page::annotations_for`] refuses the list with
     /// [`WIDGET_NO_FIELD`]. Outside the stop variant otherwise the same as
@@ -604,7 +710,7 @@ impl Page<'_> {
                     &mut memo,
                     value,
                     context,
-                    kept,
+                    (kept, skip_nulls),
                     doc.limits.depth,
                 )?;
                 copies.spend(file, place, parsed.subtype.as_bytes().len(), "annotations")?;
@@ -617,7 +723,7 @@ impl Page<'_> {
                 &mut memo,
                 value,
                 context,
-                kept,
+                (kept, skip_nulls),
                 doc.limits.depth,
             )?;
             // Each annotation has its own copy of the `/Subtype` name: by a reference to a shared
@@ -630,12 +736,15 @@ impl Page<'_> {
     }
 }
 
+/// The kept form's choice of subtypes ([`Page::annotations_kept`]); `None`: not the kept form.
+type Kept<'a> = Option<&'a dyn Fn(&Name) -> bool>;
+
 fn annotation(
     reader: &mut Reader<'_>,
     memo: &mut Memo,
     value: Value,
     context: Context,
-    kept: Option<&dyn Fn(&Name) -> bool>,
+    (kept, skip_nulls): (Kept<'_>, bool),
     depth: usize,
 ) -> Result<Annotation, Error> {
     let file = reader.file();
@@ -651,11 +760,17 @@ fn annotation(
             ),
         )
     };
+    // S1-171 D5: in the gs reading (not the kept form, not the list without nulls) an entry
+    // without a usable `/Subtype` stays, marked, as gs skips it (measure `s1171_twins`).
+    let skips = reader.gs_reading && kept.is_none() && !skip_nulls;
     let subtype = match reader.key(&value, b"Subtype")? {
+        Got::Absent if skips => None,
         Got::Absent => return Err(refuse(String::from("annotation has no /Subtype"))),
+        Got::Missing(_) if skips => None,
         Got::Missing(target) => return Err(missing("Subtype", target)),
         Got::Found(found) => match found.object().and_then(Object::as_name) {
-            Some(name) => Name::new(name),
+            Some(name) => Some(Name::new(name)),
+            None if skips => None,
             None => {
                 return Err(refuse(format!(
                     "annotation /Subtype is not a name: {}",
@@ -664,15 +779,25 @@ fn annotation(
             }
         },
     };
+    let no_subtype = match subtype {
+        Some(_) => None,
+        None => Some(match reader.key(&value, b"AP")? {
+            Got::Found(found) => found.dict().is_some_and(|dict| dict.get(b"N").is_some()),
+            Got::Absent | Got::Missing(_) => false,
+        }),
+    };
+    let subtype = subtype.unwrap_or_else(|| Name::new(b""));
     let kept_form = kept.is_some();
     let kept = kept.is_some_and(|kept| kept(&subtype));
     // `/F`, `/Rect`: null and a reference to a missing object are the absent key (§7.3.7,
     // §7.3.10; S1-95 P2, E2, E3).
     let got = reader.key(&value, b"F")?;
-    // S1-130 D4: in the kept form an undefined `/F` refuses (`annot_f_m`; null does not,
-    // `annot_f_n`).
+    // S1-130 D4: in the kept form an undefined `/F` stops (`annot_f_m`; null does not,
+    // `annot_f_n`); S1-162 D2 (a): a mark, raised by the readers of the list.
+    let mut mark = None;
     if kept && matches!(got, Got::Missing(_)) && reader.stop_got(&got, true) {
-        return Err(reader.stop_error(&got, place, "/F of the annotation"));
+        let error = reader.stop_error(&got, place, "/F of the annotation");
+        mark = Some((EntryStop::Flags, error));
     }
     let flags = match reader.absent(got, place, "/F of the annotation") {
         Got::Absent | Got::Missing(_) => 0,
@@ -687,9 +812,11 @@ fn annotation(
         },
     };
     let got = reader.key(&value, b"Rect")?;
-    // S1-121 D6: under the stop variant null and undefined refuse (`annot_rect_m`, `_n`).
+    // S1-121 D6: under the stop variant null and undefined stop (`annot_rect_m`, `_n`); S1-162
+    // D2 (a): a mark that wins over the others, the key read as absent.
     if reader.stop_got(&got, true) {
-        return Err(reader.stop_error(&got, place, "/Rect of the annotation"));
+        let error = reader.stop_error(&got, place, "/Rect of the annotation");
+        mark = Some((EntryStop::Rect, error));
     }
     let rect = match reader.absent(got, place, "/Rect of the annotation") {
         Got::Absent | Got::Missing(_) => {
@@ -723,10 +850,30 @@ fn annotation(
         }
     };
     // An invisible widget without `/FT` or `/T` is skipped silently by Ghostscript.
-    if name == b"Widget" && shown && !field(reader, memo, &value, depth)? {
+    let no_field = no_subtype.is_some()
+        || (name == b"Widget"
+            && shown
+            && match field(reader, memo, &value, depth) {
+                Ok(found) => !found,
+                // S1-162 D2 (a): the chain ended at an undefined or null object under the stop
+                // variant: the widget without a field, with the mark.
+                Err(error)
+                    if reader.gs_stop
+                        && error.message.strip_suffix(STOP) == Some(WIDGET_NO_FIELD) =>
+                {
+                    mark.get_or_insert((EntryStop::Parent, error));
+                    true
+                }
+                Err(error) => return Err(error),
+            });
+    let entry_stop = mark.map(Box::new);
+    if no_field {
         // S1-130 D4, table row 11: the kept form marks the widget alone, so the annotations
-        // beside it are still read ([`Annotation::no_field`]).
-        if !kept_form {
+        // beside it are still read ([`Annotation::no_field`]); so does the gs reading (S1-150 D1,
+        // measure `s1150_widget`: gs draws nothing of it and the annotations after it), and the
+        // read of the edit (S1-162 D4, measures `s1162_widget`, `s1162_wkeep`: gs `pdfwrite`
+        // writes nothing of it).
+        if !kept_form && !reader.gs_reading && !skip_nulls {
             return Err(refuse(String::from(WIDGET_NO_FIELD)));
         }
         return Ok(Annotation {
@@ -742,6 +889,8 @@ fn annotation(
             repair: None,
             pending: Pending::default(),
             no_field: true,
+            no_subtype,
+            entry_stop,
         });
     }
     if shown && !STANDARD.contains(&name) && flags & INVISIBLE != 0 {
@@ -783,7 +932,7 @@ fn annotation(
             ));
         }
         if name == b"Link" {
-            let link = link(reader, &value, view)?;
+            let link = link(reader, &value, view, chosen.absent)?;
             if link.empty {
                 view = View::Empty;
             }
@@ -827,6 +976,8 @@ fn annotation(
         repair,
         pending,
         no_field: false,
+        no_subtype: None,
+        entry_stop,
     })
 }
 
@@ -890,13 +1041,23 @@ struct Link {
     synth: bool,
 }
 
-/// `Link`: `/C` empty — nothing; `/C` of 2 or ≥ 5 numbers — a gs error; with an appearance — the gs
-/// border by `/BS` (by the standard — the appearance only, `pdf.by_standard`) or `/Border` (gs's
-/// own appearance, `synth`, if the width is not 0; `/Border` shorter than three — a gs message).
-fn link(reader: &mut Reader<'_>, value: &Value, view: View) -> Result<Link, Error> {
+/// `Link`: `/C` empty — nothing; `/C` of 2 or ≥ 5 numbers — a gs error, but without `/AP`, where
+/// the builder answers the border (brief S1-162, D5 (b): `Annotation::link_view` stops on it);
+/// with an appearance — the gs border by `/BS` (by the standard — the appearance only,
+/// `pdf.by_standard`) or `/Border` (gs's own appearance, `synth`, if the width is not 0; `/Border`
+/// shorter than three — a gs message).
+fn link(
+    reader: &mut Reader<'_>,
+    value: &Value,
+    view: View,
+    no_appearance: bool,
+) -> Result<Link, Error> {
     let file = reader.file();
     let place = Some(value.holder());
     let mut link = Link::default();
+    // S1-162 D5 (b): without `/AP` (absent, null or undefined: `no_appearance`) the builder
+    // answers a `/C` of 2 or ≥ 5 numbers.
+    let own = view == View::Own && no_appearance;
     if let Got::Found(color) = reader.key(value, b"C")?
         && let Some(Object::Array(items)) = color.object()
     {
@@ -911,7 +1072,7 @@ fn link(reader: &mut Reader<'_>, value: &Value, view: View) -> Result<Link, Erro
                 link.empty = true;
                 return Ok(link);
             }
-            2 | 5.. => {
+            2 | 5.. if !own => {
                 link.repair = Some(
                     "/C of a Link of 2 or ≥ 5 numbers: gs gives an error, the link is not drawn",
                 );
@@ -1054,9 +1215,15 @@ fn chain(
         // Null and a reference to a missing object end the chain as the absent key (§7.3.7,
         // §7.3.10; S1-95 P2, E4).
         let got = reader.key(&current, b"Parent")?;
-        // S1-130 D4, table row 11: under the stop variant a null or undefined `/Parent` ends the
-        // chain with [`STOP`] (`widget_parent_m`; the absent key does not, `widget_parent_a`).
-        if reader.stop_got(&got, true) {
+        // S1-130 D4, table row 11: under the stop variant a `/Parent` referring to an undefined
+        // or null object ends the chain with [`STOP`] (`widget_parent_m`; the absent key does
+        // not, `widget_parent_a`); a direct `null` ends it as the absent key (S1-150 D1, measure
+        // `s1150_widget` `pn`: gs exits 0).
+        let direct_null = matches!(
+            current.dict().and_then(|dict| dict.get(b"Parent")),
+            Some(Object::Null)
+        );
+        if !direct_null && reader.stop_got(&got, true) {
             return Ok(Err(format!("{WIDGET_NO_FIELD}{STOP}")));
         }
         let place = Some(current.holder());
@@ -1185,9 +1352,15 @@ fn appearance(
         view: View::Own,
         repair,
         missing_state: false,
+        absent: false,
     };
     let (normal, fallback) = match normal {
-        Normal::Absent => return Ok(own(None)),
+        Normal::Absent => {
+            return Ok(Chosen {
+                absent: true,
+                ..own(None)
+            });
+        }
         Normal::Empty(text) => return Ok(own(Some(text))),
         Normal::Stream(stream, fallback) => {
             return Ok(Chosen {
@@ -1195,6 +1368,7 @@ fn appearance(
                 view: View::Stream,
                 repair: fallback,
                 missing_state: false,
+                absent: false,
             });
         }
         Normal::States(normal, fallback) => (normal, fallback),
@@ -1218,6 +1392,7 @@ fn appearance(
         missing_state: found.is_none(),
         stream: found,
         repair: fallback,
+        absent: false,
     };
     if let Some(found) = shared.and_then(|id| states.by_ref.get(&id)) {
         return Ok(chosen(found.clone()));

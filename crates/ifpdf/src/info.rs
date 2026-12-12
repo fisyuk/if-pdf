@@ -59,6 +59,9 @@ pub(crate) fn open(path: &str, repair: bool) -> Result<Document, CliError> {
     let bytes = std::fs::read(path)
         .map_err(|e| CliError::new("input.not_found", format!("{path}: {e}")))?;
     let repair = repair_set(false, repair);
-    Document::open_gs_reading(Bytes::from(bytes), &ifpdf_model::Limits::default(), repair)
-        .map_err(|e| CliError::new(e.kind.code(), format!("{path}: {}", e.message)))
+    let mut doc =
+        Document::open_gs_reading(Bytes::from(bytes), &ifpdf_model::Limits::default(), repair)
+            .map_err(|e| CliError::new(e.kind.code(), format!("{path}: {}", e.message)))?;
+    doc.set_external_files(crate::gs::exec::input_external_files(path, &[], &[], None));
+    Ok(doc)
 }

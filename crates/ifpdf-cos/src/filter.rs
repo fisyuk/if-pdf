@@ -68,6 +68,21 @@ pub struct Work {
     left: usize,
     /// Pass the incomplete last predictor row (brief S1-96 P2, rule P); off in [`Work::new`].
     tail: bool,
+    /// Pass the bytes inflated before a data error (brief S1-165, D5 (b)); off in [`Work::new`].
+    partial: bool,
+    /// The fault of the last decode with [`Work::set_partial`] on.
+    fault: Option<Fault>,
+}
+
+/// The fault that ended a decode with the switch of [`Work::set_partial`] on, for a chain of one
+/// `/FlateDecode` with or without a predictor (brief S1-165, D5 (b)); the error returned keeps its
+/// kind and message.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Fault {
+    /// Deflate data that does not decode after a valid zlib header.
+    Inflate,
+    /// A PNG predictor row whose algorithm tag is 5 or greater.
+    PngTag,
 }
 
 impl Work {
@@ -75,6 +90,8 @@ impl Work {
         Self {
             left: limit,
             tail: false,
+            partial: false,
+            fault: None,
         }
     }
 
@@ -88,6 +105,21 @@ impl Work {
     /// image data with `/Colors 1`: its caller is the image reader only.
     pub fn set_tail(&mut self, on: bool) {
         self.tail = on;
+    }
+
+    /// The switch of a decode fault (brief S1-165, D5 (b)): on, for a chain of one `/FlateDecode`
+    /// (with or without a predictor), the inflater passes the bytes of the call that meets a data
+    /// error before it, and the fault is recorded for [`Work::fault`]: a data error after a valid
+    /// zlib header or a PNG row tag of 5 or more. A bad zlib header records nothing. Off (the
+    /// default), the bytes of that call are dropped. Setting it clears the recorded fault.
+    pub fn set_partial(&mut self, on: bool) {
+        self.partial = on;
+        self.fault = None;
+    }
+
+    /// The fault recorded by the last decode with [`Work::set_partial`] on.
+    pub fn fault(&self) -> Option<Fault> {
+        self.fault
     }
 }
 
@@ -169,6 +201,7 @@ pub(crate) fn decode_predicted_with(
                 cap,
                 |block| next.extend_from_slice(block),
                 adler32,
+                false,
             )?);
             Ok(next.len())
         })?;
@@ -177,7 +210,9 @@ pub(crate) fn decode_predicted_with(
     let mut unpredict = predictor
         .map(|p| predictor::Unpredict::new(p, budget))
         .transpose()?;
-    charged(budget, work, |cap| {
+    // D5 (b) of S1-165: the fault is recorded only for a chain of one `/FlateDecode`.
+    let single = work.partial && filters.len() == 1 && *last == Filter::Flate;
+    let result = charged(budget, work, |cap| {
         let mut produced = 0;
         warnings.extend(link(
             *last,
@@ -192,11 +227,21 @@ pub(crate) fn decode_predicted_with(
                 }
             },
             adler32,
+            single,
         )?);
         Ok(produced)
-    })?;
+    });
+    if let Err(error) = result {
+        if single && flate::data_error(&error, &current) {
+            work.fault = Some(Fault::Inflate);
+        }
+        return Err(error);
+    }
     if let Some(mut unpredict) = unpredict {
         if let Some(error) = unpredict.error.take() {
+            if single && error.message == predictor::TAG_5 {
+                work.fault = Some(Fault::PngTag);
+            }
             return Err(error);
         }
         if work.tail {
@@ -204,6 +249,25 @@ pub(crate) fn decode_predicted_with(
         }
     }
     Ok(warnings)
+}
+
+/// [`decode_predicted`] with `adler32`, the repair kind of that name in the caller's set, for every
+/// FlateDecode link: a wrong sum is `pdf.repair_adler32` and the data whole. For data that belong
+/// to no stream object, such as inline image data (D4 of S1-159).
+#[allow(clippy::too_many_arguments)]
+pub fn decode_predicted_repair(
+    data: &[u8],
+    filters: &[Filter],
+    params: &[Params],
+    predictor: Option<Predictor>,
+    budget: usize,
+    work: &mut Work,
+    append: impl FnMut(&[u8]),
+    adler32: bool,
+) -> Result<Vec<Warning>, Error> {
+    decode_predicted_with(
+        data, filters, params, predictor, budget, work, append, adler32,
+    )
 }
 
 /// A zlib stream exactly to the end of `data`: any tail after the end of zlib is `pdf.flate_tail`.
@@ -320,6 +384,103 @@ pub(crate) fn decode_structural(
     Ok((out, warnings))
 }
 
+/// D5 of S1-159: the chains of an `/ObjStm` whose broken deflate data gs reads as plain
+/// FlateDecode, both measured: FlateDecode last, under no predictor or a PNG one, after nothing or
+/// ASCIIHexDecode, and not FlateDecode alone with no predictor (the present path).
+pub(crate) fn breaks_like_flate(filters: &[Filter], predictor: Option<Predictor>) -> bool {
+    let png = predictor.is_none_or(|predictor| predictor.kind == PredictorKind::Png);
+    let shape = match filters {
+        [Filter::Flate] => predictor.is_some(),
+        [Filter::AsciiHex, Filter::Flate] => true,
+        _ => false,
+    };
+    png && shape
+}
+
+/// What [`decode_structural_broken`] answers: the bytes, the warnings and the inflater's refusal
+/// where the data broke.
+pub(crate) type Broken = (Vec<u8>, Vec<Warning>, Option<Error>);
+
+/// [`decode_structural`] of an `/ObjStm` for a chain of [`breaks_like_flate`]: an inflater data
+/// error of the last link after whole predictor rows answers the bytes before it and that error;
+/// a break inside a row, and every other error, is the refusal (D5 of S1-159).
+pub(crate) fn decode_structural_broken(
+    data: &[u8],
+    filters: &[Filter],
+    params: &[Params],
+    predictor: Option<Predictor>,
+    work: &mut Work,
+    adler32: bool,
+) -> Result<Broken, Error> {
+    let (Some((Filter::Flate, leading)), Some((_, leading_params))) =
+        (filters.split_last(), params.split_last())
+    else {
+        return Err(malformed("/DecodeParms length differs from /Filter length"));
+    };
+    let mut warnings = Vec::new();
+    let mut middle = Vec::new();
+    let input = if leading.is_empty() {
+        data
+    } else {
+        let remainder = work.left;
+        warnings.extend(decode_predicted_with(
+            data,
+            leading,
+            leading_params,
+            None,
+            remainder,
+            work,
+            |block| middle.extend_from_slice(block),
+            adler32,
+        )?);
+        &middle
+    };
+    let budget = work.left;
+    let mut unpredict = predictor
+        .map(|p| predictor::Unpredict::new(p, budget))
+        .transpose()?;
+    let mut out = Vec::new();
+    let mut produced = 0usize;
+    let result = flate::inflate_with(
+        input,
+        budget,
+        |block| {
+            produced += block.len();
+            match unpredict.as_mut() {
+                Some(unpredict) => unpredict.push(block, &mut |row| out.extend_from_slice(row)),
+                None => out.extend_from_slice(block),
+            }
+        },
+        flate::Tail::Padded,
+        true,
+        adler32,
+    );
+    work.left = work.left.checked_sub(produced).ok_or_else(over_budget)?;
+    if let Some(error) = unpredict
+        .as_mut()
+        .and_then(|unpredict| unpredict.error.take())
+    {
+        return Err(error);
+    }
+    let row = predictor.map_or(1, |p| {
+        p.row_bytes() + u64::from(p.kind == PredictorKind::Png)
+    });
+    let whole = row != 0 && (produced as u64).is_multiple_of(row);
+    match result {
+        Ok(more) => {
+            warnings.extend(more);
+            if !whole {
+                return Err(malformed(
+                    "last predictor row of a structural stream is incomplete",
+                ));
+            }
+            Ok((out, warnings, None))
+        }
+        Err(error) if inflater_error(&error) && whole => Ok((out, warnings, Some(error))),
+        Err(error) => Err(error),
+    }
+}
+
 /// A link with the limit `min(budget, work)`; its output is subtracted from `work`. If the link hit
 /// the remainder of the counter, not the stream budget, the refusal names the counter.
 fn charged(
@@ -346,9 +507,10 @@ fn link(
     budget: usize,
     append: impl FnMut(&[u8]),
     adler32: bool,
+    partial: bool,
 ) -> Result<Vec<Warning>, Error> {
     if filter == Filter::Flate {
-        return flate::inflate(data, budget, append, flate::Tail::Padded, adler32);
+        return flate::inflate_with(data, budget, append, flate::Tail::Padded, partial, adler32);
     }
     let mut out = Output {
         append,

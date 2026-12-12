@@ -18,7 +18,7 @@ pub enum Class {
     /// G: gs complains and repairs.
     G,
     /// Gp: a gs repair accepted by Ilya's decision on the appearance (decision 2026-11-28): a
-    /// drawn `pdf.gs_repair` (DECISIONS 2026-12-09, "One warning code for gs repairs"; brief
+    /// drawn `pdf.gs_repair` (one warning code for every drawn gs repair; brief
     /// S1-102, K15), its text in `Outcome::drawn`, the page does not fail.
     Accepted,
     /// P: a gs limit.
@@ -30,6 +30,11 @@ pub enum Class {
     /// StdG: valid input read by the standard, gs complains and draws otherwise (S1-118 D4): the
     /// engine is silent or writes `pdf.by_standard`.
     StdG,
+    /// A gs limit not repeated (brief S1-172, D8): gs complains and leaves a spot colourant beyond
+    /// the page capacity off its separation (`spots`, `drop` as measured, code 0); the engine
+    /// registers every colourant (`own_spots`) with `pdf.gs_limit`, no repair, `inks.dropped`
+    /// empty.
+    Limit,
 }
 
 /// The expected warning: the code, the text substring, the stream object and the place: the first
@@ -118,6 +123,14 @@ impl Case {
 
     fn drop(mut self) -> Case {
         self.drop = true;
+        self
+    }
+
+    /// A gs limit not repeated (class `Limit`): the own colourants `own`, in the order of the same
+    /// page within the capacity; gs keeps `spots` and the drop.
+    fn limit(mut self, own: &[&'static [u8]]) -> Case {
+        self.class = Class::Limit;
+        self.own_spots = Some(own.to_vec());
         self
     }
 
@@ -1722,20 +1735,18 @@ pub fn e1() -> Vec<Case> {
     let fill_dn =
         |n: usize| format!("/DN cs {} scn 10 10 30 30 re f", vec!["1"; n].join(" ")).into_bytes();
     let mut all = vec![
-        Case {
-            class: G,
-            ..row(
-                "v1",
-                &["SpotB", "SpotA"],
-                colorants(&["SpotC"]),
-                b"",
-                &fill_dn(2),
-            )
-        }
+        row(
+            "v1",
+            &["SpotB", "SpotA"],
+            colorants(&["SpotC"]),
+            b"",
+            &fill_dn(2),
+        )
         .spots(&[SPOT_C, SPOT_B])
         .drop()
+        .limit(&[SPOT_C, SPOT_B, SPOT_A])
         .note(
-            "pdf.gs_repair",
+            "pdf.gs_limit",
             "beyond the page capacity",
             4,
             Some(b"/DN cs"),
@@ -1756,30 +1767,26 @@ pub fn e1() -> Vec<Case> {
             &fill_dn(2),
         )
         .spots(&[SPOT_A, SPOT_B]),
-        Case {
-            class: G,
-            ..row(
-                "v4",
-                &["SpotB"],
-                colorants(&["SpotC", "SpotD"]),
-                b"",
-                &fill_dn(1),
-            )
-        }
+        row(
+            "v4",
+            &["SpotB"],
+            colorants(&["SpotC", "SpotD"]),
+            b"",
+            &fill_dn(1),
+        )
         .spots(&[SPOT_C])
-        .drop(),
-        Case {
-            class: G,
-            ..row(
-                "v5_nchannel",
-                &["SpotB", "SpotA"],
-                nchannel(&["SpotC"], ""),
-                b"",
-                &fill_dn(2),
-            )
-        }
+        .drop()
+        .limit(&[SPOT_C, SPOT_D, SPOT_B]),
+        row(
+            "v5_nchannel",
+            &["SpotB", "SpotA"],
+            nchannel(&["SpotC"], ""),
+            b"",
+            &fill_dn(2),
+        )
         .spots(&[SPOT_C, SPOT_B])
-        .drop(),
+        .drop()
+        .limit(&[SPOT_C, SPOT_B, SPOT_A]),
         row(
             "p1_order",
             &["SpotA", "SpotB"],
@@ -1788,54 +1795,46 @@ pub fn e1() -> Vec<Case> {
             &fill_dn(2),
         )
         .spots(&[SPOT_B, SPOT_A]),
-        Case {
-            class: G,
-            ..row(
-                "b2_one_other",
-                &["SpotA"],
-                colorants(&["SpotC"]),
-                b"",
-                &fill_dn(1),
-            )
-        }
+        row(
+            "b2_one_other",
+            &["SpotA"],
+            colorants(&["SpotC"]),
+            b"",
+            &fill_dn(1),
+        )
         .spots(&[SPOT_C])
-        .drop(),
-        Case {
-            class: G,
-            ..row(
-                "b2_nchannel_one_other",
-                &["SpotA"],
-                nchannel(&["SpotC"], ""),
-                b"",
-                &fill_dn(1),
-            )
-        }
+        .drop()
+        .limit(&[SPOT_C, SPOT_A]),
+        row(
+            "b2_nchannel_one_other",
+            &["SpotA"],
+            nchannel(&["SpotC"], ""),
+            b"",
+            &fill_dn(1),
+        )
         .spots(&[SPOT_C])
-        .drop(),
-        Case {
-            class: G,
-            ..row(
-                "b2_one_two",
-                &["SpotA"],
-                colorants(&["SpotC", "SpotA"]),
-                b"",
-                &fill_dn(1),
-            )
-        }
+        .drop()
+        .limit(&[SPOT_C, SPOT_A]),
+        row(
+            "b2_one_two",
+            &["SpotA"],
+            colorants(&["SpotC", "SpotA"]),
+            b"",
+            &fill_dn(1),
+        )
         .spots(&[SPOT_C])
-        .drop(),
-        Case {
-            class: G,
-            ..row(
-                "b2_two_other_two",
-                &["SpotA", "SpotB"],
-                colorants(&["SpotC", "SpotD"]),
-                b"",
-                &fill_dn(2),
-            )
-        }
+        .drop()
+        .limit(&[SPOT_C, SPOT_A]),
+        row(
+            "b2_two_other_two",
+            &["SpotA", "SpotB"],
+            colorants(&["SpotC", "SpotD"]),
+            b"",
+            &fill_dn(2),
+        )
         .spots(&[SPOT_C, SPOT_D])
-        .drop(),
+        .drop()
+        .limit(&[SPOT_C, SPOT_D, SPOT_A, SPOT_B]),
         row(
             "b2_two_one",
             &["SpotA", "SpotB"],
@@ -1871,7 +1870,8 @@ pub fn e1() -> Vec<Case> {
             G,
         )
         .spots(&[SPOT_C, SPOT_B])
-        .drop(),
+        .drop()
+        .limit(&[SPOT_C, SPOT_B, SPOT_A]),
     );
     // CAP1–CAP3: V1 and SpotD in an annotation or an uncalled form.
     let (v1, function) = devn(
@@ -1897,7 +1897,8 @@ pub fn e1() -> Vec<Case> {
             G,
         )
         .spots(&[SPOT_C, SPOT_B, SPOT_A])
-        .drop(),
+        .drop()
+        .limit(&[SPOT_C, SPOT_B, SPOT_A, SPOT_D]),
         Case::new(
             "cap2_annotation_declares_d",
             t,
@@ -2122,7 +2123,7 @@ fn capacity() -> Vec<Case> {
         let drop = spots.len() < 3;
         let mut case = Case::new(name, t, page, if drop { G } else { One }).spots(spots);
         if drop {
-            case = case.drop();
+            case = case.drop().limit(three);
         }
         all.push(case);
     }
@@ -2147,7 +2148,8 @@ fn capacity() -> Vec<Case> {
                 .page_extra(b" /Annots [26 0 R]"),
             G,
         )
-        .drop(),
+        .drop()
+        .limit(&[b"SpotX"]),
     );
     all
 }
@@ -3052,10 +3054,10 @@ const IN_NONE: Sections = Sections {
 };
 
 /// The substrings of the S1-22 texts by the place of the finding (the brief, change 3).
-const ACCEPTED: &str = "taken from the calling stream, as gs does (it warns that the stream inherited a resource; DECISIONS 2026-12-09)";
+const ACCEPTED: &str = "taken from the calling stream, as gs does (it warns that the stream inherited a resource; drawn as a gs repair)";
 const BELOW: &str = "taken from the calling stream, as gs does (it warns that the stream inherited a resource): the search went below the frame of a cell, glyph or mask";
 const PAGE_FIRST: &str = "taken from the page resources, as gs does; gs is silent (class 2)";
-const CALLER_RES: &str = "resources of the calling stream, as gs does (it warns that the stream inherited a resource; DECISIONS 2026-12-09)";
+const CALLER_RES: &str = "resources of the calling stream, as gs does (it warns that the stream inherited a resource; drawn as a gs repair)";
 const PAGE_RES: &str = "the page resources (§7.8.3, class A)";
 
 /// `measure.py`: `FILL` of a cell and a glyph, drawing under a mask, an ExtGState with a mask.
@@ -4289,9 +4291,20 @@ fn transparency() -> Vec<Case> {
             Page::new(fill, &ext("/SMask <</S /Luminosity>> /ca 0.5")),
             G,
         ),
-        // R3 item 4: outside [0, 1] gs clamps with a warning.
-        Case::new("ca_above", t, Page::new(fill, &ext("/ca 1.5")), G),
-        Case::new("stroke_alpha_below", t, Page::new(fill, &ext("/CA -1")), G),
+        // R3 item 4: outside [0, 1] gs clamps with a warning; drawn clamped, as gs (brief S1-172,
+        // D4).
+        Case::new("ca_above", t, Page::new(fill, &ext("/ca 1.5")), G).note(
+            "pdf.gs_repair",
+            "/ca 1.5 outside [0, 1]: clamped, as gs does",
+            4,
+            Some(b"/E gs"),
+        ),
+        Case::new("stroke_alpha_below", t, Page::new(fill, &ext("/CA -1")), G).note(
+            "pdf.gs_repair",
+            "/CA -1 outside [0, 1]: clamped, as gs does",
+            4,
+            Some(b"/E gs"),
+        ),
         // R3 items 1, 2: `/Group` dictionaries that are not `/S /Transparency` gs silently counts
         // as a group.
         Case::new(

@@ -16,6 +16,12 @@ pub const SCHEMA: u32 = 1;
 /// used by the refusal of [`check`] on a part not from the set.
 pub const PART_RULE: &str = "conform.part";
 
+/// The mechanism `unchecked` rule: the page tree holds skipped `/Kids` items
+/// (`Document::null_kids`; strength `Shall`, cause `File`). The rules read the pages the document
+/// model finds, where gs may print pages the check never saw, so the verdict is never `Conforms`
+/// (S1-157 P2 D2).
+pub const PAGE_TREE_RULE: &str = "conform.page_tree";
+
 /// The mechanism note: the input was opened with repair (`Document::repaired`, brief S1-61,
 /// 'Joints', item 3). It does not change the verdict.
 pub const REPAIRED: &str = "conform.repaired";
@@ -244,7 +250,9 @@ impl Collector {
 /// [`RuleSet::parts`] of the set is the refusal [`PART_RULE`]; a part with `supported: false` is
 /// `Undetermined` with an `unchecked` [`PART_RULE`]. For the rules of the part: `Checked` runs by
 /// the walk of the set, `NotImplemented` is an `unchecked` 'not implemented' (`Engine`),
-/// `NotChecked` goes to `not_checked`. `Err` is a refusal of the set or a part not from the set.
+/// `NotChecked` goes to `not_checked`. A page tree with skipped `/Kids` items
+/// (`Document::null_kids`) adds an `unchecked` [`PAGE_TREE_RULE`] (`File`) to the rules run on the
+/// pages found. `Err` is a refusal of the set or a part not from the set.
 ///
 /// # Examples
 ///
@@ -287,7 +295,25 @@ pub(crate) fn check_scopes(
         );
     }
     let part = part.or_else(|| identified.claims.first().map(|claim| claim.part));
-    evaluate(doc, set, identified, part, scopes, limits)
+    let mut report = evaluate(doc, set, identified, part, scopes, limits)?;
+    // Brief S1-157 P2 D2 (a): the rules ran on the pages found in a page tree with skipped `/Kids`
+    // items, where gs may print pages the check never saw: a rule that cannot decide is never a
+    // pass.
+    if let Some(&(node, count)) = doc.null_kids().first()
+        && report.part.is_some_and(|part| part.supported)
+    {
+        report.unchecked.push(Unchecked {
+            rule: PAGE_TREE_RULE,
+            reason: format!(
+                "page tree: node {} {} holds {count} null /Kids items: the rules read the pages \
+                 found",
+                node.num, node.r#gen
+            ),
+            cause: Cause::File,
+        });
+        finish(&mut report, &set.rules());
+    }
+    Ok(report)
 }
 
 /// Check of part `part` by the traversals `scopes` ([`check`] takes all).

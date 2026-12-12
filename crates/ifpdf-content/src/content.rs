@@ -133,6 +133,31 @@ fn ei_at(bytes: &[u8], at: usize) -> Option<usize> {
     }
 }
 
+/// D3 (g) of S1-149 (measure `s1149_a`, `g_eiq`): at the expected end `end` of an unfiltered
+/// inline image of known length where [`ei_at`] fails, white space, `EI` and a word glued to it
+/// up to white space, a delimiter or the end of the stream: the span of that word. Only the
+/// interpreter calls it, under the gs reading, before [`inline_end`]; [`inline_end`],
+/// [`search_ei`] and the edit scanner do not.
+pub(crate) fn glued_ei(bytes: &[u8], end: usize) -> Option<(usize, usize)> {
+    if ei_at(bytes, end).is_some() {
+        return None;
+    }
+    let mut index = end;
+    while bytes.get(index).copied().is_some_and(whitespace) {
+        index += 1;
+    }
+    if bytes.get(index..index + 2) != Some(b"EI") {
+        return None;
+    }
+    let word = index + 2;
+    let stop = bytes
+        .get(word..)?
+        .iter()
+        .position(|byte| ifpdf_cos::lexer::boundary(*byte))
+        .map_or(bytes.len(), |offset| word + offset);
+    (stop > word).then_some((word, stop))
+}
+
 /// The first `EI` after `from`: white-space, `EI`, white-space, a delimiter or the end.
 /// Returns (the end of the data, the position after `EI`).
 fn search_ei(bytes: &[u8], from: usize) -> Option<(usize, usize)> {

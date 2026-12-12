@@ -19,6 +19,10 @@
 //! additive), on a plate the ink amount (0 = no ink, subtractive); the 8-bit sample `s` is the
 //! component value `s/255`, so `w = 257·s`. Its output is a packed row, 1 = ink (on a gray
 //! device 1 = black), as the 1-bit writers take it.
+//!
+//! On a plate the 16-bit input also carries the codes of 8-bit plate bytes ([`Screen::byte_code`],
+//! brief S1-166 P2, D2): a byte that gs screens by its 8-bit value, not as a fill of its level
+//! (`docs/research/36_gs_s1166_screens.md` §3.1 items 1 and 4).
 
 use crate::error::Error;
 
@@ -65,6 +69,9 @@ pub struct Screen {
     plate: bool,
     /// Per 8-bit sample: pixels of rank at least this carry ink.
     thresholds: [u32; 256],
+    /// Per plate byte `b` of a code ([`Screen::byte_code`]): pixels of rank at least this carry
+    /// ink (brief S1-166 P2, D2).
+    code_thresholds: [u32; 256],
 }
 
 /// The chosen cell of R35 §1.2.
@@ -139,13 +146,40 @@ impl Screen {
             transfer,
             plate: ink != ScreenInk::Gray,
             thresholds: [0; 256],
+            code_thresholds: [0; 256],
         };
         let mut thresholds = [0u32; 256];
         for (s, t) in thresholds.iter_mut().enumerate() {
             *t = screen_threshold(&screen, 257 * s as u32);
         }
         screen.thresholds = thresholds;
+        let mut code_thresholds = [0u32; 256];
+        for (b, t) in code_thresholds.iter_mut().enumerate() {
+            *t = code_threshold(&screen, b as u8);
+        }
+        screen.code_thresholds = code_thresholds;
         Ok(screen)
+    }
+
+    /// The code of the plate byte `b` (0 = no ink) on the 16-bit input of a plate screen (brief
+    /// S1-166 P2, D2): the paint is screened by its 8-bit byte, as gs's 8-bit screen path does
+    /// (`docs/research/36_gs_s1166_screens.md` §3.1 items 1 and 4), not as a fill of its level.
+    /// The code is 257·b + 1 for an even `b` and 257·b − 2 for an odd one: an odd number, so never
+    /// the least value of a level (`⌊w/2⌋ − ⌊w/8192⌋` of an odd `w` equals that of `w − 1`), which
+    /// every solid paint writes, and never a multiple of 257, which the other 8-bit paints write.
+    pub fn byte_code(b: u8) -> u16 {
+        let w = 257 * u16::from(b);
+        if b.is_multiple_of(2) { w + 1 } else { w - 2 }
+    }
+
+    /// The plate byte of a code ([`Screen::byte_code`]); `None` for every other value.
+    pub fn code_byte(w: u16) -> Option<u8> {
+        let (q, r) = (w / 257, w % 257);
+        match r {
+            1 if q.is_multiple_of(2) => u8::try_from(q).ok(),
+            255 if q.is_multiple_of(2) => u8::try_from(q + 1).ok(),
+            _ => None,
+        }
     }
 
     /// The tile size `W × H` in device pixels.
@@ -228,7 +262,8 @@ impl Screen {
     /// Screens row `y` of 16-bit component values `w` (R35 §1.5 step 1; on a gray device 65535 =
     /// white) into the packed row `out`, as [`Screen::row`] screens 8-bit samples: `w = 257·s`
     /// gives the bits of sample `s` (brief S1-136 P1, D2: the screen input of a solid paint
-    /// keeps the level of its 16-bit colour).
+    /// keeps the level of its 16-bit colour). On a plate a code ([`Screen::byte_code`]) is screened
+    /// by its byte (brief S1-166 P2, D2); a gray screen reads every value as a level.
     pub fn row16(&self, y: u32, samples: &[u16], out: &mut [u8]) {
         let yy = y % self.height;
         let (q, j) = (yy % self.strip, yy / self.strip);
@@ -247,7 +282,15 @@ impl Screen {
                 let thr = match last {
                     Some((value, thr)) if value == v => thr,
                     _ => {
-                        let thr = screen_threshold(self, u32::from(v));
+                        let code = Screen::code_byte(v).filter(|_| self.plate);
+                        let thr = match code {
+                            Some(b) => self
+                                .code_thresholds
+                                .get(usize::from(b))
+                                .copied()
+                                .unwrap_or(0),
+                            None => screen_threshold(self, u32::from(v)),
+                        };
                         last = Some((v, thr));
                         thr
                     }
@@ -274,6 +317,19 @@ fn screen_threshold(screen: &Screen, w: u32) -> u32 {
     } else {
         k
     }
+}
+
+/// Pixels of rank at least this carry ink at the plate byte `b` of a code (brief S1-166 P2, D2;
+/// `docs/research/36_gs_s1166_screens.md` §3.1 item 4): the threshold at which the gray screen
+/// turns the 8-bit sample `255 − b` black, k(T(N(257·(255 − b)))) with the default transfer `T`
+/// in the gray direction. A fill of the same byte has `C − k(32760 − T(32760 − N(257·b)))`.
+fn code_threshold(screen: &Screen, b: u8) -> u32 {
+    let w = 257 * i64::from(255 - b);
+    let mut n = w / 2 - w / 8192;
+    if let Some(table) = &screen.transfer {
+        n = lookup(table, n);
+    }
+    (n.clamp(0, TOP) * (i64::from(screen.levels) + 1) / (TOP + 1)) as u32
 }
 
 fn gcd(a: i64, b: i64) -> i64 {
@@ -488,5 +544,39 @@ fn lookup(table: &[i64; 256], n: i64) -> i64 {
         at(i)
     } else {
         at(i) + (d * (at(i + 1) - at(i))).div_euclid(128)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Screen, ScreenInk};
+
+    /// S1-166 P2 U5: every byte's code decodes to the byte, and a gray screen reads a code as the
+    /// value it is (`row16` against `ink_at`): only a plate screen decodes codes.
+    #[test]
+    fn codes_decode_on_plates_only() {
+        for b in 0..=255u8 {
+            assert_eq!(Screen::code_byte(Screen::byte_code(b)), Some(b), "byte {b}");
+        }
+        for res in [72.0, 300.0] {
+            let screen = Screen::new(res, res, ScreenInk::Gray).expect("gray screen");
+            let (w, h) = screen.tile();
+            let mut out = vec![0u8; (w as usize).div_ceil(8)];
+            for b in 0..=255u8 {
+                let code = Screen::byte_code(b);
+                let row = vec![code; w as usize];
+                for y in 0..h {
+                    screen.row16(y, &row, &mut out);
+                    for x in 0..w {
+                        let bit = out[(x / 8) as usize] & (0x80 >> (x % 8)) != 0;
+                        assert_eq!(
+                            bit,
+                            screen.ink_at(x, y, u32::from(code)),
+                            "{res} dpi, byte {b}, ({x}, {y})"
+                        );
+                    }
+                }
+            }
+        }
     }
 }

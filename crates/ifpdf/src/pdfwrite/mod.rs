@@ -17,11 +17,11 @@
 //!    and `ifpdf_pdfa::write_with` write instead of the guard.
 //!
 //! Without keys — a copy of the selected pages (C-3). The unreachable is not written — path (A):
-//! if the output has fewer pages than the input, or the output is a merge, the write is with
-//! `strip_unreachable`, links to deleted pages are `null` (`links`). For the second and
-//! following inputs of a merge the named destinations of the links are made explicit before the
-//! transfer
-//! (`dests`); their outline is not transferred (`Warning: pdfwrite.outline_dropped`).
+//! if the output has fewer pages than the input, the output is a merge, or null `/Kids` items were
+//! dropped (S1-157 D1 (d)), the write is with `strip_unreachable`, links to deleted pages are
+//! `null` (`links`). For the second and following inputs of a merge the named destinations of the
+//! links are made explicit before the transfer (`dests`); their outline is not transferred
+//! (`Warning: pdfwrite.outline_dropped`).
 
 mod dests;
 pub mod guard;
@@ -36,8 +36,8 @@ use std::io::Write;
 use std::path::PathBuf;
 
 use ifpdf_model::{
-    BoxKind, Bytes, Corners, Document, Layout, Limits, ObjId, Rect, SaveOptions, Transfer, Version,
-    Warning,
+    BoxKind, Bytes, Corners, Document, ExternalFiles, Layout, Limits, ObjId, Rect, SaveOptions,
+    Transfer, Version, Warning,
 };
 
 use ifpdf_content::edit::annots::{Annotations, GsKeys, Types};
@@ -60,9 +60,15 @@ struct Piece<'a> {
     bytes: &'a Bytes,
     keys: &'a InputKeys,
     pages: Vec<u32>,
-    /// The input's whole selection: the run of its document (`Document::set_run`, brief S1-134,
-    /// D3), the same for each of its pieces and each page of `%d`.
+    /// The input's selection after the pages gs does not draw leave it (S1-147 D2): the run of its
+    /// document (`Document::set_run`, brief S1-134, D3), the same for each of its pieces and each
+    /// page of `%d`. The pages written take the values of the run of the whole selection: every
+    /// occurrence left out comes after every kept occurrence of its page object, and the run
+    /// gives an occurrence values only from itself and the occurrences before it (a page named
+    /// more than once by the value of its last place, all its places leaving together).
     run: &'a [u32],
+    /// Where the external stream files of the input are read from (`Opened::external_files`).
+    external_files: &'a ExternalFiles,
 }
 
 fn model(label: &str, e: ifpdf_model::Error) -> CliError {
@@ -114,6 +120,7 @@ pub fn run(plan: &Plan, opened: &[Opened], report: &mut Report) -> Result<(), Cl
                 keys,
                 pages: run.to_vec(),
                 run: &o.pages,
+                external_files: &o.external_files,
             });
         }
     }
@@ -560,6 +567,7 @@ fn build(
         let repair = repair_set(piece.keys.stop, piece.keys.repair);
         let mut doc =
             Document::open_with(piece.bytes.clone(), &Limits::default(), repair).map_err(at)?;
+        doc.set_external_files(piece.external_files.clone());
         if target.is_none() {
             // Before edits (the members, the split, `base`, `remove_pages`): otherwise
             // `conform.guard`.
@@ -569,6 +577,16 @@ fn build(
                 guard::start(&mut doc, &guard::SETS, piece.label, piece.index, starts)?
             });
         }
+        // Brief S1-157 D1 (d): the skipped `/Kids` items leave before any edit (the members, the
+        // split, `base`, `remove_pages`), so the output holds none and gs reads in it the pages
+        // written; the warnings come once per input.
+        let dropped = doc.drop_null_kids().map_err(at)?;
+        // The objects the dropped items referred to are no longer reachable: written as on path
+        // (A), so a dropped item's own object that does not read (`os_kid`) is not copied.
+        strip |= !dropped.warnings.is_empty();
+        if warned.insert((piece.index, "null_kids")) {
+            warn(report, piece.label, &dropped.warnings);
+        }
         // Brief S1-134: a single-reference member under a page key as the integer gs reads (D4);
         // a page object repeated with differing values, one page object per occurrence, by the
         // run of the input's whole selection (D3).
@@ -576,6 +594,17 @@ fn build(
         let run: Vec<usize> = piece.run.iter().map(|&p| p as usize).collect();
         doc.set_run(&run);
         doc.split_repeated_pages().map_err(at)?;
+        // Brief S1-143 D2: a `/MediaBox` or `/CropBox` of other than four items on a page it
+        // writes stops the run (ISO 32000-2 §7.9.5); pages outside the selection are not read
+        // (D1).
+        for &n in &piece.pages {
+            if let Some(Err(e)) = doc.check_box_arrays(n as usize) {
+                return Err(CliError::new(
+                    e.kind.code(),
+                    format!("{}: page {n}: {}", piece.label, e.message),
+                ));
+            }
+        }
         base(&mut doc, piece)?;
         let numbers: Vec<usize> = piece.pages.iter().map(|&p| p as usize).collect();
         match target.as_mut() {
@@ -684,12 +713,24 @@ fn build(
     }
 }
 
-/// Object numbers of the pages `numbers` (a direct page dictionary has no reference).
+/// Object numbers of the pages `numbers` that no other page holds (a direct page dictionary has no
+/// reference), read by their dictionaries, not the page model: a page outside the selection is not
+/// read (S1-143 D1); a page object that also stands on a kept page stays referred to (D3).
 fn page_ids(doc: &Document, numbers: &[usize]) -> Result<BTreeSet<ObjId>, ifpdf_model::Error> {
+    let id = |n: usize| -> Result<Option<ObjId>, ifpdf_model::Error> {
+        Ok(match doc.page_dict(n) {
+            Some(page) => page?.1,
+            None => None,
+        })
+    };
     let mut ids = BTreeSet::new();
     for &n in numbers {
-        if let Some(page) = doc.page(n) {
-            ids.extend(page?.id());
+        ids.extend(id(n)?);
+    }
+    let gone: BTreeSet<usize> = numbers.iter().copied().collect();
+    for n in (1..=doc.page_count()).filter(|n| !gone.contains(n)) {
+        if let Some(kept) = id(n)? {
+            ids.remove(&kept);
         }
     }
     Ok(ids)

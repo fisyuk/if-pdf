@@ -8,8 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ifpdf_cos::testing::{flat, zlib};
 use ifpdf_model::{
-    BoxKind, Category, Dict, Document, FormGroup, FormOptions, Limits, Object, PageSpec, Put, Rect,
-    SaveOptions, StreamData, Transfer, Version,
+    Body, BoxKind, Category, Dict, Document, ErrorKind, FormGroup, FormOptions, Limits, LinkView,
+    ObjId, Object, PageSpec, Put, Rect, SaveOptions, StreamData, Transfer, Version,
 };
 use ifpdf_render::{Composes, Error};
 
@@ -919,4 +919,198 @@ fn page_copy_not_ready_as_source() {
         "{source:?}"
     );
     assert_eq!(source, missing(own36(&copy)));
+}
+
+/// T4 (brief S1-156 P1, D7): two source pages placed as forms with stamping on, each rendered
+/// against its source render, tolerance 0. (a) Content ending in an unbalanced `q 0.5 0 0 0.5 0 0
+/// cm`, `/Annots` a plain print `Link` without `/AP` only (the sheet rendered with `draft`). (b) `/Annots` a plain `Link` with the
+/// `/OC` of a layer that is on, a `Stamp` with `/AP` overlapping it, a `/BS null` `Link` apart, a
+/// `/BS 5` `Link` (D4) apart; the form content wraps the plain border's twin operators in `/OC …
+/// BDC … EMC`, and the transfer warnings carry the D3 note and the D4 reason "nothing drawn, as
+/// gs". Catches the border dropped, the border appended to the raw page content where no stamp
+/// makes an inner form (it takes the page's leftover `cm`), the border written after the stamps,
+/// the wrapper left out (`Place::Own` carries no `/OC`), the note dropped, a D4 shape dropped
+/// under another reason.
+#[test]
+fn link_border_is_stamped_into_the_form() {
+    let unbalanced = pdf(
+        "",
+        "/MediaBox [0 0 100 80] /Contents 4 0 R /Annots [7 0 R]",
+        &[
+            (
+                4,
+                stream("", b"0 1 0 0 k 0 0 60 60 re f q 0.5 0 0 0.5 0 0 cm"),
+            ),
+            (
+                7,
+                b"<< /Type /Annot /Subtype /Link /Rect [10 10 90 70] /F 4 >>".to_vec(),
+            ),
+        ],
+    );
+    let neighbours = pdf(
+        "/OCProperties << /OCGs [9 0 R] /D << /ON [9 0 R] >> >>",
+        "/MediaBox [0 0 100 80] /Contents 4 0 R /Annots [7 0 R 8 0 R 11 0 R 13 0 R]",
+        &[
+            (4, stream("", b"0 1 0 0 k 0 0 60 60 re f")),
+            (
+                7,
+                b"<< /Type /Annot /Subtype /Link /Rect [10 10 50 50] /F 4 /OC 9 0 R >>".to_vec(),
+            ),
+            (
+                8,
+                b"<< /Type /Annot /Subtype /Stamp /Rect [30 30 70 50] /F 4 /AP << /N 12 0 R >> >>"
+                    .to_vec(),
+            ),
+            (9, b"<< /Type /OCG /Name (On) >>".to_vec()),
+            (
+                11,
+                b"<< /Type /Annot /Subtype /Link /Rect [60 55 95 75] /F 4 /BS null >>".to_vec(),
+            ),
+            (12, stream(VIEW, b"1 0 0 0 k 0 0 40 20 re f")),
+            (
+                13,
+                b"<< /Type /Annot /Subtype /Link /Rect [5 60 25 75] /F 4 /BS 5 >>".to_vec(),
+            ),
+        ],
+    );
+    // A form whose content leaves a `q` open is a gs repair the default render refuses
+    // (`unbalanced_q_is_copied_as_is`): the sheet of (a) is rendered with `draft`.
+    for (name, bytes, draft) in [
+        ("unbalanced", &unbalanced, true),
+        ("neighbours", &neighbours, false),
+    ] {
+        let source = own(bytes, BoxKind::Crop).unwrap();
+        let doc = common::open(&sheet(bytes, BoxKind::Crop));
+        let page = doc.page(1).unwrap().unwrap();
+        let mut options = common::gs_options(72);
+        options.draft = draft;
+        let placed = ifpdf_render::render(&doc, &page, &options)
+            .map(|r| common::to_gsref(&r.plates))
+            .unwrap();
+        assert_eq!(differ(&source, &placed), (0, 0), "{name}");
+    }
+    let source = common::open(&neighbours);
+    let mut target = Document::new(Version { major: 1, minor: 7 }, &Limits::default()).unwrap();
+    let read = Transfer::new(&source)
+        .forms(
+            &mut target,
+            &[1],
+            &FormOptions {
+                clip: BoxKind::Crop,
+                ..FormOptions::new(group_of(&source))
+            },
+        )
+        .unwrap();
+    assert!(
+        read.warnings
+            .iter()
+            .any(|note| note.code == "pdf.by_standard"
+                && note.object == Some(ObjId::new(11, 0))
+                && note.text.starts_with("/BS is null")),
+        "the D3 note: {:?}",
+        read.warnings
+    );
+    assert!(
+        read.warnings
+            .iter()
+            .any(|note| note.code == "transfer.annotations"
+                && note.text.contains("nothing drawn, as gs")),
+        "the D4 reason: {:?}",
+        read.warnings
+    );
+    let parsed = target.get(read.value[0].id).unwrap().expect("the form");
+    let Body::Stream(form) = &parsed.body else {
+        panic!("the form is a stream");
+    };
+    // The twin of `/Rect [10 10 50 50]`, width 1, no `/C`: the rectangle reduced by 0.5 on each
+    // side (S1-109 P2, measure `s1109_link`).
+    let wrapped = b"BDC\nq 0 G 1 w [] 0 d 10.5 10.5 39 39 re S Q\nEMC\n";
+    let data: &[u8] = &form.data;
+    assert!(
+        data.windows(wrapped.len()).any(|window| window == wrapped),
+        "the border inside /OC … BDC … EMC: {}",
+        String::from_utf8_lossy(data)
+    );
+}
+
+/// Security review before landing: the `Link` border text stamped into the form is charged to the
+/// content budget of the call, the `file_bytes` of the target. 16 print `Link`s without `/AP`
+/// share one indirect dash array of 5 000 numbers. With `file_bytes` one byte below their border
+/// texts (each [`ifpdf_model::LinkBorder::content`] of the builder) the call is `Limit` at the
+/// last `Link` and the target is as before; with one byte less than one more border above them
+/// it passes, the 16 borders in the form (the rest of the target fits in that border).
+#[test]
+fn link_border_text_is_charged_to_the_content_budget() {
+    const LINKS: u32 = 16;
+    let annots: String = (0..LINKS).map(|k| format!("{} 0 R ", 10 + k)).collect();
+    let mut extra = vec![
+        (4, stream("", b"")),
+        (5, format!("[{}]", "7 ".repeat(5000)).into_bytes()),
+    ];
+    extra.extend((0..LINKS).map(|k| {
+        let link = "<< /Type /Annot /Subtype /Link /Rect [10 10 190 30] /F 4 \
+                    /BS << /S /D /D 5 0 R >> >>";
+        (10 + k, link.as_bytes().to_vec())
+    }));
+    let source = common::open(&pdf(
+        "",
+        &format!("/MediaBox [0 0 200 200] /Contents 4 0 R /Annots [{annots}]"),
+        &extra,
+    ));
+    let page = source.page(1).unwrap().unwrap();
+    let borders: Vec<String> = page
+        .annotations()
+        .unwrap()
+        .value
+        .iter()
+        .map(
+            |annotation| match annotation.link_view(&mut &source).unwrap() {
+                LinkView::Border(border, _) => border.content(),
+                other => panic!("{other:?}"),
+            },
+        )
+        .collect();
+    let written: usize = borders.iter().map(String::len).sum();
+    let one = borders[0].len();
+    assert_eq!(written, LINKS as usize * one);
+    let options = FormOptions {
+        clip: BoxKind::Crop,
+        ..FormOptions::new(FormGroup::Drop)
+    };
+    let small = Limits {
+        file_bytes: written - 1,
+        ..Limits::default()
+    };
+    let mut target = Document::new(Version { major: 1, minor: 7 }, &small).unwrap();
+    let before: BTreeSet<ObjId> = target.store().changed().collect();
+    let error = Transfer::new(&source)
+        .forms(&mut target, &[1], &options)
+        .expect_err("one byte below the borders");
+    assert_eq!(
+        (error.kind, error.object),
+        (ErrorKind::Limit, Some(ObjId::new(10 + LINKS - 1, 0))),
+        "{error}"
+    );
+    assert!(error.message.contains("(Link border)"), "{error}");
+    assert_eq!(target.store().changed().collect::<BTreeSet<_>>(), before);
+    let fits = Limits {
+        file_bytes: written + one - 1,
+        ..Limits::default()
+    };
+    let mut target = Document::new(Version { major: 1, minor: 7 }, &fits).unwrap();
+    let read = Transfer::new(&source)
+        .forms(&mut target, &[1], &options)
+        .expect("the borders fit");
+    let parsed = target.get(read.value[0].id).unwrap().expect("the form");
+    let Body::Stream(form) = &parsed.body else {
+        panic!("the form is a stream");
+    };
+    let data: &[u8] = &form.data;
+    let border = borders[0].as_bytes();
+    assert_eq!(
+        data.windows(border.len())
+            .filter(|window| *window == border)
+            .count(),
+        LINKS as usize
+    );
 }

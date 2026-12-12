@@ -8,6 +8,8 @@
 //! samples (S1-81-P6).
 
 mod common;
+#[path = "../../ifpdf-cos/tests/cpu_time/mod.rs"]
+mod cpu_time;
 #[path = "r11/harness.rs"]
 mod harness;
 
@@ -721,10 +723,10 @@ fn starts() -> Vec<Case> {
             // (t1n): measured without `-q`, `measurements.md`, step 3.
             "t6s" => c.standard_as("§8.7.3.1 b", twin.clone()).complaint(),
             "t1n" => c.complaint(),
-            // A stroke in the cell follows the rule of S1-24 (table 52 /SA; §10.6.4 without
-            // adjustment); gs does otherwise: a column beyond the width 6. Width 1 will not agree
-            // with a twin.
-            "t2" => c.standard_as("Table 52 /SA", t2_twin.clone()),
+            // A stroke in the cell follows the rule of S1-24 (ISO 32000-2 table 51 and 10.7.5;
+            // 10.7.4 without adjustment); gs does otherwise: a column beyond the width 6. Width 1
+            // will not agree with a twin.
+            "t2" => c.standard_as("table 51 and 10.7.5", t2_twin.clone()),
             _ => c,
         }));
     }
@@ -1530,21 +1532,31 @@ fn tiles_limit_is_render_limit() {
 }
 
 /// A render in a separate thread: the outcome and the time; no outcome within 10 s is a panic (a
-/// hang and a thread panic are red, not an endless test).
+/// hang and a thread panic are red, not an endless test). The time is the least of
+/// `cpu_time::ROUNDS` renders by the CPU time of the render's thread (brief S1-152), taken in that
+/// thread: the render does not spawn threads of its own (`threads` 1), and one wall-clock sample
+/// also measures the load of the machine.
 fn tuned_in_time(
     pdf: Vec<u8>,
     dpi: u32,
     what: &str,
 ) -> (Result<(String, u64), ifpdf_render::Error>, f64) {
-    let (tx, rx) = std::sync::mpsc::channel();
-    let start = std::time::Instant::now();
-    std::thread::spawn(move || {
-        let _ = tx.send(tuned(&pdf, dpi, |_| {}));
+    let pdf = std::sync::Arc::new(pdf);
+    let mut last = None;
+    let [took] = cpu_time::least(cpu_time::ROUNDS, |_| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let pdf = std::sync::Arc::clone(&pdf);
+        std::thread::spawn(move || {
+            let _ = tx.send(cpu_time::spent(|| tuned(&pdf, dpi, |_| {})));
+        });
+        let (spent, r) = rx
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .unwrap_or_else(|e| panic!("{what}: no result in 10 s ({e:?})"));
+        last = Some(r);
+        spent
     });
-    let r = rx
-        .recv_timeout(std::time::Duration::from_secs(10))
-        .unwrap_or_else(|e| panic!("{what}: no result in 10 s ({e:?})"));
-    (r, start.elapsed().as_secs_f64())
+    let r = last.expect("cpu_time::least takes at least one sample");
+    (r, took.as_secs_f64())
 }
 
 /// A huge `/Matrix` translation of an axis-aligned grid (S1 of the diff review of landing 3): a
@@ -1627,9 +1639,16 @@ fn bomb_overlap_raster() {
             &[p.object()],
             (595, 842),
         );
-        let start = std::time::Instant::now();
-        let r = tuned(&pdf, 600, |_| {});
-        let took = start.elapsed();
+        // The time is the least of `cpu_time::ROUNDS` thread-CPU samples (brief S1-152): one
+        // wall-clock sample also measures the load of the machine. The render runs on the calling
+        // thread (`threads` 1).
+        let mut last = None;
+        let [took] = cpu_time::least(cpu_time::ROUNDS, |_| {
+            let (spent, r) = cpu_time::spent(|| tuned(&pdf, 600, |_| {}));
+            last = Some(r);
+            spent
+        });
+        let r = last.expect("cpu_time::least takes at least one sample");
         eprintln!("TT {tt}: {:.3} s, {r:?}", took.as_secs_f64());
         assert!(is_limit(&r, "tiles"), "TT {tt}: {r:?}");
         assert!(took.as_secs_f64() <= 1.0, "TT {tt}: {took:?}");

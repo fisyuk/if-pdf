@@ -696,7 +696,9 @@ impl<'d> Colors<'d> {
         let space = match items.first().and_then(Object::as_name) {
             Some(b"ICCBased") => ColorSpace::IccBased {
                 n: 1,
+                p: None,
                 alternate: None,
+                alternate_dropped: false,
                 profile: Src::Value(item),
             },
             Some(b"CalGray") => ColorSpace::CalGray(Src::Value(item)),

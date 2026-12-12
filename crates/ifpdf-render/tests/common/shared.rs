@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use ifpdf_render::{Error, Options, Rendered, Spent};
 
 /// The gs reference of `input` (page 1) by `recipe`. gs runs one process at a time
-/// (decision 2026-11-29, `docs/DECISIONS.md`): `lock` is taken only when the cache has no
+/// (Ilya's decision of 2026-11-29): `lock` is taken only when the cache has no
 /// entry for the job, i.e. when gs may run; a cache hit reads the entry without it, so the
 /// jobs of a suite read their references in parallel. An entry that the cache itself
 /// rejects on a hit (a «gs.memory» refusal recorded under a smaller memory budget than the

@@ -4,6 +4,8 @@
 //! branches of black point compensation — `bpc: true` and `bpc: false`. A page of 72 × 72 pt, 72
 //! dpi, the value is at the centre of the fill; C, M, Y, K are the first four plates.
 mod common;
+#[path = "../../ifpdf-cos/tests/cpu_time/mod.rs"]
+mod cpu_time;
 
 use common::{GREY, ISOCOATED, Pdf, SRGB, open, render, stream};
 use ifpdf_render::{Bits, Options, Samples};
@@ -3039,13 +3041,14 @@ fn icc_alternate_separation_plates() {
     }
 }
 
-/// Scene 11: `/N` ≠ the profile channels stays a refusal (S1-50 int. 3).
+/// Scene 11: `/N` ≠ the profile channels, a refusal by S1-50 int. 3, is drawn since S1-138 (D6;
+/// measures `s1138_spaces` `icc_n4rgbalt`, `s1138_third`): the space has the profile's 3
+/// components, `scn` takes the last 3 operands, as the same profile with `/N 3`.
 #[test]
-fn icc_alternate_n_mismatch_refused() {
+fn icc_alternate_n_mismatch_read_by_profile() {
     let page = icc_alt_page("/N 4 /Alternate /DeviceCMYK", SRGB, "0.2 0.4 0.6 0.1");
-    let doc = open(&page.bytes());
-    let page = doc.page(1).unwrap().unwrap();
-    assert!(render(&doc, &page, &Options::new(72)).is_err());
+    let twin = icc_alt_page("/N 3", SRGB, "0.4 0.6 0.1");
+    assert_eq!(c7_center(&page, false).0, c7_center(&twin, false).0);
 }
 
 /// zlib stream of `data` in stored blocks (RFC 1950 §2.2, https://www.rfc-editor.org/rfc/rfc1950;
@@ -3141,16 +3144,19 @@ fn icc_alternate_chain_bomb() {
         pdf.objects
             .push(stream(&format!("/N 3 {alternate}"), b"not an ICC profile"));
     }
-    let started = std::time::Instant::now();
-    let doc = open(&pdf.bytes());
-    let page = doc.page(1).unwrap().unwrap();
-    let rendered = render(&doc, &page, &Options::new(72));
-    assert!(rendered.is_ok(), "{:?}", rendered.err());
-    assert!(
-        started.elapsed().as_secs_f64() < 1.0,
-        "{:?}",
-        started.elapsed()
-    );
+    // The time is the least of `cpu_time::ROUNDS` thread-CPU samples (brief S1-152): one
+    // wall-clock sample also measures the load of the machine. The render runs on the calling
+    // thread (`threads` 1).
+    let [elapsed] = cpu_time::least(cpu_time::ROUNDS, |_| {
+        let (spent, ()) = cpu_time::spent(|| {
+            let doc = open(&pdf.bytes());
+            let page = doc.page(1).unwrap().unwrap();
+            let rendered = render(&doc, &page, &Options::new(72));
+            assert!(rendered.is_ok(), "{:?}", rendered.err());
+        });
+        spent
+    });
+    assert!(elapsed.as_secs_f64() < 1.0, "{elapsed:?}");
 }
 
 // ---- Diff review Ts5b–Ts12, finding 1: C7 branches without a test ----

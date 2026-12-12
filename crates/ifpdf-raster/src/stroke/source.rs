@@ -7,7 +7,7 @@ use std::cell::{Cell, RefCell};
 
 use super::geom::{Matrix, P, miter_bound, trunc};
 use super::walk::{Ctx, Stream, Walker};
-use super::{Gradient, Join, STROKE_WIDTH, Stroke, StrokeWork};
+use super::{Gradient, Join, Kind, STROKE_WIDTH, Stroke, StrokeKinds, StrokeWork};
 use crate::fill::Variant;
 use crate::fixed::{FIXED_LIMIT, to_fixed};
 use crate::flatten;
@@ -215,7 +215,7 @@ pub(crate) fn run(
         thin: hw == 0.0 || (thin_as_gs && matrix.thin_everywhere(hw)),
         thin_as_gs,
         check: miter_bound(s.miter),
-        differs: Cell::new(false),
+        differs: Cell::new(StrokeKinds::default()),
         bounds: s.clip.outer(),
         tolerance,
         combined: RefCell::new((s.variant == Variant::Transparent).then(|| (Vec::new(), 0))),
@@ -254,12 +254,12 @@ pub(crate) fn run(
     let small = pattern.as_ref().is_some_and(|p| p.small(&matrix, hw));
     let pattern = if small && s.gs { None } else { pattern };
     if small && !s.gs {
-        ctx.differs.set(true);
+        ctx.differs.set(ctx.differs.get().with(Kind::Dash));
     }
     // A non-zero width that is thin in gs (§4.1), without `thin_as_gs`: gs draws it by the thin
     // path of §4.2, by the standard — in pieces, as a thick one; here only the count.
     if hw > 0.0 && matrix.thin_everywhere(hw) && !thin_as_gs {
-        ctx.differs.set(true);
+        ctx.differs.set(ctx.differs.get().with(Kind::Thin));
     }
     let work_start = spent.fill.total();
     let result = strokes(
@@ -275,8 +275,10 @@ pub(crate) fn run(
         spent,
         out,
     );
-    if ctx.differs.get() {
+    let kinds = ctx.differs.get();
+    if !kinds.is_empty() {
         spent.gs_differs += 1;
+        spent.kinds = spent.kinds.union(kinds);
     }
     result?;
     // `research/27` §17.3: under transparency the pieces and polygons of thin segments are one

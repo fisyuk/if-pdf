@@ -7,6 +7,8 @@ use ifpdf_conform::{Cause, Level, Limits, Report, Status, Verdict};
 use ifpdf_pdfx::{RULES, X1a2001, X4, X4p, old_variant};
 
 mod common;
+#[path = "../../ifpdf-cos/tests/cpu_time/mod.rs"]
+mod cpu_time;
 use common::{
     Base, TONE, VeraCase, gs, gstate, pattern2, report_bytes, stream, swap, trapped,
     verapdf_agrees, widget_gs,
@@ -594,11 +596,18 @@ fn linear_time() {
     tones.extra.push(format!("<< {TONE} /HalftoneName (x) >>"));
     cases.push(("tones", tones, HALFTONE, vec![13]));
     for (name, base, rule, expected) in cases {
-        let start = std::time::Instant::now();
-        let report = base.report(Some(&X4));
-        let elapsed = start.elapsed();
+        // The time is the least of `cpu_time::ROUNDS` thread-CPU samples (brief S1-152): one
+        // wall-clock sample also measures the load of the machine. The check runs on the
+        // calling thread.
+        let mut last = None;
+        let [elapsed] = cpu_time::least(cpu_time::ROUNDS, |_| {
+            let (spent, report) = cpu_time::spent(|| base.report(Some(&X4)));
+            last = Some(report);
+            spent
+        });
         eprintln!("{name}: {elapsed:?}");
         assert!(elapsed.as_secs_f64() < 1.0, "{name}: {elapsed:?}");
+        let report = last.expect("cpu_time::least takes at least one sample");
         assert_eq!(count(&report, rule), expected.len(), "{name}");
         assert_eq!(objects(&report, rule), expected, "{name}");
     }
@@ -703,4 +712,72 @@ fn verapdf_agrees_on_p3b_pairs() {
             },
         }],
     );
+}
+
+/// The findings of `rule`: object number, key and text.
+fn findings_of(report: &Report, rule: &str) -> Vec<(u32, Option<String>, String)> {
+    report
+        .findings
+        .iter()
+        .filter(|f| f.rule == rule)
+        .map(|f| {
+            let object = f.place.object.map_or(0, |id| id.num);
+            (object, f.place.key.clone(), f.text.clone())
+        })
+        .collect()
+}
+
+/// A row of `gs_reference_chains`: `fill` writes a place whose value is object `end`, given by the
+/// reference `fill` gets: `end` itself, or a link added as the last object, whose value is
+/// `end 0 R` (a chain, ISO 32000-2 §7.3.10). Both give the same findings of `rule`, all at `holder`
+/// (`None`: no finding).
+#[track_caller]
+fn past_chain(
+    base: &Base,
+    rule: &str,
+    end: u32,
+    holder: Option<u32>,
+    fill: impl Fn(&mut Base, &str),
+) {
+    let mut probe = base.clone();
+    fill(&mut probe, "0 0 R");
+    let link = 10 + probe.extra.len();
+    let report = |reference: String, value: String| {
+        let mut m = base.clone();
+        fill(&mut m, &reference);
+        m.extra.push(value);
+        m.report(Some(&X4))
+    };
+    let direct = findings_of(&report(format!("{end} 0 R"), "null".into()), rule);
+    let chained = findings_of(&report(format!("{link} 0 R"), format!("{end} 0 R")), rule);
+    assert_eq!(chained, direct, "{rule}");
+    match holder {
+        Some(holder) => assert!(
+            !direct.is_empty() && direct.iter().all(|(object, ..)| *object == holder),
+            "{rule}: {direct:#?}"
+        ),
+        None => assert!(direct.is_empty(), "{rule}: {direct:#?}"),
+    }
+}
+
+/// Graphics state entries past reference chains (S1-144 P1, T1, rows S7–S9): a value, an
+/// ExtGState and a halftone at the chain's end (ISO 32000-2 §7.3.10) are judged as given straight.
+#[test]
+fn gs_reference_chains() {
+    let b = gs();
+    // 7. S7, `Gs::resolve`: `/BM` chained to an allowed name is no reference.
+    past_chain(&b, BLEND, 13, None, |m, r| {
+        gstate(m, &format!("/BM {r}"));
+        m.extra.push("/Normal".into());
+    });
+    // 8. S8, `Gs::ext`: an ExtGState with `/TR` (no `/Type`, so only its place makes it one).
+    past_chain(&b, TRANSFER, 13, Some(13), |m, r| {
+        swap(&mut m.page, "/G0 10 0 R", &format!("/G0 {r}"));
+        m.extra.push("<< /TR /Identity >>".into());
+    });
+    // 9. S9, `Gs::tone`: a halftone at `/HT` (no `/HalftoneType`, so only its place makes it one).
+    past_chain(&b, HALFTONE, 13, Some(13), |m, r| {
+        gstate(m, &format!("/HT {r}"));
+        m.extra.push("<< /Frequency 60 >>".into());
+    });
 }

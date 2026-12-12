@@ -5,8 +5,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use ifpdf_cos::filter::Work;
 use ifpdf_cos::{
-    Body, Bytes, Decoded, Dict, Error, ErrorKind, File, Limits, ObjId, Object, Parsed, Put, Repair,
-    SaveOptions, Store, Stream, Version, Warning,
+    Body, Bytes, Decoded, Dict, Error, ErrorKind, ExternalFiles, File, Limits, ObjId, Object,
+    Parsed, Put, Repair, SaveOptions, Store, Stream, Version, Warning,
 };
 
 use crate::edit::Watch;
@@ -84,6 +84,30 @@ impl Document {
     /// tree (S1-134 D1). An edit of an occurrence refuses until
     /// [`Document::split_repeated_pages`].
     ///
+    /// A `/Kids` item that is a direct `null` or refers to an undefined object (ISO 32000-2
+    /// §7.3.10), and an item of the root's `/Kids` that refers to a single-reference member of an
+    /// object stream or to a reference chain that loops, is read as [`Document::open_gs_reading`]
+    /// reads it: skipped, with its note (`pdf.gs_repair`, `pdf.beyond_gs` where items follow,
+    /// `pdf.by_standard`); the pages are the page objects found. [`Document::null_kids`] names
+    /// the nodes that hold such items; the page tree edits refuse such a tree until
+    /// [`Document::drop_null_kids`] drops them; the checks (`ifpdf_conform::check`) read the
+    /// pages found and list such a tree unchecked (`conform.page_tree`). Such items of `/Annots`,
+    /// `/AS`, `/OutputIntents` and `/Contents` keep the refusal.
+    ///
+    /// The page boxes Ghostscript reads on silently are read as [`Document::open_gs_reading`]
+    /// reads them (S1-157 P2 D1): a page's `/CropBox` with a null or undefined item and no
+    /// `/CropBox` above its entry is the media box, and a member of an object stream whose value
+    /// is a single reference `N G R`, named by a page box, `/Rotate`, `/UserUnit` or a box item, and
+    /// at the end of a reference chain under an ancestor's `/CropBox` or `/Rotate`, is the integer
+    /// N, each with its `pdf.gs_repair` note; a `/CropBox`, `/BleedBox`, `/TrimBox` or
+    /// `/ArtBox` with an item that refers to a reference chain that loops, and a page's own
+    /// `/BleedBox`, `/TrimBox`, `/ArtBox`, `/Rotate` or `/UserUnit` that refers to a chain ending
+    /// at such a member, is the absent key, with `pdf.gs_reading`. A `/MediaBox` gs reads as no
+    /// box or with an item it reads as no number keeps the refusal at [`Document::page`].
+    ///
+    /// A compressed object of an object stream numbered above the trailer's `/Size` is missing
+    /// (ISO 32000-2 Table 15, `pdf.size`), as an object numbered above it is.
+    ///
     /// # Examples
     ///
     /// ```no_run
@@ -128,7 +152,8 @@ impl Document {
     /// `pdf.gs_repair`, or, in `/Contents` and `/Kids`, past it (`pdf.beyond_gs`): the item is
     /// skipped and the items after it are read, where Ghostscript reads none of them; the pages
     /// are the page objects found, so a page number can differ from the Ghostscript one.
-    /// [`Document::open`] and [`Document::open_with`] refuse every such item.
+    /// [`Document::open`] and [`Document::open_with`] read the `/Kids` items so too and refuse
+    /// the others.
     ///
     /// Such a document is never written: [`Document::save`] and a transfer from it always refuse
     /// with `pdf.unsupported`, since a save would write the repair into the file. Its edits,
@@ -421,6 +446,37 @@ impl Document {
         self.store.decode(stream, budget, work, append)
     }
 
+    /// Set where the external files of streams with `/F` (ISO 32000-2, 7.3.8.2) are read from
+    /// (D8 of S1-159, briefs S1-167, S1-169). A document opened through the API reads none
+    /// ([`ExternalFiles::Off`], the default): only the caller knows the folder of the input.
+    /// [`ExternalFiles::InFolder`] names that folder, and only files inside it are read.
+    /// [`ExternalFiles::Permitted`] also reads at the paths it permits and
+    /// [`ExternalFiles::Anywhere`] any local file, as the gs file-access keys
+    /// (`--permit-file-read`, `--permit-file-all`, `-dNOSAFER`) of whoever runs the engine; a
+    /// server that takes untrusted files uses neither and leaves it `Off`. The reasons a file
+    /// gives no data are those of [`ExternalFiles`] and `File::external_file` of `ifpdf-cos`.
+    pub fn set_external_files(&mut self, external_files: ExternalFiles) {
+        self.store.set_external_files(external_files);
+    }
+
+    /// The external file of a stream dictionary without reading its data, as
+    /// [`ifpdf_cos::File::external_file`]: `None` for a stream with no file specification in
+    /// `/F`, else the path or the text "<path>: <reason>"; `budget` is what the reading call has
+    /// left of its decode budget. `None` for a document with no source file.
+    pub fn external_file(
+        &self,
+        dict: &Dict,
+        budget: usize,
+    ) -> Option<Result<std::path::PathBuf, String>> {
+        self.store.file()?.external_file(dict, budget)
+    }
+
+    /// The data of the external file of a stream dictionary read within `budget`, as
+    /// [`ifpdf_cos::File::external_bytes`].
+    pub fn external_bytes(&self, dict: &Dict, budget: usize) -> Option<Result<Vec<u8>, String>> {
+        self.store.file()?.external_bytes(dict, budget)
+    }
+
     /// The version from the file header.
     pub fn header(&self) -> Version {
         self.store.header()
@@ -503,6 +559,50 @@ impl Document {
             .filter_map(|record| record.id())
             .collect();
         ids.into_iter().collect()
+    }
+
+    /// The page tree nodes of the open view whose `/Kids` holds items every reading skips (a
+    /// direct `null`, a reference to an undefined object, and an item of the root's `/Kids` that
+    /// refers to a single-reference member of an object stream or to a reference chain that
+    /// loops), in the order the walk meets them, each as the object that holds the node with the
+    /// number of such items. The pages are those found; until [`Document::drop_null_kids`] the
+    /// page tree edits refuse such a tree. No object is read.
+    pub fn null_kids(&self) -> Vec<(ObjId, usize)> {
+        self.tree
+            .null_kids
+            .iter()
+            .filter_map(|(record, items)| {
+                let record = self.tree.records.get(*record)?;
+                Some((record.holder, items.len()))
+            })
+            .collect()
+    }
+
+    /// The page objects of the open view that stand in the page tree more than once with an
+    /// inheritable attribute (`/MediaBox`, `/CropBox`, `/Rotate`, `/Resources`) written
+    /// differently on their paths, each with the keys of those attributes (without the slash, in
+    /// that order of `Resources`, `MediaBox`, `CropBox`, `Rotate`): the model reads such a page as
+    /// Ghostscript does (S1-134 D1), the standard gives it no value (S1-144 P1). The values are
+    /// compared as written: equal rectangles written differently differ. A page object that is not
+    /// there has no such attribute; one map for all, so a caller asks once per document. No object
+    /// is read.
+    pub fn repeated_differing(&self) -> BTreeMap<ObjId, Vec<&'static str>> {
+        let mut out = BTreeMap::new();
+        for record in self.tree.repeats.keys() {
+            let Some(id) = self.tree.records.get(*record).and_then(tree::Record::id) else {
+                continue;
+            };
+            let keys: Vec<&'static str> = tree::ATTRIBUTES
+                .iter()
+                .enumerate()
+                .filter(|(key, _)| self.tree.differs(*record, *key))
+                .map(|(_, name)| *name)
+                .collect();
+            if !keys.is_empty() {
+                out.insert(id, keys);
+            }
+        }
+        out
     }
 
     pub(crate) fn catalog_value(&self) -> &Value {
@@ -604,6 +704,33 @@ impl View {
             tree,
             watch,
         })
+    }
+
+    /// The view rebuilt after an edit (S1-157, coordinator ruling (2)): an edit creates no skipped
+    /// `/Kids` item the reading only tolerates. Under the default reading, a skipped item of a node
+    /// beyond the number that node held in the view `before` the edit (a new node with one
+    /// included) refuses as the rebuild refused it before S1-157; the items read at open stay
+    /// readable and leave only by [`Document::drop_null_kids`].
+    pub(crate) fn refuse_new_null_kids(&self, before: &Tree) -> Result<(), Error> {
+        if self.tree.null_kids_refusals.is_empty() {
+            return Ok(());
+        }
+        let mut held: BTreeMap<ObjId, usize> = BTreeMap::new();
+        for (record, items) in &before.null_kids {
+            if let Some(entry) = before.records.get(*record) {
+                *held.entry(entry.holder).or_default() += items.len();
+            }
+        }
+        for (record, error) in &self.tree.null_kids_refusals {
+            let Some(entry) = self.tree.records.get(*record) else {
+                continue;
+            };
+            match held.get_mut(&entry.holder) {
+                Some(left) if *left > 0 => *left -= 1,
+                _ => return Err(error.clone()),
+            }
+        }
+        Ok(())
     }
 }
 

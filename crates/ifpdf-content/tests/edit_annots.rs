@@ -200,12 +200,19 @@ fn run_case(label: &str, input: &Input, keys: &GsKeys, expect: &Expect) {
             let report = result.unwrap_or_else(|e| panic!("{label}: {e:?}"));
             assert_eq!(&listed(&doc), kept, "{label}: kept");
             let drawn = page_xobjects(&doc);
+            // An annotation without an appearance flattened inline (the border of a `Link`, brief
+            // S1-156, D6) calls no form, so it is left out of both sets here; `kept` above (it
+            // left `/Annots`) and `report.stamped` below are its checks.
             let got: BTreeSet<u32> = before_listed
                 .iter()
                 .copied()
                 .filter(|id| !views_of(&source, *id).is_disjoint(&drawn))
                 .collect();
-            let want: BTreeSet<u32> = stamped.iter().copied().collect();
+            let want: BTreeSet<u32> = stamped
+                .iter()
+                .copied()
+                .filter(|id| !views_of(&source, *id).is_empty())
+                .collect();
             assert_eq!(got, want, "{label}: flattened");
             assert_eq!(
                 report.stamped.values().sum::<usize>(),
@@ -535,13 +542,21 @@ fn selection_matches_gs() {
             Expect::Stamped(Vec::new(), Vec::new()),
         ),
         // Step 0 of 'Part 2': `flags` at `-dPreserveAnnots=false`: a `Link` without an appearance
-        // gets its own appearance drawn by gs: ours refuses; without it 1, 4, 6, 7 and 8, 11, 13,
-        // 14 are flattened.
+        // gets its own appearance drawn by gs; ours flattens it as the border the render draws
+        // (brief S1-156, D6: before it a refusal, `annots.own_view`); without it 1, 4, 6, 7 and
+        // 8, 11, 13, 14 are flattened.
         (
             "flags -dPreserveAnnots=false",
             get("flags"),
             flat(),
-            Expect::Refused("annots.own_view", vec![get("flags").by_subtype("Link")]),
+            Expect::Stamped(
+                Vec::new(),
+                [1, 4, 6, 7, 8, 11, 13, 14]
+                    .iter()
+                    .map(|place| get("flags").by_view(*place))
+                    .chain([get("flags").by_subtype("Link")])
+                    .collect(),
+            ),
         ),
         (
             "flags without Link -dPreserveAnnots=false",
@@ -1462,4 +1477,137 @@ fn report_of_plain_document() {
     )
     .unwrap();
     assert_eq!(report, Report::default());
+}
+
+/// T7 of S1-162 (D4; measures `s1162_widget`, `s1162_wkeep`: gs `pdfwrite` writes nothing of a
+/// print widget with no `/FT` or `/T` along its `/Parent` chain, with a warning, and exits 0).
+/// S1-150 `w_bare` (no `/Parent`) and `w_pm` (a `/Parent` to an undefined object, where the walk of
+/// the default reading ends) beside a `Stamp`: under the gs plan with `-dPreserveAnnots=false` the
+/// widget leaves `/Annots`, nothing of its appearance is written, the `Stamp` is stamped and the
+/// raster's note is in `report.warnings`; `w_bare` under a plan keeping widgets and stamping the
+/// rest stays as copied, the `Stamp` stamped. Catches the widget's appearance stamped (gs writes
+/// nothing), the refusal kept, and a kept widget dropped.
+#[test]
+fn widget_without_field_is_written_as_nothing() {
+    let build = |parent: &str| {
+        let mut d = Doc::new();
+        let widget_ap = d.add(inputs::stream(
+            "/Type /XObject /Subtype /Form /BBox [0 0 60 60] /Resources << >>",
+            b"% S162-WIDGET\n1 1 0 0 k 0 0 60 60 re f",
+        ));
+        let stamp_ap = d.add(inputs::stream(
+            "/Type /XObject /Subtype /Form /BBox [0 0 40 40] /Resources << >>",
+            b"% S162-STAMP\n0 1 0 0 k 0 0 40 40 re f",
+        ));
+        let widget = d.annot(
+            format!(
+                "<< /Type /Annot /Subtype /Widget /Rect [20 120 80 180] /F 4{parent} \
+                 /AP << /N {widget_ap} 0 R >> >>"
+            ),
+            "Widget",
+            None,
+            true,
+        );
+        d.annot(
+            format!(
+                "<< /Type /Annot /Subtype /Stamp /Rect [160 0 200 40] /F 4 \
+                 /AP << /N {stamp_ap} 0 R >> >>"
+            ),
+            "Stamp",
+            None,
+            true,
+        );
+        (d.build("").bytes, widget)
+    };
+    let strip = SaveOptions {
+        strip_unreachable: true,
+        ..classic()
+    };
+    let mut wrong = Vec::new();
+    for (name, parent) in [("w_bare", ""), ("w_pm", " /Parent 99 0 R")] {
+        let (bytes, widget) = build(parent);
+        let mut doc = open(&bytes);
+        let report =
+            match annots::apply(&mut doc, &Annotations::gs(&flat()), &EditOptions::default()) {
+                Ok(report) => report,
+                Err(e) => {
+                    wrong.push(format!("{name}: {}", e.message));
+                    continue;
+                }
+            };
+        let saved = doc.save(&strip).unwrap().bytes.to_vec();
+        let has = |mark: &[u8]| saved.windows(mark.len()).any(|w| w == mark);
+        let noted = report.warnings.iter().any(|w| {
+            w.code == "pdf.gs_repair"
+                && w.text == ifpdf_model::WIDGET_NO_FIELD
+                && w.object == Some(ObjId::new(widget, 0))
+        });
+        let stamped = report.stamped.get(&Name::new("Stamp")) == Some(&1);
+        if !annots(&doc, 1).is_empty()
+            || has(b"S162-WIDGET")
+            || !has(b"S162-STAMP")
+            || !stamped
+            || !noted
+        {
+            wrong.push(format!("{name}: {:?} {:?}", annots(&doc, 1), report));
+        }
+    }
+    // A plan that keeps widgets and stamps the rest.
+    let (bytes, widget) = build("");
+    let mut doc = open(&bytes);
+    let keep = plan(only(&["Widget"]), Types::All);
+    match annots::apply(&mut doc, &keep, &EditOptions::default()) {
+        Ok(report) => {
+            let left = annots(&doc, 1);
+            let stamped = report.stamped.get(&Name::new("Stamp")) == Some(&1);
+            if left != [Object::Ref(ObjId::new(widget, 0))] || !stamped {
+                wrong.push(format!("keep w_bare: {left:?} {report:?}"));
+            }
+        }
+        Err(e) => wrong.push(format!("keep w_bare: {}", e.message)),
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// S1-162 P1, D5 (c), diff review DR1 (measure `s1162_link`: gs `pdfwrite` writes nothing for a
+/// print `Link` without `/AP` with a `/Border` of 0–2 items, exits 0): such a `Link` with
+/// `/Border [0 0]` beside a `Stamp`, under the gs plan with `-dPreserveAnnots=false`, leaves
+/// `/Annots` with nothing written and its `ANNOT_LINK_BORDER_SHORT` note in `report.warnings`; the
+/// `Stamp` is stamped. Catches that note taken as a repair of its own appearance (a refusal).
+#[test]
+fn short_border_link_is_written_as_nothing() {
+    let mut d = Doc::new();
+    let stamp_ap = d.add(inputs::stream(
+        "/Type /XObject /Subtype /Form /BBox [0 0 40 40] /Resources << >>",
+        b"% S162-STAMP\n0 1 0 0 k 0 0 40 40 re f",
+    ));
+    let link = d.annot(
+        String::from("<< /Type /Annot /Subtype /Link /Rect [20 120 80 180] /F 4 /Border [0 0] >>"),
+        "Link",
+        None,
+        true,
+    );
+    d.annot(
+        format!(
+            "<< /Type /Annot /Subtype /Stamp /Rect [160 0 200 40] /F 4 \
+             /AP << /N {stamp_ap} 0 R >> >>"
+        ),
+        "Stamp",
+        None,
+        true,
+    );
+    let mut doc = open(&d.build("").bytes);
+    let report = annots::apply(&mut doc, &Annotations::gs(&flat()), &EditOptions::default())
+        .unwrap_or_else(|e| panic!("{}", e.message));
+    let noted = report.warnings.iter().any(|w| {
+        w.code == "pdf.gs_repair"
+            && w.text == ifpdf_model::ANNOT_LINK_BORDER_SHORT
+            && w.object == Some(ObjId::new(link, 0))
+    });
+    let stamped = report.stamped.get(&Name::new("Stamp")) == Some(&1);
+    assert!(
+        annots(&doc, 1).is_empty() && stamped && noted,
+        "{:?} {report:?}",
+        annots(&doc, 1)
+    );
 }

@@ -94,29 +94,35 @@ fn order_by_first_registration_page_by_page() {
 
 #[test]
 fn order_puts_unregistered_spots_after_registered() {
-    // The appearance of an `/AP` state with a spot ink — painted, but without a plate (dropped,
-    // S1-9).
-    let resources = format!("<</ColorSpace <</S {}>>>>", sep("Spot"));
-    let late = format!("<</ColorSpace <</Z {}>>>>", sep("Zed"));
-    let bytes = Doc::new(vec![
-        Page::new(b"/Z cs 1 scn 0 0 1 1 re f", &late)
-            .extra(" /MediaBox [0 0 200 200] /Annots [100 0 R]"),
-    ])
-    .obj(
-        100,
-        b"<</Type /Annot /Subtype /Square /Rect [10 10 60 60] /F 4 /AS /On /AP <</N <</On 101 0 R /Off 102 0 R>>>>>>",
+    // A colourant of a DeviceN that names `All`, beyond the capacity: painted, but without a plate
+    // (dropped, S1-148; every other colourant beyond it is registered since S1-172 D8).
+    let resources = format!(
+        "<</ColorSpace <</Z {} /NV [/DeviceN [/All /SpotB] /DeviceCMYK 103 0 R]>>>>",
+        sep("Zed")
+    );
+    let bytes = Doc::one(
+        b"/Z cs 1 scn 0 0 1 1 re f /NV cs 1 1 scn 0 0 1 1 re f",
+        &resources,
     )
-    .obj(101, &form(b"/S cs 1 scn 0 0 10 10 re f", &resources, ""))
-    .obj(102, &form(b"", "<<>>", ""))
+    .obj(
+        103,
+        &stream(
+            "/FunctionType 4 /Domain [0 1 0 1] /Range [0 1 0 1 0 1 0 1]",
+            b"{ pop pop 0 0 0 1 }",
+        ),
+    )
     .bytes();
     let data = data_with(&bytes);
-    let spot = ink(&data, InkKind::Spot, "Spot").expect("Spot");
+    let spot = ink(&data, InkKind::Spot, "SpotB").expect("SpotB");
     assert!(spot.plates.is_none() && spot.dropped.is_some());
+    // The `All` of the DeviceN is registered as its colourant (gs: the content table's
+    // `devn_all_among`); the unregistered SpotB comes after both, though first by its bytes.
     assert_eq!(
         orders(&data),
         [
             ("Zed".into(), InkKind::Spot, 5),
-            ("Spot".into(), InkKind::Spot, 6)
+            ("All".into(), InkKind::Spot, 6),
+            ("SpotB".into(), InkKind::Spot, 7)
         ]
     );
 }

@@ -343,8 +343,13 @@ pub fn deflated_spaces(n: usize) -> Vec<u8> {
     encoder.finish().unwrap()
 }
 
-/// The font `/F1` for a page with text: `MMType1` — not ready ('R8+').
-pub const FONT: &str = "/Font << /F1 << /Type /Font /Subtype /MMType1 /BaseFont /FooBar >> >>";
+/// The font `/F1` for a page with text: a `/Type0` with `/Encoding /FooBar-Baz` over a
+/// `/CIDFontType2` without a program — not ready ('gs draws, we do not': an unknown CMap name that
+/// gs reads otherwise than `Identity-H`, measure `s1168_syn` case `cu_foo` of S1-168).
+pub const FONT: &str = "/Font << /F1 << /Type /Font /Subtype /Type0 /BaseFont /FooBar \
+                        /Encoding /FooBar-Baz /DescendantFonts [<< /Type /Font \
+                        /Subtype /CIDFontType2 /BaseFont /FooBar /CIDSystemInfo << \
+                        /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> >>] >> >>";
 
 // ---------- TIFF by a second path ----------
 

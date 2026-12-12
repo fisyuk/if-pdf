@@ -16,7 +16,7 @@ use ifpdf_cos::{Dict, Object};
 
 use super::content::Pass;
 use super::fonts::cmap::{Token, next};
-use super::fonts::{Shown, describe, show_place};
+use super::fonts::{Shown, describe, readable, show_place};
 use super::{Ctx, Stop};
 use crate::parts::Conformance;
 
@@ -379,6 +379,7 @@ fn glyph_names(
             })
             .or_else(|| {
                 let fonts = fonts.as_mut().filter(|_| program)?;
+                readable(fonts, &shown.font).ok()?;
                 let pick = fonts.pick_glyph(&shown.font, code).ok()?;
                 fonts.glyph_name(&shown.font, pick.gid)
             })?;

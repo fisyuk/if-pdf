@@ -214,7 +214,7 @@ fn parallel<T: Send>(jobs: &[Job<'_>], f: impl Fn(&Job<'_>) -> T + Sync) -> Vec<
     let next = AtomicUsize::new(0);
     let out: Mutex<Vec<Option<T>>> = Mutex::new((0..jobs.len()).map(|_| None).collect());
     // At most 4 threads; gs runs one process at a time ([`GS`]), Ilya's decision on the load of
-    // 2026-11-29 (`docs/DECISIONS.md`).
+    // 2026-11-29.
     let threads = std::thread::available_parallelism()
         .map(|n| n.get())
         .unwrap_or(4)

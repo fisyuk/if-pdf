@@ -613,19 +613,36 @@ fn stroke_clears_smooth_mask() {
     }
 }
 
-/// The stroke's `pdf.by_standard` (the coordinator's answer of 2026-11-29): once per page, the
-/// number in the text is `Spent::stroke_gs_differs`; without strokes by the standard, none. Axial
-/// strokes at 72 dpi without `/SA`: gs adjusts, the engine does not (Table 52): each is in the
-/// count; with an explicit `/SA false`, none.
+/// The stroke's `pdf.by_standard` (the coordinator's answer of 2026-11-29; brief S1-151, D2):
+/// once per page, the number in the text is `Spent::stroke_gs_differs`; without strokes by the
+/// standard, none. Axial strokes at 72 dpi without `/SA`: gs adjusts, the engine does not (ISO
+/// 32000-2 table 51): each is in the count, the note names the adjustment and nothing else; with
+/// an explicit `/SA false`, none. A fine dash and a `0.2 w` stroke with `/SA false`, the dash
+/// first: the thin item, then the dash item, no adjustment item.
 #[test]
 fn by_standard_warning_once_per_page() {
+    // The items of the note, word for word by brief S1-151, D2.
+    const LEAD: &str = "by the standard (ISO 32000-2: ";
+    const ADJUST: &str =
+        "table 51 and 10.7.5, no stroke adjustment unless /SA is set, gs adjusts below 150 dpi";
+    const THIN: &str =
+        "10.7.4, a stroke thinner than a pixel marks every pixel it touches, gs one pixel per row";
+    const DASH: &str = "8.4.3.6, dashes at any length and the array in order, gs solid under half \
+                        a pixel and the first element again after an odd gap ending at a vertex";
+    let notes = |r: &Rendered| -> Vec<String> {
+        r.warnings
+            .iter()
+            .filter(|w| w.code == "pdf.by_standard")
+            .map(|w| w.text.clone())
+            .collect()
+    };
     let o = common::gs_options(72);
     for (n, noun) in [
         (1u32, "stroke"),
         (2, "strokes"),
         (5, "strokes"),
         (11, "strokes"),
-        (21, "stroke"),
+        (21, "strokes"),
         (22, "strokes"),
     ] {
         let mut body = String::from("0 G 1.2 w 0 J ");
@@ -635,22 +652,10 @@ fn by_standard_warning_once_per_page() {
         }
         let r = rendered(&page(&body), &o).unwrap();
         assert_eq!(r.spent.stroke_gs_differs, u64::from(n), "{n}");
-        let notes: Vec<&str> = r
-            .warnings
-            .iter()
-            .filter(|w| w.code == "pdf.by_standard")
-            .map(|w| w.text.as_str())
-            .collect();
-        assert_eq!(notes.len(), 1, "{n}: {notes:?}");
-        assert!(
-            notes[0].starts_with("by the standard (ISO 32000-1 "),
-            "{}",
-            notes[0]
-        );
-        assert!(
-            notes[0].ends_with(&format!("gs differs: {n} {noun}")),
-            "{}",
-            notes[0]
+        assert_eq!(
+            notes(&r),
+            [format!("{LEAD}{ADJUST}), gs differs: {n} {noun}")],
+            "{n}"
         );
         let r = rendered(&page(&format!("/S0 gs {body}")), &o).unwrap();
         assert_eq!(r.spent.stroke_gs_differs, 0, "{n}");
@@ -659,6 +664,15 @@ fn by_standard_warning_once_per_page() {
             "{n}"
         );
     }
+    let dash = "/S0 gs 0 G 3 w [0.3 0.2] 0 d 5 40 m 55 40 l S";
+    let r = rendered(&page(dash), &o).unwrap();
+    assert_eq!(notes(&r), [format!("{LEAD}{DASH}), gs differs: 1 stroke")]);
+    let body = format!("{dash} [] 0 d 0.2 w 5 10 m 55 20 l S");
+    let r = rendered(&page(&body), &o).unwrap();
+    assert_eq!(
+        notes(&r),
+        [format!("{LEAD}{THIN}; {DASH}), gs differs: 2 strokes")]
+    );
 }
 
 /// Dash `[]` = no dash (brief A2). `[x]` below the gs threshold §10.2 is solid in gs, in the engine

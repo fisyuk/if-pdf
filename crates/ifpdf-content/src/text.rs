@@ -150,6 +150,9 @@ struct Chain {
     point: [f64; 2],
     /// FontMatrix·(1, 0) of a Type 1 or CFF program ([`crate::events::Sink::font_matrix`]).
     program: Option<[f32; 2]>,
+    /// FontMatrix·(1, 0) of a Type 1 substitute program whose widths come from the program
+    /// ([`crate::events::Sink::substitute_type1`]).
+    substitute: Option<[f32; 2]>,
 }
 
 impl Chain {
@@ -190,6 +193,7 @@ pub(crate) fn vertical_shift(matrix: [f32; 6], v: &crate::font::VMetrics) -> [i6
         matrix,
         point: [0.0; 2],
         program: None,
+        substitute: None,
     };
     chain.fixed(-f64::from(v.vx.gs) / 1000.0, -f64::from(v.vy.gs) / 1000.0)
 }
@@ -221,13 +225,27 @@ pub(crate) fn operator(
     match name {
         b"BT" => {
             run.args(name, &ops, &[], at);
+            // D1 of S1-145 (measure `s1145_textclip`, `c7_bt`, `c7_bte`): a `BT` inside a text
+            // object keeps it open with its pending clip glyphs and marks it; its note is the
+            // operator's (`crate::ops`).
+            let open = run.frame().is_some_and(|frame| frame.text.is_some());
             begin_text(run);
+            if open && let Some(text) = run.frame_mut().and_then(|frame| frame.text.as_mut()) {
+                text.nested = true;
+            }
             run.emit(name, &ops, at);
             Ok(())
         }
         b"ET" => {
             run.args(name, &ops, &[], at);
-            close_text(run, at.from)?;
+            // D1 of S1-145: the `ET` of a nested `BT` ends nothing, with no clip and no note.
+            let nested = run
+                .frame_mut()
+                .and_then(|frame| frame.text.as_mut())
+                .is_some_and(|text| std::mem::take(&mut text.nested));
+            if !nested {
+                close_text(run, at.from)?;
+            }
             run.emit(name, &ops, at);
             Ok(())
         }
@@ -313,9 +331,10 @@ pub(crate) fn operator(
                 .gs_values(name, args.get(1..).unwrap_or_default(), at)
                 .first()
                 .map_or(0.0, |v| *v as f32);
+            let key = run.operand_name(&resource);
             let found = match run.resolve(
                 Category::Font,
-                &resource,
+                &key,
                 crate::ops::search::Dangling::Passes,
             )? {
                 Some((value, place, _)) => font_of(run, value, place)?,
@@ -325,7 +344,7 @@ pub(crate) fn operator(
                     run.drawn_repair(
                         format!(
                             "Tf: resource /Font /{} not found: Helvetica with WinAnsiEncoding, as gs does",
-                            quoted(resource.as_bytes())
+                            crate::ops::search::nul_name(resource.as_bytes())
                         ),
                         at.from,
                     );
@@ -430,8 +449,20 @@ pub(crate) fn operator(
             };
             if bad_item(items) {
                 // D4 of S1-112 (measures `s1112_hexend`, `f_tjarr_*`; `s1112_levels`): gs draws
-                // the page as without the operator, in every stream kind.
-                run.drawn_repair(TJ_ITEM, at.from);
+                // the page as without the operator, in every stream kind; D1 (c) of S1-153: it
+                // stops on it under `-dPDFSTOPONERROR`. D6 of S1-160 (measure `s1160_more`,
+                // `s_nul`, `s_last`, `s_num`, `s_form`, `s_first`): where that stop ends the page
+                // content, gs first shows the items before the bad one.
+                let first = items
+                    .iter()
+                    .position(|item| bad_item(std::slice::from_ref(item)));
+                if let Some(first) = first.filter(|first| *first > 0)
+                    && shows_before_bad(run)
+                {
+                    let before = items.get(..first).unwrap_or_default().to_vec();
+                    show(run, name, vec![Object::Array(before)], at)?;
+                }
+                run.stop_repair(TJ_ITEM, at.from);
                 return Ok(());
             }
             show(run, name, ops, at)
@@ -455,6 +486,34 @@ pub(crate) fn show_kinds(name: &[u8]) -> &'static [Arg] {
 pub(crate) const TJ_ITEM: &str =
     "TJ with an element that is neither a string nor a number: skipped";
 
+/// D6 of S1-160: whether a `TJ` with an item that is neither a string nor a number shows the items
+/// before it, then ends the page content: only where that is measured — [`Run::stop_repair`]
+/// ends the page content here ([`Run::cuts_here`]), no Type 3 glyph procedure and no annotation
+/// appearance in the frame stack, and the show is drawn at once (a current font that is not a
+/// Type 3 one, no pattern colour, whose cells would run first). Elsewhere nothing of the array is
+/// shown, as before.
+fn shows_before_bad(run: &Run<'_, '_>) -> bool {
+    if !run.cuts_here()
+        || run
+            .frames
+            .iter()
+            .any(|frame| matches!(frame.level, Level::Glyph | Level::Annotation))
+    {
+        return false;
+    }
+    let Some(frame) = run.frame() else {
+        return false;
+    };
+    let state = &frame.state;
+    state
+        .text
+        .font
+        .as_ref()
+        .is_some_and(|font| font.type3.is_none())
+        && state.fill.pattern.is_none()
+        && state.stroke.pattern.is_none()
+}
+
 /// Whether a `TJ` array has an item that is neither a string nor a number.
 pub(crate) fn bad_item(items: &[Object]) -> bool {
     items
@@ -476,10 +535,10 @@ fn font_features(run: &mut Run<'_, '_>, font: &Font) {
     let mut add = |feature| run.memo.feature(feature);
     match font.kind {
         FontKind::Type1 => add(Feature::TextType1),
-        // An embedded MMType1 is drawn as Type 1 (brief S1-34, R4); the census does not see the
-        // masters in the program: the refusal comes from the render.
-        FontKind::MMType1 if font.embedded => add(Feature::TextType1),
-        FontKind::MMType1 => add(Feature::TextMMType1),
+        // An embedded MMType1 is drawn as Type 1 (brief S1-34, R4; with masters too, brief S1-168,
+        // D9), a non-embedded one is substituted as Type 1 (brief S1-168, D2); no reading produces
+        // `Feature::TextMMType1` any more.
+        FontKind::MMType1 => add(Feature::TextType1),
         FontKind::TrueType => add(Feature::TextTrueType),
         FontKind::Type3 => add(Feature::TextType3),
         FontKind::Type0 => add(match &font.cmap {
@@ -644,7 +703,7 @@ fn move_line(run: &mut Run<'_, '_>, [tx, ty]: [f64; 2], [gx, gy]: [f64; 2], lead
 }
 
 /// `T*`.
-fn next_line(run: &mut Run<'_, '_>) {
+pub(crate) fn next_line(run: &mut Run<'_, '_>) {
     let (leading, gs) = run.frame().map_or((0.0, 0.0), |frame| {
         (frame.state.text.leading, frame.state.text.gs.leading)
     });
@@ -762,6 +821,12 @@ fn show(run: &mut Run<'_, '_>, name: &[u8], operands: Vec<Object>, at: At) -> Re
     } else {
         None
     };
+    // The program width of a Type 1 substitute goes by gs's own arithmetic (brief S1-168, D8).
+    let substitute = if font.type3.is_none() && font.single_byte() && font.program_widths() {
+        run.sink.substitute_type1(&font)
+    } else {
+        None
+    };
     let Some(frame) = run.frame() else {
         return Ok(());
     };
@@ -773,6 +838,7 @@ fn show(run: &mut Run<'_, '_>, name: &[u8], operands: Vec<Object>, at: At) -> Re
             matrix,
             point: [f64::from(matrix[4]), f64::from(matrix[5])],
             program,
+            substitute,
         }
     });
     resume(
@@ -1166,8 +1232,25 @@ fn gs_advance(
         };
         chain.fixed(w, 0.0)
     } else {
-        let w = (f64::from(raw.gs) / 1000.0) as f32;
-        let a = chain.fixed(f64::from(w), 0.0);
+        let a = match chain.substitute {
+            // A Type 1 substitute with FontMatrix·(1, 0) = (0.001, 0) and the width from its
+            // program (brief S1-168, D8; `research/37` §2.1 items 1–3): trunc(256·W·C), C =
+            // f32(FontMatrix × M) by the row, W the program width in font units.
+            Some([fa, fb]) if fa == 0.001 && fb == 0.0 => {
+                let (fa, fb) = (f64::from(fa), f64::from(fb));
+                let [xx, xy, yx, yy] = chain.linear();
+                let c = [
+                    f64::from((fa * xx + fb * yx) as f32),
+                    f64::from((fa * xy + fb * yy) as f32),
+                ];
+                let w = f64::from(raw.gs);
+                c.map(|c| (256.0 * w * c).trunc() as i64)
+            }
+            _ => {
+                let w = (f64::from(raw.gs) / 1000.0) as f32;
+                chain.fixed(f64::from(w), 0.0)
+            }
+        };
         let b = chain.fixed(extra(text, space), 0.0);
         [a[0].saturating_add(b[0]), a[1].saturating_add(b[1])]
     }

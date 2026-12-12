@@ -204,8 +204,21 @@ pub(crate) fn plan(header: &Header, space: Option<usize>, indexed: bool) -> Resu
                 .collect::<Vec<_>>(),
         ),
         None => {
-            let (color, need) = match header.boxes.colr.first() {
-                None => return Err(repair("JPX without colr, not drawn (M4)")),
+            let channels: Vec<usize> = (0..comps.len()).filter(|i| !alpha.contains(i)).collect();
+            // ISO 32000-2 §7.4.9 excludes EnumCS 19 (CIEJab), and a vendor space (method 4) is
+            // none a PDF processor supports: such boxes are passed over in file order, the first
+            // other one decides (brief S1-172, D2).
+            let passed: Vec<&Colr> = header
+                .boxes
+                .colr
+                .iter()
+                .take_while(|colr| unsupported(colr))
+                .collect();
+            let (color, need) = match header.boxes.colr.get(passed.len()) {
+                None if passed.is_empty() => {
+                    return Err(repair("JPX without colr, not drawn (M4)"));
+                }
+                None => fallback(&mut notes, &passed, channels.len())?,
                 Some(Colr::Enumerated(12)) => (JpxColor::Cmyk, 4),
                 Some(Colr::Enumerated(16)) => (JpxColor::SRgb, 3),
                 Some(Colr::Enumerated(17)) => (JpxColor::SGray, 1),
@@ -213,10 +226,6 @@ pub(crate) fn plan(header: &Header, space: Option<usize>, indexed: bool) -> Resu
                 // (`method/m_std_jpx.py`: Y 128, Cb 128, Cr 255 — like DeviceRGB (255, 37, 128)).
                 Some(Colr::Enumerated(18)) => {
                     return Err(not_ready("JPX colr 18 (sYCC): YCbCr → sRGB conversion"));
-                }
-                // CIEJab — allowed in PDF (ISO 32000-1 §7.4.9), not done; gs does not draw.
-                Some(Colr::Enumerated(19)) => {
-                    return Err(not_ready("JPX colr 19 (CIEJab)"));
                 }
                 Some(Colr::Enumerated(e @ (14 | 20 | 21 | 24))) => {
                     return Err(not_ready(format!("JPX colr {e}")));
@@ -232,7 +241,6 @@ pub(crate) fn plan(header: &Header, space: Option<usize>, indexed: bool) -> Resu
                     return Err(not_ready(format!("JPX colr method {method}")));
                 }
             };
-            let channels: Vec<usize> = (0..comps.len()).filter(|i| !alpha.contains(i)).collect();
             if channels.len() < need {
                 return Err(repair(
                     "JPX: fewer components than the colr space, not drawn (M4)",
@@ -294,6 +302,47 @@ pub(crate) fn plan(header: &Header, space: Option<usize>, indexed: bool) -> Resu
         raw_palette,
         notes,
     })
+}
+
+/// EnumCS 19 (CIEJab, excluded by ISO 32000-2 §7.4.9) or a vendor space (`colr` method 4): a `colr`
+/// box no PDF processor supports.
+fn unsupported(colr: &Colr) -> bool {
+    matches!(colr, Colr::Enumerated(19) | Colr::Other { method: 4 })
+}
+
+/// No supported `colr` box (all of `passed` are [`unsupported`]): DeviceGray, DeviceRGB or
+/// DeviceCMYK by the count of colour `channels`, 1, 3 or 4 (ISO 32000-2 §7.4.9), with the
+/// `pdf.by_standard` note: gs draws nothing (measurement `s1172_main`, `jpx_*`).
+fn fallback(
+    notes: &mut Notes,
+    passed: &[&Colr],
+    channels: usize,
+) -> Result<(JpxColor, usize), Error> {
+    let (color, device) = match channels {
+        1 => (JpxColor::Gray, "/DeviceGray"),
+        3 => (JpxColor::Rgb, "/DeviceRGB"),
+        4 => (JpxColor::Cmyk, "/DeviceCMYK"),
+        n => {
+            return Err(not_ready(format!(
+                "JPX colr 19 or method 4 with {n} colour channels"
+            )));
+        }
+    };
+    let mut kinds: Vec<&str> = Vec::new();
+    for colr in passed {
+        let kind = match colr {
+            Colr::Enumerated(_) => "colr 19 CIEJab",
+            _ => "colr method 4",
+        };
+        if !kinds.contains(&kind) {
+            kinds.push(kind);
+        }
+    }
+    notes.by_standard(format!(
+        "JPX colour space ({}) is not one PDF supports: read as {device} by its channel count (ISO 32000-2 7.4.9); gs draws nothing",
+        kinds.join(", ")
+    ));
+    Ok((color, channels))
 }
 
 /// Decompression by the plan: codestream rows of ⌈W·n·bits/8⌉ bytes as one stream.

@@ -6,7 +6,7 @@ use std::sync::{Arc, Weak};
 use ifpdf_content::{Color, ColorSpace, First, GState, Src, no_ink};
 use ifpdf_icc::{Model, Profile, Transform};
 use ifpdf_model::filter::Work;
-use ifpdf_model::{Document, Name, Object, Value};
+use ifpdf_model::{Document, Name, ObjId, Object, Value};
 
 use crate::cache::{Cache, Key};
 use crate::function::{self, Broken, Fault, Function, Node, Quirks, Reader};
@@ -104,6 +104,9 @@ pub enum Equivalent {
     Refused,
     /// An alternate kind that is not ready (`R5+`): the kind is in [`Notes::skipped`].
     Unready,
+    /// A tint function that leaves fewer results than outputs: no equivalent, drawn as gs draws it
+    /// (brief S1-172, D3); the kind is in [`Notes::drawn`].
+    Drawn,
 }
 
 /// The work of the colour conversion of a page.
@@ -418,6 +421,14 @@ enum Fallback {
     Space(Box<Prepared>),
 }
 
+/// The refusal of an ICCBased space whose `/N` disagrees with its profile (S1-50 int. 3), and of one
+/// read with the profile's count whose profile is not processed (brief S1-138, D6).
+const N_NOT_PROFILE: &str = "ICCBased: /N is not equal to the number of profile channels";
+
+/// The refusal of an image in an ICCBased space whose profile is not processed and whose
+/// `/Alternate` does not parse (brief S1-138, D5; measure `s1138_third` `img-iccbad_altfoo`).
+const IMAGE_DROPPED_UNPROCESSED: &str = "ICCBased image: profile not processed and /Alternate does not parse: gs does not draw the image";
+
 /// The prepared space.
 #[derive(Clone, Debug)]
 enum Prepared {
@@ -451,6 +462,12 @@ struct Last {
     /// Marks Ts1 of the computation ([`MARK_EXACT`], [`MARK_FIRST`]): a repeat from the record is
     /// the same colour event.
     gray_mark: u8,
+    /// A marked use ([`Converter::padded`]): a short Indexed table is zero-padded, not refused.
+    padded: bool,
+    /// The values are the 16-bit transform output u′ ([`Converter::image_exact`]).
+    exact: bool,
+    /// A shading colour ([`Converter::shade_raw`]).
+    shade_raw: bool,
 }
 
 struct Slot {
@@ -537,8 +554,25 @@ pub struct Converter<'d> {
     /// event ([`Converter::event`]).
     gray_mark: u8,
     gray_pending: u8,
+    /// Whether the profile of an ICCBased space whose `/Alternate` was dropped is not processed,
+    /// by profile object: an image there is not drawn (brief S1-138, D5).
+    undrawn: BTreeMap<ObjId, bool>,
     /// An event of kind Ts5 in the current colour event ([`Converter::names_event`]).
     names_pending: bool,
+    /// The current use is marked by the interpreter (brief S1-148, D7: [`Color::short_table`],
+    /// the image's mark): a short Indexed table is read with the missing bytes as 0, as gs reads
+    /// it, with no note of its own (the interpreter wrote the drawn one). Unmarked, it refuses.
+    padded: bool,
+    /// Inside [`Converter::convert_shade`]: an ICCBased value inside [0, 1] goes to the profile
+    /// as it is, not clamped into a `/Range` that does not cover [0, 1]. The render has already
+    /// clamped every other shading colour into the space; a raw Indexed entry b/255 gs does not
+    /// clamp (brief S1-172, D7; measure `s1172_more` `ixm_narrow`).
+    shade_raw: bool,
+    /// [`Converter::image_exact`] is running: the leaf values are the 16-bit transform output u′,
+    /// kept in `exact_out` by the leaf and returned by [`Converter::values`] and
+    /// [`Converter::leaf_values`] after the marks, which see the values of the path.
+    exact: bool,
+    exact_out: Option<[u16; 4]>,
     /// Depth of the `/Alternate` chain of not processed ICCBased profiles (S1-50 C7): ≤ 8,
     /// then Device by `/N`.
     icc_depth: u8,
@@ -937,7 +971,12 @@ impl<'d> Converter<'d> {
             gray_curve: options.color_gs.has(crate::ColorKind::Gray),
             gray_mark: 0,
             gray_pending: 0,
+            undrawn: BTreeMap::new(),
             names_pending: false,
+            padded: false,
+            shade_raw: false,
+            exact: false,
+            exact_out: None,
             icc_depth: 0,
             lab_d50: options.color_gs.has(crate::ColorKind::LabWhite),
             cal_gs: options.color_gs.has(crate::ColorKind::Cal),
@@ -1378,7 +1417,12 @@ impl<'d> Converter<'d> {
     pub fn lab_based(&mut self, space: &ColorSpace) -> Result<bool, Error> {
         Ok(match space {
             ColorSpace::Lab(_) => true,
-            ColorSpace::IccBased { n: 3, profile, .. } => match profile.value() {
+            ColorSpace::IccBased {
+                n: 3,
+                p: None,
+                profile,
+                ..
+            } => match profile.value() {
                 Some(value) => self
                     .load_stream(value)?
                     .is_ok_and(|loaded| loaded.model() == crate::link::Model::Lab),
@@ -1824,6 +1868,7 @@ impl<'d> Converter<'d> {
             }
             *first = f32::from(standard);
         }
+        self.padded = color.short_table();
         let result = self.compute(
             &color.space,
             &components,
@@ -1833,6 +1878,7 @@ impl<'d> Converter<'d> {
             true,
             out,
         );
+        self.padded = false;
         self.scratch.components = components;
         result
     }
@@ -1893,7 +1939,9 @@ impl<'d> Converter<'d> {
         out: &mut [u16],
     ) -> Result<Painted, Error> {
         let before = std::mem::take(&mut self.gray_pending);
+        self.shade_raw = true;
         let result = self.convert(space, components, intent, out);
+        self.shade_raw = false;
         let mut mine = self.gray_pending;
         for bits in [MARK_EXACT, MARK_FIRST, MARK_LAB, MARK_CAL] {
             let [eight, sixteen] = bits;
@@ -1911,6 +1959,9 @@ impl<'d> Converter<'d> {
     /// the state, `research/24` §8; ISO 32000-1 §8.6.7). A number outside the component range is
     /// the nearest allowed one, as for [`Converter::paint`] (ISO 32000-1 §8.9.5.2; the gs wrap of
     /// `research/24` §3.6 item 1 is not repeated: decision 2026-11-29 'the standard outranks gs').
+    /// `marked`: the image's mark ([`ifpdf_content::Image::short_table`], brief S1-148, D7): a
+    /// short Indexed table is zero-padded as gs reads it; unmarked it refuses.
+    #[allow(clippy::too_many_arguments)]
     pub fn image(
         &mut self,
         space: &Arc<ColorSpace>,
@@ -1918,24 +1969,82 @@ impl<'d> Converter<'d> {
         intent: Intent,
         flag: bool,
         mode: u8,
+        marked: bool,
         out: &mut Ink,
     ) -> Result<Painted, Error> {
-        self.compute(space, components, intent, flag, mode, false, out)
+        if let ColorSpace::IccBased {
+            n,
+            p,
+            alternate_dropped: true,
+            profile,
+            ..
+        } = &**space
+            && self.unprocessed(*n, *p, profile)?
+        {
+            return Ok(self.refuse(IMAGE_DROPPED_UNPROCESSED));
+        }
+        self.padded = marked;
+        let result = self.compute(space, components, intent, flag, mode, false, out);
+        self.padded = false;
+        result
+    }
+
+    /// [`Converter::image`] whose values are the 16-bit output u′ of the colour transform (or the
+    /// identity) before the frac step of its path (`path_k`, `path_c`), for the callers that
+    /// round u′ to 8 bits themselves (brief S1-166 P2: D3, the palette bytes of an `Indexed`
+    /// image on the `tiffsep1` screen; D5, a 16-bit image on a gray or RGB device;
+    /// `research/36` §3.1 item 3, §4.1 item 3). The gray curve of DeviceGray on CMYK targets
+    /// keeps its path. The notes and marks are those of [`Converter::image`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn image_exact(
+        &mut self,
+        space: &Arc<ColorSpace>,
+        components: &[f32],
+        intent: Intent,
+        flag: bool,
+        mode: u8,
+        marked: bool,
+        out: &mut Ink,
+    ) -> Result<Painted, Error> {
+        self.exact = true;
+        let result = self.image(space, components, intent, flag, mode, marked, out);
+        self.exact = false;
+        result
+    }
+
+    /// Whether the profile of an ICCBased space is not processed (the check of
+    /// [`Converter::icc`]), once per profile object.
+    fn unprocessed(&mut self, n: u8, p: Option<u8>, profile: &Src) -> Result<bool, Error> {
+        let id = profile.value().and_then(Value::id);
+        if let Some(found) = id.and_then(|id| self.undrawn.get(&id)) {
+            return Ok(*found);
+        }
+        let not = matches!(
+            self.icc_profile(p.unwrap_or(n), None, profile)?,
+            Profiled::Alternate(_)
+        );
+        if let Some(id) = id {
+            self.undrawn.insert(id, not);
+        }
+        Ok(not)
     }
 
     /// Whether the space is drawn directly (path T) and not through the alternate (§2.1, §2.2).
     pub fn direct(&self, space: &ColorSpace) -> bool {
         match space {
-            ColorSpace::Separation { name, .. } => {
+            ColorSpace::Separation { name, cut, .. } => {
                 let bytes = name.as_bytes();
-                bytes == b"All"
+                (bytes == b"All" && !cut)
                     || (!no_ink(bytes)
                         && (process_plane(bytes).is_some()
                             || self.planes.spot(name).is_some()
                             || self.planes.dropped(name)))
             }
             ColorSpace::DeviceN { names, .. } => {
-                if names.len() == 1 && names.first().is_some_and(|n| n.as_bytes() == b"All") {
+                if names.len() == 1
+                    && names.first().is_some_and(|n| n.as_bytes() == b"All")
+                    && !space.cut_name(0)
+                {
                     return true;
                 }
                 let found = |(index, name): (usize, &Name)| {
@@ -2070,6 +2179,10 @@ impl<'d> Converter<'d> {
                 "equivalent: error evaluating the tint function: {}",
                 fault.name()
             );
+            if fault == Fault::FewResults {
+                self.drawn(&kind);
+                return Ok(Equivalent::Drawn);
+            }
             self.refuse(&kind);
             return Ok(Equivalent::Refused);
         }
@@ -2190,6 +2303,9 @@ impl<'d> Converter<'d> {
             && last.flag == flag
             && last.paint == paint
             && last.black_point == self.black_point
+            && last.padded == self.padded
+            && last.exact == self.exact
+            && last.shade_raw == self.shade_raw
         {
             out.clone_from(&last.ink);
             self.opm1 = last.opm1;
@@ -2235,6 +2351,9 @@ impl<'d> Converter<'d> {
             ink: Ink::default(),
             opm1: false,
             gray_mark: 0,
+            padded: self.padded,
+            exact: self.exact,
+            shade_raw: self.shade_raw,
         });
         last.components.clear();
         last.components
@@ -2247,6 +2366,9 @@ impl<'d> Converter<'d> {
         last.painted = painted;
         last.opm1 = self.opm1;
         last.gray_mark = self.gray_mark;
+        last.padded = self.padded;
+        last.exact = self.exact;
+        last.shade_raw = self.shade_raw;
         self.gray_pending |= self.gray_mark;
         last.ink.clone_from(out);
         let memory = std::mem::size_of::<Slot>()
@@ -2298,6 +2420,17 @@ impl<'d> Converter<'d> {
         Painted::Refused
     }
 
+    /// A gs complaint whose drawing is the 'draft' one, as gs draws it (brief S1-172, D3: a tint
+    /// function that leaves fewer results than outputs, ISO 32000-2 §7.10.1): a `pdf.gs_repair`
+    /// note that never refuses the page.
+    fn drawn(&mut self, kind: &str) {
+        self.notes.push(
+            Bucket::Drawn,
+            "pdf.gs_repair",
+            format!("{kind}, drawn as gs does"),
+        );
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn evaluate(
         &mut self,
@@ -2339,6 +2472,13 @@ impl<'d> Converter<'d> {
                 Ok(Painted::Unready)
             }
             Prepared::Refused { kind, fallback } => {
+                // S1-148 D7: a marked use takes the zero-padded table, with no note of its own.
+                if self.padded
+                    && kind.as_str() == SHORT_TABLE
+                    && let Fallback::Space(space) = fallback
+                {
+                    return self.evaluate(space, components, input, intent, flag, mode, out);
+                }
                 if !self.draft {
                     return Ok(self.refuse(kind));
                 }
@@ -2456,10 +2596,14 @@ impl<'d> Converter<'d> {
         intent: Intent,
     ) -> Result<Result<[u16; 4], Painted>, Error> {
         if let Err(fault) = self.eval_function(&alternate.function, tones, outputs)? {
+            let kind = format!("error evaluating the tint function: {}", fault.name());
+            if fault == Fault::FewResults {
+                self.drawn(&kind);
+                return Ok(Err(Painted::Cancelled));
+            }
             if self.draft {
                 return Ok(Err(Painted::Cancelled));
             }
-            let kind = format!("error evaluating the tint function: {}", fault.name());
             return Ok(Err(self.refuse(&kind)));
         }
         match self.values(
@@ -2708,10 +2852,14 @@ impl<'d> Converter<'d> {
         for (component, function) in &mix.functions {
             let t = tone(components.get(*component).copied().unwrap_or(1.0));
             if let Err(fault) = self.eval_function(function, &[t], &mut values)? {
+                let kind = format!("error evaluating the tint function: {}", fault.name());
+                if fault == Fault::FewResults {
+                    self.drawn(&kind);
+                    return Ok(Painted::Cancelled);
+                }
                 if self.draft {
                     return Ok(Painted::Cancelled);
                 }
-                let kind = format!("error evaluating the tint function: {}", fault.name());
                 return Ok(self.refuse(&kind));
             }
             for (slot, value) in process.iter_mut().zip(values) {
@@ -2745,9 +2893,10 @@ impl<'d> Converter<'d> {
         intent: Intent,
         path: Path,
     ) -> Result<Result<[u16; 4], &'static str>, Error> {
+        self.exact_out = None;
         let out = self.values_one(leaf, components, input, intent, path)?;
         self.mark_twin(leaf, components, input, intent, path, &out, false);
-        Ok(out)
+        Ok(self.exact_values(out))
     }
 
     /// A mark of kind Ts2 or Ts3 (brief S1-50, 'The count is per colour event'): for a leaf with a
@@ -2935,6 +3084,7 @@ impl<'d> Converter<'d> {
                     for (slot, &value) in out.iter_mut().zip(u) {
                         *slot = quantize(value);
                     }
+                    self.keep_exact(u);
                     return Ok(Ok(out));
                 }
                 let link = match self.target_link(&from, &group, intent, self.keep)? {
@@ -2957,12 +3107,13 @@ impl<'d> Converter<'d> {
                     add2(&mut self.spent.bpc_iso, [1, 1]);
                 }
                 self.count_bpc_key(intent, false);
-                let out = out.map(quantize);
+                let values = out.map(quantize);
                 if group.model() == crate::link::Model::Cmyk && !group.is_mask() {
                     let g = u.first().copied().unwrap_or(0);
-                    self.mark_gray_profile(leaf, g, out, intent, path);
+                    self.mark_gray_profile(leaf, g, values, intent, path);
                 }
-                Ok(Ok(out))
+                self.keep_exact(&out);
+                Ok(Ok(values))
             }
         }
     }
@@ -3017,7 +3168,12 @@ impl<'d> Converter<'d> {
         }
         match space {
             ColorSpace::CalGray(src) => Ok(self.cal_points(&node_of(src))?.is_ok()),
-            ColorSpace::IccBased { n: 1, profile, .. } => {
+            ColorSpace::IccBased {
+                n: 1,
+                p: None,
+                profile,
+                ..
+            } => {
                 let Some(value) = profile.value() else {
                     return Ok(false);
                 };
@@ -3045,9 +3201,33 @@ impl<'d> Converter<'d> {
         intent: Intent,
         path: Path,
     ) -> Result<Result<[u16; 4], &'static str>, Error> {
+        self.exact_out = None;
         let out = self.leaf_values_one(leaf, components, input, intent, path)?;
         self.mark_twin(leaf, components, input, intent, path, &out, true);
-        Ok(out)
+        Ok(self.exact_values(out))
+    }
+
+    /// Under [`Converter::image_exact`] (not for the twin of the gs rule): `u` is the 16-bit
+    /// transform output u′ of the values about to be returned, before the frac step of the path.
+    fn keep_exact(&mut self, u: &[u16]) {
+        if self.exact && !self.twin {
+            let mut kept = [0u16; 4];
+            for (slot, &value) in kept.iter_mut().zip(u) {
+                *slot = value;
+            }
+            self.exact_out = Some(kept);
+        }
+    }
+
+    /// The values of a leaf: u′ where [`Converter::keep_exact`] kept it, else `out`.
+    fn exact_values(
+        &mut self,
+        out: Result<[u16; 4], &'static str>,
+    ) -> Result<[u16; 4], &'static str> {
+        match (out, self.exact_out.take()) {
+            (Ok(_), Some(exact)) => Ok(exact),
+            (out, _) => out,
+        }
     }
 
     /// [`Converter::leaf_values`] without a twin mark.
@@ -3102,6 +3282,7 @@ impl<'d> Converter<'d> {
                 for (slot, value) in out.iter_mut().zip(u) {
                     *slot = quantize(value);
                 }
+                self.keep_exact(&u);
                 Ok(Ok(out))
             }
             Way::Link { model, .. } => {
@@ -3119,10 +3300,12 @@ impl<'d> Converter<'d> {
                     && let Some(fixed) =
                         self.keep_fix(model, u.get(..channels).unwrap_or(&u), input, intent)
                 {
+                    self.keep_exact(&fixed);
                     return Ok(Ok(fixed.map(quantize)));
                 }
                 let values = out.map(quantize);
                 self.mark_gray_profile(leaf, u[0], values, intent, path);
+                self.keep_exact(&out);
                 Ok(Ok(values))
             }
         }
@@ -3217,7 +3400,9 @@ impl<'d> Converter<'d> {
                 for (k, slot) in out.iter_mut().enumerate().take(channels) {
                     let (lo, hi) = ranges.get(k).copied().unwrap_or((0.0, 1.0));
                     let c = take(k);
-                    let c = if c < lo {
+                    let c = if self.shade_raw && input == Mode::Normal && (0.0..=1.0).contains(&c) {
+                        c
+                    } else if c < lo {
                         lo
                     } else if c > hi {
                         hi
@@ -3596,9 +3781,11 @@ impl<'d> Converter<'d> {
             ColorSpace::Lab(src) => self.lab(src),
             ColorSpace::IccBased {
                 n,
+                p,
                 alternate,
                 profile,
-            } => self.icc(*n, alternate.as_deref(), profile),
+                ..
+            } => self.icc(*n, *p, alternate.as_deref(), profile),
             ColorSpace::Indexed {
                 base,
                 hival,
@@ -3608,7 +3795,8 @@ impl<'d> Converter<'d> {
                 name,
                 alternate,
                 tint,
-            } => self.separation(name, alternate, tint),
+                cut,
+            } => self.separation(name, *cut, alternate, tint),
             ColorSpace::DeviceN {
                 names,
                 alternate,
@@ -3934,11 +4122,19 @@ impl<'d> Converter<'d> {
     fn icc(
         &mut self,
         n: u8,
+        p: Option<u8>,
         alternate: Option<&ColorSpace>,
         profile: &Src,
     ) -> Result<Prepared, Error> {
-        match self.icc_profile(n, alternate, profile)? {
+        // S1-138 D6: a space read with the profile's count P runs the profile with P components;
+        // with a profile not processed it refuses, no Device or `/Alternate` by N or P (not
+        // measured).
+        match self.icc_profile(p.unwrap_or(n), alternate, profile)? {
             Profiled::Prepared(prepared) => Ok(prepared),
+            Profiled::Alternate(_) if p.is_some() => Ok(Prepared::Refused {
+                kind: N_NOT_PROFILE.to_string(),
+                fallback: Fallback::Skip,
+            }),
             Profiled::Alternate(not) => {
                 self.icc_alternate(n, alternate, not.ranges, not.why, not.counted)
             }
@@ -3955,16 +4151,22 @@ impl<'d> Converter<'d> {
     pub fn icc_alternate_plates(&mut self, space: &ColorSpace) -> Result<bool, Error> {
         let ColorSpace::IccBased {
             n,
+            p,
             alternate,
             profile,
+            ..
         } = space
         else {
             return Ok(false);
         };
-        Ok(match self.icc_profile(*n, alternate.as_deref(), profile)? {
-            Profiled::Alternate(not) => !(not.invalid && self.reading == Reading::Gs),
-            Profiled::Prepared(_) => false,
-        })
+        Ok(
+            match self.icc_profile(p.unwrap_or(*n), alternate.as_deref(), profile)? {
+                // A space read with P refuses there ([`Converter::icc`]).
+                Profiled::Alternate(_) if p.is_some() => false,
+                Profiled::Alternate(not) => !(not.invalid && self.reading == Reading::Gs),
+                Profiled::Prepared(_) => false,
+            },
+        )
     }
 
     /// The profile of an ICCBased (S1-50 C7): its leaf, the refusal of `/N` ≠ the profile
@@ -4041,7 +4243,7 @@ impl<'d> Converter<'d> {
                 _ => self.device_leaf(usize::from(n)),
             };
             return Ok(Profiled::Prepared(Prepared::Refused {
-                kind: "ICCBased: /N is not equal to the number of profile channels".to_string(),
+                kind: N_NOT_PROFILE.to_string(),
                 fallback: Fallback::Space(Box::new(fallback)),
             }));
         }
@@ -4316,15 +4518,18 @@ impl<'d> Converter<'d> {
 
     /// The Indexed table for the `/Interpolate` of an image (S1-17, §4.4 item 1): read the same way
     /// as in colour conversion, (hival + 1)·m bytes of the base `base`. A shorter one is a gs
-    /// complaint of the same kind as for [`Converter::paint`], and `None`; in 'draft' zeros.
+    /// complaint of the same kind as for [`Converter::paint`], and `None`; in 'draft' zeros. With
+    /// `marked`, the image's mark ([`ifpdf_content::Image::short_table`], brief S1-148, D7), the
+    /// zeros as gs reads them, with no note.
     pub fn indexed_table(
         &mut self,
         base: &ColorSpace,
         hival: u8,
         lookup: &Src,
+        marked: bool,
     ) -> Result<Option<Vec<u8>>, Error> {
         let (table, short) = self.lookup_table(base.components(), hival, lookup)?;
-        if short && !self.draft {
+        if short && !self.draft && !marked {
             self.refuse(SHORT_TABLE);
             return Ok(None);
         }
@@ -4507,6 +4712,7 @@ impl<'d> Converter<'d> {
     fn separation(
         &mut self,
         name: &Name,
+        cut: bool,
         alternate: &ColorSpace,
         tint: &Src,
     ) -> Result<Prepared, Error> {
@@ -4519,11 +4725,22 @@ impl<'d> Converter<'d> {
             Ok(function) => function,
             Err(refused) => return Ok(refused),
         };
-        if bytes == b"None" {
+        // S1-148 D5 (measure `s1148` `b0_sepall05`, `b0_sepnone05`): a name cut at byte 0 to
+        // `All` is a spot colourant `All`; one cut to `None` is drawn through the alternate with
+        // no plate, on every device.
+        if bytes == b"None" && !cut {
             return Ok(Prepared::Nothing);
         }
-        if bytes == b"All" {
+        if bytes == b"All" && !cut {
             return Ok(Prepared::All);
+        }
+        if bytes == b"None" {
+            return Ok(Prepared::Alternate(Box::new(Alternate {
+                first: Vec::new(),
+                function,
+                leaf,
+                standard: false,
+            })));
         }
         // A mask has no spot colourants: everything goes through the alternate (measurement of step
         // 3, rule 8). On an RGB or gray device there is no named colourant at all, process ones
@@ -4608,7 +4825,10 @@ impl<'d> Converter<'d> {
             Ok(function) => function,
             Err(refused) => return Ok(refused),
         };
-        if names.len() == 1 && names.first().is_some_and(|name| name.as_bytes() == b"All") {
+        if names.len() == 1
+            && names.first().is_some_and(|name| name.as_bytes() == b"All")
+            && !space.cut_name(0)
+        {
             return Ok(Prepared::All);
         }
         if names.iter().all(|name| no_ink(name.as_bytes())) {

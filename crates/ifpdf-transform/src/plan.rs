@@ -262,7 +262,7 @@ impl ColorTarget {
     /// entries are not touched (`annotation_colors: false`, as gs); the judgement fields
     /// (`blend`, `output_intent`, `image_encode`) are `None`; claims are not entrusted to the guard
     /// (`claims_guarded: false`: a refusal, not a behavioural default); keep-black off
-    /// (`KeepBlack::OFF`, `DECISIONS.md` 2026-12-03).
+    /// (`KeepBlack::OFF`: keeping black is an explicit choice, never a default).
     pub fn new(destination: Arc<[u8]>, sources: Sources) -> ColorTarget {
         ColorTarget {
             model: Model::Cmyk,

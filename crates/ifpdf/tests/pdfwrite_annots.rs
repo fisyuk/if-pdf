@@ -512,12 +512,13 @@ fn widgets_of_second_input() {
     assert!(f.acroform);
 }
 
-/// Pr12: refusals — the original `flags` (`Link` without an appearance with a border) and
+/// Pr12: refusals — `flags` with `/BS << /S /U >>` on its `Link` without an appearance (an own
+/// appearance the engine does not draw; since S1-156 the plain border is flattened) and
 /// `/PreserveAnnotTypes`.
 #[test]
 fn refusals() {
     let d = dir("pw-annots-refusals");
-    write(&d, "flags.pdf", &inputs::flags().bytes);
+    write(&d, "flags.pdf", &inputs::flags_unstyled().bytes);
     let r = pdfwrite(
         &d,
         &["-dPreserveAnnots=false", "-o", "{d}/o.pdf", "{d}/flags.pdf"],
@@ -601,8 +602,9 @@ fn page_files() {
 }
 
 /// Pr15: a printable widget without `/FT` and `/T` (the `QUEUE.md` line 2026-12-04 on
-/// `pdf.malformed`) with `-dPreserveAnnots=true`: the `pdf.malformed` refusal of reading the
-/// annotations of the page, code 1, no file; the outcome — `measurements.md`, 'Part 3'.
+/// `pdf.malformed`) with `-dPreserveAnnots=true`. S1-162 D4 (measure `s1162_wkeep`: gs writes
+/// nothing of it, with a warning, and exits 0): code 0, the file written with no annotation and
+/// nothing stamped.
 #[test]
 fn widget_without_field_keys() {
     let d = dir("pw-annots-bare-widget");
@@ -621,15 +623,15 @@ fn widget_without_field_keys() {
         &d,
         &["-dPreserveAnnots=true", "-o", "{d}/o.pdf", "{d}/bare.pdf"],
     );
-    assert_eq!(r.code, 1, "{}", r.err);
-    let label = format!("{}/bare.pdf", d.display());
+    assert_eq!(r.code, 0, "{}", r.err);
+    let out = fate(&read(&d, "o.pdf"));
     assert!(
-        r.err
-            .starts_with(&format!("Error: pdf.malformed: {label}: ")),
-        "{}",
-        r.err
+        out.annots.is_empty() && out.kept.is_empty() && out.stamped.is_empty(),
+        "{:?} {:?} {:?}",
+        out.annots,
+        out.kept,
+        out.stamped
     );
-    assert!(!d.join("o.pdf").exists());
 }
 
 /// S1-134 T7 (D5): each annotation key on a page with no `/MediaBox` and no `/Annots`: written,

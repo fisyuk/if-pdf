@@ -51,7 +51,7 @@ fn only(results: &UnitResults) -> &UnitResult {
     &results.units[0]
 }
 
-/// The thresholds equal the line of DECISIONS 2026-11-27: 'Thresholds of the classes of difference
+/// The thresholds equal Ilya's approved starting ones: 'Thresholds of the classes of difference
 /// with Ghostscript are initial, by `docs/research/20_render_like_ghostscript.md` §7: page size — 0
 /// pixels (otherwise an error); colour rounding ±1 level of 255; edge shift — radius 1 pixel, both
 /// ways; sign test — a group of 13 pixels or more, an error at a skew greater than 3√n + 2;

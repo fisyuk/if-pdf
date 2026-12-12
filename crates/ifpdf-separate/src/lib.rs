@@ -476,6 +476,12 @@ impl Job<'_> {
             Bits::Eight => ifpdf_render::Bits::Eight,
             Bits::Sixteen => ifpdf_render::Bits::Sixteen,
         };
+        // S1-154 P1 D2: the `tiffsep1` plates render as the 16-bit screen input of the default
+        // screen; under a device link too, which maps that input at 16 bits (S1-166 P2, D4).
+        if matches!(s.onebit, Some(OneBit::Plates { .. })) {
+            options.bits = ifpdf_render::Bits::Sixteen;
+            options.screen = true;
+        }
         options.annotations = s.annotations;
         options.draft = s.draft;
         options.viewer_appearances = s.viewer_appearances;
@@ -487,6 +493,9 @@ impl Job<'_> {
         // S1-120 D1: without plate files the output is a CMYK composite device, and gs keeps the
         // glyph bitmap under the compositor there; with them it fills the glyph path (rule T1).
         options.glyph_bitmap_in_compositor = !s.plates;
+        // S1-166 P1 D1: the same class takes the composite contone samples (rules A, B) at 8
+        // bits; the plates and `tiff64nc` do not.
+        options.contone_samples = !s.plates && s.bits == Bits::Eight;
         if let Some(tune) = self.render_tune {
             tune(&mut options);
         }
@@ -739,6 +748,9 @@ impl Job<'_> {
 
         // 5. Page by page.
         let device_link = s.device_link.as_deref().map(link::open).transpose()?;
+        // S1-166 P2 D4: the 16-bit rows of `tiffsep1` are the screen input, with the codes of
+        // 8-bit plate bytes.
+        let screen_input = matches!(s.onebit, Some(OneBit::Plates { .. }));
         let mut used: u64 = 0;
         let mut data = Data { pages: Vec::new() };
         for ((&number, geometry), c) in pages.iter().zip(&sizes).zip(&census) {
@@ -797,7 +809,7 @@ impl Job<'_> {
                     // Device link (brief S1-78-P3, item 7): on render rows, before the reducer.
                     let linked = match &device_link {
                         None => Ok(()),
-                        Some(link) => link::apply(link, &mut rows),
+                        Some(link) => link::apply(link, &mut rows, screen_input),
                     };
                     let next = linked.and_then(|()| match reducer.as_mut() {
                         None => Ok(Some((y0, rows))),
@@ -1050,9 +1062,12 @@ impl Job<'_> {
                 Samples::U16(_) => ifpdf_plates::Bits::Sixteen,
             };
             let equivalent = if s.composite {
-                // Without an equivalent the render gives a plate only in 'draft' (a function
-                // refusal or a not-ready kind of the alternate): the ink does not enter the
-                // composite, with a warning. We do not give out a wrong composite.
+                // Without an equivalent the render gives a plate in 'draft' (a function refusal
+                // or a not-ready kind of the alternate; without 'draft' the render refuses that
+                // page earlier, R10, R11) and, with or without 'draft', for a tint function that
+                // leaves fewer results than outputs (S1-172 D3). The ink does not enter the
+                // composite, which is what gs draws there (S1-172 `measurements.md`: `gssep` =
+                // `draftsep`); in 'draft' with a warning.
                 match plane.equivalent {
                     Some(equivalent) => {
                         // The 16-bit composite (`tiff64nc`) — from 16-bit process plates: the check
@@ -1066,24 +1081,19 @@ impl Job<'_> {
                         Some(Equivalent(equivalent))
                     }
                     None => {
-                        let ink = names::ink(plane.name.as_bytes());
-                        // Unreachable without 'draft': the render refuses the page earlier, with
-                        // the ink and the reason (R10, R11). The branch is a guard against a wrong
-                        // composite.
-                        if !s.draft {
-                            return Err(Error::new(
-                                "render.not_ready",
-                                format!("page {number}: no CMYK equivalent of ink {ink}"),
-                            ));
+                        // Without 'draft' only D3 reaches here, and the render's drawn
+                        // `pdf.gs_repair` note already names the input: no warning of its own.
+                        if s.draft {
+                            let ink = names::ink(plane.name.as_bytes());
+                            draft(Warning {
+                                code: "render.draft",
+                                text: format!(
+                                    "'draft': ink {ink} is not in the composite: its CMYK equivalent was not computed"
+                                ),
+                                object: None,
+                                offset: None,
+                            });
                         }
-                        draft(Warning {
-                            code: "render.draft",
-                            text: format!(
-                                "'draft': ink {ink} is not in the composite: its CMYK equivalent was not computed"
-                            ),
-                            object: None,
-                            offset: None,
-                        });
                         None
                     }
                 }

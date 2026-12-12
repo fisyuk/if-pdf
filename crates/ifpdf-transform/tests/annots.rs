@@ -240,10 +240,12 @@ fn one_last_modified_for_both_steps() {
 }
 
 /// Pr3. Atomicity: an annotation refusal with `colors` and a colour refusal with `annotations` —
-/// the document is the old one; a refusal with an object has a place (R2).
+/// the document is the old one; a refusal with an object has a place (R2). The annotation refusal:
+/// `flags` with `/BS << /S /U >>` on its `Link` without an appearance, an own appearance the
+/// engine does not draw (since S1-156 the plain border is flattened).
 #[test]
 fn refusal_of_either_step_leaves_document() {
-    let flags = inputs::flags();
+    let flags = inputs::flags_unstyled();
     let mut doc = open(&flags.bytes);
     let before = saved(&doc);
     let error = run(

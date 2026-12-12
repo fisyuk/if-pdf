@@ -31,8 +31,8 @@ const TITLE: &str = "аннотации S1-21";
 const R11_PLUS: &str = "R11+ (S1-21)";
 /// The compositor in 16 bits is in the neighbour (S1-20).
 /// Part of the text of `pdf.by_standard` of the S1-24 stroke count (`/SA` by default is `false`,
-/// Table 52; gs adjusts it itself below 150 dpi).
-const STROKE_SA: &str = "Table 52 /SA";
+/// ISO 32000-2 table 51 and 10.7.5; gs adjusts it itself below 150 dpi; brief S1-151, D2).
+const STROKE_SA: &str = "table 51 and 10.7.5";
 const ILYA: &str = "Ilya";
 
 /// The standard clauses of the 'by the standard' rows.
@@ -646,8 +646,6 @@ fn z3_rows() -> Vec<Case> {
     let mut v = Vec::new();
     // Subtypes: gs draws its own appearance — 'R11+'.
     for (name, keys, complaint) in [
-        ("text", "/Subtype /Text", false),
-        ("square_c", "/Subtype /Square /C [0 0 1]", false),
         (
             "highlight",
             "/Subtype /Highlight /QuadPoints [100 100 200 100 100 0 200 0] /C [1 1 0]",
@@ -705,11 +703,11 @@ fn z3_rows() -> Vec<Case> {
             page(&format!("{w} /FT /Tx {da} /V (Abc)"), dr, None),
         )
         .expect(Expect::NotReady(R11_PLUS)),
+        // Brief S1-171, D2 (e): the `/MK` border.
         case(
             "З3-w_tx_mk_bg",
             page(&format!("{w} /FT /Tx {da} /MK << /BG [0 0 1] >>"), dr, None),
-        )
-        .expect(Expect::NotReady(R11_PLUS)),
+        ),
         case("З3-w_ch_da", page(&format!("{w} /FT /Ch {da}"), dr, None))
             .expect(Expect::NotReady(R11_PLUS)),
         // With `/Parent` and a found `/DA` gs writes `circular reference`; without `/V` and the
@@ -822,7 +820,7 @@ fn z3_rows() -> Vec<Case> {
     // by Table 52 (`/SA` false), so gs differs on the input and draws as the engine on the twin:
     // the same page without the annotation, the border as content after an ExtGState
     // `/SA false` (measure `s1109_p2_rows`; the twin of `method/s1109_p2_gen.py`).
-    let border_twin = |border: &str| {
+    let twin_page = |content: &str| {
         model::build(
             "1.7",
             &[
@@ -834,15 +832,13 @@ fn z3_rows() -> Vec<Case> {
                      /ExtGState << /S0 << /SA false >> >> >> /Contents 4 0 R >>"
                         .to_string(),
                 ),
-                (
-                    4,
-                    model::stream("", &format!("/S0 gs q 0 G {border} re S Q")),
-                ),
+                (4, model::stream("", &format!("/S0 gs q {content} Q"))),
             ],
             "",
             &[],
         )
     };
+    let border_twin = |border: &str| twin_page(&format!("0 G {border} re S"));
     for (name, annot, border) in [
         ("link", "/Subtype /Link", "1 w [] 0 d 100.5 0.5 99 99"),
         (
@@ -860,6 +856,19 @@ fn z3_rows() -> Vec<Case> {
             case(format!("З3-{name}"), plain(annot)).standard_as(STROKE_SA, border_twin(border)),
         );
     }
+    // Brief S1-171, D2 (measure `s1171_twins`): gs draws its own appearance of a `Text` (the
+    // Note icon at the top-left corner of `/Rect`) as this content; at 72 dpi it adjusts its
+    // strokes, so the twin is drawn with `/SA false`, as the border of a `Link` above. The
+    // contour of a `Square /C` on whole points gives the same pixels either way.
+    v.push(case("З3-text", plain("/Subtype /Text")).standard_as(
+        STROKE_SA,
+        twin_page(
+            "1 0 0 1 100.5 81.5 cm 1 w 0.75 G 0.5 -1 m 10 -1 l 15 4 l 15 17.5 l S 0.5 g 0 G \
+                 0 0 m 9 0 l 14 5 l 14 18 l 0 18 l h B 3 8 m 7.5 8 l S 3 11 m 10 11 l S 3 14 m \
+                 10 14 l S 9 0 m 9 5 l 14 5 l S",
+        ),
+    ));
+    v.push(case("З3-square_c", plain("/Subtype /Square /C [0 0 1]")).match_counted(STROKE_SA));
     v
 }
 
@@ -1277,7 +1286,7 @@ fn view_form_levels() {
 /// another or an extra one — an error; without a declaration — none.
 #[test]
 fn match_counted_needs_exactly_declared_warning() {
-    let stroke = format!("by the standard (ISO 32000-1 {STROKE_SA}; …), gs differs: 1 stroke");
+    let stroke = format!("by the standard (ISO 32000-2: {STROKE_SA}, …), gs differs: 1 stroke");
     let other = "аннотация: Link с /BS — рамка по стандарту".to_string();
     let check = harness::standard_warnings;
     assert!(check(Some(STROKE_SA), std::slice::from_ref(&stroke)).is_ok());

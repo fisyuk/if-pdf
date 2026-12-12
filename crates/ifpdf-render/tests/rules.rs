@@ -173,16 +173,24 @@ fn guard_frame_leaves_in_range_paths() {
 
 /// The `NotReady` refusal — with a list by task, before the planes are allocated: an empty raster
 /// is not built, the render work is zero. DeviceRGB is now ready (R5, S1-15); the not-ready kind —
-/// the transfer function `/TR` (`R5+`; the expectation changed per A1 of the brief S1-15); stroke
-/// is ready (S1-24; the expectation changed per R12 of its brief).
+/// a soft mask whose content fills in CalRGB (`cal_in_soft_mask`, `R5+`; built as `ifpdf-content`
+/// `tests/s129.rs` `cal_in_soft_mask_only_inside_mask` builds it), since the transfer function
+/// `/TR` is ignored by the standard (S1-166 P1, D5); stroke is ready (S1-24; the expectation
+/// changed per R12 of its brief).
 #[test]
 fn not_ready_before_planes() {
     let mut pdf = Pdf::new(
         "0 0 6000 6000",
-        "/T gs 1 0 0 rg 0 0 10 10 re f 2 w 0 0 m 9 9 l S",
+        "/SM gs 1 0 0 rg 0 0 10 10 re f 2 w 0 0 m 9 9 l S",
     );
-    pdf.resources = "/ExtGState << /T << /TR 5 0 R >> >>".into();
-    pdf.objects = vec![b"<< /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [1] /N 2 >>".to_vec()];
+    pdf.resources =
+        "/ExtGState << /SM << /SMask << /Type /Mask /S /Luminosity /G 5 0 R >> >> >>".into();
+    pdf.objects = vec![stream(
+        "/Type /XObject /Subtype /Form /BBox [0 0 10 10] /Group << /S /Transparency /CS \
+         /DeviceGray >> /Resources << /ColorSpace << /CR [/CalRGB << /WhitePoint [0.9505 1 \
+         1.089] /Gamma [2.2 2.2 2.2] >>] >> >>",
+        b"/CR cs 0.2 0.4 0.6 scn 0 0 1 1 re f",
+    )];
     let bytes = pdf.bytes();
     let doc = open(&bytes);
     let page = doc.page(1).unwrap().unwrap();
@@ -428,8 +436,9 @@ fn text_clip_path_is_memory_limited() {
 
 /// N2 (short re-review S1-18): a model refusal in the font program at the width of a hidden glyph
 /// is not a page error but `pdf.gs_reading` 'the width of a hidden glyph is unknown'; the same
-/// glyph visible — a page error. The program — `/FontFile2` with a broken FlateDecode, no
-/// `/Widths`: the width — from the program. Hidden content — R11, rendering as a 'draft'.
+/// glyph visible — a page error. The program — `/FontFile2` with the unsupported filter
+/// `[/FlateDecode /XXXDecode]` (a broken FlateDecode alone is read as not embedded, S1-168 D1),
+/// no `/Widths`: the width — from the program. Hidden content — R11, rendering as a 'draft'.
 #[test]
 fn hidden_glyph_program_error_is_warning() {
     let page = |content: &str| {
@@ -438,7 +447,7 @@ fn hidden_glyph_program_error_is_warning() {
                          /FontDescriptor 6 0 R >> >> /Properties << /oc1 7 0 R >>"
             .into();
         pdf.objects = vec![
-            stream("/Filter /FlateDecode", b"not a zlib stream"),
+            stream("/Filter [/FlateDecode /XXXDecode]", b"not a zlib stream"),
             b"<< /Type /FontDescriptor /FontName /Broken /Flags 32 /FontBBox [0 0 1000 1000] \
                /ItalicAngle 0 /Ascent 900 /Descent -200 /CapHeight 700 /StemV 80 \
                /FontFile2 5 0 R >>"

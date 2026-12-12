@@ -28,9 +28,10 @@ use ifpdf_raster::image::{
 use ifpdf_raster::{Area, PixelRect};
 
 use crate::band::Band;
+use crate::device::compose::ScreenValue;
 use crate::device::{Device, space_feature};
 use crate::list::{Cmd, RowDraw, SourceRow};
-use crate::{Error, Features, Smooth};
+use crate::{Error, Features, Process, Smooth};
 
 pub(crate) mod sgray;
 
@@ -48,7 +49,7 @@ pub(crate) struct Notes {
     pub(crate) not_ready: Vec<String>,
     /// By the standard, gs differently: `pdf.by_standard`.
     pub(crate) standard: Vec<String>,
-    /// G drawn (DECISIONS 2026-12-09, "S1-96, R2" and "gs repairs, general rule"): the kinds gs
+    /// G drawn (a measured gs repair kind is drawn as gs): the kinds gs
     /// does not draw either ([`ifpdf_image::Error::Drawn`]); the page is drawn without the image.
     /// And the kinds gs draws the same way ([`ifpdf_image::Notes::drawn`]): those that stand alone
     /// on every image route (S1-96 P2), DCT data without EOI drawn whole on the own data only
@@ -314,6 +315,10 @@ pub(crate) struct Page<'d> {
     /// `/DefaultCMYK` applied to JPX `colr` 12 without `/ColorSpace`, once per space: the note
     /// `render.default_applied` (brief S1-49, part 2).
     pub(crate) default_cmyk: Vec<Arc<ColorSpace>>,
+    /// `/DefaultGray` applied to a 1-channel JPX without a supported `colr` box
+    /// ([`ifpdf_image::JpxColor::Gray`]), once per space: the note `render.default_applied`
+    /// (brief S1-172, D2).
+    pub(crate) gray_default_spaces: Vec<Arc<ColorSpace>>,
     /// Whether a refusal or a note of `ifpdf-image` now is of the own data of a sampled image
     /// XObject (S1-102, K9, K10): false for an inline image, an `/ImageMask true` image XObject and
     /// inside the `/Mask` and `/SMask` routes.
@@ -332,6 +337,7 @@ impl<'d> Page<'d> {
             notes: Notes::default(),
             held: 0,
             default_cmyk: Vec::new(),
+            gray_default_spaces: Vec::new(),
             own: false,
             not_drawn: 0,
         }
@@ -408,7 +414,7 @@ fn refused(dev: &mut Device<'_>, error: ifpdf_image::Error) -> Result<(), Error>
             push(&mut dev.images.notes.not_ready, text);
             Ok(())
         }
-        // DECISIONS 2026-12-09, "gs repairs, general rule" (brief S1-102, K7, K8): drawn on every
+        // a measured gs repair kind is drawn as gs (brief S1-102, K7, K8): drawn on every
         // path; a kind drawn only for the own data of an image XObject (K9) keeps its former kind
         // on a `/Mask` or an `/SMask`.
         ifpdf_image::Error::Drawn { text, own_only, .. } if !own_only || dev.images.own => {
@@ -559,7 +565,7 @@ fn composed(
             return consume(dev, image, work);
         }
         // S1-136 P1 D1: the fill colour of a stencil mask is a solid paint on the screen input.
-        dev.compose_stencil_solid();
+        dev.compose_screen(ScreenValue::Solid);
         let result = draw_in(dev, state, image, area, visible, work, true);
         let end = dev.compose_image_end();
         return result.and(end);
@@ -586,7 +592,7 @@ fn composed(
                     + dev.images.not_drawn;
                 let target = dev.compose_smask_begin(frame)?;
                 let own = std::mem::replace(&mut dev.images.own, false);
-                let drawn = draw_in(dev, state, &smask, area, visible, work, true);
+                let drawn = draw_in_as(dev, state, &smask, area, visible, work, true, true);
                 dev.images.own = own;
                 let mask = dev.compose_smask_end(target)?;
                 drawn?;
@@ -836,10 +842,27 @@ fn draw_in(
     work: &mut Data,
     masks: bool,
 ) -> Result<(), Error> {
+    draw_in_as(dev, state, image, area, visible, work, masks, false)
+}
+
+/// [`draw_in`]; `soft` for an image's own `/SMask`, opened marked as a mask so that its decoding
+/// faults keep the refusing kinds (S1-165 D6 is not applied to soft masks).
+#[allow(clippy::too_many_arguments)]
+fn draw_in_as(
+    dev: &mut Device<'_>,
+    state: &GState<'_>,
+    image: &Image,
+    area: &Arc<Area>,
+    visible: PixelRect,
+    work: &mut Data,
+    masks: bool,
+    soft: bool,
+) -> Result<(), Error> {
     let doc: &Document = dev.doc;
     let limits = image_limits(dev);
     let declared = as_declared(image);
     let opened = match ifpdf_image::open(doc, &declared, image.inline_data(), &limits, work) {
+        Ok(opened) if soft => opened.marked_mask(),
         Ok(opened) => opened,
         Err(error) => return refused(dev, error),
     };
@@ -905,6 +928,25 @@ fn draw_opened(
     .with_offset(dev.offset().0, dev.offset().1);
     let key = masks && opened.color_key().is_some();
     let interp = placement.interpolates(image.interpolate && !key);
+    // S1-166 P1 rule B: the sampled image reads each decoded number as the plain 8-bit sample
+    // ⌊f·255⌋ (the `/Interpolate` filter keeps its input).
+    let floors =
+        sgray.is_none() && interp.is_none() && floors(dev, &space, &layout, opened.decode());
+    // S1-154 P1 D1, S1-166 P1 rule C: the image gives the screen input the value of its depth
+    // and space.
+    let screen = screen_value(dev, &layout, &space, floors);
+    // S1-166 P2 D2: an 8-bit image on gs's 8-bit screen path gives the `tiffsep1` plates the code
+    // of its plate byte.
+    let screen = if screen == ScreenValue::Eight
+        && codes(dev, state, image, &layout, &space, opened, &ctm)
+    {
+        ScreenValue::Code
+    } else {
+        screen
+    };
+    if !dev.compose_in_mask() {
+        dev.compose_screen(screen);
+    }
     if interp.is_some() && mask_src.is_some() {
         dev.images
             .not_ready("/Interpolate of an image with a stream /Mask (not measured)");
@@ -958,7 +1000,7 @@ fn draw_opened(
                     .not_ready("/Interpolate of Indexed with a non-default /Decode (not measured)");
                 return Ok(());
             }
-            let Some(palette) = palette(dev, base, *hival, lookup)? else {
+            let Some(palette) = palette(dev, base, *hival, lookup, image.short_table())? else {
                 return Ok(());
             };
             // The palette before the filter: the numbers are the base components.
@@ -971,6 +1013,7 @@ fn draw_opened(
                 &layout,
                 base.components(),
             )?;
+            colors.screen = screen;
             return interpolated(
                 dev,
                 opened,
@@ -992,6 +1035,8 @@ fn draw_opened(
             &layout,
             usize::from(layout.components),
         )?;
+        colors.padded = image.short_table();
+        colors.screen = screen;
         return interpolated(
             dev,
             opened,
@@ -1013,6 +1058,23 @@ fn draw_opened(
         &layout,
         usize::from(layout.components),
     )?;
+    colors.padded = image.short_table();
+    colors.screen = screen;
+    // S1-166 P2 D3: an 8-bit `Indexed` DeviceRGB image on the 8-bit screen path converts each
+    // palette entry as a DeviceRGB colour, its plate bytes round(u′/257) (`research/36` §3.1
+    // items 2–3).
+    if screen == ScreenValue::Code
+        && let ColorSpace::Indexed {
+            base,
+            hival,
+            lookup,
+        } = &*colors.space
+        && matches!(**base, ColorSpace::DeviceRGB)
+    {
+        let (base, hival, lookup) = (Arc::new((**base).clone()), *hival, lookup.clone());
+        colors.palette =
+            palette(dev, &base, hival, &lookup, image.short_table())?.map(|bytes| (bytes, base));
+    }
     let decode = opened.decode().clone();
     let color_key = opened.color_key().cloned().filter(|_| masks);
     let comps = usize::from(layout.components);
@@ -1031,13 +1093,36 @@ fn draw_opened(
     // of step 6): the mask value comes from the 16-bit sample s itself (the number by `/Decode` in
     // double), not from `frac` of §3.5 of the colour path (it loses the low bit of s).
     let exact16 = colors.mask16 == Some(16) && mask16_model(&colors.space).is_some();
+    // S1-154 P1 D1: on the screen input an image of 1, 2 or 4 bits (not `Indexed`) converts its
+    // decoded value as a fill of that value does, not the byte of its decode table (an 8-bit
+    // reduction).
+    // S1-166 P1: an image that rule B turns into bytes reads them instead.
+    let exact_low = layout.bits < 8 && hival.is_none() && dev.screen_input() && !floors;
+    // S1-166 P1 rule A: the 16-bit sample read as the 8-bit sample round(v/257).
+    let round16 = layout.bits == 16
+        && !exact16
+        && !eight
+        && sgray.is_none()
+        && rounds16(dev, &colors.space, &decode);
+    // S1-166 P2 D5: the other 16-bit Device images of a gray or RGB device enter the transform
+    // with their 16-bit sample, and the device byte comes from its 16-bit output.
+    let raw16 = layout.bits == 16
+        && !exact16
+        && !eight
+        && sgray.is_none()
+        && !round16
+        && takes16(dev, &colors.space, &decode);
+    colors.exact = raw16;
     let vis = visible.intersect(&placement.bounds());
     let mut sampler = Sampler {
         decode: &decode,
         key: color_key.as_ref(),
         hival,
-        exact16,
+        exact16: exact16 || exact_low,
         eight,
+        round16,
+        raw16,
+        floors: floors && !exact16,
         sample: match layout.bits {
             8 | 16 => comps * usize::from(layout.bits) / 8,
             _ => 0,
@@ -1136,8 +1221,19 @@ struct Sampler<'a> {
     decode: &'a Decode,
     key: Option<&'a ifpdf_image::ColorKey>,
     hival: Option<u8>,
+    /// The numbers are the exact decoded values ([`ifpdf_image::Decode::exact`]): a 16-bit mask
+    /// value, or a low-bit image on the screen input (S1-154 P1, D1).
     exact16: bool,
     eight: bool,
+    /// Rule A of S1-166 P1 ([`rounds16`]): each 16-bit sample v is read as the 8-bit sample
+    /// round(v/257) with the identity `/Decode`.
+    round16: bool,
+    /// D5 of S1-166 P2 ([`takes16`]): each 16-bit sample v is read as the number (v + ½)/65535,
+    /// whose transform input ⌊c·65535⌋ is v itself.
+    raw16: bool,
+    /// Rule B of S1-166 P1 ([`floors`]): each decoded number f is read as the 8-bit sample
+    /// ⌊f·255⌋ with the identity `/Decode`.
+    floors: bool,
     /// The bytes of a sample (8 or 16 bits); 0 — no memo.
     sample: usize,
     numbers: Vec<f32>,
@@ -1173,6 +1269,19 @@ impl Sampler<'_> {
         } else {
             let decode = self.decode;
             decode.numbers(row, i, &mut self.numbers);
+            if self.round16 {
+                for (c, n) in self.numbers.iter_mut().enumerate() {
+                    *n = Decode::byte_number(Decode::round16(decode.sample(row, i, c)));
+                }
+            } else if self.raw16 {
+                for (c, n) in self.numbers.iter_mut().enumerate() {
+                    *n = ((f64::from(decode.sample(row, i, c)) + 0.5) / 65535.0) as f32;
+                }
+            } else if self.floors {
+                for n in self.numbers.iter_mut() {
+                    *n = Decode::byte_number(Decode::floor_byte(*n));
+                }
+            }
             if self.exact16 {
                 for (c, n) in self.numbers.iter_mut().enumerate() {
                     *n = decode.exact(row, i, c) as f32;
@@ -1585,9 +1694,10 @@ fn branch(layout: &Layout) -> Branch {
 }
 
 /// The image space: the dictionary overrides; JPX without `/ColorSpace` — by `colr` (R11, M4): 12 —
-/// DeviceCMYK, 18 — DeviceRGB (or `/DefaultRGB` of the stream, S1-34), 16 — ICCBased with the
-/// recipe `sRGB.icc` (in gs equal to DeviceRGB with it, M4), 17 — the table [`sgray`] (8 bit, the
-/// recipe output profile). Not ready — kind R7+ and `None`.
+/// DeviceCMYK, 16 — ICCBased with the recipe `sRGB.icc` (in gs equal to DeviceRGB with it, M4), 17
+/// — the table [`sgray`] (8 bit, the recipe output profile); without a supported `colr` box (ISO
+/// 32000-2 §7.4.9, brief S1-172 D2) DeviceGray, DeviceRGB or DeviceCMYK by the channel count, each
+/// replaced by the `/Default*` of the stream (§8.6.5.6). Not ready — kind R7+ and `None`.
 fn image_space(
     dev: &mut Device<'_>,
     image: &Image,
@@ -1609,11 +1719,27 @@ fn image_space(
             }
             None => ColorSpace::DeviceCMYK,
         },
-        // `colr` 18 — DeviceRGB: `/DefaultRGB` of the stream replaces it, `colr` 16 — does not (gs
-        // measurement Sh0.6, brief S1-34, R10).
+        // DeviceRGB: `/DefaultRGB` of the stream replaces it, `colr` 16 — does not (gs measurement
+        // Sh0.6, brief S1-34, R10).
         (None, Some(JpxColor::Rgb)) => match &image.default_rgb {
             Some(space) => return Some((space.clone(), None)),
             None => ColorSpace::DeviceRGB,
+        },
+        // DeviceGray of ISO 32000-2 §7.4.9: `/DefaultGray` of the stream replaces it (§8.6.5.6),
+        // as for DeviceCMYK; not for `colr` 17 below (brief S1-172, D2).
+        (None, Some(JpxColor::Gray)) => match &image.gray_default_space {
+            Some(space) => {
+                let images = &mut dev.images;
+                if !images
+                    .gray_default_spaces
+                    .iter()
+                    .any(|s| Arc::ptr_eq(s, space))
+                {
+                    images.gray_default_spaces.push(space.clone());
+                }
+                return Some((space.clone(), None));
+            }
+            None => ColorSpace::DeviceGray,
         },
         (None, Some(JpxColor::SRgb)) if dev.recipe.rgb => ColorSpace::DeviceRGB,
         (None, Some(JpxColor::SRgb)) => {
@@ -1653,15 +1779,16 @@ fn image_space(
 /// The Indexed table for `/Interpolate` (§4.4 item 1) — by reading of `ifpdf-color`
 /// ([`Converter::indexed_table`], diff review of part 3, item 5): a long one — the first (hival +
 /// 1)·m bytes, a short one — a gs complaint of the same kind as in the colour conversion, and
-/// `None`; in a 'draft' — zeros.
+/// `None`; in a 'draft' — zeros; with the image's mark `marked` zeros (brief S1-148, D7).
 fn palette(
     dev: &mut Device<'_>,
     base: &ColorSpace,
     hival: u8,
     lookup: &Src,
+    marked: bool,
 ) -> Result<Option<Vec<u8>>, Error> {
     match dev.converter.as_mut() {
-        Some(converter) => Ok(converter.indexed_table(base, hival, lookup)?),
+        Some(converter) => Ok(converter.indexed_table(base, hival, lookup, marked)?),
         None => Ok(None),
     }
 }
@@ -1745,6 +1872,200 @@ struct Colors {
     scratch: Vec<f32>,
     /// A 16-bit stack, the target is a soft mask: a bit per sample (the mask value — [`mask16`]).
     mask16: Option<u8>,
+    /// The image's mark of a short Indexed table (brief S1-148, D7; [`Converter::image`]).
+    padded: bool,
+    /// The value the image gives the screen input ([`screen_value`], `Device::plate_screen`).
+    screen: ScreenValue,
+    /// S1-166 P2 D3: the palette of an `Indexed` DeviceRGB image on the 8-bit screen path and its
+    /// base; each entry converts as a DeviceRGB colour to the plate bytes round(u′/257).
+    palette: Option<(Vec<u8>, Arc<ColorSpace>)>,
+    /// S1-166 P2 D5: the values are the 16-bit transform output u′ (`Converter::image_exact`).
+    exact: bool,
+}
+
+/// The value an image gives the screen input of a 1-bit device (brief S1-154 P1, D1; S1-166 P1,
+/// rule C), by the depth of the samples the render reads and the image space: 1, 2, 4 and 16 bits
+/// (JPX at any other precision) the level of its 16-bit colour, [`ScreenValue::Solid`]; 8 bits per
+/// component (DCT, JPX delivered at 8 bits) its 8-bit sample, [`ScreenValue::Eight`], but the
+/// fill level of its number on the `tiffsep1` plates ([`Process::Cmyk`]) for RGB, CMYK,
+/// Separation and DeviceN images and on `pngmono`, `pbmraw` ([`Process::Gray`]) for Separation
+/// and DeviceN images. `Indexed` keeps its 8-bit sample. An image that rule B turns into bytes
+/// (`floors`) takes the value of the 8-bit image of its space. Outside the screen input the value
+/// has no effect.
+fn screen_value(
+    dev: &Device<'_>,
+    layout: &Layout,
+    space: &ColorSpace,
+    floors: bool,
+) -> ScreenValue {
+    if layout.bits != 8 && !floors {
+        return ScreenValue::Solid;
+    }
+    let screen = dev.screen_input();
+    let solid = match family(space) {
+        Family::Spot => screen,
+        Family::Rgb | Family::Cmyk => screen && dev.samples.process == Process::Cmyk,
+        Family::Gray | Family::Other => false,
+    };
+    if solid {
+        ScreenValue::Solid
+    } else {
+        ScreenValue::Eight
+    }
+}
+
+/// S1-166 P2 D2: whether an [`ScreenValue::Eight`] image is on gs's 8-bit screen path, its plate
+/// bytes screened as bytes (`research/36` §3.1 item 1; brief S1-166 P2, I2): the `tiffsep1` plates
+/// of a page without spot plates (`Device::codes`); an image of one component per sample at 8
+/// bits (DeviceGray, ICCBased of one component, `Indexed` with the default `/Decode`; the bytes of
+/// rule B); no `/Mask`; the image axes along the device axes (b = c = 0 or a = d = 0 of the CTM:
+/// gs keeps the path at 90°, `measurements.md`, K1 `i_gr9`); the default transfer in effect (no
+/// `/TR`, `/TR2` other than `/Identity`, `/Default`).
+fn codes(
+    dev: &Device<'_>,
+    state: &GState<'_>,
+    image: &Image,
+    layout: &Layout,
+    space: &ColorSpace,
+    opened: &Reader<'_>,
+    ctm: &[f32; 6],
+) -> bool {
+    let one = match space {
+        ColorSpace::Indexed { .. } => opened.decode().pair(0) == Some((0.0, 255.0)),
+        _ => family(space) == Family::Gray,
+    };
+    let masked = image.masks.color_key || image.masks.explicit || opened.color_key().is_some();
+    let axes = (ctm[1] == 0.0 && ctm[2] == 0.0) || (ctm[0] == 0.0 && ctm[3] == 0.0);
+    let device = &state.device;
+    let transfer = [&device.transfer, &device.transfer2].into_iter().all(|t| {
+        t.as_ref().is_none_or(|value| {
+            matches!(value.object(), Some(Object::Name(name)) if matches!(name.as_bytes(), b"Identity" | b"Default"))
+        })
+    });
+    dev.codes && layout.bits == 8 && layout.components == 1 && one && !masked && axes && transfer
+}
+
+/// The colour family of an image space for the sample rules of S1-166 P1 (rules B and C): Device
+/// and ICCBased spaces by their number of components (an ICCBased space read with its profile's
+/// count, brief S1-138 D6, has that many), Separation and DeviceN, and the rest (`Indexed`, Lab,
+/// CalGray, CalRGB).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Family {
+    Gray,
+    Rgb,
+    Cmyk,
+    Spot,
+    Other,
+}
+
+fn family(space: &ColorSpace) -> Family {
+    match (space, space.components()) {
+        (ColorSpace::DeviceGray, _) | (ColorSpace::IccBased { .. }, 1) => Family::Gray,
+        (ColorSpace::DeviceRGB, _) | (ColorSpace::IccBased { .. }, 3) => Family::Rgb,
+        (ColorSpace::DeviceCMYK, _) | (ColorSpace::IccBased { .. }, 4) => Family::Cmyk,
+        (ColorSpace::Separation { .. } | ColorSpace::DeviceN { .. }, _) => Family::Spot,
+        _ => Family::Other,
+    }
+}
+
+/// The image sample rules of the device (brief S1-166 P1, D1), from the render options.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct SampleRules {
+    /// [`crate::Options::contone_samples`].
+    contone: bool,
+    /// [`crate::Options::process`].
+    process: Process,
+    /// Under `contone`: the Device space of the process (DeviceGray, DeviceRGB, DeviceCMYK) has
+    /// the output profile and reaches the device without an ICC transform (no proof profile, no
+    /// output profile of the image kind).
+    identity: bool,
+}
+
+impl SampleRules {
+    pub(crate) fn new(options: &crate::Options) -> SampleRules {
+        let set = options.profiles.bytes();
+        let own = match options.process {
+            Process::Gray => set.gray,
+            Process::Rgb => set.rgb,
+            Process::Cmyk => set.cmyk,
+        };
+        let keys = options.keys.color.as_deref();
+        let changed = keys.is_some_and(|c| {
+            c.proof.is_some() || c.kind(ifpdf_color::Kind::Image).output.is_some()
+        });
+        SampleRules {
+            contone: options.contone_samples,
+            process: options.process,
+            identity: options.contone_samples && own == set.output && !changed,
+        }
+    }
+}
+
+/// Rule A of S1-166 P1 (D2), measured on every 16-bit value (`s1166_w16`): under
+/// `contone_samples` a 16-bit image with the identity `/Decode` whose space is the Device space
+/// of the process and converts to the device by identity ([`SampleRules::identity`]; the target
+/// is the device space, not a soft mask or another group space) reads each sample v as the 8-bit
+/// sample round(v/257). A 16-bit image through an ICC link, or with another `/Decode`, keeps
+/// `frac` (`research/24` §3.5).
+fn rounds16(dev: &Device<'_>, space: &ColorSpace, decode: &Decode) -> bool {
+    let rules = dev.samples;
+    let own = matches!(
+        (space, rules.process),
+        (ColorSpace::DeviceGray, Process::Gray)
+            | (ColorSpace::DeviceRGB, Process::Rgb)
+            | (ColorSpace::DeviceCMYK, Process::Cmyk)
+    );
+    let device = dev.converter.as_ref().is_some_and(|c| match c.target() {
+        ifpdf_color::Target::Planes => true,
+        ifpdf_color::Target::Process(group) => group.is_output(),
+        ifpdf_color::Target::MaskGray => false,
+    });
+    rules.identity && own && device && decode.unit() && !dev.compose_in_mask()
+}
+
+/// D5 of S1-166 P2 (`research/36` §4.1): under `contone_samples` on a gray or RGB device a 16-bit
+/// DeviceGray, DeviceRGB or DeviceCMYK image with the identity `/Decode` whose target is the
+/// device (not a soft mask or another group space) enters the colour transform with its 16-bit
+/// sample, and the device byte is round(u′/257) of the 16-bit output u′ (`quant::device_eight`),
+/// with no `frac` step before or after the transform. Rule A ([`rounds16`]) is its identity case.
+/// Not on CMYK devices: gs's byte there is not measured.
+fn takes16(dev: &Device<'_>, space: &ColorSpace, decode: &Decode) -> bool {
+    let rules = dev.samples;
+    let device_space = matches!(
+        space,
+        ColorSpace::DeviceGray | ColorSpace::DeviceRGB | ColorSpace::DeviceCMYK
+    );
+    let device = dev.converter.as_ref().is_some_and(|c| match c.target() {
+        ifpdf_color::Target::Planes => true,
+        ifpdf_color::Target::Process(group) => group.is_output(),
+        ifpdf_color::Target::MaskGray => false,
+    });
+    rules.contone
+        && matches!(rules.process, Process::Gray | Process::Rgb)
+        && device_space
+        && device
+        && decode.unit()
+        && !dev.compose_in_mask()
+}
+
+/// Rule B of S1-166 P1 (D3), measured on every byte and at 1, 2, 4, 8 bits (`s1166_sweep`): an
+/// image of 1, 2, 4 or 8 bits with an arbitrary `/Decode` (`research/24` §3.2 outcome 3) reads
+/// each float32 number f (§3.3) as the plain 8-bit sample ⌊f·255⌋ of its space: RGB and CMYK
+/// images under `contone_samples` or on the screen input of [`Process::Gray`]; DeviceGray images
+/// of 8 bits on the screen input of either process. Not `Indexed`, Lab, CalRGB, CalGray,
+/// Separation, DeviceN, nor Gray under `contone_samples`. An ICCBased Gray image keeps its path:
+/// the rule is measured on DeviceGray only (coordinator ruling 1 of S1-166 P1).
+fn floors(dev: &Device<'_>, space: &ColorSpace, layout: &Layout, decode: &Decode) -> bool {
+    if layout.bits > 8 || decode.kind() != ifpdf_image::DecodeKind::Arbitrary {
+        return false;
+    }
+    let rules = dev.samples;
+    let screen = dev.screen_input();
+    match family(space) {
+        Family::Rgb | Family::Cmyk => rules.contone || (screen && rules.process == Process::Gray),
+        Family::Gray => layout.bits == 8 && screen && matches!(space, ColorSpace::DeviceGray),
+        Family::Spot | Family::Other => false,
+    }
 }
 
 /// A 16-bit compositor stack (brief S1-30); not the screen input of a gray device, whose images
@@ -1817,10 +2138,11 @@ fn mask16(
 /// The model of the auxiliary mask profile for [`mask16`]: Gray, RGB, CMYK (Device and ICCBased).
 fn mask16_model(space: &ColorSpace) -> Option<ifpdf_color::Model> {
     use ifpdf_color::Model;
-    match space {
-        ColorSpace::DeviceGray | ColorSpace::IccBased { n: 1, .. } => Some(Model::Gray),
-        ColorSpace::DeviceRGB | ColorSpace::IccBased { n: 3, .. } => Some(Model::Rgb),
-        ColorSpace::DeviceCMYK | ColorSpace::IccBased { n: 4, .. } => Some(Model::Cmyk),
+    // An ICCBased space read with its profile's count (brief S1-138, D6) has that many components.
+    match (space, space.components()) {
+        (ColorSpace::DeviceGray, _) | (ColorSpace::IccBased { .. }, 1) => Some(Model::Gray),
+        (ColorSpace::DeviceRGB, _) | (ColorSpace::IccBased { .. }, 3) => Some(Model::Rgb),
+        (ColorSpace::DeviceCMYK, _) | (ColorSpace::IccBased { .. }, 4) => Some(Model::Cmyk),
         _ => None,
     }
 }
@@ -1875,6 +2197,11 @@ impl Colors {
                     .as_ref()
                     .is_some_and(|c| matches!(c.target(), ifpdf_color::Target::MaskGray)))
             .then_some(layout.bits),
+            padded: false,
+            // Set by the caller: [`screen_value`] of the image.
+            screen: ScreenValue::Solid,
+            palette: None,
+            exact: false,
         })
     }
 
@@ -1936,6 +2263,7 @@ impl Colors {
                     &[0.0; 4],
                     self.intent,
                     self.flag,
+                    false,
                     &mut self.ink,
                 )?;
                 let input = sgray::input(self.scratch.first().copied().unwrap_or(0.0));
@@ -1945,12 +2273,50 @@ impl Colors {
                 }
                 painted
             }
+            (Some(converter), None) if self.palette.is_some() => {
+                let (bytes, base) = self
+                    .palette
+                    .as_ref()
+                    .map_or((&[][..], None), |(b, s)| (b.as_slice(), Some(s)));
+                let index = self.scratch.first().copied().unwrap_or(0.0).max(0.0) as usize;
+                let mut rgb = [0f32; 3];
+                for (c, slot) in rgb.iter_mut().enumerate() {
+                    let b = bytes.get(index * 3 + c).copied().unwrap_or(0);
+                    *slot = Decode::byte_number(b);
+                }
+                let base = base
+                    .cloned()
+                    .unwrap_or_else(|| Arc::new(ColorSpace::DeviceRGB));
+                let painted = converter.image_exact(
+                    &base,
+                    &rgb,
+                    self.intent,
+                    self.flag,
+                    0,
+                    false,
+                    &mut self.ink,
+                )?;
+                for v in self.ink.values.iter_mut().take(4) {
+                    *v = 257 * u16::from(ifpdf_color::quant::device_eight(*v));
+                }
+                painted
+            }
+            (Some(converter), None) if self.exact => converter.image_exact(
+                &self.space,
+                &self.scratch,
+                self.intent,
+                self.flag,
+                0,
+                self.padded,
+                &mut self.ink,
+            )?,
             (Some(converter), None) => image_color(
                 converter,
                 &self.space,
                 &self.scratch,
                 self.intent,
                 self.flag,
+                self.padded,
                 &mut self.ink,
             )?,
             (None, _) => Painted::Nothing,
@@ -1978,6 +2344,8 @@ impl Colors {
                 *v = self.ink.values.get(plane).copied().unwrap_or(0);
                 *m = ink && self.ink.is_drawn(plane);
             }
+            // S1-154 P1 D1: the plates that are the screen input take the image's value.
+            dev.plate_screen(values, self.screen);
         }
         Ok(())
     }
@@ -1990,9 +2358,10 @@ fn image_color(
     numbers: &[f32],
     intent: Intent,
     flag: bool,
+    padded: bool,
     ink: &mut Ink,
 ) -> Result<Painted, Error> {
-    Ok(converter.image(space, numbers, intent, flag, 0, ink)?)
+    Ok(converter.image(space, numbers, intent, flag, 0, padded, ink)?)
 }
 
 // ---------- painting ----------
@@ -2501,7 +2870,9 @@ fn stencil(
     if !collecting && !dev.color(state)? {
         return Ok(());
     }
-    let values = dev.ink.values.clone();
+    let mut values = dev.ink.values.clone();
+    // S1-154 P1 D1: the fill colour of a stencil mask is a solid paint on the screen input.
+    dev.plate_screen(&mut values, ScreenValue::Solid);
     let mask = dev.mask.clone();
     let decode = opened.decode().clone();
     let paints = |row: &[u8], i: u32| -> bool {

@@ -1,9 +1,9 @@
-//! S1-96 P1 (DECISIONS 2026-12-09, "S1-96, R2"): the gs repair kinds measured equal to gs 10.08
+//! S1-96 P1 (a measured gs repair kind is drawn as gs): the gs repair kinds measured equal to gs 10.08
 //! on synthetics are drawn as gs draws them, by default, with the warning `pdf.gs_repair` in
 //! `Rendered::repairs`; any other kind fails the page without the draft option and the refusal
 //! names it (QUEUE line 1032). The cases are rebuilt from the measures `s196_repair_kinds` and
 //! `s196_review_dct` (`docs/tasks/S1-96/method/`); the expected probes are the gs column there.
-//! S1-102 P1 (DECISIONS 2026-12-09, "gs repairs, general rule") adds the kinds of measure
+//! S1-102 P1 (a measured gs repair kind is drawn as gs) adds the kinds of measure
 //! `s1102_kinds` (`docs/tasks/S1-102/method/s1102_gen.py`): each case against its twin, the same
 //! input with the broken part removed, which gs draws as the case there.
 
@@ -20,19 +20,6 @@ const TYPE3: &str = "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] /F
                      [0.001 0 0 0.001 0 0] /CharProcs << /o 6 0 R >> /Encoding << /Type \
                      /Encoding /Differences [111 /o] >> /FirstChar 111 /LastChar 111 /Widths \
                      [1000] >>";
-
-/// A valid 2 × 2 gray JPEG (`dct_ok` of `s196_review_dct`).
-const JPEG: [&str; 9] = [
-    "ffd8ffe000104a46494600010100000100010000ffdb0043000101010101010101010101010101010101010101010101",
-    "0101010101010101010101010101010101010101010101010101010101010101010101010101010101ffc0000b080002",
-    "000201011100ffc4001f0000010501010101010100000000000000000102030405060708090a0bffc400b51000020103",
-    "03020403050504040000017d01020300041105122131410613516107227114328191a1082342b1c11552d1f024336272",
-    "82090a161718191a25262728292a3435363738393a434445464748494a535455565758595a636465666768696a737475",
-    "767778797a838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9",
-    "cad2d3d4d5d6d7d8d9dae1e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7f8f9faffda0008010100003f00fecd3e0ffec8dfb2",
-    "8d9fc25f85d6969fb317ecf56b696bf0ebc136d6d6d6df05be1bc16f6d6f0786b4c8a1820862f0d2c70c30c6ab1c5146",
-    "aa91a2aa2285000fffd9",
-];
 
 /// The 32 × 32 gray JPEG of measure `s1102_kinds` (`GRAY_JPEG` of `s1102_gen.py`); its entropy-coded
 /// data starts at [`GRAY_SCAN`].
@@ -69,10 +56,6 @@ const ANNOT_ZERO: &str = "annotation /Rect of zero width or height: gs writes 'A
 const DCT_FAILED: &str = "image: DCT: stream did not decompress";
 const EXPONENT: &str = "number in exponent form: read as its value, as gs does";
 const XXX_DRAWN: &str = "image: filter /XXXDecode: Ghostscript does not draw the image";
-
-fn jpeg() -> Vec<u8> {
-    bytes(&JPEG)
-}
 
 fn bytes(hex: &[&str]) -> Vec<u8> {
     let hex: String = hex.concat();
@@ -196,53 +179,6 @@ fn refusal_names_the_refusing_kind_only() {
     );
 }
 
-/// T2 of S1-121 (D3): an image XObject in a three-member `/Indexed` space keeps refusing with
-/// the text a four-member one with an undefined lookup also has (not measured; ISO 32000-2
-/// §7.3.10 reads a missing array member as nothing). Catches an image `Do` that compares the text
-/// without the array length.
-#[test]
-fn three_member_indexed_image_refuses() {
-    let pdf = page(
-        "q 40 0 0 40 30 50 cm /Im1 Do Q",
-        "/XObject << /Im1 5 0 R >>",
-        vec![stream(
-            "/Type /XObject /Subtype /Image /Width 1 /Height 1 /BitsPerComponent 8 /ColorSpace \
-             [/Indexed /DeviceRGB 1]",
-            b"\x01",
-        )],
-    );
-    match run(&pdf, false) {
-        Err(Error::NotReady(missing)) => {
-            let ilya = missing.iter().find(|m| m.task == "Ilya").expect("Ilya");
-            assert_eq!(
-                ilya.kinds,
-                ["Do: image: Indexed has no table"],
-                "{missing:?}"
-            );
-        }
-        other => panic!("expected render.not_ready: {:?}", other.map(|r| r.repairs)),
-    }
-}
-
-/// T2 of S1-121 (D3, diff review): `cs` of a Pattern space whose base is an `/Indexed` without a
-/// table keeps refusing with the text the space's parse gives (a nested shape, not measured).
-/// Catches a `cs` site that draws on the text alone, whatever space it comes from.
-#[test]
-fn nested_indexed_without_table_refuses() {
-    let pdf = page(
-        "/CS0 cs 0 sc 10 10 30 30 re f",
-        "/ColorSpace << /CS0 [/Pattern [/Indexed /DeviceRGB 1]] >>",
-        Vec::new(),
-    );
-    match run(&pdf, false) {
-        Err(Error::NotReady(missing)) => {
-            let ilya = missing.iter().find(|m| m.task == "Ilya").expect("Ilya");
-            assert_eq!(ilya.kinds, ["cs: Indexed has no table"], "{missing:?}");
-        }
-        other => panic!("expected render.not_ready: {:?}", other.map(|r| r.repairs)),
-    }
-}
-
 /// T4. The five drawn kinds, one case each (`cs_number`, `form_loop`, `annot_zero_w`, `dct_png`,
 /// `xxx_image` of `s196_repair_kinds`): without the draft the page is drawn, the probes are those
 /// of gs there, and `repairs` names the kind. Catches a site that still refuses (each kind is its
@@ -332,6 +268,9 @@ fn drawn_kinds_draw_as_gs() {
                 texts.iter().any(|t| t.starts_with(kind.as_str())),
                 "{name}: {kind}: {texts:?}"
             );
+        }
+        if name.starts_with("d1_") {
+            unread_notes(name, &rendered, &expected);
         }
     }
     // S1-102 P2 (`an_n_mid` against `an_ctl`): a null `/Annots` item skipped by the model under
@@ -813,7 +752,253 @@ fn twin_rows() -> Vec<(&'static str, Pdf, Pdf, Vec<String>)> {
         space(" null", false),
         vec!["cs: Indexed table is neither a string nor a stream".into()],
     ));
+    // Since S1-138 (D1, D2; measures `s1138_spaces`, `s1138_more`): an image XObject in a
+    // three-member `/Indexed` space is not drawn, and `cs` of a Pattern space whose base is an
+    // `/Indexed` without a table is skipped (both refused by S1-121 as not measured).
+    let three = "/ColorSpace [/Indexed /DeviceRGB 1]";
+    rows.push((
+        "ix_three_image",
+        image_page(three, true),
+        image_page(three, false),
+        vec!["Do: image: Indexed has no table".into()],
+    ));
+    let nested = |set: bool| {
+        page(
+            &format!("{}0 sc 10 10 30 30 re f", if set { "/CS0 cs " } else { "" }),
+            "/ColorSpace << /CS0 [/Pattern [/Indexed /DeviceRGB 1]] >>",
+            Vec::new(),
+        )
+    };
+    rows.push((
+        "ix_nested_pattern",
+        nested(true),
+        nested(false),
+        vec!["cs: Indexed has no table".into()],
+    ));
+    rows.extend(icc_count_rows());
+    rows.extend(short_table_rows());
+    rows.extend(unread_rows());
     rows
+}
+
+/// The D1 note of brief S1-168 for the font `/FooSans`.
+const UNREAD: &str = "font /FooSans: embedded program not read (sfnt: table past the end of the program): read as not embedded";
+
+/// T2 of brief S1-168, D1 (measure `s1168_bk`, `bk_tt_trunc`, `bk_t0_trunc`): a `/TrueType` font
+/// and a `/Type0` font over a `/CIDFontType2` whose `/FontFile2` is the first 3,000 bytes of
+/// Liberation Sans, against their twins without the program, at 72 dpi.
+fn unread_rows() -> Vec<(&'static str, Pdf, Pdf, Vec<String>)> {
+    let lib = std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../ifpdf-font/fonts/liberation-2.1.5/LiberationSans-Regular.ttf"),
+    )
+    .expect("Liberation Sans");
+    let program = stream(&format!("/Length1 {}", 3000), &lib[..3000]);
+    let descriptor = |embedded: bool, file: u32| {
+        format!(
+            "<< /Type /FontDescriptor /FontName /FooSans /Flags 32 /FontBBox [0 -200 1000 900] \
+             /ItalicAngle 0 /Ascent 900 /Descent -200 /CapHeight 700 /StemV 80{} >>",
+            if embedded {
+                format!(" /FontFile2 {file} 0 R")
+            } else {
+                String::new()
+            }
+        )
+        .into_bytes()
+    };
+    let widths = vec!["556"; 95].join(" ");
+    let simple = |embedded: bool| {
+        page(
+            "BT /F1 24 Tf 10 40 Td (Ham) Tj (burg) Tj ET",
+            "/Font << /F1 5 0 R >>",
+            vec![
+                format!(
+                    "<< /Type /Font /Subtype /TrueType /BaseFont /FooSans /FirstChar 32 \
+                     /LastChar 126 /Widths [{widths}] /Encoding /WinAnsiEncoding \
+                     /FontDescriptor 6 0 R >>"
+                )
+                .into_bytes(),
+                descriptor(embedded, 7),
+                program.clone(),
+            ],
+        )
+    };
+    let type0 = |embedded: bool| {
+        page(
+            "BT /F1 24 Tf 10 40 Td <002B0044> Tj <0050> Tj ET",
+            "/Font << /F1 5 0 R >>",
+            vec![
+                b"<< /Type /Font /Subtype /Type0 /BaseFont /FooSans /Encoding /Identity-H \
+                   /DescendantFonts [7 0 R] >>"
+                    .to_vec(),
+                descriptor(embedded, 8),
+                b"<< /Type /Font /Subtype /CIDFontType2 /BaseFont /FooSans /CIDSystemInfo \
+                   << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> \
+                   /FontDescriptor 6 0 R /DW 556 /CIDToGIDMap /Identity >>"
+                    .to_vec(),
+                program.clone(),
+            ],
+        )
+    };
+    vec![
+        (
+            "d1_tt_trunc",
+            simple(true),
+            simple(false),
+            vec![UNREAD.into()],
+        ),
+        (
+            "d1_t0_trunc",
+            type0(true),
+            type0(false),
+            vec![UNREAD.into()],
+        ),
+    ]
+}
+
+/// T2 of brief S1-168, D1: the D1 note once in `repairs` for two shows, no class 2 "is not
+/// embedded" note where the twin has one, and the CJK count of glyphs drawn blank as the twin's.
+/// Catches the note missing, repeated per glyph or doubled by the class 2 note, and the blank
+/// count lost for a Type 0 fallback.
+fn unread_notes(name: &str, rendered: &Rendered, expected: &Rendered) {
+    let unread = rendered
+        .repairs
+        .iter()
+        .filter(|w| w.text.starts_with(UNREAD))
+        .count();
+    assert_eq!(unread, 1, "{name}: {:?}", rendered.repairs);
+    let not_embedded = |r: &Rendered| {
+        r.warnings
+            .iter()
+            .any(|w| w.text.contains("is not embedded"))
+    };
+    assert!(
+        !not_embedded(rendered) && not_embedded(expected),
+        "{name}: {:?} {:?}",
+        rendered.warnings,
+        expected.warnings
+    );
+    let blank = |r: &Rendered| -> Vec<String> {
+        r.warnings
+            .iter()
+            .filter(|w| w.text.contains(ifpdf_render::SUBSTITUTE_CJK_BLANK))
+            .map(|w| w.text.clone())
+            .collect()
+    };
+    assert_eq!(blank(rendered), blank(expected), "{name}");
+    if name == "d1_t0_trunc" {
+        assert_eq!(blank(expected).len(), 1, "{name}: {:?}", expected.warnings);
+    }
+}
+
+/// The note of an `/Indexed` table shorter than (hival + 1)·m bytes (brief S1-148, D7).
+const SHORT_TABLE: &str = "Indexed table is shorter than (hival + 1)·m bytes";
+
+/// T2 of S1-148 (D7; measure `s1148` `sh_sc1`): a short `/Indexed` table at `1 sc` against its
+/// twin padded with zeros (the render's fill path). Catches a fallback that is not zero-padded, or
+/// a fill path that drops the mark (the page refused). The palette path is
+/// `image_palette.rs` `short_table_is_the_same_repair_with_interpolate`; the cut `None` of D5 is
+/// `cases.rs` `null_byte_in_name_is_the_name_up_to_it` (diff review P1).
+fn short_table_rows() -> Vec<(&'static str, Pdf, Pdf, Vec<String>)> {
+    let filled = |table: &str| {
+        page(
+            "/CS0 cs 1 sc 10 10 30 30 re f",
+            &format!("/ColorSpace << /CS0 [/Indexed /DeviceCMYK 1 <{table}>] >>"),
+            Vec::new(),
+        )
+    };
+    vec![(
+        "sh_sc1",
+        filled("FF000000"),
+        filled("FF00000000000000"),
+        vec![format!("cs: {SHORT_TABLE}")],
+    )]
+}
+
+/// T2 of S1-138 (D6; measures `s1138_more`, `s1138_third`): an ICCBased space whose `/N`
+/// disagrees with its profile against its twin in the valid space of the profile's count P. Each
+/// row is one code path the interpreter's tests cannot see: the operands taken from the top, the
+/// samples per pixel and the `/Indexed` lookup stride by P, the first min(N, P) components from
+/// the first operands with K 0 (ISO 32000-2 Table 73; gs keeps 1.0 there, a departure).
+fn icc_count_rows() -> Vec<(&'static str, Pdf, Pdf, Vec<String>)> {
+    use common::{ISOCOATED, SRGB};
+    const SRGB_N4: &str = "ICCBased /N 4 does not match the 3-component profile";
+    const COATED_N3: &str = "ICCBased /N 3 does not match the 4-component profile";
+    let filled = |space: &str, fill: &str, n: u8, profile: &[u8]| {
+        page(
+            &format!("/CS0 cs {fill} sc 10 10 30 30 re f"),
+            &format!("/ColorSpace << /CS0 {space} >>"),
+            vec![stream(&format!("/N {n}"), profile)],
+        )
+    };
+    let image = |n: u8, data: &[u8]| {
+        page(
+            "q 40 0 0 20 30 50 cm /Im1 Do Q",
+            "/XObject << /Im1 5 0 R >>",
+            vec![
+                stream(
+                    "/Type /XObject /Subtype /Image /Width 2 /Height 1 /BitsPerComponent 8 \
+                     /ColorSpace [/ICCBased 6 0 R]",
+                    data,
+                ),
+                stream(&format!("/N {n}"), SRGB),
+            ],
+        )
+    };
+    let group = |n: u8| {
+        page(
+            "0.2 0.6 0.3 0.1 k 0 0 100 100 re f /X0 Do",
+            "/XObject << /X0 5 0 R >>",
+            vec![
+                form_object(
+                    "/Resources << /ExtGState << /GS0 << /BM /Multiply /ca 0.8 >> >> >> \
+                     /Group << /S /Transparency /I true /CS [/ICCBased 6 0 R] >>",
+                    b"q /GS0 gs 1 0 0 rg 10 10 60 60 re f 0 0 1 rg 30 30 60 60 re f Q",
+                ),
+                stream(&format!("/N {n}"), SRGB),
+            ],
+        )
+    };
+    let icc = "[/ICCBased 5 0 R]";
+    vec![
+        (
+            "icc_n4rgb_a",
+            filled(icc, "0.5 0 0 1", 4, SRGB),
+            filled(icc, "0 0 1", 3, SRGB),
+            vec![SRGB_N4.into()],
+        ),
+        (
+            "icc_n4rgb_w2",
+            image(4, b"\xff\x00\x00\x00\x00\xff\x00\x00"),
+            image(3, b"\xff\x00\x00\x00\x00\xff"),
+            vec![SRGB_N4.into()],
+        ),
+        (
+            "n_ixicc",
+            filled(
+                "[/Indexed [/ICCBased 5 0 R] 1 <0000FF00FF000000>]",
+                "1",
+                4,
+                SRGB,
+            ),
+            filled(
+                "[/Indexed [/ICCBased 5 0 R] 1 <0000FF00FF00>]",
+                "1",
+                3,
+                SRGB,
+            ),
+            vec![SRGB_N4.into()],
+        ),
+        (
+            "icc_n3cmyk_a",
+            filled(icc, "0.2 0.4 0.6 0.8", 3, ISOCOATED),
+            filled(icc, "0.2 0.4 0.6 0", 4, ISOCOATED),
+            vec![COATED_N3.into()],
+        ),
+        // A group `/CS` is outside D6's sites (brief "Sites"; diff review P1, F1): it blends by
+        // its profile as before S1-138, so `/N` 4 on an RGB profile draws as `/N` 3.
+        ("grp_icc_n4rgb", group(4), group(3), Vec::new()),
+    ]
 }
 
 /// A page with the 32 × 32 gray DCT image `/Im1` of measure `s1102_kinds` (`dctg_*`).
@@ -830,15 +1015,14 @@ fn gray32(data: &[u8]) -> Pdf {
 }
 
 /// T5. One case per narrowing, each still `render.not_ready` naming its kind: another operator
-/// with an invalid operand type, a JPEG after one `00` byte (gs draws it), the filter
+/// with an invalid operand type (a JPEG after one `00` byte is drawn since S1-172 D1, T1), the filter
 /// `/BrotliDecode`, a soft mask group running `Do` on its own form; of S1-102: K9 on an
-/// `/ImageMask true` image XObject, a form whose `/Filter` is an array. Catches a narrowing that
-/// does not hold: an unmeasured kind or shape drawn (DECISIONS 2026-12-09, "gs repairs, general
-/// rule").
+/// `/ImageMask true` image XObject. Then two forms with a filter outside the six names of K6: a
+/// `/BrotliDecode` form still `pdf.unsupported`, and a filter array with an unknown first item
+/// skipped with the K6 note (S1-165 D8). Catches a narrowing that does not hold: an unmeasured
+/// kind or shape drawn (a measured gs repair kind is drawn as gs).
 #[test]
 fn narrowings_stay_refusals() {
-    let mut lead = vec![0u8];
-    lead.extend(jpeg());
     let gray = "/Type /XObject /Subtype /Image /Width 2 /Height 2 /ColorSpace /DeviceGray \
                 /BitsPerComponent 8";
     // K9 off the own data of an image XObject: `dct_soi` as an `/SMask`.
@@ -857,6 +1041,14 @@ fn narrowings_stay_refusals() {
             b"\xff\xd8\xff\xd9",
         )],
     );
+    // An image's own `/SMask` whose Flate data holds its first row in a stored block that is not
+    // the last, then a block of the reserved type 3 (RFC 1951, 3.2.3: BTYPE 11 is an error):
+    // S1-165 D6 is not applied to soft masks, so it refuses as on `main` (coordinator ruling 4).
+    let mut flate_smask = image("/SMask 6 0 R", b"\x10\x80\xc0\xff");
+    flate_smask.objects.push(stream(
+        &format!("{gray} /Filter /FlateDecode"),
+        &[0x78, 0x01, 0x00, 0x02, 0x00, 0xfd, 0xff, 0x10, 0x80, 0x07],
+    ));
     // `inline_after_png`: gs paints nothing more of the stream.
     let mut inline_png = page("", "", Vec::new());
     inline_png.content = [
@@ -898,13 +1090,24 @@ fn narrowings_stay_refusals() {
             ),
         ],
     );
-    let cases: [(&str, Pdf, &str); 9] = [
+    // S1-148 D7 (`sh_cs` with a shading at `sh`): the fill is drawn, the shading in the same
+    // short `/Indexed` keeps refusing. Catches a page-wide switch, or the shading path taking a
+    // mark.
+    let short_sh = page(
+        "/CS0 cs 1 sc 10 10 30 30 re f /Sh0 sh",
+        "/ColorSpace << /CS0 [/Indexed /DeviceCMYK 1 <FF000000>] >> /Shading << /Sh0 5 0 R >>",
+        vec![stream(
+            "/ShadingType 4 /ColorSpace [/Indexed /DeviceCMYK 1 <FF000000>] /BitsPerCoordinate 8 \
+             /BitsPerComponent 8 /BitsPerFlag 8 /Decode [0 100 0 100 0 1]",
+            b"\x00\x00\x00\x00\x00\x64\x00\x01\x00\x00\x64\x01",
+        )],
+    );
+    let cases: [(&str, Pdf, &str); 10] = [
         (
             "re",
             page("/A 10 10 10 re f", "", Vec::new()),
             "invalid operand type for re: operator skipped",
         ),
-        ("dct_lead00", image("/Filter /DCTDecode", &lead), DCT_FAILED),
         (
             "brotli",
             image("/Filter /BrotliDecode", b"\x10\x80\xc0\xff"),
@@ -917,9 +1120,11 @@ fn narrowings_stay_refusals() {
         ),
         ("inline_after_png", inline_png, DCT_FAILED),
         ("dct_soi_smask", soi_smask, DCT_FAILED),
+        ("flate_reserved_smask", flate_smask, "FlateDecode"),
         ("imask_soi", soi_stencil, DCT_FAILED),
         ("mask_loop", mask_loop, FORM_LOOP),
         ("mask_and_own", mask_and_own, FORM_LOOP),
+        ("sh_cs_sh", short_sh, SHORT_TABLE),
     ];
     for (name, pdf, kind) in cases {
         match run(&pdf, false) {
@@ -934,11 +1139,17 @@ fn narrowings_stay_refusals() {
         }
     }
     // A form with a filter outside the six names of K6, and a filter array whose first item is one
-    // of them (not measured; diff review of S1-102 P1, item 2): the page fails as
-    // `pdf.unsupported`.
-    for (filter, name) in [
-        ("/BrotliDecode", "/BrotliDecode"),
-        ("[/XXXDecode /FlateDecode]", "/XXXDecode"),
+    // of them (diff review of S1-102 P1, item 2). S1-165 D8 (measure `s1165_main`, `uf_arr2`)
+    // skips the form with the K6 note for an unknown name in an array: `Ok` with that note.
+    // `/BrotliDecode` stays `pdf.unsupported`: gs 10.08 draws such a form when its data are Brotli
+    // (measure `s1165_brotli`, `br_cli`, `br_gs`; coordinator ruling 3 of S1-165), so D8 leaves it
+    // out like an image codec name.
+    for (filter, expected) in [
+        ("/BrotliDecode", Err("/BrotliDecode")),
+        (
+            "[/XXXDecode /FlateDecode]",
+            Ok("Do: form with filter /XXXDecode: Ghostscript does not draw the form"),
+        ),
     ] {
         let form = page(
             "/X1 Do",
@@ -948,12 +1159,21 @@ fn narrowings_stay_refusals() {
                 b"0 0 0 1 k 10 10 30 30 re f",
             )],
         );
-        match run(&form, false) {
-            Err(error) => {
+        match (run(&form, false), expected) {
+            (Err(error), Err(name)) => {
                 assert_eq!(error.code(), "pdf.unsupported", "{filter}: {error}");
                 assert!(error.to_string().contains(name), "{filter}: {error}");
             }
-            Ok(rendered) => panic!("{filter} form: drawn: {:?}", rendered.repairs),
+            (Ok(rendered), Ok(note)) => {
+                let notes: Vec<_> = rendered
+                    .repairs
+                    .iter()
+                    .map(|w| (w.code, w.text.as_str()))
+                    .collect();
+                assert_eq!(notes, [("pdf.gs_repair", note)], "{filter}");
+            }
+            (Ok(rendered), Err(_)) => panic!("{filter} form: drawn: {:?}", rendered.repairs),
+            (Err(error), Ok(_)) => panic!("{filter} form: refused: {error}"),
         }
     }
 }
@@ -1254,4 +1474,113 @@ fn short_image_narrowings_stay_refusals() {
             ),
         }
     }
+}
+
+/// The tint function of `tint_*` (measure `s1172_main`, brief S1-172): one input, four outputs, and
+/// a program that leaves three results.
+fn few_results() -> Vec<u8> {
+    stream(
+        "/FunctionType 4 /Domain [0 1] /Range [0 1 0 1 0 1 0 1]",
+        b"{ dup dup }",
+    )
+}
+
+/// A page with a 0.2 C background and `paint`, `/CS0` a Separation `/Spot` through
+/// [`few_results`] (object 5); `/Im` an image of two samples in that space (object 6).
+fn tint_page(paint: &str) -> Pdf {
+    page(
+        &format!("0.2 0 0 0 k 0 0 100 100 re f {paint}"),
+        "/ColorSpace << /CS0 [/Separation /Spot /DeviceCMYK 5 0 R] >> /XObject << /Im 6 0 R >>",
+        vec![
+            few_results(),
+            stream(
+                "/Type /XObject /Subtype /Image /Width 2 /Height 1 /ColorSpace [/Separation \
+                 /Spot /DeviceCMYK 5 0 R] /BitsPerComponent 8",
+                b"\x40\xc0",
+            ),
+        ],
+    )
+}
+
+/// The render of `pdf` with the spot colourant `Spot` off the device (`tiff32nc`) or on its own
+/// plate (`tiffsep`).
+fn tint_run(pdf: &Pdf, composite: bool) -> Result<Rendered, Error> {
+    let bytes = pdf.bytes();
+    let doc = open(&bytes);
+    let page = doc.page(1).expect("page 1").map_err(Error::Pdf)?;
+    let mut options = gs_options(72);
+    if composite {
+        options.unavailable = vec![b"Spot".to_vec()];
+    }
+    render(&doc, &page, &options)
+}
+
+/// T3 (brief S1-172, D3): a tint function that leaves fewer results than outputs is drawn as the
+/// 'draft' draws it, with a drawn note. `tint_spot` on `tiff32nc`: the raster of the page without
+/// the fill; on `tiffsep`: the plate drawn, the equivalent's drawn note only; `tint_img` on
+/// `tiff32nc`: drawn, with its note. Catches the note lost in the merge (the page still refused),
+/// the equivalent still pushed into the equivalent kinds, or a note counted as refusing.
+#[test]
+fn few_tint_results_draw_as_gs() {
+    let fill = "/CS0 cs 0.7 scn 20 20 60 60 re f";
+    let note = "error evaluating the tint function: fewer results than outputs, drawn as gs does";
+    let equivalent = format!("equivalent: {note}");
+    let empty = tint_run(&tint_page(""), true).expect("the page without the fill");
+    let spot = tint_run(&tint_page(fill), true).expect("tint_spot, tiff32nc");
+    assert_eq!(raster(&spot), raster(&empty), "tint_spot, tiff32nc");
+    assert_eq!(repair_texts(&spot), [note], "tint_spot, tiff32nc");
+    let sep = tint_run(&tint_page(fill), false).expect("tint_spot, tiffsep");
+    assert_eq!(
+        repair_texts(&sep),
+        [equivalent.as_str()],
+        "tint_spot, tiffsep"
+    );
+    let image = tint_run(&tint_page("q 40 0 0 40 30 30 cm /Im Do Q"), true).expect("tint_img");
+    assert_eq!(repair_texts(&image), [note], "tint_img, tiff32nc");
+}
+
+/// T8 (brief S1-172, D8): `ink_v3k` of `s1172_more` (the census shape `b8409fca4c8d59d7`): a
+/// DeviceN `[/S1 /S2 /S3]` whose `/Colorants` names Red, Green and Blue, so its own names are
+/// beyond the page capacity. On a target without spot plates (`tiff32nc`: every colourant
+/// unavailable) it equals its twin without `/Colorants`: both paint through the alternate. Catches
+/// the capacity still applied there (the white fill of the draft).
+#[test]
+fn spots_beyond_capacity_off_device_equal_twin() {
+    let f3 = stream(
+        "/FunctionType 4 /Domain [0 1 0 1 0 1] /Range [0 1 0 1 0 1 0 1]",
+        b"{ pop pop pop 0 1 0 0 }",
+    );
+    let f1 = stream(
+        "/FunctionType 4 /Domain [0 1] /Range [0 1 0 1 0 1 0 1]",
+        b"{ pop 0 0 1 0 }",
+    );
+    let sep = |name: &str| format!("/{name} [/Separation /{name} /DeviceCMYK 6 0 R]");
+    let colorants = format!(
+        " << /Colorants << {} {} {} >> >>",
+        sep("Red"),
+        sep("Green"),
+        sep("Blue")
+    );
+    let ink = |attributes: &str| {
+        page(
+            "0.2 0 0 0 k 0 0 100 100 re f /DN cs 1 1 1 scn 20 20 60 60 re f",
+            &format!(
+                "/ColorSpace << /DN [/DeviceN [/S1 /S2 /S3] /DeviceCMYK 5 0 R{attributes}] >>"
+            ),
+            vec![f3.clone(), f1.clone()],
+        )
+    };
+    let composite = |pdf: &Pdf| {
+        let bytes = pdf.bytes();
+        let doc = open(&bytes);
+        let page = doc.page(1).expect("page 1").expect("the page is readable");
+        let mut options = gs_options(72);
+        options.unavailable = ["S1", "S2", "S3", "Red", "Green", "Blue"]
+            .map(|name| name.as_bytes().to_vec())
+            .to_vec();
+        render(&doc, &page, &options)
+    };
+    let v3k = composite(&ink(&colorants)).expect("ink_v3k, tiff32nc");
+    let twin = composite(&ink("")).expect("ink_v3k_t, tiff32nc");
+    assert_eq!(raster(&v3k), raster(&twin), "ink_v3k = ink_v3k_t, tiff32nc");
 }

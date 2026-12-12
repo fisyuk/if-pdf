@@ -570,25 +570,38 @@ fn foreign_cmyk() {
 /// P02: byte 0 in a colourant name (`/Spot#00X`; ISO 32000-2 §7.3.5 forbids it) — the ink is the
 /// name up to the byte, as gs draws it (`research/23` §1.3 and §10 P02; measure s195_p02 of S1-95),
 /// case 2: the same ink and plates as `/Spot`, with `pdf.name_nul` (brief S1-95, R4); a Separation
-/// and a DeviceN name. A cut to the special `All` or `None` refuses the space (under the gs reading,
-/// `pdf.gs_repair`, the `cs` skipped): gs draws `/All#00X` on a spot plate `All` and `/None#00X`
-/// through the alternate (s195_p02), not as the special names.
+/// and a DeviceN name. A cut to `All` or `None` is not the special name (brief S1-148, D5; measures
+/// s195_p02, `s1148` `b0_*`): a Separation or DeviceN `/All#00X` paints its own plate `All` as a
+/// spot of another name paints its plate, a Separation `/None#00X` paints its alternate at the
+/// tint transform's output, a DeviceN `[/None#00X]` paints nothing as `[/None]`. Catches the mark
+/// ignored in the interpreter or the converter (the special `All` paints the process plates, the
+/// special `None` nothing).
 #[test]
 fn null_byte_in_name_is_the_name_up_to_it() {
     let options = options(Profiles::builtin(), false, Reading::Gs);
-    let run = |space: &str| {
+    // 10: 1 -> CMYK black; 11: (a, b) -> CMYK (0, 0, 0, a).
+    let objects: std::collections::BTreeMap<u32, Vec<u8>> = [
+        (
+            10,
+            b"<</FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [0 0 0 1] /N 1>>".to_vec(),
+        ),
+        (
+            11,
+            b"<</FunctionType 4 /Domain [0 1 0 1] /Range [0 1 0 1 0 1 0 1] /Length 21>>\nstream\n{pop 0 0 0 4 -1 roll}\nendstream".to_vec(),
+        ),
+    ]
+    .into_iter()
+    .collect();
+    let paint = |space: &str, operands: &str| {
+        let content = format!("q /SNul cs {operands} scn 0 0 1 1 re f Q");
         let bytes = common::file(
-            b"q /SNul cs 0.5 scn 0 0 1 1 re f Q",
+            content.as_bytes(),
             &format!("<< /ColorSpace << /SNul {space} >> >>"),
-            &[(
-                10,
-                b"<</FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [0 0 0 1] /N 1>>".to_vec(),
-            )]
-            .into_iter()
-            .collect(),
+            &objects,
         );
         cell_of(bytes, &options)
     };
+    let run = |space: &str| paint(space, "0.5");
     let warned = |cell: &Cell| {
         cell.outcome
             .warnings
@@ -627,16 +640,63 @@ fn null_byte_in_name_is_the_name_up_to_it() {
             plain_cell.outcome.warnings
         );
     }
-    for space in [
-        "[/Separation /All#00X /DeviceCMYK 10 0 R]",
-        "[/Separation /None#00X /DeviceCMYK 10 0 R]",
+    // A cut `All`: its plate `All` as the twin's plate of another spot name, the rest equal.
+    for (nul, plain, operands, other) in [
+        (
+            "[/Separation /All#00X /DeviceCMYK 10 0 R]",
+            "[/Separation /SpotA /DeviceCMYK 10 0 R]",
+            "0.5",
+            None,
+        ),
+        (
+            "[/DeviceN [/SpotB /All#00X] /DeviceCMYK 11 0 R]",
+            "[/DeviceN [/SpotB /SpotA] /DeviceCMYK 11 0 R]",
+            "0.25 0.5",
+            Some("SpotB"),
+        ),
     ] {
-        let cell = run(space).expect(space);
-        let refused =
-            cell.outcome.repairs.iter().any(|repair| {
-                repair.code == "pdf.gs_repair" && repair.text.contains("special name")
-            });
-        assert!(refused, "{space}: {:?}", cell.outcome);
+        let nul_cell = paint(nul, operands).expect(nul);
+        let plain_cell = paint(plain, operands).expect(plain);
+        let mut pairs = vec![("All", "SpotA")];
+        pairs.extend(["C", "M", "Y", "K"].map(|plate| (plate, plate)));
+        pairs.extend(other.map(|plate| (plate, plate)));
+        for (left, right) in pairs {
+            assert_eq!(
+                nul_cell.plate(left),
+                plain_cell.plate(right),
+                "{nul}: {left}"
+            );
+        }
+        assert!(warned(&nul_cell), "{nul}: {:?}", nul_cell.outcome.warnings);
+    }
+    // A cut `None`: a Separation paints its alternate, a DeviceN nothing.
+    for (nul, plain, plain_content) in [
+        (
+            "[/Separation /None#00X /DeviceCMYK 10 0 R]",
+            "/DeviceCMYK",
+            "q 0 0 0 0.5 k 0 0 1 1 re f Q",
+        ),
+        (
+            "[/DeviceN [/None#00X] /DeviceCMYK 10 0 R]",
+            "[/DeviceN [/None] /DeviceCMYK 10 0 R]",
+            "q /SNul cs 0.5 scn 0 0 1 1 re f Q",
+        ),
+    ] {
+        let nul_cell = run(nul).expect(nul);
+        let bytes = common::file(
+            plain_content.as_bytes(),
+            &format!("<< /ColorSpace << /SNul {plain} >> >>"),
+            &objects,
+        );
+        let plain_cell = cell_of(bytes, &options).expect(plain);
+        for plate in ["C", "M", "Y", "K"] {
+            assert_eq!(
+                nul_cell.plate(plate),
+                plain_cell.plate(plate),
+                "{nul}: {plate}"
+            );
+        }
+        assert!(warned(&nul_cell), "{nul}: {:?}", nul_cell.outcome.warnings);
     }
 }
 
@@ -754,10 +814,11 @@ fn all_among_device_n_names() {
     assert_eq!(cell.direct, [true]);
 }
 
-/// A spot colourant beyond the capacity (R3, D5, measurement O7): `/Colorants` registers SpotC
-/// before the array names, capacity 2 (SpotB, SpotA) — SpotA is dropped. Without the flag its
-/// painting knocks out all planes and is not itself drawn; under the flag — nothing. DeviceN with
-/// it — only the found names write.
+/// A dropped spot colourant (R3, D5, measurement O7): since S1-172 D8 only a colourant of a
+/// DeviceN that names `All` (S1-148): `All` does not enter the capacity, so `[/All /SpotB]` with
+/// no other name in the resources registers `All` in the one place and drops SpotB. Without the
+/// flag a painting of SpotB knocks out all planes and is not itself drawn; under the flag —
+/// nothing. The DeviceN with it — only the found names write.
 #[test]
 fn dropped_spot_knocks_out_without_flag() {
     let f_k = b"<</FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [0 0 0 1] /N 1>>".to_vec();
@@ -773,9 +834,7 @@ fn dropped_spot_knocks_out_without_flag() {
     ]
     .into_iter()
     .collect();
-    let resources = "<< /ColorSpace << /NV [/DeviceN [/SpotB /SpotA] /DeviceCMYK 10 0 R \
-                     << /Colorants << /SpotC [/Separation /SpotC /DeviceCMYK 11 0 R] >> >>] \
-                     /SA [/Separation /SpotA /DeviceCMYK 11 0 R] \
+    let resources = "<< /ColorSpace << /NV [/DeviceN [/All /SpotB] /DeviceCMYK 10 0 R] \
                      /SB [/Separation /SpotB /DeviceCMYK 11 0 R] >> \
                      /ExtGState << /OP1 << /OP true /OPM 1 >> >> >>";
     let options = options(Profiles::builtin(), true, Reading::Gs);
@@ -783,24 +842,24 @@ fn dropped_spot_knocks_out_without_flag() {
         let bytes = common::file(content.as_bytes(), resources, &objects);
         common::cells::cell_of(bytes, &options).expect("cell")
     };
-    let under = "/NV cs /SB cs 1 scn 0 0 1 1 re f ";
-    let plates = ["C", "M", "Y", "K", "SpotC", "SpotB"];
-    let cell = run(&format!("{under}/SA cs 1 scn 0 0 1 1 re f"));
+    let under = "0 0 0 1 k 0 0 1 1 re f /NV cs ";
+    let plates = ["C", "M", "Y", "K", "All"];
+    let cell = run(&format!("{under}/SB cs 1 scn 0 0 1 1 re f"));
     assert_eq!(
         cell.planes
             .spots()
             .iter()
             .map(|n| n.as_bytes().to_vec())
             .collect::<Vec<_>>(),
-        [b"SpotC".to_vec(), b"SpotB".to_vec()]
+        [b"All".to_vec()]
     );
-    assert_eq!(plates.map(|p| cell.plate(p)), [0; 6]);
-    let cell = run(&format!("{under}/OP1 gs /SA cs 1 scn 0 0 1 1 re f"));
-    assert_eq!(plates.map(|p| cell.plate(p)), [0, 0, 0, 0, 0, 65535]);
-    let cell = run(&format!("{under}/NV cs 0.5 1 scn 0 0 1 1 re f"));
-    assert_eq!(plates.map(|p| cell.plate(p)), [0, 0, 0, 0, 0, 32767]);
-    let cell = run("/NV cs 0 0 0 1 k 0 0 1 1 re f /OP1 gs /NV cs 0.5 1 scn 0 0 1 1 re f");
-    assert_eq!(plates.map(|p| cell.plate(p)), [0, 0, 0, 65535, 0, 32767]);
+    assert_eq!(plates.map(|p| cell.plate(p)), [0; 5]);
+    let cell = run(&format!("{under}/OP1 gs /SB cs 1 scn 0 0 1 1 re f"));
+    assert_eq!(plates.map(|p| cell.plate(p)), [0, 0, 0, 65535, 0]);
+    let cell = run(&format!("{under}0.5 1 scn 0 0 1 1 re f"));
+    assert_eq!(plates.map(|p| cell.plate(p)), [0, 0, 0, 0, 32767]);
+    let cell = run(&format!("{under}/OP1 gs 0.5 1 scn 0 0 1 1 re f"));
+    assert_eq!(plates.map(|p| cell.plate(p)), [0, 0, 0, 65535, 32767]);
 }
 
 /// The CMYK equivalent of a plane (R5, R10 item 11): the numbers — the gs output

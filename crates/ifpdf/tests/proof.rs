@@ -63,7 +63,8 @@ fn two_spots() -> Vec<u8> {
     ])
 }
 
-/// Two pages: the second is an annotation without an appearance (not ready at the render).
+/// Two pages: the second is an annotation without an appearance (not ready at the render: its
+/// cloudy `/BE` is not drawn by the own appearances).
 fn second_not_ready() -> Vec<u8> {
     let page = |content: u32, annots: &str| {
         format!(
@@ -76,7 +77,7 @@ fn second_not_ready() -> Vec<u8> {
         page(5, ""),
         page(
             5,
-            "/Annots [<< /Type /Annot /Subtype /Square /Rect [2 2 8 8] /F 4 /C [1 0 0] >>]",
+            "/Annots [<< /Type /Annot /Subtype /Square /Rect [2 2 8 8] /F 4 /C [1 0 0] /BE << /S /C /I 1 >> >>]",
         ),
         stream("", "1 0 0 0 k 10 10 30 10 re f"),
     ])

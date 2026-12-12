@@ -1122,9 +1122,9 @@ fn text_stroke_off_page_not_counted() {
         .bytes()
     };
     let noted = |r: &ifpdf_render::Rendered| {
-        r.warnings
-            .iter()
-            .any(|w| w.code == ifpdf_content::BY_STANDARD && w.text.contains("§9.3.6 text stroke"))
+        r.warnings.iter().any(|w| {
+            w.code == ifpdf_content::BY_STANDARD && w.text.contains("9.3.6, glyphs stroked")
+        })
     };
     let run = |pdf: &[u8]| {
         let doc = open(pdf);

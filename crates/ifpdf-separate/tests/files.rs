@@ -784,7 +784,10 @@ fn not_ready_page_refuses_before_any_raster() {
         )
     });
     assert_eq!(error_code(&refused).as_deref(), Some("render.not_ready"));
-    assert_eq!(error_text(&refused), "page 3: R8+: text_mmtype1");
+    assert_eq!(
+        error_text(&refused),
+        "page 3: gs draws, we do not: text_type0_cmap_refused"
+    );
     // One A4 plate at 300 dpi is 2,480 × 3,508 bytes; none was allocated.
     let plane = 2480 * 3508;
     assert!(peak < plane / 2, "peak {peak} at plate {plane}");
@@ -802,7 +805,8 @@ fn not_ready_page_refuses_before_any_raster() {
     );
     assert_eq!(
         error_text(&run2),
-        "page 1: R8+: text_mmtype1; page 3: R8+: text_mmtype1"
+        "page 1: gs draws, we do not: text_type0_cmap_refused; \
+         page 3: gs draws, we do not: text_type0_cmap_refused"
     );
 
     let draft = run(
@@ -822,7 +826,10 @@ fn not_ready_page_refuses_before_any_raster() {
         if k == 2 {
             assert_eq!(
                 skipped,
-                &vec![json!({"task": "R8+", "features": ["text_mmtype1"]})]
+                &vec![json!({
+                    "task": "gs draws, we do not",
+                    "features": ["text_type0_cmap_refused", "text_type0_predefined"]
+                })]
             );
         } else {
             assert!(skipped.is_empty());

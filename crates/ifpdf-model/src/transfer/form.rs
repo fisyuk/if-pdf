@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use ifpdf_cos::write::content::{Operand, Ops};
 use ifpdf_cos::{
     Body, Bytes, Dict, Error, ErrorKind, Name, ObjId, Object, Put, Slice, Stream, StreamData,
+    Warning,
 };
 
 use super::walk::{Rewriter, Session, refuse_external};
@@ -12,7 +13,7 @@ use super::{
     Budget, Form, FormBoxes, FormGroup, FormOptions, Stamp, malformed, unsupported, warning,
 };
 use crate::annots::geometry::{IDENTITY, framed, present, resolve};
-use crate::annots::{Appearance, Place};
+use crate::annots::{Appearance, LinkView, Place};
 use crate::document::Document;
 use crate::edit::{Batch, free_pdfe, largest_pdfe, number_object, rect_object};
 use crate::page::{BoxKind, Page, Rect};
@@ -105,12 +106,37 @@ enum Target {
     Fixed(ObjId),
 }
 
-/// An annotation being flattened.
+/// An annotation being flattened, inside `q … Q` and its `/OC` marked-content wrapper.
 struct Stamped {
-    appearance: ObjId,
-    edits: u8,
-    matrix: [f64; 6],
+    drawn: Drawn,
     oc: Option<Object>,
+}
+
+/// What a [`Stamped`] writes.
+enum Drawn {
+    /// The appearance form, modified by `edits`, with the matrix A (§12.5.5).
+    Form {
+        appearance: ObjId,
+        edits: u8,
+        matrix: [f64; 6],
+    },
+    /// The border of a `Link` without `/AP`, the twin operators inline
+    /// ([`crate::LinkBorder::content`]; brief S1-156, D7).
+    Border(String),
+}
+
+impl Stamped {
+    /// The appearance form, `edits` and the matrix of a stamp; `None` for a border.
+    fn form(&self) -> Option<(ObjId, u8, [f64; 6])> {
+        match self.drawn {
+            Drawn::Form {
+                appearance,
+                edits,
+                matrix,
+            } => Some((appearance, edits, matrix)),
+            Drawn::Border(_) => None,
+        }
+    }
 }
 
 /// Reading a page for the form XObject.
@@ -126,10 +152,11 @@ struct PagePlan {
     stamps: Vec<Stamped>,
 }
 
-/// The decompression of one `forms` call: the `/Contents` parts of all pages — one `file_bytes`
-/// budget of the target; the group profiles — one `file_bytes` budget of the source (the input and
-/// output of the [`profile_header`] reads). The header of each profile is read once per registry:
-/// `known` — read by earlier calls, `headers` — by this one.
+/// The decompression of one `forms` call: the `/Contents` parts of all pages and the `Link` border
+/// texts stamped inline (brief S1-156, D7) — one `file_bytes` budget of the target; the group
+/// profiles — one `file_bytes` budget of the source (the input and output of the
+/// [`profile_header`] reads). The header of each profile is read once per registry: `known` — read
+/// by earlier calls, `headers` — by this one.
 struct Decoding<'t> {
     content: Budget,
     profiles: Budget,
@@ -288,7 +315,7 @@ fn read(
     if present(source, dict.get(b"OutputIntents")) {
         dropped.page_intents += 1;
     }
-    let stamps = stamps(session, page, options, dropped)?;
+    let stamps = stamps(session, page, options, &mut decoding.content, dropped)?;
     let form = Form {
         id: ObjId::new(0, 0),
         size,
@@ -556,11 +583,13 @@ fn profile_header(
     Ok(header)
 }
 
-/// The page annotations (R9): what is flattened, what is not transferred, what is a refusal.
+/// The page annotations (R9): what is flattened, what is not transferred, what is a refusal. The
+/// `Link` border texts are charged to `budget`, the content budget of the call.
 fn stamps(
     session: &mut Session<'_, '_>,
     page: &Page<'_>,
     options: &FormOptions,
+    budget: &mut Budget,
     dropped: &mut Dropped,
 ) -> Result<Vec<Stamped>, Error> {
     let source = session.tr.source;
@@ -594,6 +623,43 @@ fn stamps(
         // transfer refusal by its own check, after the appearance and `Synth`, as before.
         let placed = annotation.placement(source)?;
         match placed {
+            // Brief S1-156, D7: the border of a `Link` the render draws is stamped inline, as
+            // `-dPreserveAnnots=false` writes it into the page content (D6); the D4 shapes gs
+            // draws nothing of are dropped.
+            Place::Own if subtype.as_bytes() == b"Link" => {
+                let mut reads = source;
+                let note = |note: crate::BorderNote| Warning {
+                    code: note.code,
+                    text: note.text.into(),
+                    object: place,
+                    offset: None,
+                };
+                match annotation.link_view(&mut reads)? {
+                    LinkView::Border(border, builder) => {
+                        // Many annotations may share one dash array: the stamped text grows as
+                        // their product, so each is charged to the content budget of the call.
+                        let text = border.content();
+                        budget.charge(text.len()).map_err(|error| Error {
+                            message: "transfer decompression budget exceeded (Link border)".into(),
+                            object: place,
+                            ..error
+                        })?;
+                        session.warnings.extend(builder.map(note));
+                        *session.report.stamped.entry(subtype.clone()).or_default() += 1;
+                        stamps.push(Stamped {
+                            drawn: Drawn::Border(text),
+                            oc: annotation.stamp_oc(source),
+                        });
+                    }
+                    LinkView::Stop => drop("nothing drawn, as gs", session),
+                    LinkView::Empty(builder) => {
+                        session.warnings.extend(builder.map(note));
+                        drop("no appearance (gs own appearance)", session);
+                    }
+                    LinkView::Other => drop("no appearance (gs own appearance)", session),
+                }
+                continue;
+            }
             Place::Own => {
                 drop("no appearance (gs own appearance)", session);
                 continue;
@@ -642,9 +708,11 @@ fn stamps(
         }
         *session.report.stamped.entry(subtype.clone()).or_default() += 1;
         stamps.push(Stamped {
-            appearance: app_id,
-            edits,
-            matrix,
+            drawn: Drawn::Form {
+                appearance: app_id,
+                edits,
+                matrix,
+            },
             oc,
         });
     }
@@ -707,15 +775,16 @@ fn place(
     } else {
         Some(session.reserve()?)
     };
-    // Modified copies of appearances: of the registry, of the call or a new place.
+    // Modified copies of appearances: of the registry, of the call or a new place. One target per
+    // appearance form, in the order of the stamps; a border has none.
     let mut targets = Vec::with_capacity(plan.stamps.len());
     let mut fresh: BTreeMap<u32, (ObjId, u8)> = BTreeMap::new();
-    for stamp in &plan.stamps {
-        if stamp.edits == 0 {
-            targets.push(Target::Source(stamp.appearance));
+    for (appearance, edits, _) in plan.stamps.iter().filter_map(Stamped::form) {
+        if edits == 0 {
+            targets.push(Target::Source(appearance));
             continue;
         }
-        let key = (stamp.appearance, stamp.edits);
+        let key = (appearance, edits);
         if let Some(copy) = session.tr.changed.get(&key) {
             session.alive(batch, *copy)?;
             targets.push(Target::Fixed(*copy));
@@ -724,13 +793,13 @@ fn place(
         } else {
             let index = session.reserve()?;
             session.changed.insert(key, index);
-            fresh.insert(index, (stamp.appearance, stamp.edits));
+            fresh.insert(index, (appearance, edits));
             targets.push(Target::Slot(index));
         }
-        if stamp.edits & SUBTYPE_ADDED != 0 {
+        if edits & SUBTYPE_ADDED != 0 {
             session.report.appearance_subtypes_added += 1;
         }
-        if stamp.edits & GROUP_DROPPED != 0 {
+        if edits & GROUP_DROPPED != 0 {
             session.report.appearance_groups_dropped += 1;
         }
     }
@@ -758,30 +827,38 @@ fn place(
         session.walk_value(batch, value)?;
     }
     let mut edited = BTreeMap::new();
-    for (stamp, target) in plan.stamps.iter().zip(&targets) {
+    let mut walked = targets.iter();
+    for stamp in &plan.stamps {
+        let target = match stamp.drawn {
+            Drawn::Form { .. } => walked.next(),
+            Drawn::Border(_) => None,
+        };
         session.refuse_bare_forms = true;
         match target {
-            Target::Source(id) => session.walk(batch, vec![*id])?,
-            Target::Slot(index) => {
-                if let Some((app, edits)) = fresh.remove(index) {
-                    let parsed = source
-                        .get(app)?
-                        .ok_or_else(|| malformed(Some(app), "annotation appearance is missing"))?;
-                    let Body::Stream(stream) = &parsed.body else {
-                        return Err(malformed(
-                            Some(app),
-                            "annotation appearance is not a stream",
-                        ));
-                    };
-                    refuse_external(&stream.dict, app, "annotation appearance")?;
-                    let dict = edited_dict(&stream.dict, edits)?;
-                    let mut without_length = dict.clone();
-                    without_length.remove(b"Length");
-                    session.walk_value(batch, &Object::Dict(without_length))?;
-                    edited.insert(*index, (dict, stream.data.clone()));
+            None => {}
+            Some(target) => match target {
+                Target::Source(id) => session.walk(batch, vec![*id])?,
+                Target::Slot(index) => {
+                    if let Some((app, edits)) = fresh.remove(index) {
+                        let parsed = source.get(app)?.ok_or_else(|| {
+                            malformed(Some(app), "annotation appearance is missing")
+                        })?;
+                        let Body::Stream(stream) = &parsed.body else {
+                            return Err(malformed(
+                                Some(app),
+                                "annotation appearance is not a stream",
+                            ));
+                        };
+                        refuse_external(&stream.dict, app, "annotation appearance")?;
+                        let dict = edited_dict(&stream.dict, edits)?;
+                        let mut without_length = dict.clone();
+                        without_length.remove(b"Length");
+                        session.walk_value(batch, &Object::Dict(without_length))?;
+                        edited.insert(*index, (dict, stream.data.clone()));
+                    }
                 }
-            }
-            Target::Fixed(_) => {}
+                Target::Fixed(_) => {}
+            },
         }
         session.refuse_bare_forms = false;
         if let Some(oc) = &stamp.oc {
@@ -836,8 +913,8 @@ fn place(
             let properties = category(source, &plan.resource_dict, b"Properties")?;
             let mut taken_x: BTreeSet<Name> = xobjects.iter().map(|(k, _)| k.clone()).collect();
             let mut taken_p: BTreeSet<Name> = properties.iter().map(|(k, _)| k.clone()).collect();
-            for stamp in &plan.stamps {
-                let parsed = source.get(stamp.appearance)?;
+            for (appearance, _, _) in plan.stamps.iter().filter_map(Stamped::form) {
+                let parsed = source.get(appearance)?;
                 if let Some(Body::Stream(stream)) = parsed.as_deref().map(|p| &p.body) {
                     let own = dict_at(
                         source,
@@ -857,7 +934,7 @@ fn place(
                     );
                 }
             }
-            let x_names = names(&taken_x, plan.stamps.len() + 1)?;
+            let x_names = names(&taken_x, targets.len() + 1)?;
             let oc_count = plan
                 .stamps
                 .iter()
@@ -873,12 +950,13 @@ fn place(
             ops.op(&[], "q")?;
             ops.op(&[Operand::Name(inner_name.as_bytes())], "Do")?;
             ops.op(&[], "Q")?;
+            let mut data = ops.into_bytes();
             let mut own_x = vec![(inner_name.clone(), Own::Fixed(inner_id))];
             let mut own_p = Vec::new();
             let mut p_iter = p_names.iter();
-            for ((stamp, (target, fixed)), name) in
-                plan.stamps.iter().zip(&resolved_targets).zip(operand_names)
-            {
+            let mut forms = resolved_targets.iter().zip(operand_names);
+            for stamp in &plan.stamps {
+                let mut ops = Ops::new();
                 ops.op(&[], "q")?;
                 let marked = match &stamp.oc {
                     Some(oc) => {
@@ -892,23 +970,38 @@ fn place(
                     }
                     None => false,
                 };
-                let m = stamp.matrix;
-                ops.op(&m.map(Operand::Num), "cm")?;
-                ops.op(&[Operand::Name(name.as_bytes())], "Do")?;
+                match &stamp.drawn {
+                    Drawn::Form { matrix, .. } => {
+                        // One target and one name per appearance form, in order.
+                        let Some(((target, fixed), name)) = forms.next() else {
+                            return Err(unsupported(None, "no name pdfeN for an appearance"));
+                        };
+                        ops.op(&matrix.map(Operand::Num), "cm")?;
+                        ops.op(&[Operand::Name(name.as_bytes())], "Do")?;
+                        own_x.push((
+                            name.clone(),
+                            match (target, fixed) {
+                                (Target::Source(id), _) => Own::Source(*id),
+                                (_, Some(id)) => Own::Fixed(*id),
+                                (_, None) => Own::Fixed(ObjId::new(0, 0)),
+                            },
+                        ));
+                        data.extend_from_slice(ops.as_bytes());
+                    }
+                    // The twin operators in the resources of the outer form, the page's.
+                    Drawn::Border(text) => {
+                        data.extend_from_slice(ops.as_bytes());
+                        data.extend_from_slice(text.as_bytes());
+                        data.push(b'\n');
+                    }
+                }
+                let mut ops = Ops::new();
                 if marked {
                     ops.op(&[], "EMC")?;
                 }
                 ops.op(&[], "Q")?;
-                own_x.push((
-                    name.clone(),
-                    match (target, fixed) {
-                        (Target::Source(id), _) => Own::Source(*id),
-                        (_, Some(id)) => Own::Fixed(*id),
-                        (_, None) => Own::Fixed(ObjId::new(0, 0)),
-                    },
-                ));
+                data.extend_from_slice(ops.as_bytes());
             }
-            let data = ops.into_bytes();
             let outer_plan = OuterPlan {
                 resource_dict: plan.resource_dict.clone(),
                 xobjects,

@@ -16,6 +16,8 @@
 #[path = "text/bombfonts.rs"]
 mod bombfonts;
 mod common;
+#[path = "../../ifpdf-cos/tests/cpu_time/mod.rs"]
+mod cpu_time;
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::Mutex;
@@ -1287,15 +1289,23 @@ fn type3_chain_and_huge_d1() {
 }
 
 /// Brief A8: a CFF with a `CharStrings` INDEX of 65 535 elements and the last offset beyond the end
-/// — `Broken` before FreeType: the page 'we cannot' 'Ilya: broken font program', FreeType was not
-/// called (the RSS peak — outside, < 64 MB).
+/// — `Broken` before FreeType: under the stop variant of the gs reading the page 'we cannot' 'Ilya:
+/// broken font program', FreeType was not called (the RSS peak — outside, < 64 MB). Without it the
+/// font is read as not embedded, as gs does (brief S1-168, D1, measure `s1168_bk`, `bk_c0_trunc`):
+/// the page is drawn with the D1 note in `repairs`, within the same peak bound.
 #[test]
 #[ignore]
 fn cff_index_beyond_end_is_broken() {
     let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let program = bombfonts::cid_cff(u16::MAX, 0, true);
     let bytes = cid_page(&program, "BT /F1 12 Tf 100 400 Td <0001> Tj ET").bytes();
-    let r = run(&bytes, &Options::new(72));
+    let stop = ifpdf_model::Document::open_gs_reading_stop(
+        ifpdf_model::Bytes::from(bytes.clone()),
+        &ifpdf_model::Limits::default(),
+        ifpdf_model::Repair::off(),
+    )
+    .expect("the file opens");
+    let r = run_doc(&stop, &Options::new(72));
     match &r.result {
         Err(Error::NotReady(missing)) => {
             assert!(
@@ -1310,6 +1320,18 @@ fn cff_index_beyond_end_is_broken() {
     assert_eq!((r.spent.fonts.opcodes, r.spent.fonts.runs), (0, 0));
     eprintln!("CFF beyond the end: peak {} MiB", r.peak >> 20);
     check_text_peak("CFF beyond the end", &r);
+    let r = run(&bytes, &Options::new(72));
+    let Ok(rendered) = &r.result else {
+        panic!("{:?}", r.result.err())
+    };
+    assert!(
+        rendered.repairs.iter().any(|w| w.code == "pdf.gs_repair"
+            && w.text
+                .contains("embedded program not read (CFF: INDEX past the end of the program)")),
+        "{:?}",
+        rendered.repairs
+    );
+    check_text_peak("CFF beyond the end, read as not embedded", &r);
 }
 
 /// A9 (brief S1-36, R4): a 200 × 200 in page at 4000 dpi — empty and with one fill — the refusal
@@ -1319,9 +1341,17 @@ fn cff_index_beyond_end_is_broken() {
 fn plate_samples_refuses_huge_page_before_pass() {
     let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     for content in ["", "0 g 0 0 14400 14400 re f"] {
-        let start = std::time::Instant::now();
-        let r = run(&page("0 0 14400 14400", content), &Options::new(4000));
-        let elapsed = start.elapsed();
+        // The time is the least of `cpu_time::ROUNDS` thread-CPU samples (brief S1-152): one
+        // wall-clock sample also measures the load of the machine. The render runs on the calling
+        // thread (`threads` 1).
+        let mut last = None;
+        let [elapsed] = cpu_time::least(cpu_time::ROUNDS, |_| {
+            let (spent, r) =
+                cpu_time::spent(|| run(&page("0 0 14400 14400", content), &Options::new(4000)));
+            last = Some(r);
+            spent
+        });
+        let r = last.expect("cpu_time::least takes at least one sample");
         let (what, need, limit) = limit(&r);
         assert_eq!(what, "plate_samples", "{content:?}");
         assert_eq!(need, 4 * 800_000 * 800_000);
@@ -1717,7 +1747,17 @@ fn memory_below_one_row_refuses_fast() {
     let mut o = Options::new(4000);
     o.limits.memory = 1 << 20;
     o.threads = all_threads();
-    let (r, passes, seconds) = run_rows(&doc, &o);
+    // The least of `cpu_time::ROUNDS` wall-clock samples (brief S1-152): the render spawns its
+    // workers (`threads` = all cores), so the thread clock would undercount, and one wall-clock
+    // sample also measures the load of the machine.
+    let mut last = None;
+    let [least] = cpu_time::least(cpu_time::ROUNDS, |_| {
+        let (r, passes, seconds) = run_rows(&doc, &o);
+        last = Some((r, passes));
+        std::time::Duration::from_secs_f64(seconds)
+    });
+    let (r, passes) = last.expect("cpu_time::least takes at least one sample");
+    let seconds = least.as_secs_f64();
     eprintln!(
         "memory 1 MiB, row 800 000 px: {}, {seconds:.3} s, peak {} B",
         outcome(&r),

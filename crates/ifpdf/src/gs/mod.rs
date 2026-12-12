@@ -15,6 +15,7 @@ pub mod plan;
 pub mod proof;
 pub mod ps;
 pub mod raster;
+pub(crate) mod stop;
 pub mod switches;
 pub mod txtwrite;
 
@@ -430,7 +431,7 @@ pub fn help() -> String {
     s.push_str(
         "  other documented gs switches: refused (not classified yet); \
          undocumented: ignored with a warning\n  \
-         --permit-file-read=<path> --permit-file-all=<path>: the paths a pdfmark definition file input may read: the file, or a folder given with a trailing /; -dNOSAFER: any path\n  \
+         --permit-file-read=<path> --permit-file-all=<path>: the paths a pdfmark definition file input and the external stream files (/F) of the inputs after it may read: the file, or a folder given with a trailing /; -dNOSAFER: any path\n  \
          -P -I -K -M -N -u -Z -T other --permit-* --debug: no action; -p --saved-pages: refused\n\n",
     );
     s.push_str(&pdfwrite_help());
@@ -447,10 +448,10 @@ pub fn help() -> String {
          -dPDFSTOPONERROR before a pdfwrite input: the written pages are checked as the raster devices read them under the switch (an annotation pdfwrite keeps: only its own entries, an undefined /F, a name its appearance misses with the category null); where gs pdfwrite stops: exit 1, nothing is written (gs writes the file up to the error, then exits 1)\n  \
          read by the standard, not as gs reads it: offsets count from %PDF- after leading junk, also with -dPDFSTOPONERROR (gs stops); an entry past /Size, of a trailer or of an xref stream's /Index, is no object, also with -dPDFSTOPONERROR (gs reads it); a body without an xref entry is not read; an entry and body of generation 1 under a reference of generation 0 are null (gs reads the last three)\n  \
          a reference with a generation above 65,535 or an object number out of range is null (gs reads the object of that number, or stops under -dPDFSTOPONERROR)\n  \
-         -dPDFSTOPONERROR before an input: a null or undefined /Kids item, or such an item of a page's /MediaBox, a content kind gs stops on (a colour operator fault, a missing resource name, a form calling itself, a stray ] >> ) >, and the rest listed in docs/guide/codes.md), or a null or undefined page /Group, /Contents, /Annots, annotation /Rect or /AP, trailer /Info or inherited /Rotate where gs stops on it, gives exit 1 and no page (gs writes the pages before it, then exits 1); none of the content kinds inside a Type 3 glyph or a soft mask group\n  \
+         -dPDFSTOPONERROR before an input: a null or undefined /Kids item, or such an item of a page's /MediaBox, a content kind gs stops on (a colour operator fault, cs of a colour space that does not parse, a missing resource name, a form calling itself, a stray ] >> ) >, and the rest listed in docs/guide/codes.md), or a null or undefined page /Group, /Contents, /Annots, annotation /Rect or /AP, trailer /Info or inherited /Rotate where gs stops on it, gives exit 1 and no page (gs writes the pages before it, then exits 1), also on nullpage (not in a pattern cell) and txtwrite; inside a soft mask group set on the page or in its forms the group ends there and its soft mask is dropped, as gs paints it, and nothing stops; inside a text object or a Type 3 glyph run from the page or its forms (not from a pattern cell) the page is drawn cut there and stops only with an annotation appearance stream run after it (no own appearance, nor one hidden by its /OC); from an annotation appearance that appearance is cut there, no later annotation is drawn and nothing stops, a null annotation /Rect included (a null or undefined /AP still does)\n  \
          %PDF- starting at bytes 1019 to 1023 is read (gs: not a PDF); an xref entry with offset 0 is repaired for that number only (gs rebuilds the whole table)\n  \
          pdfwrite without switches copies the selected pages: gs defaults that change content are not applied\n  \
-         an empty page selection on pdfwrite is an error (exit 1)\n  \
+         an empty page selection on pdfwrite is an error (exit 1), also where every selected page is one gs does not draw (a null or undefined /MediaBox item)\n  \
          -sPageList pages past the end of a document are skipped with one warning per input on stderr (gs prints an error block for each to stdout); under -dPDFSTOPONERROR they give exit 1 and no page (gs writes the pages before them, then exits 1)\n  \
          a -sPageList number above 2147483647 is refused (gs reads it modulo 2^32)\n  \
          MaxSpots: without the switch every spot plate is written (gs: 10)\n  \

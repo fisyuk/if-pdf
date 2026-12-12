@@ -10,9 +10,9 @@ use crate::build::{
     pdf_string, post3, stream,
 };
 use crate::cases::{
-    CID_NOTDEF, CLIP_NO_GLYPHS, Case, Expect, GS_ONLY, ILYA, LATER, MAC_OS_ROMAN, OC_HIDDEN,
-    T1_BUILTIN, T1_NOTDEF, T3_NO_PROC, T3_WIDTH, TEXT_STROKE, TR3_ADVANCE, TT_ENCODING, advance,
-    case, cid2, codes, line, ls_font, one_code, round6, tj, tt_with,
+    CID_NOTDEF, CLIP_NO_GLYPHS, Case, Expect, GS_ONLY, ILYA, LATER, MAC_OS_ROMAN, MISSING_WIDTH,
+    NEGATIVE_FIT, OC_HIDDEN, T1_BUILTIN, T1_NOTDEF, T3_NO_PROC, T3_WIDTH, TEXT_STROKE, TR3_ADVANCE,
+    TT_ENCODING, advance, case, cid2, codes, line, ls_font, one_code, round6, tj, tt_with,
 };
 use crate::common::Lcg;
 
@@ -49,7 +49,111 @@ pub fn all() -> Vec<Case> {
     v.extend(t());
     v.extend(n());
     v.extend(sym());
+    v.push(missing_width_fit());
+    v.extend(fit_near_zero());
     v
+}
+
+/// T6 of brief S1-168, D5 (measure `s1168_syn`, `w_fit_mw`): a non-embedded `/Type1 /FooBar`, flag
+/// 32, substituted by flags with width fitting (`/Widths` 400 for 97…122), `/MissingWidth 700`;
+/// the shown `H` and space are outside FirstChar…LastChar and take 700 as it is (ISO 32000-2 Table
+/// 109), with the D5 note. The equivalent file lists 700 for them from FirstChar 32 and 0 for the
+/// other codes below 97, so the fitting factor (over the nonzero widths of 96…122) is the same and
+/// gs draws it by the standard. Catches a change toward the gs scaling of `/MissingWidth`.
+fn missing_width_fit() -> Case {
+    // `/MissingWidth` is a descriptor key: a whole dictionary, the descriptor as `{0}`.
+    let font = |widths: String| FontDef::Raw {
+        body: format!(
+            "<< /Type /Font /Subtype /Type1 /BaseFont /FooBar {widths} /FontDescriptor {{0}} 0 R >>"
+        ),
+        extra: vec![
+            b"<< /Type /FontDescriptor /FontName /FooBar /Flags 32 \
+               /FontBBox [-200 -300 1200 1000] /ItalicAngle 0 /Ascent 900 /Descent -200 \
+               /CapHeight 700 /StemV 80 /MissingWidth 700 >>"
+                .to_vec(),
+        ],
+    };
+    let show = |font: FontDef| {
+        Page::new(
+            220.0,
+            40.0,
+            vec![font],
+            format!("BT /F0 20 Tf 10.3 15 Td {} ET", tj("Hamburgefonstiv quiz")),
+        )
+    };
+    let fitted = vec!["400"; 26].join(" ");
+    let low: Vec<&str> = (32..97)
+        .map(|code| if code == 32 || code == 72 { "700" } else { "0" })
+        .collect();
+    let page = show(font(format!(
+        "/FirstChar 97 /LastChar 122 /Widths [{fitted}]"
+    )));
+    let equivalent = show(font(format!(
+        "/FirstChar 32 /LastChar 122 /Widths [{} {fitted}]",
+        low.join(" ")
+    )));
+    case("Н-fit-missing-width", &page, &[72], Expect::Match)
+        .unembedded()
+        .standard(&equivalent, MISSING_WIDTH)
+}
+
+/// T2 of brief S1-168, D7 (`research/37` §1, measure `s1168_fit`): a non-embedded `/Type1
+/// /FooBar`, flag 32, no `/Encoding`, 20 pt, substituted by flags with width fitting at a `/Widths`
+/// sum Sw ≤ 0 or near 0; a listed width of 400 advances 8 pt.
+/// - `S1-168-fit-turned`: FirstChar 97, W(97…121) = 400, W(122) = −15,400 (`z`, not shown;
+///   r ≈ −0.42); the glyphs are turned, each advances by its width (ISO 32000-2 §9.4.4), with the
+///   D7 note. The equivalent page shows each glyph by its own `Tj` after a `Td` to its position by
+///   the standard (`H`, outside FirstChar…LastChar, has width 0), so gs draws the turned glyphs
+///   where the standard puts them.
+/// - `S1-168-fit-tiny`: as `wz_follow`: FirstChar 96, W(96) = −10,400, W(97…122) = 400 (a tiny
+///   r > 0), `<6162>` then a Helvetica `X` in the same `BT`: nothing to fill, no refusal.
+fn fit_near_zero() -> Vec<Case> {
+    let font = |first: u32, widths: Vec<String>| {
+        FontDef::simple(
+            "Type1",
+            "FooBar",
+            &format!(
+                "/FirstChar {first} /LastChar 122 /Widths [{}]",
+                widths.join(" ")
+            ),
+            32,
+            None,
+        )
+    };
+    let helvetica = FontDef::Simple {
+        subtype: "Type1",
+        base: "Helvetica".into(),
+        keys: String::new(),
+        flags: None,
+        program: None,
+    };
+    let text = "Hamburgefonstiv";
+    let mut turned_widths = vec!["400".to_string(); 25];
+    turned_widths.push("-15400".into());
+    let turned =
+        |content: String| Page::new(240.0, 80.0, vec![font(97, turned_widths.clone())], content);
+    let page = turned(format!("BT /F0 20 Tf 40 40 Td {} ET", tj(text)));
+    let mut by_glyph = String::from("BT /F0 20 Tf 40 40 Td");
+    for (i, c) in text.chars().enumerate() {
+        let step = if i < 2 { 0 } else { 8 };
+        by_glyph.push_str(&format!(" {step} 0 Td {}", tj(&c.to_string())));
+    }
+    by_glyph.push_str(" ET");
+    let equivalent = turned(by_glyph);
+    let mut tiny_widths = vec!["-10400".to_string()];
+    tiny_widths.extend(vec!["400".to_string(); 26]);
+    let tiny = Page::new(
+        240.0,
+        80.0,
+        vec![font(96, tiny_widths), helvetica],
+        "BT /F0 20 Tf 40 40 Td <6162> Tj /F1 20 Tf (X) Tj ET",
+    );
+    vec![
+        case("S1-168-fit-turned", &page, &[72], Expect::Match)
+            .unembedded()
+            .standard(&equivalent, NEGATIVE_FIT),
+        case("S1-168-fit-tiny", &tiny, &[72], Expect::Match).unembedded(),
+    ]
 }
 
 /// The LS keys beyond the program: `/Encoding`, `/FirstChar`, `/LastChar`, `/Widths`.
@@ -1834,10 +1938,10 @@ fn afm_widths(afm: &str) -> String {
 ///
 /// Narrowed (`measurements.md` S1-74, §1.5; the 'For QUEUE' lines in `result.md`): for `mac`,
 /// without the MacRoman empty places (the own render takes the built-in encoding there for a name
-/// too, and that is not equivalent to a dictionary); for ZapfDingbats without `/Widths`, without
-/// 300 dpi (the own step rule without `/Widths` differs from gs there by an edge pixel, with
-/// `/Widths` = WX AFM it matches); for a prefix with flag 4, ASCII only (Liberation symbolic on
-/// 0x80–0xFF is S1-41).
+/// too, and that is not equivalent to a dictionary); for a prefix with flag 4, ASCII only
+/// (Liberation symbolic on 0x80–0xFF is S1-41). The `/Type1` ZapfDingbats case without
+/// `/Encoding` and `/Widths` also at 150 dpi (brief S1-168, D8, T3): the gs check of the glyph
+/// origins the program-width arithmetic moves there.
 fn sym() -> Vec<Case> {
     let mut v = Vec::new();
     let fonts: [(&str, &str, &str, &str, &str); 2] = [
@@ -1922,12 +2026,11 @@ fn sym() -> Vec<Case> {
             };
             let all: fn(u8) -> bool = |_| false;
             let mac: fn(u8) -> bool = |c| MAC_ROMAN_EMPTY.contains(&c);
-            // Without `/Widths` for ZapfDingbats, without 300 dpi (§1.5).
-            let dpis = |with_widths: bool| -> &'static [u32] {
-                if with_widths || short != "zapf" {
-                    &[72, 300, 600]
+            let dpis = |name: &str| -> &'static [u32] {
+                if name == "Сим-zapf-Type1-none-aw" {
+                    &[72, 150, 300, 600]
                 } else {
-                    &[72, 600]
+                    &[72, 300, 600]
                 }
             };
             for (enc, keys, eq) in &encodings {
@@ -1941,14 +2044,14 @@ fn sym() -> Vec<Case> {
                     let eq = eq
                         .as_ref()
                         .map(|eq| (format!("{eq}{extra}"), extra.to_string()));
-                    let narrow = (skip, dpis(!extra.is_empty()));
+                    let narrow = (skip, dpis(&name));
                     push(&mut v, name, format!("{keys}{extra}"), eq, None, narrow);
                 }
             }
             for flags in [4u32, 32, 36] {
                 for (enc, keys, eq) in encodings.iter().take(2) {
                     let name = format!("Сим-{short}-{subtype}-{enc}-f{flags}");
-                    let narrow = (all, dpis(false));
+                    let narrow = (all, dpis(&name));
                     let eq = eq.clone().map(|eq| (eq, String::new()));
                     push(&mut v, name, keys.clone(), eq, Some(flags), narrow);
                 }

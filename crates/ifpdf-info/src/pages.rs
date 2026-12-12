@@ -358,6 +358,7 @@ fn definition(
             name,
             alternate,
             tint,
+            ..
         } => {
             let address = Arc::as_ptr(&first.space) as usize;
             let set = facts.set.contains_key(&address)
@@ -856,7 +857,9 @@ fn read(
                 printed: 0,
             });
         entry.count = entry.count.saturating_add(1);
-        if annotation.printed() {
+        // A widget with no field, marked under the gs reading, gs draws nothing of (brief S1-150,
+        // D1; measure `s1150_widget`): counted, not printed. The run notes it.
+        if annotation.printed() && !annotation.no_field() {
             entry.printed = entry.printed.saturating_add(1);
         }
     }
@@ -970,6 +973,12 @@ pub fn collect(
     }
     book.finish(unread)
 }
+
+/// Thread CPU time for the time bound of the tests below (brief S1-152).
+#[cfg(test)]
+#[allow(unsafe_code)]
+#[path = "../../ifpdf-cos/tests/cpu_time/mod.rs"]
+mod cpu_time;
 
 #[cfg(test)]
 mod tests {
@@ -1123,7 +1132,6 @@ mod tests {
     #[test]
     fn book_definitions_by_map() {
         let count = 40_000u32;
-        let mut book = Book::default();
         let outcome = Outcome {
             inks: ifpdf_content::Inks {
                 spots: vec![Name::new("X")],
@@ -1131,21 +1139,32 @@ mod tests {
             },
             ..Outcome::default()
         };
-        let started = std::time::Instant::now();
-        for number in 1..=count {
-            let mut key = [0u8; 32];
-            key[..4].copy_from_slice(&number.to_be_bytes());
-            let data = InkDefData {
-                source: DefSource::Separation,
-                alternate: "DeviceGray".to_string(),
-                components: 1,
-                function: Some(2),
-                equivalent: None,
-                pages: Vec::new(),
-            };
-            book.facts(number, &outcome, Facts::default(), vec![Some((key, data))]);
-        }
-        let seconds = started.elapsed().as_secs_f64();
+        // The time is the least of `cpu_time::ROUNDS` thread-CPU samples (brief S1-152): one
+        // wall-clock sample also measures the load of the machine. The work runs on the calling
+        // thread.
+        let mut last = None;
+        let [elapsed] = cpu_time::least(cpu_time::ROUNDS, |_| {
+            let mut book = Book::default();
+            let (spent, ()) = cpu_time::spent(|| {
+                for number in 1..=count {
+                    let mut key = [0u8; 32];
+                    key[..4].copy_from_slice(&number.to_be_bytes());
+                    let data = InkDefData {
+                        source: DefSource::Separation,
+                        alternate: "DeviceGray".to_string(),
+                        components: 1,
+                        function: Some(2),
+                        equivalent: None,
+                        pages: Vec::new(),
+                    };
+                    book.facts(number, &outcome, Facts::default(), vec![Some((key, data))]);
+                }
+            });
+            last = Some(book);
+            spent
+        });
+        let book = last.expect("cpu_time::least takes at least one sample");
+        let seconds = elapsed.as_secs_f64();
         let acc = book.inks.get(&(InkKind::Spot, b"X".to_vec())).expect("X");
         assert_eq!(acc.definitions.len(), count as usize);
         assert!(seconds < 2.0, "{seconds:.2} s");

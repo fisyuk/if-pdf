@@ -51,6 +51,12 @@ ifpdf-xmp = { path = "crates/ifpdf-xmp", version = "=0.3.0" }
 overflow-checks = true
 debug-assertions = true
 
+# Test builds (S1-164): line tables only, for every crate of the build. A backtrace keeps file and
+# line; variables and types are gone from the debug info, which made every test binary link and
+# store the whole debug info of the engine (measured in docs/tasks/S1-164/measurements.md).
+[profile.test]
+debug = "line-tables-only"
+
 # Test builds: the hot render crates are optimised. Overflow checks and
 # debug_assertions stay on: with an opt-level other than 0 in the test profile, cargo
 # still passes -C debug-assertions=on. Crates are named one by one; the only keys are

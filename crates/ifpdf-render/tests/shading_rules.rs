@@ -1224,11 +1224,10 @@ fn pattern_ignores_state_smoothness() {
 }
 
 /// Diff review of S1-28, item 2: Lab with a `/Range` that is not 4 numbers (and not an array of
-/// numbers): the input is broken (ISO 32000-1 §8.6.5.4; gs complains and does not draw,
-/// `measurements.md` §14): `NotReady` 'R9 approximate', the kind 'Lab with a broken /Range'. The
-/// 'draft' reads `/Range` the same way as the solid fill of S1-15 (`Converter::lab_range`: not 4
-/// numbers gives the default [−100, 100]): the render = the render of the same shading without
-/// `/Range`, with `render.shade_approx`.
+/// numbers): the input is broken (ISO 32000-2 §8.6.5.4). The space does not parse (brief S1-172,
+/// D6; measure `s1172_more` `lab_sh`): gs draws nothing and stops on it under
+/// `-dPDFSTOPONERROR`, so the render is the empty page with a drawn `pdf.gs_repair`, in the
+/// 'draft' too; a valid `/Range` draws.
 #[test]
 fn lab_broken_range_refused() {
     let page = |range: &str| {
@@ -1242,29 +1241,27 @@ fn lab_broken_range_refused() {
             "",
         )
     };
-    let plain = hash_of(&draw(&page(""), false).unwrap());
-    assert_eq!(approx_kind(&page(" /Range [-50 50 -50 50]")), None);
+    let empty = hash_of(&draw(&Pdf::new(MB, "").bytes(), false).unwrap());
+    assert_ne!(
+        hash_of(&draw(&page(" /Range [-50 50 -50 50]"), false).unwrap()),
+        empty
+    );
     for bad in [
         " /Range [-50 50]",
         " /Range [-50 50 -50 50 0]",
         " /Range 5",
         " /Range [-50 50 /a 50]",
     ] {
-        assert_eq!(
-            approx_kind(&page(bad)).as_deref(),
-            Some("Lab with a broken /Range"),
-            "{bad}"
-        );
-        let draft = draw(&page(bad), true).unwrap();
-        assert_eq!(hash_of(&draft), plain, "{bad}");
-        assert!(
-            draft
-                .warnings
-                .iter()
-                .any(|w| w.code == "render.shade_approx"),
-            "{bad}: {:?}",
-            draft.warnings
-        );
+        for draft in [false, true] {
+            let drawn = draw(&page(bad), draft).unwrap();
+            assert_eq!(hash_of(&drawn), empty, "{bad}, draft {draft}");
+            assert!(
+                drawn.repairs.iter().any(|w| w.code == "pdf.gs_repair"
+                    && w.text.contains("Lab /Range is not an array of 4 numbers")),
+                "{bad}: {:?}",
+                drawn.repairs
+            );
+        }
     }
 }
 
@@ -1274,8 +1271,8 @@ fn lab_broken_range_refused() {
 /// `pdf.by_standard` (the twin without). An ICCBased base not on Lab with `/Range` wider than [0,
 /// 1] is as in gs and the solid fill of S1-15: the record b/255 (= direct colours b/255 in sRGB
 /// without `/Range`), with `pdf.content`; with `/Range` [0, 1] without a warning. A `/Range` that
-/// does not cover [0, 1] (gs does not limit the record, the vertex conversion of S1-15 clamps) is
-/// `NotReady` with a kind.
+/// does not cover [0, 1] is the same: gs does not limit the record (brief S1-172, D7, T7; measure
+/// `s1172_more` `ixm_narrow`); a clamp left in the raw entry path breaks the twin equality.
 ///
 /// S1-50, landing 2: a Lab D65 base with the kind Ts2 in the set as before; by the standard both
 /// renders also have the Ts2 record (count > 0), while the record of the Indexed rule is only in
@@ -1319,15 +1316,12 @@ fn mesh_indexed_bases() {
             stream("/N 3", SRGB),
         ]
     };
-    for range in ["0.2 0.8 0.2 0.8 0.2 0.8", "0 2 0 0.5 0 1"] {
-        let (indexed, _) = meshes::indexed_pair("[/ICCBased 6 0 R]", plain, &unit);
-        assert_eq!(
-            approx_kind(&meshes::sh_page(indexed, profiles(range))).as_deref(),
-            Some("Indexed with an ICCBased base: /Range is narrower than [0, 1]"),
-            "ICC {range}"
-        );
-    }
-    for range in ["0 2 0 2 0 2", "-0.5 1.5 0 1 0 3"] {
+    for range in [
+        "0.2 0.8 0.2 0.8 0.2 0.8",
+        "0 2 0 0.5 0 1",
+        "0 2 0 2 0 2",
+        "-0.5 1.5 0 1 0 3",
+    ] {
         let (indexed, twin) = meshes::indexed_pair("[/ICCBased 6 0 R]", plain, &unit);
         let own = draw(&meshes::sh_page(indexed, profiles(range)), false).unwrap();
         let twin = draw(&meshes::sh_page(twin, profiles(range)), false).unwrap();

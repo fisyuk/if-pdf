@@ -1,8 +1,10 @@
 //! A3 of brief S1-9: 'Boxes', 'Annotations', 'Pages', 'Walk and cycles', 'Call limit'.
 mod common;
+#[path = "../../ifpdf-cos/tests/cpu_time/mod.rs"]
+mod cpu_time;
 
 use std::collections::BTreeMap;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use common::*;
 use ifpdf_info::{BoxName, InkKind, Limits, PageData, Work};
@@ -223,9 +225,16 @@ pub fn forms14() -> Doc {
 #[test]
 fn fourteen_forms_times_three() {
     let bytes = forms14().bytes();
-    let started = Instant::now();
-    let data = data(&bytes);
-    let spent = started.elapsed();
+    // The time is the least of `cpu_time::ROUNDS` thread-CPU samples (brief S1-152): one
+    // wall-clock sample also measures the load of the machine. The work runs on the calling
+    // thread.
+    let mut last = None;
+    let [spent] = cpu_time::least(cpu_time::ROUNDS, |_| {
+        let (spent, data) = cpu_time::spent(|| data(&bytes));
+        last = Some(data);
+        spent
+    });
+    let data = last.expect("cpu_time::least takes at least one sample");
     assert_eq!(spaces(&data), ["DeviceRGB 3 [page]"]);
     assert!(spent < Duration::from_secs(1), "{spent:?}");
 }
@@ -355,4 +364,51 @@ fn scaled_ceilings() {
             (vec![[3, 3]], Some("info.limit".to_string()))
         ]
     );
+}
+
+/// T6 of S1-150 (D1; measure `s1150_widget`, `w_bare`): a print widget with no `/FT`, `/T` or
+/// `/Parent`, then a print `Stamp`, in a document opened with the gs reading as the `info`
+/// subcommand opens it (`Document::open` keeps refusing the list): the page reads, the widget
+/// is counted under its subtype and not printed (gs draws nothing of it), the `Stamp` printed.
+#[test]
+fn widget_without_field_counted_not_printed() {
+    let doc = Doc::new(vec![
+        Page::new(b"", "<<>>").extra(" /MediaBox [0 0 200 200] /Annots [100 0 R 102 0 R]"),
+    ])
+    .obj(
+        100,
+        b"<</Type /Annot /Subtype /Widget /Rect [20 120 80 180] /F 4 /AP << /N 101 0 R >>>>",
+    )
+    .obj(
+        101,
+        &stream(
+            "/Type /XObject /Subtype /Form /BBox [0 0 60 60]",
+            b"1 1 0 0 k 0 0 60 60 re f",
+        ),
+    )
+    .obj(
+        102,
+        b"<</Type /Annot /Subtype /Stamp /Rect [160 0 200 40] /F 4 /AP << /N 101 0 R >>>>",
+    );
+    let model = ifpdf_model::Document::open_gs_reading(
+        ifpdf_model::Bytes::from(doc.bytes()),
+        &ifpdf_model::Limits::default(),
+        ifpdf_model::Repair::off(),
+    )
+    .expect("the file opens");
+    let report = ifpdf_info::info(&model, &Limits::default()).expect("info without a refusal");
+    let page = report.data.pages.first().expect("a page");
+    assert!(page.error.is_none(), "{:?}", page.error);
+    let found: BTreeMap<String, (u32, u32)> = page
+        .annotations
+        .clone()
+        .expect("annotations")
+        .into_iter()
+        .map(|(name, count)| (name, (count.count, count.printed)))
+        .collect();
+    let expected = BTreeMap::from([
+        (String::from("Stamp"), (1, 1)),
+        (String::from("Widget"), (1, 0)),
+    ]);
+    assert_eq!(found, expected);
 }

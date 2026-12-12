@@ -14,7 +14,7 @@
 //! reference; the entries without a holder are removed before every new construction.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use ifpdf_blend::{
     Convert, D8, D16, Depth, Drawn, Layout, Mode, PageGroup, Rect, Rules, Stack, Work,
@@ -62,6 +62,9 @@ pub(crate) struct Compose {
     /// A glyph on the CMYK page buffer is the bitmap, as without the compositor
     /// (`Options::glyph_bitmap_in_compositor`, S1-120 D1): the gs CMYK composite class.
     glyph_bitmap: bool,
+    /// The 16-bit buffer is the screen input of a 1-bit gray device (`Options::screen`; brief
+    /// S1-154 P1, D3).
+    screen: bool,
     /// cv → 8 bit of the top buffer: [`ifpdf_color::Converter::eight`] at the target of the top
     /// buffer (set by `Device::set_target`; brief S1-71, step 1 item 4).
     eight: fn(u16) -> u8,
@@ -1671,24 +1674,74 @@ struct Marking {
     screen: ScreenValue,
 }
 
-/// The 16-bit value a paint gives the screen input of `pbmraw` and `pngmono` (brief S1-136 P1,
-/// D1): the producer of the paint chooses it.
+/// The 16-bit value a paint gives the screen input of a 1-bit device (brief S1-136 P1, D1; S1-154
+/// P1, D1; S1-166 P1, D4): the producer of the paint chooses it (`image::screen_value` for an
+/// image, the same inside a coloured tiling cell).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ScreenValue {
-    /// A solid colour (a fill, a stroke, a glyph, a stencil mask, an uncoloured tiling pattern):
-    /// `quant::screen_w` of its cv, the level of the 16-bit colour (`research/35` §1.5 step 1).
+    /// Fills, strokes, glyphs, stencil masks, shadings and tiling patterns (any such paint inside
+    /// a coloured tiling cell too), images of 1, 2, 4 and 16 bits, and the 8-bit images that take
+    /// the fill level of their number (S1-166 P1 rule C: RGB, CMYK, Separation and DeviceN on the
+    /// `tiffsep1` plates; Separation and DeviceN on `pngmono`, `pbmraw`): `quant::screen_w` of its
+    /// cv, the level of the 16-bit colour (`research/35` §1.5 step 1).
     Solid,
-    /// An image, a shading, any paint inside a coloured tiling cell: 257 · `eight`(cv), the 8-bit
-    /// sample the screen takes today.
+    /// The other 8-bit images (Gray and `Indexed` everywhere, RGB and CMYK on `pngmono`,
+    /// `pbmraw`), and the images that rule B of S1-166 P1 turns into bytes: 257 · `eight`(cv),
+    /// its 8-bit sample.
     Eight,
+    /// An [`ScreenValue::Eight`] image on the `tiffsep1` plates that gs screens by its 8-bit
+    /// plate byte (brief S1-166 P2, D2; `research/36` §3.1 items 1 and 4; `image::screen_value`
+    /// holds the gate): the code of `eight`(cv) ([`ifpdf_plates::Screen::byte_code`]), which the
+    /// plate screen decodes.
+    Code,
 }
 
 impl ScreenValue {
     /// The screen input of cv; `eight` — [`Compose::eight`].
     pub(crate) fn of(self, cv: u16, eight: fn(u16) -> u8) -> u16 {
         match self {
-            ScreenValue::Solid => ifpdf_color::quant::screen_w(cv),
+            ScreenValue::Solid => screen_w(cv),
             ScreenValue::Eight => 257 * u16::from(eight(cv)),
+            ScreenValue::Code => ifpdf_plates::Screen::byte_code(eight(cv)),
+        }
+    }
+}
+
+/// [`ifpdf_color::quant::screen_w`] of `cv` by a table of all 65,536 values built once (brief
+/// S1-154 P1, K4): the screen input maps every pixel of a shading row, of a tiling cell and of a
+/// fill of the 16-bit plates.
+pub(crate) fn screen_w(cv: u16) -> u16 {
+    static TABLE: OnceLock<Box<[u16]>> = OnceLock::new();
+    let table = TABLE.get_or_init(|| (0..=u16::MAX).map(ifpdf_color::quant::screen_w).collect());
+    table.get(usize::from(cv)).copied().unwrap_or(cv)
+}
+
+#[cfg(test)]
+mod screen_value_tests {
+    use super::{ScreenValue, screen_w};
+
+    /// S1-166 P2 U5: no fill and no ungated 8-bit image writes a code: the 256 codes avoid
+    /// `screen_w` of every 16-bit value (every [`ScreenValue::Solid`] value) and every 257·s
+    /// (every [`ScreenValue::Eight`] value), so the plate screen reads each value as it was
+    /// written.
+    #[test]
+    fn codes_avoid_values() {
+        let mut taken = vec![false; 65_536];
+        for v in 0..=u16::MAX {
+            taken[usize::from(screen_w(v))] = true;
+        }
+        for s in 0..=255u8 {
+            taken[usize::from(
+                ScreenValue::Eight.of(257 * u16::from(s), ifpdf_color::quant::eight),
+            )] = true;
+        }
+        for b in 0..=255u8 {
+            let code = ScreenValue::Code.of(257 * u16::from(b), ifpdf_color::quant::eight);
+            assert_eq!(ifpdf_plates::Screen::code_byte(code), Some(b), "byte {b}");
+            assert!(
+                !taken[usize::from(code)],
+                "the code {code} of byte {b} is a value"
+            );
         }
     }
 }
@@ -2167,6 +2220,7 @@ impl Compose {
             device: None,
             plain: false,
             glyph_bitmap: false,
+            screen: false,
             eight: ifpdf_color::quant::eight,
             sealed: false,
             spaces: Vec::new(),
@@ -2651,11 +2705,17 @@ impl Compose {
         self.sixteen
     }
 
-    /// The 16-bit buffer of a gray device: the screen input of `pbmraw` and `pngmono`, not a
-    /// 16-bit gray image (brief S1-136 P1, D2); every paint gives it its [`ScreenValue`]. Only
-    /// on a page the render does not compose for gs (that one renders at 8 bits).
+    /// The 16-bit buffer of a gray device is the screen input of `pbmraw` and `pngmono`, not a
+    /// 16-bit gray image (`Options::screen`; brief S1-154 P1, D3); every paint gives it its
+    /// [`ScreenValue`]. Only on a page the render does not compose for gs (that one renders at 8
+    /// bits).
     pub(crate) fn screen_input(&self) -> bool {
-        self.sixteen && self.device.is_some()
+        self.screen
+    }
+
+    /// The buffer is the screen input (`Options::screen`): only a 16-bit buffer of a gray device.
+    pub(crate) fn set_screen(&mut self, on: bool) {
+        self.screen = on && self.sixteen && self.device.is_some();
     }
 
     /// The channels of the top buffer for [`SpanInk::Row`]: process colourants and spot colourants
@@ -2738,7 +2798,8 @@ impl Compose {
         // A per-pixel segment starts at the x0 of the call: clipping on the left shifts the start.
         let n = process + if in_mask { 0 } else { layout.spots };
         let skip = (a - x0) as usize * n;
-        let screen = (self.sixteen && self.device.is_some())
+        let screen = self
+            .screen
             .then(|| self.object.as_ref().map(|m| m.screen))
             .flatten();
         let paint = match ink {
@@ -3576,8 +3637,8 @@ impl Device<'_> {
             return Ok(false);
         };
         let space = group.space.as_ref().or(group.color_space.as_ref());
-        // The decision of Ilya of 2026-12-01 (`docs/DECISIONS.md`, 'Luminosity mask… without colour
-        // management'; brief S1-40, R4): the `/CS` profile of the mask group (ICCBased, CalGray,
+        // The decision of Ilya of 2026-12-01 (a luminosity mask is an attribute: no colour
+        // management; brief S1-40, R4): the `/CS` profile of the mask group (ICCBased, CalGray,
         // CalRGB, Lab) is not applied, as in gs — the mask is built by the path 'without `/CS`': a
         // gray buffer, the colours of the content — by the auxiliary mask profiles by their own
         // model, `/BC` — by the PLRM formula by the number of components of `/CS` (measurements
@@ -3690,7 +3751,6 @@ impl Device<'_> {
         let twice = std::mem::take(&mut self.twice);
         // A drawing operation of a Type 3 glyph procedure without a cache (`d0`; gs error O9).
         let glyph_d0 = self.in_glyph() && !self.glyph_collecting();
-        let screen = self.solid_screen();
         let Some(compose) = self.compose.as_mut() else {
             return Ok(());
         };
@@ -3725,12 +3785,12 @@ impl Device<'_> {
             &mut compose.ink16,
             cv,
         );
-        // S1-136 P1 D1: fills, strokes and glyphs on the screen input — the level of the 16-bit
-        // colour; inside a coloured tiling cell the 8-bit sample.
+        // S1-154 P1 D1: fills, strokes and glyphs on the screen input — the level of the 16-bit
+        // colour, inside a coloured tiling cell too.
         if compose.screen_input() {
             let eight = compose.eight;
             for v in &mut compose.ink16 {
-                *v = screen.of(*v, eight);
+                *v = ScreenValue::Solid.of(*v, eight);
             }
         }
         let ca = unit(state.alpha);
@@ -4623,10 +4683,10 @@ impl Device<'_> {
         Ok(true)
     }
 
-    /// A stencil mask paints the fill colour (brief S1-136 P1, D1): its segments give the screen
-    /// input the value of a solid paint ([`Device::solid_screen`]), not of an image.
-    pub(crate) fn compose_stencil_solid(&mut self) {
-        let screen = self.solid_screen();
+    /// The value the segments of the started image give the screen input (brief S1-154 P1, D1):
+    /// a stencil mask paints the fill colour, [`ScreenValue::Solid`]; an image goes by the depth
+    /// of its samples (`image::screen_value`).
+    pub(crate) fn compose_screen(&mut self, screen: ScreenValue) {
         if let Some(marking) = self.compose.as_mut().and_then(|c| c.object.as_mut()) {
             marking.screen = screen;
         }
@@ -4872,6 +4932,7 @@ impl Device<'_> {
         } else {
             None
         };
+        // S1-154 P1 D1: a shading gives the screen input the level of its 16-bit colour.
         let marking = match params {
             Some((params, inner)) => {
                 let space = compose.top_space().cloned();
@@ -4885,7 +4946,7 @@ impl Device<'_> {
                     close: Close::Group(mask),
                     image: None,
                     cut,
-                    screen: ScreenValue::Eight,
+                    screen: ScreenValue::Solid,
                 }
             }
             None => Marking {
@@ -4900,7 +4961,7 @@ impl Device<'_> {
                 close: Close::Nothing,
                 image: None,
                 cut,
-                screen: ScreenValue::Eight,
+                screen: ScreenValue::Solid,
             },
         };
         compose.object = Some(marking);

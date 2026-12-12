@@ -1,5 +1,5 @@
 //! Overprint without `/OPM 1` (decisions of the coordinator on the diff review of part 2, item 10;
-//! Ilya's answer (B), `docs/DECISIONS.md` 2026-12-02): painting with a vector of the spot ink X
+//! Ilya's answer (B) of 2026-12-02): painting with a vector of the spot ink X
 //! under `op`/`OP` at `/OPM` ≠ 1 — the record of X in a DeviceN of the process inks that are not
 //! identically zero (ISO 32000-1 §8.6.7: a DeviceN under overprint does not touch inks outside its
 //! names). The relation — the Magenta (background) plate of the output equals the Magenta plate of

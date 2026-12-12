@@ -600,3 +600,83 @@ fn tounicode_text() {
     assert_eq!(t.len(), 1 << 20);
     assert!(t.weight() < 4 * entries.len(), "{}", t.weight());
 }
+
+/// T4 of brief S1-168, D3 (measure `s1168_cmap`): of the 44 measured names outside Table 116,
+/// exactly the 24 gs reads as `Identity-H` are read so, and none of them is predefined (so the D3
+/// reading is the one taken); `FooBar-Baz` and `Adobe-Korea1-2-V` (`cu_foo`, `cu_v`) stay unknown.
+/// Catches a list wider or narrower than the measured one.
+#[test]
+fn unknown_names_read_as_identity_h() {
+    let mut measured = Vec::new();
+    for (ordering, as_identity) in [
+        ("CNS1", 0..=7),
+        ("GB1", 0..=5),
+        ("Japan1", 0..=6),
+        ("Korea1", 0..=2),
+    ] {
+        for n in 0..=9 {
+            measured.push((format!("Adobe-{ordering}-{n}"), as_identity.contains(&n)));
+        }
+    }
+    for name in [
+        "Adobe-Identity-0",
+        "Adobe-Korea1-UCS2",
+        "Adobe-Japan1-UCS2",
+        "Identity",
+        "FooBar-Baz",
+        "Adobe-Korea1-2-V",
+    ] {
+        measured.push((name.to_string(), false));
+    }
+    for (name, as_identity) in &measured {
+        assert!(predefined(name.as_bytes()).is_none(), "{name}");
+        assert_eq!(read_as_identity_h(name.as_bytes()), *as_identity, "{name}");
+    }
+    assert_eq!(measured.iter().filter(|(_, yes)| *yes).count(), 24);
+}
+
+/// T5 of brief S1-168, D4 (measure `s1168_syn`, `tu_range`; gs `txtwrite` writes `ABXYEZQ` for
+/// `ABCDEFG`): a `bfrange` whose destination is a name, and a name item of a destination array,
+/// are skipped; the other ranges, the other item and the `bfchar` stay, with one warning. A number
+/// item of a destination array keeps the refusal of the whole map. Catches the whole-map refusal,
+/// a wrong item index and a rule wider than measured.
+#[test]
+fn tounicode_name_destinations_skipped() {
+    let map = |range: &str| {
+        load_tounicode(&body(&format!(
+            "1 begincodespacerange <00> <FF> endcodespacerange\n\
+             3 beginbfrange <41> <42> /foo\n<43> <44> [<0058> <0059>]\n{range}\nendbfrange\n\
+             1 beginbfchar <47> <0051> endbfchar"
+        )))
+    };
+    let t = map("<45> <46> [/x <005A>]").unwrap();
+    for (code, want) in [
+        (0x41, None),
+        (0x42, None),
+        (0x43, Some('X')),
+        (0x44, Some('Y')),
+        (0x45, None),
+        (0x46, Some('Z')),
+        (0x47, Some('Q')),
+    ] {
+        let mut out = Vec::new();
+        let text = t
+            .text(1, code, &mut out)
+            .map(|_| out.into_iter().collect::<String>());
+        assert_eq!(text, want.map(String::from), "text {code:02X}");
+        assert_eq!(
+            t.get(1, code).flatten(),
+            want.map(u32::from),
+            "get {code:02X}"
+        );
+    }
+    assert_eq!(t.warnings().len(), 1, "{:?}", t.warnings());
+    assert!(
+        t.warnings()[0]
+            .text
+            .contains("bfrange destination is a name"),
+        "{}",
+        t.warnings()[0]
+    );
+    assert!(map("<45> <46> [5 <005A>]").is_err());
+}

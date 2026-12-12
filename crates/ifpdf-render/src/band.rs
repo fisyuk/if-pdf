@@ -9,6 +9,7 @@ use ifpdf_color::quant;
 use ifpdf_model::Name;
 use ifpdf_raster::Runs;
 
+use crate::device::compose::screen_w;
 use crate::{Bits, Error, Plane, Samples, Smooth};
 
 /// The buffer of a band plane: allocated at the first painting with non-0 (`research/21` §7, R16).
@@ -40,6 +41,9 @@ pub(crate) struct Band {
     list: Vec<(Name, Buffer)>,
     /// The 'smooth colour' mask of the band rows (brief S1-19, R12; S1-17, R14); `None` — not kept.
     smooth: Option<Vec<Option<Smooth>>>,
+    /// The 16-bit planes are the screen input of `tiffsep1` (`Options::screen` on a page without
+    /// the compositor; brief S1-154 P1, D1): [`Band::level`].
+    screen: bool,
 }
 
 impl Band {
@@ -66,7 +70,23 @@ impl Band {
             limit,
             list: names.into_iter().map(|name| (name, Buffer::None)).collect(),
             smooth: smooth.then(|| vec![None; width * (y1 - y0)]),
+            screen: false,
         }
+    }
+
+    /// The 16-bit planes are the screen input ([`Band::level`]); not read at 8 bits.
+    pub(crate) fn with_screen(mut self, on: bool) -> Band {
+        self.screen = on && self.bits == Bits::Sixteen;
+        self
+    }
+
+    /// S1-154 P1 D1: on the screen input a fill, a stroke, a glyph, a shading and a tiling cell
+    /// write the level of their 16-bit cv, [`quant::screen_w`] (`research/35` §1.5 step 1); the
+    /// spans and coverage of images and stencil masks come mapped by their producer
+    /// (`Device::plate_screen`; [`Band::span`] and [`Band::cover`] do not map). Elsewhere the cv
+    /// itself.
+    fn level(&self, cv: u16) -> u16 {
+        if self.screen { screen_w(cv) } else { cv }
     }
 
     /// The bit depth of the planes.
@@ -126,12 +146,13 @@ impl Band {
                 continue;
             }
             let (width, y0) = (self.width, self.y0);
+            let level = self.level(value);
             match self.buffer(k, value != 0)? {
                 Some(Buffer::U8(samples)) => {
                     write_rows(samples, width, y0, runs, rows.clone(), quant::eight(value));
                 }
                 Some(Buffer::U16(samples)) => {
-                    write_rows(samples, width, y0, runs, rows.clone(), value);
+                    write_rows(samples, width, y0, runs, rows.clone(), level);
                 }
                 _ => {}
             }
@@ -234,6 +255,7 @@ impl Band {
                 continue;
             }
             let value = cv.get(k).copied().unwrap_or(0);
+            let level = self.level(value);
             match self.row(k, y, value != 0)? {
                 Some(Row::U8(s)) => {
                     if let Some(slice) = s.get_mut(range.clone()) {
@@ -242,7 +264,7 @@ impl Band {
                 }
                 Some(Row::U16(s)) => {
                     if let Some(slice) = s.get_mut(range.clone()) {
-                        slice.fill(value);
+                        slice.fill(level);
                     }
                 }
                 None => {}
@@ -277,6 +299,7 @@ impl Band {
                 let d = (i128::from(i - il) * step).div_euclid(i128::from(den));
                 ca + d as i64
             };
+            let screen = self.screen;
             match self.row(k, y, nonzero)? {
                 Some(Row::U8(s)) => {
                     for i in x0..x1 {
@@ -288,7 +311,8 @@ impl Band {
                 Some(Row::U16(s)) => {
                     for i in x0..x1 {
                         if let Some(slot) = s.get_mut(i as usize) {
-                            *slot = (value(i) >> 15).clamp(0, 65535) as u16;
+                            let cv = (value(i) >> 15).clamp(0, 65535) as u16;
+                            *slot = if screen { screen_w(cv) } else { cv };
                         }
                     }
                 }
@@ -425,6 +449,7 @@ impl Band {
                     continue;
                 }
                 let mut n = 0;
+                let screen = self.screen;
                 match self.row(k, y, nonzero)? {
                     Some(Row::U8(samples)) => {
                         for &(a, b) in &row_px {
@@ -446,7 +471,7 @@ impl Band {
                                     && let (Ok(x), Some(&v)) = (usize::try_from(x), found.get(n))
                                     && let Some(slot) = samples.get_mut(x)
                                 {
-                                    *slot = v;
+                                    *slot = if screen { screen_w(v) } else { v };
                                 }
                                 n += 1;
                             }

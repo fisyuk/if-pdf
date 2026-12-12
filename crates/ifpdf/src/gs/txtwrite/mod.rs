@@ -30,7 +30,73 @@ pub fn run(plan: &Plan, opened: &mut [Opened], report: &mut Report) -> Result<()
         .as_ref()
         .ok_or_else(|| CliError::new("output.none", "the device needs an output file"))?;
     remove_user_units(plan, opened)?;
+    stops(plan, opened)?;
     created(|created| pages(plan, format(plan), output, opened, report, created))
+}
+
+/// The interpreter options of the extraction run of a page: no annotation, the device of the
+/// page geometry.
+fn options(device: [f64; 6]) -> Options {
+    Options {
+        annotations: false,
+        device,
+        ..Options::default()
+    }
+}
+
+/// With `-dPDFSTOPONERROR` before an input, before anything is written (brief S1-139, D4; measure
+/// `s1139_dev`: gs `txtwrite` stops where `tiff32nc` does): a census run of each written page
+/// with the settings of the extraction run but the annotations, read only without
+/// `-dShowAnnots=false` (`s1139_cut4` `gtxtstop_hide_p1`), decided as `pdfwrite`
+/// ([`super::stop`]). Its notes are not printed: the extraction run prints them.
+fn stops(plan: &Plan, opened: &[Opened]) -> Result<(), CliError> {
+    for (source, o) in plan.inputs.iter().zip(opened) {
+        let Some(doc) = &o.doc else { continue };
+        if !source.keys.stop {
+            continue;
+        }
+        for &number in &o.pages {
+            let label = format!("{}: page {number}", o.label);
+            let model = |e: ifpdf_model::Error| {
+                CliError::new(e.kind.code(), format!("{label}: {}", e.message))
+            };
+            let page = doc
+                .page(number as usize)
+                .ok_or_else(|| CliError::new("pages.not_found", label.clone()))?
+                .map_err(model)?;
+            let geometry = geometry(plan, source, doc, number, &page, &label)?;
+            let options = Options {
+                annotations: !source.keys.hide_annots,
+                ..options(geometry.value.device)
+            };
+            let mut read = Interpreter::new(doc, options).map_err(model)?;
+            read.value.set_gs_reading(true);
+            let outcome = read.value.census(&page, &mut Discard).map_err(model)?;
+            super::stop::page(&o.label, number, &outcome)?;
+        }
+    }
+    Ok(())
+}
+
+/// A sink that keeps nothing.
+struct Discard;
+impl ifpdf_content::Sink for Discard {}
+
+/// The page geometry of the extraction run.
+fn geometry(
+    plan: &Plan,
+    source: &super::plan::Source,
+    doc: &ifpdf_model::Document,
+    number: u32,
+    page: &ifpdf_model::Page<'_>,
+    label: &str,
+) -> Result<ifpdf_model::Read<ifpdf_render::Geometry>, CliError> {
+    let mut options = ifpdf_render::Options::new(plan.dpi);
+    options.resolution = plan.resolution;
+    options.media = plan.media;
+    options.page_box = page_box(&source.keys, doc, number, plan, label)?;
+    ifpdf_render::geometry(page, &options)
+        .map_err(|e| CliError::new(e.code(), format!("{label}: {e}")))
 }
 
 /// A warning line with the page and the object (decision 14).
@@ -79,21 +145,8 @@ fn pages(
                 .page(number as usize)
                 .ok_or_else(|| CliError::new("pages.not_found", label.clone()))?
                 .map_err(model)?;
-            let mut options = ifpdf_render::Options::new(plan.dpi);
-            options.resolution = plan.resolution;
-            options.media = plan.media;
-            options.page_box = page_box(&source.keys, doc, number, plan, &label)?;
-            let geometry = ifpdf_render::geometry(&page, &options)
-                .map_err(|e| CliError::new(e.code(), format!("{label}: {e}")))?;
-            let mut read = Interpreter::new(
-                doc,
-                Options {
-                    annotations: false,
-                    device: geometry.value.device,
-                    ..Options::default()
-                },
-            )
-            .map_err(model)?;
+            let geometry = geometry(plan, source, doc, number, &page, &label)?;
+            let mut read = Interpreter::new(doc, options(geometry.value.device)).map_err(model)?;
             // The gs reading of what gs draws (brief S1-102, D4).
             read.value.set_gs_reading(true);
             let fonts = ifpdf_font::Fonts::new(doc, &library, &font_limits)

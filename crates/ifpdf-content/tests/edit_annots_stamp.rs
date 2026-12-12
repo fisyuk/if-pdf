@@ -74,13 +74,38 @@ fn one(subtype: &str, extra: &str, page_extra: &str, version: &str) -> Input {
     d.build("")
 }
 
-/// 'Refusals' of P2: an error, `Store::changed` is empty.
+/// T5 of brief S1-171 P1 (D1, D6): flattening a print `Square /C [1 0 0]` without `/AP` for
+/// print refuses `annots.own_view` and leaves the document unchanged: its census keeps the view
+/// before S1-171, where the render now draws that own appearance. Catches the census drawing the
+/// builder's appearances, which drops the annotation silently as nothing drawn.
+#[test]
+fn own_appearance_is_not_flattened() {
+    let mut d = Doc::new();
+    let square = d.annot(
+        String::from("<< /Type /Annot /Subtype /Square /Rect [40 50 60 70] /F 4 /C [1 0 0] >>"),
+        "Square",
+        None,
+        true,
+    );
+    let input = d.build("");
+    refused(
+        "Square /C without /AP",
+        &input.bytes,
+        &gs(Purpose::Print),
+        "annots.own_view",
+        &[square],
+    );
+}
+
+/// 'Refusals' of P2: an error, `Store::changed` is empty. The `flags` row: a `Link` without an
+/// appearance with `/BS << /S /U >>`, an own appearance the engine does not draw (since S1-156
+/// the plain border of `flags` is flattened).
 #[test]
 fn refusals_leave_document_unchanged() {
     let print = gs(Purpose::Print);
-    let flags = inputs::flags();
+    let flags = inputs::flags_unstyled();
     refused(
-        "flags: Link without an appearance with a frame",
+        "flags: Link without an appearance with an underline border",
         &flags.bytes,
         &print,
         "annots.own_view",

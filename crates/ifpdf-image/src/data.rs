@@ -6,7 +6,7 @@
 
 use ifpdf_content::{ColorSpace, Flow, Image, Src};
 use ifpdf_cos::filter::{self, Filter, Params, Predictor, Work};
-use ifpdf_model::{Dict, Document, ErrorKind, Name, Object, Warning};
+use ifpdf_model::{Dict, Document, ErrorKind, Name, Object, RepairKind, Warning};
 
 use crate::ccitt;
 use crate::dict::{self, Item};
@@ -59,6 +59,9 @@ pub struct Opened<'a> {
     /// No filters: the data is the stream itself.
     raw: bool,
     inline: Option<&'a [u8]>,
+    /// The data of the external file of an image XObject (D8 of S1-159), decoded here as inline
+    /// data are.
+    external: Option<Vec<u8>>,
     limits: Limits,
     layout: Layout,
     decode: Decode,
@@ -72,6 +75,20 @@ pub struct Opened<'a> {
     input: Option<Vec<u8>>,
     /// The kinds found at open.
     notes: Notes,
+    /// A soft mask or a stencil `/Mask`: its data is decoded without the partial switch (brief
+    /// S1-165, D6; not measured).
+    mask: bool,
+}
+
+impl Opened<'_> {
+    /// The opened image marked as a mask: its decoding faults keep the refusing kinds of a mask
+    /// (S1-165 D6 is not applied to masks). Set by [`crate::open_mask`] and
+    /// [`crate::smask::open_smask`]; a renderer that opens a soft mask with [`crate::open`] calls
+    /// it itself.
+    pub fn marked_mask(mut self) -> Self {
+        self.mask = true;
+        self
+    }
 }
 
 fn is_codec(name: &[u8]) -> Option<Codec> {
@@ -93,10 +110,27 @@ fn from_model(error: ifpdf_model::Error, what: &'static str, limit: u64) -> Erro
     }
 }
 
-/// `/DecodeParms` by filters: one entry per filter (`None` — absent or not a dictionary).
-fn parms_list(doc: &Document, dict: &Dict, count: usize) -> Result<Vec<Option<Dict>>, Error> {
+/// `/DecodeParms` by filters: one entry per filter (`None` — absent or not a dictionary). With
+/// `external` (D8 of S1-159) the parameters are `/FDecodeParms`, which apply to the external file's
+/// data (ISO 32000-2, Table 5). D3 of S1-159: with no filter the parameters are not read; extra
+/// items that are all null are ignored with the `pdf.gs_reading` image warning, as the chain of
+/// `ifpdf-cos` reads them.
+fn parms_list(
+    doc: &Document,
+    dict: &Dict,
+    count: usize,
+    external: bool,
+    notes: &mut Notes,
+) -> Result<Vec<Option<Dict>>, Error> {
     let mut out = vec![None; count];
-    let Some(item) = dict::get(doc, dict, b"DecodeParms", b"DP")? else {
+    if count == 0 {
+        return Ok(out);
+    }
+    let item = match external {
+        true => dict::get(doc, dict, b"FDecodeParms", b"FDecodeParms")?,
+        false => dict::get(doc, dict, b"DecodeParms", b"DP")?,
+    };
+    let Some(item) = item else {
         return Ok(out);
     };
     match item.object() {
@@ -112,10 +146,114 @@ fn parms_list(doc: &Document, dict: &Dict, count: usize) -> Result<Vec<Option<Di
                     .and_then(Item::dict)
                     .cloned();
             }
+            let mut extra_null = items.len() > count;
+            for object in items.iter().skip(count) {
+                let item = dict::resolve(doc, object)?;
+                extra_null &= matches!(
+                    item.as_ref().and_then(Item::object),
+                    None | Some(Object::Null)
+                );
+            }
+            if extra_null {
+                notes.warn(format!("pdf.gs_reading: {EXTRA_NULL_PARMS}"));
+            }
         }
         _ => {}
     }
     Ok(out)
+}
+
+/// The `pdf.gs_reading` text of extra null `/DecodeParms` items, as `ifpdf-cos` gives it (D3 of
+/// S1-159).
+const EXTRA_NULL_PARMS: &str = "/DecodeParms has more items than /Filter: the extra null items \
+     ignored, as gs reads it (ISO 32000-2, Table 5: one item per filter)";
+
+/// The `pdf.by_standard` text of a dropped `/Crypt /Identity`, as `ifpdf-cos` gives it (D1 of
+/// S1-159).
+const CRYPT_IDENTITY: &str = "/Crypt /Identity passes the data unchanged (ISO 32000-2, 7.4.10, \
+     Table 26); Ghostscript reads no data";
+
+/// D1 of S1-159 in the image chain: a `/Crypt` that is the first filter, with parameters that name
+/// `/Identity` or no `/Name` (ISO 32000-2, Table 14), is dropped with its parameters item (Table 26:
+/// the data pass unchanged), with the `pdf.by_standard` note. A `/Crypt` elsewhere (§7.4.10: "shall
+/// be the first filter") or naming another crypt filter (none is defined without `/Encrypt`) is
+/// R7+, as the image chain refused every `/Crypt` before.
+fn crypt_identity(
+    doc: &Document,
+    names: &mut Vec<&[u8]>,
+    parms: &mut Vec<Option<Dict>>,
+    notes: &mut Notes,
+) -> Result<(), Error> {
+    let not_first = || not_ready("filter /Crypt is not the first filter");
+    if names.first() != Some(&&b"Crypt"[..]) {
+        return match names.contains(&&b"Crypt"[..]) {
+            true => Err(not_first()),
+            false => Ok(()),
+        };
+    }
+    let name = match parms.first().and_then(|p| p.as_ref()?.get(b"Name")) {
+        None => None,
+        Some(object) => match dict::resolve(doc, object)?.as_ref().and_then(Item::object) {
+            None | Some(Object::Null) => None,
+            Some(Object::Name(name)) => Some(name.clone()),
+            Some(_) => {
+                return Err(not_ready(
+                    "unreadable /Name of the /Crypt filter parameters",
+                ));
+            }
+        },
+    };
+    if let Some(name) = name.filter(|name| name.as_bytes() != b"Identity") {
+        return Err(not_ready(format!(
+            "crypt filter /{} is not defined (no /Encrypt)",
+            ifpdf_cos::quote(name.as_bytes())
+        )));
+    }
+    names.remove(0);
+    if !parms.is_empty() {
+        parms.remove(0);
+    }
+    if names.contains(&&b"Crypt"[..]) {
+        return Err(not_first());
+    }
+    notes.by_standard(CRYPT_IDENTITY);
+    Ok(())
+}
+
+/// D8 of S1-159: the data of an image XObject whose `/F` is a file specification come from that
+/// file (ISO 32000-2, 7.3.8.2), with the `pdf.by_standard` note `ifpdf-cos` gives. `None` for
+/// inline data and a stream without a file specification. The file is read within what `work`
+/// (the page's `image_work`) has left, and its bytes are charged to it (coordinator ruling 6 (b)
+/// of S1-159). A file that gives no data is the refusal of the decode, R7+: `ifpdf-content` skips
+/// such an image with `pdf.external_file` before it reaches the image chain; a `/Mask` stream and
+/// a file over the remainder of `work` keep the refusal.
+fn external_data(
+    doc: &Document,
+    src: &Src,
+    dict: &Dict,
+    inline: bool,
+    notes: &mut Notes,
+    work: &mut Work,
+) -> Result<Option<Vec<u8>>, Error> {
+    if inline || !matches!(src, Src::Value(_)) {
+        return Ok(None);
+    }
+    let refused = |text: String| not_ready(format!("decompression: external stream file {text}"));
+    let path = match doc.external_file(dict, work.left()) {
+        None => return Ok(None),
+        Some(found) => found.map_err(refused)?,
+    };
+    let bytes = match doc.external_bytes(dict, work.left()) {
+        Some(found) => found.map_err(refused)?,
+        None => return Err(not_ready("decompression: external stream")),
+    };
+    charge(work, bytes.len())?;
+    notes.by_standard(format!(
+        "stream data read from the external file {} (ISO 32000-2, 7.3.8.2); Ghostscript reads no \
+         external file",
+        path.display()
+    ));
+    Ok(Some(bytes))
 }
 
 /// Parameters of an inline image's filter: `/EarlyChange` and the predictor (as
@@ -164,7 +302,7 @@ const UNDRAWN_FILTERS: [&[u8]; 6] = [
 
 /// A filter the model does not know: R7+; for a name of [`UNDRAWN_FILTERS`] G drawn on every path
 /// ([`Error::Drawn`], the R7+ error in `was`): a sampled image, an `/ImageMask` image, a `/Mask`,
-/// an `/SMask`, an inline image (DECISIONS 2026-12-09, "gs repairs, general rule"; measure
+/// an `/SMask`, an inline image (a measured gs repair kind is drawn as gs; measure
 /// `s1102_kinds`, `imask_*`, `mask_*`, `smask_*`, `inline_*`; brief S1-102, K7). Any other name
 /// is not measured and stays R7+.
 fn unknown_filter(name: &[u8]) -> Error {
@@ -252,7 +390,7 @@ pub(crate) fn open_mask<'a>(
         filters,
         space: None,
     };
-    open_info(doc, &info, None, limits, work)
+    open_info(doc, &info, None, limits, work).map(Opened::marked_mask)
 }
 
 fn open_info<'a>(
@@ -276,9 +414,13 @@ fn open_info<'a>(
     let (width, height) = (image.width as u32, image.height as u32);
     let stencil = image.stencil;
 
-    // The filter chain.
-    let names: Vec<&[u8]> = image.filters.iter().map(|n| n.as_bytes()).collect();
-    let parms = parms_list(doc, dict, names.len())?;
+    // The filter chain: for external data the names are `/FFilter` (`ifpdf-content` reads them).
+    let external = external_data(doc, image.src, dict, inline.is_some(), &mut notes, work)?;
+    let mut names: Vec<&[u8]> = image.filters.iter().map(|n| n.as_bytes()).collect();
+    let mut parms = parms_list(doc, dict, names.len(), external.is_some(), &mut notes)?;
+    crypt_identity(doc, &mut names, &mut parms, &mut notes)?;
+    // The data decoded here, not by `Document::decode`: inline or external.
+    let here = inline.or(external.as_deref());
     let mut codec = Codec::None;
     let mut links = Vec::new();
     let mut predictor = None;
@@ -323,11 +465,12 @@ fn open_info<'a>(
         let bytes = codec_input(
             doc,
             image.src,
-            inline,
+            here,
             &links,
             predictor,
             limits,
             work.left(),
+            &mut notes,
         )?;
         charge(work, bytes.len())?;
         let header = ifpdf_jpx::read_header(
@@ -500,11 +643,12 @@ fn open_info<'a>(
             let bytes = codec_input(
                 doc,
                 image.src,
-                inline,
+                here,
                 &links,
                 predictor,
                 limits,
                 work.left(),
+                &mut notes,
             )?;
             charge(work, bytes.len())?;
             let scan = jbig2::scan(&bytes)?;
@@ -595,10 +739,12 @@ fn open_info<'a>(
         codec_memory,
     };
     Ok(Opened {
+        mask: false,
         doc,
         src: image.src,
-        raw: image.filters.is_empty(),
+        raw: names.is_empty(),
         inline,
+        external,
         limits: *limits,
         layout,
         decode,
@@ -650,27 +796,40 @@ fn ccitt_params(doc: &Document, parms: Option<&Dict>) -> Result<ccitt::Params, E
 /// The codec input: the data after the filters before it, whole, within the `image_bytes` limit and
 /// the remainder `left` of the page counter (re-review of the part 1 fixes, finding 4): with
 /// `image_work` almost exhausted, decompression stops at the remainder. The caller charges the
-/// length of the input.
+/// length of the input. `here`: the inline or external data, decoded here with the document's
+/// repair kind `adler32` (D4 of S1-159), whose note goes to `notes`.
+#[allow(clippy::too_many_arguments)]
 fn codec_input(
     doc: &Document,
     src: &Src,
-    inline: Option<&[u8]>,
+    here: Option<&[u8]>,
     links: &[Link],
     predictor: Option<Predictor>,
     limits: &Limits,
     left: usize,
+    notes: &mut Notes,
 ) -> Result<Vec<u8>, Error> {
     let budget = usize::try_from(limits.image_bytes).unwrap_or(usize::MAX);
     let mut work = Work::new(left.min(budget));
     let mut out = Vec::new();
-    match (inline, src) {
+    match (here, src) {
         (Some(data), _) => {
             let filters: Vec<Filter> = links.iter().map(|l| l.filter).collect();
             let params: Vec<Params> = links.iter().map(|l| l.params).collect();
-            filter::decode_predicted(data, &filters, &params, predictor, budget, &mut work, |b| {
-                out.extend_from_slice(b)
-            })
+            let warnings = filter::decode_predicted_repair(
+                data,
+                &filters,
+                &params,
+                predictor,
+                budget,
+                &mut work,
+                |b| out.extend_from_slice(b),
+                adler32(doc),
+            )
             .map_err(|e| codec_input_error(e, limits, left))?;
+            for warning in warnings.iter().filter(|w| w.code == "pdf.repair_adler32") {
+                note_warning(notes, warning, false, true);
+            }
         }
         (None, Src::Value(value)) => {
             let stream = value
@@ -752,11 +911,14 @@ fn before_endstream(after: &[u8]) -> Option<usize> {
 
 /// A decompression warning → kind R3 (M1, M9). `pdf.gs_repair` (a passed predictor tail, brief
 /// S1-96 P2, rule P) is drawn as gs draws it; `excess` — the tail lies past the image: class 2.
-/// `pdf.repair_adler32` gives no note: the decode records it for the source file, whose repair
-/// warnings carry it once (brief S1-133, D3).
-fn note_warning(notes: &mut Notes, warning: &Warning, excess: bool) {
+/// `pdf.repair_adler32` gives no note for data `Document::decode` decodes: it records it for the
+/// source file, whose repair warnings carry it once (brief S1-133, D3). For data decoded `here`
+/// (inline or external, D4 of S1-159) it is the image warning "pdf.repair_adler32: …".
+/// `pdf.by_standard` is the image note of that kind.
+fn note_warning(notes: &mut Notes, warning: &Warning, excess: bool, here: bool) {
     match warning.code {
-        "pdf.repair_adler32" => {}
+        "pdf.repair_adler32" if !here => {}
+        "pdf.by_standard" => notes.by_standard(warning.text.clone()),
         "pdf.predictor_real" => notes.repair("/Predictor in fractional notation (M9)"),
         "pdf.gs_repair" if excess => notes.warn(warning.text.clone()),
         "pdf.gs_repair" => notes.drawn(warning.text.clone()),
@@ -765,6 +927,11 @@ fn note_warning(notes: &mut Notes, warning: &Warning, excess: bool) {
         }
         code => notes.warn(format!("{code}: {}", warning.text)),
     }
+}
+
+/// The repair kind `adler32` of the document's set (D4 of S1-159).
+fn adler32(doc: &Document) -> bool {
+    doc.repair().contains(RepairKind::Adler32)
 }
 
 /// Charge `bytes` from the page's common decompression counter.
@@ -841,12 +1008,15 @@ impl Opened<'_> {
             stopped: false,
             callback: &mut row,
         };
+        // D6 of S1-165: a fault of `Work::fault` in the image XObject's own data.
+        let mut fault = false;
         let failure = match &self.codec {
             CodecState::None => {
                 // Data without a filter is not charged by `ifpdf-cos` (no decompression): it is
                 // charged here, as much as the image takes (diff review of part 1, item 4).
+                let here = self.inline.or(self.external.as_deref());
                 if self.raw {
-                    let len = match (self.inline, self.src) {
+                    let len = match (here, self.src) {
                         (Some(data), _) => data.len(),
                         (None, Src::Value(value)) => {
                             value.stream().map_or(0, |stream| stream.data.len())
@@ -859,11 +1029,11 @@ impl Opened<'_> {
                         usize::try_from(need).map_or(len, |need| len.min(need)),
                     )?;
                 }
-                let result = match (self.inline, self.src) {
+                let result = match (here, self.src) {
                     (Some(data), _) => {
                         let filters: Vec<Filter> = self.links.iter().map(|l| l.filter).collect();
                         let params: Vec<Params> = self.links.iter().map(|l| l.params).collect();
-                        filter::decode_predicted(
+                        filter::decode_predicted_repair(
                             data,
                             &filters,
                             &params,
@@ -871,6 +1041,7 @@ impl Opened<'_> {
                             budget,
                             work,
                             |b| cut.feed(b),
+                            adler32(self.doc),
                         )
                     }
                     (None, Src::Value(value)) => {
@@ -880,11 +1051,17 @@ impl Opened<'_> {
                         // Rule P (brief S1-96 P2): the incomplete last predictor row of image
                         // XObject data without a codec is passed, as gs does; only here.
                         work.set_tail(true);
+                        // D6 of S1-165 (measure `s1165_main`, `im_flbad`, `im_png5`: gs draws
+                        // the rows before a Flate data error or a PNG row tag of 5, `gsstop` 0):
+                        // the bytes inflated before the fault are passed; not for a mask.
+                        work.set_partial(!self.mask);
                         let result = self.doc.decode(stream, budget, work, |b| {
                             decoded += b.len() as u64;
                             cut.feed(b)
                         });
                         work.set_tail(false);
+                        fault = work.fault().is_some();
+                        work.set_partial(false);
                         // Rule T (brief S1-96 P2): data without a filter shorter than W·H takes the
                         // measured end-of-line bytes before `endstream`, as gs does; never past
                         // the shortfall. Another gap is not measured: E1 stays G.
@@ -922,7 +1099,7 @@ impl Opened<'_> {
                 match result {
                     Ok(warnings) => {
                         for warning in &warnings {
-                            note_warning(&mut notes, warning, excess);
+                            note_warning(&mut notes, warning, excess, here.is_some());
                         }
                         None
                     }
@@ -939,11 +1116,12 @@ impl Opened<'_> {
                         let bytes = codec_input(
                             self.doc,
                             self.src,
-                            self.inline,
+                            self.inline.or(self.external.as_deref()),
                             &self.links,
                             self.predictor,
                             &self.limits,
                             work.left(),
+                            &mut notes,
                         )?;
                         charge(work, bytes.len())?;
                         bytes
@@ -1025,10 +1203,18 @@ impl Opened<'_> {
                 ErrorKind::Unsupported => {
                     notes.not_ready(format!("decompression: {}", error.message))
                 }
-                _ => notes.repair(format!(
-                    "decompression error, the rows before it (M1, M9): {}",
-                    error.message
-                )),
+                _ => {
+                    let text = format!(
+                        "decompression error, the rows before it (M1, M9): {}",
+                        error.message
+                    );
+                    // D6 of S1-165: drawn (rule R of S1-96), in every reading.
+                    if fault {
+                        notes.drawn(text);
+                    } else {
+                        notes.repair(text);
+                    }
+                }
             }
         }
         let (y, extra) = (cut.y, cut.extra);

@@ -21,6 +21,13 @@ pub(crate) enum Raw {
         stream: u32,
         index: u32,
     },
+    /// A compressed object whose object stream number does not fit a `u32` (`/W` allows a field of
+    /// up to 8 bytes): a stream above every `/Size`, so the object is missing by ISO 32000-2
+    /// Table 15. Kept apart from `Packed`, so it never names an object stream of the file.
+    Beyond {
+        field: u64,
+        index: u32,
+    },
     /// An entry `n` at offset 0 (`pdf.xref_zero`).
     Zero {
         r#gen: u16,
@@ -397,11 +404,10 @@ pub(crate) fn stream_layout(
 
 /// Xref stream entries and warnings about them. Type 3 and above is a refusal (case 4: Ghostscript
 /// repairs the xref). A free entry with a generation above 65535 — 65535 and `pdf.xref_free_gen`
-/// for any number, 0 too (R6).
+/// for any number, 0 too (R6). No field is checked against `/Size` (S1-157 D3).
 pub(crate) fn stream_entries(
     data: &[u8],
     layout: &StreamLayout,
-    size: u32,
 ) -> Result<(BTreeMap<u32, Raw>, Vec<Warning>), Error> {
     let mut warnings = Vec::new();
     let row = layout.row;
@@ -422,8 +428,12 @@ pub(crate) fn stream_entries(
             let (field, rest) = big_endian(rest, data_width)?;
             let (third, _) = big_endian(rest, gen_width)?;
             let kind = if kind_width == 0 { 1 } else { kind };
+            // Table 18: the next free object number of a type 0 entry and the object stream of a
+            // type 2 entry are not checked against `/Size`: a free entry is read with its
+            // generation, as a classic table's free entry, and a compressed object of a stream
+            // above `/Size` is the caller's rule (Table 15).
             let raw = match kind {
-                0 if field < u64::from(size) => {
+                0 => {
                     if third > u64::from(u16::MAX) {
                         warnings.push(free_gen(number, third));
                     }
@@ -435,11 +445,14 @@ pub(crate) fn stream_entries(
                     offset: usize::try_from(field).map_err(|_| malformed("invalid xref offset"))?,
                     r#gen: third as u16,
                 },
-                2 if number != 0 && field > 0 && field < u64::from(size) => Raw::Packed {
-                    stream: field as u32,
-                    index: u32::try_from(third)
-                        .map_err(|_| malformed("invalid index in /ObjStm"))?,
-                },
+                2 if number != 0 && field > 0 => {
+                    let index =
+                        u32::try_from(third).map_err(|_| malformed("invalid index in /ObjStm"))?;
+                    match u32::try_from(field) {
+                        Ok(stream) => Raw::Packed { stream, index },
+                        Err(_) => Raw::Beyond { field, index },
+                    }
+                }
                 // §7.5.8.3: an entry of another type is a reference to the null object.
                 3.. => {
                     warnings.push(Warning::new(

@@ -1497,7 +1497,39 @@ fn single_reference_members_written_as_integers() {
     let mut root = member_pages("", "", &[(11, "[0 0 50 100]")]);
     root[1].1 = "<< /Type /Pages /Kids [3 0 R 12 0 R] /Count 2 /MediaBox 10 0 R >>".to_owned();
     write(&d, "nr_os_root.pdf", &with_member(&root, "11 0 R"));
-    for (name, value) in [("nr_os", 11), ("os_item", 21), ("nr_os_root", 11)] {
+    // S1-157 T4 (D3): the member at the end of a chain 20 -> 10 from page 12's `/MediaBox`
+    // (`cos_mb`) and from node 11's, which the page 3 under the nodes 11 and 12 takes (`rp_os1`).
+    // Catches the chain end refused, or the link 20 counted as a reference from elsewhere.
+    let chain = [(20, "10 0 R"), (21, "[0 0 50 100]")];
+    let cos_mb = member_pages("", "/MediaBox 20 0 R", &chain);
+    write(&d, "cos_mb.pdf", &with_member(&cos_mb, "21 0 R"));
+    let node =
+        |keys: &str| format!("<< /Type /Pages /Parent 2 0 R /Kids [3 0 R] /Count 1 {keys} >>");
+    let rp_os1 = [
+        (1, "<< /Type /Catalog /Pages 2 0 R >>".to_owned()),
+        (
+            2,
+            "<< /Type /Pages /Kids [11 0 R 12 0 R] /Count 2 >>".to_owned(),
+        ),
+        (
+            3,
+            "<< /Type /Page /Parent 11 0 R /Resources << >> /Contents 4 0 R >>".to_owned(),
+        ),
+        (4, stream("", MARK)),
+        (11, node("/MediaBox 20 0 R")),
+        (12, node("/MediaBox [0 0 60 100]")),
+        (20, "10 0 R".to_owned()),
+        (21, "[0 0 100 60]".to_owned()),
+    ];
+    write(&d, "rp_os1.pdf", &with_member(&rp_os1, "21 0 R"));
+    let written = [
+        ("nr_os", 11),
+        ("os_item", 21),
+        ("nr_os_root", 11),
+        ("cos_mb", 21),
+        ("rp_os1", 21),
+    ];
+    for (name, value) in written {
         let r = pdfwrite(&d, &["-o", "{d}/out.pdf", &format!("{{d}}/{name}.pdf")]);
         assert_eq!(r.code, 0, "{name}: {}", r.err);
         assert_eq!(
@@ -1539,4 +1571,106 @@ fn single_reference_members_written_as_integers() {
         r.err
     );
     assert!(!d.join("x.pdf").exists());
+    // S1-157 D1 (d): `os_kid` (S1-125), the root item 10 a single-reference member (to page 12),
+    // skipped at open. The item is dropped and the write leaves out the unreachable, so object 10
+    // is not read (copied, it refuses as `nr_os_x` does): one page, no skipped item written.
+    let mut os_kid = member_pages("", "", &[]);
+    os_kid[1].1 =
+        "<< /Type /Pages /Kids [3 0 R 10 0 R] /Count 2 /MediaBox [0 0 80 80] >>".to_owned();
+    write(&d, "os_kid.pdf", &with_member(&os_kid, "12 0 R"));
+    let r = pdfwrite(&d, &["-o", "{d}/kid.pdf", "{d}/os_kid.pdf"]);
+    assert_eq!(r.code, 0, "{}", r.err);
+    let doc = open(&read(&d, "kid.pdf"));
+    assert_eq!(doc.page_count(), 1);
+    assert!(doc.null_kids().is_empty());
+}
+
+/// S1-143 T1 (D3): `rp_rot_same` (S1-119), page object 3 under the nodes 11 and 12 with equal
+/// values, page 2 selected: the occurrence under node 11 leaves, object 3 stays and its kept
+/// occurrence is written (gs writes the page, `s1143_pw` `pw2`).
+#[test]
+fn an_equal_repeat_under_a_selection_is_written() {
+    let d = dir("pw-equal-repeat");
+    let same = repeated(
+        "/MediaBox [0 0 100 60]",
+        "/Rotate 90",
+        "/Rotate 90",
+        "/Parent 11 0 R /Resources << >>",
+        MARK,
+        false,
+    );
+    write(&d, "same.pdf", &same);
+    let r = pdfwrite(&d, &["-dFirstPage=2", "-o", "{d}/two.pdf", "{d}/same.pdf"]);
+    assert_eq!(r.code, 0, "{}", r.err);
+    let doc = open(&read(&d, "two.pdf"));
+    assert_eq!(doc.page_count(), 1);
+    assert_eq!(doc.page(1).expect("a page").expect("reads").rotate(), 90);
+}
+
+/// S1-143 T2 (D1, D2): page 2 of the S1-125 `mt_arr3` shape (`bc_mb3` of `s1143_gen.py`) has
+/// `/MediaBox [0 0 50]`, against ISO 32000-2 §7.9.5 (a rectangle is an array of four numbers).
+/// Written, it stops the run, naming page 2, and no file is written (gs exits 1 after writing
+/// page 1). A page outside the selection is not read: page 1 alone is written (gs exits 0,
+/// `s1143_pw`).
+#[test]
+fn box_of_other_count_stops_pdfwrite() {
+    let d = dir("pw-box-count");
+    let page = |own: &str| {
+        format!("<< /Type /Page /Parent 2 0 R {own} /Resources << >> /Contents 4 0 R >>")
+    };
+    let objects = [
+        (1, "<< /Type /Catalog /Pages 2 0 R >>".to_owned()),
+        (
+            2,
+            "<< /Type /Pages /Kids [10 0 R 11 0 R] /Count 2 >>".to_owned(),
+        ),
+        (4, stream("", MARK)),
+        (10, page("/MediaBox [0 0 100 60]")),
+        (11, page("/MediaBox [0 0 50]")),
+    ];
+    write(&d, "arr3.pdf", &classic(&objects, ""));
+    let r = pdfwrite(&d, &["-o", "{d}/all.pdf", "{d}/arr3.pdf"]);
+    assert_eq!(r.code, 1, "{}", r.err);
+    assert!(r.err.contains("page 2"), "{}", r.err);
+    assert!(!d.join("all.pdf").exists());
+    let r = pdfwrite(
+        &d,
+        &[
+            "-dFirstPage=1",
+            "-dLastPage=1",
+            "-o",
+            "{d}/one.pdf",
+            "{d}/arr3.pdf",
+        ],
+    );
+    assert_eq!(r.code, 0, "{}", r.err);
+    assert_eq!(open(&read(&d, "one.pdf")).page_count(), 1);
+}
+
+/// T2 (b), S1-157 D1 (d): a page selection of a tree with a skipped `/Kids` item (the
+/// `kids_nest_last` shape: a `null` last in a node under the root, two pages): the items are
+/// dropped before `remove_pages`, which refuses a tree that holds them (D1 (b)).
+#[test]
+fn pdfwrite_selects_pages_of_a_tree_with_null_kids() {
+    let d = dir("pw-null-kids");
+    let objs: Vec<String> = [
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [4 0 R 3 0 R] /Count 3 >>",
+        "<< /Type /Pages /Parent 2 0 R /Kids [5 0 R null] /Count 2 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] >>",
+        "<< /Type /Page /Parent 3 0 R /MediaBox [0 0 100 60] >>",
+    ]
+    .map(String::from)
+    .to_vec();
+    write(&d, "in.pdf", &raw_pdf(&objs));
+    let r = pdfwrite(&d, &["-dFirstPage=2", "-o", "{d}/o.pdf", "{d}/in.pdf"]);
+    assert_eq!(r.code, 0, "{}", r.err);
+    let input = open(&read(&d, "in.pdf"));
+    let out = open(&read(&d, "o.pdf"));
+    assert_eq!(input.page_count(), 2);
+    assert_eq!(out.page_count(), 1);
+    assert_eq!(
+        out.page(1).unwrap().unwrap().media_box(),
+        input.page(2).unwrap().unwrap().media_box()
+    );
 }

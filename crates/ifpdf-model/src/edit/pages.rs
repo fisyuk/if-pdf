@@ -267,6 +267,20 @@ impl<'t> Shape<'t> {
         Ok((entry.record, id))
     }
 
+    /// The entry, object number and own slot of page `number`, an occurrence of a page object that
+    /// stands in the tree more than once with equal values (S1-143 D3): `None` for any other page,
+    /// for an object whose values differ on its paths (S1-119 D1), and for an occurrence whose
+    /// slot is shared ([`Slot::shared`]).
+    fn equal_repeat(&self, number: usize, slots: &[Slot]) -> Option<(usize, ObjId, Slot)> {
+        let index = number.checked_sub(1)?;
+        let record = self.tree.pages.get(index)?.record;
+        let id = self.tree.records.get(record)?.id()?;
+        let slot = *slots.get(index)?;
+        let repeated = self.occurrences.get(record).is_some_and(|count| *count > 1);
+        (repeated && !self.tree.repeats.contains_key(&record) && !slot.shared)
+            .then_some((record, id, slot))
+    }
+
     /// The page's node.
     pub(crate) fn parent_of(&self, record: usize) -> Result<usize, Error> {
         self.parent
@@ -352,6 +366,52 @@ impl<'t> Shape<'t> {
     }
 }
 
+/// One occurrence of a page in the tree (S1-143 D3): the node whose `/Kids` holds it, its place
+/// there, and whether that node or an ancestor on its path stands in the tree more than once, so
+/// that its slot is shared by other pages.
+#[derive(Clone, Copy, Debug)]
+struct Slot {
+    node: usize,
+    index: usize,
+    shared: bool,
+}
+
+/// The [`Slot`] of each page in walk order: the walk of the tree view's `/Kids` with repeats, as
+/// the page list is made, so slot `i` is page `i + 1`.
+fn slots(tree: &Tree) -> Vec<Slot> {
+    let mut stands = vec![0u32; tree.records.len()];
+    for kid in tree.kids.iter().flatten().flatten() {
+        if let Some(count) = stands.get_mut(*kid) {
+            *count = count.saturating_add(1);
+        }
+    }
+    let twice = |record: usize| stands.get(record).is_some_and(|count| *count > 1);
+    let mut slots = Vec::with_capacity(tree.pages.len());
+    let mut stack = vec![(0usize, 0usize, false)];
+    while let Some(top) = stack.last_mut() {
+        let (node, index, shared) = *top;
+        let kids = tree
+            .kids
+            .get(node)
+            .and_then(Option::as_deref)
+            .unwrap_or(&[]);
+        let Some(&kid) = kids.get(index) else {
+            stack.pop();
+            continue;
+        };
+        top.1 += 1;
+        match tree.kids.get(kid) {
+            Some(Some(_)) => stack.push((kid, 0, shared || twice(kid))),
+            _ => slots.push(Slot {
+                node,
+                index,
+                shared,
+            }),
+        }
+    }
+    slots
+}
+
 /// The dictionary of object `id`.
 pub(super) fn dict_of(doc: &Document, id: ObjId) -> Result<Dict, Error> {
     match doc.store.get(id)?.as_deref().map(|parsed| &parsed.body) {
@@ -360,6 +420,22 @@ pub(super) fn dict_of(doc: &Document, id: ObjId) -> Result<Dict, Error> {
             Some(id),
             format!("object {} is not a dictionary", number(id)),
         )),
+    }
+}
+
+/// The refusal of a page tree edit that rewrites `/Kids` or `/Count` of a tree holding skipped
+/// `/Kids` items (S1-157 D1 (b)): the view's slots do not match the raw arrays there.
+pub(crate) fn null_kids_refusal(doc: &Document) -> Result<(), Error> {
+    match doc.null_kids().first() {
+        Some(&(node, count)) => Err(unsupported(
+            Some(node),
+            format!(
+                "page tree: node {} holds {count} null /Kids items: drop them first \
+                 (Document::drop_null_kids)",
+                number(node)
+            ),
+        )),
+        None => Ok(()),
     }
 }
 
@@ -741,7 +817,16 @@ impl Document {
     /// Delete pages (R5, R6): the page leaves the `/Kids` of its node, an emptied node leaves the
     /// `/Kids` of its own node (the root stays); objects are not freed. Delete all — `Unsupported`;
     /// a repeated number — `edit.argument`. The warnings: references to deleted pages, widgets,
-    /// `/PageLabels`.
+    /// `/PageLabels`. A removed page is read by its dictionary alone ([`Document::page_dict`]): no
+    /// box of it is read (S1-143 D1).
+    ///
+    /// An occurrence of a page object that stands in the tree more than once with equal values
+    /// leaves its own slot of `/Kids`, and `/Count` drops along its own path (S1-143 D3). The
+    /// object counts as removed only once no occurrence of it stays; one that stays keeps its
+    /// `/Parent` while that node still holds an occurrence of it, otherwise takes the node of its
+    /// first remaining occurrence. Still `Unsupported`: an occurrence of an object whose values
+    /// differ on its paths ([`Document::split_repeated_pages`] first), and one whose node or an
+    /// ancestor on its path stands in the tree more than once.
     pub fn remove_pages(&mut self, numbers: &[usize]) -> Result<Removed, Error> {
         let count = self.page_count();
         distinct(numbers, count)?;
@@ -754,16 +839,35 @@ impl Document {
                 "all pages cannot be removed: a document without pages is not written",
             ));
         }
+        null_kids_refusal(self)?;
         let shape = Shape::new(&self.tree);
         // A page → its number before removal; a node → the numbers of the children that leave.
         let mut removed: BTreeMap<ObjId, usize> = BTreeMap::new();
         let mut lost: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
         let mut delta: BTreeMap<usize, usize> = BTreeMap::new();
+        // An occurrence of an equal repeat leaves its own slot (S1-143 D3): the page object's
+        // entry → its object number and the numbers of its occurrences that leave.
+        let mut slots: Option<Vec<Slot>> = None;
+        let mut repeats: BTreeMap<usize, (ObjId, BTreeSet<usize>)> = BTreeMap::new();
         for &number in numbers {
-            let (record, id) = shape.page(number)?;
-            removed.insert(id, number);
-            let node = shape.parent_of(record)?;
-            let index = shape.place_of(record)?;
+            let (node, index) = match shape.page(number) {
+                Ok((record, id)) => {
+                    removed.insert(id, number);
+                    (shape.parent_of(record)?, shape.place_of(record)?)
+                }
+                Err(refusal) => {
+                    let slots = slots.get_or_insert_with(|| self::slots(&self.tree));
+                    let Some((record, id, slot)) = shape.equal_repeat(number, slots) else {
+                        return Err(refusal);
+                    };
+                    repeats
+                        .entry(record)
+                        .or_insert((id, BTreeSet::new()))
+                        .1
+                        .insert(number);
+                    (slot.node, slot.index)
+                }
+            };
             lost.entry(node).or_default().insert(index);
             for ancestor in shape.chain(node) {
                 *delta.entry(ancestor).or_default() += 1;
@@ -787,6 +891,49 @@ impl Document {
             queue.push(parent);
         }
         let mut puts = Vec::new();
+        // A page object of an equal repeat counts as removed once no occurrence of it stays (S1-143
+        // D3). One that stays keeps its `/Parent` while that node still holds an occurrence of it;
+        // otherwise it takes the node of its first remaining occurrence in page order (Table 31:
+        // the immediate parent).
+        let mut stays: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        for (record, (id, leaving)) in &repeats {
+            let count = shape.occurrences.get(*record).copied().unwrap_or(0);
+            match leaving.first() {
+                Some(first) if leaving.len() >= count as usize => {
+                    removed.insert(*id, *first);
+                }
+                _ => {
+                    stays.insert(*record, Vec::new());
+                }
+            }
+        }
+        if let Some(slots) = slots.as_deref()
+            && !stays.is_empty()
+        {
+            for (index, (page, slot)) in self.tree.pages.iter().zip(slots).enumerate() {
+                if let Some(nodes) = stays.get_mut(&page.record)
+                    && !repeats
+                        .get(&page.record)
+                        .is_some_and(|(_, leaving)| leaving.contains(&(index + 1)))
+                {
+                    nodes.push(slot.node);
+                }
+            }
+        }
+        for (record, nodes) in stays {
+            let Some((id, _)) = repeats.get(&record) else {
+                continue;
+            };
+            let mut dict = dict_of(self, *id)?;
+            let parent = dict.get(b"Parent").and_then(Object::as_ref_id);
+            let holds = nodes
+                .iter()
+                .any(|node| shape.node_id(*node).ok() == parent && parent.is_some());
+            if let (false, Some(first)) = (holds, nodes.first()) {
+                dict.insert(Name::new("Parent"), Object::Ref(shape.node_id(*first)?));
+                puts.push((*id, dict));
+            }
+        }
         // The former indirect `/Kids` arrays of rewritten and departed nodes stay as objects in use
         // with references to the removed pages: the R6 pass does not count them (diff review of
         // part 1, item 1).
@@ -829,8 +976,12 @@ impl Document {
         let mut widgets = BTreeSet::new();
         for (&id, &number) in &removed {
             skip.insert(id.num);
-            let page = page_of(self, number)?;
-            for annot in own_annotations(self, page.dict(), &mut skip)? {
+            // The dictionary alone, not the page model: a removed page's boxes are not read
+            // (S1-143 D1).
+            let (page, _, _) = self.page_dict(number).ok_or_else(|| {
+                argument(format!("page number {number} is outside 1..={count}"))
+            })??;
+            for annot in own_annotations(self, &page, &mut skip)? {
                 if is_widget(self, annot) {
                     widgets.insert(number);
                 }
@@ -868,6 +1019,7 @@ impl Document {
         {
             return Ok(Edited::default());
         }
+        null_kids_refusal(self)?;
         let shape = Shape::new(&self.tree);
         // Slots: (node, place in its `/Kids`) of the pages in walk order.
         let mut slots: Vec<(usize, usize)> = Vec::with_capacity(count);
@@ -935,6 +1087,84 @@ impl Document {
         })
     }
 
+    /// Drop the skipped `/Kids` items (S1-157 D1 (c)): in one transaction each node of
+    /// [`Document::null_kids`] gets `/Kids` without them (the other items in order; a direct array
+    /// stays direct, an array by reference is replaced by a direct one), and `/Count` of that node
+    /// and of every ancestor becomes the number of page leaves the open view finds below it;
+    /// nothing else changes. One warning `pdf.page_tree` per node. A tree without such items:
+    /// `Edited` with no change. A node that is a direct dictionary — `Unsupported`.
+    pub fn drop_null_kids(&mut self) -> Result<Edited, Error> {
+        if self.tree.null_kids.is_empty() {
+            return Ok(Edited::default());
+        }
+        self.editable()?;
+        let shape = Shape::new(&self.tree);
+        // Every parent of each entry (a node may stand in the tree more than once).
+        let mut parents: Vec<Vec<usize>> = vec![Vec::new(); self.tree.records.len()];
+        for (node, kids) in self.tree.kids.iter().enumerate() {
+            for &kid in kids.iter().flatten() {
+                if let Some(list) = parents.get_mut(kid)
+                    && !list.contains(&node)
+                {
+                    list.push(node);
+                }
+            }
+        }
+        let mut dicts: BTreeMap<usize, (ObjId, Dict, Dict)> = BTreeMap::new();
+        let mut warnings = Vec::new();
+        for (record, skipped) in &self.tree.null_kids {
+            let id = shape.node_id(*record)?;
+            let before = dict_of(self, id)?;
+            let mut dict = before.clone();
+            let items: Vec<Object> = kids_of(self, id, &dict)?
+                .into_iter()
+                .enumerate()
+                .filter(|(index, _)| !skipped.contains(index))
+                .map(|(_, item)| item)
+                .collect();
+            dict.insert(Name::new("Kids"), Object::Array(items));
+            let count = shape.leaves(*record);
+            warnings.push(edit_warning(
+                "pdf.page_tree",
+                Some(id),
+                format!(
+                    "page tree: node {}: {} null /Kids items dropped, /Count {count}",
+                    number(id),
+                    skipped.len()
+                ),
+            ));
+            dicts.insert(*record, (id, before, dict));
+        }
+        // The nodes and their ancestors: `/Count` as the leaves found.
+        let mut stack: Vec<usize> = self.tree.null_kids.iter().map(|(r, _)| *r).collect();
+        let mut seen: BTreeSet<usize> = BTreeSet::new();
+        while let Some(record) = stack.pop() {
+            if !seen.insert(record) {
+                continue;
+            }
+            if let Some(list) = parents.get(record) {
+                stack.extend(list.iter().copied());
+            }
+            if let std::collections::btree_map::Entry::Vacant(slot) = dicts.entry(record) {
+                let id = shape.node_id(record)?;
+                let before = dict_of(self, id)?;
+                slot.insert((id, before.clone(), before));
+            }
+            if let Some((_, _, dict)) = dicts.get_mut(&record) {
+                let count = i64::try_from(shape.leaves(record))
+                    .map_err(|_| malformed(None, "too many pages"))?;
+                dict.insert(Name::new("Count"), Object::Int(count));
+            }
+        }
+        let puts: Vec<(ObjId, Dict)> = dicts
+            .into_values()
+            .filter(|(_, before, dict)| before != dict)
+            .map(|(id, _, dict)| (id, dict))
+            .collect();
+        put_dicts(self, puts, &[])?;
+        Ok(Edited { warnings })
+    }
+
     /// Move page `from` to the place `to` ([`Document::reorder_pages`]).
     pub fn move_page(&mut self, from: usize, to: usize) -> Result<Edited, Error> {
         let count = self.page_count();
@@ -974,6 +1204,7 @@ impl InsertPlan {
 /// The insertion place plan before the page `at` (`at` in `1..=page_count()+1` is checked by the
 /// caller): step 1 of `insert_pages`.
 pub(crate) fn plan_insert(doc: &Document, at: usize) -> Result<InsertPlan, Error> {
+    null_kids_refusal(doc)?;
     let count = doc.page_count();
     let shape = Shape::new(&doc.tree);
     let (node, position) = if count == 0 {

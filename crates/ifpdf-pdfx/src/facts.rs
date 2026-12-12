@@ -27,7 +27,8 @@ const PROFILE_BUDGET: usize = 64 << 20;
 const HEADER: usize = 128;
 
 /// The value by key: none (or `null`, or a reference to a missing object — §7.3.10), direct,
-/// indirect or unreadable.
+/// indirect or unreadable. From [`got`] a reference chain is read to its end, and a chain that
+/// loops is [`Got::Broken`].
 pub(crate) enum Got {
     Missing,
     Direct(Object),
@@ -71,8 +72,27 @@ impl Got {
     }
 }
 
-/// Dereference a key value (one reference).
+/// Dereference a key value past a reference chain, as the document model reads it (ISO 32000-2
+/// §7.3.10; S1-142 P1): the value is the object at the chain's end ([`got_past`]). A chain that
+/// loops is [`Got::Broken`] with the text "object N G: a reference chain that loops at object
+/// M G", N G the entry's own reference, M G the object the chain loops at.
 pub(crate) fn got(doc: &Document, object: Option<&Object>) -> Got {
+    match (object, got_past(doc, object)) {
+        (_, Ok(found)) => found,
+        (Some(Object::Ref(id)), Err(at)) => Got::Broken(format!(
+            "object {} {}: a reference chain that loops at object {} {}",
+            id.num, id.r#gen, at.num, at.r#gen
+        )),
+        (_, Err(at)) => Got::Broken(format!(
+            "a reference chain that loops at object {} {}",
+            at.num, at.r#gen
+        )),
+    }
+}
+
+/// Dereference a key value one reference deep: the referred object's value as it is, a
+/// reference included.
+fn got_one(doc: &Document, object: Option<&Object>) -> Got {
     match object {
         None | Some(Object::Null) => Got::Missing,
         Some(Object::Ref(id)) => match doc.value(*id) {
@@ -86,17 +106,17 @@ pub(crate) fn got(doc: &Document, object: Option<&Object>) -> Got {
 }
 
 /// Dereference a key value past a reference chain (ISO 32000-2 §7.3.10; S1-140 P1, D1): as
-/// [`got`], but when the referred object's value is itself a reference, the value of the object
+/// [`got_one`], but when the referred object's value is itself a reference, the value of the object
 /// at the end of its chain, walked by the document model ([`Document::follow`] of the first
 /// link). A `null` or undefined end is [`Got::Missing`]. `Err` — the chain loops at that object.
 /// A failed walk is [`Got::Broken`] naming the first link; a failed read of the end, the end.
 pub(crate) fn got_past(doc: &Document, object: Option<&Object>) -> Result<Got, ObjId> {
-    let found = got(doc, object);
+    let found = got_one(doc, object);
     let (Some(Object::Ref(id)), Some(Object::Ref(_))) = (object, found.object()) else {
         return Ok(found);
     };
     match doc.follow(*id) {
-        Ok(Chain::End(end)) => Ok(got(doc, Some(&Object::Ref(end)))),
+        Ok(Chain::End(end)) => Ok(got_one(doc, Some(&Object::Ref(end)))),
         Ok(Chain::Loop(at)) => Err(at),
         Err(error) => Ok(Got::Broken(format!(
             "object {} {}: {error}",

@@ -7,6 +7,7 @@ use std::borrow::Cow;
 use std::collections::btree_map::Entry as Slot;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ops::Range;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use crate::bytes::Bytes;
@@ -90,8 +91,10 @@ pub struct Index {
 impl Index {
     /// Whether the number has an in-use entry above `/Size`: missing by ISO 32000-2 Table 15
     /// (`pdf.size`), so it is not in `entries`, while the newest section that lists it holds a body
-    /// or a compressed object. A number with no entry, or with a free one, gives `false`; after a
-    /// rebuild `/Size` cuts nothing, so the answer is `false` for every number.
+    /// or a compressed object. A compressed object of an object stream numbered above `/Size` is
+    /// such an entry whatever its own number: the stream is ignored and missing, so the object
+    /// cannot be read. A number with no entry, or with a free one, gives `false`; after a rebuild
+    /// `/Size` cuts nothing, so the answer is `false` for every number.
     pub fn above_size(&self, number: u32) -> bool {
         !self.entries.contains_key(&number)
             && self
@@ -108,6 +111,10 @@ pub struct Decoded {
     pub warnings: Vec<Warning>,
     /// The image filter at which decompression stopped.
     pub image: Option<ImageFilter>,
+    /// The bytes read from the external file of a stream with `/F` (ISO 32000-2, 7.3.8.2; D8 of
+    /// S1-159), 0 for an internal stream. They count against the call's budget beside the decoded
+    /// bytes (coordinator ruling 6 (b) of S1-159): the caller charges both.
+    pub external: usize,
 }
 
 /// The parsed `/Filter` chain of a stream.
@@ -118,6 +125,9 @@ struct Chain {
     predictor: Option<Predictor>,
     real_predictor: bool,
     image: Option<ImageFilter>,
+    /// The readings of the chain itself: `pdf.by_standard` for a `/Crypt /Identity` dropped,
+    /// `pdf.gs_reading` for extra null `/DecodeParms` items (S1-159, D1, D3).
+    warnings: Vec<Warning>,
 }
 
 /// The image filter at the end of the chain and its `/DecodeParms`.
@@ -266,6 +276,11 @@ struct Lazy {
     /// one per object that owns the data (S1-133 P1, D3). A log of its own: a cache reread of a body
     /// inserts its `read` entry again.
     adler32: Mutex<BTreeMap<ObjId, Warning>>,
+    /// The compressed objects kept above `/Size` by their object stream number, a field of up to
+    /// 8 bytes (S1-157 D3 (b)): set at open, not lazily. After a rebuild, where `/Size` cuts
+    /// nothing, only the `Raw::Beyond` entries of the sections kept before a broken `/Prev`
+    /// (S1-159 D7, coordinator ruling 10).
+    far: BTreeMap<u32, u64>,
 }
 
 /// Body headers by scan and by number — the last body and whether the bodies of the number differ.
@@ -360,6 +375,9 @@ pub struct File {
     /// Read results counted once per file or per number (principle 7).
     lazy: Lazy,
     cache: Mutex<Cache>,
+    /// Where external stream files are read from (D8 of S1-159, briefs S1-167, S1-169):
+    /// [`ExternalFiles::Off`], the default, reads none.
+    external_files: ExternalFiles,
     /// The count of [`File::get`] parses for work tests (brief S1-32, R4).
     #[cfg(any(test, feature = "testing"))]
     parses: Parses,
@@ -414,7 +432,7 @@ impl File {
         // by scanning, without it the former error.
         match failure.cause {
             Some(cause) if repair.contains(RepairKind::Xref) => {
-                rebuild::rebuild(bytes, limits, repair, pct, cause)
+                rebuild::rebuild(bytes, limits, repair, pct, cause, failure.kept)
             }
             _ => Err(failure.error),
         }
@@ -457,10 +475,18 @@ impl File {
         &self.index
     }
 
-    /// Whether the number has an in-use entry above `/Size` ([`Index::above_size`]): the object is
-    /// missing by ISO 32000-2 Table 15 and is not read, where Ghostscript reads it.
+    /// Whether the number has an in-use entry above `/Size` ([`Index::above_size`]), a compressed
+    /// object of an object stream numbered above `/Size` included: the object is missing by
+    /// ISO 32000-2 Table 15 and is not read, where Ghostscript reads it.
     pub fn above_size(&self, number: u32) -> bool {
         self.index.above_size(number)
+    }
+
+    /// The object stream number of a compressed object kept above `/Size` because its stream is
+    /// numbered above it ([`File::above_size`]); `None` for any other number. A `u64`: an xref
+    /// stream field may exceed a `u32`.
+    pub fn above_size_stream(&self, number: u32) -> Option<u64> {
+        self.lazy.far.get(&number).copied()
     }
 
     /// The trailer of the newest section; for a hybrid, the trailer of the table.
@@ -577,6 +603,9 @@ impl File {
                 let container = self.containers.get(stream).ok_or_else(|| {
                     malformed("no /ObjStm for the compressed object").at(Some(id), 0)
                 })?;
+                if let Some(refusal) = container.refused(id, *index) {
+                    return Err(refusal);
+                }
                 if container.gone(*index) {
                     return Ok(None);
                 }
@@ -667,7 +696,7 @@ impl File {
             return None;
         }
         let container = self.containers.get(stream)?;
-        if container.gone(*index) {
+        if container.gone(*index) || container.refused(id, *index).is_some() {
             return None;
         }
         container.single_reference(id, *index, &self.limits)
@@ -898,7 +927,9 @@ impl File {
                 let container = self
                     .containers
                     .get(stream)
-                    .filter(|container| !container.gone(*index))
+                    .filter(|container| {
+                        !container.gone(*index) && container.refused(target, *index).is_none()
+                    })
                     .ok_or_else(unresolved)?;
                 let member = container.member(target.num, *index)?;
                 (member, 0, member.len())
@@ -1041,6 +1072,9 @@ impl File {
                 let container = self.containers.get(stream).ok_or_else(|| {
                     malformed("no /ObjStm for the compressed object").at(Some(id), 0)
                 })?;
+                if let Some(refusal) = container.refused(id, *index) {
+                    return Err(refusal);
+                }
                 if container.gone(*index) {
                     return Ok(None);
                 }
@@ -1177,9 +1211,80 @@ impl File {
             append,
             &|id| self.get(id),
             adler32,
+            self.externals(),
         )?;
         self.record_adler32(object, &decoded.warnings);
         Ok(decoded)
+    }
+
+    /// Set where the external files of streams with `/F` (ISO 32000-2, 7.3.8.2) are read from
+    /// (D8 of S1-159, briefs S1-167, S1-169): [`ExternalFiles::Off`], the default, reads none;
+    /// [`ExternalFiles::InFolder`] reads only from inside the folder of the input;
+    /// [`ExternalFiles::Permitted`] also at the paths the gs file-access keys permit, and
+    /// [`ExternalFiles::Anywhere`] any local file, as `-dNOSAFER`. Neither of the last two is for
+    /// untrusted input. Each call replaces the setting of the one before.
+    pub fn set_external_files(&mut self, external_files: ExternalFiles) {
+        self.external_files = external_files;
+    }
+
+    /// Where the data of an external stream of this file are read from.
+    pub(crate) fn externals(&self) -> Externals<'_> {
+        Externals {
+            setting: &self.external_files,
+            file_bytes: self.limits.file_bytes,
+        }
+    }
+
+    /// The external file of the stream dictionary `dict` (ISO 32000-2, 7.3.8.2; D8 of S1-159),
+    /// without reading its data: `None` for a stream with no file specification in `/F`, else the
+    /// path built in the folder of the input, or the text `<path>: <reason>` where no data come
+    /// from it. The reasons (briefs S1-167, I1–I5, and S1-169, D2–D5, in this order): "a URL is
+    /// not read", "external files are off" ([`ExternalFiles::Off`]), "absolute path" (a
+    /// specification that starts with a solidus, under [`ExternalFiles::InFolder`]; on Windows
+    /// under every setting, and there also a drive, a UNC or a root in a component), "relative
+    /// path with no folder of the input" (a relative specification under
+    /// [`ExternalFiles::Permitted`] or [`ExternalFiles::Anywhere`] with no folder), "outside the
+    /// folder of the input" (under [`ExternalFiles::InFolder`]: a `..` with no component before it
+    /// to cancel, or a file whose real path, symbolic links resolved, lies outside the real path
+    /// of the folder), "not a local file" (another component that is not one plain name), "not a
+    /// file", "outside the folder of the input and the permitted paths" (under
+    /// [`ExternalFiles::Permitted`]: a file whose real path lies neither under the real path of
+    /// the folder nor at a permitted path), "real path unknown" (the system gives no real path of
+    /// the opened file, of the folder under [`ExternalFiles::InFolder`], or of a folder holding
+    /// `..` for a relative specification), a missing or unreadable file, one over
+    /// `Limits::file_bytes` or over `budget`. A refusal before the path is built names the
+    /// specification, a later one the built path. `budget` is what the call that reads
+    /// the stream has left of its decode budget (coordinator ruling 6 (b) of S1-159);
+    /// `usize::MAX` checks the file size limit only. The file is opened and its real path and size
+    /// checked on the opened handle.
+    pub fn external_file(&self, dict: &Dict, budget: usize) -> Option<Result<PathBuf, String>> {
+        let externals = self.externals();
+        let spec = file_spec(dict, &|id| self.get(id))?.ok()?;
+        Some(externals.path(&spec).and_then(|path| {
+            externals.open(&path, budget)?;
+            Ok(path)
+        }))
+    }
+
+    /// The data of the external file of `dict`, read within `budget`, with the checks of
+    /// [`File::external_file`]. The caller charges their length to that budget.
+    pub fn external_bytes(&self, dict: &Dict, budget: usize) -> Option<Result<Vec<u8>, String>> {
+        let externals = self.externals();
+        let spec = file_spec(dict, &|id| self.get(id))?.ok()?;
+        Some(
+            externals
+                .path(&spec)
+                .and_then(|path| externals.read(&path, budget)),
+        )
+    }
+
+    /// The filter of the stream dictionary `dict` the engine cannot read, as `/Name` (D2 of
+    /// S1-159): a name outside the general filters, their abbreviations and the image codecs, or a
+    /// `/Crypt` that is not the first filter or names a crypt filter other than `/Identity`.
+    /// `None` for a chain [`File::decode`] reads and for every other refusal. References in
+    /// `/Filter` and `/DecodeParms` are resolved in this file.
+    pub fn unreadable_filter(&self, dict: &Dict) -> Option<String> {
+        unreadable_filter_with(dict, &|id| self.get(id))
     }
 }
 
@@ -1189,6 +1294,7 @@ pub(crate) type Getter<'a> = dyn Fn(ObjId) -> Result<Option<Arc<Parsed>>, Error>
 /// Decoding a stream (shared by [`File::decode`] and `Store::decode`): `get` dereferences the
 /// references, the place of errors is `object` and the start of the data. `adler32`: the repair
 /// kind of that name in the set of the file the data belongs to (off for data of no source file).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn decode_with(
     stream: &Stream,
     object: Option<ObjId>,
@@ -1197,23 +1303,52 @@ pub(crate) fn decode_with(
     append: impl FnMut(&[u8]),
     get: &Getter<'_>,
     adler32: bool,
+    externals: Externals<'_>,
 ) -> Result<Decoded, Error> {
     let at = stream.data.range().start;
     let place = |error: Error| error.at(object, at);
     let dict = &stream.dict;
-    if [&b"F"[..], b"FFilter", b"FDecodeParms"]
-        .into_iter()
-        .any(|key| dict.contains_key(key))
-    {
-        return Err(place(unsupported("external stream")));
-    }
-    let chain = codec(dict, get).map_err(place)?;
+    // D8 of S1-159: with `/F` the data come from the named file, decoded by `/FFilter` and
+    // `/FDecodeParms`; the bytes between `stream` and `endstream` are ignored (§7.3.8.2).
+    // Without `/F` the stream is internal and the two keys are not read (Table 5). The file is
+    // read within `budget` and decoded within what it leaves (coordinator ruling 6 (b)).
+    let external = match file_spec(dict, get) {
+        None => None,
+        Some(Err(())) => return Err(place(unsupported("external stream"))),
+        Some(Ok(spec)) => {
+            let refused =
+                |reason: String| place(unsupported(format!("external stream file {reason}")));
+            let path = externals.path(&spec).map_err(refused)?;
+            let bytes = externals.read(&path, budget).map_err(refused)?;
+            Some((path, bytes))
+        }
+    };
+    let (data, chain): (&[u8], Chain) = match &external {
+        None => (&stream.data, codec(dict, get).map_err(place)?),
+        Some((_, bytes)) => {
+            let resolve = |value: &Object| resolve_with(value, get);
+            let chain = chain_of(
+                dict.get(b"FFilter")
+                    .map(resolve)
+                    .transpose()
+                    .map_err(place)?,
+                dict.get(b"FDecodeParms")
+                    .map(resolve)
+                    .transpose()
+                    .map_err(place)?,
+                get,
+            )
+            .map_err(place)?;
+            (bytes, chain)
+        }
+    };
+    let read = external.as_ref().map_or(0, |(_, bytes)| bytes.len());
     let mut warnings: Vec<Warning> = filter::decode_predicted_with(
-        &stream.data,
+        data,
         &chain.filters,
         &chain.params,
         chain.predictor,
-        budget,
+        budget.saturating_sub(read),
         work,
         append,
         adler32,
@@ -1227,10 +1362,383 @@ pub(crate) fn decode_with(
             Warning::new("pdf.predictor_real", "/Predictor in fractional notation").at(object, at),
         );
     }
+    warnings.extend(chain.warnings.into_iter().map(|w| w.at(object, at)));
+    if let Some((path, _)) = &external {
+        warnings.push(
+            Warning::new(
+                "pdf.by_standard",
+                format!(
+                    "stream data read from the external file {} (ISO 32000-2, 7.3.8.2); \
+                     Ghostscript reads none by default",
+                    path.display()
+                ),
+            )
+            .at(object, at),
+        );
+    }
     Ok(Decoded {
         warnings,
         image: chain.image,
+        external: read,
     })
+}
+
+/// Where the external files of streams with `/F` (ISO 32000-2, 7.3.8.2) are read from (D8 of
+/// S1-159, briefs S1-167, S1-169); set by [`File::set_external_files`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ExternalFiles {
+    /// None is read: a stream with `/F` gives no data (`pdf.external_file`), with the reason
+    /// "external files are off". The default; the setting for a server that takes untrusted files.
+    #[default]
+    Off,
+    /// Read only from inside this folder, the folder of the input: an absolute specification is
+    /// refused ("absolute path"), a `..` may not leave the folder, and the real path of the opened
+    /// file (symbolic links resolved) must lie under the real path of the folder ("outside the
+    /// folder of the input"); see [`File::external_file`] for every reason.
+    InFolder(PathBuf),
+    /// Read inside the folder of the input, as `InFolder`, and also at the permitted paths
+    /// (`--permit-file-read`, `--permit-file-all`): each a file (`false`), or a folder given with
+    /// a trailing solidus (`true`) whose files directly inside it are read, not its subfolders'.
+    ///
+    /// The mapping of the gs file-access keys (brief S1-169): whoever runs
+    /// the engine permits these paths, as Ghostscript 10.08 reads an external file at them. `folder`
+    /// is the absolute folder of the input, `None` for standard input or a document with no path:
+    /// a relative specification is then refused ("relative path with no folder of the input"). A
+    /// specification is located as ISO 32000-2, 7.11.2.2 says: a relative one from `folder`, its
+    /// `..` cancelling the component before it, also of `folder`, lexically, never above the root;
+    /// a `folder` holding `..` is taken by its real path; on Unix one that starts with a solidus
+    /// from the root; on Windows one that is absolute stays refused ("absolute path"). The file is
+    /// read only when the real path of its opened handle lies under the real path of `folder`, at
+    /// any depth, or directly inside the real path of a folder permit, or at the real path of a
+    /// file permit (its parent's real path joined with its name); else "outside the folder of the
+    /// input and the permitted paths". A permit that is itself a symbolic link matches nothing:
+    /// give permits with their links resolved, as the CLI does. Not for untrusted input.
+    Permitted {
+        folder: Option<PathBuf>,
+        permits: Vec<(PathBuf, bool)>,
+    },
+    /// Read any local file, the reading of S1-159 (`-dNOSAFER`).
+    ///
+    /// The mapping of `-dNOSAFER` before the first input (brief S1-169),
+    /// with which Ghostscript 10.08 reads an absolute external file at any path. `folder` and the
+    /// location of a specification are as under `Permitted`; no real-path check is made, but only
+    /// a regular file is opened and read, within the limits. Not for untrusted input.
+    Anywhere { folder: Option<PathBuf> },
+}
+
+/// Where the data of an external stream are read from (D8 of S1-159): the setting of the file and
+/// the file size limit.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Externals<'a> {
+    pub(crate) setting: &'a ExternalFiles,
+    pub(crate) file_bytes: usize,
+}
+
+/// A file specification (ISO 32000-2, 7.11): the path bytes, or a URL (`/FS /URL`), never fetched.
+enum Spec {
+    Path(Vec<u8>),
+    Url(Vec<u8>),
+}
+
+impl Externals<'_> {
+    /// The path of `spec` (7.11.2; brief S1-167, I1, I2, I5; brief S1-169, D2, D5): the bytes
+    /// split at each solidus not escaped by a reverse solidus. [`ExternalFiles::Off`]: external
+    /// files are off. [`ExternalFiles::InFolder`]: the components joined to the folder of the
+    /// input; a leading solidus is an absolute path, refused on every platform; a `..` cancels the
+    /// component before it (7.11.2.2), with none to cancel it would leave the folder and is
+    /// refused, even where later components lead back in. [`ExternalFiles::Permitted`] and
+    /// [`ExternalFiles::Anywhere`]: the components walked from the folder ([`Externals::base`]),
+    /// or on Unix from the root for a leading solidus. On Windows a component that holds a drive
+    /// or other prefix or a root is an absolute path under every setting (7.11.2 names no volume
+    /// for it), and so is a leading solidus. Every other component must be one plain name on this
+    /// platform: one with a separator is not a local file (coordinator ruling 4 (2) (a) of
+    /// S1-159).
+    fn path(&self, spec: &Spec) -> Result<PathBuf, String> {
+        let bytes = match spec {
+            Spec::Path(bytes) => bytes,
+            Spec::Url(url) => {
+                return Err(format!(
+                    "{}: a URL is not read",
+                    String::from_utf8_lossy(url)
+                ));
+            }
+        };
+        let shown = String::from_utf8_lossy(bytes).into_owned();
+        let (folder, walked) = match self.setting {
+            ExternalFiles::Off => return Err(format!("{shown}: external files are off")),
+            ExternalFiles::InFolder(folder) => (Some(folder.as_path()), false),
+            ExternalFiles::Permitted { folder, .. } | ExternalFiles::Anywhere { folder } => {
+                (folder.as_deref(), true)
+            }
+        };
+        let mut components = vec![Vec::new()];
+        let mut escaped = false;
+        for &byte in bytes {
+            match byte {
+                b'\\' if !escaped => escaped = true,
+                b'/' if !escaped => components.push(Vec::new()),
+                _ => {
+                    escaped = false;
+                    if let Some(last) = components.last_mut() {
+                        last.push(byte);
+                    }
+                }
+            }
+        }
+        let names: Vec<String> = components
+            .iter()
+            .map(|component| String::from_utf8_lossy(component).into_owned())
+            .collect();
+        let absolute = || format!("{shown}: absolute path");
+        let leading = bytes.first() == Some(&b'/');
+        if leading && (!walked || cfg!(windows)) {
+            return Err(absolute());
+        }
+        if cfg!(windows)
+            && names.iter().any(|name| {
+                Path::new(name).components().any(|part| {
+                    matches!(
+                        part,
+                        std::path::Component::Prefix(_) | std::path::Component::RootDir
+                    )
+                })
+            })
+        {
+            return Err(absolute());
+        }
+        let plain = |name: &str| {
+            let mut parts = Path::new(name).components();
+            matches!(
+                (parts.next(), parts.next()),
+                (Some(std::path::Component::Normal(_)), None)
+            ) && !name.chars().any(std::path::is_separator)
+        };
+        let folder = match (walked, folder) {
+            (false, Some(folder)) => folder,
+            (_, folder) => {
+                let start = match (leading, folder) {
+                    (true, _) => PathBuf::from("/"),
+                    (false, None) => {
+                        return Err(format!(
+                            "{shown}: relative path with no folder of the input"
+                        ));
+                    }
+                    (false, Some(folder)) => {
+                        base(folder).ok_or_else(|| format!("{shown}: real path unknown"))?
+                    }
+                };
+                return walk(start, &names, &plain)
+                    .ok_or_else(|| format!("{shown}: not a local file"));
+            }
+        };
+        let mut kept: Vec<&str> = Vec::new();
+        for name in &names {
+            match name.as_str() {
+                "" | "." => {}
+                ".." => {
+                    if kept.pop().is_none() {
+                        return Err(format!("{shown}: outside the folder of the input"));
+                    }
+                }
+                name => {
+                    if !plain(name) {
+                        return Err(format!("{shown}: not a local file"));
+                    }
+                    kept.push(name);
+                }
+            }
+        }
+        let mut path = folder.to_path_buf();
+        path.extend(kept);
+        Ok(path)
+    }
+
+    /// The bytes an external file may have within `budget`, and the reason past them: the file
+    /// size limit, or the call's budget where that is the smaller (coordinator ruling 6 of S1-159).
+    fn cap(&self, budget: usize) -> (usize, &'static str) {
+        match self.file_bytes <= budget {
+            true => (self.file_bytes, "file size limit exceeded"),
+            false => (budget, "decompression limit of the call exceeded"),
+        }
+    }
+
+    /// The file at `path` opened once, checked on the handle to lie where the setting reads (the
+    /// folder of the input, brief S1-167, I3–I5; also the permitted paths, brief S1-169, D3; no
+    /// check for [`ExternalFiles::Anywhere`], D4), as a regular file within `budget` and the file
+    /// size limit (coordinator ruling 4 (2) (b) of S1-159). A path that is not a regular file
+    /// before the open (a FIFO, a device, a folder) is refused unopened, since opening such a file
+    /// may block or have side effects; the open does not block (`ifpdf_host::open_read`), and the
+    /// handle is checked again against a swap (ruling 5 (3)). No byte is read before these checks.
+    fn open(&self, path: &Path, budget: usize) -> Result<std::fs::File, String> {
+        let shown = path.display();
+        let reason = |error: std::io::Error| format!("{shown}: {}", io_reason(&error));
+        if !std::fs::metadata(path).map_err(reason)?.is_file() {
+            return Err(format!("{shown}: not a file"));
+        }
+        let file = ifpdf_host::open_read(path).map_err(reason)?;
+        let gate = match self.setting {
+            ExternalFiles::Off => Err("external files are off"),
+            ExternalFiles::InFolder(folder) => in_folder(folder, &file),
+            ExternalFiles::Permitted { folder, permits } => {
+                permitted(folder.as_deref(), permits, &file)
+            }
+            ExternalFiles::Anywhere { .. } => Ok(()),
+        };
+        gate.map_err(|why| format!("{shown}: {why}"))?;
+        let meta = file.metadata().map_err(reason)?;
+        if !meta.is_file() {
+            return Err(format!("{shown}: not a file"));
+        }
+        let (cap, over) = self.cap(budget);
+        if meta.len() > cap as u64 {
+            return Err(format!("{shown}: {over}"));
+        }
+        Ok(file)
+    }
+
+    /// The whole file at `path`, read through one handle with at most one byte past the cap of
+    /// `budget` (ruling 6 (a), (b) of S1-159).
+    fn read(&self, path: &Path, budget: usize) -> Result<Vec<u8>, String> {
+        use std::io::Read as _;
+        let shown = path.display();
+        let file = self.open(path, budget)?;
+        let (cap, over) = self.cap(budget);
+        let mut bytes = Vec::new();
+        file.take(cap as u64 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|error| format!("{shown}: {}", io_reason(&error)))?;
+        if bytes.len() > cap {
+            return Err(format!("{shown}: {over}"));
+        }
+        Ok(bytes)
+    }
+}
+
+/// I3, I4 of brief S1-167: the real path of the opened `file` (symbolic links resolved by the
+/// system) lies under the real path of `folder`, taken from the folder's own handle at this call,
+/// compared by components; either one unknown refuses.
+fn in_folder(folder: &Path, file: &std::fs::File) -> Result<(), &'static str> {
+    let unknown = "real path unknown";
+    let folder = ifpdf_host::real_folder(folder).ok_or(unknown)?;
+    let real = ifpdf_host::real_path(file).ok_or(unknown)?;
+    match real.starts_with(&folder) {
+        true => Ok(()),
+        false => Err("outside the folder of the input"),
+    }
+}
+
+/// D3 of brief S1-169: the real path of the opened `file` lies under the real path of `folder` at
+/// any depth (compared by components), or has as its parent the real path of a folder permit, or
+/// equals the real path of a file permit (the real path of its parent joined with its name). Each
+/// real path is taken at this call by [`ifpdf_host::real_folder`], the call that gives the
+/// handle's; a folder or permit whose real path is unknown matches nothing, the handle's own
+/// unknown refuses.
+fn permitted(
+    folder: Option<&Path>,
+    permits: &[(PathBuf, bool)],
+    file: &std::fs::File,
+) -> Result<(), &'static str> {
+    let real = ifpdf_host::real_path(file).ok_or("real path unknown")?;
+    let in_folder = folder
+        .and_then(ifpdf_host::real_folder)
+        .is_some_and(|folder| real.starts_with(folder));
+    let at_permit = |(permit, is_folder): &(PathBuf, bool)| match is_folder {
+        true => ifpdf_host::real_folder(permit)
+            .is_some_and(|permit| real.parent() == Some(permit.as_path())),
+        false => permit
+            .parent()
+            .and_then(ifpdf_host::real_folder)
+            .zip(permit.file_name())
+            .is_some_and(|(parent, name)| real == parent.join(name)),
+    };
+    match in_folder || permits.iter().any(at_permit) {
+        true => Ok(()),
+        false => Err("outside the folder of the input and the permitted paths"),
+    }
+}
+
+/// D2 of brief S1-169: the start of the walk of a relative specification, `folder` by its
+/// components, or its real path ([`ifpdf_host::real_folder`]) where it holds a `..`: the system
+/// opened the input through any link before that `..`, and 7.11.2.2 locates a relative
+/// specification by the PDF file. `None` where that real path is unknown.
+fn base(folder: &Path) -> Option<PathBuf> {
+    match folder
+        .components()
+        .any(|part| part == std::path::Component::ParentDir)
+    {
+        true => ifpdf_host::real_folder(folder),
+        false => Some(folder.components().collect()),
+    }
+}
+
+/// D2 of brief S1-169: the components of a specification walked from `path` lexically, never
+/// resolved against the file system: `""` and `.` skipped, `..` cancels the name before it and
+/// never goes above the root (7.11.2.2), every other one a plain name; `None` for a component
+/// that is not.
+fn walk(mut path: PathBuf, names: &[String], plain: &dyn Fn(&str) -> bool) -> Option<PathBuf> {
+    for name in names {
+        match name.as_str() {
+            "" | "." => {}
+            ".." => {
+                path.pop();
+            }
+            name if plain(name) => path.push(name),
+            _ => return None,
+        }
+    }
+    Some(path)
+}
+
+fn io_reason(error: &std::io::Error) -> &'static str {
+    match error.kind() {
+        std::io::ErrorKind::NotFound => "file not found",
+        std::io::ErrorKind::PermissionDenied => "permission denied",
+        _ => "unreadable file",
+    }
+}
+
+/// The file specification of `/F` of a stream dictionary (7.11.1): `None` with no `/F`;
+/// `Some(Err(()))` for an `/F` that is neither a string nor a dictionary with a string `/UF` or
+/// `/F`.
+fn file_spec(dict: &Dict, get: &Getter<'_>) -> Option<Result<Spec, ()>> {
+    let value = resolve_with(dict.get(b"F")?, get).ok();
+    let string = |value: Option<Object>| match value {
+        Some(Object::Str(bytes)) => Ok(text_bytes(&bytes)),
+        _ => Err(()),
+    };
+    Some(match value {
+        Some(Object::Str(bytes)) => Ok(Spec::Path(text_bytes(&bytes))),
+        Some(Object::Dict(spec)) => {
+            let entry = |key: &[u8]| {
+                spec.get(key)
+                    .and_then(|value| resolve_with(value, get).ok())
+            };
+            let url = matches!(entry(b"FS"), Some(Object::Name(name)) if name.as_bytes() == b"URL");
+            match url {
+                true => string(entry(b"F")).map(Spec::Url),
+                false => string(entry(b"UF").or_else(|| entry(b"F"))).map(Spec::Path),
+            }
+        }
+        _ => Err(()),
+    })
+}
+
+/// The bytes of a text string: UTF-16BE with its byte order mark as UTF-8, other bytes as they
+/// are (7.9.2.2).
+fn text_bytes(bytes: &[u8]) -> Vec<u8> {
+    let Some(rest) = bytes.strip_prefix(&[0xfe, 0xff]) else {
+        return bytes.to_vec();
+    };
+    let units = rest
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| u16::from_be_bytes(*pair));
+    char::decode_utf16(units)
+        .map(|unit| unit.unwrap_or(char::REPLACEMENT_CHARACTER))
+        .collect::<String>()
+        .into_bytes()
 }
 
 /// A value with a reference resolved through `get`; a missing one is null.
@@ -1264,7 +1772,7 @@ fn chain_of(
     get: &Getter<'_>,
 ) -> Result<Chain, Error> {
     let resolve = |value: &Object| resolve_with(value, get);
-    let names = match filter {
+    let mut names = match filter {
         None | Some(Object::Null) => Vec::new(),
         Some(Object::Name(name)) => vec![name],
         Some(Object::Array(items)) => items
@@ -1276,10 +1784,11 @@ fn chain_of(
             .collect::<Result<Vec<_>, _>>()?,
         Some(_) => return Err(malformed("unreadable /Filter of the stream")),
     };
-    if names.iter().any(|name| name.as_bytes() == b"Crypt") {
-        return Err(unsupported("encrypted /Crypt stream"));
-    }
-    let dicts = match parms {
+    let mut warnings = Vec::new();
+    // D3 of S1-159: with no filter `/DecodeParms` is not read ("used by the filters specified by
+    // Filter", ISO 32000-2 Table 5), as gs reads it: the data as they are, no predictor.
+    let parms = if names.is_empty() { None } else { parms };
+    let mut dicts = match parms {
         None | Some(Object::Null) => vec![None; names.len()],
         Some(Object::Dict(params)) => vec![Some(params)],
         Some(Object::Array(items)) => items
@@ -1292,8 +1801,23 @@ fn chain_of(
             .collect::<Result<Vec<_>, _>>()?,
         Some(_) => return Err(malformed("unreadable /DecodeParms of the stream")),
     };
+    if dicts.len() > names.len() && dicts.iter().skip(names.len()).all(Option::is_none) {
+        dicts.truncate(names.len());
+        warnings.push(Warning::new(
+            "pdf.gs_reading",
+            "/DecodeParms has more items than /Filter: the extra null items ignored, as gs reads \
+             it (ISO 32000-2, Table 5: one item per filter)",
+        ));
+    }
     if dicts.len() != names.len() {
         return Err(malformed("/DecodeParms length differs from /Filter length"));
+    }
+    if crypt_identity(&mut names, &mut dicts, get)? {
+        warnings.push(Warning::new(
+            "pdf.by_standard",
+            "/Crypt /Identity passes the data unchanged (ISO 32000-2, 7.4.10, Table 26); \
+             Ghostscript reads no data",
+        ));
     }
     let mut filters = Vec::new();
     let mut params = Vec::new();
@@ -1335,7 +1859,102 @@ fn chain_of(
         predictor: last,
         real_predictor: real,
         image,
+        warnings,
     })
+}
+
+/// D1 of S1-159: a `/Crypt` that is the first filter, with decode parameters that name
+/// `/Identity` or no `/Name` (Table 14: "Default value: Identity"), is dropped from the chain with
+/// its `/DecodeParms` item (Table 26: "passed through without any processing"): `true`. A
+/// `/Crypt` elsewhere ("shall be the first filter", §7.4.10) or naming another crypt filter (none
+/// is defined without `/Encrypt`) is `pdf.unsupported`.
+fn crypt_identity(
+    names: &mut Vec<Name>,
+    dicts: &mut Vec<Option<Dict>>,
+    get: &Getter<'_>,
+) -> Result<bool, Error> {
+    let crypt = |name: &Name| name.as_bytes() == b"Crypt";
+    if !names.first().is_some_and(crypt) {
+        return match names.iter().any(crypt) {
+            true => Err(not_first_crypt()),
+            false => Ok(false),
+        };
+    }
+    let name = match dicts.first().and_then(|parms| parms.as_ref()?.get(b"Name")) {
+        None => None,
+        Some(value) => match resolve_with(value, get)? {
+            Object::Null => None,
+            Object::Name(name) => Some(name),
+            _ => {
+                return Err(malformed(
+                    "unreadable /Name of the /Crypt filter parameters",
+                ));
+            }
+        },
+    };
+    if let Some(name) = name.filter(|name| name.as_bytes() != b"Identity") {
+        return Err(unsupported(format!(
+            "crypt filter /{} is not defined (no /Encrypt)",
+            quote(name.as_bytes())
+        )));
+    }
+    names.remove(0);
+    if !dicts.is_empty() {
+        dicts.remove(0);
+    }
+    if names.iter().any(crypt) {
+        return Err(not_first_crypt());
+    }
+    Ok(true)
+}
+
+fn not_first_crypt() -> Error {
+    unsupported("filter /Crypt is not the first filter")
+}
+
+/// The filter of a stream dictionary the engine cannot read (D2 of S1-159): a name `chain_of`
+/// refuses as "filter /X in the stream" (outside the general filters, their abbreviations and the
+/// image codecs), or a `/Crypt` D1 does not read. `None` for a readable chain and for every other
+/// refusal of the chain.
+fn unreadable_filter_with(dict: &Dict, get: &Getter<'_>) -> Option<String> {
+    let resolve = |value: &Object| resolve_with(value, get).ok();
+    let filter = dict.get(b"Filter").and_then(resolve)?;
+    let names: Vec<Name> = match filter {
+        Object::Name(name) => vec![name],
+        Object::Array(items) => items
+            .iter()
+            .filter_map(|item| match resolve(item)? {
+                Object::Name(name) => Some(name),
+                _ => None,
+            })
+            .collect(),
+        _ => return None,
+    };
+    if let Some(name) = names.iter().find(|name| {
+        let name = name.as_bytes();
+        name != b"Crypt" && !image_codec(name) && Filter::from_name(name).is_none()
+    }) {
+        return Some(format!("/{}", quote(name.as_bytes())));
+    }
+    if !names.iter().any(|name| name.as_bytes() == b"Crypt") {
+        return None;
+    }
+    let mut dicts = match dict.get(b"DecodeParms").and_then(resolve) {
+        Some(Object::Dict(parms)) => vec![Some(parms)],
+        Some(Object::Array(items)) => items
+            .iter()
+            .map(|item| match resolve(item) {
+                Some(Object::Dict(parms)) => Some(parms),
+                _ => None,
+            })
+            .collect(),
+        _ => vec![None; names.len()],
+    };
+    let mut names = names;
+    match crypt_identity(&mut names, &mut dicts, get) {
+        Err(error) if error.kind == ErrorKind::Unsupported => Some("/Crypt".to_string()),
+        _ => None,
+    }
 }
 
 /// Parameters of a link: for LZW `/EarlyChange 0|1`; for Flate and LZW the predictor (`/Predictor`,
@@ -1438,14 +2057,19 @@ fn structural_route(
         return Ok(Route::Present { flate });
     }
     for name in filter_names(filter) {
-        if !matches!(
-            name,
-            b"FlateDecode"
-                | b"LZWDecode"
-                | b"ASCIIHexDecode"
-                | b"ASCII85Decode"
-                | b"RunLengthDecode"
-        ) {
+        // D1 of S1-159: `/Crypt` on an `/ObjStm` goes to `chain_of`; never on an xref stream
+        // (§7.5.8.2: "shall not have a Filter entry that specifies a Crypt filter").
+        let crypt = name == b"Crypt" && row.is_none();
+        if !crypt
+            && !matches!(
+                name,
+                b"FlateDecode"
+                    | b"LZWDecode"
+                    | b"ASCIIHexDecode"
+                    | b"ASCII85Decode"
+                    | b"RunLengthDecode"
+            )
+        {
             return Err(unsupported(format!(
                 "filter /{} on the {kind}",
                 quote(name)
@@ -1592,12 +2216,35 @@ impl Cause {
 struct Failure {
     error: Error,
     cause: Option<Cause>,
+    /// The sections read before a broken `/Prev` (D7 of S1-159).
+    kept: Option<Box<Kept>>,
 }
 
 impl From<Error> for Failure {
     fn from(error: Error) -> Self {
-        Failure { error, cause: None }
+        Failure {
+            error,
+            cause: None,
+            kept: None,
+        }
     }
+}
+
+/// D7 of S1-159: the xref sections read whole before a `/Prev` that does not point to a section
+/// (no `xref` keyword and no xref stream there) or lies outside the file. The rebuild keeps their
+/// entries and scans only the numbers they do not list.
+#[derive(Debug)]
+pub(super) struct Kept {
+    /// The newest entry of each number the kept sections list, in use or free (ISO 32000-2,
+    /// 7.5.6): `Raw::Direct`, `Raw::Packed`, `Raw::Beyond` or `Raw::Free`. An entry at offset 0
+    /// and a service entry are not kept: such a number is scanned as the rest.
+    pub(super) entries: BTreeMap<u32, Raw>,
+    /// The trailer of the newest section (of the table in a hybrid).
+    pub(super) trailer: Dict,
+    /// The offset of the newest section.
+    pub(super) at: usize,
+    /// What broke the chain.
+    pub(super) cause: String,
 }
 
 struct Opener {
@@ -1632,6 +2279,8 @@ struct Opener {
     lost: BTreeMap<usize, ObjId>,
     /// Positions of `endstream` and `endobj` for the frame repair (R4): one search per open.
     keywords: Option<scan::Keywords>,
+    /// The sections read before a broken `/Prev` (D7 of S1-159), set where the chain breaks.
+    kept: Option<Box<Kept>>,
 }
 
 impl Opener {
@@ -1653,8 +2302,12 @@ impl Opener {
             Base::Zero(pct) => pct,
             Base::Start | Base::Percent(_) => 0,
         };
-        let header = header(bytes.get(start..).unwrap_or_default(), &mut warnings)
-            .map_err(|error| error.offset(start))?;
+        let header = read_header(
+            bytes.get(start..).unwrap_or_default(),
+            &mut warnings,
+            repair,
+        )
+        .map_err(|error| error.offset(start))?;
         match base {
             Base::Start => {}
             Base::Percent(pct) => warnings.push(
@@ -1675,6 +2328,7 @@ impl Opener {
         let (xref, marker) = tail(&bytes, &mut warnings).map_err(|error| Failure {
             cause: (error.kind == ErrorKind::Malformed).then_some(Cause::NoStartxref),
             error,
+            kept: None,
         })?;
         Ok(Self {
             bytes,
@@ -1695,6 +2349,7 @@ impl Opener {
             unreadable: BTreeMap::new(),
             lost: BTreeMap::new(),
             keywords: None,
+            kept: None,
         })
     }
 
@@ -1704,6 +2359,7 @@ impl Opener {
             Err(error) => Err(Failure {
                 error,
                 cause: self.cause,
+                kept: self.kept.take(),
             }),
         }
     }
@@ -1778,6 +2434,30 @@ impl Opener {
                 _ => None,
             })
             .collect::<BTreeMap<_, _>>();
+        // S1-157 D3 (b), Table 15: an object stream numbered above /Size is ignored and missing, so
+        // its compressed objects cannot be read: they stay out of the merged entries and of the
+        // container reading, kept in their sections (`Index::above_size`).
+        let far = live
+            .iter()
+            .filter_map(|(&number, raw)| match *raw {
+                Raw::Packed { stream, .. } if stream > size => Some((number, u64::from(stream))),
+                Raw::Beyond { field, .. } => Some((number, field)),
+                _ => None,
+            })
+            .collect::<BTreeMap<_, _>>();
+        if let Some((first, stream)) = far.first_key_value() {
+            self.warnings.push(
+                Warning::new(
+                    "pdf.size",
+                    format!(
+                        "compressed objects in object streams above /Size {size}: {} (first {first} 0, \
+                         object stream {stream}); the objects are missing (Table 15)",
+                        far.len()
+                    ),
+                )
+                .at(None, at),
+            );
+        }
         if live.len() > self.limits.entries {
             return Err(limit("too many in-use xref objects"));
         }
@@ -1803,7 +2483,12 @@ impl Opener {
         }
 
         let mut found = self.read_bodies(&sections, &history, &live)?;
-        let containers = self.read_containers(&mut found, &history, &live, size)?;
+        let packed = live
+            .iter()
+            .filter(|(number, _)| !far.contains_key(number))
+            .map(|(&number, &raw)| (number, raw))
+            .collect::<BTreeMap<_, _>>();
+        let containers = self.read_containers(&mut found, &history, &packed, size)?;
         self.frame_streams(&mut found, &history, &containers)?;
         let orphans = self.check_layout(&sections, &found)?;
 
@@ -1814,6 +2499,12 @@ impl Opener {
                 Kind::Zero(r#gen) => Entry::ZeroOffset { r#gen },
                 Kind::Service(r#gen) => Entry::Service { r#gen },
                 Kind::Live(Raw::Packed { stream, index }) => Entry::Packed { stream, index },
+                // Only in its section: the entry is never merged (`far`), so `u32::MAX` names no
+                // stream that is read; the field is in `Lazy::far`.
+                Kind::Live(Raw::Beyond { index, .. }) => Entry::Packed {
+                    stream: u32::MAX,
+                    index,
+                },
                 Kind::Live(Raw::Direct { offset, r#gen }) if self.lost.contains_key(&offset) => {
                     Entry::Direct {
                         r#gen,
@@ -1849,7 +2540,7 @@ impl Opener {
         let entries = history
             .iter()
             .filter_map(|(&number, versions)| versions.first().map(|(_, kind)| (number, *kind)))
-            .filter(|(number, _)| !absent.contains(number))
+            .filter(|(number, _)| !absent.contains(number) && !far.contains_key(number))
             .map(|(number, kind)| entry(kind).map(|entry| (number, entry)))
             .collect::<Result<BTreeMap<_, _>, _>>()?;
         let alive = match entries.get(&root.num) {
@@ -1952,10 +2643,14 @@ impl Opener {
             orphan_offsets,
             length_holders,
             unreadable: std::mem::take(&mut self.unreadable),
-            lazy: Lazy::default(),
+            lazy: Lazy {
+                far,
+                ..Lazy::default()
+            },
             bytes: self.bytes.clone(),
             input: self.input.clone(),
             cache: Mutex::new(Cache::default()),
+            external_files: ExternalFiles::Off,
             #[cfg(any(test, feature = "testing"))]
             parses: Parses::default(),
         })
@@ -2085,7 +2780,15 @@ impl Opener {
                         true => error.offset(offset),
                         false => error,
                     })
-                    .map_err(|error| self.tag(error, Cause::BadSection))?;
+                    .map_err(|error| {
+                        if !newest
+                            && error.message == message
+                            && self.cause == Some(Cause::NotSection)
+                        {
+                            self.keep(&sections, message);
+                        }
+                        self.tag(error, Cause::BadSection)
+                    })?;
                 if at != offset {
                     self.warnings.push(
                         Warning::new(
@@ -2127,10 +2830,54 @@ impl Opener {
             };
             if previous >= self.marker {
                 let error = malformed("/Prev is outside the file").offset(offset);
+                self.keep(&sections, "/Prev is outside the file");
                 return Err(self.tag(error, Cause::NotSection));
             }
             offset = previous;
         }
+    }
+
+    /// D7 of S1-159: remember the sections read whole before the broken `/Prev` for the rebuild.
+    /// The newest entry of a number wins (§7.5.6); sections whose table and `/XRefStm` conflict
+    /// are not kept (the whole rebuild, as before).
+    fn keep(&mut self, sections: &[Section], cause: &str) {
+        let Some(newest) = sections.first() else {
+            return;
+        };
+        let starts = sections
+            .iter()
+            .flat_map(Section::parts)
+            .map(|part| part.start)
+            .collect::<BTreeSet<_>>();
+        let mut entries = BTreeMap::new();
+        for section in sections {
+            let Ok(kinds) = combine(section, &starts) else {
+                return;
+            };
+            for (number, kind) in kinds {
+                let raw = match kind {
+                    Kind::Free(r#gen) => Some(Raw::Free { r#gen }),
+                    // Coordinator ruling 10: a `Beyond` entry is kept, and the rebuild reads it
+                    // as the chain does (S1-157 D3 (b)): missing, never scanned.
+                    Kind::Live(
+                        raw @ (Raw::Direct { .. } | Raw::Packed { .. } | Raw::Beyond { .. }),
+                    ) => Some(raw),
+                    Kind::Live(Raw::Free { .. } | Raw::Zero { .. })
+                    | Kind::Zero(_)
+                    | Kind::Service(_) => None,
+                };
+                entries.entry(number).or_insert(raw);
+            }
+        }
+        self.kept = Some(Box::new(Kept {
+            entries: entries
+                .into_iter()
+                .filter_map(|(number, raw)| Some((number, raw?)))
+                .collect(),
+            trailer: newest.dict.clone(),
+            at: newest.start(),
+            cause: cause.to_string(),
+        }));
     }
 
     fn count_section(&self, parts: &mut usize) -> Result<(), Error> {
@@ -2229,7 +2976,7 @@ impl Opener {
             }
         }
         .map_err(|error| error.at(id, frame.data.start))?;
-        let (entries, warnings) = xref::stream_entries(&decoded, &layout, size).map_err(place)?;
+        let (entries, warnings) = xref::stream_entries(&decoded, &layout).map_err(place)?;
         // Entry warnings (brief S1-34, R6) are at the start of the xref stream.
         self.warnings
             .extend(warnings.into_iter().map(|w| w.at(id, frame.data.start)));
@@ -2338,6 +3085,8 @@ impl Opener {
                 Warning::new("pdf.predictor_real", "/Predictor in fractional notation").at(id, at),
             );
         }
+        self.warnings
+            .extend(chain.warnings.iter().map(|w| w.clone().at(id, at)));
         if expected.is_some_and(|size| size != decoded.len()) {
             return Err(malformed("decoded xref size does not match /W and /Index"));
         }
@@ -2617,15 +3366,57 @@ impl Opener {
             Route::Present { flate: false } => self
                 .structural(data, false, None, Some(id), at)
                 .map(|decoded| (decoded, None)),
-            Route::General(chain) => self
-                .structural_chain(data, chain, None, Some(id), at)
-                .map(|decoded| (decoded, None)),
+            Route::General(chain) => self.objstm_chain(data, chain, id, at),
         }
         .map_err(|error| error.at(Some(id), at))?;
+        let chain = matches!(route, Route::General(_));
         match ended {
-            Some(error) => self.read_broken(id, offset, decoded, count, first, size, error),
+            Some(error) => self.read_broken(id, offset, decoded, count, first, size, error, chain),
             None => objstm::read(id, offset, decoded, count, first, size, false).map_err(place),
         }
+    }
+
+    /// An `/ObjStm` under a general chain. D5 of S1-159: FlateDecode under a PNG predictor or
+    /// after ASCIIHexDecode whose deflate data fail after whole predictor rows gives the bytes
+    /// before the break and the inflater's refusal (`Some(Some(refusal))`, for
+    /// [`Opener::read_broken`]); every other chain and break is read or refused as a whole.
+    fn objstm_chain(
+        &mut self,
+        data: &[u8],
+        chain: &Chain,
+        id: ObjId,
+        at: usize,
+    ) -> Result<(Vec<u8>, Option<Option<Error>>), Error> {
+        if !filter::breaks_like_flate(&chain.filters, chain.predictor) {
+            return self
+                .structural_chain(data, chain, None, Some(id), at)
+                .map(|decoded| (decoded, None));
+        }
+        let mut work = Work::new(self.structural_left);
+        let result = filter::decode_structural_broken(
+            data,
+            &chain.filters,
+            &chain.params,
+            chain.predictor,
+            &mut work,
+            self.repair.contains(RepairKind::Adler32),
+        );
+        self.structural_left = work.left();
+        let (decoded, warnings, broken) = result.map_err(|error| match error.kind {
+            ErrorKind::Limit => structural_limit(),
+            _ => error,
+        })?;
+        self.warnings
+            .extend(warnings.into_iter().map(|warning| warning.at(Some(id), at)));
+        if chain.real_predictor {
+            self.warnings.push(
+                Warning::new("pdf.predictor_real", "/Predictor in fractional notation")
+                    .at(Some(id), at),
+            );
+        }
+        self.warnings
+            .extend(chain.warnings.iter().map(|w| w.clone().at(Some(id), at)));
+        Ok((decoded, broken.map(|error| Some(error.at(Some(id), at)))))
     }
 
     /// The only filter of an `/ObjStm` is FlateDecode with no predictor (brief S1-107, D3; brief
@@ -2647,7 +3438,6 @@ impl Opener {
             |block| out.extend_from_slice(block),
             self.repair.contains(RepairKind::Adler32),
         );
-        let kind = self.repair.contains(RepairKind::Objstm);
         let ended = match result {
             Ok(warnings) => {
                 let truncated = warnings
@@ -2655,7 +3445,8 @@ impl Opener {
                     .any(|warning| warning.code == "pdf.flate_truncated");
                 self.warnings
                     .extend(warnings.into_iter().map(|w| w.at(Some(id), at)));
-                (kind && truncated).then_some(None)
+                // D9 of S1-159: data that end early go to `read_broken` with every set.
+                truncated.then_some(None)
             }
             Err(error) if filter::inflater_error(&error) => Some(Some(error.at(Some(id), at))),
             Err(error) if error.kind == ErrorKind::Limit => return Err(structural_limit()),
@@ -2682,6 +3473,9 @@ impl Opener {
     /// not read, is read with the kind `objstm` (`pdf.repair_objstm`; pairs that do not read give
     /// no objects) and is the inflater's refusal without it. Data that ends early with every
     /// object whole reads as before, with no repair warning.
+    ///
+    /// `chain`: the stream is under a PNG predictor or a chain (D5 of S1-159): only a data error
+    /// with every object kept is read; any other break is the inflater's refusal with every set.
     #[allow(clippy::too_many_arguments)]
     fn read_broken(
         &mut self,
@@ -2692,8 +3486,9 @@ impl Opener {
         first: usize,
         size: u32,
         error: Option<Error>,
+        chain: bool,
     ) -> Result<Container, Error> {
-        let kind = self.repair.contains(RepairKind::Objstm);
+        let kind = self.repair.contains(RepairKind::Objstm) && !chain;
         let warning = |code: &'static str, outcome: String| {
             Warning::new(
                 code,
@@ -2711,12 +3506,14 @@ impl Opener {
             )
         };
         let repaired = RepairKind::Objstm.code();
-        let Ok(mut container) = objstm::read(id, offset, data, count, first, size, true) else {
-            if let Some(refusal) = error.filter(|_| !kind) {
-                return Err(refusal);
+        let mut container = match objstm::read(id, offset, data, count, first, size, true) {
+            Ok(container) => container,
+            // Pairs that do not read: the object list itself is lost.
+            Err(pairs) if !kind => return Err(error.unwrap_or(pairs.at(Some(id), offset))),
+            Err(_) => {
+                self.warnings.push(warning(repaired, partly(0)));
+                return Ok(Container::dropped(id, offset));
             }
-            self.warnings.push(warning(repaired, partly(0)));
-            return Ok(Container::dropped(id, offset));
         };
         let numbers = self.repair.contains(RepairKind::Number);
         for index in 0..u32::try_from(count).unwrap_or(u32::MAX) {
@@ -2735,7 +3532,19 @@ impl Opener {
                 "pdf.flate_broken",
                 format!(" after its last compressed object: all {count} are read"),
             )),
-            (_, Some(refusal)) if !kind => return Err(refusal),
+            (_, Some(refusal)) if chain => return Err(refusal),
+            // D9 of S1-159: without the kind the file opens; a lost object refuses when read.
+            (lost, _) if !kind => {
+                container.unkinded = true;
+                self.warnings.push(warning(
+                    "pdf.flate_broken",
+                    format!(
+                        ": {} of {count} compressed objects are read; reading another needs kind \
+                         objstm",
+                        count - lost
+                    ),
+                ));
+            }
             (lost, _) => self.warnings.push(warning(repaired, partly(count - lost))),
         }
         Ok(container)
@@ -2910,7 +3719,9 @@ impl Opener {
             Some(Kind::Live(Raw::Packed { stream, index })) if target.r#gen == 0 => {
                 let (offset, container) = container_offset(history, view, stream)
                     .and_then(|offset| containers.get_key_value(&offset))
-                    .filter(|(_, container)| !container.gone(index))
+                    .filter(|(_, container)| {
+                        !container.gone(index) && container.refused(target, index).is_none()
+                    })
                     .ok_or_else(unresolved)?;
                 let key = (*offset, index, target.num);
                 if let Some(known) = self.packed_lengths.get(&key) {
@@ -3075,37 +3886,77 @@ fn signature(bytes: &[u8], window: usize) -> Result<usize, Error> {
         .ok_or_else(|| malformed("no %PDF- header at the start of the file").offset(0))
 }
 
+/// The header read by a rebuild ([`rebuild::rebuild`]). A rebuild follows an open whose header was
+/// read with the same set of kinds (a header error gives no rebuild cause), so a header that needs
+/// [`RepairKind::Header`] reaches here only with the kind in the set.
 fn header(bytes: &[u8], warnings: &mut Vec<Warning>) -> Result<Version, Error> {
+    read_header(bytes, warnings, Repair::only([RepairKind::Header]))
+}
+
+/// The version of the header (ISO 32000-2 §7.5.2: `%PDF-1.n` or `%PDF-2.n`). `M.` (digits before
+/// the point, none after) is read as M.0 with `pdf.header`. No digits before the point, or no point,
+/// is read as 1.0, the lowest, by the repair kind [`RepairKind::Header`]; without it the file is
+/// refused (brief S1-172, D9).
+fn read_header(
+    bytes: &[u8],
+    warnings: &mut Vec<Warning>,
+    repair: Repair,
+) -> Result<Version, Error> {
     let missing = || malformed("no %PDF- header at the start of the file").offset(0);
     let rest = bytes.strip_prefix(b"%PDF-").ok_or_else(missing)?;
     let major_len = rest.iter().take_while(|byte| byte.is_ascii_digit()).count();
-    let minor = rest
+    let Some(minor) = rest
         .get(major_len..)
         .and_then(|rest| rest.strip_prefix(b"."))
-        .ok_or_else(missing)?;
+        .filter(|_| major_len > 0)
+    else {
+        if !repair.contains(RepairKind::Header) {
+            return Err(malformed("the %PDF- header has no version number").offset(0));
+        }
+        let shown: Vec<u8> = rest
+            .iter()
+            .take_while(|byte| !matches!(byte, b'\r' | b'\n'))
+            .take(8)
+            .copied()
+            .collect();
+        warnings.push(
+            Warning::new(
+                RepairKind::Header.code(),
+                format!(
+                    "PDF header version '{}' is not M.m: read as 1.0",
+                    String::from_utf8_lossy(&shown)
+                ),
+            )
+            .at(None, 0),
+        );
+        return Ok(Version { major: 1, minor: 0 });
+    };
     let minor_len = minor
         .iter()
         .take_while(|byte| byte.is_ascii_digit())
         .count();
     let number =
         |digits: &[u8]| -> Option<u8> { std::str::from_utf8(digits).ok()?.parse::<u8>().ok() };
-    let (Some(major), Some(minor)) = (
-        rest.get(..major_len).and_then(number),
-        minor.get(..minor_len).and_then(number),
-    ) else {
+    // `M.`: the minor version is 0 (the `pdf.header` warning below names the header bytes).
+    let minor_number = match minor_len {
+        0 => Some(0),
+        _ => minor.get(..minor_len).and_then(number),
+    };
+    let (Some(major), Some(minor)) = (rest.get(..major_len).and_then(number), minor_number) else {
         return Err(missing());
     };
     let version = Version { major, minor };
     let known = (major == 1 && minor <= 7 && minor_len == 1 && major_len == 1)
         || (major == 2 && minor == 0 && minor_len == 1 && major_len == 1);
     if !known {
-        warnings.push(
-            Warning::new(
-                "pdf.header",
-                format!("PDF header {major}.{minor} is outside the list 1.0–1.7, 2.0"),
-            )
-            .at(None, 0),
-        );
+        let text = match rest.get(..major_len + 1).filter(|_| minor_len == 0) {
+            Some(shown) => format!(
+                "PDF header '{}' has no minor version: read as {major}.0",
+                String::from_utf8_lossy(shown)
+            ),
+            None => format!("PDF header {major}.{minor} is outside the list 1.0–1.7, 2.0"),
+        };
+        warnings.push(Warning::new("pdf.header", text).at(None, 0));
     }
     Ok(version)
 }
@@ -3165,7 +4016,7 @@ fn combine(section: &Section, starts: &BTreeSet<usize>) -> Result<BTreeMap<u32, 
         Raw::Free { r#gen } => Kind::Free(r#gen),
         Raw::Zero { r#gen } => Kind::Zero(r#gen),
         Raw::Direct { r#gen, .. } if own == Some(number) => Kind::Service(r#gen),
-        Raw::Packed { .. } if own == Some(number) => Kind::Service(0),
+        Raw::Packed { .. } | Raw::Beyond { .. } if own == Some(number) => Kind::Service(0),
         Raw::Direct { offset, r#gen } if starts.contains(&offset) => Kind::Service(r#gen),
         raw => Kind::Live(raw),
     };

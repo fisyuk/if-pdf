@@ -279,3 +279,76 @@ fn long_name_is_cut() {
     assert!(text.contains(&shown), "{text}");
     assert!(!text.contains(&"A".repeat(128)), "{text}");
 }
+
+/// `pdfx.oc.order` past reference chains (S1-144 P1, T2): the items of `/OCGs` and `/Order` are
+/// compared by the object at the chain's end (ISO 32000-2 §7.3.10); an item whose chain loops lists
+/// the rule as unchecked and gives no finding.
+#[test]
+fn order_reference_chains() {
+    let unchecked = |report: &Report, rule: &str| -> Vec<String> {
+        report
+            .unchecked
+            .iter()
+            .filter(|u| u.rule == rule && u.cause == ifpdf_conform::Cause::File)
+            .map(|u| u.reason.clone())
+            .collect()
+    };
+    let order_findings =
+        |report: &Report| report.findings.iter().filter(|f| f.rule == ORDER).count();
+    let case = |from: &str, to: &str, link: &[&str]| {
+        let mut m = layered();
+        props(&mut m, from, to);
+        m.extra.extend(link.iter().map(|body| body.to_string()));
+        m.report(Some(&X4))
+    };
+    let order = "/Order [10 0 R 11 0 R 12 0 R]";
+    let ocgs = "/OCGs [10 0 R 11 0 R 12 0 R]";
+    // 1. An `/Order` item through a link to group 12.
+    let report = case(order, "/Order [10 0 R 11 0 R 14 0 R]", &["12 0 R"]);
+    assert_eq!(order_findings(&report), 0, "{:#?}", report.findings);
+    assert!(
+        unchecked(&report, ORDER).is_empty(),
+        "{:#?}",
+        report.unchecked
+    );
+    // 2. An `/OCGs` item through a link to group 12.
+    let report = case(ocgs, "/OCGs [10 0 R 11 0 R 14 0 R]", &["12 0 R"]);
+    assert_eq!(order_findings(&report), 0, "{:#?}", report.findings);
+    assert!(
+        unchecked(&report, ORDER).is_empty(),
+        "{:#?}",
+        report.unchecked
+    );
+    // 3. An `/Order` item whose chain loops.
+    let report = case(
+        order,
+        "/Order [10 0 R 11 0 R 14 0 R]",
+        &["15 0 R", "14 0 R"],
+    );
+    assert_eq!(order_findings(&report), 0, "{:#?}", report.findings);
+    let reasons = unchecked(&report, ORDER);
+    assert!(
+        reasons.len() == 1 && reasons[0].contains("a reference chain that loops at object"),
+        "{reasons:#?}"
+    );
+    // 4. An `/OCGs` item whose chain loops: `/Order` is not judged (it lacks group 11, which would
+    // be a finding), the other two rules, which read no item, are judged.
+    let mut m = layered();
+    props(&mut m, ocgs, "/OCGs [10 0 R 11 0 R 14 0 R]");
+    props(&mut m, order, "/Order [10 0 R]");
+    m.extra.extend(["15 0 R", "14 0 R"].map(String::from));
+    let report = m.report(Some(&X4));
+    assert_eq!(order_findings(&report), 0, "{:#?}", report.findings);
+    let reasons = unchecked(&report, ORDER);
+    assert!(
+        reasons.len() == 1 && reasons[0].contains("a reference chain that loops at object"),
+        "{reasons:#?}"
+    );
+    for rule in [NAME, AS] {
+        assert!(
+            report.unchecked.iter().all(|u| u.rule != rule),
+            "{rule}: {:#?}",
+            report.unchecked
+        );
+    }
+}

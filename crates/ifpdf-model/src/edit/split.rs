@@ -136,6 +136,7 @@ impl Document {
         if self.tree.repeats.is_empty() {
             return Ok(Edited::default());
         }
+        super::pages::null_kids_refusal(self)?;
         let plan = self.split_plan()?;
         self.batch(|batch| {
             let mut ids: BTreeMap<Fresh, ObjId> = BTreeMap::new();

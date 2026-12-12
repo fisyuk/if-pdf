@@ -115,7 +115,9 @@ pub struct Options {
     /// glyph-path fill of the separation devices (`tiffsep`, `tiffsep1`, `psdcmyk`, `psdcmyk16`),
     /// without them the bitmap of the CMYK composite devices (`tiff32nc`, `pamcmyk32`, …). A
     /// separation output written without plate files (`-dNoSeparationFiles`, refused today) must
-    /// keep the glyph-path fill, so it cannot reach the render as `plates: false` alone.
+    /// keep the glyph-path fill, so it cannot reach the render as `plates: false` alone. Without
+    /// plate files at 8 bits it also turns on the composite contone samples (S1-166 P1, D1,
+    /// `ifpdf_render::Options::contone_samples` = `!plates` at 8 bits).
     pub plates: bool,
     /// The composite format: TIFF (the default), PAM or JPEG CMYK (`jpegcmyk`, brief S1-78, P1).
     pub composite_format: CompositeFormat,
@@ -274,7 +276,10 @@ impl Options {
                         "1-bit composite: plates: false and a TIFF composite are required",
                     ));
                 }
-                if matches!(compression, OneBitCompression::G3 | OneBitCompression::G4) {
+                if matches!(
+                    compression,
+                    OneBitCompression::G3 | OneBitCompression::G4 | OneBitCompression::Mh
+                ) {
                     return Err(options_error(
                         "CCITT compression is defined for bilevel images (TIFF 6.0 §10, §11), not for a CMYK composite",
                     ));

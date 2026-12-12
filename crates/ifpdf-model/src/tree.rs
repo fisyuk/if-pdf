@@ -1,7 +1,7 @@
 //! The page tree (§7.7.3) — everything at open, a depth-first walk in `/Kids` order, without
 //! recursion.
 //!
-//! Stricter than Ghostscript (an interpretation for the tree, `docs/DECISIONS.md`, 2026-11-27): the
+//! Stricter than Ghostscript (an interpretation for the tree): the
 //! whole tree is checked at open; a cycle in `/Kids` and a `/Count` of a node that is not equal to
 //! the number of its leaves — a refusal, although Ghostscript is silent on some such files. A page
 //! object that stands in the tree more than once with an inheritable attribute differing on its
@@ -279,8 +279,9 @@ pub(crate) enum NoBox {
     /// (the word of the type); gs reads the key as absent and does not inherit past it (S1-125
     /// D1a).
     Other(&'static str),
-    /// The page's own entry refers to a reference chain that loops at this object; gs reads the
-    /// key as absent (S1-125 D2).
+    /// The entry the page takes refers to a reference chain that loops at this object; gs reads
+    /// the key as absent and does not inherit past it (S1-125 D2 for the page's own entry, S1-157
+    /// D2 (b) for an ancestor's).
     Loop(ObjId),
 }
 
@@ -416,6 +417,15 @@ pub(crate) struct Tree {
     pub(crate) no_box: BTreeMap<usize, NoBox>,
     /// The tree is read with the gs reading: [`Tree::run`] judges no-box pages only then.
     pub(crate) gs_reading: bool,
+    /// The nodes (entry numbers, ascending: the order the walk meets them) whose `/Kids` holds
+    /// skipped items, each with the indices of those items in the array, in every reading (S1-157
+    /// D1 (a)).
+    pub(crate) null_kids: Vec<(usize, Vec<usize>)>,
+    /// Under the default reading, each skipped `/Kids` item in the order the walk meets it: the
+    /// node (entry number) and the refusal that reading gave on the item before S1-157. A view
+    /// rebuilt after an edit with an item the view before it did not have gives that refusal
+    /// (S1-157, coordinator ruling (2)); empty under the gs reading.
+    pub(crate) null_kids_refusals: Vec<(usize, Error)>,
 }
 
 impl Tree {
@@ -467,6 +477,36 @@ impl Tree {
             };
             if null && first.is_none() {
                 first = Some(index);
+            }
+        }
+        first
+    }
+
+    /// The first item of the direct rectangle `key` of the entry `record` that refers to a
+    /// reference chain that loops, and the object the loop comes back to (S1-157 D2 (c)): gs does
+    /// not draw such a page. Judged from the open view, no object read. `None` for a rectangle by
+    /// reference, not of 4 items, with an item that is neither a number, a reference to a number
+    /// nor such a loop, or with no loop.
+    pub(crate) fn gs_loop_item(&self, record: usize, key: usize) -> Option<(usize, ObjId)> {
+        let own = self.records.get(record)?;
+        let Some(Raw::Value(Object::Array(items))) = own.attrs.get(key) else {
+            return None;
+        };
+        if items.len() != 4 {
+            return None;
+        }
+        let mut first = None;
+        for (index, item) in items.iter().enumerate() {
+            match item {
+                Object::Int(_) | Object::Real(_) => {}
+                Object::Ref(id) => match target(&self.derefs, *id)? {
+                    Target::Loop(at) => {
+                        first.get_or_insert((index, at));
+                    }
+                    Target::At(_, Deref::Object(Raw::Value(Object::Int(_) | Object::Real(_)))) => {}
+                    Target::At(..) => return None,
+                },
+                _ => return None,
             }
         }
         first
@@ -525,8 +565,9 @@ impl Tree {
     }
 
     /// S1-125 D4: an occurrence whose `/MediaBox` differs on the paths is a no-box page when the
-    /// chain it reads in the run holds no entry (L1) or one of another type (L3); judged anew on
-    /// each run.
+    /// chain it reads in the run holds no entry (L1), one of another type (L3), one that refers to
+    /// a loop or to a chain that ends at a single-reference member (S1-157 D2 (b), D3); judged anew
+    /// on each run.
     fn repeated_gaps(&mut self) {
         if !self.gs_reading {
             return;
@@ -540,14 +581,7 @@ impl Tree {
                     continue;
                 };
                 let chain = entry.read.get(MEDIA).copied().flatten();
-                let gap = media_gap(
-                    &self.records,
-                    &self.links,
-                    &self.derefs,
-                    entry.record,
-                    chain,
-                    false,
-                );
+                let gap = media_gap(&self.records, &self.links, &self.derefs, chain, false);
                 match gap {
                     Some(kind) => self.no_box.insert(index, kind),
                     None => self.no_box.remove(&index),
@@ -606,6 +640,9 @@ enum Kind {
         /// One of those items is an item gs stops at (not a number in use with another
         /// generation): a `/Count` above the leaves is then a hole in the gs numbering (D5).
         halted: bool,
+        /// One of those items refers to a number in use with another generation: gs reads its
+        /// object as a page, so no hole is opened at or above the node (S1-157 D1 (e)).
+        generation: bool,
     },
 }
 
@@ -637,6 +674,10 @@ struct Builder<'r, 'd> {
     /// item gs stops at in its subtree, whose `/Count` is above its leaves found. gs numbers
     /// pages by `/Count`, so a page after the hole has another number there, or none.
     hole: bool,
+    /// The nodes whose `/Kids` holds skipped items, with their indices ([`Tree::null_kids`]).
+    null_kids: Vec<(usize, Vec<usize>)>,
+    /// [`Tree::null_kids_refusals`].
+    null_kids_refusals: Vec<(usize, Error)>,
     /// A page was found after a hole: the pages are numbered by the pages found (ISO 32000-2
     /// §7.7.3.1, §7.7.3.2), not as gs numbers them. One note per tree, at the root.
     past_hole: bool,
@@ -660,6 +701,8 @@ pub(crate) fn read(
         allow_empty,
         hole: false,
         past_hole: false,
+        null_kids: Vec::new(),
+        null_kids_refusals: Vec::new(),
     };
     let (root, value) = builder.root(catalog)?;
     builder.walk(root, &value)?;
@@ -672,6 +715,9 @@ pub(crate) fn read(
     } else {
         BTreeMap::new()
     };
+    let mut null_kids = std::mem::take(&mut builder.null_kids);
+    null_kids.sort_by_key(|(record, _)| *record);
+    let null_kids_refusals = std::mem::take(&mut builder.null_kids_refusals);
     let kids = builder
         .kinds
         .into_iter()
@@ -689,6 +735,8 @@ pub(crate) fn read(
         repeats,
         no_box,
         gs_reading: builder.reader.gs_reading,
+        null_kids,
+        null_kids_refusals,
     };
     // After open the run is all pages in order (S1-119 D1).
     let count = tree.pages.len();
@@ -715,22 +763,22 @@ fn no_box(
             continue;
         }
         let chain = entry.chains.get(MEDIA).copied().flatten();
-        if let Some(kind) = media_gap(records, links, derefs, entry.record, chain, true) {
+        if let Some(kind) = media_gap(records, links, derefs, chain, true) {
             found.insert(index, kind);
         }
     }
     found
 }
 
-/// How the page object `page` has no `/MediaBox` as Ghostscript reads it over the `/MediaBox`
-/// chain `chain`, from the open view: no entry holds (L1); the entry it takes refers to a member
-/// that is a single reference (L2, only with `single`), is of another type (L3) or is the page's
-/// own entry and refers to a loop. `None`: the page has a `/MediaBox` to read, or refuses.
+/// How a page has no `/MediaBox` as Ghostscript reads it over the `/MediaBox` chain `chain`, from
+/// the open view: no entry holds (L1); the entry it takes refers to a member that is a single
+/// reference (L2: at a chain's end always, named by the entry itself only with `single`; S1-157
+/// D3), is of another type (L3) or refers to a loop (S1-157 D2 (b)). `None`: the page has a
+/// `/MediaBox` to read, or refuses.
 fn media_gap(
     records: &[Record],
     links: &[Link],
     derefs: &BTreeMap<ObjId, Deref>,
-    page: usize,
     chain: Option<usize>,
     single: bool,
 ) -> Option<NoBox> {
@@ -742,9 +790,9 @@ fn media_gap(
         return other_type(raw).map(NoBox::Other);
     };
     match target(derefs, *id)? {
-        Target::Loop(at) => (record == page).then_some(NoBox::Loop(at)),
+        Target::Loop(at) => Some(NoBox::Loop(at)),
         Target::At(end, Deref::Failed(error)) if error.is_single_reference() => {
-            single.then_some(NoBox::SingleReference(end))
+            (single || end != *id).then_some(NoBox::SingleReference(end))
         }
         Target::At(_, Deref::Stream) => Some(NoBox::Other(kind_of(None))),
         Target::At(_, Deref::Object(raw)) => other_type(raw).map(NoBox::Other),
@@ -1076,6 +1124,7 @@ impl Builder<'_, '_> {
             leaves: 0,
             skipped: false,
             halted: false,
+            generation: false,
         });
         let frame = self.node(root, value, true)?;
         let mut stack = vec![frame];
@@ -1087,10 +1136,14 @@ impl Builder<'_, '_> {
                 // The notes of the array read: one of each code per node (S1-102 P2, D2).
                 let own = frame.nulls.first().is_some();
                 let halted = frame.nulls.halts_gs();
-                frame
-                    .nulls
-                    .finish(self.reader, self.holder(frame.record), None);
-                self.close(frame.record, own, halted)?;
+                let generation = frame.nulls.of_generation();
+                let mut nulls = frame.nulls;
+                let skipped = nulls.take_skipped();
+                if !skipped.is_empty() {
+                    self.null_kids.push((frame.record, skipped));
+                }
+                nulls.finish(self.reader, self.holder(frame.record), None);
+                self.close(frame.record, own, halted, generation)?;
                 continue;
             }
             let index = frame.next;
@@ -1157,15 +1210,21 @@ impl Builder<'_, '_> {
         }
         // An object by reference is charged to the build budget after `type_of`, and only for a
         // node: the build parses a leaf object once and does not hold it (brief S1-32, R2).
-        // An item of the root's `/Kids` that gs reads as no value, under the gs reading (S1-131
-        // D5 (e)): skipped as a null item; at any other depth it refuses as before.
+        // An item of the root's `/Kids` that gs reads as no value (S1-131 D5 (e)), in every
+        // reading (S1-157 D1 (a)): skipped as a null item; at any other depth it refuses as
+        // before.
         let got = if parent == ROOT {
-            match self.reader.item_or_unusable(kids, index, false)? {
+            match self.reader.kids_item_or_unusable(kids, index, false)? {
                 Ok(got) => got,
                 Err(unusable) => {
                     let text = unusable.text("/Kids item");
                     if self.reader.gs_stop {
                         return Err(self.refuse(at, format!("{text}{STOP}")));
+                    }
+                    if !self.reader.gs_reading
+                        && let Some(error) = self.reader.kids_item_refusal(kids, index)
+                    {
+                        self.null_kids_refusals.push((parent, error));
                     }
                     let note = warning(
                         self.reader.file(),
@@ -1189,10 +1248,21 @@ impl Builder<'_, '_> {
         } else {
             self.reader.item_unsettled(kids, index)?
         };
-        // Under the stop variant the item refuses as in the default reading (S1-119 D4).
+        // A null item is skipped in every reading (S1-157 D1 (a)); under the stop variant it
+        // refuses as in the default reading before S1-157 (S1-119 D4).
         let mut tail = "";
-        if let Some(item) = self.reader.null_item(&got, raw.is_none()) {
+        if let Some(item) = self.reader.kids_null_item(&got, raw.is_none()) {
             if !self.reader.stops(item) {
+                if !self.reader.gs_reading {
+                    let error = match &got {
+                        Got::Missing(target) => self.refuse(
+                            at,
+                            format!("/Kids item refers to a missing object {}", number(*target)),
+                        ),
+                        _ => self.refuse(at, "/Kids item is not a dictionary: null"),
+                    };
+                    self.null_kids_refusals.push((parent, error));
+                }
                 nulls.add(index, item);
                 return Ok(None);
             }
@@ -1268,6 +1338,7 @@ impl Builder<'_, '_> {
                     leaves: 0,
                     skipped: false,
                     halted: false,
+                    generation: false,
                 });
                 let frame = self.node(record, &value, false)?;
                 Ok(Some(frame))
@@ -1345,10 +1416,17 @@ impl Builder<'_, '_> {
 
     /// The node is passed: the number of leaves with repeats and the comparison with `/Count`
     /// (Table 29). `own` — null items of the node's own `/Kids` array are skipped; `halted` — one
-    /// of them is an item gs stops at. At and above a node with a skipped item a whole `/Count`
-    /// at or above the leaves found is accepted (S1-102 P3, D4.3): the surplus is pages the file
-    /// counts and does not give.
-    fn close(&mut self, record: usize, own: bool, halted: bool) -> Result<(), Error> {
+    /// of them is an item gs stops at; `generation` — one of them refers to a number in use with
+    /// another generation. At and above a node with a skipped item a whole `/Count` at or above
+    /// the leaves found is accepted (S1-102 P3, D4.3): the surplus is pages the file counts and
+    /// does not give.
+    fn close(
+        &mut self,
+        record: usize,
+        own: bool,
+        halted: bool,
+        generation: bool,
+    ) -> Result<(), Error> {
         let place = self.holder(record);
         let (kids, count) = match self.kinds.get(record) {
             Some(Kind::Node { kids, count, .. }) => (kids.clone(), *count),
@@ -1357,15 +1435,18 @@ impl Builder<'_, '_> {
         let mut leaves = 0usize;
         let mut skipped = own;
         let mut halted = halted;
+        let mut generation = generation;
         for kid in kids {
             if let Some(Kind::Node {
                 skipped: below,
                 halted: stopped,
+                generation: other,
                 ..
             }) = self.kinds.get(kid)
             {
                 skipped |= *below;
                 halted |= *stopped;
+                generation |= *other;
             }
             leaves = leaves.saturating_add(self.leaves(kid));
             if leaves > self.limits.entries {
@@ -1381,6 +1462,7 @@ impl Builder<'_, '_> {
             leaves: slot,
             skipped: any,
             halted: stopped,
+            generation: other,
             ..
         }) = self.kinds.get_mut(record)
         {
@@ -1388,6 +1470,7 @@ impl Builder<'_, '_> {
             *slot = leaves;
             *any = skipped;
             *stopped = halted;
+            *other = generation;
         }
         if skipped && !matches!(count, Count::Real(real) if real.fract() != 0.0) {
             // The `/Count` as a whole number of pages.
@@ -1405,9 +1488,9 @@ impl Builder<'_, '_> {
                     ),
                 ));
             }
-            // The surplus is a hole in the gs numbering, unless only items of another generation
-            // explain it: gs reads those objects as pages (D5).
-            self.hole |= halted && whole.is_some_and(|whole| whole > leaves);
+            // The surplus is a hole in the gs numbering, unless items of another generation stand
+            // in the subtree: gs reads those objects as pages (D5; S1-157 D1 (e)).
+            self.hole |= halted && !generation && whole.is_some_and(|whole| whole > leaves);
             if matches!(count, Count::Real(_)) {
                 self.note(place, "node /Count is real, not integer (Table 29)");
             }

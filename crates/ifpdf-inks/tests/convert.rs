@@ -3,6 +3,8 @@
 //! ink (`unavailable`, R10); under `OP` + `OPM 1` — a twin with `k` (overprint is kept).
 #[path = "../../ifpdf-info/tests/common/mod.rs"]
 mod common;
+#[path = "../../ifpdf-cos/tests/cpu_time/mod.rs"]
+mod cpu_time;
 mod support;
 
 use common::{Doc, Page, stream};
@@ -297,9 +299,18 @@ fn bomb_function_work_is_limited() {
         ),
     )
     .bytes();
-    let start = std::time::Instant::now();
-    assert_eq!(refused(&input, &convert(&["X"])), "pdf.limit");
-    assert!(start.elapsed().as_secs() < 60, "{:?}", start.elapsed());
+    // The time is the least of `cpu_time::ROUNDS` thread-CPU samples (brief S1-152): one
+    // wall-clock sample also measures the load of the machine. The plan and the edit run on
+    // the calling thread.
+    let mut last = None;
+    let [elapsed] = cpu_time::least(cpu_time::ROUNDS, |_| {
+        let (spent, code) = cpu_time::spent(|| refused(&input, &convert(&["X"])));
+        last = Some(code);
+        spent
+    });
+    let code = last.expect("cpu_time::least takes at least one sample");
+    assert_eq!(code, "pdf.limit");
+    assert!(elapsed.as_secs() < 60, "{elapsed:?}");
 }
 
 type Plates = Vec<Vec<(String, Vec<u8>)>>;

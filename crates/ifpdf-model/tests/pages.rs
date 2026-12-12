@@ -11,7 +11,7 @@ use common::{build, objects, stream};
 use ifpdf_cos::Entry;
 use ifpdf_model::{
     BoxKind, Bytes, Dict, Document, ErrorKind, Layout, Limits, ObjId, Object, PageSpec, Rect,
-    SaveOptions, Version,
+    Repair, SaveOptions, Transfer, Version,
 };
 
 fn open(bytes: &[u8]) -> Document {
@@ -852,19 +852,23 @@ fn repeated_and_direct_pages_are_unsupported() {
         &[],
     );
     let r = rect(0.0, 0.0, 5.0, 5.0);
-    for source in [repeated, direct] {
-        let tries: Vec<Box<Attempt>> = vec![
+    // `remove_pages` removes an occurrence of an equal repeat whose node stands once
+    // (`split.rs`, `an_occurrence_of_an_equal_repeat_is_removed`): tried on `direct` alone.
+    for (source, is_repeated) in [(repeated, true), (direct, false)] {
+        let mut tries: Vec<Box<Attempt>> = vec![
             Box::new(move |doc| doc.set_box(&[1], BoxKind::Trim, Some(r)).map(drop)),
             Box::new(|doc| doc.set_rotate(&[1], 90).map(drop)),
             Box::new(|doc| doc.rotate(&[1], 1).map(drop)),
             Box::new(|doc| doc.remove_user_units(&[1]).map(drop)),
             Box::new(move |doc| doc.insert_pages(1, &[PageSpec::new(r)]).map(drop)),
-            Box::new(|doc| doc.remove_pages(&[1]).map(drop)),
             Box::new(|doc| {
                 let order: Vec<usize> = (1..=doc.page_count()).rev().collect();
                 doc.reorder_pages(&order).map(drop)
             }),
         ];
+        if !is_repeated {
+            tries.push(Box::new(|doc| doc.remove_pages(&[1]).map(drop)));
+        }
         for attempt in tries {
             let mut doc = open(&source);
             let error = attempt(&mut doc).unwrap_err();
@@ -1209,4 +1213,160 @@ fn counts_of_ancestors_are_updated() {
     assert_eq!(count(&out, 3), Some(Object::Int(1)));
     assert_eq!(count(&out, 4), Some(Object::Int(4)));
     assert_eq!(count(&out, 5), Some(Object::Int(3)));
+}
+
+// --- null /Kids items (S1-157 D1) ----------------------------------------------------------
+
+/// A page under node `parent`, `width` x `height`.
+fn sized(parent: u32, width: u32, height: u32) -> String {
+    format!("<< /Type /Page /Parent {parent} 0 R /MediaBox [0 0 {width} {height}] >>")
+}
+
+/// The S1-102 shapes of a page tree with skipped `/Kids` items, each with the nodes that hold them
+/// and their ancestors: `kids_n_mid` (a direct `null` between two pages), `kids_m_last` (a
+/// reference to a free entry, last), `kids_nest_last` (a `null` last in a node under the root), an
+/// item above `/Size` as `sz_kids`, `mix_own` (an item of another generation and a `null` in a
+/// node under the root).
+fn null_kids_shapes() -> Vec<(&'static str, Vec<u8>, BTreeSet<u32>)> {
+    let tree = |list: &[(u32, &str)]| {
+        let mut all = vec![(1, "<< /Type /Catalog /Pages 2 0 R >>")];
+        all.extend_from_slice(list);
+        build("1.7", &objects(&all), "", &[])
+    };
+    let (a, b) = (sized(2, 100, 100), sized(2, 100, 60));
+    let (a3, b3, c3) = (sized(3, 100, 100), sized(3, 100, 60), sized(3, 60, 100));
+    vec![
+        (
+            "kids_n_mid",
+            tree(&[
+                (2, "<< /Type /Pages /Kids [10 0 R null 11 0 R] /Count 2 >>"),
+                (10, &a),
+                (11, &b),
+            ]),
+            set(&[2]),
+        ),
+        (
+            "kids_m_last",
+            tree(&[
+                (2, "<< /Type /Pages /Kids [10 0 R 11 0 R 5 0 R] /Count 3 >>"),
+                (10, &a),
+                (11, &b),
+            ]),
+            set(&[2]),
+        ),
+        (
+            "kids_nest_last",
+            tree(&[
+                (2, "<< /Type /Pages /Kids [10 0 R 3 0 R] /Count 3 >>"),
+                (
+                    3,
+                    "<< /Type /Pages /Parent 2 0 R /Kids [11 0 R null] /Count 2 >>",
+                ),
+                (10, &a),
+                (11, &b3),
+            ]),
+            set(&[2, 3]),
+        ),
+        (
+            "sz_kids",
+            tree(&[
+                (2, "<< /Type /Pages /Kids [10 0 R 99 0 R] /Count 2 >>"),
+                (10, &a),
+            ]),
+            set(&[2]),
+        ),
+        (
+            "mix_own",
+            tree(&[
+                (2, "<< /Type /Pages /Kids [3 0 R 11 0 R] /Count 3 >>"),
+                (
+                    3,
+                    "<< /Type /Pages /Parent 2 0 R /Kids [10 0 R 12 1 R null] /Count 2 >>",
+                ),
+                (10, &a3),
+                (11, &b),
+                (12, &c3),
+            ]),
+            set(&[2, 3]),
+        ),
+    ]
+}
+
+/// The page sizes of the document.
+fn sizes(doc: &Document) -> Vec<Rect> {
+    (1..=doc.page_count())
+        .map(|n| doc.page(n).unwrap().unwrap().media_box())
+        .collect()
+}
+
+/// The D1 (b) refusal of a page tree edit on `doc`, which holds skipped `/Kids` items.
+fn refuses_null_kids(doc: &Document, result: Result<(), ifpdf_model::Error>) {
+    let (node, count) = doc.null_kids()[0];
+    let error = result.unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Unsupported, "{error:?}");
+    assert_eq!(
+        error.message,
+        format!(
+            "page tree: node {} {} holds {count} null /Kids items: drop them first \
+             (Document::drop_null_kids)",
+            node.num, node.r#gen
+        )
+    );
+}
+
+/// T1 (S1-157 D1 (a)–(c)): the default reading reads a tree with skipped `/Kids` items as the gs
+/// reading does; an insert and a transfer into it refuse until `drop_null_kids`, which leaves the
+/// pages found and `/Count` equal to them, changing only the nodes that held the items and their
+/// ancestors.
+#[test]
+fn null_kids_items_in_the_default_reading() {
+    let spec = [PageSpec::new(rect(0.0, 0.0, 30.0, 40.0))];
+    let plain = open(&flat(1));
+    for (name, bytes, nodes) in null_kids_shapes() {
+        let mut doc = open(&bytes);
+        let gs = Document::open_gs_reading(Bytes::from(bytes), &Limits::default(), Repair::off())
+            .unwrap();
+        let found = sizes(&doc);
+        assert_eq!(found, sizes(&gs), "{name}");
+        let held = doc.null_kids();
+        assert!(!held.is_empty(), "{name}");
+        let at = doc.page_count() + 1;
+        let insert = doc.insert_pages(at, &spec).map(drop);
+        refuses_null_kids(&doc, insert);
+        let transfer = Transfer::new(&plain).pages(&mut doc, &[1], at).map(drop);
+        refuses_null_kids(&doc, transfer);
+        assert!(changed(&doc).is_empty(), "{name}");
+        let dropped = doc.drop_null_kids().unwrap();
+        assert_eq!(dropped.warnings.len(), held.len(), "{name}");
+        assert_eq!(changed(&doc), nodes, "{name}");
+        assert!(doc.null_kids().is_empty(), "{name}");
+        assert_eq!(sizes(&doc), found, "{name}");
+        let saved = doc.save(&classic()).unwrap();
+        let reopened = open(&saved.bytes);
+        assert_eq!(sizes(&reopened), found, "{name}");
+        assert!(reopened.null_kids().is_empty(), "{name}");
+        let notes: Vec<&str> = reopened.warnings().iter().map(|w| w.code).collect();
+        assert_eq!(notes, Vec::<&str>::new(), "{name}");
+        doc.insert_pages(at, &spec).unwrap();
+        assert_eq!(doc.page_count(), at, "{name}");
+        assert_eq!(
+            doc.page(at).unwrap().unwrap().media_box(),
+            spec[0].media,
+            "{name}"
+        );
+    }
+}
+
+/// S1-157 coordinator ruling (2): an edit on a tree that holds a skipped `/Kids` item read at open
+/// and creates no new one is governed by D1 (b) only: an edit that rewrites no `/Kids` and no
+/// `/Count` passes its view rebuild and the items stay (the page tree edit refusal is T1's).
+#[test]
+fn an_edit_keeps_the_skipped_items_read_at_open() {
+    for (name, bytes, _) in null_kids_shapes() {
+        let mut doc = open(&bytes);
+        let held = doc.null_kids();
+        doc.set_rotate(&[1], 90).unwrap();
+        assert_eq!(doc.page(1).unwrap().unwrap().rotate(), 90, "{name}");
+        assert_eq!(doc.null_kids(), held, "{name}");
+    }
 }

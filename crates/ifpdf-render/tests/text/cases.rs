@@ -261,10 +261,16 @@ pub const T3_NO_PROC: &str = "ISO 32000-1 §9.6.5";
 pub const OC_HIDDEN: &str = "ISO 32000-1 §8.11.3.1";
 /// A code outside FirstChar…LastChar in a Type 3 has width 0 (diff review of step 4, N12).
 pub const T3_WIDTH: &str = "ISO 32000-1 Table 112";
+/// A code outside FirstChar…LastChar under the width fitting of a substitution by flags takes
+/// `/MissingWidth` as it is; gs scales it (brief S1-168, D5).
+pub const MISSING_WIDTH: &str = "ISO 32000-2 Table 109";
+/// A listed width under the width fitting of a substitution by flags with a negative factor: the
+/// glyph advances by it; gs reverses the advance (brief S1-168, D7).
+pub const NEGATIVE_FIT: &str = "ISO 32000-2 §9.4.4";
 /// The text stroke: the line parameters in user space, fill and stroke along the glyph (brief
-/// S1-18, step 5). The clause is the same as for the clip without glyphs: the words 'text stroke'
-/// tell the case apart (the gs mode is only for the stroke).
-pub const TEXT_STROKE: &str = "ISO 32000-1 §9.3.6, text stroke";
+/// S1-18, step 5). The clause is the same as for the clip without glyphs: the words 'glyphs
+/// stroked' tell the case apart (the gs mode is only for the stroke; brief S1-151, D2).
+pub const TEXT_STROKE: &str = "9.3.6, glyphs stroked one at a time";
 
 /// The clause of the standard: a show in mode 3 shifts the position by the glyph widths, `Tc` and
 /// `Tw` (Ilya's decision of 2026-11-29; gs 10.08.0 does not shift, `measurements.md`, 'Mode 3').
@@ -1506,7 +1512,8 @@ fn e11_e12() -> Vec<Case> {
     for (n, font, dpi, expect) in rows {
         v.push(case(format!("§19-{n}"), &show(font), &[dpi], expect).unembedded());
     }
-    // 181–183: broken programs are 'Ilya: a broken program'; 184 is a TrueType in FontFile.
+    // 181: not a font program, 'Ilya: a broken program'; 182 (truncated) and 183 (empty) are read
+    // as not embedded and draw the substitute as gs (S1-168 D1); 184 is a TrueType in FontFile.
     let data = ls();
     let broken: Vec<(u32, Program, Expect)> = vec![
         (
@@ -1517,13 +1524,9 @@ fn e11_e12() -> Vec<Case> {
         (
             182,
             Program::truetype(Arc::from(&data[..data.len() / 3])),
-            Expect::NotReady(ILYA),
+            Expect::Match,
         ),
-        (
-            183,
-            Program::truetype(Arc::from(&b""[..])),
-            Expect::NotReady(ILYA),
-        ),
+        (183, Program::truetype(Arc::from(&b""[..])), Expect::Match),
         (
             184,
             Program {

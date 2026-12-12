@@ -18,7 +18,7 @@
 use std::sync::Arc;
 
 use crate::buf::Capped;
-use crate::ccitt::{g3_strip, g4_strip};
+use crate::ccitt::{g3_strip, g4_strip, mh_strip};
 use crate::error::Error;
 use crate::lzw::Lzw;
 use crate::out::{Budget, Out};
@@ -41,6 +41,9 @@ pub enum OneBitCompression {
     G3,
     /// CCITT Group 4, ITU-T T.6 (4).
     G4,
+    /// Modified Huffman, TIFF 6.0 section 10 (2): the T.4 one-dimensional codes of each row from
+    /// a byte boundary, no EOL (`-sCompression=crle`; S1-166 P1, D6).
+    Mh,
 }
 
 impl OneBitCompression {
@@ -52,6 +55,7 @@ impl OneBitCompression {
             OneBitCompression::PackBits => 32773,
             OneBitCompression::G3 => 3,
             OneBitCompression::G4 => 4,
+            OneBitCompression::Mh => 2,
         }
     }
 }
@@ -90,6 +94,7 @@ pub fn onebit_strip(
         OneBitCompression::PackBits => packbits_strip(rows, bytes),
         OneBitCompression::G3 => g3_strip(rows, bytes, width),
         OneBitCompression::G4 => g4_strip(rows, bytes, width),
+        OneBitCompression::Mh => mh_strip(rows, bytes, width),
     })
 }
 
@@ -194,8 +199,9 @@ pub fn tiff_bilevel(
 
 /// TIFF 1-bit CMYK (`tiffsep -dBitsPerComponent=1` composite, `tiffscaled4`): planes C, M, Y,
 /// K, 1 = ink each, interleaved into chunky rows of 4·w bits, 1 = ink; the rest as
-/// [`tiff_bilevel`]. G3 and G4 are refused (`Error::Usage`): TIFF 6.0 section 11 defines the
-/// CCITT compressions for bilevel images, and gs is not measured with them on these devices.
+/// [`tiff_bilevel`]. G3, G4 and Modified Huffman are refused (`Error::Usage`): TIFF 6.0 sections
+/// 10 and 11 define the CCITT compressions for bilevel images, and gs is not measured with them
+/// on these devices.
 pub fn tiff_cmyk1(
     w: u32,
     h: u32,
@@ -205,7 +211,10 @@ pub fn tiff_cmyk1(
     icc: Option<&[u8]>,
     cap: u64,
 ) -> Result<Vec<u8>, Error> {
-    if matches!(compression, OneBitCompression::G3 | OneBitCompression::G4) {
+    if matches!(
+        compression,
+        OneBitCompression::G3 | OneBitCompression::G4 | OneBitCompression::Mh
+    ) {
         return Err(Error::Usage(
             "CCITT compression on a 1-bit CMYK file: TIFF 6.0 defines it for bilevel images only"
                 .to_string(),

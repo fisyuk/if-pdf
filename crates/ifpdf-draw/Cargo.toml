@@ -41,6 +41,13 @@ ifpdf-content = { path = "../ifpdf-content" }
 ifpdf-render = { path = "../ifpdf-render" }
 ifpdf-color = { path = "../ifpdf-color" }
 
+# Thread CPU clock of the timing tests (`ifpdf-cos/tests/cpu_time`, brief S1-152).
+[target.'cfg(unix)'.dev-dependencies]
+libc = "0.2.191"
+
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_System_WindowsProgramming"] }
+
 # Probe-only test files: every test in them is `#[ignore]` (S1-81-P5, audit B9). Built only
 # with `--features probes`, so a plain `cargo test` neither compiles nor links them; run one
 # with `cargo test -p ifpdf-draw --features probes --test <name> -- --ignored`.

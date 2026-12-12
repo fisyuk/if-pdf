@@ -178,3 +178,43 @@ fn far_coordinates_draw_the_same() {
         }
     }
 }
+
+/// The plates of a 200 × 200 pt page at 72 dpi: samples in u16.
+fn plates_72(content: &str) -> Vec<Vec<u16>> {
+    let doc = open(&Pdf::new("0 0 200 200", content).bytes());
+    let page = doc.page(1).unwrap().unwrap();
+    let r = render(&doc, &page, &Options::new(72)).unwrap_or_else(|e| panic!("render: {e}"));
+    r.plates
+        .planes
+        .iter()
+        .map(|p| match &p.samples {
+            Samples::U8(v) => v.iter().map(|&s| u16::from(s)).collect(),
+            Samples::U16(v) => v.clone(),
+        })
+        .collect()
+}
+
+/// S1-165 D7: a far `re` is drawn by the geometry of ISO 32000-2 8.5.2.1 (Table 58: `re` is the
+/// path `x y m`, `x+w y l`, `x+w y+h l`, `x y+h l`, `h`), and a far stroke as its path: both equal,
+/// pixel for pixel, the `m`/`l` path of the same shape and the shape cut at 1000 pt (the page is 200
+/// pt wide, so the cut is beyond it).
+///
+/// Catches: a `re` of width 1e17 or more drawn 150 to 630 px off its path. The stroke half is a
+/// guard only: no defect is known there (`r_s30` equals its twin before and after the fix).
+/// A probe (`probes` feature); the unit row of the `re` fix is `ifpdf-raster`
+/// `path::tests::far_rect_keeps_its_last_corner`.
+#[test]
+fn far_rectangles_and_strokes_as_paths() {
+    let cut = plates_72("0 1 1 0 k 20 20 m 1000 20 l 1000 80 l 20 80 l h f");
+    for e in [17, 20, 30, 38] {
+        let w = format!("1{}.0", "0".repeat(e));
+        let re = plates_72(&format!("0 1 1 0 k 20 20 {w} 60 re f"));
+        let path = plates_72(&format!("0 1 1 0 k 20 20 m {w} 20 l {w} 80 l 20 80 l h f"));
+        assert!(re == path, "1e{e}: re ≠ its m/l path");
+        assert!(re == cut, "1e{e}: re ≠ the shape cut at 1000");
+    }
+    let w = format!("1{}.0", "0".repeat(30));
+    let far = plates_72(&format!("0 1 1 0 K 4 w 20 50 m {w} 50 l S"));
+    let near = plates_72("0 1 1 0 K 4 w 20 50 m 1000 50 l S");
+    assert!(far == near, "the stroke to 1e30 ≠ the stroke to 1000");
+}

@@ -3,6 +3,9 @@
 //! relations of [`Resampler`] without gs. The comparison of samples with gs is in
 //! `tests/gs_fixtures.rs`.
 
+#[path = "../../ifpdf-cos/tests/cpu_time/mod.rs"]
+mod cpu_time;
+
 use ifpdf_image::Limits;
 use ifpdf_image::resample::{Kind, Method, Resampler, Size, plan, ppi};
 
@@ -426,21 +429,28 @@ fn limits() {
     assert!(Resampler::new(3000, 3000, 1, 8, &size, None, &small).is_err());
     for kind in [Kind::Bicubic, Kind::Average, Kind::Subsample] {
         let size = sized(3000, 3000, 1000.0, kind);
-        let started = std::time::Instant::now();
-        let mut resampler =
-            Resampler::new(3000, 3000, 1, 8, &size, None, &Limits::default()).expect("filter");
-        let row = vec![200u8; 3000];
-        let mut rows = 0;
-        for _ in 0..3000 {
-            resampler.push(&row, &mut |_, _| rows += 1).expect("row");
-        }
-        resampler.finish().expect("all rows");
-        assert_eq!(rows, 3, "{kind:?}");
-        assert!(
-            started.elapsed().as_secs() < 20,
-            "{kind:?}: {:?}",
-            started.elapsed()
-        );
+        // The time is the least of `cpu_time::ROUNDS` thread-CPU samples (brief S1-152): one
+        // wall-clock sample also measures the load of the machine. The filter runs on the calling
+        // thread.
+        let mut last = 0;
+        let [elapsed] = cpu_time::least(cpu_time::ROUNDS, |_| {
+            let (spent, rows) = cpu_time::spent(|| {
+                let mut resampler =
+                    Resampler::new(3000, 3000, 1, 8, &size, None, &Limits::default())
+                        .expect("filter");
+                let row = vec![200u8; 3000];
+                let mut rows = 0;
+                for _ in 0..3000 {
+                    resampler.push(&row, &mut |_, _| rows += 1).expect("row");
+                }
+                resampler.finish().expect("all rows");
+                rows
+            });
+            last = rows;
+            spent
+        });
+        assert_eq!(last, 3, "{kind:?}");
+        assert!(elapsed.as_secs() < 20, "{kind:?}: {elapsed:?}");
     }
 }
 

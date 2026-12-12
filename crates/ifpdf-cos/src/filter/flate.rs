@@ -54,7 +54,7 @@ pub(super) fn inflate_with(
         return Ok(vec![truncated()]);
     };
     let [cmf, flg] = *header;
-    if !valid_cmf(cmf) || (u16::from(cmf) << 8 | u16::from(flg)) % 31 != 0 || flg & 0x20 != 0 {
+    if !valid_header(cmf, flg) {
         return Err(malformed(UNREADABLE));
     }
     let mut decoder = Decompress::new(false);
@@ -103,6 +103,21 @@ pub(super) fn inflate_with(
 }
 
 /// Method 8 (deflate) and a window of at most 32 KiB (RFC 1950, §2.2).
+/// Whether `error` of [`inflate_with`] over `data` is a data error after a valid zlib header
+/// (brief S1-165, D5 (b)): the message is that of a bad header too, which records no fault.
+pub(super) fn data_error(error: &Error, data: &[u8]) -> bool {
+    error.kind == crate::ErrorKind::Malformed
+        && error.message == UNREADABLE
+        && data
+            .split_first_chunk::<2>()
+            .is_some_and(|(header, _)| valid_header(header[0], header[1]))
+}
+
+/// A zlib header (RFC 1950, 2.2: CM 8, CINFO up to 7, FCHECK, no FDICT).
+fn valid_header(cmf: u8, flg: u8) -> bool {
+    valid_cmf(cmf) && (u16::from(cmf) << 8 | u16::from(flg)) % 31 == 0 && flg & 0x20 == 0
+}
+
 fn valid_cmf(cmf: u8) -> bool {
     cmf & 0x0f == 8 && cmf >> 4 <= 7
 }

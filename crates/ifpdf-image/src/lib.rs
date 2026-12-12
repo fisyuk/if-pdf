@@ -86,7 +86,7 @@ pub enum Error {
     Repair(String),
     /// R7+: not measured or not repeated.
     NotReady(String),
-    /// G drawn (DECISIONS 2026-12-09, "S1-96, R2" and "gs repairs, general rule"): a kind gs
+    /// G drawn (a measured gs repair kind is drawn as gs): a kind gs
     /// repairs, measured on synthetics: gs does not draw the image and the page is drawn without
     /// it, by default, with the warning `pdf.gs_repair`. `text` is the warning text; `was` is the
     /// error of the kind before the decision ([`Error::Repair`] for DCT data without SOI or
@@ -174,7 +174,7 @@ pub struct Notes {
     /// without a refusal (the warning `pdf.gs_repair`). Two sorts, by [`DrawnNote::was`]: a kind
     /// measured on synthetics that stands alone (brief S1-96 P2, `was` is `None`; a reader that
     /// does not draw as gs calls [`Notes::undrawn`] first), and DCT data without EOI drawn whole
-    /// (DECISIONS 2026-12-09, "gs repairs, general rule"; brief S1-102, K10; `was` is the entry of
+    /// (a measured gs repair kind is drawn as gs; brief S1-102, K10; `was` is the entry of
     /// `not_ready` it stands for, which stays there for a caller that does not draw the kind).
     pub drawn: Vec<DrawnNote>,
 }
@@ -276,9 +276,9 @@ pub enum Codec {
 /// The JPX space without `/ColorSpace`, by its own parse of `colr` (R11, M4).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum JpxColor {
-    /// `colr` 12.
+    /// `colr` 12, or 4 colour channels without a supported `colr` box (ISO 32000-2 §7.4.9).
     Cmyk,
-    /// `colr` 18.
+    /// DeviceRGB: 3 colour channels without a supported `colr` box (ISO 32000-2 §7.4.9).
     Rgb,
     /// `colr` 16: ICCBased with the sRGB of the recipe (after S1-15).
     SRgb,
@@ -286,6 +286,9 @@ pub enum JpxColor {
     SGray,
     /// The ICC of the file (`colr` method 2): ICCBased from it (after S1-15).
     Icc(Vec<u8>),
+    /// DeviceGray: 1 colour channel without a supported `colr` box (ISO 32000-2 §7.4.9); not the
+    /// `colr` 17 table of [`JpxColor::SGray`].
+    Gray,
 }
 
 /// The placement of the samples in the rows of [`Opened::rows`].

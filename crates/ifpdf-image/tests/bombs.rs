@@ -3,6 +3,8 @@
 //! heap peak — by a counting allocator per thread: the tests run in parallel, `ifpdf-image` starts
 //! no threads of its own.
 mod common;
+#[path = "../../ifpdf-cos/tests/cpu_time/mod.rs"]
+mod cpu_time;
 
 use std::alloc::{GlobalAlloc, Layout as AllocLayout, System};
 use std::cell::Cell;
@@ -398,18 +400,21 @@ fn refusal(
     );
     let doc = open(&bytes);
     let image = images(&doc).remove(0);
-    let start = std::time::Instant::now();
-    let (error, used) = peak_of(|| {
-        let mut work = ifpdf_model::filter::Work::new(work);
-        let mut opened = match ifpdf_image::open(&doc, &image, None, limits, &mut work) {
-            Ok(opened) => opened,
-            Err(error) => return Some(error),
-        };
-        opened
-            .rows(&mut work, |_, _| ifpdf_content::Flow::Continue)
-            .err()
+    // The time is thread CPU time (brief S1-152): the open and the rows run on the calling
+    // thread, and the wall clock also measures the load of the machine.
+    let (time, (error, used)) = cpu_time::spent(|| {
+        peak_of(|| {
+            let mut work = ifpdf_model::filter::Work::new(work);
+            let mut opened = match ifpdf_image::open(&doc, &image, None, limits, &mut work) {
+                Ok(opened) => opened,
+                Err(error) => return Some(error),
+            };
+            opened
+                .rows(&mut work, |_, _| ifpdf_content::Flow::Continue)
+                .err()
+        })
     });
-    (error, used, start.elapsed())
+    (error, used, time)
 }
 
 /// A refusal of a JBIG2 `/ImageMask` XObject 1 × 1 with the data `data` and `/JBIG2Globals`
@@ -739,8 +744,15 @@ fn dct_many_scans_are_image_work() {
         "/Width {side} /Height {side} /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /DCTDecode"
     );
     let page = 1usize << 35;
-    let (error, used, elapsed) =
-        refusal(dict.as_bytes(), &jpeg, Vec::new(), &Limits::default(), page);
+    // The least of `cpu_time::ROUNDS` samples (brief S1-152).
+    let mut last = None;
+    let [elapsed] = cpu_time::least(cpu_time::ROUNDS, |_| {
+        let (error, used, time) =
+            refusal(dict.as_bytes(), &jpeg, Vec::new(), &Limits::default(), page);
+        last = Some((error, used));
+        time
+    });
+    let (error, used) = last.expect("cpu_time::least takes at least one sample");
     eprintln!("23,000², 499 scans: {error:?}, peak {used} B, {elapsed:?}");
     let output = u64::from(side) * u64::from(side);
     assert_eq!(

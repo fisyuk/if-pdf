@@ -9,7 +9,7 @@ use super::adjust::{self, Target};
 use super::geom::{Matrix, P, add, sub, trunc};
 use super::piece::{self, End, Outline, Seg, Shape, Start};
 use super::thin;
-use super::{Cap, Gradient, Join, Stroke, StrokeWork, charge};
+use super::{Cap, Gradient, Join, Kind, Stroke, StrokeKinds, StrokeWork, charge};
 use crate::fill::{Coverage, Fill, Rule, Variant, fill};
 use crate::limits::{Error, Limits};
 use crate::path::{Item, Path, Subpath};
@@ -34,8 +34,8 @@ pub(crate) struct Ctx<'a> {
     pub(crate) check: f32,
     /// In the stroke the rule of the standard replaced the gs rule (a thin non-zero width without
     /// adjustment, the `a[0]` error, a fine dash, the gs adjustment with `/SA` unset):
-    /// [`StrokeWork::gs_differs`].
-    pub(crate) differs: Cell<bool>,
+    /// [`StrokeWork::gs_differs`]; the kinds of those rules ([`StrokeWork::kinds`]), empty if none.
+    pub(crate) differs: Cell<StrokeKinds>,
     /// The clip box: the body of a thin segment is enumerated only in it.
     pub(crate) bounds: PixelRect,
     /// The flattening tolerance of the piece arcs (`research/21` §3.1).
@@ -147,9 +147,9 @@ pub(crate) struct Walker<'w, 'a> {
 }
 
 impl<'w, 'a> Walker<'w, 'a> {
-    /// The rule of the standard replaced the gs rule ([`Ctx::differs`]).
-    pub(crate) fn mark_differs(&self) {
-        self.ctx.differs.set(true);
+    /// The rule of the standard of `kind` replaced the gs rule ([`Ctx::differs`]).
+    pub(crate) fn mark_differs(&self, kind: Kind) {
+        self.ctx.differs.set(self.ctx.differs.get().with(kind));
     }
 
     /// gs mode ([`Stroke::gs`]).
@@ -365,7 +365,7 @@ impl<'w, 'a> Walker<'w, 'a> {
         // zero) and a divergence count.
         let thin = thin_gs && ctx.thin_as_gs;
         if thin_gs && !thin {
-            self.mark_differs();
+            self.mark_differs(Kind::Thin);
         }
         let mut e = eff.e;
         // §10.5: a zero 'dash segment' with a flat end — 1 px forward along the tangent.
@@ -397,7 +397,7 @@ impl<'w, 'a> Walker<'w, 'a> {
             // The gs adjustment with `/SA` unset (below 150 dpi) — where it is applicable to the
             // segment (§5.1: the transverse vector is axial): a divergence count.
             if ctx.s.adjust != ctx.s.gs_adjust && (seg.p.0 == 0 || seg.p.1 == 0) {
-                self.mark_differs();
+                self.mark_differs(Kind::Adjust);
             }
             if ctx.s.adjust {
                 let single = last && self.raws == 1 && (!self.closed || self.all_zero);
@@ -689,7 +689,7 @@ impl<'w, 'a> Walker<'w, 'a> {
         // across, if the transverse coordinate of the ends is one; along — also for an axial one
         // (diff review of step 5v, item 1). There — a divergence count, as for a piece.
         if memory && ctx.s.adjust != ctx.s.gs_adjust && (o.0 == e.0 || o.1 == e.1) {
-            self.mark_differs();
+            self.mark_differs(Kind::Adjust);
         }
         if memory {
             if forget {

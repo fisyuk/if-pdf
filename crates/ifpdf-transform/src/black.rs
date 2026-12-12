@@ -1414,7 +1414,9 @@ impl<'d> Black<'d> {
                             (Some(value), Some(n @ (1 | 3 | 4))) => {
                                 Arc::new(ColorSpace::IccBased {
                                     n: n as u8,
+                                    p: None,
                                     alternate: None,
+                                    alternate_dropped: false,
                                     profile: Src::Value(value),
                                 })
                             }

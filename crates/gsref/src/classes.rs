@@ -17,8 +17,8 @@ use crate::{Bits, Composite, Plane, Rendered, Samples, composite_hash, plane_has
 /// The unit name 'composite': always the last in [`UnitResults::units`].
 pub const COMPOSITE: &[u8] = b"CMYK";
 
-/// Thresholds of the classes. The numbers are DECISIONS 2026-11-27, 'Thresholds of the difference
-/// classes with Ghostscript…'; a change is Ilya's decision. The threshold is in device units for
+/// Thresholds of the classes. The numbers are the starting ones Ilya
+/// approved; a change is Ilya's decision. The threshold is in device units for
 /// both bit depths (coordinator's decision 7).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Thresholds {
@@ -146,7 +146,7 @@ pub struct Marks {
     /// For 16 bit: pixels with 1 < |Δ| ≤ 257.
     pub wide16: Option<u64>,
     /// Sign test of the class 'anti-aliasing edge' (`crate::aa`, brief S1-21, R13): only in the
-    /// report (DECISIONS 2026-11-30); `None` — a comparison without anti-aliasing.
+    /// report; `None` — a comparison without anti-aliasing.
     pub aa_sign: Option<SignTest>,
 }
 

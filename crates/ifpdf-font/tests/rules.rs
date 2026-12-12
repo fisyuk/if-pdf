@@ -10,7 +10,7 @@ use common::{
     Embed, FontSpec, cid_descendant, double_run_length, first_font, fixture, liberation, open,
     page_fonts, pdf, pdf_fonts, pdf_with, post3, shared_program, type0_with,
 };
-use ifpdf_content::Substitute;
+use ifpdf_content::{Feature, Flow, Interpreter, Options, Paint, Sink, Substitute};
 use ifpdf_font::{Fonts, Format, GlyphImage, Library, Limits, Pick, Refusal, Seg, Spent};
 
 /// What the code should give.
@@ -383,6 +383,21 @@ fn program_of(spec: FontSpec) -> Result<ifpdf_font::Program, Refusal> {
     fonts.program(&font)
 }
 
+/// The census signs of the page of `spec`.
+fn features_of(spec: &FontSpec) -> std::collections::BTreeSet<Feature> {
+    struct Quiet;
+    impl Sink for Quiet {
+        fn paint(&mut self, _: &Paint<'_>) -> Flow {
+            Flow::Continue
+        }
+    }
+    let bytes = pdf(spec, "BT /F1 12 Tf 10 15 Td <41> Tj ET", 200, 100);
+    let doc = open(&bytes);
+    let interpreter = Interpreter::new(&doc, Options::default()).unwrap().value;
+    let page = doc.page(1).unwrap().unwrap();
+    interpreter.census(&page, &mut Quiet).unwrap().features
+}
+
 fn unembedded(base: &str) -> FontSpec {
     FontSpec::simple(
         &format!("/Subtype /Type1 /BaseFont /{base} {WIN}"),
@@ -454,16 +469,34 @@ fn programs_and_map() {
             Some(Embed::new(key, "", data)),
         )
     };
-    for (case, data) in [
-        (181, vec![b'x'; 4096]),
-        (182, ls[..ls.len() / 3].to_vec()),
-        (183, Vec::new()),
+    assert!(
+        matches!(
+            program_of(embed("FontFile2", vec![b'x'; 4096])),
+            Err(Refusal::Broken(_))
+        ),
+        "181"
+    );
+    // Brief S1-168, D1 (measure `s1168_bk`: `bk_tt_trunc`, `bk_empty`): a program cut at a third
+    // and an empty one are read as the same font without a program, with the fault.
+    let twin = program_of(FontSpec::simple(
+        &format!("/Subtype /TrueType /BaseFont /PdfeTestSans {WIN}"),
+        32,
+        None,
+    ))
+    .unwrap();
+    assert!(twin.substitute.is_some());
+    for (case, data, fault) in [
+        (
+            182,
+            ls[..ls.len() / 3].to_vec(),
+            "sfnt: table past the end of the program",
+        ),
+        (183, Vec::new(), "empty font program"),
     ] {
-        assert!(
-            matches!(
-                program_of(embed("FontFile2", data)),
-                Err(Refusal::Broken(_))
-            ),
+        let p = program_of(embed("FontFile2", data)).unwrap();
+        assert_eq!(
+            (p.format, p.substitute, p.how, p.unread),
+            (twin.format, twin.substitute, twin.how, Some(fault)),
             "{case}"
         );
     }
@@ -478,8 +511,19 @@ fn programs_and_map() {
             "{file}"
         );
     }
+    // T3 of brief S1-168, D2 (measure `s1168_syn`, `mm_ne`): a non-embedded `/MMType1` is
+    // substituted as the same dictionary under `/Type1`, and its census sign is `text_type1`.
     let mm = FontSpec::simple(&format!("/Subtype /MMType1 /BaseFont /X {WIN}"), 32, None);
-    assert!(matches!(program_of(mm), Err(Refusal::Later(_))));
+    let t1 = FontSpec::simple(&format!("/Subtype /Type1 /BaseFont /X {WIN}"), 32, None);
+    let features = features_of(&mm);
+    let (mm, t1) = (program_of(mm).unwrap(), program_of(t1).unwrap());
+    assert!(t1.substitute.is_some());
+    assert_eq!(
+        (mm.format, mm.substitute, mm.how),
+        (t1.format, t1.substitute, t1.how)
+    );
+    assert!(features.contains(&Feature::TextType1), "{features:?}");
+    assert!(!features.contains(&Feature::TextMMType1), "{features:?}");
     let p = program_of(FontSpec::simple(
         "/Subtype /Type1 /BaseFont /PdfeTestCFF",
         32,
@@ -853,6 +897,45 @@ fn reopened_faces_count_programs() {
     let (refused, spent) = cycle(&Limits::default());
     assert_eq!(refused, None);
     assert_eq!(spent.programs, 2 * size, "one unpacking per font");
+}
+
+/// T1 of brief S1-168, D1: two fonts whose embedded programs are read as not embedded, drawn in
+/// turn with a cache for one face, reopen their substitute after each eviction, with the fault
+/// kept; a cache for both opens each once. Catches a reopen that refuses mid-page.
+#[test]
+fn unread_programs_reopen_their_substitute() {
+    let data = fixture("pdfetest-sans.ttf");
+    let spec = FontSpec::simple(
+        &format!("/Subtype /TrueType /BaseFont /PdfeTestSans {WIN}"),
+        32,
+        Some(Embed::new("FontFile2", "", data[..data.len() / 3].to_vec())),
+    );
+    let bytes = pdf(&spec, "BT /F1 12 Tf 10 15 Td (H) Tj ET", 200, 100);
+    let doc = open(&bytes);
+    let fonts2 = [first_font(&doc), first_font(&doc)];
+    let lib = Library::new(&Limits::default().freetype).unwrap();
+    let cycle = |limits: &Limits| {
+        let mut fonts = Fonts::new(&doc, &lib, limits).unwrap();
+        for i in 0..8usize {
+            let font = &fonts2[i % 2];
+            let glyph = fonts.glyph_at(font, u32::from(b'H'), [12 << 16, 0, 0, 12 << 16], 72);
+            assert!(glyph.is_ok(), "call {i}: {:?}", glyph.err());
+            assert_eq!(
+                fonts
+                    .program(font)
+                    .map(|p| (p.unread, p.substitute.is_some())),
+                Ok((Some("sfnt: table past the end of the program"), true)),
+                "call {i}"
+            );
+        }
+        fonts.spent().programs
+    };
+    let once = cycle(&Limits::default());
+    let reopened = cycle(&Limits {
+        cache: 1,
+        ..Limits::default()
+    });
+    assert!(reopened > once, "{reopened} > {once}");
 }
 
 /// A RunLengthDecode stream: `len` zero bytes, except `at` → `value` (ISO 32000-1, §7.4.5).
@@ -1251,9 +1334,11 @@ fn charpath_at_saturated_origin() {
 
 /// T5 (brief S1-109, D4), the half of `ifpdf-font`: `tt_unk` of the measure `s1109_font`, a
 /// `/TrueType` font whose `/FontFile2` has the filter `/XXXDecode`, opens the substitute its twin
-/// without a program opens, and the stream is never decoded. A filter after a known one, another
-/// unknown name and a descendant of `/Type0` with the same stream keep `pdf.unsupported`. Catches
-/// `ifpdf-font` still decoding the stream and the predicate applied beyond the measured shapes.
+/// without a program opens, and the stream is never decoded. A filter after a known one and
+/// another unknown name keep `pdf.unsupported`; a descendant of `/Type0` with the same stream
+/// opens what its twin without the program opens (T2 of S1-155, D2). Catches `ifpdf-font` still
+/// decoding the stream, the predicate applied beyond the measured shapes and the gate left for
+/// simple fonts.
 #[test]
 fn undecodable_program_opens_the_substitute_of_the_twin() {
     let dict = format!("/Subtype /TrueType /BaseFont /BCDEEE+Unknown-Regular {WIN}");
@@ -1285,10 +1370,321 @@ fn undecodable_program_opens_the_substitute_of_the_twin() {
         32,
         program("/YYYDecode")
     )));
-    assert!(unsupported(FontSpec::type0(
-        "Unknown",
-        "/Subtype /CIDFontType2 /BaseFont /Unknown \
-         /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >>",
-        program("/XXXDecode"),
-    )));
+    // T2 of S1-155 (D2, measures `s1155`, `s1155_cidf`): a `/CIDFontType2` descendant with the
+    // same stream opens what its twin without the program opens.
+    let cid = "/Subtype /CIDFontType2 /BaseFont /Unknown \
+               /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >>";
+    let twin = program_of(FontSpec::type0("Unknown", cid, None)).unwrap();
+    let case = program_of(FontSpec::type0("Unknown", cid, program("/XXXDecode"))).unwrap();
+    assert_eq!(
+        (case.format, case.substitute, case.how),
+        (twin.format, twin.substitute, twin.how)
+    );
+}
+
+/// A page of the first font of `spec` showing `<41>`, opened with the stop variant of the gs
+/// reading (`-dPDFSTOPONERROR`).
+fn doc_stop(spec: &FontSpec) -> ifpdf_model::Document {
+    let bytes = pdf(spec, "BT /F1 12 Tf 10 15 Td <41> Tj ET", 200, 100);
+    ifpdf_model::Document::open_gs_reading_stop(
+        ifpdf_model::Bytes::from(bytes),
+        &ifpdf_model::Limits::default(),
+        ifpdf_model::Repair::off(),
+    )
+    .unwrap()
+}
+
+/// The program of the first font of `spec`, the document opened with the stop variant of the gs
+/// reading (`-dPDFSTOPONERROR`).
+fn program_of_stop(spec: FontSpec) -> Result<ifpdf_font::Program, Refusal> {
+    let doc = doc_stop(&spec);
+    let font = first_font(&doc);
+    let lib = Library::new(&Limits::default().freetype).unwrap();
+    let mut fonts = Fonts::new(&doc, &lib, &Limits::default()).unwrap();
+    fonts.program(&font)
+}
+
+/// T1 of brief S1-168, D1 (measures `s1168_bk`, `s1168_noopen`): the other measured shapes read as
+/// the same font without a program, with the fault: class A — a `/FontFile` without `eexec`, a
+/// `/Type1C` cut at a third, a `/CIDFontType2` and a `/CIDFontType0` cut at a third (the CJK
+/// substitute), a `/FontFile3 /OpenType` cut at a third; class B — an empty `/FontFile3 /Type1C`
+/// and `/FontFile`, and a broken zlib header under `/FontFile2`, `/FontFile` and
+/// `/FontFile3 /Type1C`. With the stop variant of the gs reading class A keeps `Broken` and class
+/// B opens the substitute. Another filter's decode error, and Flate data that fail after a valid
+/// zlib header, keep the refusal. Catches a shape left refused, given another substitute or a
+/// wider list, a wrong holder or key in a row, and D1 under the stop variant.
+#[test]
+fn broken_program_shapes_open_the_substitute_of_the_twin() {
+    let ls = fixture("pdfetest-sans.ttf");
+    let cff = fixture("type1c-2048.cff");
+    let type1 = format!("/Subtype /Type1 /BaseFont /FooSans {WIN}");
+    let truetype = format!("/Subtype /TrueType /BaseFont /FooSans {WIN}");
+    let cid = "/Subtype /CIDFontType2 /BaseFont /FooSans \
+               /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >>";
+    let mut no_eexec = b"%!PS-AdobeFont-1.0: FooSans 001.000\n".to_vec();
+    no_eexec.extend((0..600u32).map(|i| (i * 37 + 11) as u8));
+    let mut zlib = vec![0u8, 0];
+    zlib.extend(b"not a zlib stream ".repeat(20));
+    let hex: Vec<u8> = zlib
+        .iter()
+        .flat_map(|b| format!("{b:02X}").into_bytes())
+        .chain(*b">")
+        .collect();
+    let otf = fixture("otf-cff.otf");
+    let cid_cff = fixture("cid-fdarray.cff");
+    let cid0 = "/Subtype /CIDFontType0 /BaseFont /FooSans \
+                /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >>";
+    let simple = |dict: &str, embed| FontSpec::simple(dict, 32, embed);
+    let cases: [(FontSpec, FontSpec, &str, bool); 10] = [
+        (
+            simple(
+                &truetype,
+                Some(Embed::new(
+                    "FontFile3",
+                    "/Subtype /OpenType",
+                    otf[..otf.len() / 3].to_vec(),
+                )),
+            ),
+            simple(&truetype, None),
+            "OpenType: CFF table past the end",
+            true,
+        ),
+        (
+            simple(&type1, Some(Embed::new("FontFile", "", no_eexec))),
+            simple(&type1, None),
+            "Type 1: no eexec",
+            true,
+        ),
+        (
+            simple(
+                &type1,
+                Some(Embed::new(
+                    "FontFile3",
+                    "/Subtype /Type1C",
+                    cff[..cff.len() / 3].to_vec(),
+                )),
+            ),
+            simple(&type1, None),
+            "CFF: INDEX past the end of the program",
+            true,
+        ),
+        (
+            FontSpec::type0(
+                "FooSans",
+                cid,
+                Some(Embed::new("FontFile2", "", ls[..ls.len() / 3].to_vec())),
+            ),
+            FontSpec::type0("FooSans", cid, None),
+            "sfnt: table past the end of the program",
+            true,
+        ),
+        (
+            FontSpec::type0(
+                "FooSans",
+                cid0,
+                Some(Embed::new(
+                    "FontFile3",
+                    "/Subtype /CIDFontType0C",
+                    cid_cff[..cid_cff.len() / 3].to_vec(),
+                )),
+            ),
+            FontSpec::type0("FooSans", cid0, None),
+            "CFF: INDEX past the end of the program",
+            true,
+        ),
+        (
+            simple(
+                &type1,
+                Some(Embed::new("FontFile3", "/Subtype /Type1C", Vec::new())),
+            ),
+            simple(&type1, None),
+            "empty font program",
+            false,
+        ),
+        (
+            simple(&type1, Some(Embed::new("FontFile", "", Vec::new()))),
+            simple(&type1, None),
+            "empty font program",
+            false,
+        ),
+        (
+            simple(
+                &truetype,
+                Some(Embed::new(
+                    "FontFile2",
+                    " /Filter /FlateDecode",
+                    zlib.clone(),
+                )),
+            ),
+            simple(&truetype, None),
+            "the stream does not decode",
+            false,
+        ),
+        (
+            simple(
+                &type1,
+                Some(Embed::new(
+                    "FontFile",
+                    " /Filter /FlateDecode",
+                    zlib.clone(),
+                )),
+            ),
+            simple(&type1, None),
+            "the stream does not decode",
+            false,
+        ),
+        (
+            simple(
+                &type1,
+                Some(Embed::new(
+                    "FontFile3",
+                    "/Subtype /Type1C /Filter /FlateDecode",
+                    zlib,
+                )),
+            ),
+            simple(&type1, None),
+            "the stream does not decode",
+            false,
+        ),
+    ];
+    for (case, twin, fault, class_a) in cases {
+        let twin = program_of(twin).unwrap();
+        assert!(twin.substitute.is_some(), "{fault}");
+        let p = program_of(case.clone()).unwrap();
+        assert_eq!(
+            (p.format, p.substitute, p.how, p.unread),
+            (twin.format, twin.substitute, twin.how, Some(fault)),
+        );
+        match program_of_stop(case) {
+            Err(Refusal::Broken(why)) => assert!(class_a && why == fault, "{fault}: {why}"),
+            Ok(p) => assert!(!class_a && p.unread == Some(fault), "{fault}"),
+            other => panic!("{fault}: {other:?}"),
+        }
+    }
+    // Class B is `/FlateDecode` alone with a broken zlib header (`bk_flate_bad`): data of another
+    // filter that do not decode, Flate data under a chain (diff review P1, item 2), and a valid
+    // header followed by a stored block (RFC 1951 §3.2.4) and a block of the reserved type 3
+    // (§3.2.3), not measured (second diff review P1, item 1), keep the refusal.
+    let part = &ls[..4096];
+    let mut late = vec![0x78, 0x01, 0x00];
+    late.extend((part.len() as u16).to_le_bytes());
+    late.extend((!(part.len() as u16)).to_le_bytes());
+    late.extend(part);
+    late.push(0x07);
+    for (filter, data) in [
+        ("/ASCII85Decode", b"{{{{ not ASCII85 ~>".to_vec()),
+        ("[/ASCIIHexDecode /FlateDecode]", hex),
+        ("/FlateDecode", late),
+    ] {
+        let embed = Embed::new("FontFile2", &format!(" /Filter {filter}"), data);
+        match program_of(simple(&truetype, Some(embed))) {
+            Err(Refusal::Pdf(e)) => assert_eq!(e.kind, ifpdf_model::ErrorKind::Malformed),
+            other => panic!("{filter}: {other:?}"),
+        }
+    }
+}
+
+/// `t1.pfb` with `block` inserted before `currentdict end` of its clear-text segment, the PFB
+/// segment length fixed (brief S1-168, T4).
+fn t1_with(block: &[u8]) -> Vec<u8> {
+    let data = fixture("t1.pfb");
+    let n = u32::from_le_bytes(data[2..6].try_into().unwrap()) as usize;
+    let clear = &data[6..6 + n];
+    let at = clear
+        .windows(15)
+        .position(|w| w == b"currentdict end")
+        .unwrap();
+    let mut out = data[..2].to_vec();
+    out.extend(((n + block.len()) as u32).to_le_bytes());
+    out.extend(&clear[..at]);
+    out.extend(block);
+    out.extend(&clear[at..]);
+    out.extend(&data[6 + n..]);
+    out
+}
+
+/// T4 of brief S1-168, D9 (measures `s1168_mm`, `s1168_mmy`): the blocks `wv` and `bo` of
+/// `docs/tasks/S1-168/method/s1168_p2_gen.py` in an embedded Type 1 program. `/WeightVector`, under
+/// `/Type1` and `/MMType1`, reads as the same font without a program; under the stop variant of the
+/// gs reading, flags 32 and 34 take the substitute of an unknown name with flags 32, and another
+/// value keeps a refusal. `/Blend` alone under `/MMType1` opens the program. Catches `/Blend` taken
+/// as the trigger, the `/Type1` program still drawn, the stop variant drawing the font's own twin
+/// or an unmeasured flags value, and an MMType1 `/Blend` program still refused.
+#[test]
+fn weight_vector_programs_open_the_substitute_of_the_twin() {
+    let wv = t1_with(b"/WeightVector [0.5 0.5] def\n");
+    let bo = t1_with(b"/Blend 3 dict dup begin /Private 1 dict def end readonly def\n");
+    let spec = |sub: &str, base: &str, flags: u32, data: Option<&Vec<u8>>| {
+        FontSpec::simple(
+            &format!("/Subtype /{sub} /BaseFont /{base}"),
+            flags,
+            data.map(|d| Embed::new("FontFile", "", d.clone())),
+        )
+    };
+    let unknown = program_of(spec("Type1", "FooMM", 32, None)).unwrap();
+    let why = Some(ifpdf_font::WEIGHT_VECTOR);
+    for sub in ["Type1", "MMType1"] {
+        let twin = program_of(spec(sub, "Times-Bold", 34, None)).unwrap();
+        assert_ne!(twin.substitute, unknown.substitute);
+        let p = program_of(spec(sub, "Times-Bold", 34, Some(&wv))).unwrap();
+        assert_eq!(
+            (p.format, p.substitute, p.how, p.unread),
+            (twin.format, twin.substitute, twin.how, why),
+            "{sub}"
+        );
+        let stop = program_of_stop(spec(sub, "Times-Bold", 34, Some(&wv))).unwrap();
+        assert_eq!(
+            (stop.format, stop.substitute, stop.how, stop.unread),
+            (unknown.format, unknown.substitute, unknown.how, why),
+            "{sub}"
+        );
+        match program_of_stop(spec(sub, "Times-Bold", 4, Some(&wv))) {
+            Err(Refusal::Later(text)) => assert!(text.contains("/Flags 4:"), "{text}"),
+            other => panic!("{sub}: {other:?}"),
+        }
+    }
+    let p = program_of(spec("MMType1", "FooMM", 32, Some(&bo))).unwrap();
+    assert_eq!((p.format, p.masters, p.unread), (Format::Type1, true, None));
+}
+
+/// Diff review P2 of S1-168, remark 1 (D9 under the stop variant, measure `s1168_mmy`): two
+/// `/WeightVector` programs (`/Times-Bold`, flags 34) drawn in turn with a cache for one face
+/// reopen, after each eviction, the substitute of an unknown name with flags 32, as on their first
+/// read. Catches a reopen that takes the font's own twin.
+#[test]
+fn weight_vector_programs_reopen_the_unknown_substitute() {
+    let wv = t1_with(b"/WeightVector [0.5 0.5] def\n");
+    let spec = |base: &str, flags: u32, data: Option<&Vec<u8>>| {
+        FontSpec::simple(
+            &format!("/Subtype /Type1 /BaseFont /{base}"),
+            flags,
+            data.map(|d| Embed::new("FontFile", "", d.clone())),
+        )
+    };
+    let lib = Library::new(&Limits::default().freetype).unwrap();
+    let m = [24 << 16, 0, 0, 24 << 16];
+    let glyph = |doc: &ifpdf_model::Document| {
+        let mut fonts = Fonts::new(doc, &lib, &Limits::default()).unwrap();
+        fonts.glyph_at(&first_font(doc), 0x41, m, 300)
+    };
+    let unknown = glyph(&doc_stop(&spec("FooMM", 32, None)));
+    assert!(unknown.is_ok(), "{:?}", unknown.err());
+    let twin = glyph(&doc_stop(&spec("Times-Bold", 34, None)));
+    assert!(twin != unknown, "the twin draws another glyph");
+    let doc = doc_stop(&spec("Times-Bold", 34, Some(&wv)));
+    let fonts2 = [first_font(&doc), first_font(&doc)];
+    let cycle = |limits: &Limits| {
+        let mut fonts = Fonts::new(&doc, &lib, limits).unwrap();
+        for i in 0..6usize {
+            let g = fonts.glyph_at(&fonts2[i % 2], 0x41, m, 300);
+            assert!(g == unknown, "call {i}: not the glyph of the unknown name");
+        }
+        fonts.spent().programs
+    };
+    let once = cycle(&Limits::default());
+    let reopened = cycle(&Limits {
+        cache: 1,
+        ..Limits::default()
+    });
+    assert!(reopened > once, "{reopened} > {once}");
 }

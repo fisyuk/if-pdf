@@ -28,6 +28,10 @@ const CONTENT_STOP: [&str; 1] = [
     "ref_missing_contents",
 ];
 
+/// A `/Kids` item that refers to a missing object: with the switch the stop check refuses as gs
+/// stops (S1-157 D1 (d), coordinator ruling (4)); without it the item is dropped.
+const KIDS_STOP: [&str; 1] = ["kids_missing_ref"];
+
 /// The default gs mode: the default kinds (S1-95, R1).
 fn safe() -> Repair {
     Repair::only(Repair::gs().kinds().filter(|kind| kind.by_default()))
@@ -96,13 +100,20 @@ fn kinds_of(doc: &Document) -> Vec<&'static str> {
 /// Oracle (a): open with the set, write `Auto` without cleaning. The result is bytes or an error
 /// code and the repair codes of the document after the write (opening failed — empty).
 fn oracle(data: &[u8], repair: Repair) -> (Result<Vec<u8>, &'static str>, Vec<&'static str>) {
-    let doc = match Document::open_with(Bytes::from(data.to_vec()), &Limits::default(), repair) {
+    let mut doc = match Document::open_with(Bytes::from(data.to_vec()), &Limits::default(), repair)
+    {
         Ok(doc) => doc,
+        Err(e) => return (Err(e.kind.code()), Vec::new()),
+    };
+    // The command line drops the skipped `/Kids` items before it writes (S1-157 D1 (d)) and,
+    // when it dropped one, writes without the unreachable (path (A)).
+    let dropped = match doc.drop_null_kids() {
+        Ok(edited) => !edited.warnings.is_empty(),
         Err(e) => return (Err(e.kind.code()), Vec::new()),
     };
     let saved = doc.save(&SaveOptions {
         layout: Layout::Auto,
-        strip_unreachable: false,
+        strip_unreachable: dropped,
         ..SaveOptions::default()
     });
     let codes = kinds_of(&doc);
@@ -167,12 +178,15 @@ fn pdfwrite_against_api() {
                 continue;
             }
             let (expected, codes) = oracle(&data, *repair);
-            let stops = keys.contains(&"-dPDFSTOPONERROR") && CONTENT_STOP.contains(&name);
+            let switch = keys.contains(&"-dPDFSTOPONERROR");
+            let kids_stop = switch && KIDS_STOP.contains(&name);
+            let stops = switch && CONTENT_STOP.contains(&name) || kids_stop;
             match expected {
                 Ok(_) if stops => {
                     if ran.code != 1
                         || file.is_some()
                         || !ran.err.contains("Error: pdf.malformed: ")
+                        || kids_stop && !ran.err.contains("; gs stops on it under -dPDFSTOPONERROR")
                     {
                         fail(format!(
                             "expected the check's pdf.malformed: {} {}",

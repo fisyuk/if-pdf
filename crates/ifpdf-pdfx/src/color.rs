@@ -226,8 +226,8 @@ fn family(space: &ColorSpace) -> &'static str {
 /// content, its Indexed and Pattern bases included (alternates: `pdfx.color.alt_space`): an
 /// `error`. An `rg` or `RG` operator is a `warning` on its own: the normative clause covers
 /// print elements, and the ban on the operators is only in the informative Annex A (15930-1,
-/// 15930-4), so a colour set and never painted is graded as `ri` is (T36; DECISIONS
-/// 2026-12-06). A painted one is also a DeviceRGB use above, an `error` (under a `/DefaultRGB`,
+/// 15930-4), so a colour set and never painted is graded as `ri` is (T36).
+/// A painted one is also a DeviceRGB use above, an `error` (under a `/DefaultRGB`,
 /// a `pdfx.color.default_forbidden` one).
 fn device_space_x1a(content: &Content, out: &mut Collector) {
     let mut uses: BTreeMap<(u32, &str), ()> = BTreeMap::new();
@@ -856,6 +856,7 @@ pub(crate) fn separation_consistent(facts: &Facts<'_>, out: &mut Collector) {
             name,
             alternate,
             tint,
+            ..
         } = space
         else {
             continue;

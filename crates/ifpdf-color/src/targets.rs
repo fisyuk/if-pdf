@@ -334,8 +334,8 @@ impl BufferConvert {
 
 /// Whether the page group colour space turns the compositor on by itself (S1-50 C9;
 /// ISO 32000-2 §11.4.7: the page is a transparency group; Table 145, `CS`: the page group is
-/// in effect isolated and its colour space "shall therefore be honoured"; DECISIONS
-/// 2026-12-03). `space` is the page group colour space ([`ifpdf_content::Outcome::page_cs`]),
+/// in effect isolated and its colour space "shall therefore be honoured").
+/// `space` is the page group colour space ([`ifpdf_content::Outcome::page_cs`]),
 /// `options` the colour options of the output it is compared with. It composes when it is not
 /// the output: DeviceGray, DeviceRGB, an ICCBased Gray, RGB or CMYK space whose group space
 /// ([`crate::Converter::group_space`]) is not the output, DeviceCMYK only with `/DefaultCMYK`

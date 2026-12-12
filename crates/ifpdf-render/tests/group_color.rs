@@ -272,8 +272,9 @@ fn media(pdf: &[u8]) -> (u32, u32) {
 }
 
 fn jobs(cases: &[Case]) -> Vec<Job<'_>> {
+    let gs_cases = || cases.iter();
     let mut jobs = Vec::new();
-    for case in cases {
+    for case in gs_cases() {
         let (w, h) = media(&case.pdf);
         for dpi in DPIS {
             // The PSO recipe — up to 300 dpi: at 600 dpi the gs reference by the keys of the
@@ -297,7 +298,7 @@ fn jobs(cases: &[Case]) -> Vec<Job<'_>> {
     }
     // `psdcmyk16` — 72 dpi, rows after all `tiffsep` rows (the former rows of the file stay in
     // their places).
-    for case in cases {
+    for case in gs_cases() {
         jobs.push(Job {
             case,
             dpi: 72,
@@ -370,6 +371,25 @@ fn ours_spent(
 /// by row, [`common::KindRow`]): the file holds the gs hash; own ≠ it, the kind count > 0, the
 /// render with the kind in the set = it.
 const KIND_ROWS: &[KindRow] = &[
+    // S1-148 D8: DeviceN `[/All]` in a `/CS /DeviceGray` form as Separation `/All` there: the
+    // render by the standard differs from the gs hash on its three jobs, the render with the Ts1
+    // kind equals it (the buffer conversion of `ifpdf-color` `convert.rs`, one event at `Do`).
+    KindRow {
+        case: "А-DnAll-fGray",
+        device: "psdcmyk16",
+        dpi: 0,
+        kind: ColorKind::Gray,
+        also: &[],
+        why: GRAY_BUFFER,
+    },
+    KindRow {
+        case: "А-DnAll-fGray",
+        device: "tiffsep",
+        dpi: 0,
+        kind: ColorKind::Gray,
+        also: &[],
+        why: GRAY_BUFFER,
+    },
     KindRow {
         case: "А-AllM-fGray",
         device: "psdcmyk16",
@@ -1904,11 +1924,8 @@ fn all_group() -> Vec<Case> {
     let mut cases = Vec::new();
     for ctx in CONTEXTS {
         cases.push(case(format!("А-AllM-{ctx}"), obj_page(&all_m, ctx, false)));
-        cases.push(
-            case(format!("А-DnAll-{ctx}"), obj_page(&dn_all, ctx, false))
-                .expect(Expect::NotReady("Ilya"))
-                .complaint(),
-        );
+        // Drawn since S1-138 (D3; measure `s1138_spaces` `dn_all1`): gs still warns.
+        cases.push(case(format!("А-DnAll-{ctx}"), obj_page(&dn_all, ctx, false)).complaint());
     }
     for ctx in ["fRGB", "pgRGB"] {
         let mut doc = Doc::new();

@@ -4,8 +4,10 @@
 //! `/ArtBox`, `/Rotate`, `/UserUnit` and a box item, and as no `/MediaBox` under `/MediaBox`,
 //! where an integer also reads as no `/MediaBox` (S1-122, S1-125). So the member referred to only
 //! from those page tree entries is written as the integer N, with a note; a reference from
-//! anywhere else keeps the refusal of the read.
-use std::collections::BTreeMap;
+//! anywhere else keeps the refusal of the read. Under `/MediaBox` and `/CropBox` gs reads such a
+//! member so also at the end of a reference chain (S1-157 D3, `s1157_now`: `cos_mb`, `cos_crop`,
+//! `rp_os1`, `rp_os2`): the objects on that chain are the key's own reach.
+use std::collections::{BTreeMap, BTreeSet};
 
 use ifpdf_model::{Body, Document, ObjId, Object, Put};
 
@@ -27,9 +29,17 @@ const KEYS: [&[u8]; 7] = [
 /// The box keys whose array items may be a candidate.
 const BOXES: [&[u8]; 5] = [b"MediaBox", b"CropBox", b"BleedBox", b"TrimBox", b"ArtBox"];
 
+/// The keys whose reference chain may end at a candidate (S1-157 D3).
+const CHAINED: [&[u8]; 2] = [b"MediaBox", b"CropBox"];
+
+/// The objects on walked reference chains from [`CHAINED`] keys, each with the candidate member
+/// and its reference at the chain's end, `None` for another end ([`chain_end`]).
+type Ends = BTreeMap<ObjId, Option<(ObjId, ObjId)>>;
+
 /// Write each candidate member as the integer it refers to (D4): the members named by a direct
-/// reference at [`KEYS`] or a box item of a page tree object of the open view, whatever the
-/// selection. When there is one, one scan of every object of the document and its trailer: a
+/// reference at [`KEYS`] or a box item of a page tree object of the open view, or at the end of a
+/// reference chain from [`CHAINED`] (S1-157 D3), whatever the selection. When there is one, one
+/// scan of every object of the document and its trailer but the objects on those chains: a
 /// reference to a candidate elsewhere keeps the refusal of the read. Without a candidate nothing is
 /// scanned. The notes go to the report once per run.
 pub(super) fn integers(
@@ -39,6 +49,8 @@ pub(super) fn integers(
 ) -> Result<(), CliError> {
     let tree = doc.page_tree_objects();
     let mut candidates: BTreeMap<ObjId, ObjId> = BTreeMap::new();
+    // The objects on chains from a `CHAINED` key: those that end at a candidate are its reach.
+    let mut links = Ends::new();
     let mut dicts = Vec::with_capacity(tree.len());
     for &id in &tree {
         let Ok(Some(parsed)) = doc.get(id) else {
@@ -62,6 +74,12 @@ pub(super) fn integers(
                     candidates.insert(*member, to);
                 }
             }
+            if let Object::Ref(start) = value
+                && CHAINED.contains(&key.as_bytes())
+                && let Some((member, to)) = chain_end(doc, *start, &mut links)
+            {
+                candidates.insert(member, to);
+            }
         }
         dicts.push(id);
     }
@@ -78,7 +96,7 @@ pub(super) fn integers(
             continue;
         };
         let id = ObjId::new(number, generation);
-        if candidates.contains_key(&id) {
+        if candidates.contains_key(&id) || links.get(&id).is_some_and(Option::is_some) {
             continue;
         }
         // An object that does not read is judged by the write, as before.
@@ -139,6 +157,43 @@ pub(super) fn integers(
         }
     }
     Ok(())
+}
+
+/// The member of an object stream whose value is a single reference, and that reference, at the end
+/// of the reference chain from `start` (S1-157 D3). `None` for no chain, a loop, an object that
+/// does not read or another end. `ends` keeps the answer for every object on a walked chain: each
+/// object is walked once per run.
+fn chain_end(doc: &Document, start: ObjId, ends: &mut Ends) -> Option<(ObjId, ObjId)> {
+    let store = doc.store();
+    if store.single_reference(start).is_some() {
+        return None;
+    }
+    let mut path = Vec::new();
+    let mut seen = BTreeSet::new();
+    let mut at = start;
+    let found = loop {
+        if let Some(known) = ends.get(&at) {
+            break *known;
+        }
+        if let Some(to) = store.single_reference(at) {
+            break Some((at, to));
+        }
+        if !seen.insert(at) {
+            break None;
+        }
+        let Ok(Some(parsed)) = doc.get(at) else {
+            break None;
+        };
+        let Body::Object(Object::Ref(next)) = &parsed.body else {
+            break None;
+        };
+        path.push(at);
+        at = *next;
+    };
+    for link in path {
+        ends.insert(link, found);
+    }
+    found
 }
 
 /// The first candidate a reference anywhere in `object` names, depth first, without recursion.

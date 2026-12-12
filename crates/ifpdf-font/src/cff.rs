@@ -228,6 +228,8 @@ const FONT_NAME_SID: u16 = 2;
 #[cfg(test)]
 const FAMILY_NAME_SID: u16 = 3;
 const FONT_MATRIX: u16 = 1207;
+/// The Top DICT operator (12, 24) MultipleMaster.
+pub(crate) const MULTIPLE_MASTER: u16 = 1224;
 const PAINT_TYPE: u16 = 1205;
 const ROS: u16 = 1230;
 const FD_ARRAY: u16 = 1236;
@@ -302,19 +304,23 @@ fn copy(out: &mut Vec<u8>, data: &[u8], range: (usize, usize)) -> Result<(), Fau
 }
 
 /// The dictionary anew: the shifted offsets are 5 bytes plus `delta`; `FDArray` — `fd_array`; the
-/// FontMatrix is removed if `drop_matrix`.
+/// FontMatrix and the operator (12, 24) MultipleMaster are removed if `top` (the Top DICT).
+///
+/// gs 10.08 draws a CFF whose Top DICT holds (12, 24) as the same program without it, under
+/// `/Type1` and `/MMType1` (brief S1-168, D9, measure `s1168_cff`; S1-34 step 0.3), and FreeType
+/// does not open it with the operator (S1-168 P2 step 1, `mm-cff-masters`).
 fn rewrite(
     data: &[u8],
     entries: &[Entry],
     delta: isize,
     fd_array: isize,
-    drop_matrix: bool,
+    top: bool,
 ) -> Result<Vec<u8>, Fault> {
     let moved = |v: usize| int5(v as isize + delta);
     let mut out = Vec::new();
     for e in entries {
         match e.op {
-            FONT_MATRIX if drop_matrix => continue,
+            FONT_MATRIX | MULTIPLE_MASTER if top => continue,
             FD_ARRAY => out.extend_from_slice(&int5(fd_array)?),
             PRIVATE => {
                 let (_, offset) = private(e)?;
@@ -554,7 +560,8 @@ fn cid_matrices(
     })
 }
 
-/// A bare CFF with an identity FontMatrix in the Top DICT; the bounds are checked.
+/// A bare CFF with an identity FontMatrix in the Top DICT and without the operator (12, 24); the
+/// bounds are checked.
 pub(crate) fn normalize(data: &[u8]) -> Result<Normalized, Fault> {
     let p = parse(data)?;
     let entries = &p.entries;
@@ -793,6 +800,49 @@ mod widths_tests {
 
     fn diag(k: f64) -> Entry {
         entry(FONT_MATRIX, &[k, 0.0, 0.0, k, 0.0, 0.0])
+    }
+
+    /// A bare CFF: `.notdef` and a glyph `100 100 rmoveto endchar`, a Top DICT with CharStrings and
+    /// Private; with `masters` the Top DICT starts with `2 1 0 0` and the operator (12, 24), as the
+    /// S1-34 program (`ifpdf-render/tests/public_gaps.rs`, `cff_font`).
+    fn bare(masters: bool) -> Vec<u8> {
+        let name = build_index(&[b"Bare".to_vec()]);
+        let empty = build_index(&[]);
+        let chars = build_index(&[vec![14], vec![239, 239, 21, 14]]);
+        let private = [139u8, 20];
+        let top = |cs: usize, pr: usize| {
+            let mut t = Vec::new();
+            if masters {
+                t.extend_from_slice(&[141, 140, 139, 139, 12, 24]);
+            }
+            t.extend(int5(cs as isize).unwrap());
+            t.push(17);
+            t.extend(int5(private.len() as isize).unwrap());
+            t.extend(int5(pr as isize).unwrap());
+            t.push(18);
+            t
+        };
+        let at_chars = 4 + name.len() + build_index(&[top(0, 0)]).len() + 2 * empty.len();
+        let at_private = at_chars + chars.len();
+        let mut out = vec![1, 0, 4, 4];
+        out.extend(name);
+        out.extend(build_index(&[top(at_chars, at_private)]));
+        out.extend(&empty);
+        out.extend(&empty);
+        out.extend(chars);
+        out.extend_from_slice(&private);
+        out
+    }
+
+    /// Brief S1-168, D9, measure `s1168_cff`: gs draws a CFF whose Top DICT holds the operator
+    /// (12, 24) as the same program without it, so the program normalizes to the one without it,
+    /// byte for byte.
+    #[test]
+    fn multiple_master_operator_dropped() {
+        let with = normalize(&bare(true)).unwrap();
+        let without = normalize(&bare(false)).unwrap();
+        assert_eq!(with.bytes, without.bytes);
+        assert_eq!(with.matrix, without.matrix);
     }
 
     /// `research/25` §25.2: M = f32(FD × top); the defaults — [0.001 …] and the identity; absent in

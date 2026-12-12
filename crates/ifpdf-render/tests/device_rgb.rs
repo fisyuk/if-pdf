@@ -1005,6 +1005,22 @@ fn options_errors() {
     let mut o = options(Col::Rgb, None);
     o.bits = Bits::Sixteen;
     cases.push(("16 bits with Rgb", o));
+    // S1-154 P1 D3: 16 bits with Gray only under `screen`; `screen` only with 16 bits, not Rgb.
+    let mut o = options(Col::Gray, None);
+    o.bits = Bits::Sixteen;
+    cases.push(("16 bits with Gray", o));
+    let mut o = options(Col::Gray, None);
+    o.screen = true;
+    cases.push(("screen with 8 bits", o));
+    let mut o = options(Col::Rgb, None);
+    o.bits = Bits::Sixteen;
+    o.screen = true;
+    cases.push(("screen with Rgb", o));
+    // S1-166 P1 D1: the composite contone samples only with 8 bits.
+    let mut o = Options::new(72);
+    o.bits = Bits::Sixteen;
+    o.contone_samples = true;
+    cases.push(("contone_samples with 16 bits", o));
     let mut o = Options::new(72);
     o.process = Process::Rgb;
     cases.push(("Rgb with CMYK output", o));
@@ -1021,6 +1037,238 @@ fn options_errors() {
     o.process = Process::Cmyk;
     let code = render(&bytes, &o).err().map(|e| e.code());
     assert_eq!(code, Some("pdf.unsupported"));
+}
+
+/// The sample at (1, 1) of the plane `name` (8-bit samples as they are).
+fn sample11(plates: &Plates, name: &[u8]) -> u16 {
+    let at = plates.width as usize + 1;
+    let plane = plates
+        .planes
+        .iter()
+        .find(|p| p.name.as_bytes() == name)
+        .unwrap_or_else(|| panic!("no plane {}", String::from_utf8_lossy(name)));
+    match &plane.samples {
+        Samples::U8(v) => u16::from(v[at]),
+        Samples::U16(v) => v[at],
+    }
+}
+
+/// An inline image over a `w` × `h` pt page at 72 dpi, one sample per pixel: `head` the image
+/// keys, `data` the samples in hex.
+fn inline_image(w: u32, h: u32, head: &str, data: &str) -> Pdf {
+    let mut pdf = Pdf::new(
+        &format!("0 0 {w} {h}"),
+        &format!("q {w} 0 0 {h} 0 0 cm BI /W {w} /H {h} {head} /F /AHx ID {data}> EI Q"),
+    );
+    pdf.resources = String::new();
+    pdf
+}
+
+/// The planes of a render, each as 8-bit samples.
+fn planes8(pdf: &Pdf, o: &Options) -> Vec<Vec<u8>> {
+    let plates = render(&pdf.bytes(), o).unwrap_or_else(|e| panic!("render: {e}"));
+    plates
+        .planes
+        .iter()
+        .map(|plane| match &plane.samples {
+            Samples::U8(v) => v.clone(),
+            Samples::U16(v) => v.iter().map(|x| (x >> 8) as u8).collect(),
+        })
+        .collect()
+}
+
+/// U1 (brief S1-166 P1, D1–D3): the image samples of a composite contone device, render API at
+/// 72 dpi, one sample per pixel. (a) Rule A: under `contone_samples` a DeviceGray 16-bit image
+/// of every value equals the 8-bit image of round(v/257) (`s1166_w16`); without it the
+/// plates keep `frac`: a DeviceCMYK 16-bit K 0x8000 gives K 127 (`research/24` V10), where
+/// round(v/257) is 128. (b) Rule B: under `contone_samples` a DeviceRGB 8-bit image, samples
+/// 128, `/Decode [0.1 0.9 …]` equals the plain image of ⌊f·255⌋ = 127 (f by `research/24`
+/// §3.3, `s1166_sweep_gen.py` `number`), while the DeviceGray image with the same sample and
+/// `/Decode` equals the fill of f. Catches `frac` kept under `contone_samples` (263 values),
+/// rule A leaking to the plates, the floor missing on RGB and the floor applied to Gray on the
+/// contone devices. (c), (d) D5 of S1-166 P2 (`research/36` §4.1): a 16-bit image through an ICC
+/// transform enters it with its 16-bit sample and the device byte is round(u′/257) of the
+/// output. (c) `Rgb`: a 2 × 1 DeviceGray image of 1664 and 1665 (one `frac`, 832; `s1166_w16`
+/// `w_g16`) gives 6 and 7 on each plane; (d) `Gray`: a 2 × 1 DeviceCMYK image of a `w_c16`
+/// sample and the sample of the same `frac` per component gives 40 and 39, with black point
+/// compensation as the CLI renders `pnggray`. The bytes are gs's
+/// (`docs/tasks/S1-166/method/s1166_p2u_summary.tsv`, `u4c` on `png16m`, `u4d1` on `pnggray`,
+/// engine equal). Catches the `frac` input kept (one byte for both).
+#[test]
+fn composite_samples() {
+    let contone = |mut o: Options| {
+        o.contone_samples = true;
+        o
+    };
+    // (a) Every 16-bit value once, and its twin of round(v/257) computed as ⌊v/257 + ½⌋.
+    let hex16: String = (0..=u16::MAX).map(|v| format!("{v:04x}")).collect();
+    let hex8: String = (0..=u16::MAX)
+        .map(|v| format!("{:02x}", (f64::from(v) / 257.0 + 0.5).floor() as u8))
+        .collect();
+    let gray = contone(options(Col::Gray, None));
+    let wide = planes8(&inline_image(256, 256, "/CS /G /BPC 16", &hex16), &gray);
+    let twin = planes8(&inline_image(256, 256, "/CS /G /BPC 8", &hex8), &gray);
+    let differ = wide[0].iter().zip(&twin[0]).filter(|(a, b)| a != b).count();
+    assert_eq!(
+        differ, 0,
+        "(a) Gray: pixels off the 8-bit image of round(v/257)"
+    );
+    let k = planes8(
+        &inline_image(1, 1, "/CS /CMYK /BPC 16", "0000000000008000"),
+        &Options::new(72),
+    );
+    assert_eq!(k[3], [127], "(a) Cmyk plates: frac of K 0x8000");
+    // (b) RGB with `/Decode`: the plain image of ⌊f·255⌋; Gray with it: the fill of f.
+    let f = 0.501_568_6_f32;
+    let rgb = contone(options(Col::Rgb, None));
+    let decoded = inline_image(
+        1,
+        1,
+        "/CS /RGB /BPC 8 /D [0.1 0.9 0.1 0.9 0.1 0.9]",
+        "808080",
+    );
+    let plain = inline_image(1, 1, "/CS /RGB /BPC 8", "7f7f7f");
+    assert_eq!(planes8(&decoded, &rgb), planes8(&plain, &rgb), "(b) Rgb");
+    let decoded = inline_image(1, 1, "/CS /G /BPC 8 /D [0.1 0.9]", "80");
+    let fill = page(1, "", &format!("{f:.9} g 0 0 1 1 re f"));
+    assert_eq!(planes8(&decoded, &gray), planes8(&fill, &gray), "(b) Gray");
+    // (c), (d): two 16-bit samples of one `frac`, two device bytes.
+    let hex = |samples: &[u16]| {
+        samples
+            .iter()
+            .map(|v| format!("{v:04x}"))
+            .collect::<String>()
+    };
+    let pair = inline_image(2, 1, "/CS /G /BPC 16", &hex(&[1664, 1665]));
+    assert_eq!(planes8(&pair, &rgb), vec![vec![6, 7]; 3], "(c) Rgb");
+    let pair = inline_image(
+        2,
+        1,
+        "/CS /CMYK /BPC 16",
+        &hex(&[17460, 61285, 39101, 48075, 17461, 61284, 39102, 48076]),
+    );
+    // The CLI's black point compensation on `pnggray`, with which `s1166_p2u` measured the
+    // bytes (without it the engine draws 52 for both).
+    let mut bpc = gray.clone();
+    bpc.bpc = true;
+    assert_eq!(planes8(&pair, &bpc), [[40, 39]], "(d) Gray");
+}
+
+/// U1 (brief S1-154 P1, D1, D3): the value each paint gives the screen input on `Gray` and on the
+/// `Cmyk` plates (the Black plate), 4 × 4 pt at 72 dpi, the sample at (1, 1). The level of a fill
+/// at frac 16382 is the frac itself (`research/35` §1.5 step 1: n = ⌊w/2⌋ − ⌊w/8192⌋), which
+/// the raw cv misses there; on the plates the screen sample is `quant::screen_w` of the plate cv
+/// of the render without `screen`. An 8-bit image keeps its 8-bit sample; a constant shading, a
+/// 4-bit image, a coloured tiling cell and a stencil mask of the same value take the fill's level
+/// (the mask: diff review P1, 1); a 16-bit image the level of its own cv. Catches `ScreenValue::Solid => cv` (the `k6` hole), a direct-plate
+/// writer that stores the cv unmapped or `257·e(cv)`, an 8-bit image taken as a solid paint and a
+/// solid image taken from its 8-bit reduction.
+#[test]
+fn screen_input_values() {
+    let n = |w: u16| w / 2 - w / 8192;
+    let w0 = (0..=u16::MAX).find(|&w| n(w) == 16382).expect("w0");
+    let c = (f64::from(w0) + 0.5) / 65535.0;
+    let screen = |mut o: Options| {
+        o.bits = Bits::Sixteen;
+        o.screen = true;
+        o
+    };
+    let sample = |pdf: &Pdf, o: &Options, name: &[u8]| {
+        let plates = render(&pdf.bytes(), o).unwrap_or_else(|e| panic!("render: {e}"));
+        sample11(&plates, name)
+    };
+    let cmyk16 = {
+        let mut o = Options::new(72);
+        o.bits = Bits::Sixteen;
+        o
+    };
+    let cmyk = screen(Options::new(72));
+    // (a) A fill at frac 16382.
+    let gray = sample(
+        &page(4, "", &format!("{c:.9} g 0 0 4 4 re f")),
+        &screen(options(Col::Gray, None)),
+        b"Gray",
+    );
+    assert_eq!(n(gray), 16382, "(a) Gray: {gray}");
+    let fill = page(4, "", &format!("0 0 0 {c:.9} k 0 0 4 4 re f"));
+    let s = sample(&fill, &cmyk, b"Black");
+    let p = sample(&fill, &cmyk16, b"Black");
+    assert_eq!(n(s), 16382, "(a) Cmyk: {s}");
+    assert_eq!(s, ifpdf_color::quant::screen_w(p), "(a) Cmyk: plate {p}");
+    // (b) An 8-bit DeviceGray image keeps its 8-bit sample; with `/Decode` (S1-166 P1, rule B)
+    // that of the plain image of ⌊f·255⌋ = 127 (f = 0.5 by `research/24` §3.3). On the plates of
+    // a page without spot plates it is on gs's 8-bit screen path: the code of its byte (S1-166
+    // P2, D2).
+    let image8 = page(
+        4,
+        "",
+        "q 4 0 0 4 0 0 cm BI /W 1 /H 1 /CS /G /BPC 8 /D [0 0.5] /F /AHx ID ff> EI Q",
+    );
+    let plain8 = page(
+        4,
+        "",
+        "q 4 0 0 4 0 0 cm BI /W 1 /H 1 /CS /G /BPC 8 /F /AHx ID 7f> EI Q",
+    );
+    let s8 = sample(&plain8, &Options::new(72), b"Black");
+    let code = ifpdf_plates::Screen::byte_code(u8::try_from(s8).expect("8-bit sample"));
+    assert_eq!(sample(&image8, &cmyk, b"Black"), code, "(b)");
+    // (c), (e), (f), (g): the paints of the fill's value take its level.
+    let shading = page(
+        4,
+        &format!(
+            "/Shading << /Sh0 << /ShadingType 2 /ColorSpace /DeviceCMYK /Coords [0 0 4 0] \
+             /Function << /FunctionType 2 /Domain [0 1] /C0 [0 0 0 {c:.9}] /C1 [0 0 0 {c:.9}] \
+             /N 1 >> /Extend [true true] >> >>"
+        ),
+        "/Sh0 sh",
+    );
+    let image4 = page(
+        4,
+        "",
+        &format!(
+            "q 4 0 0 4 0 0 cm BI /W 1 /H 1 /CS /CMYK /BPC 4 /D [0 1 0 1 0 1 {c:.9} 1] \
+             /F /AHx ID 0000> EI Q"
+        ),
+    );
+    let mut tiling = page(
+        4,
+        "/Pattern << /P0 5 0 R >>",
+        "/Pattern cs /P0 scn 0 0 4 4 re f",
+    );
+    tiling.objects = vec![stream(
+        "/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 4 4] /XStep 4 \
+         /YStep 4 /Resources << >>",
+        format!("0 0 0 {c:.9} k 0 0 4 4 re f").as_bytes(),
+    )];
+    // (g) A stencil mask in the fill colour (diff review P1, 1).
+    let stencil = page(
+        4,
+        "",
+        &format!("0 0 0 {c:.9} k q 4 0 0 4 0 0 cm BI /W 1 /H 1 /IM true /F /AHx ID 00> EI Q"),
+    );
+    for (what, pdf) in [
+        ("(c)", &shading),
+        ("(e)", &image4),
+        ("(f)", &tiling),
+        ("(g)", &stencil),
+    ] {
+        assert_eq!(sample(pdf, &cmyk, b"Black"), s, "{what}");
+    }
+    // (d) A 16-bit DeviceCMYK image: the level of its own plate cv.
+    let image16 = page(
+        4,
+        "",
+        &format!(
+            "q 4 0 0 4 0 0 cm BI /W 1 /H 1 /CS /CMYK /BPC 16 /F /AHx ID 000000000000{w0:04x}> \
+             EI Q"
+        ),
+    );
+    let p16 = sample(&image16, &cmyk16, b"Black");
+    assert_eq!(
+        sample(&image16, &cmyk, b"Black"),
+        ifpdf_color::quant::screen_w(p16),
+        "(d): plate {p16}"
+    );
 }
 
 /// K5: 70 Separations on `Rgb` — no `spots` refusal; the colour goes through the alternates (each

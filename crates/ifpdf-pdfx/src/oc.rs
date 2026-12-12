@@ -21,12 +21,16 @@ struct Config {
     place: Place,
 }
 
-/// `/OCProperties`: its configurations in order (`/D`, then `/Configs`), the object numbers
-/// of `/OCGs` in order, and the reasons of unreadable parts.
+/// `/OCProperties`: its configurations in order (`/D`, then `/Configs`), the groups of `/OCGs` in
+/// order (the objects at the chain's end, ISO 32000-2 §7.3.10), and the reasons of unreadable
+/// parts.
 struct Props {
     configs: Vec<Config>,
     ocgs: Vec<ObjId>,
     broken: Vec<String>,
+    /// `/OCGs` items that cannot be read, a chain that loops included: only `pdfx.oc.order` reads
+    /// the items (S1-144 P1).
+    ocgs_broken: Vec<String>,
 }
 
 /// Where a value under a holder is: its own object, else the holder with the key path.
@@ -61,6 +65,7 @@ fn props(facts: &Facts<'_>) -> Result<Option<Props>, String> {
         configs: Vec::new(),
         ocgs: Vec::new(),
         broken: Vec::new(),
+        ocgs_broken: Vec::new(),
     };
     let config = |out: &mut Props, found: Got, path: String| match (&found, found.dict()) {
         (Got::Broken(reason), _) => out.broken.push(format!("{path}: {reason}")),
@@ -104,11 +109,20 @@ fn props(facts: &Facts<'_>) -> Result<Option<Props>, String> {
         (Got::Broken(reason), _) => out.broken.push(format!("/OCGs: {reason}")),
         (_, Some(Object::Array(items))) => {
             let mut seen = BTreeSet::new();
-            out.ocgs = items
-                .iter()
-                .filter_map(Object::as_ref_id)
-                .filter(|id| seen.insert(id.num))
-                .collect();
+            for (index, item) in items.iter().enumerate() {
+                if !matches!(item, Object::Ref(_)) {
+                    continue;
+                }
+                let found = got(facts.doc, Some(item));
+                if let Got::Broken(reason) = &found {
+                    out.ocgs_broken
+                        .push(format!("/OCGs item {index}: {reason}"));
+                } else if let Some(end) = found.id()
+                    && seen.insert(end)
+                {
+                    out.ocgs.push(end);
+                }
+            }
         }
         _ => {}
     }
@@ -189,12 +203,20 @@ pub(crate) fn name(facts: &Facts<'_>, out: &mut Collector) {
 
 /// `pdfx.oc.order`: an explicit `/Order` is empty or refers to every OCG of
 /// `/OCProperties /OCGs` (§6.24). References count at any depth, label strings are skipped,
-/// comparison is by object number.
+/// comparison by the object at the chain's end (ISO 32000-2 §7.3.10; S1-144 P1). An item of either
+/// list that cannot be read, a chain that loops included, lists the rule as unchecked: an `/OCGs`
+/// item for every configuration, an `/Order` item for its own; there is then no finding.
 pub(crate) fn order(facts: &Facts<'_>, out: &mut Collector) {
     let Some(props) = read(facts, out, ORDER) else {
         return;
     };
-    for config in &props.configs {
+    if !props.ocgs_broken.is_empty() {
+        for reason in &props.ocgs_broken {
+            out.unchecked(ORDER, reason.clone(), Cause::File);
+        }
+        return;
+    }
+    'configs: for config in &props.configs {
         let found = got(facts.doc, config.dict.get(b"Order"));
         match (&found, found.object()) {
             (Got::Missing, _) => continue,
@@ -205,17 +227,29 @@ pub(crate) fn order(facts: &Facts<'_>, out: &mut Collector) {
             (_, Some(Object::Array(items))) if items.is_empty() => continue,
             _ => {}
         }
+        // The objects at the items' chain ends, and the arrays entered, by that end.
         let mut refs = BTreeSet::new();
         let mut arrays = BTreeSet::new();
+        let mut items_seen = BTreeSet::new();
         let mut work: Vec<Object> = found.object().cloned().into_iter().collect();
         while let Some(object) = work.pop() {
             match object {
                 Object::Array(items) => work.extend(items),
                 Object::Ref(id) => {
-                    refs.insert(id.num);
-                    if arrays.insert(id.num)
-                        && let Got::Indirect(value) = got(facts.doc, Some(&Object::Ref(id)))
-                        && let Some(Object::Array(items)) = value.object()
+                    if !items_seen.insert(id) {
+                        continue;
+                    }
+                    let item = got(facts.doc, Some(&Object::Ref(id)));
+                    if let Got::Broken(reason) = &item {
+                        out.unchecked(ORDER, format!("/Order item: {reason}"), Cause::File);
+                        continue 'configs;
+                    }
+                    let Some(end) = item.id() else {
+                        continue;
+                    };
+                    refs.insert(end);
+                    if arrays.insert(end)
+                        && let Some(Object::Array(items)) = item.object()
                     {
                         work.extend(items.iter().cloned());
                     }
@@ -227,7 +261,7 @@ pub(crate) fn order(facts: &Facts<'_>, out: &mut Collector) {
             .ocgs
             .iter()
             .copied()
-            .filter(|id| !refs.contains(&id.num))
+            .filter(|id| !refs.contains(id))
             .collect();
         if !missing.is_empty() {
             let shown: Vec<String> = missing

@@ -665,3 +665,51 @@ fn limits_of_the_document() {
     assert_eq!(run(&small, &[31]), Ok(1));
     assert_eq!(run(&Limits::default(), &[30, 31]), Ok(2));
 }
+
+/// S1-159 D8 (coordinator ruling 4 (1)): an edit of a page whose `/Contents` holds a part read
+/// from an external file keeps that part: the page still lists it, and the saved file holds its
+/// object byte for byte, the file's data not embedded (engine principle 1).
+#[test]
+fn edit_keeps_an_external_contents_part() {
+    let folder = std::env::temp_dir().join(format!(
+        "edit_keeps_an_external_contents_part-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&folder).unwrap();
+    let _cleanup = Cleanup(folder.clone());
+    std::fs::write(folder.join("d.bin"), b"0 0 1 rg 50 50 9 9 re f").unwrap();
+    let external = stream(b"/F (d.bin)", b"q Q");
+    let bytes = file(
+        &["/Contents [100 0 R 101 0 R]"],
+        &[(100, external.clone()), (101, plain(SOURCE))],
+    );
+    let mut doc = open(&bytes);
+    doc.set_external_files(ifpdf_model::ExternalFiles::InFolder(folder.clone()));
+    let mut rewrite = Rewrite::new();
+    rewrite.replace(
+        Scope::Page(1),
+        span(part(1, 101, 0), part(1, 101, 8)),
+        b"0 0 0 1 k".to_vec(),
+    );
+    apply(&mut doc, rewrite);
+    assert_eq!(changed(&doc), BTreeSet::from([101]));
+    let saved = doc.save(&SaveOptions::default()).unwrap();
+    let again = open(&saved.bytes);
+    assert_eq!(parts(&again, 1), [100, 101]);
+    assert!(text(&again, 101).starts_with("0 0 0 1 k"));
+    let body = [b"100 0 obj\n".as_slice(), &external].concat();
+    let holds = |hay: &[u8], needle: &[u8]| hay.windows(needle.len()).any(|w| w == needle);
+    assert!(holds(&bytes, &body) && holds(&saved.bytes, &body));
+    assert!(!holds(&saved.bytes, b"50 50 9 9 re"));
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+/// Removes a test's temporary folder when the test ends, also when an assertion fails first
+/// (a rollback run of the S1-159 tests fails them on purpose).
+struct Cleanup(std::path::PathBuf);
+
+impl Drop for Cleanup {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}

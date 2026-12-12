@@ -206,6 +206,14 @@ impl BitWriter {
         }
     }
 
+    /// Fills the byte begun with zeros: the next code starts at a byte boundary.
+    fn align(&mut self) {
+        if self.used > 0 {
+            self.out.push(self.acc << (8 - self.used));
+            (self.acc, self.used) = (0, 0);
+        }
+    }
+
     /// The bytes, the last one filled with zeros.
     fn finish(mut self) -> Vec<u8> {
         if self.used > 0 {
@@ -288,6 +296,18 @@ pub(crate) fn g3_strip(rows: &[u8], row_bytes: usize, w: u32) -> Vec<u8> {
     bits.finish()
 }
 
+/// A strip of Compression 2 (TIFF 6.0 section 10, Modified Huffman; S1-166 P1, D6): the
+/// Modified Huffman codes of each row of `row_bytes` bytes, `w` pixels wide, each row from a byte
+/// boundary, no EOL; zero fill to a byte after each row.
+pub(crate) fn mh_strip(rows: &[u8], row_bytes: usize, w: u32) -> Vec<u8> {
+    let mut bits = BitWriter::new();
+    for row in rows.chunks(row_bytes.max(1)) {
+        mh_row(&mut bits, row, w);
+        bits.align();
+    }
+    bits.finish()
+}
+
 /// One row of T.6 codes against the reference row `reference`.
 fn g4_row(bits: &mut BitWriter, row: &[u8], reference: &[u8], w: u32) {
     let mut a0: i64 = -1;
@@ -333,4 +353,19 @@ pub(crate) fn g4_strip(rows: &[u8], row_bytes: usize, w: u32) -> Vec<u8> {
     bits.code(EOL);
     bits.code(EOL);
     bits.finish()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::mh_strip;
+
+    /// U4 (a) of brief S1-166 P1: two rows of 10 pixels, all white, then 3 black and 7 white
+    /// (bit 0 = white), give the T.4 codes white 10 `00111`, then white 0 `00110101`, black 3
+    /// `10`, white 7 `1111`, each row padded to a byte (TIFF 6.0 section 10). Catches an EOL, a
+    /// missing byte alignment between rows and a wrong first colour.
+    #[test]
+    fn mh_rows_from_byte_boundaries() {
+        let rows = [0x00, 0x00, 0xE0, 0x00];
+        assert_eq!(mh_strip(&rows, 2, 10), [0x38, 0x35, 0xBC]);
+    }
 }

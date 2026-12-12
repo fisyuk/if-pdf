@@ -13,6 +13,44 @@ pub(crate) trait Reads {
     fn follow(&mut self, id: ObjId) -> Result<Chain, Error> {
         Ok(Chain::End(id))
     }
+
+    /// The number of components of the data colour space of an ICCBased profile stream (ICC.1:2022
+    /// §7.2.6, header bytes 16–19: `GRAY` 1, `RGB ` 3, `CMYK` 4) where the space is read as gs
+    /// reads it (brief S1-138, D6, "Where P is read"); `None` is unknown: the space is read by
+    /// `/N`. By default unknown.
+    fn profile_count(&mut self, _profile: &Value) -> Option<u8> {
+        None
+    }
+
+    /// The decoded length of an `/Indexed` lookup stream (brief S1-148, D7), within the run's
+    /// budget; `None` is unknown (a decode error, the budget spent). By default unknown.
+    fn table_len(&mut self, _lookup: &Value) -> Option<usize> {
+        None
+    }
+
+    /// Whether a space whose `/N` disagrees with its profile is read as the device space of `/N`,
+    /// as gs reads it under `-dPDFSTOPONERROR` (brief S1-138, D6). By default not.
+    fn device_by_n(&self) -> bool {
+        false
+    }
+
+    /// The number above `/Size` that the reference `raw` leads to past a reference chain, missing
+    /// by ISO 32000-2 Table 15 where gs reads the object (S1-133 D1; brief S1-148, D4). By
+    /// default none.
+    fn size_miss(&self, _raw: &Object) -> Option<ObjId> {
+        None
+    }
+}
+
+/// [`Reads`] as the resolver of the model's `Link` border builder
+/// ([`ifpdf_model::Annotation::link_view`], brief S1-156): the render reads through its run
+/// memory, so what a run spends and its limits stay as they are.
+pub(crate) struct Bridge<'r, 'm>(pub(crate) &'r mut (dyn Reads + 'm));
+
+impl ifpdf_model::Resolve for Bridge<'_, '_> {
+    fn resolve(&mut self, value: Value) -> Result<Option<Value>, Error> {
+        resolve(self.0, value)
+    }
 }
 
 /// The value after dereferencing a reference, past a reference chain to the object at its end

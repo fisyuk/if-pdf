@@ -13,7 +13,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{Error, hex, sha256};
 
-/// Version of the reference gs (DECISIONS, 'Reference build…').
+/// Version of the reference gs (the pinned Homebrew build of this machine).
 pub const GS_VERSION: &str = "10.08.0";
 /// Default path of gs.
 pub const DEFAULT_GS: &str = "/opt/homebrew/bin/gs";
@@ -24,7 +24,7 @@ pub const EXPECTED: &str = include_str!("../manifest.txt");
 /// Path of `manifest.txt` in the sources (for `gsref manifest --write`).
 pub const EXPECTED_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/manifest.txt");
 
-/// Libraries that are hashed: as in DECISIONS ('Reference build…').
+/// Libraries that are hashed: those pinned with gs in the reference build.
 pub const HASHED_LIBS: [&str; 7] = [
     "freetype",
     "little-cms2",
@@ -470,7 +470,7 @@ fn capture(program: &Path, args: &[impl AsRef<OsStr>], clean: bool) -> Result<St
 mod tests {
     use super::*;
 
-    /// The versions of `manifest.txt` equal the line of DECISIONS 2026-11-27 'The reference build
+    /// The versions of `manifest.txt` equal Ilya's decision on the reference build: 'The reference build
     /// of Ghostscript is Homebrew of this machine: `ghostscript` 10.08.0 … freetype 2.15.0,
     /// jpeg-turbo 3.2.1, libpng 1.6.59, libtiff 4.7.2, little-cms2 2.19.1, openjpeg 2.5.4_1;
     /// jbig2dec 0.20 …'.

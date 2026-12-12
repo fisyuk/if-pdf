@@ -5,13 +5,15 @@
 use std::io::Read;
 
 use ifpdf_content::{Interpreter, Options, Sink};
-use ifpdf_model::{BoxKind, Bytes, Document, Limits, Page, Repair, RepairKind, Warning};
+use ifpdf_model::{
+    BoxKind, Bytes, Document, ExternalFiles, Limits, Page, Repair, RepairKind, Warning,
+};
 
 use super::boxes;
 use super::cond;
 use super::devices::Family;
 use super::pages;
-use super::parse::{Input, Switch};
+use super::parse::{Form, Input, Switch};
 use super::pdfmark;
 use super::plan::{InputKeys, Plan, Source};
 use super::switches::{Cond, Kind};
@@ -24,16 +26,22 @@ pub struct Opened {
     pub doc: Option<Document>,
     /// The bytes of the input: `pdfwrite` opens a fresh document from them for every output (R8).
     pub bytes: Bytes,
-    /// The selected pages, without the pages gs does not draw (S1-119 D2).
+    /// The selected pages, without the pages gs does not draw (S1-119 D2), on every device,
+    /// `pdfwrite` included (S1-147 D2), but not under `-dPDFSTOPONERROR` before the input, where
+    /// such a page refuses.
     pub pages: Vec<u32>,
     /// The notes of the selected pages gs does not draw (`Document::skipped_by_gs`), in page
-    /// order: one per page.
+    /// order: one per page; on `pdfwrite` too, not under `-dPDFSTOPONERROR` (S1-147 D2).
     pub skipped: Vec<Warning>,
     /// The `Warning: pages.not_found` line of `-sPageList` numbers past the page count, which
     /// are skipped (brief S1-126, D2): printed at the top of the device run.
     pub past: Option<String>,
     /// A definition file (brief S1-86, C5): its run; no document, no pages.
     pub definition: Option<pdfmark::Run>,
+    /// Where the external stream files of the input are read from ([`input_external_files`]):
+    /// set on `doc` and on every document `pdfwrite` opens from `bytes`; `Off` for a blank or
+    /// definition input.
+    pub external_files: ExternalFiles,
 }
 
 /// The progress lines, warnings and execution data.
@@ -153,9 +161,43 @@ fn read_file(path: &str, limit: usize) -> Result<Vec<u8>, CliError> {
 /// Open an input (R6, R7): no file — `input.not_found`; not a PDF — `input.not_pdf`; broken,
 /// encrypted — the core code; no pages — `pages.*`.
 pub fn open(source: &Source, stdin: &mut dyn Read) -> Result<Opened, CliError> {
-    match open_input(source, &[], None, stdin)? {
+    match open_input(source, &[], &[], None, false, stdin)? {
         (_, Some(e)) => Err(e),
         (opened, None) => Ok(opened),
+    }
+}
+
+/// Where the external stream files of the input `label` are read from (D8 of S1-159, briefs
+/// S1-167, S1-169 D6). With no gs file-access key an input read from a path reads only inside its
+/// folder, the absolute parent of the path; standard input (`-`), or a path with no parent, reads
+/// none. `first` are the switches before the first input, `before` those before this one: a
+/// `-dNOSAFER` in `first` gives [`ExternalFiles::Anywhere`], as gs takes it only before the
+/// first input; else the `--permit-file-read` and `--permit-file-all` values of `before`, with
+/// their links resolved against `cwd` ([`pdfmark::permits`]), give
+/// [`ExternalFiles::Permitted`], as gs takes them before each input (measure `s1169_keys`).
+/// Standard input under a key has no folder. With no current folder (`cwd` `None`) no key is
+/// mapped.
+pub(crate) fn input_external_files(
+    label: &str,
+    first: &[Switch],
+    before: &[Switch],
+    cwd: Option<&std::path::Path>,
+) -> ExternalFiles {
+    let folder = (label != "-")
+        .then(|| std::path::absolute(label).ok())
+        .flatten()
+        .and_then(|path| path.parent().map(std::path::Path::to_path_buf));
+    let nosafer = |s: &Switch| s.form == Form::D && s.name == "NOSAFER";
+    let Some(cwd) = cwd else {
+        return folder.map_or(ExternalFiles::Off, ExternalFiles::InFolder);
+    };
+    if first.iter().any(nosafer) {
+        return ExternalFiles::Anywhere { folder };
+    }
+    let own: Vec<Switch> = before.iter().filter(|s| !nosafer(s)).cloned().collect();
+    match pdfmark::permits(&own, cwd) {
+        Some(permits) if !permits.is_empty() => ExternalFiles::Permitted { folder, permits },
+        _ => folder.map_or(ExternalFiles::Off, ExternalFiles::InFolder),
     }
 }
 
@@ -168,11 +210,19 @@ pub fn open(source: &Source, stdin: &mut dyn Read) -> Result<Opened, CliError> {
 /// their notes (D2): the other pages keep their numbers. `gs_reading` holds the start size and
 /// whether it is a fixed canvas: the page sizes of a page with no `/MediaBox` follow it along the
 /// run, from the start of this input (`Document::set_page_sizes`, S1-122). `None` — the default
-/// reading.
+/// reading (`pdfwrite`), opened by `Document::open_with`: without `-dPDFSTOPONERROR` before the
+/// input the selection is the run of the document and the pages gs does not draw leave it with
+/// their notes, as under the gs reading ([`gs_selection`], S1-147 D2); with it such a page stays
+/// and the `pdfwrite` check of `-dPDFSTOPONERROR` refuses it. `nullpage` — the device is
+/// `nullpage`: `-sPageList` is walked as gs `nullpage` walks it (`pages::select_nullpage`, brief
+/// S1-150 D5). `first` and `before`: the switches before the first input and before this one,
+/// for the gs file-access keys ([`input_external_files`]).
 fn open_input(
     source: &Source,
+    first: &[Switch],
     before: &[Switch],
     gs_reading: Option<([f64; 2], bool)>,
+    nullpage: bool,
     stdin: &mut dyn Read,
 ) -> Result<(Opened, Option<CliError>), CliError> {
     let limit = ifpdf_model::Limits::default().file_bytes;
@@ -196,6 +246,7 @@ fn open_input(
             skipped: Vec::new(),
             past: None,
             definition: None,
+            external_files: ExternalFiles::Off,
         };
         return Ok((opened, None));
     }
@@ -216,6 +267,7 @@ fn open_input(
             skipped: Vec::new(),
             past: None,
             definition: Some(run),
+            external_files: ExternalFiles::Off,
         };
         return Ok((opened, None));
     }
@@ -244,8 +296,16 @@ fn open_input(
         repair_set(k.stop, k.repair),
     )
     .map_err(|e| model(&label, e))?;
+    let cwd = std::env::current_dir().ok();
+    let external_files = input_external_files(&label, first, before, cwd.as_deref());
+    doc.set_external_files(external_files.clone());
     let count = u32::try_from(doc.page_count()).unwrap_or(u32::MAX);
-    let (mut pages, past, error) = match pages::select(k.first, k.last, k.list.as_deref(), count) {
+    let select = if nullpage {
+        pages::select_nullpage
+    } else {
+        pages::select
+    };
+    let (mut pages, past, error) = match select(k.first, k.last, k.list.as_deref(), count) {
         Ok(selection) => {
             let (past, error) = past_count(&label, k.list.as_deref(), k.stop, &selection, count);
             (selection.pages, past, error)
@@ -258,6 +318,9 @@ fn open_input(
     };
     let skipped = match gs_reading {
         Some(canvas) => gs_selection(&mut doc, k, &mut pages, canvas),
+        // `pdfwrite` (S1-147 D2): the canvas is never read, `Document::set_page_sizes` returns at
+        // once under the default reading.
+        None if !k.stop => gs_selection(&mut doc, k, &mut pages, ([612.0, 792.0], false)),
         None => Vec::new(),
     };
     let opened = Opened {
@@ -268,6 +331,7 @@ fn open_input(
         skipped,
         past,
         definition: None,
+        external_files,
     };
     Ok((opened, error))
 }
@@ -287,7 +351,8 @@ pub(crate) fn canvas(plan: &Plan) -> ([f64; 2], bool) {
 /// the run of the document, then the pages gs does not draw leave `pages`, their notes returned in
 /// page order, then the page sizes along the run from `canvas` ([`canvas`]). Every device but
 /// `pdfwrite` draws by it; the `pdfwrite` check of `-dPDFSTOPONERROR` reads by it (brief S1-130,
-/// D3).
+/// D3). `pdfwrite` without `-dPDFSTOPONERROR` selects by it on a document of the default reading
+/// (S1-147 D2): the run and the pages left out as here, the page sizes untouched.
 pub(crate) fn gs_selection(
     doc: &mut Document,
     k: &InputKeys,
@@ -465,11 +530,13 @@ pub fn run(plan: &Plan, stdin: &mut dyn Read, report: &mut Report) -> Result<(),
     let mut opened = Vec::new();
     let mut pages_error = None;
     for (index, source) in plan.inputs.iter().enumerate() {
+        let first = plan.before.first().map_or(&[][..], Vec::as_slice);
         let before = plan.before.get(index).map_or(&[][..], Vec::as_slice);
         // `pdfwrite` converts: it keeps the default reading and opens its pieces itself. The
         // start size, or the canvas, of a page with no `/MediaBox` (S1-122).
         let gs_reading = (plan.device.family != Family::Pdfwrite).then(|| canvas(plan));
-        match open_input(source, before, gs_reading, stdin) {
+        let nullpage = plan.device.family == Family::Null;
+        match open_input(source, first, before, gs_reading, nullpage, stdin) {
             Ok((o, error)) => {
                 // A definition file's `print` and `=` text goes to stdout in command-line
                 // order, also under `-q`; its warnings to stderr (brief S1-86, C5).
@@ -511,6 +578,15 @@ fn device(plan: &Plan, opened: &mut [Opened], report: &mut Report) -> Result<(),
         .warnings
         .extend(opened.iter().filter_map(|o| o.past.clone()));
     if pdfwrite && opened.iter().all(|o| o.doc.is_none() || o.pages.is_empty()) {
+        // The notes of the pages gs does not draw before the refusal, in the text of the loop
+        // below (S1-147 D2).
+        for o in opened.iter() {
+            for w in &o.skipped {
+                report
+                    .warnings
+                    .push(format!("Warning: {}: {}: {}", w.code, o.label, w.text));
+            }
+        }
         // R8: without pages `pdfwrite` gives code 1, no file (gs writes an empty page).
         return Err(CliError::new("pages.none", "no pages selected"));
     }
@@ -532,7 +608,7 @@ fn device(plan: &Plan, opened: &mut [Opened], report: &mut Report) -> Result<(),
     match plan.device.family {
         Family::Null => {
             opening_notes(opened, report);
-            census(opened, report)
+            census(plan, opened, report)
         }
         Family::Pdfwrite => {
             opening_notes(opened, report);
@@ -636,16 +712,25 @@ fn checks(plan: &Plan, opened: &[Opened], report: &mut Report) -> Result<(), Cli
 struct Discard;
 impl Sink for Discard {}
 
-/// `nullpage`: a census of the selected pages without output; a read error is code 1 (R3).
-fn census(opened: &[Opened], report: &mut Report) -> Result<(), CliError> {
-    for o in opened {
+/// `nullpage`: a census of the selected pages without output; a read error is code 1 (R3). With
+/// `-dPDFSTOPONERROR` before the input a page stops as on `pdfwrite` (brief S1-139, D4;
+/// [`super::stop`]): the annotations read only without `-dShowAnnots=false` (`s1139_cut4`
+/// `gnullstop_hide_p1`), and no kind in a pattern cell stops (`s1139_dev`).
+fn census(plan: &Plan, opened: &[Opened], report: &mut Report) -> Result<(), CliError> {
+    for (source, o) in plan.inputs.iter().zip(opened) {
         let Some(doc) = &o.doc else { continue };
         let (Some(first), Some(last)) = (o.pages.first(), o.pages.last()) else {
             continue;
         };
-        let mut read = Interpreter::new(doc, Options::default()).map_err(|e| model(&o.label, e))?;
+        let stop = source.keys.stop;
+        let options = Options {
+            annotations: !(stop && source.keys.hide_annots),
+            ..Options::default()
+        };
+        let mut read = Interpreter::new(doc, options).map_err(|e| model(&o.label, e))?;
         // The gs reading of what gs draws (brief S1-102, D4).
         read.value.set_gs_reading(true);
+        read.value.set_patterns_never_stop(stop);
         for w in read.warnings.iter().filter(|w| !repair_code(w.code)) {
             report
                 .warnings
@@ -672,6 +757,9 @@ fn census(opened: &[Opened], report: &mut Report) -> Result<(), CliError> {
                     "Warning: {}: {}: page {number}: {}",
                     w.code, o.label, w.text
                 ));
+            }
+            if stop {
+                super::stop::page(&o.label, number, &outcome)?;
             }
         }
     }
@@ -708,5 +796,70 @@ mod tests {
     fn stop_takes_objstm_only_with_repair() {
         assert!(!repair_set(true, false).contains(RepairKind::Objstm));
         assert!(repair_set(true, true).contains(RepairKind::Objstm));
+    }
+
+    /// Removes the test's folder also when the test fails: a rollback run of the S1-169 key
+    /// test (K2, Q14 and Q15) fails it on purpose.
+    struct Cleanup(std::path::PathBuf);
+
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// Brief S1-169, D6 (measure `s1169_keys`): `-dNOSAFER` acts only before the first input,
+    /// a permit before each input after it; the permit as `pdfmark::permits` resolves it, its
+    /// folder's real path joined with its name (the file need not exist).
+    #[test]
+    fn input_external_files_by_key_position() {
+        let root = std::env::temp_dir().join(format!("pdfe-s1169-keys-{}", std::process::id()));
+        std::fs::create_dir_all(&root).expect("folder");
+        let _cleanup = Cleanup(root.clone());
+        let at = |name: &str| root.join(name).to_str().expect("UTF-8").to_owned();
+        let settings = |line: &[String]| {
+            let items = super::super::parse::parse(line, &mut |_| Err(String::new()))
+                .expect("the line parses");
+            let plan = super::super::plan::plan(&items, None).expect("the plan builds");
+            let cwd = std::env::current_dir().expect("current folder");
+            let first = plan.before.first().map_or(&[][..], Vec::as_slice);
+            plan.inputs
+                .iter()
+                .zip(&plan.before)
+                .map(|(source, before)| {
+                    let Input::File(label) = &source.input else {
+                        panic!("a file input expected");
+                    };
+                    input_external_files(label, first, before, Some(&cwd))
+                })
+                .collect::<Vec<_>>()
+        };
+        let device = "-sDEVICE=nullpage".to_owned();
+        let permit = format!("--permit-file-read={}", at("out.bin"));
+        let after = settings(&[
+            device.clone(),
+            at("a.pdf"),
+            "-dNOSAFER".to_owned(),
+            permit,
+            at("b.pdf"),
+        ]);
+        let resolved = std::fs::canonicalize(&root)
+            .expect("real folder")
+            .join("out.bin");
+        assert_eq!(
+            after,
+            vec![
+                ExternalFiles::InFolder(root.clone()),
+                ExternalFiles::Permitted {
+                    folder: Some(root.clone()),
+                    permits: vec![(resolved, false)],
+                },
+            ]
+        );
+        let before = settings(&[device, "-dNOSAFER".to_owned(), at("a.pdf"), at("b.pdf")]);
+        let anywhere = ExternalFiles::Anywhere {
+            folder: Some(root.clone()),
+        };
+        assert_eq!(before, vec![anywhere.clone(), anywhere]);
     }
 }

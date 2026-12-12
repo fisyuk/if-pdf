@@ -26,6 +26,14 @@ use crate::census::Feature;
 use crate::read::Reads;
 use crate::{Limits, Spent};
 
+/// What [`Memo::decode_content`] read otherwise than [`Memo::decode`] (brief S1-165, D5).
+#[derive(Clone, Debug)]
+pub(crate) enum GsDecode {
+    /// The incomplete last PNG row passed: the text of its warning.
+    Tail(String),
+    /// The bytes decoded before a fault: the text of the error.
+    Fault(String),
+}
 /// How an entry that defines nothing reads (brief S1-121, D5; ISO 32000-2 §7.3.10): a direct
 /// `null` (or a reference to a null object), a reference to an undefined object, or another value.
 /// A reference whose chain ends at a number with an in-use entry above `/Size` is `AboveSize` with
@@ -149,7 +157,7 @@ impl Notes {
         }
     }
 
-    /// The base text of a drawn gs repair kind (DECISIONS 2026-12-09, "S1-96, R2"): without
+    /// The base text of a drawn gs repair kind (a measured gs repair kind is drawn as gs): without
     /// repeats and with the limit of the distinct entries, as for `repairs`.
     pub(crate) fn drawn(&mut self, text: &str) {
         if self.drawn.len() < self.cap && !self.drawn.iter().any(|t| t == text) {
@@ -326,6 +334,9 @@ pub(crate) struct Memo<'d> {
     foreign: BTreeSet<ObjId>,
     values: BTreeMap<ObjId, Option<Value>>,
     decoded: BTreeMap<ObjId, Arc<[u8]>>,
+    /// The content streams decoded by [`Memo::decode_content`], apart from `decoded`: their bytes
+    /// differ by the incomplete last row and the prefix before a fault (brief S1-165, D5).
+    gs_decoded: BTreeMap<ObjId, (Arc<[u8]>, Option<GsDecode>)>,
     pub(crate) contexts: Vec<Context<'d>>,
     owners: BTreeMap<Owner, Option<usize>>,
     shared: BTreeMap<Shared, usize>,
@@ -339,7 +350,40 @@ pub(crate) struct Memo<'d> {
     /// The parsed CMap streams by stream object (brief S1-41, R2): once per run, the weight goes
     /// into `held` once; `Err` is the text of the font refusal.
     pub(crate) cmaps: BTreeMap<ObjId, Result<Arc<crate::cmap::CMap>, String>>,
+    /// How an ICCBased profile's header is read ([`Reads::profile_count`]).
+    icc: IccRead,
+    /// The header count of the ICCBased profiles read in this run, by profile object.
+    headers: BTreeMap<ObjId, Option<u8>>,
+    /// The decoded length of the `/Indexed` lookup streams read in this run, by stream object
+    /// ([`Reads::table_len`]).
+    tables: BTreeMap<ObjId, Option<usize>>,
 }
+
+/// How the run reads an ICCBased space whose `/N` disagrees with its profile (brief S1-138, D6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum IccRead {
+    /// By `/N`, the header not read: an interpreter without the gs reading.
+    Off,
+    /// With the profile's count: the gs reading ([`crate::Interpreter::set_gs_reading`]).
+    Count,
+    /// As the device space of `/N`: the gs reading of a document with the stop variant.
+    Device,
+}
+
+impl IccRead {
+    /// The reading of an interpreter: its gs reading flag and the stop variant.
+    pub(crate) fn of(gs_reading: bool, gs_stop: bool) -> IccRead {
+        match (gs_reading, gs_stop) {
+            (false, _) => IccRead::Off,
+            (true, false) => IccRead::Count,
+            (true, true) => IccRead::Device,
+        }
+    }
+}
+
+/// The header bytes the count is read from (ICC.1:2022 §7.2.6: the data colour space is at bytes
+/// 16–19).
+const HEADER: usize = 20;
 
 /// A `Limit` refusal in the object `object`.
 pub(crate) fn limit(message: impl Into<String>, object: Option<ObjId>) -> Error {
@@ -352,7 +396,7 @@ pub(crate) fn limit(message: impl Into<String>, object: Option<ObjId>) -> Error 
 }
 
 impl<'d> Memo<'d> {
-    pub(crate) fn new(doc: &'d Document, limits: Limits) -> Memo<'d> {
+    pub(crate) fn new(doc: &'d Document, limits: Limits, icc: IccRead) -> Memo<'d> {
         Memo {
             doc,
             limits,
@@ -363,6 +407,7 @@ impl<'d> Memo<'d> {
             foreign: BTreeSet::new(),
             values: BTreeMap::new(),
             decoded: BTreeMap::new(),
+            gs_decoded: BTreeMap::new(),
             contexts: Vec::new(),
             owners: BTreeMap::new(),
             shared: BTreeMap::new(),
@@ -372,7 +417,71 @@ impl<'d> Memo<'d> {
             objects: 0,
             differences: BTreeMap::new(),
             cmaps: BTreeMap::new(),
+            icc,
+            headers: BTreeMap::new(),
+            tables: BTreeMap::new(),
         }
+    }
+
+    /// The count of the data colour space of an ICCBased profile stream (brief S1-138, D6, "Where
+    /// P is read"): a whole decode within the run's remaining budget, the first [`HEADER`] bytes
+    /// kept; the decoded length is spent, also on an error. An error, a stream shorter than the
+    /// header, an image filter or a data space other than `GRAY`, `RGB `, `CMYK` is unknown; the
+    /// decode's warnings are dropped.
+    fn header_count(&mut self, value: &Value) -> Option<u8> {
+        let stream = value.stream()?;
+        let budget = self.limits.decoded.saturating_sub(self.spent.decoded);
+        let mut work = Work::new(budget);
+        let mut head = [0u8; HEADER];
+        let mut total = 0usize;
+        let decoded = self.doc.decode(stream, budget, &mut work, |block| {
+            if let Some(rest) = head.get_mut(total.min(HEADER)..) {
+                let take = rest.len().min(block.len());
+                if let (Some(to), Some(from)) = (rest.get_mut(..take), block.get(..take)) {
+                    to.copy_from_slice(from);
+                }
+            }
+            total = total.saturating_add(block.len());
+        });
+        let external = decoded.as_ref().map_or(0, |decoded| decoded.external);
+        self.spent.decoded = self
+            .spent
+            .decoded
+            .saturating_add(total)
+            .saturating_add(external);
+        let decoded = decoded.ok()?;
+        if decoded.image.is_some() || total < HEADER {
+            return None;
+        }
+        match head.get(16..HEADER)? {
+            b"GRAY" => Some(1),
+            b"RGB " => Some(3),
+            b"CMYK" => Some(4),
+            _ => None,
+        }
+    }
+
+    /// The decoded length of a stream within the run's budget (`Spent::decoded`); `None` on a
+    /// decode error, a spent budget or an image filter.
+    fn decoded_len(&mut self, value: &Value) -> Option<usize> {
+        let stream = value.stream()?;
+        let budget = self.limits.decoded.saturating_sub(self.spent.decoded);
+        let mut work = Work::new(budget);
+        let mut total = 0usize;
+        let decoded = self.doc.decode(stream, budget, &mut work, |block| {
+            total = total.saturating_add(block.len());
+        });
+        let external = decoded.as_ref().map_or(0, |decoded| decoded.external);
+        self.spent.decoded = self
+            .spent
+            .decoded
+            .saturating_add(total)
+            .saturating_add(external);
+        let decoded = decoded.ok()?;
+        if decoded.image.is_some() {
+            return None;
+        }
+        Some(total)
     }
 
     pub(crate) fn feature(&mut self, feature: Feature) {
@@ -588,11 +697,85 @@ impl<'d> Memo<'d> {
         for warning in decoded.warnings {
             self.notes.push(warning);
         }
-        self.spent.decoded += bytes.len();
+        self.spent.decoded += bytes.len() + decoded.external;
         self.objects += ENTRY;
         let bytes: Arc<[u8]> = bytes.into();
         self.decoded.insert(id, bytes.clone());
         Ok(bytes)
+    }
+
+    /// D5 of S1-165 (measures `s1165_main`, `cf_pngtail`, `cf_flbad`, `cf_png5`, `cf_flform`; S1-96
+    /// `s196_e1_tail`, `content_png_tail`): a page `/Contents` part or a form XObject under the gs
+    /// reading, as [`Memo::decode`] with the switches [`Work::set_tail`] and
+    /// [`Work::set_partial`] on. The incomplete last PNG row is passed, its warning returned as
+    /// [`GsDecode::Tail`] for the run's note; a fault of [`Work::fault`] gives the bytes decoded
+    /// before it with [`GsDecode::Fault`]. Cached with the kind apart from [`Memo::decode`] and
+    /// charged once; the run gives the note at every entry.
+    pub(crate) fn decode_content(
+        &mut self,
+        value: &Value,
+    ) -> Result<(Arc<[u8]>, Option<GsDecode>), Error> {
+        let id = value.id().unwrap_or_else(|| value.holder());
+        if let Some((bytes, kind)) = self.gs_decoded.get(&id) {
+            return Ok((bytes.clone(), kind.clone()));
+        }
+        self.hold(value)?;
+        let Some(stream) = value.stream() else {
+            return self.decode(value).map(|bytes| (bytes, None));
+        };
+        let budget = self.limits.decoded.saturating_sub(self.spent.decoded);
+        let mut work = Work::new(budget);
+        work.set_tail(true);
+        work.set_partial(true);
+        let mut bytes = Vec::new();
+        let result = self.doc.decode(stream, budget, &mut work, |block| {
+            bytes.extend_from_slice(block)
+        });
+        // The bytes read from an external file, charged as [`Memo::decode`] charges them (D8 of
+        // S1-159).
+        let mut external = 0;
+        let kind = match result {
+            Ok(decoded) if decoded.image.is_none() => {
+                external = decoded.external;
+                let mut tail = None;
+                for warning in decoded.warnings {
+                    if warning.code == "pdf.gs_repair" {
+                        tail = Some(GsDecode::Tail(warning.text));
+                    } else {
+                        self.notes.push(warning);
+                    }
+                }
+                tail
+            }
+            Err(error) if work.fault().is_some() => Some(GsDecode::Fault(error.message)),
+            // Not a D5 case: the refusals of [`Memo::decode`], its charge included, without a
+            // second decode (with one, a stream over the `decoded` limit held two buffers at the
+            // peak: diff review P1 of S1-165, DR7). Off the fault, the switches change no error.
+            Ok(_) => {
+                return Err(Error {
+                    kind: ErrorKind::Unsupported,
+                    message: "image filter in a content stream".into(),
+                    object: Some(id),
+                    offset: None,
+                });
+            }
+            Err(error) => {
+                self.spent.decoded = self.spent.decoded.saturating_add(bytes.len());
+                return Err(if error.kind == ErrorKind::Limit {
+                    Error {
+                        message: "page decompression limit exceeded".into(),
+                        ..error
+                    }
+                } else {
+                    error
+                });
+            }
+        };
+        self.spent.decoded += bytes.len() + external;
+        self.objects += ENTRY;
+        let bytes: Arc<[u8]> = bytes.into();
+        self.gs_decoded.insert(id, (bytes.clone(), kind.clone()));
+        Ok((bytes, kind))
     }
 
     /// The page context is the first.
@@ -1027,6 +1210,37 @@ impl Reads for Memo<'_> {
 
     fn follow(&mut self, id: ObjId) -> Result<Chain, Error> {
         self.doc.follow(id)
+    }
+
+    fn profile_count(&mut self, profile: &Value) -> Option<u8> {
+        if self.icc == IccRead::Off {
+            return None;
+        }
+        let id = profile.id().unwrap_or_else(|| profile.holder());
+        if let Some(found) = self.headers.get(&id) {
+            return *found;
+        }
+        let found = self.header_count(profile);
+        self.headers.insert(id, found);
+        found
+    }
+
+    fn table_len(&mut self, lookup: &Value) -> Option<usize> {
+        let id = lookup.id().unwrap_or_else(|| lookup.holder());
+        if let Some(found) = self.tables.get(&id) {
+            return *found;
+        }
+        let found = self.decoded_len(lookup);
+        self.tables.insert(id, found);
+        found
+    }
+
+    fn device_by_n(&self) -> bool {
+        self.icc == IccRead::Device
+    }
+
+    fn size_miss(&self, raw: &Object) -> Option<ObjId> {
+        self.above_size(Some(raw))
     }
 }
 

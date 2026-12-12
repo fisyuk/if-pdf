@@ -710,3 +710,83 @@ fn own_without_marks_renders_as_input() {
         }
     }
 }
+
+/// T3 (brief S1-156 P1, D6): `-dPreserveAnnots=false` on one page whose `/Annots` are a `Stamp`
+/// with `/AP`, a plain print `Link` without `/AP` with the `/OC` of a layer that is on and a
+/// `Stamp` with `/AP`, the three overlapping, then a `/BS 5` `Link` (D4) and a `/BS null` `Link`
+/// (D3) apart. The output render equals the input render at 72 dpi, tolerance 0 (the order does
+/// not change with resolution), `/Annots` is gone, the content holds the plain border's twin
+/// operators inside `/OC … BDC … EMC`, and the D3 note is in the report. Catches the `Link`
+/// removed with nothing written, the border written after the stamps, the D4 `Link` refused as
+/// a gs repair of its own appearance, the wrapper left out (a layer that is on draws the same:
+/// only the bytes show it), the note dropped.
+#[test]
+fn link_border_is_flattened_in_its_place() {
+    let mut d = inputs::Doc::new();
+    let ocg = d.add(b"<< /Type /OCG /Name (on) >>".to_vec());
+    d.cat_extra = format!("/OCProperties << /OCGs [{ocg} 0 R] /D << /ON [{ocg} 0 R] >> >>");
+    let below = d.ap(1, "");
+    d.annot(
+        format!(
+            "<< /Type /Annot /Subtype /Stamp /Rect [40 50 100 90] /F 4 /AP << /N {below} 0 R >> >>"
+        ),
+        "Stamp",
+        Some(1),
+        true,
+    );
+    d.annot(
+        format!("<< /Type /Annot /Subtype /Link /Rect [50 60 110 100] /F 4 /OC {ocg} 0 R >>"),
+        "Link",
+        None,
+        true,
+    );
+    let above = d.ap(2, "");
+    d.annot(
+        format!(
+            "<< /Type /Annot /Subtype /Stamp /Rect [70 70 130 110] /F 4 /AP << /N {above} 0 R >> >>"
+        ),
+        "Stamp",
+        Some(2),
+        true,
+    );
+    d.annot(
+        "<< /Type /Annot /Subtype /Link /Rect [10 130 60 180] /F 4 /BS 5 >>".into(),
+        "Link",
+        None,
+        true,
+    );
+    let null = d.annot(
+        "<< /Type /Annot /Subtype /Link /Rect [120 130 190 180] /F 4 /BS null >>".into(),
+        "Link",
+        None,
+        true,
+    );
+    let bytes = d.build("").bytes;
+    let report = check("Link borders between stamps", &bytes, Sides::Same);
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|note| note.code == "pdf.by_standard"
+                && note.object == Some(ObjId::new(null, 0))
+                && note.text.starts_with("/BS is null")),
+        "the D3 note: {:?}",
+        report.warnings
+    );
+    let (out, _) = stamp(&bytes, Purpose::Print);
+    let saved = out
+        .save(&SaveOptions {
+            layout: Layout::Classic,
+            compress: false,
+            ..SaveOptions::default()
+        })
+        .expect("write")
+        .bytes;
+    // The twin of `/Rect [50 60 110 100]`, width 1, no `/C`: the rectangle reduced by 0.5 on each
+    // side (S1-109 P2, measure `s1109_link`).
+    let wrapped = b"BDC\nq 0 G 1 w [] 0 d 50.5 60.5 59 39 re S Q\nEMC\n";
+    assert!(
+        saved.windows(wrapped.len()).any(|window| window == wrapped),
+        "the border inside /OC … BDC … EMC"
+    );
+}

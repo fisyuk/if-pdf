@@ -480,6 +480,9 @@ fn pages(
                 Samples::Rgb | Samples::Rgba => ifpdf_render::Process::Rgb,
             };
             render.bpc = bpc(plan);
+            // S1-166 P1 D1: the composite contone samples (rules A, B) on every device of this
+            // path but the default screen, whose `screen_page` renders the 16-bit screen input.
+            render.contone_samples = screened(plan.device.name) != Some(true);
             render.profiles = device_profiles(plan, samples == Samples::Gray)?;
             file.icc = render.profiles.bytes().output.to_vec();
             file.icc_name = output_name(plan);

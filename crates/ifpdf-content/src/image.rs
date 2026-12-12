@@ -57,14 +57,22 @@ pub struct Image {
     pub(crate) notes: Arc<[DictNote]>,
     /// gs does not draw the image (kind G 'not drawn').
     pub(crate) skip: Skip,
+    /// The space is an `/Indexed` whose table is shorter than (hival + 1)·m bytes, drawn as gs
+    /// draws it (brief S1-148, D7): [`Image::short_table`].
+    pub(crate) short_table: bool,
     /// A JPX without `/ColorSpace`: the `/DefaultRGB` of the stream where the image is drawn
     /// (§8.6.5.6); the renderer takes it instead of DeviceRGB for `colr` 18, not for `colr` 16
     /// (measurement Sh0.6, brief S1-34, R10). `None` means no replacement.
     pub default_rgb: Option<Arc<ColorSpace>>,
     /// A JPX without `/ColorSpace`: the `/DefaultCMYK` of the stream; the renderer takes it instead
-    /// of DeviceCMYK for `colr` 12 (brief S1-49, part 2, step 0: `jpx_k_*`). gs does not apply
-    /// `/DefaultGray` to `colr` 17 (`jpx_g_*`), so there is no field. `None` means no replacement.
+    /// of DeviceCMYK for `colr` 12 (brief S1-49, part 2, step 0: `jpx_k_*`). `None` means no
+    /// replacement.
     pub default_cmyk: Option<Arc<ColorSpace>>,
+    /// A JPX without `/ColorSpace`: the `/DefaultGray` of the stream (§8.6.5.6); the renderer takes
+    /// it instead of the DeviceGray that ISO 32000-2 §7.4.9 selects for 1 channel without a
+    /// supported `colr` box (brief S1-172, D2). gs does not apply `/DefaultGray` to `colr` 17
+    /// (`jpx_g_*`), the enumerated grey space: there it is not taken. `None` means no replacement.
+    pub gray_default_space: Option<Arc<ColorSpace>>,
     /// `space` is the replacement of the `/ColorSpace` DeviceGray, DeviceRGB or DeviceCMYK of the
     /// dictionary by the `/Default*` of the stream (ISO 32000-2 §8.6.5.6); here it is the declared
     /// Device space: the default `/Decode` is that of it, [0 1] (Table 90), not by the `/Range` of
@@ -94,6 +102,14 @@ impl Image {
         matches!(self.dict, Src::Inline(_))
     }
 
+    /// Whether the image's space is an `/Indexed` whose table is shorter than (hival + 1)·m bytes
+    /// (ISO 32000-2 §8.6.6.3) and the image is drawn as Ghostscript draws it, the missing bytes
+    /// read as 0, with the note `pdf.gs_repair` (brief S1-148, D7). Elsewhere such a table is
+    /// refused.
+    pub fn short_table(&self) -> bool {
+        self.short_table
+    }
+
     /// The data of an inline image is a slice of the content stream, from the byte after `ID` to
     /// `EI`; for an XObject, `None`.
     pub fn inline_data(&self) -> Option<&[u8]> {
@@ -116,8 +132,13 @@ pub(crate) enum NoteKind {
     Repair,
     /// Class G drawn as gs draws it (`Run::drawn_repair`).
     DrawnRepair,
+    /// Class G drawn as gs draws it, which gs stops on under `-dPDFSTOPONERROR`
+    /// (`Run::stop_repair`).
+    StopRepair,
     /// Class 2 (`pdf.content`).
     Content,
+    /// Class 1≠ (`pdf.gs_reading`).
+    Reading,
 }
 
 /// The values of the dictionary keys after dereferencing; arrays by elements (`None` means not a

@@ -616,7 +616,7 @@ fn relations(page: &Page, model: Model, eight: bool) -> Result<(), String> {
             (true, true) => 1,
             (true, false) => 257,
         };
-        // S1-50 C9 (ISO 32000-2 §11.4.7, Table 145; DECISIONS 2026-12-03): a page group
+        // S1-50 C9 (ISO 32000-2 §11.4.7, Table 145): a page group
         // `/CS` not equal to the output composes the page, so the extras convert into the
         // page group, `<G>` in the source and DeviceGray in the output: (2) must not hold.
         let c9 = page.extras && page.page.contains("/Group");

@@ -712,10 +712,10 @@ fn gs_reading_of_a_bad_hexadecimal_string_inside_a_composite() {
     assert_eq!(error.offset, Some(5));
     assert_eq!(position, 12);
 
-    // Outside the measured reading: the S1-112 refusal at the string.
+    // Outside the measured reading: the S1-112 refusal at the string. (`<< /A [<G1>> 2] >>`
+    // reads as `[/A 2]` since S1-149 D2 (a), (b): its T1.)
     for shape in [
         &b"<< /A <G/B /C>>>"[..],
-        b"<< /A [<G1>> 2] >>",
         b"[(A) <G]> (B)]",
         b"[(A) <G(B> C)]",
         b"[(A) <G %>\n(B)]",
@@ -762,7 +762,8 @@ fn gs_reading_of_a_bad_hexadecimal_string_inside_a_composite() {
 /// its twin (the page 2 of the measured cases) with one warning at its first `<<`; as the operand
 /// itself it fails with its own message at its `<<`, the lexer after its last `>>`. `>>` at the
 /// `>` of a bad string in an array held only by arrays drops that array where its items do not
-/// pair. Every other fault and `operand` as before.
+/// pair (S1-149 D2 (b) widens it to any holder and reads pairing items as a dictionary: the
+/// S1-149 T1 rows). Every other fault and `operand` as before.
 #[test]
 fn gs_reading_drops_an_unpaired_dictionary() {
     let gs = Object::operand_gs;
@@ -850,13 +851,7 @@ fn gs_reading_drops_an_unpaired_dictionary() {
         );
     }
 
-    // Kept: an array held by a dictionary, nested items that pair.
-    for shape in [&b"<< /A [<G1>> 2] >>"[..], b"[12 [/A <G6>> 3]]"] {
-        let name = String::from_utf8_lossy(shape);
-        let error = first_with(shape, &all, gs).0.unwrap_err();
-        assert_eq!(error.message, lexer::HEX_CHARACTER, "{name}");
-        assert_eq!(error.offset, Some(first_hex(shape)), "{name}");
-    }
+    // An array held by a dictionary and nested items that pair: S1-149 D2 (b), its T1.
 
     // Kept: an unclosed dictionary, any other fault of an item.
     let error = first_with(b"<< /A", &all, gs).0.unwrap_err();
@@ -889,5 +884,258 @@ fn gs_reading_drops_an_unpaired_dictionary() {
     ] {
         let error = first_with(shape, &all, operand).0.unwrap_err();
         assert_eq!(error.message, message, "{}", String::from_utf8_lossy(shape));
+    }
+}
+
+/// T1 (brief S1-149, D2 (a) to (c); measures `s1149_more` `t_dash`, `t_tj`, `s1149_a` `s_*`):
+/// under the gs reading a `]` closes the innermost open dictionary as an array of the items read
+/// since its `<<`, at any depth, the lexer after it (a `>>` written for that dictionary is left to
+/// the holder, here the run); `>>` at the `>` of a bad string in an array below the operand's own
+/// drops the array whose items do not pair and reads one whose items pair as a dictionary,
+/// whatever its holders; a `]` at the own level of an inline image dictionary is no item. One
+/// warning per value; `operand` refuses as before. Catches the close at the top level only, the
+/// S1-137 holder restriction kept, items lost or reordered, the `>>` after the close eaten, the
+/// pairing case still refusing, the inline `]` refusing.
+#[test]
+fn gs_reading_closes_the_innermost_composite() {
+    let gs = Object::operand_gs;
+    let all = Limits::default();
+    let closed = |warnings: &[Warning]| {
+        warnings
+            .iter()
+            .filter(|w| w.code == "pdf.gs_repair" && w.text == lexer::DICT_CLOSED_BY_ARRAY_CLOSE)
+            .count()
+    };
+    // The shape, the value it reads as, what follows the lexer, the D2 (a) warnings.
+    for (shape, twin, after, warned) in [
+        (&b"<< 12 3 ] 0 d"[..], &b"[12 3]"[..], &b"0 d"[..], 1),
+        (b"<< /A 1 ] >>", b"[/A 1]", b">>", 1),
+        (b"<< /A << /B 1 ] >> >>", b"<< /A [/B 1] >>", b">>", 1),
+        (b"<< ] /A 1 >>", b"[]", b"/A 1 >>", 1),
+        (
+            b"<< /A << /B 1 ] /C << 2 ] >>",
+            b"<< /A [/B 1] /C [2] >>",
+            b"",
+            1,
+        ),
+        (b"<< /A [<G1>> 2] >> BDC", b"[/A 2]", b">> BDC", 1),
+        (b"<< /A [/B <G1>> 2] >>", b"[/A << /B 1 >> 2]", b">>", 1),
+        (b"[12 [/A <G6>> 3]] d", b"[12 << /A 6 >> 3]", b"] d", 0),
+        (b"[12 [/A 1 /A <G6>> 3]] d", b"[12 << /A 1 >> 3]", b"] d", 0),
+    ] {
+        let name = String::from_utf8_lossy(shape);
+        let (result, position) = first_with(shape, &all, gs);
+        let (object, warnings) = result.unwrap_or_else(|error| panic!("{name}: {error}"));
+        assert_eq!(object, value(twin), "{name}");
+        assert_eq!(shape[position..].trim_ascii_start(), after, "{name}");
+        assert_eq!(closed(&warnings), warned, "{name}: {warnings:?}");
+    }
+    // T2 of S1-153, D8 (a): the repeated key of the pairing items is warned once, as a
+    // dictionary's (`duplicate_key_keeps_the_first_value_and_warns`).
+    let (result, _) = first_with(b"[12 [/A 1 /A <G6>> 3]] d", &all, gs);
+    let warnings = result.unwrap().1;
+    let repeats = warnings.iter().filter(|w| w.code == "pdf.duplicate_key");
+    assert_eq!(repeats.count(), 1, "{warnings:?}");
+
+    // The dictionary of an inline image: a `]` at its own level is no item.
+    let source = b"<< /W 2 /H 2 ] /BPC 8 >>";
+    let (result, position) = first_with(source, &all, Object::inline_dict_gs);
+    let (object, warnings) = result.unwrap();
+    assert_eq!(object, value(b"<< /W 2 /H 2 /BPC 8 >>"));
+    assert_eq!(position, source.len());
+    let stray: Vec<_> = warnings.iter().map(|w| (w.code, w.text.as_str())).collect();
+    assert_eq!(stray, [("pdf.gs_repair", lexer::STRAY_ARRAY_CLOSE)]);
+
+    // `operand` refuses as before.
+    for shape in [&b"<< 12 3 ] 0 d"[..], b"<< /A [<G1>> 2] >> BDC"] {
+        let name = String::from_utf8_lossy(shape);
+        assert!(first_with(shape, &all, operand).0.is_err(), "{name}");
+    }
+}
+
+/// T1 of S1-153 (D5 (a), D6, D7; measures `s1153_shapes`, `s1153_fix`, `s1153_more`): under the
+/// gs reading a content name holding `#00` and a reference out of range up to 4294967299 are read
+/// as in an object (the warnings of `references_out_of_range_and_nul_names_are_read`), and a word
+/// in exponent form beyond the 32-bit float range is the real 0 (`3e38`, within it, keeps its
+/// value). `operand` and the object path keep their errors. Catches the content flag kept under
+/// the gs reading, the D6 bounds off by one or open, the f64 bound instead of the f32 one, the
+/// object path changed.
+#[test]
+fn gs_reading_of_names_references_and_exponents() {
+    let all = Limits::default();
+    let read = |source: &[u8], how: OperandRead| first_with(source, &all, how).0;
+    let codes = |warnings: &[Warning]| warnings.iter().map(|w| w.code).collect::<Vec<_>>();
+
+    let (object, warnings) = read(b"[/A#00]", Object::operand_gs).unwrap();
+    assert_eq!(
+        object,
+        Object::Array(vec![Object::Name(Name::new(*b"A\0"))])
+    );
+    assert_eq!(codes(&warnings), ["pdf.name_nul"]);
+    let error = read(b"[/A#00]", operand).unwrap_err();
+    assert!(error.message.contains("#00 in a name"), "{error}");
+
+    for source in [
+        &b"[1 70000 R]"[..],
+        b"[4294967299 0 R]",
+        b"[1 4294967299 R]",
+    ] {
+        let name = String::from_utf8_lossy(source);
+        let (object, warnings) = read(source, Object::operand_gs).unwrap();
+        assert_eq!(object, Object::Array(vec![Object::Null]), "{name}");
+        assert_eq!(codes(&warnings), ["pdf.reference_range"], "{name}");
+    }
+    // D3 of S1-160 (measures `s1160_main`, `s1160_more`, `r_*`): beyond 4294967299, bare or an
+    // item of an array operand, null with its own warning; nested or in a dictionary an error.
+    let beyond = |warnings: &[Warning]| {
+        warnings.len() == 1
+            && warnings[0].code == "pdf.gs_repair"
+            && warnings[0].text.ends_with(crate::lexer::REFERENCE_BEYOND)
+    };
+    for (source, expected) in [
+        (&b"[4294967300 0 R]"[..], Object::Array(vec![Object::Null])),
+        (b"[1 4294967300 R]", Object::Array(vec![Object::Null])),
+        (
+            b"[(A) 1 0 99999999999 R]",
+            Object::Array(vec![
+                Object::Str(b"A".to_vec()),
+                Object::Int(1),
+                Object::Null,
+            ]),
+        ),
+        (
+            b"[99999999999999999999 0 R]",
+            Object::Array(vec![Object::Null]),
+        ),
+        (b"99999999999999999999 0 R", Object::Null),
+    ] {
+        let name = String::from_utf8_lossy(source);
+        let (object, warnings) = read(source, Object::operand_gs).unwrap();
+        assert_eq!(object, expected, "{name}");
+        assert!(beyond(&warnings), "{name}: {warnings:?}");
+        assert!(read(source, operand).is_err(), "{name}");
+    }
+    for source in [&b"[[1 4294967300 R]]"[..], b"<</A 1 4294967300 R>>"] {
+        let name = String::from_utf8_lossy(source);
+        assert!(read(source, Object::operand_gs).is_err(), "{name}");
+    }
+    let error = read(b"<</W 1 4294967300 R>>", Object::inline_dict_gs).unwrap_err();
+    assert!(error.message.contains("invalid reference N G R"), "{error}");
+    assert!(read(b"[1 70000 R]", operand).is_err());
+
+    // D2 of S1-160 (measures `s1160_main`, `l_*`): an integer beyond 64 bits that is the operand
+    // itself is the real of its value; inside an array or a dictionary an error, as with `operand`.
+    let long = format!("1{}", "0".repeat(30));
+    let (object, warnings) = read(long.as_bytes(), Object::operand_gs).unwrap();
+    assert!(
+        matches!(&object, Object::Real(real) if real.value() == 1e30),
+        "{object:?}"
+    );
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert_eq!(warnings[0].text, crate::lexer::INTEGER_AS_REAL);
+    for source in [format!("[{long}]"), format!("<</A {long}>>")] {
+        let error = read(source.as_bytes(), Object::operand_gs).unwrap_err();
+        assert!(
+            error.message.contains("integer out of i64 range"),
+            "{source}: {error}"
+        );
+    }
+    let error = read(long.as_bytes(), operand).unwrap_err();
+    assert!(
+        error.message.contains("integer out of i64 range"),
+        "{error}"
+    );
+
+    for (word, expected) in [
+        ("1e400", 0.0),
+        ("-1e400", 0.0),
+        ("1e39", 0.0),
+        ("3e38", 3e38),
+    ] {
+        let (object, warnings) = read(word.as_bytes(), Object::operand_gs).unwrap();
+        assert!(
+            matches!(&object, Object::Real(real) if real.value() == expected),
+            "{word}: {object:?}"
+        );
+        assert_eq!(codes(&warnings), ["pdf.repair_number"], "{word}");
+    }
+    let mut values = Values::new(Lexer::new(b"1e400", 0), None, &all, |at| at).numbers(true);
+    let error = values.single().unwrap_err();
+    assert!(
+        error.message.contains("real number out of range"),
+        "{error}"
+    );
+}
+
+/// T2 (brief S1-165, D2; measures `s1165_main`, `kq_*`, `pl_*`; `s1165_more`, `pl_i357r5`,
+/// `pl_i512`, `pl_i600`; gs drops the first 256 characters of a content number token, repeating
+/// while 256 or more remain). (a) A valid number of 256 characters keeps its value under both
+/// readers, with the length warning; 255 characters have none. (b) Under `operand_gs` an unsigned
+/// integer token beyond the f64 range is read from what follows its first 256·(N div 256)
+/// characters; nothing left is null with the drop warning. A signed token, an array item and
+/// `operand` keep the refusal. Catches the bound off by one, the chunk count wrong, (b) applied to
+/// signed tokens, inside arrays or without the gs reading.
+#[test]
+fn long_number_tokens() {
+    let all = Limits::default();
+    let read = |source: &[u8], how: OperandRead| first_with(source, &all, how).0;
+    let long = |warnings: &[Warning]| {
+        warnings
+            .iter()
+            .filter(|w| w.code == "pdf.gs_limit" && w.text.ends_with(crate::lexer::LONG_NUMBER))
+            .count()
+    };
+    let half = |length: usize| [b"0.5".as_slice(), &vec![b'0'; length - 3]].concat();
+    let value = |object: &Object| match object {
+        Object::Real(real) => Some(real.value),
+        _ => None,
+    };
+    let how: [(&str, OperandRead); 2] = [("operand", operand), ("operand_gs", Object::operand_gs)];
+    for (name, how) in how {
+        let (object, warnings) = read(&half(256), how).unwrap();
+        assert_eq!(value(&object), Some(0.5), "{name}");
+        assert_eq!(long(&warnings), 1, "{name}: {warnings:?}");
+        assert!(
+            warnings[0]
+                .text
+                .starts_with("number token of 256 characters")
+        );
+        let (object, warnings) = read(&half(255), how).unwrap();
+        assert_eq!(value(&object), Some(0.5), "{name}");
+        assert!(warnings.is_empty(), "{name}: {warnings:?}");
+    }
+    let digits = |head: &[u8], zeros: usize, tail: &[u8]| [head, &vec![b'0'; zeros], tail].concat();
+    let beyond = |warnings: &[Warning], end: &str| {
+        warnings.iter().any(|w| {
+            w.code == "pdf.gs_repair"
+                && w.text.contains(crate::lexer::BEYOND_F64)
+                && w.text.ends_with(end)
+        })
+    };
+    let (object, warnings) = read(&digits(b"1", 400, b""), Object::operand_gs).unwrap();
+    assert_eq!(object, Object::Int(0));
+    assert!(
+        beyond(&warnings, "the rest read as 0, as gs does"),
+        "{warnings:?}"
+    );
+    let nines = [vec![b'9'; 256], digits(b"", 100, b"5")].concat();
+    let (object, warnings) = read(&nines, Object::operand_gs).unwrap();
+    assert_eq!(object, Object::Int(5));
+    assert!(
+        beyond(&warnings, "the rest read as 5, as gs does"),
+        "{warnings:?}"
+    );
+    let (object, warnings) = read(&digits(b"1", 511, b""), Object::operand_gs).unwrap();
+    assert_eq!(object, Object::Null);
+    assert!(
+        beyond(&warnings, crate::lexer::NUMBER_DROPPED),
+        "{warnings:?}"
+    );
+    for (source, how) in [
+        (digits(b"-1", 400, b""), Object::operand_gs as OperandRead),
+        (digits(b"[1", 400, b"]"), Object::operand_gs),
+        (digits(b"1", 400, b""), operand),
+    ] {
+        assert!(read(&source, how).is_err(), "{}", source.len());
     }
 }

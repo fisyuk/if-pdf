@@ -1,7 +1,7 @@
 //! The Indexed table of `/Interpolate` (diff review of S1-17 part 3, item 5; reviewer's probes p1,
 //! p2): read by the same code as in the colour conversion (`ifpdf-color`). Relations: a short table
-//! with `/Interpolate` and without — one and the same gs complaint kind, in the 'draft' — `Ok`; a
-//! long table — as a table of exactly the needed length.
+//! with `/Interpolate` and without — drawn as the table padded with zeros, with one and the same
+//! drawn note (S1-148 D7); a long table — as a table of exactly the needed length.
 
 mod common;
 
@@ -46,21 +46,35 @@ fn kinds(result: &Result<Rendered, Error>) -> Vec<(String, String)> {
     }
 }
 
+/// A short table (S1-148 D7; the coordinator's ruling on its step 7 stop): with `/Interpolate` and
+/// without, as a string and as a stream, the image is drawn as the same page with the table padded
+/// with zeros to (hival + 1)·m bytes, and both paths carry the same drawn note; the 'draft' — `Ok`.
 #[test]
 fn short_table_is_the_same_repair_with_interpolate() {
-    for lookup in ["<80>", "6 0 R"] {
-        let extra = (lookup == "6 0 R").then(|| stream("", b"\x80"));
-        let plain = kinds(&go(&page(lookup, false, extra.clone()), false));
-        let smooth = kinds(&go(&page(lookup, true, extra.clone()), false));
-        assert!(
-            plain
-                .iter()
-                .any(|(task, kind)| task == "Ilya" && kind.contains("Indexed")),
-            "{lookup}: {plain:?}"
-        );
-        assert_eq!(plain, smooth, "{lookup}");
+    const NOTE: &str = "Do: image: Indexed table is shorter than (hival + 1)·m bytes";
+    for (lookup, short, padded) in [
+        ("<80>", None, ("<8000>", None)),
+        (
+            "6 0 R",
+            Some(stream("", b"\x80")),
+            ("6 0 R", Some(stream("", b"\x80\x00"))),
+        ),
+    ] {
         for interpolate in [false, true] {
-            let draft = go(&page(lookup, interpolate, extra.clone()), true);
+            let drawn = go(&page(lookup, interpolate, short.clone()), false)
+                .unwrap_or_else(|e| panic!("short {lookup}, {interpolate}: {e}"));
+            let twin = go(&page(padded.0, interpolate, padded.1.clone()), false)
+                .unwrap_or_else(|e| panic!("padded {lookup}, {interpolate}: {e}"));
+            assert_eq!(drawn.plates, twin.plates, "{lookup}, {interpolate}");
+            assert!(
+                drawn
+                    .repairs
+                    .iter()
+                    .any(|w| w.code == "pdf.gs_repair" && w.text.starts_with(NOTE)),
+                "{lookup}, {interpolate}: {:?}",
+                drawn.repairs
+            );
+            let draft = go(&page(lookup, interpolate, short.clone()), true);
             assert!(draft.is_ok(), "{lookup}: {:?}", draft.err());
         }
     }

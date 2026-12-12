@@ -121,6 +121,13 @@ pub(crate) struct Device<'d> {
     /// The work of the bands of the past passes: to the work of this one (additive counters B, R4).
     carry: crate::BandWork,
     bits: Bits,
+    /// The 16-bit plates of a page without the compositor are the screen input of `tiffsep1`
+    /// (`Options::screen`; brief S1-154 P1, D1): [`Device::plate_screen`].
+    screen: bool,
+    /// S1-166 P2 D2: the screen input of `tiffsep1` takes the codes of gated 8-bit plate bytes
+    /// ([`compose::ScreenValue::Code`]): the CMYK plates of a page without spot plates, the set
+    /// `research/36` §3.1 item 1 names (the plate set is per page).
+    pub(crate) codes: bool,
     frame: Frame,
     base: Arc<Area>,
     cache: ClipCache<Clip>,
@@ -210,6 +217,8 @@ pub(crate) struct Device<'d> {
     /// outline fill of compositor rule T1 on every buffer, and a Type 3 `d1` glyph takes the
     /// branch of a refused cache.
     pub(crate) no_glyph_cache: bool,
+    /// The image sample rules of the options (brief S1-166 P1, D1–D4).
+    pub(crate) samples: crate::image::SampleRules,
     /// The rollbacks of the transparency rules (tests A3).
     rollback: crate::Rollback,
     /// The page stroke (brief S1-24): the recognizer memory, the count, the defaults.
@@ -364,6 +373,8 @@ impl<'d> Device<'d> {
                 compose.set_glyph_bitmap(options.glyph_bitmap_in_compositor);
             }
             compose.set_eight(converter.eight());
+            // S1-154 P1 D3: the screen input reads the option.
+            compose.set_screen(options.screen);
             compose
         });
         let memory = if composing {
@@ -388,6 +399,9 @@ impl<'d> Device<'d> {
             rows => rows,
         };
         let whole = pass_rows == (0..g.height);
+        // S1-154 P1 D1: the CMYK plates of a page without the compositor are the screen input
+        // themselves (`tiffsep1`); with the compositor (a gray device) it maps the paints.
+        let screen = options.screen && !composing;
         let (target, sink) = if g.height > rows || !whole {
             let mut jobs = Vec::new();
             let mut y0 = pass_rows.start;
@@ -401,7 +415,8 @@ impl<'d> Device<'d> {
                     options.limits.memory,
                     names.iter().cloned(),
                     options.smooth_mask,
-                );
+                )
+                .with_screen(screen);
                 let replay = composing.then(|| {
                     compose::Replay::new(
                         g.width,
@@ -433,7 +448,8 @@ impl<'d> Device<'d> {
                             options.limits.memory,
                             names.iter().cloned(),
                             false,
-                        );
+                        )
+                        .with_screen(screen);
                         Job::new(band, None)
                     });
             let pipe = Pipeline::new(
@@ -463,7 +479,8 @@ impl<'d> Device<'d> {
                 options.limits.memory,
                 names,
                 options.smooth_mask,
-            );
+            )
+            .with_screen(screen);
             (Target::Band(band), None)
         };
         if let (Some(compose), Some(sink)) = (compose.as_mut(), sink) {
@@ -476,6 +493,8 @@ impl<'d> Device<'d> {
             rows: pass_rows,
             carry: pass.carry,
             bits: options.bits,
+            screen,
+            codes: screen && options.process == crate::Process::Cmyk && planes.spots().is_empty(),
             frame,
             base: Arc::new(Area::Rect(layout.clip)),
             cache: ClipCache::new(CACHE_ENTRIES, options.limits.clip_cache),
@@ -497,6 +516,7 @@ impl<'d> Device<'d> {
             compose,
             // S1-123 D2, D3: `-dNOCACHE`, beside the compositor setup.
             no_glyph_cache: options.keys.no_glyph_cache,
+            samples: crate::image::SampleRules::new(options),
             rollback: options.rollback,
             shading: crate::shading::Page::default(),
             color: ColorSpent::default(),
@@ -633,8 +653,10 @@ impl<'d> Device<'d> {
         match &self.converter {
             Some(converter) => {
                 let spent = converter.spent();
-                // The sub-counts Ts1 — at the render depth (brief S1-50, 'Count Ts1').
-                let d = usize::from(self.bits == Bits::Sixteen);
+                // The sub-counts Ts1 — at the render depth (brief S1-50, 'Count Ts1'); on the
+                // screen input of `tiffsep1` at 8 bits, the depth of its plates before S1-154 (the
+                // coordinator's ruling on the S1-154 P1 stop at K1: the notes stay as they were).
+                let d = usize::from(self.bits == Bits::Sixteen && !self.screen);
                 ColorSpent {
                     function_ops: spent.function_ops,
                     links: spent.links,
@@ -656,7 +678,7 @@ impl<'d> Device<'d> {
     fn names_spent(&self) -> u64 {
         match &self.converter {
             Some(converter) => {
-                let d = usize::from(self.bits == Bits::Sixteen);
+                let d = usize::from(self.bits == Bits::Sixteen && !self.screen);
                 converter.spent().names.get(d).copied().unwrap_or(0)
             }
             None => self.names,
@@ -668,7 +690,7 @@ impl<'d> Device<'d> {
     fn icc_alternate_spent(&self) -> u64 {
         match &self.converter {
             Some(converter) => {
-                let d = usize::from(self.bits == Bits::Sixteen);
+                let d = usize::from(self.bits == Bits::Sixteen && !self.screen);
                 converter.spent().icc_alternate.get(d).copied().unwrap_or(0)
             }
             None => self.icc_alternate,
@@ -679,7 +701,7 @@ impl<'d> Device<'d> {
     fn bpc_key_spent(&self) -> u64 {
         match &self.converter {
             Some(converter) => {
-                let d = usize::from(self.bits == Bits::Sixteen);
+                let d = usize::from(self.bits == Bits::Sixteen && !self.screen);
                 converter.spent().bpc_key.get(d).copied().unwrap_or(0)
             }
             None => self.bpc_key,
@@ -738,7 +760,9 @@ impl<'d> Device<'d> {
                     equivalents.push(Some(frac));
                     continue;
                 }
-                Equivalent::Free => {
+                // A tint function with fewer results: the plate stays without an equivalent, its
+                // note is drawn, never a refusal (brief S1-172, D3).
+                Equivalent::Free | Equivalent::Drawn => {
                     equivalents.push(None);
                     continue;
                 }
@@ -1367,6 +1391,26 @@ impl<'d> Device<'d> {
 }
 
 impl Device<'_> {
+    /// S1-154 P1 D1: the values of a paint written straight to the 16-bit plates of a page that
+    /// are the screen input of `tiffsep1` (`Options::screen`, no compositor) as `screen` maps
+    /// them, 8-bit samples by [`ifpdf_color::quant::eight`] as the 8-bit plates write them, a
+    /// gated 8-bit plate byte as its code (S1-166 P2, D2); the values themselves elsewhere. The
+    /// band maps the fills, strokes, glyphs, shadings and tiling cells itself; images and stencil
+    /// masks come here.
+    pub(crate) fn plate_screen(&self, values: &mut [u16], screen: compose::ScreenValue) {
+        if self.screen {
+            for v in values {
+                *v = screen.of(*v, ifpdf_color::quant::eight);
+            }
+        }
+    }
+
+    /// The paints of the page go to the screen input of a 1-bit device: the 16-bit plates
+    /// themselves or the buffer of a gray device (`Options::screen`; brief S1-154 P1, D1).
+    pub(crate) fn screen_input(&self) -> bool {
+        self.screen || self.compose.as_ref().is_some_and(|c| c.screen_input())
+    }
+
     /// A stroke of a path under the compositor: with a tiling pattern — by a region before the
     /// tiles (brief S1-49, part 3), with a shading pattern — by a shading object (brief S1-73 P2,
     /// T4), otherwise — by a compositor object.
@@ -1862,6 +1906,12 @@ impl Sink for Device<'_> {
     /// §13). A font refusal — `None`: the drawing handles it.
     fn font_matrix(&mut self, font: &Arc<ifpdf_content::Font>) -> Option<[f32; 2]> {
         self.text.as_mut()?.font_matrix(font)
+    }
+
+    /// FontMatrix·(1, 0) of the Type 1 substitute program of a non-embedded simple font for the
+    /// program width of the gs chain (brief S1-168, D8).
+    fn substitute_type1(&mut self, font: &Arc<ifpdf_content::Font>) -> Option<[f32; 2]> {
+        self.text.as_mut()?.substitute_type1(font)
     }
 
     /// The FontMatrix of a CIDFontType0 glyph for the `/W` width of the gs chain (`research/25`

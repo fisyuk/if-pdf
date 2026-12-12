@@ -531,7 +531,7 @@ const PROOF_SETS: [&str; 15] = [
 
 /// C12 rows of K6 (S1-50): `(case, variant, slot)` where the CLI differs from gs under a
 /// proof at Perceptual or Saturation. The CLI compensates the black point there by
-/// ISO 18619, gs by the lcms flag (DECISIONS 2026-12-03); the CLI has no key for the colour
+/// ISO 18619, gs by the lcms flag; the CLI has no key for the colour
 /// set, so these rows stay a difference from gs.
 const C12_PROOF: &[(&str, &str, usize)] = &[
     ("grid", "e_proof_ri0", 6),
@@ -609,7 +609,7 @@ fn k6_proof_equals_gs() {
         found, C12_PROOF,
         "slots that differ from gs (left) against the C12 rows (right): a C12 row equal to gs \
          means the CLI compensates by the lcms flag at Perceptual or Saturation, not by \
-         ISO 18619 (DECISIONS 2026-12-03); a row not in C12_PROOF is a new difference"
+         ISO 18619; a row not in C12_PROOF is a new difference"
     );
 }
 

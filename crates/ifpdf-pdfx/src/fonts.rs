@@ -353,14 +353,14 @@ pub(crate) fn notdef(facts: &Facts<'_>, out: &mut Collector) {
 }
 
 /// `pdfx.font.widths` (6.5.3, T8): the widths of the font dictionary agree with the program; Type 3
-/// `/Widths` with the `wx` of `d0`/`d1`. X-4 skips a font shown only in rendering mode 3: §6.5.3
+/// `/Widths` with the `wx` of `d0`/`d1`. A rule of PDF/X-4 only: ISO 15930-1, -3, -4 and -6 hold no
+/// clause on glyph widths (S1-144 P1). It skips a font shown only in rendering mode 3: §6.5.3
 /// covers fonts "used for rendering", and mode 3 neither fills, strokes nor clips (ISO 32000-1
 /// §9.3.6; coordinator ruling on the diff review P5+P6, D4). Every other mode renders, 7 included
 /// (it clips).
 pub(crate) fn widths(facts: &Facts<'_>, out: &mut Collector) {
     let content = facts.content();
     failed(content, WIDTHS, out);
-    let rendered = |text: &TextFont| text.shown || crate::old(facts.part);
     let show = |(code, dict, program): &(u32, f64, f64)| format!("{code}: {dict} ≠ {program}");
     let report = |out: &mut Collector, text: &TextFont, list: &[(u32, f64, f64)]| {
         if !list.is_empty() {
@@ -377,7 +377,7 @@ pub(crate) fn widths(facts: &Facts<'_>, out: &mut Collector) {
         }
     };
     for (text, program) in content.fonts.iter().zip(facts.programs()) {
-        if !rendered(text) {
+        if !text.shown {
             continue;
         }
         match program {

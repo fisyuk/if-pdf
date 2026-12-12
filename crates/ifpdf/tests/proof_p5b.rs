@@ -361,15 +361,15 @@ fn k5_codes_and_streams() {
             assert_eq!(tag(&tiff, 277), Some(samples));
         }
     }
-    // The second page is 'not ready' at the render (an annotation without an appearance): code 1,
-    // the page 1 file is deleted.
+    // The second page is 'not ready' at the render (an annotation without an appearance, its
+    // cloudy `/BE` not drawn by the own appearances): code 1, the page 1 file is deleted.
     std::fs::write(
         d.join("nr.pdf"),
         raw_pdf(&[
             "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
             "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>".to_owned(),
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 72 36] /Contents 5 0 R /Resources << >> >>".to_owned(),
-            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 72 36] /Contents 5 0 R /Resources << >> /Annots [<< /Type /Annot /Subtype /Square /Rect [2 2 8 8] /F 4 /C [1 0 0] >>] >>".to_owned(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 72 36] /Contents 5 0 R /Resources << >> /Annots [<< /Type /Annot /Subtype /Square /Rect [2 2 8 8] /F 4 /C [1 0 0] /BE << /S /C /I 1 >> >>] >>".to_owned(),
             stream("", "1 0 0 0 k 10 10 30 10 re f"),
         ]),
     )

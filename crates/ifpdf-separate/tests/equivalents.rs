@@ -4,6 +4,9 @@
 //!   equivalent that cannot be computed (a function error of the alternate; a not-ready kind of the
 //!   alternate) — the page is refused without 'draft' (R10, R11); in 'draft' — plates, the ink has
 //!   no `Plane::equivalent`, the composite is without it, with a warning.
+//! - `few_results_equivalent_draws_the_draft_composite` — without gs: a tint function that leaves
+//!   fewer results than outputs (S1-172 D3, the `tint_spot` page) — the page is drawn without
+//!   'draft', and its composite is the 'draft' composite.
 //! - `equivalents_and_composite_follow_gs` — on macOS with gs: `Plane::equivalent` of the spot inks
 //!   = the numbers of `%%SeparationColor` of `tiffsep` (the recipe with the profiles `gsref.txt`),
 //!   the operation composite = gs `p1.tif` byte for byte; the plates of all pages equal the
@@ -278,6 +281,48 @@ fn unready_equivalent_refuses_the_page() {
             ["separation"]
         );
     }
+}
+
+/// S1-172 D3: the `tint_spot` page of `docs/tasks/S1-172/method/s1172_gen.py`, a Separation
+/// whose tint function leaves three results for four outputs. gs `tiffsep` draws it as the
+/// engine 'draft' does (`gssep` = `draftsep` in `docs/tasks/S1-172/measurements.md`); without
+/// 'draft' the operation gives no error, and its composite is the 'draft' composite.
+#[test]
+fn few_results_equivalent_draws_the_draft_composite() {
+    let mut pdf = Pdf::new(
+        "0 0 200 200",
+        "0.2 0 0 0 k 0 0 200 200 re f /CS0 cs 0.7 scn 20 20 100 100 re f",
+    );
+    pdf.resources = "/ColorSpace << /CS0 [/Separation /Spot /DeviceCMYK 5 0 R] >>".to_string();
+    pdf.objects = vec![stream(
+        "/FunctionType 4 /Domain [0 1] /Range [0 1 0 1 0 1 0 1]",
+        b"{ dup dup }",
+    )];
+    let pdf = pdf.bytes();
+    let engine = engine();
+    let options = |draft| sep::Options {
+        dpi: DPI,
+        draft,
+        ..Default::default()
+    };
+    let normal = run(&engine, options(false), &pdf);
+    assert_ne!(
+        normal.outcome.status,
+        Status::Error,
+        "{:?}",
+        normal.outcome.messages
+    );
+    let draft = run(&engine, options(true), &pdf);
+    assert_ne!(
+        draft.outcome.status,
+        Status::Error,
+        "{:?}",
+        draft.outcome.messages
+    );
+    assert_eq!(
+        output(&normal, "p1.tif").bytes,
+        output(&draft, "p1.tif").bytes
+    );
 }
 
 // ---------- comparison with gs ----------

@@ -469,7 +469,9 @@ const THIN_AXIS: &str = "ISO 32000-1 §10.6.4: non-zero width — every touched 
 /// the standard, no divergence in gs), the gs result on it (`method/gs.py`, `page_summary`, the run
 /// of 2026-11-29; for [`Equivalent::Row`] — in the row), the reason. Our own result on the case and
 /// on the equivalent input must equal the gs result; in `StrokeWork::gs_differs` the case is
-/// counted. No equivalent input — [`Equivalent::None`]: then only the count.
+/// counted, and `StrokeWork::kinds` has the kind of its reason (brief S1-151, T1): `dash` for the
+/// §8.4.3.6 rows, `thin` for [`THIN`] and [`THIN_AXIS`]. No equivalent input —
+/// [`Equivalent::None`]: then only the count and the kind.
 ///
 /// Diff review of steps 4–5 (the coordinator's decisions): a thin non-zero width with adjustment —
 /// a thin path, as in gs (§10.6.5), the √2 band — as in gs; the cases A18, A19, A30, A36, I3, I5,
@@ -543,11 +545,21 @@ fn check(select: impl Fn(&Case) -> bool) -> (usize, Vec<String>) {
     let all = cases();
     for case in all.iter().filter(|c| select(c)) {
         total += 1;
-        if let Some((_, equivalent, expected, _)) =
+        if let Some((_, equivalent, expected, reason)) =
             STANDARD.iter().find(|(name, ..)| *name == case.name)
         {
             let ours = render(case, Mode::Direct);
-            let counted = matches!(&ours, Ok((_, work)) if work.gs_differs >= 1);
+            // The kind of the reason (brief S1-151, T1); a row may carry a second kind.
+            let kind = |work: &StrokeWork| {
+                if reason.starts_with("§8.4.3.6") {
+                    work.kinds.dash
+                } else if *reason == THIN || *reason == THIN_AXIS {
+                    work.kinds.thin
+                } else {
+                    panic!("{}: no kind for its reason", case.name)
+                }
+            };
+            let counted = matches!(&ours, Ok((_, work)) if work.gs_differs >= 1 && kind(work));
             let other = match equivalent {
                 Equivalent::Ops(ops) => Some(Case {
                     ops: ops.to_string(),
@@ -577,7 +589,7 @@ fn check(select: impl Fn(&Case) -> bool) -> (usize, Vec<String>) {
                 bad.push(format!(
                     "{} (by the standard): {:?}, expected {expected}",
                     case.name,
-                    ours.map(|(got, work)| (got, work.gs_differs))
+                    ours.map(|(got, work)| (got, work.gs_differs, work.kinds))
                 ));
             }
             continue;

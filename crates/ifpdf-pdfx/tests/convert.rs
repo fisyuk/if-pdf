@@ -308,6 +308,109 @@ fn boxes_by_mode() {
     assert!(art.is_empty());
 }
 
+/// A page with its own ArtBox under `X3` (ISO 15930-6 6.8, ISO 15930-7 6.12; S1-144 P1, T6): the
+/// step writes a BleedBox only where it writes the TrimBox, and keeps the ArtBox, where
+/// Ghostscript moves it to the TrimBox and adds a BleedBox (`s1144_pdfx_box`).
+#[test]
+fn boxes_own_art() {
+    let [trim, bleed, art] = boxes_after(Mode::X3, "/ArtBox [10 10 190 190]");
+    assert_eq!(art, vec![10.0, 10.0, 190.0, 190.0]);
+    assert!(trim.is_empty(), "{trim:?}");
+    assert!(bleed.is_empty(), "{bleed:?}");
+}
+
+/// A TrimBox, ArtBox or BleedBox of another type than an array (S1-142 P1, D3): ISO 32000-2
+/// Table 31 gives the boxes as rectangles, so the step removes the entry, which every reading
+/// takes as absent, or replaces it where D4 writes that box; an entry absent by the standard
+/// (`null`) stays.
+#[test]
+fn boxes_of_another_type() {
+    let given = |page: &str| input("1.6", page, "", &format!("{INFO} /Trapped /False"), &[]);
+    let trim = vec![10.0, 10.0, 190.0, 190.0];
+
+    // 1. A TrimBox of another type beside an ArtBox is removed; the claim is written.
+    let (converted, out) = run(
+        &given("/TrimBox 5 /ArtBox [10 10 190 190]"),
+        &target(Mode::X4, Policy::Keep),
+    );
+    let doc = open(&out);
+    assert_eq!(page_key(&doc, b"TrimBox"), None);
+    assert_eq!(numbers(page_key(&doc, b"ArtBox")), trim);
+    assert!(converted.claimable, "{:?}", converted.kept);
+    assert_eq!(verdict(&out, &X4), Verdict::Conforms);
+
+    // 2. A BleedBox of another type beside a TrimBox is removed.
+    let (converted, out) = run(
+        &given("/TrimBox [10 10 190 190] /BleedBox (x)"),
+        &target(Mode::X4, Policy::Keep),
+    );
+    let doc = open(&out);
+    assert_eq!(page_key(&doc, b"BleedBox"), None);
+    assert_eq!(numbers(page_key(&doc, b"TrimBox")), trim);
+    assert!(converted.claimable, "{:?}", converted.kept);
+
+    // 3. An entry of another type converts as an absent one.
+    assert_eq!(
+        boxes_after(Mode::X4, "/TrimBox 5"),
+        boxes_after(Mode::X4, "")
+    );
+
+    // 4. A null entry, absent by the standard, stays.
+    let mut doc = open(&given("/TrimBox null /ArtBox [10 10 190 190]"));
+    convert(
+        &mut doc,
+        &target(Mode::X4, Policy::Keep),
+        &Limits::default(),
+    )
+    .unwrap();
+    assert_eq!(page_key(&doc, b"TrimBox"), Some(Object::Null));
+}
+
+/// The plan leaves R0's page-box rules to R1 when the box step drops an entry of another type
+/// (S1-144 P1, D4, T4): the input of `boxes_of_another_type` row 1 converts under every policy,
+/// and `Keep` keeps no item of these rules.
+#[test]
+fn box_rules_after_the_step() {
+    let bytes = input(
+        "1.6",
+        "/TrimBox 5 /ArtBox [10 10 190 190]",
+        "",
+        &format!("{INFO} /Trapped /False"),
+        &[],
+    );
+    // 1. `Remove` and `Fail` do not refuse it before the step.
+    for policy in [Policy::Remove, Policy::Fail] {
+        let mut doc = open(&bytes);
+        let limits = Limits::default();
+        let converted = convert(&mut doc, &target(Mode::X4, policy), &limits)
+            .unwrap_or_else(|error| panic!("{policy:?}: {error:?}"));
+        assert!(converted.claimable, "{policy:?}: {:?}", converted.kept);
+        let out = write(&mut doc, &converted, &limits)
+            .unwrap()
+            .saved
+            .bytes
+            .to_vec();
+        assert_eq!(page_key(&open(&out), b"TrimBox"), None, "{policy:?}");
+    }
+    // 2. `Keep` keeps no item of a page-box rule.
+    let (converted, _) = run(&bytes, &target(Mode::X4, Policy::Keep));
+    let boxes = [
+        "pdfx.boxes.trim_xor_art",
+        "pdfx.boxes.nesting",
+        "pdfx.boxes.prefer_trim",
+        "pdfx.annot.outside",
+        "pdfx.viewer_prefs",
+    ];
+    assert!(
+        converted
+            .kept
+            .iter()
+            .all(|item| !boxes.contains(&item.rule)),
+        "{:?}",
+        converted.kept
+    );
+}
+
 /// (e) Annotations against the BleedBox (ISO 15930-7, 6.17): `Remove` removes the one inside
 /// and keeps the one entirely outside, and the claim is written; `Keep` keeps both, no claim.
 #[test]

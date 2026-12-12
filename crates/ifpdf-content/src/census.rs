@@ -77,8 +77,9 @@ features! {
     ImageDecode = "image_decode", "R7";
     ImageInterpolate = "image_interpolate", "R7";
     TextType1 = "text_type1", "R8";
-    // Brief S1-18, R11: `MMType1` is the task 'R8+' (queue); predefined CMaps and CMap streams are
-    // S1-41, part 2.
+    // Brief S1-18, R11: `MMType1` was the task 'R8+'; since S1-168 D9 no reading produces it (an
+    // embedded program with masters is drawn as Type 1, D2 substitutes a non-embedded one);
+    // predefined CMaps and CMap streams are S1-41, part 2.
     TextMMType1 = "text_mmtype1", "R8+";
     TextTrueType = "text_truetype", "R8";
     TextType0Identity = "text_type0_identity", "R8";

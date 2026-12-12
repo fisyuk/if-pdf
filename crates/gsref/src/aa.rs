@@ -1,7 +1,7 @@
 //! Class 'anti-aliasing edge' (brief S1-21, R13): the anti-aliased CMYK or RGB composite of the
 //! side against the gs reference with `-dGraphicsAlphaBits=4 -dTextAlphaBits=4`.
 //!
-//! Thresholds — DECISIONS 2026-11-27 ('Thresholds of the difference classes with Ghostscript…';
+//! Thresholds — the starting ones Ilya approved, changed only by his decision (
 //! description — `docs/research/20_render_like_ghostscript.md` §7, 'Anti-aliased composite'):
 //! - an edge pixel is one where, in at least one of the rasters, the range of the 3 × 3
 //!   neighbourhood (max − min) is ≥ 16 in at least one channel;
@@ -12,7 +12,7 @@
 //! - the sign test is the same as for plates (`research/20` §7): for the pixels accepted on an
 //!   edge, the sign of the sum of the channel differences; a connected (8 neighbours) group of 13
 //!   pixels or more and the whole raster fail it when |n₊ − n₋| > 3√n + 2. The test is computed and
-//!   written to the result, but does not affect the verdict (DECISIONS 2026-11-30, Ilya's decision
+//!   written to the result, but does not affect the verdict (Ilya's decision
 //!   on M1 of the diff review of part 3 of S1-21): simple anti-aliasing (R6) deliberately does not
 //!   repeat the gs table (`research/29` §3.3) and gives a difference of one sign on a straight
 //!   edge.
@@ -319,7 +319,7 @@ fn sign_test(signs: &[i8], w: u32, h: u32) -> SignTest {
 /// anti-aliased, on the side they are not. The result of a unit is as [`AaResult::verdict`]: those
 /// accepted on an edge are 'shift' (`shift`, signs by the sign of the sum of the channel
 /// differences), inside — 'rounding', real ones — with regions (8 neighbours). The sign test is a
-/// mark [`Marks::aa_sign`]: it does not affect the result (DECISIONS 2026-11-30). No common unit —
+/// mark [`Marks::aa_sign`]: it does not affect the result. No common unit —
 /// the refusal `side.kind`; different bit depth — `side.bits`; the raster does not agree with the
 /// header — `side.format`.
 pub fn compare_aa_units(side: &Rendered, reference: &Rendered, t: &AaThresholds) -> UnitResults {
@@ -508,7 +508,7 @@ mod tests {
         values.to_vec()
     }
 
-    /// DECISIONS thresholds: edge — range ≥ 16; on an edge |Δ| ≤ 64 and window ≤ 192; inside ±1.
+    /// The approved thresholds: edge — range ≥ 16; on an edge |Δ| ≤ 64 and window ≤ 192; inside ±1.
     #[test]
     fn classes() {
         let t = AaThresholds::default();

@@ -29,7 +29,15 @@ impl<'d> Composes<'d> {
         .value;
         // The page is drawn: the gs reading of what gs draws (brief S1-102, D4).
         interpreter.set_gs_reading(true);
-        // The page the render draws (brief S1-109 P2, E4).
+        // The page the render draws (brief S1-109 P2, E4), whatever the render's
+        // `Options::viewer_appearances` (brief S1-156, D8): the border of a `Link`, and the
+        // nothing of its D4 shapes, changes neither the page colour space nor the compositor
+        // signs, so the answer is the same with the switch on or off. Nor do the own appearances
+        // of brief S1-171 (D7): their `/CA` or `/ca` is already a sign of every `/Annots` entry,
+        // drawn or not (`annotations` in `ifpdf_content::compositor`; `docs/research/29` §1.5),
+        // and the page colour space is the page group's. A later viewer appearance that adds a
+        // compositor sign or sets a page colour space must carry `Options::viewer_appearances`
+        // here and in `compositor_enabled_with`.
         interpreter.set_viewer_appearances(true);
         Ok(Composes {
             doc,

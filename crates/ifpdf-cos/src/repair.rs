@@ -51,6 +51,9 @@ pub enum RepairKind {
     /// FlateDecode data whose adler32 differs from the data (RFC 1950 §2.3): the data is read whole,
     /// the four bytes after the end of the deflate data are taken as the wrong sum (S1-133 P1, D3).
     Adler32,
+    /// A `%PDF-` header whose version has no digits before the point, or no point (ISO 32000-2
+    /// §7.5.2: `%PDF-1.n` or `%PDF-2.n`): read as 1.0, the lowest (brief S1-172, D9).
+    Header,
 }
 
 // The set is a `u32` bit set.
@@ -58,7 +61,7 @@ const _: () = assert!(RepairKind::ALL.len() <= 32);
 
 impl RepairKind {
     /// All kinds in order.
-    pub const ALL: [RepairKind; 17] = [
+    pub const ALL: [RepairKind; 18] = [
         RepairKind::Xref,
         RepairKind::Duplicate,
         RepairKind::Trailer,
@@ -76,6 +79,7 @@ impl RepairKind {
         RepairKind::Body,
         RepairKind::Objstm,
         RepairKind::Adler32,
+        RepairKind::Header,
     ];
 
     /// The kind name: `xref`, `catalog_choice`, …
@@ -98,6 +102,7 @@ impl RepairKind {
             RepairKind::Body => "body",
             RepairKind::Objstm => "objstm",
             RepairKind::Adler32 => "adler32",
+            RepairKind::Header => "header",
         }
     }
 
@@ -121,6 +126,7 @@ impl RepairKind {
             RepairKind::Body => "pdf.repair_body",
             RepairKind::Objstm => "pdf.repair_objstm",
             RepairKind::Adler32 => "pdf.repair_adler32",
+            RepairKind::Header => "pdf.repair_header",
         }
     }
 
@@ -150,7 +156,7 @@ impl RepairKind {
 
     /// The 'Default' column: the gs-mode CLI and `info` repair the kind without `--repair`. Not the
     /// 'Choice' kinds (a different document may result) and not `body` and `objstm` (they drop
-    /// objects); `docs/DECISIONS.md` 2026-12-09, brief S1-95, R1.
+    /// objects); brief S1-95, R1.
     pub const fn by_default(self) -> bool {
         !self.choice() && !matches!(self, RepairKind::Body | RepairKind::Objstm)
     }
@@ -244,7 +250,8 @@ mod tests {
                 "truncated",
                 "endobj",
                 "number",
-                "adler32"
+                "adler32",
+                "header"
             ]
         );
         let stop = Repair::only(RepairKind::ALL.into_iter().filter(|kind| kind.stop()));

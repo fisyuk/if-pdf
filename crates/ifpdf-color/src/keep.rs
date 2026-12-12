@@ -3,7 +3,7 @@
 //! `cmyk: LcmsKOnly | LcmsKPlane` — the CMYK → CMYK link from the colour of an object to the target
 //! is built in the lcms mode K only or K plane (codes 10–15, `ifpdf_icc::BlackPreservation`): this
 //! is the gs mode `-dKPreserve=1|2` (`measurements.md` S1-54 §3, 'Ch1a'). The standard does not
-//! define K modes; the option is off by default (`DECISIONS.md`, 2026-12-03).
+//! define K modes; the option is off by default: keeping black is an explicit choice, never a default.
 //!
 //! Where it acts: the default links and ICCBased links to the output ([`crate::Profiles`], the file
 //! link), the links of an object to the group space. Where it does not act: a group buffer →

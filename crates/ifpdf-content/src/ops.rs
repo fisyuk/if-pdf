@@ -4,7 +4,8 @@ use std::sync::Arc;
 
 use ifpdf_cos::lexer::{Lexer, TokenKind, whitespace};
 use ifpdf_model::{
-    Annotation, Appearance, Category, Error, ErrorKind, Name, ObjId, Object, Rect, Value,
+    Annotation, Appearance, BorderNote, Category, Error, ErrorKind, LinkBorder, LinkView, Name,
+    ObjId, Object, OwnAppearance, OwnDrawing, OwnPiece, Rect, Value,
 };
 
 use crate::census::Feature;
@@ -17,11 +18,11 @@ use crate::matrix::{Matrix, apply, scale32, translate32};
 use crate::memo::{Dangle, Null};
 use crate::memo::{ENTRY, OcPlace, Owner, Place, limit};
 use crate::ops::search::{Dangling, Miss};
-use crate::read::{Reads, gs_number, number, resolve};
+use crate::read::{Bridge, Reads, gs_number, number, resolve};
 use crate::run::{At, Cont, Level, Mark, NewFrame, Run, ScopeData, ScopeKey, quoted};
 use crate::space::{
-    DefaultKey, DefaultValue, INDEXED_NO_TABLE, INDEXED_NOT_A_TABLE, Node, device, parse,
-    table_refused_here,
+    ALTERNATE_SEPARATION_IMAGE, DefaultKey, DefaultValue, Node, Parsed, SHORT_TABLE, above_size,
+    device, kept, parse_read, short_table, strict,
 };
 use crate::state::{BlackPoint, Clip, Dash, FillRule, GState, Group, Segment, SoftMask};
 
@@ -29,9 +30,21 @@ use crate::state::{BlackPoint, Clip, Dash, FillRule, GState, Group, Segment, Sof
 type Found = (Value, Place, usize);
 
 /// A space by operand name and the resource it resolved (`None` for a family name).
-type Named = (Result<Arc<ColorSpace>, Refusal>, Option<Value>);
+type Named = (Result<Parsed, Refusal>, Option<Value>);
+
+/// The refusal of an image XObject: its `/ColorSpace` does not parse (brief S1-138, D2), or
+/// another reason; the text is the same either way.
+#[derive(Clone, Debug)]
+enum ImageRefusal {
+    Space(Refusal),
+    Other(Refusal),
+}
 
 pub(crate) mod search;
+
+/// The warning of an external stream file that gives no data: the stream is skipped (D8 of
+/// S1-159; ISO 32000-2, 7.3.8.2).
+const EXTERNAL_FILE: &str = "pdf.external_file";
 
 /// A bound frame (S1-22): a pattern cell, a Type 3 glyph, a soft mask group, an annotation
 /// appearance: gs looks for the name at the page before the callers, and behind such a frame below
@@ -282,6 +295,9 @@ enum Issue {
     /// R5 of S1-109: a repair drawn where `gs` stands, in every stream kind (S1-121, D1); gs stops
     /// on it under `-dPDFSTOPONERROR` (D5).
     Stop(String),
+    /// A repair drawn as gs draws it that gs never stops on (brief S1-172, D4: `/CA`, `/ca` outside
+    /// [0, 1]).
+    Drawn(String),
 }
 
 /// The result of checking a device parameter (`research/22` §16.2).
@@ -469,9 +485,10 @@ impl ExtG {
             .issues
             .iter()
             .map(|(_, issue)| match issue {
-                Issue::Repair(text) | Issue::Content(text) | Issue::Stop(text) => {
-                    ENTRY + text.len()
-                }
+                Issue::Repair(text)
+                | Issue::Content(text)
+                | Issue::Stop(text)
+                | Issue::Drawn(text) => ENTRY + text.len(),
             })
             .sum();
         4 * ENTRY + dash + blend + device + mask + issues
@@ -529,7 +546,7 @@ const IDENTITY: [f64; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
 /// is parsed once, however many contexts and names refer to it. Each entry goes into `Spent::held`.
 #[derive(Default)]
 pub(crate) struct Caches<'d> {
-    spaces: BTreeMap<Place, Result<Arc<ColorSpace>, Refusal>>,
+    spaces: BTreeMap<Place, Result<Parsed, Refusal>>,
     extgs: BTreeMap<Place, Result<Arc<ExtG>, Refusal>>,
     patterns: BTreeMap<Place, Result<Arc<PatternInfo>, Refusal>>,
     shadings: BTreeMap<Place, Result<Arc<ShadingInfo>, Refusal>>,
@@ -539,7 +556,7 @@ pub(crate) struct Caches<'d> {
     pub(crate) groups: BTreeMap<ObjId, Option<Group>>,
     /// Image filters and their census features by the `/Filter` object, if it is by reference.
     filters: BTreeMap<ObjId, Filters>,
-    images: BTreeMap<ObjId, Result<Arc<Image>, Refusal>>,
+    images: BTreeMap<ObjId, Result<Arc<Image>, ImageRefusal>>,
     /// The choice of `/Alternates` (E10) by the image object: the array walk is once per run, not
     /// per `Do` (security review b667f98).
     alternates: BTreeMap<ObjId, Option<Value>>,
@@ -607,12 +624,21 @@ fn fitting(name: &[u8], ops: &[Object]) -> bool {
 }
 
 /// Whether an operand fault of `name` is drawn (`few`: too few operands, else a wrong type): the
-/// list of `Run::operand_repair`, K1 and D4 of S1-112.
+/// list of `Run::operand_repair`, K1 and D4 of S1-112; `'` and the type fault of `"` are read
+/// there under the gs reading (brief S1-153, D1); `d` with too few operands (brief S1-160, D4);
+/// `m`, `l`, `c`, `v`, `y` with either fault (brief S1-165, D1).
 fn drawn_fault(name: &[u8], few: bool) -> bool {
     match name {
         b"cs" | b"CS" | b"sc" | b"SC" | b"scn" | b"SCN" | b"g" | b"G" | b"rg" | b"RG" | b"k"
         | b"K" | b"Tj" | b"TJ" => true,
-        b"\"" => few,
+        // D1 of S1-165 (measure `s1165_main`, `p_*`, `pt_*`, `pf_c5`; S1-160 `s1160_main`,
+        // `x_com`): gs draws the page as without the operator and its operands, stops under
+        // `-dPDFSTOPONERROR`, and ends the page content there inside a text object.
+        b"m" | b"l" | b"c" | b"v" | b"y" => true,
+        // D4 of S1-153 (measure `s1153_shapes`, `re_few`: gs draws the page as without `re`,
+        // stops under `-dPDFSTOPONERROR`); D4 of S1-160 (measure `s1160_more`, `d_few0`,
+        // `d_few1`, `d_few_arr`: gs draws the page as without `d`, stops likewise).
+        b"\"" | b"re" | b"d" => few,
         _ => false,
     }
 }
@@ -664,29 +690,176 @@ pub(crate) const UNDRAWN_FILTERS: [&[u8]; 6] = [
     b"NullEncode",
 ];
 
-/// The refusal text of a name the resources of `category` do not hold.
+/// The refusal text of a name the resources of `category` do not hold, a byte 0x00 written `#00`
+/// (brief S1-153, D5 (c)).
 fn not_found(category: Category, name: &Name) -> Refusal {
     format!(
         "resource /{} /{} not found",
         String::from_utf8_lossy(crate::memo::category_key(category)),
-        quoted(name.as_bytes())
+        search::nul_name(name.as_bytes())
     )
+}
+
+/// The operators of Table A.1 that take no operands (D2 of S1-139, shape (a); `BX` and `EX`:
+/// D3 of S1-149, shape (a''), measure `s1149_a`, `g_bxq`).
+fn no_operands(name: &[u8]) -> bool {
+    matches!(
+        name,
+        b"b" | b"B"
+            | b"b*"
+            | b"B*"
+            | b"BT"
+            | b"BX"
+            | b"EX"
+            | b"ET"
+            | b"EMC"
+            | b"f"
+            | b"F"
+            | b"f*"
+            | b"h"
+            | b"n"
+            | b"q"
+            | b"Q"
+            | b"s"
+            | b"S"
+            | b"T*"
+            | b"W"
+            | b"W*"
+    )
+}
+
+/// The operators of Table A.1 a glued token holding them is not measured with (D2 of S1-139,
+/// shape (d); D3 of S1-149: `BI` as a part stays, `nBI`).
+fn unmeasured_part(name: &[u8]) -> bool {
+    matches!(name, b"BI" | b"ID" | b"EI")
+}
+
+/// The reading of a glued token by the shapes of its splits into operators of Table A.1 (D2 of
+/// S1-139; measures `s1139_glued`, S1-109 `s1109_shapes`), as for an empty operand stack; the
+/// caller reads the shapes with operands on the stack (D3 of S1-149, [`Run::glued_token`]).
+#[derive(Debug, PartialEq, Eq)]
+enum Glued<'n> {
+    /// (a) The one split, every part taking no operands: gs executes the parts in order (with
+    /// operands on the stack (a'), D3 of S1-149: they are dropped at the first part).
+    Parts(Vec<&'n [u8]>),
+    /// (b) Every split's first part takes operands: gs skips the token with the operands before
+    /// it and stops under `-dPDFSTOPONERROR`.
+    Skip,
+    /// (c) Every split's first part takes none and a later part does: with the stack empty gs
+    /// skips the token and never stops (with operands on it see (e) of S1-149, [`two_parts`]).
+    Lenient,
+    /// (d) Any other glued token: not measured.
+    Other,
+}
+
+/// D3 (e) of S1-149 (measure `s1149_a`, `g_fg`, `g_qcm`): `name` as two operators of Table A.1,
+/// the first taking no operands, the second taking some (`fg`: `f` `g`; `Qcm`: `Q` `cm`).
+fn two_parts(name: &[u8]) -> Option<(&[u8], &[u8])> {
+    (1..=3_usize).find_map(|n| {
+        let (first, second) = (name.get(..n)?, name.get(n..)?);
+        let takes = known(second) && !no_operands(second) && !unmeasured_part(second);
+        (no_operands(first) && takes).then_some((first, second))
+    })
+}
+
+/// What the splits of a suffix of a glued token hold: a split with an unmeasured part, a split
+/// without one that holds a part taking operands, and the number of splits whose parts all take
+/// no operands (up to 2).
+#[derive(Clone, Copy, Default)]
+struct Tail {
+    unmeasured: bool,
+    operands: bool,
+    empty: u8,
+}
+
+impl Tail {
+    fn any(self) -> bool {
+        self.unmeasured || self.operands || self.empty > 0
+    }
+}
+
+/// The shape of `name`, a glued token ([`glued`]), as for an empty operand stack: every split is
+/// weighed by one pass from the end, so the number of splits does not count.
+fn glued_shape(name: &[u8]) -> Glued<'_> {
+    let len = name.len();
+    let mut tails = vec![Tail::default(); len + 1];
+    if let Some(end) = tails.get_mut(len) {
+        end.empty = 1;
+    }
+    // The heads at each start: the parts of length 1 to 3 that are operators.
+    let heads = |start: usize| {
+        (1..=3_usize).filter_map(move |n| {
+            let end = start + n;
+            name.get(start..end)
+                .filter(|part| known(part))
+                .map(|part| (part, end))
+        })
+    };
+    for start in (0..len).rev() {
+        let mut tail = Tail::default();
+        for (part, end) in heads(start) {
+            let rest = tails.get(end).copied().unwrap_or_default();
+            if unmeasured_part(part) {
+                tail.unmeasured |= rest.any();
+            } else if no_operands(part) {
+                tail.empty = tail.empty.saturating_add(rest.empty).min(2);
+                tail.operands |= rest.operands;
+                tail.unmeasured |= rest.unmeasured;
+            } else {
+                tail.operands |= rest.operands || rest.empty > 0;
+                tail.unmeasured |= rest.unmeasured;
+            }
+        }
+        if let Some(slot) = tails.get_mut(start) {
+            *slot = tail;
+        }
+    }
+    // The shapes of the splits by their first part.
+    let (mut a, mut b, mut c, mut d) = (0u8, false, false, false);
+    for (part, end) in heads(0) {
+        let rest = tails.get(end).copied().unwrap_or_default();
+        if unmeasured_part(part) {
+            d |= rest.any();
+        } else if no_operands(part) {
+            a = a.saturating_add(rest.empty).min(2);
+            c |= rest.operands;
+            d |= rest.unmeasured;
+        } else {
+            b |= rest.operands || rest.empty > 0;
+            d |= rest.unmeasured;
+        }
+    }
+    match (a, b, c, d) {
+        (0, true, false, false) => Glued::Skip,
+        (0, false, true, false) => Glued::Lenient,
+        (1, false, false, false) => {
+            // The one split whose parts all take no operands, part by part.
+            let mut parts = Vec::new();
+            let mut start = 0;
+            while start < len {
+                let next = heads(start).find(|&(part, end)| {
+                    no_operands(part) && tails.get(end).is_some_and(|rest| rest.empty > 0)
+                });
+                let Some((part, end)) = next else {
+                    return Glued::Other;
+                };
+                parts.push(part);
+                start = end;
+            }
+            Glued::Parts(parts)
+        }
+        _ => Glued::Other,
+    }
 }
 
 /// R4 of S1-109 (measures `s1109_kinds`, `s1109_shapes`, `rp_op*`): whether gs skips the unknown
 /// operator `name` as one token. Not when the name can be cut into two or more operators of
-/// Table A.1 (gs executes the parts: `rp_op_glued_*`, `rp_op_pre_fill`), when its first byte is
-/// a digit, a sign or a dot (gs reads a number first: `rp_op_num*`), or when the token is a
-/// closing delimiter that reaches the operators (`]`, `>>`, `}`: gs ignores it and keeps the
-/// operands, D1 of S1-112, which only the gs reading does). `{` is D2 of S1-112, in `dispatch`.
-/// S1-130 D4, table rows 2 and 3 (measures `s1130_pw`, `s1130_pw2`): an unknown operator gs
-/// `pdfwrite` never stops on under `-dPDFSTOPONERROR` — one of the six glued tokens measured so
-/// (`s109-rp_op_glued_*`, `rp_op_pre_fill`; any other glued token stops, `rp_op_glued_res`), or a
-/// `}` after a `{` in the run (`d112-pair_ops`; `brace`, [`Run::brace`]).
-fn lenient_token(name: &[u8], brace: bool) -> bool {
-    matches!(name, b"fQ" | b"Qq" | b"ETQ" | b"TjET" | b"Wn" | b"fill") || (name == b"}" && brace)
-}
-
+/// Table A.1 (under the gs reading [`Run::glued_token`]), when its first byte is a digit, a sign
+/// or a dot (gs reads a number first: `rp_op_num*`; under the gs reading the words of D1 of S1-160
+/// are read so before they reach here, `Run::number_word`), or when the token is a closing delimiter that
+/// reaches the operators (`]`, `>>`, `}`: gs ignores it and keeps the operands, D1 of S1-112,
+/// which only the gs reading does). `{` is D2 of S1-112, `}` after a `{` D3 (b) of S1-153, in
+/// `dispatch`.
 fn skipped_whole(name: &[u8]) -> bool {
     let Some(first) = name.first() else {
         return false;
@@ -809,6 +982,7 @@ impl<'i, 'd> Run<'i, 'd> {
         if operands.len() < need {
             self.operand_repair(
                 name,
+                operands,
                 true,
                 format!("too few operands for {}: operator skipped", quoted(name)),
                 at,
@@ -823,6 +997,7 @@ impl<'i, 'd> Run<'i, 'd> {
         {
             self.operand_repair(
                 name,
+                operands,
                 false,
                 format!(
                     "invalid operand type for {}: operator skipped",
@@ -880,6 +1055,7 @@ impl<'i, 'd> Run<'i, 'd> {
         if operands.len() < need {
             self.operand_repair(
                 name,
+                operands,
                 true,
                 format!("too few operands for {}: operator skipped", quoted(name)),
                 at,
@@ -889,52 +1065,118 @@ impl<'i, 'd> Run<'i, 'd> {
         true
     }
 
-    /// Too few operands or an invalid operand type: the operator is skipped. K1 (DECISIONS
-    /// 2026-12-09, "gs repairs, general rule"; measure `s1102_kinds`, `col_*`; S1-96 `cs_number`,
-    /// `scn_string`): drawn for a colour operator (`cs CS sc SC scn SCN g G rg RG k K`). D4 of
-    /// S1-112 (measures `s1112_hexend`, `f_*`; `s1112_hex`; `s1112_levels`): drawn for `Tj` and
-    /// `TJ` with either fault and for `"` with too few operands (`few`), in every stream kind: gs
-    /// draws the page as without the operator. `"` with an operand of a wrong type and `'` with
-    /// either fault are drawn by gs otherwise (`f_dq_name_first`, `f_q_*`) and stay a refusal, as
-    /// does any other operator, not measured.
+    /// Too few operands or an invalid operand type (of `operands`): the operator is skipped. K1
+    /// (a measured gs repair kind is drawn as gs; measure `s1102_kinds`, `col_*`; S1-96
+    /// `cs_number`, `scn_string`): drawn for a colour operator (`cs CS sc SC scn SCN g G rg RG k
+    /// K`). D4 of S1-112 (measures `s1112_hexend`, `f_*`; `s1112_hex`; `s1112_levels`): drawn for
+    /// `Tj` and `TJ` with either fault and for `"` with too few operands (`few`), in every stream
+    /// kind: gs draws the page as without the operator. Any other operator stays a refusal, not
+    /// measured.
     /// S1-121 D5 (measure `s1121_stop`, `col_*`): gs stops on the colour operators under
-    /// `-dPDFSTOPONERROR`, not on the text operators.
-    fn operand_repair(&mut self, name: &[u8], few: bool, text: String, at: At) {
+    /// `-dPDFSTOPONERROR`; D1 (c) of S1-153 (measures `s1153_shapes`, `s1153_more`,
+    /// `s1153_mark`): on the text-showing operators too, ending the page content inside a text
+    /// object.
+    /// D1 of S1-153 under the gs reading: `'` with either fault performs `T*` (D1 (a); `q_int`,
+    /// `q_none`); `"` with a type fault whose third operand is a string, second a number and
+    /// first not a number sets the character spacing only (D1 (b); `dq_aw_name`, `dq_aw_str`),
+    /// any other type fault skips it (`dq_ac_name`, `dq_s_*`, `dq_strings`). Without the gs
+    /// reading both stay a refusal.
+    fn operand_repair(
+        &mut self,
+        name: &[u8],
+        operands: &[Object],
+        few: bool,
+        text: String,
+        at: At,
+    ) {
+        // D2 (b) of S1-153: the open marks are dropped at an operand fault (not measured with a
+        // closer after it: gs draws alike either way).
+        if let Some(frame) = self.frame_mut() {
+            frame.drop_marks();
+        }
         if few && self.unpaired_args && matches!(name, b"BDC" | b"DP") {
             // D3 of S1-137 (measures `s1137_twin`, `p_odd`, `p_dp_odd`, `p_oc`; `s1137_skip`):
             // the property list was a dictionary whose items do not pair, dropped with its tag
             // on the stack; gs skips the operator. The note of the drop carries the stop class.
             self.drawn_repair(text, at.from);
-        } else if drawn_fault(name, few) {
-            if matches!(name, b"Tj" | b"TJ" | b"\"") {
-                self.drawn_repair(text, at.from);
+        } else if self.it.gs_reading && name == b"'" {
+            crate::text::next_line(self);
+            let fault = if few {
+                "too few operands"
             } else {
+                "invalid operand type"
+            };
+            let text = format!("{fault} for ': read as T*, the show skipped, as gs does");
+            self.stop_repair(text, at.from);
+        } else if self.it.gs_reading && name == b"\"" && !few {
+            let tail = operands.get(operands.len().saturating_sub(3)..);
+            let spacing = match tail {
+                Some([first, second, Object::Str(_)]) if number(first).is_none() => {
+                    number(second).map(|_| second)
+                }
+                _ => None,
+            };
+            let Some(second) = spacing else {
                 self.stop_repair(text, at.from);
+                return;
+            };
+            let value = num(second);
+            let gs = self.gs_values(name, std::slice::from_ref(second), at);
+            if let Some(frame) = self.frame_mut() {
+                let state = &mut frame.state.text;
+                state.char_spacing = value;
+                state.gs.char_spacing = gs.first().map_or(0.0, |v| *v as f32);
             }
-        } else if name == b"'" || (few && self.bx_args) {
-            // S1-130 D4, table rows 5 (`h112-q_*`) and 4 (`d112-rc_bx_args`: the operands a `}`
-            // in `BX`…`EX` dropped, which gs keeps): gs `pdfwrite` never stops on them.
+            self.stop_repair(
+                "invalid operand type for \": the character spacing set from its second operand, \
+                 the rest skipped, as gs does",
+                at.from,
+            );
+        } else if drawn_fault(name, few) {
+            self.stop_repair(text, at.from);
+        } else if name == b"'" {
+            // S1-130 D4, table row 5 (`h112-q_*`): gs `pdfwrite` never stops on it.
             self.lenient_repair(text, at.from);
         } else {
             self.repair(text, at.from);
         }
     }
 
-    /// K6 (DECISIONS 2026-12-09, "gs repairs, general rule"; measure `s1102_kinds`, `xform_*`): the
+    /// K6 (a measured gs repair kind is drawn as gs; measure `s1102_kinds`, `xform_*`): the
     /// filter of the form stream `value` if `/Filter` is a name of [`UNDRAWN_FILTERS`]; gs draws
-    /// the page without such a form. Any other name and a filter array are not measured.
+    /// the page without such a form. D8 of S1-165 (measure `s1165_main`, `uf_foo`, `uf_arr`,
+    /// `uf_arr2`): likewise any name that is not a filter of ISO 32000-2 Table 6 the reader maps
+    /// ([`ifpdf_cos::filter::Filter::from_name`]), not an image codec name, not `/Crypt` and not
+    /// `/BrotliDecode`, as `/Filter` itself or as an item of a filter array. gs draws a form whose
+    /// `/BrotliDecode` data are Brotli (measure `s1165_brotli`, `br_cli`, `br_gs`), so that name
+    /// keeps its refusal (coordinator ruling 3 of S1-165).
     fn undrawn_filter(&mut self, value: &Value) -> Result<Option<String>, Error> {
+        const CODECS: [&[u8]; 8] = [
+            b"DCTDecode",
+            b"DCT",
+            b"JPXDecode",
+            b"JBIG2Decode",
+            b"CCITTFaxDecode",
+            b"CCF",
+            b"Crypt",
+            b"BrotliDecode",
+        ];
         let Some(filter) = self.key(value, b"Filter")? else {
             return Ok(None);
         };
-        Ok(filter
-            .object()
-            .and_then(Object::as_name)
-            .filter(|name| UNDRAWN_FILTERS.contains(name))
-            .map(quoted))
+        let unknown = |name: &&[u8]| {
+            UNDRAWN_FILTERS.contains(name)
+                || (ifpdf_cos::filter::Filter::from_name(name).is_none() && !CODECS.contains(name))
+        };
+        Ok(match filter.object() {
+            Some(Object::Array(items)) => items.iter().filter_map(Object::as_name).find(unknown),
+            Some(object) => object.as_name().filter(unknown),
+            None => None,
+        }
+        .map(quoted))
     }
 
-    /// K4 (DECISIONS 2026-12-09, "gs repairs, general rule"; measure `s1102_kinds`, `undef_*`): a
+    /// K4 (a measured gs repair kind is drawn as gs; measure `s1102_kinds`, `undef_*`): a
     /// name the resources do not hold at `cs`/`CS`, `gs`, `scn`/`SCN` in a Pattern space, `sh`,
     /// `Do` and `BDC /OC`: gs skips the operator (the `/OC` content is visible). Drawn with or
     /// without the dictionary of the category or `/Resources` (absent, null or referring to an
@@ -966,7 +1208,7 @@ impl<'i, 'd> Run<'i, 'd> {
                 "{operator}: resource /{} /{}: object {} is above /Size: missing (ISO 32000-2 \
                  Table 15); gs reads the object",
                 String::from_utf8_lossy(crate::memo::category_key(category)),
-                quoted(name.as_bytes()),
+                search::nul_name(name.as_bytes()),
                 end.num
             );
             self.note(crate::BY_STANDARD, note, at);
@@ -980,8 +1222,22 @@ impl<'i, 'd> Run<'i, 'd> {
                 .frame()
                 .is_some_and(|frame| frame.level == Level::Annotation)
             && miss == Miss::Own(Dangle::Category(Null::Direct));
-        if kept_stop || (self.stops_here() && self.miss_stops(category, miss, held)?) {
+        // D4 of S1-149 (measure `s1149_mask`, `m_gsn`): in a soft mask group under the switch gs
+        // paints as with no soft mask.
+        let drop = self.mask_drop_here();
+        if kept_stop {
             self.repair(format!("{text}{}", ifpdf_model::GS_STOP), at);
+        } else if let Some(index) = drop
+            && self.miss_stops(category, miss, held)?
+        {
+            self.drop_mask(index, text, at);
+        } else if self.stops_here() && self.miss_stops(category, miss, held)? {
+            // S1-139 D1 (measure `s1139_cut`, `c_gsn_*`): at a cut site gs ends the page there.
+            if self.cuts_here() {
+                self.cut(text, at);
+            } else {
+                self.repair(format!("{text}{}", ifpdf_model::GS_STOP), at);
+            }
         } else {
             self.drawn_repair(text, at);
         }
@@ -1063,6 +1319,96 @@ impl<'i, 'd> Run<'i, 'd> {
         })
     }
 
+    /// D2 of S1-139 (measures `s1139_glued`, S1-109 `s1109_shapes`) and D3 of S1-149 (measure
+    /// `s1149_a`, `g_*`): a glued token under the gs reading outside `BX`…`EX`, by its shape
+    /// ([`glued_shape`]) and the operand stack. ISO 32000-2 §7.8.2: an unrecognised operator
+    /// outside `BX`…`EX` is an error; gs reads it as below. With operands on the stack: (a')
+    /// the parts run, the operands dropped at the first part (`1 fQ`, gs never stops); (e) two
+    /// parts, the first taking none and the second some, the first runs without the operands
+    /// and the second is skipped, a kind gs stops on (`0.5 fg`, `… Qcm`); (b) as with an empty
+    /// stack; any other shape (d).
+    fn glued_token(&mut self, name: &[u8], ops: &mut Vec<Object>, at: At) -> Result<(), Error> {
+        let text = format!("unknown operator {}: skipped", quoted(name));
+        let empty = ops.is_empty();
+        match glued_shape(name) {
+            Glued::Parts(parts) => {
+                let list: Vec<String> = parts.iter().map(|part| quoted(part)).collect();
+                let tail = if empty {
+                    ", as gs does"
+                } else {
+                    "; the operands before it dropped"
+                };
+                self.drawn_repair(
+                    format!(
+                        "unknown operator {}: read as the operators {}{tail}",
+                        quoted(name),
+                        list.join(" ")
+                    ),
+                    at.from,
+                );
+                ops.clear();
+                for part in parts {
+                    self.dispatch(part, ops, at)?;
+                }
+            }
+            Glued::Skip => self.stop_repair(text, at.from),
+            Glued::Lenient if empty => self.lenient_repair(text, at.from),
+            Glued::Lenient if let Some((first, second)) = two_parts(name) => {
+                ops.clear();
+                self.dispatch(first, ops, at)?;
+                self.stop_repair(
+                    format!(
+                        "unknown operator {}: read as the operators {} {}: {} skipped without \
+                         operands",
+                        quoted(name),
+                        quoted(first),
+                        quoted(second),
+                        quoted(second)
+                    ),
+                    at.from,
+                );
+            }
+            Glued::Lenient | Glued::Other => self.repair(text, at.from),
+        }
+        Ok(())
+    }
+
+    /// D3 of S1-149 (measure `s1149_a`, `g_bx_fq`, `g_exq`, `g_bx_res`): a glued token inside
+    /// `BX`…`EX` under the gs reading. By ISO 32000-2 §7.8.2 an unrecognised operator there is
+    /// ignored without error, with its operands, and nothing stops; gs runs the shapes (a),
+    /// (a'), (a'') as their parts and stops on (b): those get `pdf.by_standard`, any other shape
+    /// the class A note.
+    fn glued_in_compat(&mut self, name: &[u8], at: At) {
+        let gs = match glued_shape(name) {
+            Glued::Parts(parts) => {
+                let list: Vec<String> = parts.iter().map(|part| quoted(part)).collect();
+                Some(format!("gs runs it as the operators {}", list.join(" ")))
+            }
+            Glued::Skip => {
+                Some("gs skips it too and stops on it under -dPDFSTOPONERROR".to_owned())
+            }
+            Glued::Lenient | Glued::Other => None,
+        };
+        match gs {
+            Some(gs) => self.note(
+                crate::BY_STANDARD,
+                format!(
+                    "by the standard (ISO 32000-2 §7.8.2), gs differs: unknown operator {} in \
+                     BX…EX skipped; {gs}",
+                    quoted(name)
+                ),
+                at.from,
+            ),
+            None => self.content(
+                format!(
+                    "unknown operator {} in BX…EX skipped (§7.8.2, class A)",
+                    quoted(name)
+                ),
+                at.from,
+            ),
+        }
+    }
+
     /// Execute an operator.
     /// The execution of an operator. The operands stay in `ops` (the run buffer is reused); text
     /// operators are given them whole.
@@ -1078,12 +1424,19 @@ impl<'i, 'd> Run<'i, 'd> {
         let compat = frame.compat > 0;
         let in_path = frame.path.open();
         let in_text = frame.text.is_some();
-        self.bx_args = std::mem::take(&mut self.bx_dropped);
+        let nested = frame.text.as_ref().is_some_and(|text| text.nested);
+        let brace = frame.brace;
         if !known(name) {
-            if compat {
-                if name == b"}" {
-                    self.bx_dropped = !ops.is_empty();
-                }
+            // D2 (b) of S1-153: gs drops the open marks at an unknown operator it reports; it
+            // reads a glued token as its operators.
+            if !(self.it.gs_reading && glued(name))
+                && let Some(frame) = self.frame_mut()
+            {
+                frame.drop_marks();
+            }
+            if compat && self.it.gs_reading && glued(name) {
+                self.glued_in_compat(name, at);
+            } else if compat {
                 self.content(
                     format!(
                         "unknown operator {} in BX…EX skipped (§7.8.2, class A)",
@@ -1104,10 +1457,16 @@ impl<'i, 'd> Run<'i, 'd> {
                     // reading does (`Run::token`); here they are dropped, another drawing. With
                     // no operand before the token skipping and ignoring coincide: R4 below.
                     self.repair(text, at.from);
+                } else if self.it.gs_reading && glued(name) {
+                    return self.glued_token(name, ops, at);
                 } else if skipped_whole(name) {
                     self.drawn_repair(text, at.from);
-                } else if lenient_token(name, self.brace) {
-                    self.lenient_repair(text, at.from);
+                } else if name == b"}" && brace {
+                    // D3 (b) of S1-153 (measure `s1153_more`, `b_pair_ops`; S1-112 `pair_ops`;
+                    // S1-130 D4, table row 3: gs `pdfwrite` never stops): a `}` after a `{` in its
+                    // stream is skipped with the operands before it, with and without the gs
+                    // reading, in every stream kind.
+                    self.drawn_repair(text, at.from);
                 } else {
                     self.repair(text, at.from);
                 }
@@ -1133,16 +1492,21 @@ impl<'i, 'd> Run<'i, 'd> {
         if needs_text(name) && !in_text {
             // The coordinator ruling on step 6 of S1-112 (measure `s1112_nobt`): outside a text
             // object gs draws an operand fault of `Tj`, `TJ` and `"` as without the operator, so
-            // the operand check of D4 runs first; `'` and the type fault of `"` keep the refusal.
+            // the operand check of D4 runs first; without the gs reading `'` and the type fault
+            // of `"` keep the refusal.
             // D3 of S1-118 (measures `s1118_scope`, `s1118_more`, `s1118_last`, `n_*`, `t_*`):
             // with fitting operands gs reads the operator; ISO 32000-2 9.4.1 and Figure 9 give no
             // reading. The positioning operators act as inside, `ET` does nothing, a show runs as
             // `crate::text` reads it outside a text object.
             match show_fault(name, ops) {
                 Some((few, text)) if drawn_fault(name, few) => {
-                    self.drawn_repair(text, at.from);
+                    self.stop_repair(text, at.from);
                     return Ok(());
                 }
+                // D1 (a), (b) of S1-153 (measure `s1153_mark`, `o_q`, `o_q_none`, `o_dq`): read
+                // by `crate::text` as inside a text object.
+                Some((few, _))
+                    if self.it.gs_reading && (name == b"'" || (name == b"\"" && !few)) => {}
                 None if fitting(name, ops) => self.drawn_repair(
                     format!("{} outside a text object: read as gs does", quoted(name)),
                     at.from,
@@ -1162,13 +1526,20 @@ impl<'i, 'd> Run<'i, 'd> {
                     format!("{} inside BT (class 2): takes effect", quoted(name)),
                     at.from,
                 );
+            } else if name == b"BT" && nested {
+                // D1 of S1-145: a `BT` while a nested one is pending (depth 2) is not measured;
+                // S1-130 D4, table row 7: gs `pdfwrite` never stops on it.
+                self.lenient_repair("BT inside a text object: executed", at.from);
             } else if construction(name)
                 || painting(name)
                 || matches!(name, b"cm" | b"W" | b"W*" | b"sh" | b"Do" | b"BT")
             {
-                // S1-130 D4, table row 7 (`h112-inner_str`): gs `pdfwrite` never stops on it.
-                self.lenient_repair(
-                    format!("{} inside a text object: executed", quoted(name)),
+                // D1 of S1-145 (measures `s1145_textops`, `s1145_textclip`): gs draws them in
+                // place with a warning and stops on none under `-dPDFSTOPONERROR`; a pending text
+                // clip takes effect only at `ET` (ISO 32000-2 §9.3.6), and a nested `BT` ends
+                // nothing (`crate::text`).
+                self.drawn_repair(
+                    format!("{} inside a text object: drawn, as gs does", quoted(name)),
                     at.from,
                 );
             }
@@ -1407,7 +1778,11 @@ impl<'i, 'd> Run<'i, 'd> {
                     value
                 });
                 let (Some(array), Some(phase)) = (array, phase) else {
-                    self.repair("dash is not made of numbers: skipped", at.from);
+                    // D4 of S1-160 (measures `s1160_more`, `d_null`, `d_name`, `d_str`, `d_arr`,
+                    // `d_bool`, `d_ref`; `s1160_main`, `z0`): gs skips `d` and stops on it under
+                    // `-dPDFSTOPONERROR`; ISO 32000-2 8.4.3.6 makes the dash array one of
+                    // numbers. With and without the gs reading (it only skips an operator).
+                    self.stop_repair("dash is not made of numbers: skipped", at.from);
                     return Ok(());
                 };
                 if let Err(reason) = dash_valid(&array) {
@@ -1772,9 +2147,10 @@ impl<'i, 'd> Run<'i, 'd> {
                 }
                 None
             }
-            ColorSpace::Separation { name, .. } => Some(match name.as_bytes() {
-                b"All" => Feature::SeparationAll,
-                b"None" => Feature::SeparationNone,
+            // S1-148 D5: a name cut at byte 0 to `All` or `None` is not the special name.
+            ColorSpace::Separation { name, cut, .. } => Some(match name.as_bytes() {
+                b"All" if !cut => Feature::SeparationAll,
+                b"None" if !cut => Feature::SeparationNone,
                 _ => Feature::Separation,
             }),
             ColorSpace::DeviceN { .. } => {
@@ -1798,16 +2174,17 @@ impl<'i, 'd> Run<'i, 'd> {
         &mut self,
         name: &Name,
         dangling: Dangling,
-    ) -> Result<Option<Result<Arc<ColorSpace>, Refusal>>, Error> {
+    ) -> Result<Option<Result<Parsed, Refusal>>, Error> {
         Ok(self.space_found(name, dangling)?.map(|(space, _)| space))
     }
 
     /// [`Self::space_named`] with the resource it resolved (`None` for a family name).
     fn space_found(&mut self, name: &Name, dangling: Dangling) -> Result<Option<Named>, Error> {
         if let Some(space) = device(name.as_bytes(), false) {
-            return Ok(Some((Ok(Arc::new(space)), None)));
+            return Ok(Some((Ok((Arc::new(space), None)), None)));
         }
-        let Some((value, place, _)) = self.resolve(Category::ColorSpace, name, dangling)? else {
+        let name = self.operand_name(name);
+        let Some((value, place, _)) = self.resolve(Category::ColorSpace, &name, dangling)? else {
             return Ok(None);
         };
         let space = self.space_at(place, value.clone())?;
@@ -1819,14 +2196,24 @@ impl<'i, 'd> Run<'i, 'd> {
         &mut self,
         place: Place,
         value: Value,
-    ) -> Result<Result<Arc<ColorSpace>, Refusal>, Error> {
+    ) -> Result<Result<Parsed, Refusal>, Error> {
         if let Some(found) = self.cache.spaces.get(&place) {
             return Ok(found.clone());
         }
         let holder = value.holder();
-        let found = parse(&mut self.memo, Node::File(value), 0)?.map(Arc::new);
+        let found = parse_read(&mut self.memo, Node::File(value))?;
         let weight = match &found {
-            Ok(space) => space.weight(),
+            Ok((space, reading)) => {
+                space.weight()
+                    + reading.as_ref().map_or(0, |reading| {
+                        reading
+                            .notes
+                            .iter()
+                            .map(|note| note.text.len())
+                            .sum::<usize>()
+                            + reading.refusal.as_ref().map_or(0, String::len)
+                    })
+            }
             Err(refusal) => refusal.len(),
         };
         self.memo.retain(ENTRY + weight, Some(holder))?;
@@ -1837,16 +2224,13 @@ impl<'i, 'd> Run<'i, 'd> {
     /// The space of a nested value (`/ColorSpace` of a shading and an image, `/CS` of a group): by
     /// reference one parse per object per run; a direct one is parsed within the held count, its
     /// cache entry of the owner holds it.
-    pub(crate) fn space_of(
-        &mut self,
-        value: Value,
-    ) -> Result<Result<Arc<ColorSpace>, Refusal>, Error> {
+    pub(crate) fn space_of(&mut self, value: Value) -> Result<Result<Parsed, Refusal>, Error> {
         if let Some(id) = value.id() {
             return self.space_at(Place::Object(id), value);
         }
         let holder = value.holder();
-        let found = parse(&mut self.memo, Node::File(value), 0)?.map(Arc::new);
-        if let Ok(space) = &found {
+        let found = parse_read(&mut self.memo, Node::File(value))?;
+        if let Ok((space, _)) = &found {
             self.memo.retain(space.weight(), Some(holder))?;
         }
         Ok(found)
@@ -1883,7 +2267,8 @@ impl<'i, 'd> Run<'i, 'd> {
     /// An ExtGState by resource name.
     /// `None`: the resources do not hold the name.
     fn ext_named(&mut self, name: &Name) -> Result<Option<Result<Arc<ExtG>, Refusal>>, Error> {
-        let Some((value, place, _)) = self.resolve(Category::ExtGState, name, Dangling::Stops)?
+        let name = self.operand_name(name);
+        let Some((value, place, _)) = self.resolve(Category::ExtGState, &name, Dangling::Stops)?
         else {
             return Ok(None);
         };
@@ -1909,8 +2294,8 @@ impl<'i, 'd> Run<'i, 'd> {
             .first()
             .map(name_of)
             .unwrap_or_else(|| Name::new(Vec::new()));
-        let (space, value) = match self.space_found(&resource, Dangling::Stops)? {
-            Some(found) => found,
+        let space = match self.space_named(&resource, Dangling::Stops)? {
+            Some(space) => space,
             None => {
                 let text = not_found(Category::ColorSpace, &resource);
                 let text = format!("{}: {text}", quoted(name));
@@ -1923,21 +2308,43 @@ impl<'i, 'd> Run<'i, 'd> {
                 );
             }
         };
+        let mut by_n = false;
         let space = match space {
-            Ok(space) => space,
+            Ok((space, reading)) => {
+                if let Some(reading) = reading {
+                    by_n = reading.by_n;
+                    for note in &reading.notes {
+                        if matches!(note.kind, NoteKind::StopRepair) {
+                            // S1-148 D1: the inner Separation is set; a stop under the switch.
+                            self.stop_repair(format!("{}: {}", quoted(name), note.text), at.from);
+                        } else {
+                            self.dict_note(note, at.from);
+                        }
+                    }
+                }
+                space
+            }
+            Err(refusal) if above_size(&refusal) => {
+                // S1-148 D4 (measure `s1148` `sz_*`; S1-133 D1): a member above `/Size` is
+                // missing by the standard, gs reads the object; never a stop.
+                let text = format!(
+                    "{}: colour space /{}: {refusal}: skipped; gs reads the object",
+                    quoted(name),
+                    quoted(resource.as_bytes())
+                );
+                self.note(crate::BY_STANDARD, text, at.from);
+                return Ok(());
+            }
             Err(refusal) => {
                 let text = format!("{}: {refusal}", quoted(name));
-                // An `/Indexed` without a table nested in the resource keeps refusing.
-                let own = match value {
-                    Some(value) => table_refused_here(&mut self.memo, Node::File(value), &refusal)?,
-                    None => false,
-                };
-                if own {
-                    // S1-121 D3 (measure `s1121_kinds`, `ix_*`): gs skips the operator, the
-                    // current space and colour stay; it stops on it under `-dPDFSTOPONERROR`.
-                    self.stop_repair(text, at.from);
-                } else {
+                if kept(&refusal) {
                     self.repair(text, at.from);
+                } else {
+                    // S1-121 D3, S1-138 D1 (measures `s1121_kinds`, `s1138_spaces`, `s1138_more`,
+                    // `s1138_gap`): gs skips the operator of a space that does not parse, nested
+                    // refusals included; the current space and colour stay; it stops on it under
+                    // `-dPDFSTOPONERROR`.
+                    self.stop_repair(text, at.from);
                 }
                 return Ok(());
             }
@@ -1952,9 +2359,10 @@ impl<'i, 'd> Run<'i, 'd> {
         }
         // ISO 32000-2 §8.6.5.6: DeviceGray, DeviceRGB, DeviceCMYK (itself, the base of Indexed, the
         // alternate) use the stream's `/Default*`.
+        let parsed = Arc::clone(&space);
         let selected = self.select(&space, true, at.from)?;
         let space = selected.space;
-        self.register(&space, at.from)?;
+        self.register_as(&space, at.from, true, true)?;
         if mode.uncolored {
             self.content(
                 "colour in a cell of an uncoloured pattern has no effect (§8.6.8, class 2)",
@@ -1969,11 +2377,36 @@ impl<'i, 'd> Run<'i, 'd> {
             self.emit(name, ops, at);
             return Ok(());
         }
+        // S1-148 D7 (measure `s1148` `sh_*`): an `/Indexed` top with a short table where the
+        // space registers (not in a soft mask; a `d1` glyph returned above): gs reads the missing
+        // bytes as 0 and stops on it under `-dPDFSTOPONERROR`; the colour carries the mark.
+        let short = !mode.mask && short_table(&mut self.memo, &space);
+        if short {
+            self.stop_repair(format!("{}: {SHORT_TABLE}", quoted(name)), at.from);
+        }
         let span = self.span(at);
         if let Some(frame) = self.frame_mut() {
             let mut color = Color::initial(space);
             color.set_by = span;
             color.gs_differs = selected.differs;
+            color.short_table = short;
+            if by_n {
+                // S1-148 D6 (measures `s1148` `k_*`, `s1148b` `kc_*`): under the switch gs keeps
+                // the current colour when the current space is the device space of `/N`, else
+                // it sets every component to 0.
+                let current = if name == b"cs" {
+                    &frame.state.fill
+                } else {
+                    &frame.state.stroke
+                };
+                let same = std::mem::discriminant(current.space.as_ref())
+                    == std::mem::discriminant(parsed.as_ref());
+                color.components = if same && current.components.len() == color.components.len() {
+                    current.components.clone()
+                } else {
+                    vec![0.0; color.components.len()].into()
+                };
+            }
             if name == b"cs" {
                 frame.state.fill = color;
             } else {
@@ -1997,12 +2430,18 @@ impl<'i, 'd> Run<'i, 'd> {
             .cloned()
             .flatten()
             .filter(|_| mode.uncolored);
-        let (space, mut gs_differs) = match shadow {
-            Some(space) => (space, false),
-            None if fill => (frame.state.fill.space.clone(), frame.state.fill.gs_differs),
+        // The mark of D7 (brief S1-148) stays while the space stays current.
+        let (space, mut gs_differs, short_table) = match shadow {
+            Some(space) => (space, false, false),
+            None if fill => (
+                frame.state.fill.space.clone(),
+                frame.state.fill.gs_differs,
+                frame.state.fill.short_table,
+            ),
             None => (
                 frame.state.stroke.space.clone(),
                 frame.state.stroke.gs_differs,
+                frame.state.stroke.short_table,
             ),
         };
         if mode.d1 {
@@ -2102,7 +2541,16 @@ impl<'i, 'd> Run<'i, 'd> {
             let Some(args) = self.args(name, ops, &vec![Arg::Num; n], at) else {
                 return Ok(());
             };
-            components = self.gs_values(name, args, at);
+            let mut values = self.gs_values(name, args, at);
+            // S1-138 D6 (measure `s1138_third` `icc_n1rgb_b`, `s1138_more` `icc_n4rgb_a`): the
+            // first min(N, P) components come from the operands, the others keep the initial 0.0
+            // (ISO 32000-2 Table 73; gs keeps K 1.0 there, a departure).
+            if let ColorSpace::IccBased { n, p: Some(_), .. } = &*space
+                && let Some(rest) = values.get_mut(usize::from(*n)..)
+            {
+                rest.fill(0.0);
+            }
+            components = values;
             let table74 = matches!(
                 &*space,
                 ColorSpace::Separation { .. }
@@ -2136,6 +2584,7 @@ impl<'i, 'd> Run<'i, 'd> {
                 pattern,
                 set_by: span,
                 gs_differs,
+                short_table,
             };
             if fill {
                 frame.state.fill = color;
@@ -2188,6 +2637,7 @@ impl<'i, 'd> Run<'i, 'd> {
                 pattern: None,
                 set_by: span,
                 gs_differs: selected.differs,
+                short_table: false,
             };
             if fill {
                 frame.state.fill = color;
@@ -2204,7 +2654,8 @@ impl<'i, 'd> Run<'i, 'd> {
         &mut self,
         name: &Name,
     ) -> Result<Option<Result<Arc<PatternInfo>, Refusal>>, Error> {
-        let Some((value, place, _)) = self.resolve(Category::Pattern, name, Dangling::Stops)?
+        let name = self.operand_name(name);
+        let Some((value, place, _)) = self.resolve(Category::Pattern, &name, Dangling::Stops)?
         else {
             return Ok(None);
         };
@@ -2325,7 +2776,7 @@ impl<'i, 'd> Run<'i, 'd> {
         let Some(space) = self.key(&value, b"ColorSpace")? else {
             return Ok(Err("shading has no /ColorSpace".into()));
         };
-        let space = match self.space_of(space)? {
+        let space = match strict(self.space_of(space)?) {
             Ok(space) => space,
             Err(refusal) => return Ok(Err(refusal)),
         };
@@ -2340,7 +2791,8 @@ impl<'i, 'd> Run<'i, 'd> {
         &mut self,
         name: &Name,
     ) -> Result<Option<Result<Arc<ShadingInfo>, Refusal>>, Error> {
-        let Some((value, place, _)) = self.resolve(Category::Shading, name, Dangling::Stops)?
+        let name = self.operand_name(name);
+        let Some((value, place, _)) = self.resolve(Category::Shading, &name, Dangling::Stops)?
         else {
             return Ok(None);
         };
@@ -2376,6 +2828,12 @@ impl<'i, 'd> Run<'i, 'd> {
             .unwrap_or_else(|| Name::new(Vec::new()));
         let info = match self.shading_named(&resource)? {
             Some(Ok(info)) => info,
+            // S1-172 D6 (measure `s1172_more` `lab_sh`): gs draws nothing for a shading on a Lab
+            // space whose `/Range` is not 4 numbers and stops on it under `-dPDFSTOPONERROR`.
+            Some(Err(refusal)) if refusal == crate::space::LAB_RANGE_BROKEN => {
+                self.stop_repair(format!("sh: {refusal}"), at.from);
+                return Ok(());
+            }
             Some(Err(refusal)) => {
                 self.repair(format!("sh: {refusal}"), at.from);
                 return Ok(());
@@ -2454,6 +2912,7 @@ impl<'i, 'd> Run<'i, 'd> {
                 Issue::Repair(text) => self.repair(format!("gs: {text}"), at.from),
                 Issue::Content(text) => self.content(format!("gs: {text}"), at.from),
                 Issue::Stop(text) => self.stop_repair(format!("gs: {text}"), at.from),
+                Issue::Drawn(text) => self.drawn_repair(format!("gs: {text}"), at.from),
             }
         }
         // gs parses `AIS` and `TK` after `/SMask` (`research/27` §18.3 item 6): the mask snapshot
@@ -2726,8 +3185,9 @@ impl<'i, 'd> Run<'i, 'd> {
                     }
                     // `research/22` §16.1, §16.2 and measurement P1 (brief S1-15, R10 item 10):
                     // `BG` with `BG2` and `UCR` with `UCR2` are not read (the skip is at the start
-                    // of the loop, before reading the value); an invalid name is a complaint
-                    // without a stop, the key is not set; a wrong type or form is a stop.
+                    // of the loop, before reading the value); an invalid `/BG` or `/UCR` name is a
+                    // complaint without a stop, the key is not set (an invalid `/TR`, `/TR2` name
+                    // stops: S1-172 D5, below); a wrong type or form is a stop.
                     b"TR" | b"TR2" | b"BG" | b"BG2" | b"UCR" | b"UCR2" | b"HT" => {
                         let key = key.as_bytes();
                         match self.device_check(key, &found)? {
@@ -2744,6 +3204,13 @@ impl<'i, 'd> Run<'i, 'd> {
                                 if let Some(slot) = ext.device.get_mut(index) {
                                     *slot = Some(found);
                                 }
+                            }
+                            // An invalid `/TR`, `/TR2` name: gs stops on it under
+                            // `-dPDFSTOPONERROR` and otherwise draws as without the key (brief
+                            // S1-172, D5; measure `s1172_main`, `tr_*`). `/BG`, `/UCR` names are
+                            // not measured.
+                            Device::Complain(text) if matches!(key, b"TR" | b"TR2") => {
+                                ext.issues.push((rank, Issue::Stop(text.into())));
                             }
                             Device::Complain(text) => {
                                 ext.issues.push((rank, Issue::Repair(text.into())));
@@ -2835,15 +3302,17 @@ impl<'i, 'd> Run<'i, 'd> {
                             ),
                         )),
                     },
-                    // R3 item 4: outside [0, 1] gs clamps with a warning (G), the parse goes on
-                    // (S1-20 measurement).
+                    // R3 item 4: outside [0, 1] gs clamps with a warning, the parse goes on (S1-20
+                    // measurement). ISO 32000-2 Table 57 and §11.6.4.4 use the constants as
+                    // opacities in [0, 1]: a drawn note that never stops, gs does not stop on it
+                    // (brief S1-172, D4; measure `s1172_main`, `ca_*`).
                     b"CA" => match numeric {
                         Some(value) => {
                             if !(0.0..=1.0).contains(&value) {
                                 ext.issues.push((
                                     rank,
-                                    Issue::Repair(format!(
-                                        "/CA {value} outside [0, 1]: gs clamps with a warning"
+                                    Issue::Drawn(format!(
+                                        "/CA {value} outside [0, 1]: clamped, as gs does"
                                     )),
                                 ));
                             }
@@ -2856,8 +3325,8 @@ impl<'i, 'd> Run<'i, 'd> {
                             if !(0.0..=1.0).contains(&value) {
                                 ext.issues.push((
                                     rank,
-                                    Issue::Repair(format!(
-                                        "/ca {value} outside [0, 1]: gs clamps with a warning"
+                                    Issue::Drawn(format!(
+                                        "/ca {value} outside [0, 1]: clamped, as gs does"
                                     )),
                                 ));
                             }
@@ -3608,7 +4077,8 @@ impl<'i, 'd> Run<'i, 'd> {
             .first()
             .map(name_of)
             .unwrap_or_else(|| Name::new(Vec::new()));
-        let found = match self.lookup(Category::XObject, &resource, Dangling::Stops) {
+        let key = self.operand_name(&resource);
+        let found = match self.lookup(Category::XObject, &key, Dangling::Stops) {
             Ok(found) => found,
             // S1-131 D5 (d): under the gs reading an entry gs reads as no value skips `Do`; drawn
             // as gs draws it in a page content stream, not drawn elsewhere (not measured).
@@ -3634,7 +4104,16 @@ impl<'i, 'd> Run<'i, 'd> {
             return self.missing("Do", Category::XObject, &resource, text, at.from);
         };
         if value.stream().is_none() {
-            self.repair("Do: XObject is not a stream", at.from);
+            let text = "Do: XObject is not a stream";
+            // D6 of S1-159 (measure `s1159_kinds`, `di_*`): an entry that is a direct integer, in a
+            // page content stream under the gs reading, is skipped as gs draws it; the stop variant
+            // refuses, as for an entry gs reads as no value.
+            let direct_int = value.id().is_none() && matches!(value.object(), Some(Object::Int(_)));
+            if direct_int && self.memo.doc.gs_reading() && self.page_level() {
+                self.stop_repair(text, at.from);
+            } else {
+                self.repair(text, at.from);
+            }
             return Ok(());
         }
         // The XObject kind without copying the name: `/Subtype` may be long, and `Do` may repeat
@@ -3699,6 +4178,42 @@ impl<'i, 'd> Run<'i, 'd> {
                 self.form(value, ops, at)
             }
             XKind::Other => {
+                let dict = holder.dict();
+                let has = |key: &[u8]| dict.is_some_and(|dict| dict.get(key).is_some());
+                let (bbox, width, height) = (has(b"BBox"), has(b"Width"), has(b"Height"));
+                let name = subtype
+                    .as_ref()
+                    .and_then(|found| found.object())
+                    .and_then(Object::as_name)
+                    .map(quoted);
+                if name.is_some() && !bbox && width && height && self.it.gs_reading {
+                    // D9 (a) of S1-165 (measure `s1165_main`, `xs_img`: gs draws it as the same
+                    // stream with `/Subtype /Image`, stops under `-dPDFSTOPONERROR`); a subtype
+                    // that is not a name is not measured. A cut in a text object draws nothing,
+                    // as at a form `Do`.
+                    self.stop_repair(
+                        "XObject of unknown /Subtype with /Width and /Height: drawn as an image, \
+                         as gs does",
+                        at.from,
+                    );
+                    if self.cutting {
+                        return Ok(());
+                    }
+                    return self.image_xobject(value, ops, at);
+                }
+                if let Some(name) = name.filter(|_| !bbox && !width && !height) {
+                    // D9 (b) of S1-165 (measure `s1165_main`, `xs_ps`: gs does not draw it, stops
+                    // under `-dPDFSTOPONERROR`), in every reading; a subtype that is not a name
+                    // is not measured.
+                    self.stop_repair(
+                        format!(
+                            "XObject of /Subtype /{name} without /BBox, /Width and /Height: not \
+                             drawn, as gs does"
+                        ),
+                        at.from,
+                    );
+                    return Ok(());
+                }
                 let text = "XObject of unknown /Subtype: skipped";
                 if form_like {
                     self.stop_repair(text, at.from);
@@ -3718,11 +4233,35 @@ impl<'i, 'd> Run<'i, 'd> {
         self.hidden = hidden;
     }
 
+    /// D8 of S1-159: a form whose external file gives no data is not drawn, with
+    /// `pdf.external_file`; the stop variant refuses.
+    fn external_form(&mut self, text: String, at: At) {
+        let text = format!("Do: form: external stream file {text}: not drawn");
+        if self.it.gs_stop {
+            self.repair(format!("{text}{}", ifpdf_model::GS_STOP), at.from);
+        } else {
+            self.note(EXTERNAL_FILE, text, at.from);
+        }
+    }
+
     fn form(&mut self, value: Value, ops: &[Object], at: At) -> Result<(), Error> {
         let Some(id) = value.id() else {
             self.repair("form without an object number", at.from);
             return Ok(());
         };
+        // D8 of S1-159 (measure `s1159_kinds`, `ex_form_miss`): an external file that gives no
+        // data skips the form with `pdf.external_file`, in every reading; the stop variant refuses.
+        // A file over what the run left of its decode budget gives no data either (coordinator
+        // ruling 6 (b) of S1-159): that check follows a failed decode only, as a form the run
+        // decoded already is answered from the cache and reads and charges nothing (third diff
+        // review, item 1).
+        if let Some(Err(text)) = value
+            .dict()
+            .and_then(|dict| self.memo.doc.external_file(dict, usize::MAX))
+        {
+            self.external_form(text, at);
+            return Ok(());
+        }
         let info = match self.form_info(&value)? {
             Ok(info) => info,
             Err(refusal) => {
@@ -3740,7 +4279,7 @@ impl<'i, 'd> Run<'i, 'd> {
         }
         if self.active(id) {
             // K3: drawn when every frame of the object was entered by a form `Do`, also through
-            // other forms (DECISIONS 2026-12-09, "gs repairs, general rule"; measure `s1102_kinds`,
+            // other forms (a measured gs repair kind is drawn as gs; measure `s1102_kinds`,
             // `form_cycle`; S1-96 `form_loop`); a mask group, an annotation appearance or a
             // pattern among them is not measured and stays a refusal.
             let form = self
@@ -3773,9 +4312,46 @@ impl<'i, 'd> Run<'i, 'd> {
             }
         }
         let (context, inherited, void) = self.resources_for(Owner::Object(id), &value)?;
-        let bytes = match self.memo.decode(&value) {
-            Ok(bytes) => bytes,
+        // What the run has left right before the decode: the group above may have charged it
+        // with a `/CS` profile or lookup table (fourth diff review of S1-159, item 1).
+        let left = self
+            .memo
+            .limits
+            .decoded
+            .saturating_sub(self.memo.spent.decoded);
+        let decoded = if self.it.gs_reading {
+            self.memo.decode_content(&value)
+        } else {
+            self.memo.decode(&value).map(|bytes| (bytes, None))
+        };
+        let bytes = match decoded {
+            Ok((bytes, kind)) => {
+                // D5 of S1-165: the note at the `Do`; a cut there draws nothing of the form.
+                if let Some(kind) = kind {
+                    self.decode_note(kind, at.from);
+                    if self.cutting {
+                        return Ok(());
+                    }
+                }
+                bytes
+            }
             Err(error) => {
+                // A Limit from decoding an external form skips it as a file over the remainder
+                // does (coordinator ruling 8 of S1-159).
+                match value
+                    .dict()
+                    .and_then(|dict| self.memo.doc.external_file(dict, left))
+                {
+                    Some(Err(text)) => {
+                        self.external_form(text, at);
+                        return Ok(());
+                    }
+                    Some(Ok(path)) if error.kind == ErrorKind::Limit => {
+                        self.external_form(format!("{}: {}", path.display(), error.message), at);
+                        return Ok(());
+                    }
+                    _ => {}
+                }
                 if self.it.gs_reading
                     && error.kind == ErrorKind::Unsupported
                     && let Some(name) = self.undrawn_filter(&value)?
@@ -3901,7 +4477,7 @@ impl<'i, 'd> Run<'i, 'd> {
         Some(key)
     }
 
-    fn image_info(&mut self, value: &Value) -> Result<Result<Arc<Image>, Refusal>, Error> {
+    fn image_info(&mut self, value: &Value) -> Result<Result<Arc<Image>, ImageRefusal>, Error> {
         let id = value.id().unwrap_or_else(|| value.holder());
         if let Some(found) = self.cache.images.get(&id) {
             return Ok(found.clone());
@@ -3912,14 +4488,16 @@ impl<'i, 'd> Run<'i, 'd> {
         Ok(found)
     }
 
-    fn image_uncached(&mut self, value: &Value) -> Result<Result<Image, Refusal>, Error> {
+    fn image_uncached(&mut self, value: &Value) -> Result<Result<Image, ImageRefusal>, Error> {
         let mut abbreviated = Vec::new();
         let width = self.image_key(value, b"Width", "W", &mut abbreviated)?;
         let height = self.image_key(value, b"Height", "H", &mut abbreviated)?;
         let number_of =
             |found: &Option<Value>| found.as_ref().and_then(|f| f.object().and_then(number));
         if number_of(&width).is_none() || number_of(&height).is_none() {
-            return Ok(Err("image has no /Width or /Height".into()));
+            return Ok(Err(ImageRefusal::Other(
+                "image has no /Width or /Height".into(),
+            )));
         }
         let image_mask = self
             .image_key(value, b"ImageMask", "IM", &mut abbreviated)?
@@ -3945,10 +4523,19 @@ impl<'i, 'd> Run<'i, 'd> {
             .is_none_or(|found| found.object().and_then(number) == Some(1.0));
         let both = image_mask && space_key.is_some();
         let stencil = image_mask && (!both || (bpc_one && mask.is_none()));
+        let mut reading = None;
         let space = match &space_key {
             Some(found) if !stencil => match self.space_of(found.clone())? {
-                Ok(space) => Some(space),
-                Err(refusal) => return Ok(Err(refusal)),
+                // S1-148 D1 (measure `s1148` `alt_*_img`): gs does not draw an image in the
+                // inner Separation of a Separation alternate.
+                Ok((_, Some(read))) if read.inner => {
+                    return Ok(Err(ImageRefusal::Space(ALTERNATE_SEPARATION_IMAGE.into())));
+                }
+                Ok((space, read)) => {
+                    reading = read;
+                    Some(space)
+                }
+                Err(refusal) => return Ok(Err(ImageRefusal::Space(refusal))),
             },
             _ => None,
         };
@@ -3990,6 +4577,9 @@ impl<'i, 'd> Run<'i, 'd> {
                 kind: NoteKind::Repair,
                 text: "ImageMask together with /ColorSpace (E8, E9)".into(),
             });
+        }
+        if let Some(reading) = reading {
+            checked.notes.extend(reading.notes.iter().cloned());
         }
         if !stencil && space.is_none() && !jpx {
             // E5, S1-121 D2 (measure `s1121_kinds`, `e5_*`): gs draws the page without the image,
@@ -4033,8 +4623,10 @@ impl<'i, 'd> Run<'i, 'd> {
             inline_bytes: None,
             notes: checked.notes.into(),
             skip: checked.skip,
+            short_table: false,
             default_rgb: None,
             default_cmyk: None,
+            gray_default_space: None,
             declared_device: None,
             past_ei: false,
         }))
@@ -4130,8 +4722,15 @@ impl<'i, 'd> Run<'i, 'd> {
     /// The census features by filter are computed here too, once per list: a walk of a shared
     /// `/Filter` at every `Do` would cost its length per operator outside `Spent` (final re-check
     /// of the diff review, B1).
+    ///
+    /// D8 of S1-159: for a stream whose `/F` is a file specification the names are `/FFilter`,
+    /// which apply to the external file's data (ISO 32000-2, 7.3.8.2, Table 5).
     fn filters(&mut self, value: &Value) -> Result<Filters, Error> {
-        let shared = match value.dict().and_then(|dict| dict.get(b"Filter")) {
+        let key: &[u8] = match value.dict() {
+            Some(dict) if self.memo.doc.external_file(dict, usize::MAX).is_some() => b"FFilter",
+            _ => b"Filter",
+        };
+        let shared = match value.dict().and_then(|dict| dict.get(key)) {
             Some(Object::Ref(id)) => Some(*id),
             _ => None,
         };
@@ -4140,7 +4739,7 @@ impl<'i, 'd> Run<'i, 'd> {
         {
             return Ok(found.clone());
         }
-        let Some(found) = self.key(value, b"Filter")? else {
+        let Some(found) = self.key(value, key)? else {
             return Ok((Arc::from(Vec::new()), Arc::from(Vec::new())));
         };
         let list: Arc<[Name]> = match found.object() {
@@ -4172,15 +4771,38 @@ impl<'i, 'd> Run<'i, 'd> {
 
     fn image_xobject(&mut self, value: Value, ops: &[Object], at: At) -> Result<(), Error> {
         let value = self.alternate(&value)?.unwrap_or(value);
+        // D8 of S1-159 (measure `s1159_kinds`, `ex_img_miss`): an external file that gives no data
+        // skips the image with `pdf.external_file`, in every reading; gs reads no external file
+        // and never stops on it. Checked against the file size limit only: the image chain reads
+        // the file within the page's image work and charges it there (coordinator ruling 6 (b)).
+        if let Some(Err(text)) = value
+            .dict()
+            .and_then(|dict| self.memo.doc.external_file(dict, usize::MAX))
+        {
+            let text = format!("Do: image: external stream file {text}: not drawn");
+            self.note(EXTERNAL_FILE, text, at.from);
+            return Ok(());
+        }
         let image = match self.image_info(&value)? {
             Ok(image) => image,
-            Err(refusal) => {
-                let text = format!("Do: image: {refusal}");
-                if self.indexed_without_table(&value, &refusal)? {
-                    self.drawn_repair(text, at.from);
-                } else {
-                    self.repair(text, at.from);
-                }
+            Err(ImageRefusal::Space(refusal)) if above_size(&refusal) => {
+                // S1-148 D4 (measure `s1148` `sz_*`): not drawn, never a stop.
+                self.note(
+                    crate::BY_STANDARD,
+                    format!("Do: image: colour space: {refusal}: not drawn; gs reads the object"),
+                    at.from,
+                );
+                return Ok(());
+            }
+            Err(ImageRefusal::Space(refusal)) if !kept(&refusal) => {
+                // S1-121 D3, S1-138 D2 (measures `s1121_kinds` `ix_image`, `s1138_spaces`,
+                // `s1138_more`, `s1138_gap`): gs draws the page without an image whose colour
+                // space does not parse, also under `-dPDFSTOPONERROR`.
+                self.drawn_repair(format!("Do: image: {refusal}"), at.from);
+                return Ok(());
+            }
+            Err(ImageRefusal::Space(refusal) | ImageRefusal::Other(refusal)) => {
+                self.repair(format!("Do: image: {refusal}"), at.from);
                 return Ok(());
             }
         };
@@ -4189,51 +4811,21 @@ impl<'i, 'd> Run<'i, 'd> {
         Ok(())
     }
 
-    /// S1-121 D3 (measure `s1121_kinds`, `ix_image`): the `/ColorSpace` of an image XObject is a
-    /// four-member `/Indexed` array whose lookup is null or refers to an undefined object, one
-    /// reading by ISO 32000-2 §7.3.10; gs draws the page without the image. A three-member array,
-    /// a lookup of another type and a base refusing with the same text keep refusing (not
-    /// measured).
-    fn indexed_without_table(&mut self, value: &Value, refusal: &str) -> Result<bool, Error> {
-        if refusal != INDEXED_NO_TABLE && refusal != INDEXED_NOT_A_TABLE {
-            return Ok(false);
+    /// The note of an image dictionary or of a space reading, by its kind.
+    pub(crate) fn dict_note(&mut self, note: &DictNote, at: usize) {
+        match note.kind {
+            NoteKind::Repair => self.repair(note.text.clone(), at),
+            NoteKind::DrawnRepair => self.drawn_repair(note.text.clone(), at),
+            NoteKind::StopRepair => self.stop_repair(note.text.clone(), at),
+            NoteKind::Content => self.content(note.text.clone(), at),
+            NoteKind::Reading => self.reading(note.text.clone(), at),
         }
-        let space = match self.key(value, b"ColorSpace")? {
-            Some(space) => space,
-            None => match self.key(value, b"CS")? {
-                Some(space) => space,
-                None => return Ok(false),
-            },
-        };
-        let Some(Object::Array(items)) = space.object() else {
-            return Ok(false);
-        };
-        if items.len() != 4
-            || !matches!(items.first(), Some(Object::Name(name)) if name.as_bytes() == b"Indexed")
-        {
-            return Ok(false);
-        }
-        // A base refusing with one of the texts (an `/Indexed` without a table) keeps refusing.
-        if !table_refused_here(&mut self.memo, Node::File(space.clone()), refusal)? {
-            return Ok(false);
-        }
-        // An absent lookup reads as no value, as an undefined one: only the length above keeps a
-        // three-member array refusing.
-        let lookup = match space.item(3) {
-            Some(lookup) => resolve(&mut self.memo, lookup)?,
-            None => None,
-        };
-        Ok(lookup.is_none_or(|found| matches!(found.object(), Some(Object::Null))))
     }
 
     /// The drawing of an image: the space is registered only in a visible one.
     fn draw_image(&mut self, image: &Image, at: At) -> Result<(), Error> {
         for note in image.notes.iter() {
-            match note.kind {
-                NoteKind::Repair => self.repair(note.text.clone(), at.from),
-                NoteKind::DrawnRepair => self.drawn_repair(note.text.clone(), at.from),
-                NoteKind::Content => self.content(note.text.clone(), at.from),
-            }
+            self.dict_note(note, at.from);
         }
         if image.skip == Skip::All {
             return Ok(());
@@ -4267,28 +4859,59 @@ impl<'i, 'd> Run<'i, 'd> {
                 &owned
             }
         } else if image.filters.iter().any(|f| f.as_bytes() == b"JPXDecode") {
-            // `colr` 18 is `/DefaultRGB`, `colr` 12 is `/DefaultCMYK` (S1-49 step 0 of part 2,
-            // `jpx_k_*`); `colr` 17 and 16 gs does not replace. Which `colr` it is, the render
-            // knows: it also remembers the applied `/DefaultCMYK` for the note.
+            // DeviceRGB takes `/DefaultRGB`, `colr` 12 `/DefaultCMYK` (S1-49 step 0 of part 2,
+            // `jpx_k_*`); `colr` 17 and 16 gs does not replace. The DeviceGray of 1 channel
+            // without a supported `colr` box takes `/DefaultGray` (ISO 32000-2 §7.4.9, §8.6.5.6;
+            // brief S1-172, D2). Which `colr` it is, the render knows: it also remembers the
+            // applied `/DefaultCMYK` and `/DefaultGray` for the note. gs draws no such gray image,
+            // so its `/DefaultGray` chain adds no count.
             let (context, top) = self.top_context();
             let rgb = Arc::new(ColorSpace::DeviceRGB);
             let rgb = self.select_in(&rgb, false, at.from, context, top)?;
             let cmyk = Arc::new(ColorSpace::DeviceCMYK);
             let cmyk = self.select_in(&cmyk, false, at.from, context, top)?;
+            let gray = Arc::new(ColorSpace::DeviceGray);
+            let gray = self.select_in(&gray, false, at.from, context, top)?;
             differs = rgb.differs || cmyk.differs;
             let default_rgb = rgb.applied.map(|(_, _)| rgb.space);
             let default_cmyk = cmyk.applied.map(|(_, _)| cmyk.space);
-            if default_rgb.is_none() && default_cmyk.is_none() {
+            let gray_default_space = gray.applied.map(|(_, _)| gray.space);
+            if default_rgb.is_none() && default_cmyk.is_none() && gray_default_space.is_none() {
                 image
             } else {
                 let mut changed = image.clone();
                 changed.default_rgb = default_rgb;
                 changed.default_cmyk = default_cmyk;
+                changed.gray_default_space = gray_default_space;
                 owned = changed;
                 &owned
             }
         } else {
             image
+        };
+        // S1-148 D7 (measure `s1148` `sh_img*`, `sh_inl*`): an image in an `/Indexed` with a
+        // short table where the space registers: gs reads the missing bytes as 0; under
+        // `-dPDFSTOPONERROR` it does not draw the image, never a stop.
+        let marked;
+        let image = match &image.space {
+            Some(space)
+                if !image.masks.stencil
+                    && self
+                        .frame()
+                        .is_some_and(|frame| !frame.mode.mask && !frame.mode.d1)
+                    && short_table(&mut self.memo, space) =>
+            {
+                let site = if image.inline() { "BI" } else { "Do: image" };
+                self.drawn_repair(format!("{site}: {SHORT_TABLE}"), at.from);
+                if self.it.gs_stop {
+                    return Ok(());
+                }
+                let mut changed = image.clone();
+                changed.short_table = true;
+                marked = changed;
+                &marked
+            }
+            _ => image,
         };
         let visible = self.visible();
         let uncolored = self.frame().is_some_and(|frame| frame.mode.uncolored);
@@ -4301,7 +4924,7 @@ impl<'i, 'd> Run<'i, 'd> {
         if visible && let Some(space) = &image.space {
             // A space parsed from the dictionary of an inline image at this `BI` is not remembered:
             // the memory would hold every one (re-check of the diff review, N2).
-            self.register_as(space, at.from, image.shared_space)?;
+            self.register_as(space, at.from, image.shared_space, true)?;
         }
         if image.skip == Skip::Paint {
             return Ok(());
@@ -4438,7 +5061,11 @@ impl<'i, 'd> Run<'i, 'd> {
                 Ok(())
             }
             b"DP" => {
-                self.args(name, ops, &[Arg::Name, Arg::Prop], at);
+                if let Some(text) = self.gs_mark(name, ops, at) {
+                    self.pdfwrite_stop(text, at.from);
+                } else if self.args(name, ops, &[Arg::Name, Arg::Prop], at).is_some() {
+                    self.nul_property(ops, at);
+                }
                 self.emit(name, ops, at);
                 Ok(())
             }
@@ -4451,9 +5078,16 @@ impl<'i, 'd> Run<'i, 'd> {
                 Ok(())
             }
             _ => {
+                if let Some(text) = self.gs_mark(name, ops, at) {
+                    self.pdfwrite_stop(text, at.from);
+                    self.push_mark(false, at)?;
+                    self.emit(name, ops, at);
+                    return Ok(());
+                }
                 let Some(args) = self.args(name, ops, &[Arg::Name, Arg::Prop], at) else {
                     return Ok(());
                 };
+                let nul = self.nul_property(args, at);
                 let tag = args
                     .first()
                     .map(name_of)
@@ -4467,6 +5101,7 @@ impl<'i, 'd> Run<'i, 'd> {
                             "BDC /OC with a direct property dictionary: visible (class 2)",
                             at.from,
                         ),
+                        Object::Name(_) if nul => {}
                         Object::Name(resource) => {
                             match self.resolve(Category::Properties, resource, Dangling::Stops)? {
                                 None => self.missing(
@@ -4519,6 +5154,85 @@ impl<'i, 'd> Run<'i, 'd> {
                 Ok(())
             }
         }
+    }
+
+    /// D5 of S1-153 for the property list `ops` takes (the last operand) of `BDC` or `DP` that
+    /// runs. A dictionary whose reading gave `pdf.name_nul` ([`Frame::nul_dict`]): the `pdfwrite`
+    /// stop mark without a second note (D5 (b); measure `s1153_shapes`, `n_bdc_dict`: gs
+    /// `pdfwrite` exits 1 under `-dPDFSTOPONERROR`, the rasters 0; `s1153_more`, `n_bdc_plain`).
+    /// A name holding the byte 0x00, which would be looked up in `/Properties` (D5 (c), not
+    /// measured): refused; `true`, and `BDC /OC` does not look it up.
+    ///
+    /// [`Frame::nul_dict`]: crate::run::Frame::nul_dict
+    fn nul_property(&mut self, ops: &[Object], at: At) -> bool {
+        let nul = self.nul_args.take();
+        match ops.last() {
+            Some(Object::Dict(_)) => {
+                if let Some(text) = nul {
+                    self.pdfwrite_mark(&text);
+                }
+                false
+            }
+            Some(Object::Name(name)) if name.as_bytes().contains(&0) => {
+                self.repair(
+                    format!(
+                        "name /{} holding #00 in /Properties: not measured",
+                        search::nul_name(name.as_bytes())
+                    ),
+                    at.from,
+                );
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// D2 (d) of S1-149 (measure `s1149_bdc`, `b_*`, `d_*`; `s1149_a`, `s_key`, `s_odd3`; ISO
+    /// 32000-2 14.6.1, Table 352, and 14.6.2: the tag is a name, the property list a name or a
+    /// dictionary): under the gs reading, on the page and in the form XObjects it calls, the text
+    /// of the note of `BDC` (tag other than `/OC`) or `DP` whose property operand is an array, a
+    /// number or a string, or of `BDC` whose tag is an array and whose property operand is a
+    /// number; gs runs the operator silently, `BDC` opening a level without properties. Extra
+    /// operands get the class-2 note of [`Run::args`]. `None`: any other shape, as before.
+    fn gs_mark(&mut self, name: &[u8], ops: &[Object], at: At) -> Option<&'static str> {
+        if !self.it.gs_reading
+            || !self
+                .frames
+                .iter()
+                .all(|frame| matches!(frame.level, Level::Page | Level::Form))
+        {
+            return None;
+        }
+        let [.., tag, property] = ops else {
+            return None;
+        };
+        let number = matches!(property, Object::Int(_) | Object::Real(_));
+        let odd = number || matches!(property, Object::Array(_) | Object::Str(_));
+        let text = match (name, tag) {
+            (b"BDC", Object::Name(tag)) if odd && tag.as_bytes() != b"OC" => {
+                "BDC with a property list that is neither a name nor a dictionary (§14.6.2): \
+                 opened without properties, as gs does (class 2)"
+            }
+            (b"DP", Object::Name(_)) if odd => {
+                "DP with a property list that is neither a name nor a dictionary (§14.6.2): \
+                 marked, as gs does (class 2)"
+            }
+            (b"BDC", Object::Array(_)) if number => {
+                "BDC with a tag that is not a name (§14.6.1, Table 352): opened without \
+                 properties, as gs does (class 2)"
+            }
+            _ => return None,
+        };
+        if ops.len() > 2 {
+            self.content(
+                format!(
+                    "extra operands for {}: the last 2 are taken (class 2)",
+                    quoted(name)
+                ),
+                at.from,
+            );
+        }
+        Some(text)
     }
 
     fn push_mark(&mut self, hides: bool, at: At) -> Result<(), Error> {
@@ -4855,6 +5569,7 @@ fn ready_cell<'d>(run: &mut Run<'_, 'd>, cell: &Cell<'d>) -> Result<Option<Ready
                 pattern: None,
                 set_by: cell.color.set_by,
                 gs_differs: false,
+                short_table: false,
             };
             start.fill = color.clone();
             start.stroke = color;
@@ -5009,6 +5724,15 @@ pub(crate) fn annotation(
     annotation: Annotation,
     index: usize,
 ) -> Result<(), Error> {
+    // S1-162 D2 (b) (measures `s1162_cut`, `re_s1150_after`): an entry the stop variant marks
+    // stops where the run reaches the annotation, whatever its flags, reading mode and `/OC`, as
+    // the list read refused; after a cut in an earlier appearance the run reaches none (S1-145).
+    // The run of one annotation raises none: the `pdfwrite` check decides.
+    if run.pick.is_none()
+        && let Some((_, error)) = annotation.entry_stop()
+    {
+        return Err(error.clone());
+    }
     // The run of one annotation (brief S1-130, D3) takes it as visible in the reading mode of
     // its list: under `-dPrinted=false` the plan flattens a shown annotation without `Print`.
     let drawn = match run.pick {
@@ -5027,6 +5751,26 @@ pub(crate) fn annotation(
             offset: None,
         });
     };
+    // D1 of S1-150 (measure `s1150_widget`): a widget with no field gs draws nothing of, with a
+    // message, and goes on; drawn as `Run::drawn_repair` marks a note, so it never stops.
+    if annotation.no_field() {
+        // S1-171 D5 (measure `s1171_twins`): an entry without a usable `/Subtype` gs skips, its
+        // own note; a `pdf.gs_repair` one is drawn and never stops (`p0_ns_none_noap`).
+        match annotation.subtype_note() {
+            Some(builder) => {
+                note(run, builder.code, builder.text);
+                if builder.code == "pdf.gs_repair" {
+                    run.memo.notes.drawn(builder.text);
+                    run.memo.notes.lenient(builder.text);
+                }
+            }
+            None => {
+                note(run, "pdf.gs_repair", ifpdf_model::WIDGET_NO_FIELD);
+                run.memo.notes.drawn(ifpdf_model::WIDGET_NO_FIELD);
+            }
+        }
+        return Ok(());
+    }
     // The `/OC` of an annotation is by §8.11.3.3 (brief S1-21, R2): a switched-off layer hides the
     // annotation, as a non-printable one; gs does not read the `/OC` of annotations. The spot
     // colourant count of §1.11 is unchanged (`inks.rs`).
@@ -5045,9 +5789,11 @@ pub(crate) fn annotation(
             // no divergence (diff review of part 1, item 7; of part 2, N1).
             let drawn = match annotation.appearance() {
                 Appearance::Stream(_) => true,
+                // D4 of S1-145: a shape gs stops on is not processed when hidden either
+                // (§8.11.3.3); gs reads no annotation `/OC` and stops (`s1145_polyoc`).
                 Appearance::Own => !matches!(
                     own_view(run, &annotation)?,
-                    OwnView::Empty | OwnView::Warn(_)
+                    OwnView::Empty | OwnView::Warn(_) | OwnView::Stop(_) | OwnView::Noted(_)
                 ),
                 Appearance::Empty => false,
             };
@@ -5062,6 +5808,12 @@ pub(crate) fn annotation(
             }
             return Ok(());
         }
+    }
+    // D3 of S1-150 (measure `s1150_annots`): after a cut of the page content gs stops on an
+    // annotation drawn in the reading mode whose appearance stream it runs; one hidden by its
+    // `/OC` is not drawn here (§8.11.3.3), so it does not stop.
+    if crate::stops_after_cut(&annotation) {
+        run.cut_stop(place);
     }
     // Not ready, 'R11+', and gs repairs (brief S1-21, R2, R9).
     let pending = annotation.pending();
@@ -5104,8 +5856,48 @@ pub(crate) fn annotation(
                     note(run, "pdf.gs_repair", text);
                     run.memo.feature(Feature::GsRepair);
                 }
+                // D4 of S1-145: marked as `Run::repair` marks a note under the switch, else as
+                // `Run::drawn_repair`; the note is at the annotation, not on the top frame's
+                // stream, so not `Run::stop_repair`.
+                OwnView::Stop(text) => {
+                    if run.stops_here() {
+                        let text = format!("{text}{}", ifpdf_model::GS_STOP);
+                        note(run, "pdf.gs_repair", &text);
+                        run.memo.feature(Feature::GsRepair);
+                        run.memo.notes.refused(&text);
+                        run.memo.notes.strict(&text);
+                    } else {
+                        note(run, "pdf.gs_repair", text);
+                        run.memo.notes.drawn(text);
+                    }
+                }
                 OwnView::Synth => run.memo.feature(Feature::AnnotationSynth),
-                OwnView::Border(border) => return border_run(run, annotation, &border, place),
+                OwnView::Noted(builder) => {
+                    note(run, builder.code, builder.text);
+                    // S1-162 D5 (c): the short `/Border` of a `Link`, nothing drawn, never stops.
+                    if builder.code == "pdf.gs_repair" {
+                        run.memo.notes.drawn(builder.text);
+                        run.memo.notes.lenient(builder.text);
+                    }
+                }
+                OwnView::Border(border, builder) => {
+                    if let Some(builder) = builder {
+                        note(run, builder.code, builder.text);
+                    }
+                    return border_run(run, annotation, &border, place);
+                }
+                // Brief S1-171, D1, D2: the own appearance, its note marked as the `Noted` branch
+                // marks a `pdf.gs_repair` one: the page is drawn and never stops on it.
+                OwnView::Drawing(drawing) => {
+                    if let Some(builder) = drawing.note {
+                        note(run, builder.code, builder.text);
+                        if builder.code == "pdf.gs_repair" {
+                            run.memo.notes.drawn(builder.text);
+                            run.memo.notes.lenient(builder.text);
+                        }
+                    }
+                    return pieces_run(run, annotation, &drawing.pieces, place);
+                }
             }
             return Ok(());
         }
@@ -5413,166 +6205,26 @@ enum OwnView {
     /// Empty by data, gs is silent: the page is ready.
     Empty,
     /// Empty both by the standard and in gs, but gs writes a message: not drawn, `pdf.content` with
-    /// the text (class 'outside the structure', DECISIONS 2026-11-27; diff review of part 2, item
+    /// the text (class 'outside the structure'; diff review of part 2, item
     /// 6).
     Warn(&'static str),
     /// gs writes a message: a repair.
     Repair(&'static str),
+    /// Nothing is drawn, as gs draws it, and gs stops on it under `-dPDFSTOPONERROR` (brief
+    /// S1-145, D4): a note at the annotation, refusing with the stop tail where
+    /// [`Run::stops_here`], else drawn; never a cut.
+    Stop(&'static str),
     /// The own gs appearance is 'R11+'.
     Synth,
     /// The border of a `Link`, drawn with [`crate::Interpreter::set_viewer_appearances`] (brief
-    /// S1-109 P2, E1).
-    Border(LinkBorder),
-}
-
-/// The border of a `Link` without `/AP` (brief S1-109 P2): where ISO 32000-2 Table 166
-/// (`/Border`, its default `[0 0 1]`, `/C`) and Table 168 (`/BS`) and gs give the same solid or
-/// dashed rectangular frame. On the page it is `q <color> <width> w [<dash>] 0 d <rect> re S Q`
-/// in the default user space and the initial graphics state (measure `s1109_link`: gs draws the
-/// annotation byte-equal to this content).
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct LinkBorder {
-    /// The stroke colour: 1 number for `G`, 3 for `RG`, 4 for `K`.
-    pub(crate) color: Vec<f64>,
-    pub(crate) width: f64,
-    /// The dash array; empty is a solid line.
-    pub(crate) dash: Vec<f64>,
-    /// The operands of `re`: the normalised `/Rect` reduced by half the width on each side.
-    pub(crate) rect: [f64; 4],
-}
-
-/// The number of a value after dereferencing.
-fn number_of(reads: &mut dyn Reads, value: Value) -> Result<Option<f64>, Error> {
-    Ok(resolve(reads, value)?.and_then(|found| found.object().and_then(number)))
-}
-
-/// The numbers of an array value; `None`: not an array, or an item that is not a number.
-fn numbers_of(reads: &mut dyn Reads, value: Value) -> Result<Option<Vec<f64>>, Error> {
-    let Some(found) = resolve(reads, value)? else {
-        return Ok(None);
-    };
-    let Some(Object::Array(items)) = found.object() else {
-        return Ok(None);
-    };
-    let mut out = Vec::with_capacity(items.len());
-    for index in 0..items.len() {
-        let item = match found.item(index) {
-            Some(item) => number_of(reads, item)?,
-            None => None,
-        };
-        match item {
-            Some(item) => out.push(item),
-            None => return Ok(None),
-        }
-    }
-    Ok(Some(out))
-}
-
-/// A dash array of a `Link` border: numbers, none negative, not all zeros; `[]` is solid.
-fn border_dash(reads: &mut dyn Reads, value: Value) -> Result<Option<Vec<f64>>, Error> {
-    Ok(numbers_of(reads, value)?.filter(|dash| {
-        dash.iter().all(|item| *item >= 0.0)
-            && (dash.is_empty() || dash.iter().any(|item| *item > 0.0))
-    }))
-}
-
-/// The border of a printable `Link` without `/AP` (brief S1-109 P2), or `None` for a shape that
-/// is not drawn here: a width ≤ 0 (empty), rounded corners, a `/BS /S` other than `/S` and `/D`,
-/// an `/RD` key, a value of another type, a width not below the smaller side of `/Rect`.
-pub(crate) fn link_border(
-    reads: &mut dyn Reads,
-    annotation: &Annotation,
-) -> Result<Option<LinkBorder>, Error> {
-    let value = &annotation.value;
-    if annotation.subtype.as_bytes() != b"Link" || value.key(b"RD").is_some() {
-        return Ok(None);
-    }
-    // The width and the dash: `/BS` if the key is there (`/Border` is not read), else `/Border`.
-    let (width, dash) = if let Some(style) = value.key(b"BS") {
-        let Some(style) = resolve(reads, style)? else {
-            return Ok(None);
-        };
-        if style.stream().is_some() || style.dict().is_none() {
-            return Ok(None);
-        }
-        let width = match style.key(b"W") {
-            Some(width) => number_of(reads, width)?,
-            None => Some(1.0),
-        };
-        let kind = match style.key(b"S") {
-            Some(kind) => resolve(reads, kind)?,
-            None => None,
-        };
-        let dash = match (
-            style.key(b"S").is_some(),
-            kind.as_ref()
-                .and_then(|kind| kind.object().and_then(Object::as_name)),
-        ) {
-            (false, _) | (true, Some(b"S")) => Some(Vec::new()),
-            (true, Some(b"D")) => match style.key(b"D") {
-                Some(dash) => border_dash(reads, dash)?,
-                None => Some(vec![3.0]),
-            },
-            (true, _) => None,
-        };
-        (width, dash)
-    } else if let Some(border) = value.key(b"Border") {
-        let Some(border) = resolve(reads, border)? else {
-            return Ok(None);
-        };
-        let Some(Object::Array(items)) = border.object() else {
-            return Ok(None);
-        };
-        if !matches!(items.len(), 3 | 4) {
-            return Ok(None);
-        }
-        let mut first = [None; 3];
-        for (index, slot) in first.iter_mut().enumerate() {
-            *slot = match border.item(index) {
-                Some(item) => number_of(reads, item)?,
-                None => None,
-            };
-        }
-        if first[0] != Some(0.0) || first[1] != Some(0.0) {
-            return Ok(None);
-        }
-        let dash = match border.item(3) {
-            Some(dash) => border_dash(reads, dash)?,
-            None => Some(Vec::new()),
-        };
-        (first[2], dash)
-    } else {
-        (Some(1.0), Some(Vec::new()))
-    };
-    let (Some(width), Some(dash)) = (width, dash) else {
-        return Ok(None);
-    };
-    let color = match value.key(b"C") {
-        Some(color) => match numbers_of(reads, color)? {
-            Some(color) if matches!(color.len(), 1 | 3 | 4) => color,
-            _ => return Ok(None),
-        },
-        None => vec![0.0],
-    };
-    let Some(rect) = annotation.rect else {
-        return Ok(None);
-    };
-    let (wide, tall) = (rect.right - rect.left, rect.top - rect.bottom);
-    // Written so that a NaN gives no border.
-    if !(width > 0.0 && width < wide.min(tall)) {
-        return Ok(None);
-    }
-    Ok(Some(LinkBorder {
-        color,
-        width,
-        dash,
-        rect: [
-            rect.left + width / 2.0,
-            rect.bottom + width / 2.0,
-            wide - width,
-            tall - width,
-        ],
-    }))
+    /// S1-109 P2, E1), and the builder's note at the annotation (brief S1-156, D3, D5).
+    Border(LinkBorder, Option<BorderNote>),
+    /// Empty by data as [`OwnView::Empty`], with the builder's note at the annotation (brief
+    /// S1-156, D3); a `pdf.gs_repair` one is drawn and never stops (brief S1-162, D5 (c)).
+    Noted(BorderNote),
+    /// The own appearance of [`Annotation::own_appearance`] with the viewer appearances on
+    /// (brief S1-171, D1, D2), its `/DA` font already looked up.
+    Drawing(OwnDrawing),
 }
 
 /// The border of a `Link` executed as page content (brief S1-109 P2): the seven operators in the
@@ -5584,48 +6236,102 @@ fn border_run(
     border: &LinkBorder,
     place: ObjId,
 ) -> Result<(), Error> {
-    use std::fmt::Write as _;
-    let mut text = String::from("q ");
-    for component in &border.color {
-        let _ = write!(text, "{component} ");
-    }
-    text.push_str(match border.color.len() {
-        1 => "G ",
-        3 => "RG ",
-        _ => "K ",
-    });
-    let _ = write!(text, "{} w [", border.width);
-    for (index, item) in border.dash.iter().enumerate() {
-        let _ = write!(text, "{}{item}", if index == 0 { "" } else { " " });
-    }
-    let [x, y, wide, tall] = border.rect;
-    let _ = write!(text, "] 0 d {x} {y} {wide} {tall} re S Q");
+    let piece = OwnPiece {
+        text: border.content(),
+        opacity: None,
+    };
+    pieces_run(run, annotation, std::slice::from_ref(&piece), place)
+}
+
+/// The pieces of an own appearance (brief S1-171, D1) run as the border of a `Link`: each in the
+/// initial graphics state with the page resources, its opacity set on that state for fill and
+/// stroke (not under `Force::opaque`, as the annotation's `/CA` elsewhere). Adjacent pieces of
+/// one opacity share a frame (each text is inside `q … Q`); the frames go on in reverse, so the
+/// first piece runs first.
+fn pieces_run(
+    run: &mut Run<'_, '_>,
+    annotation: Annotation,
+    pieces: &[OwnPiece],
+    place: ObjId,
+) -> Result<(), Error> {
     let start = Matrix::start(run.it.options.device);
     let mode = run.frame().map(|frame| frame.mode).unwrap_or_default();
     if run.visible() {
         run.memo.feature(Feature::Annotation);
     }
-    run.enter(NewFrame {
-        scope: ScopeData::Annotation {
-            annotation: Box::new(annotation),
-            matrix: start,
-            _page: std::marker::PhantomData,
-        },
-        level: Level::Annotation,
-        content: Arc::new(Content::single(
-            Arc::from(text.as_bytes()),
-            StreamRef::Object(place),
-        )),
-        context: run.page_context,
-        inherited: None,
-        void: false,
-        state: GState::new(start),
-        mode,
-        object: Some(place),
-        key: None,
-    })?;
-    run.segments()?;
+    let mut frames: Vec<(String, Option<f64>)> = Vec::new();
+    for piece in pieces {
+        let opacity = piece.opacity.filter(|_| !run.force.opaque);
+        match frames.last_mut() {
+            Some((text, last)) if *last == opacity => {
+                text.push(' ');
+                text.push_str(&piece.text);
+            }
+            _ => frames.push((piece.text.clone(), opacity)),
+        }
+    }
+    for (text, opacity) in frames.into_iter().rev() {
+        let mut state = GState::new(start);
+        if let Some(alpha) = opacity {
+            state.alpha.fill = alpha;
+            state.alpha.stroke = alpha;
+            if alpha < 1.0 {
+                run.memo.feature(Feature::ConstantAlpha);
+            }
+        }
+        run.enter(NewFrame {
+            scope: ScopeData::Annotation {
+                annotation: Box::new(annotation.clone()),
+                matrix: start,
+                _page: std::marker::PhantomData,
+            },
+            level: Level::Annotation,
+            content: Arc::new(Content::single(
+                Arc::from(text.as_bytes()),
+                StreamRef::Object(place),
+            )),
+            context: run.page_context,
+            inherited: None,
+            void: false,
+            state,
+            mode,
+            object: Some(place),
+            key: None,
+        })?;
+        run.segments()?;
+    }
     Ok(())
+}
+
+/// The `/DA` font of a drawn own appearance (brief S1-171, D2 (d), (e)), looked up as
+/// [`widget_view`] looks up a widget's: not found, the drawn `pdf.gs_repair` note of the drawing
+/// replaces its note. `None`: a `Widget` field `/DA` (its own, else `/AcroForm`'s) absent or
+/// without a font, answered as before brief S1-171.
+fn own_font(
+    run: &mut Run<'_, '_>,
+    annotation: &Annotation,
+    mut drawing: OwnDrawing,
+) -> Result<Option<OwnDrawing>, Error> {
+    let Some(font) = drawing.font.take() else {
+        return Ok(Some(drawing));
+    };
+    let name = match font.name {
+        Some(name) => name,
+        None => match field_da(run, &annotation.value)?
+            .as_deref()
+            .and_then(da_font)
+        {
+            Some(name) => name,
+            None => return Ok(None),
+        },
+    };
+    if !widget_font(run, &annotation.value, &name)? {
+        drawing.note = Some(BorderNote {
+            code: "pdf.gs_repair",
+            text: font.missing,
+        });
+    }
+    Ok(Some(drawing))
 }
 
 /// The gs message for a `Widget` without `/AP` with its own `/FT` `/Tx` or `/Ch`, `/Parent` and a
@@ -5642,6 +6348,21 @@ const CIRCULAR: &str = "Widget without /AP with its own /FT /Tx or /Ch, /Parent 
 /// which gs draws nothing and prints nothing are empty too; ISO 32000-2 Table 166 and §12.5.5 give
 /// nothing to draw for an annotation without an appearance. A shape outside the rows stays 'R11+'.
 fn own_view(run: &mut Run<'_, '_>, annotation: &Annotation) -> Result<OwnView, Error> {
+    // Brief S1-171, D1: with the viewer appearances on, outside flattening's view, the builder
+    // answers first; where it answers *not drawn here*, the answer below, as before it.
+    if run.it.viewer_appearances && !run.it.link_border_only {
+        match annotation.own_appearance(&mut Bridge(&mut run.memo))? {
+            OwnAppearance::Other => {}
+            OwnAppearance::Empty(None) => return Ok(OwnView::Empty),
+            OwnAppearance::Empty(Some(note)) => return Ok(OwnView::Noted(note)),
+            OwnAppearance::Stop => return Ok(OwnView::Stop(ifpdf_model::ANNOT_LINK_NO_STYLE)),
+            OwnAppearance::Drawn(drawing) => {
+                if let Some(drawing) = own_font(run, annotation, drawing)? {
+                    return Ok(OwnView::Drawing(drawing));
+                }
+            }
+        }
+    }
     let value = &annotation.value;
     let empty = |empty: bool| {
         if empty {
@@ -5651,21 +6372,104 @@ fn own_view(run: &mut Run<'_, '_>, annotation: &Annotation) -> Result<OwnView, E
         }
     };
     match annotation.subtype.as_bytes() {
-        b"Link" => Ok(match border_width(run, value)? {
+        // Off, the builder is not called: it reads `/BS`, `/Border` and `/C` objects, which
+        // would change what a run that keeps the default spends.
+        b"Link" if !run.it.viewer_appearances => Ok(match border_width(run, value)? {
             Some(width) if width <= 0.0 => OwnView::Empty,
-            // Off, the builder is not called: it reads `/BS`, `/Border` and `/C` objects, which
-            // would change what a run that keeps the default spends.
-            _ if !run.it.viewer_appearances => OwnView::Synth,
-            _ => match link_border(&mut run.memo, annotation)? {
-                Some(border) => OwnView::Border(border),
-                None => OwnView::Synth,
-            },
+            _ => OwnView::Synth,
+        }),
+        // On, the builder answers for every `Link` (brief S1-156, D4): its *empty* replaces the
+        // width test above, its *stop* comes before a width ≤ 0 (measure `s1156_b0`).
+        b"Link" => Ok(match annotation.link_view(&mut Bridge(&mut run.memo))? {
+            LinkView::Empty(None) => OwnView::Empty,
+            LinkView::Empty(Some(note)) => OwnView::Noted(note),
+            LinkView::Border(border, note) => OwnView::Border(border, note),
+            LinkView::Stop => OwnView::Stop(ifpdf_model::ANNOT_LINK_NO_STYLE),
+            LinkView::Other => OwnView::Synth,
         }),
         b"Widget" => widget_view(run, annotation),
         // Not touched: gs draws them or they are not measured.
         b"Text" | b"FreeText" | b"Popup" => Ok(OwnView::Synth),
         // N2: no `/Name`, no stamp to draw.
         b"Stamp" => Ok(empty(value.key(b"Name").is_none())),
+        // D4 of S1-145 (measure `s1145_polyline`): a `PolyLine` or `Polygon` without `/Path`
+        // and `/IC` by the shape of `/Vertices`; any other shape as below.
+        subtype @ (b"PolyLine" | b"Polygon")
+            if value.key(b"Path").is_none() && value.key(b"IC").is_none() =>
+        {
+            match (subtype, vertices(run, value)?) {
+                (b"PolyLine", Vertices::Absent | Vertices::Unusable) => {
+                    Ok(OwnView::Stop(crate::ANNOT_NO_VERTICES))
+                }
+                (b"PolyLine", Vertices::Short) | (b"Polygon", Vertices::Absent) => {
+                    Ok(OwnView::Empty)
+                }
+                _ => plain_view(run, annotation),
+            }
+        }
+        _ => plain_view(run, annotation),
+    }
+}
+
+/// The shape of `/Vertices` of a `PolyLine` or `Polygon` (brief S1-145, D4).
+enum Vertices {
+    /// No key.
+    Absent,
+    /// Null, a number, or an array of numbers of an odd length.
+    Unusable,
+    /// An array of 0 or 2 numbers.
+    Short,
+    /// Anything else: not measured.
+    Other,
+}
+
+/// The shape of `/Vertices` of `value`.
+fn vertices(run: &mut Run<'_, '_>, value: &Value) -> Result<Vertices, Error> {
+    let Some(child) = value.key(b"Vertices") else {
+        return Ok(Vertices::Absent);
+    };
+    let Some(found) = resolve(&mut run.memo, child)? else {
+        return Ok(Vertices::Unusable);
+    };
+    let count = match found.object() {
+        Some(Object::Null) => return Ok(Vertices::Unusable),
+        Some(object) if number(object).is_some() => return Ok(Vertices::Unusable),
+        Some(Object::Array(items)) => items.len(),
+        _ => return Ok(Vertices::Other),
+    };
+    if count % 2 == 0 && count > 2 {
+        return Ok(Vertices::Other);
+    }
+    for index in 0..count {
+        let item = match found.item(index) {
+            Some(item) => resolve(&mut run.memo, item)?,
+            None => None,
+        };
+        if item
+            .and_then(|item| item.object().and_then(number))
+            .is_none()
+        {
+            return Ok(Vertices::Other);
+        }
+    }
+    Ok(if count % 2 == 0 {
+        Vertices::Short
+    } else {
+        Vertices::Unusable
+    })
+}
+
+/// [`own_view`] of every shape outside D4 of S1-145, as before it.
+fn plain_view(run: &mut Run<'_, '_>, annotation: &Annotation) -> Result<OwnView, Error> {
+    let value = &annotation.value;
+    let empty = |empty: bool| {
+        if empty {
+            OwnView::Empty
+        } else {
+            OwnView::Synth
+        }
+    };
+    match annotation.subtype.as_bytes() {
         // N3: no interior colour, and no border colour or a border of zero width.
         subtype @ (b"Square" | b"Circle" | b"Polygon") => {
             let geometry = subtype != b"Polygon" || array_or_absent(run, value, b"Vertices")?;
@@ -5676,8 +6480,8 @@ fn own_view(run: &mut Run<'_, '_>, annotation: &Annotation) -> Result<OwnView, E
             };
             Ok(empty(value.key(b"IC").is_none() && geometry && !drawn))
         }
-        // N4: a line of zero width without an interior colour. A `PolyLine` without `/Vertices`
-        // is a gs message (`an_polyline_nogeo_b0`): not here.
+        // N4: a line of zero width without an interior colour. A `PolyLine` without usable
+        // `/Vertices` is D4 of S1-145.
         subtype @ (b"Line" | b"PolyLine") => {
             let geometry = if subtype == b"Line" {
                 array_or_absent(run, value, b"L")?
@@ -6141,6 +6945,21 @@ pub(crate) fn inline_image(
                             && warning.text == ifpdf_cos::lexer::DICT_UNPAIRED_ITEM
                         {
                             run.unpaired_repair(warning.text, at);
+                        } else if warning.code == "pdf.gs_repair"
+                            && warning.text == ifpdf_cos::lexer::DICT_CLOSED_BY_ARRAY_CLOSE
+                        {
+                            // D2 (a) of S1-149: class 2.
+                            run.content(warning.text, at);
+                        } else if warning.code == "pdf.gs_repair"
+                            && warning.text == ifpdf_cos::lexer::STRAY_ARRAY_CLOSE
+                        {
+                            // D2 (c) of S1-149 (measure `s1149_a`, `s_bi`): the class of a
+                            // stray closer.
+                            run.stray_closer(warning.text.to_owned(), at, in_text, false);
+                        } else if warning.code == "pdf.gs_repair" && in_text {
+                            // D3 (c) of S1-165 (measure `s1165_more`, `ii_key_txt`: gs draws the
+                            // image and exits 1 under `-dPDFSTOPONERROR`, not a cut).
+                            run.unpaired_repair_uncut(warning.text, at);
                         } else if warning.code == "pdf.gs_repair" {
                             run.stop_repair_everywhere(warning.text, at);
                         } else {
@@ -6186,13 +7005,17 @@ pub(crate) fn inline_image(
             frame.pos = end;
         }
         run.past(step, end);
-        if unpaired && !in_path && !in_text {
+        if unpaired && !in_path {
             // D4 of S1-137 (measure `s1137_twin`, `i_*`, `l_i_*`): gs does not draw the image
-            // and reads on after its `EI`. In a path or a text object not measured.
-            run.unpaired_repair(
-                "inline image dictionary whose items do not pair: not drawn, as gs does",
-                bi,
-            );
+            // and reads on after its `EI`. In a path not measured. D3 (b) of S1-165 (measures
+            // `s1165_main`, `ii_hex`; `s1165_more`, `ii_odd_txt`): likewise in a text object,
+            // where gs exits 1 under `-dPDFSTOPONERROR` (not a cut).
+            let text = "inline image dictionary whose items do not pair: not drawn, as gs does";
+            if in_text {
+                run.unpaired_repair_uncut(text, bi);
+            } else {
+                run.unpaired_repair(text, bi);
+            }
         } else {
             run.repair("inline image dictionary not parsed", bi);
         }
@@ -6228,39 +7051,66 @@ pub(crate) fn inline_image(
     // The space: a family name, a /ColorSpace resource or an array. A resource is a shared `Arc` of
     // the memory by place, its registration can be remembered; a family and an array are parsed for
     // every `BI` (re-check of the diff review, N2; security review).
-    let mut refusal: Option<String> = None;
+    // The refusal and whether the image is not drawn as gs does (S1-138 D2: a space that does not
+    // parse, not a kept kind); a missing resource and `/CS /I` keep refusing (not measured).
+    let mut refusal: Option<(String, bool)> = None;
+    let mut reading = None;
     let mut shared_space = false;
     let mut space: Option<Arc<ColorSpace>> = match inline_get(&dict, b"CS", b"ColorSpace") {
         Some(_) if stencil => None,
         Some(Object::Name(name)) => match name.as_bytes() {
             b"I" | b"Indexed" => {
-                refusal = Some("/CS /I without a base".into());
+                refusal = Some(("/CS /I without a base".into(), false));
                 None
             }
             other => match device(other, true) {
                 Some(space) => Some(Arc::new(space)),
-                None => match run.space_named_pub(name)? {
-                    Ok(space) => {
+                None => match run.space_named(name, Dangling::Passes)? {
+                    Some(Ok((_, Some(read)))) if read.inner => {
+                        refusal = Some((ALTERNATE_SEPARATION_IMAGE.into(), true));
+                        None
+                    }
+                    Some(Ok((space, read))) => {
                         shared_space = true;
+                        reading = read;
                         Some(space)
                     }
-                    Err(text) => {
-                        refusal = Some(text);
+                    Some(Err(text)) => {
+                        let drawn = !kept(&text);
+                        refusal = Some((text, drawn));
+                        None
+                    }
+                    // D5 (e) of S1-153 (measures `s1153_more`, `n_inline_q`; `s1153_shapes`,
+                    // `n_inline_cs`): gs draws the page without the image.
+                    None => {
+                        let text = not_found(Category::ColorSpace, name);
+                        refusal = Some((format!("{text}: the image not drawn, as gs does"), true));
                         None
                     }
                 },
             },
         },
-        Some(other) => match parse(&mut run.memo, Node::Inline(other.clone()), 0)? {
-            Ok(space) => Some(Arc::new(space)),
+        Some(other) => match parse_read(&mut run.memo, Node::Inline(other.clone()))? {
+            Ok((_, Some(read))) if read.inner => {
+                refusal = Some((ALTERNATE_SEPARATION_IMAGE.into(), true));
+                None
+            }
+            Ok((space, read)) => {
+                reading = read;
+                Some(space)
+            }
             Err(text) => {
-                refusal = Some(text);
+                let drawn = !kept(&text);
+                refusal = Some((text, drawn));
                 None
             }
         },
         None => None,
     };
     let mut extra = Vec::new();
+    if let Some(reading) = reading {
+        extra.extend(reading.notes.iter().cloned());
+    }
     if both {
         extra.push(DictNote {
             kind: NoteKind::Repair,
@@ -6322,7 +7172,37 @@ pub(crate) fn inline_image(
         }
         _ => None,
     };
-    let end = inline_end(bytes, data_start, expected);
+    // D3 (g) of S1-149 (measure `s1149_a`, `g_eiq`: gs reads `EIQ` at the end of the data as
+    // `EI Q`): under the gs reading `EI` glued to one operator taking no operands at the expected
+    // end of an unfiltered image of known length; the operator runs after the image.
+    let glued = if run.it.gs_reading {
+        expected
+            .and_then(|length| usize::try_from(length).ok())
+            .and_then(|length| data_start.checked_add(length))
+            .filter(|&end| end <= bytes.len())
+            .and_then(|end| {
+                crate::content::glued_ei(bytes, end)
+                    .filter(|&(from, to)| bytes.get(from..to).is_some_and(no_operands))
+                    .map(|(from, to)| (end, from, to))
+            })
+    } else {
+        None
+    };
+    let end = match glued {
+        Some((data_end, next, _)) => InlineEnd::Found { data_end, next },
+        None => inline_end(bytes, data_start, expected),
+    };
+    if let Some((_, from, to)) = glued {
+        let operator = bytes.get(from..to).unwrap_or_default();
+        run.drawn_repair(
+            format!(
+                "inline image ended by EI{}: read as EI {}, as gs does",
+                quoted(operator),
+                quoted(operator)
+            ),
+            bi,
+        );
+    }
     // Rule I: the shared end of `content::past_ei`, the edit scanner resumes at the same place.
     let read_past = past_ei(
         content,
@@ -6372,8 +7252,9 @@ pub(crate) fn inline_image(
         frame.pos = next;
     }
     // D3 of S1-112: inside the rest of a bad hexadecimal string the data of the image shall end
-    // at or before the `>` of the string; an image that runs past it is not executed.
-    if run.past(step, data_end) {
+    // at or before the `>` of the string; an image that runs past it is not executed, but one
+    // whose `BI` is before the `>` is read whole under the gs reading (D4 (d) of S1-165).
+    if run.past_image(step, bi, data_end) {
         return Ok(());
     }
     if content.crosses(bi, next) {
@@ -6383,8 +7264,19 @@ pub(crate) fn inline_image(
         );
         return Ok(());
     }
-    if let Some(text) = refusal {
-        run.repair(format!("BI: {text}"), bi);
+    if let Some((text, drawn)) = refusal {
+        if above_size(&text) {
+            // S1-148 D4: not drawn, never a stop.
+            run.note(
+                crate::BY_STANDARD,
+                format!("BI: colour space: {text}: not drawn; gs reads the object"),
+                bi,
+            );
+        } else if drawn {
+            run.drawn_repair(format!("BI: {text}"), bi);
+        } else {
+            run.repair(format!("BI: {text}"), bi);
+        }
         return Ok(());
     }
     if in_path {
@@ -6392,7 +7284,12 @@ pub(crate) fn inline_image(
         return Ok(());
     }
     if in_text {
-        run.repair("BI inside a text object: executed", bi);
+        // D3 (a) of S1-165 (measure `s1165_more`, the twin of `ii_key_txt`: gs draws it silently,
+        // `gsstop` 0, `gpwstop` 0).
+        run.content(
+            "BI inside a text object: executed, as gs does (class 2)",
+            bi,
+        );
     }
     let at = At { from: bi, to: next };
     let filters: Arc<[Name]> = filters.into();
@@ -6421,8 +7318,10 @@ pub(crate) fn inline_image(
         inline_bytes: Some((content.bytes.clone(), data_start..data_end)),
         notes: checked.notes.into(),
         skip: checked.skip,
+        short_table: false,
         default_rgb: None,
         default_cmyk: None,
+        gray_default_space: None,
         declared_device: None,
         past_ei: read_past.is_some(),
     };
@@ -6435,19 +7334,6 @@ pub(crate) fn inline_image(
     }
     run.emit(b"BI", &[Object::Dict(dict)], at);
     Ok(())
-}
-
-impl Run<'_, '_> {
-    /// The space of a resource by name (for an inline image): a name the resources do not hold is
-    /// a refusal (K4 does not reach this caller).
-    pub(crate) fn space_named_pub(
-        &mut self,
-        name: &Name,
-    ) -> Result<Result<Arc<ColorSpace>, Refusal>, Error> {
-        Ok(self
-            .space_named(name, Dangling::Passes)?
-            .unwrap_or_else(|| Err(not_found(Category::ColorSpace, name))))
-    }
 }
 
 /// The image filters and the census features for them.
@@ -6486,119 +7372,5 @@ fn cal_inside(space: &ColorSpace) -> bool {
             cal_inside(alternate)
         }
         _ => false,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{LinkBorder, Reads, link_border};
-    use ifpdf_model::{Bytes, Document, Error, Limits, ObjId, Value};
-
-    struct DocReads<'d>(&'d Document);
-
-    impl Reads for DocReads<'_> {
-        fn fetch(&mut self, id: ObjId) -> Result<Option<Value>, Error> {
-            self.0.value(id)
-        }
-    }
-
-    /// The border of a print `Link` without `/AP` with the keys `body`.
-    fn border(body: &str) -> Option<LinkBorder> {
-        let objects = [
-            b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
-            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
-            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Annots [4 0 R] >>".to_vec(),
-            format!("<< /Type /Annot /Subtype /Link {body} /F 4 >>").into_bytes(),
-        ];
-        let bytes = ifpdf_cos::testing::document(&objects);
-        let doc = Document::open(Bytes::from(bytes), &Limits::default()).expect("the file opens");
-        let page = doc.page(1).expect("page 1").expect("the page reads");
-        let annotations = page.annotations().expect("the annotations read").value;
-        link_border(&mut DocReads(&doc), &annotations[0]).expect("no error")
-    }
-
-    /// T2 (brief S1-109 P2): the border value for the cases of measure `s1109_link`; the
-    /// expectation is the twin content of the generator (`q <colour> <w> w <dash> d x y a b re S
-    /// Q`), which gs draws byte-equal to the annotation. Nothing for the shapes the standard
-    /// defines otherwise than gs draws, a gs message, a width that leaves no rectangle and `/RD`.
-    /// Catches a wrong width source, dash, colour operator or rectangle.
-    #[test]
-    fn link_border_value_is_the_twin_content() {
-        const RECT: &str = "/Rect [40 40 160 160]";
-        // `(case, keys, colour, width, dash)`; the rectangle follows from the width as in the twin.
-        type Row = (
-            &'static str,
-            &'static str,
-            &'static [f64],
-            f64,
-            &'static [f64],
-        );
-        let drawn: [Row; 13] = [
-            ("ln_plain", "", &[0.0], 1.0, &[]),
-            ("ln_b15", "/Border [0 0 1.5]", &[0.0], 1.5, &[]),
-            (
-                "ln_bs3_b1",
-                "/BS << /W 3 >> /Border [0 0 1]",
-                &[0.0],
-                3.0,
-                &[],
-            ),
-            (
-                "ln_bs_empty_b3",
-                "/BS << >> /Border [0 0 3]",
-                &[0.0],
-                1.0,
-                &[],
-            ),
-            ("ln_c", "/C [1 0 0]", &[1.0, 0.0, 0.0], 1.0, &[]),
-            ("ln_c_gray", "/C [0.5]", &[0.5], 1.0, &[]),
-            ("ln_c_cmyk", "/C [0 1 1 0]", &[0.0, 1.0, 1.0, 0.0], 1.0, &[]),
-            ("ln_dash", "/Border [0 0 2 [6 3]]", &[0.0], 2.0, &[6.0, 3.0]),
-            ("ln_dash_empty", "/Border [0 0 2 []]", &[0.0], 2.0, &[]),
-            (
-                "ln_bs_dash",
-                "/BS << /W 2 /S /D /D [6 3] >>",
-                &[0.0],
-                2.0,
-                &[6.0, 3.0],
-            ),
-            (
-                "ln_bs_dash_def",
-                "/BS << /W 2 /S /D >>",
-                &[0.0],
-                2.0,
-                &[3.0],
-            ),
-            ("ln_bs_d_solid", "/BS << /W 2 /D [6 3] >>", &[0.0], 2.0, &[]),
-            ("ln_rect_rev", "", &[0.0], 1.0, &[]),
-        ];
-        for (case, keys, color, width, dash) in drawn {
-            let rect = if case == "ln_rect_rev" {
-                "/Rect [160 160 40 40]"
-            } else {
-                RECT
-            };
-            let want = LinkBorder {
-                color: color.to_vec(),
-                width,
-                dash: dash.to_vec(),
-                rect: [
-                    40.0 + width / 2.0,
-                    40.0 + width / 2.0,
-                    120.0 - width,
-                    120.0 - width,
-                ],
-            };
-            assert_eq!(border(&format!("{keys} {rect}")), Some(want), "{case}");
-        }
-        for (case, keys) in [
-            ("ln_round", "/Border [10 10 2]"),
-            ("ln_bs_under", "/BS << /W 2 /S /U >>"),
-            ("ln_dash_bad", "/Border [0 0 2 5]"),
-            ("a width above the side", "/Border [0 0 130]"),
-            ("/RD", "/RD [1 1 1 1]"),
-        ] {
-            assert_eq!(border(&format!("{keys} {RECT}")), None, "{case}");
-        }
     }
 }

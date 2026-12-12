@@ -36,7 +36,7 @@ pub(crate) fn indexed_cmyk(
     };
     let short = colors
         .converter
-        .indexed_table(base, *hival, lookup)
+        .indexed_table(base, *hival, lookup, false)
         .map_err(|e| format!("{e:?}"))?
         .is_none();
     if short {

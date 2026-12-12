@@ -274,15 +274,28 @@ fn edited_documents_refuse() {
     );
 }
 
+/// Page 2 of 3 is a Flate stream with a bad zlib header (RFC 1950, 2.2: FCHECK fails), which
+/// brief S1-165 D5 leaves refused. A data error after a valid header is read up to the fault with
+/// a `pdf.gs_repair` note instead (D5 (b)).
 #[test]
 fn broken_page_is_a_record() {
-    let mut pages = vec![Page::new(b"0 0 10 10 re f", "<<>>"); 3];
-    pages[1] = Page::new(b"", "<<>>");
-    let doc = Doc::new(pages).obj(
-        6,
-        &stream("/Filter /FlateDecode", b"\x78\x9c\xff\xff\xff\xff"),
-    );
-    let report = report(&doc.bytes());
+    let second = |data: &[u8]| {
+        let mut pages = vec![Page::new(b"0 0 10 10 re f", "<<>>"); 3];
+        pages[1] = Page::new(b"", "<<>>");
+        Doc::new(pages)
+            .obj(6, &stream("/Filter /FlateDecode", data))
+            .bytes()
+    };
+    let read = report(&second(b"\x78\x9c\xff\xff\xff\xff"));
+    assert!(read.data.pages.iter().all(|page| page.error.is_none()));
+    assert!(read.notes.iter().any(|note| {
+        note.page == Some(2)
+            && note.code == "pdf.gs_repair"
+            && note
+                .text
+                .contains("the bytes decoded before it read, as gs does")
+    }));
+    let report = report(&second(b"\x78\x02\xff\xff\xff\xff"));
     let pages = &report.data.pages;
     let broken: Vec<_> = pages.iter().filter(|page| page.error.is_some()).collect();
     assert_eq!(broken.len(), 1);
@@ -298,10 +311,23 @@ fn broken_page_is_a_record() {
 
 /// A2 of brief S1-38: page 2 of 3 has an RGB fill before a form with a broken Flate stream — the
 /// number is in `unread`, there is no RGB in the lists, pages 1 and 3 are complete; a file without
-/// errors — `unread` is empty.
+/// errors — `unread` is empty. The form is decompressed at run time, after the fill; its stream has
+/// a bad zlib header, which brief S1-165 D5 leaves refused.
 #[test]
 fn broken_page_is_unread() {
-    let data = report(&broken_second_page()).data;
+    let mut pages = vec![Page::new(b"0 0 10 10 re f", "<<>>"); 3];
+    pages[1] = Page::new(
+        b"1 0 0 rg 0 0 5 5 re f /Fm Do",
+        "<</XObject <</Fm 101 0 R>>>>",
+    );
+    let broken = Doc::new(pages).obj(
+        101,
+        &stream(
+            "/Type /XObject /Subtype /Form /BBox [0 0 10 10] /Filter /FlateDecode",
+            b"\x78\x02\xff\xff\xff\xff",
+        ),
+    );
+    let data = report(&broken.bytes()).data;
     assert_eq!(data.page_count, 3);
     assert_eq!(data.unread, [[2, 2]]);
     // The RGB fill of page 2 does not go into the lists before the error.

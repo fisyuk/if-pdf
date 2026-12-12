@@ -4,6 +4,8 @@
 //! `pdfe-incremental/tests/save_limits.rs`.
 use std::collections::BTreeSet;
 
+mod cpu_time;
+
 use ifpdf_cos::testing::compare::{Failure, roundtrip_with};
 use ifpdf_cos::testing::{Builder, RED, Row};
 use ifpdf_cos::{
@@ -43,10 +45,19 @@ fn refusal(
 fn hostile_size_is_a_limit_without_a_table() {
     // /Size 4·10⁹ with a couple of objects: the full write is Limit, the table is not built.
     let bytes = base("/Size 4000000000 /Root 1 0 R", |_, _| {});
-    let started = std::time::Instant::now();
-    let error = refusal(&bytes, &Limits::default(), &full(), |_| Ok(()));
+    // The time is the least of `cpu_time::ROUNDS` thread-CPU samples (brief S1-152): one
+    // wall-clock sample also measures the load of the machine. The write runs on the calling
+    // thread.
+    let mut last = None;
+    let [elapsed] = cpu_time::least(cpu_time::ROUNDS, |_| {
+        let (spent, error) =
+            cpu_time::spent(|| refusal(&bytes, &Limits::default(), &full(), |_| Ok(())));
+        last = Some(error);
+        spent
+    });
+    let error = last.expect("cpu_time::least takes at least one sample");
     assert_eq!(error.kind, ErrorKind::Limit);
-    assert!(started.elapsed().as_secs() < 5);
+    assert!(elapsed.as_secs() < 5);
     // A table 0 51 with /Size 10⁶: the number of a new object is 51, the full write is Limit.
     let bytes = base("/Size 1000000 /Root 1 0 R", |builder, rows| {
         for number in 5..51 {

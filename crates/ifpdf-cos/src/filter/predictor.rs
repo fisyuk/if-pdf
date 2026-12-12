@@ -13,6 +13,10 @@
 
 use crate::error::{Error, Warning, limit, malformed};
 
+/// The error of a PNG row whose algorithm tag is 5 or greater (ISO 32000-2 7.4.4.4, Table 10;
+/// RFC 2083 6: tags 0 to 4); [`super::Work::fault`] tells it by this message (brief S1-165, D5).
+pub(super) const TAG_5: &str = "PNG predictor algorithm tag is 5 or greater";
+
 /// Predictor kind.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PredictorKind {
@@ -252,12 +256,12 @@ impl Unpredict {
                 2 => x.wrapping_add(b),
                 3 => x.wrapping_add(((u16::from(a) + u16::from(b)) / 2) as u8),
                 4 => x.wrapping_add(paeth(a, b, c)),
-                _ => return Err(malformed("PNG predictor algorithm tag is 5 or greater")),
+                _ => return Err(malformed(TAG_5)),
             };
             set(out, i, value);
         }
         if out.is_empty() && *tag > 4 {
-            return Err(malformed("PNG predictor algorithm tag is 5 or greater"));
+            return Err(malformed(TAG_5));
         }
         std::mem::swap(&mut self.previous, &mut self.current);
         Ok(())

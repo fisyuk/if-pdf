@@ -976,3 +976,28 @@ fn pdfa_claim_is_kept() {
     let after = pdfa_findings(&out);
     assert!(after.is_subset(&before), "{before:?} -> {after:?}");
 }
+
+/// T5, S1-157 P2 D2 (b): a PDF/X claimed input whose first `/Kids` item is `null` (padded to the
+/// item's length: the offsets hold): the check lists the tree unchecked (`conform.page_tree`), the
+/// write drops the item, the output adds no violation, so the guard keeps the claim, as gs writes
+/// the file; the pages found are written.
+#[test]
+fn claimed_input_with_null_kids_keeps_its_claim() {
+    let d = common::dir("guard-null-kids");
+    let bytes = Input::x4().bytes();
+    let (from, to) = (b"/Kids [7 0 R", b"/Kids [null ");
+    let at = bytes
+        .windows(from.len())
+        .position(|w| w == from)
+        .expect("the first /Kids item");
+    let mut input = bytes.clone();
+    input[at..at + to.len()].copy_from_slice(to);
+    std::fs::write(d.join("in.pdf"), &input).expect("input");
+    let path = format!("{}/in.pdf", d.display());
+    let ran = pdfwrite(&d, &["-o", "{d}/out.pdf", &path]);
+    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert!(!ran.err.contains("conform.dropped"), "{}", ran.err);
+    let out = read(&d, "out.pdf");
+    assert_eq!(claims(&out), ["PDF/X-4"]);
+    assert_eq!(open(&out).page_count(), 1);
+}

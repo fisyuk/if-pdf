@@ -135,5 +135,5 @@ pub fn open_smask<'a>(
     limits: &Limits,
     work: &mut Work,
 ) -> Result<Opened<'a>, Error> {
-    crate::open(doc, &mask.image, None, limits, work)
+    crate::open(doc, &mask.image, None, limits, work).map(crate::data::Opened::marked_mask)
 }

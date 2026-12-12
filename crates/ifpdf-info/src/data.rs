@@ -288,7 +288,8 @@ pub struct InkData {
     /// The pages with visible drawing in a space with this name: not under a switched-off layer,
     /// not in a soft mask group, not in a Type 3 glyph shown in `Tr 3`/`Tr 7`.
     pub painted: Option<Pages>,
-    /// The pages where a spot ink beyond the Ghostscript plate capacity is dropped.
+    /// The pages where a spot ink is dropped: a colourant of a DeviceN that names `All`, beyond
+    /// the Ghostscript plate capacity. Any other spot ink beyond that capacity gets a plate.
     pub dropped: Option<Pages>,
     /// The plate order of the document: `Cyan` 1, `Magenta` 2, `Yellow` 3,
     /// `Black` 4; spot inks from 5 by first registration, page by page (within a page, in

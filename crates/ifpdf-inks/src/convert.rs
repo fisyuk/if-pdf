@@ -2496,11 +2496,13 @@ fn same_value(a: &ColorSpace, b: &ColorSpace, depth: usize) -> bool {
                 n,
                 alternate,
                 profile,
+                ..
             },
             S::IccBased {
                 n: n2,
                 alternate: alternate2,
                 profile: profile2,
+                ..
             },
         ) => n == n2 && src(profile, profile2) && boxed(alternate, alternate2),
         (
@@ -2521,13 +2523,20 @@ fn same_value(a: &ColorSpace, b: &ColorSpace, depth: usize) -> bool {
                 name,
                 alternate,
                 tint,
+                cut,
             },
             S::Separation {
                 name: name2,
                 alternate: alternate2,
                 tint: tint2,
+                cut: cut2,
             },
-        ) => name == name2 && src(tint, tint2) && same_value(alternate, alternate2, depth + 1),
+        ) => {
+            name == name2
+                && cut == cut2
+                && src(tint, tint2)
+                && same_value(alternate, alternate2, depth + 1)
+        }
         (
             S::DeviceN {
                 names,
@@ -3125,6 +3134,7 @@ impl Converter<'_> {
                 name,
                 alternate,
                 tint,
+                ..
             } => {
                 if !self.targets.contains(name.as_bytes())
                     || !self.admits(false, device(alternate))?

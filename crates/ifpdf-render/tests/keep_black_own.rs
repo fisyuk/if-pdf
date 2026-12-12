@@ -805,8 +805,9 @@ fn gray_group_in_and_out_of_mask() {
 /// (ISO 32000-2 §8.6.5.5, Table 65): it renders, at `OFF` as the DeviceGray twin at `OFF`, at
 /// `gray: KOnly` as the twin at `gray: KOnly`. The other forms: the outcome at `gray: KOnly` (error
 /// code or plates) = the outcome at `OFF`; at `OFF` the bad profile errs as a group `/CS`, the RGB
-/// profile errs as a fill (/N ≠ the profile's channels) and renders as a group (the check is not
-/// empty). With sGrey both forms render in both modes (the refusal is the profile's).
+/// profile renders as a group and, since S1-138 (D6; measure `s1138_spaces` `icc_n1rgb`: gs draws
+/// by the profile), as a fill read with the profile's three components (the check is not empty).
+/// With sGrey both forms render in both modes (the refusal is the profile's).
 #[test]
 fn gray_konly_bad_profile_as_fallback_or_refused() {
     let bad = stream(
@@ -858,8 +859,11 @@ fn gray_konly_bad_profile_as_fallback_or_refused() {
                     }
                     continue;
                 }
-                if name == "bad" || what == "fill" {
+                if name == "bad" {
                     assert!(off.is_err(), "{what} {name} {bits:?}: OFF renders");
+                } else if what == "fill" {
+                    // Refused before S1-138 (/N ≠ the profile's channels); drawn since (D6).
+                    assert!(off.is_ok(), "{what} {name} {bits:?}: OFF {:?}", off.err());
                 }
                 assert!(
                     outcome(&pdf, konly, bits) == off,

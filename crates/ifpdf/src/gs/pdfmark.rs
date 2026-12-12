@@ -533,8 +533,7 @@ struct Machine<'a> {
     line: u32,
 }
 
-fn permits(context: &Context<'_>) -> Option<Vec<(PathBuf, bool)>> {
-    let switches = context.switches;
+pub(crate) fn permits(switches: &[Switch], cwd: &Path) -> Option<Vec<(PathBuf, bool)>> {
     if switches
         .iter()
         .any(|s| s.form == Form::D && s.name == "NOSAFER")
@@ -546,7 +545,7 @@ fn permits(context: &Context<'_>) -> Option<Vec<(PathBuf, bool)>> {
         .filter(|s| s.form == Form::Silent && PERMIT_READ.iter().any(|p| s.raw.starts_with(p)))
         .filter_map(|s| s.value.text())
         .filter(|p| !p.is_empty())
-        .filter_map(|p| Some((resolve(&normal(&context.cwd.join(p)))?, p.ends_with('/'))))
+        .filter_map(|p| Some((resolve(&normal(&cwd.join(p)))?, p.ends_with('/'))))
         .collect();
     Some(permits)
 }
@@ -569,7 +568,7 @@ impl<'a> Machine<'a> {
             names: BTreeMap::new(),
             read: 0,
             written: Cell::new(0),
-            permits: permits(context),
+            permits: permits(context.switches, context.cwd),
             line: 0,
         }
     }
@@ -1693,11 +1692,15 @@ mod tests {
 
     /// Diff review P1, item 4: defining 2n named objects takes about twice the time of n
     /// (under 2.5, as the bomb tests of `pdfa_levels`). Catches a linear search of the names
-    /// per `/OBJ` (about 4). The times are the least of `cpu_time::ROUNDS` thread-CPU samples
+    /// per `/OBJ` (3.5 to 3.6). The times are the least of `cpu_time::ROUNDS` thread-CPU samples
     /// per size, the sizes taking turns (brief S1-106): on the wall clock the same ratio
     /// reached 2.52 on Linux CI and 5.68 as 36 copies of this test on 18 cores (second diff
-    /// review of S1-106), past the 4 of the defect. The interpreter runs on the calling
-    /// thread.
+    /// review of S1-106), past the 3.5 of the defect. On the thread CPU clock the least pair of
+    /// the twin test `ifpdf-pdfx` `escaped_names_in_one_object_are_linear` still reached 2.74
+    /// on Linux CI under four CI runs on one node (S1-158), so a ratio at or above 2.5 is
+    /// measured again, up to `cpu_time::TRIES` pairs (`cpu_time::assert_ratio_below`): a
+    /// stretch of load passes, a linear search is red on every try. The interpreter runs on
+    /// the calling thread.
     #[test]
     fn obj_definitions_scale_linearly() {
         let dir = folder("objs");
@@ -1712,19 +1715,12 @@ mod tests {
         };
         let n = 8192;
         let files = [(file(n), n), (file(2 * n), 2 * n)];
-        let [a, b] = cpu_time::least(cpu_time::ROUNDS, |index| {
+        cpu_time::assert_ratio_below([n, 2 * n], 2.5, |index| {
             let (src, count) = &files[index];
             let (spent, run) = cpu_time::spent(|| run_with(src, &[], &dir).expect("objects"));
             assert_eq!(run.definition.objects.len(), *count);
             spent
         });
-        let ratio = b.as_secs_f64() / a.as_secs_f64();
-        println!("{n}: {a:?}, {}: {b:?}, ratio {ratio:.2}", 2 * n);
-        assert!(
-            ratio < 2.5,
-            "{n}: {a:?}, {}: {b:?}, ratio {ratio:.2}",
-            2 * n
-        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

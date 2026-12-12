@@ -224,12 +224,31 @@ fn strength(id: &str) -> Option<Strength> {
         .map(|(rule, _)| rule.strength)
 }
 
+/// The page-box rules: those `boxes.rs` lists as unchecked for a page whose boxes cannot be read
+/// (its `each`: `trim_xor_art`, `nesting`, `prefer_trim`, `annot.outside`; and `viewer_prefs`,
+/// where it reads the pages' `/BleedBox`).
+const PAGE_BOX_RULES: [&str; 5] = [
+    "pdfx.boxes.trim_xor_art",
+    "pdfx.boxes.nesting",
+    "pdfx.boxes.prefer_trim",
+    "pdfx.annot.outside",
+    "pdfx.viewer_prefs",
+];
+
 /// The places that keep a report from `Conforms`: `error` findings and `unchecked` rules of
 /// strength `shall` (the verdict of `ifpdf-conform`), as (rule, object, text); the rules in
 /// `skip` are left out.
 pub(crate) fn blocking<'r>(
     report: &'r Report,
     skip: &'r [&str],
+) -> impl Iterator<Item = (&'static str, Option<ObjId>, String)> + 'r {
+    blocking_split(report, &[]).filter(move |(rule, _, _)| !skip.contains(rule))
+}
+
+/// [`blocking`] with no rule left out but the `unchecked` items of the rules in `unchecked_skip`.
+fn blocking_split<'r>(
+    report: &'r Report,
+    unchecked_skip: &'r [&str],
 ) -> impl Iterator<Item = (&'static str, Option<ObjId>, String)> + 'r {
     let findings = report
         .findings
@@ -240,14 +259,21 @@ pub(crate) fn blocking<'r>(
         .unchecked
         .iter()
         .filter(|item| strength(item.rule) == Some(Strength::Shall))
+        .filter(move |item| !unchecked_skip.contains(&item.rule))
         .map(|item| (item.rule, None, format!("not checked: {}", item.reason)));
-    findings
-        .chain(unchecked)
-        .filter(move |(rule, _, _)| !skip.contains(rule))
+    findings.chain(unchecked)
 }
 
 /// The plan by the reports of R0 (one per judged part): every blocking place by the class of
 /// its rule under `target.mode`.
+///
+/// When the box step drops a TrimBox, ArtBox or BleedBox of another type than an array on some
+/// page, or an array with an item that refers to a looping chain or a chain that ends at a
+/// single-reference member (S1-157 P2 D1) ([`drops_a_box`](super::steps::drops_a_box); S1-142
+/// D3), R0's `unchecked` items of the
+/// page-box rules ([`PAGE_BOX_RULES`]) say nothing about the output and are left out of the plan,
+/// neither `cannot` nor `remove`: R1 judges these rules on the written file (S1-144 P1, D4). The
+/// items carry no object, so every such item goes, also those of other pages and causes.
 pub(crate) fn plan(
     doc: &Document,
     reports: &[(&'static Part, Report)],
@@ -256,8 +282,13 @@ pub(crate) fn plan(
 ) -> Plan {
     let mut plan = Plan::default();
     let mut work = super::lzw::work(limits);
+    let left_to_r1: &[&str] = if super::steps::drops_a_box(doc) {
+        &PAGE_BOX_RULES
+    } else {
+        &[]
+    };
     for (part, report) in reports {
-        for (rule, object, reason) in blocking(report, &[]) {
+        for (rule, object, reason) in blocking_split(report, left_to_r1) {
             let item = Item {
                 part: part.name,
                 rule,

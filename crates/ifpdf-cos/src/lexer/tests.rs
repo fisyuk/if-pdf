@@ -174,3 +174,50 @@ fn hex_go_on_point() {
         assert_eq!(hex_go_on(raw.as_bytes()), Some(offset), "{raw}");
     }
 }
+
+/// D1 of S1-160 (measures `s1160_main`, `s1160_more`, `s1160_words`, `s1160_place`): one row per
+/// shape of a content word that starts like a number; the values, the rest and the class are the
+/// measured gs readings (`s1160_place` for the values the clamped `k` probe leaves open).
+#[test]
+fn gs_words_by_shape() {
+    use GsNumber::{Int, Real};
+    // The word, the number, the length of the number prefix (the word read after it starts
+    // there), silent.
+    let read: [(&[u8], GsNumber, usize, bool); 14] = [
+        (b"1f", Int(1), 1, false),
+        (b"60.0re", Real(60.0), 4, false),
+        (b"16#32", Int(16), 2, false),
+        (b"5e1f", Real(50.0), 3, false),
+        (b"5ef", Real(0.0), 2, false),
+        (b"5e", Real(0.0), 2, true),
+        (b".", Real(0.0), 1, true),
+        (b"-.", Real(0.0), 2, true),
+        (b"0.5-2", Real(0.5), 5, false),
+        (b"1.2.3", Real(0.0), 5, false),
+        (b"++5", Int(5), 3, true),
+        (b"+-5", Int(-5), 3, true),
+        (b"-+5", Int(-5), 3, false),
+        (b"--5", Int(0), 3, false),
+    ];
+    for (word, number, rest, silent) in read {
+        let name = String::from_utf8_lossy(word);
+        let expected = GsWord {
+            number,
+            rest,
+            silent,
+        };
+        assert_eq!(gs_word(word), Some(expected), "{name}");
+    }
+    for word in [
+        &b"5*"[..],
+        b"1..2",
+        b"+++5",
+        b"5-x",
+        b"-f",
+        b"5e1-",
+        b"1null",
+        b"1BI",
+    ] {
+        assert_eq!(gs_word(word), None, "{}", String::from_utf8_lossy(word));
+    }
+}

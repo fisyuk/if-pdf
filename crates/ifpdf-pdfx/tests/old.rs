@@ -1209,7 +1209,7 @@ fn transparency_by_part() {
 
 /// Colour of the old parts (T24, `requirements.md` sections 2–4): X-1a by the letter (DeviceRGB,
 /// colorimetric spaces, alternates other than DeviceGray and DeviceCMYK, any `/Default*` in
-/// printing resources; `rg`/`RG` a warning, DECISIONS 2026-12-06); X-3 as X-4 over the spaces after
+/// printing resources; `rg`/`RG` a warning); X-3 as X-4 over the spaces after
 /// `/Default*`, which must be CIE-based of their components. Design P6 rollback 5 (the
 /// `/DefaultRGB` of X-1a not caught) turns this red.
 #[test]
@@ -1374,7 +1374,7 @@ fn color_by_part() {
                 mutated.report(Some(part)).unchecked
             );
             // X-1a: an `rg` or `RG` operator is a `device_space` warning, painted or not
-            // (Annex A is informative; DECISIONS 2026-12-06); a painted DeviceRGB is the error.
+            // (Annex A is informative); a painted DeviceRGB is the error.
             let operator = content
                 .split_whitespace()
                 .any(|token| token == "rg" || token == "RG");
@@ -1460,8 +1460,7 @@ fn matrix() {
         (
             "DeviceRGB fill",
             Box::new(move |m| page(m, "", "1 0 0 rg 0 0 1 1 re f", vec![])),
-            // X-1a: the painted DeviceRGB is the error, `rg` itself the warning
-            // (DECISIONS 2026-12-06).
+            // X-1a: the painted DeviceRGB is the error, `rg` itself the warning.
             [
                 (&["pdfx.color.device_space"], &[]),
                 (&["pdfx.color.device_space"], &["pdfx.color.device_space"]),

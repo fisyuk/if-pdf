@@ -220,11 +220,16 @@ impl Canvas<'_> {
                     ca + d as i64
                 };
                 if compose.sixteen() {
-                    let (screen, eight) = (compose.screen_input(), compose.eight());
+                    let screen = compose.screen_input();
                     let channel = |k: usize, i: i32| {
                         let c = (value(k, i) >> 15).clamp(0, 65535) as u16;
-                        // S1-136 P1 D1: the screen input takes the 8-bit sample of a shading.
-                        if screen { 257 * u16::from(eight(c)) } else { c }
+                        // S1-154 P1 D1: the screen input takes the level of the shading's 16-bit
+                        // colour.
+                        if screen {
+                            crate::device::compose::screen_w(c)
+                        } else {
+                            c
+                        }
                     };
                     let mut buf = Vec::with_capacity((x1 - x0) as usize * (process + spots));
                     for i in x0..x1 {

@@ -339,6 +339,15 @@ fn flate_defects() {
     let got = xobject(dict, &bad).unwrap();
     assert_eq!(got.rows.concat(), data);
     assert!(!got.notes.repairs.is_empty());
+    // D6 of S1-165 (measure `s1165_main`, `im_flbad`: gs draws the rows before a reserved block,
+    // exit 0 under `-dPDFSTOPONERROR`): the two rows, drawn; data under 8 KiB, one inflate call.
+    let got = xobject(dict, &reserved(&data[..8])).unwrap();
+    assert_eq!(got.rows.concat(), data[..8]);
+    assert!(got.notes.repairs.is_empty(), "{:?}", got.notes);
+    assert!(drawn(&got, "decompression error, the rows before it"));
+    // A soft mask with the same data keeps the refusing kind (not measured).
+    let got = smask_rows(&reserved(&data[..8]));
+    assert!(!got.notes.repairs.is_empty(), "{:?}", got.notes);
     // An incomplete adler32 is class 2 for any number of missing bytes (M1, the coordinator's
     // answer to question 1 of `measurements.md`).
     for missing in 1..=4 {
@@ -356,8 +365,107 @@ fn flate_defects() {
     }
 }
 
-/// Predictor (M9): a tag ≥ 5 is G and the rows before the tag (K28); wrong parameters are G without
-/// rows; a predictor on a filter that is not the last in the chain is R7+ at open.
+/// zlib of `data` in one stored block that is not the last, then a block of the reserved type 3
+/// (RFC 1951, 3.2.3: BTYPE 11 is an error).
+fn reserved(data: &[u8]) -> Vec<u8> {
+    let length = data.len() as u16;
+    let mut out = vec![0x78, 0x01, 0x00];
+    out.extend_from_slice(&length.to_le_bytes());
+    out.extend_from_slice(&(!length).to_le_bytes());
+    out.extend_from_slice(data);
+    out.push(0x07);
+    out
+}
+
+/// Whether the image has a drawn note holding `text`.
+fn drawn(got: &Got, text: &str) -> bool {
+    got.notes.drawn.iter().any(|note| note.text.contains(text))
+}
+
+/// The rows of a DeviceGray 4×4 soft mask with the FlateDecode data `data`, opened by
+/// `open_smask` for a 4×4 parent image.
+fn smask_rows(data: &[u8]) -> Got {
+    let mask = b"/Type /XObject /Subtype /Image /Width 4 /Height 4 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode";
+    let parent = b"/Type /XObject /Subtype /Image /Width 4 /Height 4 /ColorSpace /DeviceGray /BitsPerComponent 8 /SMask 12 0 R";
+    let bytes = pdf(
+        b"q 10 0 0 10 0 0 cm /Im1 Do Q",
+        b"<</XObject <</Im1 11 0 R>>>>",
+        &[(11, stream(parent, &[0; 16])), (12, stream(mask, data))],
+    );
+    let doc = open(&bytes);
+    let parent = images(&doc).into_iter().next().expect("the image is drawn");
+    let mask = doc
+        .value(ifpdf_model::ObjId::new(12, 0))
+        .unwrap()
+        .expect("mask stream");
+    let mask = ifpdf_image::smask::soft_mask(&doc, &parent, &ifpdf_content::Src::Value(mask))
+        .expect("the mask");
+    let mut work = ifpdf_model::filter::Work::new(usize::MAX);
+    let mut opened =
+        ifpdf_image::smask::open_smask(&doc, &mask, &Limits::default(), &mut work).unwrap();
+    let layout = opened.layout();
+    let mut rows = Vec::new();
+    let notes = opened
+        .rows(&mut work, |_, row| {
+            rows.push(row.to_vec());
+            ifpdf_content::Flow::Continue
+        })
+        .unwrap();
+    Got {
+        layout,
+        rows,
+        notes,
+    }
+}
+
+/// T7 of S1-165 (D6): two images opened on one `Work`, as a page's images are, the PNG tag-5
+/// image first: an LZW error of the second keeps the refusing kind (no fault left from the first).
+#[test]
+fn decode_fault_is_not_left_for_the_next_image() {
+    let raw: Vec<u8> = (0..20u8).collect();
+    let mut png = Vec::new();
+    for (y, tag) in [0u8, 0, 5, 0].iter().enumerate() {
+        png.push(*tag);
+        png.extend_from_slice(&raw[5 * y..5 * y + 5]);
+    }
+    // 9-bit LZW codes, most significant bit first: clear, `A`, 500 (beyond the table), EOD.
+    let mut bits = 0u64;
+    for code in [256u64, 65, 500, 257] {
+        bits = bits << 9 | code;
+    }
+    let lzw = (bits << 4).to_be_bytes()[3..].to_vec();
+    let gray = "/Type /XObject /Subtype /Image /Width 5 /Height 4 /ColorSpace /DeviceGray /BitsPerComponent 8";
+    let first = format!("{gray} /Filter /FlateDecode /DecodeParms <</Predictor 15 /Columns 5>>");
+    let second = format!("{gray} /Filter /LZWDecode");
+    let bytes = pdf(
+        b"/Im1 Do /Im2 Do",
+        b"<</XObject <</Im1 11 0 R /Im2 12 0 R>>>>",
+        &[
+            (11, stream(first.as_bytes(), &zlib(&png))),
+            (12, stream(second.as_bytes(), &lzw)),
+        ],
+    );
+    let doc = open(&bytes);
+    let found = images(&doc);
+    let mut work = ifpdf_model::filter::Work::new(usize::MAX);
+    let mut notes = Vec::new();
+    for image in &found {
+        let mut opened =
+            ifpdf_image::open(&doc, image, None, &Limits::default(), &mut work).unwrap();
+        notes.push(
+            opened
+                .rows(&mut work, |_, _| ifpdf_content::Flow::Continue)
+                .unwrap(),
+        );
+    }
+    assert_eq!(notes.len(), 2);
+    assert!(notes[0].repairs.is_empty(), "{:?}", notes[0]);
+    assert!(!notes[1].repairs.is_empty(), "{:?}", notes[1]);
+}
+
+/// Predictor (M9): a tag ≥ 5 is G drawn and the rows before the tag (K28; D6 of S1-165); wrong
+/// parameters are G without rows; a predictor on a filter that is not the last in the chain is R7+
+/// at open.
 #[test]
 fn predictor_kinds() {
     let dict = |parms: &str| {
@@ -375,7 +483,10 @@ fn predictor_kinds() {
     }
     let got = xobject(dict("/Predictor 15 /Columns 5").as_bytes(), &zlib(&png)).unwrap();
     assert_eq!(got.rows.concat(), raw[..10]);
-    assert!(!got.notes.repairs.is_empty());
+    // D6 of S1-165 (measure `s1165_main`, `im_png5`: gs draws the rows before the tag, exit 0
+    // under `-dPDFSTOPONERROR`): drawn.
+    assert!(got.notes.repairs.is_empty(), "{:?}", got.notes);
+    assert!(drawn(&got, "PNG predictor algorithm tag is 5 or greater"));
     let error = xobject(dict("/Predictor 7 /Columns 5").as_bytes(), &zlib(&raw))
         .err()
         .unwrap();
@@ -1052,5 +1163,204 @@ fn s196_bytes_before_endstream() {
             "{gap:?}: {:?}",
             got.notes
         );
+    }
+}
+
+/// The images of the first page of `doc` and the warnings of its run.
+fn page_run(doc: &ifpdf_model::Document) -> (Vec<ifpdf_content::Image>, Vec<ifpdf_model::Warning>) {
+    #[derive(Default)]
+    struct Images(Vec<ifpdf_content::Image>);
+    impl ifpdf_content::Sink for Images {
+        fn paint(&mut self, paint: &ifpdf_content::Paint<'_>) -> ifpdf_content::Flow {
+            if let ifpdf_content::PaintKind::Image(image) = paint.kind {
+                self.0.push(image.clone());
+            }
+            ifpdf_content::Flow::Continue
+        }
+    }
+    let interpreter = ifpdf_content::Interpreter::new(doc, ifpdf_content::Options::default())
+        .unwrap()
+        .value;
+    let page = doc.page(1).unwrap().unwrap();
+    let mut images = Images::default();
+    let outcome = interpreter.run(&page, &mut images).unwrap();
+    (images.0, outcome.warnings)
+}
+
+/// D1, D3, D4 and D8 of S1-159 in the image chain (`ifpdf-image` parses the filter chain itself):
+/// inline data with a wrong Adler-32 read with the document's kind `adler32`, with no codec and
+/// before a codec; `/Crypt /Identity`, `/DecodeParms` without `/Filter` and extra null items; an
+/// image XObject whose `/F` names a file reads that file by `/FFilter` (ISO 32000-2, 7.3.8.2), and
+/// a missing file skips the image with `pdf.external_file`.
+#[test]
+fn inline_and_xobject_chains_as_gs() {
+    use ifpdf_model::{Bytes, Document, Limits as DocLimits, Repair, RepairKind};
+    let by_default = Repair::only(RepairKind::ALL.into_iter().filter(|k| k.by_default()));
+    let opened = |bytes: Vec<u8>, repair: Repair| {
+        Document::open_with(Bytes::from(bytes), &DocLimits::default(), repair).unwrap()
+    };
+    let first = |doc: &Document| {
+        let image = page_run(doc)
+            .0
+            .into_iter()
+            .next()
+            .expect("the image is drawn");
+        rows_of(doc, &image, &Limits::default())
+    };
+    let inline_pdf = |dict: &[u8], data: &[u8]| {
+        let content = [
+            b"q 10 0 0 10 0 0 cm BI ".as_slice(),
+            dict,
+            b" ID ",
+            data,
+            b"\nEI Q",
+        ]
+        .concat();
+        pdf(&content, b"<<>>", &[])
+    };
+    let samples: Vec<u8> = (0..64u8).map(|i| 4 * i).collect();
+    let gray = ifpdf_jpeg::encode(
+        &ifpdf_jpeg::Image {
+            width: 8,
+            height: 8,
+            pixels: ifpdf_jpeg::Pixels::Gray,
+            data: &samples,
+        },
+        &ifpdf_jpeg::EncodeOptions::default(),
+    )
+    .unwrap();
+    let wrong_sum = |data: &[u8]| {
+        let mut z = zlib(data);
+        let last = z.len() - 1;
+        z[last] ^= 1;
+        z
+    };
+    let gray_dict = b"/W 8 /H 8 /CS /G /BPC 8";
+
+    // D4: no codec. The same data with a right sum gives the rows.
+    let plain = inline_pdf(
+        &[gray_dict.as_slice(), b" /F /Fl"].concat(),
+        &wrong_sum(&samples),
+    );
+    let got = first(&opened(plain.clone(), by_default)).unwrap();
+    assert_eq!(got.rows.concat(), samples);
+    assert!(
+        got.notes
+            .warnings
+            .iter()
+            .any(|w| w.starts_with("pdf.repair_adler32: ")),
+        "{:?}",
+        got.notes
+    );
+    let got = first(&opened(plain, Repair::off())).unwrap();
+    assert!(!got.notes.repairs.is_empty(), "{:?}", got.notes);
+    // D4: a codec after `/Fl`: the rows of the same JPEG under a right sum.
+    let dct_dict = [gray_dict.as_slice(), b" /F [/Fl /DCT]"].concat();
+    let right = first(&opened(inline_pdf(&dct_dict, &zlib(&gray)), Repair::off())).unwrap();
+    let chained = inline_pdf(&dct_dict, &wrong_sum(&gray));
+    let got = first(&opened(chained.clone(), by_default)).unwrap();
+    assert_eq!(got.rows, right.rows);
+    assert!(
+        got.notes
+            .warnings
+            .iter()
+            .any(|w| w.starts_with("pdf.repair_adler32: ")),
+        "{:?}",
+        got.notes
+    );
+    assert!(matches!(
+        first(&opened(chained, Repair::off())),
+        Err(Error::Repair(_))
+    ));
+    // D3 in the image chain: extra null items with the `pdf.gs_reading` image warning.
+    let got = inline(
+        &[gray_dict.as_slice(), b" /F [/Fl] /DP [null null]"].concat(),
+        &zlib(&samples),
+    )
+    .unwrap();
+    assert_eq!(got.rows.concat(), samples);
+    assert!(
+        got.notes
+            .warnings
+            .iter()
+            .any(|w| w.starts_with("pdf.gs_reading: ")),
+        "{:?}",
+        got.notes
+    );
+
+    // D1 and D3 on image XObjects.
+    let xdict = b"/Width 8 /Height 8 /ColorSpace /DeviceGray /BitsPerComponent 8 ";
+    let got = xobject(
+        &[
+            xdict.as_slice(),
+            b"/Filter [/Crypt /FlateDecode] /DecodeParms [<< /Name /Identity >> null]",
+        ]
+        .concat(),
+        &zlib(&samples),
+    )
+    .unwrap();
+    assert_eq!(got.rows.concat(), samples);
+    assert!(!got.notes.standard.is_empty(), "{:?}", got.notes);
+    let got = xobject(
+        &[
+            xdict.as_slice(),
+            b"/DecodeParms << /Predictor 12 /Columns 8 >>",
+        ]
+        .concat(),
+        &samples,
+    )
+    .unwrap();
+    assert_eq!(got.rows.concat(), samples);
+
+    // D8: `/F` to a present file, read by `/FFilter`: the rows of the same JPEG inside the file.
+    let folder = std::env::temp_dir().join(format!(
+        "inline_and_xobject_chains_as_gs-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&folder).unwrap();
+    let _cleanup = Cleanup(folder.clone());
+    std::fs::write(folder.join("d.jpg"), &gray).unwrap();
+    let inside = xobject(&[xdict.as_slice(), b"/Filter /DCTDecode"].concat(), &gray).unwrap();
+    let external = |entries: &[u8]| {
+        let object = stream(
+            &[
+                b"/Type /XObject /Subtype /Image ".as_slice(),
+                xdict,
+                entries,
+            ]
+            .concat(),
+            b"junk bytes between stream and endstream",
+        );
+        let bytes = pdf(
+            b"q 10 0 0 10 0 0 cm /Im1 Do Q",
+            b"<</XObject <</Im1 11 0 R>>>>",
+            &[(11, object)],
+        );
+        let mut doc = opened(bytes, Repair::off());
+        doc.set_external_files(ifpdf_model::ExternalFiles::InFolder(folder.clone()));
+        doc
+    };
+    let doc = external(b"/F (d.jpg) /FFilter /DCTDecode");
+    let got = first(&doc).unwrap();
+    assert_eq!(got.rows, inside.rows);
+    assert!(!got.notes.standard.is_empty(), "{:?}", got.notes);
+    // D8: a missing file: the image is not drawn, `pdf.external_file`.
+    let doc = external(b"/F (missing.jpg) /FFilter /DCTDecode");
+    let (images, warnings) = page_run(&doc);
+    assert!(images.is_empty());
+    assert!(
+        warnings.iter().any(|w| w.code == "pdf.external_file"),
+        "{warnings:?}"
+    );
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+/// Removes a test's temporary folder when the test ends, also when an assertion fails first
+/// (a rollback run of the S1-159 tests fails them on purpose).
+struct Cleanup(std::path::PathBuf);
+
+impl Drop for Cleanup {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
     }
 }

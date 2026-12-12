@@ -259,6 +259,16 @@ impl Store {
         }
     }
 
+    /// Set where the external stream files of the source file are read from (D8 of S1-159, briefs
+    /// S1-167, S1-169), see [`File::set_external_files`]: [`crate::ExternalFiles::Permitted`] and
+    /// [`crate::ExternalFiles::Anywhere`] are not for untrusted input. A store with no source file
+    /// reads none.
+    pub fn set_external_files(&mut self, external_files: crate::ExternalFiles) {
+        if let Some(file) = self.file.as_mut() {
+            file.set_external_files(external_files);
+        }
+    }
+
     pub fn file(&self) -> Option<&File> {
         self.file.as_ref()
     }
@@ -356,6 +366,13 @@ impl Store {
             append,
             &|id| self.get(id),
             adler32,
+            self.file.as_ref().map_or(
+                crate::file::Externals {
+                    setting: &crate::ExternalFiles::Off,
+                    file_bytes: self.limits().file_bytes,
+                },
+                File::externals,
+            ),
         )?;
         if let Some(file) = source {
             file.record_adler32(object, &decoded.warnings);
@@ -624,8 +641,9 @@ impl Store {
         }
     }
 
-    /// A number of the source with an in-use entry above `/Size` ([`File::above_size`]): missing
-    /// by ISO 32000-2 Table 15. An edited, freed or new number gives `false`.
+    /// A number of the source with an in-use entry above `/Size` ([`File::above_size`]), a
+    /// compressed object of an object stream numbered above `/Size` included: missing by
+    /// ISO 32000-2 Table 15. An edited, freed or new number gives `false`.
     pub fn above_size(&self, number: u32) -> bool {
         !self.changes.contains_key(&number)
             && self

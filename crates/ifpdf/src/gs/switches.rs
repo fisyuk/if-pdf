@@ -1338,10 +1338,10 @@ pub const ROWS: &[Row] = &[
     on(
         all(
             &["Compression"],
-            When::Names(&["none", "lzw", "pack", "g3", "g4"]),
+            When::Names(&["none", "lzw", "pack", "g3", "g4", "crle"]),
             Supported,
             true,
-            "1-bit TIFF compression: none, lzw, pack, g3, g4; default g4 on tiffsep1, none on tiffscaled",
+            "1-bit TIFF compression: none, lzw, pack, g3, g4, crle (Modified Huffman, TIFF 6.0 section 10); default g4 on tiffsep1, none on tiffscaled",
         ),
         &["tiffsep1", "tiffscaled"],
     ),
@@ -1358,7 +1358,7 @@ pub const ROWS: &[Row] = &[
     on(
         all(
             &["Compression"],
-            When::Names(&["g3", "g4"]),
+            When::Names(&["g3", "g4", "crle"]),
             Refused,
             true,
             "CCITT compression is defined for bilevel images (TIFF 6.0 sections 10 and 11); tiffscaled4 takes none, lzw, pack",
@@ -1371,7 +1371,7 @@ pub const ROWS: &[Row] = &[
             When::Any,
             Refused,
             true,
-            "1-bit TIFF compression: none, lzw, pack, g3, g4 (not g3, g4 on tiffscaled4); crle is not supported",
+            "1-bit TIFF compression: none, lzw, pack, g3, g4, crle (not g3, g4, crle on tiffscaled4)",
         ),
         &["tiffsep1", "tiffscaled", "tiffscaled4"],
     ),

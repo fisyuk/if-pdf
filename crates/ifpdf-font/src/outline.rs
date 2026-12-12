@@ -243,7 +243,7 @@ impl Fonts<'_, '_> {
         let raw = slot
             .face
             .outline()
-            .map_err(|_| Refusal::Later("glyph without an outline (bitmap font)"))?;
+            .map_err(|_| Refusal::Later("glyph without an outline (bitmap font)".into()))?;
         let (segments, points) = convert(&raw);
         let Some(bbox) = control_bbox(&segments).or_else(|| points_bbox(&points)) else {
             return Ok(None);

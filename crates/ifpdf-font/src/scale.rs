@@ -1,6 +1,6 @@
 //! The size and matrix for FreeType, the 'bitmap/outline' threshold, the cache decision
 //! (research/25 §4.2–§4.3, §6.2, §9). The transcendental functions come from the crate `libm`
-//! (decision 2026-11-28 in `docs/DECISIONS.md`).
+//! (not std: the output must be the same on every system).
 
 /// The result of the decomposition of §4.3: `FT_Set_Char_Size(size, size, xr, yr)` and
 /// `FT_Set_Transform(matrix)`.

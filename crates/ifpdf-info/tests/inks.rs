@@ -371,7 +371,8 @@ fn type3_glyph_in_tr3_sets_but_does_not_paint() {
 }
 
 #[test]
-fn state_dictionary_appearance_is_dropped_and_painted() {
+fn state_dictionary_appearance_is_registered_and_painted() {
+    // Beyond the capacity, registered with `pdf.gs_limit` since S1-172 D8, where S1-9 recorded the gs drop.
     let bytes = Doc::new(vec![
         Page::new(b"0 0 1 rg 0 0 10 10 re f", "<<>>")
             .extra(" /MediaBox [0 0 200 200] /Annots [100 0 R]"),
@@ -383,5 +384,5 @@ fn state_dictionary_appearance_is_dropped_and_painted() {
     .obj(101, &form(b"/S cs 1 scn 0 0 10 10 re f", &spot_res(""), ""))
     .obj(102, &form(b"", "<<>>", ""))
     .bytes();
-    assert_eq!(spot(&bytes), Some((None, page1(), page1())));
+    assert_eq!(spot(&bytes), Some((page1(), page1(), None)));
 }

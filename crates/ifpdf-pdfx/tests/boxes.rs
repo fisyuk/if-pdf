@@ -435,3 +435,171 @@ fn box_reference_chains() {
         &["/TrimBox: object 10 0: ", "single reference (object 11 0)"],
     );
 }
+
+/// Reference chains in the page tree (S1-142 P1, T1): the catalog `/Pages`, a `/Kids` key and a
+/// `/Kids` item lead to the object at the chain's end (ISO 32000-2 §7.3.10), as the document
+/// model reads them, so the page there is checked.
+#[test]
+fn page_tree_reference_chains() {
+    /// A `trim_xor_art` error at object `num` 0.
+    fn trim_xor_art_at(report: &Report, num: u32) -> bool {
+        report.findings.iter().any(|f| {
+            f.rule == TRIM_XOR_ART
+                && f.level == Level::Error
+                && f.place.object.map(|id| (id.num, id.r#gen)) == Some((num, 0))
+        })
+    }
+    let b = Base::x4();
+
+    // 1. A /Kids item read one link deep: the page at the chain's end, object 11, is checked
+    // and keyed by its own object.
+    let mut m = b.clone();
+    m.pages = "/Type /Pages /Count 2 /Kids [3 0 R 10 0 R]".into();
+    m.extra = vec![
+        "11 0 R".into(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>".into(),
+    ];
+    let report = m.report(Some(&X4));
+    assert!(trim_xor_art_at(&report, 11), "{:#?}", report.findings);
+    assert!(
+        !trim_xor_art_at(&report, 3) && !trim_xor_art_at(&report, 10),
+        "{:#?}",
+        report.findings
+    );
+    assert!(
+        report
+            .unchecked
+            .iter()
+            .all(|u| !BOX_RULES.contains(&u.rule)),
+        "{:#?}",
+        report.unchecked
+    );
+
+    // 2. The /Kids key read one link deep.
+    let mut m = b.clone();
+    swap(&mut m.page, " /TrimBox [10 10 602 782]", "");
+    m.pages = "/Type /Pages /Count 1 /Kids 10 0 R".into();
+    m.extra = vec!["11 0 R".into(), "[3 0 R]".into()];
+    let report = m.report(Some(&X4));
+    assert!(trim_xor_art_at(&report, 3), "{:#?}", report.findings);
+
+    // 3. The catalog /Pages read one link deep.
+    let mut m = b.clone();
+    swap(&mut m.page, " /TrimBox [10 10 602 782]", "");
+    swap(&mut m.catalog, "/Pages 2 0 R", "/Pages 10 0 R");
+    m.extra = vec!["2 0 R".into()];
+    let report = m.report(Some(&X4));
+    assert!(trim_xor_art_at(&report, 3), "{:#?}", report.findings);
+}
+
+/// Reference chains in the keys the check reads through one dereference (S1-142 P1, T3): the
+/// value is the object at the chain's end (ISO 32000-2 §7.3.10); a chain that loops leaves the
+/// rule `unchecked`.
+#[test]
+fn key_reference_chains() {
+    // 1. A /ViewClip chained to a name.
+    let report = pair(&Base::x4(), &[], &[], |m| {
+        prefs(m, "/ViewClip 10 0 R");
+        m.extra = vec!["11 0 R".into(), "/MediaBox".into()];
+    });
+    assert!(
+        report.unchecked.iter().all(|u| u.rule != VIEWER_PREFS),
+        "{:#?}",
+        report.unchecked
+    );
+
+    // 2. A /ViewerPreferences chain that loops.
+    let mut m = Base::x4();
+    swap(
+        &mut m.catalog,
+        "/Type /Catalog",
+        "/Type /Catalog /ViewerPreferences 10 0 R",
+    );
+    m.extra = vec!["11 0 R".into(), "10 0 R".into()];
+    let report = m.report(Some(&X4));
+    assert!(
+        report.unchecked.iter().any(|u| u.rule == VIEWER_PREFS
+            && u.cause == Cause::File
+            && u.reason
+                .contains("object 10 0: a reference chain that loops at object 10 0")),
+        "{:#?}",
+        report.unchecked
+    );
+    assert!(
+        report.findings.iter().all(|f| f.rule != VIEWER_PREFS),
+        "{:#?}",
+        report.findings
+    );
+}
+
+/// A page object that stands in the page tree more than once (S1-144 P1, D5, T5): root 2 has nodes
+/// 11 and 12, each with page 3 as its only kid; page 3 has neither TrimBox nor ArtBox nor its own
+/// MediaBox. With `/MediaBox` or `/CropBox` written differently on its two paths the standard gives
+/// the page no box (ISO 32000-2 Table 31 gives a page one parent): its box rules are unchecked.
+#[test]
+fn repeated_page_paths() {
+    let tree = |eleven: &str, twelve: &str| {
+        let mut m = Base::x4();
+        m.pages = "/Type /Pages /Count 2 /Kids [11 0 R 12 0 R]".into();
+        swap(
+            &mut m.page,
+            "/MediaBox [0 0 612 792] /TrimBox [10 10 602 782]",
+            "",
+        );
+        m.extra = vec![
+            "null".into(),
+            format!("<< /Type /Pages /Parent 2 0 R /Kids [3 0 R] /Count 1 {eleven} >>"),
+            format!("<< /Type /Pages /Parent 2 0 R /Kids [3 0 R] /Count 1 {twelve} >>"),
+        ];
+        m.report(Some(&X4))
+    };
+    #[track_caller]
+    fn unchecked(report: &Report, key: &str) {
+        let text = format!(
+            "page 3 0: stands in the page tree more than once and /{key} is written differently on its paths"
+        );
+        for rule in BOX_RULES {
+            assert!(
+                report
+                    .unchecked
+                    .iter()
+                    .any(|u| u.rule == rule && u.cause == Cause::File && u.reason == text),
+                "{rule}: {:#?}",
+                report.unchecked
+            );
+        }
+        assert_eq!(
+            count(report, TRIM_XOR_ART, Level::Error),
+            0,
+            "{:#?}",
+            report.findings
+        );
+    }
+    // 1. `/MediaBox` differs on the two paths.
+    unchecked(
+        &tree("/MediaBox [0 0 100 60]", "/MediaBox [0 0 70 50]"),
+        "MediaBox",
+    );
+    // 2. The same `/MediaBox`, `/CropBox` on node 11 only.
+    let media = "/MediaBox [0 0 100 60]";
+    unchecked(
+        &tree(&format!("{media} /CropBox [0 0 50 50]"), media),
+        "CropBox",
+    );
+    // 3. The same boxes, `/Rotate` on node 11 only: the boxes are judged.
+    let report = tree(&format!("{media} /Rotate 90"), media);
+    assert_eq!(
+        count(&report, TRIM_XOR_ART, Level::Error),
+        1,
+        "{:#?}",
+        report.findings
+    );
+    assert!(
+        report
+            .unchecked
+            .iter()
+            .all(|u| !BOX_RULES.contains(&u.rule)),
+        "{:#?}",
+        report.unchecked
+    );
+}

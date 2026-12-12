@@ -837,7 +837,7 @@ fn char_set(
         );
         return;
     };
-    if let Err(refusal) = fonts.program(&shown.font) {
+    if let Err(refusal) = readable(fonts, &shown.font) {
         cx.unchecked(rule, format!("{what}: {refusal}"), Cause::Engine);
         return;
     }
@@ -872,6 +872,21 @@ fn char_set(
                 "{what}: /CharSet lacks {missing} glyph name(s) of the program, /{first} first"
             ),
         );
+    }
+}
+
+/// The program of a shown font as the rules read it (`Fonts::program`). An embedded program of a
+/// measured broken shape that `ifpdf_font` reads as not embedded, drawing the substitute as gs
+/// does (`Program::unread`, S1-168 D1), is refused as before that rule: the glyphs, names and
+/// widths `ifpdf_font` gives for it are the substitute's, not those of the file.
+pub(crate) fn readable(
+    fonts: &mut ifpdf_font::Fonts<'_, '_>,
+    font: &Arc<Font>,
+) -> Result<ifpdf_font::Program, ifpdf_font::Refusal> {
+    let program = fonts.program(font)?;
+    match program.unread {
+        Some(why) => Err(ifpdf_font::Refusal::Broken(why)),
+        None => Ok(program),
     }
 }
 
@@ -1784,8 +1799,8 @@ fn glyphs(
         let picked = if lacking {
             Ok(true)
         } else {
-            fonts
-                .pick_glyph(&shown.font, code)
+            readable(fonts, &shown.font)
+                .and_then(|_| fonts.pick_glyph(&shown.font, code))
                 .map(|pick| pick.gid == 0)
         };
         match picked {
@@ -1842,7 +1857,7 @@ fn glyphs(
             // (ISO 32000-1, 9.7.6.3), so its width is compared with that advance, as a
             // simple font's code reaching GID 0 is (T102).
             let glyph = if lacking { 0 } else { code };
-            match fonts.metrics(&shown.font, glyph) {
+            match readable(fonts, &shown.font).and_then(|_| fonts.metrics(&shown.font, glyph)) {
                 Ok(metrics) => {
                     if listed.is_some_and(|listed| (metrics.advance - listed).abs() > 1.0) {
                         wrong += 1;

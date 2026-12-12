@@ -479,47 +479,545 @@ fn k5_gray_path() {
     assert_ne!(file(&["-r72"]), two, "M = 2 changes this page");
 }
 
-/// U2 of brief S1-136 P1 (D1, D2), engine only: one 16 × 16 dither tile (a 16 × 16 pt page at
-/// `-r72` on `pngmono`, 1 = white). The white pixels are the level k = ⌊n·257 / 32761⌋ of
-/// `research/35` §1.5, n = ⌊w/2⌋ − ⌊w/8192⌋: a solid `0.5 g` fill goes by its 16-bit colour
-/// (u = 32767, n = 16380, k = 128); a composed page, an image and a shading go by their 8-bit
-/// sample 127 (w = 257·127, n = 16316, k = 127).
+/// U2 of brief S1-136 P1 (D1, D2) and S1-154 P1 (D1), engine only: one 16 × 16 dither tile (a
+/// 16 × 16 pt page at `-r72` on `pngmono`, 1 = white). The white pixels are the level k =
+/// ⌊n·257 / 32761⌋ of `research/35` §1.5, n = ⌊w/2⌋ − ⌊w/8192⌋: a solid `0.5 g` fill, a
+/// constant shading, 16-bit and 4-bit images and a coloured tiling cell of 0.5 go by the 16-bit
+/// colour (u = 32767, n = 16380, k = 128); a composed page and an 8-bit image go by their 8-bit
+/// sample 127 (w = 257·127, n = 16316, k = 127). Each S1-154 row catches its kind left at the
+/// 8-bit sample.
 #[test]
 fn k6_screen_takes_16_bits() {
     let d = dir("s1136-k6");
+    let one = |content: &str, resources: &str| page(16, 16, content, resources);
+    // (g) the cell of a coloured tiling pattern (object 6) fills the page.
+    let tiling = raw(&[
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 16 16] /Resources 5 0 R /Contents 4 0 R >>"
+            .to_vec(),
+        stream_bytes("", b"/Pattern cs /P0 scn 0 0 16 16 re f"),
+        b"<< /Pattern << /P0 6 0 R >> >>".to_vec(),
+        stream_bytes(
+            "/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 16 16] \
+             /XStep 16 /YStep 16 /Resources << >>",
+            b"0.5 g 0 0 16 16 re f",
+        ),
+    ]);
     let pages = [
         // (a) a solid fill: the 16-bit level.
-        ("a", "0.5 g 0 0 16 16 re f", "", 128),
+        ("a", one("0.5 g 0 0 16 16 re f", ""), 128),
         // (b) the same on a page the render composes for gs: its 8-bit composite.
         (
             "b",
-            "/A gs 0.5 g 0 0 16 16 re f",
-            "/ExtGState << /A << /Type /ExtGState /BM /Multiply >> >>",
+            one(
+                "/A gs 0.5 g 0 0 16 16 re f",
+                "/ExtGState << /A << /Type /ExtGState /BM /Multiply >> >>",
+            ),
             127,
         ),
         // (c) an 8-bit image, sample 255 by `/Decode [0 0.5]`: its 8-bit sample.
         (
             "c",
-            "q 16 0 0 16 0 0 cm BI /W 1 /H 1 /CS /DeviceGray /BPC 8 /Decode [0 0.5] /F /AHx ID ff> EI Q",
-            "",
+            one(
+                "q 16 0 0 16 0 0 cm BI /W 1 /H 1 /CS /DeviceGray /BPC 8 /Decode [0 0.5] /F /AHx ID ff> EI Q",
+                "",
+            ),
             127,
         ),
-        // (d) the solid pieces of an axial shading of 0.5: the 8-bit sample.
+        // (d) an axial shading of 0.5: the 16-bit level.
         (
             "d",
-            "/S0 sh",
-            "/Shading << /S0 << /ShadingType 2 /ColorSpace /DeviceGray /Coords [0 0 16 0] \
-             /Function << /FunctionType 2 /Domain [0 1] /C0 [0.5] /C1 [0.5] /N 1 >> \
-             /Extend [true true] >> >>",
-            127,
+            one(
+                "/S0 sh",
+                "/Shading << /S0 << /ShadingType 2 /ColorSpace /DeviceGray /Coords [0 0 16 0] \
+                 /Function << /FunctionType 2 /Domain [0 1] /C0 [0.5] /C1 [0.5] /N 1 >> \
+                 /Extend [true true] >> >>",
+            ),
+            128,
         ),
+        // (e) a 16-bit image, sample 0x8000: the 16-bit level.
+        (
+            "e",
+            one(
+                "q 16 0 0 16 0 0 cm BI /W 1 /H 1 /CS /DeviceGray /BPC 16 /F /AHx ID 8000> EI Q",
+                "",
+            ),
+            128,
+        ),
+        // (f) a 4-bit image, sample 0 by `/Decode [0.5 1]`: the 16-bit level.
+        (
+            "f",
+            one(
+                "q 16 0 0 16 0 0 cm BI /W 1 /H 1 /CS /DeviceGray /BPC 4 /Decode [0.5 1] /F /AHx ID 00> EI Q",
+                "",
+            ),
+            128,
+        ),
+        // (g) a coloured tiling cell of 0.5: the 16-bit level.
+        ("g", tiling, 128),
     ];
-    for (name, content, resources, white) in pages {
+    for (name, pdf, white) in pages {
         let input = format!("{name}.pdf");
-        std::fs::write(d.join(&input), page(16, 16, content, resources)).expect("input");
+        std::fs::write(d.join(&input), pdf).expect("input");
         let png = onebit::png(&written(&bin(), &d, "pngmono", &["-r72"], &input)["o.png"]);
         assert_eq!((png.0, png.1), (16, 16), "({name}) one tile");
         let count = png.5.iter().filter(|&&bit| bit == 1).count();
         assert_eq!(count, white, "({name}) white pixels");
     }
+}
+
+/// U3 of brief S1-154 P1 (D2), engine only: one 16 × 16 dither tile of the Black plate of
+/// `tiffsep1` (a 16 × 16 pt page at `-r72`), its ink pixels by the level k of `k6`: a `0.5` K
+/// fill by its 16-bit plate value (n = 16380, k = 128); the same on a page the render composes
+/// for gs by its 8-bit plate sample 127 (`tiffsep`; n = 16316, k = 127). Catches `tiffsep1`
+/// screening 8-bit plates and the 16-bit arm on a composed page.
+#[test]
+fn k8_sep1_screen_takes_16_bits() {
+    let d = dir("s1154-k8");
+    let pages = [
+        ("a", "0 0 0 0.5 k 0 0 16 16 re f", "", 128),
+        (
+            "b",
+            "/A gs 0 0 0 0.5 k 0 0 16 16 re f",
+            "/ExtGState << /A << /Type /ExtGState /BM /Multiply >> >>",
+            127,
+        ),
+    ];
+    for (name, content, resources, ink) in pages {
+        let input = format!("{name}.pdf");
+        std::fs::write(d.join(&input), page(16, 16, content, resources)).expect("input");
+        let files = written(
+            &bin(),
+            &d,
+            "tiffsep1",
+            &["-r72", "-sCompression=none"],
+            &input,
+        );
+        let black = files
+            .iter()
+            .find(|(file, _)| file.contains("Black"))
+            .unwrap_or_else(|| panic!("({name}) no Black plate in {:?}", files.keys()));
+        let tiff = onebit::tiff(black.1);
+        let (w, h, _, pixels) = tiff.pixels();
+        assert_eq!((w, h), (16, 16), "({name}) one tile");
+        // TIFF 6.0 section 3: PhotometricInterpretation 1, BlackIsZero — 0 is ink.
+        assert_eq!(tiff.tag(262), Some(1), "({name}) photometric");
+        let count = pixels.iter().filter(|&&bit| bit == 0).count();
+        assert_eq!(count, ink, "({name}) ink pixels");
+    }
+}
+
+/// U2 of brief S1-166 P1 (D3, D4), engine only: the screen input of an 8-bit image by its space,
+/// 16 × 16 pt pages at `-r72`, one image over the page, each against its twin of the other
+/// candidate. (a) `pngmono`: a DeviceGray image, sample 0, `/Decode [c 1]` with c·255 = 100.7,
+/// gives the white pixels of the plain image of ⌊f·255⌋ = 100 (rule B; the number f would round
+/// to 101). (b) `pngmono`: a Separation image of sample s = 100 gives those of the fill of s/255
+/// in that Separation (rule C, `Solid`). (c) `tiffsep1 -sCompression=none`: a plain DeviceRGB
+/// image of (75, 100, 50) gives the ink pixels, per plate, of the fill of its colour (rule C,
+/// `Solid`). The values of (b) and (c) are ones where the 8-bit sample (`Eight`) gives other
+/// counts on this tile (the engine before S1-166: 218 against 219; 171, 85, 222, 99 against 171,
+/// 86, 222, 100; `docs/tasks/S1-166/measurements.md`). (d) `pngmono`: a
+/// DeviceRGB image, samples 128, `/Decode [0.1 0.9 …]`, gives the white pixels of the plain image
+/// of ⌊f·255⌋ = 127 (rule B on the screen input of `Process::Gray`; f by `research/24` §3.3).
+/// Catches each kind left at its value before S1-166 and rule B gated as `contone_samples ||
+/// (screen && Gray model)`.
+#[test]
+fn k9_image_screen_by_space() {
+    let d = dir("s1166-k9");
+    let one = |body: &str| format!("q 16 0 0 16 0 0 cm BI /W 1 /H 1 {body} EI Q");
+    // The 1 bits of the `pngmono` page (white), or the 0 bits per `tiffsep1` plate (ink).
+    let counts = |name: &str, device: &str, content: &str, resources: &str| -> Vec<usize> {
+        let input = format!("{name}.pdf");
+        std::fs::write(d.join(&input), page(16, 16, content, resources)).expect("input");
+        if device == "pngmono" {
+            let png = onebit::png(&written(&bin(), &d, "pngmono", &["-r72"], &input)["o.png"]);
+            assert_eq!((png.0, png.1), (16, 16), "({name}) one tile");
+            return vec![png.5.iter().filter(|&&bit| bit == 1).count()];
+        }
+        let files = written(
+            &bin(),
+            &d,
+            "tiffsep1",
+            &["-r72", "-sCompression=none"],
+            &input,
+        );
+        ["Cyan", "Magenta", "Yellow", "Black"]
+            .iter()
+            .map(|plate| {
+                let file = files
+                    .iter()
+                    .find(|(file, _)| file.contains(plate))
+                    .unwrap_or_else(|| panic!("({name}) no {plate} plate in {:?}", files.keys()));
+                let (w, h, _, pixels) = onebit::tiff(file.1).pixels();
+                assert_eq!((w, h), (16, 16), "({name}) one tile");
+                pixels.iter().filter(|&&bit| bit == 0).count()
+            })
+            .collect()
+    };
+    let cases = [
+        (
+            "a",
+            "pngmono",
+            one("/CS /DeviceGray /BPC 8 /Decode [0.394902 1] /F /AHx ID 00>"),
+            one("/CS /DeviceGray /BPC 8 /F /AHx ID 64>"),
+            "",
+        ),
+        (
+            "b",
+            "pngmono",
+            format!("/CS0 cs {}", one("/CS /CS0 /BPC 8 /F /AHx ID 64>")),
+            format!("/CS0 cs {:.9} scn 0 0 16 16 re f", 100.0 / 255.0),
+            SPOT,
+        ),
+        (
+            "c",
+            "tiffsep1",
+            one("/CS /DeviceRGB /BPC 8 /F /AHx ID 4b6432>"),
+            format!(
+                "{:.9} {:.9} {:.9} rg 0 0 16 16 re f",
+                75.0 / 255.0,
+                100.0 / 255.0,
+                50.0 / 255.0
+            ),
+            "",
+        ),
+        (
+            "d",
+            "pngmono",
+            one("/CS /DeviceRGB /BPC 8 /Decode [0.1 0.9 0.1 0.9 0.1 0.9] /F /AHx ID 808080>"),
+            one("/CS /DeviceRGB /BPC 8 /F /AHx ID 7f7f7f>"),
+            "",
+        ),
+    ];
+    for (name, device, case, twin, resources) in cases {
+        let ours = counts(name, device, &case, resources);
+        let other = counts(&format!("{name}_t"), device, &twin, resources);
+        assert_eq!(ours, other, "({name}) {device}: the image against its twin");
+    }
+}
+
+/// The coordinator's ruling on the S1-154 P1 stop at K1, engine only: on `tiffsep1` (the 16-bit
+/// screen input of D2) the 'by the standard' sub-counts of the colour conversion count at 8 bits,
+/// as its 8-bit plates did before. A DeviceGray fill whose K by the standard and by the gs curve
+/// differ at 16 bits (the note on `tiff64nc`) and agree at 8 (none on `tiffsep`) gives no
+/// `GRAY_BY_STANDARD` note on `tiffsep1`. Catches the sub-counts taken at the render depth.
+#[test]
+fn k8_sep1_notes_at_8_bits() {
+    let d = dir("s1154-k8-notes");
+    // The stripe i = 5 of `s1154_kind` (`docs/tasks/S1-154/method/s1154_gen.py`): the 16-bit
+    // value v = round((i + 0.37) / 60 · 65535), the fill component (v + 0.5) / 65535.
+    let v = ((5.0 + 0.37) / 60.0 * 65535.0_f64).round();
+    let content = format!("{:.9} g 0 0 16 16 re f", (v + 0.5) / 65535.0);
+    std::fs::write(d.join("g.pdf"), page(16, 16, &content, "")).expect("input");
+    let note = |device: &str| {
+        let (code, err, files) = run(
+            &bin(),
+            &d,
+            device,
+            device,
+            &["-r72", "-sCompression=none"],
+            ("g.pdf", "o.tif"),
+        );
+        assert_eq!(code, Some(0), "{device}: {err}");
+        assert!(!files.is_empty(), "{device}: no file");
+        err.contains(ifpdf_render::GRAY_BY_STANDARD)
+    };
+    assert!(note("tiff64nc"), "the fill differs at 16 bits");
+    assert!(!note("tiffsep"), "the fill agrees at 8 bits");
+    assert!(!note("tiffsep1"), "tiffsep1 counts at 8 bits");
+}
+
+/// One page of `w` × `h` pt with `content`, the resource dictionary body `resources` and the
+/// objects `extra` from number 6 on.
+fn page_with(w: u32, h: u32, content: &str, resources: &str, extra: &[Vec<u8>]) -> Vec<u8> {
+    let mut objects = vec![
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {w} {h}] /Resources 5 0 R /Contents 4 0 R >>"
+        )
+        .into_bytes(),
+        stream_bytes("", content.as_bytes()),
+        format!("<< {resources} >>").into_bytes(),
+    ];
+    objects.extend_from_slice(extra);
+    raw(&objects)
+}
+
+/// The decoded pixels of every `tiffsep1` plate of a run, by plate name (0 = ink).
+fn plates1(files: &Files) -> BTreeMap<String, (u32, u32, Vec<u8>)> {
+    ["Cyan", "Magenta", "Yellow", "Black"]
+        .iter()
+        .map(|plate| {
+            let file = files
+                .iter()
+                .find(|(file, _)| file.contains(plate))
+                .unwrap_or_else(|| panic!("no {plate} plate in {:?}", files.keys()));
+            let (w, h, _, pixels) = onebit::tiff(file.1).pixels();
+            (plate.to_string(), (w, h, pixels))
+        })
+        .collect()
+}
+
+/// The ink pixels of each process plate (C, M, Y, K) in the columns `x < columns`.
+fn ink(plates: &BTreeMap<String, (u32, u32, Vec<u8>)>, columns: u32) -> Vec<usize> {
+    ["Cyan", "Magenta", "Yellow", "Black"]
+        .iter()
+        .map(|plate| {
+            let (w, _, pixels) = &plates[*plate];
+            pixels
+                .iter()
+                .enumerate()
+                .filter(|&(i, &bit)| bit == 0 && (i as u32 % w) < columns)
+                .count()
+        })
+        .collect()
+}
+
+/// U1 of brief S1-166 P2 (D1), engine only, 72 dpi: paint inside a coloured tiling cell is
+/// screened at the device-space phase (ISO 32000-2 10.6.1: "All halftones are defined in device
+/// space"; 10.6.4). `c_g10` of `docs/tasks/S1-166/method/s1166_p2_gen.py` (a 10 pt cell of
+/// `0.3 g`) on `pngmono` and `c_c8` (an 8 pt cell of `0.3 0.5 0.7 0.2 k`) on `tiffsep1` equal
+/// their fill pages pixel for pixel, every plate. Catches a cell screened at its own raster
+/// origin, as gs does (2,060 and 300 px off on these pages, `measurements.md`).
+#[test]
+fn k10_cell_page_phase() {
+    let d = dir("s1166-k10");
+    let cell = |size: &str, color: &str| {
+        stream_bytes(
+            &format!(
+                "/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 {size} {size}] \
+                 /XStep {size} /YStep {size} /Resources << >>"
+            ),
+            format!("{color} 0 0 {size} {size} re f").as_bytes(),
+        )
+    };
+    let cases = [
+        ("c_g10", "pngmono", "10", "0.3 g"),
+        ("c_c8", "tiffsep1", "8", "0.3 0.5 0.7 0.2 k"),
+    ];
+    for (name, device, size, color) in cases {
+        let tiled = page_with(
+            160,
+            160,
+            "/Pattern cs /P1 scn 0 0 160 160 re f",
+            "/Pattern << /P1 6 0 R >>",
+            &[cell(size, color)],
+        );
+        let fill = page(160, 160, &format!("{color} 0 0 160 160 re f"), "");
+        let mut pixels = Vec::new();
+        for (input, bytes) in [
+            (format!("{name}.pdf"), tiled),
+            (format!("{name}_t.pdf"), fill),
+        ] {
+            std::fs::write(d.join(&input), bytes).expect("input");
+            let args: &[&str] = if device == "pngmono" {
+                &["-r72"]
+            } else {
+                &["-r72", "-sCompression=none"]
+            };
+            let files = written(&bin(), &d, device, args, &input);
+            pixels.push(if device == "pngmono" {
+                let png = onebit::png(&files["o.png"]);
+                BTreeMap::from([("Gray".to_string(), (png.0, png.1, png.5))])
+            } else {
+                plates1(&files)
+            });
+        }
+        assert_eq!(
+            pixels[0], pixels[1],
+            "{name} {device}: the cell against its fill"
+        );
+    }
+}
+
+/// The reference profile keys of `crates/ifpdf-color/profiles/gsref.txt` (the measure tool's
+/// `profiles: "ref"`): without them the engine converts by its own default profiles.
+fn ref_keys() -> Vec<String> {
+    common::slots::profile_keys()
+}
+
+/// U2 of brief S1-166 P2 (D2, D3), engine only: `tiffsep1 -sCompression=none` with the reference
+/// profiles, one 1 × 1 image over a 16 × 16 pt page, ink pixels per plate C, M, Y, K. The counts
+/// are gs's (`docs/tasks/S1-166/method/s1166_p2u_summary.tsv`, cases `u2*`, engine equal).
+/// (a) 72 dpi, DeviceGray 127 (K byte 128): 129 by the 8-bit plate screen (`research/36` §3.1
+/// item 4: C − k(B(127)) with C = 256), where the fill rule gives 128. (b) 72 dpi, `Indexed`
+/// DeviceRGB of the entry (0, 255, 0): the palette bytes round(u′/257) (`cv >> 8` gives 140,
+/// 239). (c) 300 dpi, `Indexed` DeviceCMYK of the `i_c` entry (172, 4, 92, 180): Cyan byte 172,
+/// where the 8-bit plate screen and the fill rule differ on C. (d) 72 dpi, the image of (a)
+/// with a colour-key `/Mask [0 0]`, and beside a 1 × 16 pt Separation fill (a spot plate on the
+/// page): both off the 8-bit path, K 128 in the image area. The other two gate conditions of
+/// brief D2 (engine only): (dt) the image of (a) under an ExtGState `/TR` function (the identity
+/// as a Type 2 function), off the path as (dm), K 128; (dr) the image of (a) rotated by 30° over
+/// a 64 × 64 pt page equals, pixel for pixel, the same page with the mask of (dm). Catches the
+/// fill rule kept for gated bytes, the palette byte kept at `cv >> 8`, the transfer in the plate
+/// direction for codes, and the gate dropped.
+#[test]
+fn k11_sep1_eight_bit_screen() {
+    let d = dir("s1166-k11");
+    let one = |body: &str| format!("q 16 0 0 16 0 0 cm BI /W 1 /H 1 {body} EI Q");
+    let gray = one("/CS /G /BPC 8 /F /AHx ID 7f>");
+    let spot = "/ColorSpace << /CS0 [/Separation /SpotA /DeviceCMYK << /FunctionType 2 \
+                /Domain [0 1] /C0 [0 0 0 0] /C1 [0 0 1 0] /N 1 >>] >>";
+    let cases = [
+        ("a", 72, 16, gray.clone(), "", vec![0, 0, 0, 129]),
+        (
+            "b",
+            72,
+            16,
+            one("/CS [/I /RGB 0 <00ff00>] /BPC 8 /F /AHx ID 00>"),
+            "",
+            vec![139, 0, 238, 0],
+        ),
+        (
+            "c",
+            300,
+            16,
+            one("/CS [/I /CMYK 0 <ac045cb4>] /BPC 8 /F /AHx ID 00>"),
+            "",
+            vec![2759, 0, 1262, 2811],
+        ),
+        (
+            "dm",
+            72,
+            16,
+            one("/CS /G /BPC 8 /Mask [0 0] /F /AHx ID 7f>"),
+            "",
+            vec![0, 0, 0, 128],
+        ),
+        (
+            "ds",
+            72,
+            17,
+            format!("{gray} /CS0 cs 1 scn 16 0 1 16 re f"),
+            spot,
+            vec![0, 0, 0, 128],
+        ),
+        (
+            "dt",
+            72,
+            16,
+            format!("/GS0 gs {gray}"),
+            "/ExtGState << /GS0 << /TR << /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [1] /N 1 >> \
+             >> >>",
+            vec![0, 0, 0, 128],
+        ),
+    ];
+    let keys = ref_keys();
+    for (name, r, w, content, resources, want) in cases {
+        let input = format!("{name}.pdf");
+        std::fs::write(d.join(&input), page(w, 16, &content, resources)).expect("input");
+        let res = format!("-r{r}");
+        let mut args = vec![res.as_str(), "-sCompression=none"];
+        args.extend(keys.iter().map(String::as_str));
+        let plates = plates1(&written(&bin(), &d, "tiffsep1", &args, &input));
+        let columns = (16 * r as u32).div_ceil(72);
+        assert_eq!(ink(&plates, columns), want, "({name}) ink per plate");
+    }
+    // (dr): the unit square scaled to 100 pt, rotated by 30° about the page centre (32, 32):
+    // its inscribed circle (radius 50) holds the page corners (32·√2 ≈ 45.3 from the centre).
+    let (cos, sin) = (100.0 * 0.866_025_404_f64, 100.0 * 0.5);
+    let (e, f) = (32.0 - 0.5 * (cos - sin), 32.0 - 0.5 * (sin + cos));
+    let rotated = |mask: &str| {
+        format!(
+            "q {cos:.6} {sin:.6} {:.6} {cos:.6} {e:.6} {f:.6} cm BI /W 1 /H 1 /CS /G /BPC 8 {mask}\
+             /F /AHx ID 7f> EI Q",
+            -sin
+        )
+    };
+    let mut args = vec!["-r72", "-sCompression=none"];
+    args.extend(keys.iter().map(String::as_str));
+    let mut sides = Vec::new();
+    for (name, mask) in [("dr", ""), ("dr_m", "/Mask [0 0] ")] {
+        let input = format!("{name}.pdf");
+        std::fs::write(d.join(&input), page(64, 64, &rotated(mask), "")).expect("input");
+        sides.push(plates1(&written(&bin(), &d, "tiffsep1", &args, &input)));
+    }
+    assert_eq!(
+        sides[0], sides[1],
+        "(dr) the rotated image as the masked one"
+    );
+}
+
+/// U3 of brief S1-166 P2 (D4), engine only: `tiffsep1 -r72 -sCompression=none` with
+/// `-sDeviceLinkProfile=link_swap.icc` and the reference profiles, 16 × 16 pt pages. (a) A
+/// DeviceCMYK fill C = (w + 0.5)/65535, w = 33032, whose plate value path_k(w) is its own screen
+/// input (`quant::screen_w`): the linked plates equal the plates without the link of the fill of
+/// the 16-bit link outputs o of `psdcmyk16` with the link, (o + 0.5)/65535 per component (the
+/// plate screens o at its level, `research/36` §2.1 item 2). With 8-bit rows under the link the
+/// Magenta plate has 130 ink pixels, not 129. (b) The DeviceGray 8-bit image of 127: K 129, gs's
+/// count (`s1166_p2u_summary.tsv`, `u2a` on `s1l`), the 8-bit link of its byte (§2.1 item 4).
+/// Catches 8-bit rows kept under the link and codes sent through the 16-bit link as values.
+#[test]
+fn k12_sep1_link_16_bits() {
+    let d = dir("s1166-k12");
+    let link = format!(
+        "-sDeviceLinkProfile={}",
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../ifpdf-separate/tests/data/link_swap.icc")
+            .display()
+    );
+    let keys = ref_keys();
+    let sep1 = |name: &str, content: &str, linked: bool| {
+        let input = format!("{name}.pdf");
+        std::fs::write(d.join(&input), page(16, 16, content, "")).expect("input");
+        let mut args = vec!["-r72", "-sCompression=none"];
+        args.extend(keys.iter().map(String::as_str));
+        if linked {
+            args.push(link.as_str());
+        }
+        plates1(&written(&bin(), &d, "tiffsep1", &args, &input))
+    };
+    // (a)
+    let w = 33032u16;
+    let cv = ifpdf_color::quant::path_k(w);
+    assert_eq!(
+        cv,
+        ifpdf_color::quant::screen_w(cv),
+        "(a) the screen input is the plate value"
+    );
+    let fill = format!(
+        "{:.9} 0 0 0 k 0 0 16 16 re f",
+        (f64::from(w) + 0.5) / 65535.0
+    );
+    std::fs::write(d.join("a16.pdf"), page(16, 16, &fill, "")).expect("input");
+    let mut args = vec!["-r72"];
+    args.extend(keys.iter().map(String::as_str));
+    args.push(link.as_str());
+    let psd = &written(&bin(), &d, "psdcmyk16", &args, "a16.pdf")["o.tif"];
+    // Adobe Photoshop File Formats: header 26 bytes, three sections of a 4-byte length, the
+    // compression (0, raw), then the channel planes, 16-bit big-endian, 255 − ink scaled.
+    let mut at = 26;
+    for _ in 0..3 {
+        let len = u32::from_be_bytes([psd[at], psd[at + 1], psd[at + 2], psd[at + 3]]);
+        at += 4 + len as usize;
+    }
+    assert_eq!(&psd[at..at + 2], [0, 0], "(a) raw image data");
+    at += 2;
+    let plane = 16 * 16 * 2;
+    let center = (8 * 16 + 8) * 2;
+    let o: Vec<u16> = (0..4)
+        .map(|k| {
+            let i = at + k * plane + center;
+            65535 - u16::from_be_bytes([psd[i], psd[i + 1]])
+        })
+        .collect();
+    let numbers: Vec<String> = o
+        .iter()
+        .map(|&o| format!("{:.9}", (f64::from(o) + 0.5) / 65535.0))
+        .collect();
+    let twin = format!("{} k 0 0 16 16 re f", numbers.join(" "));
+    assert_eq!(
+        sep1("a", &fill, true),
+        sep1("a_t", &twin, false),
+        "(a) the link of the screen input at 16 bits, o = {o:?}"
+    );
+    // (b)
+    let gray = "q 16 0 0 16 0 0 cm BI /W 1 /H 1 /CS /G /BPC 8 /F /AHx ID 7f> EI Q";
+    assert_eq!(
+        ink(&sep1("b", gray, true), 16),
+        [0, 0, 0, 129],
+        "(b) ink per plate"
+    );
 }

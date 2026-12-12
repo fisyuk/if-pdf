@@ -280,7 +280,9 @@ fn alternate_space(doc: &Document, object: &Object) -> Option<ColorSpace> {
                     let n = u8::try_from(n).ok().filter(|n| matches!(n, 1 | 3 | 4))?;
                     Some(ColorSpace::IccBased {
                         n,
+                        p: None,
                         alternate: None,
+                        alternate_dropped: false,
                         profile: Src::Value(value),
                     })
                 }

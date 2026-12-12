@@ -4,9 +4,11 @@
 //! cargo test --release -p ifpdf-render --test r11_bombs -- --ignored --nocapture --test-threads=1
 //! ```
 //!
-//! The time is the best of three runs.
+//! The times of a ratio are the least of `cpu_time::ROUNDS` thread-CPU samples ([`least`]).
 
 mod common;
+#[path = "../../ifpdf-cos/tests/cpu_time/mod.rs"]
+mod cpu_time;
 
 use std::time::{Duration, Instant};
 
@@ -15,19 +17,14 @@ use ifpdf_content::{Interpreter, Options};
 use ifpdf_model::ErrorKind;
 use ifpdf_render::{Error, render};
 
-/// The least of five wall-clock samples of each of `runs`, the runs taking turns (brief
-/// S1-106), so a stretch of load falls on all of them alike. The wall clock: this crate has no
-/// thread CPU clock (`ifpdf-cos` `tests/cpu_time` needs `libc` or `windows-sys`).
+/// The least of `cpu_time::ROUNDS` thread-CPU samples of each of `runs`, the runs taking turns
+/// (briefs S1-106, S1-152), so a stretch of load falls on all of them alike. A sample is a
+/// `cpu_time::per_run` mean, never 0, since it may be a ratio's denominator. The render runs on
+/// the calling thread (`threads` 1).
 fn least<const N: usize>(runs: [&dyn Fn(); N]) -> [Duration; N] {
-    let mut least = [Duration::MAX; N];
-    for _ in 0..5 {
-        for (best, run) in least.iter_mut().zip(&runs) {
-            let t = Instant::now();
-            run();
-            *best = (*best).min(t.elapsed());
-        }
-    }
-    least
+    cpu_time::least(cpu_time::ROUNDS, |index| {
+        cpu_time::per_run(|| (), |()| runs.get(index).map(|run| run())).0
+    })
 }
 
 /// A page with `count` different OCMDs (`/OCGs [5 0 R]` — an array, each has its own visibility

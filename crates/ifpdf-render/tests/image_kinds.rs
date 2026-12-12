@@ -6,9 +6,10 @@
 //!   empty, and with a full mask it is not;
 //! - a mask enlargement with short data — R7+ without G 'less data' (gs is silent), in the 'draft'
 //!   it is not drawn.
-//! - JPX `colr` 18 (sYCC) and 19 (CIEJab) without `/ColorSpace` — R7+ (the YCbCr and Jab conversion
-//!   is not done; gs converts 18, 19 — 'error in image colour'; measurement `m_std_jpx.py`), the
-//!   same stream with `colr` 16 is drawn.
+//! - JPX `colr` 18 (sYCC) without `/ColorSpace` — R7+ (the YCbCr conversion is not done; gs
+//!   converts it; measurement `m_std_jpx.py`), the same stream with `colr` 16 is drawn.
+//! - JPX without `/ColorSpace` whose `colr` boxes are EnumCS 19 (CIEJab) or method 4 only: the
+//!   Device space of its channel count (ISO 32000-2 §7.4.9; brief S1-172, D2, T2).
 
 mod common;
 
@@ -165,36 +166,117 @@ fn short_mask_upscale_pads_missing_samples_with_ones() {
     assert_eq!(drawn.plates.planes, whole.plates.planes);
 }
 
-#[test]
-fn jpx_sycc_and_jab_are_r7_plus() {
+/// A JPX fixture of `ifpdf-jpx` and the offset of its single `colr` box (method 1).
+fn jp2_fixture(name: &str) -> (Vec<u8>, usize) {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../ifpdf-jpx/tests/fixtures/rgb8_97_ict.jp2");
+        .join("../ifpdf-jpx/tests/fixtures")
+        .join(name);
     let original = std::fs::read(path).unwrap();
     let at = original
         .windows(5)
         .position(|w| w == b"colr\x01")
         .expect("colr");
+    (original, at)
+}
+
+/// A JPX image of 96 × 64 (`rgb8_97_ict.jp2`) with `dict` beside it.
+fn jpx_page(jp2: &[u8], dict: &str) -> Vec<u8> {
+    page(
+        "q 64 0 0 64 0 0 cm /Im0 Do Q",
+        &format!("/Width 96 /Height 64 /Filter /JPXDecode {dict}"),
+        jp2,
+        None,
+    )
+}
+
+#[test]
+fn jpx_sycc_is_r7_plus() {
+    let (original, at) = jp2_fixture("rgb8_97_ict.jp2");
     assert_eq!(original[at + 7..at + 11], 16u32.to_be_bytes());
     let with = |enumerated: u32| {
         let mut jp2 = original.clone();
         jp2[at + 7..at + 11].copy_from_slice(&enumerated.to_be_bytes());
-        page(
-            "q 64 0 0 64 0 0 cm /Im0 Do Q",
-            "/Width 96 /Height 64 /Filter /JPXDecode",
-            &jp2,
-            None,
-        )
+        jpx_page(&jp2, "")
     };
     assert!(go(&with(16), false).is_ok());
-    for (enumerated, name) in [(18, "colr 18"), (19, "colr 19")] {
-        let found = kinds(&go(&with(enumerated), false));
-        assert!(
-            found
-                .iter()
-                .any(|(task, kind)| task.starts_with("R7+") && kind.contains(name)),
-            "{name}: {found:?}"
+    let found = kinds(&go(&with(18), false));
+    assert!(
+        found
+            .iter()
+            .any(|(task, kind)| task.starts_with("R7+") && kind.contains("colr 18")),
+        "{found:?}"
+    );
+}
+
+/// T2 (brief S1-172, D2): `colr` boxes of EnumCS 19 or method 4 are passed over in file order. With
+/// no other box, 3 colour channels read as `/DeviceRGB`, with the `pdf.by_standard` note; with a
+/// `colr` 16 after them, that box decides; 2 colour channels keep a refusal that names them.
+#[test]
+fn jpx_unsupported_colr_is_passed_over() {
+    let (original, at) = jp2_fixture("rgb8_97_ict.jp2");
+    let planes = |bytes: &[u8]| {
+        let rendered = go(bytes, false).expect("drawn");
+        let noted = rendered
+            .warnings
+            .iter()
+            .any(|w| w.code == ifpdf_content::BY_STANDARD && w.text.contains("read as /DeviceRGB"));
+        (rendered.plates.planes, noted)
+    };
+    let device = planes(&jpx_page(&original, "/ColorSpace /DeviceRGB"));
+    let colr16 = planes(&jpx_page(&original, ""));
+    // `colr` 16 is drawn as DeviceRGB under the recipe sRGB (`image_space`): the note tells it apart
+    // from the fallback.
+    // `colr` 19, and method 4 (the box keeps its length: METH, PREC, APPROX, 4 bytes).
+    let mut jab = original.clone();
+    jab[at + 7..at + 11].copy_from_slice(&19u32.to_be_bytes());
+    let mut vendor = original.clone();
+    vendor[at + 4] = 4;
+    for (name, jp2) in [("colr 19", &jab), ("method 4", &vendor)] {
+        assert_eq!(
+            planes(&jpx_page(jp2, "")),
+            (device.0.clone(), true),
+            "{name}"
         );
     }
+    // Method 4 before `colr` 16: a new box at the `colr` one, the `jp2h` length grown by it.
+    let mut both = original[..at + 11].to_vec();
+    both[at + 4] = 4;
+    both.extend_from_slice(&original[at - 4..]);
+    let jp2h = original
+        .windows(4)
+        .position(|w| w == b"jp2h")
+        .expect("jp2h")
+        - 4;
+    let length = u32::from_be_bytes(original[jp2h..jp2h + 4].try_into().unwrap()) + 15;
+    both[jp2h..jp2h + 4].copy_from_slice(&length.to_be_bytes());
+    assert_eq!(
+        planes(&jpx_page(&both, "")),
+        (colr16.0.clone(), false),
+        "method 4, colr 16"
+    );
+    // 2 colour channels: `gray_alpha_cdef.jp2` (24 × 12) with its opacity row made colour.
+    let (mut two, at) = jp2_fixture("gray_alpha_cdef.jp2");
+    two[at + 7..at + 11].copy_from_slice(&19u32.to_be_bytes());
+    let cdef = two.windows(4).position(|w| w == b"cdef").expect("cdef");
+    assert_eq!(
+        two[cdef + 4..cdef + 18],
+        [0, 2, 0, 0, 0, 0, 0, 1, 0, 1, 0, 1, 0, 0]
+    );
+    two[cdef + 15] = 0;
+    let found = kinds(&go(
+        &page(
+            "q 64 0 0 64 0 0 cm /Im0 Do Q",
+            "/Width 24 /Height 12 /Filter /JPXDecode",
+            &two,
+            None,
+        ),
+        false,
+    ));
+    assert!(
+        found.iter().any(|(task, kind)| task.starts_with("R7+")
+            && kind.contains("JPX colr 19 or method 4 with 2 colour channels")),
+        "{found:?}"
+    );
 }
 
 /// The kind G of an image is marked with the prefix 'image: ' in both modes (census of the corpus

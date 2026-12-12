@@ -56,7 +56,13 @@ pub enum ColorSpace {
     Lab(Src),
     IccBased {
         n: u8,
+        /// The number of components of the profile's data colour space (ICC.1:2022 §7.2.6, header
+        /// bytes 16–19: `GRAY` 1, `RGB ` 3, `CMYK` 4), set only where it differs from `n` and the
+        /// space is read as gs reads it (brief S1-138, D6): the space has `p` components.
+        p: Option<u8>,
         alternate: Option<Box<ColorSpace>>,
+        /// The `/Alternate` did not parse and was dropped (brief S1-138, D5).
+        alternate_dropped: bool,
         profile: Src,
     },
     Indexed {
@@ -71,6 +77,10 @@ pub enum ColorSpace {
         name: Name,
         alternate: Box<ColorSpace>,
         tint: Src,
+        /// The name was read from a name cut at byte 0 to `All` or `None` (ISO 32000-2 §7.3.5;
+        /// brief S1-148, D5): a spot colourant `All`, or a colourant `None` drawn through the
+        /// alternate with no plate; never the special name ([`ColorSpace::cut_name`]).
+        cut: bool,
     },
     DeviceN {
         names: Vec<Name>,
@@ -114,8 +124,12 @@ pub struct Derived {
     /// among several names.
     pub(crate) plates: Arc<[Plate]>,
     /// The name `All` in the array: gs warns about the colourant name `All` in DeviceN (G); among
-    /// several names `All` is a spot colourant, a lone one acts as Separation `All`.
+    /// several names `All` is a spot colourant, a lone one acts as Separation `All`. A name read
+    /// from a cut to `All` is not it.
     pub(crate) all_name: bool,
+    /// Whether each name of the array was read from a name cut at byte 0 to `All` (brief S1-148,
+    /// D5): a spot colourant `All` whatever the count of names ([`ColorSpace::cut_name`]).
+    pub(crate) cut: Arc<[bool]>,
 }
 
 /// The spot colourant that setting the space registers, and where it comes from.
@@ -131,6 +145,7 @@ impl Derived {
     /// Data by the names of the array, the keys of `/Colorants` and the names of `/Process`.
     pub(crate) fn new(
         names: &[Name],
+        cut: &[bool],
         colorants: &[Name],
         process: &[Name],
         nchannel: bool,
@@ -148,8 +163,13 @@ impl Derived {
         };
         let mut seen = std::collections::BTreeSet::new();
         let mut spots = Vec::new();
-        for name in colorants.iter().chain(names) {
-            if spot(name.as_bytes()) && place(name).is_none() && seen.insert(name) {
+        let marked = |index: usize| cut.get(index).copied().unwrap_or(false);
+        let named = names
+            .iter()
+            .enumerate()
+            .map(|(index, name)| (name, marked(index)));
+        for (name, marked) in colorants.iter().map(|name| (name, false)).chain(named) {
+            if (spot(name.as_bytes()) || marked) && place(name).is_none() && seen.insert(name) {
                 spots.push(name.clone());
             }
         }
@@ -176,7 +196,7 @@ impl Derived {
             }
         }
         for (index, name) in names.iter().enumerate() {
-            if plate(name.as_bytes(), many)
+            if (plate(name.as_bytes(), many) || marked(index))
                 && places.get(index).is_none_or(Option::is_none)
                 && registered.insert(name)
             {
@@ -194,7 +214,11 @@ impl Derived {
             cmyk,
             by_place,
             plates: plates.into(),
-            all_name: names.iter().any(|name| name.as_bytes() == b"All"),
+            all_name: names
+                .iter()
+                .enumerate()
+                .any(|(index, name)| name.as_bytes() == b"All" && !marked(index)),
+            cut: (0..names.len()).map(marked).collect(),
         }
     }
 }
@@ -247,8 +271,9 @@ pub fn no_ink(name: &[u8]) -> bool {
 /// gs draws such a colourant as the name up to the byte (`research/23` §1.3; measure s195_p02 of
 /// S1-95: `/Spot#00X` is the plate `Spot`), case 2. The one place where a colourant name becomes
 /// an ink name: the parse of a space and the readers of colourant names take it from here. The
-/// file keeps the name object as it is. A Separation or DeviceN name whose cut is `All` or `None`
-/// is refused by the parse of the space (gs draws neither as the special name; s195_p02).
+/// file keeps the name object as it is. A Separation or DeviceN name whose cut is `All`, and a
+/// Separation name whose cut is `None`, are marked by the parse ([`ColorSpace::cut_name`]): gs
+/// draws neither as the special name (s195_p02; brief S1-148, D5).
 pub fn ink_name(name: &Name) -> Name {
     match ink_bytes(name.as_bytes()) {
         bytes if bytes.len() == name.as_bytes().len() => name.clone(),
@@ -294,7 +319,7 @@ impl ColorSpace {
             ColorSpace::Separation { .. } => 1,
             ColorSpace::DeviceRGB | ColorSpace::CalRGB(_) | ColorSpace::Lab(_) => 3,
             ColorSpace::DeviceCMYK | ColorSpace::CalCMYK(_) => 4,
-            ColorSpace::IccBased { n, .. } => usize::from(*n),
+            ColorSpace::IccBased { n, p, .. } => usize::from(p.unwrap_or(*n)),
             ColorSpace::Pattern { base } => base.as_ref().map_or(0, |base| base.components()),
             ColorSpace::DeviceN { names, .. } => names.len(),
         }
@@ -326,7 +351,9 @@ impl ColorSpace {
     /// parsing.
     pub fn spots(&self) -> &[Name] {
         match self {
-            ColorSpace::Separation { name, .. } if spot(name.as_bytes()) => {
+            ColorSpace::Separation { name, cut, .. }
+                if spot(name.as_bytes()) || (*cut && name.as_bytes() == b"All") =>
+            {
                 std::slice::from_ref(name)
             }
             ColorSpace::DeviceN { derived, .. } => &derived.spots,
@@ -367,12 +394,28 @@ impl ColorSpace {
             }
     }
 
-    /// Separation `/All` or DeviceN with one name `All` (`research/23` §1.4).
+    /// Whether the colourant name `index` of a Separation or DeviceN was read from a name cut at
+    /// byte 0 to `All` (both families) or `None` (a Separation): a colourant of that name, never
+    /// the special one (ISO 32000-2 §7.3.5; brief S1-148, D5). A cut `All` is a spot colourant
+    /// with its plate whatever the count of names; a cut Separation `None` is drawn through its
+    /// alternate with no plate. Every check of a name against `All` or `None` takes it.
+    pub fn cut_name(&self, index: usize) -> bool {
+        match self {
+            ColorSpace::Separation { cut, .. } => index == 0 && *cut,
+            ColorSpace::DeviceN { derived, .. } => derived.cut.get(index).copied().unwrap_or(false),
+            _ => false,
+        }
+    }
+
+    /// Separation `/All` or DeviceN with one name `All` (`research/23` §1.4); a name read from a
+    /// cut to `All` is not it ([`ColorSpace::cut_name`]).
     pub fn is_all(&self) -> bool {
         match self {
-            ColorSpace::Separation { name, .. } => name.as_bytes() == b"All",
+            ColorSpace::Separation { name, cut, .. } => name.as_bytes() == b"All" && !cut,
             ColorSpace::DeviceN { names, .. } => {
-                names.len() == 1 && names.first().is_some_and(|name| name.as_bytes() == b"All")
+                names.len() == 1
+                    && names.first().is_some_and(|name| name.as_bytes() == b"All")
+                    && !self.cut_name(0)
             }
             ColorSpace::Indexed { base, .. } => base.is_all(),
             ColorSpace::Pattern { base: Some(base) } => base.is_all(),
@@ -424,7 +467,9 @@ impl ColorSpace {
     /// 3): for Indexed and Pattern, the base.
     pub(crate) fn plates(&self) -> Plates<'_> {
         match self {
-            ColorSpace::Separation { name, .. } if plate(name.as_bytes(), false) => {
+            ColorSpace::Separation { name, cut, .. }
+                if plate(name.as_bytes(), false) || (*cut && name.as_bytes() == b"All") =>
+            {
                 Plates::One(name)
             }
             ColorSpace::DeviceN { derived, .. } => Plates::Many(&derived.plates),
@@ -463,15 +508,25 @@ impl ColorSpace {
             (
                 S::IccBased {
                     n,
+                    p,
                     alternate,
+                    alternate_dropped,
                     profile,
                 },
                 S::IccBased {
                     n: n2,
+                    p: p2,
                     alternate: alternate2,
+                    alternate_dropped: dropped2,
                     profile: profile2,
                 },
-            ) => n == n2 && profile.same(profile2) && boxed(alternate, alternate2),
+            ) => {
+                n == n2
+                    && p == p2
+                    && alternate_dropped == dropped2
+                    && profile.same(profile2)
+                    && boxed(alternate, alternate2)
+            }
             (
                 S::Indexed {
                     base,
@@ -490,19 +545,22 @@ impl ColorSpace {
                     name,
                     alternate,
                     tint,
+                    cut,
                 },
                 S::Separation {
                     name: name2,
                     alternate: alternate2,
                     tint: tint2,
+                    cut: cut2,
                 },
-            ) => name == name2 && tint.same(tint2) && alternate.same(alternate2),
+            ) => name == name2 && cut == cut2 && tint.same(tint2) && alternate.same(alternate2),
             (
                 S::DeviceN {
                     names,
                     alternate,
                     tint,
                     attributes,
+                    derived,
                     ..
                 },
                 S::DeviceN {
@@ -510,10 +568,12 @@ impl ColorSpace {
                     alternate: alternate2,
                     tint: tint2,
                     attributes: attributes2,
+                    derived: derived2,
                     ..
                 },
             ) => {
                 names == names2
+                    && derived.cut == derived2.cut
                     && tint.same(tint2)
                     && alternate.same(alternate2)
                     && match (attributes, attributes2) {
@@ -611,6 +671,9 @@ pub struct Color<'d> {
     /// The place of DeviceRGB is replaced (or not replaced) by `/DefaultRGB` differently from gs
     /// (brief S1-34, R10): painting with this colour counts in `Outcome::default_gs_differs`.
     pub(crate) gs_differs: bool,
+    /// The space is an `/Indexed` whose table is shorter than (hival + 1)·m bytes, set at `cs` or
+    /// `CS` where gs reads the missing bytes as 0 (brief S1-148, D7): [`Color::short_table`].
+    pub(crate) short_table: bool,
 }
 
 impl<'d> Color<'d> {
@@ -623,6 +686,15 @@ impl<'d> Color<'d> {
             pattern: None,
             set_by: None,
             gs_differs: false,
+            short_table: false,
         }
+    }
+
+    /// Whether this colour's space is an `/Indexed` whose table is shorter than (hival + 1)·m
+    /// bytes (ISO 32000-2 §8.6.6.3) and the colour is drawn as Ghostscript draws it, the missing
+    /// bytes read as 0: the space was set by `cs` or `CS` outside a soft mask and a `d1` glyph,
+    /// with the note `pdf.gs_repair` (brief S1-148, D7). Elsewhere such a table is refused.
+    pub fn short_table(&self) -> bool {
+        self.short_table
     }
 }

@@ -261,8 +261,9 @@ fn page_with(w: f64, h: f64, paint: &str, annots: &[&str]) -> Vec<u8> {
     write_pdf(&[CATALOG, PAGES, page.as_bytes(), &content], "")
 }
 
-/// A print `Square` without `/AP`: gs's own appearance, 'R11+' (`annotation_synth`).
-const SYNTH: &str = "/Subtype /Square /Rect [2 2 8 8] /F 4 /C [1 0 0]";
+/// A print `Link` without `/AP` with an underlined border: gs's own appearance, 'R11+'
+/// (`annotation_synth`; measure `s1109_link`, `ln_bs_under`).
+const SYNTH: &str = "/Subtype /Link /Rect [2 2 8 8] /F 4 /BS << /S /U >>";
 
 #[test]
 fn defaults_draw_own_preview() {

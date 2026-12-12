@@ -7,7 +7,7 @@
 use super::charge;
 use super::geom::{Matrix, P, fma, len, sub, trunc};
 use super::walk::{Replay, Stream, Walker};
-use super::{Cap, Dash};
+use super::{Cap, Dash, Kind};
 use crate::limits::Error;
 
 /// The initial dash state (§10.1). The array is not copied: its length is written off by the caller
@@ -285,7 +285,7 @@ impl<'d, 'w, 'a> Dasher<'d, 'w, 'a> {
                     if self.walker.gs() {
                         self.idx = size - 1;
                     } else {
-                        self.walker.mark_differs();
+                        self.walker.mark_differs(Kind::Dash);
                     }
                 }
             }

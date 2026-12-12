@@ -28,6 +28,9 @@ pub(crate) struct Container {
     /// D3). Empty for a stream whose data breaks with every object read whole: such a stream is
     /// read with every set (brief S1-111, D2).
     pub(crate) lost: BTreeSet<u32>,
+    /// The lost objects were kept without the kind `objstm` (D9 of S1-159): the file opens, and
+    /// the first read of a lost object is refused naming the kind ([`Container::refused`]).
+    pub(crate) unkinded: bool,
 }
 
 /// The `/ObjStm` table of contents: N pairs 'number, offset'; the offsets increase, the first is 0,
@@ -117,6 +120,7 @@ pub(crate) fn read(
         members,
         dropped: false,
         lost,
+        unkinded: false,
     })
 }
 
@@ -142,13 +146,27 @@ impl Container {
             members: Vec::new(),
             dropped: true,
             lost: BTreeSet::new(),
+            unkinded: false,
         }
     }
 
     /// The compressed object of the slot `index` is an undefined object: the stream is dropped or
-    /// the object is lost where the data breaks.
+    /// the object is lost where the data breaks, in a file read with the kind `objstm`.
     pub(crate) fn gone(&self, index: u32) -> bool {
-        self.dropped || self.lost.contains(&index)
+        self.dropped || (self.lost.contains(&index) && !self.unkinded)
+    }
+
+    /// D9 of S1-159: the compressed object `id` of the slot `index` is lost where the data breaks
+    /// in a file read without the kind `objstm`: its read is this `pdf.malformed` refusal.
+    pub(crate) fn refused(&self, id: ObjId, index: u32) -> Option<Error> {
+        (self.unkinded && self.lost.contains(&index)).then(|| {
+            malformed(format!(
+                "compressed object {} {} is lost by the broken FlateDecode data of object stream \
+                 {} {}: needs kind objstm",
+                id.num, id.r#gen, self.id.num, self.id.r#gen
+            ))
+            .at(Some(id), self.offset)
+        })
     }
 
     /// Whether the value of the slot `index` reads whole from its bytes, and whether it is a number

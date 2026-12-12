@@ -151,8 +151,11 @@ ifpdf -q -sDEVICE=psdcmyk -r72 -o page%d.psd input.pdf
 
 - One bilevel TIFF per plate, named as the `tiffsep` plates, and no composite file. Each
   plate is the `tiffsep` plate of the page, process and spot, put through the default
-  screen of its ink (see 1-bit output below). 0 is ink (Photometric 1).
-- `-sCompression` takes `none`, `lzw`, `pack`, `g3` and `g4`; the default is `g4`.
+  screen of its ink (see 1-bit output below); paints other than the 8-bit images named
+  there keep the 16-bit level of their colour, also with `-sDeviceLinkProfile`, which
+  then maps that level at 16 bits. 0 is ink (Photometric 1).
+- `-sCompression` takes `none`, `lzw`, `pack`, `g3`, `g4` and `crle` (Modified Huffman,
+  TIFF Compression 2: each row's codes from a byte boundary, no EOL); the default is `g4`.
 - The file carries no profile. `-dDownScaleFactor` has no effect: the plates are written
   at the full resolution, as in gs. A fractional resolution is taken as on `tiffsep`.
 
@@ -161,8 +164,8 @@ ifpdf -q -sDEVICE=psdcmyk -r72 -o page%d.psd input.pdf
 - One 1-bit CMYK TIFF per page: the `tiff32nc` composite of the page put through the
   error diffusion (see 1-bit output below), 1 is ink. Spot colours are drawn through
   their alternate colour space.
-- `-sCompression` takes `none` (the default), `lzw` and `pack`; CCITT `g3` and `g4` are
-  refused, because TIFF 6.0 defines them for bilevel images only.
+- `-sCompression` takes `none` (the default), `lzw` and `pack`; CCITT `g3`, `g4` and
+  `crle` are refused, because TIFF 6.0 defines them for bilevel images only.
 - The file carries the output profile, as on `tiff32nc`. More than one page needs a
   number in the output name.
 
@@ -307,7 +310,9 @@ The file of `tiffgray` with `-dDownScaleFactor` applied, as `tiffscaled24` is th
 
 PBM (P4) with 1 = black: the `tiffgray` image of the page, with or without
 `-difPDFProof`, put through the default gray screen (see 1-bit output below); without
-`-difPDFProof` solid paints keep the 16-bit level of their colour there. Without a
+`-difPDFProof` every paint but the 8-bit images named there keeps the 16-bit level of its
+colour.
+Without a
 number in the output name the images of all pages follow each other in one file.
 `-dDownScaleFactor`, `-dTextAlphaBits` and `-dGraphicsAlphaBits` have no effect, as in gs.
 
@@ -330,7 +335,8 @@ As `pngmono`, with the error diffusion instead of the screen; it takes
 
 A bilevel TIFF (0 is black, Photometric 1) of the error diffusion of the `tiffgray`
 image, with the profile of `tiffgray`. `-sCompression` takes `none` (the default), `lzw`,
-`pack`, `g3` and `g4`; `-dDownScaleFactor` and `-dMinFeatureSize` as on `pngmonod`.
+`pack`, `g3`, `g4` and `crle` (as on `tiffsep1`); `-dDownScaleFactor` and
+`-dMinFeatureSize` as on `pngmonod`.
 
 ## 1-bit output
 
@@ -338,13 +344,31 @@ ISO 32000-2 leaves the halftone and the transfer function to the output device a
 their order: colour conversion, then transfer, then halftone (10.5, 10.6). The 1-bit
 devices take the 8-bit image of their family after every colour step and follow gs's
 default device choices. One exception: on `pbmraw` and `pngmono` without
-`-difPDFProof`, on a page whose resources carry no transparency sign (used or not), that
-paints no `/BM` array and whose page group colour space, if any, is the output's, fills,
-strokes, glyphs, stencil masks and uncoloured patterns go to the screen at the 16-bit
-level of their colour; images, shadings, coloured patterns and every other page go at the
-8-bit sample. On a page that paints a `/BM` array or whose page group colour space differs
-from the output's, gs keeps the 16-bit level; the engine composes such a page by the
-standard and screens its 8-bit composite.
+`-difPDFProof` and on `tiffsep1`, on a page whose resources carry no transparency sign
+(used or not), that paints no `/BM` array and whose page group colour space, if any, is
+the output's, every paint goes to the screen at the 16-bit level of its colour: fills,
+strokes, glyphs, stencil masks, shadings, tiling patterns, images of 1, 2, 4 and 16 bits,
+and images of 8 bits per component in Separation and DeviceN, and on `tiffsep1` also in
+DeviceRGB, DeviceCMYK and ICCBased RGB and CMYK; the other 8-bit images (gray, `Indexed`,
+and RGB and CMYK on `pbmraw` and `pngmono`) and every other page go at the 8-bit sample.
+With `-sDeviceLinkProfile` on `tiffsep1` the link maps that 16-bit level and the plate
+screens its 16-bit output; the 8-bit plate bytes below take the link at 8 bits. An 8-bit
+DeviceGray image with a `/Decode` other than `[0 1]` or `[1 0]`, and on `pbmraw` and `pngmono`
+an RGB or CMYK image of 1 to 8 bits with such a `/Decode`, goes at the 8-bit sample
+⌊f·255⌋ of its decoded value f, as gs does.
+On a page that paints a `/BM` array or whose page group colour space differs from the
+output's, gs keeps the 16-bit level; the engine composes such a page by the standard and
+screens its 8-bit composite. A coloured tiling pattern is screened in the phase of the
+page; gs differs where its cells do not lie on whole screen tiles from the page origin.
+On `tiffsep1`, on a page without spot inks, an 8-bit image of one component per sample
+(DeviceGray, ICCBased gray, `Indexed` with the default `/Decode`) with no `/Mask`, drawn
+with its axes along the device axes and with no transfer function of its own in effect, is
+screened by its 8-bit plate byte as gs's 8-bit screen does: a byte b carries ink where the
+gray screen turns the sample 255 − b black, which differs from a fill of b at 72 dpi for
+b = 127 and 128 and at 300 dpi for b = 172 on cyan and magenta. An `Indexed` DeviceRGB
+image there converts each palette entry as a DeviceRGB colour and takes the byte
+round(o/257) of its 16-bit output o; over DeviceCMYK the palette bytes stay as they are.
+Every other 8-bit image goes as above.
 
 - Screen (`pbmraw`, `pngmono`, `tiffsep1`): below 150 dpi a 16 × 16 dispersed dither;
   from 150 dpi a dot screen at 45°, on `tiffsep1` cyan 75°, magenta 15°, yellow 90°, black
@@ -382,7 +406,12 @@ standard and screens its 8-bit composite.
   MediaBox), and under `=3` and `=4` a BleedBox too; transfer functions are removed. The
   output intent comes from a pdfmark definition file given as an input. `=4` writes the
   PDF/X-4 claim when the written file passes the PDF/X-4 check; `=1` and `=3` write only
-  the claim of the definition file's `/DOCINFO`.
+  the claim of the definition file's `/DOCINFO`. Under every policy a TrimBox, ArtBox or
+  BleedBox that is not an array, an array with an item that refers to a reference chain
+  that loops, or a reference chain that ends at an object-stream member whose value is a
+  single reference, which the engine and Ghostscript read as absent, is removed, or
+  replaced where a box is written at that key; the box rules are then judged on the
+  written file.
 - With a number in the output name, each page is its own PDF; `-` writes to standard
   output.
 - The help lists the rest: what happens to references to pages that are left out, to

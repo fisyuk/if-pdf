@@ -179,6 +179,19 @@ fn union(parts: &[Runs]) -> Runs {
 /// count (diff review of step 5, item 6: 10⁶ font dictionaries — not 10⁶ records).
 const FONT_NOTES: usize = 100;
 
+/// D5 of brief S1-168: the `pdf.by_standard` text of a shown code outside FirstChar…LastChar that
+/// takes a non-zero `/MissingWidth` under the width fitting of a substitution by flags (measure
+/// `s1168_syn`, `w_fit_mw`).
+pub(crate) const MISSING_WIDTH_FIT: &str = "width of a code outside FirstChar…LastChar under width fitting is /MissingWidth (ISO 32000-2 Table 109); gs scales it: the following glyphs are in another place";
+
+/// D7 of brief S1-168: the `pdf.by_standard` text of a shown code with a listed non-zero width
+/// under the width fitting of a substitution by flags with a negative factor (`research/37` §1.2,
+/// measure `s1168_fit`, `wn_follow`, `wf_n5000`).
+const NEGATIVE_FIT: &str = "width fitting of a substitute with a negative factor: each glyph advances by its /Widths width (ISO 32000-2 §9.4.4, Table 109); gs reverses the advance: the following glyphs are in another place";
+
+/// The code of a reading where gs departs silently from the standard (brief S1-168, D9).
+const GS_READING: &str = "pdf.gs_reading";
+
 /// The text of the page: the render fonts of the page, the resolution, the refusals and warnings.
 pub(crate) struct Text<'d> {
     fonts: Fonts<'d, 'd>,
@@ -250,6 +263,13 @@ impl<'d> Text<'d> {
     /// A class 2 font warning: the same text — one record, different ones — no more than
     /// [`FONT_NOTES`].
     fn font_note(&mut self, text: String) {
+        self.font_note_as("pdf.content", text);
+    }
+
+    /// A font record of `code` under the cap of [`font_note`](Self::font_note): the D1 note of
+    /// brief S1-168 replaces a class 2 note, so it counts against the same [`FONT_NOTES`] (diff
+    /// review P1, item 4).
+    fn font_note_as(&mut self, code: &'static str, text: String) {
         if self.noted.contains(&text) {
             return;
         }
@@ -258,7 +278,7 @@ impl<'d> Text<'d> {
             return;
         }
         self.noted.insert(text.clone());
-        self.warnings.push(crate::warning("pdf.content", text));
+        self.warnings.push(crate::warning(code, text));
     }
 
     /// Refusals in the order of label, flag and kind.
@@ -306,6 +326,18 @@ impl<'d> Text<'d> {
             Err(Refusal::Pdf(e)) => Err(Error::Pdf(e)),
             Err(_) => Ok(None),
         }
+    }
+
+    /// FontMatrix·(1, 0) of the Type 1 substitute program of a non-embedded simple font
+    /// (`Sink::substitute_type1`, brief S1-168, D8): for an embedded program (one read as not
+    /// embedded too), CFF, TrueType, CID and on refusal — `None`.
+    pub(crate) fn substitute_type1(&mut self, font: &Arc<Font>) -> Option<[f32; 2]> {
+        let program = self.fonts.program(font).ok()?;
+        (matches!(program.format, ifpdf_font::Format::Type1)
+            && !program.cid
+            && program.substitute.is_some()
+            && program.unread.is_none())
+        .then(|| [program.matrix[0] as f32, program.matrix[1] as f32])
     }
 
     /// FontMatrix·(1, 0) of a Type 1 or CFF program of a simple font (`Sink::font_matrix`): for
@@ -383,6 +415,7 @@ impl<'d> Text<'d> {
         glyphs: impl IntoIterator<Item = &'g Glyph>,
     ) -> Result<(), Error> {
         if font.kind != FontKind::Type0 {
+            self.fit_notes(font, glyphs);
             return Ok(());
         }
         let mut blank = 0u64;
@@ -396,7 +429,13 @@ impl<'d> Text<'d> {
                 }
             }
         }
-        if font.substitute == Some(ifpdf_content::Substitute::Cjk) {
+        // The substitute, not `Font::substitute`: a CID font whose embedded program is read as not
+        // embedded (brief S1-168, D1) is drawn with PDFE CJK Sans too.
+        let cjk = self
+            .fonts
+            .program(font)
+            .is_ok_and(|p| p.how == Some(ifpdf_content::Substitute::Cjk));
+        if cjk {
             let key = Arc::as_ptr(font) as *const () as usize;
             match self.blank.iter_mut().find(|(k, _, _)| *k == key) {
                 Some((_, _, n)) => *n = n.saturating_add(blank),
@@ -409,8 +448,37 @@ impl<'d> Text<'d> {
         Ok(())
     }
 
+    /// The `pdf.by_standard` notes of the width fitting of a substitution by flags, one of each per
+    /// page. D5 of brief S1-168: a shown code outside FirstChar…LastChar takes a non-zero
+    /// `/MissingWidth` (ISO 32000-2 Table 109) while the fit factor k < 1, and gs scales that
+    /// width. D7: a shown code with a listed non-zero width advances by it at k < 0 (ISO 32000-2
+    /// §9.4.4), and gs reverses the advance.
+    fn fit_notes<'g>(&mut self, font: &Arc<Font>, glyphs: impl IntoIterator<Item = &'g Glyph>) {
+        let outside_due = !self.said.contains(MISSING_WIDTH_FIT);
+        let listed_due = !self.said.contains(NEGATIVE_FIT);
+        if !(outside_due || listed_due) {
+            return;
+        }
+        let Some(k) = self.fonts.program(font).ok().and_then(|p| p.fit) else {
+            return;
+        };
+        let (mut outside, mut listed) = (false, false);
+        for g in glyphs {
+            outside |= font.missing_width(g.code).is_some_and(|w| w != 0.0);
+            listed |= font.listed_width(g.code).is_some_and(|w| w != 0.0);
+        }
+        if outside_due && outside && k < 1.0 {
+            self.by_standard(MISSING_WIDTH_FIT);
+        }
+        if listed_due && listed && k < 0.0 {
+            self.by_standard(NEGATIVE_FIT);
+        }
+    }
+
     /// The font program is ready: class 2 warnings — once per font (R5). `Ok(false)` — the refusal
-    /// is recorded, the glyphs of the font are not drawn.
+    /// is recorded, the glyphs of the font are not drawn. An embedded program read as not embedded
+    /// (brief S1-168, D1) gives a `pdf.gs_repair` note instead of the class 2 one; the render takes
+    /// it into `repairs`.
     fn ready(&mut self, font: &Arc<Font>) -> Result<bool, Error> {
         let program = match self.fonts.program(font) {
             Ok(program) => program,
@@ -422,7 +490,15 @@ impl<'d> Text<'d> {
         let key = Arc::as_ptr(font) as *const () as usize;
         if self.told.insert(key) {
             let name = self.fonts.base_font(font).unwrap_or_default();
-            if program.how == Some(ifpdf_content::Substitute::Cjk) {
+            if let Some(fault) = program.unread {
+                let file = program.substitute.unwrap_or_default();
+                self.font_note_as(
+                    crate::GS_REPAIR,
+                    format!(
+                        "font /{name}: embedded program not read ({fault}): read as not embedded, substituted with {file}, as gs does"
+                    ),
+                );
+            } else if program.how == Some(ifpdf_content::Substitute::Cjk) {
                 // A non-embedded CID font (brief S1-41, R7): the class 'by decision'.
                 self.font_note(format!(
                     "CID font /{name} is not embedded: {SUBSTITUTE_CJK}"
@@ -447,6 +523,20 @@ impl<'d> Text<'d> {
                     "font program /{name} is not of the type of the descriptor key: by bytes, as gs does (class 2)"
                 ));
             }
+            // D9 of brief S1-168: an embedded `/MMType1` program with Multiple Master data violates
+            // ISO 32000-2 §9.6.2.3; gs reads it silently as an ordinary Type 1 program.
+            if font.kind == FontKind::MMType1 && program.masters && program.unread.is_none() {
+                let sign = match program.format {
+                    ifpdf_font::Format::Cff => "CFF operator (12, 24)",
+                    _ => "/Blend",
+                };
+                self.font_note_as(
+                    GS_READING,
+                    format!(
+                        "font /{name}: /MMType1 program with Multiple Master data ({sign}): read as an ordinary Type 1 program (ISO 32000-2 §9.6.2.3), as gs does"
+                    ),
+                );
+            }
         }
         Ok(true)
     }
@@ -455,8 +545,9 @@ impl<'d> Text<'d> {
 /// The flag of the census of the font kind.
 fn font_feature(font: &Font) -> Feature {
     match font.kind {
-        FontKind::Type1 => Feature::TextType1,
-        FontKind::MMType1 => Feature::TextMMType1,
+        // D9 of brief S1-168: an embedded `/MMType1` program is drawn as Type 1, as the census
+        // counts it (D2).
+        FontKind::Type1 | FontKind::MMType1 => Feature::TextType1,
         FontKind::TrueType => Feature::TextTrueType,
         FontKind::Type3 => Feature::TextType3,
         FontKind::Type0 => match font.cmap {
@@ -700,7 +791,7 @@ impl Device<'_> {
         for glyph in glyphs {
             let Some(gs) = glyph.gs else {
                 // The position is unknown (no width): the glyph is not placed (R7).
-                let refusal = Refusal::Later("glyph position is unknown: no width");
+                let refusal = Refusal::Later("glyph position is unknown: no width".into());
                 if let Some(text) = self.text.as_mut() {
                     text.refuse(font, refusal)?;
                 }
@@ -798,7 +889,10 @@ impl Device<'_> {
         };
         let Some(gs) = glyph.gs else {
             // The position is unknown (no width): the glyph is not placed (R7).
-            text.refuse(font, Refusal::Later("glyph position is unknown: no width"))?;
+            text.refuse(
+                font,
+                Refusal::Later("glyph position is unknown: no width".into()),
+            )?;
             return Ok(None);
         };
         let gs = shifted(gs, offset);
@@ -1508,7 +1602,10 @@ impl Device<'_> {
                 return Ok(None);
             };
             let Some(gs) = glyph.gs else {
-                text.refuse(font, Refusal::Later("glyph position is unknown: no width"))?;
+                text.refuse(
+                    font,
+                    Refusal::Later("glyph position is unknown: no width".into()),
+                )?;
                 continue;
             };
             let gs = shifted(gs, offset);
@@ -2027,7 +2124,10 @@ impl Device<'_> {
             }
             text.codes(font, std::iter::once(glyph))?;
             let Some(gs) = glyph.gs else {
-                text.refuse(font, Refusal::Later("glyph position is unknown: no width"))?;
+                text.refuse(
+                    font,
+                    Refusal::Later("glyph position is unknown: no width".into()),
+                )?;
                 refused = true;
                 continue;
             };

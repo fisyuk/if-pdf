@@ -14,7 +14,7 @@ use common::content::{page, part_number, report, stream, tail_of};
 use common::fonts::{CIDCFF, NOCMAP, SANS, SANS10, SANS30, T1, T1C, cmaps, gid, pfb, table, width};
 use common::verapdf::verapdf_utc;
 use ifpdf_conform::testing::verapdf::{Flavour, Outcome};
-use ifpdf_conform::{Level, Part, Report, Status};
+use ifpdf_conform::{Cause, Level, Part, Report, Status};
 use ifpdf_pdfa::{A1B, A2B, A3B, RULES};
 
 const PARTS: [&Part; 3] = [&A1B, &A2B, &A3B];
@@ -1040,6 +1040,43 @@ fn full_pdf_has_the_p3b_findings_of_verapdf() {
             .map(|item| item.rule)
             .collect();
         assert!(unchecked.is_empty(), "{}: {unchecked:?}", part.name);
+    }
+}
+
+/// S1-168 (diff review P1, item 1): `ifpdf_font` reads an empty `/FontFile2` as not embedded and
+/// draws the substitute of the same font without a program, as gs does (S1-168 D1). The rules
+/// judged through `ifpdf_font` (glyph present, widths, `.notdef`) do not judge that substitute:
+/// they stay unchecked (`Cause::Engine`) with no finding, as when the program was refused (the
+/// verdict of `main` before D1, `docs/tasks/S1-168/measurements.md`).
+#[test]
+fn unread_program_leaves_the_glyph_rules_unchecked() {
+    let file = truetype(b"", 32, &sans_keys(same), 0, b"AB");
+    let two = ["6.2.11.4.1-2", "6.2.11.5-1", "6.2.11.8-1"];
+    for (part, picked) in PARTS
+        .into_iter()
+        .zip([&["6.3.5-1", "6.3.6-1"][..], &two, &two])
+    {
+        let report = report(&file, part);
+        let unchecked: BTreeSet<&str> = report
+            .unchecked
+            .iter()
+            .filter(|item| item.cause == Cause::Engine)
+            .map(|item| tail_of(item.rule))
+            .collect();
+        let errors: BTreeSet<&str> = report
+            .findings
+            .iter()
+            .filter(|finding| finding.level == Level::Error)
+            .map(|finding| tail_of(finding.rule))
+            .collect();
+        for rule in picked {
+            assert!(
+                unchecked.contains(rule) && !errors.contains(rule),
+                "{} {rule}: unchecked {:?}, errors {errors:?}",
+                part.name,
+                report.unchecked
+            );
+        }
     }
 }
 

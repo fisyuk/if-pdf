@@ -207,6 +207,46 @@ fn substitute_with_fit() {
     assert!((o.matrix[0] - k / 2048.0).abs() < 1e-12 && o.matrix[0] == o.matrix[3]);
 }
 
+/// T1 of brief S1-168, D7 (`research/37` §1.1, `s1168_p2_gen.py`): the fit factor r of a
+/// non-embedded `/Type1 /FooBar`, flags 32, substituted by flags. `wf_zero` (a sum 0 in integer
+/// thousandths, not in single-precision em) fits at a tiny r > 0, `wf_n100` (a negative sum) at
+/// r < 0, `wz_exact` (a sum of exactly 0.0) does not fit, and the real of `wp_f32` counts as gs
+/// reads it: the same r, bit for bit, as its single-precision integer.
+#[test]
+fn fit_factor_by_the_width_sum() {
+    let fit = |first: usize, widths: &[&str]| {
+        let spec = FontSpec::simple(
+            &format!(
+                "/Subtype /Type1 /BaseFont /FooBar /FirstChar {first} /LastChar {} /Widths [{}]",
+                first + widths.len() - 1,
+                widths.join(" ")
+            ),
+            32,
+            None,
+        );
+        let bytes = pdf(&spec, "BT /F1 24 Tf 10 15 Td (a) Tj ET", 200, 100);
+        let doc = open(&bytes);
+        let font = first_font(&doc);
+        let lib = Library::new(&Limits::default().freetype).unwrap();
+        let mut fonts = Fonts::new(&doc, &lib, &Limits::default()).unwrap();
+        fonts.program(&font).unwrap().fit
+    };
+    let run = |w96| [vec![w96], vec!["400"; 26]].concat();
+    let r = fit(96, &run("-10400")).expect("wf_zero fits");
+    assert!(r > 0.0 && r < 1e-14, "wf_zero: {r}");
+    let r = fit(96, &run("-10500")).expect("wf_n100 fits");
+    assert!(r > -0.01 && r < 0.0, "wf_n100: {r}");
+    let exact = [vec!["-400", "400"], vec!["0"; 25]].concat();
+    assert_eq!(fit(96, &exact), None, "wz_exact");
+    let real = fit(97, &["16777216.5", "500", "-16777216"]).expect("wp_f32 fits");
+    let int = fit(97, &["16777216", "500", "-16777216"]).expect("its integer twin fits");
+    assert_eq!(
+        real.to_bits(),
+        int.to_bits(),
+        "wp_f32: {real} against {int}"
+    );
+}
+
 /// A space — an empty glyph, `None`; a code outside the font — by the `pick` rule.
 #[test]
 fn empty_and_missing_glyphs() {

@@ -501,7 +501,8 @@ fn tree() -> Vec<Case> {
             "kids_null",
             T,
             tree_pdf(&[(2, "<< /Type /Pages /Count 2 /Kids [3 0 R null] >>"), (3, &p2)]),
-            Expect::Refuse(Open, "/Kids item is not a dictionary: null", Some(2)),
+            // S1-157 D1 (a): skipped in every reading.
+            Expect::Accept(&[(Open, "pdf.gs_repair")]),
             "page not found",
         ),
         Case::new(
@@ -515,11 +516,8 @@ fn tree() -> Vec<Case> {
             "kids_missing_ref",
             T,
             tree_pdf(&[(2, "<< /Type /Pages /Count 2 /Kids [3 0 R 500 0 R] >>"), (3, &p2)]),
-            Expect::Refuse(
-                Open,
-                "/Kids item refers to a missing object 500 0",
-                Some(2),
-            ),
+            // S1-157 D1 (a): skipped in every reading.
+            Expect::Accept(&[(Open, "pdf.gs_repair"), (Open, "pdf.missing_object")]),
             "page not found",
         ),
         Case::new(
@@ -529,11 +527,8 @@ fn tree() -> Vec<Case> {
                 &[(2, "<< /Type /Pages /Count 2 /Kids [3 0 R 9 1 R] >>"), (3, &p2)],
                 &[9],
             ),
-            Expect::Refuse(
-                Open,
-                "/Kids item refers to a missing object 9 1",
-                Some(2),
-            ),
+            // S1-157 D1 (a): skipped in every reading.
+            Expect::Accept(&[(Open, "pdf.gs_repair"), (Open, "pdf.missing_object")]),
             "page not found",
         ),
         Case::new(
@@ -544,11 +539,12 @@ fn tree() -> Vec<Case> {
                 (5, "<< /Type /Pages /Parent 2 0 R /Count 1 /Kids [500 0 R] >>"),
                 (3, &p2),
             ]),
-            Expect::Refuse(
-                Open,
-                "/Kids item refers to a missing object 500 0",
-                Some(5),
-            ),
+            // S1-157 D1 (a): skipped in every reading; the root's item after it is read.
+            Expect::Accept(&[
+                (Open, "pdf.beyond_gs"),
+                (Open, "pdf.gs_repair"),
+                (Open, "pdf.missing_object"),
+            ]),
             "page not found",
         )
         .pages(2),

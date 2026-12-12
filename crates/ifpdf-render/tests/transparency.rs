@@ -7829,8 +7829,8 @@ fn texts() -> Vec<Case> {
             ),
         ]),
     );
-    // `ca` outside [0, 1] at a `TK` group (`unit()`): gs complains and repairs: the page is 'Ilya',
-    // in the 'draft' 1.5 is as 1.
+    // `ca` outside [0, 1] at a `TK` group (`unit()`): gs complains and clamps, 1.5 is drawn as 1
+    // with a drawn note (brief S1-172, D4).
     standard.push(
         case(
             "Т-tk-ca-1.5",
@@ -7841,7 +7841,6 @@ fn texts() -> Vec<Case> {
                 }),
             ]),
         )
-        .expect(Expect::NotReady("Ilya"))
         .complaint(),
     );
     // A text clip: `Tr` 7 and 4 with a fill under it (TrueType: the Type 3 clip is a queue line of

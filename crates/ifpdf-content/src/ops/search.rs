@@ -6,6 +6,7 @@
 //!
 //! [`Memo::lookup`]: crate::memo::Memo::lookup
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 use ifpdf_model::{Category, Error, ErrorKind, Name, Value, Warning};
@@ -18,7 +19,7 @@ use crate::run::{Frame, Level, Run, quoted};
 /// The mark of the two K15 notes (brief S1-102, D3): a name taken from the resources of the calling
 /// stream, drawn as gs draws it; [`crate::caller_resources`] keys on it.
 pub(crate) const CALLER: &str =
-    "it warns that the stream inherited a resource; DECISIONS 2026-12-09";
+    "it warns that the stream inherited a resource; drawn as a gs repair";
 
 /// The D2 notes of brief S1-117 (`pdf.by_standard`, once per page and text): a name found through
 /// the page reading of a nested stream whose own `/Resources` is null or refers to an undefined
@@ -58,6 +59,11 @@ pub(crate) enum Miss {
     Caller,
 }
 
+/// The bytes of a name for texts, a byte 0x00 written `#00` (brief S1-153, D5).
+pub(crate) fn nul_name(bytes: &[u8]) -> String {
+    quoted(bytes).replace('\0', "#00")
+}
+
 /// Whether `context`, searched for `frame`, is a resource dictionary of its own for the D3 stop
 /// ([`Dangling`]): not the page dictionary that the frame takes because its own `/Resources` is
 /// omitted (ISO 32000-2 §7.8.3), whose reading stays as before (brief S1-117, D3 and
@@ -79,7 +85,7 @@ impl Run<'_, '_> {
     /// 3. the frames below T, from the nearest one towards the page; behind a bound frame at once
     ///    the page resources. A search that went below the frame of a cell, glyph or mask is class
     ///    G (in gs, the errors section); otherwise a drawn `pdf.gs_repair` (K15: decision
-    ///    2026-11-28, DECISIONS 2026-12-09 "One warning code for gs repairs"; in gs, warnings),
+    ///    2026-11-28, one warning code for every drawn gs repair; in gs, warnings),
     ///    told apart by [`crate::caller_resources`].
     ///
     /// Each step 2–3 is counted into operators, and with the context repeat: otherwise depth ×
@@ -93,6 +99,8 @@ impl Run<'_, '_> {
     /// Every outcome of a search is the event [`crate::Sink::lookup`] (brief S1-44, the
     /// coordinator's decisions on the resource lookup): the category, the name, the found value and
     /// the resource dictionary of the context of the find, the frame number of the find.
+    ///
+    /// A name a content operand gives is first taken through [`Run::operand_name`].
     pub(crate) fn resolve(
         &mut self,
         category: Category,
@@ -116,6 +124,31 @@ impl Run<'_, '_> {
             frame,
         });
         Ok(found)
+    }
+
+    /// D5 (c) of S1-153 (measures `s1153_shapes`, `s1153_more`, `s1153_fix`: `n_do_plain`,
+    /// `n_do_key`, `n_tf`, `n_gs`, `n_sh`, `n_scn`, `n_cs`, `n_inline_cs`): the name that the
+    /// content operand of `Do`, `Tf`, `gs`, `cs`, `CS`, `sh`, `scn` or `SCN`, or the `/CS` of an
+    /// inline image, looks up in the resources. A name holding the byte 0x00 (`#00`, read so only
+    /// under the gs reading) is looked up by its bytes before the first 0x00, as gs looks it up,
+    /// with a class 2 note at the operator: a key holding `#00` is never found. Any other name as
+    /// it is. Only those call sites take it; a name taken from an object compares whole.
+    pub(crate) fn operand_name<'n>(&mut self, name: &'n Name) -> Cow<'n, Name> {
+        let bytes = name.as_bytes();
+        let Some(cut) = bytes.iter().position(|byte| *byte == 0) else {
+            return Cow::Borrowed(name);
+        };
+        let short = bytes.get(..cut).unwrap_or_default();
+        let at = self.frame().map_or(0, |frame| frame.current);
+        self.content(
+            format!(
+                "name /{} looked up as /{}, the bytes before #00, as gs does (class 2)",
+                nul_name(bytes),
+                quoted(short)
+            ),
+            at,
+        );
+        Cow::Owned(Name::new(short))
     }
 
     /// The Ts6 count (part Ts6 of S1-50): if the stack has a frame whose gs context is not its own

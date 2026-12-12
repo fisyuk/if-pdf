@@ -777,8 +777,8 @@ fn kinds() -> Vec<Case> {
 /// Diff review of S1-28, item 1 (`measurements.md` §14): an Indexed mesh (type 4, two solid
 /// triangles, the reviewer's table). gs takes the byte as the value of a base component (b/255). A
 /// Lab base is by the standard, `pdf.by_standard`, own = the gs of the twin with direct colours in
-/// the base's `/Range`; ICCBased with `/Range` wider than [0, 1] is as in gs (b/255),
-/// `pdf.content`; ICCBased with `/Range` narrower than [0, 1] and on Lab is `NotReady`; ICCBased
+/// the base's `/Range`; ICCBased with `/Range` wider or narrower than [0, 1] is as in gs (b/255,
+/// not clamped: brief S1-172, D7), `pdf.content`; ICCBased on Lab is `NotReady`; ICCBased
 /// without `/Range` is the control. The inputs and expectations are before the comparison with gs.
 fn indexed() -> Vec<Case> {
     use crate::common::SRGB;
@@ -819,11 +819,10 @@ fn indexed() -> Vec<Case> {
         ..exact("инд-icc-шире", icc("0 2 0 2 0 2"), &dpis)
     });
     out.push(exact("инд-icc", icc(""), &dpis));
-    out.push(branch(
-        "инд-icc-узкий",
-        icc("0.2 0.8 0.2 0.8 0.2 0.8"),
-        &dpis,
-    ));
+    out.push(Case {
+        warning: Some("pdf.content"),
+        ..exact("инд-icc-узкий", icc("0.2 0.8 0.2 0.8 0.2 0.8"), &dpis)
+    });
     let (shading, _) = indexed_pair("[/ICCBased 6 0 R]", "/DeviceRGB", &unit);
     out.push(branch(
         "инд-icc-lab",
@@ -837,8 +836,8 @@ fn indexed() -> Vec<Case> {
 }
 
 /// Diff review of S1-28, item 2 (`measurements.md` §14): Lab with a `/Range` that is not 4 numbers:
-/// the input is broken, gs complains and does not draw; we give `NotReady` 'R9 approximate' (the
-/// kind 'Lab with a broken /Range'). The axial of case 132, 72 dpi.
+/// the input is broken, gs complains and does not draw; the space does not parse and `sh` draws
+/// nothing, 'matched' (brief S1-172, D6). The axial of case 132, 72 dpi.
 fn lab_broken() -> Vec<Case> {
     let f132 = lab_f("90 -60 40", "30 60 -40");
     [
@@ -849,7 +848,7 @@ fn lab_broken() -> Vec<Case> {
     .map(|(name, range)| {
         let space = format!("[/Lab << /WhitePoint [0.9505 1 1.089] /Range [{range}] >>]");
         let shading = t2(&space, "0 0 200 0", "false false", &f132, "");
-        branch(
+        exact(
             name,
             sh_page("0 0 200 200", "", &shading, Vec::new(), ""),
             &[72],

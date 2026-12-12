@@ -130,6 +130,64 @@ fn header_window_is_the_limit() {
     assert!(open(at(limits.header_window), &wider).is_ok());
 }
 
+/// T9 (brief S1-172, D9): a `%PDF-` header whose version does not read as M.m (ISO 32000-2 §7.5.2).
+/// With the default set the four measured shapes open as 1.0: `1.` with `pdf.header`, `a.4`, `x`
+/// and the empty version with `pdf.repair_header`; with the set of the `stop()` kinds the three
+/// refuse with `pdf.malformed`, as gs stops, and `1.` opens. Catches a shape missed by the parse,
+/// a default set without the kind, and the kind put into `stop()`.
+#[test]
+fn header_without_version_digits() {
+    let clean = pdf(b"", false, &four(), 5);
+    // The header line of `pdf` (`%PDF-1.7` and EOL) replaced by one of the same length: the
+    // shape, EOL, a comment line, so the offsets stay.
+    let with = |shape: &str| {
+        let line = b"%PDF-1.7\n".len();
+        let mut head = format!("%PDF-{shape}\n").into_bytes();
+        match line - head.len() {
+            0 => {}
+            1 => head.push(b'\n'),
+            pad => {
+                head.extend(std::iter::repeat_n(b'%', pad - 1));
+                head.push(b'\n');
+            }
+        }
+        let mut bytes = clean.clone();
+        bytes[..line].copy_from_slice(&head);
+        bytes
+    };
+    let by_default = Repair::only(RepairKind::ALL.into_iter().filter(|kind| kind.by_default()));
+    let stop = Repair::only(RepairKind::ALL.into_iter().filter(|kind| kind.stop()));
+    let read = open(&clean, Repair::off()).expect("the clean file");
+    let one_zero = ifpdf_cos::Version { major: 1, minor: 0 };
+    for (shape, code) in [
+        ("1.", "pdf.header"),
+        ("a.4", "pdf.repair_header"),
+        ("x", "pdf.repair_header"),
+        ("", "pdf.repair_header"),
+    ] {
+        let bytes = with(shape);
+        let file = open(&bytes, by_default).unwrap_or_else(|error| panic!("{shape:?}: {error}"));
+        assert_eq!(file.header(), one_zero, "{shape:?}");
+        assert!(codes(&file).contains(code), "{shape:?}: {:?}", codes(&file));
+        assert_eq!(values(&file), values(&read), "{shape:?}");
+        let stopped = open(&bytes, stop);
+        if code == "pdf.header" {
+            if let Err(error) = stopped {
+                panic!("{shape:?}: {error}");
+            }
+        } else {
+            let error = stopped.err().unwrap_or_else(|| panic!("{shape:?}: opened"));
+            assert_eq!(error.code(), "pdf.malformed", "{shape:?}: {error}");
+            assert!(
+                error
+                    .message
+                    .contains("the %PDF- header has no version number"),
+                "{shape:?}: {error}"
+            );
+        }
+    }
+}
+
 /// A number greater than `/Size` — no such object (Table 15, T3) with any set: reading gives
 /// `None`, as for a number without an entry; the file layout without gaps.
 #[test]
@@ -1004,25 +1062,32 @@ fn cpu(run: &mut dyn FnMut()) -> Duration {
     cpu_time::per_run(|| (), |()| run()).0
 }
 
-/// The open time of the small and the large input (`alternate`) and the result of each; the time is
-/// by `clock`.
-fn open_time(small: &[u8], large: &[u8], limits: &Limits, clock: Clock) -> (Timed, Timed) {
-    let open = |bytes: &[u8], result: &mut Result<(), ErrorKind>| {
+/// The open time of the small and the large input, each the least of `rounds` samples taken in turns
+/// (`cpu_time::least`, as `alternate`), and the result of each; the time is by `clock`.
+fn open_time(
+    small: &[u8],
+    large: &[u8],
+    limits: &Limits,
+    clock: Clock,
+    rounds: u32,
+) -> (Timed, Timed) {
+    let inputs = [small, large];
+    let mut results = [Ok(()), Ok(())];
+    let [t1, t2] = cpu_time::least(rounds, |index| {
         // Every run's file is kept, so none is dropped inside the next run's measurement.
         let mut opened = Vec::new();
         let spent = clock(&mut || {
             opened.push(File::open_with(
-                Bytes::from(bytes.to_vec()),
+                Bytes::from(inputs[index].to_vec()),
                 limits,
                 Repair::gs(),
             ));
         });
         let last = opened.pop().expect("opened");
-        *result = last.map(|_| ()).map_err(|error| error.kind);
+        results[index] = last.map(|_| ()).map_err(|error| error.kind);
         spent
-    };
-    let (mut r1, mut r2) = (Ok(()), Ok(()));
-    let (t1, t2) = alternate(|| open(small, &mut r1), || open(large, &mut r2));
+    });
+    let [r1, r2] = results;
     ((t1, r1), (t2, r2))
 }
 
@@ -1044,9 +1109,11 @@ fn after_stream(body: &[u8]) -> Vec<u8> {
     [&head[..], body].concat()
 }
 
-/// P1, step 7 (R8, check (d)): size ×4 — time at most ×6; the result at both sizes is the same. The
+/// P1, step 7 (R8, check (d)): size ×4 — time at most ×8; the result at both sizes is the same. The
 /// bombs give `pdf.limit` or a read, not a hang.
-/// The time is the CPU time of the test thread ([`cpu`], brief S1-81-P3).
+/// The time is the CPU time of the test thread ([`cpu`], brief S1-81-P3), the least of
+/// `cpu_time::ROUNDS` samples per size. The bound ×8 lies a factor 2 from a linear rebuild (×4;
+/// up to ×4.7 measured, `docs/tasks/S1-146/measurements.md`) and from a quadratic one (×16).
 #[test]
 fn rebuild_bombs_are_linear() {
     let _timing = timing();
@@ -1133,13 +1200,19 @@ fn rebuild_bombs_are_linear() {
     });
     let mut cases = cases;
     // With a readable table a stream body without `endstream` is limited by the next table offset
-    // (T9): the file opens; what matters is that the result is the same and no longer than ×6.
+    // (T9): the file opens; what matters is that the result is the same and no longer than ×8.
     cases.push(("streams_no_endstream", 2_500, streams, &defaults, Ok(())));
     for (name, small, build, limits, expected) in cases {
-        let ((t1, r1), (t4, r4)) = open_time(&build(small), &build(small * 4), limits, cpu);
+        let ((t1, r1), (t4, r4)) = open_time(
+            &build(small),
+            &build(small * 4),
+            limits,
+            cpu,
+            cpu_time::ROUNDS,
+        );
         assert_eq!((r1, r4), (expected, expected), "{name}: result");
         eprintln!("{name}: ×4 — {t1:?} → {t4:?}");
-        assert!(t4 <= t1 * 6, "{name}: ×4 — {t1:?} → {t4:?}");
+        assert!(t4 <= t1 * 8, "{name}: ×4 — {t1:?} → {t4:?}");
     }
     // `pdf.limit` by `entries`: 2 000 bodies with a limit of 1 000.
     let limits = Limits {
@@ -1209,7 +1282,7 @@ fn entry_checks_are_linear() {
     for (name, filler) in [("пробельные", b' '), ("комментарий", b'%')] {
         let small = entries_in_trivia(120, 1_000_000, filler, true);
         let large = entries_in_trivia(240, 2_000_000, filler, true);
-        let ((t1, r1), (t2, r2)) = open_time(&small, &large, &limits, cpu);
+        let ((t1, r1), (t2, r2)) = open_time(&small, &large, &limits, cpu, 3);
         assert!(t2 < t1 * 3, "{name}: ×2 — {t1:?} → {t2:?}");
         assert_eq!((r1, r2), (Ok(()), Ok(())), "{name}: result");
         let file = open(&small, Repair::gs()).expect("rebuild");
@@ -1271,7 +1344,7 @@ fn rebuild_startxrefs_are_linear() {
     for (name, filler) in [("пробельные", b' '), ("комментарий", b'%')] {
         let small = startxrefs_in_trivia(1_000, 200_000, filler);
         let large = startxrefs_in_trivia(2_000, 400_000, filler);
-        let ((t1, r1), (t2, r2)) = open_time(&small, &large, &limits, cpu);
+        let ((t1, r1), (t2, r2)) = open_time(&small, &large, &limits, cpu, 3);
         assert!(t2 < t1 * 3, "{name}: ×2 — {t1:?} → {t2:?}");
         assert_eq!((r1, r2), (Ok(()), Ok(())), "{name}: result");
     }
@@ -1615,21 +1688,27 @@ fn xref_stream_under_general_filters_reads_as_the_flate_control() {
     }
 }
 
-/// T1: an image filter and `/Crypt` on an `/ObjStm` refuse with every set, naming the filter and
-/// the stream; `/Crypt` on an xref stream (F3, §7.5.8.2) refuses with `off()` and is a rebuild with
-/// `pdf.repair_xref` under `gs()`.
+/// T1: an image filter on an `/ObjStm` refuses with every set, naming the filter and the stream;
+/// `/Crypt` with no `/DecodeParms` on an `/ObjStm` is `/Identity` and its members read with every
+/// set, with `pdf.by_standard` (S1-159, D1); `/Crypt` on an xref stream (F3, §7.5.8.2) refuses
+/// with `off()` and is a rebuild with `pdf.repair_xref` under `gs()`.
 #[test]
 fn image_and_crypt_filters_on_structural_streams() {
     use ifpdf_cos::testing::broken::cases::objstm_filter;
-    for name in ["DCTDecode", "Crypt"] {
-        for repair in sets() {
-            let error = open(&objstm_filter(name, "FlateDecode"), repair).unwrap_err();
-            assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
-            assert!(
-                error.message.contains(name) && error.message.contains("object stream"),
-                "{error}"
-            );
-        }
+    for repair in sets() {
+        let error = open(&objstm_filter("DCTDecode", "FlateDecode"), repair).unwrap_err();
+        assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
+        assert!(
+            error.message.contains("DCTDecode") && error.message.contains("object stream"),
+            "{error}"
+        );
+        let file = open(&objstm_filter("Crypt", "FlateDecode"), repair).unwrap();
+        assert!(file.get(ObjId::new(9, 0)).unwrap().is_some());
+        assert!(
+            file.warnings().iter().any(|w| w.code == "pdf.by_standard"),
+            "{:?}",
+            file.warnings()
+        );
     }
     let bytes = objstm_filter("FlateDecode", "Crypt");
     let error = open(&bytes, Repair::off()).unwrap_err();
@@ -1825,9 +1904,9 @@ fn member(file: &File, number: u32) -> Option<String> {
 const BREAKS: &str = "object stream 7 0: FlateDecode data breaks";
 
 /// T3, the two entries (`os_brk_mid`, `os_trunc_mid`): the data breaks after the compressed object
-/// 10 and its line feed. With `off()` a data error is `pdf.malformed` and data that ends early
-/// refuses as before (a pair starts beyond the data); with `gs()` 9 and 10 read as in the whole
-/// stream, 11 and 12 are undefined, one warning. The rebuild route reads the same.
+/// 10 and its line feed. With `off()`, a data error and data that end early open, and the first
+/// read of 11 refuses naming the kind `objstm` (S1-159, D9); with `gs()` 9 and 10 read as in the
+/// whole stream, 11 and 12 are undefined, one warning. The rebuild route reads the same.
 #[test]
 fn object_stream_broken_in_the_middle_keeps_the_members_before_the_break() {
     use ifpdf_cos::testing::broken::cases::{
@@ -1850,35 +1929,32 @@ fn object_stream_broken_in_the_middle_keeps_the_members_before_the_break() {
             assert!(file.raw(ObjId::new(number, 0)).unwrap().is_none());
         }
     };
+    let lost_refused = |file: &File| {
+        assert_eq!(member(file, 9), member(&control, 9));
+        let refusal = file.get(ObjId::new(11, 0)).map(|_| ()).unwrap_err();
+        assert_eq!(refusal.kind, ErrorKind::Malformed, "{refusal}");
+        assert!(refusal.message.contains("needs kind objstm"), "{refusal}");
+    };
     for error in [true, false] {
         let bytes = objstm_broken(&BROKEN_MEMBERS, keep, error);
-        let refusal = open(&bytes, Repair::off()).unwrap_err();
-        assert_eq!(refusal.kind, ErrorKind::Malformed, "{refusal}");
-        let text = match error {
-            true => "unreadable FlateDecode",
-            false => "invalid number or offset of a compressed object",
-        };
-        assert!(refusal.message.contains(text), "{refusal}");
-        assert_eq!(open(&bytes, by_default()).unwrap_err(), refusal);
+        lost_refused(&open(&bytes, Repair::off()).unwrap());
+        lost_refused(&open(&bytes, by_default()).unwrap());
         check(&open(&bytes, Repair::gs()).unwrap());
     }
     // A wrong `startxref`: the rebuild reads the stream by the same rules.
     let bytes = os_brk_mid();
     let astray = replace1(&bytes, b"startxref\n", b"startxref\n1");
     assert_ne!(astray, bytes);
-    let refusal = open(&astray, by_default()).unwrap_err();
-    assert!(
-        refusal.message.contains("unreadable FlateDecode"),
-        "{refusal}"
-    );
+    lost_refused(&open(&astray, by_default()).unwrap());
     let file = open(&astray, Repair::gs()).unwrap();
     assert!(codes(&file).contains(RepairKind::Xref.code()));
     check(&file);
 }
 
 /// T3 of S1-107 and T1 of S1-111, the boundary: the data breaks right after the body of the last
-/// compressed object, 10. After an inflater error an integer or a real there is lost: the
-/// inflater's refusal with `off()`, `pdf.repair_objstm` with `gs()`. A name, a dictionary or an
+/// compressed object, 10. After an inflater error an integer or a real there is lost: with `off()`
+/// the file opens and its read refuses naming `objstm` (S1-159, D9), `pdf.repair_objstm` with
+/// `gs()`. A name, a dictionary or an
 /// integer with one byte of white space inflated after it is kept: nothing is lost, so every set
 /// reads the stream as the whole one, with `pdf.flate_broken` and no repair. Data that ends early
 /// there reads the integer with every set and no `pdf.repair_objstm`.
@@ -1903,18 +1979,21 @@ fn object_stream_broken_after_its_last_member() {
             .map(|warning| (warning.code, warning.text.clone(), warning.offset))
             .collect()
     };
-    // The inflater's refusal, placed at the start of the data of the stream 7.
+    // S1-159, D9: the file opens; the read of 10 refuses naming the kind.
     let refused = |bytes: &[u8], name: &str| {
-        let refusal = open(bytes, Repair::off()).unwrap_err();
+        let file = open(bytes, Repair::off())
+            .map_err(|e| e.to_string())
+            .unwrap();
+        let refusal = file.get(ObjId::new(10, 0)).map(|_| ()).unwrap_err();
         assert_eq!(refusal.kind, ErrorKind::Malformed, "{name}: {refusal}");
         assert!(
-            refusal.message.contains("unreadable FlateDecode"),
+            refusal.message.contains("needs kind objstm"),
             "{name}: {refusal}"
         );
+        // Placed at the lost object and the head of the stream 7.
         let head = find(bytes, b"\n7 0 obj") + 1;
-        let data = head + find(&bytes[head..], b"stream\n") + b"stream\n".len();
-        assert_eq!(refusal.object, Some(seven), "{name}");
-        assert_eq!(refusal.offset, Some(data), "{name}");
+        assert_eq!(refusal.object, Some(ObjId::new(10, 0)), "{name}");
+        assert_eq!(refusal.offset, Some(head), "{name}");
     };
     let rows: [(&str, &[u8], bool); 5] = [
         ("ov_int_brk", b"90", false),
@@ -2082,7 +2161,13 @@ fn object_stream_broken_in_its_pairs_or_before_the_catalog() {
     let lost_catalog = objstm_broken(&members, keep, true);
     let unencoded = objstm_filter("LZWDecode", "FlateDecode");
     for repair in sets() {
-        let error = open(&lost_catalog, repair).unwrap_err();
+        // S1-159, D9: without `objstm` the file opens and the catalog's read refuses.
+        let error = match open(&lost_catalog, repair) {
+            Ok(file) if !repair.contains(RepairKind::Objstm) => {
+                file.get(ObjId::new(1, 0)).map(|_| ()).unwrap_err()
+            }
+            opened => opened.map(|_| ()).unwrap_err(),
+        };
         assert_eq!(error.kind, ErrorKind::Malformed, "{error}");
         let error = open(&unencoded, repair).unwrap_err();
         assert_eq!(error.kind, ErrorKind::Malformed, "{error}");

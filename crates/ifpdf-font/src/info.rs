@@ -408,6 +408,32 @@ fn undrawn(doc: &Document, stream: &Value) -> Result<bool, Refusal> {
     Ok(name_of(&first).is_some_and(|name| ifpdf_content::undrawn_font_filter(&name)))
 }
 
+/// Whether the `/Filter` of the font program `stream` is exactly `/FlateDecode` or
+/// `[/FlateDecode]` and the first two bytes of its data are not a zlib header: the measured shape
+/// of a class B program whose data do not decode (brief S1-168, D1, `bk_flate_bad`). An unreadable
+/// `/Filter` is not; nor is deflate data that fail after a valid header, a shape not measured.
+pub(crate) fn flate_bad_header(doc: &Document, stream: &Value) -> bool {
+    let Ok(Some(filter)) = get(doc, stream, b"Filter") else {
+        return false;
+    };
+    let only = match (filter.item(0), filter.item(1)) {
+        (None, _) => Some(filter),
+        (Some(item), None) => resolve(doc, item).ok().flatten(),
+        _ => None,
+    };
+    name_of(&only).as_deref() == Some(b"FlateDecode")
+        && stream
+            .stream()
+            .and_then(|s| s.data.first_chunk::<2>())
+            .is_some_and(|&[cmf, flg]| !zlib_header(cmf, flg))
+}
+
+/// The two checks of a zlib header (RFC 1950 §2.2, https://www.rfc-editor.org/rfc/rfc1950): the
+/// compression method CM is 8 (deflate), and CMF·256 + FLG is a multiple of 31.
+fn zlib_header(cmf: u8, flg: u8) -> bool {
+    cmf & 0x0f == 8 && (u16::from(cmf) << 8 | u16::from(flg)) % 31 == 0
+}
+
 fn program_of(doc: &Document, descriptor: &Value) -> Result<Option<(Value, Key)>, Refusal> {
     for (name, key) in [
         (&b"FontFile"[..], Key::FontFile),
@@ -433,6 +459,24 @@ fn program_of(doc: &Document, descriptor: &Value) -> Result<Option<(Value, Key)>
         return Ok(Some((stream, key)));
     }
     Ok(None)
+}
+
+/// The font data read as if the descriptor had no program (brief S1-168, D1): the program is
+/// dropped and, for a CID font, its `/ToUnicode` is read as [`read`] reads it for a CID font
+/// without a program.
+pub(crate) fn without_program(
+    doc: &Document,
+    font: &Value,
+    mut info: Info,
+    budget: usize,
+    memo: &mut Memo,
+    meter: &mut Meter,
+) -> Result<Info, Refusal> {
+    info.program = None;
+    if info.cid.is_some() {
+        info.tounicode = tounicode(doc, font, budget, memo, meter)?;
+    }
+    Ok(info)
 }
 
 /// Font data of `font` (the dictionary is already dereferenced); `budget` is the `CIDToGIDMap`
@@ -475,12 +519,13 @@ pub(crate) fn read(
         Some(d) => program_of(doc, d)?,
         None => None,
     };
-    // D4 of S1-109 (measure `s1109_font`): a simple `/Type1` or `/TrueType` font whose program
-    // has a filter gs cannot decode is read as a font without a program, as `ifpdf-content`
-    // reads it; the stream is never decoded.
-    let simple = cid.is_none() && (subtype == b"Type1" || subtype == b"TrueType");
+    // D4 of S1-109 (measure `s1109_font`) and D2 of S1-155 (measures `s1155`, `s1155_cidf`): a
+    // simple `/Type1` or `/TrueType` font, or the CIDFont of a `/Type0` font, whose program has a
+    // filter gs cannot decode is read as a font without a program, as `ifpdf-content` reads it;
+    // the stream is never decoded.
+    let gated = cid.is_some() || subtype == b"Type1" || subtype == b"TrueType";
     let program = match program {
-        Some((stream, _)) if simple && undrawn(doc, &stream)? => None,
+        Some((stream, _)) if gated && undrawn(doc, &stream)? => None,
         other => other,
     };
     let tounicode = if cid.is_some() && program.is_none() {

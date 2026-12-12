@@ -8,6 +8,13 @@
 //! asks are read past a reference chain, as the document model reads them (ISO 32000-2 §7.3.10;
 //! S1-140 P1): the value is the object at the chain's end, a `null` or undefined end is absent. A
 //! box whose chain loops is no value: its page's box rules are `unchecked`, naming the loop.
+//!
+//! A page object that stands in the page tree more than once with its `/MediaBox` or `/CropBox`
+//! written differently on its paths (`Document::repeated_differing`) has no box by the standard
+//! (ISO 32000-2 Table 31 gives a page one parent); the model's reading of it is Ghostscript's, a
+//! drawing repair. Its box rules are `unchecked`, naming the first of the two keys that differs
+//! (S1-144 P1). Equal rectangles written differently count as differing; `/Rotate` and
+//! `/Resources` differing do not touch the boxes.
 use std::collections::BTreeMap;
 
 use ifpdf_conform::{Cause, Collector, Level, Place};
@@ -149,18 +156,29 @@ fn boxes(
     })
 }
 
-/// Leaves of the page tree with their boxes, in tree order.
+/// Leaves of the page tree with their boxes, in tree order. A page object that stands in the tree
+/// more than once with `/MediaBox` or `/CropBox` written differently on its paths has no boxes
+/// (S1-144 P1).
 pub(crate) fn read(facts: &Facts<'_>) -> Vec<Page> {
     let mut nodes = BTreeMap::new();
+    let repeated = facts.doc.repeated_differing();
     facts
         .objects()
         .pages
         .iter()
         .map(|leaf| {
             let dict = dict_of(facts, leaf.id);
-            let boxes = match &dict {
-                Ok(dict) => boxes(facts, leaf, dict, &mut nodes),
-                Err(reason) => Err(reason.clone()),
+            let differs = repeated.get(&leaf.id).and_then(|keys| {
+                ["MediaBox", "CropBox"]
+                    .into_iter()
+                    .find(|key| keys.contains(key))
+            });
+            let boxes = match (&dict, differs) {
+                (_, Some(key)) => Err(format!(
+                    "stands in the page tree more than once and /{key} is written differently on its paths"
+                )),
+                (Ok(dict), None) => boxes(facts, leaf, dict, &mut nodes),
+                (Err(reason), None) => Err(reason.clone()),
             }
             .map_err(|reason| format!("page {} {}: {reason}", leaf.id.num, leaf.id.r#gen));
             Page {

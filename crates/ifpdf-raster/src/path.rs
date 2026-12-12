@@ -174,8 +174,16 @@ impl Path {
         };
         let p1 = add(start, w, xx, xy);
         let p2 = add(p1, h, yx, yy);
-        let p3 = add(p2, -w, xx, xy);
-        self.far |= [start, p1, p2, p3].iter().any(|p| !inside(*p));
+        // Beyond ±2²³ px (the guard box, its own rule) the last corner is `x y+h` of ISO 32000-2
+        // 8.5.2.1, Table 58, taken from the start: `p2 - w` loses the start when `x + w` rounds
+        // it away (a width of 1e17 or more, S1-165 D7).
+        let far = [start, p1, p2].iter().any(|p| !inside(*p));
+        let p3 = if far {
+            add(start, h, yx, yy)
+        } else {
+            add(p2, -w, xx, xy)
+        };
+        self.far |= far || !inside(p3);
         self.subpaths.push(Subpath {
             start,
             items: vec![Item::Line(p1), Item::Line(p2), Item::Line(p3)],
@@ -312,6 +320,18 @@ mod tests {
         );
         // Without conversion to `fixed` between steps: not the same as four points by §1.5.
         assert_ne!(p2, device_point(&m, 30.0, 10.0));
+    }
+    /// S1-165 D7: the last corner of a far `re` is `x y+h` (ISO 32000-2 8.5.2.1, Table 58), also
+    /// when `x + w` rounds `x` away in `f64` (a width of 1e17 or more).
+    #[test]
+    fn far_rect_keeps_its_last_corner() {
+        let m = [1.0f32, 0.0, 0.0, 1.0, 0.0, 0.0];
+        for w in [1e17, 1e38] {
+            let mut p = Path::new(m);
+            p.rect(20.0, 20.0, w, 60.0);
+            let last = p.subpaths[0].items[2];
+            assert_eq!(last, Item::Line(device_point(&m, 20.0, 80.0)), "width {w}");
+        }
     }
     /// Shift by an integer number of pixels (brief S1-49, part 3, rule 3, Zh2): a path fill with a
     /// shift is the same fill without the shift, offset by (dx, dy), also far from the origin (|X|

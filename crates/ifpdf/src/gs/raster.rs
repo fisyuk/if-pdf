@@ -197,7 +197,8 @@ pub(super) fn min_feature(plan: &Plan) -> Result<bool, CliError> {
 }
 
 /// `-sCompression` of a 1-bit TIFF device (brief S1-78 P5b, decision 7): none, lzw, pack, g3,
-/// g4; other values were refused by the class table. Without the switch: `default`.
+/// g4, crle (S1-166 P1, D6); other values were refused by the class table. Without the switch:
+/// `default`.
 pub(super) fn onebit_compression(plan: &Plan, default: OneBitCompression) -> OneBitCompression {
     match last(&plan.switches, "Compression").and_then(|s| s.value.text()) {
         Some("none") => OneBitCompression::None,
@@ -205,6 +206,7 @@ pub(super) fn onebit_compression(plan: &Plan, default: OneBitCompression) -> One
         Some("pack") => OneBitCompression::PackBits,
         Some("g3") => OneBitCompression::G3,
         Some("g4") => OneBitCompression::G4,
+        Some("crle") => OneBitCompression::Mh,
         _ => default,
     }
 }

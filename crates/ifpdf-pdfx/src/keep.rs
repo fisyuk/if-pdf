@@ -6,10 +6,12 @@
 //! (`ifpdf_xmp::set_text`, `ifpdf_xmp::remove`) and put without a filter. The code of all refusals
 //! is [`CODE`]; a refusal rolls back the `batch` (the mechanism, P2a).
 use std::cmp::Reverse;
+use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use ifpdf_conform::{Claim, Date, Edit, Error, Part};
 use ifpdf_model::filter::Work;
-use ifpdf_model::{Batch, Body, Bytes, Dict, Name, ObjId, Object, Put, StreamData};
+use ifpdf_model::{Batch, Body, Bytes, Dict, Name, ObjId, Object, Parsed, Put, StreamData};
 use ifpdf_xmp::{Packet, Property, Value};
 
 use crate::facts::{PDFXID, XMP, text_of};
@@ -68,9 +70,41 @@ fn parse(bytes: &[u8], id: ObjId) -> Result<Packet, Error> {
     Ok(packet)
 }
 
+/// Where a reference chain read through `batch` ends (ISO 32000-2 §7.3.10; S1-144 P1).
+enum Reached {
+    /// The object at the chain's end, whose value is no reference: its id and value, `None` for an
+    /// undefined object.
+    End(ObjId, Option<Arc<Parsed>>),
+    /// The chain loops at this object, the one the walk meets a second time.
+    Loop(ObjId),
+}
+
+/// Follow the reference to `id` past a reference chain, objects whose value is a reference (ISO
+/// 32000-2 §7.3.10; S1-144 P1), by the walk rule of the document model (`Document::follow`) over
+/// `Batch::get`, so the edits of the transaction count: while the object's value is a reference, go
+/// to it; stop at an object whose value is no reference, an undefined object or an object met a
+/// second time (a loop). A failed read is its error, with the object whose read failed.
+fn follow(batch: &Batch<'_>, id: ObjId) -> Result<Reached, (ObjId, ifpdf_model::Error)> {
+    let mut met = BTreeSet::new();
+    let mut at = id;
+    loop {
+        if !met.insert(at) {
+            return Ok(Reached::Loop(at));
+        }
+        let parsed = batch.get(at).map_err(|error| (at, error))?;
+        match parsed.as_deref().map(|parsed| &parsed.body) {
+            Some(Body::Object(Object::Ref(next))) => at = *next,
+            _ => return Ok(Reached::End(at, parsed)),
+        }
+    }
+}
+
 /// The catalog XMP packet. The catalog is not read — a refusal. No key, `null` or a reference to a
 /// missing object — `None`; not a stream, a read or decompression error, an image filter, an
 /// unparseable packet — `Some(Err(…))`: maintenance refuses, removal leaves the packet alone (P2v).
+/// `/Metadata` is read past a reference chain ([`follow`]; ISO 32000-2 §7.3.10, S1-144 P1): the
+/// packet is the stream at the chain's end, a `null` or undefined end is `None`, a chain that loops
+/// is `Some(Err(…))` at the catalog; the links are not touched.
 pub(crate) fn metadata(batch: &Batch<'_>) -> Result<Option<Result<Metadata, Error>>, Error> {
     let store = batch.store();
     let root = store
@@ -85,7 +119,17 @@ pub(crate) fn metadata(batch: &Batch<'_>) -> Result<Option<Result<Metadata, Erro
     };
     Ok(match catalog.get(b"Metadata") {
         None | Some(Object::Null) => None,
-        Some(Object::Ref(id)) => packet(batch, *id).transpose(),
+        Some(Object::Ref(id)) => match follow(batch, *id) {
+            Ok(Reached::End(end, parsed)) => packet(batch, end, parsed).transpose(),
+            Ok(Reached::Loop(at)) => Some(Err(fail(format!(
+                "XMP packet is not read: object {} {}: a reference chain that loops at object {} {}",
+                id.num, id.r#gen, at.num, at.r#gen
+            ))
+            .at(root))),
+            Err((at, error)) => Some(Err(
+                fail(format!("XMP packet is not read: {error}")).at(at)
+            )),
+        },
         Some(_) => Some(Err(fail(
             "XMP packet is not read: /Metadata is not a stream",
         )
@@ -93,13 +137,14 @@ pub(crate) fn metadata(batch: &Batch<'_>) -> Result<Option<Result<Metadata, Erro
     })
 }
 
-/// The XMP packet stream `id`. No object or `null` — `None`; not a stream, a read or decompression
-/// error, an image filter, an unparseable packet — a refusal.
-fn packet(batch: &Batch<'_>, id: ObjId) -> Result<Option<Metadata>, Error> {
+/// The XMP packet stream `id`, whose value `batch` read as `parsed`. No object or `null` — `None`;
+/// not a stream, a decompression error, an image filter, an unparseable packet — a refusal.
+fn packet(
+    batch: &Batch<'_>,
+    id: ObjId,
+    parsed: Option<Arc<Parsed>>,
+) -> Result<Option<Metadata>, Error> {
     let store = batch.store();
-    let parsed = batch
-        .get(id)
-        .map_err(|error| fail(format!("XMP packet is not read: {error}")).at(id))?;
     let stream = match parsed.as_deref().map(|parsed| &parsed.body) {
         None | Some(Body::Object(Object::Null)) => return Ok(None),
         Some(Body::Stream(stream)) => stream,
@@ -201,18 +246,19 @@ pub(crate) fn put_info(
     }
 }
 
-/// The value of an `/Info` key with dereferencing: a reference to a missing object — `None`.
+/// The value of an `/Info` key with dereferencing past a reference chain ([`follow`]; ISO 32000-2
+/// §7.3.10, S1-144 P1): the value of the object at the chain's end; an undefined end and a chain
+/// that loops — `None`, as the check reads them (no text).
 pub(crate) fn resolved(batch: &Batch<'_>, value: Option<&Object>) -> Result<Option<Object>, Error> {
     match value {
-        Some(Object::Ref(id)) => {
-            let parsed = batch
-                .get(*id)
-                .map_err(|error| fail(format!("/Info value is unreadable: {error}")).at(*id))?;
-            Ok(match parsed.as_deref().map(|parsed| &parsed.body) {
+        Some(Object::Ref(id)) => match follow(batch, *id) {
+            Ok(Reached::End(_, parsed)) => Ok(match parsed.as_deref().map(|parsed| &parsed.body) {
                 Some(Body::Object(object)) => Some(object.clone()),
                 _ => None,
-            })
-        }
+            }),
+            Ok(Reached::Loop(_)) => Ok(None),
+            Err((at, error)) => Err(fail(format!("/Info value is unreadable: {error}")).at(at)),
+        },
         other => Ok(other.cloned()),
     }
 }
