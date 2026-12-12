@@ -53,6 +53,18 @@ same synthetic files, recorded in the repository:
   appearance of each (measure `s1171_twins`: Ghostscript draws each equal to its twin content at
   72 dpi, the engine draws the twin as Ghostscript draws the annotation at 150 dpi), with a
   `pdf.gs_reading` note; the `Link` with `/RD`, and with a number or a name for its dash.
+  Also the `Highlight` (one group per quadrilateral, the second and later composited
+  Multiply), the text of a `FreeText` with its border colour, its callout under
+  `/IT /FreeTextCallout` and its `/Rotate`, the value of a one-line text `Widget` (`/Q` 0
+  or 1), an open `Popup`, the caption of a `Stamp` of one of the 14 names, the `PolyLine`
+  endings, the endings of an `/IC` of a wrong form without their fill, and what an
+  annotation draws before a colour key of a wrong form, where Ghostscript then ends it with
+  an error (measure `s1171_p2_twins`: Ghostscript draws each equal to its twin content at 72
+  dpi, and so does the engine; at 150 dpi the engine draws each as Ghostscript within one
+  level per channel but a `Highlight` with an anticlockwise arc, `hl_ccw`, at one pixel, and
+  the `Stamp` captions `Draft`, `Confidential` and `ForPublicRelease` at one pixel each, by
+  up to 63 levels; Ghostscript's own twin differs from it there too). A text of a size above
+  30 points, the `0 Tf` widget among them, is not drawn yet.
   Flattening (`-dPreserveAnnots=false`) still refuses them; the page placed as a form drops them.
 
 A case in these tests where the engine follows the standard instead is marked as such.
@@ -476,6 +488,17 @@ what Ghostscript does.
   (ISO 32000-2 Table 180). Ghostscript reads it as left, bottom, right, top, so where top
   and bottom differ its shape lies elsewhere (measure `s1171_twins`, `sq_rd_asym`,
   `p0_ci_rd_asym`); the engine draws it by the standard with one `pdf.by_standard` note.
+- The `/DA` font of a `FreeText` without `/AP`, and of a `Widget` without `/AP` with its own
+  `/DR`, is looked up first in the `/DR` of the interactive form dictionary (ISO 32000-2
+  12.7.4.3; Table 177 names it for `/DA`). Ghostscript looks first in the annotation's own
+  dictionaries and the page resources, so where both name the font differently it draws
+  another font (measure `s1171_p2_twins`, `ft_dr_std`, `wd_dr_std`: Courier in
+  `/AcroForm /DR`, Helvetica where Ghostscript looks; the engine draws Courier, with no font
+  note).
+- A `FreeText` without `/AP` with `/CL` and `/IT` absent, `/FreeText` or `/FreeTextTypeWriter`
+  is drawn without the callout line and its ending (ISO 32000-2 Table 177: `/CL` is meaningful only
+  with `/IT /FreeTextCallout`); Ghostscript draws the callout whatever `/IT` says (measure
+  `s1171_p2`, `t_ft_cl`).
 - A reference whose generation differs from that of the object in use, as an item of
   `/Annots`, `/AS`, `/OutputIntents`, `/Contents` or `/Kids`: the object is not defined,
   so the item is null (ISO 32000-2, 7.3.10) and is read as a null item, with
@@ -516,6 +539,19 @@ what Ghostscript does.
   `/DefaultGray`, `/DefaultRGB` or `/DefaultCMYK` of the resources applied (8.6.5.6), and
   `pdf.by_standard`; Ghostscript draws nothing (measure `s1172_main`, `jpx_jab*`,
   `jpx_m4*`). Another channel count stays refused.
+- A printed `Watermark` with a valid `/FixedPrint` (ISO 32000-2, 12.5.6.22, Tables 193
+  and 194): rendering places it relative to the target media, the output page upright as
+  printed (the page box after `/UserUnit` and `/Rotate`). Its `/Rect`, moved to the origin
+  and transformed by `/Matrix`, gives the smallest upright rectangle; the appearance is
+  scaled onto that rectangle, not turned, and moved by `/H` times the media width and `/V`
+  times its height, with one `pdf.by_standard` note. A `/Matrix` that leaves the rectangle
+  without area draws nothing, with the note. Ghostscript ignores `/FixedPrint` and draws
+  the annotation at its `/Rect` (measure `s1172_p2`). Without a target media (a canvas of
+  `-dFIXEDMEDIA` or `-dPDFFitPage`, flattening with `-dPreserveAnnots=false`, the page
+  placed as a form) the annotation stays refused. In rendering and `info`, a fixed print
+  dictionary that violates Table 194 (not a dictionary, no `/Type /FixedPrint`, a `/Matrix`
+  that is not six numbers, an `/H` or `/V` that is not a number) is ignored, as Ghostscript
+  ignores it, with a `pdf.content` note; flattening and the page as a form still refuse it.
 
 ## Differs by decision
 

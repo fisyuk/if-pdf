@@ -196,6 +196,38 @@ fn opaque_reaches_the_census_of_the_pages() {
     }
 }
 
+/// T4 of S1-172 P2 (D10d): the census of the separation has the target media, so a printed
+/// `Watermark` with a valid `/FixedPrint` is placed on it, not refused before the raster.
+#[test]
+fn fixed_print_watermark_passes_the_census() {
+    let form = "0 1 0 0 k 0 0 40 40 re f";
+    let page = assemble(&[
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [{MEDIA}] /Resources << >> /Annots [4 0 R] \
+             >>"
+        )
+        .into_bytes(),
+        b"<< /Type /Annot /Subtype /Watermark /Rect [20 20 60 60] /F 4 /AP << /N 5 0 R >> \
+          /FixedPrint << /Type /FixedPrint /H 0.5 /V 0.25 >> >>"
+            .to_vec(),
+        format!(
+            "<< /Type /XObject /Subtype /Form /BBox [0 0 40 40] /Length {} >>\nstream\n{form}\n\
+             endstream",
+            form.len()
+        )
+        .into_bytes(),
+    ]);
+    let run = run(
+        &engine(),
+        options(Force::default(), sep::Bits::Eight),
+        &page,
+    );
+    assert_eq!(error_code(&run), None, "{:?}", run.outcome.messages);
+    assert!(!run.outputs.is_empty());
+}
+
 /// T6 of S1-96 (QUEUE line 1032): the separation refuses in its census, before `render`; the
 /// refusal names the refusing gs repair kind of the page (an invalid operand type for `re`; `cs`
 /// without operands is drawn since S1-102, K1) and not the drawn one (a form `Do` of itself).

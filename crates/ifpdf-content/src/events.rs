@@ -134,6 +134,16 @@ pub trait Sink {
     fn tiles_again(&mut self) -> Option<usize> {
         None
     }
+    /// The box the glyph images of `glyphs` mark (S1-171 P2, the text of own appearances): each
+    /// glyph drawn by the sink's own glyph placement at its gs chain, which the caller gives in a
+    /// space of [`crate::MARK_DPI`] with no page matrix (the y axis down,
+    /// [`crate::marking_glyphs`]); the union of a bitmap's pixel box and of an outline's path box,
+    /// `[x0, y0, x1, y1]` in the pixels of that space. `None`: the sink measures nothing (the
+    /// default), or no glyph marks anything.
+    fn marked(&mut self, font: &Arc<Font>, glyphs: &[Glyph]) -> Option<[f64; 4]> {
+        let _ = (font, glyphs);
+        None
+    }
 }
 
 /// A tiling pattern after drawing: what the sink needs for the grid (ISO 32000-1 §8.7.3.1, Table

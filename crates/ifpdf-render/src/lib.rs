@@ -2522,6 +2522,14 @@ fn run(
     )?;
     let mut warnings = interpreter.warnings;
     let mut interpreter = interpreter.value;
+    // The target media of the print (brief S1-172 P2, D10d): a `Watermark` with `/FixedPrint` is
+    // placed on it; none when the layout failed.
+    interpreter.set_target_media(
+        layout
+            .as_ref()
+            .ok()
+            .and_then(|read| read.value.geometry.media),
+    );
     // The gs mode: `/DefaultGray`, `/DefaultRGB`, `/DefaultCMYK` by the gs chain (brief S1-34, R10;
     // brief S1-49, part 2).
     interpreter.set_gs_mode(options.gs_mode);

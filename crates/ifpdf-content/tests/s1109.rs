@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use common::*;
 use ifpdf_content::{
-    ANNOT_NO_VERTICES, Feature, Flow, Font, Interpreter, Operator, Options, Outcome, Paint,
+    ANNOT_NO_VERTICES, Feature, Flow, Font, Force, Interpreter, Operator, Options, Outcome, Paint,
     PaintKind, Sink, StreamRef,
 };
 use ifpdf_model::{
@@ -264,6 +264,51 @@ fn own_view_is_empty_where_gs_draws_nothing() {
         wrong.push("oc_pl_off");
     }
     assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+/// T5 of brief S1-171 P2 (E1; S1-145 D4): `sq_ic_c2` (a drawing that ends in a stop) on a
+/// switched-off `/OC`, viewer appearances on, under `open_gs_reading_stop`: not drawn, no note, no
+/// stop, no `pdf.by_standard` note. Catches a drawing-then-stop counted as drawn when hidden.
+#[test]
+fn hidden_drawing_then_stop_is_silent() {
+    let hidden = Page::new(b"0.2 0 0 0 k 0 0 200 200 re f ", b"<< >>")
+        .size(200)
+        .page_extra(b" /Annots [5 0 R]")
+        .catalog_extra(b" /OCProperties << /OCGs [6 0 R] /D << /OFF [6 0 R] >> >>")
+        .obj(
+            5,
+            b"<< /Type /Annot /Subtype /Square /IC [1 1 0 0] /C [1 0] /BS << /W 4 >> /Rect [40 40 160 160] /F 4 /OC 6 0 R >>",
+        )
+        .obj(6, b"<< /Type /OCG /Name (Hidden) >>")
+        .bytes();
+    let doc =
+        Document::open_gs_reading_stop(Bytes::from(hidden), &Limits::default(), Repair::off())
+            .expect("the file opens");
+    let mut interpreter = Interpreter::new(&doc, Options::default())
+        .expect("interpreter")
+        .value;
+    interpreter.set_gs_reading(true);
+    interpreter.set_viewer_appearances(true);
+    let page = doc.page(1).expect("page 1").expect("page");
+    let outcome = interpreter
+        .run(&page, &mut Recorder::default())
+        .expect("a run");
+    assert!(outcome.repairs.is_empty(), "{:?}", outcome.repairs);
+    assert!(
+        outcome
+            .features
+            .is_disjoint(&[Feature::GsRepair, Feature::AnnotationSynth].into()),
+        "{:?}",
+        outcome.features
+    );
+    assert!(
+        !outcome
+            .warnings
+            .iter()
+            .any(|note| note.code == "pdf.by_standard"),
+        "{:?}",
+        outcome.warnings
+    );
 }
 
 const RED: &[u8] = b"0 1 1 0 k 20 20 60 60 re f ";
@@ -1191,4 +1236,189 @@ fn link_style_stops_or_reads_null_as_absent() {
         }
     }
     assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+/// The `/Helv` fonts of measure `s1171_p2_twins` (`HELV`, `COUR` of its generator).
+const P2_HELV: &str =
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>";
+const P2_COUR: &str =
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>";
+
+/// The run of one print annotation without `/AP` (`body`, object 5) with the viewer appearances
+/// on and the gs reading, the page content `content` and resources `resources`, the catalog keys
+/// `catalog`, objects 6… `more`: the outcome and the `/BaseFont` of every font shown.
+fn own_text_run(
+    body: &str,
+    content: &[u8],
+    resources: &str,
+    catalog: &str,
+    more: &[(u32, Vec<u8>)],
+    force: Force,
+) -> (Outcome, Vec<Vec<u8>>) {
+    let pdf = Page::new(content, resources.as_bytes())
+        .size(200)
+        .page_extra(b" /Annots [5 0 R]")
+        .catalog_extra(catalog.as_bytes())
+        .obj(
+            5,
+            format!("<< /Type /Annot {body} /Rect [40 40 160 160] /F 4 >>").as_bytes(),
+        )
+        .objs(more)
+        .bytes();
+    let doc = Document::open_gs_reading(Bytes::from(pdf), &Limits::default(), Repair::off())
+        .expect("the file opens");
+    let mut interpreter = Interpreter::new(&doc, Options::default())
+        .expect("interpreter")
+        .value;
+    interpreter.set_gs_reading(true);
+    interpreter.set_viewer_appearances(true);
+    interpreter.set_force(force);
+    let page = doc.page(1).expect("page 1").expect("page");
+    let mut sink = Shown::default();
+    let outcome = interpreter.run(&page, &mut sink).expect("a run");
+    let names = sink
+        .0
+        .iter()
+        .filter_map(|font| match font.value.dict()?.get(b"BaseFont")? {
+            ifpdf_model::Object::Name(name) => Some(name.as_bytes().to_vec()),
+            _ => None,
+        })
+        .collect();
+    (outcome, names)
+}
+
+/// T6 of brief S1-171 P2 (E2, E10; measure `s1171_p2_twins`, the `pdfwrite` font names). The
+/// `/DA` font: `ft_dr_std` and `wd_dr_std` show the Courier of `/AcroForm /DR` with no font note
+/// (ISO 32000-2 12.7.4.3, the dictionary Table 177 `DA` names; gs reads another, A57); the T6
+/// widget `wd_t6` and `ft_res_dr`, whose font is not in `/AcroForm /DR`, show the font of
+/// `docs/research/29` §1.6.17, which gs took (the widget's `/DR` Courier; the page's Helvetica, the
+/// annotation's `/DR` not read beside its `/Resources`). Run refusals: a `Highlight` under
+/// `Force::opaque` (`-dNOTRANSPARENCY`, research/29 §5 item 10) and a `FreeText` text after a
+/// hidden marked-content sequence left open (§5 item 8) give `annotation_synth`, and so does a
+/// `/DA` font found nowhere whose name the engine map gives another font than Helvetica (gs measured
+/// only on unmapped names, `t_nf_nope`, `t_nf_tiro`, `t_nf_helv`); each without its cause is drawn. Catches `/AcroForm /DR` not read or read after gs's order, in one branch only,
+/// the `/DR` read beside `/Resources`, and a group or a text drawn where gs is not measured.
+#[test]
+fn own_text_font_by_the_standard_first() {
+    let acro_cour = format!(" /AcroForm << /Fields [] /DR << /Font << /Helv {P2_COUR} >> >> >>");
+    let page_helv = format!("<< /Font << /Helv {P2_HELV} >> >>");
+    let back = b"0.2 0 0 0 k 0 0 200 200 re f ".as_slice();
+    let widget = "/Subtype /Widget /FT /Tx /T (f) /V (Hello Hy) /DA (/Helv 12 Tf 1 0 0 rg) /Q 1";
+    let font_notes = [
+        ifpdf_model::ANNOT_OWN_FREETEXT_FONT,
+        ifpdf_model::ANNOT_OWN_WIDGET_FONT,
+    ];
+    for (case, body, catalog, base) in [
+        (
+            "ft_dr_std",
+            "/Subtype /FreeText /DA (/Helv 12 Tf) /Contents (Hy) /Border [0 0 0]".to_string(),
+            acro_cour.clone(),
+            "Courier",
+        ),
+        (
+            "wd_dr_std",
+            format!("{widget} /DR << /Font << /Helv {P2_HELV} >> >>"),
+            acro_cour.clone(),
+            "Courier",
+        ),
+        (
+            "wd_t6",
+            format!("{widget} /DR << /Font << /Helv {P2_COUR} >> >>"),
+            String::new(),
+            "Courier",
+        ),
+        (
+            "ft_res_dr",
+            format!(
+                "/Subtype /FreeText /DA (/Helv 12 Tf) /Contents (Hy) /Border [0 0 0] /Resources \
+                 << /Font << /X {P2_HELV} >> >> /DR << /Font << /Helv {P2_COUR} >> >>"
+            ),
+            String::new(),
+            "Helvetica",
+        ),
+    ] {
+        let (outcome, names) =
+            own_text_run(&body, back, &page_helv, &catalog, &[], Force::default());
+        assert!(
+            !outcome.features.contains(&Feature::AnnotationSynth),
+            "{case}: drawn"
+        );
+        assert!(
+            !names.is_empty() && names.iter().all(|name| name == base.as_bytes()),
+            "{case}: {:?}",
+            names
+                .iter()
+                .map(|name| String::from_utf8_lossy(name).into_owned())
+                .collect::<Vec<_>>()
+        );
+        assert!(
+            !outcome
+                .warnings
+                .iter()
+                .any(|note| font_notes.contains(&note.text.as_str())),
+            "{case}: {:?}",
+            outcome.warnings
+        );
+    }
+    let opaque = Force {
+        opaque: true,
+        ..Force::default()
+    };
+    let highlight = "/Subtype /Highlight /QuadPoints [50 120 150 120 50 80 150 80] /C [0 0 1 0]";
+    let freetext = format!(
+        "/Subtype /FreeText /DA (/Helv 12 Tf) /Contents (Hy) /Border [0 0 0] /DR << /Font << \
+         /Helv {P2_HELV} >> >>"
+    );
+    let hidden = b"/OC /L BDC 0.2 0 0 0 k 0 0 200 200 re f ".as_slice();
+    let layer = " /OCProperties << /OCGs [6 0 R] /D << /OFF [6 0 R] >> >>";
+    let properties = "<< /Properties << /L 6 0 R >> >>";
+    let ocg = [(6, b"<< /Type /OCG /Name (Hidden) >>".to_vec())];
+    for (case, body, content, resources, catalog, force, synth) in [
+        (
+            "hl_c",
+            highlight,
+            back,
+            "<< >>",
+            "",
+            Force::default(),
+            false,
+        ),
+        ("hl_c, opaque", highlight, back, "<< >>", "", opaque, true),
+        (
+            "ft_text",
+            freetext.as_str(),
+            back,
+            "<< >>",
+            layer,
+            Force::default(),
+            false,
+        ),
+        (
+            "ft_text, hidden BDC",
+            freetext.as_str(),
+            hidden,
+            properties,
+            layer,
+            Force::default(),
+            true,
+        ),
+        (
+            "ft_text, Courier found nowhere",
+            "/Subtype /FreeText /DA (/Courier 12 Tf) /Contents (Hy) /Border [0 0 0]",
+            back,
+            "<< >>",
+            "",
+            Force::default(),
+            true,
+        ),
+    ] {
+        let more: &[(u32, Vec<u8>)] = if catalog.is_empty() { &[] } else { &ocg };
+        let (outcome, _) = own_text_run(body, content, resources, catalog, more, force);
+        assert_eq!(
+            outcome.features.contains(&Feature::AnnotationSynth),
+            synth,
+            "{case}: {:?}",
+            outcome.features
+        );
+    }
 }

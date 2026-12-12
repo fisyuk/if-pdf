@@ -4,6 +4,7 @@
 //! R3, R9, R11). Text — the module [`text`] (brief S1-18), stroke — the module [`stroke`] (brief
 //! S1-24).
 
+mod marked;
 mod stroke;
 
 pub(crate) mod compose;
@@ -206,6 +207,8 @@ pub(crate) struct Device<'d> {
     pub(crate) recipe: crate::Recipe,
     /// Text: the fonts of the page render (brief S1-18); `None` — the text census gave none.
     text: Option<text::Text<'d>>,
+    /// The fonts of the marked-box query of own appearance text (S1-171 P2).
+    marks: marked::Marks<'d>,
     /// S7: the exact number of the Indexed index by the `set_by` of the fill and stroke colour —
     /// only where the index by the standard from the token and from the gs parse float differ (diff
     /// review of part 4, item 4; stroke — the repeated review, item 2).
@@ -564,6 +567,7 @@ impl<'d> Device<'d> {
                 }
                 None => None,
             },
+            marks: marked::Marks::new(doc, library, options.fonts.limits()),
             strokes: stroke::Strokes::new(layout, options, composing),
             glyph_scopes: 0,
         };
@@ -1919,6 +1923,16 @@ impl Sink for Device<'_> {
     fn cid_matrix(&mut self, font: &Arc<ifpdf_content::Font>, code: u32) -> Option<[f32; 4]> {
         self.text.as_mut()?.cid_matrix(font, code)
     }
+
+    /// The marked box of own appearance text (S1-171 P2): the device's glyph images in the
+    /// measuring space, with a font memory of their own.
+    fn marked(
+        &mut self,
+        font: &Arc<ifpdf_content::Font>,
+        glyphs: &[ifpdf_content::Glyph],
+    ) -> Option<[f64; 4]> {
+        self.marks.marked(font, glyphs)
+    }
 }
 
 /// An error creating the page's fonts — as a model error.
@@ -2195,6 +2209,158 @@ mod tests {
                     "threads {threads}: output differs from one thread"
                 ),
             }
+        }
+    }
+
+    /// The fonts of the text paints of a run in order; every event goes on to the device (T2).
+    struct Grab<'a, 'd> {
+        device: &'a mut Device<'d>,
+        fonts: Vec<Arc<ifpdf_content::Font>>,
+    }
+
+    impl Sink for Grab<'_, '_> {
+        fn operator(&mut self, op: &Operator<'_>) -> Flow {
+            self.device.operator(op)
+        }
+        fn paint(&mut self, paint: &Paint<'_>) -> Flow {
+            if let PaintKind::Text { font, .. } = &paint.kind
+                && !self.fonts.iter().any(|f| Arc::ptr_eq(f, font))
+            {
+                self.fonts.push(Arc::clone(font));
+            }
+            self.device.paint(paint)
+        }
+        fn enter(&mut self, scope: &Scope<'_>) -> Flow {
+            self.device.enter(scope)
+        }
+        fn leave(&mut self, scope: &Scope<'_>) {
+            self.device.leave(scope)
+        }
+        fn width(
+            &mut self,
+            font: &Arc<ifpdf_content::Font>,
+            code: u32,
+            hidden: bool,
+        ) -> Option<f64> {
+            self.device.width(font, code, hidden)
+        }
+        fn font_matrix(&mut self, font: &Arc<ifpdf_content::Font>) -> Option<[f32; 2]> {
+            self.device.font_matrix(font)
+        }
+    }
+
+    /// T2 of S1-171 P2: the device's answer to the marked-box query on the synthetic fonts of own
+    /// appearances (`/Type1` by name, no `/Widths`) equals the gauges gs gives with the reference
+    /// font map (`docs/tasks/S1-171/design.md` "Gauges", measure `s1171_p2`, read from `pdfwrite`):
+    /// h of "Hy" in Helvetica at 9, 12, 20 and W of three `Stamp` captions in Times-Bold, all
+    /// glyph bitmaps. The outline gauge (h 80.5504 at 90) is not reproduced (the outline box gives
+    /// 80.5797): text above [`ifpdf_model::OWN_TEXT_MAX_SIZE`] is not drawn here (brief step 1).
+    #[test]
+    fn marked_box_matches_the_gauges() {
+        let content: &[u8] = b"BT /H 12 Tf (Hy) Tj /T 30 Tf (D) Tj ET";
+        let objects: [Vec<u8>; 4] = [
+            b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /Font << \
+              /H << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> \
+              /T << /Type /Font /Subtype /Type1 /BaseFont /Times-Bold >> >> >> /Contents 4 0 R >>"
+                .to_vec(),
+            [
+                format!("<< /Length {} >>\nstream\n", content.len()).as_bytes(),
+                content,
+                b"\nendstream",
+            ]
+            .concat(),
+        ];
+        let mut pdf = b"%PDF-1.7\n".to_vec();
+        let mut offsets = Vec::new();
+        for (k, body) in objects.iter().enumerate() {
+            offsets.push(pdf.len());
+            pdf.extend_from_slice(format!("{} 0 obj\n", k + 1).as_bytes());
+            pdf.extend_from_slice(body);
+            pdf.extend_from_slice(b"\nendobj\n");
+        }
+        let xref = pdf.len();
+        pdf.extend_from_slice(b"xref\n0 5\n0000000000 65535 f \n");
+        for offset in offsets {
+            pdf.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+        }
+        pdf.extend_from_slice(
+            format!("trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n").as_bytes(),
+        );
+        let doc = Document::open(
+            ifpdf_model::Bytes::from(pdf),
+            &ifpdf_model::Limits::default(),
+        )
+        .unwrap();
+        let page = doc.page(1).unwrap().unwrap();
+        let options = Options::new(72);
+        let layout = crate::geometry::layout(&page, &options).unwrap().value;
+        let interpreter = ifpdf_content::Interpreter::new(
+            &doc,
+            ifpdf_content::Options {
+                limits: options.content,
+                annotations: options.annotations,
+                device: layout.geometry.device,
+            },
+        )
+        .unwrap()
+        .value;
+        let (census, _) = interpreter.inks_measured(&page);
+        let limits = options.color.color();
+        let planes = ifpdf_color::planes(&census.unwrap().inks, &limits).unwrap();
+        let color = ifpdf_color::Options {
+            profiles: Arc::clone(&options.profiles.0),
+            limits,
+            draft: false,
+            overrides: None,
+            reading: ifpdf_color::Reading::Gs,
+            bpc: options.bpc,
+            keep_black: ifpdf_color::KeepBlack::OFF,
+            color_gs: ifpdf_color::ColorGs::NONE,
+        };
+        let library = ifpdf_font::Library::new(&options.fonts.limits().freetype).unwrap();
+        let mut device = Device::new(
+            &doc,
+            &layout,
+            &options,
+            &planes,
+            &color,
+            Some(&library),
+            false,
+            false,
+            &crate::Pass::default(),
+        )
+        .unwrap();
+        let mut grab = Grab {
+            device: &mut device,
+            fonts: Vec::new(),
+        };
+        interpreter.run_measured(&page, &mut grab).0.unwrap();
+        let fonts = std::mem::take(&mut grab.fonts);
+        assert_eq!(fonts.len(), 2);
+        // The box of `text` at `size` in points of the measuring space (10 pixels a point).
+        let mut measure = |font: &Arc<ifpdf_content::Font>, text: &[u8], size: f64| {
+            let widths: Vec<f64> = text
+                .iter()
+                .map(|&code| device.width(font, u32::from(code), false).unwrap())
+                .collect();
+            let glyphs = ifpdf_content::marking_glyphs(text, &widths, size, 100.0);
+            let [x0, y0, x1, y1] = device.marked(font, &glyphs).unwrap();
+            let scale = ifpdf_content::MARK_DPI / 72.0;
+            ((x1 - x0) / scale, (y1 - y0) / scale)
+        };
+        for (size, h) in [(9.0, 8.1), (12.0, 10.8), (20.0, 18.0)] {
+            let (_, got) = measure(&fonts[0], b"Hy", size);
+            assert!((got - h).abs() < 1e-6, "h at {size}: {got}");
+        }
+        for (text, size, w) in [
+            (&b"DRAFT"[..], 30.0, 102.3),
+            (&b"CONFIDENTIAL"[..], 20.0, 153.7),
+            (&b"FOR PUBLIC"[..], 18.0, 108.8),
+        ] {
+            let (got, _) = measure(&fonts[1], text, size);
+            assert!((got - w).abs() < 1e-6, "W of {text:?} at {size}: {got}");
         }
     }
 }

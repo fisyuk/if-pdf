@@ -823,12 +823,13 @@ mod tests {
     #[test]
     fn link_own_shapes_are_the_twin_content() {
         use super::{LINK_DASH_SCALAR, LINK_RD};
-        use crate::annots::{OwnAppearance, OwnDrawing, OwnPiece};
+        use crate::annots::{OwnAppearance, OwnDrawing, OwnKind, OwnPiece};
         let drawn = |rect: [f64; 4], code: &'static str, text: &'static str| {
             OwnAppearance::Drawn(OwnDrawing {
                 pieces: vec![OwnPiece {
                     text: twin(rect, &[0.0], 2.0, &[]).content(),
                     opacity: None,
+                    kind: OwnKind::Plain,
                 }],
                 note: note(code, text),
                 font: None,

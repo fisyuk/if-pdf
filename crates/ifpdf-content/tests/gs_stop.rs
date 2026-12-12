@@ -146,6 +146,167 @@ fn run_page(pdf: &[u8], stop: bool, options: Options) -> (Outcome, Recorder) {
     (outcome, sink)
 }
 
+/// The run of page 1 as [`run_page`] without the stop variant, with the target media `media` set
+/// right after `Interpreter::new` (brief S1-172 P2, T3): the outcome and the exact CTM of each path
+/// paint.
+fn run_media(pdf: &[u8], media: Option<ifpdf_content::TargetMedia>) -> (Outcome, Vec<[f64; 6]>) {
+    let bytes = Bytes::from(pdf.to_vec());
+    let doc = Document::open_gs_reading(bytes, &Limits::default(), Repair::off())
+        .expect("the file opens");
+    let mut interpreter = Interpreter::new(&doc, Options::default())
+        .expect("interpreter")
+        .value;
+    interpreter.set_target_media(media);
+    interpreter.set_gs_reading(true);
+    let page = doc.page(1).expect("page 1").expect("page");
+    let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let mut recorder = Recorder::default();
+    let into = seen.clone();
+    recorder.check = Some(Box::new(move |paint| {
+        if let PaintKind::Path { .. } = paint.kind {
+            into.borrow_mut().push(paint.state.ctm.exact);
+        }
+    }));
+    let outcome = interpreter.run(&page, &mut recorder).expect("a run");
+    drop(recorder);
+    let ctms = seen.borrow().clone();
+    (outcome, ctms)
+}
+
+/// The media of T3: the 200 × 200 page itself, its matrix the identity, as the page device matrix
+/// of `Options::default`.
+const MEDIA_200: ifpdf_content::TargetMedia = ifpdf_content::TargetMedia {
+    size: [200.0, 200.0],
+    device: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+};
+
+/// A 200 × 200 page with one printed `Watermark` at `/Rect` `rect` whose appearance fills its
+/// `/BBox` [0 0 40 40]; `fixed` is its `/FixedPrint` entry, none if empty.
+fn watermark(rect: &[u8], fixed: &[u8]) -> Vec<u8> {
+    let mut annot = b"<< /Type /Annot /Subtype /Watermark /F 4 /AP << /N 5 0 R >> /Rect ".to_vec();
+    annot.extend_from_slice(rect);
+    if !fixed.is_empty() {
+        annot.extend_from_slice(b" /FixedPrint ");
+        annot.extend_from_slice(fixed);
+    }
+    annot.extend_from_slice(b" >>");
+    Page::new(b"", b"<< >>")
+        .size(200)
+        .page_extra(b" /Annots [8 0 R]")
+        .obj(8, &annot)
+        .obj(
+            5,
+            &stream(
+                b"/Type /XObject /Subtype /Form /BBox [0 0 40 40]",
+                b"0 0 40 40 re f",
+            ),
+        )
+        .bytes()
+}
+
+/// The notes of `outcome` with the code `code` whose text names `/FixedPrint`.
+fn fixed_notes(outcome: &Outcome, code: &str) -> Vec<String> {
+    outcome
+        .warnings
+        .iter()
+        .chain(&outcome.repairs)
+        .filter(|warning| warning.code == code && warning.text.contains("/FixedPrint"))
+        .map(|warning| warning.text.clone())
+        .collect()
+}
+
+/// T3 of S1-172 P2 (D10c): a broken fixed print dictionary is ignored as gs ignores it (measure
+/// `s1172_p2`), with a target media set: one `pdf.content` note naming the defect, no placement and
+/// no refusal, the appearance where the page without the key has it.
+#[test]
+fn broken_fixed_print_is_ignored_as_gs_does() {
+    let (_, plain) = run_media(&watermark(b"[40 40 80 80]", b""), Some(MEDIA_200));
+    assert_eq!(plain.len(), 1, "the plain watermark fills once");
+    for (fixed, defect) in [
+        (&b"5"[..], "is not a dictionary"),
+        (b"<< /Matrix [1 0 0 1 0 0] >>", "has no /Type /FixedPrint"),
+        (b"<< /Type /Foo >>", "has no /Type /FixedPrint"),
+        (b"<< /Type /FixedPrint /H (0.5) >>", "/H is not a number"),
+        (
+            b"<< /Type /FixedPrint /Matrix [1 0 0 1 0] >>",
+            "/Matrix is not 6 numbers",
+        ),
+    ] {
+        let shape = String::from_utf8_lossy(fixed);
+        let (outcome, ctms) = run_media(&watermark(b"[40 40 80 80]", fixed), Some(MEDIA_200));
+        let notes = fixed_notes(&outcome, "pdf.content");
+        assert!(
+            notes.len() == 1 && notes[0].contains(defect),
+            "{shape}: {notes:?}"
+        );
+        assert_eq!(
+            fixed_notes(&outcome, "pdf.by_standard"),
+            Vec::<String>::new(),
+            "{shape}"
+        );
+        assert!(
+            !outcome.features.contains(&Feature::AnnotationFixedPrint),
+            "{shape}"
+        );
+        assert_eq!(ctms, plain, "{shape}");
+    }
+}
+
+/// T3 of S1-172 P2 (D10a, D10e): a valid fixed print dictionary without a target media stays not
+/// ready, as before; with one it is placed by the standard, with one `pdf.by_standard` note, also
+/// with a null `/H`, which is the absent entry (§7.3.7).
+#[test]
+fn valid_fixed_print_is_placed_on_the_media_only() {
+    let valid = b"<< /Type /FixedPrint /Matrix [1 0 0 1 0 0] /H 0.25 /V 0.25 >>";
+    let (outcome, _) = run_media(&watermark(b"[40 40 80 80]", valid), None);
+    assert!(outcome.features.contains(&Feature::AnnotationFixedPrint));
+    assert_eq!(
+        fixed_notes(&outcome, "pdf.by_standard"),
+        Vec::<String>::new()
+    );
+    assert_eq!(fixed_notes(&outcome, "pdf.content"), Vec::<String>::new());
+    for fixed in [&valid[..], b"<< /Type /FixedPrint /H null /V 0.25 >>"] {
+        let shape = String::from_utf8_lossy(fixed);
+        let (outcome, _) = run_media(&watermark(b"[40 40 80 80]", fixed), Some(MEDIA_200));
+        assert_eq!(fixed_notes(&outcome, "pdf.by_standard").len(), 1, "{shape}");
+        assert!(
+            !outcome.features.contains(&Feature::AnnotationFixedPrint),
+            "{shape}"
+        );
+    }
+}
+
+/// T3 of S1-172 P2 (D10b): a transformed rectangle without area, by a singular `/Matrix` or a
+/// zero `/Rect` under the identity, is not drawn: one `pdf.by_standard` note, no gs repair note
+/// of a zero `/Rect`, no refusal.
+#[test]
+fn fixed_print_without_area_draws_nothing() {
+    for (rect, fixed) in [
+        (
+            &b"[40 40 80 80]"[..],
+            &b"<< /Type /FixedPrint /Matrix [0 0 0 0 0 0] >>"[..],
+        ),
+        (
+            b"[40 40 40 80]",
+            b"<< /Type /FixedPrint /Matrix [1 0 0 1 0 0] >>",
+        ),
+    ] {
+        let shape = String::from_utf8_lossy(fixed);
+        let (outcome, ctms) = run_media(&watermark(rect, fixed), Some(MEDIA_200));
+        assert!(ctms.is_empty(), "{shape}: {ctms:?}");
+        assert_eq!(fixed_notes(&outcome, "pdf.by_standard").len(), 1, "{shape}");
+        assert!(
+            !codes(&outcome).contains(&"pdf.gs_repair"),
+            "{shape}: {:?}",
+            outcome.repairs
+        );
+        assert!(
+            !outcome.features.contains(&Feature::AnnotationFixedPrint),
+            "{shape}"
+        );
+    }
+}
+
 /// What the page does with a kind gs stops on.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Gs {
@@ -2651,6 +2812,101 @@ fn own_appearance_notes_never_stop() {
                 Some(Gs::Draws),
                 "{case}, stop {stop}"
             );
+        }
+    }
+}
+
+/// T5 of brief S1-171 P2 (E1, E3, E8, E11; measure `s1171_p2_twins`, `gs_stop`): a drawing that
+/// ends in a stop (`sq_ic_c2`; `pp_page`, the open `Popup` whose source dictionary is the page,
+/// A65) refuses under `Document::open_gs_reading_stop` and is drawn without it; a wrong line
+/// ending `/IC` (`li_ic_c2`, A64) and the `Stamp` `/Draft` note (A66) never stop. Catches the stop
+/// after a drawing dropped, or the silent ending or the `Stamp` note marked strict.
+#[test]
+fn own_appearance_stops_after_the_drawing() {
+    // `Some(true)`: stops under the switch; `Some(false)`: a drawn `pdf.gs_repair` note that never
+    // stops; `None`: a note of another code.
+    for (case, body, text, refuses) in [
+        (
+            "sq_ic_c2",
+            "/Subtype /Square /IC [1 1 0 0] /C [1 0] /BS << /W 4 >>",
+            ifpdf_model::ANNOT_OWN_WRONG_COLOR[0],
+            Some(true),
+        ),
+        (
+            "pp_page",
+            "/Subtype /Popup /Open true /P 3 0 R /Contents (Own) /T (Me) /C [1 0 0]",
+            ifpdf_model::ANNOT_OWN_POPUP_PAGE,
+            Some(true),
+        ),
+        (
+            "st_draft",
+            "/Subtype /Stamp /Name /Draft",
+            ifpdf_model::ANNOT_OWN_STAMP,
+            Some(false),
+        ),
+        (
+            "li_ic_c2",
+            "/Subtype /Line /L [50 100 150 100] /LE [/Circle /Square] /C [0 1 1 0] /IC [1 0] /BS << /W 2 >>",
+            ifpdf_model::ANNOT_OWN_LINE_IC,
+            None,
+        ),
+    ] {
+        let pdf = Page::new(b"0.2 0 0 0 k 0 0 200 200 re f", b"<< >>")
+            .size(200)
+            .page_extra(b" /Annots [5 0 R]")
+            .obj(
+                5,
+                format!("<< /Type /Annot {body} /Rect [40 40 160 160] /F 4 >>").as_bytes(),
+            )
+            .bytes();
+        for stop in [false, true] {
+            let doc = if stop {
+                Document::open_gs_reading_stop(
+                    Bytes::from(pdf.clone()),
+                    &Limits::default(),
+                    Repair::off(),
+                )
+            } else {
+                Document::open_gs_reading(
+                    Bytes::from(pdf.clone()),
+                    &Limits::default(),
+                    Repair::off(),
+                )
+            }
+            .expect("the file opens");
+            let mut interpreter = Interpreter::new(&doc, Options::default())
+                .expect("interpreter")
+                .value;
+            interpreter.set_gs_reading(true);
+            interpreter.set_viewer_appearances(true);
+            let page = doc.page(1).expect("page 1").expect("page");
+            let outcome = interpreter
+                .run(&page, &mut Recorder::default())
+                .expect("a run");
+            assert!(
+                !outcome.features.contains(&Feature::AnnotationSynth),
+                "{case}, stop {stop}: drawn"
+            );
+            if let Some(refuses) = refuses {
+                let expected = if stop && refuses {
+                    Gs::Stops
+                } else {
+                    Gs::Draws
+                };
+                assert_eq!(
+                    stops_on(&outcome, text),
+                    Some(expected),
+                    "{case}, stop {stop}"
+                );
+            } else {
+                assert!(
+                    !outcome.features.contains(&Feature::GsRepair)
+                        && outcome.warnings.iter().any(|note| note.text == text),
+                    "{case}, stop {stop}: {:?} {:?}",
+                    outcome.repairs,
+                    outcome.warnings
+                );
+            }
         }
     }
 }

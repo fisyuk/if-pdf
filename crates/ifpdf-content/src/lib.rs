@@ -46,6 +46,8 @@ mod inks;
 mod matrix;
 mod memo;
 mod ops;
+mod own_run;
+mod own_text;
 mod read;
 mod run;
 mod space;
@@ -98,6 +100,7 @@ pub use force::Force;
 pub use image::{Image, Masks};
 pub use inks::First;
 pub use matrix::Matrix;
+pub use own_text::{MARK_DPI, formatted_lines, marking_glyphs, own_number, own_text_content};
 pub use run::{DEFAULT_RGB_BY_STANDARD, ScopeKey};
 pub use space::DefaultKey;
 pub use state::{
@@ -197,6 +200,18 @@ impl Default for Options {
             device: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
         }
     }
+}
+
+/// The target media of a print (ISO 32000-2 §12.5.6.22, Table 193): the output page of a render,
+/// upright as printed. A `Watermark` with `/FixedPrint` is placed relative to it (brief S1-172 P2,
+/// D10a).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TargetMedia {
+    /// The sides (width, height), pt.
+    pub size: [f64; 2],
+    /// The matrix from the media space (pt, the origin at its lower left corner) to the device,
+    /// before the page rotation, the shift to the box origin and `/UserUnit`.
+    pub device: [f64; 6],
 }
 
 /// The work of a page run; it does not depend on the cache, the call order or the threads.
@@ -406,6 +421,8 @@ pub struct Interpreter<'d> {
     pub(crate) patterns_never_stop: bool,
     /// Forced painting rules ([`Interpreter::set_force`]); the default changes nothing.
     pub(crate) force: Force,
+    /// The target media of the print ([`Interpreter::set_target_media`]).
+    pub(crate) target_media: Option<TargetMedia>,
 }
 
 /// `Interpreter` is shared between threads: a compile-time check.
@@ -433,6 +450,7 @@ impl<'d> Interpreter<'d> {
                 link_border_only: false,
                 patterns_never_stop: false,
                 force: Force::default(),
+                target_media: None,
             },
             warnings,
         })
@@ -481,6 +499,16 @@ impl<'d> Interpreter<'d> {
     /// [`Feature::AnnotationSynth`] and no operator of it reaches the sink, as before.
     pub fn set_viewer_appearances(&mut self, on: bool) {
         self.viewer_appearances = on;
+    }
+
+    /// The target media of the print (ISO 32000-2 §12.5.6.22, Table 193; brief S1-172 P2, D10d),
+    /// none by default: a printed `Watermark` with a valid `/FixedPrint` is placed on it by the
+    /// standard, with a `pdf.by_standard` note (gs ignores the key), and without one it stays
+    /// [`Feature::AnnotationFixedPrint`], as before. Only a render that prints one page per sheet
+    /// sets it, after its page geometry; a media whose sides are not positive and finite, or whose
+    /// matrix or the page device matrix [`Options::device`] is singular, places nothing.
+    pub fn set_target_media(&mut self, media: Option<TargetMedia>) {
+        self.target_media = media;
     }
 
     /// Flattening's view of the viewer appearances (brief S1-171, D1), off by default: with

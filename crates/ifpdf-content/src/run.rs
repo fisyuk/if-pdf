@@ -250,6 +250,9 @@ pub(crate) enum Cont<'d> {
     Late(Box<crate::ops::LateStroke>),
     /// The printable annotations after the page content.
     Annotations(usize),
+    /// The pieces of an own appearance left to run, each after the previous one leaves (brief
+    /// S1-171 P2, E10).
+    Pieces(Box<crate::own_run::OwnPieces<'d>>),
 }
 
 /// The key of skipping a repeat in `inks` (decision 9). It is opened opaque: the event sink builds
@@ -3225,6 +3228,7 @@ impl<'i, 'd> Run<'i, 'd> {
             Cont::Cells(cells) => crate::ops::cells(self, cells),
             Cont::Late(late) => crate::ops::late_stroke(self, *late),
             Cont::Annotations(next) => self.annotation(next),
+            Cont::Pieces(pieces) => crate::own_run::resume(self, *pieces),
         }
     }
 

@@ -29,6 +29,9 @@ const HINT: &str =
 const TITLE: &str = "аннотации S1-21";
 
 const R11_PLUS: &str = "R11+ (S1-21)";
+/// The own `Stamp` `/Draft` on `psdcmyk16` against gs: |Δ| ≤ 2 per plate, the file holds its own
+/// hash (S1-171 measure `s1171_z3`: `over=252 max=2` on `psdcmyk16`, equal on `tiffsep`).
+const STAMP_CMYK_16: u16 = 2;
 /// The compositor in 16 bits is in the neighbour (S1-20).
 /// Part of the text of `pdf.by_standard` of the S1-24 stroke count (`/SA` by default is `false`,
 /// ISO 32000-2 table 51 and 10.7.5; gs adjusts it itself below 150 dpi; brief S1-151, D2).
@@ -161,6 +164,56 @@ fn annotated(annot: &str) -> Vec<u8> {
         ..Page::default()
     }
     .pdf()
+}
+
+/// T2 of S1-172 P2 (D10a, D10b): a printed `Watermark` with a valid `/FixedPrint` on a page with
+/// `/UserUnit 2` and `/Rotate 90` (MediaBox [0 0 100 50], the target media 100 × 200 pt) is placed
+/// by ISO 32000-2 §12.5.6.22: R′ = [−30 0 10 40] moved by (0.5·100, 0.5·200) lands on
+/// [20 100 60 140] of the media, unscaled. The twin draws the appearance there by content on an
+/// upright 100 × 200 page. gs ignores the key. One `tiffsep` job: the placement adds no 16-bit code.
+fn fixed_print_rot() -> Case {
+    let objects = |page: &str, content: &str| {
+        vec![
+            (1, "<< /Type /Catalog /Pages 2 0 R >>".to_string()),
+            (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string()),
+            (
+                3,
+                format!("<< /Type /Page /Parent 2 0 R {page} /Resources << >> /Contents 4 0 R >>"),
+            ),
+            (4, model::stream("", content)),
+            (
+                5,
+                model::stream(
+                    "/Type /XObject /Subtype /Form /BBox [0 0 40 40]",
+                    "0 1 0 0 k 0 0 40 40 re f",
+                ),
+            ),
+        ]
+    };
+    let fill = "0.2 0 0 0 k 0 0 200 200 re f";
+    let pdf = model::build(
+        "1.7",
+        &objects(
+            "/MediaBox [0 0 100 50] /UserUnit 2 /Rotate 90 /Annots [<< /Type /Annot /Subtype \
+             /Watermark /F 4 /Rect [40 40 80 80] /AP << /N 5 0 R >> /FixedPrint << /Type \
+             /FixedPrint /Matrix [1 0 0 1 -30 0] /H 0.5 /V 0.5 >> >>]",
+            fill,
+        ),
+        "",
+        &[],
+    );
+    let twin = model::build(
+        "1.7",
+        &objects(
+            "/MediaBox [0 0 100 200]",
+            &format!("{fill} 0 1 0 0 k 20 100 40 40 re f"),
+        ),
+        "",
+        &[],
+    );
+    let mut c = case("З2-fixedprint_rot", pdf).standard_as("ISO 32000-2 §12.5.6.22", twin);
+    c.psd_job = false;
+    c
 }
 
 /// The Z2 rows (R2).
@@ -341,11 +394,14 @@ fn z2_rows() -> Vec<Case> {
                 ..Page::default()
             }),
         ),
+        // Without `/Type` the fixed print dictionary is broken (Table 194): ignored as gs does, with
+        // a `pdf.content` note (brief S1-172 P2, D10c).
         case(
             "З2-fixedprint",
             a("/Subtype /Watermark /F 4 /FixedPrint << /Matrix [1 0 0 1 30 0] /H 0.5 /V 0.5 >>"),
         )
-        .draft(R11_PLUS),
+        .warns("pdf.content"),
+        fixed_print_rot(),
         case("З2-printermark", a("/Subtype /PrinterMark /F 4")),
         case("З2-trapnet", a("/Subtype /TrapNet /F 4")),
         case("З2-unknown_subtype", a("/Subtype /Foo /F 4")),
@@ -644,18 +700,29 @@ fn z3_rows() -> Vec<Case> {
     let wp = "/Subtype /Widget /Parent 8 0 R";
     let parent_tx = "<< /FT /Tx /T (p) /Kids [7 0 R] >>";
     let mut v = Vec::new();
-    // Subtypes: gs draws its own appearance — 'R11+'.
-    for (name, keys, complaint) in [
+    // Subtypes: gs draws its own appearance; brief S1-171 P2 (E9, E10): drawn as gs draws it.
+    // The `Stamp` on `psdcmyk16`: |Δ| ≤ 2 in the magenta plate at 252 pixels, `tiffsep` equal
+    // (S1-171 measure `s1171_z3`).
+    for (name, keys, complaint, psd) in [
         (
             "highlight",
             "/Subtype /Highlight /QuadPoints [100 100 200 100 100 0 200 0] /C [1 1 0]",
             false,
+            None,
         ),
-        ("stamp_draft", "/Subtype /Stamp /Name /Draft", true),
+        (
+            "stamp_draft",
+            "/Subtype /Stamp /Name /Draft",
+            true,
+            Some(Expect::Quant16(STAMP_CMYK_16)),
+        ),
     ] {
-        let mut c = case(format!("З3-{name}"), plain(keys)).expect(Expect::NotReady(R11_PLUS));
+        let mut c = case(format!("З3-{name}"), plain(keys));
         if complaint {
             c = c.complaint();
+        }
+        if let Some(expect) = psd {
+            c = c.on_psd(expect);
         }
         v.push(c);
     }
@@ -698,11 +765,11 @@ fn z3_rows() -> Vec<Case> {
         )
         .expect(Expect::NotReady(ILYA))
         .complaint(),
+        // Brief S1-171 P2 (E7): the widget value is drawn as gs draws it.
         case(
             "З3-w_tx_v",
             page(&format!("{w} /FT /Tx {da} /V (Abc)"), dr, None),
-        )
-        .expect(Expect::NotReady(R11_PLUS)),
+        ),
         // Brief S1-171, D2 (e): the `/MK` border.
         case(
             "З3-w_tx_mk_bg",

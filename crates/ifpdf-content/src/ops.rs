@@ -5,7 +5,7 @@ use std::sync::Arc;
 use ifpdf_cos::lexer::{Lexer, TokenKind, whitespace};
 use ifpdf_model::{
     Annotation, Appearance, BorderNote, Category, Error, ErrorKind, LinkBorder, LinkView, Name,
-    ObjId, Object, OwnAppearance, OwnDrawing, OwnPiece, Rect, Value,
+    ObjId, Object, OwnAppearance, OwnDrawing, OwnKind, OwnPiece, Rect, Value,
 };
 
 use crate::census::Feature;
@@ -5793,7 +5793,11 @@ pub(crate) fn annotation(
                 // (§8.11.3.3); gs reads no annotation `/OC` and stops (`s1145_polyoc`).
                 Appearance::Own => !matches!(
                     own_view(run, &annotation)?,
-                    OwnView::Empty | OwnView::Warn(_) | OwnView::Stop(_) | OwnView::Noted(_)
+                    OwnView::Empty
+                        | OwnView::Warn(_)
+                        | OwnView::Stop(_)
+                        | OwnView::Noted(_)
+                        | OwnView::Drawing(_, Some(_))
                 ),
                 Appearance::Empty => false,
             };
@@ -5817,9 +5821,34 @@ pub(crate) fn annotation(
     }
     // Not ready, 'R11+', and gs repairs (brief S1-21, R2, R9).
     let pending = annotation.pending();
+    // Brief S1-172 P2, D10c, D10e: the fixed print dictionary of a printed `Watermark`, read once.
+    // A valid one is placed on the target media by the standard (§12.5.6.22) when the run has a
+    // usable one, else it stays not ready; a broken one gs ignores silently (measure `s1172_p2`),
+    // and so does the run, with a note.
+    let placing = if pending.fixed_print {
+        match fixed_print_entry(run, &annotation)? {
+            FixedEntry::Valid(print) => Some((
+                print,
+                usable_media(run.it.target_media, run.it.options.device),
+            )),
+            FixedEntry::Broken(defect) => {
+                let text = format!(
+                    "Watermark /FixedPrint {defect} (ISO 32000-2 Table 194): ignored, as gs does"
+                );
+                note(run, "pdf.content", &text);
+                None
+            }
+            FixedEntry::Absent => None,
+        }
+    } else {
+        None
+    };
     for (on, feature) in [
         (pending.synth, Feature::AnnotationSynth),
-        (pending.fixed_print, Feature::AnnotationFixedPrint),
+        (
+            matches!(placing, Some((_, None))),
+            Feature::AnnotationFixedPrint,
+        ),
         // `Force::opaque`: `/CA`, `/ca`, `/BM` of the annotation are not applied.
         (
             pending.opacity && !run.force.opaque,
@@ -5888,15 +5917,34 @@ pub(crate) fn annotation(
                 }
                 // Brief S1-171, D1, D2: the own appearance, its note marked as the `Noted` branch
                 // marks a `pdf.gs_repair` one: the page is drawn and never stops on it.
-                OwnView::Drawing(drawing) => {
-                    if let Some(builder) = drawing.note {
+                // P2 E1: a drawing that ends in a stop is drawn, then noted as `OwnView::Stop`.
+                // P2 E2: a font that cannot be shown is *not drawn here*, decided by the run.
+                OwnView::Drawing(own, stop) => {
+                    let Some(pieces) = crate::own_run::ready(run, &own)? else {
+                        run.memo.feature(Feature::AnnotationSynth);
+                        return Ok(());
+                    };
+                    if let Some(builder) = own.drawing.note {
                         note(run, builder.code, builder.text);
                         if builder.code == "pdf.gs_repair" {
                             run.memo.notes.drawn(builder.text);
                             run.memo.notes.lenient(builder.text);
                         }
                     }
-                    return pieces_run(run, annotation, &drawing.pieces, place);
+                    crate::own_run::start(run, annotation, pieces, place)?;
+                    if let Some(text) = stop {
+                        if run.stops_here() {
+                            let text = format!("{text}{}", ifpdf_model::GS_STOP);
+                            note(run, "pdf.gs_repair", &text);
+                            run.memo.feature(Feature::GsRepair);
+                            run.memo.notes.refused(&text);
+                            run.memo.notes.strict(&text);
+                        } else {
+                            note(run, "pdf.gs_repair", text);
+                            run.memo.notes.drawn(text);
+                        }
+                    }
+                    return Ok(());
                 }
             }
             return Ok(());
@@ -6063,9 +6111,15 @@ pub(crate) fn annotation(
         );
         return Ok(());
     }
+    // A `Watermark` placed on the target media (brief S1-172 P2, D10b) tests its transformed
+    // rectangle R′ for area instead of `/Rect`.
+    let fixed = match &placing {
+        Some((print, Some(media))) => Some((print, media)),
+        _ => None,
+    };
     // A `/Rect` of zero width or height: a gs message, the appearance by translation only (A4).
     let zero = rect_gs.right == rect_gs.left || rect_gs.top == rect_gs.bottom;
-    if has_bbox && zero {
+    if has_bbox && zero && fixed.is_none() {
         let text = "annotation /Rect of zero width or height: gs writes 'Annotation has a scale factor of zero and was ignored' and draws the appearance without scaling";
         note(run, "pdf.gs_repair", text);
         // Drawn (S1-96, R2: measure `s196_repair_kinds`, `annot_zero_w`): no census flag.
@@ -6078,29 +6132,45 @@ pub(crate) fn annotation(
             "no gs reference: a number of the annotation appearance /Rect, /BBox or /Matrix is beyond the Ghostscript read limit; the value is taken by the standard",
         );
     }
-    // A = T(R₀) · S(sx, sy) · T(−B′₀) from the initial page matrix: exact from the identity, the gs
-    // chain by shifts per `research/21` §1.3 and the scale rule (`matrix::translate32`,
-    // `matrix::scale32`).
-    let start = Matrix::start(run.it.options.device);
-    let mut gs = translate32(start.gs, rect_gs.left, rect_gs.bottom);
-    let mut exact = [1.0, 0.0, 0.0, 1.0, rect.left, rect.bottom];
-    if has_bbox && !zero {
-        let sx = (rect_gs.right - rect_gs.left) / (b_gs.right - b_gs.left);
-        let sy = (rect_gs.top - rect_gs.bottom) / (b_gs.top - b_gs.bottom);
-        gs = scale32(gs, sx, sy);
-        gs = translate32(gs, -b_gs.left, -b_gs.bottom);
-        let ex = (rect.right - rect.left) / (b_exact.right - b_exact.left);
-        let ey = (rect.top - rect.bottom) / (b_exact.top - b_exact.bottom);
-        exact = [
-            ex,
-            0.0,
-            0.0,
-            ey,
-            rect.left - b_exact.left * ex,
-            rect.bottom - b_exact.bottom * ey,
-        ];
-    }
-    let placed = Matrix { exact, gs };
+    let placed = if let Some((print, media)) = fixed {
+        // By the standard, gs differs (D10b): A maps B′ onto R′ and the result goes to the media.
+        let framed = has_bbox.then_some([&b_exact, &b_gs]);
+        let device = run.it.options.device;
+        match crate::matrix::fixed_print([&rect, &rect_gs], framed, print, media, device) {
+            Some(placed) => {
+                note(run, "pdf.by_standard", FIXED_PLACED);
+                placed
+            }
+            None => {
+                note(run, "pdf.by_standard", FIXED_NO_AREA);
+                return Ok(());
+            }
+        }
+    } else {
+        // A = T(R₀) · S(sx, sy) · T(−B′₀) from the initial page matrix: exact from the identity,
+        // the gs chain by shifts per `research/21` §1.3 and the scale rule (`matrix::translate32`,
+        // `matrix::scale32`).
+        let start = Matrix::start(run.it.options.device);
+        let mut gs = translate32(start.gs, rect_gs.left, rect_gs.bottom);
+        let mut exact = [1.0, 0.0, 0.0, 1.0, rect.left, rect.bottom];
+        if has_bbox && !zero {
+            let sx = (rect_gs.right - rect_gs.left) / (b_gs.right - b_gs.left);
+            let sy = (rect_gs.top - rect_gs.bottom) / (b_gs.top - b_gs.bottom);
+            gs = scale32(gs, sx, sy);
+            gs = translate32(gs, -b_gs.left, -b_gs.bottom);
+            let ex = (rect.right - rect.left) / (b_exact.right - b_exact.left);
+            let ey = (rect.top - rect.bottom) / (b_exact.top - b_exact.bottom);
+            exact = [
+                ex,
+                0.0,
+                0.0,
+                ey,
+                rect.left - b_exact.left * ex,
+                rect.bottom - b_exact.bottom * ey,
+            ];
+        }
+        Matrix { exact, gs }
+    };
     // The appearance is executed as a form: `/Matrix` by the `cm` rule, the `BBox` clip, the group
     // (`research/29` §1.5 item 5); the state is the initial page state (§1.1).
     let ctm = Matrix::read(matrix, matrix_gs).then(&placed);
@@ -6223,8 +6293,10 @@ enum OwnView {
     /// S1-156, D3); a `pdf.gs_repair` one is drawn and never stops (brief S1-162, D5 (c)).
     Noted(BorderNote),
     /// The own appearance of [`Annotation::own_appearance`] with the viewer appearances on
-    /// (brief S1-171, D1, D2), its `/DA` font already looked up.
-    Drawing(OwnDrawing),
+    /// (brief S1-171, D1, D2), its `/DA` font already looked up (P2: the fonts of its text
+    /// pieces, `crate::own_run::prepare`); with the text of the stop after it of
+    /// [`OwnAppearance::Halted`] (P2 E1).
+    Drawing(Box<crate::own_run::OwnRun>, Option<&'static str>),
 }
 
 /// The border of a `Link` executed as page content (brief S1-109 P2): the seven operators in the
@@ -6239,6 +6311,7 @@ fn border_run(
     let piece = OwnPiece {
         text: border.content(),
         opacity: None,
+        kind: OwnKind::Plain,
     };
     pieces_run(run, annotation, std::slice::from_ref(&piece), place)
 }
@@ -6353,12 +6426,32 @@ fn own_view(run: &mut Run<'_, '_>, annotation: &Annotation) -> Result<OwnView, E
     if run.it.viewer_appearances && !run.it.link_border_only {
         match annotation.own_appearance(&mut Bridge(&mut run.memo))? {
             OwnAppearance::Other => {}
+            // P2: the run's decisions on grouped and text pieces (`crate::own_run::prepare`);
+            // *not drawn here* by them, the answer below.
+            OwnAppearance::Halted(drawing, text) => {
+                if let Some(own) = crate::own_run::prepare(run, annotation, drawing)? {
+                    return Ok(OwnView::Drawing(own, Some(text)));
+                }
+            }
             OwnAppearance::Empty(None) => return Ok(OwnView::Empty),
             OwnAppearance::Empty(Some(note)) => return Ok(OwnView::Noted(note)),
             OwnAppearance::Stop => return Ok(OwnView::Stop(ifpdf_model::ANNOT_LINK_NO_STYLE)),
-            OwnAppearance::Drawn(drawing) => {
+            OwnAppearance::Drawn(drawing)
+                if drawing
+                    .pieces
+                    .iter()
+                    .all(|piece| matches!(piece.kind, OwnKind::Plain)) =>
+            {
                 if let Some(drawing) = own_font(run, annotation, drawing)? {
-                    return Ok(OwnView::Drawing(drawing));
+                    return Ok(OwnView::Drawing(
+                        crate::own_run::OwnRun::plain(drawing),
+                        None,
+                    ));
+                }
+            }
+            OwnAppearance::Drawn(drawing) => {
+                if let Some(own) = crate::own_run::prepare(run, annotation, drawing)? {
+                    return Ok(OwnView::Drawing(own, None));
                 }
             }
         }
@@ -7373,4 +7466,90 @@ fn cal_inside(space: &ColorSpace) -> bool {
         }
         _ => false,
     }
+}
+
+/// The note of a `Watermark` placed on the target media (brief S1-172 P2, D10b).
+const FIXED_PLACED: &str = "by the standard (ISO 32000-2 §12.5.6.22), gs differs: Watermark /FixedPrint placed on the target media; gs ignores /FixedPrint";
+
+/// The note of a `Watermark` whose transformed rectangle R′ has no area (brief S1-172 P2, D10b).
+const FIXED_NO_AREA: &str = "by the standard (ISO 32000-2 §12.5.6.22), gs differs: Watermark /FixedPrint: the transformed rectangle has no area: not drawn; gs ignores /FixedPrint";
+
+/// The `/FixedPrint` entry of a printed `Watermark` (ISO 32000-2 §12.5.6.22, Tables 193 and 194;
+/// brief S1-172 P2, D10c).
+enum FixedEntry {
+    /// Absent, null, or a reference to an undefined object (§7.3.7, §7.3.10).
+    Absent,
+    /// The standard is violated: the defect for the note. gs ignores the key silently.
+    Broken(&'static str),
+    Valid(crate::matrix::FixedPrint),
+}
+
+/// Reads the `/FixedPrint` entry of `annotation` (brief S1-172 P2, D10c). Table 193 makes it a
+/// dictionary; Table 194 requires `/Type /FixedPrint`, makes `/Matrix` six numbers (the identity by
+/// default) and `/H`, `/V` numbers (0 by default). A null entry inside is the absent one (§7.3.7):
+/// a null `/Type` is missing, a null `/Matrix`, `/H` or `/V` takes its default.
+fn fixed_print_entry(run: &mut Run<'_, '_>, annotation: &Annotation) -> Result<FixedEntry, Error> {
+    let not_null =
+        |found: Option<Value>| found.filter(|found| !matches!(found.object(), Some(Object::Null)));
+    let Some(entry) = not_null(run.key(&annotation.value, b"FixedPrint")?) else {
+        return Ok(FixedEntry::Absent);
+    };
+    if entry.stream().is_some() || entry.dict().is_none() {
+        return Ok(FixedEntry::Broken("is not a dictionary"));
+    }
+    let kind = not_null(run.key(&entry, b"Type")?);
+    if !matches!(
+        kind.as_ref()
+            .and_then(|found| found.object().and_then(Object::as_name)),
+        Some(b"FixedPrint")
+    ) {
+        return Ok(FixedEntry::Broken("has no /Type /FixedPrint"));
+    }
+    let matrix = if not_null(run.key(&entry, b"Matrix")?).is_none() {
+        IDENTITY
+    } else {
+        match run.numbers_key(&entry, b"Matrix", 6)? {
+            Ok(Some(numbers)) => match <[f64; 6]>::try_from(numbers.exact) {
+                Ok(matrix) => matrix,
+                Err(_) => return Ok(FixedEntry::Broken("/Matrix is not 6 numbers")),
+            },
+            Ok(None) => IDENTITY,
+            Err(()) => return Ok(FixedEntry::Broken("/Matrix is not 6 numbers")),
+        }
+    };
+    let mut offsets = [0.0; 2];
+    for (offset, (key, defect)) in offsets.iter_mut().zip([
+        (&b"H"[..], "/H is not a number"),
+        (&b"V"[..], "/V is not a number"),
+    ]) {
+        if let Some(found) = not_null(run.key(&entry, key)?) {
+            match found.object().and_then(number) {
+                Some(value) if value.is_finite() => *offset = value,
+                _ => return Ok(FixedEntry::Broken(defect)),
+            }
+        }
+    }
+    let [h, v] = offsets;
+    Ok(FixedEntry::Valid(crate::matrix::FixedPrint {
+        matrix,
+        h,
+        v,
+    }))
+}
+
+/// The target media a `Watermark` with `/FixedPrint` is placed on (brief S1-172 P2, D10e): its
+/// sides positive and finite, its matrix and the page device matrix `device` invertible; else none.
+fn usable_media(media: Option<crate::TargetMedia>, device: [f64; 6]) -> Option<crate::TargetMedia> {
+    let invertible = |m: [f64; 6]| {
+        let m = Matrix::new(m);
+        m.finite() && m.inverse().is_some()
+    };
+    media.filter(|media| {
+        media
+            .size
+            .iter()
+            .all(|side| side.is_finite() && *side > 0.0)
+            && invertible(media.device)
+            && invertible(device)
+    })
 }

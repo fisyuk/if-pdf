@@ -35,7 +35,8 @@ const CONTENT: &str = "0 0 0 1 k 0 0 72 36 re f 1 0 0 0 k 0 30 6 6 re f \
                        0 1 0 0 K 1.7 w 5.13 2 m 5.13 34 l 2 3.21 m 70 3.21 l S";
 
 /// A canvas equal to the page box after `/Rotate` — no shift and no scale: the `Fixed` and `Fit`
-/// plates equal the `Page` plates.
+/// plates equal the `Page` plates. The target media of `Page` has those sides in pt at any dpi and
+/// the default matrix (brief S1-172 P2, D10a; diff review 2).
 #[test]
 fn canvas_equal_to_box_is_page() {
     for (page, size) in [
@@ -49,6 +50,16 @@ fn canvas_equal_to_box_is_page() {
         for dpi in [72u32, 150] {
             let [width, height] = size;
             let base = plates(&doc, &Options::new(dpi));
+            let first = doc.page(1).unwrap().unwrap();
+            let read = geometry(&first, &Options::new(dpi)).expect("geometry");
+            assert_eq!(
+                read.value.media,
+                Some(ifpdf_content::TargetMedia {
+                    size,
+                    device: read.value.default
+                }),
+                "{page}, {dpi} dpi"
+            );
             for media in [Media::Fixed { width, height }, Media::Fit { width, height }] {
                 assert!(
                     plates(&doc, &with_media(dpi, media)) == base,
@@ -97,6 +108,9 @@ fn paper_is_record_zero() {
         let read = geometry(&page, &with_media(72, media)).expect("geometry");
         assert_eq!(read.value.gs_media, None, "{media:?}");
         assert!(!warned(&read.warnings), "{media:?}");
+        // No target media on a canvas (brief S1-172 P2, D10a, T5): its default clip stays the page
+        // box, so a `Watermark` with `/FixedPrint` stays refused.
+        assert_eq!(read.value.media, None, "{media:?}");
     }
 }
 

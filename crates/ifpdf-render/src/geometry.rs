@@ -29,6 +29,12 @@ pub struct Geometry {
     pub beyond_gs: bool,
     /// The format to which gs fits the page (`research/25` §24) and the engine does not.
     pub gs_media: Option<GsMedia>,
+    /// The target media of the print (ISO 32000-2 §12.5.6.22, Table 193; brief S1-172 P2, D10a):
+    /// the box the render maps, with its sides after `/UserUnit` and the `/Rotate` swap, upright as
+    /// printed, its matrix [`Geometry::default`] (the origin at the lower left corner of the
+    /// raster). None on a canvas ([`Media::Fixed`], [`Media::Fit`]), whose default clip stays the
+    /// page box, and in the page space.
+    pub media: Option<ifpdf_content::TargetMedia>,
 }
 
 /// The page canvas (brief S1-78 P2a, items 2–3); the sides are in pt.
@@ -376,6 +382,14 @@ pub(crate) fn layout(page: &Page<'_>, options: &Options) -> Result<Read<Layout>,
         0.0,
         height as f32,
     ];
+    // The target media (brief S1-172 P2, D10a): the page box sides before a canvas match.
+    let target = match options.media {
+        Media::Page | Media::Paper { .. } if !page_space => Some(ifpdf_content::TargetMedia {
+            size: [w, h],
+            device: initial.map(f64::from),
+        }),
+        _ => None,
+    };
     // Fitting (brief S1-78 P2a, item 3): the rotation R′ instead of `/Rotate`, the box after it —
     // Pw′ × Ph′; s = min(Cw/Pw′, Ch/Ph′), the translation ((Cw − s·Pw′)/2, (Ch − s·Ph′)/2) pt. The
     // matrix 'scale × translation × initial' — `base`; from it and Pw′ × Ph′ — the default clip.
@@ -462,6 +476,7 @@ pub(crate) fn layout(page: &Page<'_>, options: &Options) -> Result<Read<Layout>,
                 device: device.map(f64::from),
                 beyond_gs,
                 gs_media,
+                media: target,
             },
             clip,
             crop,

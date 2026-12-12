@@ -35,8 +35,13 @@ pub use border::{
 };
 pub use own::{
     OWN_CIRCLE, OWN_FREETEXT, OWN_FREETEXT_DA, OWN_FREETEXT_FONT, OWN_INK, OWN_LINE, OWN_POLYGON,
-    OWN_POLYLINE, OWN_RD_ORDER, OWN_SQUARE, OWN_SQUIGGLY, OWN_STRIKEOUT, OWN_TEXT, OWN_UNDERLINE,
-    OWN_WIDGET, OWN_WIDGET_FONT, OwnAppearance, OwnDrawing, OwnFont, OwnPiece,
+    OWN_POLYLINE, OWN_RD_ORDER, OWN_SQUARE, OWN_SQUIGGLY, OWN_STRIKEOUT, OWN_TEXT,
+    OWN_TEXT_MAX_SIZE, OWN_UNDERLINE, OWN_WIDGET, OWN_WIDGET_FONT, OwnAppearance, OwnDrawing,
+    OwnFont, OwnPiece,
+};
+pub use own::{
+    OWN_FREETEXT_IC, OWN_FREETEXT_LE, OWN_HIGHLIGHT, OWN_LINE_IC, OWN_POLYLINE_IC, OWN_POPUP_PAGE,
+    OWN_STAMP, OWN_WRONG_COLOR, OwnField, OwnKind, OwnLayout, OwnText, OwnTextFont, own_form,
 };
 
 /// The memory of one `annotations` call over shared objects: a shared object is read once per call,
@@ -194,8 +199,7 @@ enum View {
 /// Not-ready items of a printed annotation — the 'R11+' marks (brief S1-21, R2).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Pending {
-    /// The own drawing of gs: the border of a `Link` with an appearance without `/BS`, the window
-    /// of an open `Popup` without an appearance.
+    /// The own drawing of gs: the border of a `Link` with an appearance without `/BS`.
     pub synth: bool,
     /// `/FixedPrint` of a `Watermark`: gs does not read it (`research/29` §1.10).
     pub fixed_print: bool,
@@ -947,8 +951,10 @@ fn annotation(
                     place,
                     "open Popup with /AP (§12.5.6.14: 'shall have no appearance stream'): the appearance is drawn, as gs does",
                 )),
-                View::Own => pending.synth = true,
-                View::Empty => {}
+                // S1-171 P2 E8 (the coordinator's ruling S1): an open `Popup` without `/AP` is
+                // answered by the own appearance builder; where it answers *not drawn here*, the
+                // caller's `annotation_synth`.
+                View::Own | View::Empty => {}
             }
         }
         if flags & NO_ZOOM != 0 {

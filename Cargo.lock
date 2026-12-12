@@ -681,6 +681,7 @@ name = "ifpdf-model"
 version = "0.3.0"
 dependencies = [
  "ifpdf-cos",
+ "libm",
  "sha2",
 ]
 

@@ -663,6 +663,9 @@ impl Job<'_> {
             )
             .map_err(|error| pdf_error(Some(number), &error))?
             .value;
+            // The target media of the render (brief S1-172 P2, D10d): without it a placed
+            // `Watermark` with `/FixedPrint` would refuse the page before the raster.
+            interpreter.set_target_media(geometry.as_ref().ok().and_then(|g| g.media));
             // The census of the render (brief S1-78-P3, item 9): `opaque` and `overprint_off` act,
             // nothing is dropped.
             interpreter.set_force(options.keys.force);

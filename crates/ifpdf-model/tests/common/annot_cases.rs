@@ -872,7 +872,8 @@ fn selection() -> Vec<Case> {
             UNMEASURED,
             Shown::Own,
             false,
-            synth,
+            // S1-171 P2 E8 (the ruling S1): the own appearance builder answers, no pending mark.
+            none,
         ),
         selected(
             "link_bs",
