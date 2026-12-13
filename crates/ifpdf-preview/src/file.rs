@@ -28,15 +28,18 @@ use ifpdf_render::{Missing, Options, geometry};
 use schemars::JsonSchema;
 use serde::Serialize;
 
-use crate::{Preview, PreviewOptions, preview};
+use crate::encode::{jpeg_rgb, png_color};
+use crate::{DevicePage, EncodeError, PreviewOptions, Samples, proof_image_max_k};
 
 /// The largest input, in bytes.
 pub const MAX_INPUT_BYTES: usize = 64 * 1024 * 1024;
 /// The largest output, in pixels: 2²⁷ ≈ 134 Mpx, checked before the render (A2 at 600 dpi is 139.2
 /// Mpx: `preview.limit`). Below it the page is limited by the resource memory limit
 /// (`crate::preview`; brief S1-36, R3): at k the render planes take (4 + n)·k²·W·H, plus the
-/// composite and RGB: 7·W·H on a white background, 12·W·H on a transparent one; n is the
-/// spot-ink planes (with the shared buffer `/All`).
+/// preview's reserve: 7·W·H on a white background, 12·W·H on a transparent one; n is the
+/// spot-ink planes (with the shared buffer `/All`). The file is drawn by
+/// [`crate::proof_image_max_k`] (brief S1-181 P1): within that reserve it holds only the image
+/// (3·W·H, or 4·W·H with alpha) and buffers of a few rows.
 pub const MAX_OUTPUT_PIXELS: u64 = 1 << 27;
 /// No more warnings than this are kept in the result, then one `preview.messages`.
 pub const MESSAGES_MAX: usize = 100;
@@ -276,8 +279,8 @@ fn encode(
         bytes,
         data: Data {
             page: number,
-            width: result.width,
-            height: result.height,
+            width: result.image.width,
+            height: result.image.height,
             scale: f64::from(s.dpi) / 72.0,
             dpi: s.dpi,
             antialias: s.antialias,
@@ -294,17 +297,44 @@ fn draw(
     s: &FileOptions,
     resources: Resources,
     notes: &mut Notes,
-) -> Result<(Preview, Vec<u8>), Error> {
+) -> Result<(DevicePage, Vec<u8>), Error> {
     let options = s.preview(resources);
     // The output size at dpi — before the render. A geometry refusal — in `preview`: after the
     // census, as with the render (what is not ready — as a list).
     if let Ok(size) = geometry(page, &options.render).map(|read| read.value) {
         check_size(s.format, s.dpi, size.width, size.height)?;
     }
-    let result = preview(doc, page, &options).map_err(|e| render_error(s.page, &e))?;
+    // `preview` is `preview_max_k` with 4 or 1; the image comes without a whole composite.
+    let samples = if options.transparent {
+        Samples::Rgba
+    } else {
+        Samples::Rgb
+    };
+    let max_k = if options.antialias { 4 } else { 1 };
+    let result = proof_image_max_k(doc, page, &options, max_k, samples)
+        .map_err(|e| render_error(s.page, &e))?;
+    let image = &result.image;
+    // `Preview::png` and `Preview::jpeg` of the same pixels.
     let file = match s.format {
-        Format::Png => result.png(s.dpi),
-        Format::Jpeg => result.jpeg(s.dpi, s.quality),
+        Format::Png => png_color(
+            image.width,
+            image.height,
+            options.transparent,
+            &image.data,
+            s.dpi,
+            None,
+        ),
+        Format::Jpeg if options.transparent => Err(EncodeError(
+            "JPEG without alpha: a transparent background is PNG only".into(),
+        )),
+        Format::Jpeg => jpeg_rgb(
+            image.width,
+            image.height,
+            &image.data,
+            s.dpi,
+            s.quality,
+            None,
+        ),
     }
     .map_err(|e| Error::new("preview.encode", e.0))?;
     // What 'draft' skipped the render has already named by the warning `render.draft`.

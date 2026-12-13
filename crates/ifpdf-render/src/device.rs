@@ -5,6 +5,8 @@
 //! S1-24).
 
 mod marked;
+
+pub use marked::{Gauge, GaugeFonts};
 mod stroke;
 
 pub(crate) mod compose;
@@ -2056,6 +2058,29 @@ impl Device<'_> {
         if let Scope::Pattern { tile: Some(at), .. } = scope {
             self.tile_leave(at.index, at.count);
         }
+    }
+}
+
+/// The device's side of the glyph gauge it shares with [`marked::Gauge`].
+impl<'d> marked::Meter<'d> for Device<'d> {
+    fn marks(&mut self) -> &mut marked::Marks<'d> {
+        &mut self.marks
+    }
+
+    fn raster_limits(&self) -> ifpdf_raster::Limits {
+        Device::raster_limits(self)
+    }
+
+    fn raster_error(&self, error: ifpdf_raster::Error) -> Error {
+        Device::raster_error(self, error)
+    }
+
+    fn account(&mut self, work: &Work) -> Result<(), Error> {
+        Device::account(self, work)
+    }
+
+    fn fail(&mut self, error: Error) {
+        self.error.get_or_insert(error);
     }
 }
 

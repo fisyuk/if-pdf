@@ -597,9 +597,13 @@ fn flattened_appearance_cut_ends_the_page_check() {
 
 /// T6 of S1-162 (D3; measure `s1162_cut`, `n_polygon`: gs `pwstop` 0): without an annotation key
 /// `pdfwrite` copies a print `Polygon` without `/AP`, and its `-dPDFSTOPONERROR` check does not
-/// refuse it for the missing appearance: exit 0, the annotation in the output; with an annotation
-/// key, which stamps it, the check refuses it as before (S1-130 D4). Catches the refusal dropped
-/// on every route or on none.
+/// refuse it for the missing appearance: exit 0, the annotation in the output. With an annotation
+/// key, which stamps it, the check answers its own appearance as the write draws it (S1-179 P2
+/// D10; measure `s1179_p2_keyed`, `n_polygon`: gs `pdfwrite -dPreserveAnnots=true
+/// -dPDFSTOPONERROR` exits 0 and writes the drawing): exit 0; one it does not draw (`/BM`, *not
+/// drawn here*) the check refuses as before (S1-130 D4), as the write does. Catches the copy
+/// refused on the plain route, a drawn own appearance refused on the keyed one, or the keyed
+/// refusal dropped.
 #[test]
 fn plain_pdfwrite_check_keeps_what_it_copies() {
     let d = dir("s1162-t6");
@@ -636,13 +640,29 @@ fn plain_pdfwrite_check_keeps_what_it_copies() {
         &polygon,
         &["-dPreserveAnnots=true", STOP],
     );
+    assert!(keyed.code == 0, "keyed: {} {}", keyed.code, keyed.err);
+    let undrawn = one(
+        "/Resources << >> /Annots [5 0 R]",
+        "0 g",
+        &[&annot(
+            "Polygon",
+            "/Vertices [50 50 150 60 100 150] /C [1 0 0] /F 4 /BM /Multiply",
+        )],
+    );
+    let refused = run_device(
+        "pdfwrite",
+        &d,
+        "n_polygon_bm",
+        &undrawn,
+        &["-dPreserveAnnots=true", STOP],
+    );
     assert!(
-        keyed.code == 1
-            && keyed.err.contains(
+        refused.code == 1
+            && refused.err.contains(
                 "annotation /Polygon has no appearance stream to flatten (ISO 32000-2 §12.5.2, Table 166)"
             ),
-        "keyed: {} {}",
-        keyed.code,
-        keyed.err
+        "undrawn: {} {}",
+        refused.code,
+        refused.err
     );
 }

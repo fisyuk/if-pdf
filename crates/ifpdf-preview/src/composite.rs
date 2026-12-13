@@ -193,11 +193,56 @@ pub(crate) fn compose_polled(
     composer.finish()
 }
 
+/// Where [`Composer`] puts the preview rows (brief S1-181 P1, step 4): whole-page buffers
+/// ([`Whole`], for [`compose`] and the preview) or a consumer that takes each finished row and
+/// keeps no whole composite.
+pub trait Out {
+    /// The buffers of preview row `i`: C, M, Y, K (4·w bytes) and, with alpha, the composite over
+    /// the painted subpixels (4·w) and the alpha (w). The composer overwrites every byte of them.
+    fn row(&mut self, i: usize) -> RowBuffers<'_>;
+
+    /// Row `i` is complete in the buffers of [`Out::row`]; rows come in order, each once.
+    fn done(&mut self, i: usize);
+}
+
+/// The buffers of one preview row ([`Out::row`]): C, M, Y, K; the ink composite; the alpha.
+pub type RowBuffers<'a> = (
+    Option<&'a mut [u8]>,
+    Option<&'a mut [u8]>,
+    Option<&'a mut [u8]>,
+);
+
+/// The whole-page composite, ink composite and alpha: rows to which no raster rows arrived stay
+/// paper.
+pub struct Whole {
+    row: usize,
+    cmyk: Vec<u8>,
+    ink: Option<Vec<u8>>,
+    opacity: Option<Vec<u8>>,
+}
+
+impl Out for Whole {
+    fn row(&mut self, i: usize) -> RowBuffers<'_> {
+        let row = self.row;
+        (
+            self.cmyk.get_mut(4 * i * row..4 * (i + 1) * row),
+            self.ink
+                .as_mut()
+                .and_then(|c| c.get_mut(4 * i * row..4 * (i + 1) * row)),
+            self.opacity
+                .as_mut()
+                .and_then(|a| a.get_mut(i * row..(i + 1) * row)),
+        )
+    }
+
+    fn done(&mut self, _i: usize) {}
+}
+
 /// Streaming composite (brief S1-36, step 12): the rows of the k × dpi raster arrive by render
 /// passes ([`Composer::feed`]), a preview row is combined as soon as all its raster rows have
 /// arrived — the same bytes as [`compose`] over the whole page. Only the tail of a pass is kept —
-/// the rows the next preview row needs.
-pub struct Composer {
+/// the rows the next preview row needs. The rows go to `O` ([`Out`]).
+pub struct Composer<O: Out = Whole> {
     k: usize,
     w: u32,
     /// The height of the k × dpi raster of the whole page.
@@ -205,9 +250,9 @@ pub struct Composer {
     d: i64,
     out_h: u32,
     row: usize,
-    cmyk: Vec<u8>,
-    ink: Option<Vec<u8>>,
-    opacity: Option<Vec<u8>>,
+    /// The alpha and the composite over the painted subpixels are computed.
+    alpha: bool,
+    out: O,
     warnings: Vec<Warning>,
     /// The next preview row.
     next: usize,
@@ -222,6 +267,41 @@ impl Composer {
     /// The page composer: `head` — the plates (names, equivalents; the samples are not needed), `h`
     /// — the height of the k × dpi raster of the whole page.
     pub fn new(head: &Plates, h: u32, k: u8, out_w: u32, out_h: u32, alpha: bool) -> Composer {
+        let row = out_w as usize;
+        let whole = Whole {
+            row,
+            cmyk: vec![0u8; 4 * row * out_h as usize],
+            ink: alpha.then(|| vec![0u8; 4 * row * out_h as usize]),
+            opacity: alpha.then(|| vec![0u8; row * out_h as usize]),
+        };
+        Composer::with_out(head, h, k, out_w, out_h, alpha, whole)
+    }
+
+    /// The result: preview rows to which no raster rows arrived are paper.
+    pub fn finish(self) -> Composed {
+        Composed {
+            width: self.row as u32,
+            height: self.out_h,
+            cmyk: self.out.cmyk,
+            ink: self.out.ink,
+            alpha: self.out.opacity,
+            warnings: self.warnings,
+        }
+    }
+}
+
+impl<O: Out> Composer<O> {
+    /// The page composer handing its rows to `out` (brief S1-181 P1, step 4); the arguments are
+    /// those of [`Composer::new`].
+    pub fn with_out(
+        head: &Plates,
+        h: u32,
+        k: u8,
+        out_w: u32,
+        out_h: u32,
+        alpha: bool,
+        out: O,
+    ) -> Composer<O> {
         let k8 = k.max(1);
         let row = out_w as usize;
         let warnings = head
@@ -245,9 +325,8 @@ impl Composer {
             d: shift(h, k8, out_h),
             out_h,
             row,
-            cmyk: vec![0u8; 4 * row * out_h as usize],
-            ink: alpha.then(|| vec![0u8; 4 * row * out_h as usize]),
-            opacity: alpha.then(|| vec![0u8; row * out_h as usize]),
+            alpha,
+            out,
             warnings,
             next: if row == 0 { out_h as usize } else { 0 },
             held: None,
@@ -256,7 +335,7 @@ impl Composer {
     }
 
     /// The composer polling `cancel` (brief S1-174, D4 item 4).
-    pub(crate) fn with_cancel(mut self, cancel: ifpdf_host::Cancel) -> Composer {
+    pub(crate) fn with_cancel(mut self, cancel: ifpdf_host::Cancel) -> Composer<O> {
         self.cancel = cancel;
         self
     }
@@ -313,7 +392,7 @@ impl Composer {
 
     /// Preview rows from `self.next` whose raster rows are in `plates` with the first row `origin`
     /// (or outside the raster).
-    fn rows(&mut self, plates: &Plates, origin: usize) {
+    pub(crate) fn rows(&mut self, plates: &Plates, origin: usize) {
         let (k, w, h, d, row) = (self.k, self.w, self.h, self.d, self.row);
         let end = origin + plates.height as usize;
         let inked: Vec<(&Samples, Equivalent)> = plates
@@ -327,7 +406,7 @@ impl Composer {
             .map(|p| &p.samples)
             .chain(plates.shared.as_ref())
             .collect();
-        let alpha = self.opacity.is_some();
+        let alpha = self.alpha;
         let mut sums = vec![0u32; row];
         let mut counts = vec![0u32; row];
         let mut lines: Vec<Vec<u8>> = vec![vec![0u8; row]; inked.len()];
@@ -343,11 +422,8 @@ impl Composer {
             if last >= 0 && last < i64::from(h) && last >= end as i64 {
                 break;
             }
-            if let Some(alpha_row) = self
-                .opacity
-                .as_mut()
-                .and_then(|a| a.get_mut(i * row..(i + 1) * row))
-            {
+            let (cmyk_row, ink_row, alpha_row) = self.out.row(i);
+            if let Some(alpha_row) = alpha_row {
                 coverage_row(
                     &all,
                     w,
@@ -370,30 +446,29 @@ impl Composer {
                     }
                 }
             }
-            if let Some(out) = self.cmyk.get_mut(4 * i * row..4 * (i + 1) * row) {
+            if let Some(out) = cmyk_row {
                 composite_row8(&with_equivalents(&lines, &inked), out);
             }
-            if let Some(ink_row) = self
-                .ink
-                .as_mut()
-                .and_then(|c| c.get_mut(4 * i * row..4 * (i + 1) * row))
-            {
+            if let Some(ink_row) = ink_row {
                 composite_row8(&with_equivalents(&ink_lines, &inked), ink_row);
             }
+            self.out.done(i);
             self.next += 1;
         }
     }
 
-    /// The result: preview rows to which no raster rows arrived are paper.
-    pub fn finish(self) -> Composed {
-        Composed {
-            width: self.row as u32,
-            height: self.out_h,
-            cmyk: self.cmyk,
-            ink: self.ink,
-            alpha: self.opacity,
-            warnings: self.warnings,
+    /// The rows to which no raster rows arrived go to the consumer as paper (polling the cancel
+    /// flag per row, as [`Composer::feed`] does); the consumer and the [`NO_EQUIVALENT`] warnings.
+    pub fn into_out(mut self) -> (O, Vec<Warning>) {
+        while self.next < self.out_h as usize && !self.cancel.is_cancelled() {
+            let (cmyk, ink, alpha) = self.out.row(self.next);
+            for buffer in [cmyk, ink, alpha].into_iter().flatten() {
+                buffer.fill(0);
+            }
+            self.out.done(self.next);
+            self.next += 1;
         }
+        (self.out, self.warnings)
     }
 }
 

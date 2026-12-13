@@ -11,7 +11,7 @@ use ifpdf_render::{
     render, render_rows,
 };
 
-use crate::composite::{Composed, Composer, compose_polled};
+use crate::composite::{Composed, Composer, Out, RowBuffers, compose_polled};
 use crate::device::Averager;
 use crate::image::{Image, Samples};
 use crate::onebit::ScreenPage;
@@ -181,8 +181,89 @@ pub fn preview_max_k(
     )
 }
 
+/// The print-proof image the command line writes (brief S1-181 P1, step 4), without a whole-page
+/// composite: `Samples::Rgb` is [`Preview::rgb`], `Samples::Rgba` is [`Preview::image`] of a
+/// transparent preview, `Samples::Gray` is [`crate::gray_from_composite`] of [`Preview::cmyk`],
+/// byte for byte, with the same k, warnings and skips as [`preview_max_k`] with the same
+/// arguments. `samples` agrees with `o.transparent` (`Rgba` with it, `Rgb` and `Gray` without),
+/// otherwise `render.options`.
+///
+/// Each finished preview row goes into the image at once, so no whole composite, ink composite or
+/// sRGB is held: only the image (w·h·channels) and buffers of a few rows. The reserve of the
+/// preview's loop over k is still [`own_memory`], as for [`preview_max_k`], so the render takes the
+/// same passes and k.
+///
+/// # Examples
+///
+/// ```no_run
+/// use ifpdf_model::{Bytes, Document, Limits};
+/// use ifpdf_preview::{PreviewOptions, Samples, proof_image_max_k};
+///
+/// let bytes = std::fs::read("input.pdf")?;
+/// let doc = Document::open(Bytes::from(bytes), &Limits::default())?;
+/// let page = doc.page(1).ok_or("no page 1")??;
+/// let proof = proof_image_max_k(&doc, &page, &PreviewOptions::default(), 4, Samples::Rgb)?;
+/// let png = proof.image.png(72, None)?;
+/// println!("{} bytes, k = {}", png.len(), proof.k);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+pub fn proof_image_max_k(
+    doc: &Document,
+    page: &Page<'_>,
+    o: &PreviewOptions,
+    max_k: u8,
+    samples: Samples,
+) -> Result<DevicePage, Error> {
+    if (samples == Samples::Rgba) != o.transparent {
+        return Err(Error::Options(format!(
+            "proof image: samples {samples:?} with a transparent background {}",
+            o.transparent
+        )));
+    }
+    let mut base = o.render.clone();
+    base.bits = Bits::Eight;
+    base.smooth_mask = false;
+    let (rendered, (image, composed), k, stops) = by_k(
+        doc,
+        page,
+        &base,
+        max_k,
+        |w, h| own_memory(w, h, o.transparent),
+        |options, k, kh, w, h| {
+            streamed_image(
+                doc,
+                page,
+                options,
+                (k, kh, w, h),
+                samples,
+                &o.render.profiles,
+            )
+        },
+    )?;
+    Error::cancel_wins(&o.render.cancel, {
+        let Rendered {
+            mut warnings,
+            repairs,
+            skipped,
+            ..
+        } = rendered;
+        warnings.extend(repairs);
+        warnings.extend(composed);
+        if let Some(warning) = no_aa(k, max_k, &stops) {
+            warnings.push(warning);
+        }
+        Ok(DevicePage {
+            image,
+            k,
+            warnings,
+            skipped,
+        })
+    })
+}
+
 /// The RGB or gray device page at `render.dpi` (brief S1-71 P2b, item 1): the image in the device
-/// space, k, the warnings and skips of the render.
+/// space, k, the warnings and skips of the render; also the print-proof image
+/// ([`proof_image_max_k`]).
 #[derive(Clone, Debug)]
 pub struct DevicePage {
     /// `Samples::Rgb`, `Rgba` (transparent background) or `Gray`.
@@ -599,6 +680,186 @@ fn streamed(
         None => compose_polled(&rendered.plates, k, w, h, alpha, &options.cancel),
     };
     Ok((rendered, composed))
+}
+
+/// The image rows of [`proof_image_max_k`] (brief S1-181 P1, step 4): each finished preview row
+/// is converted at once, by the link and in the pieces of the whole-page path ([`finish`], the
+/// command line's `pixels`): RGB and RGBA by rows of w pixels, gray by pieces of
+/// [`crate::srgb::CHUNK`] pixels of the whole image. Held: the image and one row of the composite,
+/// ink composite, alpha and RGB, and for gray the composite not yet converted, 4·(w + 4096) bytes
+/// allocated once.
+struct ImageRows {
+    w: usize,
+    samples: Samples,
+    /// The link (sRGB, or gray for `Samples::Gray`); its error, or the first conversion error, is
+    /// returned once the render ends.
+    link: Result<Link, Error>,
+    cmyk: Vec<u8>,
+    ink: Vec<u8>,
+    alpha: Vec<u8>,
+    rgb: Vec<u8>,
+    /// Gray: the composite not yet converted (less than one piece between rows, one row more within
+    /// [`ImageRows::convert`]; its capacity is set once, so it never grows) and the pixels converted.
+    pending: Vec<u8>,
+    converted: usize,
+    image: Vec<u8>,
+}
+
+impl ImageRows {
+    fn new(w: u32, h: u32, samples: Samples, profiles: &ifpdf_render::Profiles) -> ImageRows {
+        let w = w as usize;
+        let alpha = samples == Samples::Rgba;
+        let (link, rgb) = match samples {
+            Samples::Gray => (Link::gray(profiles), 0),
+            Samples::Rgb => (Link::new(profiles), 0),
+            Samples::Rgba => (Link::new(profiles), 3 * w),
+        };
+        ImageRows {
+            w,
+            samples,
+            link,
+            cmyk: vec![0u8; 4 * w],
+            ink: vec![0u8; if alpha { 4 * w } else { 0 }],
+            alpha: vec![0u8; if alpha { w } else { 0 }],
+            rgb: vec![0u8; rgb],
+            pending: Vec::with_capacity(if samples == Samples::Gray {
+                4 * (w + crate::srgb::CHUNK)
+            } else {
+                0
+            }),
+            converted: 0,
+            image: vec![0u8; w * h as usize * samples.channels()],
+        }
+    }
+
+    fn convert(&mut self, i: usize) -> Result<(), Error> {
+        let link = self.link.as_ref().map_err(Clone::clone)?;
+        let w = self.w;
+        let row = w.max(1);
+        match self.samples {
+            Samples::Rgb => {
+                let dst = self
+                    .image
+                    .get_mut(3 * i * w..3 * (i + 1) * w)
+                    .unwrap_or_default();
+                link.apply(&self.cmyk, dst, row)
+            }
+            Samples::Rgba => {
+                link.apply(&self.ink, &mut self.rgb, row)?;
+                let dst = self
+                    .image
+                    .get_mut(4 * i * w..4 * (i + 1) * w)
+                    .unwrap_or_default();
+                for ((px, rgb), &a) in dst
+                    .as_chunks_mut::<4>()
+                    .0
+                    .iter_mut()
+                    .zip(self.rgb.as_chunks::<3>().0)
+                    .zip(&self.alpha)
+                {
+                    *px = [rgb[0], rgb[1], rgb[2], a];
+                }
+                Ok(())
+            }
+            Samples::Gray => {
+                self.pending.extend_from_slice(&self.cmyk);
+                let piece = crate::srgb::CHUNK;
+                let whole = self.pending.len() / (4 * piece) * piece;
+                let dst = self
+                    .image
+                    .get_mut(self.converted..self.converted + whole)
+                    .unwrap_or_default();
+                link.apply(
+                    self.pending.get(..4 * whole).unwrap_or_default(),
+                    dst,
+                    piece,
+                )?;
+                self.pending.drain(..4 * whole);
+                self.converted += whole;
+                Ok(())
+            }
+        }
+    }
+
+    /// The image once the last row is in: the rest of the gray pieces, or the first error.
+    fn finish(mut self) -> Result<Vec<u8>, Error> {
+        let link = self.link.as_ref().map_err(Clone::clone)?;
+        if !self.pending.is_empty() {
+            let pixels = self.pending.len() / 4;
+            let dst = self
+                .image
+                .get_mut(self.converted..self.converted + pixels)
+                .unwrap_or_default();
+            link.apply(&self.pending, dst, crate::srgb::CHUNK)?;
+            self.pending.clear();
+        }
+        Ok(self.image)
+    }
+}
+
+impl Out for ImageRows {
+    fn row(&mut self, _i: usize) -> RowBuffers<'_> {
+        let alpha = self.samples == Samples::Rgba;
+        (
+            Some(&mut self.cmyk),
+            alpha.then_some(&mut self.ink[..]),
+            alpha.then_some(&mut self.alpha[..]),
+        )
+    }
+
+    fn done(&mut self, i: usize) {
+        if self.link.is_ok()
+            && let Err(error) = self.convert(i)
+        {
+            self.link = Err(error);
+        }
+    }
+}
+
+/// The render at k × dpi as a stream into the proof image (brief S1-181 P1, step 4): as
+/// [`streamed`], the rows of the passes go through the [`Composer`] straight into [`ImageRows`];
+/// the image and the [`crate::NO_EQUIVALENT`] warnings.
+fn streamed_image(
+    doc: &Document,
+    page: &Page<'_>,
+    options: &Options,
+    (k, kh, w, h): (u8, u32, u32, u32),
+    samples: Samples,
+    profiles: &ifpdf_render::Profiles,
+) -> Result<(Rendered, (Image, Vec<Warning>)), Error> {
+    let alpha = samples == Samples::Rgba;
+    let mut composer: Option<Composer<ImageRows>> = None;
+    let mut sink = |y0: u32, rows: Plates| {
+        composer
+            .get_or_insert_with(|| {
+                let out = ImageRows::new(w, h, samples, profiles);
+                Composer::with_out(&rows, kh, k, w, h, alpha, out)
+                    .with_cancel(options.cancel.clone())
+            })
+            .feed(y0, rows);
+        Ok(())
+    };
+    let rendered = render_rows(doc, page, options, &mut sink)?;
+    let composer = match composer {
+        Some(composer) => composer,
+        None => {
+            let plates = &rendered.plates;
+            let out = ImageRows::new(w, h, samples, profiles);
+            let mut composer = Composer::with_out(plates, plates.height, k, w, h, alpha, out)
+                .with_cancel(options.cancel.clone());
+            composer.rows(plates, 0);
+            composer
+        }
+    };
+    let (out, warnings) = composer.into_out();
+    let data = out.finish()?;
+    let image = Image {
+        width: w,
+        height: h,
+        samples,
+        data,
+    };
+    Ok((rendered, (image, warnings)))
 }
 
 /// The rows of the preview's sRGB conversion between two cancel polls (brief S1-174, D4 item 4).

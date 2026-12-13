@@ -74,27 +74,207 @@ fn one(subtype: &str, extra: &str, page_extra: &str, version: &str) -> Input {
     d.build("")
 }
 
-/// T5 of brief S1-171 P1 (D1, D6): flattening a print `Square /C [1 0 0]` without `/AP` for
-/// print refuses `annots.own_view` and leaves the document unchanged: its census keeps the view
-/// before S1-171, where the render now draws that own appearance. Catches the census drawing the
-/// builder's appearances, which drops the annotation silently as nothing drawn.
+/// The page 3 dictionary of a flattened document.
+fn page_dict(doc: &Document) -> ifpdf_model::Dict {
+    match doc.get(ObjId::new(3, 0)).unwrap().unwrap().body.clone() {
+        Body::Object(Object::Dict(dict)) => dict,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The forms of the page's `/XObject` and their decoded contents.
+fn page_forms(doc: &Document) -> Vec<(ifpdf_model::Dict, String)> {
+    let page = page_dict(doc);
+    let Some(Object::Dict(resources)) = page.get(b"Resources") else {
+        return Vec::new();
+    };
+    let Some(Object::Dict(xobjects)) = resources.get(b"XObject") else {
+        return Vec::new();
+    };
+    xobjects
+        .iter()
+        .map(|(_, value)| {
+            let Object::Ref(id) = value else {
+                panic!("{value:?}");
+            };
+            let parsed = doc.get(*id).expect("reads").expect("the form");
+            let Body::Stream(stream) = &parsed.body else {
+                panic!("not a stream");
+            };
+            let mut text = Vec::new();
+            let mut work = ifpdf_model::filter::Work::new(1 << 24);
+            doc.decode(stream, 1 << 20, &mut work, |chunk| {
+                text.extend_from_slice(chunk)
+            })
+            .expect("decoded");
+            (
+                stream.dict.clone(),
+                String::from_utf8_lossy(&text).into_owned(),
+            )
+        })
+        .collect()
+}
+
+/// The page has no annotation left in `/Annots`.
+fn no_annots(doc: &Document) -> bool {
+    match page_dict(doc).get(b"Annots") {
+        None => true,
+        Some(Object::Array(items)) => items.is_empty(),
+        Some(_) => false,
+    }
+}
+
+/// T6 of brief S1-179 P2 (D10; S1-171 T5 `own_appearance_is_not_flattened` flips): flattened, a
+/// print `Square` without `/AP` with `/IC` and `/CA` writes one new Form XObject whose `ExtGState`
+/// carries the annotation's `/CA` for stroke and fill, and leaves `/Annots`. Catches the writer's
+/// resources.
 #[test]
-fn own_appearance_is_not_flattened() {
+fn own_square_is_flattened_with_its_opacity() {
     let mut d = Doc::new();
-    let square = d.annot(
-        String::from("<< /Type /Annot /Subtype /Square /Rect [40 50 60 70] /F 4 /C [1 0 0] >>"),
+    d.annot(
+        String::from(
+            "<< /Type /Annot /Subtype /Square /Rect [40 50 60 70] /F 4 /C [1 0 0] /IC [0 0 1] \
+             /CA 0.5 >>",
+        ),
         "Square",
         None,
         true,
     );
     let input = d.build("");
+    let (doc, result) = run(&input.bytes, &gs(Purpose::Print));
+    result.expect("flattened");
+    assert!(no_annots(&doc), "{:?}", page_dict(&doc));
+    let forms = page_forms(&doc);
+    assert_eq!(forms.len(), 1, "{forms:?}");
+    let (dict, _) = &forms[0];
+    let Some(Object::Dict(resources)) = dict.get(b"Resources") else {
+        panic!("{dict:?}");
+    };
+    let Some(Object::Dict(states)) = resources.get(b"ExtGState") else {
+        panic!("{resources:?}");
+    };
+    let alpha = |state: &ifpdf_model::Dict, key: &[u8]| match state.get(key) {
+        Some(Object::Real(value)) => value.value(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(states.len(), 1, "{states:?}");
+    for (_, state) in states.iter() {
+        let Object::Dict(state) = state else {
+            panic!("{state:?}");
+        };
+        assert_eq!(alpha(state, b"CA"), 0.5, "{state:?}");
+        assert_eq!(alpha(state, b"ca"), 0.5, "{state:?}");
+    }
+}
+
+/// T6 of brief S1-179 P2 (D10): a `FreeText` with a `/CL` of 5 numbers (`ft_cl5`, measure
+/// `s1179_p2`) writes what it draws before the stop, its background and border, and not its text,
+/// with the D6 note at the annotation; a `Stamp` of a `/Name` gs has no drawing for (`st_unk`)
+/// writes nothing, with its note. Catches the `Halted` and `Noted` answers.
+#[test]
+fn own_halted_and_noted_keep_their_notes() {
+    let fonts = " /DR << /Font << /Helv << /Type /Font /Subtype /Type1 /BaseFont /Helvetica \
+                 /Encoding /WinAnsiEncoding >> >> >>";
+    let mut d = Doc::new();
+    let free = d.annot(
+        format!(
+            "<< /Type /Annot /Subtype /FreeText /Contents (Hy) /Border [0 0 2] \
+             /Rect [40 40 160 160] /F 4 {fonts} /DA (/Helv 12 Tf 0 0 1 rg) /C [1 1 0] \
+             /CL [50 50 100 100 120] >>"
+        ),
+        "FreeText",
+        None,
+        true,
+    );
+    let input = d.build("");
+    let (doc, result) = run(&input.bytes, &gs(Purpose::Print));
+    let report = result.expect("flattened");
+    assert!(no_annots(&doc), "{:?}", page_dict(&doc));
+    let forms = page_forms(&doc);
+    assert_eq!(forms.len(), 1, "{forms:?}");
+    assert!(
+        !forms[0].1.contains("BT"),
+        "the text is after the stop: {forms:?}"
+    );
+    let note = |report: &Report, id: u32, text: &str| {
+        assert!(
+            report
+                .warnings
+                .iter()
+                .any(|warning| warning.code == "pdf.gs_repair"
+                    && warning.object == Some(ObjId::new(id, 0))
+                    && warning.text == text),
+            "{:?}",
+            report.warnings
+        );
+    };
+    note(&report, free, ifpdf_model::ANNOT_OWN_STOP[1]);
+
+    let mut d = Doc::new();
+    let stamp = d.annot(
+        String::from("<< /Type /Annot /Subtype /Stamp /Name /Foo /Rect [5 75 195 125] /F 4 >>"),
+        "Stamp",
+        None,
+        true,
+    );
+    let input = d.build("");
+    let (doc, result) = run(&input.bytes, &gs(Purpose::Print));
+    let report = result.expect("flattened");
+    assert!(no_annots(&doc), "{:?}", page_dict(&doc));
+    assert!(page_forms(&doc).is_empty(), "nothing written");
+    note(&report, stamp, ifpdf_model::ANNOT_OWN_STAMP_UNKNOWN);
+}
+
+/// T6 of brief S1-179 P2 (D10): without a glyph gauge (`annots::apply`), a `FreeText` whose own
+/// appearance has text refuses `annots.own_view` and leaves the document unchanged. Catches the
+/// gauge fallback: text laid out with h 0.
+#[test]
+fn own_text_without_gauge_is_refused() {
+    let mut d = Doc::new();
+    let free = d.annot(
+        String::from(
+            "<< /Type /Annot /Subtype /FreeText /Contents (Hy) /Rect [40 40 160 160] /F 4 \
+             /DR << /Font << /Helv << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> \
+             /DA (/Helv 12 Tf 0 0 1 rg) >>",
+        ),
+        "FreeText",
+        None,
+        true,
+    );
+    let input = d.build("");
     refused(
-        "Square /C without /AP",
+        "FreeText with text, no gauge",
         &input.bytes,
         &gs(Purpose::Print),
         "annots.own_view",
-        &[square],
+        &[free],
     );
+}
+
+/// T6 of brief S1-179 P2 (D10; diff review P2, DR1): two direct `Square`s without `/AP` in one
+/// page's `/Annots` share the census key (their holder), so flattening refuses each with
+/// `annots.own_view` and leaves the document unchanged. Catches one drawing written for both.
+#[test]
+fn two_direct_own_appearances_are_refused() {
+    let mut d = Doc::new();
+    d.page_extra = String::from(
+        "/Annots [<< /Type /Annot /Subtype /Square /Rect [40 50 60 70] /F 4 /C [1 0 0] >> \
+         << /Type /Annot /Subtype /Square /Rect [100 100 150 150] /F 4 /C [0 0 1] >>]",
+    );
+    let input = d.build("");
+    let message = refused(
+        "two direct Squares",
+        &input.bytes,
+        &gs(Purpose::Print),
+        "annots.own_view",
+        &[],
+    );
+    for element in 1..=2 {
+        assert!(
+            message.contains(&format!("direct dictionary (element {element} of /Annots)")),
+            "element {element} is not in the list: {message}"
+        );
+    }
 }
 
 /// 'Refusals' of P2: an error, `Store::changed` is empty. The `flags` row: a `Link` without an

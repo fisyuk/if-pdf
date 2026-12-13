@@ -1,0 +1,117 @@
+# Checks of a pull request to the public repository (CONTRIBUTING.md): the sign-off of every
+# commit, then the build and the tests on GitHub-hosted runners. Every job runs only in
+# fisyuk/if-pdf; workflow_dispatch runs it by hand on a branch, with no pull request.
+name: pr
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  dco:
+    if: github.repository == 'fisyuk/if-pdf'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Nothing to check without a pull request
+        if: github.event_name != 'pull_request'
+        run: echo "no pull request, no commits to check"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Signed-off-by with the author's email in every commit
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git fetch -q --no-tags origin "+refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF"
+          # The commits of the pull request: reachable from its head, not from its base.
+          commits=$(git rev-list --no-merges --reverse "$HEAD_SHA" --not "$BASE_SHA" "refs/remotes/origin/$BASE_REF")
+          n=0
+          bad=
+          for c in $commits; do
+            n=$((n + 1))
+            author=$(git show -s --format=%ae "$c")
+            if ! git show -s --format=%B "$c" | AUTHOR=$author awk '
+                { sub(/[ \t\r]+$/, "") }
+                index($0, "Signed-off-by: ") == 1 {
+                  tail = " <" ENVIRON["AUTHOR"] ">"
+                  if (length($0) > 15 + length(tail) && substr($0, length($0) - length(tail) + 1) == tail) ok = 1
+                }
+                END { exit !ok }'; then
+              bad="$bad  $(git show -s --format='%h %ae %s' "$c")"$'\n'
+            fi
+          done
+          echo "commits checked: $n"
+          if [ -n "$bad" ]; then
+            echo "Commits without a line 'Signed-off-by: <name> <author email>':"
+            printf '%s' "$bad"
+            echo "Fix: git commit --amend -s (the last commit) or git rebase --signoff <base> (several), then push the branch again."
+            exit 1
+          fi
+
+  test:
+    if: github.repository == 'fisyuk/if-pdf'
+    strategy:
+      fail-fast: false
+      matrix:
+        # The systems of the development CI. Not macOS: there the comparison tests need
+        # Ghostscript and poppler, which this workflow does not install.
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    env:
+      # The toolchain of the development CI.
+      RUST_VERSION: 1.100.1
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_TERM_COLOR: never
+    steps:
+      - name: Git without end-of-line conversion, with long paths
+        if: runner.os == 'Windows'
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.longpaths true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust toolchain
+        id: toolchain
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --component rustfmt,clippy --no-self-update
+          rustup default "$RUST_VERSION"
+          rustc --version
+      # Each check runs even when an earlier one failed, as in the development CI.
+      - name: fmt
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        run: cargo fmt --all --check
+      - name: clippy
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: test
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        run: cargo test --workspace --no-fail-fast
+      - name: golden
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' && hashFiles('crates/ifpdf-cos/tests/golden.rs') != '' }}
+        run: cargo test -p ifpdf-cos --test golden
+      - name: golden-draw
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' && hashFiles('crates/ifpdf-draw/tests/golden.rs') != '' }}
+        run: cargo test -p ifpdf-draw --test golden
+      - name: heavy
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        run: cargo test --release -p ifpdf-separate --test files -- --include-ignored

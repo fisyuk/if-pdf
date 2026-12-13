@@ -339,6 +339,51 @@ fn own_appearance_text_and_groups_are_drawn_as_the_twin() {
             ),
             &[][..],
         ),
+        // Brief S1-179 P2, T5 (measures `s1179_p2`, `wd_ml`; `s1179_p2b`, `ft_da_tc_wrap`,
+        // `wd_da_ts_t`): a multi-line widget in the `FreeText` layout of `/Rect` minus 2; `2 Tc`
+        // in the advance of the break (13 + 7 of 20 "a" at 6.672 + 2 in 116); `5 Ts` kept, the
+        // baseline at the h of "Hy" without the rise (96.28).
+        (
+            "wd_ml",
+            format!(
+                "/Subtype /Widget /FT /Tx /T (f) /V (Hy field) /DA (/Helv 12 Tf 0 0 1 rg) \
+                 /Ff 4096 {dr} /Rect [40 40 160 160]"
+            ),
+            String::new(),
+            format!(
+                "0 0 1 rg BT /Helv 12 Tf 42 147.2 Td <{}> Tj ET",
+                hex(b"Hy field")
+            ),
+            &[][..],
+        ),
+        (
+            "ft_da_tc_wrap",
+            format!(
+                "/Subtype /FreeText /DA (/Helv 12 Tf 0 0 1 rg 2 Tc) /Contents ({}) \
+                 /Border [0 0 0] {dr} /Rect [40 40 160 160]",
+                "a".repeat(20)
+            ),
+            String::new(),
+            format!(
+                "2 Tc 0 0 1 rg BT /Helv 12 Tf 42 147.2 Td <{}> Tj 0 -10.8 Td <{}> Tj ET",
+                hex(&[b'a'; 13]),
+                hex(&[b'a'; 7])
+            ),
+            &[][..],
+        ),
+        (
+            "wd_da_ts",
+            format!(
+                "/Subtype /Widget /FT /Tx /T (f) /V (Hy field) /DA (/Helv 12 Tf 0 0 1 rg 5 Ts) \
+                 {dr} /Rect [40 40 160 160]"
+            ),
+            String::new(),
+            format!(
+                "5 Ts 0 0 1 rg BT /Helv 12 Tf 42 96.28 Td <{}> Tj ET",
+                hex(b"Hy field")
+            ),
+            &[][..],
+        ),
         (
             "hl_two",
             "/Subtype /Highlight /QuadPoints [50 120 150 120 50 80 150 80 80 140 180 140 80 100 \

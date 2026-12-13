@@ -56,7 +56,7 @@ pub use image::{FileProfile, Image, Samples, TiffCompression, png_keyword};
 pub use onebit::{Halftone, OneBitCompression, OneBitImage, Screen, ScreenInk, ScreenPage};
 pub use plates::{
     DevicePage, NO_AA, Preview, PreviewOptions, device_max_k, device_memory, own_memory, preview,
-    preview_max_k, screen_page,
+    preview_max_k, proof_image_max_k, screen_page,
 };
 pub use srgb::{gray_from_composite, narrow, srgb_from_composite};
 

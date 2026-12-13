@@ -169,6 +169,12 @@ pub fn own_text_content(
             let y = y0 + (y1 - y0 - h) / 2.0 + (h + 6.0) / 10.0;
             out.push_str(&format!("{} {} Td {} Tj ", n(x), n(y), hex(&text.bytes)));
         }
+        OwnLayout::Right { field } => {
+            let [_, y0, x1, y1] = *field;
+            let x = x1 - 2.0 - width(&text.bytes);
+            let y = y0 + (y1 - y0 - h) / 2.0 + (h + 6.0) / 10.0;
+            out.push_str(&format!("{} {} Td {} Tj ", n(x), n(y), hex(&text.bytes)));
+        }
         OwnLayout::Title { x0, width: full, y } => {
             let x = x0 + (full - width(&text.bytes)) / 2.0;
             out.push_str(&format!("{} {} Td {} Tj ", n(x), n(*y), hex(&text.bytes)));

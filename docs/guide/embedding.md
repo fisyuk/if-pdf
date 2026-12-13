@@ -54,6 +54,7 @@ and a report of its own; the rustdoc of the crate gives them.
 | Plates | `ifpdf-separate` | `Separate::run`, with `ifpdf_host::Resources` (threads, memory, the cancel flag `ifpdf_host::Cancel`) and an output sink (`ifpdf_host::MemorySink`) |
 | Plates | `ifpdf-render` | `Options::new`, `geometry` (page geometry by render options), `device_link` |
 | Preview | `ifpdf-preview` | `preview_max_k`, `device_max_k`, `screen_page`, `gray_from_composite` |
+| Print-proof image | `ifpdf-preview` | `proof_image_max_k`: the RGB, RGBA or gray image of `preview_max_k` (`Preview::rgb`, `Preview::image`, `gray_from_composite`), filled row by row without a whole composite; the command line's proof devices and `preview_file` use it |
 | Repeated renders | `ifpdf-render` | `KeptDocument::new`, then `Options::kept` |
 | Colour profiles | `ifpdf-color` | `Profiles::builtin`, `Profiles::new`, `proof_chains` |
 | Conversion | `ifpdf-transform` | `run` with a `Plan`: colour, black, inks, transparency flattening, annotations |

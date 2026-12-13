@@ -80,6 +80,7 @@ use ifpdf_model::{BoxKind, Document, Name, Page, Read, Warning};
 
 pub use census::{Missing, missing, missing_of};
 pub use composes::Composes;
+pub use device::{Gauge, GaugeFonts};
 pub use geometry::{Geometry, GsMedia, Media, geometry};
 /// The S1-50 rule kinds and their set: the type of the field [`Options::color_gs`] and of the
 /// count [`Spent::color_gs_differs`]. Tests and stands of crates that do not have `ifpdf-color`

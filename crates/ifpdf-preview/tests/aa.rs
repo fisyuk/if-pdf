@@ -1316,48 +1316,6 @@ fn big(w: u32, h: u32, spots: usize) -> Vec<u8> {
     page(&format!("0 0 {w} {h}"), &content, &resources)
 }
 
-/// A8: A3 at 600 dpi, 60 spot inks, antialiasing — `render.limit` before allocation: it does not
-/// pass even at k = 1: 64 planes × 69.6 Mpx = 4.46 GB and the preview memory 7 × 69.6 Mpx = 0.49 GB
-/// at the limit of 4 GiB.
-#[test]
-#[ignore]
-fn a8_a3_600_spots60() {
-    let started = std::time::Instant::now();
-    let r = run(&big(842, 1191, 60), &aa_options(600));
-    match r {
-        Err(Error::Limit {
-            what: "memory",
-            need,
-            limit,
-        }) => {
-            assert!(need > limit);
-            eprintln!(
-                "A3 600 dpi, 60 spot inks: Limit memory {need} > {limit}, {} ms",
-                started.elapsed().as_millis()
-            );
-        }
-        other => panic!("expected Limit memory, got {:?}", other.map(|p| p.k)),
-    }
-}
-
-/// A8: A4 at 300 dpi, 20 spot inks, antialiasing; `Error::Limit` in the middle of a run at k = 4
-/// (the sample limit is less than a page fill at 1,200 dpi) — a repeat with k = 2.
-#[test]
-#[ignore]
-fn a8_a4_300_spots20_limit_in_run() {
-    let mut o = aa_options(300);
-    // A page fill: 139 Mpx at k = 4, 34.8 Mpx at k = 2.
-    o.render.limits.pixels = 50_000_000;
-    let started = std::time::Instant::now();
-    let p = run(&big(595, 842, 20), &o).unwrap();
-    assert_eq!(p.k, 2);
-    eprintln!(
-        "A4 300 dpi, 20 spot inks: k = {}, {} ms",
-        p.k,
-        started.elapsed().as_millis()
-    );
-}
-
 /// A8: A4 at 300 dpi, antialiasing, memory limit 1 GiB — k = 4.
 #[test]
 #[ignore]

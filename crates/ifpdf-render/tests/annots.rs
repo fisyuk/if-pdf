@@ -674,7 +674,7 @@ fn z3_rows() -> Vec<Case> {
     let da = "/DA (/Helv 12 Tf 0 g)";
     // Without `/AP`: a white 200 × 100 page, the annotation is object 7, the font — 6, the parent —
     // 8.
-    let page = |annot: &str, acroform: &str, parent: Option<&str>| {
+    let page_at = |rect: &str, annot: &str, acroform: &str, parent: Option<&str>| {
         let fields = if parent.is_some() { "8 0 R" } else { "7 0 R" };
         let catalog = if acroform.is_empty() && parent.is_none() {
             String::new()
@@ -691,13 +691,15 @@ fn z3_rows() -> Vec<Case> {
                     .to_string(),
             ),
             (6, HELV.to_string()),
-            (7, format!("<< /Type /Annot /F 4 {R} {annot} >>")),
+            (7, format!("<< /Type /Annot /F 4 {rect} {annot} >>")),
         ];
         if let Some(parent) = parent {
             objects.push((8, parent.to_string()));
         }
         model::build("1.7", &objects, "", &[])
     };
+    let page =
+        |annot: &str, acroform: &str, parent: Option<&str>| page_at(R, annot, acroform, parent);
     let plain = |annot: &str| page(annot, "", None);
     let w = "/Subtype /Widget /T (a)";
     let wp = "/Subtype /Widget /Parent 8 0 R";
@@ -778,6 +780,24 @@ fn z3_rows() -> Vec<Case> {
             "З3-w_tx_mk_bg",
             page(&format!("{w} /FT /Tx {da} /MK << /BG [0 0 1] >>"), dr, None),
         ),
+        // T4, brief S1-179 P2, D8: `/Q 2` right-justified by ISO 32000-2 Table 228 at
+        // x₁ − 2 − the advance, as the twin at `/Q 0` whose `/Rect` starts 2 before that x (gs
+        // places it at x₀ + x₁ − the advance). The advance of "Hello Hy" in Helvetica 12 is
+        // 45.345703125 (`ifpdf-content` `own_text.rs`, `positions_are_the_gauge_positions`):
+        // x = 200 − 2 − 45.345703125 = 152.654296875.
+        case(
+            "З3-w_tx_q2",
+            page(&format!("{w} /FT /Tx {da} /V (Hello Hy) /Q 2"), dr, None),
+        )
+        .standard_as(
+            "ISO 32000-2 Table 228",
+            page_at(
+                "/Rect [150.654296875 0 250.654296875 100]",
+                &format!("{w} /FT /Tx {da} /V (Hello Hy) /Q 0"),
+                dr,
+                None,
+            ),
+        ),
         case("З3-w_ch_da", page(&format!("{w} /FT /Ch {da}"), dr, None))
             .expect(Expect::NotReady(R11_PLUS)),
         // With `/Parent` and a found `/DA` gs writes `circular reference`; without `/V` and the
@@ -828,11 +848,12 @@ fn z3_rows() -> Vec<Case> {
         )
         .expect(Expect::NotReady(ILYA))
         .complaint(),
+        // Brief S1-179 P2, D8 (`wd_kid_ft_tx` `eq`): a kid without its own `/T`, with its own
+        // `/V`, is drawn as gs draws it, after gs's `circular reference` message.
         case(
             "З3-w_parent_v",
             page(&format!("{wp} /FT /Tx {da} /V (Abc)"), dr, Some(parent_tx)),
         )
-        .expect(Expect::NotReady(ILYA))
         .complaint(),
         case(
             "З3-w_parent_mk_bg",

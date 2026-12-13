@@ -31,6 +31,24 @@ pub const LINK_NO_STYLE: &str = "Link without /AP: /BS is the annotation itself 
 /// appearance ([`Annotation::own_appearance`]) only.
 pub const LINK_DASH_SCALAR: &str = "Link without /AP: the fourth /Border item is a number or a name, not a dash array (ISO 32000-2 Table 166): the solid border, as gs draws it";
 
+/// The `pdf.gs_repair` note of a print `Link` without `/AP` whose `/RD` is null, a number, or an
+/// array of 0, 2 or 5 numbers or of four items with a name (not four numbers, ISO 32000-2 Table
+/// 176 has no `/RD` for a `Link`): nothing is drawn, as gs 10.08 draws it, which reports an error
+/// and stops under `-dPDFSTOPONERROR` (brief S1-179 P2, D4; measure `s1179_p2`, `lk_rd_two`,
+/// `lk_rd_num`, `lk_rd_name`, `lk_rd_five`, `lk_rd_null`, `lk_rd_empty`). Answered by
+/// [`Annotation::link_view`] and the own reading as [`LinkView::Stop`] with this text
+/// ([`Annotation::link_view_text`]).
+pub const LINK_RD_FORM: &str =
+    "Link /RD not four numbers: nothing drawn, then the error of Ghostscript";
+
+/// The `pdf.by_standard` note of a print `Link` with an appearance stream and `/C` null, `/BS`
+/// absent or null, a `/Border` absent or of brief S1-179 D1 (a): `/C` is absent by ISO 32000-2
+/// §7.3.9, so the appearance only, where gs 10.08 draws neither the border nor the appearance,
+/// with an error, and stops on it under `-dPDFSTOPONERROR` (brief S1-179 P2, D4; measure
+/// `s1179_p2`, `k_cnull_*`). After a cut of the page content gs runs no appearance stream for it
+/// (measure `s1179_p2b`, `cut_k_cnull`).
+pub const LINK_AP_C_NULL: &str = "Link with /AP: /C is null: absent (ISO 32000-2 7.3.9), the appearance is drawn; gs draws nothing, with an error";
+
 /// The `pdf.gs_reading` note of a print `Link` without `/AP` with `/RD` (not a `Link` key, ISO
 /// 32000-2 Table 176): the border of `/Rect` reduced by `/RD` read as left, bottom, right, top, as
 /// gs 10.08 draws it, silently (brief S1-171, D4 (c); measure `s1171_twins`, `lk_rd`,
@@ -327,6 +345,51 @@ fn empty_or_stop(
     Ok(LinkView::Empty(note))
 }
 
+/// The form of a found `/RD` of a `Link` without `/AP` (brief S1-179 P2, D4).
+enum RdForm {
+    /// Four numbers.
+    Four([f64; 4]),
+    /// A number, an array of 0, 2 or 5 numbers, or four items of numbers and names with a name
+    /// (measure `s1179_p2`, `lk_rd_*`): gs stops.
+    Stop,
+    /// Any other form: not measured.
+    Other,
+}
+
+fn rd_form(reads: &mut dyn Resolve, found: &Value) -> Result<RdForm, Error> {
+    if found.stream().is_some() {
+        return Ok(RdForm::Other);
+    }
+    let count = match found.object() {
+        Some(Object::Int(_) | Object::Real(_)) => return Ok(RdForm::Stop),
+        Some(Object::Array(items)) => items.len(),
+        _ => return Ok(RdForm::Other),
+    };
+    let mut numbers = Vec::with_capacity(count);
+    let mut named = false;
+    for index in 0..count {
+        let item = match found.item(index) {
+            Some(item) => reads.resolve(item)?,
+            None => None,
+        };
+        match item.as_ref().and_then(Value::object) {
+            Some(Object::Name(_)) => named = true,
+            object => match object.and_then(number) {
+                Some(number) => numbers.push(number),
+                None => return Ok(RdForm::Other),
+            },
+        }
+    }
+    Ok(match (count, named) {
+        (4, false) => match <[f64; 4]>::try_from(numbers) {
+            Ok(sides) => RdForm::Four(sides),
+            Err(_) => RdForm::Other,
+        },
+        (4, true) | (0 | 2 | 5, false) => RdForm::Stop,
+        _ => RdForm::Other,
+    })
+}
+
 impl Annotation {
     /// The border of a printable `Link` without `/AP` (briefs S1-109 P2, S1-156, S1-162): the
     /// reading of `/BS`, then `/Border` only when `/BS` is absent or null (§12.5.4; Table 166,
@@ -360,14 +423,45 @@ impl Annotation {
         self.link_read(reads, false)
     }
 
+    /// [`Annotation::link_view`] with the `pdf.gs_repair` text of its [`LinkView::Stop`] answer:
+    /// [`LINK_RD_FORM`] for an `/RD` that is not four numbers, else [`LINK_NO_STYLE`]. With `own`,
+    /// where `link_view` answers [`LinkView::Other`], the shapes of brief S1-171, D4, as
+    /// [`Annotation::own_appearance`] reads them (brief S1-179 P2, D4: the render's answer).
+    pub fn link_view_text(
+        &self,
+        reads: &mut dyn Resolve,
+        own: bool,
+    ) -> Result<(LinkView, &'static str), Error> {
+        let mut text = LINK_NO_STYLE;
+        let view = match self.link_reading(reads, false, &mut text)? {
+            LinkView::Other if own => self.link_reading(reads, true, &mut text)?,
+            view => view,
+        };
+        Ok((view, text))
+    }
+
     /// [`Annotation::link_view`], and with `own` the shapes of brief S1-171, D4 where it answers
     /// [`LinkView::Other`]: a dash array with a negative item or only zeros stops (D4 (a)); a
     /// fourth `/Border` item that is a number or a name is the solid border with the
     /// `pdf.gs_repair` note [`LINK_DASH_SCALAR`] (D4 (b)); `/RD` of four numbers, none negative,
-    /// whose sums are below the sides, reduces `/Rect` read as `[left bottom right top]` before
-    /// the half width, with the `pdf.gs_reading` note [`LINK_RD`] (D4 (c)); any other `/RD` stays
+    /// reduces `/Rect` read as `[left bottom right top]` before the half width, a negative side or
+    /// sides that cross `/Rect` included (brief S1-179 P2, D4; measure `s1179_p2b`, `lk_rd_neg_t`,
+    /// `lk_rd_big_t`), with the `pdf.gs_reading` note [`LINK_RD`] (D4 (c)). An `/RD` that is not
+    /// four numbers ([`LINK_RD_FORM`]) stops in both readings; any other `/RD` stays
     /// [`LinkView::Other`]. Every other answer is that of `link_view`.
     pub(super) fn link_read(&self, reads: &mut dyn Resolve, own: bool) -> Result<LinkView, Error> {
+        let mut text = LINK_NO_STYLE;
+        self.link_reading(reads, own, &mut text)
+    }
+
+    /// [`Annotation::link_read`], setting `stop` to the text of a [`LinkView::Stop`] answer that
+    /// is not [`LINK_NO_STYLE`].
+    fn link_reading(
+        &self,
+        reads: &mut dyn Resolve,
+        own: bool,
+        stop: &mut &'static str,
+    ) -> Result<LinkView, Error> {
         if self.subtype.as_bytes() != b"Link" {
             return Ok(LinkView::Other);
         }
@@ -526,19 +620,30 @@ impl Annotation {
         };
         let mut reduced = false;
         if value.key(b"RD").is_some() {
+            // Brief S1-179 P2, D4 (measure `s1179_p2`, `lk_rd_*`): gs stops on an `/RD` that is
+            // not four numbers, in both readings.
+            let sides = match read(reads, value, b"RD")? {
+                Key::Absent => None,
+                Key::Null => {
+                    *stop = LINK_RD_FORM;
+                    return Ok(LinkView::Stop);
+                }
+                Key::Found(found) => match rd_form(reads, &found)? {
+                    RdForm::Four(sides) => Some(sides),
+                    RdForm::Stop => {
+                        *stop = LINK_RD_FORM;
+                        return Ok(LinkView::Stop);
+                    }
+                    RdForm::Other => return Ok(LinkView::Other),
+                },
+            };
             if !own {
                 return Ok(LinkView::Other);
             }
-            let Key::Found(found) = read(reads, value, b"RD")? else {
-                return Ok(LinkView::Other);
-            };
-            // D4 (c): `[left bottom right top]`, as gs reads it (`lk_rd_asym`).
-            let Some([left, bottom, right, top]) = numbers_of(reads, &found)?
-                .and_then(|numbers| <[f64; 4]>::try_from(numbers).ok())
-                .filter(|sides| sides.iter().all(|side| *side >= 0.0 && side.is_finite()))
-                .filter(|[left, bottom, right, top]| {
-                    left + right < rect.right - rect.left && bottom + top < rect.top - rect.bottom
-                })
+            // D4 (c): `[left bottom right top]`, as gs reads it (`lk_rd_asym`); a negative side
+            // and sides that cross `/Rect` too (S1-179 P2, D4: `lk_rd_neg_t`, `lk_rd_big_t`).
+            let Some([left, bottom, right, top]) =
+                sides.filter(|sides| sides.iter().all(|side| side.is_finite()))
             else {
                 return Ok(LinkView::Other);
             };
@@ -852,11 +957,12 @@ mod tests {
     /// T2 of brief S1-171 P1 (D4; measure `s1171_twins`): through the own appearance builder a
     /// negative or all-zero dash stops, a fourth `/Border` item that is a number or a name is the
     /// solid twin with its `pdf.gs_repair` note, `/RD` reduces `/Rect` read as `[left bottom right
-    /// top]` with its `pdf.gs_reading` note, an `/RD` with a negative value is not drawn here; and
-    /// `link_view`, which flattening and the page as a form read, still answers `Other` for each.
+    /// top]` with its `pdf.gs_reading` note, also with a negative value (brief S1-179 P2, D4,
+    /// measure `s1179_p2b`, `lk_rd_neg_t`); and `link_view`, which the page as a form reads, still
+    /// answers `Other` for each.
     #[test]
     fn link_own_shapes_are_the_twin_content() {
-        use super::{LINK_DASH_SCALAR, LINK_RD};
+        use super::{LINK_DASH_SCALAR, LINK_NO_STYLE, LINK_RD};
         use crate::annots::{OwnAppearance, OwnDrawing, OwnKind, OwnPiece};
         let drawn = |rect: [f64; 4], code: &'static str, text: &'static str| {
             OwnAppearance::Drawn(OwnDrawing {
@@ -871,12 +977,20 @@ mod tests {
         };
         let full = [40.0, 40.0, 160.0, 160.0];
         for (case, keys, expected) in [
-            ("lk_dash_neg", "/Border [0 0 2 [3 -1]]", OwnAppearance::Stop),
-            ("lk_dash_zero", "/Border [0 0 2 [0 0]]", OwnAppearance::Stop),
+            (
+                "lk_dash_neg",
+                "/Border [0 0 2 [3 -1]]",
+                OwnAppearance::Stop(LINK_NO_STYLE),
+            ),
+            (
+                "lk_dash_zero",
+                "/Border [0 0 2 [0 0]]",
+                OwnAppearance::Stop(LINK_NO_STYLE),
+            ),
             (
                 "lk_bs_neg",
                 "/BS << /W 2 /S /D /D [3 -1] >>",
-                OwnAppearance::Stop,
+                OwnAppearance::Stop(LINK_NO_STYLE),
             ),
             (
                 "lk_dash_num",
@@ -901,7 +1015,7 @@ mod tests {
             (
                 "rd_neg",
                 "/Border [0 0 2] /RD [10 -1 10 5]",
-                OwnAppearance::Other,
+                drawn([50.0, 39.0, 150.0, 155.0], "pdf.gs_reading", LINK_RD),
             ),
         ] {
             let body = format!("{keys} /Rect [40 40 160 160]");

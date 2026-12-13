@@ -62,6 +62,7 @@ mod run;
 mod shadings;
 mod spaces;
 
+pub use annots::GlyphGauge;
 pub use black::{BlackPaint, BlackReport};
 pub use error::{Error, code};
 pub use ifpdf_color::{KeepBlack, KeepCmyk, KeepGray, KeepRgb};
@@ -76,4 +77,4 @@ pub use plan::{
     Blend, ColorTarget, ImageEncode, InksScope, Model, OutputIntentRule, Overprint, Plan, Sources,
 };
 pub use report::{AnnotationEntries, Groups, Report, Uncalled, Warning};
-pub use run::{Limits, run};
+pub use run::{Limits, run, run_gauged};

@@ -34,17 +34,20 @@ mod own;
 
 pub use border::{
     BorderNote, LINK_AP, LINK_AP_BORDER_BAD, LINK_AP_BORDER_NULL, LINK_AP_BORDER_SHORT,
-    LINK_BORDER_SHORT, LINK_DASH_SCALAR, LINK_NO_STYLE, LINK_RD, LinkBorder, LinkView, Resolve,
+    LINK_AP_C_NULL, LINK_BORDER_SHORT, LINK_DASH_SCALAR, LINK_NO_STYLE, LINK_RD, LINK_RD_FORM,
+    LinkBorder, LinkView, Resolve,
 };
 pub use own::{
-    OWN_CIRCLE, OWN_FREETEXT, OWN_FREETEXT_DA, OWN_FREETEXT_FONT, OWN_INK, OWN_LINE, OWN_POLYGON,
-    OWN_POLYLINE, OWN_RD_ORDER, OWN_SQUARE, OWN_SQUIGGLY, OWN_STRIKEOUT, OWN_TEXT,
+    OWN_CIRCLE, OWN_FREETEXT, OWN_FREETEXT_DA, OWN_FREETEXT_FONT, OWN_FREETEXT_RD_ORDER,
+    OWN_FREETEXT_ROTATE, OWN_INK, OWN_LINE, OWN_POLYGON, OWN_POLYGON_PATH, OWN_POLYLINE,
+    OWN_RD_ORDER, OWN_SQUARE, OWN_SQUIGGLY, OWN_STAMP_UNKNOWN, OWN_STRIKEOUT, OWN_TEXT,
     OWN_TEXT_MAP_FONT_SIZES, OWN_TEXT_MAX_SIZE, OWN_TEXT_TZ_MAX_SIZE, OWN_UNDERLINE, OWN_WIDGET,
     OWN_WIDGET_FONT, OwnAppearance, OwnDrawing, OwnFont, OwnPiece,
 };
 pub use own::{
-    OWN_FREETEXT_IC, OWN_FREETEXT_LE, OWN_HIGHLIGHT, OWN_LINE_IC, OWN_POLYLINE_IC, OWN_POPUP_PAGE,
-    OWN_STAMP, OWN_WRONG_COLOR, OwnField, OwnKind, OwnLayout, OwnText, OwnTextFont, own_form,
+    OWN_FREETEXT_IC, OWN_FREETEXT_LE, OWN_HIGHLIGHT, OWN_LINE_IC, OWN_POLYLINE_IC, OWN_POLYLINE_LE,
+    OWN_POPUP_PAGE, OWN_STAMP, OWN_STOP, OWN_WIDGET_Q2, OWN_WRONG_COLOR, OwnField, OwnKind,
+    OwnLayout, OwnText, OwnTextFont, own_form,
 };
 
 /// The memory of one `annotations` call over shared objects: a shared object is read once per call,
@@ -259,6 +262,9 @@ pub struct Annotation {
     no_subtype: Option<bool>,
     entry_stop: Option<Box<(EntryStop, Error)>>,
     link_ap_border: Option<LinkApBorder>,
+    /// A print `Link` with an appearance stream gs runs no appearance stream for (brief S1-179
+    /// P2, D4): `/Border` null (D1 (c)), or `/C` null ([`LINK_AP_C_NULL`]).
+    gs_no_stream: bool,
 }
 
 /// The `/Border` of a print `Link` with an appearance stream that gs reads with a message (brief
@@ -359,6 +365,15 @@ impl Annotation {
     /// (e)). Not a [`Annotation::repair`]: the run notes it, drawn or stopping by its kind.
     pub fn link_ap_border(&self) -> Option<LinkApBorder> {
         self.link_ap_border
+    }
+
+    /// A print `Link` with an appearance stream that gs draws nothing for, running no appearance
+    /// stream, where the engine draws the appearance by the standard (brief S1-179 P2, D4): a
+    /// `/Border` null (D1 (c), [`LINK_AP_BORDER_NULL`]) or a `/C` null ([`LINK_AP_C_NULL`]), with
+    /// `/BS` absent or null. After a cut of the page content gs does not stop on it (measures
+    /// `s1179_p2`, `cut_k_null`; `s1179_p2b`, `cut_k_cnull`).
+    pub fn gs_runs_no_stream(&self) -> bool {
+        self.gs_no_stream
     }
 
     /// A shown widget with no `/FT` or `/T` along its `/Parent` chain, read in the kept form
@@ -977,6 +992,7 @@ fn annotation(
             no_subtype,
             entry_stop,
             link_ap_border: None,
+            gs_no_stream: false,
         });
     }
     if shown && !STANDARD.contains(&name) && flags & INVISIBLE != 0 {
@@ -1008,6 +1024,7 @@ fn annotation(
     let mut repair = None;
     let mut pending = Pending::default();
     let mut link_ap_border = None;
+    let mut gs_no_stream = false;
     if shown {
         repair = chosen.repair;
         if chosen.missing_state {
@@ -1026,6 +1043,7 @@ fn annotation(
             repair = repair.or(link.repair);
             pending.synth |= link.synth;
             link_ap_border = link.mark;
+            gs_no_stream = link.no_stream;
         }
         if name == b"Popup" {
             match view {
@@ -1069,6 +1087,7 @@ fn annotation(
         no_subtype: None,
         entry_stop,
         link_ap_border,
+        gs_no_stream,
     })
 }
 
@@ -1132,6 +1151,8 @@ struct Link {
     synth: bool,
     /// A `/Border` gs reads with a message (brief S1-179, D1 (d), (e)).
     mark: Option<LinkApBorder>,
+    /// gs runs no appearance stream (brief S1-179 P2, D4): D1 (c), or `/C` null.
+    no_stream: bool,
 }
 
 /// The `/Border` of a `Link` with an appearance stream, `/BS` absent or null, `/C` absent or of
@@ -1320,12 +1341,25 @@ fn link(
             )),
             ApBorder::NoBorder => {}
             ApBorder::Null => {
-                reader.warn(warning(file, "pdf.by_standard", place, LINK_AP_BORDER_NULL))
+                reader.warn(warning(file, "pdf.by_standard", place, LINK_AP_BORDER_NULL));
+                link.no_stream = true;
             }
             ApBorder::Short => link.mark = Some(LinkApBorder::Short),
             ApBorder::Stop => link.mark = Some(LinkApBorder::Stop),
             ApBorder::Other => link.synth = true,
         }
+        return Ok(link);
+    }
+    // Brief S1-179 P2, D4 (measures `s1179_p2`, `k_cnull_*`; `s1179_p2b`, `cut_k_cnull`): `/C`
+    // null with a `/Border` of D1 (a) is absent by §7.3.9, the appearance only, one note; gs draws
+    // nothing and runs no appearance stream. With another `/Border` (not measured) as before.
+    let color_null = matches!(
+        reader.key(value, b"C")?,
+        Got::Found(color) if color.stream().is_none() && matches!(color.object(), Some(Object::Null))
+    );
+    if style_null && color_null && matches!(ap_border(reader, value)?, ApBorder::Border) {
+        reader.warn(warning(file, "pdf.by_standard", place, LINK_AP_C_NULL));
+        link.no_stream = true;
         return Ok(link);
     }
     let width = match reader.key(value, b"Border")? {

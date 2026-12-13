@@ -14,9 +14,28 @@ use crate::error::Error;
 /// The prepared annotations step.
 pub(crate) struct Step(annots::Prepared);
 
+/// The glyph gauge of the annotations step (brief S1-179 P2, D10): flattening lays out the text of
+/// own appearances with the sink it makes for the document being read
+/// ([`ifpdf_content::edit::annots::prepare_gauged`]). [`crate::run`] has none, so such text
+/// refuses with `annots.own_view`; [`crate::run_gauged`] takes one.
+pub trait GlyphGauge {
+    /// The sink that answers [`ifpdf_content::Sink::marked`] and [`ifpdf_content::Sink::width`]
+    /// for the fonts of `doc` as the render device does.
+    fn sink<'d>(&'d self, doc: &'d Document) -> Box<dyn ifpdf_content::Sink + 'd>;
+}
+
 /// Preparation on the source document: selection, checks, refusals; the document does not change.
-pub(crate) fn prepare(doc: &Document, plan: &Annotations) -> Result<Step, Error> {
-    annots::prepare(doc, plan, &EditOptions::default())
+pub(crate) fn prepare(
+    doc: &Document,
+    plan: &Annotations,
+    gauge: Option<&dyn GlyphGauge>,
+) -> Result<Step, Error> {
+    let mut sink = gauge.map(|gauge| gauge.sink(doc));
+    let sink: Option<&mut dyn ifpdf_content::Sink> = match sink.as_mut() {
+        Some(sink) => Some(sink.as_mut()),
+        None => None,
+    };
+    annots::prepare_gauged(doc, plan, &EditOptions::default(), sink)
         .map(Step)
         .map_err(error)
 }

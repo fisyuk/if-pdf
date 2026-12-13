@@ -22,12 +22,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ifpdf_cos::write::content::{Operand, Ops};
 use ifpdf_model::{
-    Body, Category, Dict, Document, EditOptions, Error, ErrorKind, Layers, LinkView, Name, ObjId,
-    Object, Page, PageEdit, Place, Put, Warning,
+    Body, Bytes, Category, Dict, Document, EditOptions, Error, ErrorKind, Layers, LinkView, Name,
+    ObjId, Object, Page, PageEdit, Place, Put, Real, StreamData, Warning,
 };
 
 use super::{LEAD, PREFIX, part, plan_pages, taken_names};
-use crate::{Feature, Interpreter, NoSink, Options, Outcome};
+use crate::own_run::{Kept, KeptFont, Ready, ReadyKind};
+use crate::{Feature, Interpreter, NoSink, Options, Outcome, Sink};
 
 pub use ifpdf_model::Purpose;
 pub use unlink::{Unlink, Unlinked, unlink};
@@ -225,6 +226,128 @@ enum Drawn {
     /// The border of a `Link` without `/AP`, the twin operators inline
     /// ([`ifpdf_model::LinkBorder::content`]; brief S1-156, D6).
     Border(String),
+    /// An own appearance the census run drew, a new form called with the identity matrix (brief
+    /// S1-179 P2, D10).
+    Own(Box<OwnForm>),
+}
+
+/// The new form of an own appearance (brief S1-179 P2, D10): the pieces in order, each in the
+/// initial graphics state (`q … Q`), in the page's default user space as the run draws them.
+#[derive(Debug)]
+struct OwnForm {
+    content: Vec<u8>,
+    bbox: ifpdf_model::Rect,
+    /// `/ExtGState`: the opacity of a piece (`/CA`, `/ca`), the Multiply compositing of a group.
+    states: Vec<(Name, Dict)>,
+    /// The transparency group forms of the grouped pieces: name, `/BBox`, content.
+    groups: Vec<(Name, [f64; 4], Vec<u8>)>,
+    /// `/Font`, one per text piece.
+    fonts: Vec<(Name, OwnFont)>,
+}
+
+/// A font of an [`OwnForm`]'s `/Font`.
+#[derive(Debug)]
+enum OwnFont {
+    /// A font dictionary of the document: a reference, or a direct dictionary as found.
+    Found(Object),
+    /// A new non-embedded simple font of a name ([`KeptFont::Named`]) and its font descriptor,
+    /// written as a new object (ISO 32000-2 Table 109: an indirect reference).
+    Named { font: Dict, descriptor: Dict },
+}
+
+/// The font descriptor values of a font of a name (brief S1-179 P2, D10; coordinator decision on
+/// the named font): the published metrics of the font `/BaseFont` names (ISO 32000-2 §9.8), not
+/// of a program a reader substitutes. From Adobe's Core 14 AFM files, version 002.000
+/// (`Helvetica.afm`, `Times-Bold.afm`): `FontBBox`, `Ascender`, `Descender`, `CapHeight`,
+/// `XHeight`, and `StdVW` as `/StemV`; `/ItalicAngle` 0. `/Flags` by Table 121: Nonsymbolic (32),
+/// with Serif (2) for Times-Bold.
+struct Metrics {
+    name: &'static str,
+    flags: i64,
+    bbox: [i64; 4],
+    ascent: i64,
+    descent: i64,
+    cap_height: i64,
+    x_height: i64,
+    stem_v: i64,
+}
+
+/// The fonts of a name an own appearance uses ([`crate::own_run::Source::Named`]).
+const NAMED: [Metrics; 2] = [
+    Metrics {
+        name: "Helvetica",
+        flags: 32,
+        bbox: [-166, -225, 1000, 931],
+        ascent: 718,
+        descent: -207,
+        cap_height: 718,
+        x_height: 523,
+        stem_v: 88,
+    },
+    Metrics {
+        name: "Times-Bold",
+        flags: 34,
+        bbox: [-168, -218, 1000, 935],
+        ascent: 683,
+        descent: -217,
+        cap_height: 676,
+        x_height: 461,
+        stem_v: 139,
+    },
+];
+
+/// The descriptor values of the font of the name `name`.
+fn metrics(name: &str) -> Option<&'static Metrics> {
+    NAMED.iter().find(|metrics| metrics.name == name)
+}
+
+/// The non-embedded simple font of `metrics`' name as the run read it (brief S1-179 P2, D10): no
+/// `/Encoding`, so its built-in one, as the run's synthetic dictionary of the name; `/FirstChar`,
+/// `/LastChar` and `/Widths` of the widths the run used (0 for the codes between), and a
+/// descriptor with Table 120's required keys.
+fn named_font(metrics: &Metrics, widths: &BTreeMap<u8, f64>) -> OwnFont {
+    let name = |text: &str| Object::Name(Name::new(text));
+    let first = widths.keys().next().copied().unwrap_or(0);
+    let last = widths.keys().next_back().copied().unwrap_or(first);
+    let mut font = Dict::default();
+    font.insert(Name::new("Type"), name("Font"));
+    font.insert(Name::new("Subtype"), name("Type1"));
+    font.insert(Name::new("BaseFont"), name(metrics.name));
+    font.insert(Name::new("FirstChar"), Object::Int(i64::from(first)));
+    font.insert(Name::new("LastChar"), Object::Int(i64::from(last)));
+    font.insert(
+        Name::new("Widths"),
+        Object::Array(
+            (first..=last)
+                .map(|code| number(widths.get(&code).copied().unwrap_or(0.0)))
+                .collect(),
+        ),
+    );
+    let mut descriptor = Dict::default();
+    descriptor.insert(Name::new("Type"), name("FontDescriptor"));
+    descriptor.insert(Name::new("FontName"), name(metrics.name));
+    descriptor.insert(Name::new("Flags"), Object::Int(metrics.flags));
+    descriptor.insert(
+        Name::new("FontBBox"),
+        Object::Array(
+            metrics
+                .bbox
+                .iter()
+                .map(|value| Object::Int(*value))
+                .collect(),
+        ),
+    );
+    for (key, value) in [
+        ("ItalicAngle", 0),
+        ("Ascent", metrics.ascent),
+        ("Descent", metrics.descent),
+        ("CapHeight", metrics.cap_height),
+        ("XHeight", metrics.x_height),
+        ("StemV", metrics.stem_v),
+    ] {
+        descriptor.insert(Name::new(key), Object::Int(value));
+    }
+    OwnFont::Named { font, descriptor }
 }
 
 impl Prepared {
@@ -321,6 +444,11 @@ impl Prepared {
                         }))
                     }
                     Drawn::Border(_) => None,
+                    Drawn::Own(own) => {
+                        let id = add_own(edit, own)?;
+                        wanted.push((Category::XObject, Object::Ref(id), None));
+                        Some(wanted.len() - 1)
+                    }
                 };
                 let layer = match &call.oc {
                     None => None,
@@ -368,6 +496,11 @@ impl Prepared {
                         ops.op(&[Operand::Name(name.as_bytes())], "Do")?;
                         bytes.extend_from_slice(ops.as_bytes());
                     }
+                    Drawn::Own(_) => {
+                        let name = named(form.unwrap_or(usize::MAX))?;
+                        ops.op(&[Operand::Name(name.as_bytes())], "Do")?;
+                        bytes.extend_from_slice(ops.as_bytes());
+                    }
                     // The twin operators in the page resources, as the render runs them.
                     Drawn::Border(text) => {
                         bytes.extend_from_slice(ops.as_bytes());
@@ -387,6 +520,182 @@ impl Prepared {
         }
         Ok(self.report)
     }
+}
+
+/// A number of a written dictionary: an integer as such.
+fn number(value: f64) -> Object {
+    if value.fract() == 0.0 && value.abs() < 1e15 {
+        return Object::Int(value as i64);
+    }
+    match Real::new(value) {
+        Ok(real) => Object::Real(real),
+        Err(_) => Object::Int(0),
+    }
+}
+
+/// A form XObject dictionary of `bbox` (§8.10.2, Table 93).
+fn form_dict(bbox: [f64; 4]) -> Dict {
+    let mut dict = Dict::default();
+    dict.insert(Name::new("Type"), Object::Name(Name::new("XObject")));
+    dict.insert(Name::new("Subtype"), Object::Name(Name::new("Form")));
+    dict.insert(
+        Name::new("BBox"),
+        Object::Array(bbox.iter().map(|value| number(*value)).collect()),
+    );
+    dict
+}
+
+/// The objects of `own`: its group forms, then the form; the form's number.
+fn add_own(edit: &mut PageEdit<'_>, own: &OwnForm) -> Result<ObjId, Error> {
+    let mut resources = Dict::default();
+    let mut xobjects = Dict::default();
+    for (name, bbox, content) in &own.groups {
+        // A non-isolated, non-knockout transparency group (§11.6.6, Table 94), its initial blend
+        // mode Multiply as the run enters it (`own_run::enter`).
+        let mut group = Dict::default();
+        group.insert(Name::new("S"), Object::Name(Name::new("Transparency")));
+        group.insert(Name::new("I"), Object::Bool(false));
+        group.insert(Name::new("K"), Object::Bool(false));
+        let mut multiply = Dict::default();
+        multiply.insert(Name::new("Type"), Object::Name(Name::new("ExtGState")));
+        multiply.insert(Name::new("BM"), Object::Name(Name::new("Multiply")));
+        let mut states = Dict::default();
+        states.insert(Name::new("M"), Object::Dict(multiply));
+        let mut inner = Dict::default();
+        inner.insert(Name::new("ExtGState"), Object::Dict(states));
+        let mut dict = form_dict(*bbox);
+        dict.insert(Name::new("Group"), Object::Dict(group));
+        dict.insert(Name::new("Resources"), Object::Dict(inner));
+        let id = edit.batch().add(Put::Stream {
+            dict,
+            data: StreamData::Plain(Bytes::from(content.clone())),
+        })?;
+        xobjects.insert(name.clone(), Object::Ref(id));
+    }
+    let mut states = Dict::default();
+    for (name, state) in &own.states {
+        states.insert(name.clone(), Object::Dict(state.clone()));
+    }
+    let mut fonts = Dict::default();
+    for (name, font) in &own.fonts {
+        let font = match font {
+            OwnFont::Found(font) => font.clone(),
+            OwnFont::Named { font, descriptor } => {
+                let id = edit
+                    .batch()
+                    .add(Put::Object(Object::Dict(descriptor.clone())))?;
+                let mut font = font.clone();
+                font.insert(Name::new("FontDescriptor"), Object::Ref(id));
+                Object::Dict(font)
+            }
+        };
+        fonts.insert(name.clone(), font);
+    }
+    for (key, value) in [
+        ("ExtGState", states),
+        ("XObject", xobjects),
+        ("Font", fonts),
+    ] {
+        if !value.is_empty() {
+            resources.insert(Name::new(key), Object::Dict(value));
+        }
+    }
+    let bbox = &own.bbox;
+    let mut dict = form_dict([bbox.left, bbox.bottom, bbox.right, bbox.top]);
+    dict.insert(Name::new("Resources"), Object::Dict(resources));
+    edit.batch().add(Put::Stream {
+        dict,
+        data: StreamData::Plain(Bytes::from(own.content.clone())),
+    })
+}
+
+/// The form of a kept drawing (brief S1-179 P2, D10): each piece in the initial graphics state; a
+/// plain or text piece its content, its opacity by an `ExtGState`, a text piece's font and size by
+/// `Tf` first (the run sets them in the initial state); a grouped piece a transparency group form,
+/// composited by Multiply where the builder says so. Its `/BBox` is `media`: the run does not clip
+/// an own drawing.
+fn own_form(pieces: &[Ready], fonts: &[KeptFont], media: ifpdf_model::Rect) -> OwnForm {
+    let mut form = OwnForm {
+        content: Vec::new(),
+        bbox: media,
+        states: Vec::new(),
+        groups: Vec::new(),
+        fonts: Vec::new(),
+    };
+    let mut alphas: Vec<u64> = Vec::new();
+    let mut fonts = fonts.iter();
+    let mut state = |form: &mut OwnForm, alpha: Option<f64>| -> String {
+        let Some(alpha) = alpha else {
+            return String::new();
+        };
+        let index = match alphas.iter().position(|bits| *bits == alpha.to_bits()) {
+            Some(index) => index,
+            None => {
+                let mut dict = Dict::default();
+                dict.insert(Name::new("Type"), Object::Name(Name::new("ExtGState")));
+                dict.insert(Name::new("CA"), number(alpha));
+                dict.insert(Name::new("ca"), number(alpha));
+                form.states
+                    .push((Name::new(format!("A{}", alphas.len())), dict));
+                alphas.push(alpha.to_bits());
+                alphas.len() - 1
+            }
+        };
+        format!("/A{index} gs ")
+    };
+    for piece in pieces {
+        let mut out = String::from("q ");
+        match &piece.kind {
+            ReadyKind::Plain => {
+                out.push_str(&state(&mut form, piece.opacity));
+                out.push_str(&piece.text);
+            }
+            ReadyKind::Text { size, widths, .. } => {
+                out.push_str(&state(&mut form, piece.opacity));
+                let name = format!("F{}", form.fonts.len());
+                let font = match fonts.next() {
+                    Some(KeptFont::Found(font)) => OwnFont::Found(font.clone()),
+                    Some(KeptFont::Named(named)) => match metrics(named) {
+                        Some(metrics) => named_font(metrics, widths),
+                        // `choose` refuses a font of a name without metrics before this.
+                        None => OwnFont::Found(Object::Null),
+                    },
+                    None => OwnFont::Found(Object::Null),
+                };
+                out.push_str(&format!("/{name} {} Tf ", crate::own_number(*size)));
+                form.fonts.push((Name::new(name), font));
+                out.push_str(&piece.text);
+            }
+            ReadyKind::Group { bbox, multiply } => {
+                if *multiply {
+                    let name = Name::new("Multiply");
+                    if !form.states.iter().any(|(key, _)| *key == name) {
+                        let mut dict = Dict::default();
+                        dict.insert(Name::new("Type"), Object::Name(Name::new("ExtGState")));
+                        dict.insert(Name::new("BM"), Object::Name(Name::new("Multiply")));
+                        form.states.push((name, dict));
+                    }
+                    out.push_str("/Multiply gs ");
+                }
+                let name = format!("G{}", form.groups.len());
+                out.push_str(&format!("/{name} Do"));
+                let content = format!("/M gs\n{}\n", piece.text).into_bytes();
+                form.groups.push((Name::new(name), *bbox, content));
+            }
+        }
+        out.push_str("\nQ\n");
+        form.content.extend_from_slice(out.as_bytes());
+    }
+    form
+}
+
+/// The run's notes at the annotation `here`: its warnings, then its `pdf.gs_repair` notes.
+fn at(run: &Outcome, here: ObjId) -> impl Iterator<Item = Warning> + '_ {
+    run.warnings
+        .iter()
+        .chain(&run.repairs)
+        .filter(move |note| note.object == Some(here))
+        .cloned()
 }
 
 /// [`prepare`] and [`Prepared::commit`] in one `edit_pages`; an empty operation does not touch the
@@ -479,6 +788,19 @@ pub fn prepare(
     plan: &Annotations,
     options: &EditOptions,
 ) -> Result<Prepared, Error> {
+    prepare_gauged(doc, plan, options, None)
+}
+
+/// [`prepare`] with a glyph gauge (brief S1-179 P2, D10): the census lays out the text of own
+/// appearances with `gauge` ([`crate::Sink::marked`], [`crate::Sink::width`] as the render device
+/// answers them), so a drawing with text is flattened. Without one (`None`, and [`prepare`]) such
+/// a drawing refuses with `annots.own_view`.
+pub fn prepare_gauged(
+    doc: &Document,
+    plan: &Annotations,
+    options: &EditOptions,
+    gauge: Option<&mut dyn Sink>,
+) -> Result<Prepared, Error> {
     let _ = options;
     if plan.keep == Types::All {
         // Everything stays, `Widget` ∈ keep: `/AcroForm` is not touched.
@@ -518,6 +840,7 @@ pub fn prepare(
     let mut refusals: Vec<(&'static str, String)> = Vec::new();
     let mut report = Report::default();
     let mut ctx = Context::new(doc);
+    ctx.gauge = gauge;
     let mut stamping: Vec<(usize, Vec<Call>)> = Vec::new();
     for page in &pages {
         let mut by_popup: BTreeMap<ObjId, usize> = BTreeMap::new();
@@ -976,7 +1299,7 @@ fn entry(
 
 /// Common to the pages: the interpreter and the layers (on demand), the counters of the warnings
 /// T7, T8, T10, appearances without `/Subtype`.
-struct Context<'d> {
+struct Context<'d, 'g> {
     doc: &'d Document,
     interpreter: Option<Interpreter<'d>>,
     layers: Option<Layers<'d>>,
@@ -1000,11 +1323,15 @@ struct Context<'d> {
     /// the `Link` border texts written (brief S1-156, D6).
     budget: super::Budget,
     /// The notes of the `Link` border builder at their annotations (brief S1-156, D6), with the
-    /// code and text the render gives.
+    /// code and text the render gives; the run's notes at a flattened own appearance (brief
+    /// S1-179 P2, D10).
     notes: Vec<Warning>,
+    /// The glyph gauge the census lays own appearance text out with (brief S1-179 P2, D10);
+    /// without one, a drawing with text is not written.
+    gauge: Option<&'g mut dyn Sink>,
 }
 
-impl<'d> Context<'d> {
+impl<'d> Context<'d, '_> {
     fn new(doc: &'d Document) -> Self {
         Context {
             doc,
@@ -1023,6 +1350,7 @@ impl<'d> Context<'d> {
             zero_rect: 0,
             budget: super::Budget::new(super::limits(doc).decoded),
             notes: Vec::new(),
+            gauge: None,
         }
     }
 
@@ -1102,21 +1430,26 @@ impl<'d> Context<'d> {
 
     /// A `census` run of the page (`annotations: true`): this is how the render learns its
     /// appearance (T6). With the viewer appearances on, as the render draws (brief S1-156, D6):
-    /// the border of a `Link` without `/AP` is drawn, not `annotation_synth`. Only that border
-    /// (brief S1-171, D1, D6): the other own appearances stay `annotation_synth` and refuse.
-    fn census(&mut self, page: &Page<'d>) -> Result<Outcome, Error> {
+    /// the border of a `Link` without `/AP` is drawn, not `annotation_synth`; every other own
+    /// appearance as the render answers it, the answer kept per annotation (brief S1-179 P2, D10).
+    fn census(&mut self, page: &Page<'d>) -> Census {
         let interpreter = match self.interpreter.take() {
             Some(interpreter) => interpreter,
             None => {
                 let mut interpreter = Interpreter::new(self.doc, Options::default())?.value;
                 interpreter.set_viewer_appearances(true);
-                interpreter.set_link_border_only(true);
                 interpreter
             }
         };
-        let outcome = interpreter.census(page, &mut NoSink);
+        let mut kept = Vec::new();
+        let mut none = NoSink;
+        let sink: &mut dyn Sink = match self.gauge.as_deref_mut() {
+            Some(gauge) => gauge,
+            None => &mut none,
+        };
+        let outcome = interpreter.census_kept(page, sink, &mut kept);
         self.interpreter = Some(interpreter);
-        outcome
+        Ok((outcome?, kept))
     }
 
     /// Whether the `/OC` layer is off for printing, by the same path as in the interpreter.
@@ -1177,6 +1510,9 @@ impl<'d> Context<'d> {
         out
     }
 }
+
+/// The census run of a page and its answers to own appearances ([`Context::census`]).
+type Census = Result<(Outcome, Vec<(ObjId, Kept)>), Error>;
 
 /// The summary note `pdf.gs_repair`: the places of the other cases are lost (`memo.rs`).
 fn summary(note: &Warning) -> bool {
@@ -1371,7 +1707,7 @@ fn choose<'d>(
     page: &PageItems,
     purpose: Purpose,
     row: &mut [Fate],
-    ctx: &mut Context<'d>,
+    ctx: &mut Context<'d, '_>,
     refusals: &mut Vec<(&'static str, String)>,
 ) -> Result<Vec<Call>, Error> {
     let model_page = page_of(doc, page.number)?;
@@ -1402,8 +1738,13 @@ fn choose<'d>(
         ));
     }
     let mut calls = Vec::new();
-    let mut outcome: Option<Result<Outcome, Error>> = None;
+    let mut outcome: Option<Census> = None;
     let mut overlap = Overlap::new(model.iter().filter_map(|annotation| annotation.rect));
+    // The direct dictionaries of `/Annots` share one key in the census, their holder.
+    let direct = model
+        .iter()
+        .filter(|annotation| annotation.id.is_none())
+        .count();
     for (&index, annotation) in dicts.iter().zip(&model) {
         let Some(fate) = row.get_mut(index) else {
             continue;
@@ -1509,32 +1850,72 @@ fn choose<'d>(
                     );
                     continue;
                 }
-                let here = annotation.id.unwrap_or_else(|| annotation.value.holder());
-                match outcome.get_or_insert_with(|| ctx.census(&model_page)) {
-                    Ok(run) if run.features.contains(&Feature::AnnotationSynth) => refuse(
+                // Diff review P2, DR1: the census keys its answers and notes by the annotation's
+                // object, else by the holder; with two direct dictionaries one answer would be
+                // written for both, so a direct own appearance among them is refused.
+                if annotation.id.is_none() && direct > 1 && annotation.subtype.as_bytes() != b"Link"
+                {
+                    refuse(
                         "annots.own_view",
-                        "without /AP, the page has its own gs drawing (R11+; the feature has no number)",
-                    ),
+                        "without /AP, a direct dictionary next to another direct one in /Annots: the run's answers are not told apart here",
+                    );
+                    continue;
+                }
+                let here = annotation.id.unwrap_or_else(|| annotation.value.holder());
+                let census: &Census = outcome.get_or_insert_with(|| ctx.census(&model_page));
+                // Brief S1-179 P2, D10: the run's answer to this annotation's own appearance; a
+                // `Link` keeps its own branch below.
+                let answer = match census {
+                    Ok((_, kept)) if annotation.subtype.as_bytes() != b"Link" => kept
+                        .iter()
+                        .find(|(id, _)| *id == here)
+                        .map(|(_, answer)| answer),
+                    _ => None,
+                };
+                let drawing = match answer {
+                    Some(Kept::Drawing { pieces, fonts, .. }) => Some((pieces, fonts)),
+                    _ => None,
+                };
+                // A drawing and an answer of nothing drawn keep the notes the render keeps: a
+                // `pdf.gs_repair` note of a kind the render draws (the D6 stop texts, the circular
+                // `/Parent`, the missing `/DA` font, a `Noted` one) is theirs, not a repair.
+                let answered = drawing.is_some() || matches!(answer, Some(Kept::Nothing));
+                match census {
+                    Ok((run, _))
+                        if drawing.is_none()
+                            && run.features.contains(&Feature::AnnotationSynth) =>
+                    {
+                        refuse(
+                            "annots.own_view",
+                            "without /AP, the page has its own gs drawing (R11+; the feature has no number)",
+                        )
+                    }
                     // D4 of S1-145 (measure `s1145_polyline`, `gpwflat0`): a `PolyLine` without
                     // usable `/Vertices` is nothing drawn, not a repair of its own appearance; so
                     // is a `Link` of D4 of S1-156 (measure `s1156_pwbs`) and of D5 (b), (c) of
                     // S1-162 (measure `s1162_link`: gs `pdfwrite` writes nothing).
-                    Ok(run)
+                    Ok((run, _))
                         if run.repairs.iter().any(|note| {
+                            let base = note
+                                .text
+                                .strip_suffix(ifpdf_model::GS_STOP)
+                                .unwrap_or(&note.text);
                             note.object == Some(here)
                                 && ![
                                     crate::ANNOT_NO_VERTICES,
                                     // D2 of S1-179 (measure `s1179_p1`, `v_pg_vodd`).
                                     crate::ANNOT_NO_POLYGON_VERTICES,
                                     ifpdf_model::ANNOT_LINK_NO_STYLE,
+                                    // D4 of S1-179 P2 (measure `s1179_p2`, `lk_rd_*`).
+                                    ifpdf_model::ANNOT_LINK_RD_FORM,
+                                    // D4 of S1-179 P2, the solid border of the own reading
+                                    // (measure `s1179_p2b`, `lk_dash_num`, `lk_dash_name`:
+                                    // gs `pdfwrite` writes it and exits 0).
+                                    ifpdf_model::ANNOT_LINK_DASH_SCALAR,
                                     ifpdf_model::ANNOT_LINK_BORDER_SHORT,
                                 ]
-                                .contains(
-                                    &note
-                                        .text
-                                        .strip_suffix(ifpdf_model::GS_STOP)
-                                        .unwrap_or(&note.text),
-                                )
+                                .contains(&base)
+                                && !(answered && run.drawn.iter().any(|drawn| drawn == base))
                         }) =>
                     {
                         refuse(
@@ -1542,10 +1923,54 @@ fn choose<'d>(
                             "without /AP, a gs repair of its own appearance",
                         )
                     }
-                    Ok(run) if run.repairs.iter().any(summary) => refuse(
+                    Ok((run, _)) if run.repairs.iter().any(summary) => refuse(
                         "annots.own_view",
                         "without /AP, the page summary note pdf.gs_repair: the places are lost",
                     ),
+                    // Brief S1-179 P2, D10: the drawing the census run drew is written at its
+                    // place in the `/Annots` order, inside the wrapper of a stamp, as a new form;
+                    // a `Halted` one up to its stop, its note kept below.
+                    Ok((run, _)) if drawing.is_some() => {
+                        let Some((pieces, fonts)) = drawing else {
+                            continue;
+                        };
+                        if ctx.gauge.is_none() && pieces.iter().any(Ready::is_text) {
+                            refuse(
+                                "annots.own_view",
+                                "without /AP, its own appearance has text, and no glyph gauge lays it out here",
+                            );
+                            continue;
+                        }
+                        if fonts.iter().any(
+                            |font| matches!(font, KeptFont::Named(name) if metrics(name).is_none()),
+                        ) {
+                            refuse(
+                                "annots.own_view",
+                                "without /AP, its own appearance has text in a font of a name without published metrics here",
+                            );
+                            continue;
+                        }
+                        let form = own_form(pieces, fonts, model_page.media_box());
+                        let written = form.content.len()
+                            + form
+                                .groups
+                                .iter()
+                                .map(|(_, _, content)| content.len())
+                                .sum::<usize>();
+                        ctx.budget
+                            .charge(written, Some(here))
+                            .map_err(|failure| on_page(failure, number))?;
+                        ctx.notes.extend(at(run, here));
+                        if annotation.rect.is_some_and(|rect| overlap.hits(&rect)) {
+                            ctx.order += 1;
+                            ctx.order_estimated |= overlap.estimated;
+                        }
+                        calls.push(Call {
+                            drawn: Drawn::Own(Box::new(form)),
+                            oc: annotation.stamp_oc(doc),
+                        });
+                        *fate = Fate::Stamp;
+                    }
                     // Brief S1-156, D6: the border the census drew is written at its place in
                     // the `/Annots` order, inside the wrapper of a stamp; the D4 shapes leave with
                     // nothing written, as gs `pdfwrite` writes nothing (measure `s1156_pwbs`).
@@ -1556,10 +1981,13 @@ fn choose<'d>(
                             object: Some(here),
                             offset: None,
                         };
-                        match annotation
-                            .link_view(&mut &*doc)
-                            .map_err(|failure| on_page(failure, number))?
-                        {
+                        // Brief S1-179 P2, D4: the render's answer, `link_view`, then the own
+                        // reading of S1-171 D4 (measure `s1179_p2b`: gs `pdfwrite` writes what
+                        // `png16m` draws for each of its shapes and stops where it stops).
+                        let (view, stop) = annotation
+                            .link_view_text(&mut &*doc, true)
+                            .map_err(|failure| on_page(failure, number))?;
+                        match view {
                             LinkView::Border(border, builder) => {
                                 // Many annotations may share one dash array: the written text
                                 // grows as their product, so each is charged to the call budget.
@@ -1587,8 +2015,7 @@ fn choose<'d>(
                                 *fate = Fate::Empty;
                             }
                             LinkView::Stop => {
-                                ctx.notes
-                                    .push(note("pdf.gs_repair", ifpdf_model::ANNOT_LINK_NO_STYLE));
+                                ctx.notes.push(note("pdf.gs_repair", stop));
                                 *fate = Fate::Empty;
                             }
                             LinkView::Other => refuse(
@@ -1597,7 +2024,13 @@ fn choose<'d>(
                             ),
                         }
                     }
-                    Ok(_) => *fate = Fate::Empty,
+                    // Brief S1-179 P2, D10: nothing drawn, the run's notes at the annotation.
+                    Ok((run, _)) => {
+                        if answered {
+                            ctx.notes.extend(at(run, here));
+                        }
+                        *fate = Fate::Empty;
+                    }
                     Err(failure) => refuse(
                         "annots.own_view",
                         &format!("without /AP, the page run: {}", failure.message),

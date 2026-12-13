@@ -443,6 +443,26 @@ impl Prepared {
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 pub fn run(doc: &mut Document, plan: &Plan, limits: &Limits) -> Result<Report, Error> {
+    run_with(doc, plan, limits, None)
+}
+
+/// [`run`] whose annotations step lays out the text of own appearances with `gauge` (brief S1-179
+/// P2, D10): flattening writes such a drawing, which [`run`] refuses with `annots.own_view`.
+pub fn run_gauged(
+    doc: &mut Document,
+    plan: &Plan,
+    limits: &Limits,
+    gauge: &dyn crate::annots::GlyphGauge,
+) -> Result<Report, Error> {
+    run_with(doc, plan, limits, Some(gauge))
+}
+
+fn run_with(
+    doc: &mut Document,
+    plan: &Plan,
+    limits: &Limits,
+    gauge: Option<&dyn crate::annots::GlyphGauge>,
+) -> Result<Report, Error> {
     // `gray: KOnly` (brief S1-54-Ch3b, decision 7): not combined with the inks step or the
     // black paint in this part — refused before any step.
     if plan
@@ -460,7 +480,7 @@ pub fn run(doc: &mut Document, plan: &Plan, limits: &Limits) -> Result<Report, E
         planned_combinations(plan, flatten)?;
     }
     let annotations = match &plan.annotations {
-        Some(annotations) => Some(crate::annots::prepare(doc, annotations)?),
+        Some(annotations) => Some(crate::annots::prepare(doc, annotations, gauge)?),
         None => None,
     };
     let mut inks = match &plan.inks {

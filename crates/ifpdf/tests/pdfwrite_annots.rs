@@ -663,3 +663,112 @@ fn page_without_media_box() {
         assert_eq!(body(&read(&d, "out.pdf")), body(&bytes), "{key}");
     }
 }
+
+/// A page 200 × 200 pt with a tinted background and black text under one annotation `annot`
+/// (measure `s1179_p2`, `method/s1179_p2_gen.py` `doc`).
+fn own_page(annot: &str) -> Vec<u8> {
+    let content = "0.2 0 0 0 k 0 0 200 200 re f 0 0 0 1 k BT /H 20 Tf 20 100 Td (AB) Tj ET";
+    raw_pdf(&[
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /Font << /H << \
+         /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> /Contents 4 0 R \
+         /Annots [5 0 R] >>"
+            .to_string(),
+        format!(
+            "<< /Length {} >>\nstream\n{content}\nendstream",
+            content.len() + 1
+        ),
+        format!("<< /Type /Annot {annot} /F 4 >>"),
+    ])
+}
+
+/// `png16m` at 72 dpi of `{d}/name`.
+fn png16m(d: &Path, name: &str) -> Vec<u8> {
+    let dir = d.to_str().expect("UTF-8 path");
+    let args: Vec<OsString> = [
+        "-q".to_string(),
+        "-sDEVICE=png16m".to_string(),
+        "-r72".to_string(),
+        "-o".to_string(),
+        format!("{dir}/{name}.png"),
+        format!("{dir}/{name}"),
+    ]
+    .into_iter()
+    .map(OsString::from)
+    .collect();
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = run(
+        &args,
+        &GsEnv::default(),
+        &mut std::io::empty(),
+        &mut out,
+        &mut err,
+    );
+    assert_eq!(code, 0, "{name}: {}", String::from_utf8_lossy(&err));
+    read(d, &format!("{name}.png"))
+}
+
+/// T7 of brief S1-179 P2 (D10): `pdfwrite -dPreserveAnnots=false` writes an own appearance as the
+/// render draws it: the flattened file's `png16m` at 72 dpi equals the input's, tolerance 0 (the
+/// engine's PNG writer is deterministic, so equal pixels are equal bytes), for a `Highlight` (a
+/// group piece composited by Multiply over the page) and a `FreeText` with text (its font found,
+/// direct in `/DR`). Under `-dPDFSTOPONERROR` the `FreeText` with text exits 0, a `FreeText` with a
+/// `/CL` of 5 numbers (`ft_cl5`) flattens with exit 0 and stops with exit 1 (measure `s1179_p2`:
+/// `pw_stop` = `gs_stop`). Catches a group written without its blend, a text written at another
+/// place or in another font, the stop check not following the run or refusing text.
+#[test]
+fn own_appearances_are_written_as_drawn() {
+    let d = dir("pw-annots-own");
+    let text = "/Subtype /FreeText /Contents (Hy) /Border [0 0 2] /Rect [40 40 160 160] \
+                /DR << /Font << /Helv << /Type /Font /Subtype /Type1 /BaseFont /Helvetica \
+                /Encoding /WinAnsiEncoding >> >> >> /DA (/Helv 12 Tf 0 0 1 rg)";
+    let cases = [
+        (
+            "highlight",
+            "/Subtype /Highlight /Rect [10 90 190 130] /QuadPoints [10 130 190 130 10 90 190 90] \
+             /C [1 1 0]"
+                .to_string(),
+        ),
+        ("freetext", text.to_string()),
+        (
+            "stamp",
+            "/Subtype /Stamp /Name /Approved /Rect [10 60 200 110]".to_string(),
+        ),
+    ];
+    for (name, annot) in &cases {
+        let input = format!("{name}.pdf");
+        write(&d, &input, &own_page(annot));
+        let flat = format!("{name}_flat.pdf");
+        let r = pdfwrite(
+            &d,
+            &[
+                "-dPreserveAnnots=false",
+                "-o",
+                &format!("{{d}}/{flat}"),
+                &format!("{{d}}/{input}"),
+            ],
+        );
+        assert_eq!(r.code, 0, "{name}: {}", r.err);
+        assert!(
+            png16m(&d, &input) == png16m(&d, &flat),
+            "{name}: the flattened page renders otherwise"
+        );
+    }
+    let cl5 = format!("{text} /C [1 1 0] /CL [50 50 100 100 120]");
+    write(&d, "cl5.pdf", &own_page(&cl5));
+    for (input, stop, code) in [
+        ("freetext.pdf", true, 0),
+        ("cl5.pdf", false, 0),
+        ("cl5.pdf", true, 1),
+    ] {
+        let mut args = vec!["-dPreserveAnnots=false", "-o", "{d}/o.pdf"];
+        if stop {
+            args.push("-dPDFSTOPONERROR");
+        }
+        let path = format!("{{d}}/{input}");
+        args.push(&path);
+        let r = pdfwrite(&d, &args);
+        assert_eq!(r.code, code, "{input} stop {stop}: {}", r.err);
+    }
+}

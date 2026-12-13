@@ -784,14 +784,18 @@ fn selected(
     pending: ifpdf_model::Pending,
 ) -> Case {
     selected_link(
-        name, bytes, printed, ink, codes, gs, view, repair, pending, None,
+        name, bytes, printed, ink, codes, gs, view, repair, pending, None, false,
     )
 }
 
 /// [`selected`] with the `/Border` mark of a `Link` with an appearance stream (brief S1-179, D1
 /// (d), (e)) and, for a marked row, the flattening answer: [`Place::Refuse`] for (d),
-/// [`Place::Synth`] for (e).
+/// [`Place::Synth`] for (e); with the column `no_stream` ([`Annotation::gs_runs_no_stream`],
+/// brief S1-179 P2, D4) and, where it is set, the answer [`Place::Stamp`] of the flattening on
+/// the page.
 ///
+/// [`Annotation::gs_runs_no_stream`]: ifpdf_model::Annotation::gs_runs_no_stream
+/// [`Place::Stamp`]: ifpdf_model::Place::Stamp
 /// [`Place::Refuse`]: ifpdf_model::Place::Refuse
 /// [`Place::Synth`]: ifpdf_model::Place::Synth
 #[allow(clippy::too_many_arguments)]
@@ -806,6 +810,7 @@ fn selected_link(
     repair: bool,
     pending: ifpdf_model::Pending,
     mark: Option<ifpdf_model::LinkApBorder>,
+    no_stream: bool,
 ) -> Case {
     Case::new(name, "Отбор", bytes, Expect::Accept(codes), gs)
         .ink(ink)
@@ -827,6 +832,7 @@ fn selected_link(
             same("gs repair", annotation.repair().is_some(), repair)?;
             same("R11+", annotation.pending(), pending)?;
             same("/Border mark", annotation.link_ap_border(), mark)?;
+            same("no stream", annotation.gs_runs_no_stream(), no_stream)?;
             let placed = annotation
                 .placement(doc)
                 .map_err(|error| error.to_string())?;
@@ -839,8 +845,57 @@ fn selected_link(
                     placed,
                     ifpdf_model::Place::Refuse(ifpdf_model::ANNOT_LINK_AP_BORDER_SHORT),
                 ),
+                // The row's appearance has no `/Resources`: stamped on its own page only.
+                None if no_stream => same(
+                    "placement on page",
+                    matches!(
+                        annotation
+                            .placement_on_page(doc)
+                            .map_err(|error| error.to_string())?,
+                        ifpdf_model::Place::Stamp { .. }
+                    ),
+                    true,
+                ),
                 None => Ok(()),
             }
+        })
+}
+
+/// A print `Link` without `/AP` with `/C [1 0 0]`, `/Border [0 0 2]` and `/RD`, and its answer
+/// by the render's reading (brief S1-179 P2, D4, T2): [`Annotation::link_view`] with the stop
+/// text, or, with `own`, the own reading after it.
+///
+/// [`Annotation::link_view`]: ifpdf_model::Annotation::link_view
+fn link_rd(
+    name: &'static str,
+    rd: &str,
+    gs: &'static str,
+    own: bool,
+    expect: (ifpdf_model::LinkView, &'static str),
+) -> Case {
+    let body = format!(
+        "<< /Type /Annot /Subtype /Link /F 4 /C [1 0 0] /Border [0 0 2] /RD {rd} /Rect [50 40 70 60] >>"
+    );
+    let bytes = annotated("", "[5 0 R]", &[(5, &body)], &[]);
+    Case::new(name, "Отбор", bytes, Expect::Accept(NONE), gs)
+        .ink(false)
+        .check(move |doc| {
+            let list = first(doc)?
+                .annotations()
+                .map_err(|error| error.to_string())?
+                .value;
+            let [annotation] = list.as_slice() else {
+                return Err(format!("аннотаций {}", list.len()));
+            };
+            same(
+                "вид",
+                matches!(annotation.appearance(), ifpdf_model::Appearance::Own),
+                true,
+            )?;
+            let view = annotation
+                .link_view_text(&mut &*doc, own)
+                .map_err(|error| error.to_string())?;
+            same("link view", view, expect.clone())
         })
 }
 
@@ -991,8 +1046,9 @@ fn selection() -> Vec<Case> {
             false,
             none,
         ),
-        // D1 (c): null is absent (ISO 32000-2 §7.3.9); gs draws nothing (`k_b_null`).
-        selected(
+        // D1 (c): null is absent (ISO 32000-2 §7.3.9); gs draws nothing (`k_b_null`) and runs no
+        // appearance stream (S1-179 P2, D4: `cut_k_null`).
+        selected_link(
             "link_border_null",
             with_ap("/Subtype /Link /F 4 /Border null"),
             true,
@@ -1002,6 +1058,8 @@ fn selection() -> Vec<Case> {
             Shown::Stream,
             false,
             none,
+            None,
+            true,
         ),
         // D1 (e): gs draws nothing, not the appearance (`k_b_num`, `k_b_dneg`).
         selected_link(
@@ -1015,6 +1073,7 @@ fn selection() -> Vec<Case> {
             false,
             none,
             Some(ifpdf_model::LinkApBorder::Stop),
+            false,
         ),
         selected_link(
             "link_border_dash_neg",
@@ -1027,6 +1086,7 @@ fn selection() -> Vec<Case> {
             false,
             none,
             Some(ifpdf_model::LinkApBorder::Stop),
+            false,
         ),
         // D1 (f) and the `/BS` and `/C` shapes D1 does not read: gs's own drawing, as before.
         selected(
@@ -1097,9 +1157,25 @@ fn selection() -> Vec<Case> {
             false,
             synth,
         ),
-        selected(
+        // S1-179 P2, D4: `/C` null with a D1 (a) `/Border` is absent (§7.3.9), the appearance
+        // only, one note; gs draws nothing and runs no appearance stream (`k_cnull_*`,
+        // `cut_k_cnull`). With a D1 (b) `/Border` as before (not measured).
+        selected_link(
             "link_c_null",
             with_ap("/Subtype /Link /F 4 /C null /Border [0 0 2]"),
+            true,
+            true,
+            BY_STANDARD,
+            ERROR,
+            Shown::Stream,
+            false,
+            none,
+            None,
+            true,
+        ),
+        selected(
+            "link_c_null_b_neg",
+            with_ap("/Subtype /Link /F 4 /C null /Border [0 0 -2]"),
             true,
             true,
             NONE,
@@ -1107,6 +1183,44 @@ fn selection() -> Vec<Case> {
             Shown::Stream,
             false,
             synth,
+        ),
+        // S1-179 P2, D4 (`lk_rd_two`, `lk_rd_null`): an `/RD` not of four numbers stops in the
+        // render's reading; `lk_rd_neg_t`: a negative side is the own reading's, drawn.
+        link_rd(
+            "link_rd_two",
+            "[10 10]",
+            ERROR,
+            false,
+            (ifpdf_model::LinkView::Stop, ifpdf_model::ANNOT_LINK_RD_FORM),
+        ),
+        link_rd(
+            "link_rd_null",
+            "null",
+            ERROR,
+            false,
+            (ifpdf_model::LinkView::Stop, ifpdf_model::ANNOT_LINK_RD_FORM),
+        ),
+        link_rd(
+            "link_rd_neg",
+            "[-5 10 10 10]",
+            CLEAN,
+            true,
+            (
+                ifpdf_model::LinkView::Border(
+                    ifpdf_model::LinkBorder {
+                        color: vec![1.0, 0.0, 0.0],
+                        width: 2.0,
+                        dash: Vec::new(),
+                        // `/Rect [50 40 70 60]` reduced to [45 50 60 50], then by the half width.
+                        rect: [46.0, 51.0, 13.0, -2.0],
+                    },
+                    Some(ifpdf_model::BorderNote {
+                        code: "pdf.gs_reading",
+                        text: ifpdf_model::ANNOT_LINK_RD,
+                    }),
+                ),
+                ifpdf_model::ANNOT_LINK_NO_STYLE,
+            ),
         ),
         selected(
             "link_c_empty",
@@ -1153,6 +1267,7 @@ fn selection() -> Vec<Case> {
             false,
             none,
             Some(ifpdf_model::LinkApBorder::Short),
+            false,
         ),
         selected(
             "square_c_2",

@@ -13,9 +13,10 @@
 //! but a note with the never-stops mark (`Outcome::lenient`); any other model
 //! error, and any refusing `pdf.gs_repair` note but those gs `pdfwrite` writes the file on
 //! (`Outcome::lenient`) and the absent `/Parent` chain of a widget ([`Annotation::no_field`]); with
-//! an annotation key on the command line, a flattened annotation the engine would draw its own
-//! appearance for, but where ISO 32000-2 §12.5.2, Table 166, needs none (without one `pdfwrite`
-//! copies it, brief S1-162 D3). A kept annotation stops only on its own entries read in the
+//! an annotation key on the command line, a flattened annotation without an appearance that the
+//! engine does not draw (`Feature::AnnotationSynth`; one it draws is checked as the write draws
+//! it, brief S1-179 P2 D10, measure `s1179_p2_keyed`), but where ISO 32000-2 §12.5.2, Table 166,
+//! needs none (without one `pdfwrite` copies it, brief S1-162 D3). A kept annotation stops only on its own entries read in the
 //! kept form ([`Page::annotations_kept`]) and on a name its appearance misses with the category
 //! null ([`Interpreter::annotation_inks`]). A page whose content gs ends at a fault
 //! (`Outcome::cut`, brief S1-139 D5) stops on an annotation gs runs an appearance stream of
@@ -76,25 +77,32 @@ fn input(plan: &Plan, keys: &InputKeys, o: &Opened) -> Result<(), CliError> {
     gs_selection(&mut doc, keys, &mut pages, canvas(plan));
     let mut seen = std::collections::BTreeSet::new();
     pages.retain(|&page| seen.insert(page));
-    let interpreter = Interpreter::new(
-        &doc,
-        Options {
-            annotations: false,
-            ..Options::default()
-        },
-    )
-    .map_err(model)?;
-    let mut interpreter = interpreter.value;
     // The four settings of the raster route (`gs::raster`, `ifpdf-render`), as it builds them
     // for a `pdfwrite` command line: no gs mode and no colour rollback set (`gs_mode`,
     // `form_resources_gs` off), the gs reading, and the viewer's appearances, off there only under
     // the draft black step `pdfwrite` has not. `set_force` stays at its default: `pdfwrite`
-    // refuses the keys it comes from (D3 item 2).
-    interpreter.set_gs_mode(false);
-    interpreter.set_gs_reading(true);
-    interpreter.set_viewer_appearances(true);
-    interpreter.set_link_border_only(true);
-    interpreter.set_form_resources_gs(false);
+    // refuses the keys it comes from (D3 item 2). A kept annotation is answered with the border of
+    // a `Link` only; a flattened one as the flattening census answers it, every own appearance
+    // (brief S1-179 P2, D10): `flat`.
+    let make = |border_only: bool| -> Result<Interpreter<'_>, CliError> {
+        let mut interpreter = Interpreter::new(
+            &doc,
+            Options {
+                annotations: false,
+                ..Options::default()
+            },
+        )
+        .map_err(model)?
+        .value;
+        interpreter.set_gs_mode(false);
+        interpreter.set_gs_reading(true);
+        interpreter.set_viewer_appearances(true);
+        interpreter.set_link_border_only(border_only);
+        interpreter.set_form_resources_gs(false);
+        Ok(interpreter)
+    };
+    let interpreter = make(true)?;
+    let flat = make(false)?;
     let fates = fates(keys);
     // S1-162 D3: without an annotation key `pdfwrite` copies every annotation (S1-57 R5).
     let keyed = plan
@@ -126,7 +134,7 @@ fn input(plan: &Plan, keys: &InputKeys, o: &Opened) -> Result<(), CliError> {
         }
         let cut = outcome.cut.as_deref();
         annotations(
-            &interpreter,
+            (&interpreter, &flat),
             &page,
             (&fates, keyed),
             (label, number, cut),
@@ -140,7 +148,7 @@ fn input(plan: &Plan, keys: &InputKeys, o: &Opened) -> Result<(), CliError> {
 /// command line; `cut`: the base text of the fault where gs ends the page content
 /// (`Outcome::cut`).
 fn annotations<'d>(
-    interpreter: &Interpreter<'d>,
+    (interpreter, flat): (&Interpreter<'d>, &Interpreter<'d>),
     page: &Page<'d>,
     (fates, keyed): (&Annotations, bool),
     (label, number, cut): (&str, u32, Option<&str>),
@@ -224,7 +232,7 @@ fn annotations<'d>(
                     .is_ok_and(|outcome| outcome.cut.is_some());
             }
         } else if flattened {
-            let outcome = interpreter
+            let outcome = flat
                 .annotation_inks(page, &list, index, false, work)
                 .map_err(at)?;
             if let Some(text) = refusal(&outcome) {
@@ -232,7 +240,8 @@ fn annotations<'d>(
             }
             // S1-162 D3 (measure `s1162_cut`, `n_polygon`, `n_tx`: gs `pwstop` 0): without an
             // annotation key the write copies the annotation, so its missing appearance does not
-            // refuse; with one the write refuses it too (`annots.own_view`).
+            // refuse; with one the write refuses it too (`annots.own_view`) where the engine does
+            // not draw it (S1-179 P2 D10, measure `s1179_p2_keyed`: a drawn one does not refuse).
             if keyed
                 && outcome.features.contains(&Feature::AnnotationSynth)
                 && needs_appearance(annotation)

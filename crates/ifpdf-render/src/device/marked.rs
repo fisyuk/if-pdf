@@ -8,6 +8,8 @@ use ifpdf_content::{Font, Glyph};
 use ifpdf_font::{GlyphBitmap, GlyphImage, Seg};
 use ifpdf_raster::Work;
 
+use crate::Error;
+
 /// The fonts of the marked-box query: its own font memory, made at the first query (a page
 /// without the text of own appearances never makes it).
 pub(crate) struct Marks<'d> {
@@ -31,6 +33,15 @@ impl<'d> Marks<'d> {
         }
     }
 
+    /// The font memory, made at the first call: `None` without a library or on a refusal.
+    fn fonts(&mut self) -> Option<&mut ifpdf_font::Fonts<'d, 'd>> {
+        if self.fonts.is_none() {
+            let library = self.library?;
+            self.fonts = ifpdf_font::Fonts::new(self.doc, library, &self.limits).ok();
+        }
+        self.fonts.as_mut()
+    }
+
     /// The answer of one glyph of the gauge, its outline filled under `limits` (the remainder of
     /// the page's work and memory); the work of that fill goes back for the page's count.
     fn glyph(
@@ -39,16 +50,7 @@ impl<'d> Marks<'d> {
         glyph: &Glyph,
         limits: &ifpdf_raster::Limits,
     ) -> Result<(Mark, Work), ifpdf_raster::Error> {
-        if self.fonts.is_none() {
-            let Some(library) = self.library else {
-                return Ok((Mark::Unknown, Work::default()));
-            };
-            match ifpdf_font::Fonts::new(self.doc, library, &self.limits) {
-                Ok(fonts) => self.fonts = Some(fonts),
-                Err(_) => return Ok((Mark::Unknown, Work::default())),
-            }
-        }
-        let (Some(fonts), Some(gs)) = (self.fonts.as_mut(), glyph.gs) else {
+        let (Some(fonts), Some(gs)) = (self.fonts(), glyph.gs) else {
             return Ok((Mark::Unknown, Work::default()));
         };
         let res = ifpdf_font::Resolution([ifpdf_content::MARK_DPI; 2]);
@@ -105,24 +107,24 @@ pub(crate) const REFUSED: [f64; 4] = [
 /// limit is a page error (the run stops at the next event) and `None`. `None` also: no library, a
 /// font refusal, a glyph without a position, or nothing marked; [`REFUSED`]: an outline too large
 /// to measure.
-pub(super) fn marked(
-    device: &mut super::Device<'_>,
+pub(super) fn marked<'d>(
+    device: &mut impl Meter<'d>,
     font: &Arc<Font>,
     glyphs: &[Glyph],
 ) -> Option<[f64; 4]> {
     let mut union: Option<[f64; 4]> = None;
     for glyph in glyphs {
         let limits = device.raster_limits();
-        let (mark, work) = match device.marks.glyph(font, glyph, &limits) {
+        let (mark, work) = match device.marks().glyph(font, glyph, &limits) {
             Ok(found) => found,
             Err(error) => {
                 let error = device.raster_error(error);
-                device.error.get_or_insert(error);
+                device.fail(error);
                 return None;
             }
         };
         if let Err(error) = device.account(&work) {
-            device.error.get_or_insert(error);
+            device.fail(error);
             return None;
         }
         let [x0, y0, x1, y1] = match mark {
@@ -137,6 +139,154 @@ pub(super) fn marked(
         });
     }
     union
+}
+
+/// What [`marked`] needs of its caller: the page's device, or a [`Gauge`] with no page raster.
+pub(super) trait Meter<'d> {
+    fn marks(&mut self) -> &mut Marks<'d>;
+    /// The raster limits left for one fill.
+    fn raster_limits(&self) -> ifpdf_raster::Limits;
+    /// A rasterizer refusal in the caller's numbers.
+    fn raster_error(&self, error: ifpdf_raster::Error) -> Error;
+    /// The work of a fill added to the caller's count.
+    fn account(&mut self, work: &Work) -> Result<(), Error>;
+    /// A limit reached: the caller keeps the first.
+    fn fail(&mut self, error: Error);
+}
+
+/// The font library of a [`Gauge`] (brief S1-179 P2, D10): made once by the caller of the
+/// flattening, which holds it while the document changes; [`GaugeFonts::gauge`] makes the sink for
+/// the document the census reads.
+pub struct GaugeFonts {
+    library: ifpdf_font::Library,
+    fonts: ifpdf_font::Limits,
+    limits: crate::Limits,
+}
+
+impl GaugeFonts {
+    /// The library under the font limits of `options`; the gauge's raster limits are
+    /// `options.limits`, as the device's.
+    pub fn new(options: &crate::Options) -> Result<GaugeFonts, Error> {
+        let fonts = options.fonts.limits();
+        let library = ifpdf_font::Library::new(&fonts.freetype).map_err(|e| {
+            Error::Pdf(ifpdf_model::Error::new(
+                ifpdf_model::ErrorKind::Unsupported,
+                format!("gauge fonts: {e}"),
+            ))
+        })?;
+        Ok(GaugeFonts {
+            library,
+            fonts,
+            limits: options.limits,
+        })
+    }
+
+    /// The gauge of `doc`'s fonts.
+    pub fn gauge<'d>(&'d self, doc: &'d ifpdf_model::Document) -> Gauge<'d> {
+        Gauge {
+            marks: Marks::new(doc, Some(&self.library), self.fonts.clone()),
+            limits: self.limits,
+            work: 0,
+            error: None,
+        }
+    }
+}
+
+/// The glyph gauge of own appearance text without a page raster (brief S1-179 P2, D10): a
+/// [`ifpdf_content::Sink`] that answers [`ifpdf_content::Sink::marked`] and the program widths
+/// ([`ifpdf_content::Sink::width`]) as the render device does, with the device's raster limits;
+/// the work of its fills is counted over its life against [`crate::Limits::work`]. After a limit or
+/// a font error every box it answers is [`REFUSED`], so the text is *not drawn here*. Every other
+/// event has the default answer.
+pub struct Gauge<'d> {
+    marks: Marks<'d>,
+    limits: crate::Limits,
+    work: u64,
+    error: Option<Error>,
+}
+
+impl Gauge<'_> {
+    /// The first limit or font error the gauge met.
+    pub fn error(&self) -> Option<&Error> {
+        self.error.as_ref()
+    }
+}
+
+impl<'d> Meter<'d> for Gauge<'d> {
+    fn marks(&mut self) -> &mut Marks<'d> {
+        &mut self.marks
+    }
+
+    fn raster_limits(&self) -> ifpdf_raster::Limits {
+        ifpdf_raster::Limits {
+            edges: self.limits.edges,
+            records: self.limits.records,
+            work: self.limits.work.saturating_sub(self.work),
+            memory: self.limits.memory,
+        }
+    }
+
+    fn raster_error(&self, error: ifpdf_raster::Error) -> Error {
+        let ifpdf_raster::Error::Limit { what, need, limit } = error;
+        match what {
+            "work" => Error::Limit {
+                what,
+                need: self.work.saturating_add(need),
+                limit: self.limits.work,
+            },
+            _ => Error::Limit { what, need, limit },
+        }
+    }
+
+    fn account(&mut self, work: &Work) -> Result<(), Error> {
+        self.work = self.work.saturating_add(work.total());
+        if self.work > self.limits.work {
+            return Err(Error::Limit {
+                what: "work",
+                need: self.work,
+                limit: self.limits.work,
+            });
+        }
+        Ok(())
+    }
+
+    fn fail(&mut self, error: Error) {
+        self.error.get_or_insert(error);
+    }
+}
+
+impl ifpdf_content::Sink for Gauge<'_> {
+    fn width(&mut self, font: &Arc<Font>, code: u32, hidden: bool) -> Option<f64> {
+        let fonts = self.marks.fonts()?;
+        match fonts.metrics(font, code) {
+            Ok(metrics) => Some(metrics.advance),
+            Err(ifpdf_font::Refusal::Pdf(_)) if hidden => None,
+            Err(ifpdf_font::Refusal::Limit { limit, .. }) => {
+                self.fail(Error::Limit {
+                    what: "font_gauge",
+                    need: limit.saturating_add(1),
+                    limit,
+                });
+                None
+            }
+            Err(ifpdf_font::Refusal::Pdf(error)) => {
+                self.fail(Error::Pdf(error));
+                None
+            }
+            Err(_) => None,
+        }
+    }
+
+    fn marked(&mut self, font: &Arc<Font>, glyphs: &[Glyph]) -> Option<[f64; 4]> {
+        if self.error.is_some() {
+            return Some(REFUSED);
+        }
+        let found = marked(self, font, glyphs);
+        if self.error.is_some() {
+            return Some(REFUSED);
+        }
+        found
+    }
 }
 
 /// The box of the set pixels of a bitmap at the integer origin (ox, oy), as the device places it

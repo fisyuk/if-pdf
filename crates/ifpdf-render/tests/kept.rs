@@ -605,7 +605,15 @@ fn page_record_memory_and_passes() {
         "{}",
         short(&fresh)
     );
-    let got = measured(&with(&options, &kept));
+    // A refusal under several threads: the pixels painted before it vary from run to run
+    // (`Spent::pixels` differed on Windows CI), so the refused renders are compared by their
+    // result and content counters.
+    let refused = |options: &Options| {
+        let (result, _, content) = render_measured(&doc, &page, options);
+        format!("{result:?} {content:?}")
+    };
+    let fresh = refused(&options);
+    let got = refused(&with(&options, &kept));
     assert!(got == fresh, "{} ≠ {}", short(&got), short(&fresh));
     assert_eq!(kept.stats().page_hits, 0, "{:?}", kept.stats());
     // Passes part: a limit at which the whole page takes several passes and the tile one.

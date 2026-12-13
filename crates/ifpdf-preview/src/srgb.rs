@@ -11,7 +11,7 @@ use ifpdf_model::Document;
 use ifpdf_render::{Error, Profiles};
 
 /// Pixels per `Transform::apply` call, if the row width is not given.
-const CHUNK: usize = 4096;
+pub(crate) const CHUNK: usize = 4096;
 
 /// 16 bits to 8 bits, rounded to nearest: ⌊(v + 128) / 257⌋. It matches the lcms `FROM_16_TO_8`
 /// packing, ⌊(v·65281 + 2²³) / 2²⁴⌋
@@ -67,6 +67,11 @@ impl Link {
             ),
             None => Link::to(&options.profiles, model).map(Arc::new),
         }
+    }
+
+    /// The link from the composite to the gray of the recipe ([`gray_from_composite`]).
+    pub(crate) fn gray(profiles: &Profiles) -> Result<Link, Error> {
+        Link::to(profiles, Model::Gray)
     }
 
     /// The link `output` → the set profile of model `model`: `Model::Gray` — `gray`, otherwise

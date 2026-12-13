@@ -37,6 +37,10 @@ pub(crate) enum Source {
 pub(crate) struct OwnRun {
     pub(crate) drawing: OwnDrawing,
     pub(crate) fonts: Vec<Source>,
+    /// A second note at the annotation, `pdf.gs_repair`, drawn and never stopping, beside the
+    /// drawing's own (brief S1-179 P2, D8, coordinator decision 2: the circular `/Parent` of a
+    /// widget kid).
+    pub(crate) repair: Option<&'static str>,
 }
 
 impl OwnRun {
@@ -45,6 +49,7 @@ impl OwnRun {
         Box::new(OwnRun {
             drawing,
             fonts: Vec::new(),
+            repair: None,
         })
     }
 }
@@ -117,7 +122,11 @@ pub(crate) fn prepare(
         }
         fonts.push(source);
     }
-    Ok(Some(Box::new(OwnRun { drawing, fonts })))
+    Ok(Some(Box::new(OwnRun {
+        drawing,
+        fonts,
+        repair: None,
+    })))
 }
 
 /// Whether `source` is a non-embedded font of a name the engine's font map holds (S1-179 P1, D3):
@@ -155,7 +164,9 @@ fn field_text(run: &mut Run<'_, '_>, field: &OwnField) -> Result<Option<OwnText>
         Some(da) => da.clone(),
         None => match form_entry(run, b"DA")? {
             Some(Object::Str(da)) => da,
-            _ => return Ok(None),
+            // Brief S1-179 P2, D8 (`wd_noda_t`): no `/DA` at all, Helvetica 12 in black.
+            None => Vec::new(),
+            Some(_) => return Ok(None),
         },
     };
     let mut numbers = [0i64; 2];
@@ -168,6 +179,9 @@ fn field_text(run: &mut Run<'_, '_>, field: &OwnField) -> Result<Option<OwnText>
             Some(own) => own,
             None => match form_entry(run, key)? {
                 None => 0,
+                // A `/Q 2` of the form has no note at the widget (brief S1-179 P2, D8): not
+                // drawn here.
+                Some(Object::Int(2)) if key == b"Q" => return Ok(None),
                 Some(Object::Int(value)) => value,
                 Some(_) => return Ok(None),
             },
@@ -350,24 +364,76 @@ fn parents(run: &mut Run<'_, '_>, value: &Value) -> Result<Vec<Value>, Error> {
 }
 
 /// A piece ready to enter.
+#[derive(Clone)]
 pub(crate) struct Ready {
-    text: String,
-    opacity: Option<f64>,
-    kind: ReadyKind,
+    /// The content, without resource names.
+    pub(crate) text: String,
+    /// The opacity of fill and stroke; a grouped piece has none of its own.
+    pub(crate) opacity: Option<f64>,
+    pub(crate) kind: ReadyKind,
 }
 
-enum ReadyKind {
+impl Ready {
+    /// A text piece ([`ReadyKind::Text`]).
+    pub(crate) fn is_text(&self) -> bool {
+        matches!(self.kind, ReadyKind::Text { .. })
+    }
+}
+
+#[derive(Clone)]
+pub(crate) enum ReadyKind {
     Plain,
     /// [`OwnKind::Group`].
     Group {
         bbox: [f64; 4],
         multiply: bool,
     },
-    /// A text piece: its font and size set in the initial state.
+    /// A text piece: its font and size set in the initial state (the content has no `Tf`), and the
+    /// width of each byte the layout used, in thousandths of the text unit.
     Text {
         font: Arc<Font>,
         size: f64,
+        widths: BTreeMap<u8, f64>,
     },
+}
+
+/// The font of a kept text piece as a resource dictionary holds it (brief S1-179 P2, D10).
+#[derive(Clone, Debug)]
+pub(crate) enum KeptFont {
+    /// A font dictionary of the document: a reference to it if indirect, else the dictionary.
+    Found(Object),
+    /// The non-embedded simple font of the name ([`Source::Named`]).
+    Named(&'static str),
+}
+
+impl Source {
+    /// The font as the writer of a kept drawing holds it.
+    pub(crate) fn kept(&self) -> KeptFont {
+        match self {
+            Source::Found { value, .. } => KeptFont::Found(match value.id() {
+                Some(id) => Object::Ref(id),
+                None => value.object().cloned().unwrap_or(Object::Null),
+            }),
+            Source::Named(name) => KeptFont::Named(name),
+        }
+    }
+}
+
+/// The answer to an own appearance that the flattening census keeps per annotation (brief S1-179
+/// P2, D10): what the run drew, so that the writer writes the same.
+#[derive(Clone)]
+pub(crate) enum Kept {
+    /// Drawn: the pieces as the run drew them (a copy before [`start`]) and the font of each text
+    /// piece in order. The stop after them ([`ifpdf_model::OwnAppearance::Halted`]) is the run's
+    /// note at the annotation.
+    Drawing {
+        pieces: Vec<Ready>,
+        fonts: Vec<KeptFont>,
+    },
+    /// *Not drawn here* (`annotation_synth`).
+    Synth,
+    /// Nothing drawn: empty, a note alone, a stop.
+    Nothing,
 }
 
 /// The pieces of `own` with their content: each text piece's font loaded and laid out (`design.md`
@@ -414,13 +480,13 @@ pub(crate) fn ready(run: &mut Run<'_, '_>, own: &OwnRun) -> Result<Option<Vec<Re
                 let at = run.frame().map_or(0, |frame| frame.current);
                 crate::text::font_set(run, &font, at);
                 let size = printed(text.size);
-                let Some(content) = text_content(run, text, &font, size) else {
+                let Some((content, widths)) = text_content(run, text, &font, size) else {
                     return Ok(None);
                 };
                 out.push(Ready {
                     text: content,
                     opacity,
-                    kind: ReadyKind::Text { font, size },
+                    kind: ReadyKind::Text { font, size, widths },
                 });
             }
             // Made a text piece by [`prepare`].
@@ -524,9 +590,10 @@ fn synthetic(name: &str) -> Result<Option<Value>, Error> {
     }))
 }
 
-/// The content of a text piece (`design.md` run steps 2–5): h of "Hy" and W of a caption from
-/// [`crate::Sink::marked`] (none: 0), the advance of each byte by the font's widths, else the
-/// program's through [`crate::Sink::width`], with `Tc`, `Tw` and `Tz` of the kept state. `None`:
+/// The content of a text piece (`design.md` run steps 2–5) and the width of each byte it used: h of
+/// "Hy" and W of a caption from [`crate::Sink::marked`] (none: 0), the advance of each byte by the
+/// font's widths, else the program's through [`crate::Sink::width`], with `Tc`, `Tw` and `Tz` of the
+/// kept state. `None`:
 /// the sink answers an unbounded box, a glyph too large to measure (S1-179 P1, coordinator
 /// decision P1 (2)): *not drawn here*.
 fn text_content(
@@ -534,7 +601,7 @@ fn text_content(
     text: &OwnText,
     font: &Arc<Font>,
     size: f64,
-) -> Option<String> {
+) -> Option<(String, BTreeMap<u8, f64>)> {
     let (mut tz, mut tc, mut tw) = (100.0, 0.0, 0.0);
     for (value, op) in &text.state {
         match *op {
@@ -579,7 +646,8 @@ fn text_content(
     let advance = |byte: u8| {
         (width(byte) / 1000.0 * size + tc + if byte == b' ' { tw } else { 0.0 }) * tz / 100.0
     };
-    Some(crate::own_text_content(text, h, caption, &advance))
+    let content = crate::own_text_content(text, h, caption, &advance);
+    Some((content, widths))
 }
 
 /// The pieces of one own appearance left to run, and the continuation of the frame after them.
@@ -673,7 +741,7 @@ fn enter<'d>(
     let (bbox, multiply) = match piece.kind {
         ReadyKind::Group { bbox, multiply } => (bbox, multiply),
         kind => {
-            if let ReadyKind::Text { font, size } = kind {
+            if let ReadyKind::Text { font, size, .. } = kind {
                 state.text.font = Some(font);
                 state.text.size = size;
                 state.text.gs.size = size as f32;

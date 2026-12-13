@@ -506,7 +506,6 @@ fn pages(
                 .and_then(|s| s.value.text())
                 .map(str::to_owned);
         }
-        let set = render.profiles.clone();
         render.limits.memory = resources.memory;
         render.threads = resources.threads;
         render.cancel = resources.cancel.clone();
@@ -562,10 +561,11 @@ fn pages(
                     .map_err(|e| api(&e, &o.label, number))?;
                 (page.image, page.warnings)
             } else {
-                let proof = ifpdf_preview::preview_max_k(doc, &page, &options, k)
+                // The image without a whole composite (brief S1-181 P1, step 4): the same pixels as
+                // `preview_max_k` and `pixels`.
+                let proof = ifpdf_preview::proof_image_max_k(doc, &page, &options, k, samples)
                     .map_err(|e| api(&e, &o.label, number))?;
-                let image = pixels(&proof, samples, &set).map_err(|e| api(&e, &o.label, number))?;
-                (image, proof.warnings)
+                (proof.image, proof.warnings)
             };
             let bytes = match halftone {
                 Some(halftone) => {

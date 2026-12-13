@@ -6232,7 +6232,9 @@ pub(crate) fn annotation(
             }
             Some(ifpdf_model::LinkApBorder::Stop) => {
                 let text = ifpdf_model::LinkApBorder::Stop.text();
-                if run.stops_here() {
+                // Brief S1-179 P2, D4 (measure `s1179_p2`, `cut_k_num`, `cut_k_dneg`): after a
+                // cut of the page content gs draws nothing for it and does not stop.
+                if run.stops_here() && run.cut.is_none() {
                     let text = format!("{text}{}", ifpdf_model::GS_STOP);
                     note(run, "pdf.gs_repair", &text);
                     run.memo.feature(Feature::GsRepair);
@@ -6254,7 +6256,14 @@ pub(crate) fn annotation(
         Appearance::Own if pending.synth => return Ok(()),
         // The own appearance of gs is not repeated (R3): only the one empty by data is ready.
         Appearance::Own => {
-            match own_view(run, &annotation)? {
+            let view = own_view(run, &annotation)?;
+            // Brief S1-179 P2, D10: the flattening census keeps the answer; a drawing's below.
+            match &view {
+                OwnView::Synth => keep(run, place, crate::own_run::Kept::Synth),
+                OwnView::Drawing(..) => {}
+                _ => keep(run, place, crate::own_run::Kept::Nothing),
+            }
+            match view {
                 OwnView::Empty => {}
                 OwnView::Warn(text) => note(run, "pdf.content", text),
                 OwnView::Repair(text) => {
@@ -6297,15 +6306,28 @@ pub(crate) fn annotation(
                 // P2 E2: a font that cannot be shown is *not drawn here*, decided by the run.
                 OwnView::Drawing(own, stop) => {
                     let Some(pieces) = crate::own_run::ready(run, &own)? else {
+                        keep(run, place, crate::own_run::Kept::Synth);
                         run.memo.feature(Feature::AnnotationSynth);
                         return Ok(());
                     };
+                    if run.kept.is_some() {
+                        let kept = crate::own_run::Kept::Drawing {
+                            pieces: pieces.clone(),
+                            fonts: own.fonts.iter().map(crate::own_run::Source::kept).collect(),
+                        };
+                        keep(run, place, kept);
+                    }
                     if let Some(builder) = own.drawing.note {
                         note(run, builder.code, builder.text);
                         if builder.code == "pdf.gs_repair" {
                             run.memo.notes.drawn(builder.text);
                             run.memo.notes.lenient(builder.text);
                         }
+                    }
+                    if let Some(text) = own.repair {
+                        note(run, "pdf.gs_repair", text);
+                        run.memo.notes.drawn(text);
+                        run.memo.notes.lenient(text);
                     }
                     crate::own_run::start(run, annotation, pieces, place)?;
                     if let Some(text) = stop {
@@ -6796,6 +6818,40 @@ fn own_font(
 /// found `/DA` (Z3).
 const CIRCULAR: &str = "Widget without /AP with its own /FT /Tx or /Ch, /Parent and /DA: gs writes 'circular reference to indirect object' (Z3)";
 
+/// The answer to an own appearance at `place`, for the flattening census ([`Run::kept`]).
+fn keep(run: &mut Run<'_, '_>, place: ObjId, kept: crate::own_run::Kept) {
+    if let Some(list) = run.kept.as_mut() {
+        list.push((place, kept));
+    }
+}
+
+/// The gs message for a drawn `Widget` without `/AP` with its own `/FT` `/Tx` or `/Ch`, `/V` and
+/// `/Parent`, without its own `/T` (brief S1-179 P2, D8, coordinator decision 2; measure
+/// `s1179_p2b`, `wd_kid_ft`: gs writes the message, exits 0 under `-dPDFSTOPONERROR`).
+const CIRCULAR_DRAWN: &str = "Widget without /AP with its own /FT /Tx or /Ch, /V and /Parent, without its own /T: gs writes 'circular reference to indirect object' and draws it; drawn as gs draws it";
+
+/// The note of [`CIRCULAR_DRAWN`] for an own appearance the builder draws: a `Widget` with its own
+/// `/FT` `/Tx` or `/Ch` and `/Parent` (the builder draws only the kid without its own `/T`).
+fn kid_circular(
+    run: &mut Run<'_, '_>,
+    annotation: &Annotation,
+) -> Result<Option<&'static str>, Error> {
+    if annotation.subtype.as_bytes() != b"Widget" {
+        return Ok(None);
+    }
+    let value = &annotation.value;
+    let ft = match value.key(b"FT") {
+        Some(ft) => resolve(&mut run.memo, ft)?,
+        None => None,
+    };
+    let field = ft
+        .as_ref()
+        .and_then(|ft| ft.object())
+        .and_then(Object::as_name)
+        .is_some_and(|name| matches!(name, b"Tx" | b"Ch"));
+    Ok((field && present(run, value, b"Parent")?).then_some(CIRCULAR_DRAWN))
+}
+
 /// The 'empty' branches are only those the corpus needs (Z3): `Link` with a border width ≤ 0 and
 /// `Widget` with its own `/FT /Tx`, `/MK` without `/BG` and `/BC`, without `/V`, with a found `/DA`
 /// font, as in gs. With `/Parent` and a found `/DA` gs writes `circular reference to indirect
@@ -6820,7 +6876,7 @@ fn own_view(run: &mut Run<'_, '_>, annotation: &Annotation) -> Result<OwnView, E
             }
             OwnAppearance::Empty(None) => return Ok(OwnView::Empty),
             OwnAppearance::Empty(Some(note)) => return Ok(OwnView::Noted(note)),
-            OwnAppearance::Stop => return Ok(OwnView::Stop(ifpdf_model::ANNOT_LINK_NO_STYLE)),
+            OwnAppearance::Stop(text) => return Ok(OwnView::Stop(text)),
             OwnAppearance::Drawn(drawing)
                 if drawing
                     .pieces
@@ -6828,14 +6884,14 @@ fn own_view(run: &mut Run<'_, '_>, annotation: &Annotation) -> Result<OwnView, E
                     .all(|piece| matches!(piece.kind, OwnKind::Plain)) =>
             {
                 if let Some(drawing) = own_font(run, annotation, drawing)? {
-                    return Ok(OwnView::Drawing(
-                        crate::own_run::OwnRun::plain(drawing),
-                        None,
-                    ));
+                    let mut own = crate::own_run::OwnRun::plain(drawing);
+                    own.repair = kid_circular(run, annotation)?;
+                    return Ok(OwnView::Drawing(own, None));
                 }
             }
             OwnAppearance::Drawn(drawing) => {
-                if let Some(own) = crate::own_run::prepare(run, annotation, drawing)? {
+                if let Some(mut own) = crate::own_run::prepare(run, annotation, drawing)? {
+                    own.repair = kid_circular(run, annotation)?;
                     return Ok(OwnView::Drawing(own, None));
                 }
             }
@@ -6858,13 +6914,15 @@ fn own_view(run: &mut Run<'_, '_>, annotation: &Annotation) -> Result<OwnView, E
         }),
         // On, the builder answers for every `Link` (brief S1-156, D4): its *empty* replaces the
         // width test above, its *stop* comes before a width ≤ 0 (measure `s1156_b0`).
-        b"Link" => Ok(match annotation.link_view(&mut Bridge(&mut run.memo))? {
-            LinkView::Empty(None) => OwnView::Empty,
-            LinkView::Empty(Some(note)) => OwnView::Noted(note),
-            LinkView::Border(border, note) => OwnView::Border(border, note),
-            LinkView::Stop => OwnView::Stop(ifpdf_model::ANNOT_LINK_NO_STYLE),
-            LinkView::Other => OwnView::Synth,
-        }),
+        b"Link" => Ok(
+            match annotation.link_view_text(&mut Bridge(&mut run.memo), false)? {
+                (LinkView::Empty(None), _) => OwnView::Empty,
+                (LinkView::Empty(Some(note)), _) => OwnView::Noted(note),
+                (LinkView::Border(border, note), _) => OwnView::Border(border, note),
+                (LinkView::Stop, text) => OwnView::Stop(text),
+                (LinkView::Other, _) => OwnView::Synth,
+            },
+        ),
         b"Widget" => widget_view(run, annotation),
         // Not touched: gs draws them or they are not measured.
         b"Text" | b"FreeText" | b"Popup" => Ok(OwnView::Synth),

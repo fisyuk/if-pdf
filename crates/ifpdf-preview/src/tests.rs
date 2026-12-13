@@ -1335,47 +1335,6 @@ fn a8_operation_a4_300_keeps_k4() {
     );
 }
 
-/// A8: an A3 preview at 600 dpi with antialiasing — k = 4 and 2 do not fit in 1 GiB: k = 1 and the
-/// warning `render.aa`; the file is the same as without antialiasing.
-#[test]
-#[ignore]
-fn a8_operation_a3_600_falls_back_to_k1() {
-    let a3 = filled(842.0, 1191.0);
-    let started = std::time::Instant::now();
-    let result = run(
-        a3.clone(),
-        FileOptions {
-            dpi: 600,
-            ..Default::default()
-        },
-    );
-    let elapsed = started.elapsed();
-    assert_done(&result);
-    let data = result.outcome.data.clone().unwrap();
-    assert_eq!(data["k"], 1);
-    assert_eq!(data["antialias"], true);
-    assert!(
-        codes(&result).iter().any(|c| c == crate::NO_AA),
-        "{:?}",
-        result.outcome
-    );
-    let plain = run(
-        a3,
-        FileOptions {
-            dpi: 600,
-            antialias: false,
-            ..Default::default()
-        },
-    );
-    assert_eq!(result.outputs, plain.outputs);
-    eprintln!(
-        "A8 of the operation: A3 600 dpi — {} × {}, k = 1, render.aa, {} ms",
-        data["width"],
-        data["height"],
-        elapsed.as_millis()
-    );
-}
-
 /// One 40 × 40 pt page with page dictionary entries `page` and content `paint`.
 fn group_source(page: &str, paint: &str) -> Vec<u8> {
     let page =

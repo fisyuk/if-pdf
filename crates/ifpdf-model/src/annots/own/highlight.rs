@@ -67,9 +67,7 @@ impl Reader<'_> {
     /// inside a group whose bbox holds every point, widened by 1 and rounded out. `/CA`, `/ca`
     /// are not read (A27b); no `/C` or `/C []`: nothing to draw.
     pub(super) fn highlight(&self, reads: &mut dyn Resolve) -> Result<Option<OwnDrawing>, Error> {
-        if self.value.key(b"RD").is_some() {
-            return Ok(None);
-        }
+        // Brief S1-179 P2, D5: `/RD` is read as absent (`rd_hl`).
         let color = match self.paint(reads, b"C")? {
             Some(Paint::Set(color)) => Some(color),
             Some(Paint::Not) => None,

@@ -71,7 +71,34 @@ same synthetic files, recorded in the repository:
   45 and 58 points, where the engine's height of some faces is one 720 dpi pixel off, above 97
   points, where Ghostscript places the text on the top line, above 45 points in another font,
   and a widget text with `Tz` other than 100 above 30 points are not drawn yet.
-  Flattening (`-dPreserveAnnots=false`) still refuses them; the page placed as a form drops them.
+  Keys Ghostscript does not read there are read as absent, as it reads them (measures
+  `s1179_p2`, `s1179_p2b`: Ghostscript draws each equal to its twin without the key): `/BE`,
+  `/RD` outside `Square`, `Circle`, `FreeText` and `Link`, `/MK /R`, an `/IT` other than
+  `/FreeTextCallout`, an empty `/C` or `/IC`, `/CA` and `/ca` without an ending fill, `w`, `d`,
+  `J` and `j` in a `FreeText` `/DA` (with `/CL` only `j`), the first of two `Tf`, the comb and
+  multi-line flags of a field, the FE FF mark of a widget value; a `FreeText` `/Rotate` real of
+  an integral value is read as that integer, with a `pdf.gs_repair` note. Also drawn as
+  Ghostscript draws them: the `PolyLine` `/Path` and the `Ink` `/Path`, a `PolyLine` `/LE`
+  that is one name (its ending at the first point only, with a `pdf.gs_reading` note), the
+  ending fills of a `Line` under `/CA` or `/ca`, the `cm` and text state operators of a
+  `FreeText` `/DA`, the `TL`, `Ts` and `Tr` of a widget `/DA`, a widget with no `/DA` font
+  (Helvetica 12), a widget kid without its own `/T`, a `Polygon` vertex outside `/Rect` and a
+  widget value with the UTF-8 mark (its three bytes as codes). Where Ghostscript ends an
+  annotation on a key of a wrong type (a `FreeText` `/Contents`, `/CL` or `/Rotate`, a widget
+  `/Q` or `/Ff` that is not an integer, a `Popup` `/Contents` or `/T` that is not a string, a
+  `PolyLine` with `/Path` beside `/Vertices`, a `Stamp` `/Name` that is a string), what it drew
+  before the key is drawn, with a `pdf.gs_repair` note, and under `-dPDFSTOPONERROR` the page
+  refuses; a `Stamp` of another name and a `Polygon` with `/Path` alone draw nothing, with a
+  note. A `FreeText` with `/CL` and `w`, `d` or `J` in its `/DA`, a `PolyLine` with `/CA` and
+  filled endings, and a `/Path` with `/LE` endings are not drawn yet.
+  Flattening (`-dPreserveAnnots=false`) writes each own appearance into the page as a new form,
+  as the render draws it, up to where the render stops, and under `-dPDFSTOPONERROR` refuses
+  where the render refuses (Ghostscript `pdfwrite` writes every measured own appearance and
+  stops where `png16m` stops, measure `s1179_p2`); a text in a font of a name (Helvetica for a
+  `/DA` font not found, Times-Bold for a `Stamp` caption) is written in a new non-embedded font
+  dictionary with the widths it was laid out with and the published metrics of that font.
+  Through the API, flattening without a glyph gauge (`ifpdf_transform::run`) refuses an own
+  appearance with text. The page placed as a form drops them.
 - `-c "<</PageOffset [x y]>> setpagedevice" -f` before the first input: the page moved on
   its canvas. The offset is in pt, on the page after `/Rotate`, y > 0 moves the page down,
   and it may be any fraction of a pixel. The canvas has the `-g` size (with or without
@@ -552,11 +579,24 @@ what Ghostscript does.
   appearance; for a null `/Border`, which the engine reads as absent (7.3.9,
   with a note at the annotation), Ghostscript draws nothing, reports an error and stops
   under `-dPDFSTOPONERROR` (measures `s1179_p1`, `k_` cases, `s1179_p1b`, `k_b_dname`,
-  `k_b_dempty`).
+  `k_b_dempty`). So for a null `/C` with such a `/Border` or none: the engine reads it as
+  absent and draws the appearance alone, with one `pdf.by_standard` note at the annotation,
+  also under `-dPDFSTOPONERROR` (exit 0); Ghostscript draws nothing, reports an error and stops
+  under the switch, on `png16m` and on flattening `pdfwrite` (measure `s1179_p2`, `k_cnull_*`).
+  After a cut of the page content, Ghostscript runs no appearance stream of a `Link` with a
+  null `/Border`, a null `/C`, a `/Border` that is a number or a dash with a negative item, so
+  it does not stop on it; the engine does not stop there either and draws its appearance
+  (measures `s1179_p2`, `cut_k_null`, `cut_k_num`, `cut_k_dneg`; `s1179_p2b`, `cut_k_cnull`).
 - The `/RD` of a `Square` or `Circle` without `/AP` is read as left, top, right, bottom
   (ISO 32000-2 Table 180). Ghostscript reads it as left, bottom, right, top, so where top
   and bottom differ its shape lies elsewhere (measure `s1171_twins`, `sq_rd_asym`,
-  `p0_ci_rd_asym`); the engine draws it by the standard with one `pdf.by_standard` note.
+  `p0_ci_rd_asym`); the engine draws it by the standard with one `pdf.by_standard` note. The
+  `/RD` of a `FreeText` without `/AP` is read so too (Table 177), for its background, its
+  border and its text field (measure `s1179_p2`, `rd_ft_std`, `rd_ft_gs`).
+- A one-line text `Widget` without `/AP` with `/Q 2` is right-justified (ISO 32000-2 Table
+  228) at x₁ − 2 minus the advance of its text, the inset of 2 mirroring Ghostscript's left one
+  at `/Q 0`, with one `pdf.by_standard` note; Ghostscript places it at x₀ + x₁ minus the
+  advance, outside the field where x₀ is above 0 (measure `s1179_p2`, `wd_q2`).
 - The `/DA` font of a `FreeText` without `/AP`, and of a `Widget` without `/AP` with its own
   `/DR`, is looked up first in the `/DR` of the interactive form dictionary (ISO 32000-2
   12.7.4.3; Table 177 names it for `/DA`). Ghostscript looks first in the annotation's own

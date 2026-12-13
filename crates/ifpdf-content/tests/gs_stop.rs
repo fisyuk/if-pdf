@@ -2954,6 +2954,47 @@ fn link_appearance_border_marks_reach_the_run() {
     }
 }
 
+/// T3 of brief S1-179 P2 (D4; measures `s1179_p2`, `cut_k_*`, `s1179_p2b`, `cut_k_cnull`): on a
+/// page whose content gs ends at a fault in a text object (`0.5 0.5 rg`, measure `s1150_annots`),
+/// a print `Link` with an appearance stream and `/Border 4` (D1 (e)), `/Border null` (D1 (c)) or
+/// `/C null` cuts with no refusal under `Document::open_gs_reading_stop`: gs runs no appearance
+/// stream for it; with `/Border [0 0 4]` (D1 (a)) the page refuses with the [`GS_STOP`] tail.
+/// Catches the cut rule left unchanged, the (c) mark or the `/C` null one missing, the rule
+/// widened to (a), and the (e) note's own stop kept after the cut.
+#[test]
+fn link_appearance_after_a_cut_stops_where_gs_does() {
+    const RG: &str = "too few operands for rg";
+    let content = [RED, SHOW, b"0.5 0.5 rg (B) Tj ET", BLUE].concat();
+    let mut wrong = Vec::new();
+    for (case, keys, expected) in [
+        ("cut_k_num", "/Border 4", Gs::Cuts),
+        ("cut_k_null", "/Border null", Gs::Cuts),
+        ("cut_k_cnull", "/C null", Gs::Cuts),
+        ("cut_k_b4", "/Border [0 0 4]", Gs::Stops),
+    ] {
+        let pdf = Page::new(&content, b"<< /Font << /H 7 0 R >> >>")
+            .obj(7, HELV)
+            .page_extra(b"/Annots [8 0 R]")
+            .obj(
+                8,
+                format!(
+                    "<< /Type /Annot /Subtype /Link /Rect [80 0 100 20] /F 4 /AP << /N 9 0 R >> {keys} >>"
+                )
+                .as_bytes(),
+            )
+            .obj(9, &form(b"0 1 0 0 k 0 0 20 20 re f", None, b""))
+            .bytes();
+        let got = outcome(&pdf, true);
+        if stops_on(&got, RG) != Some(expected) {
+            wrong.push(format!(
+                "{case}: {:?} refused {:?}",
+                got.repairs, got.refused
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// T5 of brief S1-171 P2 (E1, E3, E8, E11; measure `s1171_p2_twins`, `gs_stop`): a drawing that
 /// ends in a stop (`sq_ic_c2`; `pp_page`, the open `Popup` whose source dictionary is the page,
 /// A65) refuses under `Document::open_gs_reading_stop` and is drawn without it; a wrong line

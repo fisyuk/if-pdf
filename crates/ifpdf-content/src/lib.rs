@@ -90,10 +90,15 @@ pub const ANNOT_NO_POLYGON_VERTICES: &str =
 /// ([`Outcome::cut`]; brief S1-150, D3, measure `s1150_annots`): gs stops where it runs an
 /// annotation's appearance stream. An empty appearance and every own appearance pass, whatever
 /// the subtype (brief S1-162, D1; measure `s1162_cut`, `c_`: gs exits 0 on 25 kinds); an
-/// appearance stream stops. The reading mode and `/OC` are the caller's: the run of a page and
-/// the `pdfwrite` check of the command line call it.
+/// appearance stream stops, but a `Link` gs runs no appearance stream for (brief S1-179 P2, D4;
+/// measures `s1179_p2`, `cut_k_num`, `cut_k_dneg`, `cut_k_null`; `s1179_p2b`, `cut_k_cnull`): one
+/// whose `/Border` gs stops on ([`ifpdf_model::LinkApBorder::Stop`]) and one of
+/// [`Annotation::gs_runs_no_stream`]. The reading mode and `/OC` are the caller's: the run of a
+/// page and the `pdfwrite` check of the command line call it.
 pub fn stops_after_cut(annotation: &Annotation) -> bool {
     matches!(annotation.appearance(), ifpdf_model::Appearance::Stream(_))
+        && annotation.link_ap_border() != Some(ifpdf_model::LinkApBorder::Stop)
+        && !annotation.gs_runs_no_stream()
 }
 
 pub use census::Feature;
@@ -653,6 +658,20 @@ impl<'d> Interpreter<'d> {
         run::Run::new(self, page, &mut sink, run::Repeats::Inks)
             .with_icc(icc)
             .execute()
+    }
+
+    /// As [`Interpreter::census`], keeping per annotation the run's answer to its own appearance
+    /// (brief S1-179 P2, D10): the flattening census, whose writer writes what the run drew.
+    pub(crate) fn census_kept(
+        &self,
+        page: &Page<'d>,
+        sink: &mut dyn Sink,
+        kept: &mut Vec<(ifpdf_model::ObjId, own_run::Kept)>,
+    ) -> Result<Outcome, Error> {
+        run::Run::new(self, page, sink, run::Repeats::Census)
+            .with_kept(kept)
+            .execute()
+            .0
     }
 
     /// As [`Interpreter::census`], and the run work, also on a refusal.

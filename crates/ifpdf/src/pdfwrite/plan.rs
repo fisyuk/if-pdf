@@ -87,9 +87,21 @@ pub fn apply(
         plan.inks_scope = scope;
     }
     if plan.black.is_some() || plan.annotations.is_some() || plan.colors.is_some() {
+        // Brief S1-179 P2, D10: flattening lays out the text of own appearances with the render's
+        // glyph gauge; a font library that cannot start leaves no gauge, and such text refuses
+        // with `annots.own_view`.
+        let gauge = match plan.annotations {
+            Some(_) => ifpdf_render::GaugeFonts::new(&ifpdf_render::Options::default())
+                .ok()
+                .map(Gauge),
+            None => None,
+        };
         // `Report::black` is not printed, as in gs.
-        let report = ifpdf_transform::run(doc, &plan, &Limits::default())
-            .map_err(|e| transform_error(&e, label))?;
+        let report = match &gauge {
+            Some(gauge) => ifpdf_transform::run_gauged(doc, &plan, &Limits::default(), gauge),
+            None => ifpdf_transform::run(doc, &plan, &Limits::default()),
+        }
+        .map_err(|e| transform_error(&e, label))?;
         steps.strip = report.strip_unreachable();
         if let Some(a) = &report.annotations {
             for w in &a.warnings {
@@ -125,6 +137,16 @@ impl Steps {
             self.warnings
                 .push(format!("Warning: {code}: {label}: {text}"));
         }
+    }
+}
+
+/// The glyph gauge of flattening (brief S1-179 P2, D10): the render's font library, a sink per
+/// document read.
+struct Gauge(ifpdf_render::GaugeFonts);
+
+impl ifpdf_transform::GlyphGauge for Gauge {
+    fn sink<'d>(&'d self, doc: &'d Document) -> Box<dyn ifpdf_content::Sink + 'd> {
+        Box::new(self.0.gauge(doc))
     }
 }
 

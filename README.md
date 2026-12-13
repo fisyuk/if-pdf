@@ -7,14 +7,37 @@
 
 <p align="center">
 <b>Open prepress engine for PDF, written in Rust.</b><br>
-Separations, document facts and page editing on native PDF, with a Ghostscript-compatible command line.
+Separations, document facts and page editing on native PDF, with a Ghostscript-compatible command line.<br>
+Apache License 2.0 · macOS, Linux and Windows
+</p>
+
+<p align="center">
+<a href="https://github.com/fisyuk/if-pdf/releases/latest"><img src="https://img.shields.io/badge/macOS-Apple%20silicon-5E7A1B?style=for-the-badge&labelColor=372557" alt="Download for macOS, Apple silicon"></a>
+<a href="https://github.com/fisyuk/if-pdf/releases/latest"><img src="https://img.shields.io/badge/macOS-Intel-5E7A1B?style=for-the-badge&labelColor=372557" alt="Download for macOS, Intel"></a>
+<a href="https://github.com/fisyuk/if-pdf/releases/latest"><img src="https://img.shields.io/badge/Linux-x86__64-5E7A1B?style=for-the-badge&labelColor=372557" alt="Download for Linux, x86_64"></a>
+<a href="https://github.com/fisyuk/if-pdf/releases/latest"><img src="https://img.shields.io/badge/Windows-x86__64-5E7A1B?style=for-the-badge&labelColor=372557" alt="Download for Windows, x86_64"></a>
 </p>
 
 <p align="center">
 <a href="https://ifpdf.app">Website</a> ·
-<a href="https://github.com/fisyuk/if-pdf/releases">Download</a> ·
 <a href="docs/guide/README.md">Guide</a> ·
-<a href="CHANGELOG.md">Changelog</a>
+<a href="docs/guide/compatibility.md">Ghostscript compatibility</a> ·
+<a href="CHANGELOG.md">Changelog</a> ·
+<a href="CONTRIBUTING.md">Contributing</a>
+</p>
+
+<p align="center">
+<a href="https://github.com/fisyuk/if-pdf/releases/latest"><img src="https://img.shields.io/github/v/release/fisyuk/if-pdf?label=release&color=372557" alt="Latest release"></a>
+<a href="LICENSE"><img src="https://img.shields.io/badge/licence-Apache--2.0-372557" alt="Licence: Apache-2.0"></a>
+<a href="https://crates.io/crates/ifpdf"><img src="https://img.shields.io/crates/v/ifpdf?color=372557" alt="ifpdf on crates.io"></a>
+<a href="https://docs.rs/ifpdf"><img src="https://img.shields.io/docsrs/ifpdf" alt="Documentation on docs.rs"></a>
+</p>
+
+<p align="center">
+<img src="docs/guide/img/label-plates.png" alt="The files ifpdf writes for a sample sachet of instant soup: the composite sep1.tif and one plate per ink, sep1(Cyan).tif, sep1(Magenta).tif, sep1(Yellow).tif, sep1(Black).tif and the spot inks sep1(Blue).tif, sep1(Green).tif, sep1(White).tif and sep1(Die).tif." width="760">
+<br>
+One page, one plate per ink: <code>ifpdf -q -sDEVICE=tiffsep -r150 -o sep%d.tif <a href="docs/guide/examples/label.pdf">label.pdf</a></code><br>
+<sub>Engine output; the plates are shown in the colours of their inks.</sub>
 </p>
 
 ---

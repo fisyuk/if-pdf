@@ -838,6 +838,9 @@ pub(crate) struct Run<'i, 'd> {
     /// The ICCBased check of the census ([`crate::Interpreter::inks_measured_icc`]): `true` —
     /// the profile is not processed, its `/Alternate` registers plates (S1-50 C7).
     pub(crate) icc: Option<&'i mut dyn FnMut(&ColorSpace) -> bool>,
+    /// The flattening census's answers to own appearances, per annotation (brief S1-179 P2, D10;
+    /// [`crate::Interpreter::census_kept`]).
+    pub(crate) kept: Option<&'i mut Vec<(ObjId, crate::own_run::Kept)>>,
     /// The page group colour space ([`crate::Outcome::page_cs`]).
     pub(crate) page_cs: Option<Arc<ColorSpace>>,
     /// The one annotation of the run ([`crate::Interpreter::annotation_inks`]; brief S1-130,
@@ -933,6 +936,7 @@ impl<'i, 'd> Run<'i, 'd> {
             gs_split: 0,
             default_applied: Vec::new(),
             icc: None,
+            kept: None,
             page_cs: None,
             pick: None,
             kept_form: false,
@@ -1010,6 +1014,12 @@ impl<'i, 'd> Run<'i, 'd> {
     /// The ICCBased check of the census ([`Run::icc`]).
     pub(crate) fn with_icc(mut self, icc: &'i mut dyn FnMut(&ColorSpace) -> bool) -> Self {
         self.icc = Some(icc);
+        self
+    }
+
+    /// Keep the answers to own appearances in `kept` ([`Run::kept`]).
+    pub(crate) fn with_kept(mut self, kept: &'i mut Vec<(ObjId, crate::own_run::Kept)>) -> Self {
+        self.kept = Some(kept);
         self
     }
 
