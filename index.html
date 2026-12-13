@@ -263,12 +263,40 @@ code, pre, kbd { font-family: var(--mono); font-size: 0.875em; }
   align-items: center;
 }
 .sheet { color: var(--muted); }
-.sheet svg { width: 100%; height: auto; overflow: visible; }
-.sheet .paper { fill: var(--sheet); }
-.sheet .frame { filter: var(--sheet-drop); }
-.sheet use { mix-blend-mode: multiply; transition: opacity 200ms ease-out; }
-.sheet .ink { isolation: isolate; }
-.sheet .marks { fill: none; stroke: currentColor; stroke-width: 0.8; }
+/* One picture holds the composite and the plates (docs/guide/img/label-plates.png, 760 x 376
+   units); each .shot shows its part of it. */
+.shot {
+  display: block;
+  width: 100%;
+  aspect-ratio: 111 / 149;
+  background: url(img/label-plates.png) no-repeat;
+  background-size: 684.685% auto;
+}
+.sheet .shot { aspect-ratio: 253 / 340; background-size: 300.395% auto; }
+/* A plate under the pointer takes the place of the composite: the same plates at its size
+   (docs/site/img/label-inks.png, four in a row), and the name of the file under it. */
+.sheet .view { display: block; position: relative; filter: var(--sheet-drop); }
+.sheet .ink {
+  position: absolute;
+  inset: 0;
+  background: url(img/label-inks.png) no-repeat;
+  background-size: 400% 200%;
+}
+.sheet .file { display: grid; }
+.sheet .file span { grid-area: 1 / 1; }
+.sheet .file b { color: var(--text); font-weight: 600; }
+.sheet .ink, .sheet .file span { opacity: 0; transition: opacity 140ms ease-out; }
+.sheet .file span:first-child { opacity: 1; }
+.art:has(.plate:hover) .sheet .file span:first-child { opacity: 0; }
+.art:has(.plate:nth-child(1):hover) .sheet :is(.ink, .file span):nth-child(2),
+.art:has(.plate:nth-child(2):hover) .sheet :is(.ink, .file span):nth-child(3),
+.art:has(.plate:nth-child(3):hover) .sheet :is(.ink, .file span):nth-child(4),
+.art:has(.plate:nth-child(4):hover) .sheet :is(.ink, .file span):nth-child(5),
+.art:has(.plate:nth-child(5):hover) .sheet :is(.ink, .file span):nth-child(6),
+.art:has(.plate:nth-child(6):hover) .sheet :is(.ink, .file span):nth-child(7),
+.art:has(.plate:nth-child(7):hover) .sheet :is(.ink, .file span):nth-child(8),
+.art:has(.plate:nth-child(8):hover) .sheet :is(.ink, .file span):nth-child(9) { opacity: 1; }
+.plate:hover .file { color: var(--text); }
 .file {
   display: block;
   margin-top: 0.55rem;
@@ -278,22 +306,16 @@ code, pre, kbd { font-family: var(--mono); font-size: 0.875em; }
   line-height: 1.35;
   text-align: center;
 }
-.plates { display: grid; gap: 0.85rem; }
+.plates { display: grid; gap: 0.6rem; }
 .plate {
   display: grid;
-  grid-template-columns: 3rem minmax(0, 1fr);
+  grid-template-columns: 2.25rem minmax(0, 1fr);
   gap: 0.75rem;
   align-items: center;
   animation: plate-in 520ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
   animation-delay: calc(180ms + var(--i) * 80ms);
 }
-.plate svg {
-  width: 100%;
-  height: auto;
-  border-radius: 2px;
-  box-shadow: var(--plate-shadow);
-}
-.plate .paper { fill: var(--sheet); }
+.plate .shot { border-radius: 2px; box-shadow: var(--plate-shadow); }
 .plate .file { margin: 0; text-align: left; }
 .plate .file b { color: var(--text); font-weight: 600; }
 .sep figcaption {
@@ -304,11 +326,6 @@ code, pre, kbd { font-family: var(--mono); font-size: 0.875em; }
 @keyframes plate-in {
   from { opacity: 0; transform: translateX(-0.75rem); }
 }
-.art:has(.plate.c:hover) .sheet use:not(.c),
-.art:has(.plate.m:hover) .sheet use:not(.m),
-.art:has(.plate.y:hover) .sheet use:not(.y),
-.art:has(.plate.k:hover) .sheet use:not(.k),
-.art:has(.plate.s:hover) .sheet use:not(.s) { opacity: 0; }
 
 /* Sections: a label column and a content column */
 .section {
@@ -501,7 +518,7 @@ code, pre, kbd { font-family: var(--mono); font-size: 0.875em; }
 }
 @media (prefers-reduced-motion: reduce) {
   .plate { animation: none; }
-  .sheet use, .button, .dl a { transition: none; }
+  .button, .dl a, .sheet .ink, .sheet .file span { transition: none; }
 }
 @media (forced-colors: active) {
   .facts li::before { background: CanvasText; }
@@ -511,35 +528,6 @@ code, pre, kbd { font-family: var(--mono); font-size: 0.875em; }
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
-
-<svg class="defs" width="0" height="0" aria-hidden="true" focusable="false" style="position:absolute">
-<defs>
-<g id="ink-c" fill="#009FE3">
-<path fill-opacity="0.28" fill-rule="evenodd" d="M16 16H194V176H16Z M164 78A34 34 0 1 0 96 78A34 34 0 1 0 164 78Z M28 28H50V50H28Z"/>
-<path d="M16 138C46 122 76 152 108 138S166 120 194 134V176H16Z"/>
-</g>
-<g id="ink-m" fill="#E5007D">
-<circle cx="130" cy="78" r="34" fill-opacity="0.6"/>
-<path fill-opacity="0.45" d="M16 138C46 122 76 152 108 138S166 120 194 134V176H16Z"/>
-</g>
-<g id="ink-y" fill="#FFE500">
-<circle cx="130" cy="78" r="34"/>
-</g>
-<g id="ink-k" fill="#1D1D1B">
-<rect x="16" y="192" width="150" height="13"/>
-<rect x="16" y="209" width="104" height="13"/>
-<rect x="16" y="241" width="178" height="3.2"/>
-<rect x="16" y="248" width="178" height="3.2"/>
-<rect x="16" y="255" width="178" height="3.2"/>
-<rect x="16" y="262" width="112" height="3.2"/>
-<rect x="150" y="280" width="44" height="3.2"/>
-</g>
-<g id="ink-s" fill="#779A24">
-<rect x="28" y="28" width="22" height="22"/>
-<rect x="16" y="230" width="34" height="3.5"/>
-</g>
-</defs>
-</svg>
 
 <header class="wrap top">
 <a class="home" href="./">
@@ -566,7 +554,7 @@ code, pre, kbd { font-family: var(--mono); font-size: 0.875em; }
 print. It works on native PDF, with no intermediate format, and changes only what you ask
 it to change.</p>
 <div class="actions">
-<a class="button" href="#download"><svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M10 3v10M5.5 8.5 10 13l4.5-4.5M4 17h12"/></svg>Download 0.3.0</a>
+<a class="button" href="#download"><svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M10 3v10M5.5 8.5 10 13l4.5-4.5M4 17h12"/></svg>Download 0.4.0</a>
 <a class="button quiet" href="https://github.com/fisyuk/if-pdf">Source on GitHub</a>
 </div>
 <ul class="facts">
@@ -577,36 +565,37 @@ it to change.</p>
 </div>
 
 <figure class="sep">
-<pre class="cmd"><code><span class="p">$ </span><span class="c">ifpdf</span> -q -sDEVICE=tiffsep -r72 -o sep%d.tif input.pdf</code></pre>
-<div class="art" role="img" aria-label="A page and the files tiffsep writes for it: the composite sep1.tif and one plate per ink, sep1(Cyan).tif, sep1(Magenta).tif, sep1(Yellow).tif, sep1(Black).tif and the spot ink sep1(Green).tif.">
+<pre class="cmd"><code><span class="p">$ </span><span class="c">ifpdf</span> -q -sDEVICE=tiffsep -r150 -o sep%d.tif label.pdf</code></pre>
+<div class="art" role="img" aria-label="A sample sachet of instant soup and the files tiffsep writes for it: the composite sep1.tif and one plate per ink, sep1(Cyan).tif, sep1(Magenta).tif, sep1(Yellow).tif, sep1(Black).tif and the spot inks sep1(Blue).tif, sep1(Green).tif, sep1(White).tif and sep1(Die).tif.">
 <div class="sheet">
-<svg viewBox="0 0 210 297" aria-hidden="true" focusable="false">
-<g class="marks">
-<path d="M-22 0H-7M0 -22V-7M217 0H232M210 -22V-7M-22 297H-7M0 304V319M217 297H232M210 304V319"/>
-<circle cx="105" cy="-13" r="4.5"/>
-<path d="M97 -13H113M105 -21V-5"/>
-</g>
-<g class="frame"><rect class="paper" width="210" height="297"/></g>
-<g class="ink">
-<use href="#ink-c" class="c"/>
-<use href="#ink-m" class="m"/>
-<use href="#ink-y" class="y"/>
-<use href="#ink-k" class="k"/>
-<use href="#ink-s" class="s"/>
-</g>
-</svg>
-<span class="file">sep1.tif</span>
+<span class="view">
+<span class="shot"></span>
+<span class="ink" style="background-position:0 0"></span>
+<span class="ink" style="background-position:33.333% 0"></span>
+<span class="ink" style="background-position:66.667% 0"></span>
+<span class="ink" style="background-position:100% 0"></span>
+<span class="ink" style="background-position:0 100%"></span>
+<span class="ink" style="background-position:33.333% 100%"></span>
+<span class="ink" style="background-position:66.667% 100%"></span>
+<span class="ink" style="background-position:100% 100%"></span>
+</span>
+<span class="file"><span>sep1.tif</span><span>sep1(<b>Cyan</b>).tif</span><span>sep1(<b>Magenta</b>).tif</span><span>sep1(<b>Yellow</b>).tif</span><span>sep1(<b>Black</b>).tif</span><span>sep1(<b>Blue</b>).tif</span><span>sep1(<b>Green</b>).tif</span><span>sep1(<b>White</b>).tif</span><span>sep1(<b>Die</b>).tif</span></span>
 </div>
 <ul class="plates">
-<li class="plate c" style="--i:0"><svg viewBox="0 0 210 297" aria-hidden="true" focusable="false"><rect class="paper" width="210" height="297"/><use href="#ink-c"/></svg><span class="file">sep1(<b>Cyan</b>).tif</span></li>
-<li class="plate m" style="--i:1"><svg viewBox="0 0 210 297" aria-hidden="true" focusable="false"><rect class="paper" width="210" height="297"/><use href="#ink-m"/></svg><span class="file">sep1(<b>Magenta</b>).tif</span></li>
-<li class="plate y" style="--i:2"><svg viewBox="0 0 210 297" aria-hidden="true" focusable="false"><rect class="paper" width="210" height="297"/><use href="#ink-y"/></svg><span class="file">sep1(<b>Yellow</b>).tif</span></li>
-<li class="plate k" style="--i:3"><svg viewBox="0 0 210 297" aria-hidden="true" focusable="false"><rect class="paper" width="210" height="297"/><use href="#ink-k"/></svg><span class="file">sep1(<b>Black</b>).tif</span></li>
-<li class="plate s" style="--i:4"><svg viewBox="0 0 210 297" aria-hidden="true" focusable="false"><rect class="paper" width="210" height="297"/><use href="#ink-s"/></svg><span class="file">sep1(<b>Green</b>).tif</span></li>
+<li class="plate" style="--i:0"><span class="shot" style="background-position:42.681% 0"></span><span class="file">sep1(<b>Cyan</b>).tif</span></li>
+<li class="plate" style="--i:1"><span class="shot" style="background-position:61.787% 0"></span><span class="file">sep1(<b>Magenta</b>).tif</span></li>
+<li class="plate" style="--i:2"><span class="shot" style="background-position:80.894% 0"></span><span class="file">sep1(<b>Yellow</b>).tif</span></li>
+<li class="plate" style="--i:3"><span class="shot" style="background-position:100% 0"></span><span class="file">sep1(<b>Black</b>).tif</span></li>
+<li class="plate" style="--i:4"><span class="shot" style="background-position:42.681% 78.414%"></span><span class="file">sep1(<b>Blue</b>).tif</span></li>
+<li class="plate" style="--i:5"><span class="shot" style="background-position:61.787% 78.414%"></span><span class="file">sep1(<b>Green</b>).tif</span></li>
+<li class="plate" style="--i:6"><span class="shot" style="background-position:80.894% 78.414%"></span><span class="file">sep1(<b>White</b>).tif</span></li>
+<li class="plate" style="--i:7"><span class="shot" style="background-position:100% 78.414%"></span><span class="file">sep1(<b>Die</b>).tif</span></li>
 </ul>
 </div>
 <figcaption>One page, one plate per ink: the four process inks always, and every spot ink
-the page uses.</figcaption>
+the page uses. Engine output for
+<a href="https://github.com/fisyuk/if-pdf/blob/v0.4.0/docs/guide/examples/label.pdf">a sample
+sachet</a>; the plates are shown in the colours of their inks.</figcaption>
 </figure>
 </section>
 
@@ -615,7 +604,7 @@ the page uses.</figcaption>
 <div class="label">
 <h2 id="what-it-does-title">What it does</h2>
 <p>For prepress work, and for developers who build print automation around PDF.
-<a href="https://github.com/fisyuk/if-pdf/blob/v0.3.0/docs/guide/features.md">Every
+<a href="https://github.com/fisyuk/if-pdf/blob/v0.4.0/docs/guide/features.md">Every
 feature, area by area</a>.</p>
 </div>
 <ul class="items">
@@ -704,22 +693,22 @@ change.</p>
 <div class="wrap grid">
 <div class="label">
 <h2 id="download-title">Download</h2>
-<p>Version 0.3.0. Early development: while the major version is 0, the command line
+<p>Version 0.4.0. Early development: while the major version is 0, the command line
 and the API may change in any version.</p>
 </div>
 <div>
 <ul class="dl">
-<li><a href="https://github.com/fisyuk/if-pdf/releases/download/v0.3.0/if-pdf-0.3.0-aarch64-apple-darwin.tar.gz"><span><span class="os">macOS, Apple silicon</span><span class="req">macOS 11 or later</span></span><span class="get"><svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M10 3v10M5.5 8.5 10 13l4.5-4.5M4 17h12"/></svg>Download</span><span class="name">if-pdf-0.3.0-aarch64-apple-darwin.tar.gz</span></a></li>
-<li><a href="https://github.com/fisyuk/if-pdf/releases/download/v0.3.0/if-pdf-0.3.0-x86_64-apple-darwin.tar.gz"><span><span class="os">macOS, Intel</span><span class="req">macOS 10.12 or later</span></span><span class="get"><svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M10 3v10M5.5 8.5 10 13l4.5-4.5M4 17h12"/></svg>Download</span><span class="name">if-pdf-0.3.0-x86_64-apple-darwin.tar.gz</span></a></li>
-<li><a href="https://github.com/fisyuk/if-pdf/releases/download/v0.3.0/if-pdf-0.3.0-x86_64-unknown-linux-gnu.tar.gz"><span><span class="os">Linux, x86_64</span><span class="req">glibc 2.17 or later</span></span><span class="get"><svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M10 3v10M5.5 8.5 10 13l4.5-4.5M4 17h12"/></svg>Download</span><span class="name">if-pdf-0.3.0-x86_64-unknown-linux-gnu.tar.gz</span></a></li>
-<li><a href="https://github.com/fisyuk/if-pdf/releases/download/v0.3.0/if-pdf-0.3.0-x86_64-pc-windows-msvc.zip"><span><span class="os">Windows, x86_64</span><span class="req">Windows 10 or later</span></span><span class="get"><svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M10 3v10M5.5 8.5 10 13l4.5-4.5M4 17h12"/></svg>Download</span><span class="name">if-pdf-0.3.0-x86_64-pc-windows-msvc.zip</span></a></li>
+<li><a href="https://github.com/fisyuk/if-pdf/releases/download/v0.4.0/if-pdf-0.4.0-aarch64-apple-darwin.tar.gz"><span><span class="os">macOS, Apple silicon</span><span class="req">macOS 11 or later</span></span><span class="get"><svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M10 3v10M5.5 8.5 10 13l4.5-4.5M4 17h12"/></svg>Download</span><span class="name">if-pdf-0.4.0-aarch64-apple-darwin.tar.gz</span></a></li>
+<li><a href="https://github.com/fisyuk/if-pdf/releases/download/v0.4.0/if-pdf-0.4.0-x86_64-apple-darwin.tar.gz"><span><span class="os">macOS, Intel</span><span class="req">macOS 10.12 or later</span></span><span class="get"><svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M10 3v10M5.5 8.5 10 13l4.5-4.5M4 17h12"/></svg>Download</span><span class="name">if-pdf-0.4.0-x86_64-apple-darwin.tar.gz</span></a></li>
+<li><a href="https://github.com/fisyuk/if-pdf/releases/download/v0.4.0/if-pdf-0.4.0-x86_64-unknown-linux-gnu.tar.gz"><span><span class="os">Linux, x86_64</span><span class="req">glibc 2.17 or later</span></span><span class="get"><svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M10 3v10M5.5 8.5 10 13l4.5-4.5M4 17h12"/></svg>Download</span><span class="name">if-pdf-0.4.0-x86_64-unknown-linux-gnu.tar.gz</span></a></li>
+<li><a href="https://github.com/fisyuk/if-pdf/releases/download/v0.4.0/if-pdf-0.4.0-x86_64-pc-windows-msvc.zip"><span><span class="os">Windows, x86_64</span><span class="req">Windows 10 or later</span></span><span class="get"><svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M10 3v10M5.5 8.5 10 13l4.5-4.5M4 17h12"/></svg>Download</span><span class="name">if-pdf-0.4.0-x86_64-pc-windows-msvc.zip</span></a></li>
 </ul>
 
 <div class="notes">
 <div>
 <h3>Check the download</h3>
 <p>In the folder where the archive lies next to
-<a href="https://github.com/fisyuk/if-pdf/releases/download/v0.3.0/SHA256SUMS"><code>SHA256SUMS</code></a>:</p>
+<a href="https://github.com/fisyuk/if-pdf/releases/download/v0.4.0/SHA256SUMS"><code>SHA256SUMS</code></a>:</p>
 <pre><code>shasum -a 256 -c SHA256SUMS --ignore-missing</code></pre>
 <p>On Windows, compare the hash that <code>Get-FileHash</code> prints with the line of the
 archive.</p>
@@ -727,15 +716,28 @@ archive.</p>
 <div>
 <h3>Build from source</h3>
 <p>In a clone of the repository, with Rust 1.100 or later and a C compiler; see
-<a href="https://github.com/fisyuk/if-pdf/blob/v0.3.0/README.md#from-source">From source</a>.</p>
+<a href="https://github.com/fisyuk/if-pdf/blob/v0.4.0/README.md#from-source">From source</a>.</p>
 <pre><code>cargo install --locked --path crates/ifpdf</code></pre>
 </div>
 </div>
 <p class="aside">The programs are not signed: the
-<a href="https://github.com/fisyuk/if-pdf/blob/v0.3.0/README.md#install">install notes</a>
+<a href="https://github.com/fisyuk/if-pdf/blob/v0.4.0/README.md#install">install notes</a>
 say how to run them on macOS and what Windows does.</p>
-<p class="more"><a href="https://github.com/fisyuk/if-pdf/releases/tag/v0.3.0">Release notes of version 0.3.0</a>
+<p class="more"><a href="https://github.com/fisyuk/if-pdf/releases/tag/v0.4.0">Release notes of version 0.4.0</a>
 <a href="https://github.com/fisyuk/if-pdf/releases">All releases</a></p>
+<div class="aside" id="nightly" style="color: var(--muted)">
+<h3 style="font-size: 1.05rem; margin-bottom: 0.5rem">Nightly build</h3>
+<p>Not a release: untested between releases. Built every day from the latest commit of
+<code>main</code> and checked only by the smoke test of the release build; the command line
+and the API may change from one build to the next. For production use take version
+0.4.0 above.</p>
+<p style="margin-top: 0.5rem"><a href="https://github.com/fisyuk/if-pdf/releases/tag/nightly">Nightly build notes</a>:
+<a href="https://github.com/fisyuk/if-pdf/releases/download/nightly/if-pdf-nightly-aarch64-apple-darwin.tar.gz">macOS, Apple silicon</a>,
+<a href="https://github.com/fisyuk/if-pdf/releases/download/nightly/if-pdf-nightly-x86_64-apple-darwin.tar.gz">macOS, Intel</a>,
+<a href="https://github.com/fisyuk/if-pdf/releases/download/nightly/if-pdf-nightly-x86_64-unknown-linux-gnu.tar.gz">Linux, x86_64</a>,
+<a href="https://github.com/fisyuk/if-pdf/releases/download/nightly/if-pdf-nightly-x86_64-pc-windows-msvc.zip">Windows, x86_64</a>,
+<a href="https://github.com/fisyuk/if-pdf/releases/download/nightly/SHA256SUMS"><code>SHA256SUMS</code></a>.</p>
+</div>
 </div>
 </div>
 </section>
@@ -744,16 +746,16 @@ say how to run them on macOS and what Windows does.</p>
 <div class="wrap grid">
 <div class="label">
 <h2 id="documentation-title">Documentation</h2>
-<p>The <a href="https://github.com/fisyuk/if-pdf/blob/v0.3.0/docs/guide/README.md">guide</a>
-for version 0.3.0, on GitHub.</p>
+<p>The <a href="https://github.com/fisyuk/if-pdf/blob/v0.4.0/docs/guide/README.md">guide</a>
+for version 0.4.0, on GitHub.</p>
 </div>
 <ul class="docs">
-<li><a href="https://github.com/fisyuk/if-pdf/blob/v0.3.0/docs/guide/cli.md"><strong>Command line</strong><span>The two ways in, examples, how switches are treated, exit codes and messages.</span></a></li>
-<li><a href="https://github.com/fisyuk/if-pdf/blob/v0.3.0/docs/guide/compatibility.md"><strong>Compatibility</strong><span>Which command-line switches work and where the output may differ.</span></a></li>
-<li><a href="https://github.com/fisyuk/if-pdf/blob/v0.3.0/docs/guide/output.md"><strong>Output files and determinism</strong><span>What each device writes, file names, and when the output is the same bytes.</span></a></li>
-<li><a href="https://github.com/fisyuk/if-pdf/blob/v0.3.0/docs/guide/codes.md"><strong>Diagnostic codes</strong><span>Every error and warning code, when it is raised and what to do.</span></a></li>
-<li><a href="https://github.com/fisyuk/if-pdf/blob/v0.3.0/docs/guide/embedding.md"><strong>Using the engine as a library</strong><span>Depending on the crates and the entry function of each task.</span></a></li>
-<li><a href="https://github.com/fisyuk/if-pdf/blob/v0.3.0/CHANGELOG.md"><strong>Changelog</strong><span>Changes between versions.</span></a></li>
+<li><a href="https://github.com/fisyuk/if-pdf/blob/v0.4.0/docs/guide/cli.md"><strong>Command line</strong><span>The two ways in, examples, how switches are treated, exit codes and messages.</span></a></li>
+<li><a href="https://github.com/fisyuk/if-pdf/blob/v0.4.0/docs/guide/compatibility.md"><strong>Compatibility</strong><span>Which command-line switches work and where the output may differ.</span></a></li>
+<li><a href="https://github.com/fisyuk/if-pdf/blob/v0.4.0/docs/guide/output.md"><strong>Output files and determinism</strong><span>What each device writes, file names, and when the output is the same bytes.</span></a></li>
+<li><a href="https://github.com/fisyuk/if-pdf/blob/v0.4.0/docs/guide/codes.md"><strong>Diagnostic codes</strong><span>Every error and warning code, when it is raised and what to do.</span></a></li>
+<li><a href="https://github.com/fisyuk/if-pdf/blob/v0.4.0/docs/guide/embedding.md"><strong>Using the engine as a library</strong><span>Depending on the crates and the entry function of each task.</span></a></li>
+<li><a href="https://github.com/fisyuk/if-pdf/blob/v0.4.0/CHANGELOG.md"><strong>Changelog</strong><span>Changes between versions.</span></a></li>
 </ul>
 </div>
 </section>
@@ -769,10 +771,10 @@ for version 0.3.0, on GitHub.</p>
 </div>
 <div id="license">
 <p>Apache License 2.0; see
-<a href="https://github.com/fisyuk/if-pdf/blob/v0.3.0/LICENSE"><code>LICENSE</code></a> and
-<a href="https://github.com/fisyuk/if-pdf/blob/v0.3.0/NOTICE"><code>NOTICE</code></a>.
+<a href="https://github.com/fisyuk/if-pdf/blob/v0.4.0/LICENSE"><code>LICENSE</code></a> and
+<a href="https://github.com/fisyuk/if-pdf/blob/v0.4.0/NOTICE"><code>NOTICE</code></a>.
 Bundled third-party code and the Rust crates built into the program keep their own licenses:
-see <a href="https://github.com/fisyuk/if-pdf/blob/v0.3.0/THIRD-PARTY-LICENSES.md"><code>THIRD-PARTY-LICENSES.md</code></a>.</p>
+see <a href="https://github.com/fisyuk/if-pdf/blob/v0.4.0/THIRD-PARTY-LICENSES.md"><code>THIRD-PARTY-LICENSES.md</code></a>.</p>
 </div>
 </div>
 <div class="fine">
