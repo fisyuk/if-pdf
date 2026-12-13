@@ -4,12 +4,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use ifpdf_content::{ColorSpace, Feature, First, Interpreter, Outcome, Src};
+use ifpdf_host::Cancel;
 use ifpdf_model::{BoxKind, Document, Error, ErrorKind, Name, ObjId, Object, Page, Value};
 use sha2::{Digest, Sha256};
 
 use crate::data::{
     AnnotationCount, BoxName, Boxes, ColorSpaceData, Context, DeclaredBoxes, DefSource, FontData,
-    ImageData, InkData, InkDefData, InkKind, PageData, PageError, Pages, Role,
+    ImageData, InkData, InkDefData, InkKind, PageData, PageError, Pages, ProfileData,
+    ProfileUseData, Role,
 };
 use crate::notes::Notes;
 use crate::read::{Reader, VALUE};
@@ -83,6 +85,8 @@ pub struct Book {
     registered: Vec<Vec<u8>>,
     registered_set: BTreeSet<Vec<u8>>,
     spaces: BTreeMap<(&'static str, u32), (BTreeSet<Context>, Pages)>,
+    /// The profiles of drawing by `(sha256, components)` (brief S1-191, D4).
+    profiles: BTreeMap<(String, u32), (ProfileData, BTreeSet<Context>, Pages)>,
     fonts: BTreeMap<FontKey, (BTreeSet<Context>, Pages)>,
     images: BTreeMap<ObjId, ImageAcc>,
 }
@@ -94,9 +98,13 @@ pub struct Lists {
     pub unread: Pages,
     pub inks: Vec<InkData>,
     pub color_spaces: Vec<ColorSpaceData>,
+    pub profiles: Vec<ProfileUseData>,
     pub fonts: Vec<FontData>,
     pub images: Vec<ImageData>,
 }
+
+/// The profile objects of drawing read in a call (brief S1-191, D5): a failed read is `None`.
+type Read = BTreeMap<ObjId, Option<ProfileData>>;
 
 impl Book {
     fn page(&mut self, number: u32, data: PageData) {
@@ -117,8 +125,16 @@ impl Book {
     }
 
     /// Info of a page that was read — into the document lists; `defs` — definitions of first
-    /// registrations in the order of `outcome.inks.spots`.
-    fn facts(&mut self, number: u32, outcome: &Outcome, facts: Facts, defs: Vec<Option<Def>>) {
+    /// registrations in the order of `outcome.inks.spots`; `read` — the profiles of drawing read
+    /// so far in the call.
+    fn facts(
+        &mut self,
+        number: u32,
+        outcome: &Outcome,
+        facts: Facts,
+        defs: Vec<Option<Def>>,
+        read: &Read,
+    ) {
         let mut defs = defs.into_iter();
         for name in &outcome.inks.spots {
             let bytes = name.as_bytes().to_vec();
@@ -164,6 +180,17 @@ impl Book {
             let entry = self.spaces.entry((family, components)).or_default();
             entry.0.insert(context);
             push(&mut entry.1, number);
+        }
+        for (id, components, context) in facts.profiles {
+            let Some(Some(profile)) = read.get(&id) else {
+                continue;
+            };
+            let entry = self
+                .profiles
+                .entry((profile.sha256.clone(), components))
+                .or_insert_with(|| (profile.clone(), BTreeSet::new(), Pages::new()));
+            entry.1.insert(context);
+            push(&mut entry.2, number);
         }
         for (key, contexts) in facts.fonts {
             let entry = self.fonts.entry(key).or_default();
@@ -216,6 +243,26 @@ impl Book {
                 pages,
             })
             .collect();
+        let mut profiles: Vec<ProfileUseData> = self
+            .profiles
+            .into_iter()
+            .map(
+                |((_, components), (profile, contexts, pages))| ProfileUseData {
+                    profile,
+                    components,
+                    contexts: contexts.into_iter().collect(),
+                    pages,
+                },
+            )
+            .collect();
+        // Name first, as `fonts` (brief S1-191, D4): `null` first, then the bytes, then the count.
+        profiles.sort_by(|a, b| {
+            (&a.profile.description, &a.profile.sha256, a.components).cmp(&(
+                &b.profile.description,
+                &b.profile.sha256,
+                b.components,
+            ))
+        });
         let fonts = self
             .fonts
             .into_iter()
@@ -255,6 +302,7 @@ impl Book {
             unread,
             inks,
             color_spaces,
+            profiles,
             fonts,
             images,
         }
@@ -887,21 +935,31 @@ fn read(
 }
 
 /// All pages: the call limit is checked before each one (R12). `hook` — the evaluator of the
-/// equivalent of ink definitions (R2 S1-43).
+/// equivalent of ink definitions (R2 S1-43). `cancel` is polled at the top of each page, before the
+/// call limit, and before each profile read (brief S1-191, D2): a set flag stops the loop, and the
+/// caller turns the call into `info.cancelled`. `profiles` — the profiles of drawing are read
+/// (`info`; `inks_with` reads none).
 pub fn collect(
     doc: &Document,
     interpreter: &Interpreter<'_>,
     limits: &Limits,
     notes: &mut Notes,
     hook: Option<Equivalent>,
+    cancel: &Cancel,
+    profiles: bool,
 ) -> Lists {
     let mut book = Book::default();
+    let mut read_profiles = Read::new();
+    let mut not_read = BTreeSet::new();
     let mut sigs = Sigs::default();
     let mut spent = Work::ZERO;
     let count = doc.page_count();
     let mut limited = false;
     let mut unread = Pages::new();
     for index in 1..=count {
+        if cancel.is_cancelled() {
+            break;
+        }
         let number = u32::try_from(index).unwrap_or(u32::MAX);
         if !limited && let Some((what, sum, limit)) = spent.over(&limits.ceiling) {
             limited = true;
@@ -943,12 +1001,40 @@ pub fn collect(
                     ),
                 );
             }
-            book.facts(number, &outcome, facts, defs);
+            if profiles {
+                let ids: BTreeSet<ObjId> = facts.profiles.iter().map(|(id, ..)| *id).collect();
+                for id in ids {
+                    if read_profiles.contains_key(&id) || not_read.contains(&id) {
+                        continue;
+                    }
+                    if cancel.is_cancelled() {
+                        break;
+                    }
+                    if spent.over(&limits.ceiling).is_some() {
+                        not_read.insert(id);
+                        continue;
+                    }
+                    let (profile, decoded) = profile(doc, id, notes, number);
+                    spent.decoded = spent.decoded.saturating_add(decoded);
+                    read_profiles.insert(id, profile);
+                }
+            }
+            book.facts(number, &outcome, facts, defs, &read_profiles);
         }
         if data.error.is_some() {
             push(&mut unread, number);
         }
         book.page(number, data);
+    }
+    if !not_read.is_empty() {
+        notes.add(
+            None,
+            LIMIT,
+            &format!(
+                "call work limit: {} ICCBased profile objects of drawing were not read; their profiles are not in `profiles`",
+                not_read.len()
+            ),
+        );
     }
     if sigs.limited {
         notes.add(
@@ -972,6 +1058,31 @@ pub fn collect(
         );
     }
     book.finish(unread)
+}
+
+/// A profile object of drawing read as the output intents read theirs (brief S1-191, D5): the
+/// profile or `None` on a failure, and the decoded bytes. The notes go to page `number`, the page
+/// of its first use.
+fn profile(
+    doc: &Document,
+    id: ObjId,
+    notes: &mut Notes,
+    number: u32,
+) -> (Option<ProfileData>, u64) {
+    let place = format!("ICCBased profile {} {}", id.num, id.r#gen);
+    let mut reader = Reader::new(doc);
+    let read = match doc.value(id) {
+        Ok(Some(value)) => crate::doc::profile(&mut reader, &value, &place),
+        Ok(None) => (None, 0),
+        Err(error) => {
+            reader.note(error.code(), format!("{place}: {error}"));
+            (None, 0)
+        }
+    };
+    for (code, text) in reader.notes {
+        notes.add(Some(number), code, &text);
+    }
+    read
 }
 
 /// Thread CPU time for the time bound of the tests below (brief S1-152).
@@ -1157,7 +1268,13 @@ mod tests {
                         equivalent: None,
                         pages: Vec::new(),
                     };
-                    book.facts(number, &outcome, Facts::default(), vec![Some((key, data))]);
+                    book.facts(
+                        number,
+                        &outcome,
+                        Facts::default(),
+                        vec![Some((key, data))],
+                        &Read::new(),
+                    );
                 }
             });
             last = Some(book);
@@ -1197,5 +1314,77 @@ mod tests {
             Sigs::default().reference(&dag(b'b'), ObjId::new(10, 0)),
             sig
         );
+    }
+
+    thread_local! {
+        /// The flag the hook `cancelling` sets.
+        static FLAG: std::cell::RefCell<Option<Cancel>> = const { std::cell::RefCell::new(None) };
+    }
+
+    /// The test `Equivalent`: sets the thread's flag.
+    fn cancelling(
+        _: &Document,
+        _: &ColorSpace,
+        _: usize,
+        _: &mut ifpdf_model::filter::Work,
+    ) -> Option<[f64; 4]> {
+        FLAG.with(|flag| {
+            if let Some(cancel) = &*flag.borrow() {
+                cancel.cancel();
+            }
+        });
+        None
+    }
+
+    /// Item 1 of the diff review of S1-191 P1: the hook sets the flag in `definitions`, after the
+    /// census and before the profile reads of the page, so the poll before each read leaves the
+    /// 1-byte profile unread and no note names it; with no flag the same page reads it and notes
+    /// that it is shorter than the ICC header.
+    #[test]
+    fn profile_reads_poll_the_flag() {
+        let content = b"/S cs 1 scn 0 0 1 1 re f /P cs 0.5 sc 0 0 1 1 re f";
+        let mut contents = format!("<</Length {}>>\nstream\n", content.len()).into_bytes();
+        contents.extend_from_slice(content);
+        contents.extend_from_slice(b"\nendstream");
+        let doc = file_with_page(
+            b"<</Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Contents 4 0 R \
+              /Resources <</ColorSpace <</S [/Separation /S /DeviceCMYK \
+              <</FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [0 1 0 0] /N 1>>] \
+              /P [/ICCBased 5 0 R]>>>>>>",
+            &[
+                (4, contents),
+                (5, b"<</N 1 /Length 1>>\nstream\nX\nendstream".to_vec()),
+            ],
+        );
+        let interpreter = Interpreter::new(&doc, ifpdf_content::Options::default())
+            .expect("interpreter")
+            .value;
+        let read = |hook: Option<Equivalent>, cancel: &Cancel| {
+            let mut notes = Notes::default();
+            collect(
+                &doc,
+                &interpreter,
+                &Limits::default(),
+                &mut notes,
+                hook,
+                cancel,
+                true,
+            );
+            notes
+                .finish()
+                .iter()
+                .any(|note| note.text.contains("ICCBased profile"))
+        };
+        assert!(
+            read(None, &Cancel::new()),
+            "with no flag the profile is read"
+        );
+        let cancel = Cancel::new();
+        FLAG.with(|flag| *flag.borrow_mut() = Some(cancel.clone()));
+        assert!(
+            !read(Some(cancelling), &cancel),
+            "a profile read after the flag"
+        );
+        assert!(cancel.is_cancelled(), "the hook sets the flag");
     }
 }

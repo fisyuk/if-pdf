@@ -47,6 +47,9 @@ pub(crate) struct Canvas<'a> {
     /// written with the tile shift onto the device by a whole number of pixels; `region` — already
     /// on the device. Outside a cell — (0, 0).
     pub(crate) shift: (i32, i32),
+    /// The cancel flag of the run (brief S1-188, D3, D4): [`Canvas::count`] reads it before every
+    /// segment, on the planes and under the compositor alike.
+    pub(crate) cancel: &'a ifpdf_host::Cancel,
 }
 
 /// ⌈n/d⌉ for d > 0.
@@ -57,6 +60,11 @@ fn ceil_div(n: i128, d: i128) -> i128 {
 impl Canvas<'_> {
     fn count(&mut self, n: u64) -> bool {
         if self.error.is_some() {
+            return false;
+        }
+        // The poll inside one shading operator (brief S1-188, D4): one load per segment.
+        if self.cancel.is_cancelled() {
+            self.error = Some(Error::Cancelled);
             return false;
         }
         if n > self.left {
@@ -892,6 +900,7 @@ mod tests {
             y1: 30,
         };
         let region = Area::Rect(r);
+        let cancel = ifpdf_host::Cancel::new();
         let mut canvas = Canvas {
             target: &mut planes,
             region: &region,
@@ -909,6 +918,7 @@ mod tests {
             frame: None,
             outside: false,
             shift: (0, 0),
+            cancel: &cancel,
         };
         if quad {
             solid_quadrangle(&mut canvas, q, &[65535], None);

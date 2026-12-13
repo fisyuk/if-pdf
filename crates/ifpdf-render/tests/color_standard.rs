@@ -2267,7 +2267,8 @@ fn names_scene9() {
 }
 
 /// Ts5a, the 'as now' guard, 8 and 16 bit: `/Nx` — Nx full, `[/Cyan /Nx]` — C153 Nx:204, no Ts5
-/// count; `All` in a DeviceN among several names — a gs complaint, a refusal, as before.
+/// count; `All` in a DeviceN among several names — a gs complaint, drawn as gs draws it (brief
+/// S1-184, D3): the plate `All`, no plate for the colourant beyond the capacity.
 #[test]
 fn names_guard_as_now() {
     for bits in [Bits::Eight, Bits::Sixteen] {
@@ -2284,18 +2285,16 @@ fn names_guard_as_now() {
             "{bits:?} [/Cyan /Nx]"
         );
         assert_eq!((count, records), (0, 0), "{bits:?} [/Cyan /Nx]");
-        // `All` among several DeviceN names — a spot colourant `All` and a gs complaint (G): the
-        // page, as before Ts5a, refuses with a list (`gs_repair`, `All` beyond capacity —
-        // `ink_drop`).
-        let pdf = s9_device_n("/All /Nx");
-        let doc = open(&pdf.bytes());
-        let page = doc.page(1).unwrap().unwrap();
-        let mut options = Options::new(72);
-        options.bits = bits;
-        let error = render(&doc, &page, &options)
-            .expect_err("[/All /Nx]")
-            .to_string();
-        assert!(error.contains("gs_repair"), "{bits:?} [/All /Nx]: {error}");
+        // `All` among several DeviceN names — a spot colourant `All` and a gs complaint (G): `Nx`
+        // beyond the capacity has no plate on the plate target (brief S1-184, D3; measure `s1184`
+        // `all_fill`, `gssep:draftsep`), and the page renders.
+        let (plates, _, _) = s9_render(&s9_device_n("/All /Nx"), bits, &[]);
+        let inked = s9_inked(&plates);
+        assert!(
+            inked.iter().any(|(name, _)| name == "All")
+                && !plates.iter().any(|(name, _)| name == "Nx"),
+            "{bits:?} [/All /Nx]: {plates:?}"
+        );
     }
 }
 

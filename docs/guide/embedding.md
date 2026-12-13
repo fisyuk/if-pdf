@@ -50,11 +50,14 @@ and a report of its own; the rustdoc of the crate gives them.
 | Task | Crate | Entry function |
 |---|---|---|
 | Open and save | `ifpdf-model` | `Document::open`, `Document::open_with` (with repair), `Document::open_gs_reading` (for drawing and reporting) and its `-dPDFSTOPONERROR` variant `Document::open_gs_reading_stop`, `Document::save`. A null or undefined item of `/Annots`, `/AS`, `/OutputIntents` or `/Contents` is read as Ghostscript reads it or, in `/Contents`, past it (`pdf.beyond_gs`) only in a document opened with `open_gs_reading`; `open` and `open_with` refuse it. Such an item of `/Kids` is skipped by `open` and `open_with` too (`open_gs_reading_stop` keeps its refusals), and `Document::null_kids` names the nodes that hold one; the page tree edits (`Document::insert_pages`, `Document::remove_pages`, `Document::reorder_pages`, `Document::move_page`, `Document::split_repeated_pages`, `Transfer::pages` into such a document) refuse such a tree until `Document::drop_null_kids` drops the items and sets `/Count` to the pages found, and the checks read the pages found and list the tree unchecked (`conform.page_tree`), so their verdict is never a pass. A document opened with `open_gs_reading` is never written: `Document::save` and a transfer from it refuse. It refuses edits too, unless `Document::edits_for_drawing` declares it a drawing copy that is edited in memory only to be drawn. Under that reading a page standing in the page tree more than once is read by the run that `Document::set_run` sets, a page with no `/MediaBox` as Ghostscript reads it takes the current page size along that run, whose start, canvas and device box `Document::set_page_sizes` sets, and `Document::skipped_by_gs` names a page Ghostscript does not draw (`docs/guide/codes.md`, "The kinds of `pdf.gs_repair`"). `Document::skipped_by_gs` names such a page in every reading but `Document::open_gs_reading_stop`, `open` and `open_with` included. |
-| File information | `ifpdf-info` | `info` |
+| File information | `ifpdf-info` | `info`, `info_cancellable` (with the cancel flag `ifpdf_host::Cancel`) |
 | Plates | `ifpdf-separate` | `Separate::run`, with `ifpdf_host::Resources` (threads, memory, the cancel flag `ifpdf_host::Cancel`) and an output sink (`ifpdf_host::MemorySink`) |
 | Plates | `ifpdf-render` | `Options::new`, `geometry` (page geometry by render options), `device_link` |
 | Preview | `ifpdf-preview` | `preview_max_k`, `device_max_k`, `screen_page`, `gray_from_composite` |
-| Print-proof image | `ifpdf-preview` | `proof_image_max_k`: the RGB, RGBA or gray image of `preview_max_k` (`Preview::rgb`, `Preview::image`, `gray_from_composite`), filled row by row without a whole composite; the command line's proof devices and `preview_file` use it |
+| Preview plates | `ifpdf-preview` | `preview_plates_max_k` and `SrgbLink`: the plates `preview_max_k` averages onto its output grid, before the composite, and one sRGB link built once for many composites; at the same k, `compose` of all the plates at k = 1 is `Preview::cmyk`, and `SrgbLink::convert` of it is `Preview::rgb` without a transparent background |
+| Print-proof image | `ifpdf-preview` | `proof_image_max_k`: the RGB, RGBA or gray image of `preview_max_k` (`Preview::rgb`, `Preview::image`, `gray_from_composite`), filled row by row without a whole composite; the command line's proof devices of other formats than PNG and `preview_file`'s JPEG use it |
+| Page image by rows | `ifpdf-preview` | `proof_rows_max_k` and `device_rows_max_k`: the image of `proof_image_max_k` and `device_max_k`, the same k, warnings and skips, its rows handed to an `ImageRows` consumer as each finishes, so the image is never held whole; each attempt at a k starts with `ImageRows::begin`, and the rows of an earlier attempt are void |
+| PNG by rows | `ifpdf-preview` | `PngRows`: an `ImageRows` consumer that writes a PNG file row by row, `PngRows::finish` gives the file; every 8-bit PNG of the crate (`Preview::png`, `Image::png`, `preview_file`) and of the command line's PNG devices comes from it |
 | Repeated renders | `ifpdf-render` | `KeptDocument::new`, then `Options::kept` |
 | Colour profiles | `ifpdf-color` | `Profiles::builtin`, `Profiles::new`, `proof_chains` |
 | Conversion | `ifpdf-transform` | `run` with a `Plan`: colour, black, inks, transparency flattening, annotations |
@@ -197,6 +200,13 @@ same k butt as the whole preview does. The fallback from k = 4 to 2 and 1 under 
 memory limit is made per call, so a tile can come back with another k than its
 neighbour (`Preview::k`, `DevicePage::k`). A viewer that needs one k for all its tiles
 passes the k of its first tile as `max_k` of the others.
+
+A viewer that hides inks calls `preview_plates_max_k` per region, then `compose` of the
+plates it shows at k = 1, then `SrgbLink::convert` with one link built once; on an ink
+change it composes again without a new render. With every plate shown, the bytes are
+those of `preview_max_k` at the same k. The plates function reserves its whole result
+before the render, so its render may take more passes and, near a limit summed over
+passes, fall back one k earlier: `PreviewPlates::k` gives the k taken.
 
 Refusals: `render.options` refuses a window with a side of 0 or above
 `ifpdf_raster::MAX_SIDE`, or an origin beyond that size in either direction; a window
@@ -352,7 +362,8 @@ the previews of `ifpdf-preview` and the render of `ifpdf-render` (its `Options::
 poll the flag, and the call returns the error `render.cancelled` within a fraction of a
 second. A call returns that code whenever the flag is set when it returns, even if its
 work was done. A deadline is the caller's own timer setting the flag: the engine reads no
-clock.
+clock. The file information `ifpdf_info::info_cancellable` polls the same flag between
+pages, inside each page's census and between profile reads, and returns `info.cancelled`.
 
 Once the flag is seen, nothing more is committed to the sink: the files of the page in
 progress are dropped, and the pages committed before stay in the sink, as after any other

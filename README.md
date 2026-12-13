@@ -34,7 +34,7 @@ Apache License 2.0 · macOS, Linux and Windows
 </p>
 
 <p align="center">
-<img src="docs/guide/img/label-plates.png" alt="The files ifpdf writes for a sample sachet of instant soup: the composite sep1.tif and one plate per ink, sep1(Cyan).tif, sep1(Magenta).tif, sep1(Yellow).tif, sep1(Black).tif and the spot inks sep1(Blue).tif, sep1(Green).tif, sep1(White).tif and sep1(Die).tif." width="760">
+<img src="docs/guide/img/label-plates.png" alt="The files ifpdf writes for a sample sachet of instant soup: the composite sep1.tif and one plate per ink, sep1(Cyan).tif, sep1(Magenta).tif, sep1(Yellow).tif, sep1(Black).tif and the spot inks sep1(Tomato Red).tif, sep1(Green).tif, sep1(White).tif and sep1(Die).tif." width="760">
 <br>
 One page, one plate per ink: <code>ifpdf -q -sDEVICE=tiffsep -r150 -o sep%d.tif <a href="docs/guide/examples/label.pdf">label.pdf</a></code><br>
 <sub>Engine output; the plates are shown in the colours of their inks.</sub>

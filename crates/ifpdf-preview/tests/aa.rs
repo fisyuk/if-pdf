@@ -386,6 +386,67 @@ fn max_k_bounds_k() {
     ));
 }
 
+/// Brief S1-188, T1: with `render.resolution` the k-raster is drawn at k × that resolution and its
+/// limits scale from ⌈max(rx, ry)⌉, not from `dpi` (which the render ignores): `resolution` 300 at
+/// `dpi` 72 gives the same preview as `dpi` 300. The `pixels` limit admits the 1200 ppi raster of a
+/// full-page fill only once scaled from 300 to 1200 ppi.
+///
+/// Catches: the k-attempt keeping the base resolution (R1); the limits scaled from `dpi` 72 to 288,
+/// which leaves them as they are and stops k = 4 (R2).
+#[test]
+fn resolution_scales_with_k() {
+    let pdf = page("0 0 100 100", "0 0 0 1 k 0 0 100 100 re f\n", "");
+    // A fill of the whole page writes W_k·H_k samples; W_k = H_k = trunc(100 · 1200 / 72 + ½).
+    let side = (100.0 * 1200.0 / 72.0 + 0.5_f64).trunc() as u64;
+    let need = side * side;
+    let ratio = Limits::for_dpi(1200).pixels / Limits::for_dpi(300).pixels;
+    let pixels = need.div_ceil(ratio);
+    assert!(pixels < need, "the limit must bind before scaling");
+    let with = |dpi: u32, resolution: Option<[f64; 2]>| {
+        let mut o = aa_options(dpi);
+        o.render.resolution = resolution;
+        o.render.limits = Limits {
+            pixels,
+            ..Limits::for_dpi(300)
+        };
+        run(&pdf, &o).unwrap()
+    };
+    let by_axes = with(72, Some([300.0, 300.0]));
+    let by_dpi = with(300, None);
+    assert_eq!((by_axes.k, by_dpi.k), (4, 4));
+    assert!(by_axes.cmyk == by_dpi.cmyk, "cmyk");
+    assert!(by_axes.rgb == by_dpi.rgb, "rgb");
+    assert_eq!(codes(&by_axes), codes(&by_dpi));
+}
+
+/// Brief S1-188, T2: a fractional resolution per axis (100.5, 75.25) at `max_k` 2 gives the k-raster
+/// at (201, 150.5): the preview's composite equals [`compose`] of a direct render at those axes,
+/// with the render options the preview's k-attempt derives (8 bits, no smooth mask; the limits
+/// stay as given, since [`Limits::for_dpi`] of 101 and 201 are both the default ones).
+///
+/// Catches: a k-raster scaled on one axis only, or by one factor on both, or not at all (R1).
+#[test]
+fn resolution_axes_scale_apart() {
+    let pdf = page(
+        "0 0 100 100",
+        "0 0 0 1 k 10.3 10.3 50 50 re 0.5 0 0 0 k 20 70 m 90 20 l 90 90 l f\n",
+        "",
+    );
+    let doc = open(&pdf);
+    let page = doc.page(1).unwrap().unwrap();
+    let mut o = aa_options(72);
+    o.render.resolution = Some([100.5, 75.25]);
+    let p = preview_max_k(&doc, &page, &o, 2).unwrap();
+    assert_eq!(p.k, 2);
+    let mut direct = o.render.clone();
+    direct.resolution = Some([201.0, 150.5]);
+    direct.bits = Bits::Eight;
+    direct.smooth_mask = false;
+    let k_raster = ifpdf_render::render(&doc, &page, &direct).unwrap();
+    let composed = compose(&k_raster.plates, 2, p.width, p.height, false);
+    assert!(composed.cmyk == p.cmyk, "cmyk");
+}
+
 // ---------- the SG family ----------
 
 const CIRCLE: &str = "60 20 m 82.09 20 100 37.91 100 60 c 100 82.09 82.09 100 60 100 c \

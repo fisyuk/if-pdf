@@ -9,7 +9,7 @@ use ifpdf_model::{
 };
 
 use crate::census::Feature;
-use crate::color::{Color, ColorSpace, PatternRef, Src};
+use crate::color::{Color, ColorSpace, PatternRef, SizeSkip, Src};
 use crate::content::{Content, InlineEnd, inline_end, past_ei};
 use crate::events::{Caller, PaintKind, StreamRef};
 use crate::font::{Font, Refusal};
@@ -21,8 +21,8 @@ use crate::ops::search::{Dangling, Miss};
 use crate::read::{Bridge, Reads, gs_number, number, resolve};
 use crate::run::{At, Cont, Level, Mark, NewFrame, Run, ScopeData, ScopeKey, quoted};
 use crate::space::{
-    ALTERNATE_SEPARATION_IMAGE, DefaultKey, DefaultValue, Node, Parsed, SHORT_TABLE, above_size,
-    device, kept, parse_read, short_table, strict,
+    ALTERNATE_SEPARATION_IMAGE, DefaultKey, DefaultValue, Node, Parsed, SHORT_TABLE,
+    ShadingRefusal, above_size, device, kept, parse_read, shading_refusal, short_table, strict,
 };
 use crate::state::{BlackPoint, Clip, Dash, FillRule, GState, Group, Segment, SoftMask};
 
@@ -598,14 +598,40 @@ struct FormInfo {
 
 const IDENTITY: [f64; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
 
+/// A shading read, or its refusal with the kind of a `/ColorSpace` refusal (brief S1-184, D1).
+type ShadingFound = Result<Arc<ShadingInfo>, (Refusal, ShadingRefusal)>;
+
+/// A pattern read, or its refusal with the kind of its shading's `/ColorSpace` refusal (brief
+/// S1-189, D1; [`ShadingRefusal::Other`] for every other refusal).
+type PatternFound = Result<Arc<PatternInfo>, (Refusal, ShadingRefusal)>;
+
+/// gs's operand count for the space array `value` of a `cs` or `CS` skipped by the standard (brief
+/// S1-184, D5), as the array gives it without reading another object: `/Indexed` and
+/// `/Separation` 1, `/DeviceN` the length of its names array if it is a direct array; `None`
+/// (unknown) for every other family.
+fn kept_count(value: &Value) -> Option<usize> {
+    let family = value.item(0)?;
+    let Object::Name(family) = family.object()? else {
+        return None;
+    };
+    match family.as_bytes() {
+        b"Indexed" | b"Separation" => Some(1),
+        b"DeviceN" => match value.item(1)?.object()? {
+            Object::Array(names) => Some(names.len()),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// The run caches by value place or object number (diff review of S1-12, item 3): a shared object
 /// is parsed once, however many contexts and names refer to it. Each entry goes into `Spent::held`.
 #[derive(Default)]
 pub(crate) struct Caches<'d> {
     spaces: BTreeMap<Place, Result<Parsed, Refusal>>,
     extgs: BTreeMap<Place, Result<Arc<ExtG>, Refusal>>,
-    patterns: BTreeMap<Place, Result<Arc<PatternInfo>, Refusal>>,
-    shadings: BTreeMap<Place, Result<Arc<ShadingInfo>, Refusal>>,
+    patterns: BTreeMap<Place, PatternFound>,
+    shadings: BTreeMap<Place, ShadingFound>,
     pub(crate) fonts: BTreeMap<Place, Result<Arc<Font>, Refusal>>,
     forms: BTreeMap<ObjId, Result<Arc<FormInfo>, Refusal>>,
     /// A form group: the parse of `/Group` and `/CS` is once per form, not per `Do`.
@@ -1758,8 +1784,35 @@ impl<'i, 'd> Run<'i, 'd> {
                 self.repair("BI without data", at.from);
                 Ok(())
             }
+            b"Tj" | b"TJ" | b"'" | b"\"" => {
+                self.show_tint(name, ops, at);
+                crate::text::operator(self, name, std::mem::take(ops), at)
+            }
             _ => crate::text::operator(self, name, std::mem::take(ops), at),
         }
+    }
+
+    /// D2 of S1-184 at a text-showing operator ([`Run::tint_stop`]): one that shows glyphs, with
+    /// operands that fit ([`show_fault`]), a font, a non-zero size and horizontal scaling, and a
+    /// render mode that fills or strokes.
+    fn show_tint(&mut self, name: &[u8], ops: &[Object], at: At) {
+        if show_fault(name, ops).is_some() {
+            return;
+        }
+        let Some(frame) = self.frame() else {
+            return;
+        };
+        let text = &frame.state.text;
+        if text.font.is_none() || text.size == 0.0 || text.scale == 0.0 {
+            return;
+        }
+        let render = text.render;
+        self.tint_stop(
+            name,
+            matches!(render, 0 | 2 | 4 | 6),
+            matches!(render, 1 | 2 | 5 | 6),
+            at.from,
+        );
     }
 
     fn save(&mut self, ops: &[Object], at: At) -> Result<(), Error> {
@@ -2143,6 +2196,8 @@ impl<'i, 'd> Run<'i, 'd> {
             self.emit(name, ops, at);
             return Ok(());
         }
+        // S1-184 D2: a paint whose tint function leaves fewer results than outputs.
+        self.tint_stop(name, fill.is_some(), stroke, at.from);
         if close && built.current.is_some() {
             built.path.segments.push(Segment::Close);
         }
@@ -2457,6 +2512,25 @@ impl<'i, 'd> Run<'i, 'd> {
         Ok(Some(found))
     }
 
+    /// Whether a `cs` or `CS` miss keeps the path of [`Run::missing`] rather than the device
+    /// space of brief S1-189, D2: a reference above `/Size` on the search path (S1-133 D1), and
+    /// under the switch a null own `/Resources` of the top frame, of a nested stream
+    /// ([`Miss::Resources`]) or of the page, null or undefined (measure `s1189_ab` `ab_resnull`:
+    /// gs stops on the page).
+    fn miss_kept(&mut self) -> Result<bool, Error> {
+        if self.above.is_some() || matches!(self.miss.0, Miss::Resources(_)) {
+            return Ok(true);
+        }
+        if !self.it.gs_stop || !self.page_level() {
+            return Ok(false);
+        }
+        let raw = self.page.dict().get(b"Resources").cloned();
+        Ok(matches!(
+            self.memo.null_of(raw.as_ref())?,
+            Some(Null::Direct | Null::Undefined)
+        ))
+    }
+
     fn set_space(&mut self, name: &[u8], ops: &[Object], at: At) -> Result<(), Error> {
         let Some(args) = self.args(name, ops, &[Arg::Name], at) else {
             return Ok(());
@@ -2465,14 +2539,35 @@ impl<'i, 'd> Run<'i, 'd> {
             .first()
             .map(name_of)
             .unwrap_or_else(|| Name::new(Vec::new()));
-        let named = match self.space_named(&resource, Dangling::Stops) {
+        let named = match self.space_found(&resource, Dangling::Stops) {
             Ok(named) => named,
             Err(error) => {
                 return self.gone(name, Category::ColorSpace, &resource, error, at.from);
             }
         };
-        let space = match named {
-            Some(space) => space,
+        let keeps_miss = named.is_none() && self.miss_kept()?;
+        let (space, value) = match named {
+            Some(found) => found,
+            // S1-189 D2 (measures `s1189` `ab_*`, `s1189_ab`): `/G`, `/RGB`, `/CMYK` are inline
+            // image abbreviations (ISO 32000-2 8.9.7, Table 92), no `cs` operand (8.6.8, Table
+            // 73); with no resource of that name gs reads the device space, never a stop.
+            None if !keeps_miss
+                && device(resource.as_bytes(), false).is_none()
+                && let Some(space) = device(resource.as_bytes(), true) =>
+            {
+                self.miss = Default::default();
+                self.drawn_repair(
+                    format!(
+                        "{}: /{} is an inline image abbreviation (ISO 32000-2 Table 92) and no \
+                         /ColorSpace resource holds it: read as /{}, as gs does",
+                        quoted(name),
+                        quoted(resource.as_bytes()),
+                        space.family()
+                    ),
+                    at.from,
+                );
+                (Ok((Arc::new(space), None)), None)
+            }
             None => {
                 let text = not_found(Category::ColorSpace, &resource);
                 let text = format!("{}: {text}", quoted(name));
@@ -2510,6 +2605,17 @@ impl<'i, 'd> Run<'i, 'd> {
                     quoted(resource.as_bytes())
                 );
                 self.note(crate::BY_STANDARD, text, at.from);
+                // S1-184 D5 (measure `s1184` `sz_*`): the kept colour of that side carries the
+                // mark, with gs's operand count where the resource's space array gives it.
+                let count = value.as_ref().and_then(kept_count);
+                if let Some(frame) = self.frame_mut() {
+                    let color = if name == b"cs" {
+                        &mut frame.state.fill
+                    } else {
+                        &mut frame.state.stroke
+                    };
+                    color.size_skip = Some(SizeSkip { count });
+                }
                 return Ok(());
             }
             Err(refusal) => {
@@ -2607,18 +2713,21 @@ impl<'i, 'd> Run<'i, 'd> {
             .cloned()
             .flatten()
             .filter(|_| mode.uncolored);
-        // The mark of D7 (brief S1-148) stays while the space stays current.
-        let (space, mut gs_differs, short_table) = match shadow {
-            Some(space) => (space, false, false),
+        // The mark of D7 (brief S1-148) stays while the space stays current, as the mark of D5
+        // (brief S1-184).
+        let (space, mut gs_differs, short_table, size_skip) = match shadow {
+            Some(space) => (space, false, false, None),
             None if fill => (
                 frame.state.fill.space.clone(),
                 frame.state.fill.gs_differs,
                 frame.state.fill.short_table,
+                frame.state.fill.size_skip,
             ),
             None => (
                 frame.state.stroke.space.clone(),
                 frame.state.stroke.gs_differs,
                 frame.state.stroke.short_table,
+                frame.state.stroke.size_skip,
             ),
         };
         if mode.d1 {
@@ -2704,7 +2813,20 @@ impl<'i, 'd> Run<'i, 'd> {
                         depth,
                     }));
                 }
-                Some(Err(refusal)) => {
+                // S1-189 D1 (measure `s1189` `pt_*`): gs skips the operator of a shading pattern
+                // whose shading has a colour space of an unknown family; the colour, its space and
+                // its pattern stay; never a stop, also inside a soft mask group (`pt_maskb`).
+                Some(Err((refusal, ShadingRefusal::UnknownFamily))) => {
+                    self.drawn_repair(
+                        format!(
+                            "{}: shading pattern: {refusal}: skipped, as gs does",
+                            quoted(name)
+                        ),
+                        at.from,
+                    );
+                    return Ok(());
+                }
+                Some(Err((refusal, ShadingRefusal::Other))) => {
                     self.repair(format!("{}: {refusal}", quoted(name)), at.from);
                     return Ok(());
                 }
@@ -2721,6 +2843,27 @@ impl<'i, 'd> Run<'i, 'd> {
                 }
             }
         } else {
+            // S1-184 D5 (measure `s1184` `sz_icc`, `sz_sep1`, `sz_icc2`): after a `cs` skipped by
+            // the standard gs reads the member and its space; too few operands for the kept
+            // space, all numbers and not too few for gs's count where it is known: skipped by
+            // the standard, never a stop.
+            if let Some(skip) = size_skip
+                && ops.len() < n
+                && skip.count.is_none_or(|count| ops.len() >= count)
+                && ops
+                    .iter()
+                    .all(|op| matches!(op, Object::Int(_) | Object::Real(_)))
+            {
+                self.note(
+                    crate::BY_STANDARD,
+                    format!(
+                        "{}: too few operands for the space kept after the cs skipped by the standard: skipped; gs reads the space",
+                        quoted(name)
+                    ),
+                    at.from,
+                );
+                return Ok(());
+            }
             if !self.enough(name, ops, n, at) {
                 return Ok(());
             }
@@ -2771,6 +2914,7 @@ impl<'i, 'd> Run<'i, 'd> {
                 set_by: span,
                 gs_differs,
                 short_table,
+                size_skip,
             };
             if fill {
                 frame.state.fill = color;
@@ -2824,6 +2968,7 @@ impl<'i, 'd> Run<'i, 'd> {
                 set_by: span,
                 gs_differs: selected.differs,
                 short_table: false,
+                size_skip: None,
             };
             if fill {
                 frame.state.fill = color;
@@ -2836,10 +2981,7 @@ impl<'i, 'd> Run<'i, 'd> {
     }
 
     /// A resource pattern; `None`: the resources do not hold the name.
-    fn pattern_named(
-        &mut self,
-        name: &Name,
-    ) -> Result<Option<Result<Arc<PatternInfo>, Refusal>>, Error> {
+    fn pattern_named(&mut self, name: &Name) -> Result<Option<PatternFound>, Error> {
         let name = self.operand_name(name);
         let Some((value, place, _)) = self.resolve(Category::Pattern, &name, Dangling::Stops)?
         else {
@@ -2855,18 +2997,25 @@ impl<'i, 'd> Run<'i, 'd> {
         Ok(Some(found))
     }
 
-    fn pattern_info(&mut self, value: Value) -> Result<Result<PatternInfo, Refusal>, Error> {
+    /// The pattern `value`, or its refusal with the kind of its shading's `/ColorSpace` refusal
+    /// (brief S1-189, D1): [`ShadingRefusal::UnknownFamily`] only for a shading pattern whose
+    /// shading refuses so, [`ShadingRefusal::Other`] for every other refusal.
+    fn pattern_info(
+        &mut self,
+        value: Value,
+    ) -> Result<Result<PatternInfo, (Refusal, ShadingRefusal)>, Error> {
+        let other = |text: &str| Ok(Err((text.into(), ShadingRefusal::Other)));
         let kind = self.int_key(&value, b"PatternType")?;
         match kind {
             Some(1) => {
                 if value.stream().is_none() {
-                    return Ok(Err("tiling pattern is not a stream".into()));
+                    return other("tiling pattern is not a stream");
                 }
                 let paint = self.int_key(&value, b"PaintType")?;
                 let uncolored = match paint {
                     Some(1) => false,
                     Some(2) => true,
-                    _ => return Ok(Err("pattern /PaintType is neither 1 nor 2".into())),
+                    _ => return other("pattern /PaintType is neither 1 nor 2"),
                 };
                 // S1-180 D2 (measure `s1180_p2`, `pt_*`).
                 let found = self.chained(
@@ -2884,7 +3033,7 @@ impl<'i, 'd> Run<'i, 'd> {
             }
             Some(2) => {
                 let Some(shading) = self.key(&value, b"Shading")? else {
-                    return Ok(Err("shading pattern has no /Shading".into()));
+                    return other("shading pattern has no /Shading");
                 };
                 let found = self.chained(&value, &[b"Shading"]);
                 let chain = chain_note(found, "a shading pattern's", PATTERN_CHAIN);
@@ -2896,10 +3045,10 @@ impl<'i, 'd> Run<'i, 'd> {
                         shading: Some((info.space.clone(), info.kind)),
                         chain,
                     })),
-                    Err(refusal) => Ok(Err(refusal)),
+                    Err(refused) => Ok(Err(refused)),
                 }
             }
-            _ => Ok(Err("/PatternType is neither 1 nor 2".into())),
+            _ => other("/PatternType is neither 1 nor 2"),
         }
     }
 
@@ -2958,35 +3107,52 @@ impl<'i, 'd> Run<'i, 'd> {
         Ok(Ok(Some(out)))
     }
 
-    fn shading_info(&mut self, value: Value) -> Result<Result<ShadingInfo, Refusal>, Error> {
+    /// The shading `value`, or its refusal with the kind of a `/ColorSpace` refusal (brief S1-184,
+    /// D1; [`ShadingRefusal::Other`] for every refusal outside the space).
+    fn shading_info(
+        &mut self,
+        value: Value,
+    ) -> Result<Result<ShadingInfo, (Refusal, ShadingRefusal)>, Error> {
+        let other = |text: &str| Ok(Err((text.into(), ShadingRefusal::Other)));
         if value.dict().is_none() {
-            return Ok(Err("shading is neither a dictionary nor a stream".into()));
+            return other("shading is neither a dictionary nor a stream");
         }
         let kind = match self.int_key(&value, b"ShadingType")? {
             Some(kind @ 1..=7) => kind as u8,
-            _ => return Ok(Err("/ShadingType is not 1…7".into())),
+            _ => return other("/ShadingType is not 1…7"),
         };
         if kind >= 4 && value.stream().is_none() {
-            return Ok(Err("shading of type 4–7 is not a stream".into()));
+            return other("shading of type 4–7 is not a stream");
         }
         let Some(space) = self.key(&value, b"ColorSpace")? else {
-            return Ok(Err("shading has no /ColorSpace".into()));
+            return other("shading has no /ColorSpace");
         };
-        let space = match strict(self.space_of(space)?) {
+        let space = match strict(self.space_of(space.clone())?) {
             Ok(space) => space,
-            Err(refusal) => return Ok(Err(refusal)),
+            Err(refusal) => {
+                let node = Node::File(space);
+                let mut kind = shading_refusal(&mut self.memo, node.clone())?;
+                // A top-level name the `/ColorSpace` resources hold is no unknown family: it keeps
+                // the refusal (S1-184 P1 diff review, item 1: gs resolves it and paints).
+                if kind == ShadingRefusal::UnknownFamily
+                    && let Some(name) = node.name()
+                    && self
+                        .resolve(Category::ColorSpace, &name, Dangling::Passes)?
+                        .is_some()
+                {
+                    kind = ShadingRefusal::Other;
+                }
+                return Ok(Err((refusal, kind)));
+            }
         };
         if matches!(*space, ColorSpace::Pattern { .. }) {
-            return Ok(Err("shading space is Pattern".into()));
+            return other("shading space is Pattern");
         }
         Ok(Ok(ShadingInfo { value, space, kind }))
     }
 
     /// `None`: the resources do not hold the name.
-    fn shading_named(
-        &mut self,
-        name: &Name,
-    ) -> Result<Option<Result<Arc<ShadingInfo>, Refusal>>, Error> {
+    fn shading_named(&mut self, name: &Name) -> Result<Option<ShadingFound>, Error> {
         let name = self.operand_name(name);
         let Some((value, place, _)) = self.resolve(Category::Shading, &name, Dangling::Stops)?
         else {
@@ -3032,11 +3198,18 @@ impl<'i, 'd> Run<'i, 'd> {
             Some(Ok(info)) => info,
             // S1-172 D6 (measure `s1172_more` `lab_sh`): gs draws nothing for a shading on a Lab
             // space whose `/Range` is not 4 numbers and stops on it under `-dPDFSTOPONERROR`.
-            Some(Err(refusal)) if refusal == crate::space::LAB_RANGE_BROKEN => {
+            Some(Err((refusal, _))) if refusal == crate::space::LAB_RANGE_BROKEN => {
                 self.stop_repair(format!("sh: {refusal}"), at.from);
                 return Ok(());
             }
-            Some(Err(refusal)) => {
+            // S1-184 D1 (measures `s1184` `sh_*`, `s1184_mb` `sh_maskb`): gs paints nothing for a
+            // shading of an unknown family and stops on it under `-dPDFSTOPONERROR`; inside a soft
+            // mask group it drops the mask.
+            Some(Err((refusal, ShadingRefusal::UnknownFamily))) => {
+                self.stop_repair(format!("sh: {refusal}"), at.from);
+                return Ok(());
+            }
+            Some(Err((refusal, ShadingRefusal::Other))) => {
                 self.repair(format!("sh: {refusal}"), at.from);
                 return Ok(());
             }
@@ -5914,6 +6087,7 @@ fn ready_cell<'d>(run: &mut Run<'_, 'd>, cell: &Cell<'d>) -> Result<Option<Ready
                 set_by: cell.color.set_by,
                 gs_differs: false,
                 short_table: false,
+                size_skip: None,
             };
             start.fill = color.clone();
             start.stroke = color;

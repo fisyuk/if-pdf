@@ -22,9 +22,10 @@ instead: the error or warning code it reports. Every code is described in
   read. Encrypted PDF is refused with `pdf.encrypted`.
 - The content interpreter: graphics state, drawing events and the inks a page uses
   (`ifpdf-content`).
-- File facts without rendering: inks, fonts, images, transparency, layers. On the
-  command line `ifpdf info input.pdf` prints them as JSON (`ifpdf-info`);
-  a report over a limit stops with `info.limit`.
+- File facts without rendering: inks, fonts, images, ICC profiles of drawing,
+  transparency, layers. On the command line `ifpdf info input.pdf` prints them as JSON
+  (`ifpdf-info`); a report over a limit stops with `info.limit`. Through the API, the
+  gathering stops on the cancel flag with `info.cancelled`.
 
 ## Rendering to plates
 

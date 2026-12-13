@@ -919,6 +919,7 @@ fn draw(
         frame: None,
         outside: false,
         shift,
+        cancel: &dev.cancel,
     };
     let fl = ifpdf_raster::flat_tolerance(t.flatness);
     let mut filler = Filler {

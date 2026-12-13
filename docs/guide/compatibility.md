@@ -318,9 +318,25 @@ what Ghostscript does.
   space with no `/Alternate` that parses keeps the current colour where the current space is
   the device space of `/N` and else sets every component to 0, as Ghostscript does (measures
   `s1148` `k_*`, `s1148b` `kc_*`); with an `/Alternate` it sets the initial colour, as
-  Ghostscript does. One measured case differs: after a valid ICCBased sRGB space of 3
-  components Ghostscript keeps the colour at `cs` of an sGrey space under `/N` 3, the engine
-  sets 0 (`k_n3_icc`; not after sGrey `/N` 1 or the CMYK profile under `/N` 4).
+  Ghostscript does, after an ICCBased current space of every `/N` too (measure `s1184`,
+  `kp_*`).
+- A `cs` operand `/RGB`, `/G` or `/CMYK` that names a `/ColorSpace` resource: the engine
+  reads the resource, since the operand of `cs` is a family without parameters or a
+  resource name (ISO 32000-2, 8.6.8, Table 73) and the abbreviations are for inline images
+  only (8.9.7, Table 92). Ghostscript reads it as DeviceRGB, DeviceGray, DeviceCMYK, with
+  "used inline colour space inappropriately", also where the resources define that name,
+  and stops on `/CMYK` so under `-dPDFSTOPONERROR` (measure `s1184_ab`, `ab_*_res`). So a
+  current ICCBased space named `/RGB` gives another colour at a later `cs` of a space read
+  by `/N` (measure `s1184_ab`, `ab_rgb_icc`); the same file with another name is drawn as
+  Ghostscript draws it. With no resource of that name (absent, null or referring to an object
+  the file does not define, at any level), the engine reads DeviceRGB, DeviceGray or
+  DeviceCMYK at `cs` and `CS` as Ghostscript does, with `pdf.gs_repair`, and never stops,
+  also under `-dPDFSTOPONERROR` (measures `s1189`, `s1189_ab`, `ab_*`). Two shapes keep the
+  reading of a name the resources do not hold: an entry on the search path above `/Size`
+  (`pdf.by_standard`), and, under `-dPDFSTOPONERROR`, a null own `/Resources` (on the page a
+  stop, as Ghostscript stops there whatever the operator, measure `s1189_ab`, `ab_resnull`;
+  in other streams the rows of a name the resources do not hold, not measured). `/I` is not
+  read so: it stays a name the resources do not hold, as in Ghostscript (`ab_i`).
 - A page group whose `/CS` differs from the output colour space: the engine composes the
   page in that space, with or without transparency (ISO 32000-2, 11.4.7); Ghostscript
   uses the page group's `/CS` only on a page with transparency.
@@ -362,7 +378,12 @@ what Ghostscript does.
   (an `/Indexed` base or lookup, an ICCBased profile, a Separation or DeviceN alternate: the
   space is skipped at `cs` and `CS`, an image in it is not drawn) that refers to it reports
   `pdf.by_standard`. Ghostscript
-  reads and draws such an object (measure `s1133_m`). So is a compressed object of an
+  reads and draws such an object (measure `s1133_m`). After such a skipped `cs` or `CS`, an
+  `sc` or `scn` with too few operands for the colour kept is skipped with `pdf.by_standard`
+  and never stops, as Ghostscript sets the colour in the member's space (measure `s1184`,
+  `sz_icc`, `sz_sep1`); for an ICCBased member, whose `/N` the engine does not read, also
+  where the operands are too few for its profile, where Ghostscript stops under the switch
+  (`sz_icc2`). So is a compressed object of an
   object stream numbered above `/Size`, whatever its own number, the stream listed by the
   cross-reference stream, unlisted or not in the file (Table 15: the stream is ignored, so
   its objects cannot be read; `pdf.size`); the section is read, not rebuilt, and a free
@@ -465,7 +486,16 @@ what Ghostscript does.
   object, the two `/BBox` XObject kinds, an XObject of unknown `/Subtype` without `/BBox`,
   drawn as an image with `/Width` and `/Height` or skipped without them, an unknown `/BM`, an ExtGState `/TR` or `/TR2`
   with a name that ISO 32000-2, Table 57 does not allow, `sh` of a Lab space whose `/Range` is not 4
-  numbers (measures `s1172_main`, `s1172_more`), an `/Indexed` space without a
+  numbers (measures `s1172_main`, `s1172_more`) or of an unknown colour space family (measure
+  `s1184`, `sh_*`), a fill, a stroke or a text show that fills or strokes in a Separation or
+  DeviceN colour painted through a tint transform that leaves fewer results than outputs at
+  that colour (measures `s1184`, `s1184_dev`): on `png16m`, `pnggray`, `tiff24nc`, `txtwrite`
+  and `pdfwrite` for every colourant, on `tiff32nc` for the spot colourants it lacks and,
+  inside a soft mask group, where every colour is converted into the group's colour space (ISO
+  32000-2 11.7.2; gray and CMYK groups measured), for every colourant on every device but
+  `nullpage` (measures `s1184_mb`, `tf_maskb`, `s1189_dev`, `s1189_dev2`, `s1189_mbc`);
+  outside a soft mask group not on the plate devices (`tiffsep`, `tiffsep1`, `psdcmyk`,
+  `psdcmyk16`) nor on `nullpage`, an `/Indexed` space without a
   table at `cs` or `CS`, and a name the resources do not hold, by the shape of the entry and
   the stream kind. Inside a soft mask group set on the page or in its forms both paint the
   objects under that soft mask as with no soft mask, exit 0 on every device (measures
@@ -705,8 +735,10 @@ what Ghostscript does.
   complaint. The engine registers such a colourant like any other (ISO 32000-2, 8.6.6.5):
   its own plate on `tiffsep`, its alternate on a composite device, as Ghostscript paints
   it there, with one `pdf.gs_limit` note per colourant (measure `s1172_more`, `ink_*`). A
-  colourant of a DeviceN that names `All`, which 8.6.6.5 does not allow, keeps the
-  Ghostscript drop and its refusal.
+  colourant that a DeviceN naming `All`, which 8.6.6.5 does not allow, pushes beyond that
+  count keeps the Ghostscript drop, drawn with a `pdf.gs_repair` note, also under
+  `-dPDFSTOPONERROR`: no plate on `tiffsep`, its alternate on `tiff32nc` and the RGB and gray
+  devices, as Ghostscript paints it (measures `s1184`, `s1184_mb`, `all_*`).
   Ghostscript reads a content number token of 256 characters or more from what follows its
   first 256 characters and stops on it under `-dPDFSTOPONERROR`; the engine keeps the value
   of a valid number by ISO 32000-2 7.3.3 (the representation limits of Annex C are

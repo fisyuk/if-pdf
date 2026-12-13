@@ -24,8 +24,11 @@ use crate::{BY_STANDARD, Error, Limits, Reading};
 
 mod calc;
 mod sampled;
+mod tint;
 
 pub use calc::Program;
+#[doc(hidden)]
+pub use tint::{TintTarget, tint_check};
 
 /// The largest number of inputs and outputs of a function (§3).
 const MAX_DIMENSION: usize = 64;

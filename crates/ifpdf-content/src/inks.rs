@@ -207,8 +207,10 @@ impl Run<'_, '_> {
                 self.inks.dropped_set.insert(name.clone());
                 self.inks.dropped.push(name.clone());
                 self.memo.feature(Feature::InkDrop);
-                self.repair(
-                    "spot colourant beyond the page capacity: gs loses it and warns that it skipped part of the separation",
+                // S1-184 D3 (measures `s1184` `all_fill`, `all_sep`, `s1184_mb`): gs draws the
+                // page, also under `-dPDFSTOPONERROR`, on every device.
+                self.drawn_repair(
+                    "spot colourant beyond the page capacity: no plate on a separation device, painted through its alternate on a composite one",
                     at,
                 );
             }

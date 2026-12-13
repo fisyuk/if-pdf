@@ -7,7 +7,7 @@ The engine ships as one program, `ifpdf`. It has two ways in:
   switches, devices and environment variables (`GS_OPTIONS`, `GS_DEVICE`), within what
   the engine does. The input is PDF only.
 - **`info`**: `ifpdf info <file.pdf>` prints facts about the document as JSON:
-  pages and boxes, inks, colour spaces, fonts and more. It reads the file and never
+  pages and boxes, inks, colour spaces and their ICC profiles, fonts and more. It reads the file and never
   renders it. The JSON follows [`info-schema.json`](info-schema.json) (JSON Schema
   2020-12), and its field `schema` is the schema number, which grows with any change.
 

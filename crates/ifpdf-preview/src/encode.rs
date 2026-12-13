@@ -2,9 +2,10 @@
 //! without `tIME` and text, `pHYs`) and JPEG RGB (`ifpdf_jpeg::encode`, subsampling `S420`).
 
 use std::fmt;
+use std::sync::{Arc, Mutex, PoisonError};
 
-use crate::Preview;
 use crate::image::{FileProfile, Image, Samples};
+use crate::{ImageRows, Preview};
 
 /// `gAMA` of sRGB: 1/2.2 × 100 000, rounded (PNG 3rd ed. §11.3.2.5, recommended with `sRGB`).
 const SRGB_GAMMA: u32 = 45_455;
@@ -42,11 +43,7 @@ fn png_samples(preview: &Preview) -> Vec<u8> {
     }
 }
 
-/// PNG RGB or RGBA 8 bit (R5 item 7): `Compression::Fast`, `pHYs` by `dpi`, without `tIME` and
-/// text. Colour chunks by `profile` (brief S1-71 P2b, item 5): none — no colour chunk;
-/// [`FileProfile::Srgb`] — `sRGB` with intent 1 and `gAMA` 45455 (PNG 3rd ed. §11.3.2.5), no `iCCP`
-/// and `cHRM`; [`FileProfile::Icc`] — `iCCP` written by hand before the image data (`png` 0.18
-/// names the profile `_`), no `gAMA` and `cHRM`.
+/// PNG RGB or RGBA 8 bit (R5 item 7) through [`PngRows`], fed row by row.
 pub(crate) fn png_color(
     width: u32,
     height: u32,
@@ -55,45 +52,199 @@ pub(crate) fn png_color(
     dpi: u32,
     profile: Option<FileProfile<'_>>,
 ) -> Result<Vec<u8>, EncodeError> {
-    let codec = |e: png::EncodingError| EncodeError(format!("PNG: {e}"));
-    if width == 0 || height == 0 {
-        return Err(EncodeError(format!("PNG: size {width} × {height}")));
+    let kind = if alpha { Samples::Rgba } else { Samples::Rgb };
+    png_rows(width, height, kind, samples, dpi, profile)
+}
+
+/// The PNG of a whole image through [`PngRows`], fed row by row.
+pub(crate) fn png_rows(
+    width: u32,
+    height: u32,
+    kind: Samples,
+    samples: &[u8],
+    dpi: u32,
+    profile: Option<FileProfile<'_>>,
+) -> Result<Vec<u8>, EncodeError> {
+    let mut png = PngRows::new(dpi, profile);
+    png.start(width, height, kind)?;
+    let row = (width as usize).saturating_mul(kind.channels()).max(1);
+    for line in samples.chunks(row) {
+        png.push(line)?;
     }
-    let mut out = Vec::new();
-    let mut encoder = png::Encoder::new(&mut out, width, height);
-    encoder.set_color(if alpha {
-        png::ColorType::Rgba
-    } else {
-        png::ColorType::Rgb
-    });
-    encoder.set_depth(png::BitDepth::Eight);
-    encoder.set_compression(png::Compression::Fast);
-    let ppm = pixels_per_meter(dpi);
-    encoder.set_pixel_dims(Some(png::PixelDimensions {
-        xppu: ppm,
-        yppu: ppm,
-        unit: png::Unit::Meter,
-    }));
-    let iccp = match profile {
-        None => None,
-        Some(FileProfile::Srgb(_)) => {
-            encoder.set_source_srgb(png::SrgbRenderingIntent::RelativeColorimetric);
-            encoder.set_source_gamma(png::ScaledFloat::from_scaled(SRGB_GAMMA));
-            None
+    png.finish()
+}
+
+/// The bytes of an `IDAT` chunk of [`PngRows`]: fixed, so the file does not depend on how the rows
+/// arrive (brief S1-181 P2, D6).
+const IDAT_BYTES: usize = 1 << 20;
+
+/// The memory the PNG stream writes into, shared with [`PngRows`].
+#[derive(Clone, Default)]
+struct Shared(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for Shared {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The PNG writer of the preview's 8-bit images by rows (brief S1-181 P2, D6, `design.md` §3.3):
+/// every 8-bit PNG of this crate comes from it, so an image written whole and the same image
+/// written by rows give the same bytes. Gray is type 0, RGB type 2, RGBA type 6, 8 bits;
+/// `Compression::Fast`, `pHYs` by `dpi`, no `tIME` or text. Colour chunks by `profile`
+/// ([`FileProfile`]): none — no colour chunk; [`FileProfile::Srgb`] — `sRGB` with intent 1 and
+/// `gAMA` 45455 (PNG 3rd ed. §11.3.2.5), no `iCCP` or `cHRM`, and a refusal on gray;
+/// [`FileProfile::Icc`] — `iCCP` written by hand before the image data (`png` 0.18 names the
+/// profile `_`). The `png` crate's stream writer with `IDAT` chunks of 1 MiB; it has no fall-back
+/// to stored deflate blocks, so an incompressible image can grow by the deflate overhead.
+///
+/// As an [`ImageRows`] consumer, [`ImageRows::begin`] starts a new file and drops the rows of an
+/// earlier attempt; [`PngRows::finish`] gives the file once the last row is in.
+///
+/// # Examples
+///
+/// ```no_run
+/// use ifpdf_model::{Bytes, Document, Limits};
+/// use ifpdf_preview::{PngRows, PreviewOptions, Samples, proof_rows_max_k};
+///
+/// let bytes = std::fs::read("input.pdf")?;
+/// let doc = Document::open(Bytes::from(bytes), &Limits::default())?;
+/// let page = doc.page(1).ok_or("no page 1")??;
+/// let mut png = PngRows::new(72, None);
+/// let rows = proof_rows_max_k(&doc, &page, &PreviewOptions::default(), 4, Samples::Rgb, &mut png)?;
+/// std::fs::write("page.png", png.finish()?)?;
+/// println!("k = {}", rows.k);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+pub struct PngRows<'p> {
+    dpi: u32,
+    profile: Option<FileProfile<'p>>,
+    out: Shared,
+    stream: Option<png::StreamWriter<'static, Shared>>,
+}
+
+impl fmt::Debug for PngRows<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PngRows")
+            .field("dpi", &self.dpi)
+            .field("profile", &self.profile)
+            .finish_non_exhaustive()
+    }
+}
+
+fn codec(error: png::EncodingError) -> EncodeError {
+    EncodeError(format!("PNG: {error}"))
+}
+
+impl<'p> PngRows<'p> {
+    /// A writer of files at `dpi` with the colour chunks of `profile`; no file until
+    /// [`PngRows::start`] or [`ImageRows::begin`].
+    pub fn new(dpi: u32, profile: Option<FileProfile<'p>>) -> PngRows<'p> {
+        PngRows {
+            dpi,
+            profile,
+            out: Shared::default(),
+            stream: None,
         }
-        Some(FileProfile::Icc { name, bytes }) => Some(
-            ifpdf_plates::png_iccp(name, bytes).map_err(|e| EncodeError(format!("PNG: {e}")))?,
-        ),
-    };
-    let mut writer = encoder.write_header().map_err(codec)?;
-    if let Some(data) = iccp {
-        writer
-            .write_chunk(png::chunk::ChunkType(*b"iCCP"), &data)
-            .map_err(codec)?;
     }
-    writer.write_image_data(samples).map_err(codec)?;
-    writer.finish().map_err(codec)?;
-    Ok(out)
+
+    /// A new file of `width × height` pixels of `samples`: the header and colour chunks; the rows
+    /// of an earlier file are dropped.
+    pub fn start(&mut self, width: u32, height: u32, samples: Samples) -> Result<(), EncodeError> {
+        self.stream = None;
+        self.out = Shared::default();
+        if width == 0 || height == 0 {
+            return Err(EncodeError(format!("PNG: size {width} × {height}")));
+        }
+        let mut encoder = png::Encoder::new(self.out.clone(), width, height);
+        encoder.set_color(match samples {
+            Samples::Gray => png::ColorType::Grayscale,
+            Samples::Rgb => png::ColorType::Rgb,
+            Samples::Rgba => png::ColorType::Rgba,
+        });
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder.set_compression(png::Compression::Fast);
+        let ppm = pixels_per_meter(self.dpi);
+        encoder.set_pixel_dims(Some(png::PixelDimensions {
+            xppu: ppm,
+            yppu: ppm,
+            unit: png::Unit::Meter,
+        }));
+        let iccp = match self.profile {
+            None => None,
+            Some(FileProfile::Srgb(_)) if samples == Samples::Gray => {
+                return Err(crate::image::srgb_on_gray("PNG"));
+            }
+            Some(FileProfile::Srgb(_)) => {
+                encoder.set_source_srgb(png::SrgbRenderingIntent::RelativeColorimetric);
+                encoder.set_source_gamma(png::ScaledFloat::from_scaled(SRGB_GAMMA));
+                None
+            }
+            Some(FileProfile::Icc { name, bytes }) => Some(
+                ifpdf_plates::png_iccp(name, bytes)
+                    .map_err(|e| EncodeError(format!("PNG: {e}")))?,
+            ),
+        };
+        let mut writer = encoder.write_header().map_err(codec)?;
+        if let Some(data) = iccp {
+            writer
+                .write_chunk(png::chunk::ChunkType(*b"iCCP"), &data)
+                .map_err(codec)?;
+        }
+        self.stream = Some(
+            writer
+                .into_stream_writer_with_size(IDAT_BYTES)
+                .map_err(codec)?,
+        );
+        Ok(())
+    }
+
+    /// The next row, top to bottom: width × channels bytes.
+    pub fn push(&mut self, row: &[u8]) -> Result<(), EncodeError> {
+        let Some(stream) = self.stream.as_mut() else {
+            return Err(EncodeError("PNG: a row before the header".into()));
+        };
+        std::io::Write::write_all(stream, row).map_err(|e| EncodeError(format!("PNG: {e}")))
+    }
+
+    /// The file once the last row is in: the rest of the image data and `IEND`.
+    pub fn finish(&mut self) -> Result<Vec<u8>, EncodeError> {
+        let Some(stream) = self.stream.take() else {
+            return Err(EncodeError("PNG: no file started".into()));
+        };
+        stream.finish().map_err(codec)?;
+        let out = std::mem::take(&mut self.out);
+        let mut file = std::mem::take(&mut *out.0.lock().unwrap_or_else(PoisonError::into_inner));
+        // The file grew by doubling: the caller holds its bytes only.
+        file.shrink_to_fit();
+        Ok(file)
+    }
+}
+
+impl ImageRows for PngRows<'_> {
+    fn begin(
+        &mut self,
+        _k: u8,
+        width: u32,
+        height: u32,
+        samples: Samples,
+    ) -> Result<(), ifpdf_render::Error> {
+        self.start(width, height, samples)
+            .map_err(|e| ifpdf_render::Error::Options(e.0))
+    }
+
+    fn row(&mut self, row: &[u8]) -> Result<(), ifpdf_render::Error> {
+        self.push(row)
+            .map_err(|e| ifpdf_render::Error::Options(e.0))
+    }
 }
 
 /// JPEG RGB: `ifpdf_jpeg::encode_with_icc`, subsampling `S420`, JFIF density — `dpi`; profile `icc`

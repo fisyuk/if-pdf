@@ -1,6 +1,7 @@
 //! Information about a PDF without rendering (brief S1-9): pages and boxes, inks (plates and
-//! visible drawing), drawing colour spaces, transparency and overprint, fonts, images, layers,
-//! annotations, the version, `/ID`, `/Info`, XMP, output intents.
+//! visible drawing), drawing colour spaces and the ICC profiles of drawing, transparency and
+//! overprint, fonts, images, layers, annotations, the version, `/ID`, `/Info`, XMP, output
+//! intents. [`info_cancellable`] stops on the caller's cancel flag.
 //!
 //! The source of the information is the document model (`ifpdf-model`) and the interpreter census
 //! (`ifpdf-content`, [`ifpdf_content::Interpreter::census`]) with an event sink; there is no resource
@@ -43,15 +44,17 @@ mod text;
 mod xmp;
 
 use std::borrow::Cow;
+use std::fmt;
 
 use ifpdf_content::{Interpreter, Options, Spent};
-use ifpdf_model::{Document, Error};
+use ifpdf_host::Cancel;
+use ifpdf_model::{Document, ErrorKind};
 
 pub use data::{
     AnnotationCount, BoxName, Boxes, ColorSpaceData, Context, Data, DeclaredBoxes, DefSource,
     FileData, FontData, ImageData, InkData, InkDefData, InkKind, IntentData, LayerData,
-    MetadataData, PageData, PageError, Pages, ProfileData, Role, SCHEMA, SpaceData, State,
-    ValueKind,
+    MetadataData, PageData, PageError, Pages, ProfileData, ProfileUseData, Role, SCHEMA, SpaceData,
+    State, ValueKind,
 };
 pub use icc::{Header as IccHeader, parse as icc_header};
 pub use text::{name, name_bytes, text};
@@ -74,7 +77,10 @@ pub type Equivalent = fn(
 pub struct Limits {
     /// The limits of a page run.
     pub content: ifpdf_content::Limits,
-    /// The work ceilings of the call: the sum of the census [`Spent`] over pages.
+    /// The work ceilings of the call: the sum of the census [`Spent`] over pages. The decoded
+    /// bytes of the reads of the ICC profiles of drawing (`Data::profiles`) count into `decoded`
+    /// too, a failed read included; a profile past the ceiling is not read, with an `info.limit`
+    /// note.
     pub ceiling: Work,
 }
 
@@ -173,6 +179,47 @@ pub struct Report {
     pub notes: Vec<Note>,
 }
 
+/// The refusal of a cancellable gathering ([`info_cancellable`], brief S1-191, E1).
+#[non_exhaustive]
+#[derive(Clone, Debug)]
+pub enum Error {
+    /// A refusal of the core, as [`info`] returns it.
+    Pdf(ifpdf_model::Error),
+    /// The caller set the cancel flag: the call stopped and gives no report. Returned whenever
+    /// the flag is set when the call returns, whether its work finished or stopped at a poll.
+    Cancelled,
+}
+
+impl Error {
+    /// `info.cancelled`, or the core code of `Pdf`.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Error::Pdf(error) => error.kind.code(),
+            Error::Cancelled => CANCELLED,
+        }
+    }
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Error::Pdf(error) => write!(f, "{}: {}", error.kind.code(), error.message),
+            Error::Cancelled => write!(f, "{CANCELLED}: the call is cancelled"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+impl From<ifpdf_model::Error> for Error {
+    fn from(error: ifpdf_model::Error) -> Self {
+        Error::Pdf(error)
+    }
+}
+
+/// The code of a cancelled call (brief S1-191, D1).
+const CANCELLED: &str = "info.cancelled";
+
 /// The information about a document (R9, R11, R12). A refusal is the core code as is: an edited
 /// document or a document without a file (`pdf.unsupported`), layers (`Interpreter::new`), output
 /// intents. A page the core does not read and the pages beyond the call limit are entries with
@@ -191,7 +238,7 @@ pub struct Report {
 /// }
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
-pub fn info(doc: &Document, limits: &Limits) -> Result<Report, Error> {
+pub fn info(doc: &Document, limits: &Limits) -> Result<Report, ifpdf_model::Error> {
     info_with(doc, limits, None)
 }
 
@@ -201,6 +248,62 @@ pub fn info_with(
     doc: &Document,
     limits: &Limits,
     equivalent: Option<Equivalent>,
+) -> Result<Report, ifpdf_model::Error> {
+    // An unset flag is never set: the gathering does not return `Cancelled` (design G1).
+    gather(doc, limits, equivalent, &Cancel::new()).map_err(|error| match error {
+        Error::Pdf(error) => error,
+        Error::Cancelled => ifpdf_model::Error::new(ErrorKind::Limit, "the run is cancelled"),
+    })
+}
+
+/// [`info_with`] that stops when `cancel` is set (brief S1-191, E1, D2): it polls the flag between
+/// pages, inside each page's census (every 1024th counted operator), before each read of an
+/// output-intent profile and before each read of a profile of drawing. The rule "cancel wins": a
+/// flag set when the call returns gives [`Error::Cancelled`] (`info.cancelled`), whatever the work
+/// gave. An unset flag gives the result of [`info_with`].
+///
+/// # Examples
+///
+/// ```no_run
+/// use ifpdf_model::{Bytes, Document};
+///
+/// let bytes = std::fs::read("input.pdf")?;
+/// let doc = Document::open(Bytes::from(bytes), &ifpdf_model::Limits::default())?;
+/// let cancel = ifpdf_host::Cancel::new();
+/// let closing = cancel.clone();
+/// // Another thread closes the document: the call returns soon.
+/// let closer = std::thread::spawn(move || closing.cancel());
+/// match ifpdf_info::info_cancellable(&doc, &ifpdf_info::Limits::default(), None, &cancel) {
+///     Ok(report) => println!("{} pages", report.data.page_count),
+///     Err(ifpdf_info::Error::Cancelled) => println!("cancelled"),
+///     Err(error) => eprintln!("{error}"),
+/// }
+/// closer.join().ok();
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+pub fn info_cancellable(
+    doc: &Document,
+    limits: &Limits,
+    equivalent: Option<Equivalent>,
+    cancel: &Cancel,
+) -> Result<Report, Error> {
+    let result = gather(doc, limits, equivalent, cancel);
+    // The rule "cancel wins" (S1-174, D2): no page entry with the census's cancel error reaches
+    // the caller.
+    if cancel.is_cancelled() {
+        Err(Error::Cancelled)
+    } else {
+        result
+    }
+}
+
+/// The gathering of [`info_with`] and [`info_cancellable`]: `cancel` is polled as
+/// [`info_cancellable`] says.
+fn gather(
+    doc: &Document,
+    limits: &Limits,
+    equivalent: Option<Equivalent>,
+    cancel: &Cancel,
 ) -> Result<Report, Error> {
     let bytes = doc::unedited(doc)?;
     let mut notes = notes::Notes::default();
@@ -220,6 +323,7 @@ pub fn info_with(
     let mut interpreter = read.value;
     // The page report agrees with the render: the gs reading of what gs draws (brief S1-102, D4).
     interpreter.set_gs_reading(true);
+    interpreter.set_cancel(cancel.clone());
     let intents = doc.output_intents()?;
     for warning in &intents.warnings {
         notes.add(None, warning.code, &warning.text);
@@ -228,12 +332,23 @@ pub fn info_with(
     let mut file = doc::file(&mut reader, doc, bytes);
     let (document_info, document_info_kinds) = doc::document_info(&mut reader, doc);
     let (xmp, metadata) = doc::xmp(&mut reader, doc);
-    let output_intents = doc::intents(&mut reader, &intents.value);
+    let output_intents = doc::intents(&mut reader, &intents.value, cancel);
+    if cancel.is_cancelled() {
+        return Err(Error::Cancelled);
+    }
     let layers = doc::layers(&mut reader, doc)?;
     for (code, text) in reader.notes {
         notes.add(None, code, &text);
     }
-    let lists = pages::collect(doc, &interpreter, limits, &mut notes, equivalent);
+    let lists = pages::collect(
+        doc,
+        &interpreter,
+        limits,
+        &mut notes,
+        equivalent,
+        cancel,
+        true,
+    );
     // R6: `doc::file` is built before the pages are read — the repair codes come after them.
     file.repairs = notes.repairs();
     Ok(Report {
@@ -251,6 +366,7 @@ pub fn info_with(
             pages: lists.pages,
             inks: lists.inks,
             color_spaces: lists.color_spaces,
+            profiles: lists.profiles,
             fonts: lists.fonts,
             images: lists.images,
         },
@@ -262,7 +378,8 @@ pub fn info_with(
 #[derive(Clone, Debug, PartialEq)]
 pub struct InkList {
     pub inks: Vec<InkData>,
-    /// The gathering notes, as of [`info_with`] without the document-opening notes: the limit of
+    /// The gathering notes, as of [`info_with`] without the document-opening notes and without
+    /// the notes of the reads of the ICC profiles of drawing (no profile is read): the limit of
     /// the call, of the Separation bases, of the equivalents and of the signatures (`info.limit`),
     /// and others (diff review of S1-43 part 1, M4).
     pub notes: Vec<Note>,
@@ -275,7 +392,7 @@ pub fn inks_with(
     doc: &Document,
     limits: &Limits,
     equivalent: Option<Equivalent>,
-) -> Result<InkList, Error> {
+) -> Result<InkList, ifpdf_model::Error> {
     let mut read = Interpreter::new(
         doc,
         Options {
@@ -286,7 +403,15 @@ pub fn inks_with(
     // The gs reading of what gs draws (brief S1-102, D4).
     read.value.set_gs_reading(true);
     let mut notes = notes::Notes::default();
-    let lists = pages::collect(doc, &read.value, limits, &mut notes, equivalent);
+    let lists = pages::collect(
+        doc,
+        &read.value,
+        limits,
+        &mut notes,
+        equivalent,
+        &Cancel::new(),
+        false,
+    );
     Ok(InkList {
         inks: lists.inks,
         notes: notes.finish(),
@@ -296,14 +421,14 @@ pub fn inks_with(
 /// The output intents of the catalog, as [`info`] builds them (`Data::output_intents`, brief S1-42,
 /// R4): the same parsing, cache and profile limit; an edited document is not refused (brief S1-45,
 /// R9). The notes are the model warnings about the set and the parsing notes.
-pub fn output_intents(doc: &Document) -> Result<(Vec<IntentData>, Vec<Note>), Error> {
+pub fn output_intents(doc: &Document) -> Result<(Vec<IntentData>, Vec<Note>), ifpdf_model::Error> {
     let intents = doc.output_intents()?;
     let mut notes = notes::Notes::default();
     for warning in &intents.warnings {
         notes.add(None, warning.code, &warning.text);
     }
     let mut reader = read::Reader::new(doc);
-    let data = doc::intents(&mut reader, &intents.value);
+    let data = doc::intents(&mut reader, &intents.value, &Cancel::new());
     for (code, text) in reader.notes {
         notes.add(None, code, &text);
     }
@@ -312,7 +437,7 @@ pub fn output_intents(doc: &Document) -> Result<(Vec<IntentData>, Vec<Note>), Er
 
 /// The parsing of the catalog XMP, as [`info`] builds it (`Data::metadata`, brief S1-42):
 /// `gts_pdfx_version` is the PDF/X claim of the packet (brief S1-45, R9).
-pub fn metadata(doc: &Document) -> Result<(MetadataData, Vec<Note>), Error> {
+pub fn metadata(doc: &Document) -> Result<(MetadataData, Vec<Note>), ifpdf_model::Error> {
     let mut reader = read::Reader::new(doc);
     let (_, metadata) = doc::xmp(&mut reader, doc);
     let mut notes = notes::Notes::default();

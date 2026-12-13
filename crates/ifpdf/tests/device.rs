@@ -637,3 +637,147 @@ fn page_list_past_count() {
     assert_eq!((code, files.len()), (Some(0), 2), "{stderr}");
     assert!(files[0] == files[1], "the repeated page differs");
 }
+
+/// T2c of S1-184 (D2; measures `s1184` `tf_fill`, `s1184_dev`): a fill in a spot Separation whose
+/// type 4 tint function `{ dup dup }` leaves 2 results for 4 outputs, at `0.7 scn`, under
+/// `-dPDFSTOPONERROR`: `tiff32nc` (a CMYK target that lacks the spot), `png16m` (RGB), `txtwrite`
+/// and `pdfwrite` stop, code 1; `tiffsep` (the spot has its plate) draws, code 0. Catches a caller
+/// or a target mapping that sets no check, or one set on a plate device.
+#[test]
+fn tint_function_short_stops_by_device() {
+    let pdf = square(
+        "/ColorSpace << /CS0 [/Separation /Spot /DeviceCMYK 5 0 R] >>",
+        "/CS0 cs 0.7 scn 0 0 10 10 re f",
+        "",
+        "",
+        &[stream(
+            "/FunctionType 4 /Domain [0 1] /Range [0 1 0 1 0 1 0 1]",
+            "{ dup dup }",
+        )],
+    );
+    let d = dir("s1184_tf_fill");
+    let mut wrong = Vec::new();
+    for (device, out, code) in [
+        ("tiff32nc", "out.tif", 1),
+        ("png16m", "out.png", 1),
+        ("txtwrite", "out.txt", 1),
+        ("pdfwrite", "out.pdf", 1),
+        ("tiffsep", "out.tif", 0),
+    ] {
+        let arg = format!("-sDEVICE={device}");
+        let got = cli(&d, &pdf, &[&arg, "-dPDFSTOPONERROR"], out);
+        let ok = match &got {
+            Ok(_) => code == 0,
+            Err(err) => code == 1 && err.starts_with("Some(1)"),
+        };
+        if !ok {
+            wrong.push(format!("{device}: {:?}", got.map(|bytes| bytes.len())));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// T2c of S1-184, the mask row (D2 by the P1 ruling of 2026-12-13; measure `s1184_mb`
+/// `tf_maskb`): the spot fill of `tint_function_short_stops_by_device` inside a luminosity soft
+/// mask group over a black fill, the page filling yellow through the mask, under
+/// `-dPDFSTOPONERROR` on `tiff32nc`. The spot lies only in the group, so `unavailable` is empty;
+/// inside the group every colourant is painted through the tint function, the mask is dropped:
+/// code 0 and the raster of the same page whose mask group is a white fill alone (a mask that
+/// lets everything through), within 1. Catches the check missing on a CMYK composite target with
+/// an empty `unavailable` (the square stays masked out). T3 of S1-189 (D3; measures `s1189_dev`,
+/// `s1189_dev2`, `s1189_mbc`): the same on the plate device `tiffsep`, its composite `out.tif`
+/// uncompressed. Catches the plate class without a check.
+#[test]
+fn tint_function_short_in_mask_group_drops_mask() {
+    let page = |group: &str| {
+        square(
+            "/ExtGState << /GS1 << /SMask << /S /Luminosity /G 6 0 R >> >> >>",
+            "q /GS1 gs 0 0 1 0 k 0 0 10 10 re f Q",
+            "",
+            "",
+            &[
+                stream(
+                    "/FunctionType 4 /Domain [0 1] /Range [0 1 0 1 0 1 0 1]",
+                    "{ dup dup }",
+                ),
+                stream(
+                    "/Type /XObject /Subtype /Form /BBox [0 0 10 10] /Group << /S /Transparency \
+                     /CS /DeviceGray >> /Resources << /ColorSpace << /CS0 [/Separation /Spot \
+                     /DeviceCMYK 5 0 R] >> >>",
+                    group,
+                ),
+            ],
+        )
+    };
+    let d = dir("s1184_tf_maskb");
+    let mut wrong = Vec::new();
+    for (device, more) in [("tiff32nc", None), ("tiffsep", Some("-sCompression=none"))] {
+        let arg = format!("-sDEVICE={device}");
+        let mut args = vec![arg.as_str(), "-dPDFSTOPONERROR"];
+        args.extend(more);
+        let dropped = cli(
+            &d,
+            &page("0 g 0 0 10 10 re f /CS0 cs 0.7 scn 0 0 10 10 re f"),
+            &args,
+            "out.tif",
+        )
+        .unwrap_or_else(|err| panic!("{device}: the tint fill in the mask group: {err}"));
+        let open = cli(&d, &page("1 g 0 0 10 10 re f"), &args, "out.tif")
+            .unwrap_or_else(|err| panic!("{device}: the white mask group: {err}"));
+        let near = dropped.len() == open.len()
+            && dropped.iter().zip(&open).all(|(a, b)| a.abs_diff(*b) <= 1);
+        if !near {
+            wrong.push(device);
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "the mask is not dropped: the raster differs from the open mask on {wrong:?}"
+    );
+}
+
+/// T3 of S1-184 (D3; measure `s1184` `all_fill`, `twin:gs` on `tiff32nc`): a DeviceN `[/All
+/// /SpotB]` fills, then a Separation `SpotB` fills; `SpotB` is beyond the capacity the `All` name
+/// leaves. On `tiff32nc` the page draws, code 0, as its twin `[/SpotA /SpotB]` draws, within 1:
+/// the dropped `SpotB` is painted through its alternate. Catches the dropped colourant not put
+/// into `unavailable` (the `SpotB` square knocked out).
+#[test]
+fn all_named_devicen_drop_painted_through_alternate() {
+    let page = |names: &str| {
+        square(
+            &format!(
+                "/ColorSpace << /NV [/DeviceN [{names}] /DeviceCMYK 5 0 R] /SB [/Separation /SpotB \
+                 /DeviceCMYK << /FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [0 1 0 0] /N 1 >>] >>"
+            ),
+            "/NV cs 0.5 1 scn 0 0 5 10 re f /SB cs 1 scn 5 0 5 10 re f",
+            "",
+            "",
+            &[stream(
+                "/FunctionType 4 /Domain [0 1 0 1] /Range [0 1 0 1 0 1 0 1]",
+                "{ pop 0 0 0 }",
+            )],
+        )
+    };
+    let d = dir("s1184_all_fill");
+    let mut got = Vec::new();
+    for names in ["/All /SpotB", "/SpotA /SpotB"] {
+        for stop in [false, true] {
+            let mut args = vec!["-sDEVICE=tiff32nc"];
+            if stop {
+                args.push("-dPDFSTOPONERROR");
+            }
+            let tif = cli(&d, &page(names), &args, "out.tif")
+                .unwrap_or_else(|err| panic!("{names} (switch {stop}): {err}"));
+            got.push((names, stop, tif));
+        }
+    }
+    let (_, _, twin) = &got[got.len() - 1];
+    for (names, stop, tif) in &got {
+        let near =
+            tif.len() == twin.len() && tif.iter().zip(twin).all(|(a, b)| a.abs_diff(*b) <= 1);
+        assert!(
+            near,
+            "{names} (switch {stop}): the raster differs from the twin"
+        );
+    }
+}

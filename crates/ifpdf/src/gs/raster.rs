@@ -480,8 +480,20 @@ pub(super) fn page_box(
     Ok(chosen.kind)
 }
 
-/// Spot inks of the page by the interpreter census — the same as `separate` sees — and whether
-/// that census holds `annotation_synth`. `viewer` is the viewer-appearances switch of the run
+/// The census of [`spots`].
+struct Census {
+    /// The spot inks of the page.
+    spots: Vec<Vec<u8>>,
+    /// The colourants dropped beyond the capacity (`ifpdf_content::PageInks::dropped`; brief
+    /// S1-184, D3): no plate, painted through the alternate where the device lacks them.
+    dropped: Vec<Vec<u8>>,
+    /// The census holds `annotation_synth`.
+    synth: bool,
+}
+
+/// Spot inks of the page by the interpreter census — the same as `separate` sees —, the
+/// colourants it dropped and whether it holds `annotation_synth`. `viewer` is the
+/// viewer-appearances switch of the run
 /// (brief S1-109 P2, E4, E8): off with the black step, whose page content the border of a `Link`
 /// is not part of; the spot list is the same either way.
 fn spots(
@@ -492,7 +504,7 @@ fn spots(
     force: ifpdf_content::Force,
     label: &str,
     cancel: &ifpdf_host::Cancel,
-) -> Result<(Vec<Vec<u8>>, bool), CliError> {
+) -> Result<Census, CliError> {
     let at = |e: ifpdf_model::Error| {
         CliError::new(
             e.kind.code(),
@@ -524,13 +536,12 @@ fn spots(
     let synth = outcome
         .features
         .contains(&ifpdf_content::Feature::AnnotationSynth);
-    let spots = outcome
-        .inks
-        .spots
-        .iter()
-        .map(|n| n.as_bytes().to_vec())
-        .collect();
-    Ok((spots, synth))
+    let bytes = |names: &[ifpdf_model::Name]| names.iter().map(|n| n.as_bytes().to_vec()).collect();
+    Ok(Census {
+        spots: bytes(&outcome.inks.spots),
+        dropped: bytes(&outcome.inks.dropped),
+        synth,
+    })
 }
 
 /// The `inkcov`/`ink_cov` line by an 8-bit CMYK PAM composite (§1, §2 A; the format — measurement
@@ -609,7 +620,7 @@ fn check_names(
             if plates {
                 let force = super::keys::keys(&plan.switches).force;
                 let black = crate::pdfwrite::plan::black(&plan.switches, false)?.is_some();
-                let (spots, _) = spots(
+                let spots = spots(
                     doc,
                     number,
                     !source.keys.hide_annots,
@@ -617,7 +628,8 @@ fn check_names(
                     force,
                     &o.label,
                     cancel,
-                )?;
+                )?
+                .spots;
                 let names = GsNames::new(file, &spots);
                 for ink in PROCESS {
                     all.push(names.plate(number, PlateKind::Process, 0, ink.as_bytes(), "tif"));
@@ -863,7 +875,11 @@ fn pages(
         for &number in &o.pages {
             n += 1;
             report.progress.push(format!("Page {number}"));
-            let (census, synth) = spots(
+            let Census {
+                spots: census,
+                dropped,
+                synth,
+            } = spots(
                 doc,
                 number,
                 annotations,
@@ -893,10 +909,12 @@ fn pages(
                     format!("{}: page {number}: {}", o.label, missing.join("; ")),
                 ));
             }
+            // S1-184 D3 (measure `s1184` `all_fill`): a device without plates paints the
+            // colourants dropped beyond the capacity through their alternate, as gs does.
             let unavailable = if dev.plates() || dev.psd() {
                 Vec::new()
             } else {
-                census.clone()
+                census.iter().chain(&dropped).cloned().collect()
             };
             let label = format!("{}: page {number}", o.label);
             let options = Options {

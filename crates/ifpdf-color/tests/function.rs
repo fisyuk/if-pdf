@@ -1063,3 +1063,120 @@ fn zlib_stored(data: &[u8]) -> Vec<u8> {
     out.extend_from_slice(&((b << 16) | a).to_be_bytes());
     out
 }
+
+/// Whether page 1 of `bytes`, opened with the stop variant of the gs reading and run with the
+/// tint check of `target`, stops on the tint of its fill (brief S1-184, T2b): `Some(true)` a
+/// stop, `Some(false)` no note of the kind, `None` anything else.
+fn tint_stops(bytes: Vec<u8>, target: ifpdf_color::function::TintTarget) -> Option<bool> {
+    let doc = ifpdf_model::Document::open_gs_reading_stop(
+        ifpdf_model::Bytes::from(bytes),
+        &ifpdf_model::Limits::default(),
+        ifpdf_model::Repair::off(),
+    )
+    .expect("document");
+    let mut interpreter = ifpdf_content::Interpreter::new(&doc, ifpdf_content::Options::default())
+        .expect("interpreter")
+        .value;
+    interpreter.set_gs_reading(true);
+    interpreter.set_tint_check(ifpdf_color::function::tint_check(Limits::default(), target));
+    let page = doc.page(1).expect("page 1").expect("page");
+    let outcome = interpreter
+        .run(&page, &mut ifpdf_content::NoSink)
+        .expect("a run");
+    let notes: Vec<_> = outcome
+        .repairs
+        .iter()
+        .filter(|note| note.text.contains("leaves fewer results than outputs"))
+        .collect();
+    let refused = outcome.features.contains(&ifpdf_content::Feature::GsRepair);
+    match notes.as_slice() {
+        [] if !refused => Some(false),
+        [note] if refused && note.text.ends_with(ifpdf_model::GS_STOP) => Some(true),
+        _ => None,
+    }
+}
+
+/// T2b of S1-184 (D2; measures `s1184` `tf_*`, `s1184_dev` `tf2_*`): the tint check stops on a
+/// type 4 tint function that leaves fewer results than outputs at the components painted, by the
+/// value, not by `/Range`; on a list target only for a colourant of the list; never for the
+/// special name `All`, always for a name cut to it. Each row: the space (`/CS0`, function 10), the
+/// operands, the target, whether it stops. Catches the evaluation by `/Range` instead of the
+/// value, every colourant painted on a list target, the special-name rule by bytes without `cut`.
+#[test]
+fn tint_check_by_value_and_target() {
+    use ifpdf_color::function::TintTarget;
+    use ifpdf_model::Name;
+    let spot_b = || TintTarget::These([Name::new(b"SpotB".to_vec())].into_iter().collect());
+    let short = calc("{ dup dup }", CMYK);
+    let by_value = calc("{ dup 0.5 gt { } { dup dup dup } ifelse }", CMYK);
+    let two = stream(
+        &format!("/FunctionType 4 /Domain [0 1 0 1] /Range [{CMYK}]"),
+        b"{ dup }",
+    );
+    let rows: Vec<(&str, &str, &[u8], TintTarget, bool)> = vec![
+        (
+            "[/Separation /Spot /DeviceCMYK 10 0 R]",
+            "0.7",
+            &by_value,
+            TintTarget::Every,
+            true,
+        ),
+        (
+            "[/Separation /Spot /DeviceCMYK 10 0 R]",
+            "0.3",
+            &by_value,
+            TintTarget::Every,
+            false,
+        ),
+        (
+            "[/Separation /Cyan /DeviceCMYK 10 0 R]",
+            "0.7",
+            &short,
+            spot_b(),
+            false,
+        ),
+        (
+            "[/Separation /Cyan /DeviceCMYK 10 0 R]",
+            "0.7",
+            &short,
+            TintTarget::Every,
+            true,
+        ),
+        (
+            "[/DeviceN [/Cyan /SpotB] /DeviceCMYK 10 0 R]",
+            "0.7 0.3",
+            &two,
+            spot_b(),
+            true,
+        ),
+        (
+            "[/Separation /All /DeviceCMYK 10 0 R]",
+            "0.7",
+            &short,
+            TintTarget::Every,
+            false,
+        ),
+        (
+            "[/Separation /All#00X /DeviceCMYK 10 0 R]",
+            "0.7",
+            &short,
+            TintTarget::Every,
+            true,
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (space, operands, function, target, stops) in rows {
+        let content = format!("/CS0 cs {operands} scn 0 0 1 1 re f");
+        let objects = [(10, function.to_vec())].into_iter().collect();
+        let bytes = file(
+            content.as_bytes(),
+            &format!("<</ColorSpace <</CS0 {space}>>>>"),
+            &objects,
+        );
+        let got = tint_stops(bytes, target.clone());
+        if got != Some(stops) {
+            wrong.push(format!("{space} {operands} {target:?}: {got:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}

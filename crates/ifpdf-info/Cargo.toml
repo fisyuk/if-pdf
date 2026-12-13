@@ -18,6 +18,8 @@ include = [
 
 [dependencies]
 ifpdf-content = { workspace = true }
+# The cancel flag of `info_cancellable` (brief S1-191, D1).
+ifpdf-host = { workspace = true }
 ifpdf-model = { workspace = true }
 # XMP (brief S1-42, R3): parsing — `ifpdf-xmp` (brief S1-53, R6).
 ifpdf-xmp = { workspace = true }

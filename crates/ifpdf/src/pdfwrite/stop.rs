@@ -99,6 +99,11 @@ fn input(plan: &Plan, keys: &InputKeys, o: &Opened) -> Result<(), CliError> {
         interpreter.set_viewer_appearances(true);
         interpreter.set_link_border_only(border_only);
         interpreter.set_form_resources_gs(false);
+        // The tint check of `pdfwrite` (brief S1-184, D2; measure `s1184_dev`): every colourant.
+        interpreter.set_tint_check(ifpdf_color::function::tint_check(
+            ifpdf_color::Limits::default(),
+            ifpdf_color::function::TintTarget::Every,
+        ));
         Ok(interpreter)
     };
     let interpreter = make(true)?;

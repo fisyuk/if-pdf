@@ -31,3 +31,7 @@ serde = { version = "1", features = ["derive"] }
 hayro = "=0.9.0"
 gsref = { path = "../gsref" }
 serde_json = "1"
+
+# The CPU time and load of the cancel probe (`examples/cancel_stop.rs`, brief S1-188).
+[target.'cfg(unix)'.dev-dependencies]
+libc = "0.2.191"

@@ -55,6 +55,9 @@ pub struct ImageFacts {
 pub struct Facts {
     /// Family, components, context.
     pub spaces: BTreeSet<(&'static str, u32, Context)>,
+    /// The profile object of an `ICCBased` entry of `spaces`, its components and context (brief
+    /// S1-191, D3).
+    pub profiles: BTreeSet<(ObjId, u32, Context)>,
     /// Kind and name bytes of a painted ink.
     pub painted: BTreeSet<(InkKind, Vec<u8>)>,
     pub fonts: BTreeMap<FontKey, BTreeSet<Context>>,
@@ -144,9 +147,14 @@ impl<'d> Census<'d> {
         self.painted(space, hold, context);
     }
 
+    /// The entry of `spaces` and, for `ICCBased`, of `profiles`: the one place both are made, so
+    /// the two lists agree (brief S1-191, D3).
     fn family(&mut self, space: &ColorSpace, context: Context) {
         if let Some((family, components)) = family(space) {
             self.facts.spaces.insert((family, components, context));
+            if let Some(id) = profile(space) {
+                self.facts.profiles.insert((id, components, context));
+            }
         }
     }
 
@@ -412,6 +420,22 @@ pub fn family(space: &ColorSpace) -> Option<(&'static str, u32)> {
         | ColorSpace::Separation { .. }
         | ColorSpace::DeviceN { .. } => None,
         other => Some((other.family(), other.components() as u32)),
+    }
+}
+
+/// The profile object of an `ICCBased` space, Indexed and Pattern expanded to the base as by
+/// [`family`]; the alternates are not walked (brief S1-191, D3). A profile with no object number
+/// is skipped: a stream is always an indirect object (ISO 32000-2, 7.3.8.1).
+fn profile(space: &ColorSpace) -> Option<ObjId> {
+    match space {
+        ColorSpace::Indexed { base, .. } | ColorSpace::Pattern { base: Some(base) } => {
+            profile(base)
+        }
+        ColorSpace::IccBased {
+            profile: Src::Value(value),
+            ..
+        } => value.id(),
+        _ => None,
     }
 }
 

@@ -138,6 +138,12 @@ fn group(items: impl IntoIterator<Item = (&'static str, Feature)>) -> Vec<Missin
         if feature == Feature::Transfer {
             continue;
         }
+        // S1-184 D3: the colourant a DeviceN naming `All` pushes beyond the capacity is drawn as
+        // gs draws it (no plate on a plate target, through its alternate where the target lacks
+        // it); the feature stays for the flattening raster, `info` and the census CSV.
+        if feature == Feature::InkDrop {
+            continue;
+        }
         let Some((rank, task)) = label(task) else {
             continue;
         };

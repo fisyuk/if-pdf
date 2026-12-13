@@ -674,6 +674,20 @@ pub struct Color<'d> {
     /// The space is an `/Indexed` whose table is shorter than (hival + 1)·m bytes, set at `cs` or
     /// `CS` where gs reads the missing bytes as 0 (brief S1-148, D7): [`Color::short_table`].
     pub(crate) short_table: bool,
+    /// The colour was kept by a `cs` or `CS` skipped by the standard, its member above `/Size`
+    /// (brief S1-184, D5): [`SizeSkip`]. Only a space change of its side clears it.
+    pub(crate) size_skip: Option<SizeSkip>,
+}
+
+/// The mark of a colour kept by a `cs` or `CS` whose space has a member above `/Size`, skipped by
+/// the standard where gs reads the member and sets its space (brief S1-184, D5; measure `s1184`
+/// `sz_icc`, `sz_sep1`, `sz_icc2`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SizeSkip {
+    /// gs's operand count where the resource's space array gives it without another object:
+    /// `/Indexed` and `/Separation` 1, `/DeviceN` the length of a direct names array; `None`
+    /// (unknown) for every other family.
+    pub(crate) count: Option<usize>,
 }
 
 impl<'d> Color<'d> {
@@ -687,6 +701,7 @@ impl<'d> Color<'d> {
             set_by: None,
             gs_differs: false,
             short_table: false,
+            size_skip: None,
         }
     }
 

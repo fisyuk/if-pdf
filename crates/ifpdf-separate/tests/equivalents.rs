@@ -325,6 +325,54 @@ fn few_results_equivalent_draws_the_draft_composite() {
     );
 }
 
+/// S1-189 D4 (measure `s1189_psd`): the page of
+/// [`few_results_equivalent_draws_the_draft_composite`] written as PSD without 'draft'. gs
+/// `psdcmyk` writes that spot plate as the same page whose tint function is `{ pop 0 0 0 1 }`
+/// (`ps_fill` and `eq_rgbshort` have the bytes of `eq_0001`): the operation gives no error, and
+/// `p1.psd` equals that page's. Catches the refusal and the 'draft' white or another value in
+/// resource 1007.
+#[test]
+fn few_results_equivalent_writes_psd_black() {
+    let page = |function: &[u8]| {
+        let mut pdf = Pdf::new(
+            "0 0 200 200",
+            "0.2 0 0 0 k 0 0 200 200 re f /CS0 cs 0.7 scn 20 20 100 100 re f",
+        );
+        pdf.resources = "/ColorSpace << /CS0 [/Separation /Spot /DeviceCMYK 5 0 R] >>".to_string();
+        pdf.objects = vec![stream(
+            "/FunctionType 4 /Domain [0 1] /Range [0 1 0 1 0 1 0 1]",
+            function,
+        )];
+        pdf.bytes()
+    };
+    let engine = engine();
+    let options = sep::Options {
+        dpi: DPI,
+        format: sep::Format::Psd,
+        composite: false,
+        compression: sep::Compression::None,
+        ..Default::default()
+    };
+    let short = run(&engine, options.clone(), &page(b"{ dup dup }"));
+    assert_ne!(
+        short.outcome.status,
+        Status::Error,
+        "{:?}",
+        short.outcome.messages
+    );
+    let black = run(&engine, options, &page(b"{ pop 0 0 0 1 }"));
+    assert_ne!(
+        black.outcome.status,
+        Status::Error,
+        "{:?}",
+        black.outcome.messages
+    );
+    assert!(
+        output(&short, "p1.psd").bytes == output(&black, "p1.psd").bytes,
+        "the PSD differs from that of the function {{ pop 0 0 0 1 }}"
+    );
+}
+
 // ---------- comparison with gs ----------
 
 /// Pages of the step 0 measurements: name and PDF. Cells 4 × 4 pt, profiles — the set `gsref`.

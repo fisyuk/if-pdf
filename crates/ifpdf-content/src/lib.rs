@@ -442,6 +442,53 @@ pub struct Interpreter<'d> {
     pub(crate) target_media: Option<TargetMedia>,
     /// The cancel flag polled by the runs ([`Interpreter::set_cancel`]).
     pub(crate) cancel: ifpdf_host::Cancel,
+    /// The tint check of the target ([`Interpreter::set_tint_check`]); `None`: never asked.
+    pub(crate) tint_check: Option<TintCheck>,
+}
+
+/// The tint check of a target (brief S1-184, D2): whether a Separation or DeviceN space of the
+/// document, at these components, is painted through its tint function on the target and the
+/// function leaves fewer results than outputs. The content run asks it only under
+/// `-dPDFSTOPONERROR`, at a path paint and a text show that fills or strokes; a `true` is a kind gs
+/// stops on ([`crate::run::Run::stop_repair`]). Built by the colour crate for a target; any cache
+/// lives inside the closure. The document comes with each call, not captured: a function that
+/// borrows the document would keep it borrowed until the interpreter is dropped. Not `Clone`: one
+/// check serves the one document of its interpreter.
+#[doc(hidden)]
+pub struct TintCheck(std::sync::Arc<Fewer>);
+
+/// The function of a [`TintCheck`]: the document, the space, the components, and whether the
+/// paint lies inside a soft mask group.
+type Fewer = dyn Fn(&Document, &ColorSpace, &[f64], bool) -> bool + Send + Sync;
+
+impl TintCheck {
+    /// The check `fewer`.
+    pub fn new(
+        fewer: impl Fn(&Document, &ColorSpace, &[f64], bool) -> bool + Send + Sync + 'static,
+    ) -> Self {
+        TintCheck(std::sync::Arc::new(fewer))
+    }
+
+    /// Whether the tint function of `space` of `doc` at `components` leaves fewer results than
+    /// outputs where the target paints the space through it. `mask`: the paint lies inside a soft
+    /// mask group, where every colour is converted into the group's colour space (ISO 32000-2
+    /// §11.7.2), so the tint function paints every colourant whatever the target (the S1-184 P1
+    /// ruling of 2026-12-13, measure `s1184_mb` `tf_maskb`).
+    pub fn fewer(
+        &self,
+        doc: &Document,
+        space: &ColorSpace,
+        components: &[f64],
+        mask: bool,
+    ) -> bool {
+        (self.0)(doc, space, components, mask)
+    }
+}
+
+impl std::fmt::Debug for TintCheck {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("TintCheck(..)")
+    }
 }
 
 /// `Interpreter` is shared between threads: a compile-time check.
@@ -471,6 +518,7 @@ impl<'d> Interpreter<'d> {
                 force: Force::default(),
                 target_media: None,
                 cancel: ifpdf_host::Cancel::new(),
+                tint_check: None,
             },
             warnings,
         })
@@ -564,6 +612,15 @@ impl<'d> Interpreter<'d> {
     /// fields.
     pub fn set_force(&mut self, force: Force) {
         self.force = force;
+    }
+
+    /// The tint check of the target of every later run of this interpreter (brief S1-184, D2):
+    /// `census`, `inks` and `run` ask it, so they end the page content at the same place. Asked
+    /// only with the stop variant of the document ([`Document::gs_stop`]); without a check nothing
+    /// changes.
+    #[doc(hidden)]
+    pub fn set_tint_check(&mut self, check: TintCheck) {
+        self.tint_check = Some(check);
     }
 
     pub fn options(&self) -> &Options {

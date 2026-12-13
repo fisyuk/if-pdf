@@ -5,6 +5,11 @@
 //! channels plus 1 MiB, and the blocks of at least w × h bytes allocated during the call are the
 //! reference's plus one (the image). A whole composite, ink composite, alpha or sRGB, or a copy of
 //! the image, kept or dropped before the return, is one block more.
+//!
+//! T2 additions of brief S1-181 P2: `proof_rows_max_k` and `device_rows_max_k` into a consumer that
+//! drops its rows hold no image. Against the same kind of reference (for the device, `render_rows`
+//! with `device_max_k`'s options and `limits.memory` less `device_memory`) the large blocks are the
+//! reference's, and the live peak is at most the reference's plus the row buffers plus 1 MiB.
 #![allow(unsafe_code)]
 
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -12,8 +17,11 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use ifpdf_model::{Bytes, Document, Limits};
-use ifpdf_preview::{PreviewOptions, Samples, own_memory, proof_image_max_k};
-use ifpdf_render::{Bits, Options, Plates, geometry, render_rows};
+use ifpdf_preview::{
+    ImageRows, PreviewOptions, Samples, device_memory, device_rows_max_k, own_memory,
+    proof_image_max_k, proof_rows_max_k,
+};
+use ifpdf_render::{Bits, Error, Options, Plates, Process, Profiles, geometry, render_rows};
 
 struct Counting;
 
@@ -198,4 +206,136 @@ fn rgba_holds_the_image_only() {
 #[test]
 fn gray_holds_the_image_only() {
     check(Samples::Gray);
+}
+
+/// A consumer that drops its rows.
+struct Dropped;
+
+impl ImageRows for Dropped {
+    fn begin(&mut self, _k: u8, _w: u32, _h: u32, _samples: Samples) -> Result<(), Error> {
+        Ok(())
+    }
+
+    fn row(&mut self, _row: &[u8]) -> Result<(), Error> {
+        Ok(())
+    }
+}
+
+/// The options of a rows test at k = 1: one thread, the library's memory; with `Rgb` the sRGB
+/// output profile.
+fn rows_options(process: Process) -> PreviewOptions {
+    let mut render = Options::new(72);
+    render.limits.memory = ifpdf_host::LIBRARY_MEMORY;
+    render.threads = 1;
+    if process == Process::Rgb {
+        let profile = |bytes: &[u8]| std::sync::Arc::<[u8]>::from(bytes);
+        let srgb = include_bytes!("../../ifpdf-color/profiles/sRGB.icc");
+        render.profiles = Profiles::new(
+            profile(include_bytes!("../../ifpdf-color/profiles/sGrey-v4.icc")),
+            profile(srgb),
+            profile(include_bytes!(
+                "../../ifpdf-color/profiles/ISOcoated_v2_bas.ICC"
+            )),
+            profile(srgb),
+        );
+    }
+    render.process = process;
+    PreviewOptions {
+        render,
+        antialias: false,
+        transparent: false,
+    }
+}
+
+/// The live peak and large blocks of `render_rows` with `options` into a dropping sink: one pass.
+fn reference(options: &Options, large: usize) -> (usize, usize) {
+    let doc = open();
+    let page = doc.page(1).unwrap().unwrap();
+    let (passes, peak, blocks) = measured(large, || {
+        let mut passes = 0u32;
+        let mut sink = |_y0: u32, _rows: Plates| {
+            passes += 1;
+            Ok(())
+        };
+        render_rows(&doc, &page, options, &mut sink).unwrap();
+        passes
+    });
+    assert_eq!(passes, 1, "the reference takes one pass");
+    (peak, blocks)
+}
+
+/// The grid of the page at `o`.
+fn grid(o: &PreviewOptions) -> (usize, usize) {
+    let doc = open();
+    let page = doc.page(1).unwrap().unwrap();
+    let size = geometry(&page, &o.render).unwrap().value;
+    (size.width as usize, size.height as usize)
+}
+
+/// Asserts the rows path's peak and blocks against the reference's, with `buffers` the row
+/// buffers it may hold.
+fn rows_hold_no_image(
+    name: &str,
+    measured: (usize, usize),
+    reference: (usize, usize),
+    buffers: usize,
+) {
+    let (peak, blocks) = measured;
+    let bound = reference.0 + buffers + (1 << 20);
+    assert!(
+        peak <= bound,
+        "{name}: the live peak {peak} is above {bound} (the reference {})",
+        reference.0
+    );
+    assert_eq!(
+        blocks, reference.1,
+        "{name}: large blocks against the reference's"
+    );
+}
+
+#[test]
+fn proof_rows_hold_no_image() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let o = rows_options(Process::Cmyk);
+    let (w, h) = grid(&o);
+    let large = w * h;
+    let mut options = o.render.clone();
+    options.bits = Bits::Eight;
+    options.smooth_mask = false;
+    options.limits.memory -= own_memory(w as u32, h as u32, false);
+    let reference = reference(&options, large);
+    let doc = open();
+    let page = doc.page(1).unwrap().unwrap();
+    let (rows, peak, blocks) = measured(large, || {
+        proof_rows_max_k(&doc, &page, &o, 1, Samples::Rgb, &mut Dropped).unwrap()
+    });
+    assert_eq!(rows.k, 1);
+    // P1's bound 2 for RGB without alpha: a row of C, M, Y, K (4·w) and the composer's rows
+    // (9 + P)·w with P = 4 plates.
+    rows_hold_no_image("proof", (peak, blocks), reference, (4 + 9 + 4) * w);
+}
+
+#[test]
+fn device_rows_hold_no_image() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let o = rows_options(Process::Rgb);
+    let (w, h) = grid(&o);
+    let large = w * h;
+    let channels = Samples::Rgb.channels();
+    let mut options = o.render.clone();
+    options.bits = Bits::Eight;
+    options.smooth_mask = false;
+    options.alpha = o.transparent;
+    options.limits.memory -= device_memory(w as u32, h as u32, channels);
+    let reference = reference(&options, large);
+    let doc = open();
+    let page = doc.page(1).unwrap().unwrap();
+    let (rows, peak, blocks) = measured(large, || {
+        device_rows_max_k(&doc, &page, &o, 1, &mut Dropped).unwrap()
+    });
+    assert_eq!(rows.k, 1);
+    // The averager's line buffer (k·w·channels at k = 1), its row sums 4·w·channels and the
+    // output row w·channels.
+    let buffers = w * channels + 4 * w * channels + w * channels;
+    rows_hold_no_image("device", (peak, blocks), reference, buffers);
 }

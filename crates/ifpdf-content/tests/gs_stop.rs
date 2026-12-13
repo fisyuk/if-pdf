@@ -685,7 +685,11 @@ fn unpaired_dictionary_stop_class() {
 /// its stop variant if `stop`: `stop` (refused with the stop tail), `refused` (refused without
 /// it), `drawn` (a drawn note, the page not refused), `none` (no such note) or `mixed`.
 fn class(pdf: &[u8], stop: bool, text: &str) -> &'static str {
-    let outcome = outcome(pdf, stop);
+    class_on(&outcome(pdf, stop), text)
+}
+
+/// [`class`] on an outcome.
+fn class_on(outcome: &Outcome, text: &str) -> &'static str {
     let refused = outcome.features.contains(&Feature::GsRepair);
     let note = outcome
         .repairs
@@ -890,6 +894,162 @@ fn lab_broken_range_does_not_parse() {
         let twin = fills(&page(&lab("")), false, true).1;
         if twin.len() != 1 {
             wrong.push(format!("{name} without /Range: {twin:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// T1 of S1-184 (D1; measures `s1184` `sh_foo`, `sh_fooname`, `sh_ixfoo`, `sh_mask`, `s1184_mb`
+/// `sh_maskb`): a shading of an unknown family at the top of its space or as the base of an
+/// `/Indexed` is drawn (nothing painted) and stops under the switch; inside a soft mask group the
+/// mask is dropped. An unknown family as a Separation alternate keeps its refusal, and so does a
+/// name the `/ColorSpace` resources hold (S1-184 P1 diff review, item 1: reviewer probe `rs_res`,
+/// gs paints it). Each row: the space, its `/ColorSpace` resources, the class without and with the
+/// switch on the page, then in a soft mask group. Catches the arm missing (the refusal stays) and
+/// a match too wide (the unmeasured alternate or the held name drawn).
+#[test]
+fn unknown_family_shading_stops_where_gs_stops() {
+    const TEXT: &str = "sh: unknown colour space";
+    let shading = |space: &str, spaces: &str| {
+        format!(
+            "/Shading << /Sh << /ShadingType 2 /Coords [0 0 100 0] /ColorSpace {space} \
+             /Function << /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [1] /N 1 >> >> >> {spaces}"
+        )
+    };
+    let rows = [
+        ("[/Foo]", "", ("drawn", "stop"), ("drawn", "drawn")),
+        ("/Foo", "", ("drawn", "stop"), ("drawn", "drawn")),
+        (
+            "[/Indexed [/Foo] 1 <0000>]",
+            "",
+            ("drawn", "stop"),
+            ("drawn", "drawn"),
+        ),
+        (
+            "[/Separation /S [/Foo] << /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [1] /N 1 >>]",
+            "",
+            ("refused", "refused"),
+            ("refused", "refused"),
+        ),
+        (
+            "/CS0",
+            "/ColorSpace << /CS0 /DeviceGray >>",
+            ("refused", "refused"),
+            ("refused", "refused"),
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (space, spaces, page, mask) in rows {
+        let resources = shading(space, spaces);
+        let on_page = place("page", b"/Sh sh", b"", b"", resources.as_bytes());
+        let own = format!("<< {resources} >>");
+        let in_mask = place("mask", b"/Sh sh", own.as_bytes(), b"", b"");
+        let got = |pdf: &[u8]| (class(pdf, false, TEXT), class(pdf, true, TEXT));
+        if got(&on_page) != page || got(&in_mask) != mask {
+            wrong.push(format!("{space}: {:?} {:?}", got(&on_page), got(&in_mask)));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A paint colour as a recorder sees it: the space family, the components and the object number
+/// of the pattern.
+type Seen = (&'static str, Vec<f64>, Option<u32>);
+
+/// The outcome of page 1 of a document opened with the gs reading and the repair kinds `repair`
+/// (under its stop variant if `stop`), and the fill colour (the stroke colour if `stroke`) of each
+/// paint.
+fn colours(pdf: &[u8], stop: bool, repair: Repair, stroke: bool) -> (Outcome, Vec<Seen>) {
+    let bytes = Bytes::from(pdf.to_vec());
+    let doc = if stop {
+        Document::open_gs_reading_stop(bytes, &Limits::default(), repair)
+    } else {
+        Document::open_gs_reading(bytes, &Limits::default(), repair)
+    }
+    .expect("the file opens");
+    let mut interpreter = Interpreter::new(&doc, Options::default())
+        .expect("interpreter")
+        .value;
+    interpreter.set_gs_reading(true);
+    let page = doc.page(1).expect("page 1").expect("page");
+    let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let mut recorder = Recorder::default();
+    let into = seen.clone();
+    recorder.check = Some(Box::new(move |paint| {
+        let color = if stroke {
+            &paint.state.stroke
+        } else {
+            &paint.state.fill
+        };
+        let pattern = color
+            .pattern
+            .as_ref()
+            .and_then(|pattern| pattern.id)
+            .map(|id| id.num);
+        into.borrow_mut()
+            .push((color.space.family(), color.components.to_vec(), pattern));
+    }));
+    let outcome = interpreter.run(&page, &mut recorder).expect("a run");
+    drop(recorder);
+    let got = seen.borrow().clone();
+    (outcome, got)
+}
+
+/// T1 of S1-189 (D1; measure `s1189` `pt_*`): `scn` of a shading pattern whose shading has a
+/// colour space of an unknown family is skipped with a drawn note, never a stop; an unknown family
+/// as a Separation alternate keeps its refusal. Each row: the shading space, the class without
+/// and with the switch. Then the relation (`pt_keep`): a valid shading pattern `/Pg` set before
+/// the broken one is the colour of the fill, as with `/Pg` alone. Catches the kind not passed (the
+/// refusal stays), the stop variant, every pattern refusal drawn (the alternate row) and the broken
+/// pattern set as the colour (the relation).
+#[test]
+fn unknown_family_shading_pattern_is_skipped() {
+    const TEXT: &str = "unknown colour space";
+    let pattern = |space: &str| {
+        format!(
+            "/Pattern << /Pg 7 0 R /P << /PatternType 2 /Shading << /ShadingType 2 /Coords \
+             [0 0 100 0] /ColorSpace {space} /Function << /FunctionType 2 /Domain [0 1] /C0 [0] \
+             /C1 [1] /N 1 >> >> >> >>"
+        )
+    };
+    let valid = format!(
+        "<< /PatternType 2 /Shading << /ShadingType 2 /Coords [0 0 100 0] /ColorSpace \
+         /DeviceCMYK /Function {} >> >>",
+        String::from_utf8_lossy(F1)
+    );
+    let rows = [
+        ("[/Foo]", ("drawn", "drawn")),
+        (
+            "[/Separation /S [/Foo] << /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [1] /N 1 >>]",
+            ("refused", "refused"),
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (space, want) in rows {
+        let resources = format!("<< {} >>", pattern(space));
+        let pdf = Page::new(b"/Pattern cs /P scn 0 0 100 100 re f", resources.as_bytes())
+            .obj(7, valid.as_bytes())
+            .bytes();
+        let got = (class(&pdf, false, TEXT), class(&pdf, true, TEXT));
+        if got != want {
+            wrong.push(format!("{space}: {got:?}"));
+        }
+    }
+    let resources = format!("<< {} >>", pattern("[/Foo]"));
+    let page = |content: &[u8]| {
+        Page::new(content, resources.as_bytes())
+            .obj(7, valid.as_bytes())
+            .bytes()
+    };
+    let both = page(b"/Pattern cs /Pg scn /P scn 0 0 100 100 re f");
+    let alone = page(b"/Pattern cs /Pg scn 0 0 100 100 re f");
+    for stop in [false, true] {
+        let (_, got) = colours(&both, stop, Repair::off(), false);
+        let (_, want) = colours(&alone, stop, Repair::off(), false);
+        if got != want || want != [("Pattern", Vec::new(), Some(7))] {
+            wrong.push(format!(
+                "/Pg then /P (switch {stop}): {got:?}, /Pg: {want:?}"
+            ));
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
@@ -1380,6 +1540,406 @@ fn alternates_and_nested_readings() {
     });
     if !skipped {
         wrong.push("image sz_ixbase: not skipped by the standard".to_string());
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// T5 of S1-184 (D5; measure `s1184` `sz_icc`, `sz_sep1`, `sz_icc2`): after a `cs` skipped by the
+/// standard (its member above `/Size`), an `sc` or `scn` with too few operands for the kept
+/// DeviceCMYK is skipped by the standard and never stops, unless gs's count is known (a
+/// Separation: 1) and the operands are too few for it too; a space change clears the mark, `scn`
+/// does not, `Q` restores the colour without it. Each row: the content after `0 1 1 0 k`, the
+/// space with object 7, whether it stops under the switch. Catches the mark not set, cleared by a
+/// colour operator, not cleared by a space change, or the known count ignored.
+#[test]
+fn operands_after_a_cs_skipped_by_the_standard() {
+    const KEPT: &str = "too few operands for the space kept after the cs skipped by the standard";
+    const FEW: &str = "too few operands for";
+    let icc = (b"[/ICCBased 7 0 R]".as_slice(), stream(b"/N 3", b""));
+    let sep = (
+        [b"[/Separation /S 7 0 R ".as_slice(), F1, b"]"].concat(),
+        b"/DeviceCMYK".to_vec(),
+    );
+    // The name, the content, the space, object 7, whether it stops.
+    type Row<'a> = (&'a str, &'a [u8], &'a [u8], &'a [u8], bool);
+    let rows: Vec<Row> = vec![
+        ("icc 0 1 0 sc", b"/CS0 cs 0 1 0 sc", icc.0, &icc.1, false),
+        ("icc 0 1 sc", b"/CS0 cs 0 1 sc", icc.0, &icc.1, false),
+        ("sep 1 scn", b"/CS0 cs 1 scn", &sep.0, &sep.1, false),
+        ("sep scn", b"/CS0 cs scn", &sep.0, &sep.1, true),
+        (
+            "sep 1 scn 0.5 scn",
+            b"/CS0 cs 1 scn 0.5 scn",
+            &sep.0,
+            &sep.1,
+            false,
+        ),
+        (
+            "icc, /DeviceCMYK cs, 0 1 sc",
+            b"/CS0 cs /DeviceCMYK cs 0 1 sc",
+            icc.0,
+            &icc.1,
+            true,
+        ),
+        (
+            "icc in q, Q, 0 1 sc",
+            b"q /CS0 cs Q 0 1 sc",
+            icc.0,
+            &icc.1,
+            true,
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (name, ops, space, member, stops) in rows {
+        let content = [b"0 1 1 0 k ".as_slice(), ops, b" 10 10 50 50 re f"].concat();
+        let resources = [b"<< /ColorSpace << /CS0 ".as_slice(), space, b" >> >>"].concat();
+        let pdf = below_size(
+            Page::new(&content, &resources)
+                .objs(&[(7, member.to_vec())])
+                .bytes(),
+        );
+        for stop in [false, true] {
+            let outcome = fills_with(&pdf, stop, true, Repair::gs()).0;
+            let refused = outcome.features.contains(&Feature::GsRepair);
+            let kept = has(&outcome, "pdf.by_standard", KEPT);
+            let few = outcome
+                .repairs
+                .iter()
+                .find(|note| note.code == "pdf.gs_repair" && note.text.contains(FEW));
+            let ok = if stops {
+                !kept
+                    && few
+                        .is_some_and(|note| note.text.ends_with(GS_STOP) == stop && refused == stop)
+            } else {
+                kept && few.is_none() && !refused
+            };
+            if !ok {
+                wrong.push(format!("{name} (switch {stop}): {:?}", outcome.repairs));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// T4 of S1-184 (D4; measure `s1184_ab`): the operand of `cs` is a family without parameters or a
+/// `/ColorSpace` resource name (ISO 32000-2, 8.6.8, Table 73); the abbreviations `/RGB`, `/G`,
+/// `/CMYK` are for inline images only (8.9.7, Table 92). A resource named `/RGB` or `/CMYK` is the
+/// space it holds, with and without the switch, with no note, where gs reads the device space of
+/// the abbreviation. Each row: the resources, the content, the fill space and colour.
+#[test]
+fn cs_resource_named_as_an_abbreviation_is_the_resource() {
+    type Row = (&'static [u8], &'static [u8], &'static str, Vec<f64>);
+    let rows: [Row; 2] = [
+        (
+            b"<< /ColorSpace << /RGB /DeviceCMYK >> >>",
+            b"/RGB cs 0 1 0 0 sc 10 10 50 50 re f",
+            "DeviceCMYK",
+            vec![0.0, 1.0, 0.0, 0.0],
+        ),
+        (
+            b"<< /ColorSpace << /CMYK /DeviceRGB >> >>",
+            b"/CMYK cs 1 0 0 sc 10 10 50 50 re f",
+            "DeviceRGB",
+            vec![1.0, 0.0, 0.0],
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (resources, content, family, components) in rows {
+        let pdf = Page::new(content, resources).bytes();
+        for stop in [false, true] {
+            let bytes = Bytes::from(pdf.clone());
+            let doc = if stop {
+                Document::open_gs_reading_stop(bytes, &Limits::default(), Repair::off())
+            } else {
+                Document::open_gs_reading(bytes, &Limits::default(), Repair::off())
+            }
+            .expect("the file opens");
+            let mut interpreter = Interpreter::new(&doc, Options::default())
+                .expect("interpreter")
+                .value;
+            interpreter.set_gs_reading(true);
+            let page = doc.page(1).expect("page 1").expect("page");
+            let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+            let mut recorder = Recorder::default();
+            let into = seen.clone();
+            recorder.check = Some(Box::new(move |paint| {
+                let fill = &paint.state.fill;
+                into.borrow_mut()
+                    .push((fill.space.family(), fill.components.to_vec()));
+            }));
+            let outcome = interpreter.run(&page, &mut recorder).expect("a run");
+            drop(recorder);
+            let got = seen.borrow().clone();
+            let quiet = outcome.warnings.is_empty() && outcome.repairs.is_empty();
+            if got != [(family, components.clone())] || !quiet {
+                wrong.push(format!(
+                    "{} (switch {stop}): {got:?} {:?} {:?}",
+                    String::from_utf8_lossy(content),
+                    outcome.warnings,
+                    outcome.repairs
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// T2 of S1-189 (D2; measures `s1189` `ab_*`, `s1189_ab`): a `cs` or `CS` operand `/G`, `/RGB`,
+/// `/CMYK` that no `/ColorSpace` resource holds (absent, null or a reference to an undefined
+/// object) is read as the device space with one drawn note, never a stop; `/I` is read as any
+/// undefined name; a null page or form `/Resources` keeps the miss under the switch, and a
+/// reference above `/Size` keeps the S1-133 D1 note. Catches no reading or a stop (a), a wrong
+/// mapping or a dictionary that hides it (b), the stroke side not read (c), `/I` read (d), the
+/// reading only for a plain miss or a direct null (e), the null `/Resources` exception lost or
+/// taken without the switch (f), the reading taken over the S1-133 D1 path (g).
+#[test]
+fn abbreviation_without_a_resource_reads_the_device_space() {
+    const TEXT: &str = "is an inline image abbreviation";
+    type Row = (&'static [u8], &'static [u8], bool, Seen);
+    let rgb = || ("DeviceRGB", vec![1.0, 0.0, 0.0], None);
+    let rows: [Row; 5] = [
+        (b"<< >>", b"/RGB cs 1 0 0 sc 10 10 50 50 re f", false, rgb()),
+        (
+            b"<< /ColorSpace << /CS0 /DeviceGray >> >>",
+            b"/G cs 0.5 sc 10 10 50 50 re f",
+            false,
+            ("DeviceGray", vec![0.5], None),
+        ),
+        (
+            b"<< >>",
+            b"/CMYK CS 0 1 0 0 SC 10 10 50 50 re S",
+            true,
+            ("DeviceCMYK", vec![0.0, 1.0, 0.0, 0.0], None),
+        ),
+        (
+            b"<< /ColorSpace << /RGB null >> >>",
+            b"/RGB cs 1 0 0 sc 10 10 50 50 re f",
+            false,
+            rgb(),
+        ),
+        (
+            b"<< /ColorSpace << /RGB 99 0 R >> >>",
+            b"/RGB cs 1 0 0 sc 10 10 50 50 re f",
+            false,
+            rgb(),
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (resources, content, stroke, want) in rows {
+        let pdf = Page::new(content, resources).bytes();
+        for stop in [false, true] {
+            let (outcome, got) = colours(&pdf, stop, Repair::off(), stroke);
+            let notes = outcome
+                .repairs
+                .iter()
+                .filter(|note| note.code == "pdf.gs_repair")
+                .count();
+            if got != [want.clone()] || notes != 1 || class_on(&outcome, TEXT) != "drawn" {
+                wrong.push(format!(
+                    "{} {} (switch {stop}): {got:?} {:?}",
+                    String::from_utf8_lossy(resources),
+                    String::from_utf8_lossy(content),
+                    outcome.repairs
+                ));
+            }
+        }
+    }
+    // (d), (f): the classes and fills of `/I`, and under the switch of `/RGB` on a page whose
+    // `/Resources` is null, are those of `/Foo`.
+    let named = |resources: &[u8], name: &str, stop: bool| {
+        let content = format!("/{name} cs 0 sc 10 10 50 50 re f");
+        let pdf = Page::new(content.as_bytes(), resources).bytes();
+        let (outcome, got) = colours(&pdf, stop, Repair::off(), false);
+        let text = format!("/ColorSpace /{name} not found");
+        (class_on(&outcome, &text), got)
+    };
+    for stop in [false, true] {
+        let (i, foo) = (named(b"<< >>", "I", stop), named(b"<< >>", "Foo", stop));
+        if i != foo {
+            wrong.push(format!("/I (switch {stop}): {i:?}, /Foo: {foo:?}"));
+        }
+    }
+    let (rgb_null, foo_null) = (named(b"null", "RGB", true), named(b"null", "Foo", true));
+    if rgb_null.0 != foo_null.0 {
+        wrong.push(format!(
+            "/Resources null: /RGB {rgb_null:?}, /Foo {foo_null:?}"
+        ));
+    }
+    // (f) in a form whose own `/Resources` is null, under the switch.
+    let in_form = |name: &str| {
+        let content = format!("/{name} cs 0 sc 10 10 50 50 re f");
+        let pdf = place("form", content.as_bytes(), b"null", HOLDS, b"");
+        let outcome = colours(&pdf, true, Repair::off(), false).0;
+        class_on(&outcome, &format!("/ColorSpace /{name} not found"))
+    };
+    let (rgb_form, foo_form) = (in_form("RGB"), in_form("Foo"));
+    if rgb_form != foo_form {
+        wrong.push(format!(
+            "form /Resources null: /RGB {rgb_form}, /Foo {foo_form}"
+        ));
+    }
+    let pdf = Page::new(b"/RGB cs 1 0 0 sc 10 10 50 50 re f", b"null").bytes();
+    let got = colours(&pdf, false, Repair::off(), false).1;
+    if got != [rgb()] {
+        wrong.push(format!("/Resources null without the switch: {got:?}"));
+    }
+    // (g): an entry above `/Size` keeps the S1-133 D1 note, the fill in the initial colour.
+    let pdf = below_size(
+        Page::new(
+            b"/RGB cs 10 10 50 50 re f",
+            b"<< /ColorSpace << /RGB 7 0 R >> >>",
+        )
+        .obj(7, b"/DeviceCMYK")
+        .bytes(),
+    );
+    for stop in [false, true] {
+        let (outcome, got) = colours(&pdf, stop, Repair::gs(), false);
+        let above = has(&outcome, "pdf.by_standard", "object 7 is above /Size");
+        let refused = outcome.features.contains(&Feature::GsRepair);
+        if !above || refused || got != [("DeviceGray", vec![0.0], None)] {
+            wrong.push(format!(
+                "above /Size (switch {stop}): {got:?} {:?}",
+                outcome.repairs
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The `run` and `inks` outcomes of page 1 of one interpreter with the gs reading (under its stop
+/// variant if `stop`) and a stub tint check that holds for a Separation `Spot` only; the number of
+/// calls of the check (brief S1-184, T2a).
+fn tint_runs(pdf: &[u8], stop: bool) -> (Outcome, Outcome, usize) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let bytes = Bytes::from(pdf.to_vec());
+    let doc = if stop {
+        Document::open_gs_reading_stop(bytes, &Limits::default(), Repair::off())
+    } else {
+        Document::open_gs_reading(bytes, &Limits::default(), Repair::off())
+    }
+    .expect("the file opens");
+    let mut interpreter = Interpreter::new(&doc, Options::default())
+        .expect("interpreter")
+        .value;
+    interpreter.set_gs_reading(true);
+    let calls = std::sync::Arc::new(AtomicUsize::new(0));
+    let counted = calls.clone();
+    interpreter.set_tint_check(ifpdf_content::TintCheck::new(move |_, space, _, _| {
+        counted.fetch_add(1, Ordering::SeqCst);
+        matches!(space, ColorSpace::Separation { name, .. } if name.as_bytes() == b"Spot")
+    }));
+    let page = doc.page(1).expect("page 1").expect("page");
+    let run = interpreter
+        .run(&page, &mut Recorder::default())
+        .expect("a run");
+    let inks = interpreter.inks(&page).expect("inks");
+    (run, inks, calls.load(Ordering::SeqCst))
+}
+
+/// T2a of S1-184 (D2; measures `s1184` `tf_*`, `s1184_dev` `tf2_imask`, `s1184_mb` `tf_maskb`):
+/// with a stub check that holds for the Separation `Spot`, under the switch a fill, a stroke and a
+/// show inside a text object stop (the show ends the page content in `run` and in `inks` alike:
+/// the Separation `Other` after it is not read); `scn` without a paint, `sh`, an image and an
+/// inline stencil mask in the space ask nothing; in a soft mask group the mask is dropped. Without
+/// the switch the check is never called. Catches asking at `scn`, at images or stencil masks,
+/// outside the switch, or a run that does not consult the check.
+#[test]
+fn tint_check_asked_at_paints_under_the_switch() {
+    const TINT: &str = "leaves fewer results than outputs";
+    let spot = [b"[/Separation /Spot /DeviceCMYK ".as_slice(), F1, b"]"].concat();
+    let other = [b"[/Separation /Other /DeviceCMYK ".as_slice(), F1, b"]"].concat();
+    let spaces = [
+        b"/ColorSpace << /CS0 ".as_slice(),
+        &spot,
+        b" /CS1 ",
+        &other,
+        b" >>",
+    ]
+    .concat();
+    let shading = [
+        b" /Shading << /Sh << /ShadingType 2 /Coords [0 0 100 0] /ColorSpace ".as_slice(),
+        &spot,
+        b" /Function << /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [1] /N 1 >> >> >>",
+    ]
+    .concat();
+    let image = stream(
+        &[
+            b"/Type /XObject /Subtype /Image /Width 1 /Height 1 /BitsPerComponent 8 /ColorSpace "
+                .as_slice(),
+            &spot,
+        ]
+        .concat(),
+        b"\x80",
+    );
+    let page = |content: &[u8]| {
+        let resources = [
+            b"<< ".as_slice(),
+            &spaces,
+            &shading,
+            b" /Font << /H 7 0 R >> /XObject << /Im 5 0 R >> >>",
+        ]
+        .concat();
+        Page::new(content, &resources)
+            .obj(7, HELV)
+            .obj(5, &image)
+            .bytes()
+    };
+    let after = b" /CS1 cs 1 scn 50 50 10 10 re f".as_slice();
+    // The content, the class of the note under the switch, whether `run` and `inks` cut.
+    let rows: [(&[u8], &str, bool); 8] = [
+        (b"/CS0 cs 0.7 scn 10 10 50 50 re f", "stop", false),
+        (b"/CS0 CS 0.7 SCN 10 10 50 50 re S", "stop", false),
+        (
+            b"/CS0 cs 0.7 scn BT /H 20 Tf 10 10 Td (H) Tj ET",
+            "drawn",
+            true,
+        ),
+        (b"/CS0 cs 0.7 scn", "none", false),
+        (b"/Sh sh", "none", false),
+        (
+            b"/CS0 cs 0.7 scn q 50 0 0 50 0 0 cm /Im Do Q",
+            "none",
+            false,
+        ),
+        (
+            b"/CS0 cs 0.7 scn q 50 0 0 50 0 0 cm BI /W 1 /H 1 /IM true /BPC 1 ID \x00 EI Q",
+            "none",
+            false,
+        ),
+        (b"/CS1 cs 1 scn 10 10 50 50 re f", "none", false),
+    ];
+    let mut wrong = Vec::new();
+    for (content, with, cuts) in rows {
+        let name = String::from_utf8_lossy(content).into_owned();
+        let pdf = page(&[content, after].concat());
+        let (run, inks, _) = tint_runs(&pdf, true);
+        let got = class_on(&run, TINT);
+        let other = |outcome: &Outcome| {
+            outcome
+                .inks
+                .spots
+                .iter()
+                .any(|ink| ink.as_bytes() == b"Other")
+        };
+        let cut = run.cut.is_some() && inks.cut.is_some() && !other(&run) && !other(&inks);
+        let read = run.cut.is_none() && inks.cut.is_none() && other(&run) && other(&inks);
+        if got != with || (cuts && !cut) || (!cuts && got != "stop" && !read) {
+            wrong.push(format!("{name}: {got} cut {:?} {:?}", run.cut, inks.cut));
+        }
+        let (run, _, calls) = tint_runs(&pdf, false);
+        if calls != 0 || class_on(&run, TINT) != "none" {
+            wrong.push(format!("{name} without the switch: {calls} calls"));
+        }
+    }
+    let own = [b"<< ".as_slice(), &spaces, b" >>"].concat();
+    let pdf = place("mask", b"/CS0 cs 0.7 scn 0 0 100 100 re f", &own, b"", b"");
+    let (run, _, _) = tint_runs(&pdf, true);
+    let dropped = run
+        .repairs
+        .iter()
+        .any(|note| note.text.contains(TINT) && note.text.ends_with(MASK_DROPPED));
+    if class_on(&run, TINT) != "drawn" || !dropped {
+        wrong.push(format!("mask: {:?}", run.repairs));
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }

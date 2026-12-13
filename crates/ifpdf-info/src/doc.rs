@@ -1,6 +1,7 @@
 //! Document info (brief S1-9, R9): file, `/Info`, XMP, output intents, layers.
 use std::collections::BTreeMap;
 
+use ifpdf_host::Cancel;
 use ifpdf_model::filter::Work;
 use ifpdf_model::{Document, Error, ErrorKind, ObjId, Object, OutputIntent, Value, Version};
 use sha2::{Digest, Sha256};
@@ -199,12 +200,21 @@ pub fn xmp(reader: &mut Reader<'_>, doc: &Document) -> (bool, MetadataData) {
 /// Output intents in array order (R4): the former fields, `/RegistryName`, `/Info`,
 /// `/DestOutputProfileRef`, the profile. The profile of one object is parsed once per call (the
 /// result — in `profiles`, the bytes — only while parsing); distinct ones — at most [`PROFILES`],
-/// beyond that — `null` and one note `info.limit` after the loop.
-pub fn intents(reader: &mut Reader<'_>, intents: &[OutputIntent]) -> Vec<IntentData> {
+/// beyond that — `null` and one note `info.limit` after the loop. `cancel` is polled before each
+/// intent, so before each profile read (brief S1-191, D2): a set flag stops the loop, and the
+/// caller turns the call into `info.cancelled`.
+pub fn intents(
+    reader: &mut Reader<'_>,
+    intents: &[OutputIntent],
+    cancel: &Cancel,
+) -> Vec<IntentData> {
     let mut profiles: BTreeMap<ObjId, Option<ProfileData>> = BTreeMap::new();
     let mut over = 0usize;
     let mut out = Vec::with_capacity(intents.len());
     for (index, intent) in intents.iter().enumerate() {
+        if cancel.is_cancelled() {
+            break;
+        }
         let what = "output intent";
         let place = format!("output intent {}", index + 1);
         let condition = reader
@@ -240,7 +250,9 @@ pub fn intents(reader: &mut Reader<'_>, intents: &[OutputIntent]) -> Vec<IntentD
                     None
                 }
                 None => {
-                    let done = profile(reader, &value, &place);
+                    // The count of the decoded bytes is for the profiles of drawing (brief S1-191,
+                    // D5): the output intents keep their reading.
+                    let (done, _) = profile(reader, &value, &place);
                     profiles.insert(id, done.clone());
                     done
                 }
@@ -278,9 +290,13 @@ pub fn intents(reader: &mut Reader<'_>, intents: &[OutputIntent]) -> Vec<IntentD
 
 /// Profile: decompression with the budget [`PROFILE_BUDGET`], SHA-256 as a stream, the ICC header.
 /// A decompression error — `None` and a core code; an image filter — `None` and `info.value`;
-/// decompression warnings — into notes, parsing goes over the decompressed data.
-fn profile(reader: &mut Reader<'_>, value: &Value, place: &str) -> Option<ProfileData> {
-    let stream = value.stream()?;
+/// decompression warnings — into notes, parsing goes over the decompressed data. The count is the
+/// bytes the read decoded on every path, as the census counts its header read: the blocks it saw
+/// plus the external bytes (brief S1-191, D5).
+pub fn profile(reader: &mut Reader<'_>, value: &Value, place: &str) -> (Option<ProfileData>, u64) {
+    let Some(stream) = value.stream() else {
+        return (None, 0);
+    };
     let mut hasher = Sha256::new();
     // Capacity — the whole budget at once: untouched pages of the reserve are not resident, while
     // growth by doubling left freed regions in the RSS on macOS (V: 16 profiles of 64 MiB — peak
@@ -296,21 +312,22 @@ fn profile(reader: &mut Reader<'_>, value: &Value, place: &str) -> Option<Profil
         Ok(decoded) => decoded,
         Err(error) => {
             reader.note(error.code(), format!("{place}: profile: {error}"));
-            return None;
+            return (None, bytes.len() as u64);
         }
     };
+    let count = (bytes.len() as u64).saturating_add(decoded.external as u64);
     for warning in decoded.warnings {
         reader.note(warning.code, format!("{place}: profile: {}", warning.text));
     }
     if decoded.image.is_some() {
         reader.note(VALUE, format!("{place}: profile: image filter"));
-        return None;
+        return (None, count);
     }
     let header = icc::parse(&bytes);
     for note in header.notes {
         reader.note(VALUE, format!("{place}: profile: {note}"));
     }
-    Some(ProfileData {
+    let data = ProfileData {
         bytes: bytes.len() as u64,
         sha256: text::hex(&hasher.finalize()),
         version: header.version,
@@ -319,7 +336,8 @@ fn profile(reader: &mut Reader<'_>, value: &Value, place: &str) -> Option<Profil
         pcs: header.pcs,
         id: header.id,
         description: header.description,
-    })
+    };
+    (Some(data), count)
 }
 
 pub fn layers(reader: &mut Reader<'_>, doc: &Document) -> Result<Vec<LayerData>, Error> {
@@ -357,4 +375,62 @@ pub fn layers(reader: &mut Reader<'_>, doc: &Document) -> Result<Vec<LayerData>,
         });
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A file of the object bodies `objects` (numbers from 1, the catalog 1), classic table.
+    fn file(objects: &[&[u8]]) -> Document {
+        let mut out = b"%PDF-1.7\n".to_vec();
+        let mut offsets = Vec::new();
+        for (number, body) in (1..).zip(objects) {
+            offsets.push(out.len());
+            out.extend_from_slice(format!("{number} 0 obj\n").as_bytes());
+            out.extend_from_slice(body);
+            out.extend_from_slice(b"\nendobj\n");
+        }
+        let size = offsets.len() + 1;
+        let xref = out.len();
+        out.extend_from_slice(format!("xref\n0 {size}\n0000000000 65535 f \n").as_bytes());
+        for at in offsets {
+            out.extend_from_slice(format!("{at:010} 00000 n \n").as_bytes());
+        }
+        out.extend_from_slice(
+            format!("trailer\n<</Size {size} /Root 1 0 R>>\nstartxref\n{xref}\n%%EOF\n").as_bytes(),
+        );
+        Document::open(
+            ifpdf_model::Bytes::from(out),
+            &ifpdf_model::Limits::default(),
+        )
+        .expect("file")
+    }
+
+    /// T1 (d) of brief S1-191: a set flag stops the loop of the output intents before the read of
+    /// their profile, which an unset flag reads.
+    #[test]
+    fn intents_poll_the_cancel_flag() {
+        let doc = file(&[
+            b"<</Type /Catalog /Pages 2 0 R /OutputIntents [<</Type /OutputIntent /S /GTS_PDFX /OutputConditionIdentifier (X) /DestOutputProfile 4 0 R>>]>>",
+            b"<</Type /Pages /Kids [3 0 R] /Count 1>>",
+            b"<</Type /Page /Parent 2 0 R /MediaBox [0 0 10 10]>>",
+            b"<</N 4 /Length 4>>\nstream\nabcd\nendstream",
+        ]);
+        let set = doc.output_intents().expect("output intents");
+        let cancel = Cancel::new();
+        let mut reader = Reader::new(&doc);
+        let read = intents(&mut reader, &set.value, &cancel);
+        assert!(
+            read.iter().any(|intent| intent.profile.is_some()),
+            "{read:?}"
+        );
+        cancel.cancel();
+        let mut reader = Reader::new(&doc);
+        let read = intents(&mut reader, &set.value, &cancel);
+        assert!(
+            read.iter().all(|intent| intent.profile.is_none()),
+            "{read:?}"
+        );
+    }
 }

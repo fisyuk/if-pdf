@@ -203,6 +203,18 @@ pub trait Out {
 
     /// Row `i` is complete in the buffers of [`Out::row`]; rows come in order, each once.
     fn done(&mut self, i: usize);
+
+    /// The consumer takes the averaged plane rows ([`Out::plane`]) instead of the composite rows
+    /// (brief S1-190, step 2): then [`Out::row`] is never called, and no composite, ink composite
+    /// or alpha is built.
+    const PLANES: bool = false;
+
+    /// With [`Out::PLANES`], the buffer of output row `i` (w bytes) of plane `p`: the named planes
+    /// in order, then the shared buffer; `None` past the last plane. The composer overwrites
+    /// every byte of it.
+    fn plane(&mut self, _p: usize, _i: usize) -> Option<&mut [u8]> {
+        None
+    }
 }
 
 /// The buffers of one preview row ([`Out::row`]): C, M, Y, K; the ink composite; the alpha.
@@ -393,6 +405,10 @@ impl<O: Out> Composer<O> {
     /// Preview rows from `self.next` whose raster rows are in `plates` with the first row `origin`
     /// (or outside the raster).
     pub(crate) fn rows(&mut self, plates: &Plates, origin: usize) {
+        if O::PLANES {
+            self.plane_rows(plates, origin);
+            return;
+        }
         let (k, w, h, d, row) = (self.k, self.w, self.h, self.d, self.row);
         let end = origin + plates.height as usize;
         let inked: Vec<(&Samples, Equivalent)> = plates
@@ -457,13 +473,54 @@ impl<O: Out> Composer<O> {
         }
     }
 
+    /// The rows of [`Composer::rows`] for a consumer of plane rows ([`Out::PLANES`]): every plane,
+    /// the shared buffer last, averaged into its row by the calls the composite uses.
+    fn plane_rows(&mut self, plates: &Plates, origin: usize) {
+        let (k, w, h, d, row) = (self.k, self.w, self.h, self.d, self.row);
+        let end = origin + plates.height as usize;
+        let all: Vec<&Samples> = plates
+            .planes
+            .iter()
+            .map(|p| &p.samples)
+            .chain(plates.shared.as_ref())
+            .collect();
+        let mut sums = vec![0u32; row];
+        while self.next < self.out_h as usize {
+            if self.cancel.is_cancelled() {
+                break;
+            }
+            let i = self.next;
+            // The last raster row of this preview row has arrived (or is outside the raster).
+            let last = (k * i + k - 1) as i64 + d;
+            if last >= 0 && last < i64::from(h) && last >= end as i64 {
+                break;
+            }
+            for (p, samples) in all.iter().enumerate() {
+                if let Some(line) = self.out.plane(p, i) {
+                    sample_sums(samples, w, h, k, d, i, origin, &mut sums);
+                    on_paper(&sums, k, line);
+                }
+            }
+            self.out.done(i);
+            self.next += 1;
+        }
+    }
+
     /// The rows to which no raster rows arrived go to the consumer as paper (polling the cancel
     /// flag per row, as [`Composer::feed`] does); the consumer and the [`NO_EQUIVALENT`] warnings.
     pub fn into_out(mut self) -> (O, Vec<Warning>) {
         while self.next < self.out_h as usize && !self.cancel.is_cancelled() {
-            let (cmyk, ink, alpha) = self.out.row(self.next);
-            for buffer in [cmyk, ink, alpha].into_iter().flatten() {
-                buffer.fill(0);
+            if O::PLANES {
+                let mut p = 0;
+                while let Some(buffer) = self.out.plane(p, self.next) {
+                    buffer.fill(0);
+                    p += 1;
+                }
+            } else {
+                let (cmyk, ink, alpha) = self.out.row(self.next);
+                for buffer in [cmyk, ink, alpha].into_iter().flatten() {
+                    buffer.fill(0);
+                }
             }
             self.out.done(self.next);
             self.next += 1;

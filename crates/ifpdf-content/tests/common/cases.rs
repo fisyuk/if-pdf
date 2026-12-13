@@ -4404,7 +4404,7 @@ pub fn r10() -> Vec<Case> {
     // R10 item 3: `All` among several names is the spot colourant `All` and a gs complaint (§1.4,
     // measurement). `All` does not enter the capacity: with one SpotZ in the resources `All` takes
     // its place, SpotZ is dropped (as O7); with one more name in the resources, both spot
-    // colourants.
+    // colourants. The drop is drawn as gs draws it (brief S1-184, D3; measure `s1184` `all_fill`).
     let (resources, function) = device_n("/All /SpotZ");
     let mut page = Page::new(fill("0.5 0.25").as_bytes(), resources.as_bytes());
     page.objects.insert(10, function);
@@ -4415,6 +4415,12 @@ pub fn r10() -> Vec<Case> {
             .note(
                 "pdf.gs_repair",
                 "DeviceN with the name All",
+                4,
+                Some(b"/X cs"),
+            )
+            .note(
+                "pdf.gs_repair",
+                "no plate on a separation device, painted through its alternate on a composite one",
                 4,
                 Some(b"/X cs"),
             ),

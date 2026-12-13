@@ -490,6 +490,30 @@ pub fn invariants(data: &Data) {
             "document_info {key}: {kind:?}"
         );
     }
+    // S1-191: each profile of drawing has the `ICCBased` entry of `color_spaces` with its
+    // components, whose contexts and pages include its own. The groups of `pages` are maximal, so
+    // a group of a profile lies in one group of the space.
+    for profile in &data.profiles {
+        let space = data
+            .color_spaces
+            .iter()
+            .find(|space| space.family == "ICCBased" && space.components == profile.components)
+            .unwrap_or_else(|| panic!("no ICCBased {} for {profile:?}", profile.components));
+        assert!(
+            profile
+                .contexts
+                .iter()
+                .all(|context| space.contexts.contains(context)),
+            "contexts of {profile:?} in {space:?}"
+        );
+        assert!(
+            profile.pages.iter().all(|&[first, last]| space
+                .pages
+                .iter()
+                .any(|&[from, to]| from <= first && last <= to)),
+            "pages of {profile:?} in {space:?}"
+        );
+    }
     let metadata = &data.metadata;
     assert!(!metadata.read || data.xmp, "metadata.read ⇒ xmp");
     assert!(

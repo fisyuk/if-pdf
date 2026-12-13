@@ -701,6 +701,11 @@ impl Job<'_> {
             // The same page as the render draws (brief S1-109 P2, E4).
             interpreter.set_viewer_appearances(options.viewer_appearances);
             interpreter.set_cancel(self.cancel.clone());
+            // The tint check of the render's target (brief S1-184, D2): the census ends the page
+            // content where the render does.
+            if let Some(check) = ifpdf_render::tint_check(&options) {
+                interpreter.set_tint_check(check);
+            }
             let outcome = interpreter
                 .inks(&page)
                 .map_err(|error| pdf_error(Some(number), &error))?;
@@ -1177,15 +1182,11 @@ impl Job<'_> {
                         });
                         [0; 4]
                     }
-                    None => {
-                        return Err(Error::new(
-                            "render.not_ready",
-                            format!(
-                                "page {number}: no CMYK equivalent of ink {}",
-                                names::ink(plane.name.as_bytes())
-                            ),
-                        ));
-                    }
+                    // Without 'draft' only S1-172 D3 reaches here (a tint function that leaves
+                    // fewer results than outputs), and the render's drawn `pdf.gs_repair` note
+                    // already names it: gs writes the CMYK equivalent 0 0 0 1 in 1007 whatever
+                    // the alternate (brief S1-189, D4; measure `s1189_psd`).
+                    None => [0, 0, 0, ifpdf_plates::FULL],
                 };
                 spots.push(PsdSpot {
                     plate: index,

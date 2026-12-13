@@ -11,7 +11,7 @@ use ifpdf_cos::lexer::{
 use ifpdf_model::{Annotation, Error, ErrorKind, ObjId, Object, Page, Rect, Value, Warning};
 
 use crate::census::Feature;
-use crate::color::ColorSpace;
+use crate::color::{Color, ColorSpace};
 use crate::content::Content;
 use crate::events::{Caller, Flow, Operator, Paint, PaintKind, Scope, Sink, Span};
 use crate::font::{Font, Glyph};
@@ -1670,6 +1670,50 @@ impl<'i, 'd> Run<'i, 'd> {
         } else {
             self.drawn_repair(text, at);
         }
+    }
+
+    /// D2 of S1-184 (measures `s1184` `tf_*`, `s1184_dev`, `s1184_mb` `tf_maskb`): with the stop
+    /// variant of the document, a paint `name` of the fill or the stroke colour whose Separation or
+    /// DeviceN space the target paints through a tint function that leaves fewer results than
+    /// outputs ([`crate::TintCheck`]) goes to [`Run::stop_repair`], once per paint, the fill
+    /// first. Not a Pattern, not in a cell of an uncoloured pattern or a `d1` glyph; without the
+    /// stop variant or a check, never asked. Inside a soft mask group ([`Mode::mask`]) the check
+    /// is told so: there every colourant is painted through the tint function.
+    pub(crate) fn tint_stop(&mut self, name: &[u8], fill: bool, stroke: bool, at: usize) {
+        let it = self.it;
+        if !it.gs_stop {
+            return;
+        }
+        let Some(check) = &it.tint_check else {
+            return;
+        };
+        let Some(frame) = self.frame() else {
+            return;
+        };
+        if frame.mode.uncolored || frame.mode.d1 {
+            return;
+        }
+        let mask = frame.mode.mask;
+        let tinted = |color: &Color<'_>| {
+            matches!(
+                *color.space,
+                ColorSpace::Separation { .. } | ColorSpace::DeviceN { .. }
+            ) && check.fewer(it.doc, &color.space, &color.components, mask)
+        };
+        let which = if fill && tinted(&frame.state.fill) {
+            "fill"
+        } else if stroke && tinted(&frame.state.stroke) {
+            "stroke"
+        } else {
+            return;
+        };
+        self.stop_repair(
+            format!(
+                "{}: the tint function of the {which} colour leaves fewer results than outputs",
+                quoted(name)
+            ),
+            at,
+        );
     }
 
     /// A drawn gs repair kind that gs stops on under `-dPDFSTOPONERROR` in every stream kind (brief

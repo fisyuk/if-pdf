@@ -1386,12 +1386,12 @@ pub struct Plane {
     /// S1-16, R10; its measurements Z1, Z2): a process one is 32760 on its own channel; a spot
     /// colourant is by its
     /// first registration (the space, the `/Colorants` entry, the intent at the moment of `cs`).
-    /// The `tiffsep` composite is computed from it (Z3). `None` is only in the 'draft':
-    /// the equivalent is not computed (a function refusal or an unfinished kind of the alternate);
-    /// without the
-    /// 'draft' this is a page refusal, like a gs complaint and unfinished colour conversion. With
-    /// [`Process::Rgb`] and [`Process::Gray`] `None` is the additive output of the device, not a
-    /// draft (brief S1-71).
+    /// The `tiffsep` composite is computed from it (Z3). `None` in the 'draft': the equivalent is
+    /// not computed (a function refusal or an unfinished kind of the alternate); without it those
+    /// kinds refuse the page, like a gs complaint and unfinished colour conversion, and `None` is
+    /// only the S1-172 D3 kind: a spot colourant whose tint function leaves fewer results than
+    /// outputs (brief S1-189, D4). With [`Process::Rgb`] and [`Process::Gray`] `None` is the
+    /// additive output of the device, not a draft (brief S1-71).
     pub equivalent: Option<[u16; 4]>,
 }
 
@@ -1958,6 +1958,33 @@ pub(crate) fn compositor_enabled_with(
             page_cs_composes(doc, page, outcome.page_cs.as_deref(), &color)
         }
     }
+}
+
+/// The tint check of the target of `options` (brief S1-184, D2; measure `s1184_dev`): an RGB or
+/// gray process paints every colourant through the tint function of its space; a CMYK process
+/// the colourants of [`Options::unavailable`], and every colourant inside a soft mask group on
+/// every CMYK device, the plate devices with `unavailable` empty included (the S1-184 P1 ruling
+/// of 2026-12-13, measure `s1184_mb` `tf_maskb`; brief S1-189, D3, measures `s1189_dev`,
+/// `s1189_dev2`, `s1189_mbc`). Outside a soft mask group a CMYK process with its plates
+/// (`unavailable` empty) checks nothing. The render and the census of `ifpdf-separate` take it
+/// from here.
+#[doc(hidden)]
+pub fn tint_check(options: &Options) -> Option<ifpdf_content::TintCheck> {
+    use ifpdf_color::function::TintTarget;
+    let target = match options.process {
+        Process::Rgb | Process::Gray => TintTarget::Every,
+        Process::Cmyk => TintTarget::These(
+            options
+                .unavailable
+                .iter()
+                .map(|name| ifpdf_model::Name::new(name.clone()))
+                .collect(),
+        ),
+    };
+    Some(ifpdf_color::function::tint_check(
+        options.color.color(),
+        target,
+    ))
 }
 
 /// S1-50 C9 (ISO 32000-2 §11.4.7, Table 145): the page group colour space `space`
@@ -3027,6 +3054,11 @@ fn fresh_head<'d>(
     // Printer's keys (brief S1-78-P3, item 9): the census below takes `opaque` and `overprint_off`
     // by itself and drops nothing.
     interpreter.set_force(options.keys.force);
+    // The tint check of the target (brief S1-184, D2): the census and the page run ask it under
+    // `-dPDFSTOPONERROR` only.
+    if let Some(check) = tint_check(options) {
+        interpreter.set_tint_check(check);
+    }
     // 1. The census: not-ready — a refusal before allocation. An ICCBased whose `/Alternate` has
     //    plates asks the converter whether its profile is processed (S1-50 C7, ruling 2026-12-06):
     //    one check with the painting; a converter only if asked.

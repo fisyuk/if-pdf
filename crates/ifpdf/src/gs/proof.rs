@@ -23,13 +23,18 @@
 //! the device profile ([`device_profiles`]) and the file profile of the pixels; `pbmraw` and
 //! `pngmono` screen `ifpdf_preview::screen_page` there, the 16-bit screen input (brief S1-136
 //! P1, D2).
+//!
+//! On both paths (brief S1-181 P2, D6) `png16m`, `pngalpha`, `png16malpha` and `pnggray` hand
+//! the image's rows to `ifpdf_preview::PngRows` as each finishes (`proof_rows_max_k`,
+//! `device_rows_max_k`), so the page image is never held whole. The other formats take the
+//! whole image as before.
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use ifpdf_preview::{
-    EncodeError, FileProfile, Halftone, Image, OneBitCompression, OneBitImage, Preview,
-    PreviewOptions, Samples, Screen, ScreenInk, TiffCompression,
+    EncodeError, FileProfile, Halftone, Image, ImageRows, OneBitCompression, OneBitImage, PngRows,
+    Preview, PreviewOptions, Samples, Screen, ScreenInk, TiffCompression,
 };
 
 use super::boxes;
@@ -42,6 +47,39 @@ use super::raster::{
 };
 use super::switches::Kind;
 use crate::CliError;
+
+/// The PNG file of a page by rows (brief S1-181 P2, D6): the writer's own error, which the render
+/// returns as an options error, is kept to be reported as the encoder's.
+struct PngFile<'p> {
+    png: PngRows<'p>,
+    error: Option<EncodeError>,
+}
+
+impl PngFile<'_> {
+    fn fail(&mut self, error: EncodeError) -> ifpdf_render::Error {
+        let out = ifpdf_render::Error::Options(error.0.clone());
+        self.error = Some(error);
+        out
+    }
+}
+
+impl ImageRows for PngFile<'_> {
+    fn begin(
+        &mut self,
+        _k: u8,
+        width: u32,
+        height: u32,
+        samples: Samples,
+    ) -> Result<(), ifpdf_render::Error> {
+        self.png
+            .start(width, height, samples)
+            .map_err(|e| self.fail(e))
+    }
+
+    fn row(&mut self, row: &[u8]) -> Result<(), ifpdf_render::Error> {
+        self.png.push(row).map_err(|e| self.fail(e))
+    }
+}
 
 /// The format of the page file (brief P5b, item 4).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -548,6 +586,38 @@ fn pages(
                         )
                     })?;
                 for w in page.warnings.iter().filter(|w| !repair_code(w.code)) {
+                    report.warnings.push(format!(
+                        "Warning: {}: {}: page {number}: {}",
+                        w.code, o.label, w.text
+                    ));
+                }
+                emit(output, n, &bytes, &mut stream, created)?;
+                continue;
+            }
+            // `png16m`, `pngalpha`, `png16malpha`, `pnggray`: the rows into the PNG writer
+            // (brief S1-181 P2, D6), the same bytes as `page_file`.
+            if format == Format::Png && halftone.is_none() && factor < 2 {
+                let mut png = PngFile {
+                    png: PngRows::new(file.dpi, Some(file_profile(samples, &file))),
+                    error: None,
+                };
+                let rows = if device_path {
+                    ifpdf_preview::device_rows_max_k(doc, &page, &options, k, &mut png)
+                } else {
+                    ifpdf_preview::proof_rows_max_k(doc, &page, &options, k, samples, &mut png)
+                };
+                let encode = |e: EncodeError| {
+                    CliError::new(
+                        "internal.encode",
+                        format!("{}: page {number}: {}", o.label, e.0),
+                    )
+                };
+                if let Some(error) = png.error.take() {
+                    return Err(encode(error));
+                }
+                let rows = rows.map_err(|e| api(&e, &o.label, number))?;
+                let bytes = png.png.finish().map_err(encode)?;
+                for w in rows.warnings.iter().filter(|w| !repair_code(w.code)) {
                     report.warnings.push(format!(
                         "Warning: {}: {}: page {number}: {}",
                         w.code, o.label, w.text

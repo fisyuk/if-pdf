@@ -47,6 +47,14 @@ fn options(device: [f64; 6]) -> Options {
     }
 }
 
+/// The tint check of `txtwrite` (brief S1-184, D2; measure `s1184_dev`): every colourant.
+fn every_colourant() -> ifpdf_content::TintCheck {
+    ifpdf_color::function::tint_check(
+        ifpdf_color::Limits::default(),
+        ifpdf_color::function::TintTarget::Every,
+    )
+}
+
 /// With `-dPDFSTOPONERROR` before an input, before anything is written (brief S1-139, D4; measure
 /// `s1139_dev`: gs `txtwrite` stops where `tiff32nc` does): a census run of each written page
 /// with the settings of the extraction run but the annotations, read only without
@@ -74,6 +82,7 @@ fn stops(plan: &Plan, opened: &[Opened]) -> Result<(), CliError> {
             };
             let mut read = Interpreter::new(doc, options).map_err(model)?;
             read.value.set_gs_reading(true);
+            read.value.set_tint_check(every_colourant());
             let outcome = read.value.census(&page, &mut Discard).map_err(model)?;
             super::stop::page(&o.label, number, &outcome)?;
         }
@@ -152,6 +161,7 @@ fn pages(
             let mut read = Interpreter::new(doc, options(geometry.value.device)).map_err(model)?;
             // The gs reading of what gs draws (brief S1-102, D4).
             read.value.set_gs_reading(true);
+            read.value.set_tint_check(every_colourant());
             let fonts = ifpdf_font::Fonts::new(doc, &library, &font_limits)
                 .map_err(|e| CliError::new("pdf.limit", format!("{label}: {e}")))?;
             let mut sink =

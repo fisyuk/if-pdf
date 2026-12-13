@@ -153,7 +153,7 @@ impl Node {
         }
     }
 
-    fn name(&self) -> Option<Name> {
+    pub(crate) fn name(&self) -> Option<Name> {
         match self.object() {
             Some(Object::Name(name)) => Some(name.clone()),
             _ => None,
@@ -674,6 +674,78 @@ fn unknown_family(family: &Name) -> Refusal {
         "unknown colour space family /{}",
         ifpdf_cos::quote(family.as_bytes())
     )
+}
+
+/// Whether `name` is a colour space family of ISO 32000-2 §8.6.3, or an abbreviation of Table 92
+/// (§8.9.7): every other name is an unknown family.
+fn known_family(name: &[u8]) -> bool {
+    matches!(
+        name,
+        b"DeviceGray"
+            | b"DeviceRGB"
+            | b"DeviceCMYK"
+            | b"CalGray"
+            | b"CalRGB"
+            | b"CalCMYK"
+            | b"Lab"
+            | b"ICCBased"
+            | b"Indexed"
+            | b"Pattern"
+            | b"Separation"
+            | b"DeviceN"
+            | b"G"
+            | b"RGB"
+            | b"CMYK"
+            | b"I"
+    )
+}
+
+/// The kind of a shading's `/ColorSpace` that does not parse (brief S1-184, D1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ShadingRefusal {
+    /// An unknown family at a measured position: a name or the family of an array at the top of
+    /// the space, or the family of an array that is the base of an `/Indexed` at the top (measure
+    /// `s1184` `sh_fooname`, `sh_foo`, `sh_ixfoo`): at `sh` gs paints nothing and stops on it
+    /// under `-dPDFSTOPONERROR`; at `scn` or `SCN` of a shading pattern gs skips the operator and
+    /// keeps the colour, never a stop (brief S1-189, D1; measure `s1189` `pt_*`). A name at the
+    /// top that the `/ColorSpace` resources hold is not one (the caller's lookup).
+    UnknownFamily,
+    /// Any other refusal, an unknown family elsewhere (a Separation alternate, a Pattern base)
+    /// and a top-level name the `/ColorSpace` resources hold (gs resolves it and paints, S1-184 P1
+    /// diff review, item 1) among them: it keeps refusing.
+    Other,
+}
+
+/// The [`ShadingRefusal`] of a shading's `/ColorSpace` whose parse refused, by its shape (never by
+/// the refusal text, which is the same at every depth).
+pub(crate) fn shading_refusal(reads: &mut dyn Reads, node: Node) -> Result<ShadingRefusal, Error> {
+    let unknown = |node: &Node| {
+        node.name()
+            .is_some_and(|name| !known_family(name.as_bytes()))
+    };
+    if unknown(&node) {
+        return Ok(ShadingRefusal::UnknownFamily);
+    }
+    if !matches!(node.object(), Some(Object::Array(_))) {
+        return Ok(ShadingRefusal::Other);
+    }
+    let Some(family) = node.item(reads, 0)? else {
+        return Ok(ShadingRefusal::Other);
+    };
+    if unknown(&family) {
+        return Ok(ShadingRefusal::UnknownFamily);
+    }
+    if family
+        .name()
+        .is_some_and(|name| name.as_bytes() == b"Indexed")
+        && let Some(base) = node.item(reads, 1)?
+        && matches!(base.object(), Some(Object::Array(_)))
+        && let Some(base_family) = base.item(reads, 0)?
+        && unknown(&base_family)
+    {
+        return Ok(ShadingRefusal::UnknownFamily);
+    }
+    Ok(ShadingRefusal::Other)
 }
 
 /// Whether the members 1… of an array of `len` members are all numbers (S1-138 D4).

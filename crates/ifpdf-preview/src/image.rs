@@ -11,7 +11,7 @@
 //! The profile of the pixels goes into PNG and JPEG by [`FileProfile`] (brief S1-71 P2b, item 5);
 //! without it the files are as before.
 
-use crate::encode::{EncodeError, jpeg_rgb, png_color};
+use crate::encode::{EncodeError, jpeg_rgb};
 
 pub use ifpdf_plates::{TiffCompression, png_keyword};
 
@@ -73,7 +73,7 @@ fn plates(format: &'static str) -> impl Fn(ifpdf_plates::Error) -> EncodeError {
 }
 
 /// Built-in sRGB given for grey pixels.
-fn srgb_on_gray(format: &str) -> EncodeError {
+pub(crate) fn srgb_on_gray(format: &str) -> EncodeError {
     EncodeError(format!(
         "{format}: grey pixels with the built-in sRGB profile"
     ))
@@ -128,35 +128,15 @@ impl Image {
     /// chunks follow `profile` ([`FileProfile`]), `None` means none.
     pub fn png(&self, dpi: u32, profile: Option<FileProfile<'_>>) -> Result<Vec<u8>, EncodeError> {
         self.check("PNG")?;
-        match self.samples {
-            Samples::Gray => {
-                let icc = match profile {
-                    None => None,
-                    Some(FileProfile::Srgb(_)) => return Err(srgb_on_gray("PNG")),
-                    Some(FileProfile::Icc { name, bytes }) => Some(ifpdf_plates::PngIcc {
-                        name,
-                        profile: bytes,
-                    }),
-                };
-                ifpdf_plates::png_gray_with_icc(
-                    self.width,
-                    self.height,
-                    ifpdf_plates::Ink::U8(&self.ink()),
-                    dpi,
-                    u64::MAX,
-                    icc,
-                )
-                .map_err(plates("PNG"))
-            }
-            Samples::Rgb | Samples::Rgba => png_color(
-                self.width,
-                self.height,
-                self.samples == Samples::Rgba,
-                &self.data,
-                dpi,
-                profile,
-            ),
-        }
+        // Every 8-bit PNG of the crate through one row writer (brief S1-181 P2, D6).
+        crate::encode::png_rows(
+            self.width,
+            self.height,
+            self.samples,
+            &self.data,
+            dpi,
+            profile,
+        )
     }
 
     /// JPEG of quality `quality` (1…100), JFIF density `dpi`: gray has one component, RGB has

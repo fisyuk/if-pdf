@@ -6,7 +6,7 @@ use schemars::JsonSchema;
 use serde::Serialize;
 
 /// The data schema number: it grows with any change to the schema (R13).
-pub const SCHEMA: u32 = 7;
+pub const SCHEMA: u32 = 8;
 
 /// A page group: pairs `[first, last]` in ascending order, numbers from 1.
 pub type Pages = Vec<[u32; 2]>;
@@ -51,6 +51,15 @@ pub struct Data {
     /// The colour spaces of visible drawing, except Separation and DeviceN (their names are in
     /// `inks`): by family and component count.
     pub color_spaces: Vec<ColorSpaceData>,
+    /// The embedded ICC profiles of the `ICCBased` spaces of `color_spaces`: of a fill, stroke,
+    /// shading, image or inline image, Indexed and Pattern expanded to the base, a `/DefaultGray`,
+    /// `/DefaultRGB` or `/DefaultCMYK` that replaces a device colour included; not the alternates
+    /// of Separation, DeviceN and `ICCBased`, nor the `/CS` of a transparency group. One entry per
+    /// profile bytes (`profile.sha256`) and component count, whatever the objects; by
+    /// `profile.description` (`null` first), then `profile.sha256`, then `components`. A profile
+    /// that is not read (a decode error, an image filter) has no entry and a note. The list is
+    /// complete when `unread` is empty and no `info.limit` note names the profiles of drawing.
+    pub profiles: Vec<ProfileUseData>,
     /// The shown fonts: by name, object number and the other fields.
     pub fonts: Vec<FontData>,
     /// The drawn image XObjects and their masks: by object number.
@@ -358,6 +367,21 @@ pub struct ColorSpaceData {
     /// The component count; `/N` for ICCBased.
     pub components: u32,
     pub contexts: Vec<Context>,
+    pub pages: Pages,
+}
+
+/// An embedded ICC profile of an `ICCBased` colour space of visible drawing.
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ProfileUseData {
+    /// The profile, as `output_intents[].profile` reads it.
+    pub profile: ProfileData,
+    /// The component count the drawing reads the space with: `components` of its `ICCBased` entry
+    /// of `color_spaces`.
+    pub components: u32,
+    /// Where the drawing with the profile happens.
+    pub contexts: Vec<Context>,
+    /// The pages that draw with the profile.
     pub pages: Pages,
 }
 

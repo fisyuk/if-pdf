@@ -13,6 +13,10 @@
 //! preview's composite when the render takes one pass); (c) `preview_max_k`; (d) (c), then the
 //! image phase as the command line's `pixels` (the `Preview` dropped after it), then `Image::png`;
 //! (e) `proof_image_max_k`, then `Image::png`.
+//!
+//! Modes (f) and (h) of brief S1-181 P2, step 4, the rows path: (f) `proof_rows_max_k` into
+//! `PngRows`, nothing else; (h) the check, not to be timed: (f)'s PNG against
+//! `proof_image_max_k`, printing `equal=true` when the PNG decodes to that image's pixels.
 //! (a) and (b) give the render `limits.memory` less `own_memory`, as the preview does, so all modes
 //! take the same passes. A counting global allocator gives the live bytes and their peak; every
 //! figure is in bytes above the live bytes before the call (`base`): per phase its live bytes at
@@ -27,8 +31,8 @@ use std::time::Instant;
 
 use ifpdf_model::{Bytes, Document, Limits, Page};
 use ifpdf_preview::{
-    Image, PreviewOptions, Samples, compose, gray_from_composite, own_memory, preview,
-    preview_max_k, proof_image_max_k,
+    Image, PngRows, PreviewOptions, Samples, compose, gray_from_composite, own_memory, preview,
+    preview_max_k, proof_image_max_k, proof_rows_max_k,
 };
 use ifpdf_render::{Bits, Options, Plates, geometry, render_rows};
 
@@ -204,7 +208,9 @@ fn memory(args: &[String]) -> ExitCode {
             (path, page, dpi, k, samples, mode, Some(threads))
         }
         _ => {
-            eprintln!("required: mem <pdf> <page> <dpi> <k> <rgb|rgba|gray> <a|b|c|d|e> [threads]");
+            eprintln!(
+                "required: mem <pdf> <page> <dpi> <k> <rgb|rgba|gray> <a|b|c|d|e|f|h> [threads]"
+            );
             return ExitCode::from(2);
         }
     };
@@ -254,8 +260,10 @@ fn memory(args: &[String]) -> ExitCode {
         "a" | "b" => rows(&doc, &page, &o, k, mode == "b"),
         "c" | "d" => proof(&doc, &page, &o, k, samples, mode == "d"),
         "e" => image(&doc, &page, &o, k, samples),
+        "f" => rows_png(&doc, &page, &o, k, samples).map(|(line, _)| line),
+        "h" => check(&doc, &page, &o, k, samples),
         _ => {
-            eprintln!("mode: a, b, c, d or e");
+            eprintln!("mode: a, b, c, d, e, f or h");
             return ExitCode::from(2);
         }
     };
@@ -395,4 +403,52 @@ fn image(
     meter.end("encode", start);
     meter.note(format!("png={}", png.len()));
     Ok(meter.line.join(" "))
+}
+
+/// Mode (f): `proof_rows_max_k` into `PngRows`; the call holds the PNG at its end. Also the file,
+/// for (h).
+fn rows_png(
+    doc: &Document,
+    page: &Page<'_>,
+    o: &PreviewOptions,
+    k: u8,
+    samples: Samples,
+) -> Result<(String, Vec<u8>), String> {
+    let size = geometry(page, &o.render).map_err(|e| e.to_string())?.value;
+    let mut meter = Meter::new();
+    let start = meter.start();
+    let mut png = PngRows::new(o.render.dpi, None);
+    let rows = proof_rows_max_k(doc, page, o, k, samples, &mut png).map_err(|e| e.to_string())?;
+    let file = png.finish().map_err(|e| e.0)?;
+    drop(png);
+    meter.end("call", start);
+    meter.note(format!(
+        "w={} h={} k={} png={}",
+        size.width,
+        size.height,
+        rows.k,
+        file.len()
+    ));
+    Ok((meter.line.join(" "), file))
+}
+
+/// Mode (h): (f)'s PNG against `proof_image_max_k`, decoded.
+fn check(
+    doc: &Document,
+    page: &Page<'_>,
+    o: &PreviewOptions,
+    k: u8,
+    samples: Samples,
+) -> Result<String, String> {
+    let (line, file) = rows_png(doc, page, o, k, samples)?;
+    let reference = proof_image_max_k(doc, page, o, k, samples).map_err(|e| e.to_string())?;
+    let mut reader = png::Decoder::new(std::io::Cursor::new(&file))
+        .read_info()
+        .map_err(|e| e.to_string())?;
+    let mut decoded = vec![0; reader.output_buffer_size().unwrap_or(0)];
+    let info = reader.next_frame(&mut decoded).map_err(|e| e.to_string())?;
+    decoded.truncate(info.buffer_size());
+    let equal = (info.width, info.height) == (reference.image.width, reference.image.height)
+        && decoded == reference.image.data;
+    Ok(format!("{line} plan_k={} equal={equal}", reference.k))
 }

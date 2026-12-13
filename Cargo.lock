@@ -630,6 +630,7 @@ version = "0.4.0"
 dependencies = [
  "ifpdf-content",
  "ifpdf-cos",
+ "ifpdf-host",
  "ifpdf-model",
  "ifpdf-xmp",
  "libc",
@@ -764,6 +765,7 @@ dependencies = [
  "ifpdf-model",
  "ifpdf-plates",
  "ifpdf-render",
+ "libc",
  "png",
  "schemars",
  "serde",

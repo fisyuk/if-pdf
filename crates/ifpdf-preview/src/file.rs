@@ -28,8 +28,11 @@ use ifpdf_render::{Missing, Options, geometry};
 use schemars::JsonSchema;
 use serde::Serialize;
 
-use crate::encode::{jpeg_rgb, png_color};
-use crate::{DevicePage, EncodeError, PreviewOptions, Samples, proof_image_max_k};
+use crate::encode::jpeg_rgb;
+use crate::{
+    EncodeError, ImageRows, PageRows, PngRows, PreviewOptions, Samples, proof_image_max_k,
+    proof_rows_max_k,
+};
 
 /// The largest input, in bytes.
 pub const MAX_INPUT_BYTES: usize = 64 * 1024 * 1024;
@@ -37,9 +40,10 @@ pub const MAX_INPUT_BYTES: usize = 64 * 1024 * 1024;
 /// Mpx: `preview.limit`). Below it the page is limited by the resource memory limit
 /// (`crate::preview`; brief S1-36, R3): at k the render planes take (4 + n)·k²·W·H, plus the
 /// preview's reserve: 7·W·H on a white background, 12·W·H on a transparent one; n is the
-/// spot-ink planes (with the shared buffer `/All`). The file is drawn by
-/// [`crate::proof_image_max_k`] (brief S1-181 P1): within that reserve it holds only the image
-/// (3·W·H, or 4·W·H with alpha) and buffers of a few rows.
+/// spot-ink planes (with the shared buffer `/All`). Within that reserve a PNG is drawn by
+/// [`crate::proof_rows_max_k`] into [`PngRows`] (brief S1-181 P2): buffers of a few rows and the
+/// file; a JPEG by [`crate::proof_image_max_k`] (brief S1-181 P1): the image (3·W·H) and buffers
+/// of a few rows.
 pub const MAX_OUTPUT_PIXELS: u64 = 1 << 27;
 /// No more warnings than this are kept in the result, then one `preview.messages`.
 pub const MESSAGES_MAX: usize = 100;
@@ -274,13 +278,17 @@ fn encode(
     }
     // The document and page warnings — in the result also on a refusal (diff review of part 4 of
     // brief S1-21, Zh5).
-    let (result, bytes) = draw(&doc, &page, s, resources, notes)?;
+    let Drawn {
+        rows: result,
+        size: (width, height),
+        bytes,
+    } = draw(&doc, &page, s, resources, notes)?;
     Ok(Encoded {
         bytes,
         data: Data {
             page: number,
-            width: result.image.width,
-            height: result.image.height,
+            width,
+            height,
             scale: f64::from(s.dpi) / 72.0,
             dpi: s.dpi,
             antialias: s.antialias,
@@ -290,6 +298,48 @@ fn encode(
     })
 }
 
+/// The PNG file of [`draw`] by rows (brief S1-181 P2, D6): the size of the last attempt and the
+/// writer's own error, which the render returns as an options error.
+struct PngFile<'p> {
+    png: PngRows<'p>,
+    size: (u32, u32),
+    error: Option<EncodeError>,
+}
+
+impl PngFile<'_> {
+    fn fail(&mut self, error: EncodeError) -> ifpdf_render::Error {
+        let out = ifpdf_render::Error::Options(error.0.clone());
+        self.error = Some(error);
+        out
+    }
+}
+
+impl ImageRows for PngFile<'_> {
+    fn begin(
+        &mut self,
+        _k: u8,
+        width: u32,
+        height: u32,
+        samples: Samples,
+    ) -> Result<(), ifpdf_render::Error> {
+        self.size = (width, height);
+        self.png
+            .start(width, height, samples)
+            .map_err(|e| self.fail(e))
+    }
+
+    fn row(&mut self, row: &[u8]) -> Result<(), ifpdf_render::Error> {
+        self.png.push(row).map_err(|e| self.fail(e))
+    }
+}
+
+/// What [`draw`] gives: k, warnings and skips, the image size and the file bytes.
+struct Drawn {
+    rows: PageRows,
+    size: (u32, u32),
+    bytes: Vec<u8>,
+}
+
 /// The page preview and file; the render warnings — in `notes`.
 fn draw(
     doc: &Document,
@@ -297,7 +347,7 @@ fn draw(
     s: &FileOptions,
     resources: Resources,
     notes: &mut Notes,
-) -> Result<(DevicePage, Vec<u8>), Error> {
+) -> Result<Drawn, Error> {
     let options = s.preview(resources);
     // The output size at dpi — before the render. A geometry refusal — in `preview`: after the
     // census, as with the render (what is not ready — as a list).
@@ -311,37 +361,61 @@ fn draw(
         Samples::Rgb
     };
     let max_k = if options.antialias { 4 } else { 1 };
-    let result = proof_image_max_k(doc, page, &options, max_k, samples)
-        .map_err(|e| render_error(s.page, &e))?;
-    let image = &result.image;
-    // `Preview::png` and `Preview::jpeg` of the same pixels.
-    let file = match s.format {
-        Format::Png => png_color(
-            image.width,
-            image.height,
-            options.transparent,
-            &image.data,
-            s.dpi,
-            None,
-        ),
-        Format::Jpeg if options.transparent => Err(EncodeError(
-            "JPEG without alpha: a transparent background is PNG only".into(),
-        )),
-        Format::Jpeg => jpeg_rgb(
-            image.width,
-            image.height,
-            &image.data,
-            s.dpi,
-            s.quality,
-            None,
-        ),
-    }
-    .map_err(|e| Error::new("preview.encode", e.0))?;
+    let encode = |e: EncodeError| Error::new("preview.encode", e.0);
+    // `Preview::png` and `Preview::jpeg` of the same pixels: the PNG by rows, never held whole
+    // (brief S1-181 P2, D6).
+    let (result, size, file) = match s.format {
+        Format::Png => {
+            let mut png = PngFile {
+                png: PngRows::new(s.dpi, None),
+                size: (0, 0),
+                error: None,
+            };
+            let rows = proof_rows_max_k(doc, page, &options, max_k, samples, &mut png);
+            if let Some(error) = png.error.take() {
+                return Err(encode(error));
+            }
+            let rows = rows.map_err(|e| render_error(s.page, &e))?;
+            let file = png.png.finish().map_err(encode)?;
+            (rows, png.size, file)
+        }
+        Format::Jpeg => {
+            let result = proof_image_max_k(doc, page, &options, max_k, samples)
+                .map_err(|e| render_error(s.page, &e))?;
+            let image = &result.image;
+            let file = if options.transparent {
+                Err(EncodeError(
+                    "JPEG without alpha: a transparent background is PNG only".into(),
+                ))
+            } else {
+                jpeg_rgb(
+                    image.width,
+                    image.height,
+                    &image.data,
+                    s.dpi,
+                    s.quality,
+                    None,
+                )
+            }
+            .map_err(encode)?;
+            let size = (image.width, image.height);
+            let rows = PageRows {
+                k: result.k,
+                warnings: result.warnings,
+                skipped: result.skipped,
+            };
+            (rows, size, file)
+        }
+    };
     // What 'draft' skipped the render has already named by the warning `render.draft`.
     for warning in &result.warnings {
         notes.add(Some(s.page), warning);
     }
-    Ok((result, file))
+    Ok(Drawn {
+        rows: result,
+        size,
+        bytes: file,
+    })
 }
 
 /// The output size at dpi: empty — `preview.scale`; more than [`MAX_OUTPUT_PIXELS`] or a JPEG side

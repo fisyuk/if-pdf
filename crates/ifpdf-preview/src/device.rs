@@ -9,21 +9,21 @@
 //! - With alpha: A = ⌊(ΣA + k²/2) / k²⌋; the colour C = ⌊(Σ(c·a) + ΣA/2) / ΣA⌋ at ΣA > 0, otherwise
 //!   255: the colour is not premultiplied, an empty pixel is (255, 255, 255, 0).
 //!
-//! Raster rows arrive by render passes in order ([`Averager::feed`]): in memory — the image and the
-//! sums of one output row.
+//! Raster rows arrive by render passes in order ([`Averager::feed`]): in memory — the sums of one
+//! output row and that row; each finished row goes to an [`ImageRows`] consumer (brief S1-181 P2,
+//! `design.md` §3.3).
 
 use ifpdf_render::{Error, Plates, Samples as Plane};
 
+use crate::ImageRows;
 use crate::composite::shift;
-use crate::image::{Image, Samples};
+use crate::image::Samples;
 
 /// Averaging of the k × dpi raster rows into an image `w × h`.
 pub(crate) struct Averager {
     k: usize,
     d: i64,
-    w: usize,
     h: usize,
-    samples: Samples,
     /// Colour channels: 3 or 1 (without alpha).
     colors: usize,
     alpha: bool,
@@ -35,6 +35,7 @@ pub(crate) struct Averager {
     raster_w: usize,
     /// The output row being accumulated.
     next: usize,
+    /// The output row, handed out when it closes.
     data: Vec<u8>,
 }
 
@@ -49,22 +50,25 @@ impl Averager {
         Averager {
             k: usize::from(k8),
             d: shift(kh, k8, h as u32),
-            w,
             h,
-            samples,
             colors,
             alpha,
             sums: vec![0; w * (colors + usize::from(alpha))],
             rows_in: 0,
             raster_w: 0,
             next: 0,
-            data: Vec::with_capacity(w * h * samples.channels()),
+            data: Vec::with_capacity(w * samples.channels()),
         }
     }
 
     /// Raster rows from `y0`; the planes are the device channels in order (`Red`, `Green`, `Blue`
     /// or `Gray`), with alpha — then `Alpha`.
-    pub(crate) fn feed(&mut self, y0: u32, rows: &Plates) -> Result<(), Error> {
+    pub(crate) fn feed(
+        &mut self,
+        y0: u32,
+        rows: &Plates,
+        out: &mut dyn ImageRows,
+    ) -> Result<(), Error> {
         let need = self.colors + usize::from(self.alpha);
         let Some(planes) = rows.planes.get(..need) else {
             return Err(Error::Options(format!(
@@ -85,7 +89,7 @@ impl Averager {
                 break;
             }
             while self.next < i {
-                self.close();
+                self.close(out)?;
             }
             for (p, plane) in planes.iter().enumerate() {
                 let dst = line.get_mut(p * width..(p + 1) * width).unwrap_or_default();
@@ -141,7 +145,8 @@ impl Averager {
     }
 
     /// The output row `next` from the sums; subpixels outside the raster are white with alpha 0.
-    fn close(&mut self) {
+    fn close(&mut self, out: &mut dyn ImageRows) -> Result<(), Error> {
+        self.data.clear();
         let (k, width, colors) = (self.k, self.raster_w, self.colors);
         let slots = colors + usize::from(self.alpha);
         let area = (k * k) as u32;
@@ -168,18 +173,14 @@ impl Averager {
         }
         self.rows_in = 0;
         self.next += 1;
+        out.row(&self.data)
     }
 
-    /// The image: output rows to which no raster rows arrived are outside the raster.
-    pub(crate) fn finish(mut self) -> Image {
+    /// The rows to which no raster rows arrived, outside the raster: the image is complete.
+    pub(crate) fn finish(mut self, out: &mut dyn ImageRows) -> Result<(), Error> {
         while self.next < self.h {
-            self.close();
+            self.close(out)?;
         }
-        Image {
-            width: self.w as u32,
-            height: self.h as u32,
-            samples: self.samples,
-            data: self.data,
-        }
+        Ok(())
     }
 }

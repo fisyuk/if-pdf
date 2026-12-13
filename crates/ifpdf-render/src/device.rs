@@ -550,7 +550,8 @@ impl<'d> Device<'d> {
                     options.smooth_mask,
                 )
                 .with_screen(screen)
-                .with_cols(cols.clone());
+                .with_cols(cols.clone())
+                .with_cancel(options.cancel.clone());
                 let replay = composing.then(|| {
                     compose::Replay::new(
                         cols.clone(),
@@ -584,7 +585,8 @@ impl<'d> Device<'d> {
                             false,
                         )
                         .with_screen(screen)
-                        .with_cols(cols.clone());
+                        .with_cols(cols.clone())
+                        .with_cancel(options.cancel.clone());
                         Job::new(band, None)
                     });
             let pipe = Pipeline::new(
@@ -617,7 +619,8 @@ impl<'d> Device<'d> {
                 options.smooth_mask,
             )
             .with_screen(screen)
-            .with_cols(cols.clone());
+            .with_cols(cols.clone())
+            .with_cancel(options.cancel.clone());
             (Target::Band(band), None)
         };
         if let (Some(compose), Some(sink)) = (compose.as_mut(), sink) {

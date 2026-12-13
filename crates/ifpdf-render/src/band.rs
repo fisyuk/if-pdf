@@ -49,6 +49,9 @@ pub(crate) struct Band {
     /// The 16-bit planes are the screen input of `tiffsep1` (`Options::screen` on a page without
     /// the compositor; brief S1-154 P1, D1): [`Band::level`].
     screen: bool,
+    /// The cancel flag of the run ([`Band::with_cancel`]; brief S1-188, step 4, a tiling pattern):
+    /// [`Band::periodic`] reads it once per row.
+    cancel: ifpdf_host::Cancel,
 }
 
 impl Band {
@@ -78,7 +81,14 @@ impl Band {
             list: names.into_iter().map(|name| (name, Buffer::None)).collect(),
             smooth: smooth.then(|| vec![None; width * (y1 - y0)]),
             screen: false,
+            cancel: ifpdf_host::Cancel::new(),
         }
+    }
+
+    /// The cancel flag [`Band::periodic`] polls once per row (brief S1-188, D3); unset by default.
+    pub(crate) fn with_cancel(mut self, cancel: ifpdf_host::Cancel) -> Band {
+        self.cancel = cancel;
+        self
     }
 
     /// The band holds only the page columns `cols` (brief S1-177 P1, step 3: a window), cut to the
@@ -448,6 +458,11 @@ impl Band {
         let mut found: Vec<u16> = Vec::new();
         let mut hit: Vec<bool> = Vec::new();
         for y in y0..y1 {
+            // One poll per row of the replication (brief S1-188, D3): one region over many rows is
+            // one command, which the pipeline's poll per command does not split.
+            if self.cancel.is_cancelled() {
+                return Err(Error::Cancelled);
+            }
             let at_y = i64::from(y) - p.frame.1;
             vs.clear();
             vs.extend(

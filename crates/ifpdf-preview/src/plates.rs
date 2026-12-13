@@ -1,6 +1,6 @@
 //! The page preview from plates (brief S1-21, R5, R6, R11): 8-bit plates are drawn by
-//! `ifpdf_render::render` at k × dpi, the composite and alpha — [`crate::composite`], sRGB —
-//! [`crate::srgb`].
+//! `ifpdf_render::render` at k × the render's resolution ([`Options::axes`]), the composite and
+//! alpha — [`crate::composite`], sRGB — [`crate::srgb`].
 //!
 //! The preview is a print proof by the recipe profile, not a screen view: spot inks by the
 //! equivalent, overprint always, `DeviceGray` 0 — dark grey (R5 item 8).
@@ -17,8 +17,9 @@ use crate::image::{Image, Samples};
 use crate::onebit::ScreenPage;
 use crate::srgb::Link;
 
-/// Smoothing had to be switched off: k × dpi did not pass the limits that grow with the resolution
-/// (R6). Memory is not one of them (brief S1-36, R3): its refusal is final.
+/// Smoothing had to be switched off: the raster at k × the render's resolution
+/// ([`Options::axes`]) did not pass the limits that grow with the resolution (R6). Memory is not
+/// one of them (brief S1-36, R3): its refusal is final.
 pub const NO_AA: &str = "render.aa";
 
 /// The preview parameters. `render` is the resolution, box, annotations, 'draft', limits and
@@ -27,7 +28,8 @@ pub const NO_AA: &str = "render.aa";
 #[derive(Clone, Debug)]
 pub struct PreviewOptions {
     pub render: Options,
-    /// Smoothing at k × dpi with averaging (R6); on by default.
+    /// Smoothing at k × the render's resolution ([`Options::axes`]) with averaging (R6); on by
+    /// default.
     pub antialias: bool,
     /// A transparent background: alpha by the share of subpixels with ink (R5 item 6).
     pub transparent: bool,
@@ -43,7 +45,7 @@ impl Default for PreviewOptions {
     }
 }
 
-/// The preview of a page at `render.dpi`.
+/// The preview of a page at the render's resolution ([`Options::axes`] of `render`).
 #[derive(Clone, Debug)]
 pub struct Preview {
     pub width: u32,
@@ -129,13 +131,15 @@ fn stop(k: u8, what: &str, need: u64, limit: u64) -> String {
 ///
 /// k comes from the parameters (brief S1-36, R3): 4 with smoothing, otherwise 1; a retry with a
 /// smaller k (2, then 1 with [`NO_AA`], the text naming the limits at which k = 4 and 2 stopped)
-/// happens only after a refusal by a limit that grows with the resolution (the size of the k × dpi
-/// raster or the render's [`BY_RESOLUTION`] in the middle of a run). The render limits at k are as
-/// [`Limits::for_dpi`] of k × dpi (`limits_at`), the memory is `limits.memory` less the preview
-/// memory. Memory is not a choice of k: a preview memory above `limits.memory` or a render memory
-/// refusal is an error at any k (with the preview memory). The k × dpi raster is drawn in passes by
-/// the memory plan and merged into the preview as it goes (brief S1-36, step 12): only the preview
-/// is whole in memory.
+/// happens only after a refusal by a limit that grows with the resolution (the size of the k-raster
+/// or the render's [`BY_RESOLUTION`] in the middle of a run). The k-raster is drawn at k × the
+/// render's resolution (rx, ry) ([`Options::axes`]: `render.resolution`, else `render.dpi` on both
+/// axes; brief S1-188, D2). The render limits at k are scaled as [`Limits::for_dpi`] of
+/// ⌈max(k·rx, k·ry)⌉ to that of ⌈max(rx, ry)⌉ (`limits_at`), the memory is `limits.memory` less the
+/// preview memory. Memory is not a choice of k: a preview memory above `limits.memory` or a render
+/// memory refusal is an error at any k (with the preview memory). The k-raster is drawn in passes
+/// by the memory plan and merged into the preview as it goes (brief S1-36, step 12): only the
+/// preview is whole in memory.
 pub fn preview(doc: &Document, page: &Page<'_>, o: &PreviewOptions) -> Result<Preview, Error> {
     preview_max_k(doc, page, o, if o.antialias { 4 } else { 1 })
 }
@@ -164,9 +168,7 @@ pub fn preview_max_k(
     o: &PreviewOptions,
     max_k: u8,
 ) -> Result<Preview, Error> {
-    let mut base = o.render.clone();
-    base.bits = Bits::Eight;
-    base.smooth_mask = false;
+    let base = base_options(o);
     let (rendered, composed, k, stops) = by_k(
         doc,
         page,
@@ -214,6 +216,38 @@ pub fn proof_image_max_k(
     max_k: u8,
     samples: Samples,
 ) -> Result<DevicePage, Error> {
+    let mut image = Collect::default();
+    let rows = proof_rows_max_k(doc, page, o, max_k, samples, &mut image)?;
+    Ok(rows.page(image.image()))
+}
+
+/// The rows of [`proof_image_max_k`] (brief S1-181 P2, `design.md` §3.3): the same k, warnings and
+/// skips, its image's rows handed to `rows` as each finishes, top to bottom, so the image is never
+/// held whole. Each attempt at a k starts with [`ImageRows::begin`]; the rows of an earlier attempt
+/// are void.
+///
+/// # Examples
+///
+/// ```no_run
+/// use ifpdf_model::{Bytes, Document, Limits};
+/// use ifpdf_preview::{PngRows, PreviewOptions, Samples, proof_rows_max_k};
+///
+/// let bytes = std::fs::read("input.pdf")?;
+/// let doc = Document::open(Bytes::from(bytes), &Limits::default())?;
+/// let page = doc.page(1).ok_or("no page 1")??;
+/// let mut png = PngRows::new(72, None);
+/// let rows = proof_rows_max_k(&doc, &page, &PreviewOptions::default(), 4, Samples::Rgb, &mut png)?;
+/// println!("{} bytes, k = {}", png.finish()?.len(), rows.k);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+pub fn proof_rows_max_k(
+    doc: &Document,
+    page: &Page<'_>,
+    o: &PreviewOptions,
+    max_k: u8,
+    samples: Samples,
+    rows: &mut dyn ImageRows,
+) -> Result<PageRows, Error> {
     if (samples == Samples::Rgba) != o.transparent {
         return Err(Error::Options(format!(
             "proof image: samples {samples:?} with a transparent background {}",
@@ -223,20 +257,22 @@ pub fn proof_image_max_k(
     let mut base = o.render.clone();
     base.bits = Bits::Eight;
     base.smooth_mask = false;
-    let (rendered, (image, composed), k, stops) = by_k(
+    let (rendered, composed, k, stops) = by_k(
         doc,
         page,
         &base,
         max_k,
         |w, h| own_memory(w, h, o.transparent),
         |options, k, kh, w, h| {
-            streamed_image(
+            rows.begin(k, w, h, samples)?;
+            streamed_rows(
                 doc,
                 page,
                 options,
                 (k, kh, w, h),
                 samples,
                 &o.render.profiles,
+                &mut *rows,
             )
         },
     )?;
@@ -252,8 +288,7 @@ pub fn proof_image_max_k(
         if let Some(warning) = no_aa(k, max_k, &stops) {
             warnings.push(warning);
         }
-        Ok(DevicePage {
-            image,
+        Ok(PageRows {
             k,
             warnings,
             skipped,
@@ -261,9 +296,93 @@ pub fn proof_image_max_k(
     })
 }
 
-/// The RGB or gray device page at `render.dpi` (brief S1-71 P2b, item 1): the image in the device
-/// space, k, the warnings and skips of the render; also the print-proof image
-/// ([`proof_image_max_k`]).
+/// The consumer of a page image's rows (brief S1-181 P2, `design.md` §3.3): [`proof_rows_max_k`]
+/// and [`device_rows_max_k`] hand it the rows as each finishes; [`PngRows`](crate::PngRows) writes
+/// them into a PNG file.
+pub trait ImageRows {
+    /// A new attempt at k = `k`: an image of `width × height` pixels of `samples`. The rows of an
+    /// earlier attempt are void.
+    fn begin(&mut self, k: u8, width: u32, height: u32, samples: Samples) -> Result<(), Error>;
+
+    /// The next row, top to bottom: width × channels bytes.
+    fn row(&mut self, row: &[u8]) -> Result<(), Error>;
+}
+
+/// What [`proof_rows_max_k`] and [`device_rows_max_k`] return beside the rows: the k, warnings and
+/// skips of [`DevicePage`].
+#[derive(Clone, Debug)]
+pub struct PageRows {
+    /// The actual smoothing factor: 4, 2 or 1.
+    pub k: u8,
+    /// The warnings and repairs of the render, [`NO_AA`].
+    pub warnings: Vec<Warning>,
+    /// What was skipped in 'draft'.
+    pub skipped: Vec<Missing>,
+}
+
+impl PageRows {
+    fn page(self, image: Image) -> DevicePage {
+        DevicePage {
+            image,
+            k: self.k,
+            warnings: self.warnings,
+            skipped: self.skipped,
+        }
+    }
+}
+
+/// The whole image from the rows (the collecting wrappers [`proof_image_max_k`] and
+/// [`device_max_k`]): allocated once per attempt, at its size.
+struct Collect {
+    image: Image,
+}
+
+impl Default for Collect {
+    fn default() -> Self {
+        Collect {
+            image: Image {
+                width: 0,
+                height: 0,
+                samples: Samples::Rgb,
+                data: Vec::new(),
+            },
+        }
+    }
+}
+
+impl Collect {
+    /// The image; rows that never came are 0.
+    fn image(mut self) -> Image {
+        let size =
+            self.image.width as usize * self.image.height as usize * self.image.samples.channels();
+        self.image.data.resize(size, 0);
+        self.image
+    }
+}
+
+impl ImageRows for Collect {
+    fn begin(&mut self, _k: u8, width: u32, height: u32, samples: Samples) -> Result<(), Error> {
+        self.image = Image {
+            width,
+            height,
+            samples,
+            data: Vec::new(),
+        };
+        self.image
+            .data
+            .reserve_exact(width as usize * height as usize * samples.channels());
+        Ok(())
+    }
+
+    fn row(&mut self, row: &[u8]) -> Result<(), Error> {
+        self.image.data.extend_from_slice(row);
+        Ok(())
+    }
+}
+
+/// The RGB or gray device page at the render's resolution ([`Options::axes`] of `render`; brief
+/// S1-71 P2b, item 1): the image in the device space, k, the warnings and skips of the render; also
+/// the print-proof image ([`proof_image_max_k`]).
 #[derive(Clone, Debug)]
 pub struct DevicePage {
     /// `Samples::Rgb`, `Rgba` (transparent background) or `Gray`.
@@ -293,11 +412,12 @@ pub fn device_memory(w: u32, h: u32, channels: usize) -> u64 {
 }
 
 /// The RGB or gray device page (brief S1-71 P2b, items 1, 2) with the largest k = `max_k`: the
-/// choice of k, the limits at k × dpi, the fall-back 4 → 2 → 1 with [`NO_AA`] and the refusal by
-/// memory go by the same loop as in [`preview_max_k`]; the k × dpi raster is drawn as a stream and
-/// averaged along the way in the device space ([`crate::device`]). `render.process` is `Rgb` or
-/// `Gray`; `transparent` is the alpha (`render.alpha`), only with `Rgb`; otherwise
-/// `render.options`. The field `antialias` is not read.
+/// choice of k, the limits at k × the render's resolution, the fall-back 4 → 2 → 1 with [`NO_AA`]
+/// and the refusal by memory go by the same loop as in [`preview_max_k`]; the k-raster (k × the
+/// render's resolution) is drawn as a stream and averaged along the way in the device space
+/// ([`crate::device`]). `render.process` is `Rgb` or `Gray`; `transparent` is the alpha
+/// (`render.alpha`), only with `Rgb`; otherwise `render.options`. The field `antialias` is not
+/// read.
 ///
 /// # Examples
 ///
@@ -321,6 +441,40 @@ pub fn device_max_k(
     o: &PreviewOptions,
     max_k: u8,
 ) -> Result<DevicePage, Error> {
+    let mut image = Collect::default();
+    let rows = device_rows_max_k(doc, page, o, max_k, &mut image)?;
+    Ok(rows.page(image.image()))
+}
+
+/// The rows of [`device_max_k`] (brief S1-181 P2, `design.md` §3.3): the same k, warnings and
+/// skips, its image's rows handed to `rows` as each finishes, top to bottom, so the image is never
+/// held whole. Each attempt at a k starts with [`ImageRows::begin`]; the rows of an earlier attempt
+/// are void.
+///
+/// # Examples
+///
+/// ```no_run
+/// use ifpdf_model::{Bytes, Document, Limits};
+/// use ifpdf_preview::{PngRows, PreviewOptions, device_rows_max_k};
+/// use ifpdf_render::Process;
+///
+/// let bytes = std::fs::read("input.pdf")?;
+/// let doc = Document::open(Bytes::from(bytes), &Limits::default())?;
+/// let page = doc.page(1).ok_or("no page 1")??;
+/// let mut options = PreviewOptions::default();
+/// options.render.process = Process::Rgb;
+/// let mut png = PngRows::new(72, None);
+/// let rows = device_rows_max_k(&doc, &page, &options, 4, &mut png)?;
+/// println!("{} bytes, k = {}", png.finish()?.len(), rows.k);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+pub fn device_rows_max_k(
+    doc: &Document,
+    page: &Page<'_>,
+    o: &PreviewOptions,
+    max_k: u8,
+    rows: &mut dyn ImageRows,
+) -> Result<PageRows, Error> {
     let samples = match (o.render.process, o.transparent) {
         (Process::Rgb, false) => Samples::Rgb,
         (Process::Rgb, true) => Samples::Rgba,
@@ -340,17 +494,22 @@ pub fn device_max_k(
     base.bits = Bits::Eight;
     base.smooth_mask = false;
     base.alpha = o.transparent;
-    let (rendered, image, k, stops) = by_k(
+    let (rendered, (), k, stops) = by_k(
         doc,
         page,
         &base,
         max_k,
         |w, h| device_memory(w, h, samples.channels()),
         |options, k, kh, w, h| {
+            rows.begin(k, w, h, samples)?;
             let mut averager = Averager::new(k, kh, w, h, samples);
-            let mut sink = |y0: u32, rows: Plates| averager.feed(y0, &rows);
-            let rendered = render_rows(doc, page, options, &mut sink)?;
-            Ok((rendered, averager.finish()))
+            let rendered = {
+                let out = &mut *rows;
+                let mut sink = |y0: u32, plates: Plates| averager.feed(y0, &plates, &mut *out);
+                render_rows(doc, page, options, &mut sink)?
+            };
+            averager.finish(&mut *rows)?;
+            Ok((rendered, ()))
         },
     )?;
     let Rendered {
@@ -365,8 +524,7 @@ pub fn device_max_k(
     }
     Error::cancel_wins(
         &o.render.cancel,
-        Ok(DevicePage {
-            image,
+        Ok(PageRows {
             k,
             warnings,
             skipped,
@@ -374,13 +532,13 @@ pub fn device_max_k(
     )
 }
 
-/// The screen input of `pbmraw` and `pngmono` (brief S1-136 P1, D2): the gray device page at
-/// `render.dpi`, rendered at k = 1 (the screened devices never anti-alias) with
-/// [`Bits::Sixteen`] and `screen` (`ifpdf_render::Options::screen`, brief S1-154 P1, D3); per
-/// pixel the value `w` the default screen takes, 65535 is white (`Options::screen` says which
-/// paint gives which value). A page the
-/// render composes for gs comes back with 8-bit samples; they are widened by 257. The limits and
-/// refusals are those of [`device_max_k`] at `max_k` 1; its own memory is 2 bytes per pixel.
+/// The screen input of `pbmraw` and `pngmono` (brief S1-136 P1, D2): the gray device page at the
+/// render's resolution ([`Options::axes`] of `render`), rendered at k = 1 (the screened devices
+/// never anti-alias) with [`Bits::Sixteen`] and `screen` (`ifpdf_render::Options::screen`, brief
+/// S1-154 P1, D3); per pixel the value `w` the default screen takes, 65535 is white
+/// (`Options::screen` says which paint gives which value). A page the render composes for gs comes
+/// back with 8-bit samples; they are widened by 257. The limits and refusals are those of
+/// [`device_max_k`] at `max_k` 1; its own memory is 2 bytes per pixel.
 /// `render.process` is `Gray` and `transparent` is off, otherwise `render.options`. The fields
 /// `antialias`, `render.bits` and `render.screen` are not read; a window is `render.options`.
 ///
@@ -486,12 +644,13 @@ pub fn screen_page(
 }
 
 /// The loop over k (R6, brief S1-36, R3, R4) — one for the preview and the device page: k from {4,
-/// 2, 1}, not more than `max_k` (0 — as 1); the geometry at dpi (its refusal — as with the render:
-/// after the census); memory `own(w, h)` beyond the render larger than `limits.memory` — the
-/// refusal `memory` before the render at any k; `draw(options at k × dpi, k, height of the k × dpi
-/// raster, w, h)` — a streaming render with its own row sink. A repeat with a smaller k — only
-/// after a refusal by a limit that grows with the resolution ([`BY_RESOLUTION`]); the result also
-/// holds the limits at which k > 1 stopped (the text [`NO_AA`]).
+/// 2, 1}, not more than `max_k` (0 — as 1); the geometry at the render's resolution (rx, ry)
+/// ([`Options::axes`]; its refusal — as with the render: after the census); memory `own(w, h)`
+/// beyond the render larger than `limits.memory` — the refusal `memory` before the render at any k;
+/// `draw(options at k × (rx, ry), k, height of the k-raster, w, h)` — a streaming render with its
+/// own row sink. A repeat with a smaller k — only after a refusal by a limit that grows with the
+/// resolution ([`BY_RESOLUTION`]); the result also holds the limits at which k > 1 stopped (the
+/// text [`NO_AA`]).
 #[allow(clippy::type_complexity)]
 fn by_k<T>(
     doc: &Document,
@@ -514,8 +673,8 @@ fn by_k_tries<T>(
     own: impl Fn(u32, u32) -> u64,
     mut draw: impl FnMut(&Options, u8, u32, u32, u32) -> Result<(Rendered, T), Error>,
 ) -> Result<(Rendered, T, u8, Vec<String>), Error> {
-    // The geometry at dpi. Its refusal — as with the render: after the census (what is not ready —
-    // as a list).
+    // The geometry at the render's resolution. Its refusal — as with the render: after the census
+    // (what is not ready — as a list).
     let size = match geometry(page, base) {
         Ok(read) => read.value,
         Err(error) => {
@@ -537,14 +696,33 @@ fn by_k_tries<T>(
     let mut stops = Vec::new();
     for k in ks {
         let last = k == 1;
-        let Some(dpi) = base.dpi.checked_mul(u32::from(k)) else {
-            stops.push(format!("k = {k}: dpi × k exceeds 2³²"));
-            continue;
-        };
         let mut options = base.clone();
-        options.dpi = dpi;
-        if k > 1 {
-            options.limits = limits_at(&base.limits, base.dpi, dpi);
+        match base.resolution {
+            // The render takes its resolution from `resolution` and ignores `dpi` (brief S1-188,
+            // D2): the k-attempt scales both axes by k, and its limits follow ⌈max(rx, ry)⌉.
+            Some([rx, ry]) if k > 1 => {
+                let (kx, ky) = (rx * f64::from(k), ry * f64::from(k));
+                let (from, to) = (rx.max(ry).ceil(), kx.max(ky).ceil());
+                if !(kx.is_finite() && ky.is_finite()) || to > f64::from(u32::MAX) {
+                    stops.push(format!("k = {k}: the resolution × k exceeds 2³²"));
+                    continue;
+                }
+                options.resolution = Some([kx, ky]);
+                // `from` ≤ `to` ≤ 2³² − 1 and the base axes are at least 1 (checked by the
+                // geometry above), so both casts are exact.
+                options.limits = limits_at(&base.limits, from as u32, to as u32);
+            }
+            Some(_) => {}
+            None => {
+                let Some(dpi) = base.dpi.checked_mul(u32::from(k)) else {
+                    stops.push(format!("k = {k}: dpi × k exceeds 2³²"));
+                    continue;
+                };
+                options.dpi = dpi;
+                if k > 1 {
+                    options.limits = limits_at(&base.limits, base.dpi, dpi);
+                }
+            }
         }
         // At k = 1 the k-raster is the page raster (its height, not a window's).
         let kh = if last {
@@ -593,7 +771,7 @@ fn by_k_tries<T>(
             }
             None => kh,
         };
-        // The k × dpi raster — by render passes by the memory plan (brief S1-36, step 12): only the
+        // The k-raster — by render passes by the memory plan (brief S1-36, step 12): only the
         // result is in memory whole; if its memory is not there — a refusal before the render at
         // any k.
         if extra > memory {
@@ -652,8 +830,9 @@ fn no_aa(k: u8, max_k: u8, stops: &[String]) -> Option<Warning> {
     })
 }
 
-/// The render at k × dpi as a stream (brief S1-36, step 12): the rows of the passes are combined
-/// into the preview as they go ([`Composer`]); `kh` — the height of the k × dpi raster.
+/// The render at k × the render's resolution as a stream (brief S1-36, step 12): the rows of the
+/// passes are combined into the preview as they go ([`Composer`]); `kh` — the height of the
+/// k-raster.
 #[allow(clippy::too_many_arguments)]
 fn streamed(
     doc: &Document,
@@ -682,39 +861,48 @@ fn streamed(
     Ok((rendered, composed))
 }
 
-/// The image rows of [`proof_image_max_k`] (brief S1-181 P1, step 4): each finished preview row
-/// is converted at once, by the link and in the pieces of the whole-page path ([`finish`], the
+/// The image rows of [`proof_rows_max_k`] (brief S1-181 P1, step 4; P2): each finished preview
+/// row is converted at once, by the link and in the pieces of the whole-page path ([`finish`], the
 /// command line's `pixels`): RGB and RGBA by rows of w pixels, gray by pieces of
-/// [`crate::srgb::CHUNK`] pixels of the whole image. Held: the image and one row of the composite,
-/// ink composite, alpha and RGB, and for gray the composite not yet converted, 4·(w + 4096) bytes
-/// allocated once.
-struct ImageRows {
+/// [`crate::srgb::CHUNK`] pixels of the whole image; each converted image row goes to the
+/// consumer. Held: one row of the composite, ink composite, alpha, RGB and the image, and for gray
+/// the composite not yet converted, 4·(w + 4096) bytes, and the gray pixels not yet handed out,
+/// 2·w + 4096 bytes, both allocated once.
+struct ProofRows<'r> {
     w: usize,
     samples: Samples,
-    /// The link (sRGB, or gray for `Samples::Gray`); its error, or the first conversion error, is
-    /// returned once the render ends.
+    /// The link (sRGB, or gray for `Samples::Gray`); its error, or the first conversion or
+    /// consumer error, is returned once the render ends.
     link: Result<Link, Error>,
     cmyk: Vec<u8>,
     ink: Vec<u8>,
     alpha: Vec<u8>,
     rgb: Vec<u8>,
     /// Gray: the composite not yet converted (less than one piece between rows, one row more within
-    /// [`ImageRows::convert`]; its capacity is set once, so it never grows) and the pixels converted.
+    /// [`ProofRows::convert`]; its capacity is set once, so it never grows).
     pending: Vec<u8>,
-    converted: usize,
-    image: Vec<u8>,
+    /// The image row (RGB, RGBA), or the gray pixels converted and not yet handed out.
+    line: Vec<u8>,
+    out: &'r mut dyn ImageRows,
 }
 
-impl ImageRows {
-    fn new(w: u32, h: u32, samples: Samples, profiles: &ifpdf_render::Profiles) -> ImageRows {
+impl<'r> ProofRows<'r> {
+    fn new(
+        w: u32,
+        samples: Samples,
+        profiles: &ifpdf_render::Profiles,
+        out: &'r mut dyn ImageRows,
+    ) -> ProofRows<'r> {
         let w = w as usize;
         let alpha = samples == Samples::Rgba;
+        let gray = samples == Samples::Gray;
         let (link, rgb) = match samples {
             Samples::Gray => (Link::gray(profiles), 0),
             Samples::Rgb => (Link::new(profiles), 0),
             Samples::Rgba => (Link::new(profiles), 3 * w),
         };
-        ImageRows {
+        let piece = crate::srgb::CHUNK;
+        ProofRows {
             w,
             samples,
             link,
@@ -722,35 +910,29 @@ impl ImageRows {
             ink: vec![0u8; if alpha { 4 * w } else { 0 }],
             alpha: vec![0u8; if alpha { w } else { 0 }],
             rgb: vec![0u8; rgb],
-            pending: Vec::with_capacity(if samples == Samples::Gray {
-                4 * (w + crate::srgb::CHUNK)
+            pending: Vec::with_capacity(if gray { 4 * (w + piece) } else { 0 }),
+            line: if gray {
+                Vec::with_capacity(2 * w + piece)
             } else {
-                0
-            }),
-            converted: 0,
-            image: vec![0u8; w * h as usize * samples.channels()],
+                vec![0u8; w * samples.channels()]
+            },
+            out,
         }
     }
 
-    fn convert(&mut self, i: usize) -> Result<(), Error> {
+    fn convert(&mut self) -> Result<(), Error> {
         let link = self.link.as_ref().map_err(Clone::clone)?;
         let w = self.w;
         let row = w.max(1);
         match self.samples {
             Samples::Rgb => {
-                let dst = self
-                    .image
-                    .get_mut(3 * i * w..3 * (i + 1) * w)
-                    .unwrap_or_default();
-                link.apply(&self.cmyk, dst, row)
+                link.apply(&self.cmyk, &mut self.line, row)?;
+                self.out.row(&self.line)
             }
             Samples::Rgba => {
                 link.apply(&self.ink, &mut self.rgb, row)?;
-                let dst = self
-                    .image
-                    .get_mut(4 * i * w..4 * (i + 1) * w)
-                    .unwrap_or_default();
-                for ((px, rgb), &a) in dst
+                for ((px, rgb), &a) in self
+                    .line
                     .as_chunks_mut::<4>()
                     .0
                     .iter_mut()
@@ -759,45 +941,49 @@ impl ImageRows {
                 {
                     *px = [rgb[0], rgb[1], rgb[2], a];
                 }
-                Ok(())
+                self.out.row(&self.line)
             }
             Samples::Gray => {
                 self.pending.extend_from_slice(&self.cmyk);
                 let piece = crate::srgb::CHUNK;
                 let whole = self.pending.len() / (4 * piece) * piece;
-                let dst = self
-                    .image
-                    .get_mut(self.converted..self.converted + whole)
-                    .unwrap_or_default();
-                link.apply(
-                    self.pending.get(..4 * whole).unwrap_or_default(),
-                    dst,
-                    piece,
-                )?;
-                self.pending.drain(..4 * whole);
-                self.converted += whole;
-                Ok(())
+                self.gray(whole)
             }
         }
     }
 
-    /// The image once the last row is in: the rest of the gray pieces, or the first error.
-    fn finish(mut self) -> Result<Vec<u8>, Error> {
+    /// Gray: the first `pixels` of the pending composite converted in pieces, and the whole rows
+    /// among the converted pixels handed out.
+    fn gray(&mut self, pixels: usize) -> Result<(), Error> {
         let link = self.link.as_ref().map_err(Clone::clone)?;
-        if !self.pending.is_empty() {
-            let pixels = self.pending.len() / 4;
-            let dst = self
-                .image
-                .get_mut(self.converted..self.converted + pixels)
-                .unwrap_or_default();
-            link.apply(&self.pending, dst, crate::srgb::CHUNK)?;
-            self.pending.clear();
+        let at = self.line.len();
+        self.line.resize(at + pixels, 0);
+        link.apply(
+            self.pending.get(..4 * pixels).unwrap_or_default(),
+            self.line.get_mut(at..).unwrap_or_default(),
+            crate::srgb::CHUNK,
+        )?;
+        self.pending.drain(..4 * pixels);
+        let w = self.w.max(1);
+        let rows = self.line.len() / w;
+        for row in self.line.chunks_exact(w).take(rows) {
+            self.out.row(row)?;
         }
-        Ok(self.image)
+        self.line.drain(..rows * w);
+        Ok(())
+    }
+
+    /// The end once the last row is in: the rest of the gray pieces, or the first error.
+    fn finish(mut self) -> Result<(), Error> {
+        self.link.as_ref().map_err(Clone::clone)?;
+        if self.samples == Samples::Gray && !self.pending.is_empty() {
+            self.gray(self.pending.len() / 4)?;
+        }
+        Ok(())
     }
 }
 
-impl Out for ImageRows {
+impl Out for ProofRows<'_> {
     fn row(&mut self, _i: usize) -> RowBuffers<'_> {
         let alpha = self.samples == Samples::Rgba;
         (
@@ -807,59 +993,61 @@ impl Out for ImageRows {
         )
     }
 
-    fn done(&mut self, i: usize) {
+    fn done(&mut self, _i: usize) {
         if self.link.is_ok()
-            && let Err(error) = self.convert(i)
+            && let Err(error) = self.convert()
         {
             self.link = Err(error);
         }
     }
 }
 
-/// The render at k × dpi as a stream into the proof image (brief S1-181 P1, step 4): as
-/// [`streamed`], the rows of the passes go through the [`Composer`] straight into [`ImageRows`];
-/// the image and the [`crate::NO_EQUIVALENT`] warnings.
-fn streamed_image(
+/// The render at k × the render's resolution as a stream into the proof image's rows (brief S1-181
+/// P1, step 4; P2): as [`streamed`], the rows of the passes go through the [`Composer`] straight
+/// into [`ProofRows`] and on to `rows`; the [`crate::NO_EQUIVALENT`] warnings.
+fn streamed_rows(
     doc: &Document,
     page: &Page<'_>,
     options: &Options,
     (k, kh, w, h): (u8, u32, u32, u32),
     samples: Samples,
     profiles: &ifpdf_render::Profiles,
-) -> Result<(Rendered, (Image, Vec<Warning>)), Error> {
+    rows: &mut dyn ImageRows,
+) -> Result<(Rendered, Vec<Warning>), Error> {
     let alpha = samples == Samples::Rgba;
-    let mut composer: Option<Composer<ImageRows>> = None;
-    let mut sink = |y0: u32, rows: Plates| {
-        composer
-            .get_or_insert_with(|| {
-                let out = ImageRows::new(w, h, samples, profiles);
-                Composer::with_out(&rows, kh, k, w, h, alpha, out)
-                    .with_cancel(options.cancel.clone())
-            })
-            .feed(y0, rows);
+    let mut target = Some(rows);
+    let mut composer: Option<Composer<ProofRows<'_>>> = None;
+    let mut sink = |y0: u32, plates: Plates| {
+        if composer.is_none()
+            && let Some(out) = target.take()
+        {
+            let out = ProofRows::new(w, samples, profiles, out);
+            composer = Some(
+                Composer::with_out(&plates, kh, k, w, h, alpha, out)
+                    .with_cancel(options.cancel.clone()),
+            );
+        }
+        if let Some(composer) = composer.as_mut() {
+            composer.feed(y0, plates);
+        }
         Ok(())
     };
     let rendered = render_rows(doc, page, options, &mut sink)?;
-    let composer = match composer {
-        Some(composer) => composer,
-        None => {
+    let composer = match (composer, target) {
+        (Some(composer), _) => composer,
+        (None, Some(out)) => {
             let plates = &rendered.plates;
-            let out = ImageRows::new(w, h, samples, profiles);
+            let out = ProofRows::new(w, samples, profiles, out);
             let mut composer = Composer::with_out(plates, plates.height, k, w, h, alpha, out)
                 .with_cancel(options.cancel.clone());
             composer.rows(plates, 0);
             composer
         }
+        (None, None) => return Ok((rendered, Vec::new())),
     };
     let (out, warnings) = composer.into_out();
-    let data = out.finish()?;
-    let image = Image {
-        width: w,
-        height: h,
-        samples,
-        data,
-    };
-    Ok((rendered, (image, warnings)))
+    out.finish()?;
+    Ok((rendered, warnings))
 }
 
 /// The rows of the preview's sRGB conversion between two cancel polls (brief S1-174, D4 item 4).
@@ -913,6 +1101,221 @@ fn finish(
         warnings,
         skipped,
     })
+}
+
+/// The render options of the preview's loop over k: `o.render` with 8 bits and no 'smooth colour'
+/// mask (the preview's own).
+fn base_options(o: &PreviewOptions) -> Options {
+    let mut base = o.render.clone();
+    base.bits = Bits::Eight;
+    base.smooth_mask = false;
+    base
+}
+
+/// The averaged plates of a page ([`preview_plates_max_k`]; brief S1-190, D2): the preview's
+/// plates on its output grid, before the composite.
+#[derive(Clone, Debug)]
+pub struct PreviewPlates {
+    /// The plates on the output grid of [`preview_max_k`] (the window's, or the page's), 8 bits:
+    /// the render's named planes in its order with their names and equivalents, and its shared
+    /// buffer if it has one, each averaged over k × k blocks as the composite averages them;
+    /// `capacity` and `free` are the render's. Rows no raster row reaches are paper (0).
+    pub plates: Plates,
+    /// The actual smoothing factor: 4, 2 or 1 (R6).
+    pub k: u8,
+    /// The render warnings, the repairs of 'draft', `render.aa`: the list of [`preview_max_k`]
+    /// without its `preview.equivalent` entries, which [`crate::compose`] of the shown plates
+    /// gives.
+    pub warnings: Vec<Warning>,
+    /// What was skipped in 'draft'.
+    pub skipped: Vec<Missing>,
+}
+
+/// The averaged plates of the preview with the largest k = `max_k` (brief S1-190): the plates
+/// that [`preview_max_k`] merges into its composite, on its output grid, with the same loop over
+/// k (4 → 2 → 1), limits at k, window, cancel and fall-back with [`NO_AA`]. A viewer that shows a
+/// subset of inks keeps them and recomposes on every ink change without a new render.
+///
+/// - **The relation.** At the same k (see the memory below) and with the same arguments,
+///   [`crate::compose`]`(&plates, 1, width, height, false).cmyk` is [`Preview::cmyk`] of
+///   [`preview_max_k`], and [`crate::SrgbLink::convert`] of it is [`Preview::rgb`] when
+///   `transparent` is off.
+/// - **Warnings.** The render warnings, the repairs, then [`NO_AA`]. The [`crate::NO_EQUIVALENT`]
+///   warnings concern the composite: they come from [`crate::compose`] of the plates shown, so a
+///   hidden plate without an equivalent raises none.
+/// - **Memory.** The result is reserved before the render at its bound, (4 +
+///   `render.color.spots`) · w · h bytes on the w × h output grid: above `limits.memory` it is the
+///   `memory` refusal, as with the preview. The render gets the rest, so it may take more passes
+///   than for [`preview_max_k`], and on a page near a limit summed over passes fall back one k
+///   earlier: [`PreviewPlates::k`] gives the k taken.
+/// - **Options.** `antialias` is not read, as with [`preview_max_k`]; nor is `transparent`, since
+///   the plates do not depend on it. `render.kept` is honoured by the render.
+///
+/// # Examples
+///
+/// ```no_run
+/// use ifpdf_model::{Bytes, Document, Limits};
+/// use ifpdf_preview::{PreviewOptions, SrgbLink, compose, preview_plates_max_k};
+/// use ifpdf_render::Plates;
+///
+/// let bytes = std::fs::read("input.pdf")?;
+/// let doc = Document::open(Bytes::from(bytes), &Limits::default())?;
+/// let page = doc.page(1).ok_or("no page 1")??;
+/// let o = PreviewOptions::default();
+/// let all = preview_plates_max_k(&doc, &page, &o, 4)?;
+/// // Show Cyan and Black only.
+/// let mut shown: Plates = all.plates.clone();
+/// shown
+///     .planes
+///     .retain(|plane| [&b"Cyan"[..], b"Black"].contains(&plane.name.as_bytes()));
+/// let (w, h) = (shown.width, shown.height);
+/// let composite = compose(&shown, 1, w, h, false);
+/// let rgb = SrgbLink::new(&o.render.profiles)?.convert(&composite.cmyk)?;
+/// println!("{w} x {h} pixels, k = {}, {} bytes", all.k, rgb.len());
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+pub fn preview_plates_max_k(
+    doc: &Document,
+    page: &Page<'_>,
+    o: &PreviewOptions,
+    max_k: u8,
+) -> Result<PreviewPlates, Error> {
+    let base = base_options(o);
+    let spots = base.color.spots;
+    let (rendered, plates, k, stops) = by_k(
+        doc,
+        page,
+        &base,
+        max_k,
+        |w, h| plates_memory(w, h, spots),
+        |options, k, kh, w, h| streamed_plates(doc, page, options, k, kh, w, h),
+    )?;
+    let Rendered {
+        mut warnings,
+        repairs,
+        skipped,
+        ..
+    } = rendered;
+    warnings.extend(repairs);
+    if let Some(warning) = no_aa(k, max_k, &stops) {
+        warnings.push(warning);
+    }
+    Error::cancel_wins(
+        &o.render.cancel,
+        Ok(PreviewPlates {
+            plates,
+            k,
+            warnings,
+            skipped,
+        }),
+    )
+}
+
+/// The memory bound of [`PreviewPlates::plates`] on the `w × h` grid, in bytes (brief S1-190,
+/// D4): 4 process planes and `spots` planes ([`ifpdf_render::ColorLimits::spots`]: the named spot
+/// planes and the shared buffer), one byte per pixel each.
+fn plates_memory(w: u32, h: u32, spots: usize) -> u64 {
+    let planes = u64::try_from(spots).unwrap_or(u64::MAX).saturating_add(4);
+    u64::from(w)
+        .saturating_mul(u64::from(h))
+        .saturating_mul(planes)
+}
+
+/// The averaged plates as [`Composer`] hands their rows over ([`Out::PLANES`]).
+struct PlateStore {
+    plates: Plates,
+}
+
+impl PlateStore {
+    /// Paper plates on the `w × h` grid with the names, equivalents, capacity, free places and
+    /// shared buffer of the render's plates `head`.
+    fn new(head: &Plates, w: u32, h: u32) -> PlateStore {
+        let area = w as usize * h as usize;
+        PlateStore {
+            plates: Plates {
+                width: w,
+                height: h,
+                bits: Bits::Eight,
+                planes: head
+                    .planes
+                    .iter()
+                    .map(|plane| ifpdf_render::Plane {
+                        name: plane.name.clone(),
+                        samples: Plane::U8(vec![0u8; area]),
+                        equivalent: plane.equivalent,
+                    })
+                    .collect(),
+                capacity: head.capacity,
+                free: head.free,
+                shared: head.shared.as_ref().map(|_| Plane::U8(vec![0u8; area])),
+            },
+        }
+    }
+}
+
+impl Out for PlateStore {
+    const PLANES: bool = true;
+
+    fn row(&mut self, _i: usize) -> RowBuffers<'_> {
+        (None, None, None)
+    }
+
+    fn done(&mut self, _i: usize) {}
+
+    fn plane(&mut self, p: usize, i: usize) -> Option<&mut [u8]> {
+        let row = self.plates.width as usize;
+        let samples = self
+            .plates
+            .planes
+            .iter_mut()
+            .map(|plane| &mut plane.samples)
+            .chain(self.plates.shared.as_mut())
+            .nth(p)?;
+        match samples {
+            Plane::U8(v) => v.get_mut(i * row..(i + 1) * row),
+            Plane::U16(_) => None,
+        }
+    }
+}
+
+/// The render at k × dpi as a stream into the averaged plates (brief S1-190, step 3): as
+/// [`streamed`], the rows of the passes go through the [`Composer`], here into a [`PlateStore`]
+/// made from the head of the first rows; its [`crate::NO_EQUIVALENT`] warnings are dropped.
+#[allow(clippy::too_many_arguments)]
+fn streamed_plates(
+    doc: &Document,
+    page: &Page<'_>,
+    options: &Options,
+    k: u8,
+    kh: u32,
+    w: u32,
+    h: u32,
+) -> Result<(Rendered, Plates), Error> {
+    let mut composer: Option<Composer<PlateStore>> = None;
+    let mut sink = |y0: u32, rows: Plates| {
+        composer
+            .get_or_insert_with(|| {
+                let out = PlateStore::new(&rows, w, h);
+                Composer::with_out(&rows, kh, k, w, h, false, out)
+                    .with_cancel(options.cancel.clone())
+            })
+            .feed(y0, rows);
+        Ok(())
+    };
+    let rendered = render_rows(doc, page, options, &mut sink)?;
+    let composer = match composer {
+        Some(composer) => composer,
+        None => {
+            let plates = &rendered.plates;
+            let out = PlateStore::new(plates, w, h);
+            let mut composer = Composer::with_out(plates, plates.height, k, w, h, false, out)
+                .with_cancel(options.cancel.clone());
+            composer.rows(plates, 0);
+            composer
+        }
+    };
+    let (store, _) = composer.into_out();
+    Ok((rendered, store.plates))
 }
 
 #[cfg(test)]

@@ -137,13 +137,53 @@ fn profile(error: ifpdf_icc::Error) -> Error {
     ))
 }
 
+/// The link of [`srgb_from_composite`], built once for many composites (brief S1-190, D6): the lcms
+/// 16-bit link `output` → `rgb` of the set with the same options. [`SrgbLink::convert`] gives the
+/// bytes of [`srgb_from_composite`] with the same profiles. The link is `Send + Sync`: threads
+/// share one by `Arc`.
+///
+/// # Examples
+///
+/// ```
+/// use ifpdf_preview::SrgbLink;
+/// use ifpdf_render::Profiles;
+///
+/// fn shared<T: Send + Sync>(_: &T) {}
+///
+/// let link = SrgbLink::new(&Profiles::default())?;
+/// shared(&link);
+/// // Two composites through one link: bare paper, then full black ink.
+/// let paper = link.convert(&[0, 0, 0, 0])?;
+/// let black = link.convert(&[0, 0, 0, 255])?;
+/// assert_eq!((paper.len(), black.len()), (3, 3));
+/// assert!(paper[0] > black[0]);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+pub struct SrgbLink {
+    link: Link,
+}
+
+impl SrgbLink {
+    /// The link `output` → `rgb` of `profiles` with the options of [`srgb_from_composite`].
+    pub fn new(profiles: &Profiles) -> Result<SrgbLink, Error> {
+        Link::new(profiles).map(|link| SrgbLink { link })
+    }
+
+    /// An 8-bit CMYK composite (4 bytes per pixel) to 8-bit sRGB (3 bytes) by R5 item 3. A length
+    /// that is not a multiple of 4 loses its tail.
+    pub fn convert(&self, cmyk: &[u8]) -> Result<Vec<u8>, Error> {
+        let pixels = cmyk.len() / 4;
+        let mut rgb = vec![0u8; 3 * pixels];
+        self.link
+            .apply(cmyk.get(..4 * pixels).unwrap_or_default(), &mut rgb, CHUNK)?;
+        Ok(rgb)
+    }
+}
+
 /// An 8-bit CMYK composite (4 bytes per pixel) to 8-bit sRGB (3 bytes) by R5 item 3. A length that
 /// is not a multiple of 4 loses its tail.
 pub fn srgb_from_composite(cmyk: &[u8], p: &Profiles) -> Result<Vec<u8>, Error> {
-    let pixels = cmyk.len() / 4;
-    let mut rgb = vec![0u8; 3 * pixels];
-    Link::new(p)?.apply(cmyk.get(..4 * pixels).unwrap_or_default(), &mut rgb, CHUNK)?;
-    Ok(rgb)
+    SrgbLink::new(p)?.convert(cmyk)
 }
 
 /// A gray colour proof (brief S1-47, P5b, item 2): an 8-bit CMYK composite (4 bytes per pixel) ×
