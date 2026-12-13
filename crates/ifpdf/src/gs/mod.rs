@@ -113,6 +113,34 @@ pub fn run(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> i32 {
+    run_signals(args, env, stdin, out, err, false).0
+}
+
+/// [`run`], with `signals` the raster run installs the handler of SIGINT and SIGTERM (brief
+/// S1-174, D5): the exit code and the signal that cancelled the run. After such a cancel nothing
+/// is printed of the error, as Ghostscript 10.08 prints nothing on these signals (measure
+/// `s174_gs_sig`).
+pub(crate) fn run_signals(
+    args: &[OsString],
+    env: &GsEnv,
+    stdin: &mut dyn Read,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+    signals: bool,
+) -> (i32, Option<i32>) {
+    let mut received = None;
+    let code = run_in(args, env, stdin, out, err, (signals, &mut received));
+    (code, received)
+}
+
+fn run_in(
+    args: &[OsString],
+    env: &GsEnv,
+    stdin: &mut dyn Read,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+    (signals, received): (bool, &mut Option<i32>),
+) -> i32 {
     let cmd = match strings(args) {
         Ok(args) => args,
         Err(e) => return fail(&e, err),
@@ -163,7 +191,10 @@ pub fn run(
         }
     };
     say(out, err, &banner());
-    let mut progress = exec::Report::default();
+    let mut progress = exec::Report {
+        signals,
+        ..exec::Report::default()
+    };
     let result = parsed
         .and_then(|items| plan::plan(&items, env.device.as_deref()))
         .and_then(|plan| {
@@ -186,6 +217,11 @@ pub fn run(
     }
     for w in &progress.warnings {
         let _ = writeln!(err, "{w}");
+    }
+    *received = progress.received;
+    if received.is_some() {
+        // Cancelled by a signal: the files are removed, nothing of the error is printed.
+        return 1;
     }
     match result {
         Ok(()) => {
@@ -466,7 +502,7 @@ pub fn help() -> String {
          pdfwrite: objects of removed pages are not written\n  \
          pdfwrite -dUse<Box>Box: a page without the box keeps its CropBox and is seen at the CropBox size (gs keeps the MediaBox size and clips the content by the CropBox)\n  \
          pdfwrite -dFIXEDMEDIA (any value) and -g: refused (gs clips the content to the old MediaBox)\n  \
-         a page within 0.032 pt of a gs paper size, or, on the CMYK devices, of the -sPAPERSIZE, -dDEVICEWIDTHPOINTS, -dDEVICEWIDTH size without -dFIXEDMEDIA, -g or -dPDFFitPage, keeps its own size with a warning (gs resizes it to that size)\n  \
+         a page within 0.032 pt of a gs paper size, or, on the raster devices, of the -sPAPERSIZE, -dDEVICEWIDTHPOINTS, -dDEVICEWIDTH size without -dFIXEDMEDIA, -g or -dPDFFitPage, keeps its own size with a warning (gs resizes it to that size)\n  \
          pdfwrite with %d builds each page file from the whole input: on large files it is slower than gs\n  \
          tiff32nc, tiffscaled32, tiff64nc, psdcmyk, psdcmyk16 and jpegcmyk embed our output profile (ISO Coated v2 or -sOutputICCProfile), not the gs default profile\n  \
          tiffsep, tiff32nc, tiffscaled32, tiff64nc, tiff24nc, tiffscaled24, tiffgray and tiffscaled8 with more than one page need %d in the output name (gs: tiffsep writes page 1, the others a multi-page TIFF)\n  \

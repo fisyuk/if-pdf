@@ -383,6 +383,7 @@ fn sixty_thousand_square_live_bytes() {
     let resources = ifpdf_host::Resources {
         threads: std::thread::available_parallelism().map_or(1, |n| n.get()),
         memory,
+        ..ifpdf_host::Resources::default()
     };
     let base = CURRENT.load(Ordering::Relaxed);
     PEAK.store(base, Ordering::Relaxed);
@@ -497,7 +498,11 @@ fn separate_peak_within_memory() {
         let dir = std::env::temp_dir().join(format!("s194-t2-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let sink = FileSink::new(dir.clone());
-        let resources = ifpdf_host::Resources { threads: 4, memory };
+        let resources = ifpdf_host::Resources {
+            threads: 4,
+            memory,
+            ..ifpdf_host::Resources::default()
+        };
         let base = CURRENT.load(Ordering::Relaxed);
         PEAK.store(base, Ordering::Relaxed);
         let started = Instant::now();

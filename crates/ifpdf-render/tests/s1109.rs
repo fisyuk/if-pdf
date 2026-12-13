@@ -217,10 +217,13 @@ fn p2_case(annot: &str, catalog: &str, twin: &str, xobjects: &[String]) -> (Plat
 /// `/AcroForm /DR`; `pp_own`: an open `Popup`, fonts of a name; `st_draft`: the `Stamp` caption
 /// centred by its marked box W, two text objects under the stamp matrix; `ft_rot90`: the
 /// rotation before the text only; `hl_two`: two overlapping `Highlight` quadrilaterals on the
-/// cyan background, the second group composited with Multiply onto what the first left. Each text
-/// row is a page whose only text is the own appearance: the font library is made for it. Catches
-/// the piece's font not reached, h or W not applied, the opacity not on the text, the rotation on
-/// the border, the groups nested or composited Normal.
+/// cyan background, the second group composited with Multiply onto what the first left;
+/// `w_tf0_50` (T4 of brief S1-179 P1, measure `s1179_p1`): a `0 Tf` widget of height 50, its text at
+/// 37.5 pt placed by the bitmap gauge h 34.3, as the census page `a762cfbef95692c8`. Each text row
+/// is a page whose only text is the own appearance: the font library is made for it. Catches the
+/// piece's font not reached, h or W not applied, the opacity not on the text, the rotation on the
+/// border, the groups nested or composited Normal, a size limit lifted in the model but not end to
+/// end.
 #[test]
 fn own_appearance_text_and_groups_are_drawn_as_the_twin() {
     let hex = |text: &[u8]| -> String { text.iter().map(|b| format!("{b:02X}")).collect() };
@@ -320,6 +323,19 @@ fn own_appearance_text_and_groups_are_drawn_as_the_twin() {
                 "0 0 1 RG 2 w 41 41 118 118 re S 0 1 -1 0 0 0 cm 0 0 1 rg BT /Helv 12 Tf 40 -50.8 \
                  Td <{}> Tj ET",
                 hex(b"Hy")
+            ),
+            &[][..],
+        ),
+        (
+            "w_tf0_50",
+            format!(
+                "/Subtype /Widget /FT /Tx /T (f) /V (field) /DA (/Helv 0 Tf) {dr} \
+                 /Rect [40 40 140 90]"
+            ),
+            String::new(),
+            format!(
+                "0 g BT /Helv 37.5 Tf 42 52.1602 Td <{}> Tj ET",
+                hex(b"field")
             ),
             &[][..],
         ),

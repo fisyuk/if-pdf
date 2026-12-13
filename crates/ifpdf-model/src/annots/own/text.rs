@@ -5,9 +5,9 @@ use ifpdf_cos::{Error, Object};
 
 use super::{
     BorderNote, Da, Fill, Key, OWN_FREETEXT_DA, OWN_FREETEXT_FONT, OWN_FREETEXT_IC,
-    OWN_FREETEXT_LE, OWN_POPUP_PAGE, OWN_STAMP, OWN_TEXT_MAX_SIZE, OWN_WIDGET_FONT, OwnDrawing,
+    OWN_FREETEXT_LE, OWN_POPUP_PAGE, OWN_STAMP, OWN_TEXT_TZ_MAX_SIZE, OWN_WIDGET_FONT, OwnDrawing,
     OwnFont, OwnKind, OwnLayout, OwnPiece, OwnText, OwnTextFont, Paint, Reader, Resolve, Text,
-    da_scan, ending, numbers_of, read,
+    da_scan, ending, numbers_of, own_text_size_drawn, read,
 };
 use crate::value::Value;
 
@@ -56,8 +56,9 @@ impl OwnField {
     /// The text piece of the field with `da`, `q`, `ff` completed; `None`: not drawn here (a
     /// multiline or comb field, `/Q` other than 0 or 1, a `/V` with a byte order mark, a `/DA`
     /// operator outside `Tf`, `g`, `rg`, `k`, `G`, `RG`, `K`, `Tz`, `Tc`, `Tw`, none or more than
-    /// one `Tf`, a font operand that is not a name, a size < 0, or above
-    /// [`OWN_TEXT_MAX_SIZE`] once `0 Tf` is 0.75 · the height).
+    /// one `Tf`, a font operand that is not a name, a size < 0, or, once `0 Tf` is 0.75 · the
+    /// height, a size the model's limits do not draw ([`own_text_size_drawn`]) or a `Tz` other
+    /// than 100 above [`OWN_TEXT_TZ_MAX_SIZE`]).
     pub fn text(&self, da: &[u8], q: i64, ff: i64) -> Option<OwnText> {
         if ff & (1 << 12) != 0 || ff & (1 << 24) != 0 || !matches!(q, 0 | 1) || marked(&self.value)
         {
@@ -71,7 +72,14 @@ impl OwnField {
         let (size, zero) = da.size?;
         let [l, b, r, t] = self.rect;
         let size = if zero { 0.75 * (t - b) } else { size };
-        if size <= 0.0 || size > OWN_TEXT_MAX_SIZE || !size.is_finite() {
+        if size <= 0.0 || !own_text_size_drawn(size) {
+            return None;
+        }
+        let scaled = da
+            .state
+            .iter()
+            .any(|&(value, op)| op == "Tz" && value != 100.0);
+        if scaled && size > OWN_TEXT_TZ_MAX_SIZE {
             return None;
         }
         Some(OwnText {
@@ -288,7 +296,7 @@ impl Reader<'_> {
                 (Some(_), None) => return Ok(None),
                 (None, _) => (OwnTextFont::Named("Helvetica"), 12.0),
             };
-            if size < 0.0 || size > OWN_TEXT_MAX_SIZE || !size.is_finite() {
+            if !(size == 0.0 || (size > 0.0 && own_text_size_drawn(size))) {
                 return Ok(None);
             }
             let (prefix, field) = match rotate.unwrap_or(0) {

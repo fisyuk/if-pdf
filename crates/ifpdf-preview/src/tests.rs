@@ -43,6 +43,72 @@ struct Run {
     outputs: Vec<Output>,
 }
 
+/// T5 (brief S1-174): `preview_file` on the page `ops` (a form of 16384 no-paint operators drawn
+/// 4096 times), the flag set 50 ms after the start, not before: the flag reaches the render, so
+/// the call returns `render.cancelled` within 5 s, not at the end of the page.
+#[test]
+fn preview_file_cancelled() {
+    use std::time::{Duration, Instant};
+    let form = "q Q\n".repeat(8192);
+    let mut objects = vec![
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /XObject << /F 5 0 R >> >> /Contents 4 0 R >>".to_string(),
+    ];
+    let content = "/F Do\n".repeat(4096);
+    objects.push(format!(
+        "<< /Length {} >>\nstream\n{content}\nendstream",
+        content.len()
+    ));
+    objects.push(format!(
+        "<< /Type /XObject /Subtype /Form /BBox [0 0 612 792] /Length {} >>\nstream\n{form}\nendstream",
+        form.len()
+    ));
+    let mut pdf = b"%PDF-1.7\n".to_vec();
+    let mut offsets = Vec::new();
+    for (k, body) in objects.iter().enumerate() {
+        offsets.push(pdf.len());
+        pdf.extend_from_slice(format!("{} 0 obj\n{body}\nendobj\n", k + 1).as_bytes());
+    }
+    let xref = pdf.len();
+    pdf.extend_from_slice(
+        format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes(),
+    );
+    for offset in offsets {
+        pdf.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+    }
+    pdf.extend_from_slice(
+        format!(
+            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+            objects.len() + 1
+        )
+        .as_bytes(),
+    );
+    let cancel = ifpdf_host::Cancel::new();
+    let resources = Resources {
+        cancel: cancel.clone(),
+        ..Resources::default()
+    };
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let done = preview_file(&pdf, &FileOptions::default(), resources);
+        let code = done.result.err().map(|e| e.code.to_string());
+        let _ = sender.send((code, Instant::now()));
+    });
+    std::thread::sleep(Duration::from_millis(50));
+    let set = Instant::now();
+    cancel.cancel();
+    let (code, done) = receiver
+        .recv_timeout(Duration::from_secs(60))
+        .expect("watchdog: preview_file did not return within 60 s of the cancel");
+    assert_eq!(code.as_deref(), Some("render.cancelled"));
+    let took = done.saturating_duration_since(set);
+    assert!(
+        took <= Duration::from_secs(5),
+        "returned {took:?} after the cancel"
+    );
+}
+
 /// A run of the `preview_file` API with default resources.
 fn run(pdf: Vec<u8>, options: FileOptions) -> Run {
     run_with(pdf, options, Resources::default())
@@ -1387,5 +1453,136 @@ fn page_cs_group_kept_on_sheet() {
             ifpdf_render::Samples::U16(v) => (v[20 * 80 + x] >> 8) as u8,
         };
         assert!(k(2) > 0 && k(42) == 0, "C of K: {} and {}", k(2), k(42));
+    }
+}
+
+/// Brief S1-177 P1, T2: a window of the preview at k = 4 (W2) is the crop of the whole-page
+/// preview of the same call, through the composite averager (`preview_max_k`) and the device
+/// averager with alpha (`device_max_k`, RGB, transparent). The page has a non-zero vertical shift
+/// d = H_k − k·H and fewer k-raster columns than k·W, so its right columns are paper; a pixel past
+/// the page is the pixel of a blank page with the same options.
+#[test]
+fn window_preview_k4() {
+    let paint = "0 0.7 0.3 0 k 3.3 2.6 40.45 30.35 re f 0.8 0 0.2 0.1 k 20.7 15.2 39.9 35.25 re f \
+                 q 22.3 0 0 17.7 35.6 5.45 cm /Im Do Q";
+    let image = "<< /Type /XObject /Subtype /Image /Width 3 /Height 2 /ColorSpace /DeviceRGB \
+                 /BitsPerComponent 8 /Length 18 >>\nstream\n";
+    let source = |paint: &str| -> Vec<u8> {
+        let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 60.6 50.45] /Contents 4 0 R \
+                    /Resources << /XObject << /Im 5 0 R >> >> >>";
+        let mut pixels = image.as_bytes().to_vec();
+        pixels.extend([
+            250, 10, 30, 20, 200, 40, 10, 30, 220, 240, 240, 0, 0, 0, 0, 128, 128, 128,
+        ]);
+        pixels.extend_from_slice(b"\nendstream");
+        write_pdf(
+            &[CATALOG, PAGES, page.as_bytes(), &stream("", paint), &pixels],
+            "",
+        )
+    };
+    let open = |bytes: Vec<u8>| {
+        ifpdf_model::Document::open(
+            ifpdf_model::Bytes::from(bytes),
+            &ifpdf_model::Limits::default(),
+        )
+        .unwrap()
+    };
+    let (doc, blank) = (open(source(paint)), open(source("")));
+    let (page, empty) = (
+        doc.page(1).unwrap().unwrap(),
+        blank.page(1).unwrap().unwrap(),
+    );
+    let base = ifpdf_render::Options::new(72);
+    let size = |dpi: u32| {
+        ifpdf_render::geometry(&page, &ifpdf_render::Options::new(dpi))
+            .unwrap()
+            .value
+    };
+    let (one, four) = (size(72), size(288));
+    assert_ne!(
+        crate::composite::shift(four.height, 4, one.height),
+        0,
+        "d ≠ 0"
+    );
+    assert!(four.width < 4 * one.width, "paper columns");
+    let (w, h) = (one.width as i32, one.height as i32);
+    let windows = [
+        (0, 0, 30, 20),
+        (30, 0, w - 30, 20),
+        (0, 20, 30, h - 20),
+        (30, 20, w - 30, h - 20),
+        (50, 40, 20, 20),
+    ];
+    // The window of `data` (n bytes per pixel, W × H), `paper` past the page.
+    let crop = |data: &[u8], n: usize, paper: &[u8], window: (i32, i32, i32, i32)| -> Vec<u8> {
+        let (x0, y0, ww, wh) = window;
+        let mut out = Vec::new();
+        for y in y0..y0 + wh {
+            for x in x0..x0 + ww {
+                if x < w && y < h {
+                    let at = (y * w + x) as usize * n;
+                    out.extend_from_slice(&data[at..at + n]);
+                } else {
+                    out.extend_from_slice(paper);
+                }
+            }
+        }
+        out
+    };
+    let with = |window: Option<(i32, i32, i32, i32)>, rgb: bool| {
+        let mut render = base.clone();
+        render.window = window.map(|(x, y, width, height)| ifpdf_render::Window {
+            x,
+            y,
+            width: width as u32,
+            height: height as u32,
+        });
+        if rgb {
+            let profile = |bytes: &[u8]| std::sync::Arc::<[u8]>::from(bytes);
+            render.profiles = ifpdf_render::Profiles::new(
+                profile(include_bytes!("../../ifpdf-color/profiles/sGrey-v4.icc")),
+                profile(include_bytes!("../../ifpdf-color/profiles/sRGB.icc")),
+                profile(include_bytes!(
+                    "../../ifpdf-color/profiles/ISOcoated_v2_bas.ICC"
+                )),
+                profile(include_bytes!("../../ifpdf-color/profiles/sRGB.icc")),
+            );
+            render.process = ifpdf_render::Process::Rgb;
+        }
+        PreviewOptions {
+            render,
+            antialias: true,
+            transparent: rgb,
+        }
+    };
+    // The composite averager.
+    let whole = crate::preview_max_k(&doc, &page, &with(None, false), 4).unwrap();
+    let paper = crate::preview_max_k(&blank, &empty, &with(None, false), 4).unwrap();
+    for window in windows {
+        let got = crate::preview_max_k(&doc, &page, &with(Some(window), false), 4).unwrap();
+        assert_eq!(got.k, whole.k, "{window:?}: k");
+        assert_eq!((got.width, got.height), (window.2 as u32, window.3 as u32));
+        assert_eq!(
+            got.cmyk,
+            crop(&whole.cmyk, 4, &paper.cmyk[..4], window),
+            "{window:?}: cmyk"
+        );
+        assert_eq!(
+            got.rgb,
+            crop(&whole.rgb, 3, &paper.rgb[..3], window),
+            "{window:?}: rgb"
+        );
+    }
+    // The device averager with alpha.
+    let whole = crate::device_max_k(&doc, &page, &with(None, true), 4).unwrap();
+    let paper = crate::device_max_k(&blank, &empty, &with(None, true), 4).unwrap();
+    for window in windows {
+        let got = crate::device_max_k(&doc, &page, &with(Some(window), true), 4).unwrap();
+        assert_eq!(got.k, whole.k, "{window:?}: k");
+        assert_eq!(
+            got.image.data,
+            crop(&whole.image.data, 4, &paper.image.data[..4], window),
+            "{window:?}: RGBA"
+        );
     }
 }

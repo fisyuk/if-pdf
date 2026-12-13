@@ -112,9 +112,39 @@ pub(crate) fn prepare(
         if matches!(source, Source::Named(_)) && !text.plain_bytes() {
             return Ok(None);
         }
+        if text.size > ifpdf_model::OWN_TEXT_MAX_SIZE && !map_font(run, &source)? {
+            return Ok(None);
+        }
         fonts.push(source);
     }
     Ok(Some(Box::new(OwnRun { drawing, fonts })))
+}
+
+/// Whether `source` is a non-embedded font of a name the engine's font map holds (S1-179 P1, D3):
+/// a font of a name, or a found font dictionary whose `/BaseFont` [`crate::substitute::mapped`]
+/// resolves and whose `/FontDescriptor` has no `/FontFile`, `/FontFile2` or `/FontFile3`. Only
+/// such a font is drawn above [`ifpdf_model::OWN_TEXT_MAX_SIZE`]: the outline gauges are measured
+/// on faces of the map only (measures `s1179_p1`, `s1179_p1c`).
+fn map_font(run: &mut Run<'_, '_>, source: &Source) -> Result<bool, Error> {
+    let Source::Found { value, .. } = source else {
+        return Ok(true);
+    };
+    let base = match value.key(b"BaseFont") {
+        Some(child) => resolve(&mut run.memo, child)?.and_then(|found| found.object().cloned()),
+        None => None,
+    };
+    let Some(Object::Name(name)) = base else {
+        return Ok(false);
+    };
+    if crate::substitute::mapped(name.as_bytes()).is_none() {
+        return Ok(false);
+    }
+    let embedded = entry(run, value, b"FontDescriptor")?.is_some_and(|descriptor| {
+        [b"FontFile".as_slice(), b"FontFile2", b"FontFile3"]
+            .iter()
+            .any(|key| descriptor.key(key).is_some())
+    });
+    Ok(!embedded)
 }
 
 /// The text piece of a widget field (P2 E7): `/DA`, `/Q`, `/Ff` its own, else `/AcroForm`'s
@@ -342,7 +372,8 @@ enum ReadyKind {
 
 /// The pieces of `own` with their content: each text piece's font loaded and laid out (`design.md`
 /// run steps 2–5); adjacent plain pieces of one opacity share a frame. `None`: a font that cannot
-/// be loaded, or is not a simple font of one-byte codes (Type 0, Type 3): *not drawn here*.
+/// be loaded, or is not a simple font of one-byte codes (Type 0, Type 3), or a text the sink
+/// cannot measure ([`text_content`]): *not drawn here*.
 pub(crate) fn ready(run: &mut Run<'_, '_>, own: &OwnRun) -> Result<Option<Vec<Ready>>, Error> {
     let mut loaded = Vec::with_capacity(own.fonts.len());
     for source in &own.fonts {
@@ -383,8 +414,11 @@ pub(crate) fn ready(run: &mut Run<'_, '_>, own: &OwnRun) -> Result<Option<Vec<Re
                 let at = run.frame().map_or(0, |frame| frame.current);
                 crate::text::font_set(run, &font, at);
                 let size = printed(text.size);
+                let Some(content) = text_content(run, text, &font, size) else {
+                    return Ok(None);
+                };
                 out.push(Ready {
-                    text: text_content(run, text, &font, size),
+                    text: content,
                     opacity,
                     kind: ReadyKind::Text { font, size },
                 });
@@ -492,8 +526,15 @@ fn synthetic(name: &str) -> Result<Option<Value>, Error> {
 
 /// The content of a text piece (`design.md` run steps 2–5): h of "Hy" and W of a caption from
 /// [`crate::Sink::marked`] (none: 0), the advance of each byte by the font's widths, else the
-/// program's through [`crate::Sink::width`], with `Tc`, `Tw` and `Tz` of the kept state.
-fn text_content(run: &mut Run<'_, '_>, text: &OwnText, font: &Arc<Font>, size: f64) -> String {
+/// program's through [`crate::Sink::width`], with `Tc`, `Tw` and `Tz` of the kept state. `None`:
+/// the sink answers an unbounded box, a glyph too large to measure (S1-179 P1, coordinator
+/// decision P1 (2)): *not drawn here*.
+fn text_content(
+    run: &mut Run<'_, '_>,
+    text: &OwnText,
+    font: &Arc<Font>,
+    size: f64,
+) -> Option<String> {
     let (mut tz, mut tc, mut tw) = (100.0, 0.0, 0.0);
     for (value, op) in &text.state {
         match *op {
@@ -532,10 +573,13 @@ fn text_content(run: &mut Run<'_, '_>, text: &OwnText, font: &Arc<Font>, size: f
     } else {
         0.0
     };
+    if !h.is_finite() || !caption.is_finite() {
+        return None;
+    }
     let advance = |byte: u8| {
         (width(byte) / 1000.0 * size + tc + if byte == b' ' { tw } else { 0.0 }) * tz / 100.0
     };
-    crate::own_text_content(text, h, caption, &advance)
+    Some(crate::own_text_content(text, h, caption, &advance))
 }
 
 /// The pieces of one own appearance left to run, and the continuation of the frame after them.

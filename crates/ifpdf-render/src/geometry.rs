@@ -413,7 +413,12 @@ pub(crate) fn layout(page: &Page<'_>, options: &Options) -> Result<Read<Layout>,
             let moved = translate(initial, (cw - s * pw) / 2.0, (ch - s * ph) / 2.0);
             (scale(moved, s), turned, pw, ph)
         }
-        _ => (initial, rotate, w, h),
+        // A translated page (brief S1-177 P2, decision 2): the page moves on the medium, before
+        // the `/Rotate` turn, by the same rule as the centring of `Fit`.
+        _ => match options.translate {
+            Some([tx, ty]) => (translate(initial, tx, ty), rotate, w, h),
+            None => (initial, rotate, w, h),
+        },
     };
     // §1.3 item 2: the page rotation.
     let rotated = match rotate {
@@ -464,7 +469,22 @@ pub(crate) fn layout(page: &Page<'_>, options: &Options) -> Result<Read<Layout>,
         // The canvas (fitting and fixed) — outward: the pixel that the box touches (gs measurement:
         // edges at fractional pixels, `measurements.md`, 'P2a, steps 4–6').
         let outward = matches!(options.media, Media::Fit { .. } | Media::Fixed { .. });
-        default_clip(&base, w, h, width, height, outward)
+        // A translated page (brief S1-177 P2, decision 3; gs measures `s177_clip`, `s177_half`):
+        // the moved box clips outward; on `Page` and `Paper` the raster's own clip of the
+        // untranslated page stays as well.
+        let moved = default_clip(
+            &base,
+            w,
+            h,
+            width,
+            height,
+            outward || options.translate.is_some(),
+        );
+        if options.translate.is_some() && !outward {
+            moved.intersect(&default_clip(&initial, w, h, width, height, false))
+        } else {
+            moved
+        }
     };
     let beyond_gs = warnings.iter().any(|w| w.code == "pdf.gs_limit");
     Ok(Read {

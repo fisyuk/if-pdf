@@ -85,8 +85,9 @@ impl Document {
     /// [`Document::split_repeated_pages`].
     ///
     /// A `/Kids` item that is a direct `null` or refers to an undefined object (ISO 32000-2
-    /// §7.3.10), and an item of the root's `/Kids` that refers to a single-reference member of an
-    /// object stream or to a reference chain that loops, is read as [`Document::open_gs_reading`]
+    /// §7.3.10), and an item of a `/Kids` (the root's or any node's, S1-180 D4) that refers to a
+    /// single-reference member of an object stream or to a reference chain that loops, is read as
+    /// [`Document::open_gs_reading`]
     /// reads it: skipped, with its note (`pdf.gs_repair`, `pdf.beyond_gs` where items follow,
     /// `pdf.by_standard`); the pages are the page objects found. [`Document::null_kids`] names
     /// the nodes that hold such items; the page tree edits refuse such a tree until
@@ -100,10 +101,13 @@ impl Document {
     /// is a single reference `N G R`, named by a page box, `/Rotate`, `/UserUnit` or a box item, and
     /// at the end of a reference chain under an ancestor's `/CropBox` or `/Rotate`, is the integer
     /// N, each with its `pdf.gs_repair` note; a `/CropBox`, `/BleedBox`, `/TrimBox` or
-    /// `/ArtBox` with an item that refers to a reference chain that loops, and a page's own
+    /// `/ArtBox` with an item that refers to a reference chain that loops, a page's own
     /// `/BleedBox`, `/TrimBox`, `/ArtBox`, `/Rotate` or `/UserUnit` that refers to a chain ending
-    /// at such a member, is the absent key, with `pdf.gs_reading`. A `/MediaBox` gs reads as no
-    /// box or with an item it reads as no number keeps the refusal at [`Document::page`].
+    /// at such a member, and a page's own `/CropBox`, `/BleedBox`, `/TrimBox` or `/ArtBox` with
+    /// an item that refers to such a chain (S1-180 D1 (b)), is the absent key, with
+    /// `pdf.gs_reading`; such an item of an ancestor's `/CropBox` is the integer N (D1 (c)). A
+    /// `/MediaBox` gs reads as no box or with an item it reads as no number keeps the refusal at
+    /// [`Document::page`].
     ///
     /// A compressed object of an object stream numbered above the trailer's `/Size` is missing
     /// (ISO 32000-2 Table 15, `pdf.size`), as an object numbered above it is.
@@ -562,9 +566,9 @@ impl Document {
     }
 
     /// The page tree nodes of the open view whose `/Kids` holds items every reading skips (a
-    /// direct `null`, a reference to an undefined object, and an item of the root's `/Kids` that
-    /// refers to a single-reference member of an object stream or to a reference chain that
-    /// loops), in the order the walk meets them, each as the object that holds the node with the
+    /// direct `null`, a reference to an undefined object, and an item of a `/Kids` that refers to
+    /// a single-reference member of an object stream or to a reference chain that loops, S1-180
+    /// D4), in the order the walk meets them, each as the object that holds the node with the
     /// number of such items. The pages are those found; until [`Document::drop_null_kids`] the
     /// page tree edits refuse such a tree. No object is read.
     pub fn null_kids(&self) -> Vec<(ObjId, usize)> {

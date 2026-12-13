@@ -2,7 +2,7 @@
 //! `research/24` §8).
 
 use ifpdf_content::Src;
-use ifpdf_model::{Dict, Document, Object, Value};
+use ifpdf_model::{Chain, Dict, Document, ErrorKind, Object, Value};
 
 use crate::Error;
 
@@ -41,6 +41,41 @@ pub(crate) fn resolve(doc: &Document, object: &Object) -> Result<Option<Item>, E
     match object {
         Object::Ref(id) => Ok(doc.value(*id)?.map(Item::Value)),
         other => Ok(Some(Item::Object(other.clone()))),
+    }
+}
+
+/// [`resolve`] past a reference chain (ISO 32000-2 §7.3.10; S1-180 D2): the object at the chain's
+/// end; a loop refuses. Only for `/Decode` and the colour-key `/Mask`, whose gs reading is
+/// measured (`s1180_p2`, `im_decode`, `im_mask`); the other keys stay one level ([`resolve`]).
+pub(crate) fn resolve_end(doc: &Document, object: &Object) -> Result<Option<Item>, Error> {
+    let Object::Ref(id) = object else {
+        return resolve(doc, object);
+    };
+    match doc.follow(*id)? {
+        Chain::End(end) => Ok(doc.value(end)?.map(Item::Value)),
+        Chain::Loop(at) => Err(ifpdf_model::Error {
+            kind: ErrorKind::Malformed,
+            message: format!(
+                "object {} {} refers to a reference chain that loops at object {} {}",
+                id.num, id.r#gen, at.num, at.r#gen
+            ),
+            object: Some(*id),
+            offset: None,
+        }
+        .into()),
+    }
+}
+
+/// [`get`] past a reference chain ([`resolve_end`]).
+pub(crate) fn get_end(
+    doc: &Document,
+    dict: &Dict,
+    long: &[u8],
+    short: &[u8],
+) -> Result<Option<Item>, Error> {
+    match dict.get(long).or_else(|| dict.get(short)) {
+        Some(object) => resolve_end(doc, object),
+        None => Ok(None),
     }
 }
 

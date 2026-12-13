@@ -96,6 +96,13 @@ Every raster device of the command line draws pages with this renderer
 - Rendering in bands at device resolution (1200 to 4000 dpi): memory use does not grow
   with the resolution, plates are written to TIFF or BigTIFF as they are drawn, and
   bands are painted on all cores.
+- A window of a page: one rectangle of the page raster rendered alone, every pixel equal
+  to the whole-page render at that pixel, so tiles butt with no seam; its buffers follow
+  the window, past the page it shows paper (`Options::window` of `ifpdf-render` and
+  `ifpdf-separate`, and the previews; [using the engine as a library](embedding.md#windows-of-a-page)).
+  On the command line `-c "<</PageOffset [x y]>> setpagedevice" -f` makes no window: it
+  moves the page on its canvas by any fraction of a pixel, as Ghostscript does, on the
+  contone raster devices (`Options::translate` of `ifpdf-render` and `ifpdf-separate`).
 - Render keys on the CMYK raster devices: `-dFILTERIMAGE`, `-dFILTERTEXT` and
   `-dFILTERVECTOR` leave out the objects of a kind; `-dOverprint=/disable` paints
   every object without overprint; `-dNOTRANSPARENCY` paints without opacity, blend
@@ -154,9 +161,10 @@ Every raster device of the command line draws pages with this renderer
   diffusion on `tiffscaled`, `pngmonod` and `tiffscaled4`; in the Rust API —
   the `downscale` field of the separation options, where the JPEG composite above N = 1
   is not compared with Ghostscript.
-- Resolution per axis and fractional (`-r150x300`, `-r100.5`), a fixed canvas (`-g`,
-  `-dFIXEDMEDIA` with `-sPAPERSIZE`, `-dDEVICEWIDTHPOINTS` or `-dDEVICEWIDTH`) and a page
-  fitted to the canvas (`-dPDFFitPage`, `-dFitPage`) on CMYK devices; in the Rust API —
+- A fixed canvas (`-g`, `-dFIXEDMEDIA` with `-sPAPERSIZE`, `-dDEVICEWIDTHPOINTS` or
+  `-dDEVICEWIDTH`) on every raster device; resolution per axis and fractional
+  (`-r150x300`, `-r100.5`) and a page fitted to the canvas (`-dPDFFitPage`, `-dFitPage`)
+  on CMYK devices only; in the Rust API —
   the `resolution` and `media` fields of the render and separation options.
 - A page that uses something rendering does not support yet stops with
   `render.not_ready`; with `-difPDFDraft` it is skipped instead and listed in

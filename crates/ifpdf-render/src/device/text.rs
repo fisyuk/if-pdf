@@ -598,7 +598,7 @@ fn integral(origin: [i64; 2]) -> [i32; 2] {
 
 /// A device path from 24.8 segments (the y axis down) with the shift `shift` (24.8): FreeType
 /// contours are closed (§8).
-fn device_path(segments: &[Seg], shift: [i64; 2], path: &mut Path) {
+pub(super) fn device_path(segments: &[Seg], shift: [i64; 2], path: &mut Path) {
     let px = |p: [i64; 2]| {
         (
             p[0].saturating_add(shift[0]) as f64 / 256.0,
@@ -634,7 +634,7 @@ fn device_path(segments: &[Seg], shift: [i64; 2], path: &mut Path) {
 /// The flattening tolerance of an outline glyph (§8 item 6, §20.2): 0.001 · the smallest non-zero
 /// modulus of the elements of Trm × CTM, no more than the flatness of the state; below 0.2 — 0, the
 /// rasterizer clamp raises it to 0.2: the result max(0.2; min(0.001·m; φ)).
-fn char_flatness(show: [f32; 6], state: f64) -> f64 {
+pub(super) fn char_flatness(show: [f32; 6], state: f64) -> f64 {
     let least = show[..4]
         .iter()
         .map(|v| f64::from(v.abs()))

@@ -632,3 +632,61 @@ fn same_layers_same_bytes() {
     // `same_named_layers`).
     assert_eq!(refs(props(&open(&first)).get(b"OCGs")).len(), 2 + 2);
 }
+
+/// S1-180 P2 T4 F3 (D3): the source's `/OCProperties` by the chain 20 -> 21 transfers as with
+/// `/OCProperties 21 0 R`: the OCG and its off state reach the target (ISO 32000-2 §7.3.10). F4: a
+/// chain that loops refuses with the loop text.
+#[test]
+fn chained_oc_properties_transfer_as_the_end() {
+    let props = b"<< /OCGs [10 0 R] /D << /OFF [10 0 R] >> >>".to_vec();
+    let moved = |catalog: &str, more: Vec<(u32, Vec<u8>)>| {
+        let mut extra = vec![(10, ocg("A"))];
+        extra.extend(more);
+        let src = layered(catalog, &[10], &extra);
+        let mut target = fresh();
+        let result = Transfer::new(&src)
+            .forms(&mut target, &[1], &FormOptions::new(FormGroup::Drop))
+            .map(|moved| moved.report.layers)
+            .map_err(|error| error.message);
+        let off = result.is_ok().then(|| refs(d(&target).get(b"OFF")).len());
+        (result, off)
+    };
+    let chained = moved(
+        "/OCProperties 20 0 R",
+        vec![(20, b"21 0 R".to_vec()), (21, props.clone())],
+    );
+    let twin = moved("/OCProperties 21 0 R", vec![(21, props.clone())]);
+    assert_eq!(twin, (Ok(1), Some(1)));
+    assert_eq!(chained, twin);
+    // The target's `/OCProperties` by a chain: the change is written at its end, the chain stays.
+    let src = layered(
+        "/OCProperties 21 0 R",
+        &[10],
+        &[(10, ocg("A")), (21, props)],
+    );
+    let chain = [
+        (20, b"21 0 R".to_vec()),
+        (21, b"<< /OCGs [30 0 R] /D << >> >>".to_vec()),
+        (30, ocg("T")),
+    ];
+    let mut target = doc("1.7", "/OCProperties 20 0 R", "", &chain);
+    Transfer::new(&src)
+        .forms(&mut target, &[1], &FormOptions::new(FormGroup::Drop))
+        .unwrap();
+    assert_eq!(value(&target, &Object::Ref(id(20))), Object::Ref(id(21)));
+    let Object::Dict(end) = value(&target, &Object::Ref(id(21))) else {
+        panic!("not a dictionary");
+    };
+    assert_eq!(refs(end.get(b"OCGs")).len(), 2);
+    // A chain that loops there (the source's loop refuses at the model's read).
+    let loops = [(20, b"21 0 R".to_vec()), (21, b"20 0 R".to_vec())];
+    let mut target = doc("1.7", "/OCProperties 20 0 R", "", &loops);
+    let error = Transfer::new(&src)
+        .forms(&mut target, &[1], &FormOptions::new(FormGroup::Drop))
+        .err()
+        .map(|error| error.message);
+    assert_eq!(
+        error.as_deref(),
+        Some("/OCProperties: a value refers to a reference chain that loops at object 20 0")
+    );
+}

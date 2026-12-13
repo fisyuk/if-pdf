@@ -18,6 +18,10 @@
 //!
 //! The real path of an opened file and of a folder (brief S1-167, I3, I4): [`open_read`],
 //! [`real_path`], [`real_folder`]; the calls per platform are in their documentation.
+//!
+//! The cancel of a run (brief S1-174): the flag [`Cancel`] in [`Resources::cancel`], and for the
+//! command line on Unix the handler of SIGINT and SIGTERM ([`cancel_on_signals`],
+//! [`end_by_signal`]).
 #![cfg_attr(
     not(test),
     deny(
@@ -33,6 +37,7 @@
 
 use std::path::{Path, PathBuf};
 
+mod cancel;
 #[cfg(any(target_os = "linux", test))]
 mod cgroup;
 mod name;
@@ -48,6 +53,7 @@ use unix as sys;
 #[cfg(windows)]
 use windows as sys;
 
+pub use cancel::{Cancel, Interrupts, cancel_on_signals, end_by_signal};
 pub use name::{NAME_MAX_BYTES, check_output_name};
 pub use output::{CommitError, Error, HostFile, MemorySink, OutputSink, SinkKind, commit_all};
 pub use resources::{LIBRARY_MEMORY, MACHINE_SHARE, MAX_THREADS, Resources};

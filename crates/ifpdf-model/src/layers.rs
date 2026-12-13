@@ -26,7 +26,7 @@ use ifpdf_cos::{Body, Dict, Error, ObjId, Object, Parsed, Warning};
 use crate::Read;
 use crate::document::Document;
 use crate::read::{
-    ABSENT, Got, Nulls, Reader, SKIPPED, kind_of, limit, malformed, number, warning,
+    ABSENT, Got, Nulls, Reach, Reader, SKIPPED, kind_of, limit, looped, malformed, number, warning,
 };
 
 /// The code 'by the standard, gs differently' (decision 2026-11-29; `ifpdf_content::BY_STANDARD`).
@@ -84,7 +84,10 @@ impl Document {
         let place = Some(catalog.holder());
         // S1-95, R7: a null value is the absent key (§7.3.7); a reference to a missing object is
         // null (§7.3.10), the key absent with a warning.
-        let properties = match reader.key(catalog, b"OCProperties")? {
+        let got = reader.key(catalog, b"OCProperties")?;
+        let raw = catalog.dict().and_then(|dict| dict.get(b"OCProperties"));
+        oc_chain_got(&mut reader, raw, &got, place, "/OCProperties");
+        let properties = match got {
             Got::Absent => return Ok(layers),
             Got::Found(found) if matches!(found.object(), Some(Object::Null)) => return Ok(layers),
             Got::Missing(target) => {
@@ -153,7 +156,13 @@ fn references(
             ids.push(id);
             continue;
         }
-        match reader.item(value, index)? {
+        let got = reader.item(value, index)?;
+        // S1-180 D2 (`oc_off_item`): an `/OFF` item by a chain; gs reads `/OCGs` items and the
+        // others as the standard (`oc_ocgs_item`).
+        if key == "/OFF" {
+            oc_chain_got(reader, Some(item), &got, place, "an /OFF item");
+        }
+        match got {
             Got::Found(found) => match found.id() {
                 Some(id) => {
                     read.insert(id);
@@ -191,6 +200,78 @@ fn references(
 
 fn is_array(value: &Value) -> bool {
     matches!(value.object(), Some(Object::Array(_)))
+}
+
+/// What gs does with optional content one of whose keys is a reference chain (S1-180 D2, `oc_*`).
+const OC_CHAIN: &str = "gs reads the content as visible";
+
+/// The object at the end of the reference chain of `id` and its number (ISO 32000-2 §7.3.10;
+/// S1-180 D2, D3); a loop refuses, naming `what`. Where the chain has a link past `id`, the
+/// `pdf.by_standard` note on `what` (D2: gs reads the content as visible).
+fn reach_noted(
+    reader: &mut Reader<'_>,
+    id: ObjId,
+    place: Option<ObjId>,
+    what: &str,
+) -> Result<(ObjId, Option<Arc<Parsed>>), Error> {
+    let (end, parsed) = reach_end(reader, id, place, what)?;
+    oc_chain_note(reader, place, what, id, end);
+    Ok((end, parsed))
+}
+
+/// The object at the end of the reference chain of `id` and its number (ISO 32000-2 §7.3.10;
+/// S1-180 D3), no note; a loop refuses, naming `what`.
+fn reach_end(
+    reader: &mut Reader<'_>,
+    id: ObjId,
+    place: Option<ObjId>,
+    what: &str,
+) -> Result<(ObjId, Option<Arc<Parsed>>), Error> {
+    match reader.reach(id, true)? {
+        Reach::At(end, parsed) => Ok((end, parsed)),
+        Reach::Loop(at) => Err(looped(reader.file(), place, what, at)),
+    }
+}
+
+/// The `pdf.by_standard` note of `what`, which refers to the object `first`, read at the chain's
+/// end `end` (S1-180 D2: gs reads the content as visible); none where `first` is the end.
+fn oc_chain_note(
+    reader: &mut Reader<'_>,
+    place: Option<ObjId>,
+    what: &str,
+    first: ObjId,
+    end: ObjId,
+) {
+    if end == first {
+        return;
+    }
+    reader.warn(warning(
+        reader.file(),
+        "pdf.by_standard",
+        place,
+        format!(
+            "standard: {what} refers to object {}, whose value is a reference: the value is \
+             object {} at the chain's end (§7.3.10); {OC_CHAIN}",
+            number(first),
+            number(end)
+        ),
+    ));
+}
+
+/// [`oc_chain_note`] of a value `raw` as written that a [`Reader::key`] or [`Reader::item`] read
+/// gave as `got`: the note where `raw` is a reference and `got` the object at its chain's end.
+fn oc_chain_got(
+    reader: &mut Reader<'_>,
+    raw: Option<&Object>,
+    got: &Got,
+    place: Option<ObjId>,
+    what: &str,
+) {
+    if let (Some(first), Got::Found(found)) = (raw.and_then(Object::as_ref_id), got)
+        && let Some(end) = found.id()
+    {
+        oc_chain_note(reader, place, what, first, end);
+    }
 }
 
 impl<'a> Layers<'a> {
@@ -277,7 +358,10 @@ impl<'a> Layers<'a> {
     ) -> Result<(), Error> {
         let file = reader.file();
         let place = Some(properties.holder());
-        let config = match reader.key(properties, b"D")? {
+        let got = reader.key(properties, b"D")?;
+        let raw = properties.dict().and_then(|dict| dict.get(b"D"));
+        oc_chain_got(reader, raw, &got, place, "/D in /OCProperties");
+        let config = match got {
             Got::Absent => {
                 self.note(
                     reader,
@@ -389,6 +473,8 @@ impl<'a> Layers<'a> {
             }
         }
         let got = reader.key(&config, b"OFF")?;
+        let raw = config.dict().and_then(|dict| dict.get(b"OFF"));
+        oc_chain_got(reader, raw, &got, place, "/OFF in /D");
         match reader.absent(got, place, "/OFF in /D") {
             Got::Absent | Got::Missing(_) => {}
             Got::Found(found) if is_array(&found) => {
@@ -652,13 +738,14 @@ impl<'a> Layers<'a> {
         let mut reader = self.doc.reader();
         let file = reader.file();
         let (id, holder): (Option<ObjId>, Holder<'_>) = match oc {
-            Object::Ref(id) => match reader.get(*id)? {
-                Some(parsed) => (Some(*id), Holder::Parsed(parsed)),
-                None => {
+            // Past a reference chain (S1-180 D2, `oc_xo`).
+            Object::Ref(id) => match reach_noted(&mut reader, *id, None, "/OC")? {
+                (end, Some(parsed)) => (Some(end), Holder::Parsed(parsed)),
+                (end, None) => {
                     return Err(malformed(
                         file,
                         None,
-                        format!("/OC refers to a missing object {}", number(*id)),
+                        format!("/OC refers to a missing object {}", number(end)),
                     ));
                 }
             },
@@ -808,34 +895,37 @@ impl<'a> Layers<'a> {
         // A reference to a missing object at `/OCGs` is its null (§7.3.10), and a null `/OCGs` is
         // the absent key (§7.3.7; S1-103); an array item that refers to one is a null item: skipped
         // (S1-95 P2, N1, N3, F3).
+        // Past a reference chain (S1-180 D2, `oc_ocmd`).
         let ocgs = match dict.get(b"OCGs") {
-            Some(Object::Ref(target)) => match reader.get(*target)? {
-                None => {
-                    reader.missing(id, "/OCGs of the OCMD dictionary", *target, ABSENT);
-                    Some(&NULL)
-                }
-                Some(parsed) => {
-                    ocgs_ref = parsed;
-                    match &ocgs_ref.body {
-                        Body::Object(Object::Dict(_)) => {
-                            shape = Shape::Single;
-                            members.push(Member {
-                                id: *target,
-                                holder: Holder::Parsed(ocgs_ref.clone()),
-                            });
-                            None
-                        }
-                        Body::Object(object) => Some(object),
-                        Body::Stream(_) => {
-                            return Err(malformed(
-                                file,
-                                id,
-                                "/OCGs of the OCMD dictionary is a stream",
-                            ));
+            Some(Object::Ref(first)) => {
+                match reach_noted(reader, *first, id, "/OCGs of an OCMD")? {
+                    (target, None) => {
+                        reader.missing(id, "/OCGs of the OCMD dictionary", target, ABSENT);
+                        Some(&NULL)
+                    }
+                    (target, Some(parsed)) => {
+                        ocgs_ref = parsed;
+                        match &ocgs_ref.body {
+                            Body::Object(Object::Dict(_)) => {
+                                shape = Shape::Single;
+                                members.push(Member {
+                                    id: target,
+                                    holder: Holder::Parsed(ocgs_ref.clone()),
+                                });
+                                None
+                            }
+                            Body::Object(object) => Some(object),
+                            Body::Stream(_) => {
+                                return Err(malformed(
+                                    file,
+                                    id,
+                                    "/OCGs of the OCMD dictionary is a stream",
+                                ));
+                            }
                         }
                     }
                 }
-            },
+            }
             other => other,
         };
         match ocgs {
@@ -863,9 +953,12 @@ impl<'a> Layers<'a> {
                         Object::Ref(target) if taken.contains(target) => {}
                         Object::Ref(target) => {
                             taken.insert(*target);
-                            let Some(parsed) = reader.get(*target)? else {
-                                let what = "/OCGs item of the OCMD dictionary";
-                                reader.missing(id, what, *target, SKIPPED);
+                            // A reference chain to its end, read as the standard reads it, as
+                            // gs does (S1-180 D2, D3: `oc_ocgs_item`, no note).
+                            let what = "/OCGs item of the OCMD dictionary";
+                            let (end, parsed) = reach_end(reader, *target, id, what)?;
+                            let Some(parsed) = parsed else {
+                                reader.missing(id, what, end, SKIPPED);
                                 continue;
                             };
                             if !matches!(parsed.body, Body::Object(Object::Dict(_))) {
@@ -874,12 +967,12 @@ impl<'a> Layers<'a> {
                                     id,
                                     format!(
                                         "/OCGs item of the OCMD dictionary {} is not an OCG",
-                                        number(*target)
+                                        number(end)
                                     ),
                                 ));
                             }
                             members.push(Member {
-                                id: *target,
+                                id: end,
                                 holder: Holder::Parsed(parsed),
                             });
                         }
@@ -1210,17 +1303,20 @@ fn policy_of(
     Ok(match object {
         Object::Name(name) => of(name.as_bytes()),
         Object::Null => Policy::Passed,
-        Object::Ref(target) => match reader.get(*target)? {
-            Some(parsed) => match &parsed.body {
-                Body::Object(Object::Name(name)) => of(name.as_bytes()),
-                Body::Object(Object::Null) => Policy::Passed,
-                _ => Policy::NotName,
-            },
-            None => {
-                reader.missing(place, "/P of the OCMD dictionary", *target, ABSENT);
-                Policy::Passed
+        // A reference chain to its end (S1-180 D3).
+        Object::Ref(target) => {
+            match reach_end(reader, *target, place, "/P of the OCMD dictionary")? {
+                (_, Some(parsed)) => match &parsed.body {
+                    Body::Object(Object::Name(name)) => of(name.as_bytes()),
+                    Body::Object(Object::Null) => Policy::Passed,
+                    _ => Policy::NotName,
+                },
+                (end, None) => {
+                    reader.missing(place, "/P of the OCMD dictionary", end, ABSENT);
+                    Policy::Passed
+                }
             }
-        },
+        }
         _ => Policy::NotName,
     })
 }
@@ -1305,14 +1401,16 @@ impl Layers<'_> {
             Some(Object::Ref(target)) => match self.remembered(IntentKey::Target(*target)) {
                 Some(found) => found,
                 None => {
-                    let found = match reader.get(*target)? {
-                        Some(parsed) => match &parsed.body {
+                    let what = "/Intent of OCG";
+                    let place = group.map(|_| id);
+                    let found = match reach_end(reader, *target, place, what)? {
+                        (_, Some(parsed)) => match &parsed.body {
                             Body::Object(Object::Null) => Intent::View,
                             Body::Object(object) => intent_names(object),
                             Body::Stream(_) => Intent::Invalid,
                         },
-                        None => {
-                            reader.missing(group.map(|_| id), "/Intent of OCG", *target, ABSENT);
+                        (end, None) => {
+                            reader.missing(group.map(|_| id), "/Intent of OCG", end, ABSENT);
                             Intent::View
                         }
                     };
@@ -1350,13 +1448,15 @@ fn usage_state(reader: &mut Reader<'_>, id: ObjId, dict: &Dict) -> Result<Option
     // S1-95 P2, N5 F5).
     match print.get(b"PrintState") {
         None | Some(Object::Null) => return Ok(None),
-        Some(Object::Ref(target)) => match reader.get(*target)? {
-            None => {
-                reader.missing(place, "/PrintState OCG", *target, ABSENT);
+        Some(Object::Ref(target)) => match reach_end(reader, *target, place, "/PrintState OCG")? {
+            (end, None) => {
+                reader.missing(place, "/PrintState OCG", end, ABSENT);
                 return Ok(None);
             }
-            Some(parsed) if matches!(parsed.body, Body::Object(Object::Null)) => return Ok(None),
-            Some(_) => {}
+            (_, Some(parsed)) if matches!(parsed.body, Body::Object(Object::Null)) => {
+                return Ok(None);
+            }
+            (_, Some(_)) => {}
         },
         Some(_) => {}
     }
@@ -1389,18 +1489,18 @@ fn sub_dict<'o>(
     match object {
         None | Some(Object::Null) => Ok(None),
         Some(Object::Dict(dict)) => Ok(Some(Holder::Direct(dict))),
-        Some(Object::Ref(target)) => match reader.get(*target)? {
-            Some(parsed) if matches!(parsed.body, Body::Object(Object::Dict(_))) => {
+        Some(Object::Ref(target)) => match reach_end(reader, *target, place, what)? {
+            (_, Some(parsed)) if matches!(parsed.body, Body::Object(Object::Dict(_))) => {
                 Ok(Some(Holder::Parsed(parsed)))
             }
-            Some(parsed) if matches!(parsed.body, Body::Object(Object::Null)) => Ok(None),
-            Some(parsed) => Err(malformed(
+            (_, Some(parsed)) if matches!(parsed.body, Body::Object(Object::Null)) => Ok(None),
+            (_, Some(parsed)) => Err(malformed(
                 reader.file(),
                 place,
                 format!("{what} has the wrong type: {}", body_kind(&parsed.body)),
             )),
-            None => {
-                reader.missing(place, what, *target, ABSENT);
+            (end, None) => {
+                reader.missing(place, what, end, ABSENT);
                 Ok(None)
             }
         },
@@ -1449,16 +1549,16 @@ fn name_of(
 ) -> Result<Option<&'static [u8]>, Error> {
     let find = |name: &[u8]| known.iter().copied().find(|known| *known == name);
     Ok(match object {
-        Some(Object::Ref(target)) => match reader.get(*target)? {
-            Some(parsed) => match &parsed.body {
+        Some(Object::Ref(target)) => match reach_end(reader, *target, place, what)? {
+            (_, Some(parsed)) => match &parsed.body {
                 Body::Object(Object::Name(name)) => find(name.as_bytes()),
                 _ => None,
             },
-            None => {
+            (end, None) => {
                 return Err(malformed(
                     reader.file(),
                     place,
-                    format!("{what} refers to a missing object {}", number(*target)),
+                    format!("{what} refers to a missing object {}", number(end)),
                 ));
             }
         },

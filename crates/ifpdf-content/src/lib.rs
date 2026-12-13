@@ -66,13 +66,25 @@ use ifpdf_model::{Annotation, Document, Error, Layers, Name, Page, Read, Warning
 /// refusals of gs itself.
 pub const BY_STANDARD: &str = "pdf.by_standard";
 
-/// The note of a `PolyLine` annotation without `/AP` and without usable `/Vertices` (absent,
-/// null, a number, or an odd count of numbers; ISO 32000-2 Table 181: required unless `/Path` is
-/// present), code `pdf.gs_repair`: nothing is drawn, as gs 10.08 draws it, which stops on it under
-/// `-dPDFSTOPONERROR` but when `pdfwrite` keeps the annotation (brief S1-145, D4; measure
-/// `s1145_polyline`). With the switch the note refuses with [`ifpdf_model::GS_STOP`] after it.
+/// The note of a `PolyLine` annotation without `/AP` and `/Path` and without usable `/Vertices`
+/// (absent; null, a number, a name, a string or a dictionary; an odd count of numbers; an item
+/// that is a name or a string; ISO 32000-2 Table 181: required unless `/Path` is present), with
+/// or without `/IC`, code `pdf.gs_repair`: nothing is drawn, as gs 10.08 draws it, which stops on
+/// it under `-dPDFSTOPONERROR` but when `pdfwrite` keeps the annotation (briefs S1-145, D4,
+/// S1-179, D2; measures `s1145_polyline`, `s1179_p1`). With the switch the note refuses with
+/// [`ifpdf_model::GS_STOP`] after it.
 pub const ANNOT_NO_VERTICES: &str =
     "PolyLine without /AP and without usable /Vertices: nothing drawn, as gs does";
+
+/// The note of a `Polygon` annotation without `/AP` and `/Path` whose `/Vertices` is null, a
+/// number, a name, a string or a dictionary, an odd count of numbers or has an item that is a name
+/// or a string (ISO 32000-2 Table 181), with or without `/IC`, code `pdf.gs_repair`: nothing is
+/// drawn, as gs 10.08 draws it, which stops on it under `-dPDFSTOPONERROR` (brief S1-179, D2;
+/// measure `s1179_p1`, `v_pg_` cases). With the switch the note refuses with
+/// [`ifpdf_model::GS_STOP`] after it. A `Polygon` without `/Vertices`, with `[]` or one point is
+/// empty, silently.
+pub const ANNOT_NO_POLYGON_VERTICES: &str =
+    "Polygon without /AP and without usable /Vertices: nothing drawn, as gs does";
 
 /// Whether the annotation stops, under `-dPDFSTOPONERROR`, a page whose content gs ended at a fault
 /// ([`Outcome::cut`]; brief S1-150, D3, measure `s1150_annots`): gs stops where it runs an
@@ -423,6 +435,8 @@ pub struct Interpreter<'d> {
     pub(crate) force: Force,
     /// The target media of the print ([`Interpreter::set_target_media`]).
     pub(crate) target_media: Option<TargetMedia>,
+    /// The cancel flag polled by the runs ([`Interpreter::set_cancel`]).
+    pub(crate) cancel: ifpdf_host::Cancel,
 }
 
 /// `Interpreter` is shared between threads: a compile-time check.
@@ -451,6 +465,7 @@ impl<'d> Interpreter<'d> {
                 patterns_never_stop: false,
                 force: Force::default(),
                 target_media: None,
+                cancel: ifpdf_host::Cancel::new(),
             },
             warnings,
         })
@@ -509,6 +524,15 @@ impl<'d> Interpreter<'d> {
     /// matrix or the page device matrix [`Options::device`] is singular, places nothing.
     pub fn set_target_media(&mut self, media: Option<TargetMedia>) {
         self.target_media = media;
+    }
+
+    /// The cancel flag of the runs (brief S1-174, D4 item 1), a new unset one by default. A run
+    /// polls it at every 1024th counted operator (the count of [`Limits::operators`]) and stops
+    /// with an error of kind [`ErrorKind::Limit`], `the run is cancelled`, once it is set; every
+    /// recovery of the interpreter passes a `Limit` error through. The caller maps the error by
+    /// the flag, not by the text. An unset flag changes nothing.
+    pub fn set_cancel(&mut self, cancel: ifpdf_host::Cancel) {
+        self.cancel = cancel;
     }
 
     /// Flattening's view of the viewer appearances (brief S1-171, D1), off by default: with

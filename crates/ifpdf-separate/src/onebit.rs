@@ -395,6 +395,9 @@ impl Job<'_> {
         match (&s.onebit, page.mode) {
             (Some(OneBit::Plates { compression, .. }), Mode::Plates { plates, planes }) => {
                 for ((name, kind, spot, _), plane) in plates.into_iter().zip(planes) {
+                    // One poll per plate file (brief S1-174, D4 item 4, M2 `tiffsep1`): the
+                    // encode of one plate (CCITT G4 by default) is the writer's longest step.
+                    self.poll()?;
                     let file = self.names.plate(number, kind, spot, &name, "tif");
                     let bytes = tiff_bilevel(w, h, &plane, [rx, ry], *compression, None, cap)
                         .map_err(|e| self.plates_error(number, *used, e))?;
@@ -424,6 +427,8 @@ impl Job<'_> {
                 ));
             }
         }
+        // Nothing is committed once the flag is seen (brief S1-174, D3, D4 item 5).
+        self.poll()?;
         ifpdf_host::commit_all(commits, self.threads).map_err(|error| match error {
             CommitError::Write(name, error) => Error::sink_write(&name, &error),
             CommitError::NotRun => Error::new("output.write", "file flush was not done"),

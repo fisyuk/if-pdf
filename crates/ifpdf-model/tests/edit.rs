@@ -691,3 +691,77 @@ impl Drop for Cleanup {
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }
+
+/// S1-180 P2 T4 F2 (D3): a page's `/Resources` by the chain 20 -> 21: an added resource lands
+/// beside the resources at the chain's end, as with `/Resources 21 0 R` (it refused before); the
+/// chain objects stay as they are. F4: a chain that loops refuses with the loop text.
+#[test]
+fn an_edit_through_chained_resources_reads_the_end() {
+    let page = "<< /Type /Page /Parent 2 0 R /Contents 4 0 R /Resources 20 0 R >>";
+    let resources = "<< /Font << /F0 9 0 R >> >>";
+    let added = |more: &[(u32, &str)]| {
+        let mut doc = open(&two_pages(more));
+        let names = doc
+            .edit_pages(|edit| {
+                let name = edit.add_resource(
+                    1,
+                    ifpdf_model::Category::Font,
+                    Object::Ref(id(99)),
+                    None,
+                    &std::collections::BTreeSet::new(),
+                )?;
+                let fonts = edit.resources(1)?.get(b"Font").cloned();
+                Ok((name, fonts))
+            })
+            .map_err(|error| error.message);
+        (doc, names)
+    };
+    let (doc, chained) = added(&[(3, page), (20, "21 0 R"), (21, resources)]);
+    let twin = page.replace("20 0 R", "21 0 R");
+    let (_, direct) = added(&[(3, &twin), (21, resources)]);
+    assert!(chained.is_ok(), "{chained:?}");
+    assert_eq!(chained, direct);
+    let body = |number| {
+        doc.get(id(number))
+            .unwrap()
+            .map(|parsed| parsed.body.clone())
+    };
+    assert_eq!(body(20), Some(Body::Object(Object::Ref(id(21)))));
+    let (_, looped) = added(&[(3, page), (20, "21 0 R"), (21, "20 0 R")]);
+    assert_eq!(
+        looped.unwrap_err(),
+        "/Resources refers to a reference chain that loops at object 20 0"
+    );
+}
+
+/// S1-180 P2 (security review of D3): the reads of one `PageEdit` share one chain memo, and every
+/// write through the batch empties it: after the chain 20 -> 21 is turned to 20 -> 22, the next
+/// read of the page's `/Resources` gives the new end, not the one walked before.
+#[test]
+fn a_write_in_a_page_edit_forgets_the_chains_walked() {
+    let page = "<< /Type /Page /Parent 2 0 R /Contents 4 0 R /Resources 20 0 R >>";
+    let mut doc = open(&two_pages(&[
+        (3, page),
+        (20, "21 0 R"),
+        (21, "<< /Font << /F0 9 0 R >> >>"),
+        (22, "<< /Font << /F1 9 0 R >> >>"),
+    ]));
+    let fonts = doc
+        .edit_pages(|edit| {
+            let font = |dict: Dict| dict.get(b"Font").cloned();
+            let before = font(edit.resources(1)?);
+            let again = font(edit.resources(1)?);
+            edit.batch().put(id(20), Put::Object(Object::Ref(id(22))))?;
+            let after = font(edit.resources(1)?);
+            Ok((before, again, after))
+        })
+        .unwrap();
+    let fonts_of = |text: &str| {
+        let mut dict = Dict::default();
+        dict.insert(Name::new(text), Object::Ref(id(9)));
+        Some(Object::Dict(dict))
+    };
+    assert_eq!(fonts.0, fonts_of("F0"));
+    assert_eq!(fonts.1, fonts_of("F0"));
+    assert_eq!(fonts.2, fonts_of("F1"));
+}

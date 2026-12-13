@@ -64,8 +64,8 @@ pub struct Plan {
     /// `-r` with a fraction or X ≠ Y (brief S1-78 P2a, item 5): (X, Y); then `dpi` does not act.
     pub resolution: Option<[f64; 2]>,
     /// The canvas of the keys `-g`, `-dFIXEDMEDIA`, `-dPDFFitPage`, `-sPAPERSIZE` and the sizes
-    /// (brief
-    /// S1-78 P2a, item 5) — on CMYK only; otherwise `Page`.
+    /// (brief S1-78 P2a, item 5) — on CMYK, `txtwrite`, RGB and gray (brief S1-177 P2, decision
+    /// 6); otherwise `Page`.
     pub media: ifpdf_separate::Media,
     /// The start size in pt (S1-122, item 1), on every device: the size a page with no
     /// `/MediaBox` as gs reads it takes when it opens an input's run; the canvas of `media` has
@@ -83,7 +83,21 @@ pub struct Plan {
     /// All keys in line order: `pdfwrite` takes the write parameters and the steps of
     /// `plan::apply` from them ('Junction with S1-52').
     pub switches: Vec<Switch>,
+    /// The translation of every page from `-c "<</PageOffset [x y]>> setpagedevice"` (brief
+    /// S1-177 P2, decision 5): [x, −y] pt for [`ifpdf_render::Options::translate`], on the canvas
+    /// of `media`.
+    pub translate: Option<[f64; 2]>,
 }
+
+/// The devices whose output is 1 bit (brief S1-177 P1, W5): `PageOffset` is refused there.
+const ONE_BIT: [&str; 6] = [
+    "tiffsep1",
+    "tiffscaled",
+    "tiffscaled4",
+    "pbmraw",
+    "pngmono",
+    "pngmonod",
+];
 
 /// Profile keys (R5): an ICC file.
 pub const PROFILE_KEYS: [&str; 4] = [
@@ -139,6 +153,7 @@ pub fn plan(items: &[Item], gs_device: Option<&str>) -> Result<Plan, CliError> {
         strict: own("Strict"),
         warnings: Vec::new(),
         switches: Vec::new(),
+        translate: None,
     };
     let mut keys = InputKeys {
         repair: items
@@ -163,6 +178,22 @@ pub fn plan(items: &[Item], gs_device: Option<&str>) -> Result<Plan, CliError> {
         matches!(i, Item::Switch(s) if s.form == Form::D
             && matches!(s.name.as_str(), "NOSAFER" | "DELAYSAFER"))
     });
+    // `PageOffset` of `-c` (brief S1-177 P1, W5), found before the switches, which it may follow;
+    // a `-c` refusal stays in line order (below).
+    let offsets: Vec<(usize, [f64; 2])> = items
+        .iter()
+        .enumerate()
+        .filter_map(|(at, item)| match item {
+            Item::PostScript(tokens) => Some((at, tokens)),
+            _ => None,
+        })
+        .flat_map(|(at, tokens)| {
+            ps::classify(tokens)
+                .unwrap_or_default()
+                .into_iter()
+                .map(move |offset| (at, offset))
+        })
+        .collect();
     let mut seen: Vec<Switch> = Vec::new();
     for item in items {
         let switch = match item {
@@ -323,8 +354,17 @@ pub fn plan(items: &[Item], gs_device: Option<&str>) -> Result<Plan, CliError> {
     }
     let axes = plan.resolution.unwrap_or([f64::from(plan.dpi); 2]);
     plan.start = canvas.size(axes);
-    if matches!(kind, Kind::Cmyk | Kind::Text) {
+    // The canvas on CMYK, `txtwrite`, and RGB and gray (brief S1-177 P2, decision 6).
+    if matches!(
+        kind,
+        Kind::Cmyk | Kind::Text | Kind::Rgb | Kind::Gray | Kind::RgbDevice | Kind::GrayDevice
+    ) {
         plan.media = canvas.media(axes);
+    }
+    // Route (B) of `PageOffset` (brief S1-177 P2, decision 5): the page translated on the plan's
+    // own canvas.
+    if !offsets.is_empty() {
+        plan.translate = Some(page_offset(&offsets, first_input, &plan, &canvas)?);
     }
     if kind != Kind::Null {
         let raw = raw_output.ok_or_else(|| {
@@ -344,6 +384,57 @@ pub fn plan(items: &[Item], gs_device: Option<&str>) -> Result<Plan, CliError> {
             .push("Warning: input.none: no input files".into());
     }
     Ok(plan)
+}
+
+/// The translation of `PageOffset` [x y] (brief S1-177 P2, decision 5): [x, −y] pt, y > 0 moving
+/// the page down, after its refusals (brief S1-177 P1, W5), each `postscript.setpagedevice`: a
+/// second fragment, one after the first input, a device that is not a contone raster,
+/// `-dDownScaleFactor` above 1, `-dPDFFitPage`.
+fn page_offset(
+    offsets: &[(usize, [f64; 2])],
+    first_input: usize,
+    plan: &Plan,
+    canvas: &Canvas,
+) -> Result<[f64; 2], CliError> {
+    let refuse = |what: String| CliError::new("postscript.setpagedevice", format!("-c: {what}"));
+    let [(at, [x, y])] = offsets else {
+        return Err(refuse(
+            "PageOffset is given more than once; one fragment is accepted".into(),
+        ));
+    };
+    if *at > first_input {
+        return Err(refuse(
+            "PageOffset after the first input; it must come before it".into(),
+        ));
+    }
+    let name = plan.device.name;
+    if !matches!(
+        plan.kind,
+        Kind::Cmyk | Kind::Rgb | Kind::Gray | Kind::RgbDevice | Kind::GrayDevice
+    ) || ONE_BIT.contains(&name)
+        || matches!(name, "inkcov" | "ink_cov")
+    {
+        return Err(refuse(format!(
+            "PageOffset on device {name}: only the contone raster devices take it"
+        )));
+    }
+    let downscale = plan
+        .switches
+        .iter()
+        .rev()
+        .find(|s| s.name == "DownScaleFactor")
+        .and_then(|s| s.value.int());
+    if downscale.is_some_and(|n| n > 1) {
+        return Err(refuse(
+            "PageOffset with -dDownScaleFactor above 1: a translated page is not downscaled".into(),
+        ));
+    }
+    if canvas.fit {
+        return Err(refuse(
+            "PageOffset with -dPDFFitPage or -dFitPage: a translated page is not fitted".into(),
+        ));
+    }
+    Ok([*x, -*y])
 }
 
 /// Canvas keys in line order (brief S1-78 P2a, item 5; ruling of the coordinator on

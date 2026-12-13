@@ -83,6 +83,23 @@ impl Ends {
     }
 }
 
+/// The object by the reference `id` in `store` past a reference chain (ISO 32000-2 §7.3.10; S1-180
+/// D3), walked with the memo `ends`: the end's number and its object, `None` for an undefined one;
+/// a chain that loops refuses in `place`, naming `what`.
+pub(crate) fn reach_in(
+    store: &Store,
+    ends: &Ends,
+    id: ObjId,
+    place: Option<ObjId>,
+    what: &str,
+) -> Result<(ObjId, Option<Arc<Parsed>>), Error> {
+    let mut reader = Reader::new(store, None, ends);
+    match reader.reach(id, false)? {
+        Reach::At(end, parsed) => Ok((end, parsed)),
+        Reach::Loop(at) => Err(looped(store, place, what, at)),
+    }
+}
+
 /// The refusal of a reference chain that loops at the object `at` (S1-131 D4): `what` names the
 /// key or item, `place` the object that holds it.
 pub(crate) fn looped(file: &Store, place: Option<ObjId>, what: &str, at: ObjId) -> Error {
@@ -771,14 +788,7 @@ impl<'d> Reader<'d> {
         self.element(base, index, true)
     }
 
-    /// An item of the array `base`; an object by reference is not charged: the caller charges it
-    /// with `settle` when it learns the kind (a `/Kids` item: a node — yes, a leaf — no; brief
-    /// S1-32, R2). The links of a reference chain are charged (S1-131 D1).
-    pub(crate) fn item_unsettled(&mut self, base: &Value, index: usize) -> Result<Got, Error> {
-        self.element(base, index, false)
-    }
-
-    /// The refusal the default reading gave before S1-157 on an item of the root's `/Kids` that
+    /// The refusal the default reading gave before S1-157 on an item of a `/Kids` that
     /// [`Reader::kids_item_or_unusable`] found unusable (S1-157, coordinator ruling (2)).
     pub(crate) fn kids_item_refusal(&mut self, base: &Value, index: usize) -> Option<Error> {
         self.element(base, index, false).err()
@@ -953,8 +963,10 @@ impl<'d> Reader<'d> {
         }
     }
 
-    /// [`Reader::key_or_unusable`] for the item `index` of the array `base`; `settle` as in
-    /// [`Reader::item_unsettled`].
+    /// [`Reader::key_or_unusable`] for the item `index` of the array `base`; `settle`: an object
+    /// by reference is charged here, else by the caller when it learns the kind (a `/Kids` item: a
+    /// node — yes, a leaf — no; brief S1-32, R2). The links of a reference chain are charged
+    /// (S1-131 D1).
     pub(crate) fn item_or_unusable(
         &mut self,
         base: &Value,
@@ -965,8 +977,8 @@ impl<'d> Reader<'d> {
         self.item_or_unusable_if(base, index, settle, gs_reading)
     }
 
-    /// [`Reader::item_or_unusable`] of an item of the root's `/Kids`, in every reading (S1-157 D1
-    /// (a)).
+    /// [`Reader::item_or_unusable`] of an item of a `/Kids`, in every reading (S1-157 D1 (a); any
+    /// node, S1-180 D4).
     pub(crate) fn kids_item_or_unusable(
         &mut self,
         base: &Value,

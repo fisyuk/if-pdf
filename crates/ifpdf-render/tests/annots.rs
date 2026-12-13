@@ -41,7 +41,7 @@ const ILYA: &str = "Ilya";
 /// The standard clauses of the 'by the standard' rows.
 const PRINT_FLAG: &str = "ISO 32000-1 Table 165";
 const OC: &str = "ISO 32000-1 §8.11.3.3";
-const LINK_BS: &str = "ISO 32000-1 Table 173";
+const LINK_BS: &str = "ISO 32000-2 §12.5.5";
 
 const VIEW: &str = "0 1 0 0 k 0 0 100 100 re f";
 /// For a `Link` the appearance is an inner square: the gs border at the edge is not covered by it
@@ -294,14 +294,17 @@ fn z2_rows() -> Vec<Case> {
         case("З2-link_ap_bs", link("/F 4 /BS << /W 2 >>"))
             .standard_as(LINK_BS, link("/F 4 /BS << /W 0 >>")),
         case("З2-link_ap_bs_w0", link("/F 4 /BS << /W 0 >>")),
-        case("З2-link_ap_default", link("/F 4")).expect(Expect::NotReady(R11_PLUS)),
+        // Brief S1-179, D1 (a): the appearance only, by the standard.
+        case("З2-link_ap_default", link("/F 4")).standard_as(LINK_BS, link("/F 4 /Border [0 0 0]")),
         case("З2-link_ap_border0", link("/F 4 /Border [0 0 0]")),
-        case("З2-link_ap_border2", link("/F 4 /Border [0 0 2]")).expect(Expect::NotReady(R11_PLUS)),
+        case("З2-link_ap_border2", link("/F 4 /Border [0 0 2]"))
+            .standard_as(LINK_BS, link("/F 4 /Border [0 0 0]")),
         case("З2-link_ap_c_empty", link("/F 4 /C []")).warns("pdf.gs_reading"),
         case("З2-link_ap_c_empty_bs", link("/F 4 /C [] /BS << /W 2 >>")).warns("pdf.gs_reading"),
-        case("З2-link_ap_border_short", link("/F 4 /Border [0 0]"))
-            .draft(ILYA)
-            .complaint(),
+        // Brief S1-179, D1 (d): the appearance, as gs draws it, with its warning; the drawn
+        // `pdf.gs_repair` note is in `repairs`, which the harness does not read (T3 of S1-179 in
+        // `ifpdf-content` `gs_stop.rs` checks it).
+        case("З2-link_ap_border_short", link("/F 4 /Border [0 0]")).complaint(),
         case("З2-link_ap_c2", link("/F 4 /C [1 0]"))
             .draft(ILYA)
             .complaint(),
@@ -1261,7 +1264,13 @@ fn model_rows() -> Vec<Case> {
             .any(|(_, code)| *code == "pdf.by_standard"));
         // `Highlight` turns the gs compositor on even when non-printable (`research/27` §1); in 16
         // bits it is not ready yet.
-        c = if standard {
+        c = if standard && row.name == "link_print" {
+            // Brief S1-179, D1 (a): the twin — a `Text` with the same appearance, which gs draws
+            // alone: a replacement of the same length, the xref does not shift.
+            let twin = String::from_utf8_lossy(&row.bytes)
+                .replace("/Subtype /Link /F 4", "/Subtype /Text /F 4");
+            c.standard_as(LINK_BS, twin.into_bytes())
+        } else if standard {
             // The twin — the same 3D with `Hidden`: a replacement of the same length, the xref does
             // not shift.
             let twin = String::from_utf8_lossy(&row.bytes)

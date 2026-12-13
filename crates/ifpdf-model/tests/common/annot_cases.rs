@@ -535,12 +535,18 @@ pub fn printing() -> Vec<Case> {
             false,
             NONE,
         ));
+        // Brief S1-179, D1 (a): a `Link` with an appearance and no `/Border` is drawn by the
+        // standard, the appearance only (ISO 32000-2 §12.5.5); gs strokes the border first.
         cases.push(shown(
             print,
             &format!("/Subtype /{subtype} /F 4"),
             true,
             true,
-            NONE,
+            if *subtype == "Link" {
+                BY_STANDARD
+            } else {
+                NONE
+            },
         ));
     }
     let acro = "/AcroForm << /Fields [5 0 R] >>";
@@ -777,6 +783,30 @@ fn selected(
     repair: bool,
     pending: ifpdf_model::Pending,
 ) -> Case {
+    selected_link(
+        name, bytes, printed, ink, codes, gs, view, repair, pending, None,
+    )
+}
+
+/// [`selected`] with the `/Border` mark of a `Link` with an appearance stream (brief S1-179, D1
+/// (d), (e)) and, for a marked row, the flattening answer: [`Place::Refuse`] for (d),
+/// [`Place::Synth`] for (e).
+///
+/// [`Place::Refuse`]: ifpdf_model::Place::Refuse
+/// [`Place::Synth`]: ifpdf_model::Place::Synth
+#[allow(clippy::too_many_arguments)]
+fn selected_link(
+    name: &'static str,
+    bytes: Vec<u8>,
+    printed: bool,
+    ink: bool,
+    codes: &'static [(S, &'static str)],
+    gs: &'static str,
+    view: Shown,
+    repair: bool,
+    pending: ifpdf_model::Pending,
+    mark: Option<ifpdf_model::LinkApBorder>,
+) -> Case {
     Case::new(name, "Отбор", bytes, Expect::Accept(codes), gs)
         .ink(ink)
         .check(move |doc| {
@@ -795,7 +825,22 @@ fn selected(
             };
             same("вид", shown, view)?;
             same("gs repair", annotation.repair().is_some(), repair)?;
-            same("R11+", annotation.pending(), pending)
+            same("R11+", annotation.pending(), pending)?;
+            same("/Border mark", annotation.link_ap_border(), mark)?;
+            let placed = annotation
+                .placement(doc)
+                .map_err(|error| error.to_string())?;
+            match mark {
+                Some(ifpdf_model::LinkApBorder::Stop) => {
+                    same("placement", placed, ifpdf_model::Place::Synth)
+                }
+                Some(ifpdf_model::LinkApBorder::Short) => same(
+                    "placement",
+                    placed,
+                    ifpdf_model::Place::Refuse(ifpdf_model::ANNOT_LINK_AP_BORDER_SHORT),
+                ),
+                None => Ok(()),
+            }
         })
 }
 
@@ -829,6 +874,9 @@ fn selection() -> Vec<Case> {
     const ERROR: &str = "There was an error in an annotation";
     const WARNING: &str = "error in annotation";
     const APPEARANCE: &str = "error in annotation Appearance";
+    // Brief S1-179, measure `s1179_p1`: the errors of `k_b_null`, `k_b_num` and of `k_b_dneg`.
+    const TYPECHECK: &str = "/typecheck";
+    const RANGECHECK: &str = "/rangecheck";
     vec![
         selected(
             "popup_open",
@@ -897,16 +945,17 @@ fn selection() -> Vec<Case> {
             false,
             none,
         ),
+        // Brief S1-179, D1 (a): by the standard the appearance only (ISO 32000-2 §12.5.5).
         selected(
             "link_frame",
             with_ap("/Subtype /Link /F 4"),
             true,
             true,
-            NONE,
+            BY_STANDARD,
             CLEAN,
             Shown::Stream,
             false,
-            synth,
+            none,
         ),
         selected(
             "link_border_0",
@@ -924,8 +973,137 @@ fn selection() -> Vec<Case> {
             with_ap("/Subtype /Link /F 4 /Border [0 0 2]"),
             true,
             true,
+            BY_STANDARD,
+            CLEAN,
+            Shown::Stream,
+            false,
+            none,
+        ),
+        // Brief S1-179, D1 (b): a width below 0, the appearance only, silent (`k_b_wneg`).
+        selected(
+            "link_border_neg",
+            with_ap("/Subtype /Link /F 4 /Border [0 0 -2]"),
+            true,
+            true,
             NONE,
             CLEAN,
+            Shown::Stream,
+            false,
+            none,
+        ),
+        // D1 (c): null is absent (ISO 32000-2 §7.3.9); gs draws nothing (`k_b_null`).
+        selected(
+            "link_border_null",
+            with_ap("/Subtype /Link /F 4 /Border null"),
+            true,
+            true,
+            BY_STANDARD,
+            TYPECHECK,
+            Shown::Stream,
+            false,
+            none,
+        ),
+        // D1 (e): gs draws nothing, not the appearance (`k_b_num`, `k_b_dneg`).
+        selected_link(
+            "link_border_num",
+            with_ap("/Subtype /Link /F 4 /Border 4"),
+            true,
+            true,
+            NONE,
+            TYPECHECK,
+            Shown::Stream,
+            false,
+            none,
+            Some(ifpdf_model::LinkApBorder::Stop),
+        ),
+        selected_link(
+            "link_border_dash_neg",
+            with_ap("/Subtype /Link /F 4 /Border [0 0 4 [-1 2]]"),
+            true,
+            true,
+            NONE,
+            RANGECHECK,
+            Shown::Stream,
+            false,
+            none,
+            Some(ifpdf_model::LinkApBorder::Stop),
+        ),
+        // D1 (f) and the `/BS` and `/C` shapes D1 does not read: gs's own drawing, as before.
+        selected(
+            "link_border_corner_name",
+            with_ap("/Subtype /Link /F 4 /Border [/a 0 2]"),
+            true,
+            true,
+            NONE,
+            UNMEASURED,
+            Shown::Stream,
+            false,
+            synth,
+        ),
+        // Diff review P1, DR1: a non-number corner is (f) also with a name or a negative width;
+        // a width of exactly 0 stays drawn, as before D1.
+        selected(
+            "link_border_corner_name_wname",
+            with_ap("/Subtype /Link /F 4 /Border [/a 0 /x]"),
+            true,
+            true,
+            NONE,
+            UNMEASURED,
+            Shown::Stream,
+            false,
+            synth,
+        ),
+        selected(
+            "link_border_corner_name_wneg",
+            with_ap("/Subtype /Link /F 4 /Border [/a 0 -2]"),
+            true,
+            true,
+            NONE,
+            UNMEASURED,
+            Shown::Stream,
+            false,
+            synth,
+        ),
+        selected(
+            "link_border_corner_name_w0",
+            with_ap("/Subtype /Link /F 4 /Border [/a 0 0]"),
+            true,
+            true,
+            NONE,
+            UNMEASURED,
+            Shown::Stream,
+            false,
+            none,
+        ),
+        selected(
+            "link_bs_num",
+            with_ap("/Subtype /Link /F 4 /BS 5 /Border [0 0 2]"),
+            true,
+            true,
+            NONE,
+            UNMEASURED,
+            Shown::Stream,
+            false,
+            synth,
+        ),
+        selected(
+            "link_c_name",
+            with_ap("/Subtype /Link /F 4 /C /Red /Border [0 0 2]"),
+            true,
+            true,
+            NONE,
+            UNMEASURED,
+            Shown::Stream,
+            false,
+            synth,
+        ),
+        selected(
+            "link_c_null",
+            with_ap("/Subtype /Link /F 4 /C null /Border [0 0 2]"),
+            true,
+            true,
+            NONE,
+            UNMEASURED,
             Shown::Stream,
             false,
             synth,
@@ -963,7 +1141,8 @@ fn selection() -> Vec<Case> {
             true,
             none,
         ),
-        selected(
+        // Brief S1-179, D1 (d): the appearance with a drawn note of the run, no refusing repair.
+        selected_link(
             "link_border_short",
             with_ap("/Subtype /Link /F 4 /Border [0 0]"),
             true,
@@ -971,8 +1150,9 @@ fn selection() -> Vec<Case> {
             NONE,
             WARNING,
             Shown::Stream,
-            true,
+            false,
             none,
+            Some(ifpdf_model::LinkApBorder::Short),
         ),
         selected(
             "square_c_2",

@@ -12,6 +12,7 @@ use ifpdf_cos::{
 };
 
 use crate::document::{Document, View};
+use crate::read::Ends;
 use crate::sign;
 use crate::tree::Tree;
 
@@ -134,6 +135,7 @@ impl Document {
         };
         let value = f(&mut Batch {
             store: &mut open.doc.store,
+            ends: Ends::default(),
         })?;
         open.finish()?;
         Ok(value)
@@ -207,12 +209,20 @@ impl Document {
 /// The edit handle in [`Document::batch`]: edits and reads of the change layer of this transaction.
 pub struct Batch<'a> {
     store: &'a mut Store,
+    /// The end memo of reference chains read through this handle ([`PageEdit`] reads, S1-180
+    /// D3): every write below empties it, since an edit may change a chain.
+    ends: Ends,
 }
 
 impl Batch<'_> {
     /// Reading: the change layer with the edits of this transaction.
     pub fn store(&self) -> &Store {
         self.store
+    }
+
+    /// The end memo of reference chains valid for the change layer as it is now.
+    pub(crate) fn ends(&self) -> &Ends {
+        &self.ends
     }
 
     /// [`Store::get`]: the value with the edits of this transaction.
@@ -232,11 +242,13 @@ impl Batch<'_> {
 
     /// A new object: number `next`, generation 0 (R2).
     pub fn add(&mut self, value: Put) -> Result<ObjId, Error> {
+        self.ends.clear();
         self.store.add(value)
     }
 
     /// Replace the value of an in-use object (R2).
     pub fn put(&mut self, id: ObjId, value: Put) -> Result<(), Error> {
+        self.ends.clear();
         self.store.put(id, value)
     }
 
@@ -246,16 +258,19 @@ impl Batch<'_> {
         id: ObjId,
         f: impl FnOnce(&mut Put) -> Result<(), Error>,
     ) -> Result<(), Error> {
+        self.ends.clear();
         self.store.edit(id, f)
     }
 
     /// Free an in-use object (R2).
     pub fn free(&mut self, id: ObjId) -> Result<(), Error> {
+        self.ends.clear();
         self.store.free(id)
     }
 
     /// A trailer key of the output; `None` — remove (R2).
     pub fn set_trailer(&mut self, key: Name, value: Option<Object>) -> Result<(), Error> {
+        self.ends.clear();
         self.store.set_trailer(key, value)
     }
 

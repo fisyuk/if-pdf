@@ -47,6 +47,13 @@ pub struct Opened {
 /// The progress lines, warnings and execution data.
 #[derive(Default)]
 pub struct Report {
+    /// The cancel flag of the run (brief S1-174, D5): the raster devices put it into their
+    /// resources and render options; set by SIGINT or SIGTERM when `signals` is on.
+    pub cancel: ifpdf_host::Cancel,
+    /// The raster run installs the signal handler ([`crate::run_with_signals`]).
+    pub signals: bool,
+    /// The signal that cancelled the run, if any.
+    pub received: Option<i32>,
     /// To stdout (or to stderr with `-sstdout=%stderr`) without `-q`.
     pub progress: Vec<String>,
     /// `Warning: …` to stderr.
@@ -614,8 +621,24 @@ fn device(plan: &Plan, opened: &mut [Opened], report: &mut Report) -> Result<(),
             opening_notes(opened, report);
             crate::pdfwrite::run(plan, opened, report)
         }
-        Family::Cmyk => super::raster::run(plan, opened, report),
-        Family::Rgb | Family::Gray => super::proof::run(plan, opened, report),
+        Family::Cmyk | Family::Rgb | Family::Gray => {
+            // SIGINT and SIGTERM cancel a raster run of the binary (brief S1-174, D5).
+            let interrupts = report
+                .signals
+                .then(|| ifpdf_host::cancel_on_signals(&report.cancel));
+            let result = match plan.device.family {
+                Family::Cmyk => super::raster::run(plan, opened, report),
+                _ => super::proof::run(plan, opened, report),
+            };
+            report.received = interrupts
+                .as_ref()
+                .and_then(ifpdf_host::Interrupts::received);
+            // Restores the default signal actions before returning; on Windows the guard
+            // holds no handler and has no `Drop`.
+            #[cfg_attr(windows, allow(clippy::drop_non_drop))]
+            drop(interrupts);
+            result
+        }
         Family::Text => {
             opening_notes(opened, report);
             super::txtwrite::run(plan, opened, report)

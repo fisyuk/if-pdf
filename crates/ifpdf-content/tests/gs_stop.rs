@@ -2816,6 +2816,144 @@ fn own_appearance_notes_never_stop() {
     }
 }
 
+/// T3 of brief S1-179 P1 (D1 (d), (e); measure `s1179_p1`, `k_b_num`, `k_b_short`): a `Link`
+/// with an appearance stream and `/Border 4` refuses with the [`GS_STOP`] tail under
+/// `Document::open_gs_reading_stop` and is drawn without it, with its note and no paint of its
+/// appearance; with `/Border [0 0]` it never stops and its appearance is painted; with
+/// `/Border 4` hidden by its `/OC` it is neither drawn nor noted (diff review P1, DR2). Catches the
+/// `/Border` marks lost between the model and the run, and the hidden stop noted.
+#[test]
+fn link_appearance_border_marks_reach_the_run() {
+    for (case, border, text, painted) in [
+        ("k_b_num", "4", ifpdf_model::ANNOT_LINK_AP_BORDER_BAD, false),
+        (
+            "k_b_short",
+            "[0 0]",
+            ifpdf_model::ANNOT_LINK_AP_BORDER_SHORT,
+            true,
+        ),
+    ] {
+        let pdf = Page::new(b"0.2 0 0 0 k 0 0 200 200 re f", b"<< >>")
+            .size(200)
+            .page_extra(b" /Annots [5 0 R]")
+            .obj(
+                5,
+                format!(
+                    "<< /Type /Annot /Subtype /Link /Rect [40 40 160 160] /AP << /N 6 0 R >> \
+                     /Border {border} /F 4 >>"
+                )
+                .as_bytes(),
+            )
+            .obj(
+                6,
+                &stream(
+                    b"/Type /XObject /Subtype /Form /BBox [0 0 120 120] /Resources << >>",
+                    b"0 1 0 rg 20 20 80 80 re f",
+                ),
+            )
+            .bytes();
+        for stop in [false, true] {
+            let doc = if stop {
+                Document::open_gs_reading_stop(
+                    Bytes::from(pdf.clone()),
+                    &Limits::default(),
+                    Repair::off(),
+                )
+            } else {
+                Document::open_gs_reading(
+                    Bytes::from(pdf.clone()),
+                    &Limits::default(),
+                    Repair::off(),
+                )
+            }
+            .expect("the file opens");
+            let mut interpreter = Interpreter::new(&doc, Options::default())
+                .expect("interpreter")
+                .value;
+            interpreter.set_gs_reading(true);
+            let page = doc.page(1).expect("page 1").expect("page");
+            let mut recorder = Recorder::default();
+            let outcome = interpreter.run(&page, &mut recorder).expect("a run");
+            let want = if stop && !painted {
+                Gs::Stops
+            } else {
+                Gs::Draws
+            };
+            assert_eq!(stops_on(&outcome, text), Some(want), "{case}, stop {stop}");
+            if want == Gs::Draws {
+                // The page background, and the appearance's square where it is drawn.
+                let paints = if painted { 2 } else { 1 };
+                assert_eq!(recorder.paints, paints, "{case}, stop {stop}");
+            }
+        }
+    }
+    // Diff review P1, DR2 (D1, review decision A3): `k_b_num` hidden by its `/OC` is not drawn
+    // and not noted, as a hidden `OwnView::Stop`: no `/OC` note, no stop, under the switch too.
+    let hidden = Page::new(b"0.2 0 0 0 k 0 0 200 200 re f", b"<< >>")
+        .size(200)
+        .page_extra(b" /Annots [5 0 R]")
+        .catalog_extra(b" /OCProperties << /OCGs [7 0 R] /D << /OFF [7 0 R] >> >>")
+        .obj(
+            5,
+            b"<< /Type /Annot /Subtype /Link /Rect [40 40 160 160] /AP << /N 6 0 R >> \
+              /Border 4 /F 4 /OC 7 0 R >>",
+        )
+        .obj(
+            6,
+            &stream(
+                b"/Type /XObject /Subtype /Form /BBox [0 0 120 120] /Resources << >>",
+                b"0 1 0 rg 20 20 80 80 re f",
+            ),
+        )
+        .obj(7, b"<< /Type /OCG /Name (Hidden) >>")
+        .bytes();
+    for stop in [false, true] {
+        let doc = if stop {
+            Document::open_gs_reading_stop(
+                Bytes::from(hidden.clone()),
+                &Limits::default(),
+                Repair::off(),
+            )
+        } else {
+            Document::open_gs_reading(
+                Bytes::from(hidden.clone()),
+                &Limits::default(),
+                Repair::off(),
+            )
+        }
+        .expect("the file opens");
+        let mut interpreter = Interpreter::new(&doc, Options::default())
+            .expect("interpreter")
+            .value;
+        interpreter.set_gs_reading(true);
+        let page = doc.page(1).expect("page 1").expect("page");
+        let mut recorder = Recorder::default();
+        let outcome = interpreter.run(&page, &mut recorder).expect("a run");
+        assert!(
+            outcome.repairs.is_empty(),
+            "hidden, stop {stop}: {:?}",
+            outcome.repairs
+        );
+        assert!(
+            outcome
+                .features
+                .is_disjoint(&[Feature::GsRepair, Feature::AnnotationSynth].into()),
+            "hidden, stop {stop}: {:?}",
+            outcome.features
+        );
+        assert!(
+            !outcome
+                .warnings
+                .iter()
+                .any(|note| note.code == "pdf.by_standard"),
+            "hidden, stop {stop}: {:?}",
+            outcome.warnings
+        );
+        // The page background only.
+        assert_eq!(recorder.paints, 1, "hidden, stop {stop}");
+    }
+}
+
 /// T5 of brief S1-171 P2 (E1, E3, E8, E11; measure `s1171_p2_twins`, `gs_stop`): a drawing that
 /// ends in a stop (`sq_ic_c2`; `pp_page`, the open `Popup` whose source dictionary is the page,
 /// A65) refuses under `Document::open_gs_reading_stop` and is drawn without it; a wrong line

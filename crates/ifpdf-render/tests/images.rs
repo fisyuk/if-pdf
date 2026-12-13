@@ -158,11 +158,14 @@ fn ours_with(
 
 /// Page 1 of `pdf` rendered with `options`.
 fn rendered(pdf: &[u8], options: &Options) -> Result<Rendered, Error> {
-    let doc = ifpdf_model::Document::open(
+    // An open error is the job's outcome; an opened document is opened again through
+    // `common::open`, so the kept check of `common::render` reaches it (brief S1-178 P2).
+    ifpdf_model::Document::open(
         ifpdf_model::Bytes::from(pdf.to_vec()),
         &ifpdf_model::Limits::default(),
     )
     .map_err(Error::Pdf)?;
+    let doc = common::open(pdf);
     let page = doc.page(1).expect("page 1").map_err(Error::Pdf)?;
     render(&doc, &page, options)
 }

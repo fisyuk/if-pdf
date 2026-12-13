@@ -1350,6 +1350,7 @@ fn tiff_over_four_gib_renders_in_passes() {
     let resources = ifpdf_host::Resources {
         threads: std::thread::available_parallelism().map_or(1, |n| n.get()),
         memory: 4 << 30,
+        ..ifpdf_host::Resources::default()
     };
     let started = std::time::Instant::now();
     let done = run_with(
@@ -1447,6 +1448,7 @@ fn passes_write_same_files() {
             let resources = ifpdf_host::Resources {
                 threads: 4,
                 memory: 4 << 30,
+                ..ifpdf_host::Resources::default()
             };
             let streamed = run_with(&engine, ticket, &pdf, &sink, resources);
             assert_eq!(
@@ -1552,6 +1554,7 @@ fn streamed_outputs_and_disk_limit() {
         let resources = ifpdf_host::Resources {
             threads,
             memory: 4 << 30,
+            ..ifpdf_host::Resources::default()
         };
         let options = sep::Options {
             dpi: 150,
@@ -1734,7 +1737,11 @@ fn page_reserve_over_memory_is_separate_limit() {
     let planes = 4 * 1000u64.div_ceil(8) * 1000;
     assert!(planes > memory, "{planes}");
     let sink = Memory::default();
-    let resources = ifpdf_host::Resources { threads: 1, memory };
+    let resources = ifpdf_host::Resources {
+        threads: 1,
+        memory,
+        ..ifpdf_host::Resources::default()
+    };
     let done = run_with(&engine(), &options, &pdf, &sink, resources);
     let text = error_text(&done);
     assert_eq!(

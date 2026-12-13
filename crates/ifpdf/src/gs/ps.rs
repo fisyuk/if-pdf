@@ -5,15 +5,17 @@ use crate::CliError;
 /// A PostScript token.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Token {
-    Number,
+    /// An integer, real or radix number with its value (brief S1-177 P1, step 6); a radix number
+    /// whose digits do not fit its base or `u64` is NaN.
+    Number(f64),
     /// An executable name.
     Name(String),
-    /// `/name`.
-    Literal,
+    /// `/name`, without the slash.
+    Literal(String),
     /// `(…)`, `<…>`, `<~…~>`.
     String,
     /// `[`, `]`, `{`, `}`, `<<`, `>>`.
-    Delim,
+    Delim(&'static str),
 }
 
 /// Split the `-c` text into tokens. An unclosed string — `postscript.syntax`.
@@ -53,11 +55,11 @@ pub fn tokens(text: &str) -> Result<Vec<Token>, CliError> {
             }
             b'<' if b.get(i + 1) == Some(&b'<') => {
                 i += 2;
-                out.push(Token::Delim);
+                out.push(Token::Delim("<<"));
             }
             b'>' if b.get(i + 1) == Some(&b'>') => {
                 i += 2;
-                out.push(Token::Delim);
+                out.push(Token::Delim(">>"));
             }
             // ASCII85 `<~…~>`: the end is the first `~>` pair after the opening `<~`.
             b'<' if b.get(i + 1) == Some(&b'~') => {
@@ -84,7 +86,12 @@ pub fn tokens(text: &str) -> Result<Vec<Token>, CliError> {
             }
             b'[' | b']' | b'{' | b'}' => {
                 i += 1;
-                out.push(Token::Delim);
+                out.push(Token::Delim(match c {
+                    b'[' => "[",
+                    b']' => "]",
+                    b'{' => "{",
+                    _ => "}",
+                }));
             }
             b')' | b'>' => return Err(syntax("unbalanced delimiter")),
             _ => {
@@ -98,9 +105,9 @@ pub fn tokens(text: &str) -> Result<Vec<Token>, CliError> {
                 // panic even on a foreign byte (principle 7).
                 let word = String::from_utf8_lossy(&b[start..i]);
                 out.push(if literal {
-                    Token::Literal
-                } else if is_number(&word) {
-                    Token::Number
+                    Token::Literal(word.get(1..).unwrap_or_default().to_owned())
+                } else if let Some(value) = number(&word) {
+                    Token::Number(value)
                 } else {
                     Token::Name(word.into_owned())
                 });
@@ -114,24 +121,46 @@ fn is_space(c: u8) -> bool {
     matches!(c, b' ' | b'\t' | b'\r' | b'\n' | b'\x0c' | b'\0')
 }
 
-fn is_number(word: &str) -> bool {
-    word.parse::<f64>().is_ok()
-        || word.split_once('#').is_some_and(|(r, d)| {
-            r.parse::<u32>().is_ok_and(|r| (2..=36).contains(&r))
-                && !d.is_empty()
-                && d.chars().all(|c| c.is_ascii_alphanumeric())
-        })
+/// The value of a number token: integer or real (`f64` syntax), or radix `base#digits` (PLRM 3rd
+/// ed., §3.2.2) with base 2–36; `None` — a name.
+fn number(word: &str) -> Option<f64> {
+    if let Ok(value) = word.parse::<f64>() {
+        return Some(value);
+    }
+    let (r, d) = word.split_once('#')?;
+    let base = r.parse::<u32>().ok().filter(|r| (2..=36).contains(r))?;
+    (!d.is_empty() && d.chars().all(|c| c.is_ascii_alphanumeric()))
+        .then(|| u64::from_str_radix(d, base).map_or(f64::NAN, |v| v as f64))
+}
+
+/// The one accepted `setpagedevice` (brief S1-177 P1, W5): `<< /PageOffset [x y] >>
+/// setpagedevice` at `tokens[i..]`, its (x, y) in pt.
+fn page_offset(tokens: &[Token], i: usize) -> Option<[f64; 2]> {
+    match tokens.get(i..i + 8)? {
+        [
+            Token::Delim("<<"),
+            Token::Literal(key),
+            Token::Delim("["),
+            Token::Number(x),
+            Token::Number(y),
+            Token::Delim("]"),
+            Token::Delim(">>"),
+            Token::Name(op),
+        ] if key == "PageOffset" && op == "setpagedevice" => Some([*x, *y]),
+        _ => None,
+    }
 }
 
 /// Type conversion operators: they build an operand and change no state.
 const OPERAND: [&str; 5] = ["cvn", "cvx", "cvlit", "cvi", "cvr"];
 
-/// The class of the `-c` text (R6): `Ok` — no action; otherwise a refusal with the code by the
-/// first
-/// executable name that is not in the white list.
-pub fn classify(args: &[String]) -> Result<(), CliError> {
+/// The class of the `-c` text (R6): `Ok` — no action but the `PageOffset` fragments, whose (x, y)
+/// it returns in order; otherwise a refusal with the code by the first executable name that is
+/// not in the white list.
+pub fn classify(args: &[String]) -> Result<Vec<[f64; 2]>, CliError> {
     let text = args.join(" ");
     let tokens = tokens(&text)?;
+    let mut offsets = Vec::new();
     let mut i = 0;
     while i < tokens.len() {
         let name = |k: usize| match tokens.get(k) {
@@ -141,7 +170,11 @@ pub fn classify(args: &[String]) -> Result<(), CliError> {
         // `quit` at the end; `N setvmthreshold`; `save pop` (§2 C).
         if name(i) == "quit" && i + 1 == tokens.len() {
             i += 1;
-        } else if (tokens.get(i) == Some(&Token::Number) && name(i + 1) == "setvmthreshold")
+        } else if let Some(offset) = page_offset(&tokens, i) {
+            offsets.push(offset);
+            i += 8;
+        } else if (matches!(tokens.get(i), Some(Token::Number(_)))
+            && name(i + 1) == "setvmthreshold")
             || (name(i) == "save" && name(i + 1) == "pop")
         {
             i += 2;
@@ -158,7 +191,7 @@ pub fn classify(args: &[String]) -> Result<(), CliError> {
             let (code, hint) = match op {
                 "setpagedevice" => (
                     "postscript.setpagedevice",
-                    "page device parameters from PostScript are not supported; use -d/-s switches",
+                    "page device parameters from PostScript are not supported but `<</PageOffset [x y]>> setpagedevice` (a window of the page); use -d/-s switches",
                 ),
                 "setdistillerparams" => (
                     "postscript.setdistillerparams",
@@ -176,5 +209,5 @@ pub fn classify(args: &[String]) -> Result<(), CliError> {
             return Err(CliError::new(code, format!("-c {text}: {hint}")));
         }
     }
-    Ok(())
+    Ok(offsets)
 }

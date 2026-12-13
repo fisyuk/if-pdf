@@ -29,9 +29,14 @@ pub(crate) enum Row<'a> {
 /// (R16), then the shared buffer of the free slots (the name is empty) — on the band rows. The
 /// values are cv (16 bit); 8 bit — by the rule of the writing place (`research/23` §5.5).
 pub(crate) struct Band {
+    /// The columns the band holds: `width` of them from the page column `x0` (brief S1-177 P1,
+    /// step 3: a window holds only its columns inside the page; otherwise the whole row). A write
+    /// outside them is dropped, as a write outside the rows.
     width: usize,
-    /// The page height: the text of an allocation refusal — in the numbers of the page, as without
-    /// bands.
+    x0: usize,
+    /// The page width and height: the text of an allocation refusal — in the numbers of the page,
+    /// as without bands.
+    page_width: usize,
     height: usize,
     y0: usize,
     y1: usize,
@@ -63,6 +68,8 @@ impl Band {
         let y0 = (rows.start as usize).min(y1);
         Band {
             width,
+            x0: 0,
+            page_width: width,
             height,
             y0,
             y1,
@@ -72,6 +79,33 @@ impl Band {
             smooth: smooth.then(|| vec![None; width * (y1 - y0)]),
             screen: false,
         }
+    }
+
+    /// The band holds only the page columns `cols` (brief S1-177 P1, step 3: a window), cut to the
+    /// page; the buffers are `cols` wide, a write is shifted by `cols.start`.
+    pub(crate) fn with_cols(mut self, cols: Range<u32>) -> Band {
+        let end = (cols.end as usize).min(self.page_width);
+        let start = (cols.start as usize).min(end);
+        self.x0 = start;
+        self.width = end - start;
+        if self.smooth.is_some() {
+            self.smooth = Some(vec![None; self.width * (self.y1 - self.y0)]);
+        }
+        self
+    }
+
+    /// The page columns [a, b) as columns of the band buffer, cut to those it holds.
+    fn cols_of(&self, a: i64, b: i64) -> Range<usize> {
+        let (x0, x1) = (self.x0 as i64, (self.x0 + self.width) as i64);
+        let a = a.clamp(x0, x1);
+        let b = b.clamp(a, x1);
+        (a - x0) as usize..(b - x0) as usize
+    }
+
+    /// The page column `x` as a column of the band buffer; `None` — the band does not hold it.
+    fn col(&self, x: i64) -> Option<usize> {
+        let at = x.checked_sub(self.x0 as i64)?;
+        usize::try_from(at).ok().filter(|&at| at < self.width)
     }
 
     /// The 16-bit planes are the screen input ([`Band::level`]); not read at 8 bits.
@@ -115,7 +149,7 @@ impl Band {
     fn fail(&self) -> Error {
         Error::Limit {
             what: "memory",
-            need: ((self.width * self.height) as u64).saturating_mul(sample_bytes(self.bits)),
+            need: ((self.page_width * self.height) as u64).saturating_mul(sample_bytes(self.bits)),
             limit: self.limit,
         }
     }
@@ -145,14 +179,14 @@ impl Band {
             if !paint {
                 continue;
             }
-            let (width, y0) = (self.width, self.y0);
+            let (cols, y0) = ((self.x0, self.width), self.y0);
             let level = self.level(value);
             match self.buffer(k, value != 0)? {
                 Some(Buffer::U8(samples)) => {
-                    write_rows(samples, width, y0, runs, rows.clone(), quant::eight(value));
+                    write_rows(samples, cols, y0, runs, rows.clone(), quant::eight(value));
                 }
                 Some(Buffer::U16(samples)) => {
-                    write_rows(samples, width, y0, runs, rows.clone(), level);
+                    write_rows(samples, cols, y0, runs, rows.clone(), level);
                 }
                 _ => {}
             }
@@ -172,7 +206,10 @@ impl Band {
         mask: &[bool],
         source: Option<Smooth>,
     ) -> Result<(), Error> {
-        let span = x0.min(self.width)..x1.min(self.width);
+        let span = self.cols_of(x0 as i64, x1 as i64);
+        if span.is_empty() {
+            return Ok(());
+        }
         for (k, (&value, &paint)) in values.iter().zip(mask).enumerate().take(self.planes()) {
             if !paint {
                 continue;
@@ -208,9 +245,9 @@ impl Band {
         values: &[u16],
         mask: &[bool],
     ) -> Result<(), Error> {
-        if x >= self.width {
+        let Some(x) = self.col(x as i64) else {
             return Ok(());
-        }
+        };
         for (k, (&color, &paint)) in values.iter().zip(mask).enumerate().take(self.planes()) {
             if !paint {
                 continue;
@@ -249,7 +286,7 @@ impl Band {
         drawn: &[bool],
         smooth: Option<Option<Smooth>>,
     ) -> Result<(), Error> {
-        let range = x0.max(0) as usize..x1.max(0) as usize;
+        let range = self.cols_of(i64::from(x0.max(0)), i64::from(x1.max(0)));
         for k in 0..cv.len().min(drawn.len()) {
             if !drawn.get(k).copied().unwrap_or(false) {
                 continue;
@@ -300,20 +337,20 @@ impl Band {
                 ca + d as i64
             };
             let screen = self.screen;
+            // The page columns the band holds; a sample keeps its page column `i`.
+            let held = self.cols_of(i64::from(x0), i64::from(x1));
+            let off = self.x0 as i64;
+            let pixels = (held.start as i64 + off) as i32..(held.end as i64 + off) as i32;
             match self.row(k, y, nonzero)? {
                 Some(Row::U8(s)) => {
-                    for i in x0..x1 {
-                        if let Some(slot) = s.get_mut(i as usize) {
-                            *slot = (value(i) >> 23).clamp(0, 255) as u8;
-                        }
+                    for (i, slot) in pixels.zip(s.get_mut(held.clone()).unwrap_or_default()) {
+                        *slot = (value(i) >> 23).clamp(0, 255) as u8;
                     }
                 }
                 Some(Row::U16(s)) => {
-                    for i in x0..x1 {
-                        if let Some(slot) = s.get_mut(i as usize) {
-                            let cv = (value(i) >> 15).clamp(0, 65535) as u16;
-                            *slot = if screen { screen_w(cv) } else { cv };
-                        }
+                    for (i, slot) in pixels.zip(s.get_mut(held.clone()).unwrap_or_default()) {
+                        let cv = (value(i) >> 15).clamp(0, 65535) as u16;
+                        *slot = if screen { screen_w(cv) } else { cv };
                     }
                 }
                 None => {}
@@ -328,9 +365,8 @@ impl Band {
         let Some(source) = smooth else {
             return;
         };
-        if let (Ok(a), Ok(b)) = (usize::try_from(a), usize::try_from(b))
-            && let Some(slice) = self.smooth_row(y).and_then(|r| r.get_mut(a..b))
-        {
+        let cols = self.cols_of(i64::from(a.max(0)), i64::from(b.max(0)));
+        if let Some(slice) = self.smooth_row(y).and_then(|r| r.get_mut(cols)) {
             slice.fill(source);
         }
     }
@@ -355,7 +391,14 @@ impl Band {
             return Ok(());
         };
         let (y0, y1) = (outer.y0.max(top), outer.y1.min(bottom));
-        if y0 >= y1 || outer.x0 >= outer.x1 {
+        // The page columns of the region the band holds (a window: brief S1-177 P1, step 3); `off`
+        // — the page column of the first buffer column.
+        let (Ok(off), Ok(end)) = (i32::try_from(self.x0), i32::try_from(self.x0 + self.width))
+        else {
+            return Ok(());
+        };
+        let (x0, x1) = (outer.x0.max(off), outer.x1.min(end));
+        if y0 >= y1 || x0 >= x1 {
             return Ok(());
         }
         let (Ok(w), Ok(h)) = (usize::try_from(p.x.clip), usize::try_from(p.y.clip)) else {
@@ -425,7 +468,7 @@ impl Band {
             }
             cols.clear();
             for &(a, b) in &row_px {
-                for x in a.max(outer.x0)..b.min(outer.x1) {
+                for x in a.max(x0)..b.min(x1) {
                     let at = i64::from(x) - p.frame.0;
                     cols.push((at, xs.window(at, p.x.clip)));
                 }
@@ -453,9 +496,10 @@ impl Band {
                 match self.row(k, y, nonzero)? {
                     Some(Row::U8(samples)) => {
                         for &(a, b) in &row_px {
-                            for x in a.max(outer.x0)..b.min(outer.x1) {
+                            for x in a.max(x0)..b.min(x1) {
                                 if hit.get(n) == Some(&true)
-                                    && let (Ok(x), Some(&v)) = (usize::try_from(x), found.get(n))
+                                    && let (Ok(x), Some(&v)) =
+                                        (usize::try_from(x - off), found.get(n))
                                     && let Some(slot) = samples.get_mut(x)
                                 {
                                     *slot = quant::eight(v);
@@ -466,9 +510,10 @@ impl Band {
                     }
                     Some(Row::U16(samples)) => {
                         for &(a, b) in &row_px {
-                            for x in a.max(outer.x0)..b.min(outer.x1) {
+                            for x in a.max(x0)..b.min(x1) {
                                 if hit.get(n) == Some(&true)
-                                    && let (Ok(x), Some(&v)) = (usize::try_from(x), found.get(n))
+                                    && let (Ok(x), Some(&v)) =
+                                        (usize::try_from(x - off), found.get(n))
                                     && let Some(slot) = samples.get_mut(x)
                                 {
                                     *slot = if screen { screen_w(v) } else { v };
@@ -487,7 +532,7 @@ impl Band {
                     .filter(|&&(at, col)| {
                         candidates(at, col, &vs, w).any(|i| covered.get(i) == Some(&true))
                     })
-                    .filter_map(|&(at, _)| usize::try_from(at + p.frame.0).ok())
+                    .filter_map(|&(at, _)| usize::try_from(at + p.frame.0 - i64::from(off)).ok())
                     .collect();
                 if let Some(row) = self.smooth_row(y) {
                     for x in cover {
@@ -506,9 +551,9 @@ impl Band {
         let Some(rows) = self.rows_of(runs) else {
             return;
         };
-        let (width, y0) = (self.width, self.y0);
+        let (cols, y0) = ((self.x0, self.width), self.y0);
         if let Some(smooth) = self.smooth.as_mut() {
-            write_rows(smooth, width, y0, runs, rows, source);
+            write_rows(smooth, cols, y0, runs, rows, source);
         }
     }
 
@@ -872,10 +917,10 @@ fn candidates<'a>(
 }
 
 /// A write of `value` into the pixels `runs` of the rows `rows` of the band buffer with the first
-/// row `y0`.
+/// row `y0` and the columns `(x0, width)`: `width` page columns from `x0`.
 fn write_rows<T: Copy>(
     samples: &mut [T],
-    width: usize,
+    (x0, width): (usize, usize),
     y0: usize,
     runs: &Runs,
     rows: Range<i32>,
@@ -893,7 +938,9 @@ fn write_rows<T: Copy>(
             let (Ok(a), Ok(b)) = (usize::try_from(a), usize::try_from(b)) else {
                 continue;
             };
-            if let Some(slice) = samples.get_mut(start + a.min(width)..start + b.min(width)) {
+            let a = a.saturating_sub(x0).min(width);
+            let b = b.saturating_sub(x0).min(width);
+            if let Some(slice) = samples.get_mut(start + a..start + b.max(a)) {
                 slice.fill(value);
             }
         }

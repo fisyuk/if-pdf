@@ -281,11 +281,14 @@ fn k8_on(grid: &[(u32, u32, PageBox, Annots, u8)]) {
     std::fs::write(&input, &bytes).unwrap();
     let resources = resources();
     let api = |page: u32, r: &Recipe, transparent: bool| {
-        api_bpc(&bytes, page, r, transparent, resources).unwrap()
+        api_bpc(&bytes, page, r, transparent, resources.clone()).unwrap()
     };
     let default = |page: u32, r: &Recipe, transparent: bool| {
         let file = file_options(page, r, transparent);
-        preview_file(&bytes, &file, resources).result.unwrap().bytes
+        preview_file(&bytes, &file, resources.clone())
+            .result
+            .unwrap()
+            .bytes
     };
     for &(page, dpi, page_box, annots, aa) in grid {
         let r = recipe(dpi, page_box, annots, aa);
@@ -417,7 +420,8 @@ fn corpus_k8() {
         .min(8);
     std::thread::scope(|s| {
         for job in 0..jobs {
-            let (files, next, tally, tmp, root) = (&files, &next, &tally, &tmp, &root);
+            let (files, next, tally, tmp, root, resources) =
+                (&files, &next, &tally, &tmp, &root, &resources);
             s.spawn(move || {
                 loop {
                     let i = next.fetch_add(1, Ordering::Relaxed);
@@ -426,7 +430,7 @@ fn corpus_k8() {
                     for aa in [1, 4] {
                         let r = recipe(72, PageBox::Media, Annots::Print, aa);
                         let got = call(path, 1, &r, &tmp.join(format!("j{job}")), None);
-                        let api = api_bpc(&bytes, 1, &r, false, resources);
+                        let api = api_bpc(&bytes, 1, &r, false, resources.clone());
                         let repaired = got.stderr.contains("Warning: pdf.repair_");
                         let name = format!(
                             "{} aa {aa}",

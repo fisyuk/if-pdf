@@ -394,7 +394,11 @@ type DeviceRow<'a> = (&'a str, &'a [u8], &'a str, &'a [&'a str], i32);
 /// kind gs stops on in a text object of a print `Stamp` appearance, with a second `Stamp` after it
 /// (`x_rg` page 5), stops no device: the appearance is cut, and `pdfwrite` writes the page whole.
 /// Catches the flattening exemption of D4 lost, a census not stopping on the `PolyLine`, its stop
-/// raised in a kept run or without the switch, and a device stopping on an appearance cut.
+/// raised in a kept run or without the switch, and a device stopping on an appearance cut. T6 of
+/// S1-179 (D2; measure `s1179_p1`, `v_pg_vodd`: `pw` 0, `pw_stop` 1): a print `Polygon` without
+/// `/AP` and with an odd `/Vertices` flattened writes without the switch and stops with it.
+/// Catches the `Polygon` note missing from the flattening exemption (flattening would refuse it
+/// as a repair).
 #[test]
 fn polyline_and_appearance_cut_stop_where_gs_stops() {
     let d = dir("s1145-t4");
@@ -421,8 +425,16 @@ fn polyline_and_appearance_cut_stop_where_gs_stops() {
             &form("", "0 1 0 0 k 0 0 40 40 re f"),
         ],
     );
+    let polygon = one(
+        "/Resources << >> /Annots [5 0 R]",
+        "0.2 0 0 0 k 0 0 200 200 re f",
+        &[&annot(
+            "Polygon",
+            "/F 4 /Vertices [50 50 150 60 100] /C [1 0 0]",
+        )],
+    );
     // The input, the device, the keys, the code.
-    let rows: [DeviceRow<'_>; 9] = [
+    let rows: [DeviceRow<'_>; 11] = [
         ("pl_nov_b0", &polyline, "nullpage", &[STOP], 1),
         ("pl_nov_b0", &polyline, "txtwrite", &[STOP], 1),
         ("pl_nov_b0", &polyline, "pdfwrite", &[STOP], 0),
@@ -432,6 +444,8 @@ fn polyline_and_appearance_cut_stop_where_gs_stops() {
         ("x_rg", &cut, "txtwrite", &[STOP], 0),
         ("x_rg", &cut, "pdfwrite", &[STOP], 0),
         ("x_rg", &cut, "pdfwrite", &[FLAT, STOP], 0),
+        ("v_pg_vodd", &polygon, "pdfwrite", &[FLAT], 0),
+        ("v_pg_vodd", &polygon, "pdfwrite", &[FLAT, STOP], 1),
     ];
     for (name, bytes, device, keys, expected) in rows {
         let got = code(device, &d, name, bytes, keys);

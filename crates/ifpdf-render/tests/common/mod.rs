@@ -314,7 +314,211 @@ pub fn stream(dict: &str, data: &[u8]) -> Vec<u8> {
 }
 
 pub fn open(bytes: &[u8]) -> Document {
-    Document::open(Bytes::from(bytes.to_vec()), &Limits::default()).expect("the file opens")
+    let bytes = Bytes::from(bytes.to_vec());
+    let doc = Document::open(bytes.clone(), &Limits::default()).expect("the file opens");
+    opened()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(doc.instance(), bytes);
+    doc
+}
+
+/// The bytes of the documents [`open`] opened, by `Document::instance` (brief S1-178): the kept
+/// check of [`render_with`] reopens them into an `Arc<Document>` for its store.
+fn opened() -> &'static std::sync::Mutex<std::collections::HashMap<u64, Bytes>> {
+    static OPENED: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<u64, Bytes>>> =
+        std::sync::OnceLock::new();
+    OPENED.get_or_init(Default::default)
+}
+
+/// A line of the kept checks' log (`S178_KEPT_LOG`): crate, test, outcome.
+fn kept_log(outcome: &str) {
+    if let Some(path) = std::env::var_os("S178_KEPT_LOG") {
+        use std::io::Write;
+        let test = std::thread::current().name().unwrap_or("").to_string();
+        if let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(path) {
+            let _ = writeln!(file, "{}\t{test}\t{outcome}", env!("CARGO_CRATE_NAME"));
+        }
+    }
+}
+
+/// L5, the kept check of a served replay (brief S1-178 P2), in the suites whose pages only they
+/// hold (knockout, isolated and soft-masked groups, codec images): the reopened document renders
+/// with the job's options, `threads` 4 and `band_rows` the random rows of [`A2::Full`], through a
+/// new store; that render equals the one-band `want`. When the store then holds a page record, the
+/// same options render through it again and equal the capturing render: [`banded_view`],
+/// `Rendered::spent.memory` and the second value, whose `image_work` may only be lower.
+fn served_check(
+    doc: &Document,
+    page: &ifpdf_model::Page<'_>,
+    options: &ifpdf_render::Options,
+    want: &(Option<Plates>, String),
+    (rows, seed): (u32, u64),
+) {
+    if !matches!(
+        env!("CARGO_CRATE_NAME"),
+        "transparency" | "group_color" | "images"
+    ) || options.kept.is_some()
+    {
+        return;
+    }
+    let bytes = opened()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&doc.instance())
+        .cloned();
+    let Some(bytes) = bytes else {
+        kept_log("served: not opened by common::open");
+        return;
+    };
+    let again = std::sync::Arc::new(Document::open(bytes, &Limits::default()).expect("reopens"));
+    let Some(Ok(again_page)) = again.page(page.number()) else {
+        kept_log("served: page not found");
+        return;
+    };
+    let kept = ifpdf_render::KeptDocument::new(again.clone(), u64::MAX);
+    let mut through = options.clone();
+    through.threads = 4;
+    through.band_rows = rows;
+    through.kept = Some(kept.clone());
+    let captured = ifpdf_render::render_measured(&again, &again_page, &through);
+    let view = banded_view(&captured);
+    assert!(
+        view.0 == want.0 && view.1 == want.1,
+        "L5: the capturing render, bands of {rows} rows (key {seed:016x}) ≠ one band:\n{}\n{}",
+        view.1,
+        want.1
+    );
+    if kept.stats().pages == 0 {
+        kept_log(match captured.0 {
+            Ok(_) => "served: no record, one band",
+            Err(_) => "served: no record, refused",
+        });
+        return;
+    }
+    let hits = kept.stats().page_hits;
+    let mut got = ifpdf_render::render_measured(&again, &again_page, &through);
+    assert!(
+        got.1.image_work <= captured.1.image_work,
+        "L5: the actual image_work {} > {}",
+        got.1.image_work,
+        captured.1.image_work
+    );
+    got.1.image_work = captured.1.image_work;
+    let memory = |r: &Result<ifpdf_render::Rendered, ifpdf_render::Error>| {
+        r.as_ref().ok().map(|r| r.spent.memory)
+    };
+    assert_eq!(
+        memory(&got.0),
+        memory(&captured.0),
+        "L5: Rendered::spent.memory"
+    );
+    assert_eq!(
+        format!("{:?}", got.1),
+        format!("{:?}", captured.1),
+        "L5: the second value"
+    );
+    let (got, want) = (banded_view(&got), banded_view(&captured));
+    assert!(
+        got.0 == want.0 && got.1 == want.1,
+        "L5: a served render (key {seed:016x}) ≠ the capturing one:\n{}\n{}",
+        got.1,
+        want.1
+    );
+    kept_log(if kept.stats().page_hits > hits {
+        "served: checked"
+    } else {
+        "served: record not served"
+    });
+}
+
+/// The kept check of [`A2::Full`] (brief S1-178): the document reopened from the bytes [`open`]
+/// read, a store without a limit warmed by the same options at half the resolution, then the asked
+/// options served by the store give the result of the one-band render `one`: what
+/// [`banded_view`] holds and `Rendered::spent.memory`. The actual work of a served render (the
+/// second value) may show less `image_work` (a record replaces a decode), never more. A document
+/// not opened by [`open`] and a warm-up that left no entry end the check. With the environment
+/// variable `S178_KEPT_LOG`, a line per job (crate, test, outcome) is appended to that file.
+fn kept_check<C: std::fmt::Debug>(
+    doc: &Document,
+    page: &ifpdf_model::Page<'_>,
+    options: &ifpdf_render::Options,
+    one: &(
+        Result<ifpdf_render::Rendered, ifpdf_render::Error>,
+        ifpdf_render::Spent,
+        C,
+    ),
+) {
+    let log = |outcome: &str| {
+        if let Some(path) = std::env::var_os("S178_KEPT_LOG") {
+            use std::io::Write;
+            let test = std::thread::current().name().unwrap_or("").to_string();
+            if let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(path) {
+                let _ = writeln!(file, "{}\t{test}\t{outcome}", env!("CARGO_CRATE_NAME"));
+            }
+        }
+    };
+    if options.kept.is_some() {
+        return;
+    }
+    let bytes = opened()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&doc.instance())
+        .cloned();
+    let Some(bytes) = bytes else {
+        log("not opened by common::open");
+        return;
+    };
+    let again = std::sync::Arc::new(Document::open(bytes, &Limits::default()).expect("reopens"));
+    let Some(Ok(again_page)) = again.page(page.number()) else {
+        log("page not found");
+        return;
+    };
+    let kept = ifpdf_render::KeptDocument::new(again.clone(), u64::MAX);
+    let mut warm = options.clone();
+    warm.kept = Some(kept.clone());
+    match options.resolution {
+        None => warm.dpi = (options.dpi / 2).max(1),
+        Some([x, y]) => warm.resolution = Some([(x / 2.0).max(1.0), (y / 2.0).max(1.0)]),
+    }
+    let warmed = ifpdf_render::render_measured(&again, &again_page, &warm);
+    if kept.stats().items == 0 {
+        log(match warmed.0 {
+            Ok(_) => "no entries",
+            Err(_) => "no entries, warm-up failed",
+        });
+        return;
+    }
+    let mut served = options.clone();
+    served.kept = Some(kept);
+    let mut got = ifpdf_render::render_measured(&again, &again_page, &served);
+    assert!(
+        got.1.image_work <= one.1.image_work,
+        "kept: the actual image_work {} > fresh {}",
+        got.1.image_work,
+        one.1.image_work
+    );
+    got.1.image_work = one.1.image_work;
+    let memory = |r: &Result<ifpdf_render::Rendered, ifpdf_render::Error>| {
+        r.as_ref().ok().map(|r| r.spent.memory)
+    };
+    assert_eq!(
+        memory(&got.0),
+        memory(&one.0),
+        "kept: Rendered::spent.memory"
+    );
+    let (got, want) = (banded_view(&got), banded_view(one));
+    assert!(
+        got.0 == want.0 && got.1 == want.1,
+        "kept: a render served by the store ≠ fresh:\n{}\n{}",
+        got.1,
+        want.1
+    );
+    log(match warmed.0 {
+        Ok(_) => "checked",
+        Err(_) => "checked, warm-up failed",
+    });
 }
 
 /// A real number from a stream by `research/21` §1.1: the integer part is 32 bits, the fraction is
@@ -754,8 +958,10 @@ pub fn render_with(
         same_in_bands(doc, page, options, &want, (rows, threads, seed));
         return one.0;
     }
+    kept_check(doc, page, options, &one);
     let spread = seed.wrapping_mul(SPREAD);
     let random = 1 + (spread >> 59) as u32;
+    served_check(doc, page, options, &want, (random, seed));
     for (k, rows) in [1, 2, 3, 7, 64, random].into_iter().enumerate() {
         let threads = if (seed ^ k as u64).is_multiple_of(2) {
             4

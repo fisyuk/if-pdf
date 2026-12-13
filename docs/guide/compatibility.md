@@ -64,8 +64,30 @@ same synthetic files, recorded in the repository:
   level per channel but a `Highlight` with an anticlockwise arc, `hl_ccw`, at one pixel, and
   the `Stamp` captions `Draft`, `Confidential` and `ForPublicRelease` at one pixel each, by
   up to 63 levels; Ghostscript's own twin differs from it there too). A text of a size above
-  30 points, the `0 Tf` widget among them, is not drawn yet.
+  30 points, the `0 Tf` widget among them, is drawn up to 45 points in any font, and from 58
+  to 97 points in a font that is not embedded and whose name the engine's font map holds,
+  where Ghostscript places it by the glyph outlines (measures `s1179_p1`, `s1179_p1b`,
+  `s1179_p1c`: the engine places "Hy" at Ghostscript's height to 0.0005 point there). Between
+  45 and 58 points, where the engine's height of some faces is one 720 dpi pixel off, above 97
+  points, where Ghostscript places the text on the top line, above 45 points in another font,
+  and a widget text with `Tz` other than 100 above 30 points are not drawn yet.
   Flattening (`-dPreserveAnnots=false`) still refuses them; the page placed as a form drops them.
+- `-c "<</PageOffset [x y]>> setpagedevice" -f` before the first input: the page moved on
+  its canvas. The offset is in pt, on the page after `/Rotate`, y > 0 moves the page down,
+  and it may be any fraction of a pixel. The canvas has the `-g` size (with or without
+  `-dFIXEDMEDIA`), with `-dFIXEDMEDIA` alone the size of the size keys or Letter, or else
+  the size of the page raster; outside the page it holds the device's unpainted value. The
+  moved page box clips outward: every pixel a moved side ends inside is painted, nothing
+  past the box is; on the page raster its own clip of the unmoved page stays as well
+  (measures `s177_pageoffset`, `s177_rotate`, `s177_cli`, `s177_edge`, `s177_clip`,
+  `s177_half`, `s177_canvas`: `png16m`, `pnggray`, `pngalpha` and the `tiffsep` plates,
+  also on a `/Rotate 90` page). The print proof (`-difPDFProof`) takes the same canvas
+  and offset (test `offset_as_gs`). With anti-aliasing (`pngalpha`, or `-dGraphicsAlphaBits` on
+  `png16m` and `pnggray`) the pixels a moved side ends inside are smoothed, where
+  Ghostscript inks them fully, as on a page side inside a pixel without the offset: the
+  anti-aliasing departure of the RGB and gray devices under
+  [Differs by decision](#differs-by-decision) (measures `s177_alpha`, `s177_canvas_dev`
+  `alpha6`).
 
 A case in these tests where the engine follows the standard instead is marked as such.
 
@@ -333,14 +355,46 @@ what Ghostscript does.
   the current page size with an error (measure `s1125_box`, `ch_mb`: 100 × 60 after a
   100 × 60 page). `pdfwrite` writes a page whose own `/CropBox` is such a chain as the
   engine draws it, clipped to the box at the chain's end, where Ghostscript reads no
-  `/CropBox` (measure `s1157_now`, `s125-ch_crop`). The engine follows such a chain in the page tree, under `/Contents`,
+  `/CropBox` (measure `s1157_now`, `s125-ch_crop`). An item of the `/CropBox` a page
+  takes, or of its own `/BleedBox`, `/TrimBox` or `/ArtBox`, that is such a chain the
+  engine reads at the chain's end, with `pdf.by_standard`; Ghostscript reads no such box
+  for the page's own, and none on the first page of a run that takes an ancestor's
+  `/CropBox` with such an item, later pages at the crop (measure `s1180_box`,
+  `box_ci_crop`, `box_ci_anc_crop`: with `-dUseCropBox` page 2 at 20 × 25 in the engine,
+  at 50 × 30 in Ghostscript; the engine does not follow the run there and notes every
+  page that takes it). The engine follows such a chain in the page tree, under `/Contents`,
   `/Resources`, `/Annots` and in the resource entries a content stream names too, where
   Ghostscript follows it at some keys and not at others: it draws neither a `/Kids` item
-  that is a chain nor the pages after it in that `/Kids`, reads no page from a root
-  `/Kids` that is a chain, and draws no stream of `/Contents` from an item that is a
-  chain on; the engine reads them by the standard, with `pdf.by_standard` (measure
-  `s1131_keys`, `ch_kid`: page 2 of 50 × 100 drawn by the engine, not by Ghostscript;
-  `ch_kids_key`, `ch_cont_item`). With `-dPDFSTOPONERROR` the engine reads a `/Kids` item
+  that is a chain nor the pages after it in that `/Kids`, at the root and at an
+  intermediate node, reads no page from a root `/Kids` that is a chain and no page of a
+  node from that node's `/Kids` that is a chain, and draws no stream of `/Contents` from an
+  item that is a chain on; the engine reads them by the standard, with `pdf.by_standard`
+  (measure `s1131_keys`, `ch_kid`: page 2 of 50 × 100 drawn by the engine, not by
+  Ghostscript; `ch_kids_key`, `ch_cont_item`; measure `s1180_keys`, `key_ch_mkid_mid`,
+  `key_ch_mkids_key`). In a page content stream Ghostscript does not follow such a chain
+  under the ExtGState values `/LW`, `/LC`, `/LJ`, `/ML`, `/D`, `/RI`, `/OP`, `/op`, `/OPM`,
+  `/Font`, `/BG`, `/BG2`, `/UCR`, `/UCR2`, `/TR`, `/TR2`, `/FL`, `/SM`, `/SA` (it stops
+  reading the ExtGState there: that key and those after it in its order are not applied),
+  reports an error under `/HT`, `/AIS`, `/TK` (under `/HT` and `/TK` it does not apply the
+  key), and does not draw a form whose `/Matrix` or `/BBox` is such a chain; the same in
+  every content stream, a form, a pattern, a Type 3 glyph, an annotation appearance and a
+  soft mask group included. Nor does it draw an annotation whose appearance's own `/Matrix`
+  or `/BBox`, an image whose `/Width`, `/Height`, `/BitsPerComponent` or `/ColorSpace`, a
+  shading at `sh` whose `/ShadingType`, `/ColorSpace`, `/Coords`, `/Function` or `/Extend`
+  is such a chain; it paints nothing with a tiling pattern whose `/Matrix`, `/BBox`,
+  `/XStep`, `/YStep` or `/PaintType`, or a shading pattern whose `/Shading` is one; it
+  draws as with no soft mask where a soft mask group's `/BBox` is one, reads no `/Decode`,
+  colour-key `/Mask` or `/SMask` of an image that is one, and reads the content as visible
+  where an XObject's `/OC`, an OCMD's `/OCGs`, a `/Properties` entry of `BDC /OC`, the
+  catalog `/OCProperties`, its `/D`, `/OFF` or an `/OFF` item is one. The engine reads them
+  all by the standard, with one `pdf.by_standard` per page at the first operator that
+  applies the value (for optional content, the note of the reading of the layers)
+  (measures `s1180_extg`, all 26 keys; `s1180_keys`, `key_ch_lw`: the stroke at width 8 in
+  the engine, 1 in Ghostscript; `key_ch_dash`, `key_ch_fmat`, `key_ch_fbbox`; `s1180_p2`,
+  `nest_*`, `apk_*`, `smk_bbox`, `im_*`, `pt_*`, `sh_*`, `oc_*`). An item of `/Contents`
+  that refers to a chain that loops: Ghostscript draws no stream from it on, the engine
+  skips it and draws the streams after it, with `pdf.beyond_gs` (measure `s1180_p2`,
+  `cy_cont_item`). With `-dPDFSTOPONERROR` the engine reads a `/Kids` item
   and a box item that are chains the same, where Ghostscript exits 1 on them, in the raster
   and in `pdfwrite` (measures `s1130_pw125` for Ghostscript, `s1134_k2` for the engine;
   `ch_kid`, `ch_mb_item`).
@@ -456,8 +510,13 @@ what Ghostscript does.
   own null `/Rotate` passes to the value of its path (7.3.7): on `s119-rp_rotnull` the
   engine writes rotation 90 on both pages, Ghostscript rotation 0 (measures `s1119_tree`,
   `s1134_k`). A member of an object stream that is a single reference (7.5.7 forbids it),
-  referred to only from page boxes, `/Rotate` or `/UserUnit`, is written as the integer
-  Ghostscript reads. With `-dPreserveAnnots=false` or `-dShowAnnots=false`: a `/Annots` that
+  referred to only from page boxes, `/Rotate` or `/UserUnit`, directly or, from a box, a
+  node's `/Rotate` or an item of a node's box, through a reference chain, is written as the
+  integer Ghostscript reads (measures `s1180_pw`, `s1180_pw157`); one at the end of a chain
+  from a page's own `/Rotate`, `/UserUnit` or box item keeps the refusal, where Ghostscript
+  writes the page with the key read as absent. A page the engine cannot read counts as a
+  node here: its own chains are written as a node's, with the note, though the page itself
+  is left out. With `-dPreserveAnnots=false` or `-dShowAnnots=false`: a `/Annots` that
   is null or undefined is no annotations (7.3.7, 7.3.10); a null `/Annots` item stays; with
   `-dShowAnnots=false` an annotation with no `/Subtype` (Table 166) leaves as every other; a
   flattened appearance without `/Resources` takes the page resources (7.8.3), an annotation
@@ -484,6 +543,16 @@ what Ghostscript does.
   nothing (measures `s1156_bs`, `s1156_b0`, `s1156_pwbs`; for `/BS /S`, `s1162_link_rev`,
   `bs_s_null`). A null key the border does not read (`/Border` beside a `/BS` dictionary,
   `/C` with a width of 0) gives no note.
+- A print `Link` with `/AP` whose `/BS` is absent or null, whose `/C` is absent or of 1, 3 or
+  4 numbers, and whose `/Border` is absent, null or an array of 3 or more items with a width
+  above 0 that Ghostscript reads as a border: appearance streams are "an alternative to the
+  simple border" (ISO 32000-2, 12.5.5), so the engine draws the appearance alone, with one
+  `pdf.by_standard` note per page, as it draws such a `Link` with a `/BS` dictionary.
+  Ghostscript strokes a border first (with `/Border` absent too, `k_noborder`), then the
+  appearance; for a null `/Border`, which the engine reads as absent (7.3.9,
+  with a note at the annotation), Ghostscript draws nothing, reports an error and stops
+  under `-dPDFSTOPONERROR` (measures `s1179_p1`, `k_` cases, `s1179_p1b`, `k_b_dname`,
+  `k_b_dempty`).
 - The `/RD` of a `Square` or `Circle` without `/AP` is read as left, top, right, bottom
   (ISO 32000-2 Table 180). Ghostscript reads it as left, bottom, right, top, so where top
   and bottom differ its shape lies elsewhere (measure `s1171_twins`, `sq_rd_asym`,
@@ -555,6 +624,11 @@ what Ghostscript does.
 
 ## Differs by decision
 
+- A run interrupted by SIGINT or SIGTERM removes every file it has written, as any
+  failed run does. Ghostscript 10.08 leaves the file of the page in progress truncated
+  (`tiffsep`: the plates it writes while it renders; `png16m`: the part written) and,
+  with one file per page, the complete files of the earlier pages (measure
+  `s174_gs_sig`). Both end by the signal and print nothing.
 - External stream files (`/F`) are read only from inside the folder of the input
   (decision of 2026-12-11): an absolute specification ("absolute path"), a `..` that
   would leave the folder and a symbolic link whose target lies outside it ("outside the
@@ -754,6 +828,12 @@ what Ghostscript does.
   Ghostscript does, with the `pdf.gs_repair` note. Where that leaves no page the run is
   `pages.none`, exit 1 and no file, as for an empty selection, where Ghostscript writes one
   empty Letter page (with `-o out%d.pdf` no file) and exits 0 (measure `s1147_pw`).
+- `-c "<</PageOffset [x y]>> setpagedevice" -f` before the first input moves the page as
+  Ghostscript does ([Matches](#matches)). `PageOffset` is the only `setpagedevice` key
+  taken, once; `Margins`, which changes nothing in Ghostscript (measure
+  `s177_pageoffset`), stays refused. `postscript.setpagedevice` refuses the offset on the
+  1-bit devices, `inkcov`, `ink_cov`, `nullpage`, `pdfwrite` and `txtwrite`, with
+  `-dDownScaleFactor` above 1 and with `-dPDFFitPage` or `-dFitPage`.
 
 ## CPU requirements
 

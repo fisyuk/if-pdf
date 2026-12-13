@@ -558,7 +558,8 @@ fn open_info<'a>(
     }
     // Pairs as written (double) — for the `Indexed` index by the standard (§8.6.6.3).
     let mut exact: Vec<(f64, f64)> = Vec::new();
-    if let Some(item) = dict::get(doc, dict, b"Decode", b"D")?.filter(|_| !jpx_decode) {
+    // Past a reference chain (S1-180 D2, `im_decode`).
+    if let Some(item) = dict::get_end(doc, dict, b"Decode", b"D")?.filter(|_| !jpx_decode) {
         let list =
             dict::numbers(doc, &item)?.ok_or_else(|| not_ready("/Decode is not an array"))?;
         if list.iter().any(Option::is_none) {
@@ -588,12 +589,12 @@ fn open_info<'a>(
     };
     let decode = Decode::new(&pairs, bits, rules).with_exact(&exact);
 
-    // The colour key (§5.3).
+    // The colour key (§5.3), past a reference chain (S1-180 D2, `im_mask`).
     let mut key = None;
     if !stencil
         && let Some(item) = dict
             .get(b"Mask")
-            .map(|o| dict::resolve(doc, o))
+            .map(|o| dict::resolve_end(doc, o))
             .transpose()?
             .flatten()
         && let Some(list) = dict::numbers(doc, &item)?

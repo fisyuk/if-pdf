@@ -722,6 +722,13 @@ pub(crate) struct NewFrame<'d> {
     pub(crate) key: Option<ScopeKey>,
 }
 
+/// The cancel flag is polled at every `CANCEL_POLL`th counted operator ([`Run::count_operator`]):
+/// about 0.3 ms apart at the speed of the 2^28-operator bomb.
+pub(crate) const CANCEL_POLL: u64 = 1024;
+
+/// The text of the error a cancelled run stops with.
+pub(crate) const CANCELLED: &str = "the run is cancelled";
+
 pub(crate) struct Run<'i, 'd> {
     pub(crate) it: &'i Interpreter<'d>,
     pub(crate) page: &'i Page<'d>,
@@ -792,6 +799,9 @@ pub(crate) struct Run<'i, 'd> {
     pub(crate) below_state: usize,
     /// The `pdf.by_standard` items of text reading that have already been said on the page.
     pub(crate) said: crate::text::Clauses,
+    /// The S1-180 D2 notes of reference chains already said on the page, by text: one per page,
+    /// at the first operator that applies the chained value.
+    pub(crate) chains_said: BTreeSet<String>,
     /// The D2 notes of brief S1-117 already said on the page, by text: a form XObject's (an
     /// annotation appearance and a soft mask group included) and a Type 3 font's.
     pub(crate) void_said: [bool; 2],
@@ -911,6 +921,7 @@ impl<'i, 'd> Run<'i, 'd> {
             transient: 0,
             below_state: 0,
             said: crate::text::Clauses::default(),
+            chains_said: BTreeSet::new(),
             void_said: [false; 2],
             miss: Default::default(),
             above: None,
@@ -1601,6 +1612,13 @@ impl<'i, 'd> Run<'i, 'd> {
             object,
             offset,
         });
+    }
+
+    /// The `pdf.by_standard` note of a reference chain (S1-180 D2), once per page.
+    pub(crate) fn chain_note(&mut self, text: String, at: usize) {
+        if self.chains_said.insert(text.clone()) {
+            self.note(crate::BY_STANDARD, text, at);
+        }
     }
 
     /// Class 2 and A: `pdf.content`.
@@ -2855,16 +2873,31 @@ impl<'i, 'd> Run<'i, 'd> {
         self.transient = self.transient.max(peak);
     }
 
+    /// One counted operator (brief S1-174, D4 item 1): the count against the page operator limit
+    /// (`message`, the place by `place`), and at every [`CANCEL_POLL`]th count a poll of the
+    /// cancel flag ([`Interpreter::set_cancel`]): once it is set, an error of kind `Limit`, which
+    /// every recovery passes through. The only place that grows `spent.operators`.
+    pub(crate) fn count_operator(
+        &mut self,
+        message: &'static str,
+        place: impl FnOnce(&Self) -> Option<ObjId>,
+    ) -> Result<(), Error> {
+        self.memo.spent.operators += 1;
+        let spent = self.memo.spent.operators;
+        if spent > self.it.options.limits.operators {
+            return Err(limit(message, place(self)));
+        }
+        if spent.is_multiple_of(CANCEL_POLL) && self.it.cancel.is_cancelled() {
+            return Err(limit(CANCELLED, place(self)));
+        }
+        Ok(())
+    }
+
     /// An operator: the count, the operands, the execution.
     fn operator(&mut self, name: &[u8], from: usize, to: usize) -> Result<(), Error> {
-        let limits = self.it.options.limits;
-        self.memo.spent.operators += 1;
-        if self.memo.spent.operators > limits.operators {
-            let place = self
-                .frame()
-                .map(|frame| frame.content.pos(from).stream.id());
-            return Err(limit("page operator limit exceeded", place));
-        }
+        self.count_operator("page operator limit exceeded", |run| {
+            run.frame().map(|frame| frame.content.pos(from).stream.id())
+        })?;
         let Some(frame) = self.frames.last_mut() else {
             return Ok(());
         };

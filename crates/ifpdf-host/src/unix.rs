@@ -121,3 +121,130 @@ pub(crate) fn real_path(file: &std::fs::File) -> Option<PathBuf> {
     let path = PathBuf::from(std::ffi::OsString::from_vec(buffer));
     path.is_absolute().then_some(path)
 }
+
+// --- Signals (brief S1-174, D5) ---
+
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, Ordering};
+
+/// The flag the handler sets: a clone leaked for the life of the process (`Arc::into_raw`).
+static FLAG: AtomicPtr<AtomicBool> = AtomicPtr::new(std::ptr::null_mut());
+/// The signal the handler received since the install; 0 — none.
+static RECEIVED: AtomicI32 = AtomicI32::new(0);
+/// Whether SIGINT, SIGTERM carry the handler now.
+static INT_ON: AtomicBool = AtomicBool::new(false);
+static TERM_ON: AtomicBool = AtomicBool::new(false);
+
+/// The previous actions of the signals the install replaced.
+pub(crate) struct Installed {
+    previous: Vec<(libc::c_int, libc::sigaction)>,
+}
+
+impl std::fmt::Debug for Installed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let signals: Vec<libc::c_int> = self.previous.iter().map(|(signal, _)| *signal).collect();
+        f.debug_struct("Installed")
+            .field("signals", &signals)
+            .finish()
+    }
+}
+
+fn installed_flag(signal: libc::c_int) -> Option<&'static AtomicBool> {
+    match signal {
+        libc::SIGINT => Some(&INT_ON),
+        libc::SIGTERM => Some(&TERM_ON),
+        _ => None,
+    }
+}
+
+fn default_action(signal: libc::c_int) {
+    // SAFETY: a zeroed `sigaction` is a valid value; `sigemptyset` and `sigaction` get pointers to
+    // live locals, and both are async-signal-safe (POSIX.1-2024, 2.4.3), so this runs in the
+    // handler too.
+    unsafe {
+        let mut action: libc::sigaction = std::mem::zeroed();
+        action.sa_sigaction = libc::SIG_DFL;
+        libc::sigemptyset(&mut action.sa_mask);
+        libc::sigaction(signal, &action, std::ptr::null_mut());
+    }
+}
+
+extern "C" fn on_signal(signal: libc::c_int) {
+    RECEIVED.store(signal, Ordering::Relaxed);
+    let flag = FLAG.load(Ordering::Acquire);
+    if !flag.is_null() {
+        // SAFETY: the pointer comes from `Arc::into_raw` and is never released.
+        unsafe { (*flag).store(true, Ordering::Relaxed) };
+    }
+    // The delivered signal is reset by `SA_RESETHAND`; the other one is reset here.
+    for other in [libc::SIGINT, libc::SIGTERM] {
+        if other != signal && installed_flag(other).is_some_and(|on| on.load(Ordering::Relaxed)) {
+            default_action(other);
+        }
+    }
+}
+
+pub(crate) fn install(cancel: &crate::Cancel) -> Installed {
+    let leaked = std::sync::Arc::into_raw(cancel.shared()).cast_mut();
+    FLAG.store(leaked, Ordering::Release);
+    RECEIVED.store(0, Ordering::Relaxed);
+    let mut previous = Vec::new();
+    for signal in [libc::SIGINT, libc::SIGTERM] {
+        // SAFETY: zeroed `sigaction` values are valid; the calls get pointers to live locals.
+        unsafe {
+            let mut old: libc::sigaction = std::mem::zeroed();
+            if libc::sigaction(signal, std::ptr::null(), &mut old) != 0 {
+                continue;
+            }
+            if old.sa_sigaction == libc::SIG_IGN {
+                continue; // an inherited "ignore" stays (measure `s174_gs_sig`)
+            }
+            let mut action: libc::sigaction = std::mem::zeroed();
+            let handler: extern "C" fn(libc::c_int) = on_signal;
+            action.sa_sigaction = handler as libc::sighandler_t;
+            action.sa_flags = libc::SA_RESETHAND | libc::SA_RESTART;
+            libc::sigemptyset(&mut action.sa_mask);
+            libc::sigaddset(&mut action.sa_mask, libc::SIGINT);
+            libc::sigaddset(&mut action.sa_mask, libc::SIGTERM);
+            if let Some(on) = installed_flag(signal) {
+                on.store(true, Ordering::Relaxed);
+            }
+            if libc::sigaction(signal, &action, std::ptr::null_mut()) == 0 {
+                previous.push((signal, old));
+            } else if let Some(on) = installed_flag(signal) {
+                on.store(false, Ordering::Relaxed);
+            }
+        }
+    }
+    Installed { previous }
+}
+
+impl Drop for Installed {
+    fn drop(&mut self) {
+        for (signal, old) in &self.previous {
+            if let Some(on) = installed_flag(*signal) {
+                on.store(false, Ordering::Relaxed);
+            }
+            // SAFETY: `old` is the action `sigaction` returned at the install.
+            unsafe { libc::sigaction(*signal, old, std::ptr::null_mut()) };
+        }
+    }
+}
+
+pub(crate) fn received() -> Option<i32> {
+    match RECEIVED.load(Ordering::Relaxed) {
+        0 => None,
+        signal => Some(signal),
+    }
+}
+
+pub(crate) fn raise_default(signal: i32) {
+    default_action(signal);
+    // SAFETY: the set is a live local; `pthread_sigmask` and `raise` take a signal number only.
+    unsafe {
+        let mut set: libc::sigset_t = std::mem::zeroed();
+        libc::sigemptyset(&mut set);
+        libc::sigaddset(&mut set, signal);
+        libc::pthread_sigmask(libc::SIG_UNBLOCK, &set, std::ptr::null_mut());
+        libc::raise(signal);
+    }
+}

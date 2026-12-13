@@ -11,7 +11,7 @@ use ifpdf_render::{
     render, render_rows,
 };
 
-use crate::composite::{Composed, Composer, compose};
+use crate::composite::{Composed, Composer, compose_polled};
 use crate::device::Averager;
 use crate::image::{Image, Samples};
 use crate::onebit::ScreenPage;
@@ -175,7 +175,10 @@ pub fn preview_max_k(
         |w, h| own_memory(w, h, o.transparent),
         |options, k, kh, w, h| streamed(doc, page, options, k, kh, w, h, o.transparent),
     )?;
-    finish(rendered, composed, k, max_k, o, &stops)
+    Error::cancel_wins(
+        &o.render.cancel,
+        finish(doc, rendered, composed, k, max_k, o, &stops),
+    )
 }
 
 /// The RGB or gray device page at `render.dpi` (brief S1-71 P2b, item 1): the image in the device
@@ -279,12 +282,15 @@ pub fn device_max_k(
     if let Some(warning) = no_aa(k, max_k, &stops) {
         warnings.push(warning);
     }
-    Ok(DevicePage {
-        image,
-        k,
-        warnings,
-        skipped,
-    })
+    Error::cancel_wins(
+        &o.render.cancel,
+        Ok(DevicePage {
+            image,
+            k,
+            warnings,
+            skipped,
+        }),
+    )
 }
 
 /// The screen input of `pbmraw` and `pngmono` (brief S1-136 P1, D2): the gray device page at
@@ -295,7 +301,7 @@ pub fn device_max_k(
 /// render composes for gs comes back with 8-bit samples; they are widened by 257. The limits and
 /// refusals are those of [`device_max_k`] at `max_k` 1; its own memory is 2 bytes per pixel.
 /// `render.process` is `Gray` and `transparent` is off, otherwise `render.options`. The fields
-/// `antialias`, `render.bits` and `render.screen` are not read.
+/// `antialias`, `render.bits` and `render.screen` are not read; a window is `render.options`.
 ///
 /// # Examples
 ///
@@ -321,6 +327,12 @@ pub fn screen_page(
     page: &Page<'_>,
     o: &PreviewOptions,
 ) -> Result<ScreenPage, Error> {
+    // Brief S1-177 P1, W2: the screen phase of a window is out of scope.
+    if let Some(window) = o.render.window {
+        return Err(Error::Options(format!(
+            "screen page: not with a window, got {window:?}"
+        )));
+    }
     if o.render.process != Process::Gray || o.transparent {
         return Err(Error::Options(format!(
             "screen page: process must be Gray without a transparent background, got {:?}{}",
@@ -380,13 +392,16 @@ pub fn screen_page(
         ..
     } = rendered;
     warnings.extend(repairs);
-    Ok(ScreenPage {
-        width,
-        height,
-        data,
-        warnings,
-        skipped,
-    })
+    Error::cancel_wins(
+        &o.render.cancel,
+        Ok(ScreenPage {
+            width,
+            height,
+            data,
+            warnings,
+            skipped,
+        }),
+    )
 }
 
 /// The loop over k (R6, brief S1-36, R3, R4) — one for the preview and the device page: k from {4,
@@ -398,6 +413,19 @@ pub fn screen_page(
 /// holds the limits at which k > 1 stopped (the text [`NO_AA`]).
 #[allow(clippy::type_complexity)]
 fn by_k<T>(
+    doc: &Document,
+    page: &Page<'_>,
+    base: &Options,
+    max_k: u8,
+    own: impl Fn(u32, u32) -> u64,
+    draw: impl FnMut(&Options, u8, u32, u32, u32) -> Result<(Rendered, T), Error>,
+) -> Result<(Rendered, T, u8, Vec<String>), Error> {
+    // The rule "cancel wins" (brief S1-174, D2) for the entry functions that draw through here.
+    Error::cancel_wins(&base.cancel, by_k_tries(doc, page, base, max_k, own, draw))
+}
+
+/// The attempts of [`by_k`]; a cancelled attempt is never retried at a smaller k.
+fn by_k_tries<T>(
     doc: &Document,
     page: &Page<'_>,
     base: &Options,
@@ -416,7 +444,11 @@ fn by_k<T>(
             };
         }
     };
-    let (w, h) = (size.width, size.height);
+    // A window (brief S1-177 P1, W2): the output grid is the window's.
+    let (w, h) = match base.window {
+        Some(window) => (window.width, window.height),
+        None => (size.width, size.height),
+    };
     let extra = own(w, h);
     let memory = base.limits.memory;
     let ks = [4u8, 2, 1].into_iter().filter(|&k| k <= max_k.max(1));
@@ -433,8 +465,9 @@ fn by_k<T>(
         if k > 1 {
             options.limits = limits_at(&base.limits, base.dpi, dpi);
         }
+        // At k = 1 the k-raster is the page raster (its height, not a window's).
         let kh = if last {
-            h
+            size.height
         } else {
             match geometry(page, &options) {
                 Ok(read) => read.value.height,
@@ -447,6 +480,37 @@ fn by_k<T>(
                     continue;
                 }
             }
+        };
+        // A window (brief S1-177 P1, W2): the k-raster window (k·x, k·y + d, k·w, k·h) with the
+        // page's d = H_k − k·H, averaged with shift 0; past the k-raster it is paper.
+        let kh = match base.window {
+            Some(window) => {
+                let d = crate::composite::shift(kh, k, size.height);
+                let k64 = i64::from(k);
+                let side = |v: u32| u32::try_from(u64::from(v) * u64::from(k)).ok();
+                let at = |v: i64| i32::try_from(v).ok();
+                match (
+                    at(i64::from(window.x) * k64),
+                    at(i64::from(window.y) * k64 + d),
+                    side(window.width),
+                    side(window.height),
+                ) {
+                    (Some(x), Some(y), Some(width), Some(height)) => {
+                        options.window = Some(ifpdf_render::Window {
+                            x,
+                            y,
+                            width,
+                            height,
+                        });
+                        height
+                    }
+                    _ => {
+                        stops.push(format!("k = {k}: the k-raster window {window:?} × {k}"));
+                        continue;
+                    }
+                }
+            }
+            None => kh,
         };
         // The k × dpi raster — by render passes by the memory plan (brief S1-36, step 12): only the
         // result is in memory whole; if its memory is not there — a refusal before the render at
@@ -461,7 +525,12 @@ fn by_k<T>(
         options.limits.memory = memory - extra;
         match draw(&options, k, kh, w, h) {
             Ok((rendered, out)) => return Ok((rendered, out, k, stops)),
-            Err(error) if !last && by_resolution(&error) => {
+            // A k-raster window past the render's side range falls back as a k-raster would.
+            Err(Error::Options(text)) if !last && base.window.is_some() => {
+                stops.push(format!("k = {k}: {text}"));
+                continue;
+            }
+            Err(error) if !last && by_resolution(&error) && !base.cancel.is_cancelled() => {
                 if let Error::Limit { what, need, limit } = error {
                     stops.push(stop(k, what, need, limit));
                 }
@@ -518,19 +587,25 @@ fn streamed(
     let mut composer: Option<Composer> = None;
     let mut sink = |y0: u32, rows: Plates| {
         composer
-            .get_or_insert_with(|| Composer::new(&rows, kh, k, w, h, alpha))
+            .get_or_insert_with(|| {
+                Composer::new(&rows, kh, k, w, h, alpha).with_cancel(options.cancel.clone())
+            })
             .feed(y0, rows);
         Ok(())
     };
     let rendered = render_rows(doc, page, options, &mut sink)?;
     let composed = match composer {
         Some(composer) => composer.finish(),
-        None => compose(&rendered.plates, k, w, h, alpha),
+        None => compose_polled(&rendered.plates, k, w, h, alpha, &options.cancel),
     };
     Ok((rendered, composed))
 }
 
+/// The rows of the preview's sRGB conversion between two cancel polls (brief S1-174, D4 item 4).
+const SRGB_BAND: usize = 64;
+
 fn finish(
+    doc: &Document,
     rendered: Rendered,
     composed: Composed,
     k: u8,
@@ -553,7 +628,20 @@ fn finish(
     let mut rgb = vec![0u8; 3 * composed.cmyk.len() / 4];
     // By rows (R5 item 3); a transparent background — the ink colour without paper (S2).
     let source = composed.ink.as_deref().unwrap_or(&composed.cmyk);
-    Link::new(&o.render.profiles)?.apply(source, &mut rgb, (w as usize).max(1))?;
+    // Through the store of `render.kept` (brief S1-178 P2, D15).
+    let link = Link::kept(doc, &o.render)?;
+    let row = (w as usize).max(1);
+    // In bands of `SRGB_BAND` rows with a cancel poll before each (brief S1-174, D4 item 4); the
+    // transform still gets pieces of one row, so the bytes do not depend on the band.
+    for (src, dst) in source
+        .chunks(4 * row * SRGB_BAND)
+        .zip(rgb.chunks_mut(3 * row * SRGB_BAND))
+    {
+        if o.render.cancel.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
+        link.apply(src, dst, row)?;
+    }
     Ok(Preview {
         width: composed.width,
         height: composed.height,

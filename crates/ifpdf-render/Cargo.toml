@@ -19,6 +19,8 @@ include = [
 
 [dependencies]
 ifpdf-blend = { workspace = true }
+# The cancel flag of a run (brief S1-174, D1).
+ifpdf-host = { workspace = true }
 ifpdf-color = { workspace = true }
 ifpdf-content = { workspace = true }
 ifpdf-font = { workspace = true }

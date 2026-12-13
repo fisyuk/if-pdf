@@ -6,7 +6,11 @@
 //! from those page tree entries is written as the integer N, with a note; a reference from
 //! anywhere else keeps the refusal of the read. Under `/MediaBox` and `/CropBox` gs reads such a
 //! member so also at the end of a reference chain (S1-157 D3, `s1157_now`: `cos_mb`, `cos_crop`,
-//! `rp_os1`, `rp_os2`): the objects on that chain are the key's own reach.
+//! `rp_os1`, `rp_os2`): the objects on that chain are the key's own reach. S1-180 D4: also at the
+//! end of a chain from any box key of any page tree object (the integer N there is no rectangle,
+//! read as absent as on the input), and from a node's `/Rotate` or an item of a node's box (gs and
+//! the engine read N there on the input); a page's own `/Rotate`, `/UserUnit` or box item chain
+//! keeps the refusal: written, it would end at a valid N where the input reads as absent.
 use std::collections::{BTreeMap, BTreeSet};
 
 use ifpdf_model::{Body, Document, ObjId, Object, Put};
@@ -29,8 +33,12 @@ const KEYS: [&[u8]; 7] = [
 /// The box keys whose array items may be a candidate.
 const BOXES: [&[u8]; 5] = [b"MediaBox", b"CropBox", b"BleedBox", b"TrimBox", b"ArtBox"];
 
-/// The keys whose reference chain may end at a candidate (S1-157 D3).
-const CHAINED: [&[u8]; 2] = [b"MediaBox", b"CropBox"];
+/// The keys whose reference chain may end at a candidate on any page tree object (S1-157 D3,
+/// S1-180 D4).
+const CHAINED: [&[u8]; 5] = [b"MediaBox", b"CropBox", b"BleedBox", b"TrimBox", b"ArtBox"];
+
+/// The key whose reference chain may end at a candidate on a node, not on a page (S1-180 D4).
+const NODE_CHAINED: &[u8] = b"Rotate";
 
 /// The objects on walked reference chains from [`CHAINED`] keys, each with the candidate member
 /// and its reference at the chain's end, `None` for another end ([`chain_end`]).
@@ -38,7 +46,8 @@ type Ends = BTreeMap<ObjId, Option<(ObjId, ObjId)>>;
 
 /// Write each candidate member as the integer it refers to (D4): the members named by a direct
 /// reference at [`KEYS`] or a box item of a page tree object of the open view, or at the end of a
-/// reference chain from [`CHAINED`] (S1-157 D3), whatever the selection. When there is one, one
+/// reference chain from [`CHAINED`] (S1-157 D3), from a node's [`NODE_CHAINED`] or an item of a
+/// node's box (S1-180 D4), whatever the selection. When there is one, one
 /// scan of every object of the document and its trailer but the objects on those chains: a
 /// reference to a candidate elsewhere keeps the refusal of the read. Without a candidate nothing is
 /// scanned. The notes go to the report once per run.
@@ -48,6 +57,11 @@ pub(super) fn integers(
     report: &mut Report,
 ) -> Result<(), CliError> {
     let tree = doc.page_tree_objects();
+    // The pages: the other page tree objects are nodes, whose chains of S1-180 D4 are read as the
+    // input reads them.
+    let pages: BTreeSet<ObjId> = (1..=doc.page_count())
+        .filter_map(|number| doc.page(number)?.ok()?.id())
+        .collect();
     let mut candidates: BTreeMap<ObjId, ObjId> = BTreeMap::new();
     // The objects on chains from a `CHAINED` key: those that end at a candidate are its reach.
     let mut links = Ends::new();
@@ -74,11 +88,25 @@ pub(super) fn integers(
                     candidates.insert(*member, to);
                 }
             }
+            let node = !pages.contains(&id);
             if let Object::Ref(start) = value
-                && CHAINED.contains(&key.as_bytes())
+                && (CHAINED.contains(&key.as_bytes()) || node && key.as_bytes() == NODE_CHAINED)
                 && let Some((member, to)) = chain_end(doc, *start, &mut links)
             {
                 candidates.insert(member, to);
+            }
+            // The chains from an item of a node's box (S1-180 D4).
+            if node
+                && let Object::Array(items) = value
+                && BOXES.contains(&key.as_bytes())
+            {
+                for item in items {
+                    if let Object::Ref(start) = item
+                        && let Some((member, to)) = chain_end(doc, *start, &mut links)
+                    {
+                        candidates.insert(member, to);
+                    }
+                }
             }
         }
         dicts.push(id);

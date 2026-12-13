@@ -8,7 +8,7 @@
 //! default reading it refuses the list (brief S1-150, D1).
 //!
 //! Differences from gs by brief S1-21, R2: a 3D without `Print` is not printed (Table 165,
-//! `pdf.by_standard`); a `Link` with an appearance and `/BS` — the appearance only (Table 173). gs
+//! `pdf.by_standard`); a `Link` with an appearance and a border — the appearance only (§12.5.5). gs
 //! repairs with a message — [`Annotation::repair`], the not-ready 'R11+' — [`Annotation::pending`].
 //!
 //! The screen mode (brief S1-57, T4; gs `-dPrinted=false`, measurement S1-57 §1 item 4) —
@@ -23,21 +23,24 @@ use ifpdf_cos::{Dict, Error, Name, ObjId, Object};
 use crate::Read;
 use crate::document::Document;
 use crate::page::{Page, Rect, rect_of};
-use crate::read::{Copies, Got, Nulls, Reader, STOP, kind_of, malformed, number, warning};
+use crate::read::{
+    Copies, GS_REPAIR, Got, Nulls, Reader, STOP, Unusable, kind_of, malformed, number, warning,
+};
 use crate::value::{Step, Value, empty};
+use border::{Dash, dash_of, number_of, numbers_of};
 
 mod border;
 mod own;
 
 pub use border::{
-    BorderNote, LINK_BORDER_SHORT, LINK_DASH_SCALAR, LINK_NO_STYLE, LINK_RD, LinkBorder, LinkView,
-    Resolve,
+    BorderNote, LINK_AP, LINK_AP_BORDER_BAD, LINK_AP_BORDER_NULL, LINK_AP_BORDER_SHORT,
+    LINK_BORDER_SHORT, LINK_DASH_SCALAR, LINK_NO_STYLE, LINK_RD, LinkBorder, LinkView, Resolve,
 };
 pub use own::{
     OWN_CIRCLE, OWN_FREETEXT, OWN_FREETEXT_DA, OWN_FREETEXT_FONT, OWN_INK, OWN_LINE, OWN_POLYGON,
     OWN_POLYLINE, OWN_RD_ORDER, OWN_SQUARE, OWN_SQUIGGLY, OWN_STRIKEOUT, OWN_TEXT,
-    OWN_TEXT_MAX_SIZE, OWN_UNDERLINE, OWN_WIDGET, OWN_WIDGET_FONT, OwnAppearance, OwnDrawing,
-    OwnFont, OwnPiece,
+    OWN_TEXT_MAP_FONT_SIZES, OWN_TEXT_MAX_SIZE, OWN_TEXT_TZ_MAX_SIZE, OWN_UNDERLINE, OWN_WIDGET,
+    OWN_WIDGET_FONT, OwnAppearance, OwnDrawing, OwnFont, OwnPiece,
 };
 pub use own::{
     OWN_FREETEXT_IC, OWN_FREETEXT_LE, OWN_HIGHLIGHT, OWN_LINE_IC, OWN_POLYLINE_IC, OWN_POPUP_PAGE,
@@ -255,6 +258,34 @@ pub struct Annotation {
     /// stream (`/AP` with `/N`).
     no_subtype: Option<bool>,
     entry_stop: Option<Box<(EntryStop, Error)>>,
+    link_ap_border: Option<LinkApBorder>,
+}
+
+/// The `/Border` of a print `Link` with an appearance stream that gs reads with a message (brief
+/// S1-179, D1 (d), (e); measure `s1179_p1`): `/BS` absent or null, `/C` absent or of 1, 3 or 4
+/// numbers. The page run notes it ([`LinkApBorder::text`]); [`Annotation::placement`] answers it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LinkApBorder {
+    /// 0, 1 or 2 items: the appearance is drawn with the drawn `pdf.gs_repair` note
+    /// [`LINK_AP_BORDER_SHORT`], never stopping (`k_b_short`); the flattening refuses it
+    /// ([`Place::Refuse`]).
+    Short,
+    /// A number or a dictionary, a third item that is a name or a string, a fourth that is a dash
+    /// array with a negative item or only zeros: nothing is drawn, the `pdf.gs_repair` note
+    /// [`LINK_AP_BORDER_BAD`], refused with [`crate::GS_STOP`] under `-dPDFSTOPONERROR`, else drawn,
+    /// as an own appearance gs stops on (`k_b_num`, `k_b_dict`, `k_b_wname`, `k_b_wstr`,
+    /// `k_b_dneg`, `k_b_dzero`); the flattening answers [`Place::Synth`].
+    Stop,
+}
+
+impl LinkApBorder {
+    /// The text of its `pdf.gs_repair` note.
+    pub fn text(self) -> &'static str {
+        match self {
+            LinkApBorder::Short => LINK_AP_BORDER_SHORT,
+            LinkApBorder::Stop => LINK_AP_BORDER_BAD,
+        }
+    }
 }
 
 /// The kind of an entry gs stops on under `-dPDFSTOPONERROR` that the stop variant of the gs
@@ -321,6 +352,13 @@ impl Annotation {
     /// Not-ready 'R11+' of an annotation visible in the reading mode.
     pub fn pending(&self) -> Pending {
         self.pending
+    }
+
+    /// The `/Border` of a print `Link` with an appearance stream that gs reads with a message,
+    /// for an annotation visible in the reading mode ([`LinkApBorder`]; brief S1-179, D1 (d),
+    /// (e)). Not a [`Annotation::repair`]: the run notes it, drawn or stopping by its kind.
+    pub fn link_ap_border(&self) -> Option<LinkApBorder> {
+        self.link_ap_border
     }
 
     /// A shown widget with no `/FT` or `/T` along its `/Parent` chain, read in the kept form
@@ -412,6 +450,12 @@ impl Annotation {
         let pending = self.pending();
         if pending.synth {
             return Ok(Place::Synth);
+        }
+        // Brief S1-179, D1 (e): gs draws nothing, as for its own drawing; (d): a gs repair.
+        match self.link_ap_border {
+            Some(LinkApBorder::Stop) => return Ok(Place::Synth),
+            Some(LinkApBorder::Short) => return Ok(Place::Refuse(LINK_AP_BORDER_SHORT)),
+            None => {}
         }
         if pending.fixed_print {
             return Ok(Place::Refuse("/FixedPrint on Watermark"));
@@ -602,6 +646,25 @@ impl Page<'_> {
         let file = reader.file();
         let place = Some(self.value().holder());
         let mut annotations = Vec::new();
+        // S1-180 D1 (measure `s1180_p2`, `os_annots`, `cy_annots`): under the gs reading an
+        // `/Annots` that refers to a compressed object that is a single reference, or to a chain
+        // that loops, is no annotation, as gs draws it; the stop variant refuses.
+        if reader.gs_reading
+            && let Some(Object::Ref(id)) = self.value().dict().and_then(|dict| dict.get(b"Annots"))
+            && let Err(unusable) = reader.usable(*id, true)?
+        {
+            let text = unusable.text("/Annots");
+            if reader.gs_stop {
+                return Err(malformed(file, place, format!("{text}{STOP}")));
+            }
+            reader.warn(warning(
+                file,
+                GS_REPAIR,
+                place,
+                format!("{text}: no annotation, as gs does"),
+            ));
+            return Ok(reader.finish(annotations));
+        }
         // S1-121 D6: under the stop variant null and undefined refuse (`annots_m`, `annots_n`).
         let Some(array) =
             reader.present_or_stop(self.value(), b"Annots", place, "/Annots", true)?
@@ -655,7 +718,25 @@ impl Page<'_> {
                 annotations.push(seen);
                 continue;
             }
-            let got = reader.item(&array, index)?;
+            // S1-180 D1 (`os_annot_item`, `cy_annot_item`): under the gs reading an item that refers
+            // to a single-reference member or a loop is skipped, the later items read; the stop
+            // variant refuses.
+            let got = match reader.item_or_unusable(&array, index, true)? {
+                Ok(got) => got,
+                Err(unusable) => {
+                    let text = unusable.text("an /Annots item");
+                    if reader.gs_stop {
+                        return Err(malformed(file, place, format!("{text}{STOP}")));
+                    }
+                    reader.warn(warning(
+                        file,
+                        GS_REPAIR,
+                        place,
+                        format!("{text}: the item is skipped, as gs does"),
+                    ));
+                    continue;
+                }
+            };
             if let Got::Found(found) = &got {
                 reader.chain_stop(raw, found.id(), place, "an /Annots item")?;
             }
@@ -895,6 +976,7 @@ fn annotation(
             no_field: true,
             no_subtype,
             entry_stop,
+            link_ap_border: None,
         });
     }
     if shown && !STANDARD.contains(&name) && flags & INVISIBLE != 0 {
@@ -925,6 +1007,7 @@ fn annotation(
     let mut view = chosen.view;
     let mut repair = None;
     let mut pending = Pending::default();
+    let mut link_ap_border = None;
     if shown {
         repair = chosen.repair;
         if chosen.missing_state {
@@ -942,6 +1025,7 @@ fn annotation(
             }
             repair = repair.or(link.repair);
             pending.synth |= link.synth;
+            link_ap_border = link.mark;
         }
         if name == b"Popup" {
             match view {
@@ -984,6 +1068,7 @@ fn annotation(
         no_field: false,
         no_subtype: None,
         entry_stop,
+        link_ap_border,
     })
 }
 
@@ -1043,15 +1128,114 @@ struct Link {
     /// `/C []` or a gs error by `/C`: neither a border nor an appearance.
     empty: bool,
     repair: Option<&'static str>,
-    /// The gs border over an appearance without `/BS`.
+    /// The gs border over an appearance of a shape the reading does not answer.
     synth: bool,
+    /// A `/Border` gs reads with a message (brief S1-179, D1 (d), (e)).
+    mark: Option<LinkApBorder>,
+}
+
+/// The `/Border` of a `Link` with an appearance stream, `/BS` absent or null, `/C` absent or of
+/// 1, 3 or 4 numbers, by the row of brief S1-179, D1 (measures `s1179_p1`, `s1179_p1b`).
+enum ApBorder {
+    /// (a): absent, or 3 or more items, the first three numbers, the third above 0, a fourth, if
+    /// any, a usable dash array, a number or a name; items past the fourth are not read.
+    Border,
+    /// (b): a third item that is 0, or a number below 0 after two number items.
+    NoBorder,
+    /// (c): null, or a reference to a missing object (ISO 32000-2 §7.3.9, §7.3.10).
+    Null,
+    /// (d): an array of 0, 1 or 2 items.
+    Short,
+    /// (e): a number or a dictionary, a third item that is a name or a string after two number
+    /// items, a fourth that is a dash array with a negative item or only zeros.
+    Stop,
+    /// (f): any other shape (not measured).
+    Other,
+}
+
+/// The objects of the annotation reading, for the border readers of `annots/border.rs`.
+impl Resolve for Reader<'_> {
+    fn resolve(&mut self, value: Value) -> Result<Option<Value>, Error> {
+        let Some(Object::Ref(id)) = value.object() else {
+            return Ok(Some(value));
+        };
+        let id = *id;
+        Ok(
+            match self.reference(id, Some(value.holder()), "/Border item")? {
+                Got::Found(found) => Some(found),
+                Got::Absent | Got::Missing(_) => None,
+            },
+        )
+    }
+}
+
+/// The [`ApBorder`] row of the `/Border` of `value`.
+fn ap_border(reader: &mut Reader<'_>, value: &Value) -> Result<ApBorder, Error> {
+    let border = match reader.key(value, b"Border")? {
+        Got::Absent => return Ok(ApBorder::Border),
+        Got::Missing(_) => return Ok(ApBorder::Null),
+        Got::Found(border) => border,
+    };
+    if border.stream().is_some() {
+        return Ok(ApBorder::Other);
+    }
+    let count = match border.object() {
+        Some(Object::Null) => return Ok(ApBorder::Null),
+        Some(Object::Int(_) | Object::Real(_) | Object::Dict(_)) => return Ok(ApBorder::Stop),
+        Some(Object::Array(items)) => items.len(),
+        _ => return Ok(ApBorder::Other),
+    };
+    if count < 3 {
+        return Ok(ApBorder::Short);
+    }
+    let third = match border.item(2) {
+        Some(item) => Resolve::resolve(reader, item)?,
+        None => None,
+    };
+    let third = third.as_ref().and_then(Value::object);
+    // A width of exactly 0 draws no border whatever the corners, as before D1.
+    if real(third) == Some(0.0) {
+        return Ok(ApBorder::NoBorder);
+    }
+    // The corners before the rest of the third item (diff review P1, DR1): a non-number corner is
+    // row (f), not measured, whatever the width.
+    for index in 0..2 {
+        let corner = match border.item(index) {
+            Some(item) => number_of(reader, item)?,
+            None => None,
+        };
+        if corner.is_none() {
+            return Ok(ApBorder::Other);
+        }
+    }
+    let width = match third {
+        Some(Object::Name(_) | Object::Str(_)) => return Ok(ApBorder::Stop),
+        Some(object) => match real(Some(object)) {
+            Some(width) => width,
+            None => return Ok(ApBorder::Other),
+        },
+        None => return Ok(ApBorder::Other),
+    };
+    if width <= 0.0 {
+        return Ok(ApBorder::NoBorder);
+    }
+    Ok(match border.item(3) {
+        None => ApBorder::Border,
+        Some(dash) => match dash_of(reader, dash)? {
+            Dash::Usable(_) | Dash::Scalar => ApBorder::Border,
+            Dash::Bad => ApBorder::Stop,
+            Dash::Other => ApBorder::Other,
+        },
+    })
 }
 
 /// `Link`: `/C` empty — nothing; `/C` of 2 or ≥ 5 numbers — a gs error, but without `/AP`, where
 /// the builder answers the border (brief S1-162, D5 (b): `Annotation::link_view` stops on it);
-/// with an appearance — the gs border by `/BS` (by the standard — the appearance only,
-/// `pdf.by_standard`) or `/Border` (gs's own appearance, `synth`, if the width is not 0; `/Border`
-/// shorter than three — a gs message).
+/// with an appearance — the appearance only where gs strokes a `/BS` or `/Border` border before it
+/// ([`LINK_AP`], `pdf.by_standard`), with `/BS` absent or null and `/C` absent or of 1, 3 or 4
+/// numbers by the `/Border` row of brief S1-179, D1 ([`ApBorder`]); with another `/BS` or `/C`
+/// gs's own appearance (`synth`) if the `/Border` width is not 0, `/Border` shorter than three —
+/// a gs message.
 fn link(
     reader: &mut Reader<'_>,
     value: &Value,
@@ -1105,8 +1289,42 @@ fn link(
                 "pdf.by_standard",
                 // Once per page per mode (R10): without an object number.
                 None,
-                "annotation: by the standard a Link with /AP has only the appearance (Table 173: 'The annotation dictionary’s AP entry, if present, takes precedence over the BS entry'); gs: /BS border, then the appearance",
+                LINK_AP,
             ));
+        }
+        return Ok(link);
+    }
+    // Brief S1-179, D1: `/BS` absent or null (a reference to a missing object is null, ISO
+    // 32000-2 §7.3.10), `/C` absent or of 1, 3 or 4 numbers.
+    let style_null = match reader.key(value, b"BS")? {
+        Got::Absent | Got::Missing(_) => true,
+        Got::Found(style) => {
+            style.stream().is_none() && matches!(style.object(), Some(Object::Null))
+        }
+    };
+    let color_read = match reader.key(value, b"C")? {
+        Got::Absent => true,
+        Got::Missing(_) => false,
+        Got::Found(color) => {
+            matches!(numbers_of(reader, &color)?, Some(numbers) if matches!(numbers.len(), 1 | 3 | 4))
+        }
+    };
+    if style_null && color_read {
+        match ap_border(reader, value)? {
+            ApBorder::Border => reader.warn(warning(
+                file,
+                "pdf.by_standard",
+                // Once per page per mode (R10): without an object number.
+                None,
+                LINK_AP,
+            )),
+            ApBorder::NoBorder => {}
+            ApBorder::Null => {
+                reader.warn(warning(file, "pdf.by_standard", place, LINK_AP_BORDER_NULL))
+            }
+            ApBorder::Short => link.mark = Some(LinkApBorder::Short),
+            ApBorder::Stop => link.mark = Some(LinkApBorder::Stop),
+            ApBorder::Other => link.synth = true,
         }
         return Ok(link);
     }
@@ -1291,6 +1509,35 @@ fn appearance(
         .and_then(|dict| dict.get(b"AP"))
         .and_then(Object::as_ref_id);
     let known = shared.and_then(|id| memo.normals.get(&id)).cloned();
+    // S1-180 D1 (measure `s1180_p2`, `os_ap_dict`, `os_ap_n`): under the gs reading an `/AP` or
+    // its `/N` that refers to a compressed object that is a single reference, or to a chain that
+    // loops: the annotation is not drawn, as gs draws it; the stop variant refuses.
+    let unusable = |reader: &mut Reader<'_>, unusable: Unusable, what: &str| {
+        let text = unusable.text(what);
+        if reader.gs_stop {
+            return Err(malformed(file, place, format!("{text}{STOP}")));
+        }
+        reader.warn(warning(
+            file,
+            GS_REPAIR,
+            place,
+            format!("{text}: the annotation is not drawn, as gs does"),
+        ));
+        Ok(Chosen {
+            stream: None,
+            view: View::Empty,
+            repair: None,
+            missing_state: false,
+            absent: false,
+        })
+    };
+    if known.is_none()
+        && reader.gs_reading
+        && let Some(id) = shared
+        && let Err(gone) = reader.usable(id, true)?
+    {
+        return unusable(reader, gone, "/AP of the annotation");
+    }
     let normal = match known {
         Some(normal) => normal,
         None => {
@@ -1311,6 +1558,14 @@ fn appearance(
                             .dict()
                             .and_then(|dict| dict.get(key))
                             .and_then(Object::as_ref_id);
+                        if key == b"N"
+                            && reader.gs_reading
+                            && let Some(id) = target
+                            && !memo.views.contains_key(&id)
+                            && let Err(gone) = reader.usable(id, true)?
+                        {
+                            return unusable(reader, gone, "/AP /N of the annotation");
+                        }
                         let got = match target.and_then(|id| memo.views.get(&id)) {
                             Some(found) => Got::Found(found.clone()),
                             None => {

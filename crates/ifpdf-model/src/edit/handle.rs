@@ -4,14 +4,17 @@
 //! object: an indirect or inherited container is copied, the former object is not touched (R9).
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
-use ifpdf_cos::{Body, Dict, Error, ErrorKind, Name, ObjId, Object, Put, Store, Txn, Warning};
+use ifpdf_cos::{
+    Body, Dict, Error, ErrorKind, Name, ObjId, Object, Parsed, Put, Store, Txn, Warning,
+};
 
 use super::dates;
 use super::pages::{EditOptions, Edited, Removed, Shape, argument, edit_warning};
 use super::{Batch, Open};
 use crate::document::Document;
-use crate::read::number;
+use crate::read::{Ends, number, reach_in};
 use crate::resources::Category;
 use crate::tree::{RESOURCES, Tree};
 use crate::value::{Target, navigate};
@@ -56,6 +59,7 @@ impl Document {
             let mut edit = PageEdit {
                 batch: Batch {
                     store: &mut *guard.store,
+                    ends: Ends::default(),
                 },
                 tree: &self.tree,
                 shape: Shape::new(&self.tree),
@@ -101,10 +105,32 @@ fn malformed(object: Option<ObjId>, message: impl Into<String>) -> Error {
     }
 }
 
-/// A value by reference (not a stream); a direct one — as is; `null` and a missing one — `None`.
-fn resolve(store: &Store, object: &Object) -> Result<Option<Object>, Error> {
+/// The object by the reference `id` past a reference chain (ISO 32000-2 §7.3.10; S1-180 D3): the
+/// end's number and its object, `None` for an undefined one; a chain that loops refuses, naming
+/// `what`. `ends` is the memo of one read: the edits of the transaction may change a chain.
+fn reach(
+    store: &Store,
+    ends: &Ends,
+    id: ObjId,
+    what: &str,
+) -> Result<(ObjId, Option<Arc<Parsed>>), Error> {
+    reach_in(store, ends, id, Some(id), what)
+}
+
+/// A value by reference (not a stream), a reference chain to its end (§7.3.10; S1-180 D3); a
+/// direct one — as is; `null` and a missing one — `None`; a chain that loops refuses, naming `what`.
+fn resolve(
+    store: &Store,
+    ends: &Ends,
+    object: &Object,
+    what: &str,
+) -> Result<Option<Object>, Error> {
     match object {
-        Object::Ref(id) => match store.get(*id)?.as_deref().map(|parsed| &parsed.body) {
+        Object::Ref(id) => match reach(store, ends, *id, what)?
+            .1
+            .as_deref()
+            .map(|parsed| &parsed.body)
+        {
             Some(Body::Object(Object::Null)) | None => Ok(None),
             Some(Body::Object(object)) => Ok(Some(object.clone())),
             Some(Body::Stream(_)) => Err(malformed(Some(*id), "a non-stream was expected")),
@@ -117,12 +143,13 @@ fn resolve(store: &Store, object: &Object) -> Result<Option<Object>, Error> {
 /// A dictionary by reference or direct; none — an empty one; not a dictionary — a refusal.
 fn dict_value(
     store: &Store,
+    ends: &Ends,
     object: Option<&Object>,
     place: ObjId,
     what: &str,
 ) -> Result<Dict, Error> {
     match object
-        .map(|object| resolve(store, object))
+        .map(|object| resolve(store, ends, object, what))
         .transpose()?
         .flatten()
     {
@@ -137,8 +164,13 @@ fn dict_value(
 
 /// The `/Resources` of a page or node: `null`, a non-dictionary, a reference to a missing one — a
 /// refusal, as when reading the page (`Page::resources`).
-fn resources_value(store: &Store, object: &Object, place: ObjId) -> Result<Dict, Error> {
-    match resolve(store, object)? {
+fn resources_value(
+    store: &Store,
+    ends: &Ends,
+    object: &Object,
+    place: ObjId,
+) -> Result<Dict, Error> {
+    match resolve(store, ends, object, "/Resources")? {
         Some(Object::Dict(dict)) => Ok(dict),
         Some(_) => Err(malformed(Some(place), "/Resources is not a dictionary")),
         None => Err(malformed(
@@ -151,12 +183,13 @@ fn resources_value(store: &Store, object: &Object, place: ObjId) -> Result<Dict,
 /// The items of an array by reference or direct; none — empty; not an array — a refusal.
 fn array_value(
     store: &Store,
+    ends: &Ends,
     object: Option<&Object>,
     place: ObjId,
     what: &str,
 ) -> Result<Vec<Object>, Error> {
     match object
-        .map(|object| resolve(store, object))
+        .map(|object| resolve(store, ends, object, what))
         .transpose()?
         .flatten()
     {
@@ -166,9 +199,17 @@ fn array_value(
     }
 }
 
-fn dict_in(store: &Store, id: ObjId) -> Result<Dict, Error> {
-    match store.get(id)?.as_deref().map(|parsed| &parsed.body) {
-        Some(Body::Object(Object::Dict(dict))) => Ok(dict.clone()),
+/// The dictionary of the object `id`, a reference chain to its end (§7.3.10; S1-180 D3).
+fn dict_in(store: &Store, ends: &Ends, id: ObjId) -> Result<Dict, Error> {
+    Ok(dict_at(store, ends, id)?.1)
+}
+
+/// [`dict_in`] with the number of the object read: the end of the chain of `id`.
+fn dict_at(store: &Store, ends: &Ends, id: ObjId) -> Result<(ObjId, Dict), Error> {
+    let what = format!("object {}", number(id));
+    let (end, parsed) = reach(store, ends, id, &what)?;
+    match parsed.as_deref().map(|parsed| &parsed.body) {
+        Some(Body::Object(Object::Dict(dict))) => Ok((end, dict.clone())),
         _ => Err(malformed(
             Some(id),
             format!("object {} is not a dictionary", number(id)),
@@ -320,6 +361,7 @@ impl<'v> NewResources<'v> {
     fn add(
         &mut self,
         store: &Store,
+        ends: &Ends,
         category: Category,
         value: Object,
         hint: Option<Name>,
@@ -329,7 +371,13 @@ impl<'v> NewResources<'v> {
             Entry::Occupied(entry) => entry.into_mut(),
             Entry::Vacant(entry) => {
                 let key = category.key();
-                let dict = dict_value(store, self.resources.get(key.as_bytes()), self.page, key)?;
+                let dict = dict_value(
+                    store,
+                    ends,
+                    self.resources.get(key.as_bytes()),
+                    self.page,
+                    key,
+                )?;
                 entry.insert(Entries {
                     dict,
                     refs: None,
@@ -383,7 +431,7 @@ impl<'v> NewResources<'v> {
                     .insert(Name::new(category.key()), Object::Dict(entries.dict));
             }
         }
-        let before = dict_in(edit.batch.store(), self.page)?;
+        let before = dict_in(edit.batch.store(), edit.batch.ends(), self.page)?;
         let mut dict = before.clone();
         dict.insert(Name::new("Resources"), Object::Dict(self.resources));
         edit.put_page(self.page, &before, dict)
@@ -412,7 +460,7 @@ impl<'a> PageEdit<'a> {
 
     /// The page dictionary with the edits of the transaction.
     pub fn page_dict(&self, page: usize) -> Result<Dict, Error> {
-        dict_in(self.batch.store(), self.page_id(page)?)
+        dict_in(self.batch.store(), self.batch.ends(), self.page_id(page)?)
     }
 
     /// The effective resources of the page: its own (with the edits of the transaction) or
@@ -421,9 +469,10 @@ impl<'a> PageEdit<'a> {
     pub fn resources(&self, page: usize) -> Result<Dict, Error> {
         let (record, id) = self.shape.page(page)?;
         let store = self.batch.store();
-        let dict = dict_in(store, id)?;
+        let ends = self.batch.ends();
+        let dict = dict_in(store, ends, id)?;
         if let Some(own) = dict.get(b"Resources") {
-            return resources_value(store, own, id);
+            return resources_value(store, ends, own, id);
         }
         let node = self.shape.parent_of(record)?;
         let Some(source) = self.shape.source(node, RESOURCES, store) else {
@@ -440,7 +489,7 @@ impl<'a> PageEdit<'a> {
             _ => None,
         };
         match value {
-            Some(value) => resources_value(store, &value, holder.holder),
+            Some(value) => resources_value(store, ends, &value, holder.holder),
             None => Ok(Dict::default()),
         }
     }
@@ -449,19 +498,24 @@ impl<'a> PageEdit<'a> {
     pub fn contents(&self, page: usize) -> Result<Vec<ObjId>, Error> {
         let id = self.page_id(page)?;
         let store = self.batch.store();
-        let dict = dict_in(store, id)?;
+        let ends = self.batch.ends();
+        let dict = dict_in(store, ends, id)?;
         match dict.get(b"Contents") {
             None => Ok(Vec::new()),
-            Some(Object::Ref(target)) => match store.get(*target)?.as_deref().map(|p| &p.body) {
-                Some(Body::Stream(_)) => Ok(vec![*target]),
-                Some(Body::Object(Object::Array(items))) => {
-                    Ok(items.iter().filter_map(Object::as_ref_id).collect())
+            // A reference chain to its end (§7.3.10; S1-180 D3): the stream there is the part.
+            Some(Object::Ref(target)) => {
+                let (end, parsed) = reach(store, ends, *target, "/Contents")?;
+                match parsed.as_deref().map(|parsed| &parsed.body) {
+                    Some(Body::Stream(_)) => Ok(vec![end]),
+                    Some(Body::Object(Object::Array(items))) => {
+                        Ok(items.iter().filter_map(Object::as_ref_id).collect())
+                    }
+                    _ => Err(malformed(
+                        Some(id),
+                        "/Contents is neither a stream nor an array",
+                    )),
                 }
-                _ => Err(malformed(
-                    Some(id),
-                    "/Contents is neither a stream nor an array",
-                )),
-            },
+            }
             Some(Object::Array(items)) => Ok(items.iter().filter_map(Object::as_ref_id).collect()),
             Some(_) => Err(malformed(
                 Some(id),
@@ -482,8 +536,9 @@ impl<'a> PageEdit<'a> {
     fn annot_items(&self, page: usize) -> Result<Vec<Object>, Error> {
         let id = self.page_id(page)?;
         let store = self.batch.store();
-        let dict = dict_in(store, id)?;
-        array_value(store, dict.get(b"Annots"), id, "/Annots")
+        let ends = self.batch.ends();
+        let dict = dict_in(store, ends, id)?;
+        array_value(store, ends, dict.get(b"Annots"), id, "/Annots")
     }
 
     /// Write the page dictionary, if it changed.
@@ -497,7 +552,7 @@ impl<'a> PageEdit<'a> {
     /// A new direct `/Contents` array (R9); an empty list — the key is removed. Does no isolation.
     pub fn set_contents(&mut self, page: usize, parts: &[ObjId]) -> Result<(), Error> {
         let id = self.page_id(page)?;
-        let before = dict_in(self.batch.store(), id)?;
+        let before = dict_in(self.batch.store(), self.batch.ends(), id)?;
         let mut dict = before.clone();
         if parts.is_empty() {
             dict.remove(b"Contents");
@@ -525,7 +580,7 @@ impl<'a> PageEdit<'a> {
     ) -> Result<Name, Error> {
         check_hint(hint.as_ref())?;
         let mut pending = NewResources::read(self, page, avoid, false)?;
-        let name = pending.add(self.batch.store(), category, value, hint)?;
+        let name = pending.add(self.batch.store(), self.batch.ends(), category, value, hint)?;
         pending.write(self)?;
         Ok(name)
     }
@@ -551,7 +606,13 @@ impl<'a> PageEdit<'a> {
         let mut pending = NewResources::read(self, page, avoid, items.len() > 1)?;
         let mut names = Vec::with_capacity(items.len());
         for (category, value, hint) in items {
-            names.push(pending.add(self.batch.store(), category, value, hint)?);
+            names.push(pending.add(
+                self.batch.store(),
+                self.batch.ends(),
+                category,
+                value,
+                hint,
+            )?);
         }
         pending.write(self)?;
         Ok(names)
@@ -589,7 +650,7 @@ impl<'a> PageEdit<'a> {
         let mut items = self.annot_items(page)?;
         let annot = self.batch.add(Put::Object(Object::Dict(dict)))?;
         items.push(Object::Ref(annot));
-        let before = dict_in(self.batch.store(), id)?;
+        let before = dict_in(self.batch.store(), self.batch.ends(), id)?;
         let mut page_dict = before.clone();
         page_dict.insert(Name::new("Annots"), Object::Array(items));
         self.put_page(id, &before, page_dict)?;
@@ -603,7 +664,7 @@ impl<'a> PageEdit<'a> {
     /// The time is by the length of `items`, without searching `/Annots`.
     pub fn set_annots(&mut self, page: usize, items: Vec<Object>) -> Result<(), Error> {
         let id = self.page_id(page)?;
-        let before = dict_in(self.batch.store(), id)?;
+        let before = dict_in(self.batch.store(), self.batch.ends(), id)?;
         let mut dict = before.clone();
         if items.is_empty() {
             dict.remove(b"Annots");
@@ -627,7 +688,8 @@ impl<'a> PageEdit<'a> {
             )));
         }
         let store = self.batch.store();
-        let dict = dict_in(store, annot).unwrap_or_default();
+        let ends = self.batch.ends();
+        let dict = dict_in(store, ends, annot).unwrap_or_default();
         let subtype = dict
             .get(b"Subtype")
             .and_then(Object::as_name)
@@ -660,7 +722,7 @@ impl<'a> PageEdit<'a> {
             gone.push(Object::Ref(*popup));
         }
         items.retain(|item| !gone.contains(item));
-        let before = dict_in(self.batch.store(), id)?;
+        let before = dict_in(self.batch.store(), self.batch.ends(), id)?;
         let mut page_dict = before.clone();
         if items.is_empty() {
             page_dict.remove(b"Annots");
@@ -700,11 +762,17 @@ impl<'a> PageEdit<'a> {
                 continue;
             }
             let id = self.page_id(page)?;
-            let before = dict_in(self.batch.store(), id)?;
+            let before = dict_in(self.batch.store(), self.batch.ends(), id)?;
             let Some(piece) = before.get(b"PieceInfo") else {
                 continue;
             };
-            let piece = dict_value(self.batch.store(), Some(piece), id, "/PieceInfo")?;
+            let piece = dict_value(
+                self.batch.store(),
+                self.batch.ends(),
+                Some(piece),
+                id,
+                "/PieceInfo",
+            )?;
             let (date, coincided) =
                 self.choose(&piece, before.get(b"LastModified"), ticket, options)?;
             let mut dict = before.clone();
@@ -724,18 +792,22 @@ impl<'a> PageEdit<'a> {
                 continue;
             }
             let store = self.batch.store();
-            let stream_dict = match store.get(form)?.as_deref().map(|parsed| &parsed.body) {
+            let ends = self.batch.ends();
+            // A form by a reference chain: the stream at its end is touched (S1-180 D3).
+            let what = format!("form {}", number(form));
+            let (end, parsed) = reach(store, ends, form, &what)?;
+            let stream_dict = match parsed.as_deref().map(|parsed| &parsed.body) {
                 Some(Body::Stream(stream)) => stream.dict.clone(),
                 _ => continue,
             };
             let Some(piece) = stream_dict.get(b"PieceInfo") else {
                 continue;
             };
-            let piece = dict_value(store, Some(piece), form, "/PieceInfo")?;
+            let piece = dict_value(store, ends, Some(piece), form, "/PieceInfo")?;
             let (date, coincided) =
                 self.choose(&piece, stream_dict.get(b"LastModified"), ticket, options)?;
             let value = Object::Str(date.clone());
-            self.batch.edit(form, |put| {
+            self.batch.edit(end, |put| {
                 if let Put::Stream { dict, .. } = put {
                     dict.insert(Name::new("LastModified"), value);
                 }
@@ -762,23 +834,28 @@ impl<'a> PageEdit<'a> {
         warnings: &mut Vec<Warning>,
     ) -> Result<(), Error> {
         let store = self.batch.store();
+        let ends = self.batch.ends();
         let Some(root) = store.root() else {
             return Ok(());
         };
-        let catalog = dict_in(store, root)?;
+        let catalog = dict_in(store, ends, root)?;
         let Some(piece) = catalog.get(b"PieceInfo") else {
             return Ok(());
         };
-        let piece = dict_value(store, Some(piece), root, "/PieceInfo of the catalog")?;
+        let piece = dict_value(store, ends, Some(piece), root, "/PieceInfo of the catalog")?;
         // The trailer `/Info` is indirect: the model does not open a direct dictionary.
         let info = match store.trailer().get(b"Info") {
             Some(Object::Ref(id)) => Some(*id),
             None => None,
             Some(_) => return Err(malformed(Some(root), "trailer /Info is not a reference")),
         };
-        let before = match info {
-            Some(id) => dict_in(store, id)?,
-            None => Dict::default(),
+        // `/Info` by a reference chain: the dictionary at its end is written (S1-180 D3).
+        let (info, before) = match info {
+            Some(id) => {
+                let (end, dict) = dict_at(store, ends, id)?;
+                (Some(end), dict)
+            }
+            None => (None, Dict::default()),
         };
         let (date, coincided) = self.choose(&piece, before.get(b"ModDate"), ticket, options)?;
         let mut dict = before;
@@ -812,14 +889,16 @@ impl<'a> PageEdit<'a> {
         options: &EditOptions,
     ) -> Result<(Vec<u8>, bool), Error> {
         let store = self.batch.store();
+        let ends = self.batch.ends();
         let mut data = Vec::new();
         for (_, value) in piece.iter() {
-            let Ok(Some(Object::Dict(entry))) = resolve(store, value) else {
+            let Ok(Some(Object::Dict(entry))) = resolve(store, ends, value, "/PieceInfo entry")
+            else {
                 continue;
             };
             if let Some(Object::Str(text)) = entry
                 .get(b"LastModified")
-                .and_then(|date| resolve(store, date).ok().flatten())
+                .and_then(|date| resolve(store, ends, date, "/LastModified").ok().flatten())
                 && let Some(instant) = dates::parse(&text)
             {
                 data.push(instant);
@@ -830,7 +909,7 @@ impl<'a> PageEdit<'a> {
             return Ok((text.clone(), false));
         }
         let previous = previous
-            .and_then(|date| resolve(store, date).ok().flatten())
+            .and_then(|date| resolve(store, ends, date, "/LastModified").ok().flatten())
             .and_then(|date| match date {
                 Object::Str(text) => dates::parse(&text),
                 _ => None,

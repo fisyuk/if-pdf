@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use ifpdf_cos::lexer::{Lexer, TokenKind, whitespace};
 use ifpdf_model::{
-    Annotation, Appearance, BorderNote, Category, Error, ErrorKind, LinkBorder, LinkView, Name,
-    ObjId, Object, OwnAppearance, OwnDrawing, OwnKind, OwnPiece, Rect, Value,
+    Annotation, Appearance, BorderNote, Category, Chain, Error, ErrorKind, LinkBorder, LinkView,
+    Name, ObjId, Object, OwnAppearance, OwnDrawing, OwnKind, OwnPiece, Rect, Value,
 };
 
 use crate::census::Feature;
@@ -287,6 +287,15 @@ pub(crate) struct ExtG {
     issues: Vec<(u8, Issue)>,
 }
 
+/// What gs reads as no value at a resource lookup (S1-131 D5 (d), S1-180 D1), with the start of
+/// its note.
+enum Gone {
+    /// The entry of the name.
+    Entry(String),
+    /// The `/XObject` category itself: an empty category.
+    Category(String),
+}
+
 /// An ExtGState parse remark: class G (`pdf.gs_repair`) or 2 (`pdf.content`).
 #[derive(Clone, Debug)]
 enum Issue {
@@ -298,7 +307,48 @@ enum Issue {
     /// A repair drawn as gs draws it that gs never stops on (brief S1-172, D4: `/CA`, `/ca` outside
     /// [0, 1]).
     Drawn(String),
+    /// `pdf.by_standard`: a value read at the end of a reference chain where gs departs (S1-180
+    /// D2), raised at every `gs` in every stream kind (P2 D2, `design.md` I7).
+    Chain(String),
 }
+
+/// How Ghostscript 10.08 reads an ExtGState key whose value is a reference chain (S1-180 D2,
+/// measure `s1180_extg`): `true` — it stops reading the ExtGState at the key, `false` — it reports
+/// an error there; `None` — it follows the chain silently (`/BM`, `/SMask`, `/CA`, `/ca`).
+fn chain_stops(key: &[u8]) -> Option<bool> {
+    match key {
+        b"LW" | b"LC" | b"LJ" | b"ML" | b"D" | b"RI" | b"OP" | b"op" | b"OPM" | b"Font" | b"BG"
+        | b"BG2" | b"UCR" | b"UCR2" | b"TR" | b"TR2" | b"FL" | b"SM" | b"SA" => Some(true),
+        b"HT" | b"AIS" | b"TK" => Some(false),
+        _ => None,
+    }
+}
+
+/// The `pdf.by_standard` text of `what` that refers to the object `first`, whose value is a
+/// reference, read at the chain's end `end` (ISO 32000-2 §7.3.10; S1-180 D2); `gs` — what gs does.
+fn chain_text(what: &str, first: ObjId, end: ObjId, gs: &str) -> String {
+    format!(
+        "standard: {what} refers to object {} {}, whose value is a reference: the value is object \
+         {} {} at the chain's end (§7.3.10); {gs}",
+        first.num, first.r#gen, end.num, end.r#gen
+    )
+}
+
+/// The `pdf.by_standard` note of `what`, read at the chain's end (S1-180 D2), from
+/// [`Run::chained`]'s finding; `None` without one.
+fn chain_note(
+    found: Option<(&'static [u8], ObjId, ObjId)>,
+    what: &str,
+    gs: &str,
+) -> Option<String> {
+    found.map(|(key, first, end)| {
+        let what = format!("{what} /{}", quoted(key));
+        chain_text(&what, first, end, gs)
+    })
+}
+
+/// What gs does with a pattern one of whose keys is a reference chain (S1-180 D2, `pt_*`).
+const PATTERN_CHAIN: &str = "gs paints nothing with the pattern";
 
 /// The result of checking a device parameter (`research/22` §16.2).
 enum Device {
@@ -488,7 +538,8 @@ impl ExtG {
                 Issue::Repair(text)
                 | Issue::Content(text)
                 | Issue::Stop(text)
-                | Issue::Drawn(text) => ENTRY + text.len(),
+                | Issue::Drawn(text)
+                | Issue::Chain(text) => ENTRY + text.len(),
             })
             .sum();
         4 * ENTRY + dash + blend + device + mask + issues
@@ -519,6 +570,8 @@ pub(crate) struct PatternInfo {
     uncolored: bool,
     /// The space and the shading type of PatternType 2.
     shading: Option<(Arc<ColorSpace>, u8)>,
+    /// The `pdf.by_standard` note of a chained key (S1-180 D2): gs paints nothing with it.
+    chain: Option<String>,
 }
 
 /// A shading of a resource or of a pattern.
@@ -538,6 +591,9 @@ struct FormInfo {
     matrix: [f64; 6],
     matrix_gs: [f64; 6],
     beyond: bool,
+    /// The first of `/BBox`, `/Matrix` whose value is a reference chain: the key, the object named
+    /// and the chain's end (S1-180 D2).
+    chain: Option<(&'static [u8], ObjId, ObjId)>,
 }
 
 const IDENTITY: [f64; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
@@ -1277,46 +1333,165 @@ impl<'i, 'd> Run<'i, 'd> {
         })
     }
 
-    /// The start of the note of the XObject entry `name` of the top frame's resources whose lookup
-    /// failed with `error` because gs reads it as no value (S1-131 D5 (d)): a reference that names
-    /// a compressed object that is a single reference, or a chain that loops. `None` for any other
-    /// failure or an entry not in those resources: the lookup refuses as before.
-    fn unusable_entry(&mut self, name: &Name, error: &Error) -> Result<Option<String>, Error> {
+    /// S1-180 D2: the first of `keys` of `holder` whose value is a reference chain (an object whose
+    /// value is a reference): the key, the object named and the chain's end.
+    fn chained(
+        &self,
+        holder: &Value,
+        keys: &[&'static [u8]],
+    ) -> Option<(&'static [u8], ObjId, ObjId)> {
+        let dict = holder.dict()?;
+        keys.iter().find_map(|key| match dict.get(key) {
+            Some(Object::Ref(first)) => match self.memo.doc.follow(*first) {
+                Ok(Chain::End(end)) if end != *first => Some((*key, *first, end)),
+                _ => None,
+            },
+            _ => None,
+        })
+    }
+
+    /// The entry `name` of `category` in the resources of `context` as written: a reference is
+    /// not followed (S1-180 D2); `None` where the category or the entry is not there.
+    fn written_entry(
+        &mut self,
+        context: usize,
+        category: Category,
+        name: &Name,
+    ) -> Result<Option<Object>, Error> {
+        if self.memo.empty(context) {
+            return Ok(None);
+        }
+        let key = crate::memo::category_key(category);
+        // The subdictionary is not copied: `BDC` may repeat on a big `/Properties`.
+        let sub = match self
+            .memo
+            .resources(context)
+            .and_then(|resources| resources.dict().get(key))
+        {
+            Some(Object::Dict(dict)) => return Ok(dict.get(name.as_bytes()).cloned()),
+            Some(Object::Ref(id)) => *id,
+            _ => return Ok(None),
+        };
+        Ok(self.memo.end_value(sub)?.and_then(|sub| {
+            sub.dict()
+                .and_then(|dict| dict.get(name.as_bytes()).cloned())
+        }))
+    }
+
+    /// The start of the note of the entry `name` of `category` in the top frame's resources whose
+    /// lookup failed with `error` because gs reads it as no value (S1-131 D5 (d), S1-180 D1): a
+    /// reference that names a compressed object that is a single reference, or a chain that loops.
+    /// An entry of `/ExtGState`, `/ColorSpace`, `/Pattern`, `/Shading`, `/XObject`; also the
+    /// `/XObject` category itself ([`Gone::Category`]). `None` for any other failure, category or
+    /// an entry not in those resources: the lookup refuses as before.
+    fn unusable_entry(
+        &mut self,
+        category: Category,
+        name: &Name,
+        error: &Error,
+    ) -> Result<Option<Gone>, Error> {
+        if !matches!(
+            category,
+            Category::ExtGState
+                | Category::ColorSpace
+                | Category::Pattern
+                | Category::Shading
+                | Category::XObject
+        ) {
+            return Ok(None);
+        }
         let Some(context) = self.frame().map(|frame| frame.context) else {
             return Ok(None);
         };
-        let category = self
+        if self.memo.empty(context) {
+            return Ok(None);
+        }
+        let key = crate::memo::category_key(category);
+        let sub = self
             .memo
             .resources(context)
-            .and_then(|resources| resources.dict().get(b"XObject").cloned());
-        let entry = match category {
+            .and_then(|resources| resources.dict().get(key).cloned());
+        let entry = match sub {
             Some(Object::Dict(dict)) => dict.get(name.as_bytes()).cloned(),
-            Some(Object::Ref(id)) => self.memo.end_value(id)?.and_then(|sub| {
-                sub.dict()
-                    .and_then(|dict| dict.get(name.as_bytes()).cloned())
-            }),
+            Some(Object::Ref(id)) => {
+                let what = format!("/{}", String::from_utf8_lossy(key));
+                if category == Category::XObject
+                    && let Some(text) = self.memo.unusable_text(id, error, &what)
+                {
+                    return Ok(Some(Gone::Category(text)));
+                }
+                self.memo.end_value(id)?.and_then(|sub| {
+                    sub.dict()
+                        .and_then(|dict| dict.get(name.as_bytes()).cloned())
+                })
+            }
             _ => None,
         };
         let Some(Object::Ref(id)) = entry else {
             return Ok(None);
         };
-        let key = format!("/XObject /{}", String::from_utf8_lossy(name.as_bytes()));
-        if error.is_single_reference() {
-            return Ok(self.memo.doc.store().single_reference(id).map(|reference| {
-                format!(
-                    "{key} refers to object {} {}, a compressed object that is a single \
-                     reference to {} {}",
-                    id.num, id.r#gen, reference.num, reference.r#gen
-                )
-            }));
+        let what = format!(
+            "/{} /{}",
+            String::from_utf8_lossy(key),
+            String::from_utf8_lossy(name.as_bytes())
+        );
+        Ok(self.memo.unusable_text(id, error, &what).map(Gone::Entry))
+    }
+
+    /// S1-180 D1 (measures `s1180_p2`, `s1180_p2b`): under the gs reading a resource entry that gs
+    /// reads as no value ([`Run::unusable_entry`]) is drawn as gs draws it, in every stream kind
+    /// (`design.md` I7): `operator` is skipped; with a pattern the fill or stroke paints nothing
+    /// and gs never stops on it ([`Run::drawn_repair`]), with the other categories it stops under
+    /// `-dPDFSTOPONERROR` ([`Run::stop_repair`]: in a Type 3 glyph the page content is cut, in a
+    /// soft mask group the mask dropped). The `/XObject` category is an empty one: the note, and
+    /// then the name's note as for a name it does not hold. Any other failure is `error` again.
+    fn gone(
+        &mut self,
+        operator: &[u8],
+        category: Category,
+        name: &Name,
+        error: Error,
+        at: usize,
+    ) -> Result<(), Error> {
+        if !self.memo.doc.gs_reading() {
+            return Err(error);
         }
-        Ok(match self.memo.doc.follow(id) {
-            Ok(ifpdf_model::Chain::Loop(at)) => Some(format!(
-                "{key} refers to a reference chain that loops at object {} {}",
-                at.num, at.r#gen
-            )),
-            _ => None,
-        })
+        let Some(gone) = self.unusable_entry(category, name, &error)? else {
+            return Err(error);
+        };
+        let op = quoted(operator);
+        let shown = String::from_utf8_lossy(name.as_bytes()).into_owned();
+        match gone {
+            Gone::Category(text) => {
+                self.stop_repair(
+                    format!("{op}: {text}: read as an empty category, as gs does"),
+                    at,
+                );
+                let text = format!("{op}: {}", not_found(category, name));
+                self.missing(&op, category, name, text, at)
+            }
+            Gone::Entry(text) => {
+                match category {
+                    Category::Pattern => self.drawn_repair(
+                        format!(
+                            "{op}: {text}: the fill or stroke with the pattern paints nothing, as \
+                             gs does"
+                        ),
+                        at,
+                    ),
+                    Category::ColorSpace => self.stop_repair(
+                        format!(
+                            "{op}: {text}: a colour space that does not parse: {op} is skipped, \
+                             the space and the colour stay, as gs does"
+                        ),
+                        at,
+                    ),
+                    _ => self
+                        .stop_repair(format!("{text}: {op} /{shown} is skipped, as gs does"), at),
+                }
+                Ok(())
+            }
+        }
     }
 
     /// D2 of S1-139 (measures `s1139_glued`, S1-109 `s1109_shapes`) and D3 of S1-149 (measure
@@ -2251,17 +2426,13 @@ impl<'i, 'd> Run<'i, 'd> {
     /// A lookup step beyond the resources of the top frame is an operator (diff review of S1-12,
     /// item 11).
     fn walk(&mut self) -> Result<(), Error> {
-        self.memo.spent.operators += 1;
-        if self.memo.spent.operators > self.it.options.limits.operators {
-            let place = self
-                .frame()
-                .map(|frame| frame.content.pos(frame.pos).stream.id());
-            return Err(limit(
-                "page operator limit exceeded: probes of the page resources and of the calling streams",
-                place,
-            ));
-        }
-        Ok(())
+        self.count_operator(
+            "page operator limit exceeded: probes of the page resources and of the calling streams",
+            |run| {
+                run.frame()
+                    .map(|frame| frame.content.pos(frame.pos).stream.id())
+            },
+        )
     }
 
     /// An ExtGState by resource name.
@@ -2294,7 +2465,13 @@ impl<'i, 'd> Run<'i, 'd> {
             .first()
             .map(name_of)
             .unwrap_or_else(|| Name::new(Vec::new()));
-        let space = match self.space_named(&resource, Dangling::Stops)? {
+        let named = match self.space_named(&resource, Dangling::Stops) {
+            Ok(named) => named,
+            Err(error) => {
+                return self.gone(name, Category::ColorSpace, &resource, error, at.from);
+            }
+        };
+        let space = match named {
             Some(space) => space,
             None => {
                 let text = not_found(Category::ColorSpace, &resource);
@@ -2483,8 +2660,17 @@ impl<'i, 'd> Run<'i, 'd> {
                 args.get(..args.len().saturating_sub(1)).unwrap_or_default(),
                 at,
             );
-            match self.pattern_named(&resource)? {
+            let named = match self.pattern_named(&resource) {
+                Ok(named) => named,
+                Err(error) => {
+                    return self.gone(name, Category::Pattern, &resource, error, at.from);
+                }
+            };
+            match named {
                 Some(Ok(info)) => {
+                    if let Some(text) = &info.chain {
+                        self.chain_note(text.clone(), at.from);
+                    }
                     let mut shading = info.shading.clone();
                     gs_differs = false;
                     if let Some((space, kind)) = &info.shading {
@@ -2682,23 +2868,33 @@ impl<'i, 'd> Run<'i, 'd> {
                     Some(2) => true,
                     _ => return Ok(Err("pattern /PaintType is neither 1 nor 2".into())),
                 };
+                // S1-180 D2 (measure `s1180_p2`, `pt_*`).
+                let found = self.chained(
+                    &value,
+                    &[b"Matrix", b"BBox", b"XStep", b"YStep", b"PaintType"],
+                );
+                let chain = chain_note(found, "a tiling pattern's", PATTERN_CHAIN);
                 Ok(Ok(PatternInfo {
                     value,
                     tiling: true,
                     uncolored,
                     shading: None,
+                    chain,
                 }))
             }
             Some(2) => {
                 let Some(shading) = self.key(&value, b"Shading")? else {
                     return Ok(Err("shading pattern has no /Shading".into()));
                 };
+                let found = self.chained(&value, &[b"Shading"]);
+                let chain = chain_note(found, "a shading pattern's", PATTERN_CHAIN);
                 match self.shading_info(shading)? {
                     Ok(info) => Ok(Ok(PatternInfo {
                         value,
                         tiling: false,
                         uncolored: false,
                         shading: Some((info.space.clone(), info.kind)),
+                        chain,
                     })),
                     Err(refusal) => Ok(Err(refusal)),
                 }
@@ -2826,7 +3022,13 @@ impl<'i, 'd> Run<'i, 'd> {
             .first()
             .map(name_of)
             .unwrap_or_else(|| Name::new(Vec::new()));
-        let info = match self.shading_named(&resource)? {
+        let named = match self.shading_named(&resource) {
+            Ok(named) => named,
+            Err(error) => {
+                return self.gone(b"sh", Category::Shading, &resource, error, at.from);
+            }
+        };
+        let info = match named {
             Some(Ok(info)) => info,
             // S1-172 D6 (measure `s1172_more` `lab_sh`): gs draws nothing for a shading on a Lab
             // space whose `/Range` is not 4 numbers and stops on it under `-dPDFSTOPONERROR`.
@@ -2843,6 +3045,20 @@ impl<'i, 'd> Run<'i, 'd> {
                 return self.missing("sh", Category::Shading, &resource, text, at.from);
             }
         };
+        // S1-180 D2 (measure `s1180_p2`, `sh_*`).
+        let found = self.chained(
+            &info.value,
+            &[
+                b"ShadingType",
+                b"ColorSpace",
+                b"Coords",
+                b"Function",
+                b"Extend",
+            ],
+        );
+        if let Some(text) = chain_note(found, "a shading's", "gs does not paint the shading") {
+            self.chain_note(text, at.from);
+        }
         let Some(frame) = self.frame() else {
             return Ok(());
         };
@@ -2895,7 +3111,12 @@ impl<'i, 'd> Run<'i, 'd> {
             .first()
             .map(name_of)
             .unwrap_or_else(|| Name::new(Vec::new()));
-        let found = self.ext_named(&resource)?;
+        let found = match self.ext_named(&resource) {
+            Ok(found) => found,
+            Err(error) => {
+                return self.gone(b"gs", Category::ExtGState, &resource, error, at.from);
+            }
+        };
         let ext = match found {
             Some(Ok(ext)) => ext,
             Some(Err(refusal)) => {
@@ -2913,6 +3134,8 @@ impl<'i, 'd> Run<'i, 'd> {
                 Issue::Content(text) => self.content(format!("gs: {text}"), at.from),
                 Issue::Stop(text) => self.stop_repair(format!("gs: {text}"), at.from),
                 Issue::Drawn(text) => self.drawn_repair(format!("gs: {text}"), at.from),
+                // S1-180 D2: in every stream kind (P2 D2, `design.md` I7).
+                Issue::Chain(text) => self.chain_note(text.clone(), at.from),
             }
         }
         // gs parses `AIS` and `TK` after `/SMask` (`research/27` §18.3 item 6): the mask snapshot
@@ -2943,6 +3166,10 @@ impl<'i, 'd> Run<'i, 'd> {
         let (has_bg2, has_ucr2) = (present(b"BG2"), present(b"UCR2"));
         let mut ext = ExtG::default();
         let mut stop: Option<u8> = None;
+        // The first key in gs order whose value is a reference chain, of the class gs stops at
+        // and of the class gs reports: rank, key, the object named and the chain's end (S1-180 D2).
+        let mut stops_at: Option<(u8, &Name, ObjId, ObjId)> = None;
+        let mut reports_at: Option<(u8, &Name, ObjId, ObjId)> = None;
         // The `/Font` font is loaded after the pass, only if the gs parse reaches it (interim diff
         // review of S1-20, item 5).
         let mut pending_font = None;
@@ -2973,6 +3200,42 @@ impl<'i, 'd> Run<'i, 'd> {
             if (key.as_bytes() == b"BG" && has_bg2) || (key.as_bytes() == b"UCR" && has_ucr2) {
                 continue;
             }
+            // S1-180 D1 (measures `s1180_p2`, `s1180_p2b`; `design.md` I10): under the gs reading a
+            // `/LW` member that is a single reference to N is the width N, drawn; a `/D` member
+            // and a loop under a key gs does not follow a chain at stop the parse there, as an
+            // unknown `/BM`. Any other member or loop refuses below.
+            if self.memo.doc.gs_reading()
+                && let Some(Object::Ref(id)) = dict.get(key.as_bytes())
+                && let Some((member, text)) = self
+                    .memo
+                    .unusable_ref(*id, &format!("/{} ExtGState", quoted(key.as_bytes())))
+            {
+                match (key.as_bytes(), member) {
+                    (b"LW", Some(reference)) => {
+                        ext.width = Some(f64::from(reference.num));
+                        ext.issues.push((
+                            rank,
+                            Issue::Drawn(format!(
+                                "{text}: read as the integer {}, as gs does",
+                                reference.num
+                            )),
+                        ));
+                        continue;
+                    }
+                    (b"D", Some(_)) | (_, None) if chain_stops(key.as_bytes()) == Some(true) => {
+                        stop = Some(stop.map_or(rank, |stop| stop.min(rank)));
+                        ext.issues.push((
+                            rank,
+                            Issue::Stop(format!(
+                                "{text}: gs stops parsing ExtGState at this key; it and the keys \
+                                 after it in gs order have no effect"
+                            )),
+                        ));
+                        continue;
+                    }
+                    _ => {}
+                }
+            }
             let Some(found) = self.key(&value, key.as_bytes())? else {
                 // A reference to a missing object is a wrong type: a stop (§16.2).
                 stop = Some(stop.map_or(rank, |stop| stop.min(rank)));
@@ -2985,6 +3248,20 @@ impl<'i, 'd> Run<'i, 'd> {
                 ));
                 continue;
             };
+            if let Some(stops) = chain_stops(key.as_bytes())
+                && let Some(Object::Ref(first)) = dict.get(key.as_bytes())
+                && let Ok(Chain::End(end)) = self.memo.doc.follow(*first)
+                && end != *first
+            {
+                let slot = if stops {
+                    &mut stops_at
+                } else {
+                    &mut reports_at
+                };
+                if slot.is_none_or(|(held, ..)| rank < held) {
+                    *slot = Some((rank, key, *first, end));
+                }
+            }
             let object = found.object();
             let numeric = object.and_then(number);
             let boolean = match object {
@@ -3377,6 +3654,22 @@ impl<'i, 'd> Run<'i, 'd> {
                     ));
                 }
             }
+        }
+        // One note: the first key gs stops at, else the first it reports (S1-180 D2).
+        if let Some((rank, key, first, end)) = stops_at.or(reports_at) {
+            // S1-180 P2 D2 (measure `s1180_p2`, `ht`, `tk`): at `/HT` and `/TK` gs does not apply
+            // the value; at `/AIS` no effect is measured.
+            let gs = if stops_at.is_some() {
+                "gs stops reading the ExtGState at this key: it and the keys after it in gs order \
+                 are not applied"
+            } else if matches!(key.as_bytes(), b"HT" | b"TK") {
+                "gs reports an error at this key and does not apply it"
+            } else {
+                "gs reports an error at this key"
+            };
+            let what = format!("ExtGState /{}", quoted(key.as_bytes()));
+            ext.issues
+                .push((rank, Issue::Chain(chain_text(&what, first, end, gs))));
         }
         if let Some(stop) = stop {
             ext.cut(stop);
@@ -3864,6 +4157,15 @@ impl<'i, 'd> Run<'i, 'd> {
             return Ok(());
         }
         let info = match self.form_info(&group)? {
+            // S1-180 D2 (measure `s1180_p2`, `smk_bbox`): a chained `/BBox`.
+            Ok(info) if matches!(info.chain, Some((b"BBox", ..))) => {
+                let found = info.chain;
+                let gs = "gs draws as with no soft mask";
+                if let Some(text) = chain_note(found, "a soft mask group's", gs) {
+                    self.chain_note(text, at.from);
+                }
+                info
+            }
             Ok(info) => info,
             Err(refusal) => {
                 self.repair(format!("soft mask group: {refusal}"), at.from);
@@ -3969,12 +4271,23 @@ impl<'i, 'd> Run<'i, 'd> {
     /// an undefined object takes the page context under both rules, with the flag (brief S1-117,
     /// D2): by the standard the entry is omitted (§7.3.9, §7.3.10); with the gs rule its search
     /// takes no step at all ([`crate::run::Frame::void`]).
+    ///
+    /// Under the gs reading an own `/Resources` that refers to a single-reference member or a loop
+    /// is empty resources, with the note at `at` (S1-180 D1, [`crate::memo::Memo::form_resources_of`]).
     pub(crate) fn resources_for(
         &mut self,
         owner: Owner,
         holder: &Value,
+        at: usize,
     ) -> Result<(usize, Option<bool>, bool), Error> {
-        match self.memo.resources_of(owner, holder)? {
+        let (found, note) = self.memo.form_resources_of(owner, holder)?;
+        if let Some(text) = note {
+            self.stop_repair(
+                format!("Do: {text}: read as empty resources, as gs does"),
+                at,
+            );
+        }
+        match found {
             Some(context) => Ok((context, None, false)),
             None if void(holder) => Ok((self.page_context, Some(true), true)),
             None => {
@@ -4058,12 +4371,15 @@ impl<'i, 'd> Run<'i, 'd> {
             Ok(None) => (IDENTITY, IDENTITY, false),
             Err(()) => return Ok(Err("form /Matrix is not 6 numbers".into())),
         };
+        // S1-180 D2 (`key_ch_fbbox`, `key_ch_fmat`): gs does not draw the form.
+        let chain = self.chained(value, &[b"BBox", b"Matrix"]);
         Ok(Ok(FormInfo {
             bbox,
             bbox_gs,
             matrix,
             matrix_gs,
             beyond: bbox_beyond || matrix_beyond,
+            chain,
         }))
     }
 
@@ -4080,24 +4396,11 @@ impl<'i, 'd> Run<'i, 'd> {
         let key = self.operand_name(&resource);
         let found = match self.lookup(Category::XObject, &key, Dangling::Stops) {
             Ok(found) => found,
-            // S1-131 D5 (d): under the gs reading an entry gs reads as no value skips `Do`; drawn
-            // as gs draws it in a page content stream, not drawn elsewhere (not measured).
-            Err(error) if self.memo.doc.gs_reading() => {
-                match self.unusable_entry(&resource, &error)? {
-                    Some(text) => {
-                        let name = String::from_utf8_lossy(resource.as_bytes()).into_owned();
-                        let text = format!("{text}: Do /{name} is skipped, as gs does");
-                        if self.page_level() {
-                            self.stop_repair(text, at.from);
-                        } else {
-                            self.repair(text, at.from);
-                        }
-                        return Ok(());
-                    }
-                    None => return Err(error),
-                }
+            // S1-131 D5 (d), S1-180 D1: under the gs reading an entry gs reads as no value skips
+            // `Do`, in every stream kind.
+            Err(error) => {
+                return self.gone(b"Do", Category::XObject, &resource, error, at.from);
             }
-            Err(error) => return Err(error),
         };
         let Some(value) = found else {
             let text = format!("Do: {}", not_found(Category::XObject, &resource));
@@ -4269,6 +4572,12 @@ impl<'i, 'd> Run<'i, 'd> {
                 return Ok(());
             }
         };
+        // S1-180 D2: in every stream kind (P2 D2, `design.md` I7).
+        if let Some((key, first, end)) = info.chain {
+            let what = format!("a form's /{}", quoted(key));
+            let text = chain_text(&what, first, end, "gs does not draw the form");
+            self.chain_note(text, at.from);
+        }
         if info.bbox.right - info.bbox.left == 0.0 || info.bbox.top - info.bbox.bottom == 0.0 {
             self.content(
                 "form with a BBox of zero width or height is not drawn (class A)",
@@ -4311,7 +4620,7 @@ impl<'i, 'd> Run<'i, 'd> {
                 self.memo.feature(Feature::GroupSubtype);
             }
         }
-        let (context, inherited, void) = self.resources_for(Owner::Object(id), &value)?;
+        let (context, inherited, void) = self.resources_for(Owner::Object(id), &value, at.from)?;
         // What the run has left right before the decode: the group above may have charged it
         // with a `/CS` profile or lookup table (fourth diff review of S1-159, item 1).
         let left = self
@@ -4783,6 +5092,31 @@ impl<'i, 'd> Run<'i, 'd> {
             self.note(EXTERNAL_FILE, text, at.from);
             return Ok(());
         }
+        // S1-180 D2 (measure `s1180_p2`, `im_*`): the first chained key gs reads otherwise.
+        let undrawn = self.chained(
+            &value,
+            &[b"Width", b"Height", b"BitsPerComponent", b"ColorSpace"],
+        );
+        let text =
+            match undrawn {
+                Some(_) => chain_note(undrawn, "an image's", "gs does not draw the image"),
+                None => {
+                    self.chained(&value, &[b"Decode", b"Mask", b"SMask"])
+                        .filter(|(key, _, end)| {
+                            *key != b"Mask"
+                                || self.memo.doc.value(*end).ok().flatten().is_some_and(|end| {
+                                    matches!(end.object(), Some(Object::Array(_)))
+                                })
+                        })
+                        .and_then(|(key, first, end)| {
+                            let gs = format!("gs reads no /{}", quoted(key));
+                            chain_note(Some((key, first, end)), "an image's", &gs)
+                        })
+                }
+            };
+        if let Some(text) = text {
+            self.chain_note(text, at.from);
+        }
         let image = match self.image_info(&value)? {
             Ok(image) => image,
             Err(ImageRefusal::Space(refusal)) if above_size(&refusal) => {
@@ -5127,13 +5461,23 @@ impl<'i, 'd> Run<'i, 'd> {
                                         at.from,
                                     );
                                 }
-                                Some((value, place, _)) => {
+                                Some((value, place, context)) => {
                                     // Without copying the value: a direct entry may be big, and
                                     // `BDC` may repeat.
                                     let reference;
                                     let raw = match value.id() {
                                         Some(id) => {
-                                            reference = Object::Ref(id);
+                                            // S1-180 D2 (`oc_bdc`): an entry by a reference
+                                            // chain goes to `visible` as written, for its note.
+                                            let written = self.written_entry(
+                                                context,
+                                                Category::Properties,
+                                                resource,
+                                            )?;
+                                            reference = match written {
+                                                Some(Object::Ref(first)) => Object::Ref(first),
+                                                _ => Object::Ref(id),
+                                            };
                                             &reference
                                         }
                                         None => value.object().unwrap_or(&Object::Null),
@@ -5788,7 +6132,10 @@ pub(crate) fn annotation(
             // empty appearance and an empty own appearance (R3) gs does not draw either: there is
             // no divergence (diff review of part 1, item 7; of part 2, N1).
             let drawn = match annotation.appearance() {
-                Appearance::Stream(_) => true,
+                // Brief S1-179, D1 (e): a `/Border` gs stops on counts as `OwnView::Stop` below.
+                Appearance::Stream(_) => {
+                    annotation.link_ap_border() != Some(ifpdf_model::LinkApBorder::Stop)
+                }
                 // D4 of S1-145: a shape gs stops on is not processed when hidden either
                 // (§8.11.3.3); gs reads no annotation `/OC` and stops (`s1145_polyoc`).
                 Appearance::Own => !matches!(
@@ -5869,6 +6216,35 @@ pub(crate) fn annotation(
             run.memo.notes.lenient(repair);
         } else {
             run.memo.notes.strict(repair);
+        }
+    }
+    // Brief S1-179, D1 (d), (e) (measure `s1179_p1`): the `/Border` of a `Link` with an appearance
+    // stream that gs reads with a message. (d) `k_b_short`: the appearance, the note marked as the
+    // `Noted` branch of `own_view` marks a `pdf.gs_repair` one, never stopping; (e): nothing drawn,
+    // noted as the `OwnView::Stop` arm.
+    if let Appearance::Stream(_) = annotation.appearance() {
+        match annotation.link_ap_border() {
+            Some(ifpdf_model::LinkApBorder::Short) => {
+                let text = ifpdf_model::LinkApBorder::Short.text();
+                note(run, "pdf.gs_repair", text);
+                run.memo.notes.drawn(text);
+                run.memo.notes.lenient(text);
+            }
+            Some(ifpdf_model::LinkApBorder::Stop) => {
+                let text = ifpdf_model::LinkApBorder::Stop.text();
+                if run.stops_here() {
+                    let text = format!("{text}{}", ifpdf_model::GS_STOP);
+                    note(run, "pdf.gs_repair", &text);
+                    run.memo.feature(Feature::GsRepair);
+                    run.memo.notes.refused(&text);
+                    run.memo.notes.strict(&text);
+                } else {
+                    note(run, "pdf.gs_repair", text);
+                    run.memo.notes.drawn(text);
+                }
+                return Ok(());
+            }
+            None => {}
         }
     }
     let appearance = match annotation.appearance() {
@@ -6031,14 +6407,23 @@ pub(crate) fn annotation(
     let (bbox, bbox_gs, matrix, matrix_gs, view_beyond, has_bbox) = match run
         .form_info(&appearance)?
     {
-        Ok(info) => (
-            info.bbox,
-            info.bbox_gs,
-            info.matrix,
-            info.matrix_gs,
-            info.beyond,
-            true,
-        ),
+        Ok(info) => {
+            // S1-180 D2 (measure `s1180_p2`, `apk_mat`, `apk_bbox`).
+            let gs = "gs does not draw the annotation";
+            if let Some(text) = chain_note(info.chain, "an annotation appearance's", gs)
+                && run.chains_said.insert(text.clone())
+            {
+                note(run, crate::BY_STANDARD, &text);
+            }
+            (
+                info.bbox,
+                info.bbox_gs,
+                info.matrix,
+                info.matrix_gs,
+                info.beyond,
+                true,
+            )
+        }
         Err(refusal) => {
             let missing = run.key(&appearance, b"BBox")?.is_none();
             let matrix = if missing {
@@ -6485,18 +6870,19 @@ fn own_view(run: &mut Run<'_, '_>, annotation: &Annotation) -> Result<OwnView, E
         b"Text" | b"FreeText" | b"Popup" => Ok(OwnView::Synth),
         // N2: no `/Name`, no stamp to draw.
         b"Stamp" => Ok(empty(value.key(b"Name").is_none())),
-        // D4 of S1-145 (measure `s1145_polyline`): a `PolyLine` or `Polygon` without `/Path`
-        // and `/IC` by the shape of `/Vertices`; any other shape as below.
-        subtype @ (b"PolyLine" | b"Polygon")
-            if value.key(b"Path").is_none() && value.key(b"IC").is_none() =>
-        {
+        // D4 of S1-145 (measure `s1145_polyline`), D2 of S1-179 (measure `s1179_p1`, `v_`
+        // cases, with or without `/IC`): a `PolyLine` or `Polygon` without `/Path` by the shape
+        // of `/Vertices`; any other shape as below.
+        subtype @ (b"PolyLine" | b"Polygon") if value.key(b"Path").is_none() => {
             match (subtype, vertices(run, value)?) {
                 (b"PolyLine", Vertices::Absent | Vertices::Unusable) => {
                     Ok(OwnView::Stop(crate::ANNOT_NO_VERTICES))
                 }
-                (b"PolyLine", Vertices::Short) | (b"Polygon", Vertices::Absent) => {
-                    Ok(OwnView::Empty)
+                (b"Polygon", Vertices::Unusable) => {
+                    Ok(OwnView::Stop(crate::ANNOT_NO_POLYGON_VERTICES))
                 }
+                (b"PolyLine", Vertices::Short)
+                | (b"Polygon", Vertices::Absent | Vertices::Short) => Ok(OwnView::Empty),
                 _ => plain_view(run, annotation),
             }
         }
@@ -6504,11 +6890,13 @@ fn own_view(run: &mut Run<'_, '_>, annotation: &Annotation) -> Result<OwnView, E
     }
 }
 
-/// The shape of `/Vertices` of a `PolyLine` or `Polygon` (brief S1-145, D4).
+/// The shape of `/Vertices` of a `PolyLine` or `Polygon` (briefs S1-145, D4; S1-179, D2).
 enum Vertices {
     /// No key.
     Absent,
-    /// Null, a number, or an array of numbers of an odd length.
+    /// Null, a number, a name, a string or a dictionary, an array of numbers of an odd length, or
+    /// an array whose first item that is not a number is a name or a string (a string item read
+    /// as a name, `research/29` §1.6.18).
     Unusable,
     /// An array of 0 or 2 numbers.
     Short,
@@ -6525,30 +6913,33 @@ fn vertices(run: &mut Run<'_, '_>, value: &Value) -> Result<Vertices, Error> {
         return Ok(Vertices::Unusable);
     };
     let count = match found.object() {
-        Some(Object::Null) => return Ok(Vertices::Unusable),
+        Some(Object::Null | Object::Name(_) | Object::Str(_) | Object::Dict(_)) => {
+            return Ok(Vertices::Unusable);
+        }
         Some(object) if number(object).is_some() => return Ok(Vertices::Unusable),
         Some(Object::Array(items)) => items.len(),
         _ => return Ok(Vertices::Other),
     };
-    if count % 2 == 0 && count > 2 {
-        return Ok(Vertices::Other);
-    }
+    // S1-179 D2: the items in order, for every count; the first that is not a number decides.
     for index in 0..count {
         let item = match found.item(index) {
             Some(item) => resolve(&mut run.memo, item)?,
             None => None,
         };
-        if item
-            .and_then(|item| item.object().and_then(number))
-            .is_none()
-        {
-            return Ok(Vertices::Other);
+        match item.as_ref().and_then(Value::object) {
+            Some(object) if number(object).is_some() => {}
+            Some(Object::Name(_) | Object::Str(_))
+                if item.as_ref().is_some_and(|item| item.stream().is_none()) =>
+            {
+                return Ok(Vertices::Unusable);
+            }
+            _ => return Ok(Vertices::Other),
         }
     }
-    Ok(if count % 2 == 0 {
-        Vertices::Short
-    } else {
-        Vertices::Unusable
+    Ok(match count {
+        0 | 2 => Vertices::Short,
+        _ if count % 2 == 1 => Vertices::Unusable,
+        _ => Vertices::Other,
     })
 }
 
@@ -6969,14 +7360,9 @@ pub(crate) fn inline_image(
     step: usize,
 ) -> Result<(), Error> {
     let limits = run.it.options.limits;
-    run.memo.spent.operators += 1;
-    if run.memo.spent.operators > limits.operators {
-        let place = content.pos(bi).stream.id();
-        return Err(crate::memo::limit(
-            "page operator limit exceeded",
-            Some(place),
-        ));
-    }
+    run.count_operator("page operator limit exceeded", |_| {
+        Some(content.pos(bi).stream.id())
+    })?;
     let bytes: &[u8] = &content.bytes;
     let Some(frame) = run.frame_mut() else {
         return Ok(());

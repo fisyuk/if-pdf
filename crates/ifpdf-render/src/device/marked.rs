@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use ifpdf_content::{Font, Glyph};
 use ifpdf_font::{GlyphBitmap, GlyphImage, Seg};
+use ifpdf_raster::Work;
 
 /// The fonts of the marked-box query: its own font memory, made at the first query (a page
 /// without the text of own appearances never makes it).
@@ -30,34 +31,112 @@ impl<'d> Marks<'d> {
         }
     }
 
-    /// The union of the boxes the glyphs mark, `[x0, y0, x1, y1]` in pixels of the measuring
-    /// space; `None`: no library, a font refusal, a glyph without a position, or nothing marked.
-    pub(crate) fn marked(&mut self, font: &Arc<Font>, glyphs: &[Glyph]) -> Option<[f64; 4]> {
+    /// The answer of one glyph of the gauge, its outline filled under `limits` (the remainder of
+    /// the page's work and memory); the work of that fill goes back for the page's count.
+    fn glyph(
+        &mut self,
+        font: &Arc<Font>,
+        glyph: &Glyph,
+        limits: &ifpdf_raster::Limits,
+    ) -> Result<(Mark, Work), ifpdf_raster::Error> {
         if self.fonts.is_none() {
-            let library = self.library?;
-            self.fonts = Some(ifpdf_font::Fonts::new(self.doc, library, &self.limits).ok()?);
-        }
-        let fonts = self.fonts.as_mut()?;
-        let res = ifpdf_font::Resolution([ifpdf_content::MARK_DPI; 2]);
-        let mut union: Option<[f64; 4]> = None;
-        for glyph in glyphs {
-            let gs = glyph.gs?;
-            let image = fonts.glyph(font, glyph.code, gs.matrix, res).ok()?;
-            let [ox, oy] = gs.origin.map(|c| c.saturating_add(128) >> 8);
-            let found = match &image {
-                GlyphImage::Empty => None,
-                GlyphImage::Bitmap(b) => bitmap_box(b, ox, oy),
-                GlyphImage::Outline(segments) => outline_box(segments, ox, oy),
+            let Some(library) = self.library else {
+                return Ok((Mark::Unknown, Work::default()));
             };
-            if let Some([x0, y0, x1, y1]) = found {
-                union = Some(match union {
-                    None => [x0, y0, x1, y1],
-                    Some(u) => [u[0].min(x0), u[1].min(y0), u[2].max(x1), u[3].max(y1)],
-                });
+            match ifpdf_font::Fonts::new(self.doc, library, &self.limits) {
+                Ok(fonts) => self.fonts = Some(fonts),
+                Err(_) => return Ok((Mark::Unknown, Work::default())),
             }
         }
-        union
+        let (Some(fonts), Some(gs)) = (self.fonts.as_mut(), glyph.gs) else {
+            return Ok((Mark::Unknown, Work::default()));
+        };
+        let res = ifpdf_font::Resolution([ifpdf_content::MARK_DPI; 2]);
+        let Ok(image) = fonts.glyph(font, glyph.code, gs.matrix, res) else {
+            return Ok((Mark::Unknown, Work::default()));
+        };
+        let [ox, oy] = gs.origin.map(|c| c.saturating_add(128) >> 8);
+        Ok(match &image {
+            GlyphImage::Empty => (Mark::Empty, Work::default()),
+            GlyphImage::Bitmap(b) => (
+                bitmap_box(b, ox, oy).map_or(Mark::Empty, Mark::Box),
+                Work::default(),
+            ),
+            GlyphImage::Outline(segments) => {
+                let flatness = super::text::char_flatness(gs.matrix, 1.0);
+                outline_pixels(segments, ox, oy, flatness, limits)?
+            }
+        })
     }
+}
+
+/// The answer of one glyph to the gauge.
+enum Mark {
+    /// The box the glyph marks, `[x0, y0, x1, y1]` in pixels of the measuring space.
+    Box([f64; 4]),
+    /// The glyph marks nothing.
+    Empty,
+    /// No library, a font refusal, or a glyph without a position.
+    Unknown,
+    /// An outline whose frame exceeds [`FRAME_MAX`]: not measured.
+    Refused,
+}
+
+/// The largest side of the frame an outline glyph is filled in, in pixels of
+/// [`ifpdf_content::MARK_DPI`]: two ems at the largest size the run draws
+/// ([`ifpdf_model::OWN_TEXT_MAP_FONT_SIZES`], 97 pt; brief S1-179 P1, coordinator decision P1 (2)).
+/// The "Hy" of every map face measured lies within one em at that size (h 86.65 of Helvetica at
+/// 97, measure `s1179_p1`); a larger outline comes only from a broken font matrix, size or `Tz`.
+const FRAME_MAX: f64 =
+    2.0 * ifpdf_model::OWN_TEXT_MAP_FONT_SIZES[1] * ifpdf_content::MARK_DPI / 72.0;
+
+/// The box of an outline whose frame exceeds [`FRAME_MAX`] (coordinator decision P1 (2)): an
+/// unbounded box, which the run reads as a refused gauge (*not drawn here*).
+pub(crate) const REFUSED: [f64; 4] = [
+    f64::NEG_INFINITY,
+    f64::NEG_INFINITY,
+    f64::INFINITY,
+    f64::INFINITY,
+];
+
+/// The device's answer to [`ifpdf_content::Sink::marked`]: the union of the boxes the glyphs mark,
+/// `[x0, y0, x1, y1]` in pixels of the measuring space. Each outline is filled under the page's
+/// raster limits and its work added to the page's count, as the device's own glyph fill does; a
+/// limit is a page error (the run stops at the next event) and `None`. `None` also: no library, a
+/// font refusal, a glyph without a position, or nothing marked; [`REFUSED`]: an outline too large
+/// to measure.
+pub(super) fn marked(
+    device: &mut super::Device<'_>,
+    font: &Arc<Font>,
+    glyphs: &[Glyph],
+) -> Option<[f64; 4]> {
+    let mut union: Option<[f64; 4]> = None;
+    for glyph in glyphs {
+        let limits = device.raster_limits();
+        let (mark, work) = match device.marks.glyph(font, glyph, &limits) {
+            Ok(found) => found,
+            Err(error) => {
+                let error = device.raster_error(error);
+                device.error.get_or_insert(error);
+                return None;
+            }
+        };
+        if let Err(error) = device.account(&work) {
+            device.error.get_or_insert(error);
+            return None;
+        }
+        let [x0, y0, x1, y1] = match mark {
+            Mark::Box(found) => found,
+            Mark::Empty => continue,
+            Mark::Unknown => return None,
+            Mark::Refused => return Some(REFUSED),
+        };
+        union = Some(match union {
+            None => [x0, y0, x1, y1],
+            Some(u) => [u[0].min(x0), u[1].min(y0), u[2].max(x1), u[3].max(y1)],
+        });
+    }
+    union
 }
 
 /// The box of the set pixels of a bitmap at the integer origin (ox, oy), as the device places it
@@ -89,6 +168,65 @@ fn bitmap_box(b: &GlyphBitmap, ox: i64, oy: i64) -> Option<[f64; 4]> {
         (left + i64::from(c1)) as f64,
         (top + i64::from(r1)) as f64,
     ])
+}
+
+/// The box an outline glyph marks (brief S1-179 P1, step 4, rule 1): the box of the pixels the
+/// device's own outline fill marks (`device/text.rs`: the device path, the nonzero rule, pixel
+/// centres, the glyph flatness at the initial flatness 1.0 of the graphics state, ISO 32000-2
+/// Table 52), its top edge at the centre of its top pixel row. The fill runs under `limits` in a
+/// frame of the outline's box; a frame wider or taller than [`FRAME_MAX`] is not filled.
+fn outline_pixels(
+    segments: &[Seg],
+    ox: i64,
+    oy: i64,
+    flatness: f64,
+    limits: &ifpdf_raster::Limits,
+) -> Result<(Mark, Work), ifpdf_raster::Error> {
+    let Some([x0, y0, x1, y1]) = outline_box(segments, ox, oy) else {
+        return Ok((Mark::Empty, Work::default()));
+    };
+    let frame = ifpdf_raster::Frame {
+        x0: x0.floor() - 2.0,
+        y0: y0.floor() - 2.0,
+        x1: x1.ceil() + 2.0,
+        y1: y1.ceil() + 2.0,
+    };
+    let fits = |side: f64| side.is_finite() && side <= FRAME_MAX;
+    if !fits(frame.x1 - frame.x0) || !fits(frame.y1 - frame.y0) {
+        return Ok((Mark::Refused, Work::default()));
+    }
+    let to_pixel = |v: f64| v.clamp(f64::from(i32::MIN), f64::from(i32::MAX)) as i32;
+    let clip = ifpdf_raster::Area::Rect(ifpdf_raster::PixelRect {
+        x0: to_pixel(frame.x0),
+        y0: to_pixel(frame.y0),
+        x1: to_pixel(frame.x1),
+        y1: to_pixel(frame.y1),
+    });
+    let mut path = ifpdf_raster::Path::new([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+    super::text::device_path(
+        segments,
+        [ox.saturating_mul(256), oy.saturating_mul(256)],
+        &mut path,
+    );
+    let fill = ifpdf_raster::Fill {
+        rule: ifpdf_raster::Rule::NonZero,
+        coverage: ifpdf_raster::Coverage::Center,
+        variant: ifpdf_raster::Variant::Opaque,
+        flatness,
+        clip: &clip,
+        frame: &frame,
+        limits,
+    };
+    let (runs, work) = ifpdf_raster::fill(&path, &fill)?;
+    let mark = runs.bounds().map_or(Mark::Empty, |marked| {
+        Mark::Box([
+            f64::from(marked.x0),
+            f64::from(marked.y0) + 0.5,
+            f64::from(marked.x1),
+            f64::from(marked.y1),
+        ])
+    });
+    Ok((mark, work))
 }
 
 /// The box of an outline (24.8, relative to the integer origin (ox, oy)): its end points and the

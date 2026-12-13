@@ -71,6 +71,30 @@ pub fn run(
     }
 }
 
+/// [`run`] for the binary (brief S1-174, D5): on Unix a raster run (the devices of
+/// `ifpdf_separate` and `ifpdf_preview`) is cancelled by SIGINT or SIGTERM. It then removes its
+/// files, prints nothing of the error, flushes `out` and `err` and ends the process by the same
+/// signal, as Ghostscript 10.08 ends (measure `s174_gs_sig`). Other commands and devices keep
+/// the default signal action. [`run`] installs nothing, for in-process callers.
+pub fn run_with_signals(
+    args: &[OsString],
+    env: &GsEnv,
+    stdin: &mut dyn Read,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> i32 {
+    let (code, received) = match args.first() {
+        Some(first) if first != "info" => gs::run_signals(args, env, stdin, out, err, true),
+        _ => (run(args, env, stdin, out, err), None),
+    };
+    if let Some(signal) = received {
+        let _ = out.flush();
+        let _ = err.flush();
+        ifpdf_host::end_by_signal(signal);
+    }
+    code
+}
+
 /// Arguments are UTF-8; otherwise the `cli.encoding` error.
 pub(crate) fn strings(args: &[OsString]) -> Result<Vec<String>, CliError> {
     args.iter()

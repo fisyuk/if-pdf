@@ -8,8 +8,8 @@ use std::sync::Arc;
 
 use common::*;
 use ifpdf_content::{
-    ANNOT_NO_VERTICES, Feature, Flow, Font, Force, Interpreter, Operator, Options, Outcome, Paint,
-    PaintKind, Sink, StreamRef,
+    ANNOT_NO_POLYGON_VERTICES, ANNOT_NO_VERTICES, Feature, Flow, Font, Force, Interpreter,
+    Operator, Options, Outcome, Paint, PaintKind, Sink, StreamRef,
 };
 use ifpdf_model::{
     ANNOT_LINK_BORDER_SHORT, ANNOT_LINK_NO_STYLE, Bytes, Document, GS_STOP, Limits, ObjId, Repair,
@@ -37,10 +37,12 @@ fn annot(body: &str) -> Vec<u8> {
 /// refusing. T3 of S1-145 (D4; measures `s1145_polyline`, `s1145_polyoc`): a `PolyLine` without
 /// `/AP`, `/Path` and `/IC` whose `/Vertices` is absent, null, a number or of an odd count is
 /// empty with the `ANNOT_NO_VERTICES` note (drawn, no refusal without the switch); with `[]` or
-/// one point, and a `Polygon` without `/Vertices`, empty and silent; with `/Path` or `/IC`
-/// synthesized as before; hidden by its `/OC` (§8.11.3.3) not drawn and no note, under the
-/// switch too. Catches a shape in the wrong row, `/Path` or `/IC` ignored, and the stop noted for
-/// a hidden annotation.
+/// one point, and a `Polygon` without `/Vertices`, empty and silent; with `/Path` synthesized as
+/// before; hidden by its `/OC` (§8.11.3.3) not drawn and no note, under the switch too. T5 of
+/// S1-179 (D2; measure `s1179_p1`): with `/IC` as without it; a name item stops a `PolyLine`; a
+/// `Polygon` stops with its own note on null, an odd count and a name item, and is empty with
+/// `[]`. Catches a shape in the wrong row, `/Path` ignored, `/IC` still excluding, the item scan
+/// skipped, the `Polygon` text wrong, and the stop noted for a hidden annotation.
 #[test]
 fn own_view_is_empty_where_gs_draws_nothing() {
     let mut cases: Vec<(String, String, bool)> = Vec::new();
@@ -183,10 +185,42 @@ fn own_view_is_empty_where_gs_draws_nothing() {
             "/Subtype /PolyLine /Path [[50 50] [150 60] [100 150]] /Border [0 0 0]",
             false,
         ),
+        // T5 of S1-179 (D2; measure `s1179_p1`, `v_` cases): `/IC` no longer excludes; a name
+        // or a string, as a value or an item, stops; a `Polygon` stops by its own note.
         (
             "pl_ic",
             "/Subtype /PolyLine /IC [0 1 0] /Border [0 0 0]",
-            false,
+            true,
+        ),
+        (
+            "v_pl_vname",
+            "/Subtype /PolyLine /Vertices /V /C [1 0 0]",
+            true,
+        ),
+        (
+            "v_pl_vitem",
+            "/Subtype /PolyLine /Vertices [50 50 /a 60] /C [1 0 0]",
+            true,
+        ),
+        (
+            "v_pg_vnull",
+            "/Subtype /Polygon /Vertices null /C [1 0 0]",
+            true,
+        ),
+        (
+            "v_pg_vodd",
+            "/Subtype /Polygon /Vertices [50 50 150 60 100] /C [1 0 0]",
+            true,
+        ),
+        (
+            "v_pg_vitem",
+            "/Subtype /Polygon /Vertices [50 50 /a 60 100 150] /C [1 0 0]",
+            true,
+        ),
+        (
+            "v_pg_vempty",
+            "/Subtype /Polygon /Vertices [] /C [1 0 0]",
+            true,
         ),
         ("an_ink_nogeo_plain", "/Subtype /Ink", true),
         ("an_highlight_nogeo", "/Subtype /Highlight", true),
@@ -207,25 +241,37 @@ fn own_view_is_empty_where_gs_draws_nothing() {
             case(format!("an_{low}_{tag}"), format!("{base}{tail}"), empty);
         }
     }
-    // 2 of N1, 3 of N2, 35 by the tails, 17 named, 20 of N6.
-    assert_eq!(cases.len(), 77);
-    // Empty means no repair, but these: the one drawn note of D4 of S1-145.
-    let noted = ["an_polyline_nogeo_b0", "pl_vnull", "pl_vnum", "pl_vodd"];
+    // 2 of N1, 3 of N2, 35 by the tails, 23 named, 20 of N6.
+    assert_eq!(cases.len(), 83);
+    // Empty means no repair, but these: the one drawn note of D4 of S1-145 and D2 of S1-179.
+    let noted = [
+        ("an_polyline_nogeo_b0", ANNOT_NO_VERTICES),
+        ("pl_vnull", ANNOT_NO_VERTICES),
+        ("pl_vnum", ANNOT_NO_VERTICES),
+        ("pl_vodd", ANNOT_NO_VERTICES),
+        ("pl_ic", ANNOT_NO_VERTICES),
+        ("v_pl_vname", ANNOT_NO_VERTICES),
+        ("v_pl_vitem", ANNOT_NO_VERTICES),
+        ("v_pg_vnull", ANNOT_NO_POLYGON_VERTICES),
+        ("v_pg_vodd", ANNOT_NO_POLYGON_VERTICES),
+        ("v_pg_vitem", ANNOT_NO_POLYGON_VERTICES),
+    ];
     let mut wrong = Vec::new();
     for (name, body, empty) in &cases {
         let (outcome, _) = run(&annot(body));
         let synth = outcome.features.contains(&Feature::AnnotationSynth);
-        let repairs = if noted.contains(&name.as_str()) {
-            outcome.repairs.len() == 1
-                && outcome.repairs.iter().all(|note| {
-                    note.code == "pdf.gs_repair"
-                        && note.text == ANNOT_NO_VERTICES
-                        && note.object == Some(ObjId::new(5, 0))
-                })
-                && outcome.drawn == [ANNOT_NO_VERTICES]
-                && !outcome.features.contains(&Feature::GsRepair)
-        } else {
-            outcome.repairs.is_empty()
+        let repairs = match noted.iter().find(|(noted, _)| noted == name) {
+            Some((_, text)) => {
+                outcome.repairs.len() == 1
+                    && outcome.repairs.iter().all(|note| {
+                        note.code == "pdf.gs_repair"
+                            && note.text == *text
+                            && note.object == Some(ObjId::new(5, 0))
+                    })
+                    && outcome.drawn == [*text]
+                    && !outcome.features.contains(&Feature::GsRepair)
+            }
+            None => outcome.repairs.is_empty(),
         };
         if synth == *empty || (*empty && !repairs) {
             wrong.push(name.as_str());
@@ -1255,13 +1301,34 @@ fn own_text_run(
     more: &[(u32, Vec<u8>)],
     force: Force,
 ) -> (Outcome, Vec<Vec<u8>>) {
+    own_text_run_in(
+        "40 40 160 160",
+        body,
+        content,
+        resources,
+        catalog,
+        more,
+        force,
+    )
+}
+
+/// [`own_text_run`] with the `/Rect` `rect`.
+fn own_text_run_in(
+    rect: &str,
+    body: &str,
+    content: &[u8],
+    resources: &str,
+    catalog: &str,
+    more: &[(u32, Vec<u8>)],
+    force: Force,
+) -> (Outcome, Vec<Vec<u8>>) {
     let pdf = Page::new(content, resources.as_bytes())
         .size(200)
         .page_extra(b" /Annots [5 0 R]")
         .catalog_extra(catalog.as_bytes())
         .obj(
             5,
-            format!("<< /Type /Annot {body} /Rect [40 40 160 160] /F 4 >>").as_bytes(),
+            format!("<< /Type /Annot {body} /Rect [{rect}] /F 4 >>").as_bytes(),
         )
         .objs(more)
         .bytes();
@@ -1418,6 +1485,128 @@ fn own_text_font_by_the_standard_first() {
             outcome.features.contains(&Feature::AnnotationSynth),
             synth,
             "{case}: {:?}",
+            outcome.features
+        );
+    }
+}
+
+/// T7 of brief S1-179 P1 (D3, coordinator decision P1 (1)): above 45 pt the run draws own
+/// appearance text only in a non-embedded font whose name the engine's font map holds (the outline
+/// gauges are measured on map faces only, measures `s1179_p1`, `s1179_p1c`). A `0 Tf` widget of
+/// height 80 (size 60, a limit the `/Rect` gate does not lower, `w_tf60_low`) is drawn in the
+/// non-embedded `/Helvetica-Bold` of its `/DR`, and not drawn here in a non-embedded font of a
+/// name outside the map, or in `/Helvetica-Bold` embedded (the program
+/// `ifpdf-font/tests/fixtures/pdfetest-sans.ttf`). Catches the font class missing or inverted.
+#[test]
+fn own_text_above_45_pt_only_in_a_map_font() {
+    let program = stream(
+        b"",
+        include_bytes!("../../ifpdf-font/tests/fixtures/pdfetest-sans.ttf"),
+    );
+    let descriptor = "<< /Type /FontDescriptor /FontName /Helvetica-Bold /Flags 32 /FontBBox \
+                      [-200 -300 1200 1000] /ItalicAngle 0 /Ascent 900 /Descent -200 /CapHeight \
+                      700 /StemV 80 /FontFile2 8 0 R >>";
+    for (case, font, more, synth) in [
+        (
+            "Helvetica-Bold",
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>",
+            vec![],
+            false,
+        ),
+        (
+            "a name outside the map",
+            "<< /Type /Font /Subtype /Type1 /BaseFont /NoSuchSans /Encoding /WinAnsiEncoding >>",
+            vec![],
+            true,
+        ),
+        (
+            "Helvetica-Bold embedded",
+            "<< /Type /Font /Subtype /TrueType /BaseFont /Helvetica-Bold /Encoding \
+             /WinAnsiEncoding /FontDescriptor 7 0 R >>",
+            vec![(7, descriptor.as_bytes().to_vec()), (8, program.clone())],
+            true,
+        ),
+    ] {
+        let more: Vec<(u32, Vec<u8>)> = [(6, font.as_bytes().to_vec())]
+            .into_iter()
+            .chain(more)
+            .collect();
+        let (outcome, _) = own_text_run_in(
+            "40 40 160 120",
+            "/Subtype /Widget /FT /Tx /T (f) /V (Hy) /DA (/HB 0 Tf 0 g) /DR << /Font << /HB 6 0 R \
+             >> >>",
+            b"0.2 0 0 0 k 0 0 200 200 re f ",
+            "<< >>",
+            "",
+            &more,
+            Force::default(),
+        );
+        assert_eq!(
+            outcome.features.contains(&Feature::AnnotationSynth),
+            synth,
+            "{case}: {:?}",
+            outcome.features
+        );
+    }
+}
+
+/// A sink whose glyph gauge answers the unbounded box the device answers for an outline frame it
+/// does not fill (coordinator decision P1 (2), `ifpdf-render` `device/marked.rs` `REFUSED`).
+#[derive(Default)]
+struct Unbounded;
+
+impl Sink for Unbounded {
+    fn paint(&mut self, _: &Paint<'_>) -> Flow {
+        Flow::Continue
+    }
+
+    fn marked(&mut self, _: &Arc<Font>, _: &[ifpdf_content::Glyph]) -> Option<[f64; 4]> {
+        Some([
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+            f64::INFINITY,
+            f64::INFINITY,
+        ])
+    }
+}
+
+/// Diff review P1, DR3 (coordinator decision P1 (2)): a 12 pt widget in a map font is drawn when
+/// the gauge measures nothing, and not drawn here when the gauge answers the unbounded box of a
+/// refused frame, the same page. Catches the run's check of an unbounded gauge dropped.
+#[test]
+fn own_text_refused_by_an_unbounded_gauge() {
+    let pdf = Page::new(b"0.2 0 0 0 k 0 0 200 200 re f ", b"<< >>")
+        .size(200)
+        .page_extra(b" /Annots [5 0 R]")
+        .obj(
+            5,
+            b"<< /Type /Annot /Subtype /Widget /FT /Tx /T (f) /V (Hy) /DA (/HB 12 Tf 0 g) /DR \
+              << /Font << /HB 6 0 R >> >> /Rect [40 40 160 120] /F 4 >>",
+        )
+        .obj(
+            6,
+            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>",
+        )
+        .bytes();
+    let doc = Document::open_gs_reading(Bytes::from(pdf), &Limits::default(), Repair::off())
+        .expect("the file opens");
+    for unbounded in [false, true] {
+        let mut interpreter = Interpreter::new(&doc, Options::default())
+            .expect("interpreter")
+            .value;
+        interpreter.set_gs_reading(true);
+        interpreter.set_viewer_appearances(true);
+        let page = doc.page(1).expect("page 1").expect("page");
+        let outcome = if unbounded {
+            interpreter.run(&page, &mut Unbounded)
+        } else {
+            interpreter.run(&page, &mut Shown::default())
+        }
+        .expect("a run");
+        assert_eq!(
+            outcome.features.contains(&Feature::AnnotationSynth),
+            unbounded,
+            "unbounded {unbounded}: {:?}",
             outcome.features
         );
     }

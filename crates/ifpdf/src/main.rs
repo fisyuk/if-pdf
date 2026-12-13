@@ -4,7 +4,7 @@
 //! system one (not applied yet, S1-94).
 #![deny(unsafe_code)]
 
-use ifpdf::{GsEnv, run};
+use ifpdf::{GsEnv, run_with_signals};
 
 fn main() {
     // The binary file name (`argv[0]`) does not affect behaviour (brief P4).
@@ -17,7 +17,8 @@ fn main() {
     let stdout = std::io::stdout();
     let stderr = std::io::stderr();
     let stdin = std::io::stdin();
-    let code = run(
+    // SIGINT and SIGTERM cancel a raster run (brief S1-174, D5).
+    let code = run_with_signals(
         &args,
         &env,
         &mut stdin.lock(),

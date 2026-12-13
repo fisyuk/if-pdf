@@ -21,6 +21,8 @@ use crate::targets::{BufferConvert, GroupSpace, SpaceKind, Target};
 use crate::{Error, Intent, Limits, Reading};
 
 mod shade;
+#[cfg(test)]
+mod tests;
 mod transfer;
 pub use shade::{Linearity, ShadeSpace};
 
@@ -296,7 +298,7 @@ enum Way {
         source: Source,
         model: Model,
         /// Index: `intent_index * 3 + bpc_index` of the link mode.
-        links: [Option<Arc<Transform>>; 12],
+        links: [Option<Arc<Held>>; 12],
     },
 }
 
@@ -482,10 +484,94 @@ enum Cached {
     Function(Result<Arc<Function>, Broken>),
     Profile(Result<Arc<Loaded>, &'static str>),
     /// The file link by the profile bytes: weak — shared by the leaves with the same bytes while at
-    /// least one holds it.
-    Link(Weak<Transform>),
+    /// least one holds it. The record points at the render-local wrapper (S1-178, I2), never at a
+    /// link of a [`LinkTable`]: the table does not keep it alive.
+    Link(Weak<Held>),
     /// The group target link with the file profile (brief S1-20, R9): holds the cache record.
     Strong(Arc<Transform>),
+}
+
+/// A file link as a leaf and the weak cache record hold it (S1-178, I2): a render-local `Arc`
+/// around a link that a [`LinkTable`] may share with other converters. So a weak record lives
+/// exactly as long as the leaves of this converter that hold it, with or without a table.
+struct Held(Arc<Transform>);
+
+impl std::fmt::Debug for Held {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl std::ops::Deref for Held {
+    type Target = Transform;
+    fn deref(&self) -> &Transform {
+        &self.0
+    }
+}
+
+/// A link that a [`LinkTable`] shares between converters (S1-178): an ICC link a converter built.
+/// Opaque: only a converter reads it.
+#[derive(Clone)]
+pub struct SharedLink(Arc<Transform>);
+
+impl std::fmt::Debug for SharedLink {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("SharedLink").finish()
+    }
+}
+
+/// The key of a link in a [`LinkTable`] (S1-178, I3): the index of the converter's active output
+/// set (the object kinds that [`Options::overrides`] gives another output profile, black point
+/// compensation or black mode) and the converter's own link key (the profile bytes, the link code
+/// of intent, black mode and black point mode, the model code). The configuration (the
+/// [`Options`] the converter is built with) is not in it: a table serves one configuration.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct LinkKey {
+    set: usize,
+    key: Key,
+}
+
+/// Where a converter takes and puts the links it builds (S1-178): one store per converter
+/// configuration. The converter asks it only where it would build a link, after its own cache
+/// missed and after the `links` count and the profile loads; a link it gets replaces the build
+/// alone. A refused or failed build puts nothing.
+pub trait LinkStore: Send + Sync {
+    /// The link of `key`, if the store holds it (a hit).
+    fn get(&self, key: &LinkKey) -> Option<SharedLink>;
+    /// A link just built, with the bytes of its transform ([`ifpdf_icc::Transform::memory`]).
+    fn put(&self, key: LinkKey, link: SharedLink, bytes: u64);
+}
+
+/// A shareable link table (S1-178): a handle to a [`LinkStore`] that [`Converter::with_table`]
+/// takes. A clone shares the store.
+#[derive(Clone)]
+pub struct LinkTable(Arc<dyn LinkStore>);
+
+impl LinkTable {
+    pub fn new(store: Arc<dyn LinkStore>) -> LinkTable {
+        LinkTable(store)
+    }
+
+    /// The shared link of `key`, else `build`'s, put into the store after a successful build.
+    fn link(
+        &self,
+        key: LinkKey,
+        build: impl FnOnce() -> Result<Transform, ifpdf_icc::Error>,
+    ) -> Result<Arc<Transform>, ifpdf_icc::Error> {
+        if let Some(SharedLink(link)) = self.0.get(&key) {
+            return Ok(link);
+        }
+        let link = Arc::new(build()?);
+        let bytes = link.memory() as u64;
+        self.0.put(key, SharedLink(link.clone()), bytes);
+        Ok(link)
+    }
+}
+
+impl std::fmt::Debug for LinkTable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("LinkTable").finish()
+    }
 }
 
 /// How the components go into the leaf.
@@ -602,6 +688,8 @@ pub struct Converter<'d> {
     /// The set of an object's colour painted with no kind: 0, or the set with the proof
     /// profile ([`Overrides::proof`]).
     object_set: usize,
+    /// The shared link table (S1-178): asked at a link build only.
+    table: Option<LinkTable>,
 }
 
 /// The state of the converter that the output profile, black point compensation and black mode of
@@ -936,6 +1024,20 @@ impl<'d> Converter<'d> {
         planes: &Planes,
         options: &Options,
     ) -> Result<Converter<'d>, Error> {
+        Converter::with_table(doc, planes, options, None)
+    }
+
+    /// [`Converter::new`] whose link builds go through `table` (S1-178): where the converter would
+    /// build a file link or a group target link, after its own cache missed, the `links` count and
+    /// the profile loads, a link of the table replaces the build; a link it builds goes into the
+    /// table. Every count, limit check and record of its own cache stays as without a table. The
+    /// table serves one configuration: a caller gives it only to converters of equal `options`.
+    pub fn with_table(
+        doc: &'d Document,
+        planes: &Planes,
+        options: &Options,
+        table: Option<LinkTable>,
+    ) -> Result<Converter<'d>, Error> {
         let device = options.profiles.output_model().map_err(Error::Profile)?;
         let target = if device == crate::link::Model::Cmyk {
             Target::Planes
@@ -988,6 +1090,7 @@ impl<'d> Converter<'d> {
             active: 0,
             kind_set: [0; 3],
             object_set: 0,
+            table,
         };
         if let Some(overrides) = &options.overrides {
             converter.set_overrides(overrides)?;
@@ -1709,18 +1812,32 @@ impl<'d> Converter<'d> {
                 };
                 self.count_link()?;
                 let limits = self.icc_limits();
-                match crate::keep::transform(
-                    &src_profile,
-                    src_model,
-                    &dst_profile,
-                    dst_model,
-                    &icc_options(intent, self.link_mode(intent) != ifpdf_icc::BpcMode::None),
-                    self.link_mode(intent),
-                    keep,
-                    &limits,
-                ) {
+                let mode = self.link_mode(intent);
+                let build = || {
+                    crate::keep::transform(
+                        &src_profile,
+                        src_model,
+                        &dst_profile,
+                        dst_model,
+                        &icc_options(intent, mode != ifpdf_icc::BpcMode::None),
+                        mode,
+                        keep,
+                        &limits,
+                    )
+                };
+                // The shared table replaces the build alone (S1-178, I2).
+                let built = match &self.table {
+                    Some(table) => table.link(
+                        LinkKey {
+                            set: self.active,
+                            key: key.clone(),
+                        },
+                        build,
+                    ),
+                    None => build().map(Arc::new),
+                };
+                match built {
                     Ok(link) => {
-                        let link = Arc::new(link);
                         let memory = link.memory() + std::mem::size_of::<Transform>() + 64;
                         self.cache.put(key, Cached::Strong(link.clone()), memory)?;
                         Ok(Ok(link))
@@ -3450,10 +3567,10 @@ impl<'d> Converter<'d> {
             Some(link) => link,
             None => {
                 let built = match source {
-                    Source::Default(kind) => {
-                        self.profiles
-                            .link(*kind, intent, self.link_mode(intent), keep)
-                    }
+                    Source::Default(kind) => self
+                        .profiles
+                        .link(*kind, intent, self.link_mode(intent), keep)
+                        .map(|link| Arc::new(Held(link))),
                     Source::File(loaded) => {
                         let loaded = loaded.clone();
                         self.file_link(&loaded, model, intent, keep)?
@@ -3501,7 +3618,7 @@ impl<'d> Converter<'d> {
         model: Model,
         intent: Intent,
         keep: KeepCmyk,
-    ) -> Result<Result<Arc<Transform>, &'static str>, Error> {
+    ) -> Result<Result<Arc<Held>, &'static str>, Error> {
         let keep = keep.effective(model, self.profiles.own_model(Own::Output));
         let key = Key::Link(
             loaded.bytes.clone(),
@@ -3514,7 +3631,7 @@ impl<'d> Converter<'d> {
                     return Ok(Ok(link));
                 }
             }
-            Some(Cached::Strong(link)) => return Ok(Ok(link.clone())),
+            Some(Cached::Strong(link)) => return Ok(Ok(Arc::new(Held(link.clone())))),
             _ => {}
         }
         self.count_link()?;
@@ -3527,7 +3644,7 @@ impl<'d> Converter<'d> {
             true => self.profiles.proof_profile().map_err(Error::Profile)?,
             false => None,
         };
-        let built = match proof {
+        let build = || match proof {
             Some((proof, proof_model)) => crate::keep::proofed(
                 &loaded.profile,
                 model,
@@ -3551,15 +3668,28 @@ impl<'d> Converter<'d> {
                 &limits,
             ),
         };
+        // The shared table replaces the build alone (S1-178, I2).
+        let built = match &self.table {
+            Some(table) => table.link(
+                LinkKey {
+                    set: self.active,
+                    key: key.clone(),
+                },
+                build,
+            ),
+            None => build().map(Arc::new),
+        };
         match built {
             Ok(link) => {
-                let link = Arc::new(link);
                 if matches!(self.target, Target::Planes) {
                     // A record is a weak reference: the memory of the link is counted by the leaf
                     // that holds it.
+                    // The weak record and the leaves hold a render-local wrapper (S1-178, I2).
+                    let held = Arc::new(Held(link));
                     let memory = std::mem::size_of::<Weak<Transform>>() + 16;
                     self.cache
-                        .put(key, Cached::Link(Arc::downgrade(&link)), memory)?;
+                        .put(key, Cached::Link(Arc::downgrade(&held)), memory)?;
+                    Ok(Ok(held))
                 } else {
                     // The target is a group or a mask: colours go by the target link, the link into
                     // plates is taken only by the shading linearity check (`research/26` §6.9) on a
@@ -3568,8 +3698,8 @@ impl<'d> Converter<'d> {
                     // build it anew.
                     let memory = link.memory() + std::mem::size_of::<Transform>() + 64;
                     self.cache.put(key, Cached::Strong(link.clone()), memory)?;
+                    Ok(Ok(Arc::new(Held(link))))
                 }
-                Ok(Ok(link))
             }
             Err(error) if error.kind == ifpdf_icc::ErrorKind::Limit => Err(Error::Limit {
                 what: "icc_memory",

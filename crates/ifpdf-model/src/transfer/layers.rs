@@ -14,6 +14,7 @@ use super::walk::{Rewriter, Session};
 use super::{malformed, warning};
 use crate::document::Document;
 use crate::edit::Batch;
+use crate::read::{Ends, reach_in};
 
 /// The `/D` lists that the transfer appends to.
 const LISTS: [&str; 6] = ["OFF", "ON", "Order", "RBGroups", "Locked", "AS"];
@@ -31,15 +32,25 @@ pub(crate) struct Contribution {
 }
 
 /// A value by reference: the number (if there was a reference) and the value; a stream — a refusal.
-fn deref(store: &Store, object: &Object) -> Result<Option<(Option<ObjId>, Object)>, Error> {
+/// `ends` — the chain memo: the source document's, or one of a read of the target.
+fn deref(
+    store: &Store,
+    ends: &Ends,
+    object: &Object,
+) -> Result<Option<(Option<ObjId>, Object)>, Error> {
     match object {
-        Object::Ref(id) => match store.get(*id)?.as_deref().map(|p| &p.body) {
-            None | Some(Body::Object(Object::Null)) => Ok(None),
-            Some(Body::Object(value)) => Ok(Some((Some(*id), value.clone()))),
-            Some(Body::Stream(_)) => Err(malformed(
-                Some(*id),
-                "/OCProperties: a stream instead of a value",
-            )),
+        // A reference chain to its end: the number is the end's, where a change is written
+        // (S1-180 D3).
+        Object::Ref(id) => match reach_in(store, ends, *id, Some(*id), "/OCProperties: a value")? {
+            (_, None) => Ok(None),
+            (end, Some(parsed)) => match &parsed.body {
+                Body::Object(Object::Null) => Ok(None),
+                Body::Object(value) => Ok(Some((Some(end), value.clone()))),
+                Body::Stream(_) => Err(malformed(
+                    Some(end),
+                    "/OCProperties: a stream instead of a value",
+                )),
+            },
         },
         Object::Null => Ok(None),
         other => Ok(Some((None, other.clone()))),
@@ -47,7 +58,7 @@ fn deref(store: &Store, object: &Object) -> Result<Option<(Option<ObjId>, Object
 }
 
 fn deref_doc(doc: &Document, object: &Object) -> Result<Option<Object>, Error> {
-    Ok(deref(&doc.store, object)?.map(|(_, value)| value))
+    Ok(deref(&doc.store, &doc.ends, object)?.map(|(_, value)| value))
 }
 
 /// A dictionary or array of `/OCProperties` with a place: an object number or a direct value.
@@ -70,9 +81,9 @@ struct TargetProps {
     off: BTreeSet<ObjId>,
 }
 
-fn dict_at(store: &Store, object: Option<&Object>) -> Result<Option<At<Dict>>, Error> {
+fn dict_at(store: &Store, ends: &Ends, object: Option<&Object>) -> Result<Option<At<Dict>>, Error> {
     Ok(
-        match object.map(|o| deref(store, o)).transpose()?.flatten() {
+        match object.map(|o| deref(store, ends, o)).transpose()?.flatten() {
             Some((id, Object::Dict(value))) => Some(At {
                 id,
                 value,
@@ -89,9 +100,9 @@ fn dict_at(store: &Store, object: Option<&Object>) -> Result<Option<At<Dict>>, E
     )
 }
 
-fn array_at(store: &Store, object: Option<&Object>) -> Result<At<Vec<Object>>, Error> {
+fn array_at(store: &Store, ends: &Ends, object: Option<&Object>) -> Result<At<Vec<Object>>, Error> {
     Ok(
-        match object.map(|o| deref(store, o)).transpose()?.flatten() {
+        match object.map(|o| deref(store, ends, o)).transpose()?.flatten() {
             Some((id, Object::Array(value))) => At {
                 id,
                 value,
@@ -114,22 +125,25 @@ impl TargetProps {
         let Some(root) = store.root() else {
             return Ok(None);
         };
-        let catalog = match store.get(root)?.as_deref().map(|p| &p.body) {
+        // The target is not edited while it is read: one chain memo (S1-180 D3).
+        let ends = &Ends::default();
+        let (_, catalog) = reach_in(store, ends, root, Some(root), "target /Root")?;
+        let catalog = match catalog.as_deref().map(|p| &p.body) {
             Some(Body::Object(Object::Dict(dict))) => dict.clone(),
             _ => return Err(malformed(Some(root), "target catalog is not a dictionary")),
         };
-        let Some(props) = dict_at(store, catalog.get(b"OCProperties"))? else {
+        let Some(props) = dict_at(store, ends, catalog.get(b"OCProperties"))? else {
             return Ok(None);
         };
-        let ocgs = array_at(store, props.value.get(b"OCGs"))?;
-        let d = dict_at(store, props.value.get(b"D"))?.unwrap_or(At {
+        let ocgs = array_at(store, ends, props.value.get(b"OCGs"))?;
+        let d = dict_at(store, ends, props.value.get(b"D"))?.unwrap_or(At {
             id: None,
             value: Dict::default(),
             changed: false,
         });
         let mut lists = BTreeMap::new();
         for key in LISTS {
-            lists.insert(key, array_at(store, d.value.get(key.as_bytes()))?);
+            lists.insert(key, array_at(store, ends, d.value.get(key.as_bytes()))?);
         }
         let set = |key: &str| -> BTreeSet<ObjId> {
             lists
@@ -343,7 +357,7 @@ pub(crate) fn plan(
         let mut clashed: BTreeSet<&[u8]> = BTreeSet::new();
         let mut clashes = BTreeSet::new();
         for id in &fresh {
-            let Some(name) = ocg_name(&source.store, *id)? else {
+            let Some(name) = ocg_name(&source.store, &source.ends, *id)? else {
                 continue;
             };
             let Some((known, others)) = names.get_key_value(&name) else {
@@ -396,7 +410,10 @@ pub(crate) fn plan(
 
 /// An OCMD that hides when all OCGs are on: `/P /AllOff`, `/AnyOff`, `/VE` with `Not`.
 fn hides(source: &Document, id: ObjId) -> Result<bool, Error> {
-    let Some(parsed) = source.get(id)? else {
+    // An OCMD by a reference chain: the one at its end (S1-180 D3).
+    let what = format!("object {}", crate::read::number(id));
+    let (_, parsed) = reach_in(&source.store, &source.ends, id, Some(id), &what)?;
+    let Some(parsed) = parsed else {
         return Ok(false);
     };
     let Body::Object(Object::Dict(dict)) = &parsed.body else {
@@ -425,11 +442,14 @@ fn hides(source: &Document, id: ObjId) -> Result<bool, Error> {
     Ok(false)
 }
 
-fn ocg_name(store: &Store, id: ObjId) -> Result<Option<Vec<u8>>, Error> {
-    Ok(match store.get(id)?.as_deref().map(|p| &p.body) {
+fn ocg_name(store: &Store, ends: &Ends, id: ObjId) -> Result<Option<Vec<u8>>, Error> {
+    // An OCG and its `/Name` by a reference chain: the ones at its end (S1-180 D3).
+    let what = format!("object {}", crate::read::number(id));
+    let (_, parsed) = reach_in(store, ends, id, Some(id), &what)?;
+    Ok(match parsed.as_deref().map(|p| &p.body) {
         Some(Body::Object(Object::Dict(dict))) => match dict.get(b"Name") {
             Some(Object::Str(name)) => Some(name.clone()),
-            Some(other) => match deref(store, other)? {
+            Some(other) => match deref(store, ends, other)? {
                 Some((_, Object::Str(name))) => Some(name),
                 _ => None,
             },
@@ -446,12 +466,13 @@ fn names_of(
     own: &BTreeSet<ObjId>,
 ) -> Result<BTreeMap<Vec<u8>, Vec<ObjId>>, Error> {
     let mut names: BTreeMap<Vec<u8>, Vec<ObjId>> = BTreeMap::new();
+    let ends = &Ends::default();
     for id in ocgs
         .iter()
         .filter_map(Object::as_ref_id)
         .filter(|id| !own.contains(id))
     {
-        if let Some(name) = ocg_name(store, id)? {
+        if let Some(name) = ocg_name(store, ends, id)? {
             names.entry(name).or_default().push(id);
         }
     }

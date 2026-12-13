@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ifpdf_cos::{Body, Dict, Error, ErrorKind, ObjId, Object};
 
-use crate::document::Document;
+use crate::document::{Chain, Document};
 
 /// The R4 set and the source information that `pages` needs.
 #[derive(Debug, Default)]
@@ -33,10 +33,20 @@ impl Members {
     }
 }
 
-/// A value by reference (one step); a missing one or an error — `None`.
+/// The end of the reference chain of `id` (ISO 32000-2 §7.3.10; S1-180 D3); a chain that loops or
+/// an error — `None`: the scan skips broken things (the module rule above), and a transferred
+/// page's items are read by `Page::annotations`, which refuses a loop outside the gs reading.
+fn end_of(doc: &Document, id: ObjId) -> Option<ObjId> {
+    match doc.follow(id).ok()? {
+        Chain::End(end) => Some(end),
+        Chain::Loop(_) => None,
+    }
+}
+
+/// A value by reference, a reference chain to its end; a missing one or an error — `None`.
 pub(crate) fn deref(doc: &Document, object: Option<&Object>) -> Option<Object> {
     match object? {
-        Object::Ref(id) => match doc.get(*id).ok().flatten()?.body.clone() {
+        Object::Ref(id) => match doc.get(end_of(doc, *id)?).ok().flatten()?.body.clone() {
             Body::Object(object) => Some(object),
             Body::Stream(_) => None,
         },
@@ -44,9 +54,10 @@ pub(crate) fn deref(doc: &Document, object: Option<&Object>) -> Option<Object> {
     }
 }
 
-/// The dictionary of an indirect object `id`; not a dictionary or none — `None`.
+/// The dictionary of an indirect object `id`, a reference chain to its end; not a dictionary or
+/// none — `None`.
 pub(crate) fn dict_of(doc: &Document, id: ObjId) -> Option<Dict> {
-    match &doc.get(id).ok().flatten()?.body {
+    match &doc.get(end_of(doc, id)?).ok().flatten()?.body {
         Body::Object(Object::Dict(dict)) => Some(dict.clone()),
         _ => None,
     }

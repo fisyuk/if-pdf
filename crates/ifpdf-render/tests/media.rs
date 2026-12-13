@@ -1,18 +1,25 @@
 //! Canvas (brief S1-78 P2a, items 2–3): the `Options::media` field. A canvas equal to the page box
 //! gives the same plates as `Page`; `Paper` changes only entry 0 of the §24 warning; an invalid
 //! canvas — `render.options`. The placement check against gs — K1 in `ifpdf/tests/geometry.rs`.
+//! A translated page (brief S1-177 P2, T5): `Options::translate`.
 
 use ifpdf_cos::testing::{document, stream_object};
 use ifpdf_model::{Bytes, Document};
-use ifpdf_render::{Media, Options, Plates, geometry, render};
+use ifpdf_render::{Media, Options, Plates, Samples, Window, geometry, render};
 
 fn open(page: &str, content: &str) -> Document {
-    let objects = vec![
+    open_with(page, content, Vec::new())
+}
+
+/// The page with `extra` as objects 5, 6, ….
+fn open_with(page: &str, content: &str, extra: Vec<Vec<u8>>) -> Document {
+    let mut objects = vec![
         b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
         b"<< /Type /Pages /Count 1 /Kids [3 0 R] >>".to_vec(),
         format!("<< /Type /Page /Parent 2 0 R /Contents 4 0 R {page} >>").into_bytes(),
         stream_object(content.as_bytes(), ""),
     ];
+    objects.extend(extra);
     Document::open(
         Bytes::from(document(&objects)),
         &ifpdf_model::Limits::default(),
@@ -151,4 +158,171 @@ fn bad_media_is_options_error() {
     options.page_space = true;
     let error = render(&doc, &page, &options).expect_err("page_space with a canvas");
     assert_eq!(error.code(), "render.options");
+}
+
+/// Sample (x, y) of plane `plane`.
+fn sample(plates: &Plates, plane: usize, x: u32, y: u32) -> u16 {
+    let at = (y * plates.width + x) as usize;
+    match &plates.planes[plane].samples {
+        Samples::U8(values) => u16::from(values[at]),
+        Samples::U16(values) => values[at],
+    }
+}
+
+/// Pixel (x, y) has a colourant on some plate.
+fn inked(plates: &Plates, x: u32, y: u32) -> bool {
+    (0..plates.planes.len()).any(|p| sample(plates, p, x, y) > 0)
+}
+
+/// `got` equals `page` moved by (dx, dy) pixels, paper where no page pixel moves in.
+fn assert_moved(got: &Plates, page: &Plates, dx: u32, dy: u32, what: &str) {
+    let names = |p: &Plates| p.planes.iter().map(|p| p.name.clone()).collect::<Vec<_>>();
+    assert_eq!(names(got), names(page), "{what}: plates");
+    for y in 0..got.height {
+        for x in 0..got.width {
+            let from = x
+                .checked_sub(dx)
+                .zip(y.checked_sub(dy))
+                .filter(|&(px, py)| px < page.width && py < page.height);
+            for plane in 0..got.planes.len() {
+                let want = from.map_or(0, |(px, py)| sample(page, plane, px, py));
+                assert_eq!(
+                    sample(got, plane, x, y),
+                    want,
+                    "{what}: plane {plane}, pixel ({x}, {y})"
+                );
+            }
+        }
+    }
+}
+
+/// T5 (brief S1-177 P2, decisions 1–3): a `/Rotate 90` page with its MediaBox origin off zero and a
+/// CropBox inside, everything at whole pixels at 144 dpi; `translate [6, −3.5]` pt moves it 12
+/// columns right and 7 rows down on the medium. On `Page` that is the page render moved, with
+/// the medium (the `/FixedPrint` target) unmoved; on a `Fixed` canvas 30 × 20 pt larger, the
+/// same page moved from the canvas's lower left corner, the moved CropBox its only page clip.
+#[test]
+fn translate_whole_pixels() {
+    let rgb: Vec<u8> = (0..36u32).map(|k| (k * 71 % 256) as u8).collect();
+    let image = stream_object(
+        &rgb,
+        "/Type /XObject /Subtype /Image /Width 4 /Height 3 /ColorSpace /DeviceRGB \
+         /BitsPerComponent 8",
+    );
+    // The magenta fill crosses the CropBox top side (y 77), the right side of the medium under
+    // `/Rotate 90` (ISO 32000-2 §7.7.3.3, Table 31: clockwise).
+    let doc = open_with(
+        "/MediaBox [13 7 113 87] /CropBox [18 12 98 77] /Rotate 90 \
+         /Resources << /XObject << /Im0 5 0 R >> >>",
+        "0 0 0 1 k 20 15 30 20 re f 1 0 0 0 k 60 20 10 40 re f 0 1 0 0 k 40 60 20 27 re f \
+         q 8 0 0 6 30 40 cm /Im0 Do Q",
+        vec![image],
+    );
+    let page = doc.page(1).unwrap().unwrap();
+    let plain = Options::new(144);
+    let base = plates(&doc, &plain);
+    assert_eq!((base.width, base.height), (160, 200));
+    let mut moved = Options::new(144);
+    moved.translate = Some([6.0, -3.5]);
+    assert_moved(&plates(&doc, &moved), &base, 12, 7, "Page");
+    let target = |options: &Options| geometry(&page, options).expect("geometry").value.media;
+    assert!(target(&plain).is_some());
+    assert_eq!(target(&moved), target(&plain));
+    moved.media = Media::Fixed {
+        width: 110.0,
+        height: 120.0,
+    };
+    let canvas = plates(&doc, &moved);
+    assert_eq!((canvas.width, canvas.height), (220, 240));
+    assert_moved(&canvas, &base, 12, 240 - 200 + 7, "Fixed");
+}
+
+/// T5 (brief S1-177 P2, decision 3): the `over5` page of measure `s177_half` (40.5 × 30.5 pt, a
+/// fill past the page box) at 72 dpi, probed at row 20 and column 20 as gs 10.08.0 paints them
+/// (`s177_half` `n6`, `g3`, `g6`): the moved box clips outward, and on `Page` the raster's own
+/// clip of the untranslated page (its top side at 0.5 px loses row 0) stays.
+#[test]
+fn translate_fraction_clips_outward() {
+    let doc = open(
+        "/MediaBox [0 0 40.5 30.5] /Resources << >>",
+        "0 g -10 -10 61 51 re f",
+    );
+    let canvas = Media::Fixed {
+        width: 50.0,
+        height: 40.0,
+    };
+    // (media, translate, [(column, inked)] at row 20, [(row, inked)] at column 20).
+    type Probes = &'static [(u32, bool)];
+    let cases: [(Media, [f64; 2], Probes, Probes); 3] = [
+        (
+            Media::Page,
+            [0.6, 0.6],
+            &[(0, true), (40, true)],
+            &[(0, false), (1, true), (30, true)],
+        ),
+        (
+            canvas,
+            [0.0, 0.3],
+            &[(40, true), (41, false)],
+            &[(8, false), (9, true), (39, true)],
+        ),
+        (canvas, [0.6, 0.6], &[(41, true), (42, false)], &[(8, true)]),
+    ];
+    for (media, translate, columns, rows) in cases {
+        let mut options = with_media(72, media);
+        options.translate = Some(translate);
+        let got = plates(&doc, &options);
+        for &(x, ink) in columns {
+            assert_eq!(
+                inked(&got, x, 20),
+                ink,
+                "{media:?} {translate:?}: column {x}"
+            );
+        }
+        for &(y, ink) in rows {
+            assert_eq!(inked(&got, 20, y), ink, "{media:?} {translate:?}: row {y}");
+        }
+    }
+}
+
+/// T5 (brief S1-177 P2, decision 4): a non-finite or too far translation, and `translate` with
+/// `page_space`, a fitted canvas or a window, are `render.options`; `Paper` with `translate`
+/// renders.
+#[test]
+fn translate_options() {
+    let doc = open("/MediaBox [0 0 72 36] /Resources << >>", CONTENT);
+    let page = doc.page(1).unwrap().unwrap();
+    let moved = |translate: [f64; 2]| {
+        let mut options = Options::new(72);
+        options.translate = Some(translate);
+        options
+    };
+    let mut cases = vec![moved([f64::NAN, 0.0]), moved([0.0, -1.0e12])];
+    let mut space = moved([1.0, 1.0]);
+    space.page_space = true;
+    cases.push(space);
+    let mut fit = moved([1.0, 1.0]);
+    fit.media = Media::Fit {
+        width: 100.0,
+        height: 50.0,
+    };
+    cases.push(fit);
+    let mut window = moved([1.0, 1.0]);
+    window.window = Some(Window {
+        x: 0,
+        y: 0,
+        width: 10,
+        height: 10,
+    });
+    cases.push(window);
+    for options in cases {
+        let error = render(&doc, &page, &options).expect_err("refused");
+        assert_eq!(error.code(), "render.options", "{error}");
+    }
+    let mut paper = moved([1.0, 1.0]);
+    paper.media = Media::Paper {
+        width: 100.0,
+        height: 50.0,
+    };
+    render(&doc, &page, &paper).expect("Paper with translate");
 }

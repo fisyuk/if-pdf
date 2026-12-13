@@ -355,3 +355,34 @@ fn unreadable_docmdp_keeps_the_full_write_warning() {
         assert_eq!(signature(&open(&bytes), &SaveOptions::default()), [FULL]);
     }
 }
+
+/// S1-180 P2 T4 F1 (D3): `/Perms` and its `/DocMDP` by the chain 20 -> 21 read at the end (ISO
+/// 32000-2 §7.3.10): the warning of the value written in place, P = 1 named. F4: a field by a
+/// chain that loops: the fields are not checked, with the loop text.
+#[test]
+fn chains_in_signature_keys_are_read_at_the_end() {
+    let params = docmdp("/TransformParams << /P 1 >>");
+    let signature = format!("<< /Type /Sig /Reference {params} >>");
+    let twin = full("/Perms << /DocMDP 5 0 R >>", &[(5, &signature)]);
+    assert_eq!(twin, [format!("{FULL}; {FINAL}")]);
+    let perms = full(
+        "/Perms 20 0 R",
+        &[(20, "21 0 R"), (21, "<< /DocMDP 5 0 R >>"), (5, &signature)],
+    );
+    assert_eq!(perms, twin);
+    let value = full(
+        "/Perms << /DocMDP 20 0 R >>",
+        &[(20, "21 0 R"), (21, &signature)],
+    );
+    assert_eq!(value, twin);
+    let looped = full(
+        "/AcroForm << /Fields [20 0 R] >>",
+        &[(20, "21 0 R"), (21, "20 0 R")],
+    );
+    assert_eq!(
+        looped,
+        [format!(
+            "{UNCHECKED}object 20 0 refers to a reference chain that loops at object 20 0"
+        )]
+    );
+}

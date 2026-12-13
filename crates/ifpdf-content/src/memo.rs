@@ -317,6 +317,9 @@ pub(crate) struct Context<'d> {
     categories: BTreeMap<Category, (Sub<'d>, bool)>,
     /// Only the found names: a miss is not remembered (diff review of S1-12, item 7).
     lookups: BTreeMap<(Category, Name), (Value, Place)>,
+    /// Empty resources, `<< >>`: a form's own `/Resources` that gs reads as no value (S1-180 D1).
+    /// `resources` is then the page's, only for the paints; no category is read from it.
+    empty: bool,
 }
 
 /// The run memory.
@@ -798,6 +801,7 @@ impl<'d> Memo<'d> {
             resources,
             categories: BTreeMap::new(),
             lookups: BTreeMap::new(),
+            empty: false,
         });
         self.owners.insert(owner, Some(index));
         self.shared.insert(shared, index);
@@ -840,6 +844,78 @@ impl<'d> Memo<'d> {
         }
     }
 
+    /// [`Memo::resources_of`] for a form (S1-180 D1, measure `s1180_p2`, `os_form_res`): under the
+    /// gs reading an own `/Resources` that refers to a compressed object that is a single
+    /// reference, or to a chain that loops, is empty resources, `<< >>`, as gs reads it (as the
+    /// page's own, S1-131 D5 (c)); with it the start of its note. Any other failure is the error.
+    pub(crate) fn form_resources_of(
+        &mut self,
+        owner: Owner,
+        holder: &Value,
+    ) -> Result<(Option<usize>, Option<String>), Error> {
+        let error = match self.resources_of(owner.clone(), holder) {
+            Ok(found) => return Ok((found, None)),
+            Err(error) => error,
+        };
+        let raw = holder.dict().and_then(|dict| dict.get(b"Resources"));
+        let text = match raw {
+            Some(Object::Ref(id)) if self.doc.gs_reading() => {
+                self.unusable_text(*id, &error, "a form's /Resources")
+            }
+            _ => None,
+        };
+        let (Some(text), Some(page)) = (text, self.contexts.first()) else {
+            return Err(error);
+        };
+        let resources = page.resources.clone();
+        let index = self.contexts.len();
+        self.retain(CONTEXT + ENTRY, Some(holder.holder()))?;
+        self.contexts.push(Context {
+            resources,
+            categories: BTreeMap::new(),
+            lookups: BTreeMap::new(),
+            empty: true,
+        });
+        self.owners.insert(owner, Some(index));
+        Ok((Some(index), Some(text)))
+    }
+
+    /// Whether the context is empty resources ([`Memo::form_resources_of`]).
+    pub(crate) fn empty(&self, context: usize) -> bool {
+        self.contexts.get(context).is_some_and(|found| found.empty)
+    }
+
+    /// The start of the note of the reference `id` under `what` whose read failed with `error`
+    /// because gs reads it as no value (S1-131 D5, S1-180 D1): `id` names a compressed object
+    /// that is a single reference, or its chain loops. `None` for any other failure.
+    pub(crate) fn unusable_text(&self, id: ObjId, error: &Error, what: &str) -> Option<String> {
+        let (member, text) = self.unusable_ref(id, what)?;
+        (member.is_some() == error.is_single_reference()).then_some(text)
+    }
+
+    /// [`Memo::unusable_text`] without the failure: the reference held by the member, `None` for a
+    /// loop, and the start of the note.
+    pub(crate) fn unusable_ref(&self, id: ObjId, what: &str) -> Option<(Option<ObjId>, String)> {
+        if let Some(reference) = self.doc.store().single_reference(id) {
+            let text = format!(
+                "{what} refers to object {} {}, a compressed object that is a single reference \
+                 to {} {}",
+                id.num, id.r#gen, reference.num, reference.r#gen
+            );
+            return Some((Some(reference), text));
+        }
+        match self.doc.follow(id) {
+            Ok(Chain::Loop(at)) => Some((
+                None,
+                format!(
+                    "{what} refers to a reference chain that loops at object {} {}",
+                    at.num, at.r#gen
+                ),
+            )),
+            _ => None,
+        }
+    }
+
     /// A subdictionary of a context category and its number, if it is indirect.
     fn category(&mut self, context: usize, category: Category) -> Result<Sub<'d>, Error> {
         Ok(self.category_entry(context, category)?.0)
@@ -875,6 +951,7 @@ impl<'d> Memo<'d> {
             let raw = self
                 .contexts
                 .get(context)
+                .filter(|found| !found.empty)
                 .and_then(|found| found.resources.dict().get(category_key(category)).cloned());
             return Ok(self.null_of(raw.as_ref())?.map(Dangle::Category));
         }
@@ -887,12 +964,16 @@ impl<'d> Memo<'d> {
                 sub.dict()
                     .and_then(|dict| dict.get(name.as_bytes()).cloned())
             }),
-            None => self.contexts.get(context).and_then(|found| {
-                match found.resources.dict().get(category_key(category)) {
-                    Some(Object::Dict(dict)) => dict.get(name.as_bytes()).cloned(),
-                    _ => None,
-                }
-            }),
+            None => self
+                .contexts
+                .get(context)
+                .filter(|found| !found.empty)
+                .and_then(
+                    |found| match found.resources.dict().get(category_key(category)) {
+                        Some(Object::Dict(dict)) => dict.get(name.as_bytes()).cloned(),
+                        _ => None,
+                    },
+                ),
         };
         Ok(self.null_of(raw.as_ref())?.map(Dangle::Item))
     }
@@ -971,6 +1052,9 @@ impl<'d> Memo<'d> {
         };
         if let Some(entry) = found.categories.get(&category) {
             return Ok(entry.clone());
+        }
+        if found.empty {
+            return Ok((None, false));
         }
         let resources = found.resources.clone();
         // The holder of a subdictionary: an object by reference or the holder of the resource

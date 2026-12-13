@@ -31,7 +31,10 @@ pub fn run(plan: &Plan, opened: &mut [Opened], report: &mut Report) -> Result<()
         .ok_or_else(|| CliError::new("output.none", "the device needs an output file"))?;
     remove_user_units(plan, opened)?;
     stops(plan, opened)?;
-    created(|created| pages(plan, format(plan), output, opened, report, created))
+    let cancel = report.cancel.clone();
+    created(&cancel, |created| {
+        pages(plan, format(plan), output, opened, report, created)
+    })
 }
 
 /// The interpreter options of the extraction run of a page: no annotation, the device of the

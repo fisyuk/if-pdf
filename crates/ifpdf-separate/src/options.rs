@@ -144,6 +144,13 @@ pub struct Options {
     /// (`tiffscaled4`), [`OneBit`]. 8-bit TIFF only. `None` (the default) — output as without
     /// it.
     pub onebit: Option<OneBit>,
+    /// A window of the page raster ([`ifpdf_render::Window`]; brief S1-177 P1, W3): every plate
+    /// file and the composite are the window's size. `None` (the default) — the whole page.
+    pub window: Option<ifpdf_render::Window>,
+    /// The page moved on the medium by (tx, ty) pt after `/Rotate`, x to the right and y up
+    /// ([`ifpdf_render::Options::translate`]; brief S1-177 P2, W7): the files keep the size of
+    /// [`Options::media`]. `None` (the default) — the page in place.
+    pub translate: Option<[f64; 2]>,
 }
 
 impl Default for Options {
@@ -174,6 +181,8 @@ impl Default for Options {
             keys: ifpdf_render::Keys::default(),
             device_link: None,
             onebit: None,
+            window: None,
+            translate: None,
         }
     }
 }
@@ -215,6 +224,20 @@ impl Options {
             return Err(options_error(format!(
                 "downscale {n}: resolution {rx} × {ry} divided by {n} is below 1"
             )));
+        }
+        // Brief S1-177 P1, W3: a window equals the crop of its page; the downscale means blocks
+        // and error diffusion carries error from pixels outside the window, so neither can.
+        if let Some(window) = &self.window {
+            if n > 1 {
+                return Err(options_error(format!(
+                    "window {window:?}: not with downscale {n}"
+                )));
+            }
+            if self.onebit.is_some() {
+                return Err(options_error(format!(
+                    "window {window:?}: not with a 1-bit output"
+                )));
+            }
         }
         if self.format == Format::Jpeg && self.bits == Bits::Sixteen {
             return Err(options_error("JPEG is 8 bits only, but bits is 16"));

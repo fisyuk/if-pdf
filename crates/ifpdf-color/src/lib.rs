@@ -72,8 +72,8 @@ mod testing;
 pub mod transform_api;
 
 pub use convert::{
-    Converter, Equivalent, Linearity, Op, Options, Painted, ShadeSpace, Spent, blend_process,
-    indexed_index, intent_of,
+    Converter, Equivalent, Linearity, LinkKey, LinkStore, LinkTable, Op, Options, Painted,
+    ShadeSpace, SharedLink, Spent, blend_process, indexed_index, intent_of,
 };
 pub use keep::{KeepBlack, KeepCmyk, KeepGray, KeepRgb};
 pub use kinds::{COLOR_KINDS, ColorGs, ColorKind};

@@ -86,7 +86,7 @@ use serde::Serialize;
 
 pub use downscale::DOWNSCALE_MAX;
 pub use ifpdf_plates::OneBitCompression;
-pub use ifpdf_render::{KeepBlack, KeepCmyk, KeepGray, KeepRgb};
+pub use ifpdf_render::{KeepBlack, KeepCmyk, KeepGray, KeepRgb, Window};
 pub use onebit::{OneBit, Screens};
 pub use options::{
     Bits, CompositeFormat, Compression, Format, Media, Options, PREFIX_MAX_BYTES, check_pages,
@@ -359,6 +359,12 @@ impl Separate {
     /// (plates, then the composite), each page committed as a batch on `resources.threads` threads.
     /// The limit on output bytes is by the sink kind.
     ///
+    /// Cancel (brief S1-174, D2, D3): another thread sets `resources.cancel`, and the run returns
+    /// `render.cancelled` within a fraction of a second; it returns that code whenever the flag is
+    /// set when it returns. Once a poll has seen the flag, nothing more is committed: the files of
+    /// the page in progress are dropped without `commit`, and the pages committed before stay in
+    /// the sink, as on any error.
+    ///
     /// # Examples
     ///
     /// ```no_run
@@ -407,11 +413,13 @@ impl Separate {
             },
             SinkKind::Memory => self.limits.output_bytes,
         };
+        let cancel = resources.cancel.clone();
         let data = Job {
             limits: self.limits,
             output_limit,
             threads: resources.threads,
             memory: resources.memory,
+            cancel: resources.cancel,
             pass_rows: self.pass_rows,
             render_tune: self.render_tune,
             settings: options,
@@ -419,7 +427,12 @@ impl Separate {
             doc,
             sink,
         }
-        .run(&mut notes)?;
+        .run(&mut notes);
+        // The rule "cancel wins" (brief S1-174, D2).
+        if cancel.is_cancelled() {
+            return Err(cancelled());
+        }
+        let data = data?;
         Ok(Separated {
             data,
             warnings: notes.flush(),
@@ -450,6 +463,8 @@ struct Job<'a> {
     /// Host resources: write threads and the render memory limit (brief S1-36, R3).
     threads: usize,
     memory: u64,
+    /// The cancel flag of the run (`Resources::cancel`).
+    cancel: ifpdf_host::Cancel,
     /// Rows per render pass; 0 — by the plan ([`Separate::pass_rows`]).
     pass_rows: u32,
     /// The test hook of the render options ([`Separate::render_tune`]).
@@ -470,6 +485,7 @@ impl Job<'_> {
         options.media = s.media;
         options.threads = self.threads;
         options.limits.memory = self.memory;
+        options.cancel = self.cancel.clone();
         options.pass_rows = self.pass_rows;
         options.page_box = s.page_box;
         options.bits = match s.bits {
@@ -490,6 +506,8 @@ impl Job<'_> {
         options.unavailable = s.unavailable.clone();
         options.profiles = s.profiles.clone();
         options.keys = s.keys.clone();
+        options.window = s.window;
+        options.translate = s.translate;
         // S1-120 D1: without plate files the output is a CMYK composite device, and gs keeps the
         // glyph bitmap under the compositor there; with them it fills the glyph path (rule T1).
         options.glyph_bitmap_in_compositor = !s.plates;
@@ -634,7 +652,16 @@ impl Job<'_> {
         let mut need: u128 = 0;
         for &number in &pages {
             let page = self.page(number)?;
-            let geometry = ifpdf_render::geometry(&page, &options).map(|read| read.value);
+            // A window (brief S1-177 P1, W3): the files and their checks take its size; the
+            // device matrix stays the page's.
+            let geometry = ifpdf_render::geometry(&page, &options).map(|read| match s.window {
+                Some(window) => Geometry {
+                    width: window.width,
+                    height: window.height,
+                    ..read.value
+                },
+                None => read.value,
+            });
             if let Ok(geometry) = &geometry {
                 need += self.samples(geometry, 0);
             }
@@ -673,6 +700,7 @@ impl Job<'_> {
             interpreter.set_gs_reading(true);
             // The same page as the render draws (brief S1-109 P2, E4).
             interpreter.set_viewer_appearances(options.viewer_appearances);
+            interpreter.set_cancel(self.cancel.clone());
             let outcome = interpreter
                 .inks(&page)
                 .map_err(|error| pdf_error(Some(number), &error))?;
@@ -757,6 +785,7 @@ impl Job<'_> {
         let mut used: u64 = 0;
         let mut data = Data { pages: Vec::new() };
         for ((&number, geometry), c) in pages.iter().zip(&sizes).zip(&census) {
+            self.poll()?;
             self.check_exact(number, geometry, c, used)?;
             let out = self.out_size(geometry);
             if s.format == Format::Jpeg {
@@ -809,6 +838,10 @@ impl Job<'_> {
             let rendered = {
                 let mut state = (&mut held, &mut open, &mut drafts);
                 let mut sink = |y0: u32, mut rows: Plates| {
+                    // A poll per row band (brief S1-174, D4 item 4).
+                    if self.cancel.is_cancelled() {
+                        return Err(ifpdf_render::Error::Cancelled);
+                    }
                     // Device link (brief S1-78-P3, item 7): on render rows, before the reducer.
                     let linked = match &device_link {
                         None => Ok(()),
@@ -1267,21 +1300,33 @@ impl Job<'_> {
         y0: u32,
         rows: &Plates,
     ) -> Result<(), Error> {
-        let inks: Vec<Ink<'_>> = rows
-            .planes
-            .iter()
-            .map(|plane| match &plane.samples {
-                samples if blank(samples) => Ink::Empty(match samples {
-                    Samples::U8(_) => ifpdf_plates::Bits::Eight,
-                    Samples::U16(_) => ifpdf_plates::Bits::Sixteen,
-                }),
-                Samples::U8(values) => Ink::U8(values),
-                Samples::U16(values) => Ink::U16(values),
-            })
-            .collect();
-        page.writer
-            .rows(y0, rows.height, &inks)
-            .map_err(|error| self.plates_error(number, used, error))
+        let empty: Vec<bool> = rows.planes.iter().map(|p| blank(&p.samples)).collect();
+        let width = rows.width as usize;
+        // The writer gets the rows in parts of `WRITE_ROWS` with a poll before each (brief
+        // S1-174, D4 item 4): a page in one pass hands all its rows at once, and their encoding
+        // is the longest step of the write (M2, `big` on `tiffsep`).
+        let mut r0 = 0u32;
+        while r0 < rows.height {
+            self.poll()?;
+            let n = (rows.height - r0).min(WRITE_ROWS);
+            let (a, b) = (r0 as usize * width, (r0 + n) as usize * width);
+            let inks: Vec<Ink<'_>> = rows
+                .planes
+                .iter()
+                .zip(&empty)
+                .map(|(plane, &empty)| match &plane.samples {
+                    Samples::U8(_) if empty => Ink::Empty(ifpdf_plates::Bits::Eight),
+                    Samples::U16(_) if empty => Ink::Empty(ifpdf_plates::Bits::Sixteen),
+                    Samples::U8(values) => Ink::U8(values.get(a..b).unwrap_or_default()),
+                    Samples::U16(values) => Ink::U16(values.get(a..b).unwrap_or_default()),
+                })
+                .collect();
+            page.writer
+                .rows(y0 + r0, n, &inks)
+                .map_err(|error| self.plates_error(number, used, error))?;
+            r0 += n;
+        }
+        Ok(())
     }
 
     /// Rows of a pass of the streaming render: rows that are the whole page (one pass) wait for the
@@ -1349,6 +1394,8 @@ impl Job<'_> {
             lengths.push(len);
             commits.push((name, file));
         }
+        // Nothing is committed once the flag is seen (brief S1-174, D3, D4 item 5).
+        self.poll()?;
         ifpdf_host::commit_all(commits, self.threads).map_err(|error| match error {
             CommitError::Write(name, error) => Error::sink_write(&name, &error),
             CommitError::NotRun => Error::new("output.write", "file flush was not done"),
@@ -1423,6 +1470,26 @@ fn pdf_error(number: Option<u32>, error: &ifpdf_model::Error) -> Error {
         None => error.message.clone(),
     };
     Error::new(error.kind.code(), text)
+}
+
+/// Rows handed to the plate writer in one call (brief S1-174, D4 item 4): a poll of the cancel
+/// flag goes before each such part.
+const WRITE_ROWS: u32 = 512;
+
+/// The error of a cancelled run (brief S1-174, D2).
+fn cancelled() -> Error {
+    Error::new("render.cancelled", "the run is cancelled")
+}
+
+impl Job<'_> {
+    /// A poll of the cancel flag: [`cancelled`] once it is set.
+    fn poll(&self) -> Result<(), Error> {
+        if self.cancel.is_cancelled() {
+            Err(cancelled())
+        } else {
+            Ok(())
+        }
+    }
 }
 
 /// A page render refusal — the code as is (`render.not_ready`, `render.limit`, `pdf.*`).

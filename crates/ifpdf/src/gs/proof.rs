@@ -387,7 +387,10 @@ pub fn run(plan: &Plan, opened: &mut [Opened], report: &mut Report) -> Result<()
     report.warnings.extend(warning);
     remove_user_units(plan, opened)?;
     let device = (samples, format, (factor, feature));
-    created(|created| pages(plan, output, opened, report, created, k, device))
+    let cancel = report.cancel.clone();
+    created(&cancel, |created| {
+        pages(plan, output, opened, report, created, k, device)
+    })
 }
 
 /// The page image downscaled by `n` (brief S1-78 P5a, decision 2), with or without the print
@@ -424,7 +427,8 @@ fn pages(
     k: u8,
     (samples, format, (factor, feature)): (Samples, Format, (u32, bool)),
 ) -> Result<(), CliError> {
-    let resources = resources(plan);
+    let mut resources = resources(plan);
+    resources.cancel = report.cancel.clone();
     // The 1-bit devices (brief S1-78 P5b): the screen is built once per run.
     let mode = screened(plan.device.name);
     let screen = match mode {
@@ -468,6 +472,9 @@ fn pages(
                 .push(format!("Warning: {}: {}: {}", w.code, o.label, w.text));
         }
         let mut render = ifpdf_render::Options::new(plan.dpi);
+        // The canvas and `PageOffset` (brief S1-177 P2, decisions 5–6).
+        render.media = plan.media;
+        render.translate = plan.translate;
         render.annotations = !source.keys.hide_annots;
         render.draft = plan.draft;
         // S1-123 D4, I2: `-dNOCACHE` (any value) on the device path and the print proof alike,
@@ -502,6 +509,7 @@ fn pages(
         let set = render.profiles.clone();
         render.limits.memory = resources.memory;
         render.threads = resources.threads;
+        render.cancel = resources.cancel.clone();
         let mut options = PreviewOptions {
             render,
             antialias: k > 1,

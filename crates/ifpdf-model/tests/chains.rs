@@ -341,8 +341,9 @@ fn stopped(error: &Error) -> bool {
     error.message.ends_with(ifpdf_model::GS_STOP)
 }
 
-/// D2: a `/Contents` item by a chain is read, with one note; an intermediate node's `/Kids` item
-/// by a chain is followed with none.
+/// D2: a `/Contents` item by a chain is read, with one note. S1-180 T1 K1 (D4, `s1180_keys`): an
+/// intermediate node's `/Kids` item or key by a chain is followed, with the note at the node
+/// (`key_ch_mkid_mid`, `key_ch_mkids_key`). Catches the two root gates.
 #[test]
 fn chained_items_note_where_gs_departs_and_only_there() {
     let more = [(20, "21 0 R"), (21, "4 0 R")];
@@ -352,18 +353,52 @@ fn chained_items_note_where_gs_departs_and_only_there() {
         assert_eq!(ids.len(), count, "{contents}");
         assert_eq!(codes(&warnings, "pdf.by_standard").len(), 1, "{contents}");
     }
-    let deep = [
-        (2, "<< /Type /Pages /Kids [10 0 R 30 0 R] /Count 2 >>"),
+    let page11 = "<< /Type /Page /Parent 30 0 R /Resources << >> /Contents 4 0 R \
+                  /MediaBox [0 0 50 100] >>";
+    let p3 = P3.replace("/Parent 2 0 R", "/Parent 30 0 R");
+    let mid = [
+        (2, "<< /Type /Pages /Kids [10 0 R 30 0 R] /Count 3 >>"),
         (
             30,
-            "<< /Type /Pages /Parent 2 0 R /Kids [20 0 R] /Count 1 >>",
+            "<< /Type /Pages /Parent 2 0 R /Kids [20 0 R 13 0 R] /Count 2 >>",
         ),
-        (20, "21 0 R"),
-        (21, "11 0 R"),
+        (20, "11 0 R"),
+        (11, page11),
+        (13, &p3),
     ];
-    let doc = open(two(TALL, "<< >>", "4 0 R", &deep)).unwrap();
+    let doc = open(two(TALL, "<< >>", "4 0 R", &mid)).unwrap();
+    assert_eq!(
+        boxes(&doc),
+        vec![
+            [0.0, 0.0, 100.0, 60.0],
+            [0.0, 0.0, 50.0, 100.0],
+            [0.0, 0.0, 70.0, 50.0]
+        ]
+    );
+    let notes: Vec<(Option<ObjId>, &str)> = doc
+        .warnings()
+        .iter()
+        .filter(|w| w.code == "pdf.by_standard")
+        .map(|w| (w.object, w.text.as_str()))
+        .collect();
+    let item = "standard: /Kids item 0 refers to object 20 0, whose value is a reference: the value \
+                is object 11 0 at the chain's end (§7.3.10); gs draws neither that page nor the \
+                pages after it in this /Kids";
+    assert_eq!(notes, [(Some(id(30)), item)]);
+    let key = [
+        (2, "<< /Type /Pages /Kids [10 0 R 30 0 R] /Count 2 >>"),
+        (30, "<< /Type /Pages /Parent 2 0 R /Kids 20 0 R /Count 1 >>"),
+        (20, "21 0 R"),
+        (21, "[11 0 R]"),
+        (11, page11),
+    ];
+    let doc = open(two(TALL, "<< >>", "4 0 R", &key)).unwrap();
     assert_eq!(doc.page_count(), 2);
-    assert_eq!(codes(doc.warnings(), "pdf.by_standard"), Vec::<&str>::new());
+    let notes = codes(doc.warnings(), "pdf.by_standard");
+    assert!(
+        notes.len() == 1 && notes[0].ends_with("; gs reads no page of this node"),
+        "{notes:?}"
+    );
 }
 
 /// D3: under the stop variant the page's own `/Resources`, `/Annots` and an `/Annots` item by a
@@ -473,7 +508,9 @@ fn an_unusable_contents_entry_is_no_content_under_the_gs_reading() {
     );
 }
 
-/// D5 (b): a member as a `/Contents` item is skipped; a loop item refuses.
+/// D5 (b): a member as a `/Contents` item is skipped. S1-180 T2 P1 (D1, `cy_cont_item`): a loop
+/// item too, the items after it read with `pdf.beyond_gs`; the default reading refuses it (it
+/// refused under the gs reading before).
 #[test]
 fn a_member_contents_item_is_skipped_under_the_gs_reading() {
     let doc = open_gs(two_os(BOX, "4 0 R", "<< >>", "[10 0 R 4 0 R]", &[])).unwrap();
@@ -485,8 +522,16 @@ fn a_member_contents_item_is_skipped_under_the_gs_reading() {
     let (ids, warnings) = streams(&doc, 2).unwrap();
     assert_eq!(ids, vec![Some(id(4))]);
     assert_eq!(codes(&warnings, "pdf.beyond_gs"), Vec::<&str>::new());
-    let doc = open_gs(two(BOX, "<< >>", "[20 0 R 4 0 R]", &LOOP)).unwrap();
-    assert!(streams(&doc, 2).is_err());
+    let cycle = two(BOX, "<< >>", "[4 0 R 20 0 R 6 0 R]", &LOOP);
+    let (ids, warnings) = streams(&open_gs(cycle.clone()).unwrap(), 2).unwrap();
+    assert_eq!(ids, vec![Some(id(4)), Some(id(6))]);
+    let notes = codes(&warnings, "pdf.gs_repair");
+    assert!(
+        notes.len() == 1 && notes[0].contains("loops at object 20 0"),
+        "{notes:?}"
+    );
+    assert_eq!(codes(&warnings, "pdf.beyond_gs").len(), 1, "{warnings:?}");
+    assert!(streams(&open(cycle).unwrap(), 2).is_err());
 }
 
 /// D5 (c): the page's own `/Resources` as a member or a loop is read as `<< >>`, nothing inherited.
@@ -509,8 +554,85 @@ fn unusable_own_resources_inherit_nothing() {
     }
 }
 
-/// D5 (e): a member or a loop as the middle item of the root's `/Kids` is skipped; deeper it
-/// refuses.
+/// S1-180 T1 R1, R2 (D3, `s1180_keys`): the `/Resources` a page inherits as a member
+/// (`key_os_res_root`) or a loop (`key_cy_res_mid`, the root holding `/X0`) is read as `<< >>`
+/// under the gs reading, nothing inherited past it, the note at its holder; the stop variant
+/// refuses with no name looked up (`key_os_res_root_none`), the default reading as before.
+#[test]
+fn unusable_inherited_resources_inherit_nothing() {
+    let bare = |parent: u32, contents: &str| {
+        format!("<< /Type /Page /Parent {parent} 0 R /Contents {contents} {BOX} >>")
+    };
+    let root_os = |page: &str| {
+        let root = "<< /Type /Pages /Kids [3 0 R 12 0 R] /Count 2 /Resources 10 0 R >>";
+        two_os(
+            BOX,
+            "21 0 R",
+            "<< >>",
+            "4 0 R",
+            &[(2, root), (12, page), (21, X0)],
+        )
+    };
+    let root = format!("<< /Type /Pages /Kids [10 0 R 30 0 R] /Count 2 /Resources {X0} >>");
+    let page = bare(30, "6 0 R");
+    let mid = two(
+        BOX,
+        "<< >>",
+        "4 0 R",
+        &[
+            LOOP[0],
+            LOOP[1],
+            (2, &root),
+            (
+                30,
+                "<< /Type /Pages /Parent 2 0 R /Kids [11 0 R] /Count 1 /Resources 20 0 R >>",
+            ),
+            (11, &page),
+        ],
+    );
+    let member = "/Resources refers to object 10 0, a compressed object that is a single reference \
+                  to 21 0: read as no resources, as gs does";
+    let cycle = "/Resources refers to a reference chain that loops at object 20 0: read as no \
+                 resources, as gs does";
+    for (bytes, holder, text) in [(root_os(&bare(2, "6 0 R")), 2, member), (mid, 30, cycle)] {
+        let doc = open_gs(bytes).unwrap();
+        let page = doc.page(2).unwrap().unwrap();
+        let found = page.resources().lookup(Category::XObject, b"X0").unwrap();
+        assert!(found.value.is_none());
+        let notes: Vec<(Option<ObjId>, &str)> = page
+            .warnings()
+            .iter()
+            .filter(|w| w.code == "pdf.gs_repair")
+            .map(|w| (w.object, w.text.as_str()))
+            .collect();
+        assert_eq!(notes, [(Some(id(holder)), text)]);
+    }
+    let none = root_os(&bare(2, "4 0 R"));
+    let error = open_stop(none.clone())
+        .unwrap()
+        .page(2)
+        .unwrap()
+        .unwrap_err();
+    assert!(stopped(&error), "{error}");
+    let error = open(none).unwrap().page(2).unwrap().unwrap_err();
+    assert!(error.is_single_reference(), "{error}");
+    // After a passed null or missing entry the inherited member is read as today (not measured).
+    for own in ["null", "99 0 R"] {
+        let page =
+            format!("<< /Type /Page /Parent 2 0 R /Resources {own} /Contents 6 0 R {BOX} >>");
+        let error = open_gs(root_os(&page))
+            .unwrap()
+            .page(2)
+            .unwrap()
+            .unwrap_err();
+        assert!(error.is_single_reference(), "{own}: {error}");
+    }
+}
+
+/// D5 (e): a member or a loop as the middle item of the root's `/Kids` is skipped. S1-180 T1 K2
+/// (D4, `key_os_mkid_mid_aft`): so is the member as an intermediate node's item, `pdf.beyond_gs`
+/// at that node only, the page after the node in the root's `/Kids` drawn; the stop variant
+/// refuses at open. Catches the unusable-item gate and `pdf.beyond_gs` spilling into the root.
 #[test]
 fn an_unusable_root_kids_item_is_skipped() {
     let mut bodies = base();
@@ -548,14 +670,47 @@ fn an_unusable_root_kids_item_is_skipped() {
     }
     bodies.insert(
         2,
-        String::from("<< /Type /Pages /Kids [3 0 R 30 0 R] /Count 2 >>"),
+        String::from("<< /Type /Pages /Kids [3 0 R 30 0 R 14 0 R] /Count 4 >>"),
     );
     bodies.insert(
         30,
-        String::from("<< /Type /Pages /Parent 2 0 R /Kids [10 0 R] /Count 1 >>"),
+        String::from("<< /Type /Pages /Parent 2 0 R /Kids [10 0 R 13 0 R] /Count 2 >>"),
     );
-    bodies.remove(&13);
-    assert!(open_gs(with_member(bodies, "12 0 R")).is_err());
+    bodies.insert(
+        12,
+        pg(TALL, "<< >>", "4 0 R").replace("/Parent 2 0 R", "/Parent 30 0 R"),
+    );
+    bodies.insert(13, P3.replace("/Parent 2 0 R", "/Parent 30 0 R"));
+    bodies.insert(14, pg("/MediaBox [0 0 80 40]", "<< >>", "4 0 R"));
+    let aft = with_member(bodies, "12 0 R");
+    let doc = open(aft.clone()).unwrap();
+    assert_eq!(
+        boxes(&doc),
+        vec![
+            [0.0, 0.0, 100.0, 60.0],
+            [0.0, 0.0, 70.0, 50.0],
+            [0.0, 0.0, 80.0, 40.0]
+        ]
+    );
+    let at = |code: &str| -> Vec<Option<ObjId>> {
+        doc.warnings()
+            .iter()
+            .filter(|w| w.code == code)
+            .map(|w| w.object)
+            .collect()
+    };
+    assert_eq!(at("pdf.gs_repair"), [Some(id(30))]);
+    // The `/Kids` note at node 30 only; the root's is the `/Count` hole of node 30 before page 14
+    // (gs tried two pages of node 30 by its `/Count`: "Couldn't get page info." twice).
+    assert_eq!(at("pdf.beyond_gs"), [Some(id(30)), Some(id(2))]);
+    let beyond = codes(doc.warnings(), "pdf.beyond_gs");
+    assert!(beyond[0].starts_with("/Kids: 1 item skipped"), "{beyond:?}");
+    assert!(
+        beyond[1].starts_with("page tree: pages follow a node whose /Count counts a skipped"),
+        "{beyond:?}"
+    );
+    assert_eq!(doc.null_kids(), [(id(30), 1)]);
+    assert!(stopped(&open_stop(aft).unwrap_err()));
 }
 
 /// S1-159 T5 (D2, D6, D8): under the gs reading a `/Contents` stream under a filter the engine
@@ -656,5 +811,238 @@ struct Cleanup(std::path::PathBuf);
 impl Drop for Cleanup {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Page 2's annotations by `/Rect` left edge, whether each is drawn, and the read's warnings.
+type Drawn = (Vec<(i64, bool)>, Vec<Warning>);
+
+/// The appearances of page 2's annotations, by `/Rect` left edge, and the warnings of the read.
+fn annotations(doc: &Document) -> Result<Drawn, Error> {
+    let page = doc.page(2).unwrap()?;
+    let read = page.annotations()?;
+    let drawn = read
+        .value
+        .iter()
+        .map(|annotation| {
+            let left = annotation
+                .dict()
+                .get(b"Rect")
+                .and_then(|rect| match rect {
+                    Object::Array(items) => items.first().and_then(Object::as_int),
+                    _ => None,
+                })
+                .unwrap_or(-1);
+            let shown = !matches!(annotation.appearance(), ifpdf_model::Appearance::Empty);
+            (left, shown)
+        })
+        .collect();
+    Ok((drawn, read.warnings))
+}
+
+/// S1-180 D1: the gs reading reads `bytes` with one `pdf.gs_repair` note holding `needle`; the stop
+/// variant refuses; the default reading refuses. The annotations of the gs reading.
+fn annots_as_gs(bytes: &[u8], needle: &str) -> Vec<(i64, bool)> {
+    let (drawn, warnings) = annotations(&open_gs(bytes.to_vec()).unwrap()).unwrap();
+    let notes = codes(&warnings, "pdf.gs_repair");
+    assert!(
+        notes.len() == 1 && notes[0].contains(needle),
+        "{needle}: {notes:?}"
+    );
+    let stop = open_stop(bytes.to_vec()).and_then(|doc| annotations(&doc).map(|_| ()));
+    assert!(stop.as_ref().is_err_and(stopped), "{needle}: {stop:?}");
+    let default = open(bytes.to_vec()).and_then(|doc| annotations(&doc).map(|_| ()));
+    assert!(default.is_err(), "{needle}");
+    drawn
+}
+
+/// S1-180 T2 A1 (D1, `os_annots`, `cy_annots`): `/Annots` that gs reads as no value is no
+/// annotation, one note at the page. Catches the refusal kept.
+#[test]
+fn unusable_annots_is_no_annotation() {
+    let annots = format!("{BOX} /Annots 10 0 R");
+    let member = two_os(
+        &annots,
+        "21 0 R",
+        "<< >>",
+        "4 0 R",
+        &[(21, "[22 0 R]"), (22, ANNOT)],
+    );
+    let annots = format!("{BOX} /Annots 20 0 R");
+    let cycle = two(&annots, "<< >>", "4 0 R", &LOOP);
+    for (bytes, needle) in [
+        (member, "/Annots refers to object 10 0"),
+        (cycle, "/Annots refers to a reference chain that loops"),
+    ] {
+        assert_eq!(annots_as_gs(&bytes, needle), []);
+    }
+}
+
+/// S1-180 T2 A2, A3 (D1, `os_annot_item`, `os_ap_dict`, `os_ap_n`): an `/Annots` item gs reads as
+/// no value is skipped, the second annotation kept; an annotation whose `/AP` or `/AP /N` gs reads
+/// as no value is not drawn, the other one drawn. Catches the whole array dropped and `/AP`,
+/// `/AP /N` read apart.
+#[test]
+fn unusable_annotation_items_and_appearances() {
+    let second = "<< /Type /Annot /Subtype /Square /Rect [70 10 90 30] /F 4 /AP << /N 23 0 R >> >>";
+    let annots = format!("{BOX} /Annots [10 0 R 26 0 R]");
+    let item = two_os(
+        &annots,
+        "22 0 R",
+        "<< >>",
+        "4 0 R",
+        &[(22, ANNOT), (26, second)],
+    );
+    assert_eq!(
+        annots_as_gs(&item, "an /Annots item refers to object 10 0"),
+        [(70, true)]
+    );
+    let annots = format!("{BOX} /Annots [22 0 R 26 0 R]");
+    let first =
+        |ap: &str| format!("<< /Type /Annot /Subtype /Square /Rect [40 10 60 30] /F 4 /AP {ap} >>");
+    let ap_dict = first("10 0 R");
+    let dict = two_os(
+        &annots,
+        "21 0 R",
+        "<< >>",
+        "4 0 R",
+        &[(21, "<< /N 23 0 R >>"), (22, &ap_dict), (26, second)],
+    );
+    let ap_n = first("<< /N 10 0 R >>");
+    let n = two_os(
+        &annots,
+        "23 0 R",
+        "<< >>",
+        "4 0 R",
+        &[(22, &ap_n), (26, second)],
+    );
+    for (bytes, needle) in [
+        (dict, "/AP of the annotation refers to object 10 0"),
+        (n, "/AP /N of the annotation refers to object 10 0"),
+    ] {
+        assert_eq!(annots_as_gs(&bytes, needle), [(40, false), (70, true)]);
+    }
+}
+
+/// S1-180 P2 T3 N7 (D2, `oc_xo`, `oc_ocmd`): an XObject's `/OC` by the chain 20 -> 22 and an OCMD's
+/// `/OCGs` by it, the OCG 22 off in `/D`: hidden as with the value written in place (they refused
+/// before), with the `pdf.by_standard` note that gs reads the content as visible; the catalog's
+/// `/OCProperties`, its `/D`, `/OFF` and an `/OFF` item by a chain: the note (`oc_bdc` is the
+/// content run's row).
+#[test]
+fn optional_content_by_a_chain_reads_the_end() {
+    let catalog = "<< /Type /Catalog /Pages 2 0 R /OCProperties << /OCGs [22 0 R] /D << /OFF [22 0 R] >> >> >>";
+    let bytes = two(
+        BOX,
+        "<< >>",
+        "4 0 R",
+        &[
+            (1, catalog),
+            (20, "22 0 R"),
+            (22, "<< /Type /OCG /Name (L) >>"),
+        ],
+    );
+    let doc = open(bytes).unwrap();
+    let layers = doc.layers().unwrap();
+    let gs = "gs reads the content as visible";
+    let ocmd = |ocgs: u32| {
+        let name = |text: &[u8]| ifpdf_model::Name::new(text);
+        let pairs = vec![
+            (name(b"Type"), Object::Name(name(b"OCMD"))),
+            (name(b"OCGs"), Object::Ref(id(ocgs))),
+        ];
+        Object::Dict(ifpdf_model::Dict::from_pairs(pairs).unwrap())
+    };
+    for (oc, twin, what) in [
+        (Object::Ref(id(20)), Object::Ref(id(22)), "/OC"),
+        (ocmd(20), ocmd(22), "/OCGs of an OCMD"),
+    ] {
+        let read = layers.visible(&oc).unwrap();
+        let direct = layers.visible(&twin).unwrap();
+        assert_eq!((read.value, direct.value), (false, false), "{what}");
+        let note = format!(
+            "standard: {what} refers to object 20 0, whose value is a reference: the value is \
+             object 22 0 at the chain's end (§7.3.10); {gs}"
+        );
+        assert_eq!(codes(&read.warnings, "pdf.by_standard"), [note.as_str()]);
+        assert_eq!(
+            codes(&direct.warnings, "pdf.by_standard"),
+            Vec::<&str>::new()
+        );
+    }
+    // `oc_props`, `oc_d`, `oc_off`, `oc_off_item` (D2: one row per read of `layers.rs`), the
+    // chain 30 -> 31 or 20 -> 22: the OCG 22 off as written in place, the note; `oc_ocgs_item`
+    // (gs reads `/OCGs` items as the standard): no note.
+    let ocg = (22, "<< /Type /OCG /Name (L) >>");
+    let config = "<< /OFF [22 0 R] >>";
+    let props = |d: &str| format!("<< /OCGs [22 0 R] /D {d} >>");
+    let with_props =
+        |props: &str| format!("<< /Type /Catalog /Pages 2 0 R /OCProperties {props} >>");
+    let cases = [
+        (
+            "oc_props",
+            vec![
+                (1, with_props("30 0 R")),
+                (30, String::from("31 0 R")),
+                (31, props(config)),
+            ],
+            Some(
+                "/OCProperties refers to object 30 0, whose value is a reference: the value is object 31 0",
+            ),
+        ),
+        (
+            "oc_d",
+            vec![
+                (1, with_props(&props("30 0 R"))),
+                (30, String::from("31 0 R")),
+                (31, String::from(config)),
+            ],
+            Some(
+                "/D in /OCProperties refers to object 30 0, whose value is a reference: the value is object 31 0",
+            ),
+        ),
+        (
+            "oc_off",
+            vec![
+                (1, with_props(&props("<< /OFF 30 0 R >>"))),
+                (30, String::from("31 0 R")),
+                (31, String::from("[22 0 R]")),
+            ],
+            Some(
+                "/OFF in /D refers to object 30 0, whose value is a reference: the value is object 31 0",
+            ),
+        ),
+        (
+            "oc_off_item",
+            vec![
+                (1, with_props(&props("<< /OFF [20 0 R] >>"))),
+                (20, String::from("22 0 R")),
+            ],
+            Some(
+                "an /OFF item refers to object 20 0, whose value is a reference: the value is object 22 0",
+            ),
+        ),
+        (
+            "oc_ocgs_item",
+            vec![
+                (1, with_props(&format!("<< /OCGs [20 0 R] /D {config} >>"))),
+                (20, String::from("22 0 R")),
+            ],
+            None,
+        ),
+    ];
+    for (case, more, note) in cases {
+        let mut more: Vec<(u32, &str)> = more.iter().map(|(n, b)| (*n, b.as_str())).collect();
+        more.push(ocg);
+        let doc = open(two(BOX, "<< >>", "4 0 R", &more)).unwrap();
+        let layers = doc.layers().unwrap();
+        assert!(!layers.is_on(id(22)), "{case}");
+        let note =
+            note.map(|start| format!("standard: {start} at the chain's end (§7.3.10); {gs}"));
+        let notes: Vec<String> = codes(layers.warnings(), "pdf.by_standard")
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        assert_eq!(notes, note.into_iter().collect::<Vec<_>>(), "{case}");
     }
 }

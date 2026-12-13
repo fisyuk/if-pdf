@@ -31,6 +31,21 @@ use crate::Error;
 pub(crate) const UNMODELED: &str = "R10+";
 
 /// The state of the page compositor.
+/// Phase A's state of the compositor in a page record (brief S1-178 P2, D9).
+#[derive(Clone)]
+pub(crate) struct StateA {
+    work: Work,
+    sealed: bool,
+    image_drawn_close: u64,
+}
+
+impl StateA {
+    /// The compositor's memory peak in phase A.
+    pub(crate) fn peak(&self) -> u64 {
+        self.work.peak
+    }
+}
+
 pub(crate) struct Compose {
     /// The buffer stack; `None` — before the event `Scope::Page` (it is built then).
     stack: Option<Blend>,
@@ -1206,8 +1221,9 @@ pub(crate) struct Replay {
     pub(crate) work: Work,
     sixteen: bool,
     rules: Rules,
+    /// The band's page buffer: its rows and the page columns it holds (all of them, or a window's:
+    /// brief S1-177 P1, step 3).
     rect: Rect,
-    width: u32,
     height: u32,
     masks: Vec<Option<Mask>>,
     wide: Vec<u16>,
@@ -1223,11 +1239,11 @@ pub(crate) struct Replay {
 }
 
 impl Replay {
-    /// The stack of the band `rows` of the page `width × height`; the memory limit — as for the
-    /// page, the limit `pixels` — a shared atomic ([`crate::list::Pipeline`]); the rules — as in
-    /// [`Compose::new`] (`gs`, `softlight16_gs`, `luminosity_gs`).
+    /// The stack of the band `rows` and the columns `cols` of a page of height `height`; the memory
+    /// limit — as for the page, the limit `pixels` — a shared atomic ([`crate::list::Pipeline`]);
+    /// the rules — as in [`Compose::new`] (`gs`, `softlight16_gs`, `luminosity_gs`).
     pub(crate) fn new(
-        width: u32,
+        cols: std::ops::Range<u32>,
         height: u32,
         rows: std::ops::Range<u32>,
         (sixteen, gs, softlight16_gs, luminosity_gs): (bool, bool, bool, bool),
@@ -1241,8 +1257,7 @@ impl Replay {
             work: Work::new(memory, u64::MAX),
             sixteen,
             rules,
-            rect: Rect::new(0, rows.start, width, rows.end),
-            width,
+            rect: Rect::new(cols.start, rows.start, cols.end, rows.end),
             height,
             masks: Vec::new(),
             wide: Vec::new(),
@@ -1324,7 +1339,7 @@ impl Replay {
             }
             BlendCmd::Runs { runs, src } => {
                 let src = src.source();
-                let (width, height) = (self.width, self.height);
+                let (left, right, height) = (self.rect.x0, self.rect.x1, self.height);
                 let Some(b) = runs.bounds() else {
                     return Ok(());
                 };
@@ -1332,8 +1347,8 @@ impl Replay {
                 let y1 = b.y1.min(self.rect.y1.min(height) as i32);
                 for row in y0.max(0)..y1 {
                     for &[a, b] in runs.row(row) {
-                        let a = a.clamp(0, width as i32) as u32;
-                        let b = b.clamp(0, width as i32) as u32;
+                        let a = a.clamp(left as i32, right as i32) as u32;
+                        let b = b.clamp(left as i32, right as i32) as u32;
                         if a < b {
                             stack
                                 .mark(row as u32, a, b, &src, work)
@@ -2317,6 +2332,38 @@ impl Compose {
         self.sink = Some(sink);
     }
 
+    /// The sink before the page starts: a page record captures through it and a served render
+    /// replays through it (brief S1-178 P2, D9).
+    pub(crate) fn sink_mut(&mut self) -> Option<&mut crate::list::Sink> {
+        self.sink.as_mut()
+    }
+
+    /// Phase A's state out of the compositor (brief S1-178 P2, D9): its work, the seal, the
+    /// image count; the budgets stay.
+    pub(crate) fn take_a(&mut self) -> StateA {
+        let empty = Work {
+            shared: self.work.shared.clone(),
+            ..Work::new(self.work.memory_limit, self.work.pixels_limit)
+        };
+        StateA {
+            work: std::mem::replace(&mut self.work, empty),
+            sealed: std::mem::take(&mut self.sealed),
+            image_drawn_close: std::mem::take(&mut self.image_drawn_close),
+        }
+    }
+
+    /// Phase A's state of a page record into the compositor, its own budgets kept.
+    pub(crate) fn put_a(&mut self, state: &StateA) {
+        self.work = Work {
+            memory_limit: self.work.memory_limit,
+            pixels_limit: self.work.pixels_limit,
+            shared: self.work.shared.clone(),
+            ..state.work.clone()
+        };
+        self.sealed = state.sealed;
+        self.image_drawn_close = state.image_drawn_close;
+    }
+
     /// The page buffer (§2.2): with a page group or without.
     fn start(&mut self, group: Option<(bool, &GroupSpace)>) -> Result<(), Error> {
         let process = group.map_or(self.output.channels() as u8, |(_, space)| {
@@ -3022,6 +3069,54 @@ impl Device<'_> {
     /// The compositor is on.
     pub(crate) fn composing(&self) -> bool {
         self.compose.is_some()
+    }
+
+    /// The samples of an unpainted pixel per plate (brief S1-177 P1, W1: the padding of a window
+    /// past the page raster), `planes` plates. Plates and spot colourants: 0. An RGB or gray
+    /// device: as the page end gives a pixel nothing painted (alpha 0): with `alpha` the device
+    /// white and alpha 0; without it the white of the page buffer (0 in a CMYK group buffer, the
+    /// largest value in an additive one), converted by the page group link where the page has
+    /// one.
+    pub(crate) fn unpainted(&self, planes: usize) -> Vec<u16> {
+        let mut values = vec![0u16; planes];
+        let Some(compose) = self.compose.as_ref() else {
+            return values;
+        };
+        let Some((channels, alpha)) = compose.device else {
+            return values;
+        };
+        let channels = usize::from(channels).min(planes);
+        let max = if compose.sixteen { u16::MAX } else { 255 };
+        let white: Vec<u16> = match (&compose.page_convert, alpha) {
+            (Some(link), false) => {
+                let (from, to) = link.channels();
+                let paper = if from == 4 { 0 } else { max };
+                let src = vec![paper; from];
+                let mut dst = vec![0u16; to];
+                let converted = if compose.sixteen {
+                    link.convert16(&src, &mut dst).is_ok()
+                } else {
+                    let src: Vec<u8> = src.iter().map(|&v| v as u8).collect();
+                    let mut out = vec![0u8; to];
+                    let done = link
+                        .convert(&src, &mut out, &mut Vec::new(), &mut Vec::new())
+                        .is_ok();
+                    for (d, o) in dst.iter_mut().zip(&out) {
+                        *d = u16::from(*o);
+                    }
+                    done
+                };
+                if !converted {
+                    dst.fill(0);
+                }
+                dst
+            }
+            _ => vec![max; channels],
+        };
+        for (value, white) in values.iter_mut().zip(white).take(channels) {
+            *value = white;
+        }
+        values
     }
 
     /// The fill variant in the compositor ([`variant`]); on a page where gs does not enable the

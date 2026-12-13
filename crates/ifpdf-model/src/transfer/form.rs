@@ -14,7 +14,7 @@ use super::{
 };
 use crate::annots::geometry::{IDENTITY, framed, present, resolve};
 use crate::annots::{Appearance, LinkView, Place};
-use crate::document::Document;
+use crate::document::{Chain, Document};
 use crate::edit::{Batch, free_pdfe, largest_pdfe, number_object, rect_object};
 use crate::page::{BoxKind, Page, Rect};
 
@@ -522,8 +522,16 @@ fn profile_header(
     if let Some(header) = decoding.known.get(id).or_else(|| decoding.headers.get(id)) {
         return Ok(header.clone());
     }
+    // A reference chain to its end (§7.3.10; S1-180 D3).
+    let end = match source.follow(*id)? {
+        Chain::End(end) => end,
+        Chain::Loop(at) => {
+            let what = "page group ICCBased profile";
+            return Err(crate::read::looped(&source.store, Some(place), what, at));
+        }
+    };
     let parsed = source
-        .get(*id)?
+        .get(end)?
         .ok_or_else(|| bad("reference to a missing object".into()))?;
     let Body::Stream(stream) = &parsed.body else {
         return Err(bad("not a stream".into()));

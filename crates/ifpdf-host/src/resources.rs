@@ -1,6 +1,9 @@
 //! The run resources (brief S1-36, R3): the threads and the page render memory limit, the machine
 //! default and the parse of a memory size. They are not in the engine options: the output does not
-//! depend on them, only the speed and the 'not enough memory' refusal.
+//! depend on them, only the speed and the 'not enough memory' refusal. Beside them, the cancel flag
+//! of the run (brief S1-174).
+
+use crate::Cancel;
 
 /// The default library render memory limit: 4 GiB (`ifpdf_render::Limits`).
 pub const LIBRARY_MEMORY: u64 = 4 << 30;
@@ -14,13 +17,18 @@ pub const MACHINE_SHARE: (u64, u64) = (3, 4);
 /// writers compute the window with saturation.
 pub const MAX_THREADS: usize = 1024;
 
-/// Run resources: threads and the page render memory limit.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// Run resources: threads, the page render memory limit and the cancel flag.
+///
+/// Equality compares the settings only: any two [`Cancel`] flags are equal.
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Resources {
     /// Threads of compression and painting; at least 1.
     pub threads: usize,
     /// The limit of the page render memory estimate, in bytes.
     pub memory: u64,
+    /// The cancel flag of the run: a clone kept by the caller and set from any thread stops the
+    /// run with `render.cancelled`. A new unset flag by default.
+    pub cancel: Cancel,
 }
 
 /// The library default: one thread, 4 GiB — `Registry::run` without a host.
@@ -29,13 +37,14 @@ impl Default for Resources {
         Resources {
             threads: 1,
             memory: LIBRARY_MEMORY,
+            cancel: Cancel::new(),
         }
     }
 }
 
 impl Resources {
     /// The operations default (CLI, MCP): all cores `cores`, ¾ of physical memory `physical`. If
-    /// the memory cannot be found out — 4 GiB and a warning text.
+    /// the memory cannot be found out — 4 GiB and a warning text. The cancel flag is a new unset one.
     pub fn for_machine(cores: usize, physical: Option<u64>) -> (Resources, Option<String>) {
         let threads = cores.max(1);
         match physical {
@@ -43,12 +52,20 @@ impl Resources {
                 let (num, den) = MACHINE_SHARE;
                 let memory = u64::try_from(u128::from(bytes) * u128::from(num) / u128::from(den))
                     .unwrap_or(u64::MAX);
-                (Resources { threads, memory }, None)
+                (
+                    Resources {
+                        threads,
+                        memory,
+                        cancel: Cancel::new(),
+                    },
+                    None,
+                )
             }
             _ => (
                 Resources {
                     threads,
                     memory: LIBRARY_MEMORY,
+                    cancel: Cancel::new(),
                 },
                 Some(format!(
                     "physical memory of the machine is not determined; memory limit is {LIBRARY_MEMORY} bytes"
@@ -103,7 +120,8 @@ mod tests {
             r,
             Resources {
                 threads: 18,
-                memory: 96 << 30
+                memory: 96 << 30,
+                ..Resources::default()
             }
         );
         assert!(warning.is_none());
@@ -112,7 +130,8 @@ mod tests {
             r,
             Resources {
                 threads: 1,
-                memory: LIBRARY_MEMORY
+                memory: LIBRARY_MEMORY,
+                ..Resources::default()
             }
         );
         assert!(warning.is_some());

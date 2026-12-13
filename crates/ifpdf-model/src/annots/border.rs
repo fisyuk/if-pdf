@@ -43,6 +43,40 @@ pub const LINK_RD: &str = "Link without /AP: /RD (not a Link key, ISO 32000-2 Ta
 /// (c); measure `s1162_link`, `b_0`, `b_1`, `b_2`).
 pub const LINK_BORDER_SHORT: &str = "Link without /AP: /Border has fewer than 3 items (ISO 32000-2 Table 166): nothing drawn, as gs does";
 
+/// The `pdf.by_standard` note of a print `Link` with an appearance stream and a border gs strokes
+/// before it: a `/BS` dictionary of a width other than 0, or, with `/BS` absent or null and `/C`
+/// absent or of 1, 3 or 4 numbers, a `/Border` absent or of 3 or more items whose first three are
+/// numbers, the third above 0, and whose fourth, if any, is a usable dash array, a number or a
+/// name. By ISO 32000-2 §12.5.5 the appearance stream is the alternative to the simple border:
+/// only the appearance is drawn; gs 10.08 strokes the border, then draws the appearance (brief
+/// S1-179, D1 (a); measures `s1179_p1`, `k_` cases, `s1179_p1b`, `k_b_dname`, `k_b_dempty`).
+/// Given once per page per reading mode.
+pub const LINK_AP: &str = "annotation: by the standard a Link with /AP has only the appearance (ISO 32000-2 §12.5.5: appearance streams are 'an alternative to the simple border'); gs: the /BS or /Border border, then the appearance";
+
+/// The `pdf.by_standard` note of a print `Link` with an appearance stream whose `/Border` is null,
+/// `/BS` absent or null, `/C` absent or of 1, 3 or 4 numbers: absent by ISO 32000-2 §7.3.9, so
+/// the appearance only, where gs 10.08 draws nothing, with an error, and stops on it under
+/// `-dPDFSTOPONERROR` (brief S1-179, D1 (c); measure `s1179_p1`, `k_b_null`).
+pub const LINK_AP_BORDER_NULL: &str = "Link with /AP: /Border is null: absent (ISO 32000-2 7.3.9), the appearance is drawn; gs draws nothing, with an error";
+
+/// The `pdf.gs_repair` note of a print `Link` with an appearance stream whose `/Border` has 0, 1
+/// or 2 items (ISO 32000-2 Table 166: at least 3), `/BS` absent or null, `/C` absent or of 1, 3
+/// or 4 numbers: the appearance only, as gs 10.08 draws it, with a warning, never stopping under
+/// `-dPDFSTOPONERROR` (brief S1-179, D1 (d); measure `s1179_p1`, `k_b_short`). Drawn, never
+/// stopping; the flattening refuses it ([`Annotation::link_ap_border`]).
+pub const LINK_AP_BORDER_SHORT: &str = "Link with /AP: /Border has fewer than 3 items (ISO 32000-2 Table 166): the appearance only, as gs draws it";
+
+/// The `pdf.gs_repair` note of a print `Link` with an appearance stream whose `/Border` is a
+/// number or a dictionary, whose third `/Border` item is a name or a string, or whose fourth is a
+/// dash array with a negative item or only zeros (ISO 32000-2 Table 166: an array of numbers;
+/// §8.4.3.6: dash numbers "nonnegative and not all zero"), `/BS` absent or null, `/C` absent or of
+/// 1, 3 or 4 numbers: nothing is drawn, not the appearance either, as gs 10.08 draws it, which
+/// reports an error and stops on it under `-dPDFSTOPONERROR` on raster devices and flattening
+/// `pdfwrite` (brief S1-179, D1 (e); measure `s1179_p1`, `k_b_num`, `k_b_dict`, `k_b_wname`,
+/// `k_b_wstr`, `k_b_dneg`, `k_b_dzero`). With the switch the note refuses with
+/// [`crate::GS_STOP`] after it ([`Annotation::link_ap_border`]).
+pub const LINK_AP_BORDER_BAD: &str = "Link with /AP: /Border is a number or a dictionary, its width a name or a string, or its dash array has a negative item or only zeros (ISO 32000-2 Table 166, 8.4.3.6): nothing drawn, as gs does";
+
 /// The `pdf.by_standard` notes of a null key read (brief S1-156, D3; ISO 32000-2 §7.3.9).
 const BS_NULL: &str = "/BS is null: absent (ISO 32000-2 7.3.9); gs draws no border, with an error";
 const BORDER_NULL: &str =

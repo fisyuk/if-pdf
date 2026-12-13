@@ -7,7 +7,7 @@
 //! AppendOnly (Table 219), or the tree `/AcroForm /Fields` has a field `/FT /Sig` with a `/V`
 //! dictionary (§12.7.4.5). `/FT` and `/V` are inherited (§12.7.3.1, Table 220). Bit 1
 //! SignaturesExist alone is an empty signature field, not a signature.
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -74,6 +74,39 @@ impl<'a> Source<'a> {
         source.map_err(|error| failed(id, &error))
     }
 
+    /// The end of the reference chain of `id` in the source (ISO 32000-2 §7.3.10; S1-180 D3): its
+    /// number and the object read there (`None` — absent); a chain that loops — the loop text.
+    /// `chains` remembers where the chain of every object of a walked path ends: the walks of one
+    /// call are linear in the file.
+    fn reach(self, id: ObjId, chains: &mut Chains) -> Result<(ObjId, Option<Arc<Parsed>>), String> {
+        let mut path = Vec::new();
+        let mut seen = BTreeSet::new();
+        let mut at = id;
+        let parsed = loop {
+            if let Some(end) = chains.get(&at) {
+                at = *end;
+                break self.get(at)?;
+            }
+            if !seen.insert(at) {
+                return Err(format!(
+                    "object {} refers to a reference chain that loops at object {}",
+                    number(id),
+                    number(at)
+                ));
+            }
+            let parsed = self.get(at)?;
+            match parsed.as_deref().map(|parsed| &parsed.body) {
+                Some(Body::Object(Object::Ref(next))) => {
+                    path.push(at);
+                    at = *next;
+                }
+                _ => break parsed,
+            }
+        };
+        chains.extend(path.into_iter().map(|link| (link, at)));
+        Ok((at, parsed))
+    }
+
     /// The source catalog (the `/Root` of its trailer); without a source — empty.
     fn catalog(self) -> Result<Dict, String> {
         let Some(root) = self.store.file().map(File::root) else {
@@ -86,6 +119,9 @@ impl<'a> Source<'a> {
     }
 }
 
+/// Where the reference chains of the source end, by every object of a walked path ([`Source::reach`]).
+type Chains = BTreeMap<ObjId, ObjId>;
+
 fn warning(text: String) -> Warning {
     Warning {
         code: CODE,
@@ -95,15 +131,19 @@ fn warning(text: String) -> Warning {
     }
 }
 
-/// A value after dereferencing: `null` (§7.3.7: the same as no key) and a reference to a missing or
-/// free object (§7.3.10) — `None`; a read error — the text for the warning. A stream —
-/// `Some(Object::Null)`: 'not that type' at every call site (a dictionary, array, name or number is
-/// expected).
-fn resolve(src: Source<'_>, object: &Object) -> Result<Option<Object>, String> {
+/// A value after dereferencing, a reference chain to its end (§7.3.10; S1-180 D3): `null` (§7.3.7:
+/// the same as no key) and a reference to a missing or free object (§7.3.10) — `None`; a read
+/// error or a chain that loops — the text for the warning. A stream — `Some(Object::Null)`: 'not
+/// that type' at every call site (a dictionary, array, name or number is expected).
+fn resolve(
+    src: Source<'_>,
+    chains: &mut Chains,
+    object: &Object,
+) -> Result<Option<Object>, String> {
     let Object::Ref(id) = object else {
         return Ok(Some(object.clone()).filter(|object| *object != Object::Null));
     };
-    let parsed = src.get(*id)?;
+    let (_, parsed) = src.reach(*id, chains)?;
     Ok(parsed.and_then(|parsed| match &parsed.body {
         Body::Object(Object::Null) => None,
         Body::Object(object) => Some(object.clone()),
@@ -114,7 +154,7 @@ fn resolve(src: Source<'_>, object: &Object) -> Result<Option<Object>, String> {
 /// Whether a key has a value (`null` — no, §7.3.7); a read error — it has: the signature rule is
 /// cautious. The product uses the same to check `/Perms /UR3` when appending.
 pub fn present(src: Source<'_>, dict: &Dict, key: &[u8]) -> bool {
-    !matches!(entry(src, dict, key), Ok(None))
+    !matches!(entry(src, &mut Chains::new(), dict, key), Ok(None))
 }
 
 fn failed(id: ObjId, error: &Error) -> String {
@@ -127,7 +167,7 @@ pub fn perms(src: Source<'_>) -> Result<Option<Dict>, String> {
     let Some(raw) = catalog.get(b"Perms") else {
         return Ok(None);
     };
-    match resolve(src, raw)? {
+    match resolve(src, &mut Chains::new(), raw)? {
         None => Ok(None),
         Some(Object::Dict(dict)) => Ok(Some(dict)),
         Some(_) => Err("catalog /Perms is not a dictionary".into()),
@@ -142,12 +182,13 @@ pub fn docmdp(src: Source<'_>, perms: &Dict) -> Result<Option<i64>, String> {
     let Some(raw) = perms.get(b"DocMDP") else {
         return Ok(None);
     };
-    let signature = match resolve(src, raw)? {
+    let chains = &mut Chains::new();
+    let signature = match resolve(src, chains, raw)? {
         None => return Ok(None),
         Some(Object::Dict(signature)) => signature,
         Some(_) => return Err("/Perms /DocMDP is not a signature dictionary".into()),
     };
-    let references = match entry(src, &signature, b"Reference")? {
+    let references = match entry(src, chains, &signature, b"Reference")? {
         None => return Ok(Some(DEFAULT_P)),
         Some(Object::Array(references)) => references,
         // Table 258 calls `/Reference` a reference dictionary, Table 252 — an array of such.
@@ -155,21 +196,21 @@ pub fn docmdp(src: Source<'_>, perms: &Dict) -> Result<Option<i64>, String> {
         Some(_) => return Err("DocMDP signature /Reference is not an array".into()),
     };
     for reference in references {
-        let reference = match resolve(src, &reference)? {
+        let reference = match resolve(src, chains, &reference)? {
             None => continue,
             Some(Object::Dict(reference)) => reference,
             Some(_) => return Err("DocMDP signature /Reference item is not a dictionary".into()),
         };
-        let method = entry(src, &reference, b"TransformMethod")?;
+        let method = entry(src, chains, &reference, b"TransformMethod")?;
         if !matches!(&method, Some(Object::Name(name)) if name.as_bytes() == b"DocMDP") {
             continue;
         }
-        let params = match entry(src, &reference, b"TransformParams")? {
+        let params = match entry(src, chains, &reference, b"TransformParams")? {
             None => return Ok(Some(DEFAULT_P)),
             Some(Object::Dict(params)) => params,
             Some(_) => return Err("DocMDP /TransformParams is not a dictionary".into()),
         };
-        return match entry(src, &params, b"P")? {
+        return match entry(src, chains, &params, b"P")? {
             None => Ok(Some(DEFAULT_P)),
             Some(Object::Int(p)) => Ok(Some(p)),
             Some(Object::Real(p)) if p.value().fract() == 0.0 && p.value().abs() < 1e15 => {
@@ -182,10 +223,15 @@ pub fn docmdp(src: Source<'_>, perms: &Dict) -> Result<Option<i64>, String> {
 }
 
 /// The value of the key `key` after dereferencing; no key — `None`.
-fn entry(src: Source<'_>, dict: &Dict, key: &[u8]) -> Result<Option<Object>, String> {
+fn entry(
+    src: Source<'_>,
+    chains: &mut Chains,
+    dict: &Dict,
+    key: &[u8],
+) -> Result<Option<Object>, String> {
     match dict.get(key) {
         None => Ok(None),
-        Some(raw) => resolve(src, raw),
+        Some(raw) => resolve(src, chains, raw),
     }
 }
 
@@ -203,13 +249,14 @@ pub(crate) fn signed_with(src: Source<'_>, walk: &mut Walk) -> Result<bool, Stri
     let Some(raw) = catalog.get(b"AcroForm") else {
         return Ok(false);
     };
-    let form = match resolve(src, raw)? {
+    let chains = &mut Chains::new();
+    let form = match resolve(src, chains, raw)? {
         None => return Ok(false),
         Some(Object::Dict(form)) => form,
         Some(_) => return Err("/AcroForm is not a dictionary".into()),
     };
     if let Some(flags) = form.get(b"SigFlags")
-        && let Some(Object::Int(flags)) = resolve(src, flags)?
+        && let Some(Object::Int(flags)) = resolve(src, chains, flags)?
         && flags & 2 != 0
     {
         return Ok(true);
@@ -217,12 +264,12 @@ pub(crate) fn signed_with(src: Source<'_>, walk: &mut Walk) -> Result<bool, Stri
     let Some(raw) = form.get(b"Fields") else {
         return Ok(false);
     };
-    let roots = match resolve(src, raw)? {
+    let roots = match resolve(src, chains, raw)? {
         None => return Ok(false),
         Some(Object::Array(roots)) => roots,
         Some(_) => return Err("/Fields is not an array".into()),
     };
-    fields(src, roots, walk)
+    fields(src, chains, roots, walk)
 }
 
 /// A field in the walk: an `/Fields` or `/Kids` item, the inherited `/FT` and `/V` (shared by all
@@ -245,7 +292,12 @@ pub(crate) struct Walk {
 /// `/Kids` array by reference — once (a repeat is skipped); the items put on the stack during the
 /// walk — at most `Limits::items`, beyond — 'limit'. This makes the walk linear in the file size:
 /// each object by reference is read and copied at most once.
-fn fields(src: Source<'_>, roots: Vec<Object>, walk: &mut Walk) -> Result<bool, String> {
+fn fields(
+    src: Source<'_>,
+    chains: &mut Chains,
+    roots: Vec<Object>,
+    walk: &mut Walk,
+) -> Result<bool, String> {
     let mut stack: Vec<Item> = Vec::new();
     push(src, &mut stack, walk, roots, (None, None, 0))?;
     let mut visited = BTreeSet::new();
@@ -258,7 +310,12 @@ fn fields(src: Source<'_>, roots: Vec<Object>, walk: &mut Walk) -> Result<bool, 
                 if !visited.insert(id) {
                     continue;
                 }
-                let Some(parsed) = src.get(id)? else {
+                // A field by a reference chain: the one at its end, once (S1-180 D3).
+                let (end, parsed) = src.reach(id, chains)?;
+                if end != id && !visited.insert(end) {
+                    continue;
+                }
+                let Some(parsed) = parsed else {
                     continue;
                 };
                 match &parsed.body {
@@ -287,10 +344,11 @@ fn fields(src: Source<'_>, roots: Vec<Object>, walk: &mut Walk) -> Result<bool, 
             && let (Some(kind), Some(value)) = (&kind, &value)
             && is(
                 src,
+                chains,
                 kind,
                 |kind| matches!(kind, Object::Name(name) if name.as_bytes() == b"Sig"),
             )?
-            && is(src, value, |value| matches!(value, Object::Dict(_)))?
+            && is(src, chains, value, |value| matches!(value, Object::Dict(_)))?
         {
             return Ok(true);
         }
@@ -302,7 +360,11 @@ fn fields(src: Source<'_>, roots: Vec<Object>, walk: &mut Walk) -> Result<bool, 
                 if !arrays.insert(id) {
                     continue;
                 }
-                let Some(parsed) = src.get(id)? else {
+                let (end, parsed) = src.reach(id, chains)?;
+                if end != id && !arrays.insert(end) {
+                    continue;
+                }
+                let Some(parsed) = parsed else {
                     continue;
                 };
                 match &parsed.body {
@@ -363,12 +425,14 @@ fn push(
 /// A value (direct or by reference) satisfies `test` — without a copy of the value.
 fn is(
     src: Source<'_>,
+    chains: &mut Chains,
     object: &Object,
     test: impl FnOnce(&Object) -> bool,
 ) -> Result<bool, String> {
     match object {
         Object::Ref(id) => Ok(src
-            .get(*id)?
+            .reach(*id, chains)?
+            .1
             .is_some_and(|parsed| matches!(&parsed.body, Body::Object(object) if test(object)))),
         object => Ok(test(object)),
     }

@@ -4,7 +4,10 @@
 //! 8-bit link with the same flags (`docs/tasks/S1-21/measurements.md`). The grey proof is the same
 //! link into `gray` of the set ([`gray_from_composite`]).
 
+use std::sync::Arc;
+
 use ifpdf_icc::{Intent, Limits, Model, Options, Precalc, Profile, Transform};
+use ifpdf_model::Document;
 use ifpdf_render::{Error, Profiles};
 
 /// Pixels per `Transform::apply` call, if the row width is not given.
@@ -18,6 +21,14 @@ pub fn narrow(v: u16) -> u8 {
     ((u32::from(v) + 128) / 257) as u8
 }
 
+/// The key of the preview's output link in a [`ifpdf_render::KeptDocument`] (brief S1-178 P2,
+/// D15): the set, compared by pointer, and the target model.
+#[derive(PartialEq)]
+struct Key {
+    profiles: Profiles,
+    model: Model,
+}
+
 /// The link `output` → `rgb` of the set (or `gray` — the grey proof, brief S1-47, P5b, item 2).
 pub(crate) struct Link {
     transform: Transform,
@@ -28,6 +39,34 @@ pub(crate) struct Link {
 impl Link {
     pub(crate) fn new(profiles: &Profiles) -> Result<Link, Error> {
         Link::to(profiles, Model::Rgb)
+    }
+
+    /// The link of [`Link::new`] through the store of `options.kept` when `doc` is its document
+    /// (brief S1-178 P2, D15): kept by the set and the target model, charged by the transform's
+    /// memory. Without a store, or for another document, it is built as [`Link::new`].
+    pub(crate) fn kept(
+        doc: &Document,
+        options: &ifpdf_render::Options,
+    ) -> Result<Arc<Link>, Error> {
+        let model = Model::Rgb;
+        match options
+            .kept
+            .as_ref()
+            .filter(|kept| std::ptr::eq(doc, &**kept.document()))
+        {
+            Some(kept) => kept.entry(
+                Key {
+                    profiles: options.profiles.clone(),
+                    model,
+                },
+                || {
+                    let link = Link::to(&options.profiles, model)?;
+                    let bytes = link.transform.memory() as u64;
+                    Ok((link, bytes))
+                },
+            ),
+            None => Link::to(&options.profiles, model).map(Arc::new),
+        }
     }
 
     /// The link `output` → the set profile of model `model`: `Model::Gray` — `gray`, otherwise

@@ -319,3 +319,71 @@ fn image_repair_is_marked_in_both_modes() {
         "{texts:?}"
     );
 }
+
+/// S1-180 P2 T3 N4 (D2, `s1180_p2`, `im_width`, `im_decode`, `im_mask`, `im_smask`): a 2 x 2 RGB
+/// image (red, green / blue, white) whose key is the chain 6 -> 7 -> value: the `pdf.by_standard`
+/// note; `/Decode`, the colour-key `/Mask` and `/SMask` drawn as their twins with the value written
+/// in place (ISO 32000-2 §7.3.10). Catches the `/Decode` refusal and the three one-level reads
+/// (`data.rs` twice, `image.rs` `soft_mask`).
+#[test]
+fn image_keys_by_a_chain_read_at_the_end() {
+    const RGB: &[u8] = &[255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255];
+    const IMAGE: &str = "/ColorSpace /DeviceRGB /BitsPerComponent 8";
+    let smask = stream(
+        "/Type /XObject /Subtype /Image /Width 2 /Height 2 /ColorSpace /DeviceGray /BitsPerComponent 8",
+        &[255, 0, 128, 255],
+    );
+    // The image 5 with `/key value` written by `put`; the objects 6, 7 and the grey image 8.
+    let image = |put: &str, more: &[Vec<u8>]| {
+        let mut pdf = Pdf::new("0 0 64 64", "q 40 0 0 40 10 10 cm /Im0 Do Q");
+        pdf.resources = "/XObject << /Im0 5 0 R >>".into();
+        pdf.objects.push(stream(
+            &format!("/Type /XObject /Subtype /Image {IMAGE} {put}"),
+            RGB,
+        ));
+        pdf.objects.extend(more.iter().cloned());
+        pdf.bytes()
+    };
+    let chain = |value: &[u8]| vec![b"7 0 R".to_vec(), value.to_vec(), smask.clone()];
+    // `end`: 7, or for `/SMask` the image 8 that 7 refers to.
+    let note = |key: &str, end: u32, gs: &str| {
+        format!(
+            "standard: an image's /{key} refers to object 6 0, whose value is a reference: the \
+             value is object {end} 0 at the chain's end (§7.3.10); {gs}"
+        )
+    };
+    let by_standard = |rendered: &Rendered| -> Vec<String> {
+        rendered
+            .warnings
+            .iter()
+            .chain(&rendered.repairs)
+            .filter(|w| w.code == "pdf.by_standard")
+            .map(|w| w.text.clone())
+            .collect()
+    };
+    let width = image("/Width 6 0 R /Height 2", &chain(b"2"));
+    let rendered = go(&width, false).unwrap();
+    assert_eq!(
+        by_standard(&rendered),
+        [note("Width", 7, "gs does not draw the image")]
+    );
+    for (key, value, direct, end) in [
+        ("Decode", "[1 0 1 0 1 0]", "[1 0 1 0 1 0]", 7),
+        ("Mask", "[200 255 0 50 0 50]", "[200 255 0 50 0 50]", 7),
+        ("SMask", "8 0 R", "8 0 R", 8),
+    ] {
+        let more = chain(value.as_bytes());
+        let chained = image(&format!("/Width 2 /Height 2 /{key} 6 0 R"), &more);
+        let rendered = go(&chained, false).unwrap();
+        assert_eq!(
+            by_standard(&rendered),
+            [note(key, end, &format!("gs reads no /{key}"))]
+        );
+        let twin = image(&format!("/Width 2 /Height 2 /{key} {direct}"), &more);
+        let twin = go(&twin, false).unwrap();
+        assert_eq!(rendered.plates.planes.len(), twin.plates.planes.len());
+        for (plane, expected) in rendered.plates.planes.iter().zip(&twin.plates.planes) {
+            assert!(plane.samples == expected.samples, "/{key}");
+        }
+    }
+}

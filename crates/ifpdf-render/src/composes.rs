@@ -58,6 +58,7 @@ impl<'d> Composes<'d> {
             self.annotations,
             &outcome.features,
             Some(outcome.page_cs.as_deref()),
+            &ifpdf_host::Cancel::new(),
         )
     }
 }

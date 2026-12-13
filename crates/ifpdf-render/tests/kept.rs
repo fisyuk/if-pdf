@@ -1,0 +1,821 @@
+//! Decoded page parts kept between renders (brief S1-178, P1, K1–K6, K8): a render through a
+//! [`KeptDocument`] gives the result of a fresh render of the same options, and the store serves
+//! what it holds.
+
+mod common;
+
+use std::sync::{Arc, Barrier, mpsc};
+use std::time::{Duration, Instant};
+
+use common::{ISOCOATED, PSO, Pdf, stream};
+use ifpdf_host::Cancel;
+use ifpdf_model::{Bytes, Document, Limits};
+use ifpdf_render::{
+    KeptDocument, Options, Profiles, Window, render, render_measured, render_rows_measured,
+};
+
+type Outcome = Result<ifpdf_render::Rendered, ifpdf_render::Error>;
+
+fn open(bytes: Vec<u8>) -> Arc<Document> {
+    Arc::new(Document::open(Bytes::from(bytes), &Limits::default()).expect("the file opens"))
+}
+
+/// The whole outcome as text: plates, warnings, repairs, counters, or the error with its numbers.
+fn view(outcome: &Outcome) -> String {
+    format!("{outcome:?}")
+}
+
+fn with(options: &Options, kept: &KeptDocument) -> Options {
+    let mut options = options.clone();
+    options.kept = Some(kept.clone());
+    options
+}
+
+/// The kept render of `options` equals the fresh one.
+fn same(doc: &Arc<Document>, kept: &KeptDocument, options: &Options) -> Outcome {
+    let page = doc.page(1).unwrap().unwrap();
+    let fresh = render(doc, &page, options);
+    let served = render(doc, &page, &with(options, kept));
+    assert_eq!(view(&served), view(&fresh), "kept ≠ fresh");
+    served
+}
+
+/// A zlib stream of stored blocks.
+fn zlib(data: &[u8]) -> Vec<u8> {
+    let mut out = vec![0x78, 0x01];
+    let chunks: Vec<&[u8]> = data.chunks(65_535).collect();
+    for (k, chunk) in chunks.iter().enumerate() {
+        out.push(u8::from(k + 1 == chunks.len()));
+        let len = chunk.len() as u16;
+        out.extend_from_slice(&len.to_le_bytes());
+        out.extend_from_slice(&(!len).to_le_bytes());
+        out.extend_from_slice(chunk);
+    }
+    let (mut a, mut b) = (1u32, 0u32);
+    for &byte in data {
+        a = (a + u32::from(byte)) % 65_521;
+        b = (b + a) % 65_521;
+    }
+    out.extend_from_slice(&((b << 16) | a).to_be_bytes());
+    out
+}
+
+fn samples(n: usize, seed: u8) -> Vec<u8> {
+    (0..n).map(|i| (i as u8).wrapping_mul(37) ^ seed).collect()
+}
+
+/// K1's page: an `ICCBased` image and an `ICCBased` fill of one embedded CMYK profile (PSO: the
+/// default output profile is ISO coated, and a source equal to it takes no link).
+fn icc_page() -> Arc<Document> {
+    profile_page(PSO, 4)
+}
+
+/// An `ICCBased` image and an `ICCBased` fill of the embedded profile `profile` of `n` components.
+fn profile_page(profile: &[u8], n: usize) -> Arc<Document> {
+    let fill = ["0.2", "0.4", "0.6", "0.1"][..n].join(" ");
+    let mut pdf = Pdf::new(
+        "0 0 72 72",
+        &format!("/P cs {fill} scn 0 0 36 36 re f q 36 0 0 36 36 36 cm /Im Do Q"),
+    );
+    pdf.resources = "/ColorSpace << /P [/ICCBased 5 0 R] >> /XObject << /Im 6 0 R >>".into();
+    pdf.objects = vec![
+        stream(&format!("/N {n}"), profile),
+        stream(
+            "/Type /XObject /Subtype /Image /Width 4 /Height 4 /ColorSpace [/ICCBased 5 0 R] \
+             /BitsPerComponent 8",
+            &samples(16 * n, 3),
+        ),
+    ];
+    open(pdf.bytes())
+}
+
+/// An RGB profile other than the default one (`ifpdf-color`'s group fixture, CC0): K2's source.
+const WIDE: &[u8] = include_bytes!("../../ifpdf-color/src/group/WideGamutCompat-v4.icc");
+
+#[test]
+fn links_reused_across_resolutions() {
+    let doc = icc_page();
+    let kept = KeptDocument::new(doc.clone(), u64::MAX);
+    for (k, dpi) in [72, 150, 72].into_iter().enumerate() {
+        same(&doc, &kept, &Options::new(dpi)).expect("renders");
+        if k > 0 {
+            assert!(kept.stats().hits > 0, "{dpi} dpi: {:?}", kept.stats());
+        }
+    }
+}
+
+/// K2. The source is RGB: with the two full CMYK profiles of the fixtures (ISO coated, PSO; the
+/// CGATS one has no output direction) a CMYK source has only one output other than itself.
+#[test]
+fn link_key_holds_colour_options() {
+    let doc = profile_page(WIDE, 3);
+    let kept = KeptDocument::new(doc.clone(), u64::MAX);
+    let other = Profiles::new(
+        Arc::from(common::GREY),
+        Arc::from(common::SRGB),
+        Arc::from(ISOCOATED),
+        Arc::from(PSO),
+    );
+    let mut keys = ifpdf_color::Overrides::default();
+    keys.kinds[ifpdf_color::Kind::Image.index()].output = Some(Arc::from(PSO));
+    let base = Options::new(72);
+    let mut by_profiles = base.clone();
+    by_profiles.profiles = other;
+    let mut by_kind = base.clone();
+    by_kind.keys.color = Some(Arc::new(keys));
+    let configs = [base, by_profiles, by_kind];
+    for round in 0..2 {
+        for options in &configs {
+            same(&doc, &kept, options).expect("renders");
+        }
+        assert!(round == 0 || kept.stats().hits > 0);
+    }
+}
+
+/// The SOF size of a JPEG: (width, height).
+fn jpeg_size(data: &[u8]) -> (u32, u32) {
+    let at = data
+        .windows(2)
+        .position(|w| w[0] == 0xFF && matches!(w[1], 0xC0..=0xC2))
+        .expect("a SOF marker");
+    let h = u32::from(u16::from_be_bytes([data[at + 5], data[at + 6]]));
+    let w = u32::from(u16::from_be_bytes([data[at + 7], data[at + 8]]));
+    (w, h)
+}
+
+/// K3's page: a Flate image XObject `A` over the whole page, a DCT image `B` and a second Flate
+/// image XObject `C` over the whole page, drawn after `A`. Each Flate image has 256 KiB of rows,
+/// large beside the plates: in a render in passes the peak is `C`'s decode while `A`'s pass record
+/// is held, so a pass record that a store hit leaves unfilled lowers `Rendered::spent.memory`
+/// (rollback 7 of the brief; one large image alone holds its record's reservation during its own
+/// draw either way, `measurements.md`).
+fn image_page() -> Arc<Document> {
+    let jpeg = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/dct_rgb_restart_444.jpg"
+    ))
+    .unwrap();
+    let (w, h) = jpeg_size(&jpeg);
+    let mut pdf = Pdf::new(
+        "0 0 72 72",
+        "q 72 0 0 72 0 0 cm /A Do Q q 72 0 0 36 0 36 cm /B Do Q q 72 0 0 72 0 0 cm /C Do Q",
+    );
+    pdf.resources = "/XObject << /A 5 0 R /B 6 0 R /C 7 0 R >>".into();
+    let flate = |seed| {
+        stream(
+            "/Type /XObject /Subtype /Image /Width 256 /Height 256 /ColorSpace /DeviceCMYK \
+             /BitsPerComponent 8 /Filter /FlateDecode",
+            &zlib(&samples(256 * 256 * 4, seed)),
+        )
+    };
+    pdf.objects = vec![
+        flate(9),
+        stream(
+            &format!(
+                "/Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceRGB \
+                 /BitsPerComponent 8 /Filter /DCTDecode"
+            ),
+            &jpeg,
+        ),
+        flate(77),
+    ];
+    open(pdf.bytes())
+}
+
+/// The smallest value of `set` in `0..=high` at which the render succeeds (a refusal below it).
+fn least(doc: &Arc<Document>, options: &Options, set: impl Fn(&mut Options, u64)) -> u64 {
+    let page = doc.page(1).unwrap().unwrap();
+    let (mut low, mut high) = (0u64, 1u64 << 40);
+    while low < high {
+        let mid = low + (high - low) / 2;
+        let mut probe = options.clone();
+        set(&mut probe, mid);
+        match render(doc, &page, &probe) {
+            Ok(_) => high = mid,
+            Err(_) => low = mid + 1,
+        }
+    }
+    low
+}
+
+#[test]
+fn image_records_charged_as_fresh() {
+    let doc = image_page();
+    let page = doc.page(1).unwrap().unwrap();
+    let kept = KeptDocument::new(doc.clone(), u64::MAX);
+    same(&doc, &kept, &Options::new(72)).expect("renders");
+    let options = Options::new(150);
+    let fresh = same(&doc, &kept, &options).expect("renders");
+    assert!(kept.stats().hits >= 2, "{:?}", kept.stats());
+    // `image_work` at the fresh charge minus 1: the same refusal.
+    let mut short = options.clone();
+    short.limits.image_work = fresh.spent.image_work - 1;
+    let refused = same(&doc, &kept, &short);
+    assert!(refused.is_err());
+    // `memory` just below the least that renders: the same refusal (the decode holds its memory).
+    let memory = least(&doc, &options, |o, v| o.limits.memory = v);
+    let mut tight = options.clone();
+    tight.limits.memory = memory - 1;
+    let refused = same(&doc, &kept, &tight);
+    assert!(
+        matches!(
+            refused,
+            Err(ifpdf_render::Error::Limit { what: "memory", .. })
+        ),
+        "{refused:?}"
+    );
+    // Passes: the first and third values equal fresh (`spent.memory` included); the second (the
+    // actual work) has less `image_work`, else equal.
+    let mut passes = options.clone();
+    passes.pass_rows = fresh.plates.height.div_ceil(3);
+    let rows = |o: &Options| render_rows_measured(&doc, &page, o, &mut |_, _| Ok(()));
+    let a = rows(&passes);
+    let mut b = rows(&with(&passes, &kept));
+    assert_eq!(view(&b.0), view(&a.0));
+    assert_eq!(
+        b.0.as_ref().unwrap().spent.memory,
+        a.0.as_ref().unwrap().spent.memory
+    );
+    assert_eq!(format!("{:?}", b.2), format!("{:?}", a.2));
+    assert!(b.1.image_work < a.1.image_work, "{b:?}\n{a:?}");
+    b.1.image_work = a.1.image_work;
+    assert_eq!(b.1, a.1);
+}
+
+#[test]
+fn image_notes_replayed() {
+    // An 8 × 8 gray image whose data is longer than W·H: the decode warns (E2 of `ifpdf-image`).
+    let mut pdf = Pdf::new("0 0 72 72", "q 72 0 0 72 0 0 cm /A Do Q");
+    pdf.resources = "/XObject << /A 5 0 R >>".into();
+    pdf.objects = vec![stream(
+        "/Type /XObject /Subtype /Image /Width 8 /Height 8 /ColorSpace /DeviceGray \
+         /BitsPerComponent 8 /Filter /FlateDecode",
+        &zlib(&samples(80, 1)),
+    )];
+    let doc = open(pdf.bytes());
+    let kept = KeptDocument::new(doc.clone(), u64::MAX);
+    let first = same(&doc, &kept, &Options::new(72)).unwrap();
+    assert!(
+        !first.warnings.is_empty() || !first.repairs.is_empty(),
+        "the page has no note"
+    );
+    let hits = kept.stats().hits;
+    same(&doc, &kept, &Options::new(150)).expect("renders");
+    assert!(kept.stats().hits > hits);
+}
+
+/// K5's page: two Flate DeviceGray images of `side` × `side`, so a record holds `side²` bytes.
+fn gray_page(side: u32) -> Arc<Document> {
+    let mut pdf = Pdf::new(
+        "0 0 72 72",
+        "q 36 0 0 36 0 0 cm /A Do Q q 36 0 0 36 36 36 cm /B Do Q",
+    );
+    pdf.resources = "/XObject << /A 5 0 R /B 6 0 R >>".into();
+    let n = (side * side) as usize;
+    let image = |seed| {
+        stream(
+            &format!(
+                "/Type /XObject /Subtype /Image /Width {side} /Height {side} /ColorSpace \
+                 /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode"
+            ),
+            &zlib(&samples(n, seed)),
+        )
+    };
+    pdf.objects = vec![image(1), image(2)];
+    open(pdf.bytes())
+}
+
+#[test]
+fn store_is_bounded() {
+    let side = 32u32;
+    let record = u64::from(side * side);
+    let doc = gray_page(side);
+    let small = KeptDocument::new(doc.clone(), record - 1);
+    same(&doc, &small, &Options::new(72)).expect("renders");
+    assert_eq!(small.stats().items, 0);
+    let one = record + record / 2;
+    let kept = KeptDocument::new(doc.clone(), one);
+    for dpi in [72, 150, 72] {
+        same(&doc, &kept, &Options::new(dpi)).expect("renders");
+        assert!(kept.stats().held <= one, "{:?}", kept.stats());
+    }
+    assert!(kept.stats().evicted > 0, "{:?}", kept.stats());
+}
+
+#[test]
+fn two_threads_and_refused_decode() {
+    let doc = icc_page();
+    let page = doc.page(1).unwrap().unwrap();
+    let fresh: Vec<String> = [72, 150]
+        .map(|dpi| view(&render(&doc, &page, &Options::new(dpi))))
+        .into();
+    let serial = KeptDocument::new(doc.clone(), u64::MAX);
+    for dpi in [72, 150] {
+        render(&doc, &page, &with(&Options::new(dpi), &serial)).unwrap();
+    }
+    for _ in 0..4 {
+        let kept = KeptDocument::new(doc.clone(), u64::MAX);
+        let barrier = Barrier::new(2);
+        std::thread::scope(|scope| {
+            for (k, dpi) in [72, 150].into_iter().enumerate() {
+                let (doc, kept, barrier, fresh) = (&doc, &kept, &barrier, &fresh);
+                scope.spawn(move || {
+                    let page = doc.page(1).unwrap().unwrap();
+                    barrier.wait();
+                    let got = render(doc, &page, &with(&Options::new(dpi), kept));
+                    assert_eq!(view(&got), fresh[k]);
+                });
+            }
+        });
+        let (a, b) = (kept.stats(), serial.stats());
+        assert_eq!((a.held, a.items), (b.held, b.items));
+    }
+    // A refused decode puts nothing.
+    let doc = gray_page(32);
+    let page = doc.page(1).unwrap().unwrap();
+    let kept = KeptDocument::new(doc.clone(), u64::MAX);
+    let mut short = Options::new(72);
+    short.limits.image_work = 16;
+    let refused = same(&doc, &kept, &short);
+    assert!(refused.is_err(), "{refused:?}");
+    assert_eq!(kept.stats().items, 0);
+    same(&doc, &kept, &Options::new(72)).expect("renders");
+    drop(page);
+}
+
+#[test]
+fn other_document_ignored() {
+    let a = gray_page(16);
+    let mut pdf = Pdf::new(
+        "0 0 72 72",
+        "q 36 0 0 36 0 0 cm /A Do Q q 36 0 0 36 36 36 cm /B Do Q",
+    );
+    pdf.resources = "/XObject << /A 5 0 R /B 6 0 R >>".into();
+    let image = |seed| {
+        stream(
+            "/Type /XObject /Subtype /Image /Width 16 /Height 16 /ColorSpace /DeviceGray \
+             /BitsPerComponent 8 /Filter /FlateDecode",
+            &zlib(&samples(256, seed)),
+        )
+    };
+    pdf.objects = vec![image(7), image(8)];
+    let b = open(pdf.bytes());
+    let kept = KeptDocument::new(a.clone(), u64::MAX);
+    same(&a, &kept, &Options::new(72)).expect("renders");
+    let before = kept.stats();
+    same(&b, &kept, &Options::new(72)).expect("renders");
+    assert_eq!(kept.stats(), before);
+}
+
+/// Security review of P1: a raw image (no filter, so `ifpdf-image` does not hold its declared size
+/// to `image_bytes`) that declares 16 MiB of rows over `limits.image_bytes` and carries 3 rows. The
+/// kept render equals fresh and the store holds nothing for it (no record reserved for its size).
+#[test]
+fn short_stream_of_a_huge_image_not_held() {
+    let side = 4096u32;
+    let mut pdf = Pdf::new("0 0 72 72", "q 72 0 0 72 0 0 cm /A Do Q");
+    pdf.resources = "/XObject << /A 5 0 R >>".into();
+    pdf.objects = vec![stream(
+        &format!(
+            "/Type /XObject /Subtype /Image /Width {side} /Height {side} /ColorSpace /DeviceGray \
+             /BitsPerComponent 8"
+        ),
+        &samples(3 * side as usize, 4),
+    )];
+    let doc = open(pdf.bytes());
+    let mut options = Options::new(72);
+    options.limits.image_bytes = 1 << 20;
+    assert!(u64::from(side * side) > options.limits.image_bytes);
+    let kept = KeptDocument::new(doc.clone(), u64::MAX);
+    same(&doc, &kept, &options).expect("renders");
+    let stats = kept.stats();
+    assert_eq!((stats.items, stats.held), (0, 0), "{stats:?}");
+}
+
+/// Removes a test's temporary folder when the test ends, also when an assertion fails first.
+struct Cleanup(std::path::PathBuf);
+
+impl Drop for Cleanup {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// An image with its data in an external file (`/F`, ISO 32000-2, 7.3.8.2; D8 of S1-159) is not
+/// kept: after the file changes, the kept render equals the fresh render of the new data.
+#[test]
+fn external_image_data_not_kept() {
+    let folder = std::env::temp_dir().join(format!("s178_external-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let _cleanup = Cleanup(folder.clone());
+    let file = folder.join("d.raw");
+    std::fs::write(&file, samples(64, 1)).unwrap();
+    let mut pdf = Pdf::new("0 0 72 72", "q 72 0 0 72 0 0 cm /A Do Q");
+    pdf.resources = "/XObject << /A 5 0 R >>".into();
+    pdf.objects = vec![stream(
+        "/Type /XObject /Subtype /Image /Width 8 /Height 8 /ColorSpace /DeviceGray \
+         /BitsPerComponent 8 /F (d.raw)",
+        b"",
+    )];
+    let mut doc = Document::open(Bytes::from(pdf.bytes()), &Limits::default()).unwrap();
+    doc.set_external_files(ifpdf_model::ExternalFiles::InFolder(folder.clone()));
+    let doc = Arc::new(doc);
+    let kept = KeptDocument::new(doc.clone(), u64::MAX);
+    let first = same(&doc, &kept, &Options::new(72)).expect("renders");
+    std::fs::write(&file, samples(64, 200)).unwrap();
+    let second = same(&doc, &kept, &Options::new(72)).expect("renders");
+    assert_ne!(first.plates, second.plates, "the file change shows");
+    assert_eq!(kept.stats().items, 0, "{:?}", kept.stats());
+}
+
+/// A file of the objects 1, 2, … with a cross-reference table; object 1 is the catalog.
+fn file_of(objects: &[Vec<u8>]) -> Vec<u8> {
+    let mut out = b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n".to_vec();
+    let mut offsets = Vec::new();
+    for (k, body) in objects.iter().enumerate() {
+        offsets.push(out.len());
+        out.extend_from_slice(format!("{} 0 obj\n", k + 1).as_bytes());
+        out.extend_from_slice(body);
+        out.extend_from_slice(b"\nendobj\n");
+    }
+    let xref = out.len();
+    out.extend_from_slice(
+        format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes(),
+    );
+    for offset in offsets {
+        out.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+    }
+    out.extend_from_slice(
+        format!(
+            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+            objects.len() + 1
+        )
+        .as_bytes(),
+    );
+    out
+}
+
+/// The two pages of K11: one Flate DeviceGray stream (object 7) that breaks after its first rows
+/// (a stored block of 8 rows, then a reserved block type), drawn by page 1 as an image and by page 2 as the `/SMask` of
+/// another image (object 8).
+fn broken_flate_pages() -> Arc<Document> {
+    let side = 32usize;
+    // A stored block of the first 8 rows, then a block of the reserved type 3 (RFC 1951, 3.2.3,
+    // <https://www.rfc-editor.org/rfc/rfc1951#section-3.2.3>: "11 - reserved (error)").
+    let rows = 8 * side;
+    let mut broken = vec![0x78, 0x01, 0x00];
+    broken.extend_from_slice(&(rows as u16).to_le_bytes());
+    broken.extend_from_slice(&(!(rows as u16)).to_le_bytes());
+    broken.extend_from_slice(&samples(side * side, 3)[..rows]);
+    broken.extend_from_slice(&[0x07, 0, 0, 0, 0]);
+    let gray = "/Type /XObject /Subtype /Image /Width 32 /Height 32 /ColorSpace /DeviceGray \
+                /BitsPerComponent 8";
+    let page = |contents: u32, name: &str, image: u32| {
+        format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 72 72] /Resources << /XObject << /{name} \
+             {image} 0 R >> >> /Contents {contents} 0 R >>"
+        )
+        .into_bytes()
+    };
+    open(file_of(&[
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>".to_vec(),
+        page(5, "I", 7),
+        page(6, "J", 8),
+        stream("", b"q 72 0 0 72 0 0 cm /I Do Q"),
+        stream("", b"q 72 0 0 72 0 0 cm /J Do Q"),
+        stream(&format!("{gray} /Filter /FlateDecode"), &broken),
+        stream(&format!("{gray} /SMask 7 0 R"), &samples(side * side, 5)),
+    ]))
+}
+
+/// K11 (brief S1-178 P2): one broken Flate stream used as an image (page 1) and as a soft mask
+/// (page 2). In both orders every render through one store equals fresh, and the first render puts
+/// an image record (the probe of step 3: the record of a partial decode is put in both orders,
+/// `measurements.md`). A key without the use would serve one use the other's rows and notes.
+#[test]
+fn broken_flate_as_image_and_smask() {
+    for order in [[1, 2], [2, 1]] {
+        let doc = broken_flate_pages();
+        let kept = KeptDocument::new(doc.clone(), u64::MAX);
+        for (k, number) in order.into_iter().enumerate() {
+            let page = doc.page(number).unwrap().unwrap();
+            let options = Options::new(72);
+            let fresh = render(&doc, &page, &options);
+            let served = render(&doc, &page, &with(&options, &kept));
+            assert_eq!(
+                view(&served),
+                view(&fresh),
+                "order {order:?}, page {number}"
+            );
+            let stats = kept.stats();
+            // No link: the stream and the image are DeviceGray, the page has no other colour.
+            let images = stats.items - stats.pages;
+            if k == 0 {
+                assert!(images >= 1, "order {order:?}: {stats:?}");
+            }
+        }
+    }
+}
+
+/// `threads` 4 and `band_rows` 16 at `dpi`: every level of the P2 tests takes the fill list.
+fn banded(dpi: u32) -> Options {
+    let mut options = Options::new(dpi);
+    options.threads = 4;
+    options.band_rows = 16;
+    options
+}
+
+/// L2. Records of three levels at a limit that holds two of them: the least recently used record
+/// leaves, a served record is refreshed, and the dropped stores free the document.
+#[test]
+fn page_records_by_level() {
+    let doc = icc_page();
+    let weak = Arc::downgrade(&doc);
+    let page = doc.page(1).unwrap().unwrap();
+    let probe = KeptDocument::new(doc.clone(), u64::MAX);
+    for dpi in [72, 102, 144] {
+        render(&doc, &page, &with(&banded(dpi), &probe)).expect("renders");
+    }
+    // The 144 put evicts exactly the least recently used entry, 72's record: the links and the
+    // image record were touched by 144's interpretation.
+    let limit = probe.stats().held - 1;
+    let kept = KeptDocument::new(doc.clone(), limit);
+    let mut served = Vec::new();
+    for dpi in [72, 102, 144, 102, 72, 102] {
+        let before = kept.stats().page_hits;
+        let fresh = render(&doc, &page, &banded(dpi));
+        let got = render(&doc, &page, &with(&banded(dpi), &kept));
+        assert_eq!(view(&got), view(&fresh), "{dpi} dpi");
+        let stats = kept.stats();
+        assert!(
+            stats.held <= limit && stats.pages <= 2,
+            "{dpi} dpi: {stats:?}"
+        );
+        served.push(stats.page_hits > before);
+    }
+    assert_eq!(served, [false, false, false, true, false, true]);
+    drop((probe, kept, page));
+    drop(doc);
+    assert!(weak.upgrade().is_none(), "a store holds the document");
+}
+
+/// L3's page: 144 × 144 pt, a 1024 × 1024 CMYK Flate image under a `/ca 0.5` group, so the image's
+/// rows outweigh the planes in phase A's memory.
+fn heavy_image_page() -> Arc<Document> {
+    let mut pdf = Pdf::new("0 0 144 144", "/G gs 144 0 0 144 0 0 cm /Im Do");
+    pdf.resources = "/ExtGState << /G << /ca 0.5 >> >> /XObject << /Im 5 0 R >>".into();
+    pdf.objects = vec![stream(
+        "/Type /XObject /Subtype /Image /Width 1024 /Height 1024 /ColorSpace /DeviceCMYK \
+         /BitsPerComponent 8 /Filter /FlateDecode",
+        &zlib(&samples(1024 * 1024 * 4, 5)),
+    )];
+    open(pdf.bytes())
+}
+
+/// L3. A record serves only with I9's memory proof, and never a render in several passes.
+#[test]
+fn page_record_memory_and_passes() {
+    let doc = heavy_image_page();
+    let page = doc.page(1).unwrap().unwrap();
+    let window = Some(Window {
+        x: 0,
+        y: 0,
+        width: 64,
+        height: 64,
+    });
+    let measured = |options: &Options| {
+        let (result, spent, content) = render_measured(&doc, &page, options);
+        format!("{result:?} {spent:?} {content:?}")
+    };
+    // Memory part: the limit is one byte below the least at which the fresh whole page renders
+    // (its `Spent::memory` holds peaks no check reads, `measurements.md`).
+    let mut options = banded(150);
+    options.limits.memory = least(&doc, &banded(150), |o, v| o.limits.memory = v) - 1;
+    let kept = KeptDocument::new(doc.clone(), u64::MAX);
+    let mut tile = options.clone();
+    tile.window = window;
+    let fresh = measured(&tile);
+    assert!(fresh.starts_with("Ok"), "{}", short(&fresh));
+    assert!(measured(&with(&tile, &kept)) == fresh, "the tile kept");
+    assert_eq!(kept.stats().pages, 1, "{:?}", kept.stats());
+    let fresh = measured(&options);
+    assert!(
+        fresh.starts_with("Err(Limit { what: \"memory\""),
+        "{}",
+        short(&fresh)
+    );
+    let got = measured(&with(&options, &kept));
+    assert!(got == fresh, "{} ≠ {}", short(&got), short(&fresh));
+    assert_eq!(kept.stats().page_hits, 0, "{:?}", kept.stats());
+    // Passes part: a limit at which the whole page takes several passes and the tile one.
+    // The second value's `image_work` is the actual decode: lower where the store serves the
+    // image record (P1, D3), else as fresh.
+    let rows = |options: &Options| {
+        let mut passes = 0;
+        let (result, spent, content) = render_rows_measured(&doc, &page, options, &mut |_, _| {
+            passes += 1;
+            Ok(())
+        });
+        (format!("{result:?} {content:?}"), passes, spent)
+    };
+    let same_rows = |got: (String, usize, ifpdf_render::Spent),
+                     want: (String, usize, ifpdf_render::Spent)| {
+        assert!(got.2.image_work <= want.2.image_work, "{:?}", got.2);
+        let mut spent = got.2;
+        spent.image_work = want.2.image_work;
+        let got = (got.0, got.1, format!("{spent:?}"));
+        let want = (want.0, want.1, format!("{:?}", want.2));
+        assert!(
+            got == want,
+            "{} ≠ {}",
+            short(&format!("{got:?}")),
+            short(&format!("{want:?}"))
+        );
+    };
+    // Passes of 100 rows: the whole page (300 rows) in several, the tile in one. A limit of
+    // `memory` that forces passes also fails I9's proof for the tile's record (`measurements.md`).
+    let mut options = banded(150);
+    options.pass_rows = 100;
+    let mut tile = options.clone();
+    tile.window = window;
+    let fresh = rows(&options);
+    assert!(
+        fresh.0.starts_with("Ok") && fresh.1 > 1,
+        "{}",
+        short(&fresh.0)
+    );
+    assert_eq!(rows(&tile).1, 1);
+    eprintln!(
+        "L3: pass_rows 100: the page in {} passes, the tile in 1",
+        fresh.1
+    );
+    let kept = KeptDocument::new(doc.clone(), u64::MAX);
+    same_rows(rows(&with(&tile, &kept)), rows(&tile));
+    assert_eq!(kept.stats().pages, 1, "{:?}", kept.stats());
+    same_rows(rows(&with(&options, &kept)), fresh);
+    assert_eq!(kept.stats().page_hits, 0, "{:?}", kept.stats());
+}
+
+/// Diff review P2, finding 1: a window refused by `plate_samples`, a check before the serving
+/// decision, returns all three values as fresh also when the store holds a record of its key.
+#[test]
+fn refusal_before_serving_as_fresh() {
+    let doc = open(
+        Pdf::new(
+            "0 0 200 200",
+            "0.5 0 0 0 k 10 10 100 100 re f\n0 0.5 0 0 k 50 50 100 100 re f\n",
+        )
+        .bytes(),
+    );
+    let page = doc.page(1).unwrap().unwrap();
+    let measured = |options: &Options| format!("{:?}", render_measured(&doc, &page, options));
+    // Four plates: a 32 × 32 window is within the limit, a 190 × 190 one is over it.
+    let mut options = banded(72);
+    options.limits.plate_samples = 100_000;
+    let window = |side: u32| {
+        let mut options = options.clone();
+        options.window = Some(Window {
+            x: 0,
+            y: 0,
+            width: side,
+            height: side,
+        });
+        options
+    };
+    let kept = KeptDocument::new(doc.clone(), u64::MAX);
+    let tile = window(32);
+    assert_eq!(measured(&with(&tile, &kept)), measured(&tile));
+    assert_eq!(kept.stats().pages, 1, "{:?}", kept.stats());
+    let refused = window(190);
+    let fresh = measured(&refused);
+    assert!(fresh.contains("\"plate_samples\""), "{fresh}");
+    assert_eq!(measured(&with(&refused, &kept)), fresh);
+}
+
+/// A long outcome for a failure message: its head, its length and a hash.
+fn short(text: &str) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    text.hash(&mut hasher);
+    let head: String = text.chars().take(160).collect();
+    format!("{head}… ({} chars, {:x})", text.len(), hasher.finish())
+}
+
+/// L4's page: full-page fills of changing colour, several hand-overs of the fill list.
+fn fills(count: usize) -> Arc<Document> {
+    let content: String = (0..count)
+        .map(|i| {
+            let c = (i % 100) as f64 / 100.0;
+            format!("{c:.2} {:.2} 0.3 0.1 k 0 0 612 792 re f\n", 1.0 - c)
+        })
+        .collect();
+    open(Pdf::new("0 0 612 792", &content).bytes())
+}
+
+/// Renders page 1 through `options` on another thread, sets the flag at 50 ms; the error code and
+/// the time from the flag to the return, under a 60 s watchdog.
+fn cancel_at_50ms(doc: &Arc<Document>, options: &Options) -> (Result<(), &'static str>, Duration) {
+    let cancel = Cancel::new();
+    let mut options = options.clone();
+    options.cancel = cancel.clone();
+    let (sender, receiver) = mpsc::channel();
+    let doc = doc.clone();
+    std::thread::spawn(move || {
+        let page = doc.page(1).unwrap().unwrap();
+        let result = render(&doc, &page, &options)
+            .map(|_| ())
+            .map_err(|e| e.code());
+        let _ = sender.send((result, Instant::now()));
+    });
+    std::thread::sleep(Duration::from_millis(50));
+    let set = Instant::now();
+    cancel.cancel();
+    let (result, at) = receiver
+        .recv_timeout(Duration::from_secs(60))
+        .expect("the render returns within 60 s of the flag");
+    (result, at.saturating_duration_since(set))
+}
+
+/// L4. A cancelled render puts no record; a served render stops at the flag.
+#[test]
+fn served_render_cancelled() {
+    let doc = fills(FILLS);
+    let options = banded(72);
+    let kept = KeptDocument::new(doc.clone(), u64::MAX);
+    let (result, cold) = cancel_at_50ms(&doc, &with(&options, &kept));
+    eprintln!("L4 (a): {result:?}, flag to return {cold:?}");
+    assert_eq!(result, Err("render.cancelled"));
+    assert_eq!(kept.stats().pages, 0, "{:?}", kept.stats());
+    let kept = KeptDocument::new(doc.clone(), u64::MAX);
+    let page = doc.page(1).unwrap().unwrap();
+    render(&doc, &page, &with(&options, &kept)).expect("renders");
+    assert_eq!(kept.stats().pages, 1, "{:?}", kept.stats());
+    let start = Instant::now();
+    render(&doc, &page, &with(&options, &kept)).expect("renders");
+    let served = start.elapsed();
+    assert_eq!(kept.stats().page_hits, 1, "{:?}", kept.stats());
+    let (result, stop) = cancel_at_50ms(&doc, &with(&options, &kept));
+    eprintln!("L4: served render {served:?}; (c) {result:?}, flag to return {stop:?}");
+    assert_eq!(result, Err("render.cancelled"));
+}
+
+/// L4's fill count (`measurements.md`).
+const FILLS: usize = 30000;
+
+/// L6. A cheap page served: the one-band repeat of the whole page and a window across the band
+/// boundary replay a record captured by a window without it.
+#[test]
+fn cheap_page_served() {
+    let (sender, receiver) = mpsc::channel();
+    std::thread::spawn(move || {
+        let content: String = (0..40)
+            .map(|i| {
+                let c = f64::from(i % 10) / 10.0;
+                format!(
+                    "{c:.1} 0.2 {:.1} 0 k {} {} 300 200 re f\n",
+                    1.0 - c,
+                    (i * 7) % 300,
+                    (i * 11) % 300
+                )
+            })
+            .collect();
+        let doc = open(Pdf::new("0 0 576 480", &content).bytes());
+        let page = doc.page(1).unwrap().unwrap();
+        let mut options = Options::new(150);
+        options.threads = 4;
+        let kept = KeptDocument::new(doc.clone(), u64::MAX);
+        let measured = |options: &Options| {
+            let (result, spent, content) = render_measured(&doc, &page, options);
+            format!("{result:?} {spent:?} {content:?}")
+        };
+        for window in [
+            Some(Window {
+                x: 0,
+                y: 0,
+                width: 1200,
+                height: 64,
+            }),
+            None,
+            Some(Window {
+                x: 0,
+                y: 200,
+                width: 1200,
+                height: 799,
+            }),
+        ] {
+            let mut options = options.clone();
+            options.window = window;
+            assert_eq!(
+                measured(&with(&options, &kept)),
+                measured(&options),
+                "{window:?}"
+            );
+        }
+        let _ = sender.send(kept.stats().page_hits);
+    });
+    let hits = receiver
+        .recv_timeout(Duration::from_secs(60))
+        .expect("L6 returns within 60 s");
+    assert_eq!(hits, 2);
+}

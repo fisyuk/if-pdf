@@ -63,6 +63,10 @@ Ghostscript does not document are ignored with a warning.
 - `1`: the run stopped on an error. The message starts with `Error: <code>:` on standard
   error. Unless standard output carries data or `-sstdout=%stderr` is given, the
   error is repeated on standard output after `**** `, as Ghostscript does.
+- A raster run stopped by SIGINT or SIGTERM (Unix) removes its files and ends by that
+  signal, with no message, as Ghostscript 10.08 does (measure `s174_gs_sig`). A shell
+  reports a status above 128 (POSIX.1-2017, Shell Command Language, 2.8.2): 130 or 143
+  in bash, zsh and dash.
 
 Warnings start with `Warning: <code>:`. Every code is listed, with what to do about
 it, in [Diagnostic codes](codes.md).

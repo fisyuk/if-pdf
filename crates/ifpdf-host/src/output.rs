@@ -37,7 +37,8 @@ impl fmt::Display for Error {
 impl std::error::Error for Error {}
 
 /// An output file opened by the sink: written as a stream, then committed ([`HostFile::commit`] — a
-/// flush to the medium).
+/// flush to the medium). A file dropped without `commit` is incomplete (an error or a cancel), and a
+/// sink on disk removes it or never shows it under its name.
 pub trait HostFile: Write + Seek + Send {
     /// The file is complete: flush buffers and data to the medium.
     fn commit(self: Box<Self>) -> std::io::Result<()>;

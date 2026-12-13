@@ -3012,6 +3012,158 @@ fn single_reference_member_reads_as_its_number() {
     assert_eq!(texts(page.warnings(), "pdf.gs_repair"), [note]);
 }
 
+/// S1-180 T1, D1 (`s1180_box`): a page box item that refers to a reference chain, also one that
+/// ends at an object-stream member that is a single reference (20 -> 10, the member `21 0 R`).
+#[test]
+fn box_items_by_chains_read_as_gs_reads_them() {
+    let chain = [(20, "21 0 R"), (21, "40")];
+    let item_note = |key: &str, end: &str, gs: &str| {
+        format!(
+            "standard: a /{key} item refers to object 20 0, whose value is a reference: the value \
+             is object {end} at the chain's end (§7.3.10); {gs}"
+        )
+    };
+    let first_page = "gs reads no CropBox on the first page of a run that takes it";
+    // B1, D1 (a): `box_ci_crop`, the page's own item; `box_ci_anc_crop`, the root's on both
+    // pages. Catches the note missing and the own text on an inherited item.
+    let doc = open(two(&format!("{BOX} /CropBox [0 0 20 0 R 50]"), "", &chain));
+    let page = doc.page(2).expect("a page").expect("reads");
+    assert_eq!(
+        page.declared(BoxKind::Crop)
+            .expect("reads")
+            .value
+            .map(|c| c.0),
+        Some([0.0, 0.0, 40.0, 50.0])
+    );
+    assert_eq!(
+        texts(page.warnings(), "pdf.by_standard"),
+        [item_note("CropBox", "21 0", "gs reads no /CropBox")]
+    );
+    let doc = open(two(BOX, "/CropBox [0 0 20 0 R 50]", &chain));
+    for number in [1, 2] {
+        let page = doc.page(number).expect("a page").expect("reads");
+        assert_eq!(
+            page.declared(BoxKind::Crop)
+                .expect("reads")
+                .value
+                .map(|c| c.0),
+            Some([0.0, 0.0, 40.0, 50.0])
+        );
+        assert_eq!(
+            texts(page.warnings(), "pdf.by_standard"),
+            [item_note("CropBox", "21 0", first_page)]
+        );
+    }
+    // B2, D1 (a): `box_ci_bleed`. Catches `own_nums` without the note.
+    let doc = open(two(&format!("{BOX} /BleedBox [0 0 20 0 R 50]"), "", &chain));
+    let page = doc.page(2).expect("a page").expect("reads");
+    let read = page.gs_box(BoxKind::Bleed).expect("reads");
+    assert_eq!(
+        read.value.map(|gs| gs.corners),
+        Some([0.0, 0.0, 40.0, 50.0])
+    );
+    assert_eq!(
+        texts(&read.warnings, "pdf.by_standard"),
+        [item_note("BleedBox", "21 0", "gs reads no /BleedBox")]
+    );
+    // B3, D1 (b): `box_cos_ci`, `box_cos_bi`: no such box, one note at the page, in the default
+    // reading and the stop variant; `box_cos_ci_crop_anc`: not inherited past it. Catches the
+    // refusal kept, the member read as the integer 21 and the root's crop inherited past it.
+    let member = [(20, "10 0 R"), (21, "40")];
+    let ends = |key: &str| {
+        format!(
+            "/{key} item 2 refers to a reference chain that ends at object 10 0, a compressed \
+             object that is a single reference: read as no /{key}, as gs does"
+        )
+    };
+    let crop = two_os(
+        &format!("{BOX} /CropBox [0 0 20 0 R 50]"),
+        "21 0 R",
+        &member,
+    );
+    let bleed = two_os(
+        &format!("{BOX} /BleedBox [0 0 20 0 R 50]"),
+        "21 0 R",
+        &member,
+    );
+    for doc in [open(crop.clone()), open_stop(crop).expect("opens")] {
+        let page = doc.page(2).expect("a page").expect("reads");
+        assert_eq!(page.declared(BoxKind::Crop).expect("reads").value, None);
+        assert_eq!(page.crop_box(), page.media_box());
+        let notes: Vec<(Option<ObjId>, &str)> = page
+            .warnings()
+            .iter()
+            .filter(|w| w.code == "pdf.gs_reading")
+            .map(|w| (w.object, w.text.as_str()))
+            .collect();
+        assert_eq!(notes, [(Some(ObjId::new(12, 0)), ends("CropBox").as_str())]);
+    }
+    for doc in [open(bleed.clone()), open_stop(bleed).expect("opens")] {
+        let page = doc.page(2).expect("a page").expect("reads");
+        let read = page.declared(BoxKind::Bleed).expect("reads");
+        assert_eq!(read.value, None);
+        assert_eq!(texts(&read.warnings, "pdf.gs_reading"), [ends("BleedBox")]);
+    }
+    let root = "<< /Type /Pages /Kids [3 0 R 12 0 R] /Count 2 /CropBox [0 0 30 50] >>";
+    let doc = open(two_os(
+        &format!("{BOX} /CropBox [0 0 20 0 R 50]"),
+        "21 0 R",
+        &[(2, root), (20, "10 0 R"), (21, "40")],
+    ));
+    let crops: Vec<_> = [1, 2]
+        .map(|number| {
+            let page = doc.page(number).expect("a page").expect("reads");
+            page.declared(BoxKind::Crop)
+                .expect("reads")
+                .value
+                .map(|c| c.0)
+        })
+        .into();
+    assert_eq!(crops, [Some([0.0, 0.0, 30.0, 50.0]), None]);
+    // B4, D1 (c): `box_cos_ci_anc`: the root's item is the integer 21 on both pages, with the
+    // member note and the ancestor note. Catches the own rule applied to an ancestor's.
+    let root = "<< /Type /Pages /Kids [3 0 R 12 0 R] /Count 2 /CropBox [0 0 20 0 R 50] >>";
+    let doc = open(two_os(
+        BOX,
+        "21 0 R",
+        &[(2, root), (20, "10 0 R"), (21, "40")],
+    ));
+    let single = "object 10 0 is a compressed object that is a single reference to 21 0: read as \
+                  the integer 21, as gs does";
+    for number in [1, 2] {
+        let page = doc.page(number).expect("a page").expect("reads");
+        assert_eq!(
+            page.declared(BoxKind::Crop)
+                .expect("reads")
+                .value
+                .map(|c| c.0),
+            Some([0.0, 0.0, 21.0, 50.0])
+        );
+        assert_eq!(texts(page.warnings(), "pdf.gs_repair"), [single]);
+        assert_eq!(
+            texts(page.warnings(), "pdf.by_standard"),
+            [item_note("CropBox", "10 0", first_page)]
+        );
+    }
+    // B5, D1 (d): `box_cos_mi`, `box_cos_mi_anc`: gs does not draw the page; the stop variant
+    // refuses it. Catches the member item missing from the second kind and the stop missing.
+    let skipped = "page 2: /MediaBox item 2 refers to a reference chain that ends at object 10 0, \
+                   a compressed object that is a single reference: the page is not drawn, as gs \
+                   does";
+    let root = "<< /Type /Pages /Kids [3 0 R 12 0 R] /Count 2 /MediaBox [0 0 20 0 R 60] >>";
+    let own = two_os("/MediaBox [0 0 20 0 R 60]", "21 0 R", &member);
+    let anc = two_os("", "21 0 R", &[(2, root), (20, "10 0 R"), (21, "40")]);
+    for bytes in [own, anc] {
+        let doc = open(bytes.clone());
+        let note = doc.skipped_by_gs(2).expect("named");
+        assert_eq!((note.code, note.text.as_str()), ("pdf.gs_repair", skipped));
+        let doc = open_stop(bytes).expect("opens");
+        assert!(doc.skipped_by_gs(2).is_none());
+        let refusal = page_refusal(&doc, 2);
+        assert!(refusal.ends_with(STOP), "{refusal}");
+    }
+}
+
 /// T1, D4 (S1-125 P1): under the gs reading an occurrence of a repeated page whose `/MediaBox`
 /// differs on its paths, reading a chain that holds no `/MediaBox` (L1) or one of another type
 /// (L3), takes the current page size, judged on each run (`s1125_box`, `s1125_rp`: `rp_nb*`).

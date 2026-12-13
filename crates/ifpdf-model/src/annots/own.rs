@@ -139,10 +139,31 @@ pub const OWN_FREETEXT_FONT: &str =
 pub const OWN_WIDGET_FONT: &str =
     "Widget without /AP: font of /DA not found, drawn as Ghostscript draws it";
 
-/// The largest text size of an own appearance that is drawn (S1-171 P2, brief step 1): the glyph
-/// bitmap gauges of `design.md` (h of "Hy" at 9, 12, 20; W of `DRAFT` at 30) are reproduced by the
-/// render device, the outline gauge (h at 90) is not, so a larger text is not drawn here.
-pub const OWN_TEXT_MAX_SIZE: f64 = 30.0;
+/// The largest text size of an own appearance drawn in any font (S1-179 P1, D3, coordinator
+/// decision P1 (1)): the render device's h of "Hy" equals the gs gauge in every face measured up to
+/// 45 pt (Helvetica, measure `s1179_p1`; Times-Bold and Courier, `s1179_p1c`); between 48 and 55 pt
+/// nine of the eleven gauges measured differ by one 720 dpi pixel (`s1179_p1c`), so a size above
+/// 45 and below the first of [`OWN_TEXT_MAP_FONT_SIZES`] is not drawn here.
+pub const OWN_TEXT_MAX_SIZE: f64 = 45.0;
+
+/// The sizes, both included, at which an own appearance text is drawn by the outline gauge (S1-179
+/// P1, D3 outcome A, coordinator decision P1 (1)): only in a non-embedded font whose name the
+/// engine's font map holds, which the run decides; elsewhere up to [`OWN_TEXT_MAX_SIZE`]. Every gs
+/// gauge measured from 58 to 97 pt (Helvetica, Times-Bold, Courier; measures `s1179_p1`,
+/// `s1179_p1b`, `s1179_p1c`) equals the device's; from 97.25 pt gs places the text at h 0
+/// (`s1179_p1`), not drawn here.
+pub const OWN_TEXT_MAP_FONT_SIZES: [f64; 2] = [58.0, 97.0];
+
+/// The largest text size of a widget whose `/DA` sets a `Tz` other than 100 that is drawn (S1-179
+/// P1, D3): the gauges of S1-171 P2, the only ones measured with `Tz`.
+pub const OWN_TEXT_TZ_MAX_SIZE: f64 = 30.0;
+
+/// Whether an own appearance text of `size` is drawn by the model's limits: up to
+/// [`OWN_TEXT_MAX_SIZE`], or within [`OWN_TEXT_MAP_FONT_SIZES`] (the run then checks the font).
+pub(crate) fn own_text_size_drawn(size: f64) -> bool {
+    let [low, high] = OWN_TEXT_MAP_FONT_SIZES;
+    size.is_finite() && (size <= OWN_TEXT_MAX_SIZE || (low..=high).contains(&size))
+}
 
 /// The arm of the `Circle` ellipse (`docs/research/29` §1.6.4: 0.55228475 − 0.00045).
 const CIRCLE_ARM: f64 = 0.551_834_75;

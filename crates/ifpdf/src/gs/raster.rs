@@ -491,6 +491,7 @@ fn spots(
     viewer: bool,
     force: ifpdf_content::Force,
     label: &str,
+    cancel: &ifpdf_host::Cancel,
 ) -> Result<(Vec<Vec<u8>>, bool), CliError> {
     let at = |e: ifpdf_model::Error| {
         CliError::new(
@@ -512,6 +513,8 @@ fn spots(
     )
     .map_err(at)?
     .value;
+    // The census polls the cancel flag of the run (brief S1-174, D4 item 1).
+    interpreter.set_cancel(cancel.clone());
     // The census of the render under the same keys (brief S1-78-P3, item 9).
     interpreter.set_force(force);
     // The gs reading of what gs draws (brief S1-102, D4).
@@ -591,6 +594,7 @@ fn check_names(
     output: &Output,
     opened: &[Opened],
     plates: bool,
+    cancel: &ifpdf_host::Cancel,
 ) -> Result<(), CliError> {
     let Output::File(t) = output else {
         return Ok(());
@@ -612,6 +616,7 @@ fn check_names(
                     !black,
                     force,
                     &o.label,
+                    cancel,
                 )?;
                 let names = GsNames::new(file, &spots);
                 for ink in PROCESS {
@@ -700,9 +705,10 @@ pub fn run(plan: &Plan, opened: &mut [Opened], report: &mut Report) -> Result<()
     // Brief S1-78-P3, item 8: before the census of the plate names and before the render.
     super::black::run(plan, opened, report)?;
     if dev.disk(output) {
-        check_names(plan, output, opened, dev.plates())?;
+        check_names(plan, output, opened, dev.plates(), &report.cancel)?;
     }
-    created(|created| {
+    let cancel = report.cancel.clone();
+    created(&cancel, |created| {
         pages(
             plan,
             dev,
@@ -717,10 +723,18 @@ pub fn run(plan: &Plan, opened: &mut [Opened], report: &mut Report) -> Result<()
 
 /// Run output: files that `write` created are deleted when it fails (R10).
 pub(super) fn created<T>(
+    cancel: &ifpdf_host::Cancel,
     write: impl FnOnce(&Arc<Mutex<Vec<PathBuf>>>) -> Result<T, CliError>,
 ) -> Result<T, CliError> {
     let created = Arc::new(Mutex::new(Vec::new()));
     let result = write(&created);
+    // A run that ends with its cancel flag set is cancelled, whatever it returned (brief S1-174,
+    // D3): its files go as on any failure.
+    let result = if cancel.is_cancelled() {
+        Err(CliError::new("render.cancelled", "the run is cancelled"))
+    } else {
+        result
+    };
     if result.is_err() {
         for path in created
             .lock()
@@ -828,7 +842,8 @@ fn pages(
         }),
         _ => None,
     };
-    let resources = resources(plan);
+    let mut resources = resources(plan);
+    resources.cancel = report.cancel.clone();
     // The black step (`gs/black.rs`) has rewritten the page content, and the border of a print
     // `Link` without `/AP` is not content (brief S1-109 P2, E8).
     let black = crate::pdfwrite::plan::black(&plan.switches, false)?.is_some();
@@ -848,7 +863,15 @@ fn pages(
         for &number in &o.pages {
             n += 1;
             report.progress.push(format!("Page {number}"));
-            let (census, synth) = spots(doc, number, annotations, !black, keys.force, &o.label)?;
+            let (census, synth) = spots(
+                doc,
+                number,
+                annotations,
+                !black,
+                keys.force,
+                &o.label,
+                &report.cancel,
+            )?;
             // E8: gs converts that border with `-dBlackVector` as the same border in content
             // (measure `s1109_p2_black`); the step would leave it in its `/C` colour. A shape not
             // drawn as gs is refused by its kind, with the line of the render. Under the 'draft'
@@ -914,6 +937,8 @@ fn pages(
                     Dev::Tiffsep | Dev::Tiffsep1 | Dev::Pamcmyk32 | Dev::Inkcov | Dev::InkCov
                 ),
                 onebit: onebit.clone(),
+                // `PageOffset` (brief S1-177 P2, decision 5): the page translated on `media`.
+                translate: plan.translate,
                 ..Options::default()
             };
             let separate = Separate::default();
@@ -926,14 +951,14 @@ fn pages(
                     };
                     let names = GsNames::new(file, &census);
                     separate
-                        .run_named(doc, &options, &names, &sink, resources)
+                        .run_named(doc, &options, &names, &sink, resources.clone())
                         .map_err(|e| api(e, &o.label))?
                         .warnings
                 }
                 _ => {
                     let sink = MemorySink::new();
                     let done = separate
-                        .run_named(doc, &options, &Prefix("p"), &sink, resources)
+                        .run_named(doc, &options, &Prefix("p"), &sink, resources.clone())
                         .map_err(|e| api(e, &o.label))?;
                     let ext = match dev {
                         Dev::Jpegcmyk => "jpg",
@@ -1034,14 +1059,14 @@ mod tests {
         assert_eq!(with(&[]), machine);
         let four = Resources {
             memory: 4 << 30,
-            ..machine
+            ..machine.clone()
         };
         assert_ne!(four, machine);
         assert_eq!(with(&["--memory=4GiB"]), four);
         assert_eq!(with(&["--memory=1GiB", "--memory=4GiB"]), four);
         let threads = Resources {
             threads: 3,
-            ..machine
+            ..machine.clone()
         };
         assert_ne!(threads, machine);
         assert_eq!(with(&["-dNumRenderingThreads=3"]), threads);
@@ -1049,7 +1074,8 @@ mod tests {
             with(&["-dNumRenderingThreads=3", "--memory=4GiB"]),
             Resources {
                 threads: 3,
-                memory: 4 << 30
+                memory: 4 << 30,
+                ..Resources::default()
             }
         );
         for wrong in ["--memory=4XB", "--memory"] {

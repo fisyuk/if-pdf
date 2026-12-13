@@ -25,6 +25,14 @@
 //! the pages where the baseline refuses, instead of the set variants 3 repeats × T = 1 and all × a
 //! band by the plan (0) and a random one, in memory: the error is the same as the baseline's.
 //!
+//! `S136_WINDOW=1` (K1, K2 of brief S1-177 P1) — instead of the set variants one window run per
+//! page: `render` in memory, a random band height, all threads. The window comes from the seeded
+//! generator: size 1 to W + 64 by 1 to H + 64, origin −32 to W by −32 to H; on every other page
+//! it crosses an edge, on the others it lies inside the page. Compared: the baseline's samples
+//! cropped to the window, 0 outside the page, hashed by rows; the names, equivalents, warnings and
+//! complaints; a refusal of the window run. Size and `Spent` are not compared. A page the
+//! baseline refuses is counted, not compared.
+//!
 //! ```sh
 //! S136_SET=prod S136_DPI=72,300 cargo test --release -p ifpdf-render --test bands_files \
 //!   -- --ignored --nocapture
@@ -39,7 +47,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use common::*;
-use ifpdf_render::{Error, Options, Plates, Rendered, Samples, Spent};
+use ifpdf_render::{Error, Options, Plates, Rendered, Samples, Spent, Window};
 
 fn env<T: std::str::FromStr>(name: &str, default: T) -> T {
     std::env::var(name)
@@ -194,6 +202,118 @@ fn rows(
     (result.map(|_| ()), v, h.finish(), passes)
 }
 
+/// The baseline's rows cropped to the window, 0 outside the page, written as [`Hashes::add`]
+/// writes the rows of the window's own render.
+fn crop_hashes(plates: &Plates, w: &Window) -> Vec<u64> {
+    let (pw, ph) = (i64::from(plates.width), i64::from(plates.height));
+    let xs = i64::from(w.x)..i64::from(w.x) + i64::from(w.width);
+    let ys = i64::from(w.y)..i64::from(w.y) + i64::from(w.height);
+    plates
+        .planes
+        .iter()
+        .map(|plane| {
+            let mut h = DefaultHasher::new();
+            for y in ys.clone() {
+                let at = |x: i64| {
+                    ((0..pw).contains(&x) && (0..ph).contains(&y)).then(|| (y * pw + x) as usize)
+                };
+                match &plane.samples {
+                    Samples::U8(v) => {
+                        let row: Vec<u8> = xs.clone().map(|x| at(x).map_or(0, |i| v[i])).collect();
+                        h.write(&row);
+                    }
+                    Samples::U16(v) => {
+                        for x in xs.clone() {
+                            h.write(&at(x).map_or(0, |i| v[i]).to_le_bytes());
+                        }
+                    }
+                }
+            }
+            h.finish()
+        })
+        .collect()
+}
+
+/// What K1 and K2 compare besides the samples: the names, equivalents, warnings and complaints.
+fn window_view(r: &Rendered) -> String {
+    let names: Vec<_> = r
+        .plates
+        .planes
+        .iter()
+        .map(|p| (&p.name, &p.equivalent))
+        .collect();
+    format!(
+        "{:?} {:?} {:?} {:?}",
+        names, r.warnings, r.repairs, r.skipped
+    )
+}
+
+/// One window run of `S136_WINDOW=1` against the baseline: the line, a divergence, and whether
+/// the baseline refused (counted, not compared).
+fn window_page(
+    doc: &ifpdf_model::Document,
+    page: &ifpdf_model::Page<'_>,
+    o: &Options,
+    mut turn: u64,
+    crossing: bool,
+    threads: usize,
+) -> (String, Option<String>, bool) {
+    let mut next = |n: u64| {
+        turn = turn
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (turn >> 32) % n.max(1)
+    };
+    let mut base = o.clone();
+    (base.band_rows, base.threads) = (u32::MAX, 1);
+    let Ok(want) = ifpdf_render::render(doc, page, &base) else {
+        return ("baseline refused".to_string(), None, true);
+    };
+    let (pw, ph) = (want.plates.width, want.plates.height);
+    let w = loop {
+        let mut axis = |side: u32| -> (i32, u32) {
+            let side = u64::from(side);
+            if crossing {
+                let origin = next(side + 33) as i64 - 32;
+                (origin as i32, 1 + next(side + 64) as u32)
+            } else {
+                let origin = next(side);
+                (origin as i32, 1 + next(side - origin) as u32)
+            }
+        };
+        let (x, width) = axis(pw);
+        let (y, height) = axis(ph);
+        let w = Window {
+            x,
+            y,
+            width,
+            height,
+        };
+        let out = |o: i32, s: u32, p: u32| o < 0 || i64::from(o) + i64::from(s) > i64::from(p);
+        if !crossing || out(x, width, pw) || out(y, height, ph) {
+            break w;
+        }
+    };
+    let mut v = o.clone();
+    (v.band_rows, v.threads, v.window) = (1 + next(64) as u32, threads, Some(w));
+    let line = format!(
+        "window ({}, {}, {}, {}) of {pw} × {ph}, B{}/T{threads}",
+        w.x, w.y, w.width, w.height, v.band_rows
+    );
+    let (got, spent, content) = ifpdf_render::render_measured(doc, page, &v);
+    let divergence = match &got {
+        Ok(r) => {
+            let mut h = Hashes(Vec::new());
+            h.add(&r.plates);
+            let (gv, wv) = (window_view(r), window_view(&want));
+            (gv != wv || h.finish() != crop_hashes(&want.plates, &w))
+                .then(|| format!("{line}\n  {gv}\n  {wv}"))
+        }
+        Err(_) => Some(format!("{line}\n  {}", view(&got, &spent, &content))),
+    };
+    (line, divergence, false)
+}
+
 #[test]
 #[ignore]
 fn bands_on_files() {
@@ -211,6 +331,7 @@ fn bands_on_files() {
         .collect();
     let memory: u64 = env("S136_MEMORY_GIB", 28u64) << 30;
     let refusals_mode = env("S136_REFUSALS", 0u8) == 1;
+    let window_mode = env("S136_WINDOW", 0u8) == 1;
     let only: Vec<(String, usize)> = env("S136_ONLY", String::new())
         .split(',')
         .filter(|x| !x.is_empty())
@@ -266,8 +387,19 @@ fn bands_on_files() {
                         let mut o = Options::new(dpi);
                         o.limits.memory = memory;
                         let started = std::time::Instant::now();
-                        let (want, want_h, height) = reference(&doc, &page, &o);
                         let mut turn = seed ^ (k as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (number as u64) << 32 ^ u64::from(dpi);
+                        if window_mode {
+                            let (line, divergence, refused) = window_page(&doc, &page, &o, turn, (k + number) % 2 == 1, all);
+                            let mut c = counts.lock().unwrap();
+                            (c[0], c[1], c[3]) = (c[0] + 1, c[1] + u64::from(!refused), c[3] + u64::from(refused));
+                            drop(c);
+                            if let Some(d) = divergence {
+                                bad.lock().unwrap().push(format!("{name}: {d}"));
+                            }
+                            eprintln!("{name}: {:.1} s; {line}", started.elapsed().as_secs_f64());
+                            continue;
+                        }
+                        let (want, want_h, height) = reference(&doc, &page, &o);
                         let mut random = || {
                             turn = turn.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
                             1 + (turn >> 58) as u32

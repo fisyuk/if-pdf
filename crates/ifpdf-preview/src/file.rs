@@ -173,6 +173,7 @@ impl FileOptions {
         render.draft = self.draft;
         render.limits.memory = resources.memory;
         render.threads = resources.threads;
+        render.cancel = resources.cancel;
         PreviewOptions {
             render,
             antialias: self.antialias,
@@ -207,7 +208,14 @@ pub fn check_input(input: &[u8]) -> Result<(), Error> {
 /// The preview of page `options.page` of the file `input`: a PNG or JPEG file.
 pub fn preview_file(input: &[u8], options: &FileOptions, resources: Resources) -> Outcome {
     let mut notes = Notes::default();
+    let cancel = resources.cancel.clone();
     let result = encode(input, options, resources, &mut notes);
+    // The rule "cancel wins" (brief S1-174, D2).
+    let result = if cancel.is_cancelled() {
+        Err(Error::new("render.cancelled", "the run is cancelled"))
+    } else {
+        result
+    };
     Outcome {
         result,
         warnings: notes.flush(),

@@ -111,6 +111,67 @@ struct ListEnd {
     pub(crate) bands: crate::BandWork,
     /// The threads of assembling a page from bands ([`crate::band::join`]).
     threads: usize,
+    /// The compositor work of the bands and the past passes, apart from phase A's (brief S1-178
+    /// P2, D9).
+    b: WorkB,
+}
+
+/// The compositor work of phase B (the band replays) and of the past passes, kept apart from phase
+/// A's (brief S1-178 P2, D9): a page record holds phase A's alone.
+#[derive(Clone, Copy, Default)]
+struct WorkB {
+    pixels: u64,
+    touched: u64,
+    gs_differs: [u64; ifpdf_blend::GS_ERRORS],
+    luminosity_differs: u64,
+    peak: u64,
+}
+
+/// The colour counters of the page: from the converter, or the snapshot after it is taken off.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct ColorSnap {
+    color: ColorSpent,
+    names: u64,
+    icc_alternate: u64,
+    group_cie: u64,
+    bpc_iso: u64,
+    bpc_key: u64,
+}
+
+/// Phase A's state of the device that the assembly after phase B reads (brief S1-178 P2, D9): a
+/// fresh render takes it out into its page record and puts it back; a served render puts the
+/// record's into its own device.
+#[derive(Clone)]
+pub(crate) struct StateA {
+    /// The device counters of phase A; `memory` is their peak above the planes' memory.
+    spent: Spent,
+    /// The live memory above the planes' and the compositor's at the end of phase A.
+    live: u64,
+    compose: Option<compose::StateA>,
+    fonts: Option<crate::FontSpent>,
+    /// The colour counters when the bands are collected, and after the converter is taken off.
+    early: ColorSnap,
+    late: ColorSnap,
+    equivalents: Vec<Option<[u16; 4]>>,
+}
+
+impl StateA {
+    /// Phase A's largest memory need above the planes' memory (brief S1-178 P2, D11): the device's
+    /// peak, and the compositor's, whose budget is the limit less the planes' memory.
+    pub(crate) fn need(&self) -> u64 {
+        let compose = self.compose.as_ref().map_or(0, compose::StateA::peak);
+        self.spent.memory.max(compose)
+    }
+
+    /// Phase A's `pixels`: the input of the cheap-page decision.
+    pub(crate) fn pixels(&self) -> u64 {
+        self.spent.pixels
+    }
+
+    /// Phase A's `image_work`.
+    pub(crate) fn image_work(&self) -> u64 {
+        self.spent.image_work
+    }
 }
 
 pub(crate) struct Device<'d> {
@@ -119,6 +180,8 @@ pub(crate) struct Device<'d> {
     pub(crate) height: u32,
     /// The rows of the pass (brief S1-36, R2): the plates — only them.
     rows: std::ops::Range<u32>,
+    /// The page columns the buffers hold (brief S1-177 P1, step 3): the plates are as wide.
+    cols: std::ops::Range<u32>,
     /// The work of the bands of the past passes: to the work of this one (additive counters B, R4).
     carry: crate::BandWork,
     bits: Bits,
@@ -184,6 +247,10 @@ pub(crate) struct Device<'d> {
     pub(crate) limits: crate::Limits,
     planes_memory: u64,
     draft: bool,
+    /// The cancel flag of the run (brief S1-174, D4): the loops over the rows of one image poll it.
+    pub(crate) cancel: ifpdf_host::Cancel,
+    /// The store of decoded page parts (brief S1-178): the image records.
+    pub(crate) kept: Option<crate::KeptDocument>,
     pub(crate) spent: Spent,
     error: Option<Error>,
     unexpected: Features,
@@ -268,6 +335,119 @@ pub(crate) struct Device<'d> {
     /// different drawings). Cleared by an operator outside the cells: a show ends with its own
     /// operator.
     pub(crate) text_stroked: Option<(usize, ifpdf_raster::PixelRect, Option<ifpdf_model::ObjId>)>,
+    /// Phase A's live memory above the planes' and the compositor's, once its state is put
+    /// ([`Device::put_a`]).
+    live: Option<u64>,
+    /// The font counters of phase A, once its state is put.
+    fonts: Option<crate::FontSpent>,
+}
+
+/// What [`Device::new`] derives from the geometry, the options, the pass and the planes before it
+/// builds anything (brief S1-178 P2, D11): a page record serves only a render whose phase B takes
+/// the fill list, and its memory proof reads the planes' memory.
+pub(crate) struct Shape {
+    pass_rows: std::ops::Range<u32>,
+    cols: std::ops::Range<u32>,
+    names: Vec<Name>,
+    /// The planes' memory of the device ([`Device::memory_now`]).
+    pub(crate) memory: u64,
+    /// The memory budget of the compositor: the limit less the planes' memory it does not hold.
+    compose_memory: u64,
+    /// The band rows.
+    rows: u32,
+    /// Phase B takes the fill list ([`Target::List`]).
+    pub(crate) list: bool,
+}
+
+pub(crate) fn shape(
+    g: &crate::Geometry,
+    options: &Options,
+    planes: &ifpdf_color::Planes,
+    composing: bool,
+    pass: &crate::Pass,
+) -> Shape {
+    // The rows of the pass (R2, R3): the buffers of the plates, bands and compositor — only
+    // them.
+    let pass_rows = pass.rows.clone().unwrap_or(0..g.height);
+    let pass_rows = pass_rows.start.min(g.height)..pass_rows.end.min(g.height);
+    // The page columns the buffers hold (brief S1-177 P1, step 3): a window's inside the page,
+    // otherwise all; the device matrix, the clip and every painter stay the page's.
+    let cols = pass.cols.clone().unwrap_or(0..g.width);
+    let cols = cols.start.min(g.width)..cols.end.min(g.width);
+    let rows_geometry = crate::Geometry {
+        width: cols.end - cols.start,
+        height: pass_rows.end - pass_rows.start,
+        ..*g
+    };
+    // An RGB or gray device (brief S1-71, step 3 item 4): the device planes and, with `alpha`,
+    // the alpha; no spot colourants.
+    let mut names: Vec<Name> = match options.process {
+        crate::Process::Cmyk => PROCESS.iter().map(|name| Name::new(*name)).collect(),
+        crate::Process::Rgb => DEVICE_RGB.iter().map(|name| Name::new(*name)).collect(),
+        crate::Process::Gray => vec![Name::new(b"Gray")],
+    };
+    if options.process == crate::Process::Rgb && options.alpha {
+        names.push(Name::new(b"Alpha"));
+    }
+    names.extend(planes.spots().iter().cloned());
+    if planes.shared() {
+        names.push(Name::new(b""));
+    }
+    let device_planes = options.process != crate::Process::Cmyk;
+    let count = if device_planes {
+        names.len()
+    } else {
+        planes.count()
+    };
+    let memory = planes_memory(&rows_geometry, options.bits, count);
+    let smooth_memory = if options.smooth_mask {
+        u64::from(rows_geometry.width) * u64::from(rows_geometry.height)
+    } else {
+        0
+    };
+    let memory = memory.saturating_add(smooth_memory);
+    // The compositor (brief S1-20, R4, R12): the plates are the planes of its page buffer, it
+    // counts their memory (output in place); the device planes are not allocated.
+    let planes_estimate = planes_memory(&rows_geometry, options.bits, count);
+    // A streaming pass (S1-94, decision 2): the bands of the pass are joined into a copy at
+    // the output (`crate::band::join`), so the base memory keeps room for it — the plates
+    // twice without the compositor, once beside its page buffer (which holds the plates);
+    // the compositor, the pipeline and every fill take only what is left. A page in memory
+    // ([`crate::render`]) keeps its budgets: the compositor and the pipeline beside the mask.
+    let join = if pass.streaming { planes_estimate } else { 0 };
+    let memory = memory.saturating_add(join);
+    let base = match (pass.streaming, composing) {
+        (true, false) => memory,
+        _ => memory.saturating_sub(planes_estimate),
+    };
+    let compose_memory = options.limits.memory.saturating_sub(base);
+    let memory = if composing {
+        memory.saturating_sub(planes_estimate)
+    } else {
+        memory
+    };
+    // The fill list (brief S1-36, R2, R4): more than one band — phase B by bands. One thread —
+    // one band per pass (the coordinator's decision, part 3, cheap pages): the bands are needed
+    // for the threads, the passes hold the memory; the whole page — a write at once, without a
+    // list. An explicit band height (tests A2, measurements) — at any number of threads.
+    let rows = match options.band_rows {
+        0 if options.threads <= 1 => rows_geometry.height.max(1),
+        0 => crate::list::band_rows(rows_geometry.width, names.len(), options.bits, composing),
+        rows => rows,
+    };
+    let whole = pass_rows == (0..g.height);
+    // Cut columns: the compositor's page buffer lives only in the band replays, which hold
+    // them; the page compositor itself keeps the page.
+    let cut = cols != (0..g.width) && composing;
+    Shape {
+        pass_rows,
+        cols,
+        names,
+        memory,
+        compose_memory,
+        rows,
+        list: g.height > rows || !whole || cut,
+    }
 }
 
 impl<'d> Device<'d> {
@@ -282,52 +462,26 @@ impl<'d> Device<'d> {
         composing: bool,
         gs_composing: bool,
         pass: &crate::Pass,
+        kept: Option<crate::KeptDocument>,
     ) -> Result<Device<'d>, Error> {
         let g = &layout.geometry;
-        // The rows of the pass (R2, R3): the buffers of the plates, bands and compositor — only
-        // them.
-        let pass_rows = pass.rows.clone().unwrap_or(0..g.height);
-        let pass_rows = pass_rows.start.min(g.height)..pass_rows.end.min(g.height);
-        let rows_geometry = crate::Geometry {
-            height: pass_rows.end - pass_rows.start,
-            ..*g
-        };
-        let converter = Converter::new(doc, planes, color)?;
-        // An RGB or gray device (brief S1-71, step 3 item 4): the device planes and, with `alpha`,
-        // the alpha; no spot colourants.
-        let mut names: Vec<Name> = match options.process {
-            crate::Process::Cmyk => PROCESS.iter().map(|name| Name::new(*name)).collect(),
-            crate::Process::Rgb => DEVICE_RGB.iter().map(|name| Name::new(*name)).collect(),
-            crate::Process::Gray => vec![Name::new(b"Gray")],
-        };
-        if options.process == crate::Process::Rgb && options.alpha {
-            names.push(Name::new(b"Alpha"));
-        }
-        names.extend(planes.spots().iter().cloned());
-        if planes.shared() {
-            names.push(Name::new(b""));
-        }
-        let device_planes = options.process != crate::Process::Cmyk;
-        let count = if device_planes {
-            names.len()
-        } else {
-            planes.count()
-        };
-        let memory = planes_memory(&rows_geometry, options.bits, count);
+        let Shape {
+            pass_rows,
+            cols,
+            names,
+            memory,
+            compose_memory,
+            rows,
+            list,
+        } = shape(g, options, planes, composing, pass);
+        // The links of the store, by the colour configuration (brief S1-178, step 3).
+        let table = kept.as_ref().map(|kept| kept.links(options));
+        let converter = Converter::with_table(doc, planes, color, table)?;
         let frame = Frame::new(g.width, g.height).ok_or(Error::Limit {
             what: "size",
             need: u64::from(g.width.max(g.height)),
             limit: u64::from(ifpdf_raster::MAX_SIDE),
         })?;
-        let smooth_memory = if options.smooth_mask {
-            u64::from(g.width) * u64::from(rows_geometry.height)
-        } else {
-            0
-        };
-        let memory = memory.saturating_add(smooth_memory);
-        // The compositor (brief S1-20, R4, R12): the plates are the planes of its page buffer, it
-        // counts their memory (output in place); the device planes are not allocated.
-        let planes_estimate = planes_memory(&rows_geometry, options.bits, count);
         // The free slots of `psdcmyk16` (`research/23` §1.1: planes 4 + S) — in the 16-bit
         // compositor buffer by one unnamed spot colourant (they are always equal; with `All` — its
         // plane): its colourant is given by blending and knockout, as for an unpainted spot
@@ -339,24 +493,13 @@ impl<'d> Device<'d> {
             planes.free(),
             options.bits == Bits::Sixteen,
         );
-        // A streaming pass (S1-94, decision 2): the bands of the pass are joined into a copy at
-        // the output (`crate::band::join`), so the base memory keeps room for it — the plates
-        // twice without the compositor, once beside its page buffer (which holds the plates);
-        // the compositor, the pipeline and every fill take only what is left. A page in memory
-        // ([`crate::render`]) keeps its budgets: the compositor and the pipeline beside the mask.
-        let join = if pass.streaming { planes_estimate } else { 0 };
-        let memory = memory.saturating_add(join);
-        let base = match (pass.streaming, composing) {
-            (true, false) => memory,
-            _ => memory.saturating_sub(planes_estimate),
-        };
-        let compose_memory = options.limits.memory.saturating_sub(base);
         // S1-50 C8b: kind `luminosity` in the set — the gs integer rule of the
         // non-separable modes.
         let luminosity_gs = options
             .color_gs
             .union(options.rollback.color_gs)
             .has(ifpdf_color::ColorKind::Luminosity);
+        let device_planes = options.process != crate::Process::Cmyk;
         let mut compose = composing.then(|| {
             let mut compose = compose::Compose::new(
                 g.width,
@@ -380,11 +523,6 @@ impl<'d> Device<'d> {
             compose.set_screen(options.screen);
             compose
         });
-        let memory = if composing {
-            memory.saturating_sub(planes_estimate)
-        } else {
-            memory
-        };
         if memory > options.limits.memory {
             return Err(Error::Limit {
                 what: "memory",
@@ -392,20 +530,10 @@ impl<'d> Device<'d> {
                 limit: options.limits.memory,
             });
         }
-        // The fill list (brief S1-36, R2, R4): more than one band — phase B by bands. One thread —
-        // one band per pass (the coordinator's decision, part 3, cheap pages): the bands are needed
-        // for the threads, the passes hold the memory; the whole page — a write at once, without a
-        // list. An explicit band height (tests A2, measurements) — at any number of threads.
-        let rows = match options.band_rows {
-            0 if options.threads <= 1 => rows_geometry.height.max(1),
-            0 => crate::list::band_rows(g.width, names.len(), options.bits, composing),
-            rows => rows,
-        };
-        let whole = pass_rows == (0..g.height);
         // S1-154 P1 D1: the CMYK plates of a page without the compositor are the screen input
         // themselves (`tiffsep1`); with the compositor (a gray device) it maps the paints.
         let screen = options.screen && !composing;
-        let (target, sink) = if g.height > rows || !whole {
+        let (target, sink) = if list {
             let mut jobs = Vec::new();
             let mut y0 = pass_rows.start;
             while y0 < pass_rows.end {
@@ -419,10 +547,11 @@ impl<'d> Device<'d> {
                     names.iter().cloned(),
                     options.smooth_mask,
                 )
-                .with_screen(screen);
+                .with_screen(screen)
+                .with_cols(cols.clone());
                 let replay = composing.then(|| {
                     compose::Replay::new(
-                        g.width,
+                        cols.clone(),
                         g.height,
                         y0..y1,
                         (
@@ -452,7 +581,8 @@ impl<'d> Device<'d> {
                             names.iter().cloned(),
                             false,
                         )
-                        .with_screen(screen);
+                        .with_screen(screen)
+                        .with_cols(cols.clone());
                         Job::new(band, None)
                     });
             let pipe = Pipeline::new(
@@ -460,7 +590,8 @@ impl<'d> Device<'d> {
                 options.threads,
                 (options.limits.pixels, pass.carry.pixels),
                 compose_memory,
-            );
+            )
+            .with_cancel(options.cancel.clone());
             let pipe = Arc::new(match single {
                 Some(job) => pipe.with_single(job),
                 None => pipe,
@@ -483,7 +614,8 @@ impl<'d> Device<'d> {
                 names,
                 options.smooth_mask,
             )
-            .with_screen(screen);
+            .with_screen(screen)
+            .with_cols(cols.clone());
             (Target::Band(band), None)
         };
         if let (Some(compose), Some(sink)) = (compose.as_mut(), sink) {
@@ -494,11 +626,16 @@ impl<'d> Device<'d> {
             width: g.width,
             height: g.height,
             rows: pass_rows,
+            cols,
             carry: pass.carry,
             bits: options.bits,
             screen,
             codes: screen && options.process == crate::Process::Cmyk && planes.spots().is_empty(),
             frame,
+            // A window (brief S1-177 P1, W1) keeps the page's default clip: painters derive
+            // geometry from the clip box (the shading layout `R`, the stroke bounds), so a clip cut
+            // by the window would change pixels inside it (T1, `measurements.md`). The bands hold
+            // only the window's rows and the output only its columns.
             base: Arc::new(Area::Rect(layout.clip)),
             cache: ClipCache::new(CACHE_ENTRIES, options.limits.clip_cache),
             target,
@@ -533,6 +670,8 @@ impl<'d> Device<'d> {
             limits: options.limits,
             planes_memory: memory,
             draft: options.draft,
+            cancel: options.cancel.clone(),
+            kept,
             spent: Spent {
                 memory,
                 ..Spent::default()
@@ -570,6 +709,8 @@ impl<'d> Device<'d> {
             marks: marked::Marks::new(doc, library, options.fonts.limits()),
             strokes: stroke::Strokes::new(layout, options, composing),
             glyph_scopes: 0,
+            live: None,
+            fonts: None,
         };
         if let Some(crop) = &layout.crop {
             let path = crop.path();
@@ -590,7 +731,7 @@ impl<'d> Device<'d> {
     pub(crate) fn spent(&self) -> Spent {
         let mut spent = self.spent;
         if let Some(compose) = &self.compose {
-            let work = &compose.work;
+            let work = &self.merged(&compose.work);
             spent.pixels = spent.pixels.saturating_add(work.pixels);
             // `memory_now` already holds the live memory of the compositor: the peak takes its
             // place (diff review of step 4, item 3).
@@ -630,8 +771,133 @@ impl<'d> Device<'d> {
         }
         if let Some(text) = &self.text {
             spent.fonts = crate::FontSpent::of(&text.spent());
+        } else if let Some(fonts) = self.fonts {
+            spent.fonts = fonts;
         }
         spent
+    }
+
+    /// The compositor work of phase A with phase B's.
+    fn merged(&self, work: &ifpdf_blend::Work) -> ifpdf_blend::Work {
+        let b = &self.list.b;
+        let mut work = work.clone();
+        work.pixels = work.pixels.saturating_add(b.pixels);
+        work.touched = work.touched.saturating_add(b.touched);
+        for (x, y) in work.gs_differs.iter_mut().zip(b.gs_differs) {
+            *x = x.saturating_add(y);
+        }
+        work.luminosity_differs = work.luminosity_differs.saturating_add(b.luminosity_differs);
+        work.peak = work.peak.saturating_add(b.peak);
+        work
+    }
+
+    /// The colour counters now.
+    pub(crate) fn color_snap(&self) -> ColorSnap {
+        ColorSnap {
+            color: self.color_spent(),
+            names: self.names_spent(),
+            icc_alternate: self.icc_alternate_spent(),
+            group_cie: self.group_cie_spent(),
+            bpc_iso: self.bpc_iso_spent(),
+            bpc_key: self.bpc_key_spent(),
+        }
+    }
+
+    /// The colour counters from `snap`, the converter off.
+    fn set_snap(&mut self, snap: ColorSnap) {
+        self.converter = None;
+        self.color = snap.color;
+        self.names = snap.names;
+        self.icc_alternate = snap.icc_alternate;
+        self.group_cie = snap.group_cie;
+        self.bpc_iso = snap.bpc_iso;
+        self.bpc_key = snap.bpc_key;
+    }
+
+    /// Phase A's state out of the device, after phase A and the steps after it that read no
+    /// window, pass or band layout (brief S1-178 P2, D9); `early` — the colour counters when the
+    /// bands were collected. The device keeps none of it until [`Device::put_a`].
+    pub(crate) fn take_a(&mut self, early: ColorSnap) -> StateA {
+        let late = self.color_snap();
+        let compose_live = self.compose.as_ref().map_or(0, |c| c.work.memory);
+        let live = self
+            .memory_now()
+            .saturating_sub(self.planes_memory)
+            .saturating_sub(compose_live);
+        let mut spent = std::mem::take(&mut self.spent);
+        spent.memory = spent.memory.saturating_sub(self.planes_memory);
+        let compose = self.compose.as_mut().map(compose::Compose::take_a);
+        let fonts = self
+            .text
+            .take()
+            .map(|text| crate::FontSpent::of(&text.spent()));
+        self.set_snap(ColorSnap::default());
+        self.live = Some(0);
+        StateA {
+            spent,
+            live,
+            compose,
+            fonts,
+            early,
+            late,
+            equivalents: std::mem::take(&mut self.equivalents),
+        }
+    }
+
+    /// Phase A's state of a page record into the device: its counters, its memory above this
+    /// device's planes' memory, the colour counters `early` or after the converter is taken off.
+    pub(crate) fn put_a(&mut self, a: &StateA, late: bool) {
+        self.spent = Spent {
+            memory: self.planes_memory.saturating_add(a.spent.memory),
+            ..a.spent
+        };
+        self.live = Some(a.live);
+        if let (Some(compose), Some(state)) = (self.compose.as_mut(), a.compose.as_ref()) {
+            compose.put_a(state);
+        }
+        self.text = None;
+        self.fonts = a.fonts;
+        self.set_snap(if late { a.late } else { a.early });
+        self.equivalents = a.equivalents.clone();
+    }
+
+    /// Capture the fill list for a page record (brief S1-178 P2, D9): the device's sink and the
+    /// compositor's; `None` off the fill list.
+    pub(crate) fn capture(
+        &mut self,
+        limit: u64,
+    ) -> Option<Arc<std::sync::Mutex<crate::list::Capture>>> {
+        let Target::List(sink) = &mut self.target else {
+            return None;
+        };
+        let capture = Arc::new(std::sync::Mutex::new(crate::list::Capture::new(limit)));
+        sink.capture(&capture, 0);
+        if let Some(sink) = self.compose.as_mut().and_then(compose::Compose::sink_mut) {
+            sink.capture(&capture, 1);
+        }
+        Some(capture)
+    }
+
+    /// A page record's fill list through this device's sinks, by its own band layout (brief
+    /// S1-178 P2, D9); `false` — a hand-over saw the cancel flag.
+    pub(crate) fn replay(&mut self, capture: &crate::list::Capture) -> bool {
+        let Target::List(sink) = &mut self.target else {
+            return true;
+        };
+        let compose = self.compose.as_mut().and_then(compose::Compose::sink_mut);
+        capture.replay(&mut [Some(sink), compose])
+    }
+
+    /// The end of a served phase A (brief S1-178 P2, D9): the windows to the bands and the
+    /// cheap-page decision by the record's `pixels`; the record holds the page composition.
+    pub(crate) fn seal_kept(&mut self, pixels: u64) {
+        if let Some(compose) = self.compose.as_mut() {
+            compose.flush();
+        }
+        if let Target::List(sink) = &mut self.target {
+            sink.flush();
+            sink.pipe().settle(pixels <= crate::list::CHEAP_PIXELS);
+        }
     }
 
     /// The font drawing refusals (brief S1-18, R11).
@@ -834,14 +1100,18 @@ impl<'d> Device<'d> {
 
     /// The memory estimate now: the planes, the clip cache, the mesh cache (S1-19 R13).
     pub(crate) fn memory_now(&self) -> u64 {
+        let live = self.live.unwrap_or_else(|| {
+            self.cache
+                .memory()
+                .saturating_add(self.shading.memory())
+                .saturating_add(self.base.memory())
+                .saturating_add(self.text.as_ref().map_or(0, text::Text::held))
+                .saturating_add(self.sample_memory)
+                .saturating_add(self.images.cache_memory())
+        });
         self.planes_memory
-            .saturating_add(self.cache.memory())
-            .saturating_add(self.shading.memory())
-            .saturating_add(self.base.memory())
+            .saturating_add(live)
             .saturating_add(self.compose.as_ref().map_or(0, |c| c.work.memory))
-            .saturating_add(self.text.as_ref().map_or(0, text::Text::held))
-            .saturating_add(self.sample_memory)
-            .saturating_add(self.images.cache_memory())
     }
 
     /// The limits of one fill or region: the remainder of the page's work and memory.
@@ -1084,7 +1354,7 @@ impl<'d> Device<'d> {
             Target::List(_) | Target::Record(_) => None,
         };
         sources.map(|sources| crate::SmoothMask {
-            width: self.width,
+            width: self.cols.end - self.cols.start,
             height: self.rows.end - self.rows.start,
             sources,
         })
@@ -1137,8 +1407,8 @@ impl<'d> Device<'d> {
                 own.luminosity_differs = own
                     .luminosity_differs
                     .saturating_add(replay.work.luminosity_differs);
-                if let Some(compose) = self.compose.as_mut() {
-                    let (a, b) = (&mut compose.work, &replay.work);
+                if self.compose.is_some() {
+                    let (a, b) = (&mut self.list.b, &replay.work);
                     a.pixels = a
                         .pixels
                         .saturating_add(b.pixels.saturating_sub(replay.finish_pixels));
@@ -1159,8 +1429,8 @@ impl<'d> Device<'d> {
         }
         // The work of the bands of the past passes (R2): the result of the pass — the result of the
         // page.
-        if let Some(compose) = self.compose.as_mut() {
-            let (a, carry) = (&mut compose.work, &self.carry);
+        if self.compose.is_some() {
+            let (a, carry) = (&mut self.list.b, &self.carry);
             a.pixels = a.pixels.saturating_add(carry.pixels);
             a.touched = a.touched.saturating_add(carry.touched);
             for (x, y) in a.gs_differs.iter_mut().zip(carry.gs_differs) {
@@ -1205,6 +1475,7 @@ impl<'d> Device<'d> {
             spent.image_drawn_close = compose.image_drawn_close;
             // Output in place (R4): the planes of the page buffer — the plates.
             let (planes, work) = compose.finish()?;
+            let work = self.merged(&work);
             // The peak with the output (the conversion of the page buffer in `finish`).
             spent.memory = spent.memory.max(
                 self.memory_now()
@@ -1268,7 +1539,7 @@ impl<'d> Device<'d> {
         };
         Ok((
             Plates {
-                width: self.width,
+                width: self.cols.end - self.cols.start,
                 height: self.rows.end - self.rows.start,
                 bits: self.bits,
                 planes,
@@ -1931,7 +2202,7 @@ impl Sink for Device<'_> {
         font: &Arc<ifpdf_content::Font>,
         glyphs: &[ifpdf_content::Glyph],
     ) -> Option<[f64; 4]> {
-        self.marks.marked(font, glyphs)
+        marked::marked(self, font, glyphs)
     }
 }
 
@@ -2081,6 +2352,7 @@ mod tests {
             false,
             false,
             &crate::Pass::default(),
+            None,
         )
         .unwrap();
         interpreter.run_measured(&page, &mut device).0.unwrap();
@@ -2131,6 +2403,7 @@ mod tests {
             false,
             false,
             &crate::Pass::default(),
+            None,
         )
         .unwrap();
         device.pipe().map(|pipe| pipe.band_spans())
@@ -2253,17 +2526,117 @@ mod tests {
     /// appearances (`/Type1` by name, no `/Widths`) equals the gauges gs gives with the reference
     /// font map (`docs/tasks/S1-171/design.md` "Gauges", measure `s1171_p2`, read from `pdfwrite`):
     /// h of "Hy" in Helvetica at 9, 12, 20 and W of three `Stamp` captions in Times-Bold, all
-    /// glyph bitmaps. The outline gauge (h 80.5504 at 90) is not reproduced (the outline box gives
-    /// 80.5797): text above [`ifpdf_model::OWN_TEXT_MAX_SIZE`] is not drawn here (brief step 1).
+    /// glyph bitmaps; and T2 of S1-179 P1, the outline gauges (rule 1 of step 4).
     #[test]
     fn marked_box_matches_the_gauges() {
-        let content: &[u8] = b"BT /H 12 Tf (Hy) Tj /T 30 Tf (D) Tj ET";
+        with_gauge(|device, fonts| {
+            // The box of `text` at `size` in points of the measuring space (10 pixels a point).
+            let mut measure = |font: &Arc<ifpdf_content::Font>, text: &[u8], size: f64| {
+                let [x0, y0, x1, y1] = gauge(device, font, text, size).unwrap();
+                let scale = ifpdf_content::MARK_DPI / 72.0;
+                ((x1 - x0) / scale, (y1 - y0) / scale)
+            };
+            for (size, h) in [(9.0, 8.1), (12.0, 10.8), (20.0, 18.0)] {
+                let (_, got) = measure(&fonts[0], b"Hy", size);
+                assert!((got - h).abs() < 1e-6, "h at {size}: {got}");
+            }
+            // T2 of S1-179 P1 (step 4; measures `s1179_p1`, `s1179_p1b`, `h_` cases): the bitmap
+            // gauges at 45 and 50 (whole 720 dpi pixels) and every outline gauge (a whole number of
+            // pixels plus one half), to ± 0.0005 pt; 45 and 58 are the edges of the sizes drawn
+            // (coordinator decision P1 (1)).
+            let mut wrong = Vec::new();
+            for (font, name, gauges) in [
+                (
+                    0,
+                    "Helvetica",
+                    &[
+                        (45.0, 40.3),
+                        (50.0, 44.8),
+                        (55.0, 49.15),
+                        (58.0, 51.85),
+                        (60.0, 53.75),
+                        (75.0, 67.15),
+                        (90.0, 80.55),
+                        (95.0, 84.95),
+                        (96.0, 85.75),
+                        (97.0, 86.65),
+                    ][..],
+                ),
+                (
+                    1,
+                    "Times-Bold",
+                    &[(90.0, 78.25), (95.0, 82.55), (97.0, 84.25)][..],
+                ),
+                (
+                    2,
+                    "Courier",
+                    &[(90.0, 77.95), (95.0, 82.15), (97.0, 83.85)][..],
+                ),
+            ] {
+                for &(size, h) in gauges {
+                    let (_, got) = measure(&fonts[font], b"Hy", size);
+                    if (got - h).abs() > 0.0005 {
+                        wrong.push(format!("{name} {size}: h {got}, gs {h}"));
+                    }
+                }
+            }
+            assert!(wrong.is_empty(), "{wrong:#?}");
+            for (text, size, w) in [
+                (&b"DRAFT"[..], 30.0, 102.3),
+                (&b"CONFIDENTIAL"[..], 20.0, 153.7),
+                (&b"FOR PUBLIC"[..], 18.0, 108.8),
+            ] {
+                let (got, _) = measure(&fonts[1], text, size);
+                assert!((got - w).abs() < 1e-6, "W of {text:?} at {size}: {got}");
+            }
+        });
+    }
+
+    /// The gauge of a glyph too large (S1-179 P1, coordinator decision P1 (2)): "Hy" at 1000 pt is
+    /// refused with the unbounded box before any fill (the page's spent work unchanged, no page
+    /// error); at 97 pt the work of the fill goes into the page's count.
+    #[test]
+    fn marked_box_refuses_a_huge_glyph() {
+        with_gauge(|device, fonts| {
+            let before = device.spent.work;
+            assert_eq!(
+                gauge(device, &fonts[0], b"Hy", 1000.0),
+                Some(marked::REFUSED)
+            );
+            assert_eq!(device.spent.work, before);
+            assert!(device.error.is_none());
+            let drawn = gauge(device, &fonts[0], b"Hy", 97.0).unwrap();
+            assert!(drawn.iter().all(|v| v.is_finite()), "{drawn:?}");
+            assert!(device.spent.work > before);
+        });
+    }
+
+    /// The device's answer to the marked-box query of `text` at `size` (no `Tz`).
+    fn gauge(
+        device: &mut Device<'_>,
+        font: &Arc<ifpdf_content::Font>,
+        text: &[u8],
+        size: f64,
+    ) -> Option<[f64; 4]> {
+        let widths: Vec<f64> = text
+            .iter()
+            .map(|&code| device.width(font, u32::from(code), false).unwrap())
+            .collect();
+        let glyphs = ifpdf_content::marking_glyphs(text, &widths, size, 100.0);
+        device.marked(font, &glyphs)
+    }
+
+    /// A device on a page that shows `/Type1` Helvetica, Times-Bold and Courier by name, after its
+    /// run; `body` gets it and the three fonts in that order.
+    fn with_gauge(body: impl FnOnce(&mut Device<'_>, &[Arc<ifpdf_content::Font>])) {
+        let content: &[u8] = b"BT /H 12 Tf (Hy) Tj /T 30 Tf (D) Tj /C 12 Tf (Hy) Tj ET";
         let objects: [Vec<u8>; 4] = [
             b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
             b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
             b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /Font << \
               /H << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> \
-              /T << /Type /Font /Subtype /Type1 /BaseFont /Times-Bold >> >> >> /Contents 4 0 R >>"
+              /T << /Type /Font /Subtype /Type1 /BaseFont /Times-Bold >> \
+              /C << /Type /Font /Subtype /Type1 /BaseFont /Courier >> >> >> /Contents 4 0 R >>"
                 .to_vec(),
             [
                 format!("<< /Length {} >>\nstream\n", content.len()).as_bytes(),
@@ -2330,6 +2703,7 @@ mod tests {
             false,
             false,
             &crate::Pass::default(),
+            None,
         )
         .unwrap();
         let mut grab = Grab {
@@ -2338,29 +2712,7 @@ mod tests {
         };
         interpreter.run_measured(&page, &mut grab).0.unwrap();
         let fonts = std::mem::take(&mut grab.fonts);
-        assert_eq!(fonts.len(), 2);
-        // The box of `text` at `size` in points of the measuring space (10 pixels a point).
-        let mut measure = |font: &Arc<ifpdf_content::Font>, text: &[u8], size: f64| {
-            let widths: Vec<f64> = text
-                .iter()
-                .map(|&code| device.width(font, u32::from(code), false).unwrap())
-                .collect();
-            let glyphs = ifpdf_content::marking_glyphs(text, &widths, size, 100.0);
-            let [x0, y0, x1, y1] = device.marked(font, &glyphs).unwrap();
-            let scale = ifpdf_content::MARK_DPI / 72.0;
-            ((x1 - x0) / scale, (y1 - y0) / scale)
-        };
-        for (size, h) in [(9.0, 8.1), (12.0, 10.8), (20.0, 18.0)] {
-            let (_, got) = measure(&fonts[0], b"Hy", size);
-            assert!((got - h).abs() < 1e-6, "h at {size}: {got}");
-        }
-        for (text, size, w) in [
-            (&b"DRAFT"[..], 30.0, 102.3),
-            (&b"CONFIDENTIAL"[..], 20.0, 153.7),
-            (&b"FOR PUBLIC"[..], 18.0, 108.8),
-        ] {
-            let (got, _) = measure(&fonts[1], text, size);
-            assert!((got - w).abs() < 1e-6, "W of {text:?} at {size}: {got}");
-        }
+        assert_eq!(fonts.len(), 3);
+        body(&mut device, &fonts);
     }
 }

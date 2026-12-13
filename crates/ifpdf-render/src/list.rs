@@ -209,7 +209,7 @@ impl Target {
                     },
                     bytes,
                 );
-                Ok(())
+                sink.check()
             }
             Target::Bands(_) => Ok(()),
             Target::Record(record) => {
@@ -244,7 +244,7 @@ impl Target {
                         .unwrap_or(usize::MAX),
                     );
                 sink.push(Cmd::Periodic(Arc::new(periodic)), bytes);
-                Ok(())
+                sink.check()
             }
             Target::Bands(_) => Ok(()),
             Target::Record(record) => {
@@ -268,7 +268,7 @@ impl Target {
             Target::List(sink) => {
                 let ink = sink.ink(values, mask);
                 sink.push(Cmd::Span { y, x, ink, source }, 0);
-                Ok(())
+                sink.check()
             }
             Target::Bands(_) => Ok(()),
             Target::Record(record) => {
@@ -292,7 +292,7 @@ impl Target {
             Target::List(sink) => {
                 let ink = sink.ink(values, mask);
                 sink.push(Cmd::Cover { y, x, a, ink }, 0);
-                Ok(())
+                sink.check()
             }
             Target::Bands(_) => Ok(()),
             Target::Record(record) => {
@@ -326,7 +326,7 @@ impl Target {
                     },
                     bytes,
                 );
-                Ok(())
+                sink.check()
             }
             Target::Bands(_) => Ok(()),
             Target::Record(record) => {
@@ -365,7 +365,7 @@ impl Target {
                     },
                     bytes,
                 );
-                Ok(())
+                sink.check()
             }
             Target::Bands(_) => Ok(()),
             Target::Record(record) => {
@@ -383,6 +383,9 @@ type Shade = (Arc<[u16]>, Arc<[bool]>);
 #[derive(Default)]
 pub(crate) struct Window {
     cmds: Vec<Cmd>,
+    /// The commands of a window held by a page record (brief S1-178 P2, D9), instead of `cmds`:
+    /// runs of a record's command chunks, in order (the chunk, its first command, the count).
+    parts: Vec<(Arc<Vec<Cmd>>, usize, usize)>,
     /// The number of the first command of the window in the pass (the order of band errors,
     /// [`Pipeline::finish`]).
     base: u64,
@@ -397,6 +400,30 @@ pub(crate) struct Window {
 }
 
 impl Window {
+    /// The number of commands in the window.
+    fn len(&self) -> usize {
+        if self.parts.is_empty() {
+            self.cmds.len()
+        } else {
+            self.parts.iter().map(|part| part.2).sum()
+        }
+    }
+
+    /// The command `k` of the window.
+    fn cmd(&self, k: usize) -> Option<&Cmd> {
+        if self.parts.is_empty() {
+            return self.cmds.get(k);
+        }
+        let mut k = k;
+        for (chunk, from, count) in &self.parts {
+            if k < *count {
+                return chunk.get(from + k);
+            }
+            k -= count;
+        }
+        None
+    }
+
     /// A band has no commands in the window.
     fn idle(&self, slot: usize) -> bool {
         self.all.is_empty() && self.own.get(slot).is_none_or(Vec::is_empty)
@@ -409,7 +436,7 @@ impl Window {
         if self.own.is_empty() {
             return;
         }
-        let mut mark = vec![false; self.cmds.len()];
+        let mut mark = vec![false; self.len()];
         for &k in self.all.iter().chain(self.own.iter().flatten()) {
             if let Some(m) = mark.get_mut(k as usize) {
                 *m = true;
@@ -430,41 +457,182 @@ const INDEX_BYTES: usize = std::mem::size_of::<u32>();
 /// Recording the commands of phase A: a window up to [`WINDOW_BYTES`], then — to the bands.
 pub(crate) struct Sink {
     pipe: Arc<Pipeline>,
+    /// A hand-over saw the cancel flag (brief S1-174, D4 item 2): A records nothing more, and
+    /// every painting call answers [`Error::Cancelled`].
+    cancelled: bool,
     window: Window,
     bytes: usize,
     last: Option<Arc<Ink>>,
     shade: Option<Shade>,
     planes: usize,
     bits: Bits,
+    /// The capture of a page record (brief S1-178 P2, D9) and the number of this sink in it.
+    capture: Option<(Arc<Mutex<Capture>>, u8)>,
+}
+
+/// The fill list as a page record keeps it (brief S1-178 P2, D9): the commands of phase A in
+/// hand-over order, each with the data bytes the [`Sink`] counts, shared with the windows that
+/// carried them, without a band layout and without the hand-over batches. A flush forced other
+/// than by the byte count is a step of its own, repeated by a replay.
+#[derive(Default)]
+pub(crate) struct Capture {
+    /// The commands of each sink (0: the device, 1: the compositor), in the chunks handed over.
+    chunks: [Vec<Arc<Vec<Cmd>>>; 2],
+    steps: Vec<Step>,
+    /// The heap bytes (brief S1-178 P2, D12): the command vectors' capacity and the command data.
+    bytes: u64,
+    /// The store limit: past it the capture is dropped.
+    limit: u64,
+    dropped: bool,
+}
+
+#[derive(Clone, Copy)]
+enum Step {
+    /// A command of a sink with its data bytes.
+    Push(u8, usize),
+    /// A flush of a sink forced other than by the byte count.
+    Flush(u8),
+}
+
+impl Capture {
+    pub(crate) fn new(limit: u64) -> Capture {
+        Capture {
+            limit,
+            ..Capture::default()
+        }
+    }
+
+    /// The heap bytes of the capture; `None` once it was dropped.
+    pub(crate) fn bytes(&self) -> Option<u64> {
+        (!self.dropped).then_some(self.bytes)
+    }
+
+    fn charge(&mut self, bytes: usize) {
+        self.bytes = self.bytes.saturating_add(bytes as u64);
+        if self.bytes > self.limit {
+            self.dropped = true;
+            self.chunks = [Vec::new(), Vec::new()];
+            self.steps = Vec::new();
+        }
+    }
+
+    fn step(&mut self, step: Step, bytes: usize) {
+        if self.dropped {
+            return;
+        }
+        let grow = if self.steps.len() == self.steps.capacity() {
+            self.steps.capacity().max(4) * std::mem::size_of::<Step>()
+        } else {
+            0
+        };
+        self.steps.push(step);
+        self.charge(bytes + grow);
+    }
+
+    /// The commands of a sink's window, handed over: kept as a chunk the window shares.
+    fn chunk(&mut self, sink: u8, chunk: &Arc<Vec<Cmd>>) {
+        if self.dropped {
+            return;
+        }
+        if let Some(chunks) = self.chunks.get_mut(usize::from(sink)) {
+            chunks.push(Arc::clone(chunk));
+        }
+        self.charge(chunk.capacity() * std::mem::size_of::<Cmd>());
+    }
+
+    /// The capture pushed again through `sinks` (the device's and the compositor's), whose
+    /// layouts are the replaying render's own: their hand-overs end where a fresh render's would.
+    /// Stops at a cancel seen by a hand-over: `false`.
+    pub(crate) fn replay(&self, sinks: &mut [Option<&mut Sink>; 2]) -> bool {
+        let mut next = [(0usize, 0usize); 2];
+        for step in &self.steps {
+            match *step {
+                Step::Push(id, bytes) => {
+                    let i = usize::from(id);
+                    let (Some(chunks), Some(at)) = (self.chunks.get(i), next.get_mut(i)) else {
+                        continue;
+                    };
+                    while chunks.get(at.0).is_some_and(|chunk| at.1 >= chunk.len()) {
+                        *at = (at.0 + 1, 0);
+                    }
+                    let (Some(chunk), Some(Some(sink))) = (chunks.get(at.0), sinks.get_mut(i))
+                    else {
+                        continue;
+                    };
+                    sink.push_kept(chunk, at.1, bytes);
+                    at.1 += 1;
+                    if sink.cancelled {
+                        return false;
+                    }
+                }
+                Step::Flush(id) => {
+                    if let Some(Some(sink)) = sinks.get_mut(usize::from(id)) {
+                        sink.flush();
+                        if sink.cancelled {
+                            return false;
+                        }
+                    }
+                }
+            }
+        }
+        true
+    }
 }
 
 impl Sink {
     pub(crate) fn new(pipe: Arc<Pipeline>, planes: usize, bits: Bits) -> Sink {
         Sink {
             pipe,
+            cancelled: false,
             window: Window::default(),
             bytes: 0,
             last: None,
             shade: None,
             planes,
             bits,
+            capture: None,
         }
     }
 
-    /// A command into the window and into the window layout by bands; `bytes` — its data beyond the
-    /// command itself (the layout — into the window count).
-    pub(crate) fn push(&mut self, cmd: Cmd, bytes: usize) {
-        if self.window.cmds.capacity() == 0 {
-            // A window is no larger than `WINDOW_BYTES` — it has no more commands than that:
-            // without reallocations while recording.
-            self.window
-                .cmds
-                .reserve_exact(WINDOW_BYTES / std::mem::size_of::<Cmd>() + 1);
+    /// Capture the commands for a page record (brief S1-178 P2, D9) as sink `id` of `capture`.
+    pub(crate) fn capture(&mut self, capture: &Arc<Mutex<Capture>>, id: u8) {
+        self.capture = Some((Arc::clone(capture), id));
+    }
+
+    fn captured(&self, f: impl FnOnce(&mut Capture, u8)) {
+        if let Some((capture, id)) = &self.capture {
+            f(&mut capture.lock().unwrap_or_else(|e| e.into_inner()), *id);
         }
-        let index = u32::try_from(self.window.cmds.len()).unwrap_or(u32::MAX);
+    }
+
+    /// A command of a page record into the window, by this sink's own band layout (brief S1-178
+    /// P2, D9): counted as [`Sink::push`] counts it.
+    fn push_kept(&mut self, chunk: &Arc<Vec<Cmd>>, at: usize, bytes: usize) {
+        if self.cancelled {
+            return;
+        }
+        let Some(cmd) = chunk.get(at) else {
+            return;
+        };
+        let index = u32::try_from(self.window.len()).unwrap_or(u32::MAX);
+        let routed = self.route(cmd, index);
+        match self.window.parts.last_mut() {
+            Some((last, from, count)) if Arc::ptr_eq(last, chunk) && *from + *count == at => {
+                *count += 1;
+            }
+            _ => self.window.parts.push((Arc::clone(chunk), at, 1)),
+        }
+        self.bytes += bytes + std::mem::size_of::<Cmd>() + routed;
+        if self.bytes >= WINDOW_BYTES {
+            self.hand_over();
+        }
+    }
+
+    /// The command `index` of the window into its layout by bands: the routing index bytes.
+    fn route(&mut self, cmd: &Cmd, index: u32) -> usize {
         let bands = self.pipe.rows.len();
-        let touched = self.pipe.route(&cmd);
-        let routed = if touched.len() >= bands {
+        let touched = self.pipe.route(cmd);
+        if touched.len() >= bands {
             self.window.all.push(index);
             INDEX_BYTES
         } else {
@@ -477,21 +645,63 @@ impl Sink {
                 }
             }
             touched.len() * INDEX_BYTES
-        };
-        self.window.cmds.push(cmd);
-        self.bytes += bytes + std::mem::size_of::<Cmd>() + routed;
-        if self.bytes >= WINDOW_BYTES {
-            self.flush();
         }
     }
 
-    /// The window — to the bands.
+    /// A command into the window and into the window layout by bands; `bytes` — its data beyond the
+    /// command itself (the layout — into the window count).
+    pub(crate) fn push(&mut self, cmd: Cmd, bytes: usize) {
+        if self.cancelled {
+            return;
+        }
+        if self.window.cmds.capacity() == 0 {
+            // A window is no larger than `WINDOW_BYTES` — it has no more commands than that:
+            // without reallocations while recording.
+            self.window
+                .cmds
+                .reserve_exact(WINDOW_BYTES / std::mem::size_of::<Cmd>() + 1);
+        }
+        let index = u32::try_from(self.window.cmds.len()).unwrap_or(u32::MAX);
+        let routed = self.route(&cmd, index);
+        self.window.cmds.push(cmd);
+        self.captured(|capture, id| capture.step(Step::Push(id, bytes), bytes));
+        self.bytes += bytes + std::mem::size_of::<Cmd>() + routed;
+        if self.bytes >= WINDOW_BYTES {
+            self.hand_over();
+        }
+    }
+
+    /// The window — to the bands, forced (a page record repeats it, brief S1-178 P2, D9).
     pub(crate) fn flush(&mut self) {
-        if self.window.cmds.is_empty() {
+        self.captured(|capture, id| capture.step(Step::Flush(id), 0));
+        self.hand_over();
+    }
+
+    /// The window — to the bands. Once the cancel flag is set, the window is dropped, the bands
+    /// stop, and nothing more is recorded (brief S1-174, D4 item 2).
+    fn hand_over(&mut self) {
+        if self.window.len() == 0 {
+            return;
+        }
+        if self.pipe.cancelled() {
+            self.cancelled = true;
+            self.window = Window::default();
+            self.bytes = 0;
             return;
         }
         let mut window = std::mem::take(&mut self.window);
         self.bytes = 0;
+        if let Some((capture, id)) = &self.capture {
+            let mut capture = capture.lock().unwrap_or_else(|e| e.into_inner());
+            if !capture.dropped && !window.cmds.is_empty() {
+                let mut cmds = std::mem::take(&mut window.cmds);
+                cmds.shrink_to_fit();
+                let chunk = Arc::new(cmds);
+                capture.chunk(*id, &chunk);
+                let count = chunk.len();
+                window.parts = vec![(chunk, 0, count)];
+            }
+        }
         window.touched = (window.own.iter().enumerate())
             .filter(|(_, own)| !own.is_empty())
             .map(|(slot, _)| slot)
@@ -527,6 +737,16 @@ impl Sink {
         let pair: (Arc<[u16]>, Arc<[bool]>) = (cv.into(), drawn.into());
         self.shade = Some((Arc::clone(&pair.0), Arc::clone(&pair.1)));
         pair
+    }
+
+    /// [`Error::Cancelled`] once a hand-over saw the cancel flag: a painting call stops its
+    /// operator then, so one heavy operator is bounded by the window size.
+    fn check(&self) -> Result<(), Error> {
+        if self.cancelled {
+            Err(Error::Cancelled)
+        } else {
+            Ok(())
+        }
     }
 
     /// The band pipeline.
@@ -576,10 +796,10 @@ impl Job {
             let Some(&k) = next else {
                 break;
             };
-            if self.error.is_some() || pipe.stop.load(Ordering::Relaxed) {
+            if self.error.is_some() || pipe.stop.load(Ordering::Relaxed) || pipe.cancelled() {
                 break;
             }
-            let Some(cmd) = window.cmds.get(k as usize) else {
+            let Some(cmd) = window.cmd(k as usize) else {
                 continue;
             };
             let index = window.base + u64::from(k);
@@ -679,6 +899,8 @@ pub(crate) struct Pipeline {
     over: AtomicBool,
     over_memory: AtomicBool,
     panicked: AtomicBool,
+    /// The cancel flag of the run ([`Pipeline::with_cancel`]; brief S1-174, D4 items 2, 3).
+    cancel: ifpdf_host::Cancel,
 }
 
 struct State {
@@ -778,7 +1000,25 @@ impl Pipeline {
             over: AtomicBool::new(false),
             over_memory: AtomicBool::new(false),
             panicked: AtomicBool::new(false),
+            cancel: ifpdf_host::Cancel::new(),
         }
+    }
+
+    /// The cancel flag the pipeline polls: per command in phase B, at every hand-over and before
+    /// waiting for window space in phase A.
+    pub(crate) fn with_cancel(mut self, cancel: ifpdf_host::Cancel) -> Pipeline {
+        self.cancel = cancel;
+        self
+    }
+
+    /// A poll of the cancel flag: once it is set, the bands stop (`stop`), so no thread waits for
+    /// them.
+    fn cancelled(&self) -> bool {
+        let cancelled = self.cancel.is_cancelled();
+        if cancelled {
+            self.stop.store(true, Ordering::Relaxed);
+        }
+        cancelled
     }
 
     /// A cheap page (coordinator decision, part 3, cheap pages): `job` — a band for all rows of the
@@ -890,6 +1130,11 @@ impl Pipeline {
                     self.put_back(&mut state, done);
                 }
                 None => {
+                    if self.cancelled() {
+                        // The window is dropped: the run is cancelled, and A stops at its next
+                        // hand-over.
+                        return;
+                    }
                     state = self.space.wait(state).unwrap_or_else(|e| e.into_inner());
                 }
             }
@@ -903,7 +1148,7 @@ impl Pipeline {
             window.merge();
         }
         window.base = state.sent;
-        state.sent += window.cmds.len() as u64;
+        state.sent += window.len() as u64;
         // The bands with the commands of the window: all (shared commands) or their own.
         let targets: Vec<usize> = match window.all.is_empty() {
             true => std::mem::take(&mut window.touched),
@@ -1449,5 +1694,45 @@ mod tests {
             }
             assert!(within(120, move || pass(threads, usize::MAX).is_none()));
         }
+    }
+
+    /// Brief S1-174, D4 item 2 (diff review 2): the bands poll the flag per command, so windows
+    /// already handed over are not replayed after a cancel. The page [`commands`] goes in 4
+    /// windows (under the window budget, so A fills none itself) to a 4-thread pipeline; the flag
+    /// is set after A's last hand-over, so no poll of A sees it; only then do the band threads
+    /// start. No command is applied, and the pass returns.
+    #[test]
+    fn handed_windows_are_not_replayed_after_cancel() {
+        let applied = within(120, || {
+            let cancel = ifpdf_host::Cancel::new();
+            let jobs = (0..8)
+                .map(|i| Job::new(strip(i * 75..i * 75 + 75), None))
+                .collect();
+            let pipe = Arc::new(
+                Pipeline::new(jobs, 4, (u64::MAX, 0), u64::MAX).with_cancel(cancel.clone()),
+            );
+            let cmds = commands();
+            let window = cmds.len().div_ceil(4);
+            let mut sink = Sink::new(Arc::clone(&pipe), 1, Bits::Eight);
+            for (cmd, _) in cmds {
+                sink.push(cmd, 0);
+                if sink.window.cmds.len() >= window {
+                    sink.flush();
+                }
+            }
+            sink.flush();
+            cancel.cancel();
+            std::thread::scope(|scope| {
+                let close = Close(&pipe);
+                for _ in 1..4 {
+                    scope.spawn(|| pipe.work());
+                }
+                drop(close);
+                pipe.work();
+            });
+            let _ = pipe.finish();
+            pipe.applied()
+        });
+        assert_eq!(applied, 0);
     }
 }

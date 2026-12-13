@@ -645,7 +645,7 @@ fn own_appearance_leaves_the_unmeasured_shapes() {
         ),
         (
             "ft_big",
-            "/Subtype /FreeText /DA (/Helv 31 Tf) /Contents (x)",
+            "/Subtype /FreeText /DA (/Helv 52 Tf) /Contents (x)",
         ),
         (
             "ft_contents_name",
@@ -719,6 +719,22 @@ fn own_appearance_leaves_the_unmeasured_shapes() {
         let annot = format!("<< /Type /Annot {body} /Rect [40 40 160 160] /F 4 >>");
         assert_eq!(own(&annot), OwnAppearance::Other, "{name}");
     }
+    // S1-179 P1, D3: a `FreeText` at 60, an outline gauge the `/Rect` gate does not lower
+    // (`h_ft60_low`), is drawn by the model (the run checks its font); at 52 (`ft_big`), between
+    // the sizes drawn (coordinator decision P1 (1)), it is not.
+    let OwnAppearance::Drawn(drawing) = own(
+        "<< /Type /Annot /Subtype /FreeText /DA (/Helv 60 Tf) /Contents (x) /Rect [40 40 160 160] /F 4 >>",
+    ) else {
+        panic!("ft_60: not drawn");
+    };
+    assert!(
+        drawing
+            .pieces
+            .iter()
+            .any(|piece| matches!(&piece.kind, OwnKind::Text(text) if text.size == 60.0)),
+        "ft_60: {:?}",
+        drawing.pieces
+    );
 }
 
 /// The own appearance of `annot` with the objects `extra` from number 5 on; the page has the
@@ -1402,7 +1418,14 @@ fn widget_text_is_the_twin_layout() {
             0,
             Some((12.0, vec![0.0, 0.0, 1.0], vec![(2.0, "Tz")], true)),
         ),
-        ("wd_tf0_small", "/Helv 0 Tf", 0, 0, None),
+        // 0.75 · the height 120: 90, an outline gauge of the map fonts (S1-179 P1, D3).
+        (
+            "wd_tf0_small",
+            "/Helv 0 Tf",
+            0,
+            0,
+            Some((90.0, vec![], vec![], false)),
+        ),
         ("wd_multiline", "/Helv 12 Tf", 0, 1 << 12, None),
         ("wd_comb", "/Helv 12 Tf", 0, 1 << 24, None),
         ("wd_q2", "/Helv 12 Tf", 2, 0, None),
@@ -1425,7 +1448,7 @@ fn widget_text_is_the_twin_layout() {
         let expected = expected.map(|(size, color, state, centred)| OwnText {
             font: font(),
             size,
-            color: Some(color),
+            color: (!color.is_empty()).then_some(color),
             state,
             prefix: String::new(),
             layout: line(centred),
@@ -1433,7 +1456,10 @@ fn widget_text_is_the_twin_layout() {
         });
         assert_eq!(got, expected, "{name}");
     }
-    // `0 Tf`: 0.75 · the height (A59), 90 here, above `OWN_TEXT_MAX_SIZE`; 22.5 at height 30.
+    // `0 Tf`: 0.75 · the height (A59). S1-179 P1, D3: 90 at height 120 drawn (`wd_tf0_small`,
+    // the run checks the font); 49.5 at height 66, between the sizes drawn (coordinator decision
+    // P1 (1)), not; 22.5 at height 30. Above 97 pt, and a `Tz` other than 100 above 30 pt, not
+    // drawn here.
     let field = |b: f64| super::OwnField {
         value: b"Hy".to_vec(),
         da: None,
@@ -1441,11 +1467,11 @@ fn widget_text_is_the_twin_layout() {
         ff: None,
         rect: [40.0, b, 160.0, 160.0],
     };
-    assert_eq!(field(40.0).text(b"/Helv 0 Tf", 0, 0), None, "wd_tf0");
-    assert_eq!(
-        field(130.0).text(b"/Helv 0 Tf", 0, 0).map(|text| text.size),
-        Some(22.5)
-    );
+    let size = |b: f64, da: &[u8]| field(b).text(da, 0, 0).map(|text| text.size);
+    assert_eq!(size(94.0, b"/Helv 0 Tf"), None, "wd_tf0 at 49.5");
+    assert_eq!(size(130.0, b"/Helv 0 Tf"), Some(22.5));
+    assert_eq!(size(40.0, b"/Helv 97.25 Tf"), None, "above 97");
+    assert_eq!(size(40.0, b"/Helv 40 Tf 0 g 50 Tz"), None, "Tz above 30");
     let bom = super::OwnField {
         value: vec![0xFE, 0xFF, 0, b'A'],
         ..field(40.0)

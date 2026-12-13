@@ -22,6 +22,11 @@ file is finished by going back to its header.
 
 When a run fails, the files it has written are removed.
 
+On Unix, a raster run interrupted by SIGINT or SIGTERM stops within a fraction of a
+second, removes the files it has written and ends by the same signal, with no message,
+as Ghostscript 10.08 ends (measure `s174_gs_sig`). A signal that is ignored when the run
+starts stays ignored, and the run goes on to its end, as with Ghostscript.
+
 Raster devices render at `-r<dpi>`. The CMYK devices also take a fractional resolution
 and one value per axis (`-r100.5`, `-r150x300`); the RGB and gray devices take one whole
 number for both axes. Without `-r` the devices render at 72 dpi, `inkcov` and

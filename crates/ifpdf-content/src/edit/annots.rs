@@ -1524,6 +1524,8 @@ fn choose<'d>(
                             note.object == Some(here)
                                 && ![
                                     crate::ANNOT_NO_VERTICES,
+                                    // D2 of S1-179 (measure `s1179_p1`, `v_pg_vodd`).
+                                    crate::ANNOT_NO_POLYGON_VERTICES,
                                     ifpdf_model::ANNOT_LINK_NO_STYLE,
                                     ifpdf_model::ANNOT_LINK_BORDER_SHORT,
                                 ]

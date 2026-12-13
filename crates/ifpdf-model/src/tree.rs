@@ -512,6 +512,37 @@ impl Tree {
         first
     }
 
+    /// The first item of the direct rectangle `key` of the entry `record` that refers to a
+    /// reference chain ending at an object-stream member that is a single reference, and that
+    /// member (S1-180 D1 (d)): gs does not draw such a page. Judged from the open view, no object
+    /// read; `None` as [`Tree::gs_loop_item`] gives it, with such a chain in place of a loop.
+    pub(crate) fn gs_member_item(&self, record: usize, key: usize) -> Option<(usize, ObjId)> {
+        let own = self.records.get(record)?;
+        let Some(Raw::Value(Object::Array(items))) = own.attrs.get(key) else {
+            return None;
+        };
+        if items.len() != 4 {
+            return None;
+        }
+        let mut first = None;
+        for (index, item) in items.iter().enumerate() {
+            match item {
+                Object::Int(_) | Object::Real(_) => {}
+                Object::Ref(id) => match target(&self.derefs, *id)? {
+                    Target::At(end, Deref::Failed(error))
+                        if end != *id && error.is_single_reference() =>
+                    {
+                        first.get_or_insert((index, end));
+                    }
+                    Target::At(_, Deref::Object(Raw::Value(Object::Int(_) | Object::Real(_)))) => {}
+                    _ => return None,
+                },
+                _ => return None,
+            }
+        }
+        first
+    }
+
     /// The gs rule for a repeated page object (S1-119 D1) over the run `run`, the page numbers
     /// from 1 in drawing order: for each attribute that differs on the object's paths, the first
     /// occurrence in the run whose own path gives a value stores it, every later occurrence takes
@@ -656,9 +687,6 @@ struct Frame {
     /// The null items of the array under the gs reading (S1-102 P2, I5).
     nulls: Nulls,
 }
-
-/// The entry of the root: the first the build records ([`Builder::root`]).
-const ROOT: usize = 0;
 
 struct Builder<'r, 'd> {
     reader: &'r mut Reader<'d>,
@@ -1080,19 +1108,24 @@ impl Builder<'_, '_> {
                 }
             },
         };
-        // The root's `/Kids` by a reference chain (S1-131 D2): gs reads no page.
-        if root
-            && let Some(Object::Ref(first)) = value.dict().and_then(|dict| dict.get(b"Kids"))
+        // A node's `/Kids` by a reference chain (S1-131 D2; any node, S1-180 D4): gs reads no
+        // page, below the root no page of this node.
+        if let Some(Object::Ref(first)) = value.dict().and_then(|dict| dict.get(b"Kids"))
             && let Some(end) = kids.as_ref().and_then(Value::id)
             && end != *first
         {
+            let gs = if root {
+                "gs reads no page"
+            } else {
+                "gs reads no page of this node"
+            };
             let note = warning(
                 self.reader.file(),
                 BY_STANDARD,
                 place,
                 format!(
                     "standard: /Kids refers to object {}, whose value is a reference: the value is \
-                     object {} at the chain's end (§7.3.10); gs reads no page",
+                     object {} at the chain's end (§7.3.10); {gs}",
                     number(*first),
                     number(end)
                 ),
@@ -1210,43 +1243,36 @@ impl Builder<'_, '_> {
         }
         // An object by reference is charged to the build budget after `type_of`, and only for a
         // node: the build parses a leaf object once and does not hold it (brief S1-32, R2).
-        // An item of the root's `/Kids` that gs reads as no value (S1-131 D5 (e)), in every
-        // reading (S1-157 D1 (a)): skipped as a null item; at any other depth it refuses as
-        // before.
-        let got = if parent == ROOT {
-            match self.reader.kids_item_or_unusable(kids, index, false)? {
-                Ok(got) => got,
-                Err(unusable) => {
-                    let text = unusable.text("/Kids item");
-                    if self.reader.gs_stop {
-                        return Err(self.refuse(at, format!("{text}{STOP}")));
-                    }
-                    if !self.reader.gs_reading
-                        && let Some(error) = self.reader.kids_item_refusal(kids, index)
-                    {
-                        self.null_kids_refusals.push((parent, error));
-                    }
-                    let note = warning(
-                        self.reader.file(),
-                        GS_REPAIR,
-                        at,
-                        format!("{text}: the item is skipped, as gs does"),
-                    );
-                    self.reader.warn(note);
-                    nulls.add(
-                        index,
-                        match unusable {
-                            Unusable::Member(member, reference) => {
-                                NullItem::Member(member, reference)
-                            }
-                            Unusable::Loop(object) => NullItem::Loop(object),
-                        },
-                    );
-                    return Ok(None);
+        // An item of a `/Kids` that gs reads as no value (S1-131 D5 (e); any node, S1-180 D4), in
+        // every reading (S1-157 D1 (a)): skipped as a null item.
+        let got = match self.reader.kids_item_or_unusable(kids, index, false)? {
+            Ok(got) => got,
+            Err(unusable) => {
+                let text = unusable.text("/Kids item");
+                if self.reader.gs_stop {
+                    return Err(self.refuse(at, format!("{text}{STOP}")));
                 }
+                if !self.reader.gs_reading
+                    && let Some(error) = self.reader.kids_item_refusal(kids, index)
+                {
+                    self.null_kids_refusals.push((parent, error));
+                }
+                let note = warning(
+                    self.reader.file(),
+                    GS_REPAIR,
+                    at,
+                    format!("{text}: the item is skipped, as gs does"),
+                );
+                self.reader.warn(note);
+                nulls.add(
+                    index,
+                    match unusable {
+                        Unusable::Member(member, reference) => NullItem::Member(member, reference),
+                        Unusable::Loop(object) => NullItem::Loop(object),
+                    },
+                );
+                return Ok(None);
             }
-        } else {
-            self.reader.item_unsettled(kids, index)?
         };
         // A null item is skipped in every reading (S1-157 D1 (a)); under the stop variant it
         // refuses as in the default reading before S1-157 (S1-119 D4).
@@ -1282,10 +1308,9 @@ impl Builder<'_, '_> {
             }
             Got::Absent => return Err(self.refuse(at, "no /Kids item")),
         };
-        // An item of the root's `/Kids` that refers to a reference chain: gs reads neither it nor
-        // the items after it (S1-131 D2).
-        if parent == ROOT
-            && let (Some(first), Some(end)) = (raw, value.id())
+        // An item of a `/Kids` that refers to a reference chain: gs reads neither it nor the items
+        // after it (S1-131 D2; any node, S1-180 D4).
+        if let (Some(first), Some(end)) = (raw, value.id())
             && first != end
         {
             nulls.chained(index, first, end);

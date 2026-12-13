@@ -51,9 +51,10 @@ and a report of its own; the rustdoc of the crate gives them.
 |---|---|---|
 | Open and save | `ifpdf-model` | `Document::open`, `Document::open_with` (with repair), `Document::open_gs_reading` (for drawing and reporting) and its `-dPDFSTOPONERROR` variant `Document::open_gs_reading_stop`, `Document::save`. A null or undefined item of `/Annots`, `/AS`, `/OutputIntents` or `/Contents` is read as Ghostscript reads it or, in `/Contents`, past it (`pdf.beyond_gs`) only in a document opened with `open_gs_reading`; `open` and `open_with` refuse it. Such an item of `/Kids` is skipped by `open` and `open_with` too (`open_gs_reading_stop` keeps its refusals), and `Document::null_kids` names the nodes that hold one; the page tree edits (`Document::insert_pages`, `Document::remove_pages`, `Document::reorder_pages`, `Document::move_page`, `Document::split_repeated_pages`, `Transfer::pages` into such a document) refuse such a tree until `Document::drop_null_kids` drops the items and sets `/Count` to the pages found, and the checks read the pages found and list the tree unchecked (`conform.page_tree`), so their verdict is never a pass. A document opened with `open_gs_reading` is never written: `Document::save` and a transfer from it refuse. It refuses edits too, unless `Document::edits_for_drawing` declares it a drawing copy that is edited in memory only to be drawn. Under that reading a page standing in the page tree more than once is read by the run that `Document::set_run` sets, a page with no `/MediaBox` as Ghostscript reads it takes the current page size along that run, whose start, canvas and device box `Document::set_page_sizes` sets, and `Document::skipped_by_gs` names a page Ghostscript does not draw (`docs/guide/codes.md`, "The kinds of `pdf.gs_repair`"). `Document::skipped_by_gs` names such a page in every reading but `Document::open_gs_reading_stop`, `open` and `open_with` included. |
 | File information | `ifpdf-info` | `info` |
-| Plates | `ifpdf-separate` | `Separate::run`, with `ifpdf_host::Resources` and an output sink (`ifpdf_host::MemorySink`) |
+| Plates | `ifpdf-separate` | `Separate::run`, with `ifpdf_host::Resources` (threads, memory, the cancel flag `ifpdf_host::Cancel`) and an output sink (`ifpdf_host::MemorySink`) |
 | Plates | `ifpdf-render` | `Options::new`, `geometry` (page geometry by render options), `device_link` |
 | Preview | `ifpdf-preview` | `preview_max_k`, `device_max_k`, `screen_page`, `gray_from_composite` |
+| Repeated renders | `ifpdf-render` | `KeptDocument::new`, then `Options::kept` |
 | Colour profiles | `ifpdf-color` | `Profiles::builtin`, `Profiles::new`, `proof_chains` |
 | Conversion | `ifpdf-transform` | `run` with a `Plan`: colour, black, inks, transparency flattening, annotations |
 | Conversion | `ifpdf-downsample` | `run`: image resolution and compression |
@@ -165,6 +166,68 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+## Windows of a page
+
+A window renders one rectangle of a page instead of the whole page: a tile of a viewer,
+or a strip of a large sheet. `ifpdf_render::Options::window` and
+`ifpdf_separate::Options::window` take an `ifpdf_render::Window` (re-exported by
+`ifpdf_separate`), with its first column `x`, its first row `y`, its `width` and its
+`height`; the previews of `ifpdf-preview` take it in `PreviewOptions::render.window`.
+`None`, the default, renders the whole page.
+
+The grid rule: the window is a part of the raster the same options give for the whole
+page. Window pixel (i, j) is page raster pixel (x + i, y + j), rows counted from the top
+as in the output files, and every sample of every plane equals the sample of the
+whole-page render at that pixel. Windows that partition the page raster give that
+raster, with no seam and no overlap. The window never moves the page or changes a
+rounding; it only limits what is painted and the size of the buffers.
+
+The paper rule: a window may reach past the page raster, on any side. Its pixels there
+are unpainted, as paper: plates 0, on RGB and gray outputs the value an unpainted pixel
+has in a whole-page render, alpha 0. The plate list, the ink names, their CMYK
+equivalents and the warnings are those of the whole page; `Spent` and the band counters
+are the window's. A limit that counts painted work (such as `pixels` or `work`) may let a
+window pass where the whole page is refused.
+
+Anti-aliasing: the preview with k > 1 renders at k times the resolution and averages
+k × k blocks. A window is given on the output grid, and the preview renders the
+matching window of the k-times raster with the shift the whole page has, so tiles of the
+same k butt as the whole preview does. The fallback from k = 4 to 2 and 1 under the
+memory limit is made per call, so a tile can come back with another k than its
+neighbour (`Preview::k`, `DevicePage::k`). A viewer that needs one k for all its tiles
+passes the k of its first tile as `max_k` of the others.
+
+Refusals: `render.options` refuses a window with a side of 0 or above
+`ifpdf_raster::MAX_SIDE`, or an origin beyond that size in either direction; a window
+together with `page_space`, `Media::Fixed`, `Media::Fit`, `smooth_mask` or `screen`; and
+`screen_page` with a window. `separate.ticket` refuses a window with `downscale` above 1
+and with a 1-bit output (screened plates and the error-diffused composite), whose pixels
+depend on pixels outside the window.
+
+A translated page: `ifpdf_render::Options::translate` and
+`ifpdf_separate::Options::translate` (the previews take it in
+`PreviewOptions::render.translate`) move the page on the medium by `[tx, ty]` pt, on the
+page after `/Rotate`, x to the right and y up, by any fraction of a pixel. The raster keeps
+the size of `media`, and the medium does not move: `Geometry::media`, the target media of
+`/FixedPrint`, is that of the render without it. Two clips act together. The moved page
+box clips outward: every pixel a moved side ends inside is painted, nothing past the box
+is. On `Media::Page` and `Media::Paper` the raster's own clip of the unmoved page stays as
+well, so `[0, 0]` renders as `None`; on `Media::Fixed` only the canvas bounds the page.
+A translated page is not a window and not a crop of any render: moved by a fraction of a
+pixel, its pixels are drawn anew. `render.options` refuses a number that is not finite or
+above `ifpdf_raster::MAX_SIDE` pixels at the resolution, and `translate` together with
+`page_space`, `Media::Fit` or a window.
+
+Planning tiles: `ifpdf_render::geometry(page, &options).value` gives the `width` and
+`height` of the page raster for those options without rendering the page. Cut that
+rectangle into tiles of the size the viewer draws; the last column and row of tiles may
+be narrower, or keep the full tile size and reach past the page into paper. Keep every
+other option the same for all tiles of a page. Each tile costs buffers of its own size,
+but the content of the page is still read in full for every tile: fonts, image decoding
+and the list of fills, at the resolution of the tile. The command line makes no window:
+`-c "<</PageOffset [x y]>> setpagedevice" -f` gives a translated page on its canvas, as
+Ghostscript does ([Ghostscript compatibility](compatibility.md#matches)).
+
 ## Errors
 
 Every error carries a code of the [diagnostic codes](codes.md) page: `code()` on errors
@@ -198,3 +261,130 @@ page rendering. `Resources::default()` is one thread and 4 GiB;
 `Resources::for_machine` takes the number of cores and the physical memory and gives
 all cores and ¾ of the memory, as the command line does with `ifpdf_host::physical_memory()`:
 ¾ of physical memory, or of the cgroup memory limit on Linux when it is lower.
+
+## Repeated renders
+
+A viewer renders one page again at every zoom. `ifpdf_render::KeptDocument` keeps what a
+render decodes once and can serve again at any resolution: the ICC links of the colour
+conversion and the decoded image rows. A render whose `Options::kept` names the store
+skips building a link or decoding an image that the store holds; the previews of
+`ifpdf-preview` take it from `PreviewOptions::render`, and keep their own output link there.
+
+The store also keeps a page record per page and options, `Options::window` aside: what the
+render derived from the page's content before rasterising it (the fill list of the page).
+Every window of one resolution shares it, so a tile of a zoom level already drawn replays
+only the rasterisation. Records of several resolutions live at once (a viewer's current
+level and its neighbours), the least recently used leaving first with the other entries.
+
+- The output equals that of a render without the store, byte for byte: the same plates,
+  warnings, counters and refusals. Only the actual work that the `*_measured` functions
+  report as their second value is lower.
+- One store per document. `KeptDocument::new` takes an `Arc<Document>` and pins it: while
+  the store lives the document cannot be edited or dropped. A render of another document
+  ignores the store.
+- Links are kept per colour configuration. `Profiles` compares by pointer: reuse one
+  `Profiles` value across the renders of a store; a new value builds its links again.
+- A page record serves only a render that takes the fill list in one pass: `threads` above 1
+  or `band_rows` set, and a page taller than one band, or a window that leaves out page rows
+  (or columns of a composed page). Its own planes' memory, with the record's largest need of
+  the content's run, must also be within `limits.memory`.
+  A whole page painted in one band (one thread, a thumbnail no taller than a band) and a
+  render in several passes (`render_rows`) render fresh, with links and images still served.
+- The store holds at most the limit given to `KeptDocument::new`, in bytes; the least
+  recently used entries leave first, and `0` keeps nothing. Its bytes are outside the
+  render's own `memory` limit. `KeptDocument::stats` reports the bytes held, the entries,
+  hits, misses and evictions, the page records held (`pages`) and the renders served from
+  them (`page_hits`); `KeptDocument::clear` drops the entries. An image with its data in an
+  external file (`/F`) is not kept: it is decoded on every render.
+- A clone shares the store. Renders of one store may run at once on several threads.
+
+```rust,no_run
+use std::sync::Arc;
+
+use ifpdf_model::{Bytes, Document, Limits};
+use ifpdf_render::{KeptDocument, Options, Window, render};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let bytes = std::fs::read("input.pdf")?;
+    let doc = Arc::new(Document::open(Bytes::from(bytes), &Limits::default())?);
+    // One store for the document, at most 512 MiB.
+    let kept = KeptDocument::new(doc.clone(), 512 << 20);
+    // A worker thread renders the page at screen resolution.
+    let worker = {
+        let (doc, kept) = (doc.clone(), kept.clone());
+        std::thread::spawn(move || {
+            let page = doc.page(1).ok_or("no page 1")?.map_err(|e| e.to_string())?;
+            let mut options = Options::new(72);
+            options.kept = Some(kept);
+            render(&doc, &page, &options)
+                .map(|rendered| rendered.plates.width)
+                .map_err(|e| e.to_string())
+        })
+    };
+    let width = worker.join().map_err(|_| "worker panicked")??;
+    // A zoom: the same page at 150 ppi takes the links and images the worker left.
+    let page = doc.page(1).ok_or("no page 1")??;
+    let mut options = Options::new(150);
+    options.kept = Some(kept.clone());
+    let zoomed = render(&doc, &page, &options)?;
+    // Two tiles of that level: the first puts the page record, the second replays it.
+    options.threads = 4;
+    for x in [0, 512] {
+        options.window = Some(Window {
+            x,
+            y: 0,
+            width: 512,
+            height: 512,
+        });
+        render(&doc, &page, &options)?;
+    }
+    println!("{width} and {} pixels wide, {:?}", zoomed.plates.width, kept.stats());
+    Ok(())
+}
+```
+
+## Cancelling a run
+
+`Resources::cancel` is the cancel flag of a run, an `ifpdf_host::Cancel`. The caller keeps
+a clone of it, and `Cancel::cancel` from any other thread stops the run: `Separate::run`,
+the previews of `ifpdf-preview` and the render of `ifpdf-render` (its `Options::cancel`)
+poll the flag, and the call returns the error `render.cancelled` within a fraction of a
+second. A call returns that code whenever the flag is set when it returns, even if its
+work was done. A deadline is the caller's own timer setting the flag: the engine reads no
+clock.
+
+Once the flag is seen, nothing more is committed to the sink: the files of the page in
+progress are dropped, and the pages committed before stay in the sink, as after any other
+error. The decode of one image by its codec (DCT, JPX, JBIG2, CCITT) is not interrupted;
+the run stops after it.
+
+```rust,no_run
+use std::time::Duration;
+
+use ifpdf_host::{Cancel, MemorySink, Resources};
+use ifpdf_model::{Bytes, Document, Limits};
+use ifpdf_separate::{Options, Separate};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let bytes = std::fs::read("input.pdf")?;
+    let doc = Document::open(Bytes::from(bytes), &Limits::default())?;
+    let cancel = Cancel::new();
+    let resources = Resources {
+        cancel: cancel.clone(),
+        ..Resources::default()
+    };
+    // Another thread: a "Stop" button, or the caller's own deadline.
+    let stop = cancel.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(10));
+        stop.cancel();
+    });
+    let sink = MemorySink::new();
+    match Separate::default().run(&doc, &Options::default(), &sink, resources) {
+        Ok(done) => println!("{} pages", done.data.pages.len()),
+        Err(error) if error.code == "render.cancelled" => println!("cancelled"),
+        Err(error) => return Err(error.into()),
+    }
+    Ok(())
+}
+```

@@ -1585,6 +1585,98 @@ fn single_reference_members_written_as_integers() {
     assert!(doc.null_kids().is_empty());
 }
 
+/// S1-180 P2 T5 W1 (D4, `s1157_p2` `cos_bleed`, `cos_anc_rot90`, `cos_rot90`, `s1180_box`
+/// `box_cos_ci_anc`, `box_cos_bi`): a member at the end of a chain from page 12's `/BleedBox`, from
+/// the root's `/Rotate` or from an item of the root's `/CropBox` is written as the integer N, the
+/// written page read with the rotation and crop the gs reading gives the input; a chain from the
+/// page's own `/Rotate` or own `/BleedBox` item keeps the refusal. Catches `CHAINED` not widened,
+/// the node chains not walked, and the page's own chains written.
+#[test]
+fn chained_box_and_node_members_written_as_integers() {
+    let d = dir("pw-chained-members");
+    let case = |own: &str, root: &str, member: &str, end: &str| {
+        let mut objects = member_pages("", own, &[(20, "10 0 R"), (21, end)]);
+        objects[1].1 = format!(
+            "<< /Type /Pages /Kids [3 0 R 12 0 R] /Count 2 /MediaBox [0 0 80 80] {root} >>"
+        );
+        with_member(&objects, member)
+    };
+    let own = "/MediaBox [0 0 100 60]";
+    let cases = [
+        (
+            "cos_bleed",
+            case(
+                &format!("{own} /BleedBox 20 0 R"),
+                "",
+                "21 0 R",
+                "[10 10 60 50]",
+            ),
+            Some(21),
+        ),
+        (
+            "cos_anc_rot90",
+            case(own, "/Rotate 20 0 R", "90 0 R", "90"),
+            Some(90),
+        ),
+        (
+            "box_cos_ci_anc",
+            case(own, "/CropBox [0 0 20 0 R 50]", "21 0 R", "40"),
+            Some(21),
+        ),
+        (
+            "cos_rot90",
+            case(&format!("{own} /Rotate 20 0 R"), "", "90 0 R", "90"),
+            None,
+        ),
+        (
+            "box_cos_bi",
+            case(
+                &format!("{own} /BleedBox [0 0 20 0 R 50]"),
+                "",
+                "21 0 R",
+                "40",
+            ),
+            None,
+        ),
+    ];
+    let page = |doc: &ifpdf_model::Document| {
+        let page = doc.page(2).unwrap().unwrap();
+        (page.rotate(), page.crop_box())
+    };
+    for (name, bytes, written) in cases {
+        write(&d, &format!("{name}.pdf"), &bytes);
+        let r = pdfwrite(&d, &["-o", "{d}/out.pdf", &format!("{{d}}/{name}.pdf")]);
+        let Some(value) = written else {
+            assert_eq!(r.code, 1, "{name}: {}", r.err);
+            assert!(
+                r.err
+                    .contains("compressed object of /ObjStm is a single reference"),
+                "{name}: {}",
+                r.err
+            );
+            continue;
+        };
+        assert_eq!(r.code, 0, "{name}: {}", r.err);
+        let out = open(&read(&d, "out.pdf"));
+        let member = out
+            .get(ifpdf_model::ObjId::new(10, 0))
+            .expect("reads")
+            .map(|parsed| parsed.body.clone());
+        assert_eq!(
+            member,
+            Some(ifpdf_model::Body::Object(ifpdf_model::Object::Int(value))),
+            "{name}"
+        );
+        let input = ifpdf_model::Document::open_gs_reading(
+            ifpdf_model::Bytes::from(bytes),
+            &ifpdf_model::Limits::default(),
+            ifpdf_model::Repair::off(),
+        )
+        .unwrap();
+        assert_eq!(page(&out), page(&input), "{name}");
+    }
+}
+
 /// S1-143 T1 (D3): `rp_rot_same` (S1-119), page object 3 under the nodes 11 and 12 with equal
 /// values, page 2 selected: the occurrence under node 11 leaves, object 3 stays and its kept
 /// occurrence is written (gs writes the page, `s1143_pw` `pw2`).

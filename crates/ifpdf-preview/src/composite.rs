@@ -174,7 +174,21 @@ pub fn block_average(plane: &[u8], w: u32, h: u32, k: u8, out_w: u32, out_h: u32
 ///   buffer) is > 0, ⌊(n·255 + k²/2) / k²⌋; for k = 1 it is 0 or 255 (R5 item 6). With it comes
 ///   [`Composed::ink`]: the same planes, averaged over those n subpixels.
 pub fn compose(plates: &Plates, k: u8, out_w: u32, out_h: u32, alpha: bool) -> Composed {
-    let mut composer = Composer::new(plates, plates.height, k, out_w, out_h, alpha);
+    compose_polled(plates, k, out_w, out_h, alpha, &ifpdf_host::Cancel::new())
+}
+
+/// [`compose`] polling the cancel flag of the run once per preview row (brief S1-174, D4 item 4):
+/// once it is set, no more rows are combined, and the caller's result is `render.cancelled`.
+pub(crate) fn compose_polled(
+    plates: &Plates,
+    k: u8,
+    out_w: u32,
+    out_h: u32,
+    alpha: bool,
+    cancel: &ifpdf_host::Cancel,
+) -> Composed {
+    let mut composer =
+        Composer::new(plates, plates.height, k, out_w, out_h, alpha).with_cancel(cancel.clone());
     composer.rows(plates, 0);
     composer.finish()
 }
@@ -199,6 +213,9 @@ pub struct Composer {
     next: usize,
     /// The arrived raster rows that are still needed: the first row and the rows.
     held: Option<(usize, Plates)>,
+    /// The cancel flag of the run (brief S1-174, D4 item 4): polled once per preview row; once it
+    /// is set, no more rows are combined, and the caller's result is `render.cancelled`.
+    cancel: ifpdf_host::Cancel,
 }
 
 impl Composer {
@@ -234,7 +251,14 @@ impl Composer {
             warnings,
             next: if row == 0 { out_h as usize } else { 0 },
             held: None,
+            cancel: ifpdf_host::Cancel::new(),
         }
+    }
+
+    /// The composer polling `cancel` (brief S1-174, D4 item 4).
+    pub(crate) fn with_cancel(mut self, cancel: ifpdf_host::Cancel) -> Composer {
+        self.cancel = cancel;
+        self
     }
 
     /// Raster rows from `y0` (in row order): all preview rows whose raster rows have arrived are
@@ -310,6 +334,9 @@ impl Composer {
         let mut ink_lines: Vec<Vec<u8>> = vec![vec![0u8; row]; if alpha { inked.len() } else { 0 }];
         let mut any = vec![false; w as usize];
         while self.next < self.out_h as usize {
+            if self.cancel.is_cancelled() {
+                break;
+            }
             let i = self.next;
             // The last raster row of this preview row has arrived (or is outside the raster).
             let last = (k * i + k - 1) as i64 + d;

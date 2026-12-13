@@ -74,12 +74,45 @@ fn push(list: &mut Vec<String>, text: String) {
 type Key = (ifpdf_model::ObjId, usize, u32);
 
 /// The rows of a stream without a codec, given by one decompression (S1-75 P3, R2): the row samples
-/// in order, their number, the decompression notes and the `image_work` count charged by it.
-struct Kept {
+/// in order, their number, the decompression notes and the `image_work` count charged by it. The
+/// store of [`crate::KeptDocument`] holds the same record for a stream with any codec (S1-178).
+pub(crate) struct Kept {
     rows: Vec<u8>,
     count: u32,
     notes: ifpdf_image::Notes,
     work: u64,
+}
+
+impl Kept {
+    fn new(capacity: usize) -> Kept {
+        Kept {
+            rows: Vec::with_capacity(capacity),
+            count: 0,
+            notes: ifpdf_image::Notes::default(),
+            work: 0,
+        }
+    }
+
+    /// The bytes of the record in the store (S1-178, D6): its rows and its notes.
+    pub(crate) fn bytes(&self) -> u64 {
+        let notes = &self.notes;
+        let texts: usize = [
+            &notes.warnings,
+            &notes.repairs,
+            &notes.not_ready,
+            &notes.standard,
+        ]
+        .iter()
+        .flat_map(|list| list.iter())
+        .map(String::len)
+        .sum();
+        let drawn: usize = notes
+            .drawn
+            .iter()
+            .map(|note| note.text.len() + note.was.as_ref().map_or(0, String::len))
+            .sum();
+        (self.rows.capacity() + texts + drawn) as u64
+    }
 }
 
 /// The image decompression cache of the page between the passes of `render_rows_measured` (S1-75
@@ -150,6 +183,19 @@ pub(crate) struct Reader<'a> {
     /// The memory of the record in `held` before its transfer to the cache.
     held: u64,
     replayed: u64,
+    /// The key of the image in the store of kept page parts (S1-178); `None` without a store.
+    store: Option<crate::kept::ImageKey>,
+    /// The store's record, served in place of the decode (a hit).
+    stored: Option<Arc<Kept>>,
+    /// The rows of a decode for the store when the pass record does not take them. Unlike the pass
+    /// record it is not reserved before the decode (security review of S1-178 P1): it grows as
+    /// decoded rows arrive, so a broken file that declares a huge image allocates nothing for it.
+    capture: Option<Kept>,
+    /// The bytes a capture may reach: the image's `row_bytes × height`. An image past the store
+    /// limit or `limits.image_bytes` is not captured, and a capture grows by at most this size.
+    bound: u64,
+    /// A capture read in full.
+    captured: Option<Kept>,
 }
 
 impl<'a> std::ops::Deref for Reader<'a> {
@@ -163,7 +209,16 @@ impl<'a> Reader<'a> {
     /// An XObject stream without a codec (`src` — its object, not inline) — through the page cache;
     /// others — as is. A record — if the cache is being filled, 'cache + image' is no more than
     /// `image_bytes` and the record fits into `memory`.
-    fn new(dev: &mut Device<'_>, src: &Src, inline: bool, opened: Opened<'a>) -> Reader<'a> {
+    ///
+    /// With the store of kept page parts (S1-178): an XObject stream with any codec and without
+    /// `/F`, asked after the pass record missed; `mask` — the stream is decoded as a mask.
+    fn new(
+        dev: &mut Device<'_>,
+        src: &Src,
+        inline: bool,
+        mask: bool,
+        opened: Opened<'a>,
+    ) -> Reader<'a> {
         let mut reader = Reader {
             opened,
             key: None,
@@ -172,15 +227,61 @@ impl<'a> Reader<'a> {
             done: None,
             held: 0,
             replayed: 0,
+            store: None,
+            stored: None,
+            capture: None,
+            bound: 0,
+            captured: None,
         };
         let layout = reader.opened.layout();
         let id = match src {
             Src::Value(value) if !inline => value.id(),
             _ => None,
         };
-        let (Some(id), ifpdf_image::Codec::None) = (id, layout.codec) else {
+        let Some(id) = id else {
             return reader;
         };
+        if layout.codec == ifpdf_image::Codec::None {
+            reader.pass(dev, id, &layout);
+            if reader.ready.is_some() {
+                return reader;
+            }
+        }
+        // The store, where the image would be decoded: after the pass record missed. A stream
+        // whose data come from an external file (`/F`, ISO 32000-2, 7.3.8.2; D8 of S1-159) is
+        // decoded on every render: the file may change while the store lives.
+        let external = match src {
+            Src::Value(value) => value.dict().is_some_and(|dict| dict.get(b"F").is_some()),
+            Src::Inline(_) => false,
+        };
+        if let Some(kept) = dev.kept.clone().filter(|_| !external) {
+            let key = crate::kept::ImageKey {
+                id,
+                row_bytes: layout.row_bytes,
+                height: layout.height,
+                mask,
+                image_bytes: dev.limits.image_bytes,
+                codec_memory: dev.limits.codec_memory,
+            };
+            let need = (layout.row_bytes as u64).saturating_mul(u64::from(layout.height));
+            let bound = kept.limit().min(dev.limits.image_bytes);
+            match kept.image(&key, &layout) {
+                Some(record) => reader.stored = Some(record),
+                None if reader.record.is_none() && need <= bound => {
+                    reader.capture = Some(Kept::new(0));
+                    reader.bound = need;
+                }
+                None => {}
+            }
+            reader.store = Some(key);
+        }
+        reader
+    }
+
+    /// The pass record of a stream without a codec (S1-75 P3, R2): its record (`ready`), or a
+    /// record to fill by the decode.
+    fn pass(&mut self, dev: &mut Device<'_>, id: ifpdf_model::ObjId, layout: &ifpdf_image::Layout) {
+        let reader = self;
         let key = (id, layout.row_bytes, layout.height);
         let need = (layout.row_bytes as u64).saturating_mul(u64::from(layout.height));
         let fits = dev
@@ -190,32 +291,26 @@ impl<'a> Reader<'a> {
             <= dev.limits.memory;
         let image_bytes = dev.limits.image_bytes;
         let Some(cache) = dev.images.cache.as_deref_mut() else {
-            return reader;
+            return;
         };
         if let Some(kept) = cache.entries.get(&key) {
             reader.ready = Some(Arc::clone(kept));
-            return reader;
+            return;
         }
         if !cache.filling || cache.closed || !fits {
-            return reader;
+            return;
         }
         if cache.memory.saturating_add(need) > image_bytes {
-            return reader;
+            return;
         }
         let Ok(capacity) = usize::try_from(need) else {
-            return reader;
+            return;
         };
         cache.used = true;
         reader.key = Some(key);
-        reader.record = Some(Kept {
-            rows: Vec::with_capacity(capacity),
-            count: 0,
-            notes: ifpdf_image::Notes::default(),
-            work: 0,
-        });
+        reader.record = Some(Kept::new(capacity));
         reader.held = need;
         dev.images.held = dev.images.held.saturating_add(need);
-        reader
     }
 
     /// The rows of an image, as [`Opened::rows`]: from a cache record — the same rows, notes and
@@ -248,14 +343,72 @@ impl<'a> Reader<'a> {
             }
             return Ok(kept.notes.clone());
         }
-        let Some(mut record) = self.record.take() else {
+        // A store hit (S1-178, D3): the rows, notes and `image_work` charge of the decode, and the
+        // pass record filled as by the decode. A charge over the work left: decoded as without the
+        // store, so the refusal is that of the decode.
+        if let Some(kept) = self.stored.take() {
+            if kept.work <= work.left() as u64 {
+                *work = Data::new(work.left().saturating_sub(kept.work as usize));
+                self.replayed = self.replayed.saturating_add(kept.work);
+                let bytes = self.opened.layout().row_bytes;
+                let mut record = self.record.take();
+                let mut whole = true;
+                for y in 0..kept.count {
+                    let at = y as usize * bytes;
+                    let Some(data) = kept.rows.get(at..at + bytes) else {
+                        break;
+                    };
+                    if let Some(record) = record.as_mut() {
+                        record.rows.extend_from_slice(data);
+                        record.count += 1;
+                    }
+                    if row(y, data) == Flow::Stop {
+                        whole = false;
+                        break;
+                    }
+                }
+                if let Some(mut record) = record
+                    && whole
+                {
+                    record.notes = kept.notes.clone();
+                    record.work = kept.work;
+                    self.done = Some(record);
+                }
+                let notes = kept.notes.clone();
+                self.stored = Some(kept);
+                return Ok(notes);
+            }
+            self.store = None;
+        }
+        let into_pass = self.record.is_some();
+        let Some(mut record) = self.record.take().or_else(|| self.capture.take()) else {
             return self.opened.rows(work, row);
         };
+        // The pass record was reserved for all its rows; a capture grows as rows arrive, doubling
+        // its capacity by `reserve_exact` but never past the image's size, so it allocates no more
+        // than the record it becomes (diff review of S1-178 P1).
+        let bound = match into_pass {
+            true => u64::MAX,
+            false => self.bound,
+        };
+        let cap = usize::try_from(bound).unwrap_or(usize::MAX);
         let before = work.left();
         let mut whole = true;
         let result = self.opened.rows(work, |y, data| {
-            record.rows.extend_from_slice(data);
-            record.count += 1;
+            let len = record.rows.len();
+            if whole && (len + data.len()) as u64 <= bound {
+                if record.rows.capacity() - len < data.len() {
+                    let more = record.rows.capacity().max(data.len()).min(cap - len);
+                    record.rows.reserve_exact(more);
+                }
+                record.rows.extend_from_slice(data);
+                record.count += 1;
+            } else if whole {
+                // Defensive: a decode gives at most `/Height` rows, so its rows never pass the
+                // image's size.
+                record.rows = Vec::new();
+                whole = false;
+            }
             let flow = row(y, data);
             whole &= flow == Flow::Continue;
             flow
@@ -265,7 +418,10 @@ impl<'a> Reader<'a> {
         {
             record.notes = notes.clone();
             record.work = before.saturating_sub(work.left()) as u64;
-            self.done = Some(record);
+            match into_pass {
+                true => self.done = Some(record),
+                false => self.captured = Some(record),
+            }
         }
         result
     }
@@ -286,17 +442,28 @@ impl<'a> Reader<'a> {
     /// The result of reading — into the page cache: a record read in full — into the cache record,
     /// the memory of the record — from `held` into the cache memory (the other record is
     /// discarded); the count read from the cache — into `Cache::replayed`.
+    /// A whole record of a decode (not of a store hit) goes into the store of kept page parts
+    /// (S1-178), shared with the pass record.
     fn keep(self, dev: &mut Device<'_>) {
         dev.images.held = dev.images.held.saturating_sub(self.held);
+        let done = self.done.map(Arc::new);
+        if self.stored.is_none()
+            && let (Some(kept), Some(key)) = (dev.kept.as_ref(), self.store.as_ref())
+        {
+            let record = done.clone().or(self.captured.map(Arc::new));
+            if let Some(record) = record {
+                kept.put_image(key, self.opened.layout(), record);
+            }
+        }
         let Some(cache) = dev.images.cache.as_deref_mut() else {
             return;
         };
         cache.replayed = cache.replayed.saturating_add(self.replayed);
-        if let (Some(key), Some(record)) = (self.key, self.done)
+        if let (Some(key), Some(record)) = (self.key, done)
             && !cache.closed
         {
             cache.memory = cache.memory.saturating_add(record.rows.capacity() as u64);
-            cache.entries.insert(key, Arc::new(record));
+            cache.entries.insert(key, record);
         }
     }
 }
@@ -506,7 +673,13 @@ fn consume(dev: &mut Device<'_>, image: &Image, work: &mut Data) -> Result<(), E
         Ok(opened) => opened,
         Err(error) => return refused(dev, error),
     };
-    let mut opened = Reader::new(dev, &image.dict, image.inline_data().is_some(), opened);
+    let mut opened = Reader::new(
+        dev,
+        &image.dict,
+        image.inline_data().is_some(),
+        false,
+        opened,
+    );
     let layout = opened.layout();
     let notes = match hold(dev, 0, codec_output(&layout)) {
         Ok(()) => opened.rows(work, |_, _| Flow::Continue),
@@ -677,7 +850,22 @@ fn soft_mask(doc: &Document, image: &Image) -> Result<Soft, Error> {
         }
     };
     let stream = match entry {
-        Object::Ref(id) => match doc.value(*id)? {
+        // Past a reference chain (ISO 32000-2 §7.3.10; S1-180 D2, `im_smask`); a loop refuses.
+        Object::Ref(id) => match doc.value(match doc.follow(*id)? {
+            ifpdf_model::Chain::End(end) => end,
+            ifpdf_model::Chain::Loop(at) => {
+                return Err(ifpdf_model::Error {
+                    kind: ifpdf_model::ErrorKind::Malformed,
+                    message: format!(
+                        "object {} {} refers to a reference chain that loops at object {} {}",
+                        id.num, id.r#gen, at.num, at.r#gen
+                    ),
+                    object: Some(*id),
+                    offset: None,
+                }
+                .into());
+            }
+        })? {
             Some(v) if v.stream().is_some() => v,
             Some(v) if matches!(v.object(), Some(Object::Name(_))) => {
                 return Ok(Soft::Unmodeled(
@@ -866,7 +1054,13 @@ fn draw_in_as(
         Ok(opened) => opened,
         Err(error) => return refused(dev, error),
     };
-    let mut opened = Reader::new(dev, &image.dict, image.inline_data().is_some(), opened);
+    let mut opened = Reader::new(
+        dev,
+        &image.dict,
+        image.inline_data().is_some(),
+        soft,
+        opened,
+    );
     let result = draw_opened(dev, state, image, area, visible, work, masks, &mut opened);
     opened.keep(dev);
     result
@@ -1146,6 +1340,12 @@ fn draw_opened(
     let notes = opened.rows(work, |j, row| {
         if failure.is_some() || vis.is_empty() {
             return Flow::Continue;
+        }
+        // The cancel flag, once per source row (brief S1-174, D4 items 2, 4): the rows of one
+        // image are one loop over a whole plane in phase A, between two hand-overs of a window.
+        if dev.cancel.is_cancelled() {
+            failure = Some(Error::Cancelled);
+            return Flow::Stop;
         }
         let left = dev.limits.work.saturating_sub(dev.spent.work);
         if let Some(rows) = rows.as_mut()
@@ -2623,7 +2823,7 @@ fn mask_raster_in(
         Ok(opened) => opened,
         Err(error) => return refused(dev, error).map(|()| None),
     };
-    let mut opened = Reader::new(dev, src, false, opened);
+    let mut opened = Reader::new(dev, src, false, true, opened);
     let result = mask_rows(dev, ctm, layout, rect, work, &mut opened);
     opened.keep(dev);
     result
@@ -2672,6 +2872,12 @@ fn mask_rows(
     let notes = opened.rows(work, |j, row| {
         if failure.is_some() || vis.is_empty() {
             return Flow::Continue;
+        }
+        // The cancel flag, once per source row (brief S1-174, D4 items 2, 4): the rows of one
+        // image are one loop over a whole plane in phase A, between two hand-overs of a window.
+        if dev.cancel.is_cancelled() {
+            failure = Some(Error::Cancelled);
+            return Flow::Stop;
         }
         let left = dev.limits.work.saturating_sub(dev.spent.work);
         let spans = placement.row_spans(j, &vis, left, |y, x0, x1, i| {
@@ -2758,6 +2964,12 @@ fn interpolated(
     let notes = opened.rows(work, |j, row| {
         if failure.is_some() || !filter.needs().contains(&j) {
             return Flow::Continue;
+        }
+        // The cancel flag, once per source row (brief S1-174, D4 items 2, 4): the rows of one
+        // image are one loop over a whole plane in phase A, between two hand-overs of a window.
+        if dev.cancel.is_cancelled() {
+            failure = Some(Error::Cancelled);
+            return Flow::Stop;
         }
         for x in columns.clone() {
             let at = (x - columns.start) as usize * comps;
@@ -2962,6 +3174,12 @@ fn stencil(
     let notes = opened.rows(work, |j, row| {
         if failure.is_some() || vis.is_empty() {
             return Flow::Continue;
+        }
+        // The cancel flag, once per source row (brief S1-174, D4 items 2, 4): the rows of one
+        // image are one loop over a whole plane in phase A, between two hand-overs of a window.
+        if dev.cancel.is_cancelled() {
+            failure = Some(Error::Cancelled);
+            return Flow::Stop;
         }
         let result = stencil_row(dev, &placement, j, &vis, area, &values, &mask, |i| {
             paints(row, i)

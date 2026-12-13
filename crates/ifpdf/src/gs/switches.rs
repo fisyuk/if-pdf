@@ -817,29 +817,21 @@ pub const ROWS: &[Row] = &[
         Refused,
     ),
     all(&["r"], When::Any, Refused, true, "resolution above 1000000"),
-    // Canvas (brief S1-78 P2a, item 5): on CMYK supported, for RGB and gray the class is as before
-    // (their colour proof takes the page size).
-    split(
-        all(
-            &["g"],
-            When::Any,
-            Supported,
-            true,
-            "canvas WxH pixels, fixed as with -dFIXEDMEDIA; RGB and gray devices, with or without the print proof, take the page size",
-        ),
+    // Canvas (brief S1-78 P2a, item 5): supported on every raster device (brief S1-177 P2,
+    // decision 6), but fitting only on CMYK: on RGB and gray it is refused as before.
+    all(
+        &["g"],
+        When::Any,
         Supported,
-        Refused,
+        true,
+        "canvas WxH pixels, fixed as with -dFIXEDMEDIA",
     ),
-    split(
-        all(
-            &["FIXEDMEDIA"],
-            When::Any,
-            Supported,
-            true,
-            "fixed canvas: the page at the lower left, not scaled; any value, false too, as gs; RGB and gray devices, with or without the print proof, take the page size",
-        ),
+    all(
+        &["FIXEDMEDIA"],
+        When::Any,
         Supported,
-        Refused,
+        true,
+        "fixed canvas: the page at the lower left, not scaled; any value, false too, as gs",
     ),
     split(
         all(
@@ -852,16 +844,12 @@ pub const ROWS: &[Row] = &[
         Supported,
         Refused,
     ),
-    split(
-        all(
-            &["DEVICEWIDTH", "DEVICEHEIGHT"],
-            When::IntIn(1, 1_000_000),
-            Supported,
-            true,
-            "canvas side in pixels; RGB and gray devices, with or without the print proof, take the page size",
-        ),
+    all(
+        &["DEVICEWIDTH", "DEVICEHEIGHT"],
+        When::IntIn(1, 1_000_000),
         Supported,
-        Refused,
+        true,
+        "canvas side in pixels",
     ),
     all(
         &["DEVICEWIDTH", "DEVICEHEIGHT"],
@@ -1496,9 +1484,10 @@ pub const ROWS: &[Row] = &[
         false,
         "memory: the output does not depend on it",
     ),
-    // Paper size (brief S1-78 P2a, item 5): on CMYK the canvas at `-dFIXEDMEDIA`, `-g` and
+    // Paper size (brief S1-78 P2a, item 5): the canvas at `-dFIXEDMEDIA` and `-g`, on CMYK also at
     // fitting, without them the raster follows the page. On every device the start size of a
-    // page with no `/MediaBox` (S1-122); RGB and gray have no canvas, their hints name only that.
+    // page with no `/MediaBox` (S1-122). RGB and gray refuse fitting, so their hints leave it out
+    // (brief S1-177 P2, decision 6).
     rgb_hint(
         all(
             &["PAPERSIZE"],
@@ -1507,7 +1496,7 @@ pub const ROWS: &[Row] = &[
             true,
             "canvas size with -dFIXEDMEDIA or -dPDFFitPage; without them the PDF page size wins; the size of a page with no /MediaBox that opens an input's run; ignored beside -dDEVICEWIDTHPOINTS or -dDEVICEHEIGHTPOINTS",
         ),
-        "the size of a page with no /MediaBox that opens an input's run; ignored beside -dDEVICEWIDTHPOINTS or -dDEVICEHEIGHTPOINTS",
+        "canvas size with -dFIXEDMEDIA; without it the PDF page size wins; the size of a page with no /MediaBox that opens an input's run; ignored beside -dDEVICEWIDTHPOINTS or -dDEVICEHEIGHTPOINTS",
     ),
     all(
         &["PAPERSIZE"],
@@ -1524,17 +1513,14 @@ pub const ROWS: &[Row] = &[
             true,
             "canvas side in points with -dFIXEDMEDIA, -g or -dPDFFitPage; without them the PDF page size wins; a side in points of a page with no /MediaBox that opens an input's run; -sPAPERSIZE is then ignored",
         ),
-        "a side in points of a page with no /MediaBox that opens an input's run; -sPAPERSIZE is then ignored",
+        "canvas side in points with -dFIXEDMEDIA or -g; without them the PDF page size wins; a side in points of a page with no /MediaBox that opens an input's run; -sPAPERSIZE is then ignored",
     ),
-    rgb_hint(
-        all(
-            &["DEVICEWIDTHPOINTS", "DEVICEHEIGHTPOINTS"],
-            When::Any,
-            Refused,
-            true,
-            "a canvas side is a number of points above 0",
-        ),
-        "a page side is a number of points above 0",
+    all(
+        &["DEVICEWIDTHPOINTS", "DEVICEHEIGHTPOINTS"],
+        When::Any,
+        Refused,
+        true,
+        "a canvas side is a number of points above 0",
     ),
     all(
         PDFWRITE_KEYS,
