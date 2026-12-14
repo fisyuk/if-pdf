@@ -585,6 +585,9 @@ const fn on(row: Row, devices: &'static [&'static str]) -> Row {
     Row { devices, ..row }
 }
 
+/// The banding switches on RGB and gray devices (brief S1-181 P4, D6).
+const BANDING_HINT: &str = "memory: the pass budget of the streaming render, at least 256 MiB, -dBandBufferSpace before -dBufferSpace; a page whose output bitmap is at most -dMaxBitmap renders in one pass; the pixels do not depend on it, except that a page near a work limit may be drawn at a smaller k";
+
 /// JPEG devices: `-dJPEGQ` is the file quality on them (brief P5b, item 5).
 pub const JPEG_DEVICES: &[&str] = &["jpeg", "jpeggray", "jpegcmyk"];
 
@@ -1477,8 +1480,46 @@ pub const ROWS: &[Row] = &[
         true,
         "no time in TIFF (same input, same bytes)",
     ),
+    // The banding switches (brief S1-181 P4, D6): the pass budget of the streaming render on RGB
+    // and gray devices; no action on CMYK, on `-dBandHeight` and on the device path of the
+    // screened 1-bit devices, whose default screen does not stream.
+    on(
+        device(
+            split(
+                rgb_hint(
+                    all(
+                        &["MaxBitmap", "BufferSpace", "BandBufferSpace"],
+                        When::Any,
+                        NoAction,
+                        false,
+                        "memory: the output does not depend on it",
+                    ),
+                    BANDING_HINT,
+                ),
+                NoAction,
+                Supported,
+            ),
+            NoAction,
+            "memory: the output does not depend on it",
+        ),
+        &["pbmraw", "pngmono"],
+    ),
+    rgb_hint(
+        split(
+            all(
+                &["MaxBitmap", "BufferSpace", "BandBufferSpace"],
+                When::Any,
+                NoAction,
+                false,
+                "memory: the output does not depend on it",
+            ),
+            NoAction,
+            Supported,
+        ),
+        BANDING_HINT,
+    ),
     all(
-        &["MaxBitmap", "BufferSpace", "BandHeight", "BandBufferSpace"],
+        &["BandHeight"],
         When::Any,
         NoAction,
         false,

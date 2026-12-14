@@ -902,11 +902,11 @@ fn lab_broken_range_does_not_parse() {
 /// T1 of S1-184 (D1; measures `s1184` `sh_foo`, `sh_fooname`, `sh_ixfoo`, `sh_mask`, `s1184_mb`
 /// `sh_maskb`): a shading of an unknown family at the top of its space or as the base of an
 /// `/Indexed` is drawn (nothing painted) and stops under the switch; inside a soft mask group the
-/// mask is dropped. An unknown family as a Separation alternate keeps its refusal, and so does a
-/// name the `/ColorSpace` resources hold (S1-184 P1 diff review, item 1: reviewer probe `rs_res`,
-/// gs paints it). Each row: the space, its `/ColorSpace` resources, the class without and with the
-/// switch on the page, then in a soft mask group. Catches the arm missing (the refusal stays) and
-/// a match too wide (the unmeasured alternate or the held name drawn).
+/// mask is dropped. An unknown family as a Separation alternate keeps its refusal; a name the
+/// `/ColorSpace` resources hold reads as that resource (S1-194 D1), with no refusal. Each row: the
+/// space, its `/ColorSpace` resources, the class without and with the switch on the page, then in
+/// a soft mask group. Catches the arm missing (the refusal stays) and a match too wide (the
+/// unmeasured alternate drawn).
 #[test]
 fn unknown_family_shading_stops_where_gs_stops() {
     const TEXT: &str = "sh: unknown colour space";
@@ -934,8 +934,8 @@ fn unknown_family_shading_stops_where_gs_stops() {
         (
             "/CS0",
             "/ColorSpace << /CS0 /DeviceGray >>",
-            ("refused", "refused"),
-            ("refused", "refused"),
+            ("none", "none"),
+            ("none", "none"),
         ),
     ];
     let mut wrong = Vec::new();
@@ -1801,6 +1801,1236 @@ fn abbreviation_without_a_resource_reads_the_device_space() {
                 "above /Size (switch {stop}): {got:?} {:?}",
                 outcome.repairs
             ));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A page drawing the form 5 by `/X Do`, the form's group `/S /Transparency /I true /CS {cs}`,
+/// the form's own resources `own` (none if empty), the page resources `held` and the page dict
+/// keys `extra`.
+fn group_page(cs: &str, own: &str, held: &str, extra: &str) -> Vec<u8> {
+    let group = format!(" /Group << /S /Transparency /I true /CS {cs} >>");
+    let own = (!own.is_empty()).then_some(own.as_bytes());
+    let mut page = Page::new(
+        b"/X Do",
+        format!("<< /XObject << /X 5 0 R >> {held} >>").as_bytes(),
+    )
+    .obj(
+        5,
+        &form(b"0 0 0 1 k 10 10 20 20 re f", own, group.as_bytes()),
+    );
+    page.page_extra = extra.as_bytes().to_vec();
+    page.bytes()
+}
+
+/// A fill under the soft mask of `/G` ([`mask_page`]).
+const MASKED: &[u8] = b"q /G gs 0 0 0 1 k 0 0 50 50 re f Q";
+
+/// A page running `content` whose `/G gs` sets a luminosity soft mask of the form 5 (group `/CS
+/// {cs}`, own resources `own`), `/X` the same form; the page resources `held`. `mask` false: the
+/// ExtGState has no `/SMask`.
+fn mask_page(cs: &str, own: &str, held: &str, mask: bool, content: &[u8]) -> Vec<u8> {
+    let smask: &[u8] = if mask {
+        b"<< /Type /ExtGState /SMask << /Type /Mask /S /Luminosity /G 5 0 R >> >>"
+    } else {
+        b"<< /Type /ExtGState >>"
+    };
+    let group = format!(" /Group << /S /Transparency /CS {cs} >>");
+    let own = (!own.is_empty()).then_some(own.as_bytes());
+    Page::new(
+        content,
+        format!("<< /ExtGState << /G 6 0 R >> /XObject << /X 5 0 R >> {held} >>").as_bytes(),
+    )
+    .obj(5, &form(b"1 g 0 0 100 100 re f", own, group.as_bytes()))
+    .obj(6, smask)
+    .bytes()
+}
+
+/// T3 of S1-194 (D2, D3; measures `s1194` `rs_fgrp`, `nb_fgrp_rgb`, `rs_pgrp`, `s1194_more`
+/// `rs_fgrpp`, `rs_pgrpt`, `rs_mgrp`, `nb_mgrp_rgb`): under the gs reading a group `/CS` name.
+/// (a) a form group `/CS0` the page holds reads as the page's resource; (b) one only the form's
+/// own resources hold leaves the form undrawn, a drawn note without the switch and a stop under
+/// it; (c) `/RGB` at a form group, (d) `/CS0` the page holds at the page group and (f) `/RGB` at a
+/// luminosity mask group read as `/DeviceRGB` written there; (e) `/CS0` at a luminosity mask group
+/// drops the mask, as with no `/SMask`, never a stop. With and without the switch. Catches the
+/// lookup in the form's own resources, the undrawn form drawn or not stopping, the page group not
+/// read, the abbreviation at groups, the mask kept and a lookup at the mask.
+#[test]
+fn group_names_read_where_gs_reads_them() {
+    const RGB: &str = "/ColorSpace << /CS0 /DeviceRGB >>";
+    const PAGE_GROUP: &str = " /Group << /S /Transparency /CS /CS0 >>";
+    let rows: Vec<(&str, Vec<u8>, Vec<u8>)> = vec![
+        (
+            "(a)",
+            group_page("/CS0", "", RGB, ""),
+            group_page("/DeviceRGB", "", RGB, ""),
+        ),
+        (
+            "(b)",
+            group_page("/CS0", &format!("<< {RGB} >>"), "", ""),
+            Page::new(b"", b"<< >>").bytes(),
+        ),
+        (
+            "(c)",
+            group_page("/RGB", "", "", ""),
+            group_page("/DeviceRGB", "", "", ""),
+        ),
+        (
+            "(d)",
+            group_page("/DeviceGray", "", RGB, PAGE_GROUP),
+            group_page(
+                "/DeviceGray",
+                "",
+                RGB,
+                &PAGE_GROUP.replace("/CS0", "/DeviceRGB"),
+            ),
+        ),
+        (
+            "(e)",
+            mask_page("/CS0", &format!("<< {RGB} >>"), RGB, true, MASKED),
+            mask_page("/CS0", &format!("<< {RGB} >>"), RGB, false, MASKED),
+        ),
+        (
+            "(f)",
+            mask_page("/RGB", "", "", true, MASKED),
+            mask_page("/DeviceRGB", "", "", true, MASKED),
+        ),
+    ];
+    const UNDRAWN: &str = "form group /CS /CS0 is neither";
+    let mut wrong = Vec::new();
+    for (row, pdf, twin) in &rows {
+        for stop in [false, true] {
+            let (outcome, got) = spaces(pdf, stop, true);
+            let (_, want) = spaces(twin, stop, true);
+            let stopped = outcome
+                .repairs
+                .iter()
+                .any(|note| note.text.ends_with(GS_STOP));
+            let class = class_on(&outcome, UNDRAWN);
+            let expected = match (*row, stop) {
+                ("(b)", false) => (false, "drawn"),
+                ("(b)", true) => (true, "stop"),
+                _ => (false, "none"),
+            };
+            if got != want || (stopped, class) != expected {
+                wrong.push(format!(
+                    "{row} (switch {stop}): {got:?} against {want:?}, {:?}",
+                    outcome.repairs
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A Separation over DeviceCMYK (brief S1-194, T1).
+const SEP: &str = "[/Separation /Spot /DeviceCMYK << /FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] \
+                   /C1 [1 0 0 0] /N 1 >>]";
+
+/// The family chain of a space (brief S1-198, T1): the families of the space, its `/Indexed` or
+/// Pattern base and its Separation or DeviceN alternate, as `Indexed(Separation(DeviceCMYK))`.
+fn chain(space: &ColorSpace) -> String {
+    match space {
+        ColorSpace::Indexed { base, .. } => format!("Indexed({})", chain(base)),
+        ColorSpace::Pattern { base: Some(base) } => format!("Pattern({})", chain(base)),
+        ColorSpace::Separation { alternate, .. } | ColorSpace::DeviceN { alternate, .. } => {
+            format!("{}({})", space.family(), chain(alternate))
+        }
+        _ => space.family().to_string(),
+    }
+}
+
+/// The nested spaces a run reads (brief S1-194, T1–T4; S1-198, T1): for every paint, the family
+/// chain ([`chain`]) of a shading or image space, of its fill and stroke spaces, of the shading
+/// space of a fill or stroke shading pattern, and whether a soft mask is set; for every form or
+/// soft mask group entered, the family of its group `/CS`; for the page scope, whether it has a
+/// group and its `/K`.
+#[derive(Default)]
+struct Spaces(Vec<String>);
+
+impl ifpdf_content::Sink for Spaces {
+    fn paint(&mut self, paint: &ifpdf_content::Paint<'_>) -> ifpdf_content::Flow {
+        let mut seen = Vec::new();
+        match &paint.kind {
+            PaintKind::Shading { space, .. } => seen.push(format!("shading {}", chain(space))),
+            PaintKind::Image(image) => seen.push(format!(
+                "image {}",
+                image
+                    .space
+                    .as_ref()
+                    .map_or(String::from("none"), |space| chain(space))
+            )),
+            _ => seen.push(String::from("path")),
+        }
+        for (side, color) in [("fill", &paint.state.fill), ("stroke", &paint.state.stroke)] {
+            seen.push(format!("{side} {}", chain(&color.space)));
+            if let Some((space, _)) = color.pattern.as_ref().and_then(|p| p.shading.as_ref()) {
+                seen.push(format!("{side} pattern {}", chain(space)));
+            }
+        }
+        if paint.state.soft_mask.is_some() {
+            seen.push(String::from("soft mask"));
+        }
+        self.0.push(seen.join(", "));
+        ifpdf_content::Flow::Continue
+    }
+
+    fn enter(&mut self, scope: &ifpdf_content::Scope<'_>) -> ifpdf_content::Flow {
+        let (kind, group) = match scope {
+            ifpdf_content::Scope::Form { group, .. } => ("form", group),
+            ifpdf_content::Scope::SoftMask { group, .. } => ("mask", group),
+            ifpdf_content::Scope::Page { group } => {
+                self.0.push(match group {
+                    Some(group) => format!("page scope group K {}", group.knockout),
+                    None => String::from("page scope no group"),
+                });
+                return ifpdf_content::Flow::Continue;
+            }
+            _ => return ifpdf_content::Flow::Continue,
+        };
+        let space = group.and_then(|group| group.space.as_ref());
+        self.0.push(format!(
+            "{kind} group {}",
+            space.map_or("none", |space| space.family())
+        ));
+        ifpdf_content::Flow::Continue
+    }
+}
+
+/// The outcome of page 1 of a document opened as [`colours`] opens it (under the stop variant if
+/// `stop`), the interpreter's gs reading `gs`, and the [`Spaces`] record with the page group space
+/// (`Outcome::page_cs`) last.
+fn spaces(pdf: &[u8], stop: bool, gs: bool) -> (Outcome, Vec<String>) {
+    let bytes = Bytes::from(pdf.to_vec());
+    let doc = if stop {
+        Document::open_gs_reading_stop(bytes, &Limits::default(), Repair::off())
+    } else {
+        Document::open_gs_reading(bytes, &Limits::default(), Repair::off())
+    }
+    .expect("the file opens");
+    let mut interpreter = Interpreter::new(&doc, Options::default())
+        .expect("interpreter")
+        .value;
+    interpreter.set_gs_reading(gs);
+    let page = doc.page(1).expect("page 1").expect("page");
+    let mut sink = Spaces::default();
+    let outcome = interpreter.run(&page, &mut sink).expect("a run");
+    let mut record = sink.0;
+    record.push(format!(
+        "page group {}",
+        outcome
+            .page_cs
+            .as_ref()
+            .map_or("none", |space| space.family())
+    ));
+    (outcome, record)
+}
+
+/// A type 2 function of one input with `n` outputs, 0 to 1.
+fn ramp(n: usize) -> String {
+    let (zeros, ones) = (vec!["0"; n].join(" "), vec!["1"; n].join(" "));
+    format!("<< /FunctionType 2 /Domain [0 1] /C0 [{zeros}] /C1 [{ones}] /N 1 >>")
+}
+
+/// An axial shading in `space` with a function of `n` outputs.
+fn axial(space: &str, n: usize) -> String {
+    format!(
+        "<< /ShadingType 2 /Coords [0 0 100 0] /ColorSpace {space} /Function {} >>",
+        ramp(n)
+    )
+}
+
+/// The pages of one nested site (brief S1-194, T1, T2) with the space `space` written at the
+/// site, of `n` components, the page `/ColorSpace` resources `held`: `sh` on the page, a shading
+/// pattern filled after `scn`, `sh` in a form whose own resources hold no `/ColorSpace`, and an
+/// image XObject 1 x 1.
+fn nested_sites(space: &str, n: usize, held: &str) -> Vec<(&'static str, Vec<u8>)> {
+    let shading = axial(space, n);
+    let resources = |more: &str| format!("<< {held} {more} >>");
+    let image = stream(
+        format!(
+            "/Type /XObject /Subtype /Image /Width 1 /Height 1 /BitsPerComponent 8 /ColorSpace \
+             {space}"
+        )
+        .as_bytes(),
+        &vec![128; n],
+    );
+    let own = format!("<< /Shading << /Sh {shading} >> >>");
+    vec![
+        (
+            "sh",
+            Page::new(
+                b"/Sh sh",
+                resources(&format!("/Shading << /Sh {shading} >>")).as_bytes(),
+            )
+            .bytes(),
+        ),
+        (
+            "pattern",
+            Page::new(
+                b"/Pattern cs /P scn 0 0 100 100 re f",
+                resources(&format!(
+                    "/Pattern << /P << /PatternType 2 /Shading {shading} >> >>"
+                ))
+                .as_bytes(),
+            )
+            .bytes(),
+        ),
+        (
+            "form",
+            Page::new(b"/X Do", resources("/XObject << /X 5 0 R >>").as_bytes())
+                .obj(5, &form(b"/Sh sh", Some(own.as_bytes()), b""))
+                .bytes(),
+        ),
+        (
+            "image",
+            Page::new(
+                b"q 50 0 0 50 10 10 cm /Im Do Q",
+                resources("/XObject << /Im 5 0 R >>").as_bytes(),
+            )
+            .obj(5, &image)
+            .bytes(),
+        ),
+    ]
+}
+
+/// T1 of S1-194 (D1; measures `s1194` `rs_sh`, `rs_pat`, `rs_shform`, `rs_im`): under the gs
+/// reading, a name the `/ColorSpace` resources of the frame of the paint hold, given as the
+/// `/ColorSpace` of a shading at `sh`, of a shading pattern's shading, of a shading in a form that
+/// finds it only in the page resources, or of an image XObject, reads as that resource: the spaces
+/// and the class of the refusal text equal those of the page with the space written there, with
+/// and without the switch. Without the interpreter's gs reading the `sh` row keeps its refusal.
+/// Catches no lookup, a stop, the lookup confined to the form's own resources, and the reading
+/// outside the gs reading.
+#[test]
+fn held_name_at_a_nested_site_is_the_resource() {
+    const TEXT: &str = "unknown colour space";
+    let held = format!("/ColorSpace << /CS0 {SEP} >>");
+    let named = nested_sites("/CS0", 1, &held);
+    let direct = nested_sites(SEP, 1, &held);
+    let mut wrong = Vec::new();
+    for ((site, pdf), (_, twin)) in named.iter().zip(&direct) {
+        for stop in [false, true] {
+            let (outcome, got) = spaces(pdf, stop, true);
+            let (outcome_twin, want) = spaces(twin, stop, true);
+            let got = (got, class_on(&outcome, TEXT));
+            let want = (want, class_on(&outcome_twin, TEXT));
+            let stopped = outcome
+                .repairs
+                .iter()
+                .any(|note| note.text.ends_with(GS_STOP));
+            if got != want || stopped || !want.0.iter().any(|seen| seen.contains("Separation")) {
+                wrong.push(format!("{site} (switch {stop}): {got:?} against {want:?}"));
+            }
+        }
+    }
+    let (outcome, _) = spaces(&named[0].1, false, false);
+    if class_on(&outcome, TEXT) != "refused" {
+        wrong.push(format!("sh off: {:?}", outcome.repairs));
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// T2 of S1-194 (D2; measures `s1194` `nb_sh_rgb`, `nb_pat_rgb`, `nb_im_rgb`, `nb_sh_res`): under
+/// the gs reading `/RGB` as the `/ColorSpace` of a shading at `sh`, of a shading pattern's shading
+/// or of an image XObject reads as DeviceRGB, also at `sh` where the resources hold `/RGB` as a
+/// DeviceN of three names: the spaces equal those of the page with `/DeviceRGB`, with one drawn
+/// note, with and without the switch. Catches no mapping, a wrong family, the resource taken over
+/// the abbreviation, and a stop.
+#[test]
+fn abbreviation_at_a_nested_site_is_the_device_family() {
+    const TEXT: &str = "inline-image abbreviation";
+    let devicen = "/ColorSpace << /RGB [/DeviceN [/A /B /C] /DeviceCMYK 7 0 R] >>";
+    let tint = stream(
+        b"/FunctionType 4 /Domain [0 1 0 1 0 1] /Range [0 1 0 1 0 1 0 1]",
+        b"{ pop pop pop 0 0 0 1 }",
+    );
+    let mut rows: Vec<(&str, Vec<u8>, Vec<u8>)> = nested_sites("/RGB", 3, "")
+        .into_iter()
+        .zip(nested_sites("/DeviceRGB", 3, ""))
+        .filter(|((site, _), _)| *site != "form")
+        .map(|((site, pdf), (_, twin))| (site, pdf, twin))
+        .collect();
+    let held = |space: &str| {
+        Page::new(
+            b"/Sh sh",
+            format!("<< {devicen} /Shading << /Sh {} >> >>", axial(space, 3)).as_bytes(),
+        )
+        .obj(7, &tint)
+        .bytes()
+    };
+    rows.push(("sh held", held("/RGB"), held("/DeviceRGB")));
+    let mut wrong = Vec::new();
+    for (site, pdf, twin) in &rows {
+        for stop in [false, true] {
+            let (outcome, got) = spaces(pdf, stop, true);
+            let (_, want) = spaces(twin, stop, true);
+            let notes = outcome
+                .repairs
+                .iter()
+                .filter(|note| note.text.contains(TEXT))
+                .count();
+            if got != want
+                || !want.iter().any(|seen| seen.contains("DeviceRGB"))
+                || notes != 1
+                || class_on(&outcome, TEXT) != "drawn"
+            {
+                wrong.push(format!(
+                    "{site} (switch {stop}): {got:?} against {want:?}, {:?}",
+                    outcome.repairs
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A T4 site: its name, the content of each form, the form resource entry of the shared object
+/// `{N}`, and the object in a space.
+type Shared = (
+    &'static str,
+    &'static [u8],
+    &'static str,
+    fn(&str) -> Vec<u8>,
+);
+
+/// T4 of S1-194 (the cache keys): one shading, shading pattern or image XObject `/ColorSpace
+/// /CS0` painted from two forms whose resources hold `/CS0` as DeviceGray and as a Separation
+/// takes the space of its own caller's `/CS0`: the spaces equal those of the page where each form
+/// paints its own object with the space written there. One form serves as a luminosity mask group
+/// and is drawn by `Do`, and one form `/CS /RGB` as an alpha mask group and drawn by `Do`, in
+/// either order. Catches a cache keyed by the object alone (the first space twice) and a group
+/// cache keyed without the site.
+#[test]
+fn held_name_reads_the_resource_of_each_caller() {
+    // Forms 10 and 11 hold `/CS0` as DeviceGray and as SEP, and `more` with `{N}` the number of
+    // the shared object; the page calls both.
+    let twice = |content: &[u8], more: &str, objs: &[(u32, Vec<u8>)], numbers: [u32; 2]| {
+        let form_of = |space: &str, number: u32| {
+            let resources = format!(
+                "<< /ColorSpace << /CS0 {space} >> {} >>",
+                more.replace("{N}", &number.to_string())
+            );
+            form(content, Some(resources.as_bytes()), b"")
+        };
+        Page::new(b"/A Do /B Do", b"<< /XObject << /A 10 0 R /B 11 0 R >> >>")
+            .obj(10, &form_of("/DeviceGray", numbers[0]))
+            .obj(11, &form_of(SEP, numbers[1]))
+            .objs(objs)
+            .bytes()
+    };
+    let image = |space: &str| {
+        stream(
+            format!(
+                "/Type /XObject /Subtype /Image /Width 1 /Height 1 /BitsPerComponent 8 \
+                 /ColorSpace {space}"
+            )
+            .as_bytes(),
+            &[128],
+        )
+    };
+    let kinds: [Shared; 4] = [
+        ("sh", b"/Sh sh", "/Shading << /Sh {N} 0 R >>", |space| {
+            axial(space, 1).into_bytes()
+        }),
+        (
+            "pattern",
+            b"/Pattern cs /P scn 0 0 10 10 re f",
+            "/Pattern << /P {N} 0 R >>",
+            |space| format!("<< /PatternType 2 /Shading {} >>", axial(space, 1)).into_bytes(),
+        ),
+        (
+            "image",
+            b"q 10 0 0 10 0 0 cm /Im Do Q",
+            "/XObject << /Im {N} 0 R >>",
+            |_| Vec::new(),
+        ),
+        (
+            "form group",
+            b"/F Do",
+            "/XObject << /F {N} 0 R >>",
+            |space| {
+                let group = format!(" /Group << /S /Transparency /I true /CS {space} >>");
+                form(b"0 0 0 1 k 10 10 20 20 re f", None, group.as_bytes())
+            },
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (site, content, more, object) in kinds {
+        let of = |space: &str| match site {
+            "image" => image(space),
+            _ => object(space),
+        };
+        let shared = twice(content, more, &[(20, of("/CS0"))], [20, 20]);
+        let own = twice(
+            content,
+            more,
+            &[(20, of("/DeviceGray")), (21, of(SEP))],
+            [20, 21],
+        );
+        let (_, got) = spaces(&shared, false, true);
+        let (_, want) = spaces(&own, false, true);
+        if got != want || !want.iter().any(|seen| seen.contains("Separation")) {
+            wrong.push(format!("{site}: {got:?} against {want:?}"));
+        }
+    }
+    // One form as a luminosity mask group and drawn by `Do`, `/CS /CS0` the page holds as
+    // DeviceRGB: the mask dropped and the `Do` group DeviceRGB, in either order.
+    const RGB: &str = "/ColorSpace << /CS0 /DeviceRGB >>";
+    let orders = [
+        ("mask first", [MASKED, b" /X Do"].concat()),
+        ("Do first", [b"/X Do ".as_slice(), MASKED].concat()),
+    ];
+    for (order, content) in &orders {
+        let (_, got) = spaces(&mask_page("/CS0", "", RGB, true, content), false, true);
+        let (_, want) = spaces(
+            &mask_page("/DeviceRGB", "", RGB, false, content),
+            false,
+            true,
+        );
+        if got != want || !want.iter().any(|seen| seen == "form group DeviceRGB") {
+            wrong.push(format!("mask and Do, {order}: {got:?} against {want:?}"));
+        }
+    }
+    // One form `/CS /RGB` as an alpha mask group (today's reading) and drawn by `Do` (DeviceRGB,
+    // D2), in either order: each use reads as where the mask has its own copy of the form, object
+    // 7 (coordinator ruling of 2026-12-13 on the S1-194 K2 stop, item 3). Catches a group cache
+    // keyed without the site.
+    let alpha = |content: &[u8], group: u32| {
+        let cs = b" /Group << /S /Transparency /CS /RGB >>";
+        let smask =
+            format!("<< /Type /ExtGState /SMask << /Type /Mask /S /Alpha /G {group} 0 R >> >>");
+        Page::new(
+            content,
+            b"<< /ExtGState << /G 6 0 R >> /XObject << /X 5 0 R >> >>",
+        )
+        .obj(5, &form(b"1 g 0 0 100 100 re f", None, cs))
+        .obj(6, smask.as_bytes())
+        .obj(7, &form(b"1 g 0 0 100 100 re f", None, cs))
+        .bytes()
+    };
+    for (order, content) in &orders {
+        let (_, got) = spaces(&alpha(content, 5), false, true);
+        let (_, want) = spaces(&alpha(content, 7), false, true);
+        let sites_differ = want.iter().any(|seen| seen == "form group DeviceRGB")
+            && want
+                .iter()
+                .any(|seen| seen.starts_with("mask group") && seen != "mask group DeviceRGB");
+        if got != want || !sites_differ {
+            wrong.push(format!(
+                "alpha mask and Do, {order}: {got:?} against {want:?}"
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A tint transform 1 -> CMYK cyan ([`F1`]) as text.
+const F1_TEXT: &str = "<< /FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [1 0 0 0] /N 1 >>";
+
+/// A page whose `/ColorSpace` resources are `held`, running `content`, with the further resources
+/// `more` and the objects `objs` (brief S1-198, T1–T5).
+fn member_page(content: &[u8], held: &str, more: &str, objs: &[(u32, Vec<u8>)]) -> Vec<u8> {
+    let resources = format!("<< /ColorSpace << {held} >> {more} >>");
+    Page::new(content, resources.as_bytes()).objs(objs).bytes()
+}
+
+/// `/CS1 cs`, the operator `op` and a fill (measure `s1198`, `fill_cs`).
+fn member_fill(op: &str) -> Vec<u8> {
+    format!("0 1 1 0 k /CS1 cs {op} 10 10 50 50 re f").into_bytes()
+}
+
+/// An image XObject 1 x 1, 8 bits, in `space`.
+fn member_image(space: &str) -> Vec<u8> {
+    let dict = format!(
+        "/Type /XObject /Subtype /Image /Width 1 /Height 1 /BitsPerComponent 8 /ColorSpace {space}"
+    );
+    stream(dict.as_bytes(), &[0])
+}
+
+/// An inline image 1 x 1, 8 bits, whose `/CS` is `space`.
+fn member_inline(space: &str) -> Vec<u8> {
+    [
+        b"q 40 0 0 40 40 40 cm BI /W 1 /H 1 /BPC 8 /CS ".as_slice(),
+        space.as_bytes(),
+        b" ID \xff EI Q",
+    ]
+    .concat()
+}
+
+/// The pairs of T1 of S1-198 (measure `s1198`): the case with a member name of a `/ColorSpace`
+/// resource and its twin with the member written directly.
+fn member_rows() -> Vec<(&'static str, Vec<u8>, Vec<u8>)> {
+    let sep = |alternate: &str| format!("[/Separation /Spot {alternate} {F1_TEXT}]");
+    let pattern = stream(
+        b"/PatternType 1 /PaintType 2 /TilingType 1 /BBox [0 0 10 10] /XStep 10 /YStep 10",
+        b"0 0 10 10 re f",
+    );
+    let cs = |op: &str, case: &str, twin: &str| {
+        (
+            member_page(&member_fill(op), case, "", &[]),
+            member_page(&member_fill(op), twin, "", &[]),
+        )
+    };
+    let image = |space: &str| {
+        member_page(
+            b"q 50 0 0 50 10 10 cm /Im Do Q",
+            "/CS0 /DeviceCMYK",
+            "/XObject << /Im 5 0 R >>",
+            &[(5, member_image(space))],
+        )
+    };
+    let shading = |space: &str| {
+        let more = format!("/Shading << /Sh {} >>", axial(space, 1));
+        member_page(b"/Sh sh", "/CS0 /DeviceCMYK", &more, &[])
+    };
+    let rows = [
+        (
+            "ix_cs",
+            cs(
+                "0 sc",
+                &format!("/CS1 [/Indexed /CS0 0 <ff>] /CS0 {SEP}"),
+                &format!("/CS1 [/Indexed {SEP} 0 <ff>] /CS0 {SEP}"),
+            ),
+        ),
+        (
+            "pat_cs",
+            (
+                member_page(
+                    b"0 1 1 0 k /CS1 cs 0 1 0 0 /P scn 10 10 50 50 re f",
+                    "/CS1 [/Pattern /CS0] /CS0 /DeviceCMYK",
+                    "/Pattern << /P 6 0 R >>",
+                    &[(6, pattern.clone())],
+                ),
+                member_page(
+                    b"0 1 1 0 k /CS1 cs 0 1 0 0 /P scn 10 10 50 50 re f",
+                    "/CS1 [/Pattern /DeviceCMYK] /CS0 /DeviceCMYK",
+                    "/Pattern << /P 6 0 R >>",
+                    &[(6, pattern)],
+                ),
+            ),
+        ),
+        (
+            "sep_cs",
+            cs(
+                "1 sc",
+                &format!("/CS1 {} /CS0 /DeviceCMYK", sep("/CS0")),
+                &format!("/CS1 {} /CS0 /DeviceCMYK", sep("/DeviceCMYK")),
+            ),
+        ),
+        (
+            "ix2_cs",
+            cs(
+                "0 sc",
+                &format!("/CS1 [/Indexed {} 0 <ff>] /CS0 /DeviceCMYK", sep("/CS0")),
+                &format!(
+                    "/CS1 [/Indexed {} 0 <ff>] /CS0 /DeviceCMYK",
+                    sep("/DeviceCMYK")
+                ),
+            ),
+        ),
+        (
+            "ix_chain",
+            cs(
+                "0 sc",
+                &format!("/CS1 [/Indexed /CS0 0 <ff>] /CS0 /CS2 /CS2 {SEP}"),
+                &format!("/CS1 [/Indexed {SEP} 0 <ff>] /CS0 /CS2 /CS2 {SEP}"),
+            ),
+        ),
+        (
+            "top_chain",
+            cs(
+                "1 sc",
+                &format!("/CS1 /CS2 /CS2 {SEP}"),
+                &format!("/CS1 {SEP} /CS2 {SEP}"),
+            ),
+        ),
+        (
+            "ix_inl",
+            (
+                member_page(
+                    &member_inline("[/I /CS0 0 <ff>]"),
+                    &format!("/CS0 {SEP}"),
+                    "",
+                    &[],
+                ),
+                member_page(
+                    &member_inline(&format!("[/I {SEP} 0 <ff>]")),
+                    &format!("/CS0 {SEP}"),
+                    "",
+                    &[],
+                ),
+            ),
+        ),
+        ("sep_im", (image(&sep("/CS0")), image(&sep("/DeviceCMYK")))),
+        (
+            "sep_sh",
+            (shading(&sep("/CS0")), shading(&sep("/DeviceCMYK"))),
+        ),
+    ];
+    rows.into_iter()
+        .map(|(name, (case, twin))| (name, case, twin))
+        .collect()
+}
+
+/// T1 of S1-198 (D1; measure `s1198` `ix_cs`, `pat_cs`, `sep_cs`, `ix2_cs`, `ix_chain`,
+/// `top_chain`, `ix_inl`, `sep_im`, `sep_sh`): under the gs reading a name of a `/ColorSpace`
+/// resource inside a colour-space array, at `cs`, in an inline image, an image XObject and a
+/// shading at `sh`, as an `/Indexed` base, a Separation alternate (also inside a direct `/Indexed`
+/// base), a Pattern base, and a resource value that names another resource, reads as that
+/// resource: the spaces and the class equal the twin's with the member written there, with no stop
+/// under the switch; `ix_cs` has one `pdf.gs_reading` note naming `/CS0`. Without the
+/// interpreter's gs reading `ix_cs` refuses as a name no resource holds. Catches no lookup at a
+/// site or branch, the lookup not carried into a direct member or not applied to a found name, a
+/// stop, the note missing and the reading outside the gs reading.
+#[test]
+fn held_name_inside_a_space_array_is_the_resource() {
+    const TEXT: &str = "unknown colour space";
+    const NOTE: &str = "/CS0 inside the colour space names a /ColorSpace resource";
+    let mut wrong = Vec::new();
+    let rows = member_rows();
+    for (name, case, twin) in &rows {
+        for stop in [false, true] {
+            let (outcome, got) = spaces(case, stop, true);
+            let (outcome_twin, want) = spaces(twin, stop, true);
+            let got = (got, class_on(&outcome, TEXT));
+            let want = (want, class_on(&outcome_twin, TEXT));
+            let stopped = outcome
+                .repairs
+                .iter()
+                .any(|note| note.text.ends_with(GS_STOP));
+            if got != want || stopped || want.1 != "none" {
+                wrong.push(format!("{name} (switch {stop}): {got:?} against {want:?}"));
+            }
+        }
+    }
+    let (outcome, _) = spaces(&rows[0].1, false, true);
+    let notes = outcome
+        .warnings
+        .iter()
+        .chain(&outcome.repairs)
+        .filter(|note| note.code == "pdf.gs_reading" && note.text.contains(NOTE))
+        .count();
+    if notes != 1 {
+        wrong.push(format!("ix_cs: {notes} notes: {:?}", outcome.repairs));
+    }
+    let unheld = member_page(
+        &member_fill("0 sc"),
+        &format!("/CS1 [/Indexed /Foo 0 <ff>] /CS0 {SEP}"),
+        "",
+        &[],
+    );
+    for stop in [false, true] {
+        let off = class_on(&spaces(&rows[0].1, stop, false).0, TEXT);
+        let want = class_on(&spaces(&unheld, stop, false).0, TEXT);
+        if off != want || off == "none" {
+            wrong.push(format!("ix_cs off (switch {stop}): {off} against {want}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// T2 of S1-198 (D2; measure `s1198` `ab_ix_res`, `ab_sep_cs`): under the gs reading `/RGB` as
+/// the `/Indexed` base of an image XObject whose resources hold `/RGB` as a DeviceN, and `/CMYK` as
+/// the alternate of a Separation at `cs`, read as their device family: the spaces equal the twin's
+/// with `/DeviceRGB`, `/DeviceCMYK`, with one drawn `pdf.gs_repair` and no stop, with and without
+/// the switch. Catches no mapping, the resource taken before the abbreviation, and a stop.
+#[test]
+fn abbreviation_inside_a_space_array_is_the_device_family() {
+    const TEXT: &str = "inside the colour space is an inline-image abbreviation";
+    let dn3 = stream(
+        b"/FunctionType 4 /Domain [0 1 0 1 0 1] /Range [0 1 0 1 0 1 0 1]",
+        b"{ pop pop pop 0 1 0 0 }",
+    );
+    let held = "/RGB [/DeviceN [/Ra /Rb /Rc] /DeviceCMYK 7 0 R]";
+    let image = |space: &str| {
+        member_page(
+            b"q 50 0 0 50 10 10 cm /Im Do Q",
+            held,
+            "/XObject << /Im 5 0 R >>",
+            &[(5, member_image(space)), (7, dn3.clone())],
+        )
+    };
+    let fill = |alternate: &str| {
+        let held = format!("/CS1 [/Separation /Spot {alternate} {F1_TEXT}]");
+        member_page(&member_fill("1 sc"), &held, "", &[])
+    };
+    let rows = [
+        (
+            "ab_ix_res",
+            image("[/Indexed /RGB 0 <ff0000>]"),
+            image("[/Indexed /DeviceRGB 0 <ff0000>]"),
+        ),
+        ("ab_sep_cs", fill("/CMYK"), fill("/DeviceCMYK")),
+    ];
+    let mut wrong = Vec::new();
+    for (name, case, twin) in &rows {
+        for stop in [false, true] {
+            let (outcome, got) = spaces(case, stop, true);
+            let (_, want) = spaces(twin, stop, true);
+            let notes = outcome
+                .repairs
+                .iter()
+                .filter(|note| note.code == "pdf.gs_repair" && note.text.contains(TEXT))
+                .count();
+            let stopped = outcome
+                .repairs
+                .iter()
+                .any(|note| note.text.ends_with(GS_STOP));
+            if got != want || notes != 1 || class_on(&outcome, TEXT) != "drawn" || stopped {
+                wrong.push(format!(
+                    "{name} (switch {stop}): {got:?} against {want:?}, {notes} notes"
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// An NChannel DeviceN of one spot `/Spot` over DeviceCMYK whose `/Colorants` entry is `entry`
+/// (measure `s1198` `nch_col`).
+fn nch_col(entry: &str) -> String {
+    format!(
+        "[/DeviceN [/Spot] /DeviceCMYK {F1_TEXT} << /Subtype /NChannel /Colorants << /Spot {entry} \
+         >> >>]"
+    )
+}
+
+/// An NChannel DeviceN `[/C /Spot]` whose `/Process /ColorSpace` is `space`, the tint transform
+/// object 7 (measure `s1198` `nch_proc`).
+fn nch_proc(space: &str) -> String {
+    format!(
+        "[/DeviceN [/C /Spot] /DeviceCMYK 7 0 R << /Subtype /NChannel /Process << /ColorSpace \
+         {space} /Components [/C /M /Y /K] >> >>]"
+    )
+}
+
+/// The tint transform of [`nch_proc`]: two inputs to CMYK magenta.
+fn nch_proc_tint() -> Vec<u8> {
+    stream(
+        b"/FunctionType 4 /Domain [0 1 0 1] /Range [0 1 0 1 0 1 0 1]",
+        b"{ pop pop 0 1 0 0 }",
+    )
+}
+
+/// T3 of S1-198 (D3; measure `s1198` `nch_colfoo`, `nch_procfoo`, `nf_ix_cs`, `ix_loop`): under the
+/// gs reading an NChannel `/Colorants` entry or `/Process /ColorSpace` that is a name no resource
+/// holds refuses at `cs` as an `/Indexed` base no resource holds: the spaces and the class equal,
+/// a stop under the switch; without the interpreter's gs reading both draw as their twins with the
+/// member written directly, with no note. A `/Colorants` entry held as `[/Foo]` reads as the entry
+/// `[/Foo]` written directly, with no stop. A resource whose `/Indexed` base names itself ends the
+/// run with the `cs` skipped, a stop under the switch. Catches the names ignored, "no lookup" read
+/// as "not found", a `/Colorants` value parsed by the space parse, and an endless recursion.
+#[test]
+fn unheld_attribute_name_refuses_the_space() {
+    const TEXT: &str = "unknown colour space";
+    let page = |space: &str, held: &str, op: &str| {
+        let held = format!("/CS1 {space} {held}");
+        member_page(&member_fill(op), &held, "", &[(7, nch_proc_tint())])
+    };
+    let unheld = page("[/Indexed /Foo 0 <ff>]", "", "0 sc");
+    let rows = [
+        (
+            "nch_colfoo",
+            page(&nch_col("/Foo"), "", "1 sc"),
+            page(&nch_col(SEP), "", "1 sc"),
+        ),
+        (
+            "nch_procfoo",
+            page(&nch_proc("/Foo"), "", "1 1 sc"),
+            page(&nch_proc("/DeviceCMYK"), "", "1 1 sc"),
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (name, case, twin) in &rows {
+        for stop in [false, true] {
+            let (outcome, got) = spaces(case, stop, true);
+            let (outcome_unheld, want) = spaces(&unheld, stop, true);
+            let got = (got, class_on(&outcome, TEXT));
+            let want = (want, class_on(&outcome_unheld, TEXT));
+            if got != want || got.1 != if stop { "stop" } else { "drawn" } {
+                wrong.push(format!("{name} (switch {stop}): {got:?} against {want:?}"));
+            }
+            let (outcome, got) = spaces(case, stop, false);
+            let (_, want) = spaces(twin, stop, false);
+            if got != want || !outcome.repairs.is_empty() {
+                wrong.push(format!(
+                    "{name} off (switch {stop}): {got:?} against {want:?}, {:?}",
+                    outcome.repairs
+                ));
+            }
+        }
+    }
+    let bad = page(&nch_col("/CS0"), "/CS0 [/Foo]", "1 sc");
+    let bad_twin = page(&nch_col("[/Foo]"), "/CS0 [/Foo]", "1 sc");
+    for stop in [false, true] {
+        let (outcome, got) = spaces(&bad, stop, true);
+        let (outcome_twin, want) = spaces(&bad_twin, stop, true);
+        let got = (got, class_on(&outcome, "colour space"));
+        let want = (want, class_on(&outcome_twin, "colour space"));
+        let stopped = outcome
+            .repairs
+            .iter()
+            .any(|note| note.text.ends_with(GS_STOP));
+        if got != want || stopped {
+            wrong.push(format!(
+                "nch_colbad (switch {stop}): {got:?} against {want:?}"
+            ));
+        }
+    }
+    let looped = page("[/Indexed /CS1 0 <ff>]", "", "0 sc");
+    for stop in [false, true] {
+        let got = class_on(&spaces(&looped, stop, true).0, "nested too deeply");
+        if got != if stop { "stop" } else { "drawn" } {
+            wrong.push(format!("ix_loop (switch {stop}): {got}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The inks of page 1 under the interpreter's gs reading: the spot colourants, the family chain
+/// and component of each first registration ("no equivalent" where the `/Colorants` entry does
+/// not parse as a Separation), the dropped ones, `/All` and the capacity.
+fn member_inks(pdf: &[u8]) -> Vec<String> {
+    let doc =
+        Document::open_gs_reading(Bytes::from(pdf.to_vec()), &Limits::default(), Repair::off())
+            .expect("the file opens");
+    let mut interpreter = Interpreter::new(&doc, Options::default())
+        .expect("interpreter")
+        .value;
+    interpreter.set_gs_reading(true);
+    let page = doc.page(1).expect("page 1").expect("page");
+    let inks = interpreter.inks(&page).expect("inks").inks;
+    let mut out: Vec<String> = inks
+        .spots
+        .iter()
+        .map(|name| format!("spot {}", String::from_utf8_lossy(name.as_bytes())))
+        .collect();
+    out.extend(inks.first.iter().map(|first| match first {
+        Some(first) => format!("equivalent {} {}", chain(&first.space), first.component),
+        None => String::from("no equivalent"),
+    }));
+    out.push(format!(
+        "dropped {:?}, all {}, capacity {:?}",
+        inks.dropped, inks.all, inks.capacity
+    ));
+    out
+}
+
+/// T4 of S1-198 (D1 at the NChannel attributes; measure `s1198` `nch_col`, `nch_proc`): under the
+/// gs reading the inks of a `/Colorants` entry and of a `/Process /ColorSpace` that name a
+/// `/ColorSpace` resource equal the inks of the twins with the member written directly, and `cs`
+/// gives one `pdf.gs_reading` note naming `/CS0` (diff review P1, item 1). Catches the entry not
+/// resolved at the inks' first setting (no equivalent), `/Process /ColorSpace` not resolved (`C` a
+/// spot colourant) and the note missing at the attributes.
+#[test]
+fn held_attribute_name_gives_the_twin_inks() {
+    const NOTE: &str = "/CS0 inside the colour space names a /ColorSpace resource";
+    let page = |space: &str, held: &str, op: &str| {
+        let held = format!("/CS1 {space} {held}");
+        member_page(&member_fill(op), &held, "", &[(7, nch_proc_tint())])
+    };
+    let rows = [
+        (
+            "nch_col",
+            page(&nch_col("/CS0"), &format!("/CS0 {SEP}"), "1 sc"),
+            page(&nch_col(SEP), &format!("/CS0 {SEP}"), "1 sc"),
+        ),
+        (
+            "nch_proc",
+            page(&nch_proc("/CS0"), "/CS0 /DeviceCMYK", "1 1 sc"),
+            page(&nch_proc("/DeviceCMYK"), "/CS0 /DeviceCMYK", "1 1 sc"),
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (name, case, twin) in &rows {
+        let (got, want) = (member_inks(case), member_inks(twin));
+        if got != want || !want.iter().any(|ink| ink == "spot Spot") {
+            wrong.push(format!("{name}: {got:?} against {want:?}"));
+        }
+        let (outcome, _) = spaces(case, false, true);
+        let notes = outcome
+            .warnings
+            .iter()
+            .chain(&outcome.repairs)
+            .filter(|note| note.code == "pdf.gs_reading" && note.text.contains(NOTE))
+            .count();
+        if notes != 1 {
+            wrong.push(format!("{name}: {notes} notes: {:?}", outcome.warnings));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// `text` with each `@k` (k 0…9) replaced by the object number `base + k`.
+fn at_base(text: &str, base: u32) -> String {
+    (0..10u32).rev().fold(text.to_string(), |text, k| {
+        text.replace(&format!("@{k}"), &(base + k).to_string())
+    })
+}
+
+/// A page calling the forms 5, 6, … in turn (T5 of S1-198): form `i` runs `body` with the
+/// resources `<< /ColorSpace << held[i] >> more >>`. The shared objects `objs(base)` are numbered
+/// from `base`, and `@k` in `held` and `more` is `base + k`: one copy at 10 for every form, or with
+/// `copies` a copy at 110, 210, … for each form (the twin: no object shared).
+fn shared_page(
+    body: &str,
+    held: &[&str],
+    more: &str,
+    objs: &dyn Fn(u32) -> Vec<(u32, Vec<u8>)>,
+    copies: bool,
+) -> Vec<u8> {
+    let calls: String = (0..held.len()).map(|i| format!("/F{i} Do ")).collect();
+    let xobjects: String = (0..held.len())
+        .map(|i| format!("/F{i} {} 0 R ", 5 + i))
+        .collect();
+    let resources = format!("<< /XObject << {xobjects}>> >>");
+    let mut page = Page::new(calls.as_bytes(), resources.as_bytes());
+    for (i, held) in held.iter().enumerate() {
+        let base = if copies { 110 + 100 * i as u32 } else { 10 };
+        let own = at_base(&format!("<< /ColorSpace << {held} >> {more} >>"), base);
+        page = page
+            .obj(
+                5 + i as u32,
+                &form(body.as_bytes(), Some(own.as_bytes()), b""),
+            )
+            .objs(&objs(base));
+    }
+    page.bytes()
+}
+
+/// T5 of S1-198 (D4): one indirect space object painted from forms whose resources hold `/CS0` as
+/// spaces of different families reads each caller's `/CS0`: the `cs` of a shared `[/Indexed /CS0
+/// 0 <ff>]` from a caller that holds no `/CS0` and two that hold `/DeviceGray` and a Separation;
+/// that `cs` on a page whose group `/CS` is that object; an image XObject in it; a shading with a
+/// `/CS0` alternate at `sh` and a shading pattern of it, from callers holding `/DeviceRGB` and a
+/// CalRGB: the spaces and the class equal those of the twin with a copy of the shared objects per
+/// caller. A form G painting the shared space, called from H1 in two fill spaces and from H2,
+/// whose `/CS0` are Separations of two names, gives both inks. Catches a cache by object or place
+/// alone, a refusal cached without its unfound name, an entry shared between sites with and
+/// without the lookup, and the check that does not mark the frame.
+#[test]
+fn shared_space_reads_each_callers_name() {
+    const TEXT: &str = "unknown colour space";
+    let indexed = |base: u32| vec![(base, b"[/Indexed /CS0 0 <ff>]".to_vec())];
+    let image = |base: u32| {
+        let mut objs = indexed(base);
+        objs.push((base + 1, member_image(&format!("{base} 0 R"))));
+        objs
+    };
+    let rgb_tint = "<< /FunctionType 2 /Domain [0 1] /C0 [0 0 0] /C1 [1 0 0] /N 1 >>";
+    let shading = move |base: u32| {
+        let space = format!("[/Separation /Spot /CS0 {rgb_tint}]");
+        vec![(base, axial(&space, 1).into_bytes())]
+    };
+    let pattern = move |base: u32| {
+        let mut objs = shading(base);
+        let body = format!("<< /PatternType 2 /Shading {base} 0 R >>");
+        objs.push((base + 1, body.into_bytes()));
+        objs
+    };
+    let sep = format!("/CS0 {SEP}");
+    let gray = [
+        "/X @0 0 R",
+        "/X @0 0 R /CS0 /DeviceGray",
+        &format!("/X @0 0 R {sep}"),
+    ];
+    let alternates = [
+        "/CS0 /DeviceRGB",
+        "/CS0 [/CalRGB << /WhitePoint [0.9505 1 1.089] >>]",
+    ];
+    let indexed_both = ["Indexed(DeviceGray)", "Indexed(Separation(DeviceCMYK))"];
+    let alternate_both = ["Separation(DeviceRGB)", "Separation(CalRGB)"];
+    type Objs<'a> = &'a dyn Fn(u32) -> Vec<(u32, Vec<u8>)>;
+    type Row<'a> = (
+        &'a str,
+        &'a str,
+        &'a [&'a str],
+        &'a str,
+        Objs<'a>,
+        [&'a str; 2],
+    );
+    let rows: [Row; 4] = [
+        (
+            "cs",
+            "/X cs 0 sc 0 0 10 10 re f",
+            &gray,
+            "",
+            &indexed,
+            indexed_both,
+        ),
+        (
+            "image",
+            "q 10 0 0 10 0 0 cm /Im Do Q",
+            &["/CS0 /DeviceGray", &sep],
+            "/XObject << /Im @1 0 R >>",
+            &image,
+            indexed_both,
+        ),
+        (
+            "sh",
+            "/Sh sh",
+            &alternates,
+            "/Shading << /Sh @0 0 R >>",
+            &shading,
+            alternate_both,
+        ),
+        (
+            "pattern",
+            "/Pattern cs /P scn 0 0 10 10 re f",
+            &alternates,
+            "/Pattern << /P @1 0 R >>",
+            &pattern,
+            alternate_both,
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (name, body, held, more, objs, families) in rows {
+        let (outcome, got) = spaces(&shared_page(body, held, more, objs, false), false, true);
+        let (outcome_twin, want) = spaces(&shared_page(body, held, more, objs, true), false, true);
+        let got = (got, class_on(&outcome, TEXT));
+        let want = (want, class_on(&outcome_twin, TEXT));
+        let seen = |family: &str| want.0.iter().any(|seen| seen.contains(family));
+        if got != want || !families.iter().all(|family| seen(family)) {
+            wrong.push(format!("{name}: {got:?} against {want:?}"));
+        }
+    }
+    let grouped = |x: u32| {
+        Page::new(
+            b"/X cs 0 sc 0 0 10 10 re f",
+            format!("<< /ColorSpace << /X {x} 0 R /CS0 /DeviceGray >> >>").as_bytes(),
+        )
+        .objs(&indexed(10))
+        .objs(&indexed(11))
+        .page_extra(b"/Group << /S /Transparency /CS 10 0 R >>")
+        .bytes()
+    };
+    let (outcome, got) = spaces(&grouped(10), false, true);
+    let (outcome_twin, want) = spaces(&grouped(11), false, true);
+    let got = (got, class_on(&outcome, TEXT));
+    let want = (want, class_on(&outcome_twin, TEXT));
+    if got != want
+        || !want
+            .0
+            .iter()
+            .any(|seen| seen.contains("Indexed(DeviceGray)"))
+    {
+        wrong.push(format!("page group: {got:?} against {want:?}"));
+    }
+    let spot = |name: &str| {
+        format!(
+            "<< /ColorSpace << /CS0 [/Separation /{name} /DeviceCMYK {F1_TEXT}] >> /XObject << /G 20 0 R >> >>"
+        )
+    };
+    let inks = Page::new(
+        b"/H1 Do /H2 Do",
+        b"<< /XObject << /H1 5 0 R /H2 6 0 R >> >>",
+    )
+    .objs(&indexed(10))
+    .obj(
+        20,
+        &form(
+            b"/X cs 0 sc 0 0 10 10 re f",
+            Some(b"<< /ColorSpace << /X 10 0 R >> >>"),
+            b"",
+        ),
+    )
+    .obj(
+        5,
+        &form(
+            b"0 g /G Do 0 0 0 1 k /G Do",
+            Some(spot("SpotA").as_bytes()),
+            b"",
+        ),
+    )
+    .obj(
+        6,
+        &form(b"0 0 0 1 k /G Do", Some(spot("SpotB").as_bytes()), b""),
+    )
+    .bytes();
+    let got = member_inks(&inks);
+    if !["spot SpotA", "spot SpotB"]
+        .iter()
+        .all(|ink| got.iter().any(|seen| seen == ink))
+    {
+        wrong.push(format!("inks: {got:?}"));
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// T6 of S1-198 (D5; measures `s1198` `pg_unused`, `pg_bad`, `pg_knock`, `s1198_dev`): under the
+/// gs reading a page group `/K true /CS /Foo` on a page whose resources hold an unused `/ca 0.5`
+/// ExtGState, and `/CS /CS0` held as `[/Foo]` with that ExtGState used, drop the whole page group
+/// (no group in the page scope, no page group space) with one drawn `pdf.gs_repair`, a stop under
+/// the switch, and no `pdf.gs_reading` note for the held value; without a sign the group is kept
+/// with its `/K`, no note; `/CS0` held as a Separation whose alternate is a name keeps the group.
+/// Catches only `/CS` dropped, a used sign required, a held value that does not parse kept as a
+/// found name, the gate on the sign missing, every held value that refuses dropped, and the note
+/// drawn under the switch.
+#[test]
+fn page_group_without_a_space_is_ignored_on_a_page_with_transparency() {
+    const TEXT: &str = "gives no colour space on a page with transparency";
+    const READ: &str = "read as that resource";
+    let page = |cs: &str, held: &str, sign: bool, content: &str| {
+        let resources = format!(
+            "<< /ColorSpace << {held} >> {} >>",
+            if sign {
+                "/ExtGState << /A << /ca 0.5 >> >>"
+            } else {
+                ""
+            }
+        );
+        let group = format!("/Group << /S /Transparency /K true /CS {cs} >>");
+        Page::new(content.as_bytes(), resources.as_bytes())
+            .page_extra(group.as_bytes())
+            .bytes()
+    };
+    const FILL: &str = "0 0 0 1 k 10 10 50 50 re f";
+    const USED: &str = "/A gs 0 0 0 1 k 10 10 50 50 re f";
+    let separation = format!("/CS0 [/Separation /S /CS1 {F1_TEXT}] /CS1 /DeviceCMYK");
+    let rows = [
+        ("a", page("/Foo", "", true, FILL), false),
+        ("b", page("/CS0", "/CS0 [/Foo]", true, USED), false),
+        ("c", page("/CS0", "/CS0 [/Foo]", false, FILL), true),
+        ("d", page("/CS0", &separation, true, FILL), true),
+    ];
+    let mut wrong = Vec::new();
+    for (name, pdf, kept) in &rows {
+        for stop in [false, true] {
+            let (outcome, record) = spaces(pdf, stop, true);
+            let scope = if *kept {
+                "page scope group K true"
+            } else {
+                "page scope no group"
+            };
+            let class = class_on(&outcome, TEXT);
+            let notes = outcome
+                .repairs
+                .iter()
+                .filter(|note| note.text.contains(TEXT))
+                .count();
+            let want_class = match (kept, stop) {
+                (true, _) => "none",
+                (false, false) => "drawn",
+                (false, true) => "stop",
+            };
+            let stopped = outcome
+                .repairs
+                .iter()
+                .any(|note| note.text.ends_with(GS_STOP));
+            let fine = record.first().map(String::as_str) == Some(scope)
+                && (*kept || record.last().map(String::as_str) == Some("page group none"))
+                && class == want_class
+                && notes == usize::from(!kept)
+                && stopped == (stop && !kept)
+                && (*name == "d" || !has(&outcome, "pdf.gs_reading", READ));
+            if !fine {
+                wrong.push(format!(
+                    "({name}) switch {stop}: {record:?}, {class}, {notes} notes, {:?}",
+                    outcome.repairs
+                ));
+            }
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");

@@ -1,0 +1,205 @@
+//! T2 of brief S1-181 P3: the page record's memory. Synthetic pages rendered on the fill list
+//! (`threads` 2, `band_rows` 16) through a store of limit `u64::MAX`, without output conversion:
+//! (1) the store's `held` stays under a bound twice the runs' value, (2) the heap that
+//! `KeptDocument::clear` frees is no more than 1.1 × `held` + 64 KiB, (3) the plates equal a
+//! one-band render without a list, (4) the record captured again and served to the window of
+//! rows 240–480, whose hand-overs fall inside runs (D4), paints what a fresh render of that window
+//! does (diff review P3, finding 1). A counting global allocator gives the live heap; the cases
+//! run one at a time.
+#![allow(unsafe_code)]
+
+mod common;
+
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+use common::{Pdf, stream};
+use ifpdf_model::{Bytes, Document, Limits};
+use ifpdf_render::{KeptDocument, Options, Window, render};
+
+struct Counting;
+
+static CURRENT: AtomicUsize = AtomicUsize::new(0);
+
+// SAFETY: each call is passed to the system allocator as is; the counter is atomic.
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        // SAFETY: the same `layout` as the caller's.
+        let p = unsafe { System.alloc(layout) };
+        if !p.is_null() {
+            CURRENT.fetch_add(layout.size(), Ordering::Relaxed);
+        }
+        p
+    }
+
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        // SAFETY: the same `layout` as the caller's.
+        let p = unsafe { System.alloc_zeroed(layout) };
+        if !p.is_null() {
+            CURRENT.fetch_add(layout.size(), Ordering::Relaxed);
+        }
+        p
+    }
+
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        // SAFETY: `ptr` was allocated by this same allocator with this `layout`.
+        unsafe { System.dealloc(ptr, layout) };
+        CURRENT.fetch_sub(layout.size(), Ordering::Relaxed);
+    }
+
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        // SAFETY: `ptr` and `layout` are from this allocator; the new size is not 0.
+        let p = unsafe { System.realloc(ptr, layout, new_size) };
+        if !p.is_null() {
+            CURRENT.fetch_add(new_size, Ordering::Relaxed);
+            CURRENT.fetch_sub(layout.size(), Ordering::Relaxed);
+        }
+        p
+    }
+}
+
+#[global_allocator]
+static ALLOCATOR: Counting = Counting;
+
+/// The live heap is shared: one case at a time.
+static SERIAL: Mutex<()> = Mutex::new(());
+
+/// The page, pt (one point per device pixel at 72 dpi).
+const PAGE: (u32, u32) = (720, 480);
+
+/// A DeviceCMYK 8-bit image of 300 × 200 samples of a fixed pseudo-random sequence, at 2.4
+/// device pixels per sample.
+fn image() -> Vec<u8> {
+    let (w, h) = (300usize, 200usize);
+    let mut state = 0x9e37_79b9_7f4a_7c15u64;
+    let data: Vec<u8> = (0..w * h * 4)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 24) as u8
+        })
+        .collect();
+    stream(
+        &format!(
+            "/Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceCMYK \
+             /BitsPerComponent 8"
+        ),
+        &data,
+    )
+}
+
+fn page(content: &str, resources: &str, objects: Vec<Vec<u8>>) -> Arc<Document> {
+    let mut pdf = Pdf::new(&format!("0 0 {} {}", PAGE.0, PAGE.1), content);
+    pdf.resources = resources.into();
+    pdf.objects = objects;
+    Arc::new(Document::open(Bytes::from(pdf.bytes()), &Limits::default()).expect("the file opens"))
+}
+
+/// (a) The image on the device: span runs and their repeats.
+fn spans() -> Arc<Document> {
+    page(
+        &format!("q {} 0 0 {} 0 0 cm /Im1 Do Q", PAGE.0, PAGE.1),
+        "/XObject << /Im1 5 0 R >>",
+        vec![image()],
+    )
+}
+
+/// (b) The image under `/ca 0.5`: mark runs.
+fn marks() -> Arc<Document> {
+    page(
+        &format!("/G1 gs q {} 0 0 {} 0 0 cm /Im1 Do Q", PAGE.0, PAGE.1),
+        "/XObject << /Im1 5 0 R >> /ExtGState << /G1 << /ca 0.5 >> >>",
+        vec![image()],
+    )
+}
+
+/// (c) An axial shading of two DeviceCMYK colours under `/ca 0.5`, its gradient over a tenth of
+/// the page width, extended on both sides: mark rows, mostly flat and partly graded.
+fn rows() -> Arc<Document> {
+    let (a, b) = (PAGE.0 * 9 / 20, PAGE.0 * 11 / 20);
+    page(
+        "/G1 gs /Sh1 sh",
+        &format!(
+            "/ExtGState << /G1 << /ca 0.5 >> >> /Shading << /Sh1 << /ShadingType 2 \
+             /ColorSpace /DeviceCMYK /Coords [{a} 0 {b} 0] /Extend [true true] /Function << \
+             /FunctionType 2 /Domain [0 1] /C0 [0.9 0.1 0 0.2] /C1 [0 0.7 0.8 0] /N 1 >> >> >>"
+        ),
+        Vec::new(),
+    )
+}
+
+/// The render through a store, the checks (1) and (2), then (3) and (4). `bound`: twice the
+/// branch's `held` (`docs/tasks/S1-181/measurements.md`, "P3 step 5").
+fn check(name: &str, doc: Arc<Document>, bound: u64) {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let page = doc.page(1).expect("a page").expect("the page");
+    let kept = KeptDocument::new(Arc::clone(&doc), u64::MAX);
+    let mut options = Options::new(72);
+    options.threads = 2;
+    options.band_rows = 16;
+    options.kept = Some(kept.clone());
+    let listed = render(&doc, &page, &options).expect("the list render");
+    let stats = kept.stats();
+    eprintln!("{name}: held {}", stats.held);
+    assert_eq!(stats.pages, 1, "{name}: {stats:?}");
+    // (1) The runs formed.
+    assert!(stats.held <= bound, "{name}: held {} > {bound}", stats.held);
+    // (2) The store's count holds its heap.
+    let before = CURRENT.load(Ordering::Relaxed);
+    kept.clear();
+    let freed = before.saturating_sub(CURRENT.load(Ordering::Relaxed)) as u64;
+    eprintln!("{name}: freed {freed}");
+    assert!(
+        freed as f64 <= 1.1 * stats.held as f64 + 65536.0,
+        "{name}: freed {freed}, held {}",
+        stats.held
+    );
+    // (3) The list with its runs paints what one band without a list does.
+    options.kept = None;
+    options.threads = 1;
+    options.band_rows = 0;
+    let whole = render(&doc, &page, &options).expect("the one-band render");
+    assert!(listed.plates == whole.plates, "{name}: the plates differ");
+    // (4) A window of another layout: its parts above row 240 add no routing bytes, so the
+    // served hand-overs fall inside runs, and each window applies its part range (D4).
+    options.threads = 2;
+    options.band_rows = 16;
+    options.kept = Some(kept.clone());
+    render(&doc, &page, &options).expect("the capture");
+    let hits = kept.stats().page_hits;
+    options.window = Some(Window {
+        x: 0,
+        y: 240,
+        width: PAGE.0,
+        height: 240,
+    });
+    let served = render(&doc, &page, &options).expect("the served window");
+    assert_eq!(
+        kept.stats().page_hits,
+        hits + 1,
+        "{name}: the window not served"
+    );
+    options.kept = None;
+    let fresh = render(&doc, &page, &options).expect("the fresh window");
+    assert!(
+        served.plates == fresh.plates,
+        "{name}: the served window differs"
+    );
+}
+
+#[test]
+fn image_spans_record() {
+    check("spans", spans(), 2_032_304);
+}
+
+#[test]
+fn image_marks_record() {
+    check("marks", marks(), 1_593_464);
+}
+
+#[test]
+fn shading_rows_record() {
+    check("rows", rows(), 320_960);
+}

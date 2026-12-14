@@ -3,7 +3,8 @@
 //! **Path K** (§5.2): the component c is `f32` after clamping to [0, 1] (§5.1); u = ⌊c·65535⌋ (the
 //! multiplication in `f64`); u′ is u for the identity link (DeviceCMYK, §4.1) or the gray curve
 //! output; frac = (u′ >> 1) − (u′ >> 13); cv = 2·frac + (frac >> 11). The plate value: 16 bits is
-//! cv, 8 bits is cv >> 8 (§5.5), not rounding.
+//! cv, 8 bits is cv >> 8 (§5.5), not rounding. The 8-bit sample of the composite CMYK device
+//! (gs `tiff32nc`) is the nearest level, [`device_eight`] (brief S1-196).
 //!
 //! **DeviceGray → K** (§4.4): C = M = Y = 0, K = path K from v(u): a one-dimensional table of 49
 //! nodes with integer interpolation; there are two tables, by intent.
@@ -68,7 +69,8 @@ pub fn eight(cv: u16) -> u8 {
 }
 
 /// The value of an 8-bit buffer of an RGB or gray device (brief S1-71, step 1 item 4; measurement
-/// M4, M14, M19 of `design.md`): the rounding ⌊(cv·65281 + 2²³) / 2²⁴⌋, not `cv >> 8`.
+/// M4, M14, M19 of `design.md`) and of the composite CMYK device (brief S1-196, gs `tiff32nc`; the
+/// plates keep [`eight`]): the rounding ⌊(cv·65281 + 2²³) / 2²⁴⌋, not `cv >> 8`.
 pub fn device_eight(cv: u16) -> u8 {
     crate::group::narrow(cv)
 }

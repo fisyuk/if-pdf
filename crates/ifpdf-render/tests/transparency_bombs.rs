@@ -1267,7 +1267,9 @@ fn ten_spots_two_groups_ok() {
     check_peak("ten_spots_two_groups_ok", &run, true);
 }
 
-/// 20 masks, each with a `/TR` of type 4 of 10⁶ operators, 72 dpi: `Limit` `function_ops`.
+/// 20 masks, each with a `/TR` of type 4 of 10⁶ operators, 72 dpi: `Limit` `function_ops`. The limit
+/// is set to 2³² explicitly (brief S1-197, D7): the page needs about 5·10⁹ steps, which the default
+/// of 2³⁶ passes.
 #[test]
 #[ignore]
 fn transfer_calculators_hit_function_ops() {
@@ -1286,9 +1288,11 @@ fn transfer_calculators_hit_function_ops() {
         ));
         content.push_str(&format!("/M{i} gs 0 0 0 1 k 0 0 10 10 re f\n"));
     }
+    let mut options = opts(72);
+    options.color.function_ops = 1 << 32;
     let run = run(
         &file(A4, &content, &format!("/ExtGState << {gstates}>>"), objects),
-        &opts(72),
+        &options,
     );
     assert_eq!(limit(&run).0, "function_ops");
 }

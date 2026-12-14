@@ -70,7 +70,8 @@ pub(super) struct Plan<'a> {
     items: BTreeMap<u32, Item>,
     dropped: Dropped,
     /// Numbers not live in the input because of a defect: `ZeroOffset`, bodies outside sections
-    /// (R8) and compressed objects of an `/ObjStm` with an unknown filter (S1-95, R9).
+    /// under a service entry (R8; S1-194, D4) and compressed objects of an `/ObjStm` with an
+    /// unknown filter (S1-95, R9).
     defects: BTreeSet<u32>,
     /// Targets of the reference walk `referrers`: defective numbers, linearization candidates,
     /// numbers with two generations (T10).
@@ -622,13 +623,24 @@ impl<'a> Plan<'a> {
                     !matches!(revision.kind, SectionKind::Table | SectionKind::Rebuilt)
                 })
                 .count();
+            // A body outside the sections whose number's entry is free or absent is not an
+            // object: a reference to it reads null and is copied (brief S1-194, D4). Only one under
+            // a service entry stays defective.
+            let mut counted = BTreeSet::new();
             for orphan in &index.orphans {
-                let live = matches!(
-                    index.entries.get(&orphan.num),
-                    Some(Entry::Direct { .. } | Entry::Packed { .. })
-                );
-                if !live && plan.defects.insert(orphan.num) {
-                    plan.dropped.not_live += 1;
+                match index.entries.get(&orphan.num) {
+                    Some(Entry::Direct { .. } | Entry::Packed { .. }) => {}
+                    Some(Entry::Service { .. }) => {
+                        if plan.defects.insert(orphan.num) {
+                            plan.dropped.not_live += 1;
+                        }
+                    }
+                    Some(Entry::ZeroOffset { .. }) => {}
+                    Some(Entry::Free { .. }) | None => {
+                        if counted.insert(orphan.num) {
+                            plan.dropped.not_live += 1;
+                        }
+                    }
                 }
             }
         }
@@ -931,7 +943,7 @@ impl<'a> Plan<'a> {
                 None => String::from("from the trailer"),
             };
             malformed(format!(
-                "reference to object {} {}, which is not in use in the input (entry with offset 0, body outside the xref tables or compressed object of an object stream with an unknown filter), {place}",
+                "reference to object {} {}, which is not in use in the input (entry with offset 0, body outside the xref tables under a service entry or compressed object of an object stream with an unknown filter), {place}",
                 target.num, target.r#gen
             ))
         };

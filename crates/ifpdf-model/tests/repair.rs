@@ -290,7 +290,7 @@ fn expected_refusal(name: &str, repair: Repair, strip: bool) -> Option<&'static 
         "unterm_then_dup6_shift" if !strip => Some(REPAIRED),
         "unterm_ref7" | "gen_refs_both" => Some(REPAIRED),
         "gen_refs_dead" if !strip => Some(REPAIRED),
-        "ref_body_noentry" | "xref_zero_nobody" => Some(DEFECTIVE),
+        "xref_zero_nobody" => Some(DEFECTIVE),
         "zero_dup6" if !repair.contains(RepairKind::Duplicate) => Some(DEFECTIVE),
         _ => None,
     }

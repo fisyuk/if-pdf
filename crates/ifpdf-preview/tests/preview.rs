@@ -2,6 +2,9 @@
 //!
 //! - The 8-bit lcms fixture (`tests/fixtures/lcms8.tsv`, measurement Z4): `srgb_from_composite`
 //!   equals the lcms link `TYPE_CMYK_8 → TYPE_RGB_8`; the 16 → 8 rounding is the lcms packing.
+//! - One Lab D50 colour to and from sRGB (brief S1-190 P2): `SrgbLink::from_lab` gives the gs
+//!   `png16m` bytes of a `/Lab` fill (measurement `s190_lab_gs`) and clips out-of-range values;
+//!   `from_lab(to_lab(c))` is `c` on a grid; the Lab links follow the link's set.
 //! - The family **KP** (`kp_cases`): `kp_hashes` — everywhere, without gs: our composite and alpha
 //!   against `tests/preview.tsv`; `kp_with_gs` — on macOS: composite = the `tiffsep` composite,
 //!   alpha = 'at least one `tiffsep` plate > 0', preview = the same function of the `tiffsep`
@@ -18,11 +21,14 @@ mod common;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
+use std::sync::Arc;
 
 use common::*;
 use ifpdf_model::Name;
-use ifpdf_preview::{Preview, PreviewOptions, compose, narrow, preview, srgb_from_composite};
-use ifpdf_render::{Bits, Plane, Plates, Samples};
+use ifpdf_preview::{
+    Preview, PreviewOptions, SrgbLink, compose, narrow, preview, srgb_from_composite,
+};
+use ifpdf_render::{Bits, Plane, Plates, Profiles, Samples};
 
 const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/preview.tsv");
 const HINT: &str = "regenerate — PDFE_RENDER_REGEN=1 cargo test --release -p ifpdf-preview --test preview kp_with_gs";
@@ -78,6 +84,120 @@ fn rounding_is_lcms_8bit() {
         let lcms = ((u32::from(v) * 65281 + (1 << 23)) >> 24) as u8;
         assert_eq!(narrow(v), lcms, "v = {v}");
     }
+}
+
+// ---------- Lab D50 to and from sRGB ----------
+
+/// Measurement `s190_lab_gs` (`docs/tasks/S1-190/measurements.md`): L, a, b of a D50 `/Lab` fill
+/// (`/Range [-128 127 -128 127]`) and the bytes gs 10.08 `png16m` draws for it through the
+/// reference `sRGB.icc`.
+const S190_LAB_GS: [([f32; 3], [u8; 3]); 16] = [
+    ([100.0, 0.0, 0.0], [255, 255, 255]),
+    ([0.0, 0.0, 0.0], [0, 0, 0]),
+    ([50.0, 0.0, 0.0], [119, 119, 119]),
+    ([53.24, 80.09, 67.2], [251, 0, 7]),
+    ([50.2, 70.4, 58.9], [228, 35, 20]),
+    ([75.0, -20.0, 30.0], [162, 195, 128]),
+    ([30.0, 20.0, -40.0], [72, 61, 134]),
+    ([87.8, -79.2, 81.0], [1, 255, 0]),
+    ([60.0, 127.0, 127.0], [255, 0, 0]),
+    ([50.0, 127.0, -128.0], [214, 0, 255]),
+    ([90.0, -128.0, 127.0], [0, 255, 0]),
+    ([25.0, 10.0, 10.0], [77, 53, 45]),
+    ([95.0, -5.0, 90.0], [255, 241, 24]),
+    ([40.0, 60.0, -100.0], [87, 53, 255]),
+    ([10.0, 0.0, 0.0], [27, 27, 27]),
+    ([29.6, 68.3, -112.0], [1, 0, 255]),
+];
+
+/// T1 of brief S1-190 P2: `from_lab` gives the gs bytes of a `/Lab` fill ([`S190_LAB_GS`]), out of
+/// gamut too; a component outside its range, ±∞ included, gives the bytes of the value clipped to
+/// the nearer end (ICC.1:2022 §6.3.4.1), and NaN those of the lower end; none is an error.
+#[test]
+fn lab_to_srgb_is_gs_lab_fill() {
+    let link = SrgbLink::new(&Profiles::default()).unwrap();
+    let off: Vec<_> = S190_LAB_GS
+        .iter()
+        .filter_map(|&(lab, gs)| {
+            let ours = link.from_lab(lab).unwrap();
+            (ours != gs).then_some((lab, ours, gs))
+        })
+        .collect();
+    assert!(
+        off.is_empty(),
+        "{} of 16 ≠ gs (Lab, ours, gs): {off:?}",
+        off.len()
+    );
+    let (inf, nan) = (f32::INFINITY, f32::NAN);
+    let clipped = [
+        ([-5.0, 0.0, 0.0], [0.0, 0.0, 0.0]),
+        ([120.0, 0.0, 0.0], [100.0, 0.0, 0.0]),
+        ([50.0, 200.0, -300.0], [50.0, 127.0, -128.0]),
+        ([50.0, inf, -inf], [50.0, 127.0, -128.0]),
+        ([nan, 0.0, 0.0], [0.0, 0.0, 0.0]),
+        ([50.0, nan, 0.0], [50.0, -128.0, 0.0]),
+    ];
+    for (lab, end) in clipped {
+        assert_eq!(
+            link.from_lab(lab).unwrap(),
+            link.from_lab(end).unwrap(),
+            "{lab:?} as {end:?}"
+        );
+    }
+}
+
+/// T2 of brief S1-190 P2: `to_lab` reads the PCSLAB words back by ICC.1:2022 §6.3.4.2, Tables 12
+/// and 13 (white (100, 0, 0), black (0, 0, 0)), and `from_lab` of it is the colour itself on the
+/// grid {0, 17, …, 255}³ and for every grey (probe `s190_t2grid`).
+#[test]
+fn srgb_lab_round_trip() {
+    let link = SrgbLink::new(&Profiles::default()).unwrap();
+    assert_eq!(link.to_lab([255, 255, 255]).unwrap(), [100.0, 0.0, 0.0]);
+    assert_eq!(link.to_lab([0, 0, 0]).unwrap(), [0.0, 0.0, 0.0]);
+    let levels: Vec<u8> = (0..=255).step_by(17).collect();
+    let mut colours = Vec::new();
+    for &r in &levels {
+        for &g in &levels {
+            colours.extend(levels.iter().map(|&b| [r, g, b]));
+        }
+    }
+    colours.extend((0..=255u8).map(|v| [v, v, v]));
+    assert_eq!(colours.len(), 4096 + 256);
+    let off: Vec<_> = colours
+        .into_iter()
+        .filter_map(|c| {
+            let back = link.from_lab(link.to_lab(c).unwrap()).unwrap();
+            (back != c).then_some((c, back))
+        })
+        .collect();
+    assert!(
+        off.is_empty(),
+        "{} colours do not come back (colour, back), the first: {:?}",
+        off.len(),
+        off.iter().take(8).collect::<Vec<_>>()
+    );
+}
+
+/// T3 of brief S1-190 P2: each link builds its Lab links from its own set, never process-wide.
+/// The default set's links are built first in both directions; then sRGB red's Lab goes elsewhere
+/// through a wide-gamut `rgb`, whose own red has an a beyond PCSLAB, clipped to 127 by the words
+/// (ICC.1:2022 §6.4).
+#[test]
+fn lab_links_follow_the_set() {
+    let default = SrgbLink::new(&Profiles::default()).unwrap();
+    let red = default.to_lab([255, 0, 0]).unwrap();
+    assert_eq!(default.from_lab(red).unwrap(), [255, 0, 0]);
+    let set = Profiles::default();
+    let bytes = set.bytes();
+    let wide = Profiles::new(
+        Arc::from(bytes.gray),
+        Arc::from(&include_bytes!("../../ifpdf-color/src/group/WideGamutCompat-v4.icc")[..]),
+        Arc::from(bytes.cmyk),
+        Arc::from(bytes.output),
+    );
+    let wide = SrgbLink::new(&wide).unwrap();
+    assert_ne!(wide.from_lab(red).unwrap(), [255, 0, 0]);
+    assert_eq!(wide.to_lab([255, 0, 0]).unwrap()[1], 127.0);
 }
 
 // ---------- the KP family ----------

@@ -917,7 +917,7 @@ pub fn synthetic() -> Vec<Case> {
                 },
             ),
             Get(5),
-            Refuse(Malformed, "outside the xref tables"),
+            Absent,
         ),
         case(
             "body_noentry_ref",
@@ -931,7 +931,53 @@ pub fn synthetic() -> Vec<Case> {
                 },
             ),
             Get(4),
-            Refuse(Malformed, "outside the xref tables"),
+            Absent,
+        ),
+        // A free entry of generation 1, its body of generation 0 in a gap (S1-194, D4).
+        case(
+            "body_free_get",
+            "body under a free entry of generation 1: get of this number",
+            "3",
+            classic(
+                &chunks(&[]),
+                &Layout {
+                    rows: vec![(5, "0000000000 00001 f \n".into())],
+                    ..Layout::default()
+                },
+            ),
+            Get(5),
+            Absent,
+        ),
+        // A body past the table's last number, below /Size: the number has no entry.
+        case(
+            "body_hole_get",
+            "body of a number below /Size that the table skips: get of this number",
+            "3",
+            classic(
+                &chunks(&[]),
+                &Layout {
+                    before_xref: obj(6, UNREAD.as_bytes()),
+                    size: Some(7),
+                    ..Layout::default()
+                },
+            ),
+            Get(6),
+            Absent,
+        ),
+        // A body of a number above /Size with no entry.
+        case(
+            "body_above_get",
+            "body of a number above /Size with no entry: get of this number",
+            "3",
+            classic(
+                &chunks(&[]),
+                &Layout {
+                    before_xref: obj(9, UNREAD.as_bytes()),
+                    ..Layout::default()
+                },
+            ),
+            Get(9),
+            Absent,
         ),
         case(
             "prev_off",

@@ -55,6 +55,8 @@ pub(crate) struct Ink {
 pub(crate) enum Cmd {
     /// Fill, stroke, text ([`Band::put`]).
     Put { runs: Runs, ink: Arc<Ink> },
+    /// Image spans recorded as a run (brief S1-181 P3, D2): its parts are [`Band::span`] calls.
+    Spans(Box<SpanRun>),
     /// An image run ([`Band::span`]).
     Span {
         y: i32,
@@ -86,6 +88,15 @@ pub(crate) enum Cmd {
         drawn: Arc<[bool]>,
         smooth: Option<Option<Smooth>>,
     },
+    /// A type 1 shading segment with a colour per pixel ([`Band::pixels`]; brief S1-197, D5):
+    /// `values` holds the 16-bit value of every plane per pixel.
+    Pixels {
+        y: i32,
+        x: (i32, i32),
+        values: Box<[u16]>,
+        drawn: Arc<[bool]>,
+        smooth: Option<Option<Smooth>>,
+    },
     /// A periodic fill with a tiling pattern ([`Band::periodic`]).
     Periodic(Arc<Periodic>),
     /// An action on the compositor stack.
@@ -95,6 +106,218 @@ pub(crate) enum Cmd {
     /// A test probe: a band panic.
     #[cfg(test)]
     Panic,
+}
+
+/// Spans contiguous on one row, each with its own values, and the rows below that repeat them
+/// (brief S1-181 P3, D2). Its parts, in order: the spans of the first row, then of each repeat.
+pub(crate) struct Strip<V> {
+    /// The first row.
+    y: i32,
+    /// The whole rows: the first one and its repeats.
+    rows: u32,
+    /// The start of the first span; span j ends at `ends[j]`, where span j + 1 starts.
+    x0: u32,
+    ends: Vec<u32>,
+    /// `width` values per span.
+    values: Vec<V>,
+    width: usize,
+    /// The spans of the row below the last whole one matched so far: provisional parts.
+    matched: usize,
+}
+
+impl<V: Copy + PartialEq> Strip<V> {
+    pub(crate) fn new(y: i32, x: (u32, u32), values: &[V]) -> Strip<V> {
+        Strip {
+            y,
+            rows: 1,
+            x0: x.0,
+            ends: vec![x.1],
+            values: values.to_vec(),
+            width: values.len(),
+            matched: 0,
+        }
+    }
+
+    /// The span `x` of row `y` with `values` as the next part; `false`: it does not fit.
+    pub(crate) fn feed(&mut self, y: i32, x: (u32, u32), values: &[V]) -> bool {
+        if values.len() != self.width {
+            return false;
+        }
+        if self.matched == 0 && self.rows == 1 && y == self.y {
+            if self.ends.last() != Some(&x.0) {
+                return false;
+            }
+            self.ends.push(x.1);
+            self.values.extend_from_slice(values);
+            return true;
+        }
+        let below = i64::from(self.y) + i64::from(self.rows);
+        if i64::from(y) != below || self.rows == u32::MAX {
+            return false;
+        }
+        let m = self.matched;
+        let start = match m.checked_sub(1) {
+            None => Some(&self.x0),
+            Some(j) => self.ends.get(j),
+        };
+        let w = self.width;
+        if start != Some(&x.0)
+            || self.ends.get(m) != Some(&x.1)
+            || self.values.get(m * w..(m + 1) * w) != Some(values)
+        {
+            return false;
+        }
+        self.matched += 1;
+        if self.matched == self.ends.len() {
+            self.rows += 1;
+            self.matched = 0;
+        }
+        true
+    }
+
+    /// The provisional parts as a strip of their own, this one left with its whole rows.
+    pub(crate) fn split(&mut self) -> Option<Strip<V>> {
+        let m = std::mem::take(&mut self.matched);
+        if m == 0 {
+            return None;
+        }
+        let w = self.width;
+        Some(Strip {
+            y: i32::try_from(i64::from(self.y) + i64::from(self.rows)).ok()?,
+            rows: 1,
+            x0: self.x0,
+            ends: self.ends.get(..m)?.to_vec(),
+            values: self.values.get(..m * w)?.to_vec(),
+            width: w,
+            matched: 0,
+        })
+    }
+
+    pub(crate) fn parts(&self) -> usize {
+        self.rows as usize * self.ends.len()
+    }
+
+    /// The values per span.
+    pub(crate) fn width(&self) -> usize {
+        self.width
+    }
+
+    /// The rows [first, end).
+    pub(crate) fn rows(&self) -> (i64, i64) {
+        (i64::from(self.y), i64::from(self.y) + i64::from(self.rows))
+    }
+
+    /// The row of part `part`.
+    pub(crate) fn row(&self, part: usize) -> i64 {
+        i64::from(self.y) + (part / self.ends.len().max(1)) as i64
+    }
+
+    pub(crate) fn shrink(&mut self) {
+        self.ends.shrink_to_fit();
+        self.values.shrink_to_fit();
+    }
+
+    /// The heap of its vectors at capacity.
+    pub(crate) fn heap(&self) -> usize {
+        self.ends.capacity() * std::mem::size_of::<u32>()
+            + self.values.capacity() * std::mem::size_of::<V>()
+    }
+
+    /// `f(part, y, x, values)` for the parts in `parts` on the rows `rows`, in order, while it
+    /// answers `true`.
+    pub(crate) fn each(
+        &self,
+        parts: std::ops::Range<usize>,
+        rows: (i64, i64),
+        mut f: impl FnMut(usize, i32, (u32, u32), &[V]) -> bool,
+    ) {
+        let (n, w) = (self.ends.len(), self.width);
+        if n == 0 {
+            return;
+        }
+        let skip = usize::try_from(rows.0.saturating_sub(i64::from(self.y))).unwrap_or(0);
+        let start = parts.start.max(skip.saturating_mul(n));
+        for i in start..parts.end.min(self.parts()) {
+            let (r, j) = (i / n, i % n);
+            let y = i64::from(self.y) + r as i64;
+            if y >= rows.1 {
+                return;
+            }
+            let x0 = match j.checked_sub(1) {
+                None => self.x0,
+                Some(j) => self.ends.get(j).copied().unwrap_or(0),
+            };
+            let (Some(&x1), Some(values)) = (self.ends.get(j), self.values.get(j * w..(j + 1) * w))
+            else {
+                return;
+            };
+            if !f(i, y as i32, (x0, x1), values) {
+                return;
+            }
+        }
+    }
+}
+
+/// A run of image spans of one source and mask (brief S1-181 P3, D2).
+pub(crate) struct SpanRun {
+    strip: Strip<u16>,
+    mask: Box<[bool]>,
+    source: Option<Smooth>,
+}
+
+impl Cmd {
+    /// The provisional parts of an open run as a run of their own (brief S1-181 P3, D2).
+    fn split(&mut self) -> Option<Cmd> {
+        match self {
+            Cmd::Spans(run) => run.strip.split().map(|strip| {
+                Cmd::Spans(Box::new(SpanRun {
+                    strip,
+                    mask: run.mask.clone(),
+                    source: run.source,
+                }))
+            }),
+            Cmd::Blend(cmd) => cmd.split().map(Cmd::Blend),
+            _ => None,
+        }
+    }
+
+    /// A closed run: its vectors shrunk to their length.
+    fn shrink(&mut self) {
+        match self {
+            Cmd::Spans(run) => run.strip.shrink(),
+            Cmd::Blend(cmd) => cmd.shrink(),
+            _ => {}
+        }
+    }
+
+    /// The heap a run owns at capacity, its box included; 0 for any other command.
+    fn heap(&self) -> usize {
+        match self {
+            Cmd::Spans(run) => std::mem::size_of::<SpanRun>() + run.strip.heap() + run.mask.len(),
+            Cmd::Blend(cmd) => cmd.heap(),
+            _ => 0,
+        }
+    }
+
+    /// The parts of a run; 1 for any other command.
+    fn parts(&self) -> usize {
+        match self {
+            Cmd::Spans(run) => run.strip.parts(),
+            Cmd::Blend(cmd) => cmd.parts().unwrap_or(1),
+            _ => 1,
+        }
+    }
+
+    /// The row of a run's part `part` and the data bytes its command had before runs (brief
+    /// S1-181 P3, D5); `offset` — the reading position in the run, from part 0 on.
+    fn part(&self, part: usize, offset: &mut usize) -> (i64, usize) {
+        match self {
+            Cmd::Spans(run) => (run.strip.row(part), 0),
+            Cmd::Span { y, .. } => (i64::from(*y), 0),
+            Cmd::Blend(cmd) => cmd.part(part, offset),
+            _ => (0, 0),
+        }
+    }
 }
 
 /// An image row painted in phase B (S1-87 P3): phase A evaluated its samples and charged its work
@@ -266,8 +489,7 @@ impl Target {
         match self {
             Target::Band(band) => band.span(y, x.0, x.1, values, mask, source),
             Target::List(sink) => {
-                let ink = sink.ink(values, mask);
-                sink.push(Cmd::Span { y, x, ink, source }, 0);
+                sink.span(y, x, values, mask, source);
                 sink.check()
             }
             Target::Bands(_) => Ok(()),
@@ -336,6 +558,40 @@ impl Target {
         }
     }
 
+    /// [`Band::pixels`]: routed as [`Target::solid`]; its list bytes are its values.
+    pub(crate) fn pixels(
+        &mut self,
+        y: i32,
+        x: (i32, i32),
+        values: &[u16],
+        drawn: &[bool],
+        smooth: Option<Option<Smooth>>,
+    ) -> Result<(), Error> {
+        match self {
+            Target::Band(band) => band.pixels(y, x, values, drawn, smooth),
+            Target::List(sink) => {
+                let (_, drawn) = sink.shade(&[], drawn);
+                let bytes = values.len() * 2;
+                sink.push(
+                    Cmd::Pixels {
+                        y,
+                        x,
+                        values: values.into(),
+                        drawn,
+                        smooth,
+                    },
+                    bytes,
+                );
+                sink.check()
+            }
+            Target::Bands(_) => Ok(()),
+            Target::Record(record) => {
+                record.other = true;
+                Ok(())
+            }
+        }
+    }
+
     /// [`Band::linear`].
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn linear(
@@ -389,6 +645,12 @@ pub(crate) struct Window {
     /// The number of the first command of the window in the pass (the order of band errors,
     /// [`Pipeline::finish`]).
     base: u64,
+    /// The first part of the window's first command and the end part of its last one, `None`:
+    /// all of it (brief S1-181 P3, D4: only a served window begins or ends inside a run).
+    head: usize,
+    tail: Option<usize>,
+    /// The last command of a served window and the bands it is routed to so far.
+    routed: Option<(u32, std::ops::Range<usize>)>,
     /// The command numbers of the window for all bands.
     all: Vec<u32>,
     /// The command numbers of the window by band: the commands that touch the rows of a band but
@@ -422,6 +684,28 @@ impl Window {
             k -= count;
         }
         None
+    }
+
+    /// The parts of the window's command `k` (brief S1-181 P3, D4).
+    fn range(&self, k: usize, len: usize) -> std::ops::Range<usize> {
+        let start = if k == 0 { self.head } else { 0 };
+        let end = match self.tail {
+            Some(tail) if k + 1 == len => tail,
+            _ => usize::MAX,
+        };
+        start..end
+    }
+
+    /// The parts of the window's commands.
+    #[cfg(test)]
+    fn parts(&self) -> usize {
+        let len = self.len();
+        (0..len)
+            .filter_map(|k| {
+                let (cmd, range) = (self.cmd(k)?, self.range(k, len));
+                Some(range.end.min(cmd.parts()) - range.start.min(cmd.parts()))
+            })
+            .sum()
     }
 
     /// A band has no commands in the window.
@@ -462,12 +746,17 @@ pub(crate) struct Sink {
     cancelled: bool,
     window: Window,
     bytes: usize,
+    /// The run being recorded (brief S1-181 P3, D2): in the window once it closes.
+    open: Option<Box<Cmd>>,
     last: Option<Arc<Ink>>,
     shade: Option<Shade>,
     planes: usize,
     bits: Bits,
     /// The capture of a page record (brief S1-178 P2, D9) and the number of this sink in it.
     capture: Option<(Arc<Mutex<Capture>>, u8)>,
+    /// The windows handed over: their commands and parts (T3 of brief S1-181 P3).
+    #[cfg(test)]
+    handed: Vec<(usize, usize)>,
 }
 
 /// The fill list as a page record keeps it (brief S1-178 P2, D9): the commands of phase A in
@@ -484,12 +773,27 @@ pub(crate) struct Capture {
     /// The store limit: past it the capture is dropped.
     limit: u64,
     dropped: bool,
+    /// The pass budget of a streaming render (brief S1-181 P4, D2): past either limit the capture
+    /// stops the run ([`Sink`] sets the pipeline's overflow) instead of dropping itself silently.
+    stop: bool,
+    /// A stopping capture passed a limit.
+    over: bool,
+    /// The commands and runs captured: the walk of one served pass (brief S1-181 P4, D4).
+    walked: u64,
+    /// The walk limit of a stopping capture: past it the served passes would walk more than one
+    /// operators limit (D4).
+    walk_limit: u64,
+    /// The windows handed over to the capture, also after it was dropped.
+    #[cfg(test)]
+    handed: usize,
 }
 
 #[derive(Clone, Copy)]
 enum Step {
     /// A command of a sink with its data bytes.
     Push(u8, usize),
+    /// The next parts of a sink's runs (brief S1-181 P3, D5), with no other step between them.
+    Parts(u8, u32),
     /// A flush of a sink forced other than by the byte count.
     Flush(u8),
 }
@@ -502,17 +806,59 @@ impl Capture {
         }
     }
 
+    /// A capture of a pass-local page record (brief S1-181 P4, D2, D4): past `limit` bytes, or
+    /// past `walk_limit` commands and runs, it stops the run.
+    pub(crate) fn stopping(limit: u64, walk_limit: u64) -> Capture {
+        Capture {
+            limit,
+            stop: true,
+            walk_limit,
+            ..Capture::default()
+        }
+    }
+
     /// The heap bytes of the capture; `None` once it was dropped.
     pub(crate) fn bytes(&self) -> Option<u64> {
         (!self.dropped).then_some(self.bytes)
     }
 
+    /// The heap bytes charged so far, also past the limit: the memory the capture holds or held.
+    pub(crate) fn held(&self) -> u64 {
+        self.bytes
+    }
+
+    /// A stopping capture passed its limit: the run it captured stopped.
+    pub(crate) fn over(&self) -> bool {
+        self.over
+    }
+
+    /// The windows handed over to the capture.
+    #[cfg(test)]
+    pub(crate) fn handed(&self) -> usize {
+        self.handed
+    }
+
     fn charge(&mut self, bytes: usize) {
         self.bytes = self.bytes.saturating_add(bytes as u64);
         if self.bytes > self.limit {
-            self.dropped = true;
-            self.chunks = [Vec::new(), Vec::new()];
-            self.steps = Vec::new();
+            self.drop_all();
+        }
+    }
+
+    /// Past a limit: the capture is dropped, a stopping one stops its run.
+    fn drop_all(&mut self) {
+        self.dropped = true;
+        self.over = self.stop;
+        self.chunks = [Vec::new(), Vec::new()];
+        self.steps = Vec::new();
+    }
+
+    /// One more command or run in the walk of a served pass (D4): a stopping capture past its
+    /// walk limit stops its run.
+    fn walk(&mut self) {
+        self.walked = self.walked.saturating_add(1);
+        if self.stop && self.walked > self.walk_limit {
+            self.drop_all();
         }
     }
 
@@ -526,11 +872,59 @@ impl Capture {
             0
         };
         self.steps.push(step);
+        if matches!(step, Step::Push(..)) {
+            self.walk();
+        }
         self.charge(bytes + grow);
+    }
+
+    /// A part of a sink's run: the last step's parts grow if it holds that sink's parts.
+    fn part(&mut self, id: u8) {
+        if self.dropped {
+            return;
+        }
+        if let Some(Step::Parts(last, count)) = self.steps.last_mut()
+            && *last == id
+            && *count < u32::MAX
+        {
+            *count += 1;
+            return;
+        }
+        self.step(Step::Parts(id, 1), 0);
+    }
+
+    /// A closed run's heap (brief S1-181 P3, D5).
+    fn heap(&mut self, bytes: usize) {
+        if !self.dropped {
+            self.charge(bytes);
+        }
+    }
+
+    /// A closed run: its heap, and one more run in the walk (brief S1-181 P4, D4).
+    fn run(&mut self, bytes: usize) {
+        if !self.dropped {
+            self.walk();
+            self.heap(bytes);
+        }
+    }
+
+    /// The step list and the chunk lists shrunk to their length (brief S1-181 P3, D5): the
+    /// capacity freed leaves the count.
+    pub(crate) fn shrink(&mut self) {
+        let free = self.steps.capacity() - self.steps.len();
+        self.steps.shrink_to_fit();
+        for chunks in &mut self.chunks {
+            chunks.shrink_to_fit();
+        }
+        self.bytes = (self.bytes).saturating_sub((free * std::mem::size_of::<Step>()) as u64);
     }
 
     /// The commands of a sink's window, handed over: kept as a chunk the window shares.
     fn chunk(&mut self, sink: u8, chunk: &Arc<Vec<Cmd>>) {
+        #[cfg(test)]
+        {
+            self.handed += 1;
+        }
         if self.dropped {
             return;
         }
@@ -543,8 +937,14 @@ impl Capture {
     /// The capture pushed again through `sinks` (the device's and the compositor's), whose
     /// layouts are the replaying render's own: their hand-overs end where a fresh render's would.
     /// Stops at a cancel seen by a hand-over: `false`.
-    pub(crate) fn replay(&self, sinks: &mut [Option<&mut Sink>; 2]) -> bool {
-        let mut next = [(0usize, 0usize); 2];
+    ///
+    /// `local`: a pass of a pass-local record (brief S1-181 P4, D5), which has no fresh twin: a
+    /// command or a run part whose rows the pass does not cross is skipped, a run whose row hull
+    /// misses the pass in one step. A skipped part is routed to no band of the pass, so no band's
+    /// commands, counters or pixels change; it only adds no weight to a window.
+    pub(crate) fn replay(&self, sinks: &mut [Option<&mut Sink>; 2], local: bool) -> bool {
+        // Per sink: the chunk, the command in it, the part of a run and the reading offset.
+        let mut next = [(0usize, 0usize, 0usize, 0usize); 2];
         for step in &self.steps {
             match *step {
                 Step::Push(id, bytes) => {
@@ -553,16 +953,66 @@ impl Capture {
                         continue;
                     };
                     while chunks.get(at.0).is_some_and(|chunk| at.1 >= chunk.len()) {
-                        *at = (at.0 + 1, 0);
+                        *at = (at.0 + 1, 0, 0, 0);
                     }
                     let (Some(chunk), Some(Some(sink))) = (chunks.get(at.0), sinks.get_mut(i))
                     else {
                         continue;
                     };
-                    sink.push_kept(chunk, at.1, bytes);
-                    at.1 += 1;
+                    let skip = local && chunk.get(at.1).is_some_and(|cmd| sink.misses(cmd));
+                    if !skip {
+                        sink.push_kept(chunk, at.1, bytes);
+                    }
+                    *at = (at.0, at.1 + 1, 0, 0);
                     if sink.cancelled {
                         return false;
+                    }
+                }
+                Step::Parts(id, count) => {
+                    let i = usize::from(id);
+                    let (Some(chunks), Some(at), Some(Some(sink))) =
+                        (self.chunks.get(i), next.get_mut(i), sinks.get_mut(i))
+                    else {
+                        continue;
+                    };
+                    let mut left = count as usize;
+                    while left > 0 {
+                        while chunks.get(at.0).is_some_and(|chunk| at.1 >= chunk.len()) {
+                            *at = (at.0 + 1, 0, 0, 0);
+                        }
+                        let Some(chunk) = chunks.get(at.0) else {
+                            break;
+                        };
+                        let Some(cmd) = chunk.get(at.1) else {
+                            break;
+                        };
+                        let parts = cmd.parts();
+                        // A run whose row hull misses a pass-local pass: its parts in one step
+                        // (D5); the reading offset is not read again, as every later part
+                        // misses too.
+                        if local && sink.misses(cmd) {
+                            let k = left.min(parts.saturating_sub(at.2).max(1));
+                            left -= k;
+                            *at = if at.2 + k >= parts {
+                                (at.0, at.1 + 1, 0, 0)
+                            } else {
+                                (at.0, at.1, at.2 + k, at.3)
+                            };
+                            continue;
+                        }
+                        left -= 1;
+                        let (row, bytes) = cmd.part(at.2, &mut at.3);
+                        if !(local && sink.misses_row(row)) {
+                            sink.push_part(chunk, (at.1, at.2), row, bytes);
+                        }
+                        *at = if at.2 + 1 >= parts {
+                            (at.0, at.1 + 1, 0, 0)
+                        } else {
+                            (at.0, at.1, at.2 + 1, at.3)
+                        };
+                        if sink.cancelled {
+                            return false;
+                        }
                     }
                 }
                 Step::Flush(id) => {
@@ -586,11 +1036,14 @@ impl Sink {
             cancelled: false,
             window: Window::default(),
             bytes: 0,
+            open: None,
             last: None,
             shade: None,
             planes,
             bits,
             capture: None,
+            #[cfg(test)]
+            handed: Vec::new(),
         }
     }
 
@@ -599,10 +1052,28 @@ impl Sink {
         self.capture = Some((Arc::clone(capture), id));
     }
 
-    fn captured(&self, f: impl FnOnce(&mut Capture, u8)) {
-        if let Some((capture, id)) = &self.capture {
-            f(&mut capture.lock().unwrap_or_else(|e| e.into_inner()), *id);
+    fn captured(&mut self, f: impl FnOnce(&mut Capture, u8)) {
+        let over = match &self.capture {
+            Some((capture, id)) => {
+                let mut capture = capture.lock().unwrap_or_else(|e| e.into_inner());
+                f(&mut capture, *id);
+                capture.over
+            }
+            None => false,
+        };
+        if over {
+            self.overflow();
         }
+    }
+
+    /// A stopping capture passed its limit (brief S1-181 P2, D2): the run stops as at a cancel,
+    /// without the caller's flag — the window is dropped, the bands stop, every painting call
+    /// answers [`Error::Cancelled`].
+    fn overflow(&mut self) {
+        self.pipe.overflow();
+        self.cancelled = true;
+        self.window = Window::default();
+        self.bytes = 0;
     }
 
     /// A command of a page record into the window, by this sink's own band layout (brief S1-178
@@ -622,10 +1093,194 @@ impl Sink {
             }
             _ => self.window.parts.push((Arc::clone(chunk), at, 1)),
         }
+        self.window.tail = None;
+        self.window.routed = None;
         self.bytes += bytes + std::mem::size_of::<Cmd>() + routed;
         if self.bytes >= WINDOW_BYTES {
             self.hand_over();
         }
+    }
+
+    /// Part `at.1` of a page record's run `at.0` into the window, by this sink's own band layout
+    /// (brief S1-181 P3, D4): counted as its command was before runs, with `bytes` of data and
+    /// the routing of its row. A window may begin and end inside the run.
+    fn push_part(&mut self, chunk: &Arc<Vec<Cmd>>, at: (usize, usize), row: i64, bytes: usize) {
+        if self.cancelled {
+            return;
+        }
+        let same = matches!(self.window.parts.last(),
+            Some((last, from, count)) if Arc::ptr_eq(last, chunk) && *from + *count == at.0 + 1);
+        if !same {
+            match self.window.parts.last_mut() {
+                Some((last, from, count)) if Arc::ptr_eq(last, chunk) && *from + *count == at.0 => {
+                    *count += 1;
+                }
+                _ => {
+                    if self.window.parts.is_empty() {
+                        self.window.head = at.1;
+                    }
+                    self.window.parts.push((Arc::clone(chunk), at.0, 1));
+                }
+            }
+            self.window.routed = None;
+        }
+        self.window.tail = Some(at.1 + 1);
+        let index = u32::try_from(self.window.len().saturating_sub(1)).unwrap_or(u32::MAX);
+        let touched = self.pipe.route_rows((row, row + 1));
+        let routed = self.weight(&touched);
+        if !touched.is_empty() {
+            let bands = self.pipe.rows.len();
+            if self.window.own.len() < bands {
+                self.window.own.resize_with(bands, Vec::new);
+            }
+            let from = match &mut self.window.routed {
+                Some((i, hull)) if *i == index => {
+                    let from = touched.start.max(hull.end);
+                    hull.end = hull.end.max(touched.end);
+                    from
+                }
+                _ => {
+                    self.window.routed = Some((index, touched.clone()));
+                    touched.start
+                }
+            };
+            for slot in from..touched.end {
+                if let Some(own) = self.window.own.get_mut(slot) {
+                    own.push(index);
+                }
+            }
+        }
+        self.bytes += bytes + std::mem::size_of::<Cmd>() + routed;
+        if self.bytes >= WINDOW_BYTES {
+            self.hand_over();
+        }
+    }
+
+    /// The routing index bytes of a one-row command touching the bands `touched`.
+    fn weight(&self, touched: &std::ops::Range<usize>) -> usize {
+        if touched.len() >= self.pipe.rows.len() {
+            INDEX_BYTES
+        } else {
+            touched.len() * INDEX_BYTES
+        }
+    }
+
+    /// An image span ([`Target::span`]) as the next part of the open span run (brief S1-181 P3,
+    /// D2), or of a new one.
+    fn span(
+        &mut self,
+        y: i32,
+        x: (usize, usize),
+        values: &[u16],
+        mask: &[bool],
+        source: Option<Smooth>,
+    ) {
+        if self.cancelled {
+            return;
+        }
+        let (Ok(x0), Ok(x1)) = (u32::try_from(x.0), u32::try_from(x.1)) else {
+            let ink = self.ink(values, mask);
+            self.push(Cmd::Span { y, x, ink, source }, 0);
+            return;
+        };
+        let fits = |open: &mut Option<Box<Cmd>>| match open.as_deref_mut() {
+            Some(Cmd::Spans(run)) => {
+                run.source == source && *run.mask == *mask && run.strip.feed(y, (x0, x1), values)
+            }
+            _ => false,
+        };
+        if !fits(&mut self.open) && !(self.split() && fits(&mut self.open)) {
+            self.close();
+            self.open = Some(Box::new(Cmd::Spans(Box::new(SpanRun {
+                strip: Strip::new(y, (x0, x1), values),
+                mask: mask.into(),
+                source,
+            }))));
+        }
+        self.part(i64::from(y), 0);
+    }
+
+    /// The open run (brief S1-181 P3, D2).
+    pub(crate) fn open_mut(&mut self) -> Option<&mut Cmd> {
+        self.open.as_deref_mut()
+    }
+
+    /// A new open run, after the one open is closed.
+    pub(crate) fn open(&mut self, cmd: Cmd) {
+        if self.cancelled {
+            return;
+        }
+        self.close();
+        self.open = Some(Box::new(cmd));
+    }
+
+    /// A part just added to the open run, counted as its command was before runs (brief S1-181
+    /// P3, D4): `bytes` of data, `size_of::<Cmd>()` and the routing of its row `y`. The window
+    /// is handed over at the part where the count reaches [`WINDOW_BYTES`].
+    pub(crate) fn part(&mut self, y: i64, bytes: usize) {
+        if self.cancelled {
+            return;
+        }
+        let touched = self.pipe.route_rows((y, y + 1));
+        let routed = self.weight(&touched);
+        self.captured(|capture, id| capture.part(id));
+        self.bytes += bytes + std::mem::size_of::<Cmd>() + routed;
+        if self.bytes >= WINDOW_BYTES {
+            self.close();
+            self.hand_over();
+        }
+    }
+
+    /// The open run's whole rows into the window, its provisional parts left open as a run of
+    /// their own: `true` if there were any.
+    pub(crate) fn split(&mut self) -> bool {
+        let Some(rest) = self.open.as_deref_mut().and_then(Cmd::split) else {
+            return false;
+        };
+        if let Some(whole) = self.open.replace(Box::new(rest)) {
+            self.place(*whole);
+        }
+        true
+    }
+
+    /// The open run into the window, its provisional parts as a run of their own after it.
+    pub(crate) fn close(&mut self) {
+        self.split();
+        if let Some(cmd) = self.open.take() {
+            self.place(*cmd);
+        }
+    }
+
+    /// A command of a pass-local record touches no band of this sink's pass (brief S1-181 P4,
+    /// D5): a row command or a run whose rows miss the pass rows; the structure of the
+    /// compositor stack touches every band.
+    fn misses(&self, cmd: &Cmd) -> bool {
+        !self.pipe.rows.is_empty() && self.pipe.route(cmd).is_empty()
+    }
+
+    /// The row `row` of a run part lies outside this sink's pass (D5).
+    fn misses_row(&self, row: i64) -> bool {
+        !self.pipe.rows.is_empty() && self.pipe.route_rows((row, row + 1)).is_empty()
+    }
+
+    /// Heap a run shares with others (a mark run's object), charged to the capture once.
+    pub(crate) fn charge(&mut self, bytes: usize) {
+        self.captured(|capture, _| capture.heap(bytes));
+    }
+
+    /// A closed run into the window and its layout; the capture charges its heap.
+    fn place(&mut self, mut cmd: Cmd) {
+        cmd.shrink();
+        if self.window.cmds.capacity() == 0 {
+            self.window
+                .cmds
+                .reserve_exact(WINDOW_BYTES / std::mem::size_of::<Cmd>() + 1);
+        }
+        let index = u32::try_from(self.window.cmds.len()).unwrap_or(u32::MAX);
+        self.route(&cmd, index);
+        let heap = cmd.heap();
+        self.window.cmds.push(cmd);
+        self.captured(|capture, _| capture.run(heap));
     }
 
     /// The command `index` of the window into its layout by bands: the routing index bytes.
@@ -654,6 +1309,7 @@ impl Sink {
         if self.cancelled {
             return;
         }
+        self.close();
         if self.window.cmds.capacity() == 0 {
             // A window is no larger than `WINDOW_BYTES` — it has no more commands than that:
             // without reallocations while recording.
@@ -665,6 +1321,9 @@ impl Sink {
         let routed = self.route(&cmd, index);
         self.window.cmds.push(cmd);
         self.captured(|capture, id| capture.step(Step::Push(id, bytes), bytes));
+        if self.cancelled {
+            return;
+        }
         self.bytes += bytes + std::mem::size_of::<Cmd>() + routed;
         if self.bytes >= WINDOW_BYTES {
             self.hand_over();
@@ -673,6 +1332,7 @@ impl Sink {
 
     /// The window — to the bands, forced (a page record repeats it, brief S1-178 P2, D9).
     pub(crate) fn flush(&mut self) {
+        self.close();
         self.captured(|capture, id| capture.step(Step::Flush(id), 0));
         self.hand_over();
     }
@@ -680,6 +1340,7 @@ impl Sink {
     /// The window — to the bands. Once the cancel flag is set, the window is dropped, the bands
     /// stop, and nothing more is recorded (brief S1-174, D4 item 2).
     fn hand_over(&mut self) {
+        self.close();
         if self.window.len() == 0 {
             return;
         }
@@ -691,6 +1352,7 @@ impl Sink {
         }
         let mut window = std::mem::take(&mut self.window);
         self.bytes = 0;
+        let mut over = false;
         if let Some((capture, id)) = &self.capture {
             let mut capture = capture.lock().unwrap_or_else(|e| e.into_inner());
             if !capture.dropped && !window.cmds.is_empty() {
@@ -701,7 +1363,14 @@ impl Sink {
                 let count = chunk.len();
                 window.parts = vec![(chunk, 0, count)];
             }
+            over = capture.over;
         }
+        if over {
+            self.overflow();
+            return;
+        }
+        #[cfg(test)]
+        self.handed.push((window.len(), window.parts()));
         window.touched = (window.own.iter().enumerate())
             .filter(|(_, own)| !own.is_empty())
             .map(|(slot, _)| slot)
@@ -755,13 +1424,16 @@ impl Sink {
     }
 }
 
+/// A run's part applied by a band: the band, the part and its result; `false` stops the run.
+type Applied<'f> = dyn FnMut(&mut Job, usize, Result<(), Error>) -> bool + 'f;
+
 /// A phase B band: buffers, the band compositor stack, the first error.
 pub(crate) struct Job {
     pub(crate) band: Band,
     pub(crate) replay: Option<Replay>,
-    /// The first error of a band: the command number and the error; after that the band does not
-    /// write.
-    error: Option<(u64, Error)>,
+    /// The first error of a band: the command number, its part in a run (brief S1-181 P3, D3)
+    /// and the error; after that the band does not write.
+    error: Option<((u64, u64), Error)>,
     /// The `pixels` work of the band compositor, already added to the shared counter.
     pixels: u64,
 }
@@ -787,6 +1459,7 @@ impl Job {
         let own = window.own.get(slot).map_or(&[][..], Vec::as_slice);
         let (mut own, mut all) = (own.iter().peekable(), window.all.iter().peekable());
         let mut applied = 0u64;
+        let len = window.len();
         loop {
             let next = match (own.peek(), all.peek()) {
                 (Some(a), Some(b)) if a < b => own.next(),
@@ -803,35 +1476,102 @@ impl Job {
                 continue;
             };
             let index = window.base + u64::from(k);
+            if cmd.parts() > 1 || window.range(k as usize, len) != (0..usize::MAX) {
+                // A run (brief S1-181 P3, D3): each part of the window's range on the band's rows
+                // as its own command, with that command's checks.
+                let mut go = true;
+                self.parts(
+                    cmd,
+                    window.range(k as usize, len),
+                    &mut |job, part, result| {
+                        applied += 1;
+                        job.after(pipe, (index, part as u64), result);
+                        go = !job.halted(pipe);
+                        go
+                    },
+                );
+                if !go {
+                    break;
+                }
+                continue;
+            }
             applied += 1;
             let result = self.apply(cmd);
-            if let Some(replay) = &self.replay {
-                let pixels = replay.pixels();
-                let delta = pixels.saturating_sub(self.pixels);
-                self.pixels = pixels;
-                if delta > 0 && add(&pipe.pixels, delta) > pipe.pixels_limit {
-                    pipe.stop.store(true, Ordering::Relaxed);
-                    pipe.over.store(true, Ordering::Relaxed);
-                }
-                // Memory (R3, R4): the stacks of all bands live the whole pass — the sum of the
-                // band peaks is the count, each growth charged to the shared budget before its
-                // allocation (S1-94: on several threads the bands in flight no longer allocate past
-                // it before the check). A refusal does not depend on the schedule (a band peak is a
-                // function of its commands, the sum is over the limit or not), and the live memory
-                // of the bands does not exceed the limit.
-                if pipe.memory.used() > pipe.memory.limit() {
-                    pipe.stop.store(true, Ordering::Relaxed);
-                    pipe.over_memory.store(true, Ordering::Relaxed);
-                }
-            }
-            if let Err(error) = result {
-                self.error = Some((index, error));
-            }
+            self.after(pipe, (index, 0), result);
         }
         pipe.applied.fetch_add(applied, Ordering::Relaxed);
     }
 
+    /// The band stops: an error of its own, the stop of all bands or the cancel flag.
+    fn halted(&self, pipe: &Pipeline) -> bool {
+        self.error.is_some() || pipe.stop.load(Ordering::Relaxed) || pipe.cancelled()
+    }
+
+    /// After a command or a part: the compositor's work and memory against the pass limits, the
+    /// band's first error.
+    fn after(&mut self, pipe: &Pipeline, index: (u64, u64), result: Result<(), Error>) {
+        if let Some(replay) = &self.replay {
+            let pixels = replay.pixels();
+            let delta = pixels.saturating_sub(self.pixels);
+            self.pixels = pixels;
+            if delta > 0 && add(&pipe.pixels, delta) > pipe.pixels_limit {
+                pipe.stop.store(true, Ordering::Relaxed);
+                pipe.over.store(true, Ordering::Relaxed);
+            }
+            // Memory (R3, R4): the stacks of all bands live the whole pass — the sum of the
+            // band peaks is the count, each growth charged to the shared budget before its
+            // allocation (S1-94: on several threads the bands in flight no longer allocate past
+            // it before the check). A refusal does not depend on the schedule (a band peak is a
+            // function of its commands, the sum is over the limit or not), and the live memory
+            // of the bands does not exceed the limit.
+            if pipe.memory.used() > pipe.memory.limit() {
+                pipe.stop.store(true, Ordering::Relaxed);
+                pipe.over_memory.store(true, Ordering::Relaxed);
+            }
+        }
+        if let Err(error) = result {
+            self.error = Some((index, error));
+        }
+    }
+
+    /// The parts `range` of a run on the band's rows, each through `each(job, part, result)`, while
+    /// it answers `true` (brief S1-181 P3, D3).
+    fn parts(&mut self, cmd: &Cmd, range: std::ops::Range<usize>, each: &mut Applied<'_>) {
+        let rows = self.band.rows();
+        let rows = (rows.start as i64, rows.end as i64);
+        match cmd {
+            Cmd::Spans(run) => run.strip.each(range, rows, |part, y, x, values| {
+                let result =
+                    (self.band).span(y, x.0 as usize, x.1 as usize, values, &run.mask, run.source);
+                each(self, part, result)
+            }),
+            Cmd::Blend(blend) if blend.parts().is_some() => {
+                blend.each_part(range, rows, &mut |part, y, x, src| {
+                    let result = match self.replay.as_mut() {
+                        Some(replay) => replay.mark_part(y, x, src),
+                        None => Ok(()),
+                    };
+                    each(self, part, result)
+                })
+            }
+            _ => {
+                if range.contains(&0) {
+                    let result = self.apply(cmd);
+                    each(self, 0, result);
+                }
+            }
+        }
+    }
+
     fn apply(&mut self, cmd: &Cmd) -> Result<(), Error> {
+        if matches!(cmd, Cmd::Spans(_)) || matches!(cmd, Cmd::Blend(b) if b.parts().is_some()) {
+            let mut first = Ok(());
+            self.parts(cmd, 0..usize::MAX, &mut |_, _, result| {
+                first = result;
+                first.is_ok()
+            });
+            return first;
+        }
         let band = &mut self.band;
         match cmd {
             Cmd::Put { runs, ink } => band.put(runs, &ink.values, &ink.mask),
@@ -857,8 +1597,16 @@ impl Job {
                 let (c0, c1) = c.split_at(c.len() / 2);
                 band.linear(*y, *x, *l, c0, c1, drawn, *smooth)
             }
+            Cmd::Pixels {
+                y,
+                x,
+                values,
+                drawn,
+                smooth,
+            } => band.pixels(*y, *x, values, drawn, *smooth),
             Cmd::Periodic(periodic) => band.periodic(periodic),
             Cmd::SourceRow(row) => crate::image::paint_rows(band, row),
+            Cmd::Spans(_) => Ok(()),
             Cmd::Blend(cmd) => match self.replay.as_mut() {
                 Some(replay) => replay.apply(cmd, band),
                 None => Ok(()),
@@ -896,6 +1644,8 @@ pub(crate) struct Pipeline {
     /// The bands no longer write: the sum of `pixels` or of the memory peaks is above the limit, a
     /// panic.
     stop: AtomicBool,
+    /// A stopping capture passed its limit (brief S1-181 P2, D2): polled as the cancel flag.
+    overflowed: AtomicBool,
     over: AtomicBool,
     over_memory: AtomicBool,
     panicked: AtomicBool,
@@ -997,6 +1747,7 @@ impl Pipeline {
             pixels_limit,
             memory,
             stop: AtomicBool::new(false),
+            overflowed: AtomicBool::new(false),
             over: AtomicBool::new(false),
             over_memory: AtomicBool::new(false),
             panicked: AtomicBool::new(false),
@@ -1014,11 +1765,18 @@ impl Pipeline {
     /// A poll of the cancel flag: once it is set, the bands stop (`stop`), so no thread waits for
     /// them.
     fn cancelled(&self) -> bool {
-        let cancelled = self.cancel.is_cancelled();
+        let cancelled = self.cancel.is_cancelled() || self.overflowed.load(Ordering::Relaxed);
         if cancelled {
             self.stop.store(true, Ordering::Relaxed);
         }
         cancelled
+    }
+
+    /// A stopping capture passed its limit (brief S1-181 P2, D2): from now on the pipeline polls
+    /// as cancelled, so the bands stop and no thread waits for them.
+    pub(crate) fn overflow(&self) {
+        self.overflowed.store(true, Ordering::Relaxed);
+        self.stop.store(true, Ordering::Relaxed);
     }
 
     /// A cheap page (coordinator decision, part 3, cheap pages): `job` — a band for all rows of the
@@ -1075,11 +1833,23 @@ impl Pipeline {
             Cmd::Span { y, .. }
             | Cmd::Cover { y, .. }
             | Cmd::Solid { y, .. }
+            | Cmd::Pixels { y, .. }
             | Cmd::Linear { y, .. } => (i64::from(*y), i64::from(*y) + 1),
             Cmd::Blend(BlendCmd::Mark { y, .. }) => (i64::from(*y), i64::from(*y) + 1),
             Cmd::SourceRow(row) => (i64::from(row.y.0), i64::from(row.y.1)),
-            _ => return 0..self.rows.len(),
+            Cmd::Spans(run) => run.strip.rows(),
+            Cmd::Blend(cmd) => match cmd.rows() {
+                Some(rows) => rows,
+                None => return 0..self.rows.len(),
+            },
+            #[cfg(test)]
+            Cmd::Panic => return 0..self.rows.len(),
         };
+        self.route_rows(rows)
+    }
+
+    /// The bands of the rows [`rows.0`, `rows.1`).
+    fn route_rows(&self, rows: (i64, i64)) -> std::ops::Range<usize> {
         if let (Some((start, height)), Some(&(_, end))) = (self.step, self.rows.last()) {
             let (a, b) = (rows.0.max(start), rows.1.min(end));
             if a >= b {
@@ -1296,7 +2066,7 @@ impl Pipeline {
             };
             return (jobs, Some(error));
         }
-        let mut first: Option<(u64, Error)> = None;
+        let mut first: Option<((u64, u64), Error)> = None;
         for job in &jobs {
             if let Some((index, error)) = &job.error
                 && first.as_ref().is_none_or(|(i, _)| index < i)
@@ -1406,6 +2176,7 @@ mod tests {
                     1 << 20,
                     [Name::new(b"Cyan")],
                     false,
+                    ifpdf_color::quant::eight,
                 );
                 Job::new(band, None)
             })
@@ -1455,6 +2226,7 @@ mod tests {
             1 << 30,
             [Name::new(b"Cyan")],
             false,
+            ifpdf_color::quant::eight,
         )
     }
 
@@ -1611,6 +2383,82 @@ mod tests {
         let count = jobs.len();
         let bands = jobs.into_iter().map(|job| job.into_parts().0).collect();
         (count, pipe.applied(), joined(bands))
+    }
+
+    /// T3 of brief S1-181 P3: span runs keep the hand-over cadence of their spans. Rows of 500
+    /// contiguous spans of distinct values, every second row repeating the one above: the windows
+    /// hold fewer commands than spans, as many as the spans' weight before runs gives; a capture
+    /// served into a layout of half the rows hands over at the same parts as a fresh push into it.
+    #[test]
+    fn span_runs_keep_cadence() {
+        const ROWS: u32 = 600;
+        const SPANS: u32 = 500;
+        let layout = |end: u32| {
+            let jobs = (0..end)
+                .step_by(16)
+                .map(|y| {
+                    let band = Band::new(
+                        4096,
+                        ROWS,
+                        y..(y + 16).min(end),
+                        Bits::Eight,
+                        1 << 30,
+                        [Name::new(b"Cyan")],
+                        false,
+                        ifpdf_color::quant::eight,
+                    );
+                    Job::new(band, None)
+                })
+                .collect();
+            Arc::new(Pipeline::new(jobs, 2, (u64::MAX, 0), u64::MAX))
+        };
+        let drive = |pipe: Arc<Pipeline>, f: &mut dyn FnMut(Sink) -> Sink| {
+            let pipe = &pipe;
+            std::thread::scope(|scope| {
+                let close = Close(pipe);
+                scope.spawn(|| pipe.work());
+                let mut sink = f(Sink::new(Arc::clone(pipe), 1, Bits::Eight));
+                sink.flush();
+                drop(close);
+                pipe.work();
+                assert!(pipe.finish().1.is_none());
+                std::mem::take(&mut sink.handed)
+            })
+        };
+        let spans = |sink: Sink| {
+            let mut target = Target::List(sink);
+            for y in 0..ROWS {
+                for j in 0..SPANS {
+                    let x = (j as usize * 8, j as usize * 8 + 8);
+                    let value = ((y / 2 * 7 + j * 13) % 65521) as u16;
+                    target.span(y as i32, x, &[value], &[true], None).unwrap();
+                }
+            }
+            let Target::List(sink) = target else {
+                unreachable!()
+            };
+            sink
+        };
+        let n = (ROWS * SPANS) as usize;
+        let capture = Arc::new(Mutex::new(Capture::new(u64::MAX)));
+        let fresh = drive(layout(ROWS), &mut |mut sink| {
+            sink.capture(&capture, 0);
+            spans(sink)
+        });
+        let weight = std::mem::size_of::<Cmd>() + INDEX_BYTES;
+        let windows = (n * weight).div_ceil(WINDOW_BYTES);
+        assert_eq!(fresh.iter().map(|w| w.1).sum::<usize>(), n);
+        assert!(fresh.iter().map(|w| w.0).sum::<usize>() < n, "{fresh:?}");
+        assert!(fresh.len().abs_diff(windows) <= 1, "{fresh:?}, {windows}");
+        let capture = std::mem::take(&mut *capture.lock().unwrap());
+        let half = drive(layout(ROWS / 2), &mut |sink| spans(sink));
+        let served = drive(layout(ROWS / 2), &mut |mut sink| {
+            capture.replay(&mut [Some(&mut sink), None], false);
+            sink
+        });
+        let parts = |windows: &[(usize, usize)]| windows.iter().map(|w| w.1).collect::<Vec<_>>();
+        assert!(half.len() > 1, "{half:?}");
+        assert_eq!(parts(&served), parts(&half));
     }
 
     /// Coordinator decision (part 3, speed of phase B): the work of phase B — commands and touched

@@ -1253,6 +1253,46 @@ fn review_capacity_one_space_many_names() {
     assert!(seconds < 2.0);
 }
 
+/// S1-198 (D1 work bound, D4): under the gs reading an NChannel `/CS0` whose 1,000 `/Colorants`
+/// entries each name a held Separation, set by 1,000 `cs`: every name a cached parse looked up is
+/// checked at each `cs` hit, each check an operator, so the run ends at the page operator limit
+/// (100,000) in under 2 s. Catches the checks not counted: entries × operators lookups, unbounded.
+#[test]
+fn colorant_names_checked_at_every_cs() {
+    let _serial = serial();
+    const F: &str = "<< /FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [1 0 0 0] /N 1 >>";
+    let entries: String = (0..1000)
+        .map(|index| format!("/S{index} /C{index} "))
+        .collect();
+    let held: String = (0..1000)
+        .map(|index| format!("/C{index} [/Separation /S{index} /DeviceCMYK {F}] "))
+        .collect();
+    let resources = format!(
+        "<< /ColorSpace << /CS0 [/DeviceN [/Spot] /DeviceCMYK {F} << /Subtype /NChannel \
+         /Colorants << {entries}>> >>] {held}>> >>"
+    );
+    let bytes = Page::new(&repeat("/CS0 cs ", 1000), resources.as_bytes()).bytes();
+    let doc = Document::open_gs_reading(
+        Bytes::from(bytes),
+        &Limits::default(),
+        ifpdf_model::Repair::off(),
+    )
+    .expect("the file opens");
+    let options = Options {
+        limits: ifpdf_content::Limits {
+            operators: 100_000,
+            ..ifpdf_content::Limits::default()
+        },
+        ..Options::default()
+    };
+    let mut interpreter = Interpreter::new(&doc, options).expect("interpreter").value;
+    interpreter.set_gs_reading(true);
+    let page = doc.page(1).expect("page 1").expect("page");
+    let (result, seconds) = timed("colorant_names", || interpreter.run(&page, &mut NoSink));
+    limit_kind(&result, "page operator limit exceeded");
+    assert!(seconds < 2.0, "{seconds} s");
+}
+
 /// Item 4: NChannel of 20,000 names and 20,000 `/Process /Components` names, `cs` × 20: the
 /// `/Components` places are at parse time (before the fix: O(names × /Process) at every `cs`). Of
 /// the names of the array in `/Process` only the last one: the search without an early exit.

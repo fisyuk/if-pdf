@@ -13,7 +13,7 @@ use super::{
 };
 use crate::Error;
 use crate::Target;
-use crate::function::{Broken, Fault, Function};
+use crate::function::{Broken, Fault, Function, Quirks};
 use crate::quant::{self, Intent};
 
 /// The §6.9 ICC check: the midpoint in 16 bits, its ends, the kind (0 — a segment, 1 — a triangle
@@ -172,14 +172,25 @@ impl Converter<'_> {
     }
 
     /// Evaluation of a shading function with the `function_ops` count (the limit is an error) and
-    /// warnings about quirks; an evaluation error is `Ok(Err)`.
+    /// warnings about quirks; an evaluation error is `Ok(Err)`. The quirks of the call are returned
+    /// for [`Converter::shading_replay`].
     pub fn shading_eval(
         &mut self,
         function: &Function,
         input: &[f32],
         output: &mut [f32],
-    ) -> Result<Result<(), Fault>, Error> {
+    ) -> Result<Result<Quirks, Fault>, Error> {
         self.eval_function(function, input, output)
+    }
+
+    /// A call of a shading function whose value the caller kept from an earlier
+    /// [`Converter::shading_eval`] of the same arguments (brief S1-193, D5): the same
+    /// `function_ops` charge and limit, then the warnings of the `quirks` that call returned,
+    /// without evaluating.
+    pub fn shading_replay(&mut self, function: &Function, quirks: Quirks) -> Result<(), Error> {
+        self.charge_function(function)?;
+        self.quirks(quirks);
+        Ok(())
     }
 
     /// The shading space for the §6.9 checks; under a group with its own space, by the group

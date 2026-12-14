@@ -1023,24 +1023,38 @@ pub fn review() -> Vec<Case> {
         content,
     ));
     // Type 1: a non-invertible `/Matrix` (equal rows) and a reversed `/Domain` give empty.
-    let functional = |extra: &str| {
-        let mut pdf = Pdf::new("0 0 200 200", &format!("{under}/Sh0 sh"));
+    let page_of = |extra: &str, program: &str, sh: bool| {
+        let content = if sh {
+            format!("{under}/Sh0 sh")
+        } else {
+            under.to_string()
+        };
+        let mut pdf = Pdf::new("0 0 200 200", &content);
         pdf.resources = "/Shading << /Sh0 5 0 R >>".into();
         pdf.objects.push(
             format!("<< /ShadingType 1 /ColorSpace /DeviceCMYK /Function 6 0 R {extra} >>")
                 .into_bytes(),
         );
-        pdf.objects.push(stream(
-            "/FunctionType 4 /Domain [0 1 0 1] /Range [0 1 0 1 0 1 0 1]",
-            b"{ 0 0 }",
-        ));
+        pdf.objects.push(ps2(program));
         pdf.bytes()
     };
-    out.push(case(
-        "t1-plain",
-        functional("/Matrix [180 0 0 180 10 10]"),
-        None,
-    ));
+    let functional = |extra: &str| page_of(extra, "{ 0 0 }", true);
+    // `x y 0 0`: the 'smooth colour' class (brief S1-197, D8), the twin with the constant function
+    // of the type 1 twins, the blank without `sh`.
+    let plain = "/Matrix [180 0 0 180 10 10]";
+    out.push(Case {
+        name: "рв-t1-plain".into(),
+        pdf: functional(plain),
+        dpis: vec![72],
+        expect: Expect::Smooth {
+            twin: page_of(plain, CONST2, true),
+            blank: page_of(plain, "{ 0 0 }", false),
+        },
+        warning: None,
+        built: None,
+        sixteen: None,
+        draft: false,
+    });
     out.push(case(
         "t1-matrix-row",
         functional("/Matrix [180 0 180 0 10 10]"),

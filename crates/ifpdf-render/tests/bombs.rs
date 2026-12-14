@@ -563,7 +563,8 @@ fn profile_flate_bomb() {
 
 /// A type 4 of 10⁶ operators, 10⁵ drawings with different tints (Separation `/Non` — through the
 /// alternate): `Limit function_ops` before the evaluation — at the first drawing whose estimate
-/// does not fit the remainder.
+/// does not fit the remainder. The limit is set to 2³² explicitly (brief S1-197, D7): under the
+/// default of 2³⁶ the trip takes 16 times longer.
 #[test]
 #[ignore]
 fn calculator_million_operators() {
@@ -581,7 +582,9 @@ fn calculator_million_operators() {
         "[/Separation /Non /DeviceCMYK 5 0 R]",
         vec![function],
     );
-    let r = run(&bytes, &means(72));
+    let mut options = means(72);
+    options.color.function_ops = 1 << 32;
+    let r = run(&bytes, &options);
     let (what, need, limit) = limit(&r);
     assert_eq!(what, "function_ops");
     // The function estimate — the operator count: 2 · 499,998 + 3.
@@ -1392,6 +1395,25 @@ fn limits_grow_with_dpi() {
     assert_eq!(u128::from(odd.work), u128::from(base.work) * 2540 / 600);
     assert_eq!(Options::new(2540).limits, odd);
     assert_eq!(Options::new(300).limits, base);
+    // Brief S1-197, D7: the colour `function_ops` grows as `pixels`, the other colour limits stay.
+    let color = ifpdf_render::ColorLimits::default();
+    for dpi in [1, 72, 300, 600] {
+        assert_eq!(ifpdf_render::ColorLimits::for_dpi(dpi), color, "{dpi}");
+    }
+    let hi = ifpdf_render::ColorLimits::for_dpi(1200);
+    assert_eq!(hi.function_ops, 4 * color.function_ops);
+    assert_eq!(
+        ifpdf_render::ColorLimits {
+            function_ops: color.function_ops,
+            ..hi
+        },
+        color,
+        "the other colour limits — the old ones"
+    );
+    assert_eq!(
+        Options::new(2540).color,
+        ifpdf_render::ColorLimits::for_dpi(2540)
+    );
 }
 
 // ---------- brief S1-36: A7 and A9 with bands and passes ----------

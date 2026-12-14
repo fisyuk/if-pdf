@@ -261,6 +261,66 @@ fn onebit_bytes(
     }
 }
 
+/// The pass budget of the streaming render on RGB and gray devices without a banding switch
+/// (brief S1-181 P4, D6, D8 (ii)): no budget plan, so only the passes the memory limit needs are
+/// served from the first pass's record. A budget of 256 MiB or 1 GiB was slower than one pass on
+/// M1's pages; the served memory plan was faster than today's.
+pub const PASS_BYTES: u64 = u64::MAX;
+
+/// The smallest pass budget a banding switch sets (brief S1-181 P4, D6): 256 MiB.
+const PASS_FLOOR: u64 = 256 << 20;
+
+/// The pass budget of a page (brief S1-181 P4, D6): 0 on the device path of the screened 1-bit
+/// devices, whose default screen does not stream; 0 for an output bitmap at most
+/// `-dMaxBitmap`; else `-dBandBufferSpace`, or without it `-dBufferSpace`, at least
+/// [`PASS_FLOOR`]; else [`PASS_BYTES`]. `-dBandHeight` has no action.
+fn pass_bytes(plan: &Plan, device_path: bool, bitmap: u64) -> u64 {
+    if device_path && screened(plan.device.name) == Some(true) {
+        return 0;
+    }
+    let bytes = |name| {
+        last(&plan.switches, name)
+            .and_then(|s| s.value.int())
+            .map(|n| u64::try_from(n).unwrap_or(0))
+    };
+    if bytes("MaxBitmap").is_some_and(|max| bitmap <= max) {
+        return 0;
+    }
+    match bytes("BandBufferSpace").or_else(|| bytes("BufferSpace")) {
+        Some(n) => n.max(PASS_FLOOR),
+        None => PASS_BYTES,
+    }
+}
+
+/// The output bitmap of a page in bytes (brief S1-181 P4, D6): width × height × output samples ×
+/// sample bytes at the output resolution (the page at `-r` over the downscale factor), a 1-bit
+/// device's sample counted in bits. A page without a geometry counts as the largest bitmap: its
+/// render refuses it.
+fn output_bitmap(
+    page: &ifpdf_model::Page<'_>,
+    render: &ifpdf_render::Options,
+    samples: Samples,
+    (factor, onebit): (u32, bool),
+) -> u64 {
+    let Ok(size) = ifpdf_render::geometry(page, render) else {
+        return u64::MAX;
+    };
+    let (width, height) = (
+        u64::from(size.value.width / factor.max(1)),
+        u64::from(size.value.height / factor.max(1)),
+    );
+    let bits: u64 = match (onebit, samples) {
+        (true, _) => 1,
+        (false, Samples::Gray) => 8,
+        (false, Samples::Rgb) => 24,
+        (false, Samples::Rgba) => 32,
+    };
+    width
+        .saturating_mul(height)
+        .saturating_mul(bits)
+        .div_ceil(8)
+}
+
 /// Output in the device colour space: an RGB or grey device without `-d<PREFIX>Proof`.
 fn on_device(plan: &Plan) -> bool {
     matches!(plan.kind, Kind::RgbDevice | Kind::GrayDevice)
@@ -569,6 +629,14 @@ fn pages(
                 let label = format!("{}: page {number}", o.label);
                 boxes::side(&page, &options.render, name, &label)?;
             }
+            // The pass budget by the banding switches and the output bitmap (brief S1-181 P4, D6).
+            let bitmap = output_bitmap(
+                &page,
+                &options.render,
+                samples,
+                (factor, halftone.is_some()),
+            );
+            options.render.pass_bytes = pass_bytes(plan, device_path, bitmap);
             // The render itself puts the page warnings into `Preview::warnings` — a loop of our own
             // over them would repeat them (diff review P5a, item 1); the document's do not, they
             // are above.
@@ -676,4 +744,116 @@ fn pages(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{parse, plan};
+    use super::*;
+
+    fn plan_of(args: &[&str]) -> Plan {
+        let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
+        let mut read = |_: &str| -> Result<String, String> { Err("no @-files".into()) };
+        let items = parse::parse(&args, &mut read).expect("the switches parse");
+        plan::plan(&items, None).expect("the plan builds")
+    }
+
+    /// T6 (brief S1-181 P4): the banding switches set the pass budget of a page by D6. Rollback
+    /// RB11 (`-dBandBufferSpace` read as `BandSpace`) turns the pair rows red.
+    #[test]
+    fn banding_switches_set_the_budget() {
+        let budget = |device: &str, extra: &[&str], device_path: bool, bitmap: u64| {
+            let device = format!("-sDEVICE={device}");
+            let mut args = vec![device.as_str(), "-o", "out_%d.png"];
+            args.extend_from_slice(extra);
+            pass_bytes(&plan_of(&args), device_path, bitmap)
+        };
+        let png = |extra: &[&str]| budget("png16m", extra, false, 1000);
+        let (big, small) = ("-dBufferSpace=1073741824", "-dBandBufferSpace=268435456");
+        assert_eq!(png(&[]), PASS_BYTES, "no switch");
+        assert_eq!(png(&[big]), 1 << 30, "-dBufferSpace at or above the floor");
+        assert_eq!(
+            png(&["-dBufferSpace=4000000"]),
+            PASS_FLOOR,
+            "below the floor"
+        );
+        assert_eq!(png(&["-dBufferSpace=0"]), PASS_FLOOR, "0: the floor");
+        assert_eq!(png(&[big, small]), 256 << 20, "-dBandBufferSpace wins");
+        let (small_any, big_band) = ("-dBufferSpace=268435456", "-dBandBufferSpace=1073741824");
+        assert_eq!(
+            png(&[small_any, big_band]),
+            1 << 30,
+            "in both orders of size"
+        );
+        // `-dMaxBitmap=X`: one pass for an output bitmap of X bytes, the budget for X + 1.
+        let max = |bitmap| budget("png16m", &["-dMaxBitmap=1000", big], false, bitmap);
+        assert_eq!(max(1000), 0, "the output bitmap at -dMaxBitmap");
+        assert_eq!(max(1001), 1 << 30, "the output bitmap above -dMaxBitmap");
+        assert_eq!(
+            png(&["-dBandHeight=100"]),
+            PASS_BYTES,
+            "-dBandHeight: no change"
+        );
+        assert_eq!(
+            budget("pbmraw", &[big], true, 1000),
+            0,
+            "the device path of pbmraw"
+        );
+        // The bitmap `-dMaxBitmap` is compared with (diff review P4, finding 2): the output image
+        // at `-r`, its samples, the downscale factor, a 1-bit sample in bits; k plays no part. At
+        // 72 ppi a pixel is a point of the media box.
+        let bitmap = |media: &str, samples, factor_onebit| {
+            let doc = one_page(media);
+            let page = doc.page(1).expect("page 1").expect("page");
+            output_bitmap(
+                &page,
+                &ifpdf_render::Options::new(72),
+                samples,
+                factor_onebit,
+            )
+        };
+        assert_eq!(
+            bitmap("0 0 595 842", Samples::Rgb, (1, false)),
+            595 * 842 * 3,
+            "A4 png16m"
+        );
+        assert_eq!(
+            bitmap("0 0 600 800", Samples::Gray, (4, false)),
+            (600 / 4) * (800 / 4),
+            "a downscale factor of 4"
+        );
+        assert_eq!(
+            bitmap("0 0 600 800", Samples::Gray, (1, true)),
+            600 * 800 / 8,
+            "a 1-bit sample"
+        );
+    }
+
+    /// A one-page file of the media box `media`, without content.
+    fn one_page(media: &str) -> ifpdf_model::Document {
+        let objects = [
+            "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+            format!("<< /Type /Page /Parent 2 0 R /MediaBox [{media}] >>"),
+        ];
+        let mut out = b"%PDF-1.7\n".to_vec();
+        let mut offsets = Vec::new();
+        for (i, o) in objects.iter().enumerate() {
+            offsets.push(out.len());
+            out.extend_from_slice(format!("{} 0 obj\n{o}\nendobj\n", i + 1).as_bytes());
+        }
+        let xref = out.len();
+        out.extend_from_slice(b"xref\n0 4\n0000000000 65535 f \n");
+        for o in offsets {
+            out.extend_from_slice(format!("{o:010} 00000 n \n").as_bytes());
+        }
+        out.extend_from_slice(
+            format!("trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n").as_bytes(),
+        );
+        ifpdf_model::Document::open(
+            ifpdf_model::Bytes::from(out),
+            &ifpdf_model::Limits::default(),
+        )
+        .expect("the file opens")
+    }
 }

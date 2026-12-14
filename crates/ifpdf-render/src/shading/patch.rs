@@ -988,13 +988,17 @@ impl Filler<'_, '_, '_> {
             return;
         }
         if self.colors.linear3(c[0], c[1], c[2]) {
-            let d: Vec<Vec<i64>> = c.iter().map(|col| self.colors.device(col)).collect();
+            let [c0, c1, c2] = c;
+            let d = [
+                self.colors.device(c0),
+                self.colors.device(c1),
+                self.colors.device(c2),
+            ];
             if self.stopped() {
                 return;
             }
-            if let [d0, d1, d2] = d.as_slice() {
-                fill::triangle(&mut self.canvas, p, [d0, d1, d2]);
-            }
+            let [d0, d1, d2] = &d;
+            fill::triangle(&mut self.canvas, p, [d0, d1, d2]);
             return;
         }
         if sd < PX {
@@ -1415,7 +1419,7 @@ mod tests {
         let col = Col {
             t: 0.0,
             s: 0.0,
-            c: Vec::new(),
+            c: Vec::new().into(),
         };
         let mut p = [[P::default(); 4]; 4];
         for (v, row) in p.iter_mut().enumerate() {

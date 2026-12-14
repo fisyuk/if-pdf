@@ -58,6 +58,8 @@ and every spot ink the page uses.
   `sep1(GOLD0).tif`.
 - A plate is a TIFF with one 8-bit channel. Full ink is stored as 0 and no ink as 255,
   so the plate looks like a film: ink is dark.
+- The ink amount of a plate is the 16-bit ink amount cut to its upper 8 bits, as in gs:
+  7 % ink is 17 (stored as 238), 50 % is 127 (stored as 128).
 - The composite is a CMYK TIFF with four 8-bit channels; each spot plate is added to it
   through the CMYK equivalent of the ink. It carries no ICC profile.
 - Compression is LZW; `-sCompression=none` writes the files uncompressed.
@@ -73,6 +75,9 @@ ifpdf -q -sDEVICE=tiffsep -r72 -o sep%d.tif input.pdf
 
 - One CMYK TIFF per page, four 8-bit channels, without plates. Spot colours are drawn
   through their alternate colour space.
+- An ink value is the nearest of the 256 levels to the 16-bit ink amount, as gs on this
+  device: 7 % gives 18 where a `tiffsep` plate's ink amount is 17; shadings on a page
+  without transparency keep the `tiffsep` values.
 - The files are uncompressed; `-sCompression=lzw` writes LZW.
 - The file carries the output profile as its ICC profile: the built-in print profile,
   the profile given with `-sOutputICCProfile`, or the output intent profile with
@@ -109,7 +114,8 @@ ifpdf -q -sDEVICE=tiffscaled32 -r144 -dDownScaleFactor=2 -o cmyk%d.tif input.pdf
 
 - One CMYK image per page in the Netpbm PAM format: a text header (`P7`, the width and
   height, `DEPTH 4`, `MAXVAL 255`, `TUPLTYPE CMYK`, `ENDHDR`), then four 8-bit samples
-  per pixel, row by row, where 255 is full ink. There is no compression.
+  per pixel, row by row, where 255 is full ink; the samples are those of `tiff32nc`.
+  There is no compression.
 - The header has no comment line, and the file records no resolution.
 - Spot colours are drawn through their alternate colour space.
 - Without a number in the output name, the images of all pages follow each other in one
@@ -144,7 +150,8 @@ ifpdf -q -sDEVICE=psdcmyk -r72 -o page%d.psd input.pdf
 ### `jpegcmyk`
 
 - One CMYK JPEG per page with four 8-bit components, none of them subsampled, without
-  plates. Spot colours are drawn through their alternate colour space.
+  plates; the samples it compresses are those of `tiff32nc`. Spot colours are drawn
+  through their alternate colour space.
 - Full ink is stored as 0 and no ink as 255. The file has an Adobe segment that marks
   the colours as not transformed, and no JFIF segment.
 - The quality is set as on `jpeg`; `-sCompression` has no effect.
@@ -180,8 +187,9 @@ ifpdf -q -sDEVICE=psdcmyk -r72 -o page%d.psd input.pdf
   eight characters wide with five decimals, followed by ` CMYK OK`.
 - `inkcov` gives the share of pixels where the ink is not zero, from 0 to 1. `ink_cov`
   gives the mean ink amount in percent, from 0 to 100.
-- The numbers are counted on the CMYK image of the page at the resolution of the run;
-  spot colours are drawn through their alternate colour space.
+- The numbers are counted on the CMYK image of the page at the resolution of the run,
+  whose samples are those of `tiff32nc`; spot colours are drawn through their alternate
+  colour space.
 - Without a number in the output name, the lines of all pages go into one file or to
   standard output; with a number, each page has its own file.
 

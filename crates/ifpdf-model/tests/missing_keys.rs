@@ -3469,3 +3469,407 @@ fn annotation_without_a_usable_subtype_stays_marked_in_the_gs_reading() {
         }
     }
 }
+
+/// S1-192 T1: a page whose catalog has `/OCProperties {properties}` over the OCG 6 `ocg` and the
+/// bodies `extra` (the objects of `s1192_gen.py`).
+fn oc_catalog(properties: &str, ocg: &str, extra: &[(u32, &str)]) -> Vec<u8> {
+    let mut list = vec![(6, ocg)];
+    list.extend_from_slice(extra);
+    doc(
+        &format!("/OCProperties {properties}"),
+        "",
+        "/Resources << >>",
+        &list,
+    )
+}
+
+/// The OCG 6 printed ON by an `/AS` entry with `/Event /Print` that reaches it.
+const OCG_PRINT_ON: &str = "<< /Type /OCG /Name (L) /Usage << /Print << /PrintState /ON >> >> >>";
+
+/// An `/AS` entry with `/Event /Print` and the `/OCGs` value `ocgs`.
+fn print_entry(ocgs: &str) -> String {
+    format!("<< /Event /Print /Category [/Print] /OCGs {ocgs} >>")
+}
+
+/// `/OCProperties` over the OCG 6, hidden by `/OFF`, with the `/AS` value `r#as` in `/D`.
+fn as_properties(r#as: &str) -> String {
+    format!("<< /OCGs [6 0 R] /D << /OFF [6 0 R] /AS {as} >> >>")
+}
+
+/// A row of T1: its name, `/OCProperties`, the OCG 6, the bodies, the visibility and the note
+/// under the gs reading, the refusal of the default reading.
+type OcRow = (
+    &'static str,
+    String,
+    String,
+    Vec<(u32, &'static str)>,
+    bool,
+    &'static str,
+    &'static str,
+);
+
+/// S1-192 T1 (L1–L9, D3): the malformed `/OCProperties` parts of `design.md` G1, one row per code
+/// path. Under the gs reading and its stop variant the OCG 6 is visible as gs draws the row's case
+/// of `s1192_kinds` (`s1191_p2_catalog` for `oc_int`, `oc_loop`, `off_item_int`), with one
+/// `pdf.gs_repair` note; the default reading keeps its refusal, the text of the code before
+/// S1-192. A row is visible or hidden through the other items only if they still apply (L4, L6,
+/// L7, L8).
+#[test]
+fn catalog_parts_read_as_gs() {
+    let good = print_entry("[6 0 R]");
+    let as_good = as_properties(&format!("[{good}]"));
+    let usage = |usage: &str| format!("<< /Type /OCG /Name (L) /Usage {usage} >>");
+    let rows: Vec<OcRow> = vec![
+        (
+            "L1 kind (oc_int)",
+            "5".into(),
+            OCG.into(),
+            vec![],
+            true,
+            "/OCProperties is not a dictionary: integer: read as absent, as gs does",
+            "/OCProperties is not a dictionary: integer",
+        ),
+        (
+            "L1 loop (oc_loop)",
+            "10 0 R".into(),
+            OCG.into(),
+            vec![(10, "11 0 R"), (11, "10 0 R")],
+            true,
+            "/OCProperties refers to a reference chain that loops at object 10 0: read as \
+             absent, as gs does",
+            "/OCProperties refers to a reference chain that loops at object 10 0",
+        ),
+        (
+            "L2 (ocgs_name)",
+            "<< /OCGs /Foo /D << /OFF [6 0 R] >> >>".into(),
+            OCG.into(),
+            vec![],
+            false,
+            "/OCGs is not an array: name: no group listed, /D applies, as gs does",
+            "/OCGs is not an array: name",
+        ),
+        (
+            "L3",
+            "<< /OCGs [6 0 R /Foo (x)] /D << /OFF [6 0 R] >> >>".into(),
+            OCG.into(),
+            vec![],
+            false,
+            "/OCGs: 2 items are not references, the first at index 1 (name): skipped, as gs does",
+            "/OCGs item is not a reference: name",
+        ),
+        (
+            "L4 on (on_item_int)",
+            "<< /OCGs [6 0 R] /D << /BaseState /OFF /ON [5 6 0 R] >> >>".into(),
+            OCG.into(),
+            vec![],
+            true,
+            "/ON in /D: 1 item is not a reference, at index 0 (integer): skipped, as gs does",
+            "/ON item is not a reference: integer",
+        ),
+        (
+            "L4 off (off_item_int)",
+            "<< /OCGs [6 0 R] /D << /OFF [5 6 0 R] >> >>".into(),
+            OCG.into(),
+            vec![],
+            false,
+            "/OFF in /D: 1 item is not a reference, at index 0 (integer): skipped, as gs does",
+            "/OFF item is not a reference: integer",
+        ),
+        (
+            "L5 (as_dict)",
+            as_properties(&good),
+            OCG_PRINT_ON.into(),
+            vec![],
+            false,
+            "/AS in /D is not an array: dictionary: no entry applies, as gs does",
+            "/AS in /D is not an array: dictionary",
+        ),
+        (
+            "L6 (as_item_int)",
+            as_properties(&format!("[5 {good}]")),
+            OCG_PRINT_ON.into(),
+            vec![],
+            true,
+            "/AS: 1 item is not a dictionary, at index 0 (integer): skipped, as gs does",
+            "/AS item is not a dictionary: integer",
+        ),
+        (
+            "L7 (as_ocgs_int)",
+            as_properties(&format!("[{} {good}]", print_entry("5"))),
+            OCG_PRINT_ON.into(),
+            vec![],
+            true,
+            "/AS: 1 entry has /OCGs that is not an array, at index 0 (integer): the entry \
+             affects no group, as gs does",
+            "/OCGs in /AS is not an array: integer",
+        ),
+        (
+            "L8 (as_ocgs_item_int)",
+            as_properties(&format!("[{}]", print_entry("[5 6 0 R]"))),
+            OCG_PRINT_ON.into(),
+            vec![],
+            true,
+            "/OCGs in /AS: 1 item is not a reference, in entry 0 at index 0 (integer): \
+             skipped, as gs does",
+            "/OCGs in /AS item is not a reference: integer",
+        ),
+        (
+            "L8 last (as_ocgs_item_bool_last)",
+            as_properties(&format!("[{}]", print_entry("[6 0 R true]"))),
+            OCG_PRINT_ON.into(),
+            vec![],
+            true,
+            "/OCGs in /AS: 1 item is not a reference, in entry 0 at index 1 (boolean): \
+             skipped, as gs does",
+            "/OCGs in /AS item is not a reference: boolean",
+        ),
+        (
+            "L9 /Usage (usage_name)",
+            as_good.clone(),
+            usage("/Foo"),
+            vec![],
+            true,
+            "/Usage of OCG is not a dictionary in 1 OCG, OCG 6 0 (name): ON, as gs does",
+            "/Usage OCG has the wrong type: name",
+        ),
+        (
+            "L9 /Print (print_int)",
+            as_good.clone(),
+            usage("<< /Print 5 >>"),
+            vec![],
+            true,
+            "/Usage /Print of OCG is not a dictionary in 1 OCG, OCG 6 0 (integer): ON, as gs \
+             does",
+            "/Usage /Print OCG has the wrong type: integer",
+        ),
+        (
+            "L9 /PrintState (printstate_foo)",
+            as_good.clone(),
+            usage("<< /Print << /PrintState /Foo >> >>"),
+            vec![],
+            true,
+            "/PrintState of OCG is neither /ON nor /OFF in 1 OCG, OCG 6 0 (name): ON, as gs \
+             does",
+            "/PrintState OCG has the wrong type: name",
+        ),
+    ];
+    let refusal = |text: &str| format!("{:?}", format!("refusal: {text}"));
+    for (row, properties, ocg, extra, visible, note, default) in rows {
+        let bytes = || oc_catalog(&properties, &ocg, &extra);
+        for (reading, doc) in [("gs", open_gs(bytes())), ("stop", open_stop(bytes()))] {
+            let out = group_seen(&doc.expect("opens"), 6);
+            assert_eq!(out.value, format!("{visible:?}"), "{row}, {reading}");
+            assert_eq!(
+                texts(&out.warnings, "pdf.gs_repair"),
+                [note],
+                "{row}, {reading}"
+            );
+        }
+        let out = group_seen(&open(bytes()), 6);
+        assert_eq!(out.value, refusal(default), "{row}, default");
+    }
+
+    // D3 (`as_ocgs_item_bool`): a boolean before another item of an entry's `/OCGs` refuses in
+    // every reading; gs crashes on it.
+    let bytes = || {
+        let properties = as_properties(&format!("[{}]", print_entry("[true 6 0 R]")));
+        oc_catalog(&properties, OCG_PRINT_ON, &[])
+    };
+    let crash =
+        "/OCGs in /AS item is not a reference: boolean, before another item; gs crashes on it";
+    for (reading, doc) in [("gs", open_gs(bytes())), ("stop", open_stop(bytes()))] {
+        let out = group_seen(&doc.expect("opens"), 6);
+        assert_eq!(out.value, refusal(crash), "D3, {reading}");
+    }
+    let out = group_seen(&open(bytes()), 6);
+    assert_eq!(
+        out.value,
+        refusal("/OCGs in /AS item is not a reference: boolean"),
+        "D3, default"
+    );
+}
+
+/// S1-192 T2: a page whose catalog has `/OutputIntents {intents}`; 7 is a stream `/N 4`, 8 the
+/// dictionary `<< /N 4 >>`.
+fn intents_catalog(intents: &str) -> Vec<u8> {
+    let profile = stream("/N 4", "");
+    doc(
+        &format!("/OutputIntents {intents}"),
+        "",
+        "/Resources << >>",
+        &[(7, &profile), (8, "<< /N 4 >>")],
+    )
+}
+
+/// An intent as T2 sees it: place, `/S`, `/OutputConditionIdentifier`, the profile's number.
+fn placed_intent(
+    place: usize,
+    subtype: Option<&str>,
+    condition: Option<&str>,
+    profile: Option<u32>,
+) -> String {
+    format!("{place} {subtype:?} {condition:?} {profile:?}")
+}
+
+/// The output intents read, each by [`placed_intent`], and the codes and texts of the warnings.
+type Placed = (Vec<String>, Vec<(&'static str, String)>);
+
+/// [`Placed`] of `doc`, or the refusal's text.
+fn placed(doc: &Document) -> Result<Placed, String> {
+    let read = doc.output_intents().map_err(|error| error.message)?;
+    let value = read
+        .value
+        .iter()
+        .map(|intent| {
+            let subtype = intent
+                .subtype
+                .as_ref()
+                .map(|name| String::from_utf8_lossy(name.as_bytes()).into_owned());
+            let condition = intent
+                .condition_identifier
+                .as_ref()
+                .map(|bytes| String::from_utf8_lossy(bytes).into_owned());
+            let profile = intent.profile.map(|id| id.num);
+            placed_intent(
+                intent.place,
+                subtype.as_deref(),
+                condition.as_deref(),
+                profile,
+            )
+        })
+        .collect();
+    let warnings = read
+        .warnings
+        .iter()
+        .map(|warning| (warning.code, warning.text.clone()))
+        .collect();
+    Ok((value, warnings))
+}
+
+/// S1-192 T2 (O1–O5): the malformed `/OutputIntents` parts of `design.md` G1. Under the gs reading
+/// and its stop variant an intent keeps its place, and its profile where gs takes it under
+/// `-dUsePDFX3Profile` (`s1192_kinds`: `oi_item_name_then_good`, `oi_s_str`, `oi_oci_name`), with
+/// one `pdf.gs_repair` note; the default reading keeps its refusal, the text of the code before
+/// S1-192.
+#[test]
+fn output_intent_parts_read_as_gs() {
+    let good = |keys: &str| {
+        let keys = if keys.is_empty() {
+            "/S /GTS_PDFX /OutputConditionIdentifier (X) /DestOutputProfile 7 0 R"
+        } else {
+            keys
+        };
+        format!("<< /Type /OutputIntent {keys} >>")
+    };
+    // O1 (`oi_name`): no output intents, the note once, at open.
+    let bytes = || intents_catalog("/Foo");
+    let note = "/OutputIntents is not an array: name: no output intents, as gs reads it";
+    for (reading, doc) in [("gs", open_gs(bytes())), ("stop", open_stop(bytes()))] {
+        let doc = doc.expect("opens");
+        assert_eq!(
+            texts(doc.warnings(), "pdf.gs_repair"),
+            [note],
+            "O1, {reading}"
+        );
+        assert_eq!(placed(&doc), Ok((vec![], vec![])), "O1, {reading}");
+    }
+    let refusal = Document::open(Bytes::from(bytes()), &Limits::default())
+        .expect_err("the default reading refuses at open")
+        .message;
+    assert_eq!(
+        refusal, "/OutputIntents is not an array: name",
+        "O1, default"
+    );
+
+    let rows = [
+        (
+            "O2 (oi_item_name_then_good)",
+            format!("[/Foo {}]", good("")),
+            placed_intent(1, Some("GTS_PDFX"), Some("X"), Some(7)),
+            "/OutputIntents: 1 item is not a dictionary, at index 0 (name): no output intent at \
+             its place, as gs reads it",
+            "/OutputIntents item is not a dictionary: name",
+        ),
+        (
+            "O3 (oi_dest_refdict)",
+            format!(
+                "[{}]",
+                good("/S /GTS_PDFX /OutputConditionIdentifier (X) /DestOutputProfile 8 0 R")
+            ),
+            placed_intent(0, Some("GTS_PDFX"), Some("X"), None),
+            "/OutputIntents: 1 item has a /DestOutputProfile that is not a stream, at index 0 \
+             (dictionary): no profile, as gs reads it",
+            "/DestOutputProfile output intent has the wrong type: dictionary",
+        ),
+        (
+            "O4 (oi_s_str)",
+            format!(
+                "[{}]",
+                good("/S (x) /OutputConditionIdentifier (X) /DestOutputProfile 7 0 R")
+            ),
+            placed_intent(0, None, Some("X"), Some(7)),
+            "/OutputIntents: 1 item has an /S that is not a name, at index 0 (string): read as \
+             no /S, the profile kept, as gs reads it",
+            "/S output intent has the wrong type: string",
+        ),
+        (
+            "O5 (oi_oci_name)",
+            format!(
+                "[{}]",
+                good("/S /GTS_PDFX /OutputConditionIdentifier /Foo /DestOutputProfile 7 0 R")
+            ),
+            placed_intent(0, Some("GTS_PDFX"), None, Some(7)),
+            "/OutputIntents: 1 item has an /OutputConditionIdentifier that is not a string, at \
+             index 0 (name): read as no /OutputConditionIdentifier, the profile kept, as gs \
+             reads it",
+            "/OutputConditionIdentifier output intent has the wrong type: name",
+        ),
+    ];
+    for (row, intents, intent, note, default) in rows {
+        let bytes = || intents_catalog(&intents);
+        for (reading, doc) in [("gs", open_gs(bytes())), ("stop", open_stop(bytes()))] {
+            let expected = (
+                vec![intent.clone()],
+                vec![("pdf.gs_repair", note.to_string())],
+            );
+            assert_eq!(
+                placed(&doc.expect("opens")),
+                Ok(expected),
+                "{row}, {reading}"
+            );
+        }
+        assert_eq!(
+            placed(&open(bytes())),
+            Err(default.to_string()),
+            "{row}, default"
+        );
+    }
+
+    // O4 by a repeated reference: one object at two places counts at each, as O2 and the null
+    // items count (diff review P1, finding 3).
+    let profile = stream("/N 4", "");
+    let intent = good("/S (x) /OutputConditionIdentifier (X) /DestOutputProfile 7 0 R");
+    let bytes = doc(
+        "/OutputIntents [10 0 R 10 0 R]",
+        "",
+        "/Resources << >>",
+        &[(7, &profile), (10, &intent)],
+    );
+    let expected = (
+        vec![
+            placed_intent(0, None, Some("X"), Some(7)),
+            placed_intent(1, None, Some("X"), Some(7)),
+        ],
+        vec![(
+            "pdf.gs_repair",
+            "/OutputIntents: 2 items have an /S that is not a name, the first at index 0 \
+             (string): read as no /S, the profile kept, as gs reads them"
+                .to_string(),
+        )],
+    );
+    assert_eq!(
+        placed(&open_gs(bytes).expect("opens")),
+        Ok(expected),
+        "O4, repeated reference"
+    );
+}

@@ -135,7 +135,8 @@ fn get_distinguishes_absent_and_broken_numbers() {
     }
     assert!(opened.get(ObjId::new(4, 1)).unwrap().is_some());
 
-    // `ZeroOffset` and a body outside the sections — `Malformed` with a place.
+    // `ZeroOffset` — `Malformed` with a place; a body outside the sections under a free entry
+    // reads null (S1-194, D4).
     let zero = synthetic()
         .into_iter()
         .find(|case| case.name == "nzero_get")
@@ -154,9 +155,42 @@ fn get_distinguishes_absent_and_broken_numbers() {
         .unwrap();
     let file = open(&orphan.bytes).unwrap();
     assert!(file.index().orphans.contains(&ObjId::new(5, 0)));
-    let error = file.get(ObjId::new(5, 0)).unwrap_err();
-    assert_eq!(error.kind, ErrorKind::Malformed);
-    assert!(error.offset.is_some());
+    assert!(file.get(ObjId::new(5, 0)).unwrap().is_none());
+
+    // A body outside the sections reads null; only one above /Size with no entry is counted, by
+    // one `pdf.by_standard` (brief S1-194, D4).
+    for (name, count) in [
+        ("body_above_get", Some((1, "9 0"))),
+        ("body_free_get", None),
+        ("body_hole_get", None),
+        ("body_noentry_get", None),
+    ] {
+        let case = synthetic()
+            .into_iter()
+            .find(|case| case.name == name)
+            .unwrap();
+        let file = open(&case.bytes).unwrap();
+        let notes: Vec<&str> = file
+            .warnings()
+            .iter()
+            .filter(|warning| warning.code == "pdf.by_standard")
+            .map(|warning| warning.text.as_str())
+            .collect();
+        match count {
+            Some((count, first)) => {
+                assert_eq!(notes.len(), 1, "{name}: {notes:?}");
+                assert!(
+                    notes[0].starts_with(&format!("{count} bodies outside")),
+                    "{name}: {notes:?}"
+                );
+                assert!(
+                    notes[0].contains(&format!("the first object {first}:")),
+                    "{name}: {notes:?}"
+                );
+            }
+            None => assert!(notes.is_empty(), "{name}: {notes:?}"),
+        }
+    }
 }
 
 /// A value error in an unreadable object and in a neighbouring compressed object of the `/ObjStm`

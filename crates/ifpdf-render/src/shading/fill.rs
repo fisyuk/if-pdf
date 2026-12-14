@@ -5,7 +5,7 @@
 
 use ifpdf_raster::{Area, PixelRect};
 
-use super::num::P;
+use super::num::{P, Ramp};
 use crate::Error;
 use crate::device::compose::{Compose, SpanInk};
 use crate::list::Target;
@@ -38,6 +38,8 @@ pub(crate) struct Canvas<'a> {
     pub(crate) compose: Option<&'a mut Compose>,
     /// The per-pixel colours of a segment for the compositor.
     pub(crate) row: Vec<u8>,
+    /// The segments of a row, kept between rows (brief S1-193: no allocation per row).
+    pub(crate) spans: Vec<(i32, i32)>,
     /// The frame of the gs shading group for a pattern (`research/27` §18.5) and the flag: the
     /// shading drew outside it (gs does not draw there — a 'by the standard' record).
     pub(crate) frame: Option<PixelRect>,
@@ -50,6 +52,68 @@ pub(crate) struct Canvas<'a> {
     /// The cancel flag of the run (brief S1-188, D3, D4): [`Canvas::count`] reads it before every
     /// segment, on the planes and under the compositor alike.
     pub(crate) cancel: &'a ifpdf_host::Cancel,
+    /// The coverage mode of a type 1 shading (brief S1-197, D3): the writers record their
+    /// region-clipped segments here instead of writing, and count no pixels.
+    pub(crate) coverage: Option<Coverage>,
+}
+
+/// The pixels a type 1 shading covers (brief S1-197, D3): per device row, the union of the
+/// recorded segments, in device coordinates.
+pub(crate) struct Coverage {
+    /// The device row of `rows[0]`.
+    y0: i32,
+    rows: Vec<Vec<(i32, i32)>>,
+}
+
+impl Coverage {
+    /// An empty coverage of the device rows `[y0, y1)`.
+    pub(crate) fn new(y0: i32, y1: i32) -> Coverage {
+        let height = usize::try_from(i64::from(y1) - i64::from(y0)).unwrap_or(0);
+        Coverage {
+            y0,
+            rows: vec![Vec::new(); height],
+        }
+    }
+
+    /// The segment `[x0, x1)` of the device row `y`: merged with the last one of its row when they
+    /// touch.
+    fn record(&mut self, y: i32, x0: i32, x1: i32) {
+        let Some(row) = usize::try_from(i64::from(y) - i64::from(self.y0))
+            .ok()
+            .and_then(|k| self.rows.get_mut(k))
+        else {
+            return;
+        };
+        if x0 >= x1 {
+            return;
+        }
+        match row.last_mut() {
+            Some(last) if x0 <= last.1 && x1 >= last.0 => {
+                *last = (last.0.min(x0), last.1.max(x1));
+            }
+            _ => row.push((x0, x1)),
+        }
+    }
+
+    /// The rows top down: the device row and its disjoint segments left to right.
+    pub(crate) fn rows(mut self) -> impl Iterator<Item = (i32, Vec<(i32, i32)>)> {
+        let y0 = self.y0;
+        std::mem::take(&mut self.rows)
+            .into_iter()
+            .zip(0i32..)
+            .filter(|(row, _)| !row.is_empty())
+            .map(move |(mut row, k)| {
+                row.sort_unstable();
+                let mut merged: Vec<(i32, i32)> = Vec::with_capacity(row.len());
+                for (a, b) in row {
+                    match merged.last_mut() {
+                        Some(last) if a <= last.1 => last.1 = last.1.max(b),
+                        _ => merged.push((a, b)),
+                    }
+                }
+                (y0.saturating_add(k), merged)
+            })
+    }
 }
 
 /// ⌈n/d⌉ for d > 0.
@@ -58,7 +122,8 @@ fn ceil_div(n: i128, d: i128) -> i128 {
 }
 
 impl Canvas<'_> {
-    fn count(&mut self, n: u64) -> bool {
+    /// Charges `n` pixels of one segment: the error, the cancel poll and the `pixels` limit.
+    pub(crate) fn count(&mut self, n: u64) -> bool {
         if self.error.is_some() {
             return false;
         }
@@ -125,6 +190,22 @@ impl Canvas<'_> {
         }
     }
 
+    /// Coverage mode: the device segment `[x0, x1)` of the device row `row` goes into the coverage
+    /// (one cancel poll per segment); `false` — stop.
+    fn record(&mut self, row: i32, x0: i32, x1: i32) -> bool {
+        if self.error.is_some() {
+            return false;
+        }
+        if self.cancel.is_cancelled() {
+            self.error = Some(Error::Cancelled);
+            return false;
+        }
+        if let Some(coverage) = self.coverage.as_mut() {
+            coverage.record(row, x0, x1);
+        }
+        true
+    }
+
     /// A write error — the first shading error.
     fn wrote(&mut self, result: Result<(), Error>) {
         if let Err(error) = result {
@@ -158,12 +239,18 @@ impl Canvas<'_> {
 
     /// The row `row`, pixels `[a, b)` (already in `R`) with the solid colour `cv` (16 bit).
     pub(crate) fn solid_row(&mut self, row: i32, a: i32, b: i32, cv: &[u16]) {
-        let mut spans = Vec::new();
+        let mut spans = std::mem::take(&mut self.spans);
         self.spans(row, a, b, &mut spans);
         let row = self.y(row);
-        for (x0, x1) in spans {
+        for &(x0, x1) in &spans {
+            if self.coverage.is_some() {
+                if !self.record(row, x0, x1) {
+                    break;
+                }
+                continue;
+            }
             if !self.count((x1 - x0) as u64) {
-                return;
+                break;
             }
             if self.compose_span(row, x0, x1, SpanInk::Planes(cv)) {
                 continue;
@@ -172,6 +259,7 @@ impl Canvas<'_> {
             let result = self.target.solid(row, (x0, x1), cv, &self.drawn, smooth);
             self.wrote(result);
         }
+        self.spans = spans;
     }
 
     /// The column `col`, rows `[a, b)` (already in `R`) with a solid colour (a band with swapped
@@ -181,6 +269,12 @@ impl Canvas<'_> {
         for row in a..b {
             let row = self.y(row);
             if !self.inside(col, row) {
+                continue;
+            }
+            if self.coverage.is_some() {
+                if !self.record(row, col, col + 1) {
+                    return;
+                }
                 continue;
             }
             if !self.count(1) {
@@ -210,27 +304,37 @@ impl Canvas<'_> {
         c0: &[i64],
         c1: &[i64],
     ) {
-        let mut spans = Vec::new();
+        let mut spans = std::mem::take(&mut self.spans);
         self.spans(row, a, b, &mut spans);
         let (row, il) = (self.y(row), self.x(il));
-        for (x0, x1) in spans {
+        for &(x0, x1) in &spans {
+            if self.coverage.is_some() {
+                if !self.record(row, x0, x1) {
+                    break;
+                }
+                continue;
+            }
             if !self.count((x1 - x0) as u64) {
-                return;
+                break;
             }
             if let Some(compose) = self.compose.as_deref() {
                 // The compositor buffer 8 bit: the sample c >> 23, as for an 8-bit plane; 16 bit
                 // (brief S1-30, R3): c >> 15, as for a 16-bit one.
                 let (process, spots) = compose.span_channels();
-                let value = |k: usize, i: i32| -> i64 {
+                // The pixel-interleaved samples: the process channels, then the spots (channel 4
+                // + j); each channel's value steps along the span (brief S1-193, D3).
+                let width = process + spots;
+                let pixels = usize::try_from(x1 - x0).unwrap_or(0);
+                let off = i64::from(x0) - i64::from(il);
+                let ramps = (0..process).chain((0..spots).map(|j| 4 + j)).map(|k| {
                     let ca = c0.get(k).copied().unwrap_or(0);
                     let cb = c1.get(k).copied().unwrap_or(ca);
-                    let d = (i128::from(i - il) * i128::from(cb - ca)).div_euclid(i128::from(den));
-                    ca + d as i64
-                };
+                    Ramp::new(ca, cb, off, den)
+                });
                 if compose.sixteen() {
                     let screen = compose.screen_input();
-                    let channel = |k: usize, i: i32| {
-                        let c = (value(k, i) >> 15).clamp(0, 65535) as u16;
+                    let channel = |value: i64| {
+                        let c = (value >> 15).clamp(0, 65535) as u16;
                         // S1-154 P1 D1: the screen input takes the level of the shading's 16-bit
                         // colour.
                         if screen {
@@ -239,10 +343,13 @@ impl Canvas<'_> {
                             c
                         }
                     };
-                    let mut buf = Vec::with_capacity((x1 - x0) as usize * (process + spots));
-                    for i in x0..x1 {
-                        buf.extend((0..process).map(|k| channel(k, i)));
-                        buf.extend((0..spots).map(|j| channel(4 + j, i)));
+                    let mut buf = vec![0u16; pixels * width];
+                    for (slot, ramp) in ramps.enumerate() {
+                        for (px, value) in buf.chunks_exact_mut(width.max(1)).zip(ramp) {
+                            if let Some(sample) = px.get_mut(slot) {
+                                *sample = channel(value);
+                            }
+                        }
                     }
                     self.compose_span(row, x0, x1, SpanInk::Row16(&buf));
                     continue;
@@ -250,12 +357,16 @@ impl Canvas<'_> {
                 // 8 bit — `eight` of the top buffer (brief S1-71): cv ≫ 8 equals c >> 23, the
                 // buffer of an RGB or gray device — by rounding.
                 let eight = compose.eight();
-                let channel = |k: usize, i: i32| eight((value(k, i) >> 15).clamp(0, 65535) as u16);
+                let channel = |value: i64| eight((value >> 15).clamp(0, 65535) as u16);
                 let mut buf = std::mem::take(&mut self.row);
                 buf.clear();
-                for i in x0..x1 {
-                    buf.extend((0..process).map(|k| channel(k, i)));
-                    buf.extend((0..spots).map(|j| channel(4 + j, i)));
+                buf.resize(pixels * width, 0);
+                for (slot, ramp) in ramps.enumerate() {
+                    for (px, value) in buf.chunks_exact_mut(width.max(1)).zip(ramp) {
+                        if let Some(sample) = px.get_mut(slot) {
+                            *sample = channel(value);
+                        }
+                    }
                 }
                 self.compose_span(row, x0, x1, SpanInk::Row(&buf));
                 self.row = buf;
@@ -267,6 +378,58 @@ impl Canvas<'_> {
                 .linear(row, (x0, x1), (il, den), c0, c1, &self.drawn, smooth);
             self.wrote(result);
         }
+        self.spans = spans;
+    }
+
+    /// The device segment `[x0, x1)` of the device row `row`, already counted, with a colour per
+    /// pixel (brief S1-197, D2, D5): `values` holds the 16-bit `c16` of every plate per pixel.
+    pub(crate) fn pixel_row(&mut self, row: i32, x0: i32, x1: i32, values: &[u16]) {
+        let planes = self.drawn.len();
+        if x0 >= x1 || planes == 0 {
+            return;
+        }
+        if let Some(compose) = self.compose.as_deref() {
+            // The samples, the channel order, `eight` and `screen_w` of the compositor branch of
+            // [`Canvas::linear_row`], from `c16` per plate.
+            let (process, spots) = compose.span_channels();
+            let width = process + spots;
+            let pixels = usize::try_from(x1 - x0).unwrap_or(0);
+            let plates: Vec<usize> = (0..process).chain((0..spots).map(|j| 4 + j)).collect();
+            let cv = |p: usize, k: usize| values.get(p * planes + k).copied().unwrap_or(0);
+            if compose.sixteen() {
+                let screen = compose.screen_input();
+                let mut buf = vec![0u16; pixels * width];
+                for (p, px) in buf.chunks_exact_mut(width.max(1)).enumerate() {
+                    for (sample, &k) in px.iter_mut().zip(&plates) {
+                        let c = cv(p, k);
+                        *sample = if screen {
+                            crate::device::compose::screen_w(c)
+                        } else {
+                            c
+                        };
+                    }
+                }
+                self.compose_span(row, x0, x1, SpanInk::Row16(&buf));
+                return;
+            }
+            let eight = compose.eight();
+            let mut buf = std::mem::take(&mut self.row);
+            buf.clear();
+            buf.resize(pixels * width, 0);
+            for (p, px) in buf.chunks_exact_mut(width.max(1)).enumerate() {
+                for (sample, &k) in px.iter_mut().zip(&plates) {
+                    *sample = eight(cv(p, k));
+                }
+            }
+            self.compose_span(row, x0, x1, SpanInk::Row(&buf));
+            self.row = buf;
+            return;
+        }
+        let smooth = self.smooth_write();
+        let result = self
+            .target
+            .pixels(row, (x0, x1), values, &self.drawn, smooth);
+        self.wrote(result);
     }
 }
 
@@ -586,13 +749,17 @@ pub(crate) fn solid_quadrangle(
     let e = |a: P, b: P| Edge { a, b };
     // The top vertex (the first in circular order on a tie) and the two chains to it: through q1
     // (forward in circular order) and through q3 (backward).
-    let (forward, backward): (Vec<Edge>, Vec<Edge>) = if v1.y >= v2.y && v1.y >= v3.y {
-        (vec![e(v0, v1)], vec![e(v0, v3), e(v3, v2), e(v2, v1)])
+    let ahead = [e(v0, v1), e(v1, v2), e(v2, v3)];
+    let behind = [e(v0, v3), e(v3, v2), e(v2, v1)];
+    let (nf, nb) = if v1.y >= v2.y && v1.y >= v3.y {
+        (1, 3)
     } else if v2.y >= v3.y {
-        (vec![e(v0, v1), e(v1, v2)], vec![e(v0, v3), e(v3, v2)])
+        (2, 2)
     } else {
-        (vec![e(v0, v1), e(v1, v2), e(v2, v3)], vec![e(v0, v3)])
+        (3, 1)
     };
+    let forward = ahead.get(..nf).unwrap_or_default();
+    let backward = behind.get(..nb).unwrap_or_default();
     // The chain edge on the band [ya, yb): the first from the bottom that goes up and overlaps it.
     let active = |chain: &[Edge], ya: i64, yb: i64| -> Option<Edge> {
         chain
@@ -607,7 +774,7 @@ pub(crate) fn solid_quadrangle(
         if ya >= yb {
             continue;
         }
-        let (Some(f), Some(b)) = (active(&forward, ya, yb), active(&backward, ya, yb)) else {
+        let (Some(f), Some(b)) = (active(forward, ya, yb), active(backward, ya, yb)) else {
             continue;
         };
         // turn > 0: the chain through q1 is on the right.
@@ -892,6 +1059,7 @@ mod tests {
             u64::MAX,
             [ifpdf_model::Name::new(b"Cyan")],
             false,
+            ifpdf_color::quant::eight,
         ));
         let r = PixelRect {
             x0: 0,
@@ -915,10 +1083,12 @@ mod tests {
             before: 0,
             compose: None,
             row: Vec::new(),
+            spans: Vec::new(),
             frame: None,
             outside: false,
             shift: (0, 0),
             cancel: &cancel,
+            coverage: None,
         };
         if quad {
             solid_quadrangle(&mut canvas, q, &[65535], None);

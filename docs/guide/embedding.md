@@ -206,7 +206,9 @@ plates it shows at k = 1, then `SrgbLink::convert` with one link built once; on 
 change it composes again without a new render. With every plate shown, the bytes are
 those of `preview_max_k` at the same k. The plates function reserves its whole result
 before the render, so its render may take more passes and, near a limit summed over
-passes, fall back one k earlier: `PreviewPlates::k` gives the k taken.
+passes, fall back one k earlier: `PreviewPlates::k` gives the k taken. An ink's display
+colour given in Lab D50 goes to the same sRGB by `SrgbLink::from_lab`, and `SrgbLink::to_lab`
+gives the Lab of a swatch.
 
 Refusals: `render.options` refuses a window with a side of 0 or above
 `ifpdf_raster::MAX_SIDE`, or an origin beyond that size in either direction; a window

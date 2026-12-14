@@ -29,11 +29,14 @@ use crate::census::Refused;
 use crate::device::Device;
 use color::{Colors, Funcs};
 use fill::Canvas;
+pub(crate) use num::Ramp;
 use patch::Filler;
 
 /// The shadings of the page: the `sh` spaces by address, refusals and warnings.
-#[derive(Default)]
 pub(crate) struct Page {
+    /// The device matrix of the page (`Geometry::device`, `f32` values): the exact chain of a type
+    /// 1 shading ends with it (brief S1-197, D1; `ctm.exact` starts at the default user space).
+    pub(crate) device: [f64; 6],
     /// The space of an `sh` event — by the address of its `ColorSpace` in the run cache (lives the
     /// whole run): the colour conversion cache by the `Arc` address.
     spaces: BTreeMap<usize, Arc<ColorSpace>>,
@@ -49,6 +52,22 @@ pub(crate) struct Page {
     approx: BTreeMap<String, u64>,
     /// The decompressed meshes of the page (R13).
     meshes: Meshes,
+}
+
+impl Page {
+    /// The shadings of a page drawn with the device matrix `device`.
+    pub(crate) fn new(device: [f64; 6]) -> Page {
+        Page {
+            device,
+            spaces: BTreeMap::new(),
+            repairs: Vec::new(),
+            refused: Vec::new(),
+            warnings: Vec::new(),
+            pieces: 0,
+            approx: BTreeMap::new(),
+            meshes: Meshes::default(),
+        }
+    }
 }
 
 /// The records of the page mesh cache and their bytes (R13; a record larger than the budget is not
@@ -865,6 +884,16 @@ fn draw(
             }
         }
     }
+    let offset = dev.offset();
+    // The CTM already ends on the raster in the cell raster of an axis-aligned lattice (the tile
+    // CTM is in raster pixels) and wherever the tile shift is non-zero (only inside such a cell,
+    // where [`shifted`] adds it in raster pixels): there the exact chain of type 1 adds no device
+    // matrix (brief S1-197, D1, second bullet; diff review P1, finding 1).
+    let device = if dev.tile_cell().is_some() || offset != (0, 0) {
+        [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]
+    } else {
+        dev.shading.device
+    };
     // S1-136 P1 D1, S1-154 P1 D1: the screen input (a gray device or the `tiffsep1` plates)
     // keeps the 8-bit full level.
     let full = match dev.target.bits() {
@@ -916,11 +945,15 @@ fn draw(
         before: dev.spent.pixels,
         compose,
         row: Vec::new(),
+        spans: Vec::new(),
         frame: None,
         outside: false,
         shift,
         cancel: &dev.cancel,
+        coverage: None,
     };
+    // D1 of S1-197: the exact chain of type 1 to the raster of the geometry.
+    let to_raster = func::chain(&t.full.exact, &device);
     let fl = ifpdf_raster::flat_tolerance(t.flatness);
     let mut filler = Filler {
         canvas,
@@ -972,7 +1005,7 @@ fn draw(
     let mut broken = None;
     match &parsed.geometry {
         Geometry::Nothing => {}
-        Geometry::Functional(fs) => func::draw(&mut filler, fs, &t.full, rect_user),
+        Geometry::Functional(fs) => func::draw(&mut filler, fs, &t.full, &to_raster, rect_user),
         Geometry::Axial(a) => axial::draw(&mut filler, a, &t.matrix, rect_user, standard),
         Geometry::Radial(rd) => radial::draw(&mut filler, rd, &t.matrix, rect_user, standard),
         Geometry::Mesh(m) => broken = mesh::draw(&mut filler, m, &t.matrix, palette.as_ref()),

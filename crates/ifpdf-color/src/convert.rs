@@ -640,6 +640,9 @@ pub struct Converter<'d> {
     /// event ([`Converter::event`]).
     gray_mark: u8,
     gray_pending: u8,
+    /// The record of the space held by a row of [`Converter::convert_shade_row`]: the space, its
+    /// key and record, the memory of its last put and the cache total after it was taken back.
+    shade_row: Option<(usize, Key, Box<Slot>, usize, usize)>,
     /// Whether the profile of an ICCBased space whose `/Alternate` was dropped is not processed,
     /// by profile object: an image there is not drawn (brief S1-138, D5).
     undrawn: BTreeMap<ObjId, bool>,
@@ -1073,6 +1076,7 @@ impl<'d> Converter<'d> {
             gray_curve: options.color_gs.has(crate::ColorKind::Gray),
             gray_mark: 0,
             gray_pending: 0,
+            shade_row: None,
             undrawn: BTreeMap::new(),
             names_pending: false,
             padded: false,
@@ -2071,6 +2075,103 @@ impl<'d> Converter<'d> {
         result
     }
 
+    /// [`Converter::convert_shade`] for one colour of a row (brief S1-197, lever (c)): the same
+    /// values, notes, marks and `spent` as that call, in the same order. Between the colours of a
+    /// row the record of the space stays out of the cache; it is put back only where the put of
+    /// the single call would change the cache (another memory of the record, another cache total,
+    /// a colour that is not ink, an error), else the put and the take of the next call are
+    /// no-ops but for the order of the records, in which nothing is evicted meanwhile. Between two
+    /// colours of a row nothing but [`Converter::shading_eval`] may use the converter; the row
+    /// ends with [`Converter::shade_row_end`].
+    pub fn convert_shade_row(
+        &mut self,
+        space: &Arc<ColorSpace>,
+        components: &[f32],
+        intent: Intent,
+        out: &mut [u16],
+    ) -> Result<Painted, Error> {
+        let before = std::mem::take(&mut self.gray_pending);
+        self.shade_raw = true;
+        let mut ink = std::mem::take(&mut self.scratch.ink);
+        let intent = self.object_intent(intent);
+        let set = self.enter();
+        let result = self.shade_row_set(space, components, intent, &mut ink);
+        self.leave(set);
+        if result.is_ok() {
+            for (slot, value) in out.iter_mut().zip(&ink.values) {
+                *slot = *value;
+            }
+        }
+        self.scratch.ink = ink;
+        self.shade_raw = false;
+        let mut mine = self.gray_pending;
+        for bits in [MARK_EXACT, MARK_FIRST, MARK_LAB, MARK_CAL] {
+            let [eight, sixteen] = bits;
+            mine &= !eight;
+            if mine & sixteen != 0 {
+                mine |= eight;
+            }
+        }
+        self.gray_pending = before | mine;
+        result
+    }
+
+    /// [`Converter::compute_set`] of [`Converter::convert_shade_row`] (no flag, mode 0, no
+    /// paint), with the record held between the colours.
+    fn shade_row_set(
+        &mut self,
+        space: &Arc<ColorSpace>,
+        components: &[f32],
+        intent: Intent,
+        out: &mut Ink,
+    ) -> Result<Painted, Error> {
+        let id = Arc::as_ptr(space) as usize;
+        let held = match self.shade_row.take() {
+            Some((at, key, slot, memory, total)) if at == id => Some((key, slot, memory, total)),
+            Some((_, key, slot, memory, _)) => {
+                self.cache.put(key, Cached::Space(slot), memory)?;
+                None
+            }
+            None => None,
+        };
+        let (key, mut slot, kept) = match held {
+            Some((key, slot, memory, total)) => (key, slot, Some((memory, total))),
+            None => {
+                let (key, slot) = self.slot_of(space)?;
+                (key, slot, None)
+            }
+        };
+        let paint = false;
+        let (result, memory) = self.compute_in(&mut slot, components, intent, false, 0, paint, out);
+        let painted = match result {
+            Ok(painted) => painted,
+            Err(error) => {
+                let _ = self.cache.put(key, Cached::Space(slot), memory);
+                return Err(error);
+            }
+        };
+        let ink = matches!(painted, Painted::Ink);
+        if ink && kept == Some((memory, self.cache.total())) {
+            self.shade_row = Some((id, key, slot, memory, self.cache.total()));
+            return Ok(painted);
+        }
+        self.cache.put(key, Cached::Space(slot), memory)?;
+        if ink && let Ok((key, slot)) = self.slot_of(space) {
+            self.shade_row = Some((id, key, slot, memory, self.cache.total()));
+        }
+        Ok(painted)
+    }
+
+    /// The end of a row of [`Converter::convert_shade_row`]: the held record goes back to the
+    /// cache, as the last single call left it.
+    pub fn shade_row_end(&mut self) {
+        if let Some((_, key, slot, memory, _)) = self.shade_row.take() {
+            let set = self.enter();
+            let _ = self.cache.put(key, Cached::Space(slot), memory);
+            self.leave(set);
+        }
+    }
+
     /// The colour of an image sample (brief S1-17, R8): the overprint flag `flag` and the OPM
     /// `mode` are explicit (for an image the OPM during drawing is 0, for an `ImageMask` it is from
     /// the state, `research/24` §8; ISO 32000-1 §8.6.7). A number outside the component range is
@@ -2374,6 +2475,25 @@ impl<'d> Converter<'d> {
         // Without its own mode the flag does not distinguish records: with `OFF` the cache of
         // results is as before.
         let paint = paint && self.black.corrects();
+        let (key, mut slot) = self.slot_of(space)?;
+        let (result, memory) =
+            self.compute_in(&mut slot, components, intent, flag, mode, paint, out);
+        match result {
+            Ok(painted) => {
+                self.cache.put(key, Cached::Space(slot), memory)?;
+                Ok(painted)
+            }
+            Err(error) => {
+                // A cache record is returned on an error too: the preparation is not lost.
+                let _ = self.cache.put(key, Cached::Space(slot), memory);
+                Err(error)
+            }
+        }
+    }
+
+    /// The record of `space` for the target: its key, the record taken from the cache or a new
+    /// preparation.
+    fn slot_of(&mut self, space: &Arc<ColorSpace>) -> Result<(Key, Box<Slot>), Error> {
         if matches!(
             &**space,
             ColorSpace::Separation { .. } | ColorSpace::DeviceN { .. } | ColorSpace::Indexed { .. }
@@ -2397,7 +2517,7 @@ impl<'d> Converter<'d> {
             Target::MaskGray => Key::Targeted(Arc::from(&b"mask"[..]), Box::new(key)),
             Target::Process(group) => Key::Targeted(space_key(group), Box::new(key)),
         };
-        let mut slot = match self.cache.take(&key) {
+        let slot = match self.cache.take(&key) {
             Some(Cached::Space(slot)) => slot,
             Some(_) | None => {
                 let prepared = self.prepare(space)?;
@@ -2408,6 +2528,22 @@ impl<'d> Converter<'d> {
                 })
             }
         };
+        Ok((key, slot))
+    }
+
+    /// The colour of `components` by the record `slot`: the last result of the record, else an
+    /// evaluation; with the memory the record is put back with.
+    #[allow(clippy::too_many_arguments)]
+    fn compute_in(
+        &mut self,
+        slot: &mut Slot,
+        components: &[f32],
+        intent: Intent,
+        flag: bool,
+        mode: u8,
+        paint: bool,
+        out: &mut Ink,
+    ) -> (Result<Painted, Error>, usize) {
         if let Some(last) = &slot.last
             && last.components.len() == components.len()
             && last
@@ -2430,8 +2566,7 @@ impl<'d> Converter<'d> {
             let painted = last.painted;
             let memory =
                 std::mem::size_of::<Slot>() + slot.prepared.memory() + 8 * out.values.len();
-            self.cache.put(key, Cached::Space(slot), memory)?;
-            return Ok(painted);
+            return (Ok(painted), memory);
         }
         out.reset(self.planes.count());
         self.opm1 = false;
@@ -2452,8 +2587,7 @@ impl<'d> Converter<'d> {
             Err(error) => {
                 // A cache record is returned on an error too: the preparation is not lost.
                 let memory = std::mem::size_of::<Slot>() + slot.prepared.memory();
-                let _ = self.cache.put(key, Cached::Space(slot), memory);
-                return Err(error);
+                return (Err(error), memory);
             }
         };
         // A record of the last result — into the earlier record buffers (without allocations).
@@ -2492,8 +2626,7 @@ impl<'d> Converter<'d> {
             + slot.prepared.memory()
             + 8 * out.values.len()
             + 4 * components.len();
-        self.cache.put(key, Cached::Space(slot), memory)?;
-        Ok(painted)
+        (Ok(painted), memory)
     }
 
     fn note(&mut self, code: &'static str, text: impl Into<std::borrow::Cow<'static, str>>) {
@@ -2757,12 +2890,27 @@ impl<'d> Converter<'d> {
         self.evaluate(&mut fallback, components, input, intent, flag, mode, out)
     }
 
+    /// One evaluation: the `function_ops` charge ([`Converter::charge_function`]), the call, the
+    /// notes of its quirks; the quirks are returned for a caller that keeps the value (brief S1-193,
+    /// D5).
     fn eval_function(
         &mut self,
         function: &Function,
         input: &[f32],
         output: &mut [f32],
-    ) -> Result<Result<(), Fault>, Error> {
+    ) -> Result<Result<Quirks, Fault>, Error> {
+        self.charge_function(function)?;
+        match function.eval(input, output, self.reading) {
+            Ok(quirks) => {
+                self.quirks(quirks);
+                Ok(Ok(quirks))
+            }
+            Err(fault) => Ok(Err(fault)),
+        }
+    }
+
+    /// The `function_ops` charge of one call of `function`; beyond the limit a `Limit` error.
+    fn charge_function(&mut self, function: &Function) -> Result<(), Error> {
         let cost = function.cost();
         if cost > self.ops_left {
             return Err(Error::Limit {
@@ -2773,13 +2921,7 @@ impl<'d> Converter<'d> {
         }
         self.ops_left -= cost;
         self.spent.function_ops += cost;
-        match function.eval(input, output, self.reading) {
-            Ok(quirks) => {
-                self.quirks(quirks);
-                Ok(Ok(()))
-            }
-            Err(fault) => Ok(Err(fault)),
-        }
+        Ok(())
     }
 
     fn evaluate_indexed(

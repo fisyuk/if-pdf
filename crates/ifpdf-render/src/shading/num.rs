@@ -179,6 +179,59 @@ pub(crate) fn mid_p(a: P, b: P) -> P {
     P::new(mid(a.x, b.x), mid(a.y, b.y))
 }
 
+/// The linear colour of a row (`research/26` §5 item 6), c = c0 + ⌊(i − il)·(c1 − c0)/den⌋, for
+/// the pixels `i = il + off, il + off + 1, …`, without a division per pixel (brief S1-193, D3).
+///
+/// The start ⌊off·(c1 − c0)/den⌋ and its remainder come from one `i128` division; each next pixel
+/// adds ⌊(c1 − c0)/den⌋ and the remainder of that division, with a carry of 1 when the remainders
+/// reach `den`. The floor of a sum divided by `den > 0` is the sum of the floors plus that carry, so
+/// every value is the integer of the formula. The value is `c0 + (quotient as i64)` with wrapping,
+/// the integer of the formula modulo 2⁶⁴, as the per-pixel division gave it in a release build.
+/// `den` must be at least 1 (the callers pass `max(ir − il − 1, 1)`); `den = 0` panics, as the
+/// division did.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Ramp {
+    value: i64,
+    rem: u64,
+    q_step: i64,
+    r_step: u64,
+    den: u64,
+}
+
+impl Ramp {
+    /// The ramp from `c0` to `c1` over `den`, at the offset `off = i − il` of its first pixel.
+    pub(crate) fn new(c0: i64, c1: i64, off: i64, den: i64) -> Ramp {
+        let step = c1 - c0;
+        let d = i128::from(den);
+        let t = i128::from(off) * i128::from(step);
+        let q = t.div_euclid(d);
+        let qs = i128::from(step).div_euclid(d);
+        Ramp {
+            value: c0.wrapping_add(q as i64),
+            rem: (t - q * d) as u64,
+            q_step: qs as i64,
+            r_step: (i128::from(step) - qs * d) as u64,
+            den: den as u64,
+        }
+    }
+}
+
+impl Iterator for Ramp {
+    type Item = i64;
+
+    /// The value at the current pixel; the ramp moves to the next one.
+    fn next(&mut self) -> Option<i64> {
+        let value = self.value;
+        self.value = self.value.wrapping_add(self.q_step);
+        self.rem += self.r_step;
+        if self.rem >= self.den {
+            self.rem -= self.den;
+            self.value = self.value.wrapping_add(1);
+        }
+        Some(value)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -221,6 +274,60 @@ mod tests {
             i[4],
             ((f64::from(-2.0f32 * 0.5) - f64::from(7.0f32 * 3.0)) / det) as f32
         );
+    }
+
+    /// T1 (brief S1-193): the stepped ramp gives, on every pixel, the integer of the `i128` formula
+    /// c0 + ⌊(i − il)·(c1 − c0)/den⌋ taken modulo 2⁶⁴ (the per-pixel division's `as i64`), over
+    /// the callers' ranges with margin: c0, c1 in ±2³², `den` up to `i32::MAX`, start offsets up to
+    /// `i32::MAX`.
+    #[test]
+    fn ramp_steps_as_the_division() {
+        let span = 2000i64;
+        let check = |c0: i64, c1: i64, off: i64, den: i64| {
+            let ramp = Ramp::new(c0, c1, off, den);
+            for (j, got) in (0..span).zip(ramp) {
+                let d = (i128::from(off + j) * i128::from(c1 - c0)).div_euclid(i128::from(den));
+                let want = (i128::from(c0) + d) as i64;
+                assert_eq!(got, want, "c0 {c0} c1 {c1} off {off} den {den} pixel {j}");
+            }
+        };
+        let max = i64::from(i32::MAX);
+        let edge = 1i64 << 32;
+        let pairs = [
+            (0, 0),
+            (5, 5),
+            (0, (1 << 31) - 1),
+            ((1 << 31) - 1, 0),
+            (-edge, edge),
+            (edge, -edge),
+            (12_345, 12_346),
+            (7, -3),
+        ];
+        let dens = [1, 2, 3, 255, 256, 1000, 65_535, 1 << 20, max - 1, max];
+        for &den in &dens {
+            for &(c0, c1) in &pairs {
+                for off in [0, 1, 999, (den - span / 2).max(0), max - span, max] {
+                    check(c0, c1, off, den);
+                }
+            }
+        }
+        // A seeded sample (splitmix64): ends anywhere in ±2³², `den` of every magnitude.
+        let mut state = 0x5193_u64;
+        let mut next = || {
+            state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let mut z = state;
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            z ^ (z >> 31)
+        };
+        for _ in 0..400 {
+            let c0 = (next() % (2 * edge as u64 + 1)) as i64 - edge;
+            let c1 = (next() % (2 * edge as u64 + 1)) as i64 - edge;
+            let bits = next() % 32;
+            let den = ((next() % (1 << bits)) as i64).clamp(1, max);
+            let off = (next() % (max as u64 + 1)) as i64;
+            check(c0, c1, off, den);
+        }
     }
 
     #[test]

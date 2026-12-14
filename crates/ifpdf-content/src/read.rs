@@ -1,6 +1,6 @@
 //! Reading objects by the run: only through `Document::get`, `value` and the model API, with the
 //! run memory by `ObjId` (brief S1-12, item 9).
-use ifpdf_model::{Chain, Error, ErrorKind, ObjId, Object, Value};
+use ifpdf_model::{Chain, Error, ErrorKind, Name, ObjId, Object, Value};
 
 /// Dereferencing through the run memory.
 pub(crate) trait Reads {
@@ -39,6 +39,20 @@ pub(crate) trait Reads {
     /// default none.
     fn size_miss(&self, _raw: &Object) -> Option<ObjId> {
         None
+    }
+
+    /// Whether a name inside a colour-space array is looked up in the `/ColorSpace` resources, as
+    /// gs reads it (brief S1-198, D1, D2): only at the sites of the gs reading that make the
+    /// lookup. By default not.
+    fn members(&self) -> bool {
+        false
+    }
+
+    /// The value a `/ColorSpace` resource holds for the member name `name`, looked up as `cs`
+    /// looks it up (brief S1-198, D1); `None`: not held. Asked only where [`Reads::members`]; by
+    /// default none.
+    fn space_name(&mut self, _name: &Name) -> Result<Option<Value>, Error> {
+        Ok(None)
     }
 }
 

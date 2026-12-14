@@ -5,7 +5,6 @@
 
 use std::ops::Range;
 
-use ifpdf_color::quant;
 use ifpdf_model::Name;
 use ifpdf_raster::Runs;
 
@@ -52,10 +51,20 @@ pub(crate) struct Band {
     /// The cancel flag of the run ([`Band::with_cancel`]; brief S1-188, step 4, a tiling pattern):
     /// [`Band::periodic`] reads it once per row.
     cancel: ifpdf_host::Cancel,
+    /// cv → the 8-bit sample of [`Band::put_runs`], [`Band::span`], [`Band::cover`] and
+    /// [`Band::periodic`] (brief S1-196, D1): [`ifpdf_color::quant::device_eight`] on the composite CMYK device,
+    /// otherwise [`ifpdf_color::quant::eight`]; [`Band::solid`] and [`Band::linear`] keep cv >> 8 (D4).
+    eight: fn(u16) -> u8,
+}
+
+/// The 8-bit sample of a 16-bit shading cv (`≫ 8`): [`Band::solid`] and [`Band::pixels`].
+fn eight(cv: u16) -> u8 {
+    (cv >> 8) as u8
 }
 
 impl Band {
-    /// The band [y0, y1) of a page `width × height`; `smooth` — keep the 'smooth colour' mask.
+    /// The band [y0, y1) of a page `width × height`; `smooth` — keep the 'smooth colour' mask;
+    /// `eight` — cv → the 8-bit sample of the writers of a paint (brief S1-196, D1).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         width: u32,
@@ -65,6 +74,7 @@ impl Band {
         limit: u64,
         names: impl IntoIterator<Item = Name>,
         smooth: bool,
+        eight: fn(u16) -> u8,
     ) -> Band {
         let (width, height) = (width as usize, height as usize);
         let y1 = (rows.end as usize).min(height);
@@ -82,6 +92,7 @@ impl Band {
             smooth: smooth.then(|| vec![None; width * (y1 - y0)]),
             screen: false,
             cancel: ifpdf_host::Cancel::new(),
+            eight,
         }
     }
 
@@ -125,7 +136,7 @@ impl Band {
     }
 
     /// S1-154 P1 D1: on the screen input a fill, a stroke, a glyph, a shading and a tiling cell
-    /// write the level of their 16-bit cv, [`quant::screen_w`] (`research/35` §1.5 step 1); the
+    /// write the level of their 16-bit cv, [`ifpdf_color::quant::screen_w`] (`research/35` §1.5 step 1); the
     /// spans and coverage of images and stencil masks come mapped by their producer
     /// (`Device::plate_screen`; [`Band::span`] and [`Band::cover`] do not map). Elsewhere the cv
     /// itself.
@@ -172,7 +183,7 @@ impl Band {
     /// The painting of a set (`research/21` §7, R16) in the band rows: the values and the mask — by
     /// planes in hash order. A plane with a mask gets its value in every pixel of the band's
     /// `runs`, 0 included; a plane without a mask does not change and is not allocated; 8 bit —
-    /// [`quant::eight`].
+    /// the band's `eight` ([`Band::new`]).
     pub(crate) fn put_runs(
         &mut self,
         runs: &Runs,
@@ -191,9 +202,10 @@ impl Band {
             }
             let (cols, y0) = ((self.x0, self.width), self.y0);
             let level = self.level(value);
+            let eight = (self.eight)(value);
             match self.buffer(k, value != 0)? {
                 Some(Buffer::U8(samples)) => {
-                    write_rows(samples, cols, y0, runs, rows.clone(), quant::eight(value));
+                    write_rows(samples, cols, y0, runs, rows.clone(), eight);
                 }
                 Some(Buffer::U16(samples)) => {
                     write_rows(samples, cols, y0, runs, rows.clone(), level);
@@ -220,6 +232,7 @@ impl Band {
         if span.is_empty() {
             return Ok(());
         }
+        let eight = self.eight;
         for (k, (&value, &paint)) in values.iter().zip(mask).enumerate().take(self.planes()) {
             if !paint {
                 continue;
@@ -227,7 +240,7 @@ impl Band {
             match self.row(k, y, value != 0)? {
                 Some(Row::U8(row)) => {
                     if let Some(slice) = row.get_mut(span.clone()) {
-                        slice.fill(quant::eight(value));
+                        slice.fill(eight(value));
                     }
                 }
                 Some(Row::U16(row)) => {
@@ -268,10 +281,11 @@ impl Band {
                 Some(Row::U16(row)) => row.get(x).copied().unwrap_or(0),
             };
             let new = ifpdf_raster::image::blend(old, color, a);
+            let eight = (self.eight)(new);
             match self.row(k, y, new != 0)? {
                 Some(Row::U8(row)) => {
                     if let Some(slot) = row.get_mut(x) {
-                        *slot = quant::eight(new);
+                        *slot = eight;
                     }
                 }
                 Some(Row::U16(row)) => {
@@ -306,12 +320,67 @@ impl Band {
             match self.row(k, y, value != 0)? {
                 Some(Row::U8(s)) => {
                     if let Some(slice) = s.get_mut(range.clone()) {
-                        slice.fill((value >> 8) as u8);
+                        slice.fill(eight(value));
                     }
                 }
                 Some(Row::U16(s)) => {
                     if let Some(slice) = s.get_mut(range.clone()) {
                         slice.fill(level);
+                    }
+                }
+                None => {}
+            }
+        }
+        self.smooth_span(y, x0, x1, smooth);
+        Ok(())
+    }
+
+    /// A segment [x0, x1) of the row `y` with a colour per pixel (brief S1-197, D2): `values`
+    /// holds the 16-bit cv of every plane per pixel, the plane takes it as [`Band::solid`] does
+    /// (16 bit — its level; 8 bit — [`eight`]) in the drawn planes `drawn`; `smooth` — as
+    /// [`Band::solid`].
+    pub(crate) fn pixels(
+        &mut self,
+        y: i32,
+        (x0, x1): (i32, i32),
+        values: &[u16],
+        drawn: &[bool],
+        smooth: Option<Option<Smooth>>,
+    ) -> Result<(), Error> {
+        let planes = drawn.len();
+        if planes == 0 || x0 >= x1 {
+            return Ok(());
+        }
+        // The page columns the band holds; the pixel of the page column `i` is `i - x0`.
+        let held = self.cols_of(i64::from(x0.max(0)), i64::from(x1.max(0)));
+        let first = held.start + self.x0;
+        let skip = usize::try_from(first as i64 - i64::from(x0)).unwrap_or(0);
+        for (k, &on) in drawn.iter().enumerate() {
+            if !on {
+                continue;
+            }
+            let plane = || values.iter().skip(k).step_by(planes).skip(skip);
+            let nonzero = plane().take(held.len()).any(|&v| v != 0);
+            let screen = self.screen;
+            match self.row(k, y, nonzero)? {
+                Some(Row::U8(s)) => {
+                    for (slot, &value) in s
+                        .get_mut(held.clone())
+                        .unwrap_or_default()
+                        .iter_mut()
+                        .zip(plane())
+                    {
+                        *slot = eight(value);
+                    }
+                }
+                Some(Row::U16(s)) => {
+                    for (slot, &value) in s
+                        .get_mut(held.clone())
+                        .unwrap_or_default()
+                        .iter_mut()
+                        .zip(plane())
+                    {
+                        *slot = if screen { screen_w(value) } else { value };
                     }
                 }
                 None => {}
@@ -341,25 +410,22 @@ impl Band {
             let ca = c0.get(k).copied().unwrap_or(0);
             let cb = c1.get(k).copied().unwrap_or(ca);
             let nonzero = ca != 0 || cb != 0;
-            let step = i128::from(cb - ca);
-            let value = |i: i32| -> i64 {
-                let d = (i128::from(i - il) * step).div_euclid(i128::from(den));
-                ca + d as i64
-            };
             let screen = self.screen;
             // The page columns the band holds; a sample keeps its page column `i`.
             let held = self.cols_of(i64::from(x0), i64::from(x1));
             let off = self.x0 as i64;
-            let pixels = (held.start as i64 + off) as i32..(held.end as i64 + off) as i32;
+            let first = (held.start as i64 + off) as i32;
+            // The value of the page column `i` steps from the first held one (brief S1-193, D3).
+            let ramp = crate::shading::Ramp::new(ca, cb, i64::from(first) - i64::from(il), den);
             match self.row(k, y, nonzero)? {
                 Some(Row::U8(s)) => {
-                    for (i, slot) in pixels.zip(s.get_mut(held.clone()).unwrap_or_default()) {
-                        *slot = (value(i) >> 23).clamp(0, 255) as u8;
+                    for (value, slot) in ramp.zip(s.get_mut(held.clone()).unwrap_or_default()) {
+                        *slot = (value >> 23).clamp(0, 255) as u8;
                     }
                 }
                 Some(Row::U16(s)) => {
-                    for (i, slot) in pixels.zip(s.get_mut(held.clone()).unwrap_or_default()) {
-                        let cv = (value(i) >> 15).clamp(0, 65535) as u16;
+                    for (value, slot) in ramp.zip(s.get_mut(held.clone()).unwrap_or_default()) {
+                        let cv = (value >> 15).clamp(0, 65535) as u16;
                         *slot = if screen { screen_w(cv) } else { cv };
                     }
                 }
@@ -507,7 +573,7 @@ impl Band {
                     continue;
                 }
                 let mut n = 0;
-                let screen = self.screen;
+                let (screen, eight) = (self.screen, self.eight);
                 match self.row(k, y, nonzero)? {
                     Some(Row::U8(samples)) => {
                         for &(a, b) in &row_px {
@@ -517,7 +583,7 @@ impl Band {
                                         (usize::try_from(x - off), found.get(n))
                                     && let Some(slot) = samples.get_mut(x)
                                 {
-                                    *slot = quant::eight(v);
+                                    *slot = eight(v);
                                 }
                                 n += 1;
                             }
@@ -983,7 +1049,16 @@ mod tests {
 
     fn band(width: u32, height: u32, rows: Range<u32>, bits: Bits) -> Band {
         let names = PROCESS.iter().map(|name| Name::new(*name));
-        Band::new(width, height, rows, bits, 1 << 30, names, true)
+        Band::new(
+            width,
+            height,
+            rows,
+            bits,
+            1 << 30,
+            names,
+            true,
+            ifpdf_color::quant::eight,
+        )
     }
 
     /// A plane without a mask does not change: neither one painted earlier nor one not yet
@@ -1047,6 +1122,7 @@ mod tests {
             4 << 30,
             names,
             false,
+            ifpdf_color::quant::eight,
         );
         let error = huge.row(0, 0, true).err();
         assert!(

@@ -499,29 +499,39 @@ const _: fn() = || {
 };
 
 impl<'d> Interpreter<'d> {
-    /// The layers for printing are read once.
+    /// The layers for printing are read once ([`Document::layers`]): a refused `/OCProperties`
+    /// refuses; the warnings of the reading come with the interpreter.
     pub fn new(doc: &'d Document, options: Options) -> Result<Read<Interpreter<'d>>, Error> {
         let layers = doc.layers()?;
         let warnings = layers.warnings().to_vec();
         Ok(Read {
-            value: Interpreter {
-                doc,
-                layers,
-                options,
-                gs_mode: false,
-                form_resources_gs: false,
-                gs_reading: false,
-                gs_stop: doc.gs_stop(),
-                viewer_appearances: false,
-                link_border_only: false,
-                patterns_never_stop: false,
-                force: Force::default(),
-                target_media: None,
-                cancel: ifpdf_host::Cancel::new(),
-                tint_check: None,
-            },
+            value: Interpreter::with_layers(doc, layers, options),
             warnings,
         })
+    }
+
+    /// An interpreter over layers of `doc` the caller has read: `doc.layers()`
+    /// ([`Document::layers`]), or `doc.layers_absent()` ([`Document::layers_absent`]) for a reader
+    /// that goes on past a refused `/OCProperties`. The layers must come from `doc`: they read their
+    /// groups through their own document, so layers of another document give wrong visibility. The
+    /// caller takes `layers.warnings()` itself; otherwise as [`Interpreter::new`].
+    pub fn with_layers(doc: &'d Document, layers: Layers<'d>, options: Options) -> Interpreter<'d> {
+        Interpreter {
+            doc,
+            layers,
+            options,
+            gs_mode: false,
+            form_resources_gs: false,
+            gs_reading: false,
+            gs_stop: doc.gs_stop(),
+            viewer_appearances: false,
+            link_border_only: false,
+            patterns_never_stop: false,
+            force: Force::default(),
+            target_media: None,
+            cancel: ifpdf_host::Cancel::new(),
+            tint_check: None,
+        }
     }
 
     /// The gs mode is only for comparison with the reference (the test stand, tests; brief S1-34,

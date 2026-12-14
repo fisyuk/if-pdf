@@ -32,6 +32,14 @@ const CONTENT_STOP: [&str; 1] = [
 /// stops (S1-157 D1 (d), coordinator ruling (4)); without it the item is dropped.
 const KIDS_STOP: [&str; 1] = ["kids_missing_ref"];
 
+/// `/Contents 7 0 R` of page 2 under `/Size 7`, no entry, its body in a gap: the reference reads
+/// null in every reading (ISO 32000-2 7.3.10; brief S1-194, D4), so with the switch the stop check
+/// refuses as for any missing `/Contents` (coordinator ruling of 2026-12-13 on the S1-194 K2
+/// stop). The departure of D4: gs rebuilds the table and reads the body. Under the switch gs was
+/// measured on `fr_above`, a similar shape (a resource `999 0 R`), where it exits 1 for its own
+/// reason (S1-194 measure `s1194_fr`); on this file `TO MEASURE`.
+const D4_STOP: [&str; 1] = ["ref_body_noentry"];
+
 /// The default gs mode: the default kinds (S1-95, R1).
 fn safe() -> Repair {
     Repair::only(Repair::gs().kinds().filter(|kind| kind.by_default()))
@@ -180,13 +188,19 @@ fn pdfwrite_against_api() {
             let (expected, codes) = oracle(&data, *repair);
             let switch = keys.contains(&"-dPDFSTOPONERROR");
             let kids_stop = switch && KIDS_STOP.contains(&name);
-            let stops = switch && CONTENT_STOP.contains(&name) || kids_stop;
+            let d4_stop = switch && D4_STOP.contains(&name);
+            let stops = switch && CONTENT_STOP.contains(&name) || kids_stop || d4_stop;
             match expected {
                 Ok(_) if stops => {
                     if ran.code != 1
                         || file.is_some()
                         || !ran.err.contains("Error: pdf.malformed: ")
                         || kids_stop && !ran.err.contains("; gs stops on it under -dPDFSTOPONERROR")
+                        || d4_stop
+                            && !ran.err.contains(
+                                "page 2: /Contents refers to a missing object 7 0; gs stops on \
+                                 it under -dPDFSTOPONERROR",
+                            )
                     {
                         fail(format!(
                             "expected the check's pdf.malformed: {} {}",

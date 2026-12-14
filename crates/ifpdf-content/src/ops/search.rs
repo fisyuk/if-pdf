@@ -221,6 +221,20 @@ impl Run<'_, '_> {
             .map(|((_, place, _), _, _)| place))
     }
 
+    /// The place where a `/ColorSpace` name of a cached parse resolves now (brief S1-198, D4): the
+    /// steps of [`Run::search`] by the contexts of the frames, without a note, a
+    /// [`crate::Sink::lookup`] event or the shape of a miss; the steps beyond the top frame are
+    /// counted and the frame marked as taking from its callers as the search counts and marks
+    /// them. `None`: not held.
+    pub(crate) fn quiet_place(&mut self, name: &Name) -> Result<Option<Place>, Error> {
+        let miss = std::mem::take(&mut self.miss);
+        let above = self.above.take();
+        let found = self.probe_chain(false, Category::ColorSpace, name, Dangling::Stops);
+        self.miss = miss;
+        self.above = above;
+        found
+    }
+
     /// The D2 stop (brief S1-117) of the top frame, whose own `/Resources` is null or refers to an
     /// undefined object ([`crate::run::Frame::void`]): `None` for any other frame; `Some(own)`: the
     /// search ends after its own step, at the page's dictionary, which a form under the gs rule

@@ -115,6 +115,12 @@ pub(crate) fn kept(refusal: &str) -> bool {
 /// The largest nesting of spaces: the base, the alternate.
 const DEPTH: usize = 8;
 
+/// The parse refusal past [`DEPTH`] reached through `/ColorSpace` resource names of the gs reading
+/// (brief S1-198, D3; measure `s1198` `ix_loop`): a space that does not parse, not a kept kind, so
+/// `cs` skips it and stops on it under `-dPDFSTOPONERROR`.
+const NAMES_TOO_DEEPLY: &str =
+    "colour space is nested too deeply through /ColorSpace resource names";
+
 /// A space node: a file value (dereferenced) or an inline object.
 #[derive(Clone, Debug)]
 pub(crate) enum Node {
@@ -205,6 +211,10 @@ pub(crate) struct Reading {
     pub(crate) before: Option<Arc<ColorSpace>>,
     /// Every reading taken is D6's.
     only_d6: bool,
+    /// The readings of a name inside the colour space (brief S1-198, D1, D2), without the site
+    /// prefix: `cs`, `CS`, an image and an inline image give them with theirs, the other sites
+    /// read the space silently.
+    pub(crate) named: Vec<DictNote>,
 }
 
 /// The refusal of an ICCBased space whose `/N` disagrees with its profile, as the render gives it
@@ -221,14 +231,7 @@ fn read_as(
     refusal: Option<Refusal>,
     d6: bool,
 ) {
-    let found = reading.get_or_insert_with(|| Reading {
-        notes: Vec::new(),
-        refusal: None,
-        inner: false,
-        by_n: false,
-        before: None,
-        only_d6: true,
-    });
+    let found = reading.get_or_insert_with(Reading::empty);
     found.notes.push(DictNote { kind, text });
     if refusal.is_some() {
         found.only_d6 &= d6;
@@ -238,20 +241,37 @@ fn read_as(
     }
 }
 
+impl Reading {
+    fn empty() -> Reading {
+        Reading {
+            notes: Vec::new(),
+            refusal: None,
+            inner: false,
+            by_n: false,
+            before: None,
+            only_d6: true,
+            named: Vec::new(),
+        }
+    }
+}
+
+/// Add a reading of a name inside the colour space (brief S1-198, D1, D2): its note, without a
+/// refusal.
+fn read_named(reading: &mut Option<Reading>, kind: NoteKind, text: String) {
+    reading
+        .get_or_insert_with(Reading::empty)
+        .named
+        .push(DictNote { kind, text });
+}
+
 /// Add the readings of a nested parse that succeeded ([`read_as`] for each).
 fn merge(reading: &mut Option<Reading>, found: Option<Reading>) {
     let Some(found) = found else {
         return;
     };
-    let target = reading.get_or_insert_with(|| Reading {
-        notes: Vec::new(),
-        refusal: None,
-        inner: false,
-        by_n: false,
-        before: None,
-        only_d6: true,
-    });
+    let target = reading.get_or_insert_with(Reading::empty);
     target.notes.extend(found.notes);
+    target.named.extend(found.named);
     target.only_d6 &= found.only_d6;
     target.inner |= found.inner;
     if target.refusal.is_none() {
@@ -297,14 +317,21 @@ pub(crate) fn parse_read(
     node: Node,
 ) -> Result<Result<Parsed, Refusal>, Error> {
     let mut reading = None;
-    let found = parse_in(reads, node.clone(), 0, true, true, true, &mut reading)?;
+    let at = Pos {
+        top: true,
+        reach: true,
+        d1: true,
+        member: Member::Value,
+        names: 0,
+    };
+    let found = parse_in(reads, node.clone(), 0, at, &mut reading)?;
     if found.is_ok()
         && let Some(reading) = reading.as_mut()
         && reading.only_d6
         && reading.refusal.is_some()
     {
         // Without D6 (`top` false) the parse is the one before S1-138.
-        reading.before = parse_in(reads, node, 0, false, true, true, &mut None)?
+        reading.before = parse_in(reads, node, 0, Pos { top: false, ..at }, &mut None)?
             .ok()
             .map(Arc::new);
     }
@@ -319,7 +346,14 @@ pub(crate) fn parse(
     node: Node,
     depth: usize,
 ) -> Result<Result<ColorSpace, Refusal>, Error> {
-    parse_in(reads, node, depth, false, depth == 0, true, &mut None)
+    let at = Pos {
+        top: false,
+        reach: depth == 0,
+        d1: true,
+        member: Member::No,
+        names: 0,
+    };
+    parse_in(reads, node, depth, at, &mut None)
 }
 
 /// [`parse`] of an entry of DeviceN `/Colorants`, not a site: a Separation alternate keeps
@@ -328,35 +362,83 @@ pub(crate) fn parse_entry(
     reads: &mut dyn Reads,
     node: Node,
 ) -> Result<Result<ColorSpace, Refusal>, Error> {
-    parse_in(reads, node, 0, false, true, false, &mut None)
+    // S1-198 D1: at the inks' first setting a name entry is resolved where the reader looks
+    // names up.
+    let at = Pos {
+        top: false,
+        reach: true,
+        d1: false,
+        member: Member::Value,
+        names: 0,
+    };
+    parse_in(reads, node, 0, at, &mut None)
 }
 
-/// [`parse`] with its readings in `reading`. `top`: the space parsed at a site ([`parse_read`])
-/// or the base of an `/Indexed` space there, where D6 holds (measures `s1138_more` `n_ixicc`,
-/// `s1138_third`). `reach`: the readings of D4 and D5 of S1-138 hold here, at the top of the
-/// space and at depth 1 in an `/Indexed` base, a Separation or DeviceN alternate and a Pattern
-/// base (brief S1-148, D3; measure `s1148` `n_*`). `d1`: the reading of D1 of S1-148 holds at
-/// depth 0 (not in a `/Colorants` entry, [`parse_entry`]).
+/// What a name node of a space is for the member lookup of the gs reading (brief S1-198, D1, D2).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Member {
+    /// Not looked up: a space read without the lookup, an ICCBased `/Alternate`.
+    No,
+    /// A member inside an array (an `/Indexed` base, a Separation or DeviceN alternate, a Pattern
+    /// base): `/G`, `/RGB`, `/CMYK` read as their device family (D2), another name is looked up.
+    Array,
+    /// The top of a space at a site with the lookup, or the value found for a name: a name is
+    /// looked up, without D2 (not measured).
+    Value,
+}
+
+/// Where a node of [`parse_in`] stands. `top`: the space parsed at a site ([`parse_read`]) or the
+/// base of an `/Indexed` space there, where D6 holds (measures `s1138_more` `n_ixicc`,
+/// `s1138_third`). `reach`: the readings of D4 and D5 of S1-138 hold here, at the top of the space
+/// and at depth 1 in an `/Indexed` base, a Separation or DeviceN alternate and a Pattern base
+/// (brief S1-148, D3; measure `s1148` `n_*`). `d1`: the reading of D1 of S1-148 holds at depth 0
+/// (not in a `/Colorants` entry, [`parse_entry`]). `member`: the node for the member lookup;
+/// `names`: the names resolved on the way here, each a level of [`DEPTH`] (brief S1-198, D1, D3).
+#[derive(Clone, Copy, Debug)]
+struct Pos {
+    top: bool,
+    reach: bool,
+    d1: bool,
+    member: Member,
+    names: usize,
+}
+
+impl Pos {
+    /// A member of the array at `depth` (brief S1-198, D1): `top` as given, the readings of S1-148
+    /// D3 at depth 1, the member lookup.
+    fn member(self, depth: usize, top: bool) -> Pos {
+        Pos {
+            top,
+            reach: depth == 0,
+            d1: false,
+            member: Member::Array,
+            names: self.names,
+        }
+    }
+}
+
+/// [`parse`] with its readings in `reading`, the node `node` at `depth` standing at `at`.
 fn parse_in(
     reads: &mut dyn Reads,
     node: Node,
     depth: usize,
-    top: bool,
-    reach: bool,
-    d1: bool,
+    at: Pos,
     reading: &mut Option<Reading>,
 ) -> Result<Result<ColorSpace, Refusal>, Error> {
-    if depth > DEPTH {
-        return Ok(Err(NESTED_TOO_DEEPLY.into()));
+    if depth + at.names > DEPTH {
+        return Ok(Err(if at.names > 0 {
+            NAMES_TOO_DEEPLY.into()
+        } else {
+            NESTED_TOO_DEEPLY.into()
+        }));
     }
+    let Pos { top, reach, d1, .. } = at;
     let inline = node.inline();
     if let Some(name) = node.name() {
-        return Ok(device(name.as_bytes(), inline).ok_or_else(|| {
-            format!(
-                "unknown colour space /{}",
-                ifpdf_cos::quote(name.as_bytes())
-            )
-        }));
+        if let Some(space) = device(name.as_bytes(), inline) {
+            return Ok(Ok(space));
+        }
+        return member_name(reads, &name, depth, at, reading);
     }
     if !matches!(node.object(), Some(Object::Array(_))) {
         return Ok(Err("colour space is neither a name nor an array".into()));
@@ -396,7 +478,7 @@ fn parse_in(
         b"Pattern" => match item(reads, 1)? {
             None => ColorSpace::Pattern { base: None },
             Some(base) => {
-                match parse_in(reads, base, depth + 1, false, depth == 0, false, reading)? {
+                match parse_in(reads, base, depth + 1, at.member(depth, false), reading)? {
                     Ok(base) => ColorSpace::Pattern {
                         base: Some(Box::new(base)),
                     },
@@ -455,15 +537,15 @@ fn parse_in(
             if let Some(found) = found {
                 // The readings of an alternate that does not parse are not taken.
                 let mut own = None;
-                match parse_in(
-                    reads,
-                    Node::File(found),
-                    depth + 1,
-                    false,
-                    false,
-                    false,
-                    &mut own,
-                )? {
+                // Not a member: no lookup, no D2 (brief S1-198, D1).
+                let alternate_at = Pos {
+                    top: false,
+                    reach: false,
+                    d1: false,
+                    member: Member::No,
+                    names: at.names,
+                };
+                match parse_in(reads, Node::File(found), depth + 1, alternate_at, &mut own)? {
                     Ok(space) => {
                         merge(reading, own);
                         alternate = Some(Box::new(space));
@@ -544,7 +626,7 @@ fn parse_in(
             let Some(base) = item(reads, 1)? else {
                 return Ok(Err(missing(reads, &node, 1, "Indexed has no base")));
             };
-            let base = match parse_in(reads, base, depth + 1, top, depth == 0, false, reading)? {
+            let base = match parse_in(reads, base, depth + 1, at.member(depth, top), reading)? {
                 Ok(base) => base,
                 Err(refusal) => return Ok(Err(refusal)),
             };
@@ -600,7 +682,7 @@ fn parse_in(
             // D1 of S1-148 not under an outer `All` or `None` (not measured).
             let inner = d1 && depth == 0 && !matches!(name.as_bytes(), b"All" | b"None");
             let (alternate, tint) =
-                match alternate_and_tint(reads, &node, 2, depth, inner, reading)? {
+                match alternate_and_tint(reads, &node, (depth, at), inner, reading)? {
                     Ok(Alternate::Space(alternate, tint)) => (alternate, tint),
                     Ok(Alternate::Inner(inner)) => return Ok(Ok(read_inner(reading, *inner))),
                     Err(refusal) => return Ok(Err(refusal)),
@@ -641,14 +723,17 @@ fn parse_in(
                     .iter()
                     .any(|name| matches!(name.as_bytes(), b"All" | b"None"));
             let (alternate, tint) =
-                match alternate_and_tint(reads, &node, 2, depth, inner, reading)? {
+                match alternate_and_tint(reads, &node, (depth, at), inner, reading)? {
                     Ok(Alternate::Space(alternate, tint)) => (alternate, tint),
                     Ok(Alternate::Inner(inner)) => return Ok(Ok(read_inner(reading, *inner))),
                     Err(refusal) => return Ok(Err(refusal)),
                 };
             let attributes = item(reads, 4)?;
             let (colorants, nchannel, process, cmyk) = match &attributes {
-                Some(attributes) => self::attributes(reads, attributes)?,
+                Some(attributes) => match self::attributes(reads, attributes, reading)? {
+                    Ok(found) => found,
+                    Err(refusal) => return Ok(Err(refusal)),
+                },
                 None => (Vec::new(), false, Vec::new(), false),
             };
             let derived = Derived::new(&list, &cuts, &colorants, &process, nchannel, cmyk);
@@ -666,6 +751,117 @@ fn parse_in(
         _ => return Ok(Err(unknown_family(&family))),
     };
     Ok(Ok(space))
+}
+
+/// A name that is no device family at the node standing at `at` (brief S1-198): in the gs reading
+/// at a site with the member lookup ([`Reads::members`]), a member `/G`, `/RGB`, `/CMYK` reads as
+/// its device family before any lookup (D2), and a name outside the families and the
+/// abbreviations is looked up as `cs` looks it up and its value parsed in place of it, one level
+/// of [`DEPTH`] more (D1); any other name, and a name not held, refuses as before (D3).
+fn member_name(
+    reads: &mut dyn Reads,
+    name: &Name,
+    depth: usize,
+    at: Pos,
+    reading: &mut Option<Reading>,
+) -> Result<Result<ColorSpace, Refusal>, Error> {
+    let quoted = ifpdf_cos::quote(name.as_bytes());
+    let unknown = || Ok(Err(format!("unknown colour space /{quoted}")));
+    if at.member == Member::No || !reads.members() {
+        return unknown();
+    }
+    // D2 (measure `s1198` `ab_*`): gs reads the device family, also where the resources hold the
+    // name, and never stops.
+    if at.member == Member::Array
+        && let Some(space) = device(name.as_bytes(), true)
+    {
+        read_named(
+            reading,
+            NoteKind::DrawnRepair,
+            format!(
+                "/{quoted} inside the colour space is an inline-image abbreviation (ISO 32000-2 \
+                 8.9.7, Table 92): read as {}, as gs does",
+                space.family()
+            ),
+        );
+        return Ok(Ok(space));
+    }
+    if known_family(name.as_bytes()) {
+        return unknown();
+    }
+    // D1 (measure `s1198` `ix_*`, `sep_*`, `dn_cs`, `pat_cs`, `top_chain`): gs reads the
+    // resource silently, never a stop; D3: a name not held refuses (`nf_ix_cs`, `nf_ix_im`).
+    let Some(found) = held(reads, name)? else {
+        return unknown();
+    };
+    read_resource(reading, &quoted);
+    let found_at = Pos {
+        member: Member::Value,
+        names: at.names + 1,
+        ..at
+    };
+    parse_in(reads, Node::File(found), depth, found_at, reading)
+}
+
+/// The `pdf.gs_reading` note of a held name `/quoted` inside the colour space (brief S1-198, D1).
+fn read_resource(reading: &mut Option<Reading>, quoted: &str) {
+    read_named(
+        reading,
+        NoteKind::Reading,
+        format!(
+            "/{quoted} inside the colour space names a /ColorSpace resource (ISO 32000-2 8.6.3: \
+             a colour space defined in terms of another is given directly): read as that \
+             resource, as gs does"
+        ),
+    );
+}
+
+/// The value a `/ColorSpace` resource holds for the member name `name` ([`Reads::space_name`]),
+/// dereferenced; `None`: not held, held as null or dangling (brief S1-198, D3).
+fn held(reads: &mut dyn Reads, name: &Name) -> Result<Option<Value>, Error> {
+    let found = match reads.space_name(name)? {
+        Some(found) => resolve(reads, found)?,
+        None => None,
+    };
+    Ok(found.filter(|found| !matches!(found.object(), Some(Object::Null))))
+}
+
+/// A name of the DeviceN attributes (`/Colorants` entry, `/Process /ColorSpace`) looked up where
+/// the reader looks member names up (brief S1-198, D1, D3): `Ok(None)` not looked up (no lookup,
+/// not a name, a family or an abbreviation), `Ok(Some(value))` the held value, `Err` the refusal of
+/// a name not held. A held name gives D1's note ([`read_resource`]).
+fn attribute_name(
+    reads: &mut dyn Reads,
+    node: &Node,
+    reading: &mut Option<Reading>,
+) -> Result<Result<Option<Value>, Refusal>, Error> {
+    let Some(name) = node.name() else {
+        return Ok(Ok(None));
+    };
+    if !reads.members() || known_family(name.as_bytes()) {
+        return Ok(Ok(None));
+    }
+    let quoted = ifpdf_cos::quote(name.as_bytes());
+    Ok(match held(reads, &name)? {
+        Some(found) => {
+            read_resource(reading, &quoted);
+            Ok(Some(found))
+        }
+        None => Err(format!("unknown colour space /{quoted}")),
+    })
+}
+
+/// Whether `value` is an array whose first item is a name outside the colour space families and
+/// the abbreviations (brief S1-198, D5; measure `s1198` `pg_bad`).
+pub(crate) fn unknown_family_array(reads: &mut dyn Reads, value: &Value) -> Result<bool, Error> {
+    let node = Node::File(value.clone());
+    if !matches!(node.object(), Some(Object::Array(_))) {
+        return Ok(false);
+    }
+    Ok(node
+        .item(reads, 0)?
+        .and_then(|item| item.name())
+        .is_some_and(|name| !known_family(name.as_bytes())))
 }
 
 /// The parse refusal of an unknown family.
@@ -707,12 +903,13 @@ pub(crate) enum ShadingRefusal {
     /// the space, or the family of an array that is the base of an `/Indexed` at the top (measure
     /// `s1184` `sh_fooname`, `sh_foo`, `sh_ixfoo`): at `sh` gs paints nothing and stops on it
     /// under `-dPDFSTOPONERROR`; at `scn` or `SCN` of a shading pattern gs skips the operator and
-    /// keeps the colour, never a stop (brief S1-189, D1; measure `s1189` `pt_*`). A name at the
-    /// top that the `/ColorSpace` resources hold is not one (the caller's lookup).
+    /// keeps the colour, never a stop (brief S1-189, D1; measure `s1189` `pt_*`). Outside the gs
+    /// reading a name at the top that the `/ColorSpace` resources hold is not one (the caller's
+    /// lookup); under it the name reads as that resource (brief S1-194, D1).
     UnknownFamily,
     /// Any other refusal, an unknown family elsewhere (a Separation alternate, a Pattern base)
-    /// and a top-level name the `/ColorSpace` resources hold (gs resolves it and paints, S1-184 P1
-    /// diff review, item 1) among them: it keeps refusing.
+    /// and, outside the gs reading, a top-level name the `/ColorSpace` resources hold (gs resolves
+    /// it and paints, S1-184 P1 diff review, item 1) among them: it keeps refusing.
     Other,
 }
 
@@ -847,17 +1044,18 @@ fn read_inner(reading: &mut Option<Reading>, inner: ColorSpace) -> ColorSpace {
     inner
 }
 
-/// The alternate (member `at`) and the tint transform (member `at + 1`) of a Separation or DeviceN
-/// space at `depth`, with the readings of the alternate in `reading`. `inner`: the reading of D1
-/// of S1-148 holds here (depth 0, not a `/Colorants` entry, no outer name `All` or `None`).
+/// The alternate (member 2) and the tint transform (member 3) of a Separation or DeviceN space at
+/// `depth` standing at `pos`, with the readings of the alternate in `reading`. `inner`: the
+/// reading of D1 of S1-148 holds here (depth 0, not a `/Colorants` entry, no outer name `All` or
+/// `None`).
 fn alternate_and_tint(
     reads: &mut dyn Reads,
     node: &Node,
-    at: usize,
-    depth: usize,
+    (depth, pos): (usize, Pos),
     inner: bool,
     reading: &mut Option<Reading>,
 ) -> Result<Result<Alternate, Refusal>, Error> {
+    let at = 2;
     let Some(alternate) = node.item(reads, at)? else {
         return Ok(Err(missing(reads, node, at, "no alternate colour space")));
     };
@@ -870,9 +1068,7 @@ fn alternate_and_tint(
         reads,
         alternate,
         depth + 1,
-        false,
-        depth == 0,
-        false,
+        pos.member(depth, false),
         reading,
     )? {
         Ok(space) => space,
@@ -906,12 +1102,16 @@ fn alternate_and_tint(
 
 /// The DeviceN attributes (Table 71): the `/Colorants` keys in dictionary order, whether it is
 /// NChannel, the names of `/Process /Components`, whether `/Process /ColorSpace` is CMYK
-/// ([`cmyk_process_space`]).
+/// ([`cmyk_process_space`]). Where the reader looks member names up (brief S1-198, D1, D3), a
+/// `/Colorants` entry or a `/Process /ColorSpace` that is a name is looked up: not held, the space
+/// refuses; a held `/Colorants` value is not parsed here, a held `/Process /ColorSpace` value is
+/// read as a direct one; a held name gives D1's note.
 #[allow(clippy::type_complexity)]
 fn attributes(
     reads: &mut dyn Reads,
     node: &Node,
-) -> Result<(Vec<Name>, bool, Vec<Name>, bool), Error> {
+    reading: &mut Option<Reading>,
+) -> Result<Result<(Vec<Name>, bool, Vec<Name>, bool), Refusal>, Error> {
     let get = |reads: &mut dyn Reads, node: &Node, key: &[u8]| -> Result<Option<Node>, Error> {
         match node {
             Node::File(value) => match value.key(key) {
@@ -930,7 +1130,21 @@ fn attributes(
         .is_some_and(|name| name.as_bytes() == b"NChannel");
     let colorants = match get(reads, node, b"Colorants")? {
         Some(found) => match found.object() {
-            Some(Object::Dict(dict)) => dict.iter().map(|(name, _)| ink_name(name)).collect(),
+            Some(Object::Dict(dict)) => {
+                let keys: Vec<Name> = dict.iter().map(|(name, _)| name.clone()).collect();
+                // S1-198 D3 (measure `s1198` `nch_colfoo`): an entry name no resource holds
+                // refuses the space; a held one is not parsed here (D1).
+                if reads.members() {
+                    for key in &keys {
+                        if let Some(entry) = get(reads, &found, key.as_bytes())?
+                            && let Err(refusal) = attribute_name(reads, &entry, reading)?
+                        {
+                            return Ok(Err(refusal));
+                        }
+                    }
+                }
+                keys.iter().map(ink_name).collect()
+            }
             _ => Vec::new(),
         },
         None => Vec::new(),
@@ -938,7 +1152,13 @@ fn attributes(
     let mut process = Vec::new();
     let mut cmyk = false;
     if let Some(found) = get(reads, node, b"Process")? {
-        if let Some(space) = get(reads, &found, b"ColorSpace")? {
+        if let Some(mut space) = get(reads, &found, b"ColorSpace")? {
+            // S1-198 D1, D3 (measure `s1198` `nch_proc`, `nch_procfoo`).
+            match attribute_name(reads, &space, reading)? {
+                Ok(Some(held)) => space = Node::File(held),
+                Ok(None) => {}
+                Err(refusal) => return Ok(Err(refusal)),
+            }
             cmyk = match space.name() {
                 Some(family) => cmyk_process_space(family.as_bytes(), None),
                 None => {
@@ -963,7 +1183,7 @@ fn attributes(
             }
         }
     }
-    Ok((colorants, nchannel, process, cmyk))
+    Ok(Ok((colorants, nchannel, process, cmyk)))
 }
 
 /// The names of spot colourants that the capacity scan finds (E1, 'Output'): Separation, the
@@ -1245,7 +1465,7 @@ impl Run<'_, '_> {
         let value = lookup.as_ref().map(|(value, _)| value.clone());
         let found = match lookup {
             None => DefaultValue::Absent,
-            Some((value, place)) => match strict(self.space_at(place, value)?) {
+            Some((value, place)) => match strict(self.space_at(place, value, false)?.0) {
                 Ok(space) => DefaultValue::of(&space, key),
                 Err(refusal) => DefaultValue::Broken {
                     what: refusal,

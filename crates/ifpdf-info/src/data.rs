@@ -40,9 +40,12 @@ pub struct Data {
     /// The properties of the XMP packet of the catalog. The values are what the file declares, not
     /// a check of conformance to a standard.
     pub metadata: MetadataData,
-    /// The elements of the catalog `/OutputIntents`, in order.
+    /// The elements of the catalog `/OutputIntents`, in order. An `/OutputIntents` the core refuses
+    /// is read as absent: empty, with a note carrying the refusal code.
     pub output_intents: Vec<IntentData>,
-    /// The layers (`/OCProperties /OCGs`) in order; no `/OCProperties` means empty.
+    /// The layers (`/OCProperties /OCGs`) in order; no `/OCProperties` means empty. A
+    /// `/OCProperties` the core refuses is read as absent: empty, and the lists count all optional
+    /// content visible; a note carries the refusal code.
     pub layers: Vec<LayerData>,
     /// Pages: equal information is one entry with a group of numbers, taken from the first page.
     pub pages: Vec<PageData>,

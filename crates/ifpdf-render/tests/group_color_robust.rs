@@ -229,13 +229,16 @@ fn exercise(bytes: &[u8], options: &Options) -> Option<Result<String, String>> {
 }
 
 /// The page census is ready (`ifpdf_render::missing` is empty; the compositor — as in the render);
-/// `None` — the document or the census refused.
+/// `None` — the document or the census refused. The interpreter reads as the render reads, in the
+/// gs reading: a group or mask `/CS /Foo` leaves the form undrawn or drops the mask there (brief
+/// S1-194, D3; coordinator ruling of 2026-12-13 on the S1-194 K2 stop).
 fn census_ready(bytes: &[u8]) -> Option<bool> {
     let doc = Document::open(Bytes::from(bytes.to_vec()), &Limits::default()).ok()?;
     let page = doc.page(1)?.ok()?;
-    let interpreter = ifpdf_content::Interpreter::new(&doc, ifpdf_content::Options::default())
+    let mut interpreter = ifpdf_content::Interpreter::new(&doc, ifpdf_content::Options::default())
         .ok()?
         .value;
+    interpreter.set_gs_reading(true);
     let outcome = interpreter.inks(&page).ok()?;
     let mut features = outcome.features.clone();
     if ifpdf_render::compositor_enabled(&doc, &page, true, &features).ok()? {

@@ -17,7 +17,7 @@ use crate::color::{ColorSpace, Src, colorant_key};
 use crate::memo::{ENTRY, Owner, Place};
 use crate::read::{number, resolve};
 use crate::run::Run;
-use crate::space::{Node, declared, parse, parse_entry};
+use crate::space::{Node, declared, parse};
 
 /// gs sets at most 60 spot colourants (`-dMaxSpots`, S1-13, Z1).
 const MAX_SPOTS: usize = 60;
@@ -317,7 +317,7 @@ impl Run<'_, '_> {
             let Some(entry) = entry else {
                 return Ok(None);
             };
-            return Ok(match parse_entry(&mut self.memo, Node::File(entry)) {
+            return Ok(match self.entry_parse(Node::File(entry)) {
                 Ok(Ok(separation @ ColorSpace::Separation { .. })) => {
                     self.memo.retain(separation.weight(), None)?;
                     Some(First {

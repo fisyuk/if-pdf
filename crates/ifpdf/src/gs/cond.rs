@@ -165,7 +165,8 @@ pub fn intent_index(switches: &[Switch]) -> Option<usize> {
 
 /// The chosen output intent: the ICC profile and the CMYK flag by the header (ICC.1:2010 §7.2.6,
 /// the data colour space field, bytes 16–19). `None` — no key, the number is past the end of the
-/// array or the intent has no `/DestOutputProfile`: the default profile, as in gs
+/// array or the intent has no `/DestOutputProfile`, or, in a document with the gs reading, one
+/// that is not a stream (S1-192 O3): the default profile, as in gs
 /// (P3-A; `GhostscriptColorManagement.html` — an intent without an embedded profile is not
 /// taken).
 ///

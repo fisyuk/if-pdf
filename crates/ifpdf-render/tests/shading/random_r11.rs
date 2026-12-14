@@ -200,12 +200,16 @@ fn f1() -> Vec<Case> {
         };
         let mut env = String::new();
         let mut res = String::new();
+        // The page `/SM` above 0.02: the gs reference at `/SM 0` (brief S1-197, D8), with the twin
+        // and the blank at `/SM 0` too (coordinator ruling of 2026-12-14).
+        let mut exact = None;
         if rng.chance(0.5) {
             env.push_str("/S1 gs ");
-            res = format!(
-                " /ExtGState << /S1 << /SM {} >> >>",
-                n(rng.range(0.005, 0.1))
-            );
+            let sm = n(rng.range(0.005, 0.1));
+            res = format!(" /ExtGState << /S1 << /SM {sm} >> >>");
+            if sm.parse::<f64>().is_ok_and(|v| v > 0.02) {
+                exact = Some(" /ExtGState << /S1 << /SM 0 >> >>".to_string());
+            }
         }
         if rng.chance(0.25) {
             env.push_str(&clip(&mut rng));
@@ -261,9 +265,17 @@ fn f1() -> Vec<Case> {
             matrix.join(" ")
         )
         .into_bytes();
-        let twin = page(&env, &res, &twin, &[ps2(CONST2)], true);
-        let blank = page(&env, &res, &shading, &objects, false);
-        let expect = Expect::Smooth { twin, blank };
+        let expect = match exact {
+            Some(exact) => Expect::SmoothStandard {
+                equivalent: page(&env, &exact, &shading, &objects, true),
+                twin: page(&env, &exact, &twin, &[ps2(CONST2)], true),
+                blank: page(&env, &exact, &shading, &objects, false),
+            },
+            None => Expect::Smooth {
+                twin: page(&env, &res, &twin, &[ps2(CONST2)], true),
+                blank: page(&env, &res, &shading, &objects, false),
+            },
+        };
         out.push(Case {
             name: format!("р11-ф1-{i:03}"),
             pdf: page(&env, &res, &shading, &objects, true),
@@ -944,7 +956,13 @@ fn c9_mesh() -> Vec<Case> {
 /// trial repeat of the error gives 'matched' (`measurements.md` §8, §9). The expectation was
 /// changed after the first comparison to [`Expect::SmoothOrStandard`]; a difference is allowed only
 /// in the jobs (device, dpi) where it was measured (diff review, item 4; `measurements.md` §14).
-const LIST_COLORS: [(&str, &[(&str, u32)]); 3] = [
+///
+/// Case 2 of [`f1`] is a type 1 `SmoothStandard` case since S1-197 (its page sets `/SM` above 0.02), so
+/// [`all`] does not change it, and the type 1 paint pass writes no `pdf.by_standard`. Its listed
+/// jobs may differ from gs on the equivalent without the note (`tests/shading.rs`, `listed`): gs
+/// gives the list-end colour of `research/26` §20.4 item 4 at the pixel (28, 51), M 142 against
+/// the function's 162 (S1-197, measure `s197_f1`; coordinator ruling of 2026-12-14).
+pub const LIST_COLORS: [(&str, &[(&str, u32)]); 3] = [
     ("р11-ф1-002", &[("tiffsep", 72), ("psdcmyk16", 72)]),
     ("р11-lab-015", &[("tiffsep", 72), ("psdcmyk16", 72)]),
     (

@@ -1,10 +1,11 @@
 //! The shading colour (brief S1-19, R5; `research/26` §4.1, §6.2–6.3, §6.8–6.9): the function by
 //! the parameter, the clamp to the space, the `ifpdf-color` conversion and the division checks.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::hash::{BuildHasherDefault, Hasher};
 use std::sync::Arc;
 
-use ifpdf_color::function::{Function, Tables};
+use ifpdf_color::function::{Function, Quirks, Tables};
 use ifpdf_color::{Converter, Intent, Linearity, Painted, ShadeSpace};
 use ifpdf_content::ColorSpace;
 
@@ -74,6 +75,98 @@ impl Funcs {
     }
 }
 
+/// How many numbers a [`Few`] keeps inline.
+const FEW: usize = 8;
+
+/// A short run of numbers (colour components, device plates): inline up to [`FEW`], on the heap
+/// above it, so that a colour is made and copied without an allocation (brief S1-193, D4).
+#[derive(Clone, Debug)]
+pub(crate) enum Few<T> {
+    Inline(u8, [T; FEW]),
+    Heap(Vec<T>),
+}
+
+impl<T: Copy + Default> Few<T> {
+    /// `n` copies of `value`.
+    pub(crate) fn filled(n: usize, value: T) -> Few<T> {
+        if n <= FEW {
+            Few::Inline(n as u8, [value; FEW])
+        } else {
+            Few::Heap(vec![value; n])
+        }
+    }
+}
+
+impl<T: Copy + Default> FromIterator<T> for Few<T> {
+    fn from_iter<I: IntoIterator<Item = T>>(iter: I) -> Few<T> {
+        let mut inline = [T::default(); FEW];
+        let mut n = 0;
+        let mut iter = iter.into_iter();
+        loop {
+            let Some(value) = iter.next() else {
+                return Few::Inline(n as u8, inline);
+            };
+            match inline.get_mut(n) {
+                Some(slot) => {
+                    *slot = value;
+                    n += 1;
+                }
+                None => {
+                    let mut heap = inline.to_vec();
+                    heap.push(value);
+                    heap.extend(iter);
+                    return Few::Heap(heap);
+                }
+            }
+        }
+    }
+}
+
+impl<T: Copy + Default> From<Vec<T>> for Few<T> {
+    fn from(values: Vec<T>) -> Few<T> {
+        if values.len() <= FEW {
+            values.into_iter().collect()
+        } else {
+            Few::Heap(values)
+        }
+    }
+}
+
+impl<T> std::ops::Deref for Few<T> {
+    type Target = [T];
+
+    fn deref(&self) -> &[T] {
+        match self {
+            Few::Inline(n, values) => values.get(..usize::from(*n)).unwrap_or_default(),
+            Few::Heap(values) => values,
+        }
+    }
+}
+
+impl<T> std::ops::DerefMut for Few<T> {
+    fn deref_mut(&mut self) -> &mut [T] {
+        match self {
+            Few::Inline(n, values) => values.get_mut(..usize::from(*n)).unwrap_or_default(),
+            Few::Heap(values) => values,
+        }
+    }
+}
+
+impl<T: PartialEq> PartialEq for Few<T> {
+    fn eq(&self, other: &Few<T>) -> bool {
+        **self == **other
+    }
+}
+
+impl<'a, T> IntoIterator for &'a Few<T> {
+    type Item = &'a T;
+    type IntoIter = std::slice::Iter<'a, T>;
+
+    fn into_iter(self) -> std::slice::Iter<'a, T> {
+        self.iter()
+    }
+}
+
 /// The colour of a patch point: the parameter `t` (for type 1 — the pair `t`, `s`, §9) and the
 /// components after the clamp to the space. Without a function `t` and `s` do not apply.
 #[derive(Clone, Debug)]
@@ -81,7 +174,7 @@ pub(crate) struct Col {
     pub(crate) t: f32,
     /// The second argument of a type 1 function; for others — 0.
     pub(crate) s: f32,
-    pub(crate) c: Vec<f32>,
+    pub(crate) c: Few<f32>,
 }
 
 impl Col {
@@ -90,7 +183,7 @@ impl Col {
         Col {
             t: f32::NAN,
             s: 0.0,
-            c,
+            c: Few::from(c),
         }
     }
 }
@@ -108,6 +201,35 @@ pub(crate) enum Args {
 
 /// The limit of the device colour cache records by `t` (a record — several numbers per plate).
 const CACHE: usize = 1 << 14;
+
+/// A function value kept by the memo (brief S1-193, D5): the components before the clamp and the
+/// quirks of each function's call, in the order of the list.
+#[derive(Clone, Debug)]
+struct Kept {
+    c: Few<f32>,
+    quirks: Few<Quirks>,
+}
+
+/// The hash of the memo keys (the bits of the arguments): a multiply-xorshift of the one word.
+#[derive(Default)]
+struct KeyHash(u64);
+
+impl Hasher for KeyHash {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.write_u64(self.0.rotate_left(8) ^ u64::from(byte));
+        }
+    }
+
+    fn write_u64(&mut self, word: u64) {
+        let x = (self.0 ^ word).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        self.0 = x ^ (x >> 29);
+    }
+}
 
 /// The shading colour: the conversion, the checks, the device colour cache.
 pub(crate) struct Colors<'a, 'd> {
@@ -145,7 +267,13 @@ pub(crate) struct Colors<'a, 'd> {
     pub(crate) error: Option<Error>,
     /// The function arguments.
     pub(crate) args: Args,
+    /// The coverage pass of a type 1 shading (brief S1-197, D3): no colour conversion (a device
+    /// colour of zeros) and no space linearity check.
+    pub(crate) coverage: bool,
     cache: BTreeMap<Vec<u32>, Vec<i64>>,
+    /// The function values by the bits of the arguments (D5): at most `CACHE`, cleared when full;
+    /// `None` — every call evaluates.
+    memo: Option<HashMap<u64, Kept, BuildHasherDefault<KeyHash>>>,
     out: Vec<u16>,
     work: Vec<f32>,
 }
@@ -197,7 +325,9 @@ impl<'a, 'd> Colors<'a, 'd> {
             painted: None,
             error: None,
             args,
+            coverage: false,
             cache: BTreeMap::new(),
+            memo: Some(HashMap::default()),
             out: vec![0; planes],
             work: Vec::new(),
         }
@@ -215,7 +345,7 @@ impl<'a, 'd> Colors<'a, 'd> {
 
     /// The colour by the pair `(t, s)` (type 1, §9) or by `t` (`s` does not apply).
     pub(crate) fn at2(&mut self, t: f32, s: f32) -> Col {
-        let mut c = vec![0f32; self.n];
+        let mut c = Few::filled(self.n, 0f32);
         if self.stopped() {
             return Col { t, s, c };
         }
@@ -225,34 +355,80 @@ impl<'a, 'd> Colors<'a, 'd> {
         } else {
             &pair[..1]
         };
-        let result = match &self.funcs {
-            Funcs::None => Ok(Ok(())),
-            Funcs::One(f) => {
-                let f = Arc::clone(f);
-                self.conv.shading_eval(&f, args, &mut c)
+        // D5: the key is the exact bits of the arguments; a kept call is charged and noted as an
+        // evaluation would be, function by function, without evaluating.
+        let key = match self.args {
+            Args::Two => (u64::from(t.to_bits()) << 32) | u64::from(s.to_bits()),
+            _ => u64::from(t.to_bits()),
+        };
+        let list: &[Arc<Function>] = match &self.funcs {
+            Funcs::None => &[],
+            Funcs::One(f) => std::slice::from_ref(f),
+            Funcs::Many(list) => list,
+        };
+        let many = matches!(self.funcs, Funcs::Many(_));
+        let mut result = Ok(Ok(()));
+        if let Some(kept) = self.memo.as_ref().and_then(|memo| memo.get(&key)) {
+            for (k, f) in list.iter().enumerate() {
+                let quirks = kept.quirks.get(k).copied().unwrap_or_default();
+                if let Err(error) = self.conv.shading_replay(f, quirks) {
+                    result = Err(error);
+                    break;
+                }
+                if !many {
+                    for (slot, &value) in c.iter_mut().zip(&kept.c) {
+                        *slot = value;
+                    }
+                } else if let (Some(slot), Some(&value)) = (c.get_mut(k), kept.c.get(k)) {
+                    *slot = value;
+                }
             }
-            Funcs::Many(list) => {
-                let list = list.clone();
-                let mut result = Ok(Ok(()));
-                for (k, f) in list.iter().enumerate() {
+        } else {
+            let mut quirks = Few::filled(list.len(), Quirks::NONE);
+            for (k, f) in list.iter().enumerate() {
+                let call = if many {
                     self.work.clear();
                     self.work.push(0.0);
                     let mut one = [0f32];
-                    match self.conv.shading_eval(f, args, &mut one) {
-                        Ok(Ok(())) => {
-                            if let Some(slot) = c.get_mut(k) {
-                                *slot = one[0];
-                            }
-                        }
-                        other => {
-                            result = other;
-                            break;
+                    let call = self.conv.shading_eval(f, args, &mut one);
+                    if let (Ok(Ok(_)), Some(slot)) = (&call, c.get_mut(k)) {
+                        *slot = one[0];
+                    }
+                    call
+                } else {
+                    self.conv.shading_eval(f, args, &mut c)
+                };
+                match call {
+                    Ok(Ok(met)) => {
+                        if let Some(slot) = quirks.get_mut(k) {
+                            *slot = met;
                         }
                     }
+                    Ok(Err(fault)) => {
+                        result = Ok(Err(fault));
+                        break;
+                    }
+                    Err(error) => {
+                        result = Err(error);
+                        break;
+                    }
                 }
-                result
             }
-        };
+            if let (Some(memo), Ok(Ok(()))) = (self.memo.as_mut(), &result)
+                && !list.is_empty()
+            {
+                if memo.len() >= CACHE {
+                    memo.clear();
+                }
+                memo.insert(
+                    key,
+                    Kept {
+                        c: c.clone(),
+                        quirks,
+                    },
+                );
+            }
+        }
         match result {
             Ok(Ok(())) => {}
             Ok(Err(fault)) => self.fault = Some(fault.name()),
@@ -325,7 +501,7 @@ impl<'a, 'd> Colors<'a, 'd> {
                 let mid = Col {
                     t,
                     s,
-                    c: Vec::new(),
+                    c: Few::Inline(0, [0.0; FEW]),
                 };
                 if self.same(&mid, a) {
                     return a.clone();
@@ -399,10 +575,10 @@ impl<'a, 'd> Colors<'a, 'd> {
     }
 
     fn space_linear(&mut self, cols: &[&Col], s: f64) -> bool {
-        if self.shade.linearity() == Linearity::Always {
+        if self.coverage || self.shade.linearity() == Linearity::Always {
             return true;
         }
-        let colors: Vec<&[f32]> = cols.iter().map(|c| c.c.as_slice()).collect();
+        let colors: Vec<&[f32]> = cols.iter().map(|c| &*c.c).collect();
         match self.conv.shade_linear(
             &mut self.shade,
             &self.space,
@@ -473,7 +649,10 @@ impl<'a, 'd> Colors<'a, 'd> {
     }
 
     /// The device colour: c31 = c16 << 15 by plates (§4.1 item 4).
-    pub(crate) fn device(&mut self, col: &Col) -> Vec<i64> {
+    pub(crate) fn device(&mut self, col: &Col) -> Few<i64> {
+        if self.coverage {
+            return Few::filled(self.out.len(), 0);
+        }
         // The cache key is what defines the colour: the parameter (a pair for type 1) or the
         // components.
         let key: Vec<u32> = match self.args {
@@ -484,7 +663,7 @@ impl<'a, 'd> Colors<'a, 'd> {
                 .collect(),
         };
         if let Some(found) = self.cache.get(&key) {
-            return found.clone();
+            return found.iter().copied().collect();
         }
         let mut out = std::mem::take(&mut self.out);
         out.iter_mut().for_each(|v| *v = 0);
@@ -498,20 +677,194 @@ impl<'a, 'd> Colors<'a, 'd> {
                 Err(error) => self.error = Some(error.into()),
             }
         }
-        let device: Vec<i64> = out.iter().map(|&v| i64::from(v) << 15).collect();
+        let device: Few<i64> = out.iter().map(|&v| i64::from(v) << 15).collect();
         self.out = out;
         if self.cache.len() >= CACHE {
             self.cache.clear();
         }
-        self.cache.insert(key, device.clone());
+        self.cache.insert(key, device.to_vec());
         device
     }
 
+    /// The memo of function values is off (brief S1-197, D6): every [`Colors::at2`] evaluates.
+    pub(crate) fn memo_off(&mut self) {
+        self.memo = None;
+    }
+
+    /// The device colour of the clamped components `c` (brief S1-197, D2): c16 by plates into
+    /// `out`, as [`Colors::device`] converts, without its cache; a refusal or an error stops. One
+    /// colour of a row of the converter (lever (c)), which [`Colors::row_end`] closes.
+    pub(crate) fn convert(&mut self, c: &[f32], out: &mut [u16]) {
+        out.iter_mut().for_each(|v| *v = 0);
+        if self.stopped() {
+            return;
+        }
+        match self
+            .conv
+            .convert_shade_row(&self.space, c, self.intent, out)
+        {
+            Ok(Painted::Ink) => {}
+            Ok(other) => self.painted = Some(other),
+            Err(error) => self.error = Some(error.into()),
+        }
+    }
+
+    /// The end of the row of [`Colors::convert`]: the converter puts its record back.
+    pub(crate) fn row_end(&mut self) {
+        self.conv.shade_row_end();
+    }
+
     /// A solid device colour (16 bit): c16 by plates.
-    pub(crate) fn solid(&mut self, col: &Col) -> Vec<u16> {
+    pub(crate) fn solid(&mut self, col: &Col) -> Few<u16> {
         self.device(col)
             .iter()
             .map(|&c| (c >> 15).clamp(0, 65535) as u16)
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ifpdf_color::{Notes, Planes};
+    use ifpdf_model::{Bytes, Document, ObjId};
+
+    /// A one-page file whose objects 5, 6, 7 are the type 4 functions of two inputs: three outputs
+    /// `x y (x+y)/2`, then one output `(x+y)/2`, then one output `x`.
+    fn doc() -> Document {
+        let stream = |range: &str, body: &str| {
+            format!(
+                "<</FunctionType 4 /Domain [0 1 0 1] /Range [{range}] /Length {}>>stream\n{body}\nendstream",
+                body.len()
+            )
+        };
+        let objects = [
+            "<</Type /Catalog /Pages 2 0 R>>".to_string(),
+            "<</Type /Pages /Kids [3 0 R] /Count 1>>".to_string(),
+            "<</Type /Page /Parent 2 0 R /MediaBox [0 0 16 16] /Contents 4 0 R>>".to_string(),
+            "<</Length 0>>stream\n\nendstream".to_string(),
+            stream("0 1 0 1 0 1", "{2 copy add 0.5 mul}"),
+            stream("0 1", "{add 0.5 mul}"),
+            stream("0 1", "{pop}"),
+        ];
+        let mut pdf = b"%PDF-1.7\n".to_vec();
+        let mut offsets = Vec::new();
+        for (k, body) in objects.iter().enumerate() {
+            offsets.push(pdf.len());
+            pdf.extend_from_slice(format!("{} 0 obj\n{body}\nendobj\n", k + 1).as_bytes());
+        }
+        let xref = pdf.len();
+        pdf.extend_from_slice(
+            format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes(),
+        );
+        for offset in offsets {
+            pdf.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+        }
+        pdf.extend_from_slice(
+            format!(
+                "trailer\n<</Size {} /Root 1 0 R>>\nstartxref\n{xref}\n%%EOF\n",
+                objects.len() + 1
+            )
+            .as_bytes(),
+        );
+        Document::open(Bytes::from(pdf), &ifpdf_model::Limits::default()).unwrap()
+    }
+
+    /// The calls: repeats, and an input outside `/Domain` (the `DOMAIN4` quirk) twice.
+    const CALLS: [(f32, f32); 7] = [
+        (0.25, 0.5),
+        (0.25, 0.5),
+        (1.5, 0.5),
+        (0.75, 0.125),
+        (1.5, 0.5),
+        (0.25, 0.5),
+        (0.75, 0.125),
+    ];
+
+    /// The components of each call, the `function_ops` spent, the notes and the error of a type 1
+    /// `Colors` over the functions `ids`, with or without the memo; `limit` — the `function_ops`
+    /// limit by the costs of the functions.
+    fn run(
+        ids: &[u32],
+        memo: bool,
+        limit: impl Fn(&[u64]) -> u64,
+    ) -> (Vec<Vec<u32>>, u64, Notes, Option<String>) {
+        let doc = doc();
+        let planes = Planes::default();
+        let mut probe = Converter::new(&doc, &planes, &ifpdf_color::Options::default()).unwrap();
+        let mut costs = Vec::new();
+        for &num in ids {
+            let value = doc.value(ObjId { num, r#gen: 0 }).unwrap().unwrap();
+            costs.push(probe.shading_function(&value).unwrap().unwrap().cost());
+        }
+        let mut options = ifpdf_color::Options::default();
+        options.limits.function_ops = limit(&costs);
+        let mut conv = Converter::new(&doc, &planes, &options).unwrap();
+        let mut list = Vec::new();
+        for &num in ids {
+            let value = doc.value(ObjId { num, r#gen: 0 }).unwrap().unwrap();
+            list.push(conv.shading_function(&value).unwrap().unwrap());
+        }
+        let funcs = match list.as_slice() {
+            [one] => Funcs::One(Arc::clone(one)),
+            _ => Funcs::Many(list),
+        };
+        let space = Arc::new(ColorSpace::DeviceRGB);
+        let shade = conv.shade_space(&space).unwrap();
+        let range = vec![(0.0, 1.0); 3];
+        let limits = Limits {
+            clamp: range.clone(),
+            norm: range.clone(),
+            standard: range,
+            text: "",
+        };
+        let mut colors = Colors::new(
+            &mut conv,
+            space,
+            shade,
+            funcs,
+            limits,
+            0.02,
+            Intent::default(),
+            3,
+            0,
+            255.0,
+        );
+        assert_eq!(colors.args, Args::Two);
+        if !memo {
+            colors.memo = None;
+        }
+        let comps = CALLS
+            .iter()
+            .map(|&(t, s)| colors.at2(t, s).c.iter().map(|v| v.to_bits()).collect())
+            .collect();
+        let error = colors.error.take().map(|e| format!("{e:?}"));
+        let spent = conv.spent().function_ops;
+        (comps, spent, conv.finish(), error)
+    }
+
+    /// T2 (brief S1-193): the memo and a fresh evaluation per call give the same components,
+    /// `function_ops`, notes and, with a limit that trips on a kept call at the second function of
+    /// the list, the same error. It guards the charge, the limit and the error of a memo hit, not the
+    /// quirk replay: notes deduplicate, so a skipped replay shows only in `dropped`, past `NOTES`
+    /// distinct notes, which these calls do not reach.
+    #[test]
+    fn memo_charges_as_evaluation() {
+        for ids in [&[5][..], &[6, 7][..]] {
+            let free = |_: &[u64]| u64::MAX;
+            let kept = run(ids, true, free);
+            assert_eq!(kept, run(ids, false, free), "functions {ids:?}");
+            assert!(kept.1 > 0 && kept.3.is_none(), "{kept:?}");
+        }
+        // The first call spends a + b; the second (a repeat) fits a, not b.
+        let tight = |c: &[u64]| 2 * c[0] + c[1];
+        let kept = run(&[6, 7], true, tight);
+        assert_eq!(kept, run(&[6, 7], false, tight));
+        assert!(
+            kept.3
+                .as_deref()
+                .is_some_and(|e| e.contains("function_ops")),
+            "{kept:?}"
+        );
     }
 }

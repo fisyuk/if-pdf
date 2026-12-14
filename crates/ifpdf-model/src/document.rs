@@ -10,6 +10,7 @@ use ifpdf_cos::{
 };
 
 use crate::edit::Watch;
+use crate::intents;
 use crate::page::{BoxKind, Page};
 use crate::read::{
     self, ABSENT, Ends, Got, NullItem, Reach, Reader, STOP, kind_of, malformed, number, warning,
@@ -155,9 +156,11 @@ impl Document {
     /// undefined object, ISO 32000-2 §7.3.10) is read as Ghostscript reads it, with
     /// `pdf.gs_repair`, or, in `/Contents` and `/Kids`, past it (`pdf.beyond_gs`): the item is
     /// skipped and the items after it are read, where Ghostscript reads none of them; the pages
-    /// are the page objects found, so a page number can differ from the Ghostscript one.
-    /// [`Document::open`] and [`Document::open_with`] read the `/Kids` items so too and refuse
-    /// the others.
+    /// are the page objects found, so a page number can differ from the Ghostscript one. The
+    /// malformed parts of the catalog `/OCProperties` and `/OutputIntents` that Ghostscript draws
+    /// are read as it reads them too, with `pdf.gs_repair` ([`Document::layers`],
+    /// [`Document::output_intents`]). [`Document::open`] and [`Document::open_with`] read the
+    /// `/Kids` items so too and refuse the others.
     ///
     /// Such a document is never written: [`Document::save`] and a transfer from it always refuse
     /// with `pdf.unsupported`, since a save would write the repair into the file. Its edits,
@@ -902,6 +905,7 @@ fn info(reader: &mut Reader<'_>) -> Result<Option<Value>, Error> {
 }
 
 /// The catalog's `/OutputIntents` is an array (§14.11.5); the items are read by `output_intents`.
+/// Under the gs reading another kind is no output intents, with a `pdf.gs_repair` note (S1-192 O1).
 fn output_intents_kind(reader: &mut Reader<'_>, catalog: &Value) -> Result<(), Error> {
     let file = reader.file();
     let id = Some(catalog.holder());
@@ -922,6 +926,19 @@ fn output_intents_kind(reader: &mut Reader<'_>, catalog: &Value) -> Result<(), E
             Ok(())
         }
         Got::Found(value) if matches!(value.object(), Some(Object::Array(_))) => Ok(()),
+        // S1-192 O1: under the gs reading no output intents, noted once, here.
+        Got::Found(value) if intents::gs_reads(reader) => {
+            reader.warn(warning(
+                file,
+                read::GS_REPAIR,
+                id,
+                format!(
+                    "/OutputIntents is not an array: {}: no output intents, as gs reads it",
+                    kind_of(value.object())
+                ),
+            ));
+            Ok(())
+        }
         Got::Found(value) => Err(malformed(
             file,
             id,

@@ -7,7 +7,10 @@ use sha2::{Digest, Sha256};
 
 use crate::Read;
 use crate::document::Document;
-use crate::read::{Copies, Got, Nulls, kind_of, malformed, null_items, number, warning};
+use crate::layers::Wrong;
+use crate::read::{
+    Copies, GS_REPAIR, Got, Nulls, Reader, kind_of, malformed, null_items, number, warning,
+};
 use crate::transfer;
 use crate::value::Value;
 
@@ -16,11 +19,14 @@ use crate::value::Value;
 pub struct OutputIntent {
     /// `None` — a direct dictionary in the array.
     pub id: Option<ObjId>,
-    /// `/S`; missing — `pdf.output_intent`.
+    /// `/S`; missing — `pdf.output_intent`. `None` also for a value that is not a name in a
+    /// document with the gs reading, with a `pdf.gs_repair` warning.
     pub subtype: Option<Name>,
-    /// `/OutputConditionIdentifier` as in the file.
+    /// `/OutputConditionIdentifier` as in the file. `None` also for a value that is not a string
+    /// in a document with the gs reading, with a `pdf.gs_repair` warning.
     pub condition_identifier: Option<Vec<u8>>,
-    /// `/DestOutputProfile` — an ICC stream.
+    /// `/DestOutputProfile` — an ICC stream. `None` also for a value that is not a stream in a
+    /// document with the gs reading, with a `pdf.gs_repair` warning.
     pub profile: Option<ObjId>,
     /// The intent dictionary.
     pub value: Value,
@@ -28,6 +34,27 @@ pub struct OutputIntent {
     /// reading a null item keeps its place and gives no intent, so the places may have gaps
     /// (S1-102 P2, I3); otherwise the place is the index in the list.
     pub place: usize,
+}
+
+/// The malformed `/OutputIntents` parts of S1-192 (O1–O5) are read as Ghostscript reads them:
+/// only under the gs reading, its stop variant included (D2; gs exits 0 on them under
+/// `-dPDFSTOPONERROR`).
+pub(crate) fn gs_reads(reader: &Reader<'_>) -> bool {
+    reader.gs_reading
+}
+
+/// The note of the `/OutputIntents` items counted in `wrong` (S1-192 O2–O5): `many` and `one`
+/// say what they are, `tail` what the reading does for one item and for several.
+fn wrong_note(wrong: &Wrong<usize>, many: &str, one: &str, tail: [&str; 2]) -> Option<String> {
+    wrong.text(
+        many,
+        one,
+        |index| format!("at index {index}"),
+        |part, single| match single {
+            true => format!("/OutputIntents: {part}: {}, as gs reads it", tail[0]),
+            false => format!("/OutputIntents: {part}: {}, as gs reads them", tail[1]),
+        },
+    )
 }
 
 /// The bytes an item copies from the file: the name `/S` and `/OutputConditionIdentifier`.
@@ -41,6 +68,14 @@ fn copied(intent: &OutputIntent) -> usize {
 
 impl Document {
     /// The elements of the catalog's `/OutputIntents`; the array type is checked on opening.
+    ///
+    /// A document opened with [`Document::open_gs_reading`] or its stop variant reads a malformed
+    /// part as Ghostscript 10.08 reads it, with a `pdf.gs_repair` warning: an `/OutputIntents`
+    /// that is not an array gives no intents (its warning is among [`Document::warnings`]); an
+    /// item that is not a dictionary gives no intent at its place, the later intents keep their
+    /// places; a `/DestOutputProfile`, `/S` or `/OutputConditionIdentifier` of another kind is
+    /// read as `None`, the intent kept. [`Document::open`] and [`Document::open_with`] refuse an
+    /// `/OutputIntents` that is not an array at open and the others here, with `pdf.malformed`.
     pub fn output_intents(&self) -> Result<Read<Vec<OutputIntent>>, Error> {
         let file = &self.store;
         let mut reader = self.reader();
@@ -67,6 +102,8 @@ impl Document {
         };
         let len = match array.object() {
             Some(Object::Array(items)) => items.len(),
+            // S1-192 O1: no output intents, noted at open (`output_intents_kind`).
+            _ if gs_reads(&reader) => return Ok(reader.finish(Vec::new())),
             other => {
                 return Err(malformed(
                     file,
@@ -77,21 +114,37 @@ impl Document {
         };
         let mut intents: Vec<OutputIntent> = Vec::with_capacity(len);
         // A repeat of one indirect entry is a copy of the one already parsed: a shared object is
-        // read once per call, even if the cache evicted it (diff review of S1-11, item 3).
-        let mut known: BTreeMap<ObjId, usize> = BTreeMap::new();
+        // read once per call, even if the cache evicted it (diff review of S1-11, item 3). Beside
+        // it the kinds of its wrong `/S`, `/OutputConditionIdentifier` and `/DestOutputProfile`,
+        // counted again at each place (S1-192 diff review P1, finding 3).
+        let mut known: BTreeMap<ObjId, (usize, [Option<&'static str>; 3])> = BTreeMap::new();
         let mut copies = Copies::new(self.limits.file_bytes);
         // The null items under the gs reading: no intent at their places (S1-102 P2, I3).
         let mut nulls = Nulls::new("/OutputIntents");
+        // S1-192 O2–O5 under the gs reading: the items that are not dictionaries, and the items
+        // whose `/DestOutputProfile`, `/S` or `/OutputConditionIdentifier` is of another kind.
+        let mut items = Wrong::default();
+        let mut profiles = Wrong::default();
+        let mut subtypes = Wrong::default();
+        let mut conditions = Wrong::default();
         for index in 0..len {
             let at = Some(array.holder());
             let element = match array.object() {
                 Some(Object::Array(items)) => items.get(index).and_then(Object::as_ref_id),
                 _ => None,
             };
-            if let Some(seen) = element.and_then(|id| known.get(&id)).copied()
+            if let Some((seen, kinds)) = element.and_then(|id| known.get(&id)).copied()
                 && let Some(intent) = intents.get(seen).cloned()
             {
                 copies.spend(file, at, copied(&intent), "/OutputIntents items")?;
+                for (wrong, kind) in [&mut subtypes, &mut conditions, &mut profiles]
+                    .into_iter()
+                    .zip(kinds)
+                {
+                    if let Some(kind) = kind {
+                        wrong.add(index, kind);
+                    }
+                }
                 intents.push(OutputIntent {
                     place: index,
                     ..intent
@@ -119,6 +172,10 @@ impl Document {
             };
             let place = Some(value.holder());
             if value.stream().is_some() || value.dict().is_none() {
+                if gs_reads(&reader) {
+                    items.add(index, kind_of(value.object()));
+                    continue;
+                }
                 return Err(malformed(
                     file,
                     place,
@@ -138,6 +195,7 @@ impl Document {
                 };
                 malformed(file, place, format!("/{key} output intent {what}"))
             };
+            let mut kinds: [Option<&'static str>; 3] = [None; 3];
             // `/S`, `/OutputConditionIdentifier`, `/DestOutputProfile`: null and a reference to a
             // missing object are the absent key (§7.3.7, §7.3.10; S1-95 P2, G1).
             let got = reader.key(&value, b"S")?;
@@ -154,6 +212,11 @@ impl Document {
                 Got::Found(found) if matches!(found.object(), Some(Object::Name(_))) => {
                     found.object().and_then(Object::as_name).map(Name::new)
                 }
+                Got::Found(found) if gs_reads(&reader) => {
+                    kinds[0] = Some(kind_of(found.object()));
+                    subtypes.add(index, kind_of(found.object()));
+                    None
+                }
                 other => return Err(refuse("S", &other)),
             };
             let got = reader.key(&value, b"OutputConditionIdentifier")?;
@@ -165,6 +228,11 @@ impl Document {
                         Some(Object::Str(bytes)) => Some(bytes.clone()),
                         _ => None,
                     }
+                }
+                Got::Found(found) if gs_reads(&reader) => {
+                    kinds[1] = Some(kind_of(found.object()));
+                    conditions.add(index, kind_of(found.object()));
+                    None
                 }
                 other => return Err(refuse("OutputConditionIdentifier", &other)),
             };
@@ -182,12 +250,17 @@ impl Document {
                         Got::Found(found) if found.stream().is_some() && raw != Some(None) => {
                             found.id()
                         }
+                        Got::Found(found) if gs_reads(&reader) => {
+                            kinds[2] = Some(kind_of(found.object()));
+                            profiles.add(index, kind_of(found.object()));
+                            None
+                        }
                         other => return Err(refuse("DestOutputProfile", &other)),
                     }
                 }
             };
             if let Some(id) = element {
-                known.insert(id, intents.len());
+                known.insert(id, (intents.len(), kinds));
             }
             let intent = OutputIntent {
                 id: value.id(),
@@ -214,6 +287,38 @@ impl Document {
             ),
         };
         nulls.finish(&mut reader, Some(array.holder()), Some(&text));
+        let notes = [
+            wrong_note(
+                &items,
+                "items are not dictionaries",
+                "item is not a dictionary",
+                [
+                    "no output intent at its place",
+                    "no output intent at their places",
+                ],
+            ),
+            wrong_note(
+                &profiles,
+                "items have a /DestOutputProfile that is not a stream",
+                "item has a /DestOutputProfile that is not a stream",
+                ["no profile"; 2],
+            ),
+            wrong_note(
+                &subtypes,
+                "items have an /S that is not a name",
+                "item has an /S that is not a name",
+                ["read as no /S, the profile kept"; 2],
+            ),
+            wrong_note(
+                &conditions,
+                "items have an /OutputConditionIdentifier that is not a string",
+                "item has an /OutputConditionIdentifier that is not a string",
+                ["read as no /OutputConditionIdentifier, the profile kept"; 2],
+            ),
+        ];
+        for text in notes.into_iter().flatten() {
+            reader.warn(warning(file, GS_REPAIR, Some(array.holder()), text));
+        }
         Ok(reader.finish(intents))
     }
 }

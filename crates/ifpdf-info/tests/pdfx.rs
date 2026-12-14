@@ -4,7 +4,8 @@ mod common;
 
 use common::*;
 use ifpdf_cos::testing::{zlib, zlib_unfinished};
-use ifpdf_info::{Limits, ProfileData, Report, info};
+use ifpdf_info::{ProfileData, Report, output_intents};
+use ifpdf_model::ErrorKind;
 use sha2::{Digest, Sha256};
 
 fn hex(bytes: &[u8]) -> String {
@@ -245,14 +246,28 @@ fn long_description_is_cut() {
     }
 }
 
+/// An `/OutputIntents` the core refuses is read as absent by `info`, with a note carrying the
+/// refusal code; `output_intents`, which the output-intent edit relies on, still refuses.
 #[test]
-fn direct_profile_dictionary_refuses_info() {
+fn refused_intents_read_as_absent() {
     let bytes = intents_doc(
         vec![b"<</Type /OutputIntent /S /GTS_PDFX /OutputConditionIdentifier (Custom) /DestOutputProfile <</N 4>>>>".to_vec()],
         vec![],
     );
-    let error = info(&open(&bytes), &Limits::default()).expect_err("core refusal");
-    assert_eq!(error.code(), "pdf.malformed");
+    let report = report(&bytes);
+    assert!(report.data.output_intents.is_empty());
+    assert!(report.data.unread.is_empty(), "{:?}", report.data.unread);
+    let document: Vec<_> = report.notes.iter().filter(|n| n.page.is_none()).collect();
+    assert_eq!(document.len(), 1, "{:?}", report.notes);
+    assert_eq!(document[0].code, "pdf.malformed");
+    let refused = "/OutputIntents is refused (/DestOutputProfile output intent has the wrong type: dictionary)";
+    assert!(
+        document[0].text.starts_with(refused),
+        "{}",
+        document[0].text
+    );
+    let error = output_intents(&open(&bytes)).expect_err("the core's refusal");
+    assert_eq!(error.kind, ErrorKind::Malformed, "{error}");
 }
 
 #[test]

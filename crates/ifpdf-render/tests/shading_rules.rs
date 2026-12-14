@@ -1449,3 +1449,301 @@ fn mesh_vertex_limit_warns_where_visible() {
         );
     }
 }
+
+/// The type 1 page of T1 (brief S1-197): a turned, unevenly scaled `/Matrix` (90 × 60 pt turned by
+/// 30°), `/Domain [0.25 0.875 0.125 0.75]` on the steps of the function
+/// `x y → ⌊8x⌋/8 ⌊8y⌋/8 0 0` (its own `/Domain [0 1 0 1]`); beside it, the anchor square
+/// (4…20 pt) of a constant type 2 shading `0.25 0.375 0 0`.
+const T1_MATRIX: [f64; 6] = [
+    77.942_286_340_599_5,
+    45.0,
+    -30.0,
+    51.961_524_227_066_3,
+    30.0,
+    10.0,
+];
+
+fn t1_page() -> Vec<u8> {
+    let [a, b, c, d, e, f] = T1_MATRIX;
+    let shading = format!(
+        "<< /ShadingType 1 /ColorSpace /DeviceCMYK /Domain [0.25 0.875 0.125 0.75] \
+         /Matrix [{a} {b} {c} {d} {e} {f}] /Function 7 0 R >>"
+    );
+    let anchor = "<< /ShadingType 2 /ColorSpace /DeviceCMYK /Coords [0 0 1 0] /Extend [true true] \
+                  /Function << /FunctionType 2 /Domain [0 1] /C0 [0.25 0.375 0 0] \
+                  /C1 [0.25 0.375 0 0] /N 1 >> >>";
+    let mut pdf = Pdf::new("0 0 100 100", "/Sh0 sh q 4 4 16 16 re W n /Sh1 sh Q");
+    pdf.resources = "/Shading << /Sh0 5 0 R /Sh1 6 0 R >>".into();
+    pdf.objects.push(shading.into_bytes());
+    pdf.objects.push(anchor.as_bytes().to_vec());
+    pdf.objects.push(stream(
+        "/FunctionType 4 /Domain [0 1 0 1] /Range [0 1 0 1 0 1 0 1]",
+        b"{ exch 8 mul floor 8 div exch 8 mul floor 8 div 0 0 }",
+    ));
+    pdf.bytes()
+}
+
+/// The parameters `(x, y)` of the centre of the device pixel `(i, j)` at 72 dpi on the 100 pt page,
+/// unclamped: the page matrix `[1 0 0 −1 0 100]`, then the inverse of `/Matrix`, in `f64`.
+fn t1_params(i: usize, j: usize) -> (f64, f64) {
+    let (px, py) = (i as f64 + 0.5, 100.0 - (j as f64 + 0.5));
+    let [a, b, c, d, e, f] = T1_MATRIX;
+    let det = a * d - b * c;
+    let (u, v) = (px - e, py - f);
+    ((d * u - c * v) / det, (a * v - b * u) / det)
+}
+
+/// The class `(⌊8x⌋, ⌊8y⌋)` of D1 after the clamp to `/Domain`; `None` when an unclamped `x` or
+/// `y` inside the domain lies within 10⁻⁴ of a step. The flag: both lie inside the domain.
+fn t1_class(i: usize, j: usize) -> Option<((i64, i64), bool)> {
+    let (x, y) = t1_params(i, j);
+    let near = |v: f64, lo: f64, hi: f64| {
+        (lo..=hi).contains(&v) && ((8.0 * v) - (8.0 * v).round()).abs() < 8e-4
+    };
+    if near(x, 0.25, 0.875) || near(y, 0.125, 0.75) {
+        return None;
+    }
+    let inside = (0.25..=0.875).contains(&x) && (0.125..=0.75).contains(&y);
+    let (x, y) = (x.clamp(0.25, 0.875), y.clamp(0.125, 0.75));
+    Some((((8.0 * x).floor() as i64, (8.0 * y).floor() as i64), inside))
+}
+
+/// T1 (brief S1-197, D1, D2, D5): a type 1 pixel takes the function value at its centre (ISO
+/// 32000-2 8.7.4.5.2), the centre through `/Matrix` × CTM in `f64`, clamped to `/Domain`. On
+/// `tiffsep` (the planes writer) all pixels of a class have one value, C depends only on ⌊8x⌋ and
+/// M only on ⌊8y⌋, each growing with its index; on `png16m` (the compositor writer) the class (2,
+/// 3) equals the anchor `0.25 0.375 0 0` within 1 level per channel.
+#[test]
+fn type1_pixel_takes_centre_value() {
+    let pdf = t1_page();
+    let r = draw(&pdf, false).unwrap();
+    let (w, h) = (r.plates.width as usize, r.plates.height as usize);
+    let (cyan, magenta) = (levels(&r, b"Cyan"), levels(&r, b"Magenta"));
+    let anchor = |i: usize, j: usize| i < 24 && j > 76;
+    let mut by_class = std::collections::BTreeMap::new();
+    for j in 0..h {
+        for i in 0..w {
+            let at = j * w + i;
+            if cyan[at] == 0 || anchor(i, j) {
+                continue;
+            }
+            let Some((class, _)) = t1_class(i, j) else {
+                continue;
+            };
+            let value = (cyan[at], magenta[at]);
+            let first = *by_class.entry(class).or_insert(value);
+            assert_eq!(first, value, "class {class:?} at ({i}, {j})");
+        }
+    }
+    let mut c_of = std::collections::BTreeMap::new();
+    let mut m_of = std::collections::BTreeMap::new();
+    for (&(gx, gy), &(c, m)) in &by_class {
+        assert_eq!(
+            *c_of.entry(gx).or_insert(c),
+            c,
+            "C of ⌊8x⌋ = {gx} depends on y"
+        );
+        assert_eq!(
+            *m_of.entry(gy).or_insert(m),
+            m,
+            "M of ⌊8y⌋ = {gy} depends on x"
+        );
+    }
+    assert_eq!(
+        c_of.keys().copied().collect::<Vec<_>>(),
+        (2..=7).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        m_of.keys().copied().collect::<Vec<_>>(),
+        (1..=6).collect::<Vec<_>>()
+    );
+    for values in [c_of.values().collect::<Vec<_>>(), m_of.values().collect()] {
+        assert!(values.windows(2).all(|p| p[0] < p[1]), "{values:?}");
+    }
+
+    let doc = open(&pdf);
+    let page = doc.page(1).unwrap().unwrap();
+    let mut o = Options::new(72);
+    let profile = |bytes: &'static [u8]| std::sync::Arc::from(bytes);
+    o.profiles = ifpdf_render::Profiles::new(
+        profile(include_bytes!("../../ifpdf-color/profiles/sGrey-v4.icc")),
+        profile(include_bytes!("../../ifpdf-color/profiles/sRGB.icc")),
+        profile(include_bytes!(
+            "../../ifpdf-color/profiles/ISOcoated_v2_bas.ICC"
+        )),
+        profile(include_bytes!("../../ifpdf-color/profiles/sRGB.icc")),
+    );
+    o.process = ifpdf_render::Process::Rgb;
+    let r = render(&doc, &page, &o).unwrap();
+    let rgb: Vec<Vec<u8>> = r
+        .plates
+        .planes
+        .iter()
+        .map(|p| match &p.samples {
+            Samples::U8(v) => v.clone(),
+            Samples::U16(v) => v.iter().map(|&x| (x >> 8) as u8).collect(),
+        })
+        .collect();
+    assert_eq!(rgb.len(), 3);
+    let pixel = |i: usize, j: usize| rgb.iter().map(|p| p[j * w + i]).collect::<Vec<u8>>();
+    let want = pixel(12, 88);
+    let mut seen = 0;
+    for j in 0..h {
+        for i in 0..w {
+            if let Some(((2, 3), true)) = t1_class(i, j) {
+                let got = pixel(i, j);
+                let close = got.iter().zip(&want).all(|(&a, &b)| a.abs_diff(b) <= 1);
+                assert!(close, "({i}, {j}): {got:?} ≠ the anchor {want:?}");
+                seen += 1;
+            }
+        }
+    }
+    assert!(seen > 0, "no pixel of the class (2, 3)");
+}
+
+/// The page of [`type1_tiles_follow_lattice`]: a type 1 shading `x y → x y 0 1` on the square
+/// 5…45 of a 50 × 50 cell (`/Matrix [40 0 0 40 5 5]`), the content `sh` of a tiling pattern with
+/// the pattern matrix `pattern`, filled over the whole 200 pt page; `direct`: the same `sh` under
+/// `pattern` as the CTM, the tile of the lattice index (0, 0). `nest`: the pattern, with the step
+/// 1000 (one tile per cell), fills the 100 × 100 cell of an outer pattern of the matrix
+/// `[1 0 0 1 7 9]`, which fills the page.
+fn tile_page(pattern: [f64; 6], nest: bool, direct: bool) -> Vec<u8> {
+    let [a, b, c, d, e, f] = pattern;
+    let (outer, step, name) = if nest {
+        ("1 0 0 1 7 9 cm ", 1000, "T1")
+    } else {
+        ("", 50, "T0")
+    };
+    let content = if direct {
+        format!("q {outer}{a} {b} {c} {d} {e} {f} cm /Sh0 sh Q")
+    } else {
+        format!("/Pattern cs /{name} scn 0 0 200 200 re f")
+    };
+    let mut pdf = Pdf::new("0 0 200 200", &content);
+    pdf.resources = "/Shading << /Sh0 5 0 R >> /Pattern << /T0 7 0 R /T1 8 0 R >>".into();
+    pdf.objects.push(
+        b"<< /ShadingType 1 /ColorSpace /DeviceCMYK /Matrix [40 0 0 40 5 5] /Function 6 0 R >>"
+            .to_vec(),
+    );
+    pdf.objects.push(stream(
+        "/FunctionType 4 /Domain [0 1 0 1] /Range [0 1 0 1 0 1 0 1]",
+        b"{ 0 1 }",
+    ));
+    pdf.objects.push(stream(
+        &format!(
+            "/PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 50 50] /XStep {step} \
+             /YStep {step} /Matrix [{a} {b} {c} {d} {e} {f}] \
+             /Resources << /Shading << /Sh0 5 0 R >> >>"
+        ),
+        b"/Sh0 sh",
+    ));
+    pdf.objects.push(stream(
+        "/PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 100 100] /XStep 100 /YStep 100 \
+         /Matrix [1 0 0 1 7 9] /Resources << /Pattern << /T0 7 0 R >> >>",
+        b"/Pattern cs /T0 scn 0 0 100 100 re f",
+    ));
+    pdf.bytes()
+}
+
+/// A type 1 shading in a tiling pattern (diff review P1 of S1-197, finding 1; D1: the tile shift
+/// of `func::chain` and the cell raster shift of the paint pass). A tile is the shading of the
+/// lattice index (0, 0) moved by its lattice offset (ISO 32000-2 8.7.3.1): a pixel painted by the
+/// direct `sh` under the pattern matrix and the pixel one or more lattice steps away on the
+/// pattern page, when painted, carry the same C and M within 1 level. The steps are whole device
+/// pixels at 72 dpi: (50·0.6, −50·0.8) and (−50·0.8, −50·0.6) for the turned lattice (the path
+/// without the cell raster), (50, 0) and (0, −50) for the axis-aligned one (the cell raster),
+/// (100, 0) and (0, −100) for the turned pattern in the cell of an axis-aligned one (a non-zero
+/// tile shift without the cell raster).
+#[test]
+fn type1_tiles_follow_lattice() {
+    let lattices = [
+        (
+            [0.6, 0.8, -0.8, 0.6, 100.0, 60.0],
+            false,
+            [(30, -40), (-40, -30)],
+        ),
+        ([1.0, 0.0, 0.0, 1.0, 7.0, 9.0], false, [(50, 0), (0, -50)]),
+        (
+            [0.6, 0.8, -0.8, 0.6, 50.0, 20.0],
+            true,
+            [(100, 0), (0, -100)],
+        ),
+    ];
+    for (pattern, nest, [(ax, ay), (bx, by)]) in lattices {
+        let one = draw(&tile_page(pattern, nest, true), false).unwrap();
+        let many = draw(&tile_page(pattern, nest, false), false).unwrap();
+        let (w, h) = (i64::from(one.plates.width), i64::from(one.plates.height));
+        let plates = |r: &Rendered| [&b"Cyan"[..], b"Magenta", b"Black"].map(|n| levels(r, n));
+        let (one, many) = (plates(&one), plates(&many));
+        let mut tiles = std::collections::BTreeSet::new();
+        for j in 0..h {
+            for i in 0..w {
+                let at = usize::try_from(j * w + i).unwrap();
+                if one[2][at] == 0 {
+                    continue;
+                }
+                for m in -6..=6 {
+                    for n in -6..=6 {
+                        let (x, y) = (i + m * ax + n * bx, j + m * ay + n * by);
+                        if (m, n) == (0, 0) || !(0..w).contains(&x) || !(0..h).contains(&y) {
+                            continue;
+                        }
+                        let to = usize::try_from(y * w + x).unwrap();
+                        if many[2][to] == 0 {
+                            continue;
+                        }
+                        for p in 0..2 {
+                            assert!(
+                                one[p][at].abs_diff(many[p][to]) <= 1,
+                                "{pattern:?}: plate {p}, ({i}, {j}) {} ≠ tile ({m}, {n}) at \
+                                 ({x}, {y}) {}",
+                                one[p][at],
+                                many[p][to]
+                            );
+                        }
+                        tiles.insert((m, n));
+                    }
+                }
+            }
+        }
+        assert!(tiles.len() >= 3, "{pattern:?}: tiles compared {tiles:?}");
+    }
+}
+
+/// T3 (brief S1-197, D6, D7): every type 1 pixel charges one call of its function to
+/// `function_ops` before it evaluates; the limit trips at a pixel with `need` = what was spent + the
+/// cost of one call. The cost of one call is what an unlimited render of the page spends per
+/// painted pixel.
+#[test]
+fn type1_charges_each_pixel() {
+    let mut program = String::from("{ ");
+    for _ in 0..500 {
+        program.push_str("dup pop ");
+    }
+    program.push_str("pop }");
+    let function = stream(
+        "/FunctionType 4 /Domain [0 1 0 1] /Range [0 1]",
+        program.as_bytes(),
+    );
+    let shading = "<< /ShadingType 1 /ColorSpace /DeviceGray /Domain [0 1 0 1] \
+                   /Matrix [100 0 0 100 0 0] /Function 6 0 R >>";
+    let pdf = sh_page(MB, "/Sh0 sh", shading, vec![function], "");
+    let doc = open(&pdf);
+    let page = doc.page(1).unwrap().unwrap();
+    let mut o = Options::new(72);
+    let (ok, spent, _) = ifpdf_render::render_measured(&doc, &page, &o);
+    ok.unwrap();
+    assert!(spent.pixels > 0);
+    assert_eq!(spent.color.function_ops % spent.pixels, 0, "{spent:?}");
+    let cost = spent.color.function_ops / spent.pixels;
+    o.color.function_ops = 1_000_000;
+    let (result, spent, _) = ifpdf_render::render_measured(&doc, &page, &o);
+    match result {
+        Err(Error::Limit {
+            what: "function_ops",
+            need,
+            ..
+        }) => assert_eq!(need - spent.color.function_ops, cost),
+        other => panic!("expected the function_ops limit, got {:?}", other.err()),
+    }
+}

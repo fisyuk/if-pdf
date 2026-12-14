@@ -2,8 +2,10 @@
 
 mod common;
 
+use std::sync::Arc;
+
 use common::*;
-use ifpdf_render::{Error, Options};
+use ifpdf_render::{Error, KeptDocument, Options};
 
 /// Security review of part 3: the compositor stacks of all bands live through the whole pass, and
 /// the compositor memory budget is for all bands (the sum of peaks), not for each: a page whose
@@ -1431,4 +1433,289 @@ fn image_rows_refuse_as_one_band() {
     options.color.function_ops = ops / 2;
     let (refused, _) = same_in_bands(&doc, &options, "separation, function_ops");
     assert!(refused, "half the function_ops refuses");
+}
+
+/// The sink calls of a streaming render: the rows of each.
+fn sink_rows(doc: &ifpdf_model::Document, options: &Options) -> Vec<u32> {
+    let page = doc.page(1).expect("page 1").expect("page");
+    let mut calls = Vec::new();
+    let mut count = |_: u32, rows: ifpdf_render::Plates| {
+        calls.push(rows.height);
+        Ok(())
+    };
+    let (result, _, _) = ifpdf_render::render_rows_measured(doc, &page, options, &mut count);
+    result.expect("rows");
+    calls
+}
+
+/// A render's outcome as text, `spent.memory` aside: the first value's fields, and the second
+/// and third values when `work`.
+fn outcome(
+    doc: &ifpdf_model::Document,
+    options: &Options,
+    work: bool,
+) -> (ifpdf_render::Plates, String) {
+    let page = doc.page(1).expect("page 1").expect("page");
+    let (result, mut spent, content) = rows_measured(doc, &page, options);
+    let mut rendered = result.expect("rows");
+    rendered.spent.memory = 0;
+    spent.memory = 0;
+    let mut text = format!(
+        "{:?} {:?} {:?} {:?} {:?} {:?}",
+        rendered.warnings,
+        rendered.repairs,
+        rendered.skipped,
+        rendered.spent,
+        rendered.content,
+        rendered.smooth
+    );
+    if work {
+        text = format!("{text} | {spent:?} | {content:?}");
+    }
+    (rendered.plates, text)
+}
+
+/// T3 (brief S1-181 P4): the render of `options` with `pass_bytes` against B = 0's: the joined
+/// rows and `Rendered` field by field (`spent.memory` aside), with the second and third values
+/// when `work`. Returns the rows of the sink calls with B and with B = 0.
+fn budget_same(
+    doc: &ifpdf_model::Document,
+    options: &Options,
+    pass_bytes: u64,
+    work: bool,
+) -> (Vec<u32>, Vec<u32>) {
+    let mut budget = options.clone();
+    budget.pass_bytes = pass_bytes;
+    let (plan_rows, plan) = outcome(doc, options, work);
+    let (budget_rows, with) = outcome(doc, &budget, work);
+    assert!(budget_rows == plan_rows, "{pass_bytes}: rows ≠ B = 0's");
+    assert_eq!(with, plan, "{pass_bytes}: outcome or work ≠ B = 0's");
+    (sink_rows(doc, &budget), sink_rows(doc, options))
+}
+
+/// The operators of a streaming render (the third value).
+fn operators(doc: &ifpdf_model::Document, options: &Options) -> u64 {
+    let page = doc.page(1).expect("page 1").expect("page");
+    let mut sink = |_: u32, _: ifpdf_render::Plates| Ok(());
+    let (result, _, content) = ifpdf_render::render_rows_measured(doc, &page, options, &mut sink);
+    result.expect("rows");
+    content.operators
+}
+
+/// The page of T3 (a), (d), (g), (h): 400 × 899 px; fills, a stroke, and an image of 100 × 100
+/// gray samples over the page height, two values a row, so its span runs cross every pass
+/// border. A row is the 4 plates twice (3200 bytes), its live part 1600.
+fn served_page() -> Pdf {
+    let mut samples = Vec::with_capacity(100 * 100);
+    for y in 0..100u32 {
+        for x in 0..100u32 {
+            samples.push(if x < 50 {
+                (y * 2) as u8
+            } else {
+                255 - (y * 2) as u8
+            });
+        }
+    }
+    let content = "0 0 1 0 k 0 0 400 899 re f 0.2 0.5 0 0.1 k 20 20 160 260 re f \
+                   1 0 0 0 K 4 w 10 10 m 390 890 l S 0 0 0 1 k 30 600 m 370 40 l 200 880 l f \
+                   q 100 0 0 899 250 0 cm /Im Do Q";
+    // Operators that paint nothing: (d)'s limit, the one-pass count, stays above the walk of
+    // three served passes (D4), (n − 1) × the record's commands and runs.
+    let content = format!("{content}{}", " q Q".repeat(300));
+    let mut pdf = Pdf::new("0 0 400 899", &content);
+    pdf.resources = "/XObject << /Im 5 0 R >>".into();
+    pdf.objects.push(stream(
+        "/Type /XObject /Subtype /Image /Width 100 /Height 100 /ColorSpace /DeviceGray \
+         /BitsPerComponent 8",
+        &samples,
+    ));
+    pdf
+}
+
+/// B for 4 passes of [`served_page`]: ⌊800000 / 3200⌋ = 250 rows, n = ⌈899 / 250⌉ = 4, the even
+/// split 225 rows (224 the last); C = α·(899 − 225)·1600, 269,600 bytes at α = ¼.
+const SERVED_B: u64 = 800_000;
+
+/// T3 (a), (d): fills, a stroke and an image, served in four passes of the even split; the same
+/// with a store, whose counters do not move; with `content.operators` at the one-pass render's
+/// count, still drawn.
+#[test]
+fn budget_passes_are_served_fills() {
+    let doc = Arc::new(open(&served_page().bytes()));
+    let mut options = Options::new(72);
+    options.threads = 2;
+    let (with, without) = budget_same(&doc, &options, SERVED_B, true);
+    assert!(
+        with.len() >= 3 && without.len() == 1,
+        "{with:?}, {without:?}"
+    );
+    let (low, high) = (with.iter().min(), with.iter().max());
+    assert!(high.zip(low).is_some_and(|(h, l)| h - l <= 1), "{with:?}");
+    // (a) with a store: the same rows, nothing looked up or put.
+    let kept = KeptDocument::new(Arc::clone(&doc), u64::MAX);
+    let mut stored = options.clone();
+    stored.kept = Some(kept.clone());
+    let before = kept.stats();
+    stored.pass_bytes = SERVED_B;
+    let page = doc.page(1).expect("page 1").expect("page");
+    let (rows, _, _) = rows_measured(&doc, &page, &stored);
+    let (plain, _, _) = rows_measured(&doc, &page, &options);
+    assert!(rows.expect("store").plates == plain.expect("plain").plates);
+    assert_eq!(kept.stats(), before, "a budget render used the store");
+    // (d) the one-pass render's operators are the limit: phase A counts once.
+    let (_, _, one) = ifpdf_render::render_measured(&doc, &page, &options);
+    let mut tight = options.clone();
+    tight.content.operators = one.operators;
+    tight.pass_bytes = SERVED_B;
+    let (result, _, content) = rows_measured(&doc, &page, &tight);
+    result.expect("operators of one pass");
+    assert_eq!(format!("{content:?}"), format!("{one:?}"));
+}
+
+/// T3 (b): a transparency group at `/ca 0.5` over half the page, served in passes: the
+/// compositor's commands replay through its own sink, its page buffer per pass.
+#[test]
+fn budget_passes_are_served_group() {
+    let mut pdf = Pdf::new("0 0 200 300", "0 0 1 0 k 0 0 200 300 re f /G gs /Fm Do");
+    pdf.resources = "/ExtGState << /G << /ca 0.5 >> >> /XObject << /Fm 5 0 R >>".into();
+    pdf.objects.push(stream(
+        "/Type /XObject /Subtype /Form /BBox [0 0 200 150] /Group << /S /Transparency >>",
+        b"1 0 0 0 k 0 0 200 150 re f 0 1 0 0 k 50 50 100 50 re f",
+    ));
+    let doc = open(&pdf.bytes());
+    let mut options = Options::new(72);
+    options.threads = 2;
+    let (with, without) = budget_same(&doc, &options, 100_000, true);
+    assert!(
+        with.len() >= 3 && without.len() == 1,
+        "{with:?}, {without:?}"
+    );
+}
+
+/// T3 (c): a record past its limit late (the dense path and 2000 small fills; three passes of
+/// 100 rows leave α·160,000 bytes for the record) starts again by the memory plan: the sink is
+/// called as with B = 0, and the attempt's operators are charged (D3).
+#[test]
+fn budget_overflow_restarts() {
+    let pdf = Pdf::new("0 0 200 300", &heavy_content(2000));
+    let doc = open(&pdf.bytes());
+    let mut options = Options::new(72);
+    options.threads = 2;
+    let (with, without) = budget_same(&doc, &options, 160_000, false);
+    assert_eq!(with, without, "an overflowed attempt reached the sink");
+    let mut budget = options.clone();
+    budget.pass_bytes = 160_000;
+    let (charged, plain) = (operators(&doc, &budget), operators(&doc, &options));
+    assert!(
+        charged > plain,
+        "the attempt is not charged: {charged} ≤ {plain}"
+    );
+}
+
+/// T3 (e): a cancel set by the sink after the first pass of a budget render: `render.cancelled`
+/// and no second call.
+#[test]
+fn budget_cancel_after_first_pass() {
+    let doc = open(&served_page().bytes());
+    let page = doc.page(1).expect("page 1").expect("page");
+    let mut options = Options::new(72);
+    options.threads = 2;
+    options.pass_bytes = SERVED_B;
+    let cancel = options.cancel.clone();
+    let mut calls = 0u32;
+    let mut sink = |_: u32, _: ifpdf_render::Plates| {
+        calls += 1;
+        cancel.cancel();
+        Ok(())
+    };
+    let result = ifpdf_render::render_rows(&doc, &page, &options, &mut sink);
+    assert!(matches!(result, Err(Error::Cancelled)), "{result:?}");
+    assert_eq!(calls, 1);
+}
+
+/// Phase A's memory need by the plan: the sum of the caches' and codecs' ceilings.
+fn a_memory(o: &Options) -> u64 {
+    [
+        o.limits.clip_cache,
+        o.fonts.cache as u64,
+        o.fonts.memory as u64,
+        o.limits.image_cache,
+        o.color.cache as u64,
+        o.limits.image_bytes,
+        o.limits.codec_memory,
+    ]
+    .iter()
+    .fold(0u64, |a, b| a.saturating_add(*b))
+}
+
+/// T3 (g): the served memory plan. [`served_page`] with `limits.memory` for four passes of 299
+/// rows by today's plan, and B = `u64::MAX`: the rows of B = 0 at that memory, at least four sink
+/// calls, phase A once (the one-pass render's operators), where B = 0 repeats it per pass. 299
+/// rows give the largest C of four passes at α_m = ¼: 119 rows of `live` (P4 step 4).
+#[test]
+fn memory_plan_is_served() {
+    let doc = open(&served_page().bytes());
+    let mut options = Options::new(72);
+    options.threads = 2;
+    let one = operators(&doc, &options);
+    options.limits.memory = a_memory(&options) + 299 * 3200;
+    let (with, without) = budget_same(&doc, &options, u64::MAX, false);
+    assert!(with.len() >= 4, "{with:?}");
+    assert_eq!(without.len(), 4, "{without:?}");
+    let mut served = options.clone();
+    served.pass_bytes = u64::MAX;
+    assert_eq!(
+        operators(&doc, &served),
+        one,
+        "the served memory plan repeats phase A"
+    );
+    assert_eq!(operators(&doc, &options), 4 * one);
+}
+
+/// T3 (h): the served render's `Rendered.spent.memory` holds the record: above a `pass_rows`
+/// render of the same rows per pass, which holds none.
+#[test]
+fn budget_memory_counts_the_record() {
+    let doc = open(&served_page().bytes());
+    let page = doc.page(1).expect("page 1").expect("page");
+    let mut options = Options::new(72);
+    options.threads = 2;
+    let mut budget = options.clone();
+    budget.pass_bytes = SERVED_B;
+    let mut rows = options.clone();
+    rows.pass_rows = 225;
+    let (served, _, _) = rows_measured(&doc, &page, &budget);
+    let (plain, _, _) = rows_measured(&doc, &page, &rows);
+    let (served, plain) = (served.expect("served"), plain.expect("pass_rows"));
+    assert!(
+        served.spent.memory > plain.spent.memory,
+        "{} ≤ {}",
+        served.spent.memory,
+        plain.spent.memory
+    );
+}
+
+/// T3 (i): the walk bound (D4). 500 thin full-height fills on a page 9000 × 300 px, B for
+/// two-row passes (n = 150), `content.operators` at 2.5 one-pass counts: the served passes
+/// would walk 149 × 500 commands, above the limit, while the whole record (about 2 MB) stays
+/// within C (298 · 36000 · α, 2.68 MB at α = ¼). The capture overflows by the walk and
+/// restarts: the sink is called as with B = 0, and the attempt's operators are charged.
+#[test]
+fn budget_walk_bound_restarts() {
+    let mut content = String::from("0 0 0 1 k ");
+    for i in 0..500 {
+        content.push_str(&format!("{} 0 0.5 300 re f ", 5 + i * 17));
+    }
+    let doc = open(&Pdf::new("0 0 9000 300", &content).bytes());
+    let mut options = Options::new(72);
+    options.threads = 2;
+    options.content.operators = operators(&doc, &options) * 5 / 2;
+    let mut budget = options.clone();
+    budget.pass_bytes = 2 * 9000 * 8;
+    assert_eq!(sink_rows(&doc, &budget), sink_rows(&doc, &options));
+    let (charged, plain) = (operators(&doc, &budget), operators(&doc, &options));
+    assert!(
+        charged > plain,
+        "served past the walk bound: {charged} ≤ {plain}"
+    );
 }

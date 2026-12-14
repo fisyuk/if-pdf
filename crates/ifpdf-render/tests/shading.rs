@@ -397,9 +397,19 @@ fn own_smooth_with(
     twin: &[u8],
     base: &Options,
 ) -> Result<(ifpdf_render::Rendered, ifpdf_render::Rendered), String> {
+    own_smooth_on(job, &job.case.pdf, twin, base)
+}
+
+/// [`own_smooth_with`] on the page `page` of the case (the case page or [`compared_page`]).
+fn own_smooth_on(
+    job: &Job<'_>,
+    page: &[u8],
+    twin: &[u8],
+    base: &Options,
+) -> Result<(ifpdf_render::Rendered, ifpdf_render::Rendered), String> {
     let mut options = base.clone();
     options.smooth_mask = true;
-    let own = render_case(&job.case.pdf, &options, job.a2).map_err(|e| format!("рендер: {e}"))?;
+    let own = render_case(page, &options, job.a2).map_err(|e| format!("рендер: {e}"))?;
     if let Some(code) = job.case.warning
         && !job.draft
         && !own
@@ -412,6 +422,32 @@ fn own_smooth_with(
     }
     let twin = render_case(twin, base, job.a2).map_err(|e| format!("twin render: {e}"))?;
     Ok((own, twin))
+}
+
+/// The page of the own side in the comparison with gs. A type 1 [`Expect::SmoothStandard`] case
+/// draws its `equivalent`, the page of the gs side: the strip count of the page `/SM` moves single
+/// edge pixels in gs and in the engine alike, so both sides draw one page (S1-197, measure
+/// `s197_f1`; coordinator ruling of 2026-12-14). The twin and the blank of such a case are at the
+/// `/SM` of the equivalent. The file row keeps the own hash of the case page.
+fn compared_page<'a>(job: &Job<'a>) -> &'a [u8] {
+    let pdf = &job.case.pdf;
+    let type1 = pdf
+        .windows(b"/ShadingType 1 ".len())
+        .any(|w| w == b"/ShadingType 1 ");
+    match &job.case.expect {
+        Expect::SmoothStandard { equivalent, .. } if !job.draft && type1 => equivalent,
+        _ => pdf,
+    }
+}
+
+/// A type 1 [`Expect::SmoothStandard`] job of [`random_r11::LIST_COLORS`]: it may differ from gs
+/// without `pdf.by_standard`, which the type 1 paint pass does not write (case 2 of `f1` in `random_r11.rs`, the gs
+/// list-end colour of `research/26` §20.4 item 4; coordinator ruling of 2026-12-14 on S1-197).
+fn listed(job: &Job<'_>, device: &str, dpi: u32) -> bool {
+    !std::ptr::eq(compared_page(job), job.case.pdf.as_slice())
+        && random_r11::LIST_COLORS
+            .iter()
+            .any(|(name, jobs)| *name == job.case.name && jobs.contains(&(device, dpi)))
 }
 
 /// The value of a 'smooth colour' file row: `smooth:<plates>:<mask>:<twin>`.
@@ -1783,10 +1819,13 @@ fn with_gs() {
                 Expect::SmoothOrStandard { allowed, .. } => allowed.contains(&(device, dpi)),
                 _ => false,
             };
+            let on_list = listed(job, device, dpi);
             let compared = match smooth_against(job, twin, &reference, &twin_ref, &blank_ref) {
-                Err(e) if or_standard && allowed => {
-                    own_smooth_with(job, twin, &compared_options(job))
-                        .map(|(own, own_twin)| (smooth_value(&own, &own_twin), format!("std\t{e}")))
+                Err(e) if (or_standard && allowed) || on_list => {
+                    let why = if on_list { "listed" } else { "std" };
+                    own_smooth_with(job, twin, &compared_options(job)).map(|(own, own_twin)| {
+                        (smooth_value(&own, &own_twin), format!("{why}\t{e}"))
+                    })
                 }
                 other => other,
             };
@@ -1816,7 +1855,7 @@ fn with_gs() {
                     return (Some(line), verdict);
                 }
                 Err(e) => {
-                    let own = render_case(&job.case.pdf, &job.options(), job.a2);
+                    let own = render_case(compared_page(job), &job.options(), job.a2);
                     if let Ok(r) = own {
                         dump(
                             &out.0,
@@ -1922,7 +1961,8 @@ fn smooth_against(
     twin_ref: &gsref::Rendered,
     blank_ref: &gsref::Rendered,
 ) -> Result<(String, String), String> {
-    let (own, own_twin) = own_smooth_with(job, twin, &compared_options(job))?;
+    let page = compared_page(job);
+    let (own, own_twin) = own_smooth_on(job, page, twin, &compared_options(job))?;
     let side_twin = to_gsref(&own_twin.plates);
     let thresholds = gsref::Thresholds::default();
     let mut errors = Vec::new();
@@ -2024,7 +2064,13 @@ fn smooth_against(
             )
         })
         .collect();
-    let mut value = smooth_value(&own, &own_twin);
+    let mut value = if std::ptr::eq(page, job.case.pdf.as_slice()) {
+        smooth_value(&own, &own_twin)
+    } else {
+        // The file row: the own hash of the case page ([`compared_page`]).
+        let (case, case_twin) = own_smooth_with(job, twin, &compared_options(job))?;
+        smooth_value(&case, &case_twin)
+    };
     if check.forgiven > 0 {
         value.push_str(&format!("{M_EQ}{}", check.forgiven));
     }

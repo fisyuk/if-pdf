@@ -507,8 +507,9 @@ fn broken_chains_fail_on_open() {
         &orphan,
         &flat_of("1.4", &four(&page("4 0 R", ""), &paint(BLUE))),
     );
-    // One warning per gap, the bodies in it as a number in the text.
-    assert_eq!(codes(opened.warnings()), ["pdf.gap"]);
+    // One warning per gap, the bodies in it as a number in the text; the body above /Size with
+    // no entry is counted by `pdf.by_standard` (S1-194, D4).
+    assert_eq!(codes(opened.warnings()), ["pdf.gap", "pdf.by_standard"]);
     assert!(
         opened.warnings()[0]
             .text

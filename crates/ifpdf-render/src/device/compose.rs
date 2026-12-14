@@ -13,6 +13,7 @@
 //! **A ready mask** is held while someone holds its `Arc<SoftMask>` (R12): the entry is a weak
 //! reference; the entries without a holder are removed before every new construction.
 
+use crate::list::Strip;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
@@ -201,7 +202,7 @@ enum Paint<'a> {
 
 /// An object to paint at both bit depths ([`ifpdf_blend::Source`]).
 #[derive(Clone, Copy)]
-struct Source<'a> {
+pub(crate) struct Source<'a> {
     ink: Paint<'a>,
     alpha: Alpha,
     shape: Alpha,
@@ -748,7 +749,7 @@ fn list_mask(mask: Option<&Mask>) -> Result<Option<usize>, ifpdf_blend::Error> {
 }
 
 /// The painting colour as owned (a fill list command).
-#[derive(PartialEq)]
+#[derive(Clone, PartialEq)]
 enum OwnPaint {
     Const8(Vec<u8>),
     Const16(Vec<u16>),
@@ -757,7 +758,7 @@ enum OwnPaint {
 }
 
 /// The set of drawn as owned ([`Drawn`]).
-#[derive(PartialEq)]
+#[derive(Clone, PartialEq)]
 pub(crate) struct OwnDrawn {
     channels: Vec<bool>,
     opm1: bool,
@@ -783,7 +784,7 @@ impl OwnDrawn {
 }
 
 /// An object to paint as owned ([`Source`]).
-#[derive(PartialEq)]
+#[derive(Clone, PartialEq)]
 pub(crate) struct OwnSource {
     ink: OwnPaint,
     alpha: Alpha,
@@ -854,6 +855,286 @@ impl OwnSource {
             OwnPaint::Const16(v) | OwnPaint::Row16(v) => v.len() * 2,
         }
     }
+
+    /// The template of a run (brief S1-181 P3, D2): `src` with an empty ink of its kind.
+    fn template(src: &Source<'_>) -> OwnSource {
+        let ink = match src.ink {
+            Paint::Const8(_) => Paint::Const8(&[]),
+            Paint::Const16(_) => Paint::Const16(&[]),
+            Paint::Row8(_) => Paint::Row8(&[]),
+            Paint::Row16(_) => Paint::Row16(&[]),
+        };
+        OwnSource::of(&Source { ink, ..*src })
+    }
+
+    /// `src` is this template's object apart from its ink values.
+    fn fits(&self, src: &Source<'_>) -> bool {
+        let ink = matches!(
+            (&self.ink, src.ink),
+            (OwnPaint::Const8(_), Paint::Const8(_))
+                | (OwnPaint::Const16(_), Paint::Const16(_))
+                | (OwnPaint::Row8(_), Paint::Row8(_))
+                | (OwnPaint::Row16(_), Paint::Row16(_))
+        );
+        let overprint = match (&self.overprint, &src.overprint) {
+            (None, None) => true,
+            (Some(a), Some(b)) => {
+                a.channels[..] == *b.channels && a.opm1 == b.opm1 && a.flat == b.flat
+            }
+            _ => false,
+        };
+        ink && overprint
+            && self.alpha == src.alpha
+            && self.shape == src.shape
+            && self.mode == src.mode
+    }
+
+    /// This template's object with the ink `ink`.
+    fn with<'a>(&'a self, ink: Paint<'a>) -> Source<'a> {
+        Source {
+            ink,
+            alpha: self.alpha,
+            shape: self.shape,
+            mode: self.mode,
+            overprint: self.overprint.as_ref().map(OwnDrawn::drawn),
+        }
+    }
+
+    /// The heap of its vectors at capacity.
+    fn heap(&self) -> usize {
+        let ink = match &self.ink {
+            OwnPaint::Const8(v) | OwnPaint::Row8(v) => v.capacity(),
+            OwnPaint::Const16(v) | OwnPaint::Row16(v) => v.capacity() * 2,
+        };
+        ink + self.overprint.as_ref().map_or(0, |o| o.channels.capacity())
+    }
+}
+
+/// The data bytes of a mark's ink, as [`OwnSource::bytes`] counts them.
+fn ink_bytes(ink: &Paint<'_>) -> usize {
+    match ink {
+        Paint::Const8(v) | Paint::Row8(v) => v.len(),
+        Paint::Const16(v) | Paint::Row16(v) => v.len() * 2,
+    }
+}
+
+/// A run's part to a band: the part, its row, its span and its object (brief S1-181 P3, D3);
+/// `false` stops the run.
+pub(crate) type RunPart<'f> = dyn FnMut(usize, u32, (u32, u32), &Source<'_>) -> bool + 'f;
+
+/// The `Const` values of a mark run at the stack's bit depth.
+pub(crate) enum MarkStrip {
+    D8(crate::list::Strip<u8>),
+    D16(crate::list::Strip<u16>),
+}
+
+/// Marks of one template whose `Const` inks differ, contiguous on a row and repeated on the rows
+/// below (brief S1-181 P3, D2). The template is the first mark's object, shared as a `Mark`'s is: a
+/// run that closes with one part is stored as that `Mark`.
+pub(crate) struct MarkRun {
+    template: Arc<OwnSource>,
+    strip: MarkStrip,
+}
+
+impl MarkRun {
+    /// A run of one part as its `Mark`, with the template's object when its ink is the part's.
+    fn single(&self) -> Option<BlendCmd> {
+        let mut mark = None;
+        let template = &self.template;
+        let own = |ink: OwnPaint| match template.ink == ink {
+            true => Arc::clone(template),
+            false => Arc::new(OwnSource {
+                ink,
+                ..(**template).clone()
+            }),
+        };
+        let all = (i64::MIN, i64::MAX);
+        match &self.strip {
+            MarkStrip::D8(strip) if strip.parts() == 1 => strip.each(0..1, all, |_, y, x, v| {
+                let src = own(OwnPaint::Const8(v.to_vec()));
+                mark = Some((y, x, src));
+                false
+            }),
+            MarkStrip::D16(strip) if strip.parts() == 1 => strip.each(0..1, all, |_, y, x, v| {
+                let src = own(OwnPaint::Const16(v.to_vec()));
+                mark = Some((y, x, src));
+                false
+            }),
+            _ => {}
+        }
+        let (y, x, src) = mark?;
+        Some(BlendCmd::Mark {
+            y: u32::try_from(y).ok()?,
+            x,
+            src,
+        })
+    }
+}
+
+/// Marks of one template with a `Row` ink, each on the row below the previous one (brief S1-181
+/// P3, D2, D6). Per part: x0, x1, the slice's length and its samples coded as runs of equal
+/// pixels, or raw.
+pub(crate) struct MarkRows {
+    template: OwnSource,
+    y: u32,
+    rows: u32,
+    data: Vec<u8>,
+}
+
+/// A sample of a `Row` ink in [`MarkRows`] coding.
+trait Sample: Copy + PartialEq {
+    const BYTES: usize;
+    fn paint(row: &[Self]) -> Paint<'_>;
+    fn put(self, out: &mut Vec<u8>);
+    fn get(data: &[u8], at: usize) -> Option<Self>;
+}
+
+impl Sample for u8 {
+    const BYTES: usize = 1;
+    fn paint(row: &[u8]) -> Paint<'_> {
+        Paint::Row8(row)
+    }
+    fn put(self, out: &mut Vec<u8>) {
+        out.push(self);
+    }
+    fn get(data: &[u8], at: usize) -> Option<u8> {
+        data.get(at).copied()
+    }
+}
+
+impl Sample for u16 {
+    const BYTES: usize = 2;
+    fn paint(row: &[u16]) -> Paint<'_> {
+        Paint::Row16(row)
+    }
+    fn put(self, out: &mut Vec<u8>) {
+        out.extend_from_slice(&self.to_le_bytes());
+    }
+    fn get(data: &[u8], at: usize) -> Option<u16> {
+        Some(u16::from_le_bytes([*data.get(at)?, *data.get(at + 1)?]))
+    }
+}
+
+fn put_varint(out: &mut Vec<u8>, mut v: u64) {
+    while v >= 0x80 {
+        out.push((v as u8) | 0x80);
+        v >>= 7;
+    }
+    out.push(v as u8);
+}
+
+fn get_varint(data: &[u8], at: &mut usize) -> u64 {
+    let (mut v, mut shift) = (0u64, 0u32);
+    while let Some(&b) = data.get(*at) {
+        *at += 1;
+        if shift < 64 {
+            v |= u64::from(b & 0x7f) << shift;
+        }
+        shift += 7;
+        if b & 0x80 == 0 {
+            break;
+        }
+    }
+    v
+}
+
+/// A row of [`MarkRows`] (brief S1-181 P3, D6): x0, x1, the length in samples, then the coded
+/// size and the runs (count, pixel) of a pixel of `len / (x1 − x0)` samples, or 0 and the raw
+/// samples when the coding is not smaller.
+fn encode_row<T: Sample>(data: &mut Vec<u8>, x: (u32, u32), row: &[T]) {
+    put_varint(data, u64::from(x.0));
+    put_varint(data, u64::from(x.1));
+    put_varint(data, row.len() as u64);
+    let raw = row.len() * T::BYTES;
+    let width = x.1.saturating_sub(x.0) as usize;
+    let pixel = if width > 0 && row.len().is_multiple_of(width) {
+        row.len() / width
+    } else {
+        0
+    };
+    // The coding goes after the header, and its size before it once it is smaller than raw.
+    let mark = data.len();
+    if pixel > 0 {
+        let mut i = 0;
+        while i < row.len() && data.len() - mark < raw {
+            let Some(px) = row.get(i..i + pixel) else {
+                break;
+            };
+            let mut count = 1;
+            while row.get(i + count * pixel..i + (count + 1) * pixel) == Some(px) {
+                count += 1;
+            }
+            put_varint(data, count as u64);
+            for &v in px {
+                v.put(data);
+            }
+            i += count * pixel;
+        }
+    }
+    let coded = data.len() - mark;
+    if pixel > 0 && coded < raw {
+        let mut size = Vec::with_capacity(10);
+        put_varint(&mut size, coded as u64);
+        data.splice(mark..mark, size);
+    } else {
+        data.truncate(mark);
+        put_varint(data, 0);
+        for &v in row {
+            v.put(data);
+        }
+    }
+}
+
+/// The header of the row at `at`: x0, x1, the length in samples and the coded payload's bytes
+/// (0: raw); `at` past the header.
+fn row_head(data: &[u8], at: &mut usize) -> ((u32, u32), usize, usize) {
+    let x0 = get_varint(data, at) as u32;
+    let x1 = get_varint(data, at) as u32;
+    let len = get_varint(data, at) as usize;
+    let coded = get_varint(data, at) as usize;
+    ((x0, x1), len, coded)
+}
+
+/// The payload bytes of a row by its header.
+fn row_size<T: Sample>(len: usize, coded: usize) -> usize {
+    if coded == 0 { len * T::BYTES } else { coded }
+}
+
+/// The samples of a row whose payload starts at `at`, into `out`.
+fn decode_row<T: Sample>(
+    data: &[u8],
+    at: usize,
+    (x, len, coded): ((u32, u32), usize, usize),
+    out: &mut Vec<T>,
+) {
+    out.clear();
+    if coded == 0 {
+        for k in 0..len {
+            let Some(v) = T::get(data, at + k * T::BYTES) else {
+                return;
+            };
+            out.push(v);
+        }
+        return;
+    }
+    let pixel = len / (x.1.saturating_sub(x.0) as usize).max(1);
+    let mut i = at;
+    while out.len() < len {
+        let count = get_varint(data, &mut i) as usize;
+        if count == 0 || pixel == 0 {
+            return;
+        }
+        let start = i;
+        i += pixel * T::BYTES;
+        for _ in 0..count {
+            for c in 0..pixel {
+                let Some(v) = T::get(data, start + c * T::BYTES) else {
+                    return;
+                };
+                out.push(v);
+            }
+        }
+    }
 }
 
 /// An action of the compositor stack in the fill list (brief S1-36, R2): the same as a [`Blend`]
@@ -920,6 +1201,9 @@ pub(crate) enum BlendCmd {
     },
     /// The mask is no longer needed.
     Release(usize),
+    /// Marks recorded as a run (brief S1-181 P3, D2): its parts are `Mark` calls.
+    Marks(Box<MarkRun>),
+    Rows(Box<MarkRows>),
     /// The coverage of the top group's paintings on the whole page ([`Stack::set_cover`]).
     Cover(Rect),
     Finish {
@@ -927,6 +1211,239 @@ pub(crate) enum BlendCmd {
         /// The output of an RGB or gray device ([`Blend::finish`]).
         device: Option<(u8, bool)>,
     },
+}
+
+impl BlendCmd {
+    /// A run from its first mark (brief S1-181 P3, D2), `shared` its object for a `Const` ink;
+    /// `None` for a row past `i32`.
+    fn run(y: u32, x: (u32, u32), src: &Source<'_>, shared: Arc<OwnSource>) -> Option<BlendCmd> {
+        let template = OwnSource::template(src);
+        let strip = |strip| {
+            BlendCmd::Marks(Box::new(MarkRun {
+                template: shared,
+                strip,
+            }))
+        };
+        Some(match src.ink {
+            Paint::Const8(v) => strip(MarkStrip::D8(Strip::new(i32::try_from(y).ok()?, x, v))),
+            Paint::Const16(v) => strip(MarkStrip::D16(Strip::new(i32::try_from(y).ok()?, x, v))),
+            Paint::Row8(v) => {
+                let mut data = Vec::new();
+                encode_row(&mut data, x, v);
+                BlendCmd::Rows(Box::new(MarkRows {
+                    template,
+                    y,
+                    rows: 1,
+                    data,
+                }))
+            }
+            Paint::Row16(v) => {
+                let mut data = Vec::new();
+                encode_row(&mut data, x, v);
+                BlendCmd::Rows(Box::new(MarkRows {
+                    template,
+                    y,
+                    rows: 1,
+                    data,
+                }))
+            }
+        })
+    }
+
+    /// The mark as the next part of this run; `false`: it does not fit.
+    fn feed(&mut self, y: u32, x: (u32, u32), src: &Source<'_>) -> bool {
+        match self {
+            BlendCmd::Marks(run) => {
+                let Ok(y) = i32::try_from(y) else {
+                    return false;
+                };
+                run.template.fits(src)
+                    && match (&mut run.strip, src.ink) {
+                        (MarkStrip::D8(strip), Paint::Const8(v)) => strip.feed(y, x, v),
+                        (MarkStrip::D16(strip), Paint::Const16(v)) => strip.feed(y, x, v),
+                        _ => false,
+                    }
+            }
+            BlendCmd::Rows(run) => {
+                if !run.template.fits(src)
+                    || u64::from(y) != u64::from(run.y) + u64::from(run.rows)
+                    || run.rows == u32::MAX
+                {
+                    return false;
+                }
+                match src.ink {
+                    Paint::Row8(v) => encode_row(&mut run.data, x, v),
+                    Paint::Row16(v) => encode_row(&mut run.data, x, v),
+                    _ => return false,
+                }
+                run.rows += 1;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The provisional parts of an open mark run as a run of their own.
+    pub(crate) fn split(&mut self) -> Option<BlendCmd> {
+        let BlendCmd::Marks(run) = self else {
+            return None;
+        };
+        let strip = match &mut run.strip {
+            MarkStrip::D8(strip) => MarkStrip::D8(strip.split()?),
+            MarkStrip::D16(strip) => MarkStrip::D16(strip.split()?),
+        };
+        Some(BlendCmd::Marks(Box::new(MarkRun {
+            template: Arc::clone(&run.template),
+            strip,
+        })))
+    }
+
+    /// A closed run's vectors shrunk to their length; a mark run of one part becomes its `Mark`.
+    pub(crate) fn shrink(&mut self) {
+        if let BlendCmd::Marks(run) = self
+            && let Some(mark) = run.single()
+        {
+            *self = mark;
+            return;
+        }
+        match self {
+            BlendCmd::Marks(run) => match &mut run.strip {
+                MarkStrip::D8(strip) => strip.shrink(),
+                MarkStrip::D16(strip) => strip.shrink(),
+            },
+            BlendCmd::Rows(run) => run.data.shrink_to_fit(),
+            _ => {}
+        }
+    }
+
+    /// The heap a run owns at capacity, its box included; 0 for any other command.
+    pub(crate) fn heap(&self) -> usize {
+        match self {
+            BlendCmd::Marks(run) => {
+                let strip = match &run.strip {
+                    MarkStrip::D8(strip) => strip.heap(),
+                    MarkStrip::D16(strip) => strip.heap(),
+                };
+                std::mem::size_of::<MarkRun>() + strip
+            }
+            BlendCmd::Mark { src, .. } => src.bytes(),
+            BlendCmd::Rows(run) => {
+                std::mem::size_of::<MarkRows>() + run.template.heap() + run.data.capacity()
+            }
+            _ => 0,
+        }
+    }
+
+    /// The parts of a run; `None` for any other command.
+    pub(crate) fn parts(&self) -> Option<usize> {
+        match self {
+            BlendCmd::Marks(run) => Some(match &run.strip {
+                MarkStrip::D8(strip) => strip.parts(),
+                MarkStrip::D16(strip) => strip.parts(),
+            }),
+            BlendCmd::Rows(run) => Some(run.rows as usize),
+            _ => None,
+        }
+    }
+
+    /// The rows of a run, [first, end); `None` for any other command.
+    pub(crate) fn rows(&self) -> Option<(i64, i64)> {
+        match self {
+            BlendCmd::Marks(run) => Some(match &run.strip {
+                MarkStrip::D8(strip) => strip.rows(),
+                MarkStrip::D16(strip) => strip.rows(),
+            }),
+            BlendCmd::Rows(run) => Some((i64::from(run.y), i64::from(run.y) + i64::from(run.rows))),
+            _ => None,
+        }
+    }
+
+    /// The row of a run's part `part` and the data bytes [`OwnSource::bytes`] gave its mark
+    /// (brief S1-181 P3, D5); `offset` — the reading position, from part 0 on in order.
+    pub(crate) fn part(&self, part: usize, offset: &mut usize) -> (i64, usize) {
+        match self {
+            BlendCmd::Mark { y, src, .. } => (i64::from(*y), src.bytes()),
+            BlendCmd::Marks(run) => match &run.strip {
+                MarkStrip::D8(strip) => (strip.row(part), strip.width()),
+                MarkStrip::D16(strip) => (strip.row(part), strip.width() * 2),
+            },
+            BlendCmd::Rows(run) => {
+                let sample = match run.template.ink {
+                    OwnPaint::Row16(_) => 2,
+                    _ => 1,
+                };
+                let (_, len, coded) = row_head(&run.data, offset);
+                *offset += if coded == 0 { len * sample } else { coded };
+                (i64::from(run.y) + part as i64, len * sample)
+            }
+            _ => (0, 0),
+        }
+    }
+
+    /// The data bytes [`Self::part`] gives a run's last part (brief S1-181 P3, D5's check at
+    /// capture); mark rows are read from part 0 on, as `part` reads them.
+    fn last_bytes(&self) -> usize {
+        let parts = self.parts().unwrap_or(1);
+        let mut offset = 0;
+        match self {
+            BlendCmd::Rows(_) => (0..parts).fold(0, |_, i| self.part(i, &mut offset).1),
+            _ => self.part(parts.saturating_sub(1), &mut offset).1,
+        }
+    }
+
+    /// `f(part, y, x, src)` for a run's parts in `parts` on the rows `rows`, in order, while it
+    /// answers `true` (brief S1-181 P3, D3); a row's slice is decoded into a buffer of this call.
+    pub(crate) fn each_part(
+        &self,
+        parts: std::ops::Range<usize>,
+        rows: (i64, i64),
+        f: &mut RunPart<'_>,
+    ) {
+        match self {
+            BlendCmd::Marks(run) => match &run.strip {
+                MarkStrip::D8(strip) => strip.each(parts, rows, |i, y, x, v| {
+                    f(i, y as u32, x, &run.template.with(Paint::Const8(v)))
+                }),
+                MarkStrip::D16(strip) => strip.each(parts, rows, |i, y, x, v| {
+                    f(i, y as u32, x, &run.template.with(Paint::Const16(v)))
+                }),
+            },
+            BlendCmd::Rows(run) => match run.template.ink {
+                OwnPaint::Row16(_) => rows_each::<u16>(run, parts, rows, f),
+                _ => rows_each::<u8>(run, parts, rows, f),
+            },
+            _ => {}
+        }
+    }
+}
+
+/// [`BlendCmd::each_part`] of [`MarkRows`]: rows above `rows` or before `parts` are skipped by
+/// their coded length.
+fn rows_each<T: Sample>(
+    run: &MarkRows,
+    parts: std::ops::Range<usize>,
+    rows: (i64, i64),
+    f: &mut RunPart<'_>,
+) {
+    let mut buf: Vec<T> = Vec::new();
+    let mut at = 0;
+    for i in 0..run.rows as usize {
+        let y = i64::from(run.y) + i as i64;
+        if i >= parts.end || y >= rows.1 {
+            return;
+        }
+        let head = row_head(&run.data, &mut at);
+        let size = row_size::<T>(head.1, head.2);
+        if i < parts.start || y < rows.0 {
+            at += size;
+            continue;
+        }
+        decode_row(&run.data, at, head, &mut buf);
+        at += size;
+        if !f(i, y as u32, head.0, &run.template.with(T::paint(&buf))) {
+            return;
+        }
+    }
 }
 
 /// The stack shadow level: what phase A reads of the stack.
@@ -1007,6 +1524,12 @@ impl Recorder {
 
     /// A command into the list; the masks released before it — earlier than it.
     fn record(&mut self, cmd: BlendCmd, bytes: usize) {
+        self.releases();
+        self.sink.push(crate::list::Cmd::Blend(cmd), bytes);
+    }
+
+    /// The masks released since the last command, into the list.
+    fn releases(&mut self) {
         // Nothing to release until there was a single mask (without a lock on every command).
         if self.masks > 0 {
             let released =
@@ -1016,7 +1539,6 @@ impl Recorder {
                     .push(crate::list::Cmd::Blend(BlendCmd::Release(id)), 0);
             }
         }
-        self.sink.push(crate::list::Cmd::Blend(cmd), bytes);
     }
 
     /// The first event of the base buffer (§6.3): the page decides (R4).
@@ -1053,16 +1575,36 @@ impl Recorder {
                 self.first_event(true);
             }
         }
-        let src = self.source(src);
-        let bytes = src.bytes();
-        self.record(
-            BlendCmd::Mark {
-                y,
-                x: (x0, x1),
-                src,
-            },
-            bytes,
-        );
+        // A part of the open run, or of a new one (brief S1-181 P3, D2), counted as its mark was.
+        self.releases();
+        let x = (x0, x1);
+        let fed = |sink: &mut crate::list::Sink| match sink.open_mut() {
+            Some(crate::list::Cmd::Blend(cmd)) => cmd.feed(y, x, src),
+            _ => false,
+        };
+        if !fed(&mut self.sink) && !(self.sink.split() && fed(&mut self.sink)) {
+            let fresh = !self.last.as_ref().is_some_and(|last| last.is(src));
+            let shared = self.source(src);
+            if fresh && matches!(src.ink, Paint::Const8(_) | Paint::Const16(_)) {
+                // A new shared object: its allocation joins the record's count.
+                let arc = 2 * std::mem::size_of::<usize>() + std::mem::size_of::<OwnSource>();
+                self.sink.charge(arc + shared.heap());
+            }
+            let Some(run) = BlendCmd::run(y, x, src, Arc::clone(&shared)) else {
+                let bytes = shared.bytes();
+                self.record(BlendCmd::Mark { y, x, src: shared }, bytes);
+                return;
+            };
+            self.sink.open(crate::list::Cmd::Blend(run));
+        }
+        let bytes = ink_bytes(&src.ink);
+        // D5: what `push_kept` derives for this part is what the base counted for its mark.
+        if cfg!(debug_assertions)
+            && let Some(crate::list::Cmd::Blend(cmd)) = self.sink.open_mut()
+        {
+            debug_assert_eq!(cmd.last_bytes(), bytes, "a run part's data bytes (D5)");
+        }
+        self.sink.part(i64::from(y), bytes);
     }
 
     /// The `runs` segments of the page `width × height` ([`Compose::mark_runs`]).
@@ -1269,6 +1811,24 @@ impl Replay {
         }
     }
 
+    /// A run's part (brief S1-181 P3, D3): what [`Replay::apply`] does with its mark.
+    pub(crate) fn mark_part(
+        &mut self,
+        y: u32,
+        x: (u32, u32),
+        src: &Source<'_>,
+    ) -> Result<(), Error> {
+        let Some(stack) = self.stack.as_mut() else {
+            return Err(blend_error(ifpdf_blend::Error::Order("no page buffer")));
+        };
+        if y < self.rect.y0 || y >= self.rect.y1 {
+            return Ok(());
+        }
+        stack
+            .mark(y, x.0, x.1, src, &mut self.work)
+            .map_err(blend_error)
+    }
+
     /// The work `pixels` of the band stack.
     pub(crate) fn pixels(&self) -> u64 {
         self.work.pixels
@@ -1324,7 +1884,11 @@ impl Replay {
         };
         let work = &mut self.work;
         let result = match cmd {
-            BlendCmd::Start { .. } | BlendCmd::Finish { .. } | BlendCmd::Release(_) => Ok(()),
+            BlendCmd::Start { .. }
+            | BlendCmd::Finish { .. }
+            | BlendCmd::Release(_)
+            | BlendCmd::Marks(_)
+            | BlendCmd::Rows(_) => Ok(()),
             BlendCmd::BaseByMark(by_mark) => {
                 stack.set_base_by_mark(*by_mark);
                 Ok(())
@@ -3179,7 +3743,7 @@ impl Device<'_> {
             converter.set_near(top.as_ref());
             converter.set_target(target);
             if let Some(compose) = self.compose.as_mut() {
-                compose.set_eight(converter.eight());
+                compose.set_eight(super::compose_eight(self.eight, converter));
             }
         }
     }
@@ -5321,4 +5885,107 @@ pub(crate) fn cover_of(a: &Rect, b: &Rect) -> Rect {
 pub(crate) struct TilesGroup {
     mask: Option<usize>,
     target: Target,
+}
+
+#[cfg(test)]
+mod mark_rows_tests {
+    use super::{Arc, BlendCmd, FULL, Mode, OwnSource, Paint, Source};
+
+    /// A row's x range and its samples.
+    type Row = ((u32, u32), Vec<u16>);
+
+    /// Row `i`, 4 channels per pixel: flat (one pixel), stepped (runs of 3 equal pixels, a
+    /// shorter last run) or graded (every pixel its own).
+    fn row(i: usize) -> Row {
+        let x0 = (i % 7) as u32;
+        let width = 20 + (i % 5) as u32;
+        let samples = (0..width as usize * 4)
+            .map(|k| {
+                let px = k / 4;
+                let v = match i % 3 {
+                    0 => 0,
+                    1 => px / 3,
+                    _ => px,
+                };
+                (17 * v + 5 * (k % 4) + i) as u16
+            })
+            .collect();
+        ((x0, x0 + width), samples)
+    }
+
+    /// The samples of a `Row` ink.
+    fn samples(ink: Paint<'_>) -> Vec<u16> {
+        match ink {
+            Paint::Row8(v) => v.iter().map(|&s| u16::from(s)).collect(),
+            Paint::Row16(v) => v.to_vec(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// 100 rows from row 10 on as one [`BlendCmd::Rows`], 8- or 16-bit.
+    fn rows(sixteen: bool) -> (BlendCmd, Vec<Row>) {
+        let rows: Vec<_> = (0..100).map(row).collect();
+        let eight: Vec<Vec<u8>> = rows
+            .iter()
+            .map(|(_, v)| v.iter().map(|&s| s as u8).collect())
+            .collect();
+        let src = |i: usize| Source {
+            ink: match sixteen {
+                true => Paint::Row16(&rows[i].1),
+                false => Paint::Row8(&eight[i]),
+            },
+            alpha: FULL,
+            shape: FULL,
+            mode: Mode::Normal,
+            overprint: None,
+        };
+        let shared = Arc::new(OwnSource::of(&src(0)));
+        let mut cmd = BlendCmd::run(10, rows[0].0, &src(0), shared).expect("a run");
+        for (i, (x, _)) in rows.iter().enumerate().skip(1) {
+            assert!(
+                cmd.feed(10 + i as u32, *x, &src(i)),
+                "row {i} joins the run"
+            );
+        }
+        let rows = match sixteen {
+            true => rows,
+            false => rows
+                .into_iter()
+                .zip(eight)
+                .map(|((x, _), v)| (x, v.into_iter().map(u16::from).collect()))
+                .collect(),
+        };
+        (cmd, rows)
+    }
+
+    /// Diff review P3, finding 1: mark rows give back their parts, every part and a window's range
+    /// of parts cut by the band rows (D4), with the rows' x ranges and samples as fed (D6).
+    #[test]
+    fn mark_rows_give_back_their_parts() {
+        for sixteen in [false, true] {
+            let (cmd, rows) = rows(sixteen);
+            let read = |parts: std::ops::Range<usize>, band: (i64, i64)| {
+                let mut out = Vec::new();
+                cmd.each_part(parts, band, &mut |i, y, x, src| {
+                    out.push((i, y, x, samples(src.ink)));
+                    true
+                });
+                out
+            };
+            let want = |parts: std::ops::Range<usize>| {
+                parts
+                    .map(|i| (i, 10 + i as u32, rows[i].0, rows[i].1.clone()))
+                    .collect::<Vec<_>>()
+            };
+            assert!(
+                read(0..100, (i64::MIN, i64::MAX)) == want(0..100),
+                "{sixteen}: all"
+            );
+            // A window from part 30 on, in a band of rows 20–70: parts 30..60.
+            assert!(
+                read(30..90, (20, 70)) == want(30..60),
+                "{sixteen}: a window"
+            );
+        }
+    }
 }

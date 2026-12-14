@@ -220,10 +220,12 @@ impl From<ifpdf_model::Error> for Error {
 /// The code of a cancelled call (brief S1-191, D1).
 const CANCELLED: &str = "info.cancelled";
 
-/// The information about a document (R9, R11, R12). A refusal is the core code as is: an edited
-/// document or a document without a file (`pdf.unsupported`), layers (`Interpreter::new`), output
-/// intents. A page the core does not read and the pages beyond the call limit are entries with
-/// `error`.
+/// The information about a document (R9, R11, R12). The refusals are an edited document and a
+/// document without a file (`pdf.unsupported`). A `/OCProperties` or `/OutputIntents` the core
+/// refuses is read as absent with a note carrying its code (page `None`, the code of the refusal),
+/// as a page the core does not read is an entry with `error`: no layers and all optional content
+/// visible ([`Document::layers_absent`]), or no output intents. The pages beyond the call limit
+/// are entries with `error` too.
 ///
 /// # Examples
 ///
@@ -310,33 +312,50 @@ fn gather(
     for warning in doc.warnings() {
         notes.add(None, warning.code, &warning.text);
     }
-    let read = Interpreter::new(
+    let layers = layers_or_absent(doc, &mut notes);
+    for warning in layers.warnings() {
+        notes.add(None, warning.code, &warning.text);
+    }
+    let mut interpreter = Interpreter::with_layers(
         doc,
+        layers.clone(),
         Options {
             limits: limits.content,
             ..Options::default()
         },
-    )?;
-    for warning in &read.warnings {
-        notes.add(None, warning.code, &warning.text);
-    }
-    let mut interpreter = read.value;
+    );
     // The page report agrees with the render: the gs reading of what gs draws (brief S1-102, D4).
     interpreter.set_gs_reading(true);
     interpreter.set_cancel(cancel.clone());
-    let intents = doc.output_intents()?;
-    for warning in &intents.warnings {
-        notes.add(None, warning.code, &warning.text);
-    }
+    // A refused set is read as absent, with a note carrying the refusal code (design G7).
+    let intents = match doc.output_intents() {
+        Ok(intents) => {
+            for warning in &intents.warnings {
+                notes.add(None, warning.code, &warning.text);
+            }
+            intents.value
+        }
+        Err(error) => {
+            notes.add(
+                None,
+                error.kind.code(),
+                &format!(
+                    "/OutputIntents is refused ({}): read as absent, no output intents",
+                    error.message
+                ),
+            );
+            Vec::new()
+        }
+    };
     let mut reader = read::Reader::new(doc);
     let mut file = doc::file(&mut reader, doc, bytes);
     let (document_info, document_info_kinds) = doc::document_info(&mut reader, doc);
     let (xmp, metadata) = doc::xmp(&mut reader, doc);
-    let output_intents = doc::intents(&mut reader, &intents.value, cancel);
+    let output_intents = doc::intents(&mut reader, &intents, cancel);
     if cancel.is_cancelled() {
         return Err(Error::Cancelled);
     }
-    let layers = doc::layers(&mut reader, doc)?;
+    let layers = doc::layers(&mut reader, &layers);
     for (code, text) in reader.notes {
         notes.add(None, code, &text);
     }
@@ -381,31 +400,36 @@ pub struct InkList {
     /// The gathering notes, as of [`info_with`] without the document-opening notes and without
     /// the notes of the reads of the ICC profiles of drawing (no profile is read): the limit of
     /// the call, of the Separation bases, of the equivalents and of the signatures (`info.limit`),
-    /// and others (diff review of S1-43 part 1, M4).
+    /// and others (diff review of S1-43 part 1, M4). A `/OCProperties` the core refuses gives the
+    /// note of [`info`] that carries its code; the warnings of a layer reading are not kept.
     pub notes: Vec<Note>,
 }
 
 /// Only the inks (`Data::inks`) by the same gathering as [`info_with`], but also for an edited
 /// document in memory: without the 'document not edited' check and without the file information
-/// (brief S1-43, R2, re-review C1). The gathering notes come with the inks.
+/// (brief S1-43, R2, re-review C1). The gathering notes come with the inks. A `/OCProperties` the
+/// core refuses is read as absent, as [`info`] reads it: all optional content visible, and a note
+/// in [`InkList::notes`] carries the refusal code.
 pub fn inks_with(
     doc: &Document,
     limits: &Limits,
     equivalent: Option<Equivalent>,
 ) -> Result<InkList, ifpdf_model::Error> {
-    let mut read = Interpreter::new(
+    let mut notes = notes::Notes::default();
+    let layers = layers_or_absent(doc, &mut notes);
+    let mut interpreter = Interpreter::with_layers(
         doc,
+        layers,
         Options {
             limits: limits.content,
             ..Options::default()
         },
-    )?;
+    );
     // The gs reading of what gs draws (brief S1-102, D4).
-    read.value.set_gs_reading(true);
-    let mut notes = notes::Notes::default();
+    interpreter.set_gs_reading(true);
     let lists = pages::collect(
         doc,
-        &read.value,
+        &interpreter,
         limits,
         &mut notes,
         equivalent,
@@ -418,9 +442,31 @@ pub fn inks_with(
     })
 }
 
+/// The layers of the call, read once for the census interpreter and `Data::layers` (design G7):
+/// [`Document::layers`], or, on a refusal, the absent reading ([`Document::layers_absent`]) and
+/// one note in `notes` carrying the refusal code. The warnings of the reading stay with the layers:
+/// [`info`] adds them to its notes, [`inks_with`] drops them.
+fn layers_or_absent<'d>(doc: &'d Document, notes: &mut notes::Notes) -> ifpdf_model::Layers<'d> {
+    match doc.layers() {
+        Ok(layers) => layers,
+        Err(error) => {
+            notes.add(
+                None,
+                error.kind.code(),
+                &format!(
+                    "/OCProperties is refused ({}): read as absent, no layers, all optional content visible",
+                    error.message
+                ),
+            );
+            doc.layers_absent()
+        }
+    }
+}
+
 /// The output intents of the catalog, as [`info`] builds them (`Data::output_intents`, brief S1-42,
 /// R4): the same parsing, cache and profile limit; an edited document is not refused (brief S1-45,
-/// R9). The notes are the model warnings about the set and the parsing notes.
+/// R9). The notes are the model warnings about the set and the parsing notes. An `/OutputIntents`
+/// the core refuses is still refused here, where [`info`] reads it as absent with a note.
 pub fn output_intents(doc: &Document) -> Result<(Vec<IntentData>, Vec<Note>), ifpdf_model::Error> {
     let intents = doc.output_intents()?;
     let mut notes = notes::Notes::default();

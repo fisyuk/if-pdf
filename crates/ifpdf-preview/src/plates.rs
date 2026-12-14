@@ -7,8 +7,8 @@
 
 use ifpdf_model::{Document, Page, Warning};
 use ifpdf_render::{
-    Bits, Error, Limits, Missing, Options, Plates, Process, Rendered, Samples as Plane, geometry,
-    render, render_rows,
+    Bits, ColorLimits, Error, Limits, Missing, Options, Plates, Process, Rendered,
+    Samples as Plane, geometry, render, render_rows,
 };
 
 use crate::composite::{Composed, Composer, Out, RowBuffers, compose_polled};
@@ -93,9 +93,12 @@ const BY_RESOLUTION: [&str; 10] = [
 /// The render limits at `to` dpi from the limits `base` at `from` dpi (brief S1-36, R4): every
 /// limit that grows with the resolution — in the ratio [`Limits::for_dpi`]`(to)` to
 /// [`Limits::for_dpi`]`(from)`; the default limits give exactly `for_dpi(to)`, the caller's — the
-/// same factor. The others (memory too) — as in `base`.
-fn limits_at(base: &Limits, from: u32, to: u32) -> Limits {
+/// same factor. The others (memory too) — as in `base`. The colour limits `color` likewise: their
+/// `function_ops` in the ratio [`ColorLimits::for_dpi`]`(to)` to `for_dpi(from)` (brief S1-197,
+/// D7), the rest as in `color`.
+fn limits_at(base: &Limits, color: &ColorLimits, from: u32, to: u32) -> (Limits, ColorLimits) {
     let (a, b) = (Limits::for_dpi(from), Limits::for_dpi(to));
+    let (ca, cb) = (ColorLimits::for_dpi(from), ColorLimits::for_dpi(to));
     let scale = |v: u64, f: u64, t: u64| {
         if f == t || f == 0 {
             v
@@ -103,7 +106,11 @@ fn limits_at(base: &Limits, from: u32, to: u32) -> Limits {
             u64::try_from(u128::from(v) * u128::from(t) / u128::from(f)).unwrap_or(u64::MAX)
         }
     };
-    Limits {
+    let color = ColorLimits {
+        function_ops: scale(color.function_ops, ca.function_ops, cb.function_ops),
+        ..*color
+    };
+    let limits = Limits {
         pixels: scale(base.pixels, a.pixels, b.pixels),
         work: scale(base.work, a.work, b.work),
         records: scale(base.records, a.records, b.records),
@@ -114,7 +121,8 @@ fn limits_at(base: &Limits, from: u32, to: u32) -> Limits {
             b.stroke_thin_pixels,
         ),
         ..*base
-    }
+    };
+    (limits, color)
 }
 
 /// Whether to repeat the render with a smaller k after this error.
@@ -710,7 +718,8 @@ fn by_k_tries<T>(
                 options.resolution = Some([kx, ky]);
                 // `from` ≤ `to` ≤ 2³² − 1 and the base axes are at least 1 (checked by the
                 // geometry above), so both casts are exact.
-                options.limits = limits_at(&base.limits, from as u32, to as u32);
+                (options.limits, options.color) =
+                    limits_at(&base.limits, &base.color, from as u32, to as u32);
             }
             Some(_) => {}
             None => {
@@ -720,7 +729,8 @@ fn by_k_tries<T>(
                 };
                 options.dpi = dpi;
                 if k > 1 {
-                    options.limits = limits_at(&base.limits, base.dpi, dpi);
+                    (options.limits, options.color) =
+                        limits_at(&base.limits, &base.color, base.dpi, dpi);
                 }
             }
         }
@@ -1332,7 +1342,8 @@ mod tests {
 
     /// N2: a repeat — only by limits that grow with the resolution; memory — no (brief S1-36, R3).
     /// R4: the default limits at k × dpi — exactly `for_dpi(k × dpi)` (memory — its own); the given
-    /// ones — by the same factor; up to 600 dpi — as is.
+    /// ones — by the same factor; up to 600 dpi — as is. The colour `function_ops` likewise by
+    /// [`ColorLimits::for_dpi`] (brief S1-197, D7).
     #[test]
     fn limits_follow_for_dpi() {
         let memory = 123 << 20;
@@ -1342,11 +1353,14 @@ mod tests {
                 ..Limits::for_dpi(dpi)
             };
             assert_eq!(
-                limits_at(&base, dpi, k * dpi),
-                Limits {
-                    memory,
-                    ..Limits::for_dpi(k * dpi)
-                },
+                limits_at(&base, &ColorLimits::for_dpi(dpi), dpi, k * dpi),
+                (
+                    Limits {
+                        memory,
+                        ..Limits::for_dpi(k * dpi)
+                    },
+                    ColorLimits::for_dpi(k * dpi)
+                ),
                 "{dpi} × {k}"
             );
         }
@@ -1355,9 +1369,14 @@ mod tests {
             work: 77,
             ..Limits::default()
         };
-        assert_eq!(limits_at(&custom, 72, 288), custom);
-        let at = limits_at(&custom, 300, 1200);
+        let color = ColorLimits {
+            function_ops: 1000,
+            ..ColorLimits::default()
+        };
+        assert_eq!(limits_at(&custom, &color, 72, 288), (custom, color));
+        let (at, color_at) = limits_at(&custom, &color, 300, 1200);
         assert_eq!((at.pixels, at.work, at.edges), (4000, 154, custom.edges));
+        assert_eq!(color_at.function_ops, 4000);
     }
 
     #[test]

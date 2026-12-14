@@ -869,11 +869,18 @@ fn floor_scan(store: &Store) -> FloorScan {
         if index.orphans.is_empty() {
             break 'scan;
         }
-        // An orphan body is not readable (`pdf.gap`); its offset is in the refusal of `File::raw`.
+        // An orphan body is not an object (`pdf.gap`); the file keeps its offset. A stale body
+        // whose number has a live entry is not scanned (the set before S1-194, D4).
         let mut orphans: Vec<usize> = index
             .orphans
             .iter()
-            .filter_map(|&orphan| file.raw(orphan).err().and_then(|error| error.offset))
+            .filter(|orphan| {
+                !matches!(
+                    index.entries.get(&orphan.num),
+                    Some(Entry::Direct { .. } | Entry::Packed { .. })
+                )
+            })
+            .filter_map(|orphan| file.orphan_offset(orphan.num))
             .collect();
         orphans.sort_unstable();
         orphans.dedup();

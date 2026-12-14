@@ -26,7 +26,8 @@ use ifpdf_cos::{Body, Dict, Error, ObjId, Object, Parsed, Warning};
 use crate::Read;
 use crate::document::Document;
 use crate::read::{
-    ABSENT, Got, Nulls, Reach, Reader, SKIPPED, kind_of, limit, looped, malformed, number, warning,
+    ABSENT, GS_REPAIR, Got, Nulls, Reach, Reader, SKIPPED, Unusable, kind_of, limit, looped,
+    malformed, number, warning,
 };
 
 /// The code 'by the standard, gs differently' (decision 2026-11-29; `ifpdf_content::BY_STANDARD`).
@@ -59,32 +60,44 @@ pub struct Layers<'a> {
     /// time is the `/Intent` length × the number of OCMD (diff review part 1, item 4).
     intent_memo: Arc<Mutex<BTreeMap<IntentKey, Intent>>>,
     warnings: Vec<Warning>,
+    /// The absent reading of a refused `/OCProperties` ([`Document::layers_absent`]): the absent
+    /// `pdf.oc` notes say the key is refused. Unset in every reading of [`Document::layers`].
+    refused: bool,
 }
 
 impl Document {
     /// Parse the catalog `/OCProperties`. No `/OCProperties` — all OCG are `ON`.
+    ///
+    /// A document opened with [`Document::open_gs_reading`] or its stop variant reads a malformed
+    /// part as Ghostscript 10.08 draws it, with a `pdf.gs_repair` warning: an `/OCProperties` that
+    /// is not a dictionary, or refers to a reference chain that loops, as absent; an `/OCGs` that
+    /// is not an array as no group, `/D` applied; `/AS` of `/D` that is not an array as no entry;
+    /// a direct item that is not a reference of `/OCGs`, `/ON`, `/OFF` or an `/AS` entry's
+    /// `/OCGs`, an `/AS` item that is not a dictionary and an entry whose `/OCGs` is not an array
+    /// as skipped; an OCG `/Usage`, `/Usage /Print` or `/PrintState` of another kind as ON. A
+    /// boolean before another item of an `/AS` entry's `/OCGs` refuses there, as Ghostscript
+    /// crashes on it. [`Document::open`] and [`Document::open_with`] refuse each of these parts
+    /// with `pdf.malformed`.
     pub fn layers(&self) -> Result<Layers<'_>, Error> {
         let mut reader = self.reader();
-        let mut layers = Layers {
-            doc: self,
-            declared: false,
-            groups: Vec::new(),
-            listed: BTreeSet::new(),
-            base_off: false,
-            on: BTreeSet::new(),
-            off: BTreeSet::new(),
-            print: BTreeMap::new(),
-            intents: true,
-            intent_passed: false,
-            intent_memo: Arc::default(),
-            warnings: Vec::new(),
-        };
+        let mut layers = self.absent(false);
         let file = reader.file();
         let catalog = self.catalog_value();
         let place = Some(catalog.holder());
         // S1-95, R7: a null value is the absent key (§7.3.7); a reference to a missing object is
-        // null (§7.3.10), the key absent with a warning.
-        let got = reader.key(catalog, b"OCProperties")?;
+        // null (§7.3.10), the key absent with a warning. S1-192 L1: under the gs reading a chain
+        // that loops is the absent key, as gs reads it; a member that is a single reference
+        // refuses.
+        let got = match reader.key_or_unusable(catalog, b"OCProperties")? {
+            Ok(got) => got,
+            Err(Unusable::Loop(at)) => {
+                let text = Unusable::Loop(at).text("/OCProperties");
+                repair(&mut reader, place, format!("{text}: {READ_ABSENT}"));
+                layers.warnings = reader.warnings;
+                return Ok(layers);
+            }
+            Err(member) => return Err(malformed(file, place, member.text("/OCProperties"))),
+        };
         let raw = catalog.dict().and_then(|dict| dict.get(b"OCProperties"));
         oc_chain_got(&mut reader, raw, &got, place, "/OCProperties");
         let properties = match got {
@@ -103,6 +116,14 @@ impl Document {
                 return Ok(layers);
             }
             Got::Found(found) if found.stream().is_none() && found.dict().is_some() => found,
+            // S1-192 L1: any other kind is the absent key under the gs reading.
+            Got::Found(found) if gs_reads(&reader) => {
+                let kind = kind_of(found.object());
+                let text = format!("/OCProperties is not a dictionary: {kind}: {READ_ABSENT}");
+                repair(&mut reader, place, text);
+                layers.warnings = reader.warnings;
+                return Ok(layers);
+            }
             Got::Found(found) => {
                 return Err(malformed(
                     file,
@@ -124,6 +145,117 @@ impl Document {
         layers.warnings = reader.warnings;
         Ok(layers)
     }
+
+    /// The layers of this document read as if the catalog had no `/OCProperties`: every OCG is on
+    /// and optional content has no effect (ISO 32000-2 §8.11.4.2). For a reader that reports a
+    /// refused `/OCProperties` (an `Err` of [`Document::layers`]) and reads on: the page `pdf.oc`
+    /// notes of this reading say the key is refused, without a claim about Ghostscript. No
+    /// warnings of its own.
+    pub fn layers_absent(&self) -> Layers<'_> {
+        self.absent(true)
+    }
+
+    /// The reading of a catalog without `/OCProperties`; `refused` chooses the text of its absent
+    /// `pdf.oc` notes.
+    fn absent(&self, refused: bool) -> Layers<'_> {
+        Layers {
+            doc: self,
+            declared: false,
+            groups: Vec::new(),
+            listed: BTreeSet::new(),
+            base_off: false,
+            on: BTreeSet::new(),
+            off: BTreeSet::new(),
+            print: BTreeMap::new(),
+            intents: true,
+            intent_passed: false,
+            intent_memo: Arc::default(),
+            warnings: Vec::new(),
+            refused,
+        }
+    }
+}
+
+/// The absent `pdf.oc` note of a refused `/OCProperties` ([`Document::layers_absent`]): the
+/// reading of gs for a refused key differs by its shape, so no gs clause.
+const REFUSED: &str = "/OCProperties is refused: optional content has no effect (§8.11.4.2)";
+
+/// The tail of the L1 note (S1-192): the catalog `/OCProperties` read as the absent key.
+const READ_ABSENT: &str = "read as absent, as gs does";
+
+/// The items of `/OCGs` in an `/AS` entry (S1-192 L8, D3).
+const AS_OCGS: &str = "/OCGs in /AS";
+
+/// The malformed catalog parts of S1-192 are read as Ghostscript reads them: only under the gs
+/// reading, its stop variant included (D2; gs exits 0 on them under `-dPDFSTOPONERROR`).
+fn gs_reads(reader: &Reader<'_>) -> bool {
+    reader.gs_reading
+}
+
+/// A `pdf.gs_repair` note of a malformed catalog part (S1-192 D2) in `object`.
+fn repair(reader: &mut Reader<'_>, object: Option<ObjId>, text: String) {
+    reader.warn(warning(reader.file(), GS_REPAIR, object, text));
+}
+
+/// The parts of one site of a wrong kind, read as Ghostscript reads them (S1-192 D2): counted, so
+/// that one note per site and array, or per key and call, names their count and the first of them
+/// with its kind; a file cannot buy notes by items.
+pub(crate) struct Wrong<At> {
+    count: usize,
+    first: Option<(At, &'static str)>,
+}
+
+impl<At> Default for Wrong<At> {
+    fn default() -> Self {
+        Wrong {
+            count: 0,
+            first: None,
+        }
+    }
+}
+
+impl<At: Copy> Wrong<At> {
+    /// One more part at `at` of the kind `kind`.
+    pub(crate) fn add(&mut self, at: At, kind: &'static str) {
+        self.count += 1;
+        self.first.get_or_insert((at, kind));
+    }
+
+    /// The note text, if any part was counted: `text` gives it from the count part ("N items are
+    /// not references, the first at index I (<kind>)" or "1 item is not a reference, at index I
+    /// (<kind>)") and whether there is one part.
+    pub(crate) fn text(
+        &self,
+        many: &str,
+        one: &str,
+        place: impl Fn(At) -> String,
+        text: impl Fn(&str, bool) -> String,
+    ) -> Option<String> {
+        let (at, kind) = self.first?;
+        let part = match self.count {
+            1 => format!("1 {one}, {} ({kind})", place(at)),
+            count => format!("{count} {many}, the first {} ({kind})", place(at)),
+        };
+        Some(text(&part, self.count == 1))
+    }
+}
+
+/// The place of the first counted item: "at index I".
+fn at_index(index: usize) -> String {
+    format!("at index {index}")
+}
+
+/// The note of the direct items of `array` that are not references, skipped under the gs reading
+/// (S1-192 L3, L4), in `object`.
+fn skipped(reader: &mut Reader<'_>, object: Option<ObjId>, array: &str, wrong: &Wrong<usize>) {
+    if let Some(text) = wrong.text(
+        "items are not references",
+        "item is not a reference",
+        at_index,
+        |part, _| format!("{array}: {part}: skipped, as gs does"),
+    ) {
+        repair(reader, object, text);
+    }
 }
 
 /// A direct OCG dictionary: Ghostscript compares OCGs by object number, for a direct dictionary it
@@ -134,13 +266,16 @@ pub(crate) const DIRECT: ObjId = ObjId { num: 0, r#gen: 0 };
 /// skipped. A direct dictionary with `direct` — [`DIRECT`] with `pdf.oc` (Table 100: an OCG — by an
 /// indirect reference; gs is silent, measurement Z1), otherwise a refusal; anything else — a
 /// refusal. `read` — the numbers the step has already read as objects: a repeat is not read, the
-/// number goes into the result (brief S1-32, R1, places 7, 11).
+/// number goes into the result (brief S1-32, R1, places 7, 11). Under the gs reading a direct item
+/// of another kind is skipped and passed to `skip` with its index and kind (S1-192 L4, L8), except
+/// a boolean before another item of `/OCGs` in `/AS`, which refuses (D3: gs crashes on it).
 fn references(
     reader: &mut Reader<'_>,
     value: &Value,
     key: &str,
     direct: bool,
     read: &mut BTreeSet<ObjId>,
+    skip: &mut dyn FnMut(usize, &'static str),
 ) -> Result<Vec<ObjId>, Error> {
     let file = reader.file();
     let place = Some(value.holder());
@@ -179,6 +314,20 @@ fn references(
                         ),
                     ));
                     ids.push(DIRECT);
+                }
+                None if gs_reads(reader) => {
+                    let last = index + 1 == items.len();
+                    if key == AS_OCGS && matches!(found.object(), Some(Object::Bool(_))) && !last {
+                        return Err(malformed(
+                            file,
+                            place,
+                            format!(
+                                "{key} item is not a reference: boolean, before another item; \
+                                 gs crashes on it"
+                            ),
+                        ));
+                    }
+                    skip(index, kind_of(found.object()));
                 }
                 None => {
                     return Err(malformed(
@@ -304,6 +453,15 @@ impl<'a> Layers<'a> {
                 return Ok(());
             }
             Got::Found(found) if is_array(&found) => found,
+            // S1-192 L2: under the gs reading no group is listed and `/D` applies.
+            Got::Found(found) if gs_reads(reader) => {
+                let kind = kind_of(found.object());
+                let text = format!(
+                    "/OCGs is not an array: {kind}: no group listed, /D applies, as gs does"
+                );
+                repair(reader, place, text);
+                return Ok(());
+            }
             Got::Found(found) => {
                 return Err(malformed(
                     file,
@@ -316,6 +474,8 @@ impl<'a> Layers<'a> {
             Some(Object::Array(items)) => items.len(),
             _ => 0,
         };
+        // S1-192 L3: the direct items of another kind, skipped under the gs reading.
+        let mut wrong = Wrong::default();
         for index in 0..len {
             // A repeat in `/OCGs` is recognized by number before reading (brief S1-32, R1, place
             // 6).
@@ -334,6 +494,7 @@ impl<'a> Layers<'a> {
                         }
                     }
                     None if matches!(found.object(), Some(Object::Null)) => {}
+                    None if gs_reads(reader) => wrong.add(index, kind_of(found.object())),
                     None => {
                         return Err(malformed(
                             file,
@@ -346,6 +507,7 @@ impl<'a> Layers<'a> {
                 Got::Missing(_) | Got::Absent => {}
             }
         }
+        skipped(reader, place, "/OCGs", &wrong);
         Ok(())
     }
 
@@ -458,9 +620,12 @@ impl<'a> Layers<'a> {
             match reader.absent(got, place, "/ON in /D") {
                 Got::Absent | Got::Missing(_) => {}
                 Got::Found(found) if is_array(&found) => {
-                    self.on = references(reader, &found, "/ON", true, read)?
+                    let mut wrong = Wrong::default();
+                    let mut skip = |index, kind| wrong.add(index, kind);
+                    self.on = references(reader, &found, "/ON", true, read, &mut skip)?
                         .into_iter()
                         .collect();
+                    skipped(reader, place, "/ON in /D", &wrong);
                 }
                 Got::Found(found) => self.note(
                     reader,
@@ -478,9 +643,12 @@ impl<'a> Layers<'a> {
         match reader.absent(got, place, "/OFF in /D") {
             Got::Absent | Got::Missing(_) => {}
             Got::Found(found) if is_array(&found) => {
-                self.off = references(reader, &found, "/OFF", true, read)?
+                let mut wrong = Wrong::default();
+                let mut skip = |index, kind| wrong.add(index, kind);
+                self.off = references(reader, &found, "/OFF", true, read, &mut skip)?
                     .into_iter()
                     .collect();
+                skipped(reader, place, "/OFF in /D", &wrong);
             }
             Got::Found(found) => self.note(
                 reader,
@@ -527,6 +695,14 @@ impl<'a> Layers<'a> {
         let array = match reader.absent(got, place, "/AS in /D") {
             Got::Absent | Got::Missing(_) => return Ok(()),
             Got::Found(found) if is_array(&found) => found,
+            // S1-192 L5: under the gs reading no entry applies.
+            Got::Found(found) if gs_reads(reader) => {
+                let kind = kind_of(found.object());
+                let text =
+                    format!("/AS in /D is not an array: {kind}: no entry applies, as gs does");
+                repair(reader, place, text);
+                return Ok(());
+            }
             Got::Found(found) => {
                 return Err(malformed(
                     file,
@@ -545,6 +721,13 @@ impl<'a> Layers<'a> {
         let mut pairs = 0usize;
         // The null items under the gs reading: skipped, the later entries apply (S1-102 P2, I2).
         let mut nulls = Nulls::of_as();
+        // S1-192 L6–L9 under the gs reading: the items that are not dictionaries, the entries whose
+        // `/OCGs` is not an array, the items of such an `/OCGs` that are not references (by entry
+        // and index), the OCG keys of another kind.
+        let mut items = Wrong::default();
+        let mut entry_groups = Wrong::default();
+        let mut group_items = Wrong::default();
+        let mut keys = Keys::default();
         for index in 0..len {
             // A repeat of an entry is recognized by number before reading (brief S1-32, R1, place
             // 8).
@@ -564,6 +747,10 @@ impl<'a> Layers<'a> {
             nulls.followed();
             let entry = match got {
                 Got::Found(found) if found.stream().is_none() && found.dict().is_some() => found,
+                Got::Found(found) if gs_reads(reader) => {
+                    items.add(index, kind_of(found.object()));
+                    continue;
+                }
                 Got::Found(found) => {
                     return Err(malformed(
                         file,
@@ -612,6 +799,10 @@ impl<'a> Layers<'a> {
             let groups = match reader.absent(got, at, "/OCGs in /AS") {
                 Got::Absent | Got::Missing(_) => continue,
                 Got::Found(found) if is_array(&found) => found,
+                Got::Found(found) if gs_reads(reader) => {
+                    entry_groups.add(index, kind_of(found.object()));
+                    continue;
+                }
                 Got::Found(found) => {
                     return Err(malformed(
                         file,
@@ -625,7 +816,8 @@ impl<'a> Layers<'a> {
             {
                 continue;
             }
-            for id in references(reader, &groups, "/OCGs in /AS", false, read)? {
+            let mut skip = |item, kind| group_items.add((index, item), kind);
+            for id in references(reader, &groups, AS_OCGS, false, read, &mut skip)? {
                 pairs += 1;
                 if pairs > self.doc.limits.items {
                     return Err(limit(file, at, "too many pairs 'entry of /AS, OCG' in /D"));
@@ -633,7 +825,7 @@ impl<'a> Layers<'a> {
                 let state = match states.get(&id) {
                     Some(state) => *state,
                     None => {
-                        let state = print_state(reader, id)?;
+                        let state = print_state(reader, id, &mut keys)?;
                         states.insert(id, state);
                         state
                     }
@@ -642,6 +834,30 @@ impl<'a> Layers<'a> {
             }
         }
         nulls.finish(reader, place, None);
+        let notes = [
+            items.text(
+                "items are not dictionaries",
+                "item is not a dictionary",
+                at_index,
+                |part, _| format!("/AS: {part}: skipped, as gs does"),
+            ),
+            entry_groups.text(
+                "entries have /OCGs that is not an array",
+                "entry has /OCGs that is not an array",
+                at_index,
+                |part, _| format!("/AS: {part}: the entry affects no group, as gs does"),
+            ),
+            group_items.text(
+                "items are not references",
+                "item is not a reference",
+                |(entry, item)| format!("in entry {entry} at index {item}"),
+                |part, _| format!("{AS_OCGS}: {part}: skipped, as gs does"),
+            ),
+        ];
+        for text in notes.into_iter().flatten() {
+            repair(reader, place, text);
+        }
+        keys.finish(reader);
         Ok(())
     }
 
@@ -833,7 +1049,11 @@ impl<'a> Layers<'a> {
                 file,
                 "pdf.oc",
                 Some(id).filter(|id| *id != DIRECT),
-                "no /OCProperties: optional content has no effect (§8.11.4.2); in gs the OCG is visible too",
+                if self.refused {
+                    REFUSED
+                } else {
+                    "no /OCProperties: optional content has no effect (§8.11.4.2); in gs the OCG is visible too"
+                },
             ));
             return Ok(Seen::both(true));
         }
@@ -881,7 +1101,11 @@ impl<'a> Layers<'a> {
                 file,
                 "pdf.oc",
                 id,
-                "no /OCProperties: optional content has no effect (§8.11.4.2)",
+                if self.refused {
+                    REFUSED
+                } else {
+                    "no /OCProperties: optional content has no effect (§8.11.4.2)"
+                },
             ));
         }
         // Without a copy: an OCG by number; a direct dictionary is object 0, as in gs (measurement
@@ -1567,8 +1791,41 @@ fn name_of(
     })
 }
 
-/// The OCG `id` state in print by its `/Usage /Print /PrintState`; none — `ON`.
-fn print_state(reader: &mut Reader<'_>, id: ObjId) -> Result<bool, Error> {
+/// The OCG keys of another kind read as ON under the gs reading (S1-192 L9): counted per
+/// [`Document::layers`] call, the note in the OCG met first.
+#[derive(Default)]
+struct Keys {
+    usage: Wrong<ObjId>,
+    print: Wrong<ObjId>,
+    state: Wrong<ObjId>,
+}
+
+impl Keys {
+    /// One note per key.
+    fn finish(&self, reader: &mut Reader<'_>) {
+        let keys = [
+            (&self.usage, "/Usage of OCG is not a dictionary"),
+            (&self.print, "/Usage /Print of OCG is not a dictionary"),
+            (&self.state, "/PrintState of OCG is neither /ON nor /OFF"),
+        ];
+        for (wrong, what) in keys {
+            let text = wrong.text(
+                "OCGs",
+                "OCG",
+                |id| format!("OCG {}", number(id)),
+                |part, _| format!("{what} in {part}: ON, as gs does"),
+            );
+            if let (Some(text), Some((id, _))) = (text, wrong.first) {
+                repair(reader, Some(id), text);
+            }
+        }
+    }
+}
+
+/// The OCG `id` state in print by its `/Usage /Print /PrintState`; none — `ON`. Under the gs
+/// reading a key of another kind, and a `/PrintState` name other than `/ON` and `/OFF`, is ON as the
+/// absent key, counted in `keys` (S1-192 L9).
+fn print_state(reader: &mut Reader<'_>, id: ObjId, keys: &mut Keys) -> Result<bool, Error> {
     let file = reader.file();
     let place = Some(id);
     let group = reader
@@ -1593,12 +1850,20 @@ fn print_state(reader: &mut Reader<'_>, id: ObjId) -> Result<bool, Error> {
     let usage = match reader.absent(got, place, "/Usage OCG") {
         Got::Absent => return Ok(true),
         Got::Found(found) if found.stream().is_none() && found.dict().is_some() => found,
+        Got::Found(found) if gs_reads(reader) => {
+            keys.usage.add(id, kind_of(found.object()));
+            return Ok(true);
+        }
         other => return Err(refuse("/Usage", &other)),
     };
     let got = reader.key(&usage, b"Print")?;
     let print = match reader.absent(got, place, "/Usage /Print OCG") {
         Got::Absent => return Ok(true),
         Got::Found(found) if found.stream().is_none() && found.dict().is_some() => found,
+        Got::Found(found) if gs_reads(reader) => {
+            keys.print.add(id, kind_of(found.object()));
+            return Ok(true);
+        }
         other => return Err(refuse("/Usage /Print", &other)),
     };
     let got = reader.key(&print, b"PrintState")?;
@@ -1607,6 +1872,10 @@ fn print_state(reader: &mut Reader<'_>, id: ObjId) -> Result<bool, Error> {
         Got::Found(found) => match found.object().and_then(Object::as_name) {
             Some(b"OFF") => Ok(false),
             Some(b"ON") => Ok(true),
+            _ if gs_reads(reader) => {
+                keys.state.add(id, kind_of(found.object()));
+                Ok(true)
+            }
             _ => Err(refuse("/PrintState", &Got::Found(found))),
         },
         other => Err(refuse("/PrintState", &other)),

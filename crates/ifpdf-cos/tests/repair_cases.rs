@@ -166,8 +166,8 @@ fn table() -> Vec<Row> {
         ),
         (
             "ref_body_noentry",
-            Some(&["C+Y", "ошибка"]),
-            read(1, &[], &["C+Y", "ошибка"]),
+            Some(&["C+Y", "no object"]),
+            read(1, &[], &["C+Y", "no object"]),
             PK,
         ),
         (
@@ -448,7 +448,7 @@ const DIFFERS: &[(&str, &str)] = &[
     ),
     (
         "ref_body_noentry",
-        "T5: body without an entry — a read error",
+        "S1-194, D4: a body of a number at /Size with no entry is not an object, the reference reads null (ISO 32000-2, 7.3.10; `pdf.by_standard` at open); gs rebuilds the table and reads the body",
     ),
     (
         "unterm_string",

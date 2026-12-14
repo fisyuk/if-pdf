@@ -60,7 +60,7 @@ fn every_synthetic_file_that_opens_is_written() {
                 continue;
             }
             match case.name {
-                "nzero_ref" | "body_noentry_ref" => {
+                "nzero_ref" => {
                     let error = result
                         .err()
                         .and_then(Failure::save)
@@ -72,6 +72,14 @@ fn every_synthetic_file_that_opens_is_written() {
                         case.name
                     );
                     counts.not_live += 1;
+                }
+                // A body under a free entry is not an object: the reference to it reads null and
+                // is written as it is (S1-194, D4).
+                "body_noentry_ref" => {
+                    let done = result
+                        .unwrap_or_else(|failure| panic!("{} {kind}: {failure:?}", case.name));
+                    assert_eq!(done.saved.summary.dropped.not_live, 1, "{kind}");
+                    counts.written += 1;
                 }
                 name => {
                     let done =
@@ -95,8 +103,8 @@ fn every_synthetic_file_that_opens_is_written() {
         .filter(|case| case.step == Step::Open && matches!(case.outcome, Outcome::Refuse(..)))
         .count();
     assert_eq!(opened, synthetic().len() - refused_open);
-    // R8: two cases in each kind of the full write.
-    assert_eq!(counts.not_live, 2 * kinds().len());
+    // R8: one case in each kind of the full write.
+    assert_eq!(counts.not_live, kinds().len());
     assert_eq!(
         counts.written + counts.member + counts.not_live,
         opened * kinds().len()

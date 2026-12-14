@@ -636,8 +636,12 @@ impl File {
             Some(Entry::ZeroOffset { .. }) => {
                 return Err(malformed("xref entry with offset 0").at(Some(id), 0));
             }
-            Some(Entry::Direct { .. } | Entry::Packed { .. }) => return Ok(None),
-            _ => match self.orphan_offsets.get(&id.num) {
+            // A free entry or none: the object is null, also where a body of the number lies
+            // outside the sections (ISO 32000-2, 7.3.10, 7.5.4; brief S1-194, D4).
+            Some(Entry::Direct { .. } | Entry::Packed { .. } | Entry::Free { .. }) | None => {
+                return Ok(None);
+            }
+            Some(Entry::Service { .. }) => match self.orphan_offsets.get(&id.num) {
                 Some(offset) => {
                     return Err(
                         malformed("object body outside the xref tables").at(Some(id), *offset)
@@ -1095,14 +1099,22 @@ impl File {
             Some(Entry::ZeroOffset { .. }) => {
                 Err(malformed("xref entry with offset 0").at(Some(id), 0))
             }
-            Some(Entry::Direct { .. } | Entry::Packed { .. }) => Ok(None),
-            _ => match self.orphan_offsets.get(&id.num) {
+            // As in `get` (brief S1-194, D4).
+            Some(Entry::Direct { .. } | Entry::Packed { .. } | Entry::Free { .. }) | None => {
+                Ok(None)
+            }
+            Some(Entry::Service { .. }) => match self.orphan_offsets.get(&id.num) {
                 Some(offset) => {
                     Err(malformed("object body outside the xref tables").at(Some(id), *offset))
                 }
                 None => Ok(None),
             },
         }
+    }
+
+    /// The offset of the body of this number outside the xref sections (`pdf.gap`), if any.
+    pub(crate) fn orphan_offset(&self, number: u32) -> Option<usize> {
+        self.orphan_offsets.get(&number).copied()
     }
 
     /// The bytes of the value without `N G obj` and `endobj` (brief S1-25, contract): for a direct
@@ -2543,6 +2555,29 @@ impl Opener {
             .filter(|(number, _)| !absent.contains(number) && !far.contains_key(number))
             .map(|(number, kind)| entry(kind).map(|entry| (number, entry)))
             .collect::<Result<BTreeMap<_, _>, _>>()?;
+        // Bodies outside the sections above /Size with no entry: a reference reads null by the
+        // standard, gs rebuilds the table and reads the body (brief S1-194, D4).
+        let above = orphans
+            .iter()
+            .filter(|(id, _)| id.num >= size && !entries.contains_key(&id.num))
+            .collect::<Vec<_>>();
+        if let Some((first, offset)) = above.first() {
+            self.warnings.push(
+                Warning::new(
+                    "pdf.by_standard",
+                    format!(
+                        "{} bodies outside the cross-reference sections have numbers above /Size \
+                         and no entry, the first object {} {}: a reference to such a number reads \
+                         as null (ISO 32000-2, 7.3.10; Table 15); Ghostscript rebuilds the table \
+                         at such a reference and reads the body",
+                        above.len(),
+                        first.num,
+                        first.r#gen
+                    ),
+                )
+                .at(None, **offset),
+            );
+        }
         let alive = match entries.get(&root.num) {
             Some(Entry::Direct { r#gen, .. }) => *r#gen == root.r#gen,
             Some(Entry::Packed { .. }) => root.r#gen == 0,

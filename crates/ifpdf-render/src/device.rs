@@ -70,6 +70,32 @@ pub(crate) fn planes_memory(geometry: &crate::Geometry, bits: Bits, count: usize
         .saturating_mul(sample_bytes(bits))
 }
 
+/// cv → the 8-bit sample a paint writes into a band (brief S1-196, D1, D5): on the composite CMYK
+/// device ([`Options::contone_samples`] with [`crate::Process::Cmyk`] and [`Bits::Eight`]) the
+/// nearest of the 256 levels, [`ifpdf_color::quant::device_eight`], as gs `tiff32nc`; elsewhere
+/// cv >> 8, [`ifpdf_color::quant::eight`], as the gs `tiffsep` plates (`research/23` §5.5).
+pub(crate) fn band_eight(options: &Options) -> fn(u16) -> u8 {
+    let composite = options.contone_samples
+        && options.process == crate::Process::Cmyk
+        && options.bits == Bits::Eight;
+    if composite {
+        ifpdf_color::quant::device_eight
+    } else {
+        ifpdf_color::quant::eight
+    }
+}
+
+/// cv → 8 bits of the compositor's top buffer (brief S1-196, D2): on a CMYK device the band's
+/// `eight` ([`band_eight`]) in the device buffer and a group buffer, cv >> 8 in a soft mask; on an
+/// RGB or gray device [`Converter::eight`] (S1-71, measurement M20).
+fn compose_eight(band: fn(u16) -> u8, converter: &Converter<'_>) -> fn(u16) -> u8 {
+    if converter.device_additive() || converter.target().in_mask() {
+        converter.eight()
+    } else {
+        band
+    }
+}
+
 /// The painting of a set of pixels with the current values and the mask of the drawn ones — one for
 /// fill, text and stroke: the page limit `pixels` (phase A), the write into the band and the
 /// removal of 'smooth colour' from the written pixels (brief S1-17, R14; flattening S1-18, N3, and
@@ -165,6 +191,12 @@ impl StateA {
         self.spent.memory.max(compose)
     }
 
+    /// Phase A's need with what it holds after phase A (brief S1-181 P4, D4): a pass-local
+    /// record's bytes are in `live` whole, its last chunk included.
+    pub(crate) fn need_held(&self) -> u64 {
+        self.need().max(self.live)
+    }
+
     /// Phase A's `pixels`: the input of the cheap-page decision.
     pub(crate) fn pixels(&self) -> u64 {
         self.spent.pixels
@@ -187,6 +219,9 @@ pub(crate) struct Device<'d> {
     /// The work of the bands of the past passes: to the work of this one (additive counters B, R4).
     carry: crate::BandWork,
     bits: Bits,
+    /// cv → the 8-bit sample of the bands and of the compositor's device and group buffers on a
+    /// CMYK device ([`band_eight`]; brief S1-196, D1, D2).
+    eight: fn(u16) -> u8,
     /// The 16-bit plates of a page without the compositor are the screen input of `tiffsep1`
     /// (`Options::screen`; brief S1-154 P1, D1): [`Device::plate_screen`].
     screen: bool,
@@ -340,6 +375,10 @@ pub(crate) struct Device<'d> {
     /// Phase A's live memory above the planes' and the compositor's, once its state is put
     /// ([`Device::put_a`]).
     live: Option<u64>,
+    /// The capture of a pass-local page record in its first pass (brief S1-181 P4, D2): its bytes
+    /// are held memory in every check of phase A until [`Device::take_a`] moves them into `live`,
+    /// which every served pass puts back (D4).
+    held: Option<Arc<std::sync::Mutex<crate::list::Capture>>>,
     /// The font counters of phase A, once its state is put.
     fonts: Option<crate::FontSpent>,
 }
@@ -502,6 +541,8 @@ impl<'d> Device<'d> {
             .union(options.rollback.color_gs)
             .has(ifpdf_color::ColorKind::Luminosity);
         let device_planes = options.process != crate::Process::Cmyk;
+        // S1-196 D1, D2: cv → 8 bits of every band and of the compositor on a CMYK device.
+        let eight = band_eight(options);
         let mut compose = composing.then(|| {
             let mut compose = compose::Compose::new(
                 g.width,
@@ -520,7 +561,7 @@ impl<'d> Device<'d> {
                 // S1-120 D1: the CMYK page buffer, the glyph raster of its device class.
                 compose.set_glyph_bitmap(options.glyph_bitmap_in_compositor);
             }
-            compose.set_eight(converter.eight());
+            compose.set_eight(compose_eight(eight, &converter));
             // S1-154 P1 D3: the screen input reads the option.
             compose.set_screen(options.screen);
             compose
@@ -548,6 +589,7 @@ impl<'d> Device<'d> {
                     options.limits.memory,
                     names.iter().cloned(),
                     options.smooth_mask,
+                    eight,
                 )
                 .with_screen(screen)
                 .with_cols(cols.clone())
@@ -583,6 +625,7 @@ impl<'d> Device<'d> {
                             options.limits.memory,
                             names.iter().cloned(),
                             false,
+                            eight,
                         )
                         .with_screen(screen)
                         .with_cols(cols.clone())
@@ -617,6 +660,7 @@ impl<'d> Device<'d> {
                 options.limits.memory,
                 names,
                 options.smooth_mask,
+                eight,
             )
             .with_screen(screen)
             .with_cols(cols.clone())
@@ -634,6 +678,7 @@ impl<'d> Device<'d> {
             cols,
             carry: pass.carry,
             bits: options.bits,
+            eight,
             screen,
             codes: screen && options.process == crate::Process::Cmyk && planes.spots().is_empty(),
             frame,
@@ -663,7 +708,7 @@ impl<'d> Device<'d> {
             no_glyph_cache: options.keys.no_glyph_cache,
             samples: crate::image::SampleRules::new(options),
             rollback: options.rollback,
-            shading: crate::shading::Page::default(),
+            shading: crate::shading::Page::new(layout.geometry.device),
             color: ColorSpent::default(),
             names: 0,
             icc_alternate: 0,
@@ -715,6 +760,7 @@ impl<'d> Device<'d> {
             strokes: stroke::Strokes::new(layout, options, composing),
             glyph_scopes: 0,
             live: None,
+            held: None,
             fonts: None,
         };
         if let Some(crop) = &layout.crop {
@@ -829,6 +875,8 @@ impl<'d> Device<'d> {
             .memory_now()
             .saturating_sub(self.planes_memory)
             .saturating_sub(compose_live);
+        // A pass-local capture's bytes are in `live` from now on (brief S1-181 P4, D4).
+        self.held = None;
         let mut spent = std::mem::take(&mut self.spent);
         spent.memory = spent.memory.saturating_sub(self.planes_memory);
         let compose = self.compose.as_mut().map(compose::Compose::take_a);
@@ -883,14 +931,37 @@ impl<'d> Device<'d> {
         Some(capture)
     }
 
+    /// Capture the fill list for a pass-local page record (brief S1-181 P4, D2, D4): as
+    /// [`Device::capture`], but past `limit` bytes or `walk` commands and runs the capture stops
+    /// the run, and its bytes are held memory of this device; `None` off the fill list.
+    pub(crate) fn capture_local(
+        &mut self,
+        limit: u64,
+        walk: u64,
+    ) -> Option<Arc<std::sync::Mutex<crate::list::Capture>>> {
+        let Target::List(sink) = &mut self.target else {
+            return None;
+        };
+        let capture = Arc::new(std::sync::Mutex::new(crate::list::Capture::stopping(
+            limit, walk,
+        )));
+        sink.capture(&capture, 0);
+        if let Some(sink) = self.compose.as_mut().and_then(compose::Compose::sink_mut) {
+            sink.capture(&capture, 1);
+        }
+        self.held = Some(Arc::clone(&capture));
+        Some(capture)
+    }
+
     /// A page record's fill list through this device's sinks, by its own band layout (brief
-    /// S1-178 P2, D9); `false` — a hand-over saw the cancel flag.
-    pub(crate) fn replay(&mut self, capture: &crate::list::Capture) -> bool {
+    /// S1-178 P2, D9); `false` — a hand-over saw the cancel flag. `local`: a pass of a pass-local
+    /// record, which skips what misses its rows (brief S1-181 P4, D5).
+    pub(crate) fn replay(&mut self, capture: &crate::list::Capture, local: bool) -> bool {
         let Target::List(sink) = &mut self.target else {
             return true;
         };
         let compose = self.compose.as_mut().and_then(compose::Compose::sink_mut);
-        capture.replay(&mut [Some(sink), compose])
+        capture.replay(&mut [Some(sink), compose], local)
     }
 
     /// The end of a served phase A (brief S1-178 P2, D9): the windows to the bands and the
@@ -1114,8 +1185,12 @@ impl<'d> Device<'d> {
                 .saturating_add(self.sample_memory)
                 .saturating_add(self.images.cache_memory())
         });
+        let held = self.held.as_ref().map_or(0, |capture| {
+            capture.lock().unwrap_or_else(|e| e.into_inner()).held()
+        });
         self.planes_memory
             .saturating_add(live)
+            .saturating_add(held)
             .saturating_add(self.compose.as_ref().map_or(0, |c| c.work.memory))
     }
 

@@ -512,7 +512,8 @@ impl Job<'_> {
         // glyph bitmap under the compositor there; with them it fills the glyph path (rule T1).
         options.glyph_bitmap_in_compositor = !s.plates;
         // S1-166 P1 D1: the same class takes the composite contone samples (rules A, B) at 8
-        // bits; the plates and `tiff64nc` do not.
+        // bits; the plates and `tiff64nc` do not. S1-196 D1: its 8-bit samples are the nearest
+        // level of the 16-bit colour, as gs `tiff32nc`; the plates keep cv >> 8.
         options.contone_samples = !s.plates && s.bits == Bits::Eight;
         if let Some(tune) = self.render_tune {
             tune(&mut options);

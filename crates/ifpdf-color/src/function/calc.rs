@@ -7,6 +7,13 @@ use crate::{Error, Reading};
 /// The largest depth of the operand stack (§3.4).
 const STACK: usize = 256;
 
+thread_local! {
+    /// The operand stack of this thread's evaluations, kept between calls: building its 256 slots
+    /// anew per call was the cost of a type 1 shading piece (brief S1-193, D4). A call takes it
+    /// and gives it back; a nested call, if any, builds its own.
+    static SPARE: std::cell::Cell<Option<Box<Stack>>> = const { std::cell::Cell::new(None) };
+}
+
 /// The length of a number token that gs reads (F3).
 const TOKEN: usize = 16;
 
@@ -481,7 +488,7 @@ impl Stack {
 }
 
 struct Machine {
-    stack: Stack,
+    stack: Box<Stack>,
     quirks: Quirks,
 }
 
@@ -814,12 +821,31 @@ impl Program {
         input: &[f32],
         output: &mut [f32],
     ) -> Result<Quirks, Fault> {
-        let mut quirks = Quirks::NONE;
-        let inputs = domain.len() / 2;
+        let mut stack = SPARE
+            .with(std::cell::Cell::take)
+            .unwrap_or_else(|| Box::new(Stack::new()));
+        // Only the slots below `len` are ever read: an empty stack whatever its old slots hold.
+        stack.len = 0;
         let mut machine = Machine {
-            stack: Stack::new(),
+            stack,
             quirks: Quirks::NONE,
         };
+        let result = self.eval_on(&mut machine, domain, range, input, output);
+        SPARE.with(|spare| spare.set(Some(machine.stack)));
+        result
+    }
+
+    /// [`Program::eval`] on the machine `machine` with an empty stack.
+    fn eval_on(
+        &self,
+        machine: &mut Machine,
+        domain: &[f32],
+        range: Option<&[f32]>,
+        input: &[f32],
+        output: &mut [f32],
+    ) -> Result<Quirks, Fault> {
+        let mut quirks = Quirks::NONE;
+        let inputs = domain.len() / 2;
         // S4, ISO 32000-1 §7.10.1, Table 38: 'Input values outside the declared domain shall be
         // clipped' — the input is clamped to `/Domain`; gs does not clamp (F4).
         for (d, &x) in input.iter().take(inputs).enumerate() {

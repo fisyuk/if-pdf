@@ -22,7 +22,8 @@ use crate::read::{Bridge, Reads, gs_number, number, resolve};
 use crate::run::{At, Cont, Level, Mark, NewFrame, Run, ScopeData, ScopeKey, quoted};
 use crate::space::{
     ALTERNATE_SEPARATION_IMAGE, DefaultKey, DefaultValue, Node, Parsed, SHORT_TABLE,
-    ShadingRefusal, above_size, device, kept, parse_read, shading_refusal, short_table, strict,
+    ShadingRefusal, above_size, device, kept, parse_entry, parse_read, shading_refusal,
+    short_table, strict,
 };
 use crate::state::{BlackPoint, Clip, Dash, FillRule, GState, Group, Segment, SoftMask};
 
@@ -31,6 +32,99 @@ type Found = (Value, Place, usize);
 
 /// A space by operand name and the resource it resolved (`None` for a family name).
 type Named = (Result<Parsed, Refusal>, Option<Value>);
+
+/// An image read, or its refusal.
+type ImageFound = Result<Arc<Image>, ImageRefusal>;
+
+/// The names a parse looked up inside colour-space arrays, each with the place found (`None`: not
+/// held), as a cache entry keeps them (brief S1-198, D4).
+pub(crate) type Names = Arc<[(Name, Option<Place>)]>;
+
+/// The [`Names`] of a parse; `None` for a parse without the member lookup (brief S1-198, D4).
+pub(crate) type Looked = Option<Names>;
+
+/// [`Reads`] of a parse at a site with the member lookup of the gs reading (brief S1-198, D1): the
+/// run memory, and a member name looked up as `cs` looks it up, in the top frame, each lookup an
+/// operator; the names with their places go into `looked`.
+struct Members<'a, 'i, 'd> {
+    run: &'a mut Run<'i, 'd>,
+    looked: Vec<(Name, Option<Place>)>,
+}
+
+impl Reads for Members<'_, '_, '_> {
+    fn fetch(&mut self, id: ObjId) -> Result<Option<Value>, Error> {
+        self.run.memo.fetch(id)
+    }
+
+    fn follow(&mut self, id: ObjId) -> Result<Chain, Error> {
+        self.run.memo.follow(id)
+    }
+
+    fn profile_count(&mut self, profile: &Value) -> Option<u8> {
+        self.run.memo.profile_count(profile)
+    }
+
+    fn table_len(&mut self, lookup: &Value) -> Option<usize> {
+        self.run.memo.table_len(lookup)
+    }
+
+    fn device_by_n(&self) -> bool {
+        self.run.memo.device_by_n()
+    }
+
+    fn size_miss(&self, raw: &Object) -> Option<ObjId> {
+        self.run.memo.size_miss(raw)
+    }
+
+    fn members(&self) -> bool {
+        true
+    }
+
+    fn space_name(&mut self, name: &Name) -> Result<Option<Value>, Error> {
+        self.run.count_member()?;
+        let found = self
+            .run
+            .resolve(Category::ColorSpace, name, Dangling::Stops)?;
+        self.looked.push((
+            name.clone(),
+            found.as_ref().map(|(_, place, _)| place.clone()),
+        ));
+        Ok(found.map(|(value, _, _)| value))
+    }
+}
+
+/// The weight of the names of a cache entry (brief S1-198, D4).
+fn names_weight(names: &[(Name, Option<Place>)]) -> usize {
+    names
+        .iter()
+        .map(|(name, _)| ENTRY + name.as_bytes().len())
+        .sum()
+}
+
+/// The held weight of a [`Run::space_at`] entry: the space, its notes and refusal, the names.
+fn space_entry_weight(found: &Result<Parsed, Refusal>, looked: &Looked) -> usize {
+    let texts = |notes: &[DictNote]| notes.iter().map(|note| note.text.len()).sum::<usize>();
+    let weight = match found {
+        Ok((space, reading)) => {
+            space.weight()
+                + reading.as_ref().map_or(0, |reading| {
+                    texts(&reading.notes)
+                        + texts(&reading.named)
+                        + reading.refusal.as_ref().map_or(0, String::len)
+                })
+        }
+        Err(refusal) => refusal.len(),
+    };
+    ENTRY + weight + looked.as_deref().map_or(0, names_weight)
+}
+
+/// A note of a name inside the colour space (brief S1-198, D1, D2) with the site prefix `site`.
+fn named_note(site: &str, note: &DictNote) -> DictNote {
+    DictNote {
+        kind: note.kind,
+        text: format!("{site}: {}", note.text),
+    }
+}
 
 /// The refusal of an image XObject: its `/ColorSpace` does not parse (brief S1-138, D2), or
 /// another reason; the text is the same either way.
@@ -572,6 +666,8 @@ pub(crate) struct PatternInfo {
     shading: Option<(Arc<ColorSpace>, u8)>,
     /// The `pdf.by_standard` note of a chained key (S1-180 D2): gs paints nothing with it.
     chain: Option<String>,
+    /// The note of its shading's `/ColorSpace` name (brief S1-194, D1, D2).
+    nested: Option<NestedNote>,
 }
 
 /// A shading of a resource or of a pattern.
@@ -580,6 +676,108 @@ struct ShadingInfo {
     value: Value,
     space: Arc<ColorSpace>,
     kind: u8,
+    /// The note of a `/ColorSpace` name read under the gs reading (brief S1-194, D1, D2).
+    nested: Option<NestedNote>,
+}
+
+/// A top-level name at a nested colour space site (a shading's or an image XObject's
+/// `/ColorSpace`, a group `/CS`) under the gs reading (brief S1-194, D1–D3).
+#[derive(Clone, Debug)]
+pub(crate) enum Nested {
+    /// `/G`, `/RGB`, `/CMYK`: an inline-image abbreviation (ISO 32000-2 8.9.7, Table 92), read as
+    /// its device family before any lookup (D2).
+    Device(Name, ColorSpace),
+    /// A name outside the families that a `/ColorSpace` resource of the frame of the paint holds:
+    /// the value and its place (D1).
+    Resource(Name, Value, Place),
+    /// A name outside the families not looked up, or not found (a null or dangling entry
+    /// included).
+    Unknown(Name),
+}
+
+/// Where [`Run::nested_name`] looks a name up (brief S1-194, D1, D3).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum NameLookup {
+    /// No lookup: a luminosity soft mask group.
+    No,
+    /// As `cs` looks it up, in the top frame: the frame of the paint, or the frame that runs `Do`.
+    Frame,
+    /// In the page resources: the page group, read before the page frame exists.
+    Page,
+}
+
+/// The site of a form group read (brief S1-194, D3): the group cache keys by it.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(crate) enum GroupSite {
+    /// A form drawn by `Do`.
+    Do,
+    /// A luminosity soft mask group.
+    Luminosity,
+    /// An alpha soft mask group or an annotation appearance: today's reading.
+    Plain,
+}
+
+/// What a group `/CS` name gives beside the group (brief S1-194, D3).
+#[derive(Clone, Debug)]
+pub(crate) enum GroupName {
+    /// The note of an abbreviation or of a found resource.
+    Note(NestedNote),
+    /// A name outside the families that the lookup did not find.
+    Unfound(Name),
+}
+
+impl Nested {
+    /// The place of the found resource: the reading depends on the caller's resources there.
+    pub(crate) fn place(&self) -> Option<Place> {
+        match self {
+            Nested::Resource(_, _, place) => Some(place.clone()),
+            _ => None,
+        }
+    }
+}
+
+/// The note of a [`Nested`] reading, without its site prefix.
+#[derive(Clone, Debug)]
+pub(crate) enum NestedNote {
+    /// D2: a drawn `pdf.gs_repair`, never a stop.
+    Device(String),
+    /// D1: `pdf.gs_reading`.
+    Resource(String),
+}
+
+impl NestedNote {
+    /// The note of `nested` at the key `key` (`/ColorSpace` or `/CS`); `None` for
+    /// [`Nested::Unknown`].
+    pub(crate) fn of(key: &str, nested: &Nested) -> Option<NestedNote> {
+        match nested {
+            Nested::Device(name, space) => Some(NestedNote::Device(format!(
+                "{key} /{} is an inline-image abbreviation (ISO 32000-2 8.9.7, Table 92): read as \
+                 {}, as gs does",
+                quoted(name.as_bytes()),
+                space.family()
+            ))),
+            Nested::Resource(name, _, _) => Some(NestedNote::Resource(format!(
+                "{key} /{} names a /ColorSpace resource (ISO 32000-2 8.6.3: a colour space outside \
+                 a content stream is given directly): read as that resource, as gs does",
+                quoted(name.as_bytes())
+            ))),
+            Nested::Unknown(_) => None,
+        }
+    }
+
+    /// The note as an image dictionary note, with the site prefix `site`.
+    fn dict(&self, site: &str) -> DictNote {
+        match self {
+            NestedNote::Device(text) => DictNote {
+                kind: NoteKind::DrawnRepair,
+                text: format!("{site}: {text}"),
+            },
+            NestedNote::Resource(text) => DictNote {
+                kind: NoteKind::Reading,
+                text: format!("{site}: {text}"),
+            },
+        }
+    }
 }
 
 /// A form: BBox, `/Matrix`, group. `*_gs` are numbers as gs reads them for the gs chain and the
@@ -597,6 +795,9 @@ struct FormInfo {
 }
 
 const IDENTITY: [f64; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+
+/// A group and what its `/CS` name gives (brief S1-194, D3).
+pub(crate) type GroupRead = (Option<Group>, Option<GroupName>);
 
 /// A shading read, or its refusal with the kind of a `/ColorSpace` refusal (brief S1-184, D1).
 type ShadingFound = Result<Arc<ShadingInfo>, (Refusal, ShadingRefusal)>;
@@ -628,17 +829,24 @@ fn kept_count(value: &Value) -> Option<usize> {
 /// is parsed once, however many contexts and names refer to it. Each entry goes into `Spent::held`.
 #[derive(Default)]
 pub(crate) struct Caches<'d> {
-    spaces: BTreeMap<Place, Result<Parsed, Refusal>>,
+    /// By place, with the names the parse looked up (brief S1-198, D4).
+    spaces: BTreeMap<Place, (Result<Parsed, Refusal>, Looked)>,
     extgs: BTreeMap<Place, Result<Arc<ExtG>, Refusal>>,
-    patterns: BTreeMap<Place, PatternFound>,
-    shadings: BTreeMap<Place, ShadingFound>,
+    /// By the pattern's place and the place of its shading's `/ColorSpace` resource found by name
+    /// (brief S1-194, D1): one object reads a different space in each caller's resources. With the
+    /// names the parse looked up inside colour-space arrays (brief S1-198, D4).
+    patterns: BTreeMap<(Place, Option<Place>), (PatternFound, Names)>,
+    shadings: BTreeMap<(Place, Option<Place>), (ShadingFound, Names)>,
     pub(crate) fonts: BTreeMap<Place, Result<Arc<Font>, Refusal>>,
     forms: BTreeMap<ObjId, Result<Arc<FormInfo>, Refusal>>,
-    /// A form group: the parse of `/Group` and `/CS` is once per form, not per `Do`.
-    pub(crate) groups: BTreeMap<ObjId, Option<Group>>,
+    /// A form group: the parse of `/Group` and `/CS` is once per form, site and place of the
+    /// `/CS` resource found by name (brief S1-194, D3), not per `Do`.
+    pub(crate) groups: BTreeMap<(ObjId, GroupSite, Option<Place>), GroupRead>,
     /// Image filters and their census features by the `/Filter` object, if it is by reference.
     filters: BTreeMap<ObjId, Filters>,
-    images: BTreeMap<ObjId, Result<Arc<Image>, ImageRefusal>>,
+    /// By the image and the place of its `/ColorSpace` resource found by name (brief S1-194, D1),
+    /// with the names the parse looked up inside colour-space arrays (brief S1-198, D4).
+    images: BTreeMap<(ObjId, Option<Place>), (ImageFound, Names)>,
     /// The choice of `/Alternates` (E10) by the image object: the array walk is once per run, not
     /// per `Do` (security review b667f98).
     alternates: BTreeMap<ObjId, Option<Value>>,
@@ -2417,53 +2625,124 @@ impl<'i, 'd> Run<'i, 'd> {
         let Some((value, place, _)) = self.resolve(Category::ColorSpace, &name, dangling)? else {
             return Ok(None);
         };
-        let space = self.space_at(place, value.clone())?;
+        let space = self.space_at(place, value.clone(), self.it.gs_reading)?.0;
         Ok(Some((space, Some(value))))
     }
 
-    /// The space of a value by place: one parse per place per run.
+    /// Parse a space at a site, with the member lookup of the gs reading if `lookup` (brief
+    /// S1-198, D1): the parse and the names it looked up.
+    fn parse_looking(
+        &mut self,
+        node: Node,
+        lookup: bool,
+    ) -> Result<(Result<Parsed, Refusal>, Looked), Error> {
+        if !lookup {
+            return Ok((parse_read(&mut self.memo, node)?, None));
+        }
+        let mut members = Members {
+            run: self,
+            looked: Vec::new(),
+        };
+        let found = parse_read(&mut members, node)?;
+        Ok((found, Some(members.looked.into())))
+    }
+
+    /// Whether the names a cached parse looked up resolve to the same places in the current frame
+    /// (brief S1-198, D4): each checked by [`Run::quiet_place`], an operator.
+    fn holds(&mut self, names: &[(Name, Option<Place>)]) -> Result<bool, Error> {
+        for (name, place) in names {
+            self.count_member()?;
+            if self.quiet_place(name)? != *place {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// [`Self::space_of`] whose looked-up names go into `names` (a shading, a pattern, an image:
+    /// their cache entries keep them; brief S1-198, D4).
+    fn space_into(
+        &mut self,
+        value: Value,
+        lookup: bool,
+        names: &mut Vec<(Name, Option<Place>)>,
+    ) -> Result<Result<Parsed, Refusal>, Error> {
+        let (found, looked) = self.space_of(value, lookup)?;
+        names.extend(looked.iter().flat_map(|looked| looked.iter().cloned()));
+        Ok(found)
+    }
+
+    /// [`parse_entry`] of a DeviceN `/Colorants` entry at the inks' first setting, with the member
+    /// lookup of the gs reading (brief S1-198, D1): a name entry is resolved and its value parsed in
+    /// place of it.
+    pub(crate) fn entry_parse(&mut self, node: Node) -> Result<Result<ColorSpace, Refusal>, Error> {
+        if !self.it.gs_reading {
+            return parse_entry(&mut self.memo, node);
+        }
+        let mut members = Members {
+            run: self,
+            looked: Vec::new(),
+        };
+        parse_entry(&mut members, node)
+    }
+
+    /// A member lookup of the gs reading is an operator (brief S1-198, D1, the work bound).
+    pub(crate) fn count_member(&mut self) -> Result<(), Error> {
+        self.count_operator(
+            "page operator limit exceeded: names inside colour-space arrays",
+            |run| {
+                run.frame()
+                    .map(|frame| frame.content.pos(frame.pos).stream.id())
+            },
+        )
+    }
+
+    /// The space of a value by place: one parse per place per run; with the member lookup of the
+    /// gs reading if `lookup` (brief S1-198, D1), and the names it looked up. An entry holds where
+    /// its parse made the lookup exactly if `lookup` and its names resolve as they did (D4).
     pub(crate) fn space_at(
         &mut self,
         place: Place,
         value: Value,
-    ) -> Result<Result<Parsed, Refusal>, Error> {
-        if let Some(found) = self.cache.spaces.get(&place) {
-            return Ok(found.clone());
+        lookup: bool,
+    ) -> Result<(Result<Parsed, Refusal>, Looked), Error> {
+        // A replaced entry (its names resolve elsewhere, or the lookup bit differs) is no longer
+        // held: only the growth over its weight is retained (diff review P1, item 2).
+        let mut replaced = 0;
+        if let Some((found, looked)) = self.cache.spaces.get(&place).cloned() {
+            if looked.is_some() == lookup && self.holds(looked.as_deref().unwrap_or_default())? {
+                return Ok((found, looked));
+            }
+            replaced = space_entry_weight(&found, &looked);
         }
         let holder = value.holder();
-        let found = parse_read(&mut self.memo, Node::File(value))?;
-        let weight = match &found {
-            Ok((space, reading)) => {
-                space.weight()
-                    + reading.as_ref().map_or(0, |reading| {
-                        reading
-                            .notes
-                            .iter()
-                            .map(|note| note.text.len())
-                            .sum::<usize>()
-                            + reading.refusal.as_ref().map_or(0, String::len)
-                    })
-            }
-            Err(refusal) => refusal.len(),
-        };
-        self.memo.retain(ENTRY + weight, Some(holder))?;
-        self.cache.spaces.insert(place, found.clone());
-        Ok(found)
+        let (found, looked) = self.parse_looking(Node::File(value), lookup)?;
+        let weight = space_entry_weight(&found, &looked);
+        self.memo
+            .retain(weight.saturating_sub(replaced), Some(holder))?;
+        self.cache
+            .spaces
+            .insert(place, (found.clone(), looked.clone()));
+        Ok((found, looked))
     }
 
     /// The space of a nested value (`/ColorSpace` of a shading and an image, `/CS` of a group): by
     /// reference one parse per object per run; a direct one is parsed within the held count, its
-    /// cache entry of the owner holds it.
-    pub(crate) fn space_of(&mut self, value: Value) -> Result<Result<Parsed, Refusal>, Error> {
+    /// cache entry of the owner holds it. With the member lookup if `lookup` ([`Self::space_at`]).
+    pub(crate) fn space_of(
+        &mut self,
+        value: Value,
+        lookup: bool,
+    ) -> Result<(Result<Parsed, Refusal>, Looked), Error> {
         if let Some(id) = value.id() {
-            return self.space_at(Place::Object(id), value);
+            return self.space_at(Place::Object(id), value, lookup);
         }
         let holder = value.holder();
-        let found = parse_read(&mut self.memo, Node::File(value))?;
+        let (found, looked) = self.parse_looking(Node::File(value), lookup)?;
         if let Ok((space, _)) = &found {
             self.memo.retain(space.weight(), Some(holder))?;
         }
-        Ok(found)
+        Ok((found, looked))
     }
 
     /// A resource in the resources of the top frame; for inherited ones, class A or G.
@@ -2592,6 +2871,9 @@ impl<'i, 'd> Run<'i, 'd> {
                         } else {
                             self.dict_note(note, at.from);
                         }
+                    }
+                    for note in &reading.named {
+                        self.dict_note(&named_note(&quoted(name), note), at.from);
                     }
                 }
                 space
@@ -2779,6 +3061,10 @@ impl<'i, 'd> Run<'i, 'd> {
                 Some(Ok(info)) => {
                     if let Some(text) = &info.chain {
                         self.chain_note(text.clone(), at.from);
+                    }
+                    if let Some(note) = &info.nested {
+                        let site = format!("{}: shading pattern", quoted(name));
+                        self.nested_note(&site, note, at.from);
                     }
                     let mut shading = info.shading.clone();
                     gs_differs = false;
@@ -2987,14 +3273,130 @@ impl<'i, 'd> Run<'i, 'd> {
         else {
             return Ok(None);
         };
-        if let Some(found) = self.cache.patterns.get(&place) {
-            return Ok(Some(found.clone()));
+        let nested = self.pattern_nested(&value)?;
+        let key = (place, nested.as_ref().and_then(Nested::place));
+        // Diff review P1, item 2: only the growth over a replaced entry is retained.
+        let mut replaced = 0;
+        if let Some((found, names)) = self.cache.patterns.get(&key).cloned() {
+            if self.holds(&names)? {
+                return Ok(Some(found));
+            }
+            replaced = 4 * ENTRY + names_weight(&names);
         }
         let holder = value.holder();
-        let found = self.pattern_info(value)?.map(Arc::new);
-        self.memo.retain(4 * ENTRY, Some(holder))?;
-        self.cache.patterns.insert(place, found.clone());
+        let mut names = Vec::new();
+        let found = self.pattern_info(value, nested, &mut names)?.map(Arc::new);
+        self.memo.retain(
+            (4 * ENTRY + names_weight(&names)).saturating_sub(replaced),
+            Some(holder),
+        )?;
+        self.cache
+            .patterns
+            .insert(key, (found.clone(), names.into()));
         Ok(Some(found))
+    }
+
+    /// D1, D2 of brief S1-194 at the shading of a shading pattern.
+    fn pattern_nested(&mut self, pattern: &Value) -> Result<Option<Nested>, Error> {
+        if !self.it.gs_reading || self.int_key(pattern, b"PatternType")? != Some(2) {
+            return Ok(None);
+        }
+        match self.key(pattern, b"Shading")? {
+            Some(shading) => self.shading_nested(&shading),
+            None => Ok(None),
+        }
+    }
+
+    /// D1, D2 of brief S1-194 at a shading's `/ColorSpace`.
+    fn shading_nested(&mut self, shading: &Value) -> Result<Option<Nested>, Error> {
+        if !self.it.gs_reading || shading.dict().is_none() {
+            return Ok(None);
+        }
+        match self.key(shading, b"ColorSpace")? {
+            Some(space) => self.nested_name(&space, NameLookup::Frame),
+            None => Ok(None),
+        }
+    }
+
+    /// Brief S1-194, D1, D2 (measures `s1194`, `s1194_more`, `s1194_gc`): under the gs reading, a
+    /// top-level name `space` at a nested colour space site. `/G`, `/RGB`, `/CMYK` read as their
+    /// device family before any lookup; another name outside the families is looked up as `cs`
+    /// looks it up, in the frame of the paint, if `lookup`. `None`: not the gs reading, not a
+    /// name, or a name of a family (today's path).
+    pub(crate) fn nested_name(
+        &mut self,
+        space: &Value,
+        lookup: NameLookup,
+    ) -> Result<Option<Nested>, Error> {
+        if !self.it.gs_reading {
+            return Ok(None);
+        }
+        let Some(Object::Name(name)) = space.object() else {
+            return Ok(None);
+        };
+        let name = name.clone();
+        if device(name.as_bytes(), false).is_none()
+            && let Some(device) = device(name.as_bytes(), true)
+        {
+            return Ok(Some(Nested::Device(name, device)));
+        }
+        if shading_refusal(&mut self.memo, Node::File(space.clone()))?
+            != ShadingRefusal::UnknownFamily
+        {
+            return Ok(None);
+        }
+        let found = match lookup {
+            NameLookup::No => return Ok(Some(Nested::Unknown(name))),
+            NameLookup::Frame => self
+                .resolve(Category::ColorSpace, &name, Dangling::Stops)?
+                .map(|(value, place, _)| (value, place)),
+            NameLookup::Page => {
+                self.resolve_in(self.page_context, 0, Category::ColorSpace, name.as_bytes())?
+            }
+        };
+        Ok(Some(match found {
+            Some((value, place)) if !matches!(value.object(), Some(Object::Null)) => {
+                Nested::Resource(name, value, place)
+            }
+            _ => Nested::Unknown(name),
+        }))
+    }
+
+    /// D1–D3 of brief S1-194 at the `/CS` of the group dictionary `group`.
+    pub(crate) fn group_cs_nested(
+        &mut self,
+        group: &Value,
+        lookup: NameLookup,
+    ) -> Result<Option<Nested>, Error> {
+        if !self.it.gs_reading || group.dict().is_none() {
+            return Ok(None);
+        }
+        match self.key(group, b"CS")? {
+            Some(space) => self.nested_name(&space, lookup),
+            None => Ok(None),
+        }
+    }
+
+    /// D2, D3 of brief S1-194 at the group `/CS` of the form `form` read at `site`.
+    fn group_nested(&mut self, form: &Value, site: GroupSite) -> Result<Option<Nested>, Error> {
+        let lookup = match site {
+            GroupSite::Do => NameLookup::Frame,
+            GroupSite::Luminosity => NameLookup::No,
+            GroupSite::Plain => return Ok(None),
+        };
+        if !self.it.gs_reading {
+            return Ok(None);
+        }
+        match self.key(form, b"Group")? {
+            Some(group) => self.group_cs_nested(&group, lookup),
+            None => Ok(None),
+        }
+    }
+
+    /// The note of a [`Nested`] reading at the site `site` (brief S1-194, D1, D2).
+    pub(crate) fn nested_note(&mut self, site: &str, note: &NestedNote, at: usize) {
+        let note = note.dict(site);
+        self.dict_note(&note, at);
     }
 
     /// The pattern `value`, or its refusal with the kind of its shading's `/ColorSpace` refusal
@@ -3003,6 +3405,8 @@ impl<'i, 'd> Run<'i, 'd> {
     fn pattern_info(
         &mut self,
         value: Value,
+        nested: Option<Nested>,
+        names: &mut Vec<(Name, Option<Place>)>,
     ) -> Result<Result<PatternInfo, (Refusal, ShadingRefusal)>, Error> {
         let other = |text: &str| Ok(Err((text.into(), ShadingRefusal::Other)));
         let kind = self.int_key(&value, b"PatternType")?;
@@ -3029,6 +3433,7 @@ impl<'i, 'd> Run<'i, 'd> {
                     uncolored,
                     shading: None,
                     chain,
+                    nested: None,
                 }))
             }
             Some(2) => {
@@ -3037,13 +3442,14 @@ impl<'i, 'd> Run<'i, 'd> {
                 };
                 let found = self.chained(&value, &[b"Shading"]);
                 let chain = chain_note(found, "a shading pattern's", PATTERN_CHAIN);
-                match self.shading_info(shading)? {
+                match self.shading_info(shading, nested, names)? {
                     Ok(info) => Ok(Ok(PatternInfo {
                         value,
                         tiling: false,
                         uncolored: false,
                         shading: Some((info.space.clone(), info.kind)),
                         chain,
+                        nested: info.nested,
                     })),
                     Err(refused) => Ok(Err(refused)),
                 }
@@ -3112,6 +3518,8 @@ impl<'i, 'd> Run<'i, 'd> {
     fn shading_info(
         &mut self,
         value: Value,
+        nested: Option<Nested>,
+        names: &mut Vec<(Name, Option<Place>)>,
     ) -> Result<Result<ShadingInfo, (Refusal, ShadingRefusal)>, Error> {
         let other = |text: &str| Ok(Err((text.into(), ShadingRefusal::Other)));
         if value.dict().is_none() {
@@ -3127,13 +3535,33 @@ impl<'i, 'd> Run<'i, 'd> {
         let Some(space) = self.key(&value, b"ColorSpace")? else {
             return other("shading has no /ColorSpace");
         };
-        let space = match strict(self.space_of(space.clone())?) {
+        // S1-194 D1, D2: under the gs reading an abbreviation is its device family, a held name
+        // its resource, parsed as if written here.
+        let note = nested
+            .as_ref()
+            .and_then(|nested| NestedNote::of("/ColorSpace", nested));
+        // S1-198 D1: with the member lookup; a name written here was looked up already.
+        let gs = self.it.gs_reading;
+        let space = match nested {
+            Some(Nested::Device(_, device)) => Ok(Arc::new(device)),
+            Some(Nested::Resource(_, found, _)) => {
+                strict(self.space_into(found.clone(), gs, names)?)
+                    .map_err(|refusal| (refusal, found))
+            }
+            _ => {
+                let lookup = gs && !matches!(space.object(), Some(Object::Name(_)));
+                strict(self.space_into(space.clone(), lookup, names)?)
+                    .map_err(|refusal| (refusal, space))
+            }
+        };
+        let space = match space {
             Ok(space) => space,
-            Err(refusal) => {
+            Err((refusal, space)) => {
                 let node = Node::File(space);
                 let mut kind = shading_refusal(&mut self.memo, node.clone())?;
                 // A top-level name the `/ColorSpace` resources hold is no unknown family: it keeps
-                // the refusal (S1-184 P1 diff review, item 1: gs resolves it and paints).
+                // the refusal outside the gs reading (S1-184 P1 diff review, item 1: gs resolves it
+                // and paints; under the gs reading S1-194 D1 reads it).
                 if kind == ShadingRefusal::UnknownFamily
                     && let Some(name) = node.name()
                     && self
@@ -3148,7 +3576,12 @@ impl<'i, 'd> Run<'i, 'd> {
         if matches!(*space, ColorSpace::Pattern { .. }) {
             return other("shading space is Pattern");
         }
-        Ok(Ok(ShadingInfo { value, space, kind }))
+        Ok(Ok(ShadingInfo {
+            value,
+            space,
+            kind,
+            nested: note,
+        }))
     }
 
     /// `None`: the resources do not hold the name.
@@ -3158,13 +3591,26 @@ impl<'i, 'd> Run<'i, 'd> {
         else {
             return Ok(None);
         };
-        if let Some(found) = self.cache.shadings.get(&place) {
-            return Ok(Some(found.clone()));
+        let nested = self.shading_nested(&value)?;
+        let key = (place, nested.as_ref().and_then(Nested::place));
+        // Diff review P1, item 2: only the growth over a replaced entry is retained.
+        let mut replaced = 0;
+        if let Some((found, names)) = self.cache.shadings.get(&key).cloned() {
+            if self.holds(&names)? {
+                return Ok(Some(found));
+            }
+            replaced = 3 * ENTRY + names_weight(&names);
         }
         let holder = value.holder();
-        let found = self.shading_info(value)?.map(Arc::new);
-        self.memo.retain(3 * ENTRY, Some(holder))?;
-        self.cache.shadings.insert(place, found.clone());
+        let mut names = Vec::new();
+        let found = self.shading_info(value, nested, &mut names)?.map(Arc::new);
+        self.memo.retain(
+            (3 * ENTRY + names_weight(&names)).saturating_sub(replaced),
+            Some(holder),
+        )?;
+        self.cache
+            .shadings
+            .insert(key, (found.clone(), names.into()));
         Ok(Some(found))
     }
 
@@ -3218,6 +3664,9 @@ impl<'i, 'd> Run<'i, 'd> {
                 return self.missing("sh", Category::Shading, &resource, text, at.from);
             }
         };
+        if let Some(note) = &info.nested {
+            self.nested_note("sh", note, at.from);
+        }
         // S1-180 D2 (measure `s1180_p2`, `sh_*`).
         let found = self.chained(
             &info.value,
@@ -4299,6 +4748,26 @@ impl<'i, 'd> Run<'i, 'd> {
     /// The reset is by §11.6.6 for a transparency group: mode Normal, alphas 1, no mask; the
     /// group's `/BBox` is added to the clip.
     fn soft_mask(&mut self, spec: &MaskSpec, held: (bool, bool), at: At) -> Result<(), Error> {
+        // S1-194 D3 (measures `s1194_more` `rs_mgrp`, `nb_mgrp_foo`): gs drops a luminosity soft
+        // mask whose group `/CS` is a name outside the families, silently, with no lookup, never a
+        // stop.
+        if spec.subtype.as_bytes() == b"Luminosity"
+            && let Some(Nested::Unknown(name)) =
+                self.group_nested(&spec.group, GroupSite::Luminosity)?
+        {
+            self.reading(
+                format!(
+                    "soft mask group /CS /{} is not a colour space: the soft mask dropped, as gs \
+                     does",
+                    quoted(name.as_bytes())
+                ),
+                at.from,
+            );
+            if let Some(frame) = self.frame_mut() {
+                frame.state.soft_mask = None;
+            }
+            return Ok(());
+        }
         let Some(frame) = self.frame() else {
             return Ok(());
         };
@@ -4349,7 +4818,15 @@ impl<'i, 'd> Run<'i, 'd> {
             self.gs_limit_number("/BBox or /Matrix of a soft mask group", at.from);
         }
         let matrix = Matrix::read(info.matrix, info.matrix_gs).then(&ctm);
-        let form_group = self.form_group(id, &group)?;
+        let site = if spec.subtype.as_bytes() == b"Luminosity" {
+            GroupSite::Luminosity
+        } else {
+            GroupSite::Plain
+        };
+        let (form_group, name) = self.form_group(id, &group, site)?;
+        if let Some(GroupName::Note(note)) = &name {
+            self.nested_note("soft mask group", note, at.from);
+        }
         // Brief S1-29, R5: a mask group with a CIE `/CS` is the same condition as in `open_mask` of
         // the render: `/CS`, otherwise `/ColorSpace`, for any mask `/S` and group dictionary.
         if let Some(found) = &form_group
@@ -4777,7 +5254,24 @@ impl<'i, 'd> Run<'i, 'd> {
             }
             return Ok(());
         }
-        let mut group = self.form_group(id, &value)?;
+        let (mut group, name) = self.form_group(id, &value, GroupSite::Do)?;
+        match &name {
+            Some(GroupName::Note(note)) => self.nested_note("Do: form group", note, at.from),
+            // S1-194 D3 (measures `s1194` `rs_fgrp`, `s1194_more` `nb_fgrp_foo`): gs does not
+            // paint the form and stops on it under `-dPDFSTOPONERROR`.
+            Some(GroupName::Unfound(name)) => {
+                self.stop_repair(
+                    format!(
+                        "Do: form group /CS /{} is neither a colour space nor a /ColorSpace \
+                         resource of the calling stream: the form is not drawn",
+                        quoted(name.as_bytes())
+                    ),
+                    at.from,
+                );
+                return Ok(());
+            }
+            None => {}
+        }
         if let Some(group) = &mut group {
             self.group_select(group, false, at.from)?;
         }
@@ -4901,23 +5395,31 @@ impl<'i, 'd> Run<'i, 'd> {
         Ok(())
     }
 
-    /// The form group `id`: `/Group` and its `/CS` are parsed once per run (diff review of S1-12,
-    /// item 3); the group features are set by the first parse.
-    fn form_group(&mut self, id: ObjId, value: &Value) -> Result<Option<Group>, Error> {
+    /// The form group `id` read at `site`: `/Group` and its `/CS` are parsed once per run (diff
+    /// review of S1-12, item 3) and site, and place of a `/CS` resource found by name (brief
+    /// S1-194, D3); the group features are set by the first parse.
+    fn form_group(
+        &mut self,
+        id: ObjId,
+        value: &Value,
+        site: GroupSite,
+    ) -> Result<GroupRead, Error> {
         // `Force::opaque`: `/Group` of a form is not announced, the form is a plain form.
         if self.force.opaque {
-            return Ok(None);
+            return Ok((None, None));
         }
-        if let Some(found) = self.cache.groups.get(&id) {
+        let nested = self.group_nested(value, site)?;
+        let key = (id, site, nested.as_ref().and_then(Nested::place));
+        if let Some(found) = self.cache.groups.get(&key) {
             return Ok(found.clone());
         }
-        let group = match self.key(value, b"Group")? {
-            Some(group) => self.group(&group)?,
-            None => None,
+        let read = match self.key(value, b"Group")? {
+            Some(group) => self.group(&group, nested)?,
+            None => (None, None),
         };
         self.memo.retain(3 * ENTRY, Some(id))?;
-        self.cache.groups.insert(id, group.clone());
-        Ok(group)
+        self.cache.groups.insert(key, read.clone());
+        Ok(read)
     }
 
     /// The repeat-skip key (decision 9) by the state of the top frame.
@@ -4961,16 +5463,49 @@ impl<'i, 'd> Run<'i, 'd> {
 
     fn image_info(&mut self, value: &Value) -> Result<Result<Arc<Image>, ImageRefusal>, Error> {
         let id = value.id().unwrap_or_else(|| value.holder());
-        if let Some(found) = self.cache.images.get(&id) {
-            return Ok(found.clone());
+        let nested = self.image_nested(value)?;
+        let key = (id, nested.as_ref().and_then(Nested::place));
+        // Diff review P1, item 2: only the growth over a replaced entry is retained.
+        let mut replaced = 0;
+        if let Some((found, names)) = self.cache.images.get(&key).cloned() {
+            if self.holds(&names)? {
+                return Ok(found);
+            }
+            replaced = 4 * ENTRY + names_weight(&names);
         }
-        let found = self.image_uncached(value)?.map(Arc::new);
-        self.memo.retain(4 * ENTRY, Some(id))?;
-        self.cache.images.insert(id, found.clone());
+        let mut names = Vec::new();
+        let found = self
+            .image_uncached(value, nested, &mut names)?
+            .map(Arc::new);
+        self.memo.retain(
+            (4 * ENTRY + names_weight(&names)).saturating_sub(replaced),
+            Some(id),
+        )?;
+        self.cache.images.insert(key, (found.clone(), names.into()));
         Ok(found)
     }
 
-    fn image_uncached(&mut self, value: &Value) -> Result<Result<Image, ImageRefusal>, Error> {
+    /// D1, D2 of brief S1-194 at an image XObject's `/ColorSpace` (or `/CS`).
+    fn image_nested(&mut self, value: &Value) -> Result<Option<Nested>, Error> {
+        if !self.it.gs_reading {
+            return Ok(None);
+        }
+        let space = match self.key(value, b"ColorSpace")? {
+            Some(space) => Some(space),
+            None => self.key(value, b"CS")?,
+        };
+        match space {
+            Some(space) => self.nested_name(&space, NameLookup::Frame),
+            None => Ok(None),
+        }
+    }
+
+    fn image_uncached(
+        &mut self,
+        value: &Value,
+        nested: Option<Nested>,
+        names: &mut Vec<(Name, Option<Place>)>,
+    ) -> Result<Result<Image, ImageRefusal>, Error> {
         let mut abbreviated = Vec::new();
         let width = self.image_key(value, b"Width", "W", &mut abbreviated)?;
         let height = self.image_key(value, b"Height", "H", &mut abbreviated)?;
@@ -5006,8 +5541,29 @@ impl<'i, 'd> Run<'i, 'd> {
         let both = image_mask && space_key.is_some();
         let stencil = image_mask && (!both || (bpc_one && mask.is_none()));
         let mut reading = None;
+        // S1-194 D1, D2: an abbreviation is its device family, a held name its resource.
+        let nested_note = nested
+            .as_ref()
+            .and_then(|nested| NestedNote::of("/ColorSpace", nested))
+            .filter(|_| space_key.is_some() && !stencil)
+            .map(|note| note.dict("Do: image"));
+        let device_space = match &nested {
+            Some(Nested::Device(_, device)) => Some(Arc::new(device.clone())),
+            _ => None,
+        };
+        // S1-198 D1: with the member lookup; a name written here was looked up already.
+        let (space_key, lookup) = match (space_key, nested) {
+            (Some(_), Some(Nested::Resource(_, found, _))) => (Some(found), self.it.gs_reading),
+            (space_key, _) => {
+                let name = space_key
+                    .as_ref()
+                    .is_some_and(|found| matches!(found.object(), Some(Object::Name(_))));
+                (space_key, self.it.gs_reading && !name)
+            }
+        };
         let space = match &space_key {
-            Some(found) if !stencil => match self.space_of(found.clone())? {
+            Some(_) if !stencil && device_space.is_some() => device_space,
+            Some(found) if !stencil => match self.space_into(found.clone(), lookup, names)? {
                 // S1-148 D1 (measure `s1148` `alt_*_img`): gs does not draw an image in the
                 // inner Separation of a Separation alternate.
                 Ok((_, Some(read))) if read.inner => {
@@ -5060,8 +5616,13 @@ impl<'i, 'd> Run<'i, 'd> {
                 text: "ImageMask together with /ColorSpace (E8, E9)".into(),
             });
         }
+        checked.notes.extend(nested_note);
         if let Some(reading) = reading {
             checked.notes.extend(reading.notes.iter().cloned());
+            let named = reading.named.iter();
+            checked
+                .notes
+                .extend(named.map(|note| named_note("Do: image", note)));
         }
         if !stencil && space.is_none() && !jpx {
             // E5, S1-121 D2 (measure `s1121_kinds`, `e5_*`): gs draws the page without the image,
@@ -6756,7 +7317,7 @@ pub(crate) fn annotation(
     // (`research/29` §1.5 item 5); the state is the initial page state (§1.1).
     let ctm = Matrix::read(matrix, matrix_gs).then(&placed);
     let (context, inherited, void) = run.bound_resources(Owner::Object(id), &appearance)?;
-    let mut group = run.form_group(id, &appearance)?;
+    let (mut group, _) = run.form_group(id, &appearance, GroupSite::Plain)?;
     if let Some(group) = &mut group {
         run.group_select(group, false, 0)?;
     }
@@ -7801,7 +8362,10 @@ pub(crate) fn inline_image(
                 },
             },
         },
-        Some(other) => match parse_read(&mut run.memo, Node::Inline(other.clone()))? {
+        Some(other) => match run
+            .parse_looking(Node::Inline(other.clone()), run.it.gs_reading)?
+            .0
+        {
             Ok((_, Some(read))) if read.inner => {
                 refusal = Some((ALTERNATE_SEPARATION_IMAGE.into(), true));
                 None
@@ -7821,6 +8385,8 @@ pub(crate) fn inline_image(
     let mut extra = Vec::new();
     if let Some(reading) = reading {
         extra.extend(reading.notes.iter().cloned());
+        let named = reading.named.iter();
+        extra.extend(named.map(|note| named_note("BI", note)));
     }
     if both {
         extra.push(DictNote {

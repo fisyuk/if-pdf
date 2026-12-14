@@ -167,7 +167,8 @@ fn bodies_outside_sections_are_limited_and_reported_once_per_gap() {
     let open_with = |pdf: Vec<u8>| File::open(Bytes::from(pdf), &limits);
     for count in [1, 1_000] {
         let file = open_with(orphans(count)).unwrap();
-        assert_eq!(codes(file.warnings()), ["pdf.gap"]);
+        // The bodies are above /Size with no entry: one `pdf.by_standard` (S1-194, D4).
+        assert_eq!(codes(file.warnings()), ["pdf.gap", "pdf.by_standard"]);
         let text = &file.warnings()[0].text;
         assert!(text.contains(&format!("in them: {count},")), "{text}");
         assert_eq!(file.index().orphans.len(), count as usize);

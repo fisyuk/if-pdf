@@ -3,7 +3,7 @@ mod common;
 
 use common::*;
 use ifpdf_cos::testing::{Builder, Row};
-use ifpdf_info::{InkKind, Limits, State, Work, info};
+use ifpdf_info::{InkKind, Limits, State, Work, info, inks_with};
 use ifpdf_model::{Bytes, Document, ErrorKind, Name, ObjId, Object, Put, Version};
 use sha2::{Digest, Sha256};
 
@@ -221,12 +221,52 @@ fn encrypted_and_broken() {
     assert_eq!(refused(&broken), ErrorKind::Malformed);
 }
 
+/// A `/OCProperties` the core refuses is read as absent: all optional content visible, a note
+/// with the refusal code. gs hides the square of this shape under `/OFF` (measure
+/// `s1191_p2_catalog`, `ocgs_int`); the test pins the core's absent reading (ISO 32000-2
+/// §8.11.4.2). A hidden `BDC` sets `plates` and leaves `painted` empty (`tests/inks.rs`,
+/// `hidden_bdc_sets_but_does_not_paint`), so `painted` tells the readings apart.
 #[test]
-fn bad_layers_refuse() {
-    let doc = Doc::one(b"", "<<>>").catalog(" /OCProperties <</OCGs 5>>");
-    let doc = open(&doc.bytes());
-    let error = info(&doc, &Limits::default()).expect_err("layers — a refusal");
-    assert_eq!(error.kind, ErrorKind::Malformed, "{error}");
+fn refused_layers_read_as_absent() {
+    let resources = format!(
+        "<</ColorSpace <</Spot {}>> /Properties <</L 100 0 R>>>>",
+        sep("Spot")
+    );
+    let bytes = Doc::one(b"/OC /L BDC /Spot cs 1 scn 0 0 1 1 re f EMC", &resources)
+        .obj(100, b"<</Type /OCG /Name (L)>>")
+        .catalog(" /OCProperties <</OCGs 5 /D <</OFF [100 0 R]>>>>")
+        .bytes();
+    let page1 = Some(vec![[1, 1]]);
+    let refused = "/OCProperties is refused (/OCGs is not an array: integer)";
+    let report = report(&bytes);
+    let data = &report.data;
+    assert!(data.layers.is_empty(), "{:?}", data.layers);
+    assert!(data.unread.is_empty(), "{:?}", data.unread);
+    let spot = ink(data, InkKind::Spot, "Spot").expect("the ink Spot");
+    assert_eq!((&spot.plates, &spot.painted), (&page1, &page1));
+    let document: Vec<_> = report.notes.iter().filter(|n| n.page.is_none()).collect();
+    assert_eq!(document.len(), 1, "{:?}", report.notes);
+    assert_eq!(document[0].code, "pdf.malformed");
+    assert!(
+        document[0].text.starts_with(refused),
+        "{}",
+        document[0].text
+    );
+    let pages: Vec<_> = report.notes.iter().filter(|n| n.page == Some(1)).collect();
+    assert!(!pages.is_empty(), "{:?}", report.notes);
+    for note in pages {
+        assert_eq!(note.code, "pdf.oc", "{note:?}");
+        assert!(note.text.contains("/OCProperties is refused"), "{note:?}");
+        assert!(!note.text.contains("in gs"), "{note:?}");
+    }
+    let list = inks_with(&open(&bytes), &Limits::default(), None).expect("inks_with");
+    let spot = list
+        .inks
+        .iter()
+        .find(|ink| ink.kind == InkKind::Spot && ink.name == "Spot")
+        .expect("the ink Spot");
+    assert_eq!(spot.painted, page1);
+    assert!(list.notes.contains(document[0]), "{:?}", list.notes);
 }
 
 fn edited(edit: impl FnOnce(&mut Document)) -> ErrorKind {

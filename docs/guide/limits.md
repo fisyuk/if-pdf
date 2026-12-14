@@ -14,7 +14,12 @@ holds it itself, for example by running the command under a timeout.
 The command line uses the defaults below, with two exceptions. The memory limit of page
 rendering is ¾ of physical memory, or of the cgroup memory limit on Linux when it is
 lower, unless `--memory=<size>` sets it (see [cli-help.txt](cli-help.txt)). Above 600 dpi, the render limits on the area and the
-length of what is drawn grow with the resolution.
+length of what is drawn grow with the resolution. On RGB and gray devices a page that needs
+several passes by the memory limit serves the later passes from the first pass's record when it fits; the
+pass budget `-dBufferSpace=N` or `-dBandBufferSpace=N` (which wins when both are given) splits a
+larger page into passes of N bytes, at least 256 MiB, and a page whose output bitmap is at most
+`-dMaxBitmap=N` bytes renders in one pass. The pixels do not depend on them, except that a page
+near a work limit may be drawn at a smaller k.
 
 ```sh
 ifpdf -q --memory=512MiB -sDEVICE=tiffsep -r150 -o plates%d.tif input.pdf
@@ -258,7 +263,7 @@ Stroking of one path into pieces for the rasteriser. A hit gives the `.limit` co
 
 ## `ifpdf_render::ColorLimits`
 
-Colour conversion inside page rendering. A hit gives `render.limit`.
+Colour conversion inside page rendering. Above 600 dpi, `ifpdf_render::ColorLimits::for_dpi` raises `function_ops` as `pixels`: a type 1 shading calls its function once per pixel. A hit gives `render.limit`.
 
 | Field | Default | Meaning |
 |---|---|---|
@@ -266,7 +271,7 @@ Colour conversion inside page rendering. A hit gives `render.limit`.
 | `profile_bytes` | 67108864 (2^26) | bytes of one ICC profile, decoded |
 | `icc_memory` | 268435456 (2^28) | bytes of colour-management memory per profile or transform |
 | `links` | 128 | colour transforms built per page, rebuilt ones included |
-| `function_ops` | 4294967296 (2^32) | function evaluation steps per page |
+| `function_ops` | 68719476736 (2^36) | function evaluation steps per page |
 | `function_bytes` | 67108864 (2^26) | decoded bytes of one function or Indexed lookup table |
 | `function_depth` | 32 | nesting depth of type 3 subfunctions and type 4 procedures |
 | `decoded` | 268435456 (2^28) | bytes decoded by colour conversion per page |

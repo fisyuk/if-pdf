@@ -215,7 +215,8 @@ impl Limits {
     /// length (`work`,
     /// `records`, `shade_pieces`, `stroke_thin_pixels`) as dpi / 600; the decompressed bytes
     /// (`image_work`), the limits of one fill (`edges`), memory and the rest stay as before.
-    /// The resolution is in the ticket: the limits do not depend on the machine.
+    /// The resolution is in the ticket: the limits do not depend on the machine. The colour
+    /// `function_ops` grows as `pixels` by [`ColorLimits::for_dpi`] (brief S1-197, D7).
     pub fn for_dpi(dpi: u32) -> Limits {
         let base = Limits::default();
         if dpi <= 600 {
@@ -250,7 +251,9 @@ pub struct ColorLimits {
     /// The link builds per page, with repeats after eviction; default links are
     /// not counted. 128.
     pub links: u32,
-    /// The function steps per page. 2^32.
+    /// The function steps per page: an area limit (brief S1-197, D7), since a type 1 shading calls
+    /// its function once per pixel. 2^36; above 600 dpi [`ColorLimits::for_dpi`] raises it as
+    /// `pixels`.
     pub function_ops: u64,
     /// The decompressed bytes of one function or Indexed table. 64 MiB.
     pub function_bytes: usize,
@@ -262,6 +265,36 @@ pub struct ColorLimits {
     pub cache: usize,
 }
 
+impl ColorLimits {
+    /// The colour limits at the resolution `dpi` (brief S1-197, D7): up to 600 dpi,
+    /// [`ColorLimits::default`]; above it `function_ops` grows as (dpi / 600)², as `pixels` of
+    /// [`Limits::for_dpi`], the rest stay.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ifpdf_render::ColorLimits;
+    ///
+    /// assert_eq!(ColorLimits::for_dpi(600), ColorLimits::default());
+    /// assert_eq!(
+    ///     ColorLimits::for_dpi(1200).function_ops,
+    ///     4 * ColorLimits::default().function_ops
+    /// );
+    /// ```
+    pub fn for_dpi(dpi: u32) -> ColorLimits {
+        let base = ColorLimits::default();
+        if dpi <= 600 {
+            return base;
+        }
+        let dpi = u128::from(dpi);
+        let area = |v: u64| u64::try_from(u128::from(v) * dpi * dpi / 360_000).unwrap_or(u64::MAX);
+        ColorLimits {
+            function_ops: area(base.function_ops),
+            ..base
+        }
+    }
+}
+
 impl Default for ColorLimits {
     fn default() -> Self {
         let limits = ifpdf_color::Limits::default();
@@ -270,7 +303,7 @@ impl Default for ColorLimits {
             profile_bytes: limits.profile_bytes,
             icc_memory: limits.icc_memory,
             links: limits.links,
-            function_ops: limits.function_ops,
+            function_ops: 1 << 36,
             function_bytes: limits.function_bytes,
             function_depth: limits.function_depth,
             decoded: limits.decoded,
@@ -648,7 +681,8 @@ pub struct Options {
     /// `render.options`; with `page_space` it is also `render.options`. `Some([n, n])` with an
     /// integer n
     /// gives the same bytes as `dpi = n`. The render does not touch the limits: whoever sets `Some`
-    /// also sets `limits`, [`Limits::for_dpi`] of ⌈max(rx, ry)⌉.
+    /// also sets `limits`, [`Limits::for_dpi`] of ⌈max(rx, ry)⌉, and `color`,
+    /// [`ColorLimits::for_dpi`] of the same.
     pub resolution: Option<[f64; 2]>,
     /// The canvas (brief S1-78 P2a, items 2–3): [`Media::Page`] by default, the raster equals the
     /// page
@@ -684,7 +718,11 @@ pub struct Options {
     /// ICCBased of 3 or 4 components) of 1, 2, 4 or 8 bits with an arbitrary `/Decode` reads each
     /// decoded number f as the 8-bit sample ⌊f·255⌋ (also under [`Options::screen`] with
     /// [`Process::Gray`]). The CLI sets it on the gray, RGB and CMYK composite devices, never on
-    /// the plates, `tiff64nc`, the default screen or the print proof.
+    /// the plates, `tiff64nc`, the default screen or the print proof. With [`Process::Cmyk`] it
+    /// also makes the 8-bit sample of a 16-bit colour the nearest of the 256 levels
+    /// ([`ifpdf_color::quant::device_eight`], as gs `tiff32nc`; brief S1-196, D1, D2, D5) in the
+    /// bands and in the compositor's device and group buffers, where the plates keep cv >> 8; a
+    /// soft mask and the shadings of a page without the compositor keep cv >> 8.
     pub contone_samples: bool,
     /// Print annotations: yes (the recipe `annots=print`).
     pub annotations: bool,
@@ -727,6 +765,32 @@ pub struct Options {
     /// budgets of the plan's (a pass over them is retried with R / 2). [`render`] (a page in
     /// memory) goes in one pass.
     pub pass_rows: u32,
+    /// The budget of a pass of the streaming render in bytes (brief S1-181 P4, D2): 0 (the
+    /// default) keeps the memory plan alone, and nothing else changes. Read only by
+    /// [`render_rows`] and its variants, with `pass_rows` 0 and no `window`; [`render`] ignores
+    /// it. A row costs what the memory plan counts (the plates twice, the compositor page buffer,
+    /// the mask); its live part counts the plates once. Two plans serve passes from one phase A:
+    ///
+    /// - the budget plan, when ⌊`pass_bytes` / row⌋ is below the memory plan's rows: the page
+    ///   split evenly into passes of at most that many rows (at least 2);
+    /// - the served memory plan, when the memory plan needs passes and the budget plan does not
+    ///   apply: its passes made smaller by a share, so that the record fits beside them
+    ///   (`u64::MAX` gives this plan alone).
+    ///
+    /// The first pass runs phase A and keeps its fill list in a page record local to the render,
+    /// within the live bytes its smaller passes save; later passes replay that record through
+    /// their own bands (no census, interpreter or image decoding), skipping what misses their
+    /// rows. The record's bytes are held memory in every check, and the work of the passes is
+    /// phase A once and the bands of every pass, as one pass spends it. A record past its bound,
+    /// or one whose replay by the later passes would walk more than `content.operators` commands
+    /// and runs, stops the first pass; the render then starts again by the memory plan, and the
+    /// stopped attempt's work is charged: the limit checks and the returned work include it. So
+    /// a page within one attempt of a work limit may be refused where 0 draws it (the command
+    /// line's preview then falls back to a smaller k, as at any work refusal). The rows,
+    /// warnings and other refusals do not depend on this value; `Rendered::spent.memory` does,
+    /// as it depends on the passes. Its served passes neither read nor fill [`Options::kept`]; a
+    /// render started again by the memory plan uses it as with 0.
+    pub pass_bytes: u64,
     /// The interpreter limits.
     pub content: ifpdf_content::Limits,
     /// The colour conversion profiles: the built-in ones.
@@ -1300,6 +1364,7 @@ impl Default for Options {
             threads: 1,
             band_rows: 0,
             pass_rows: 0,
+            pass_bytes: 0,
             content: ifpdf_content::Limits::default(),
             profiles: Profiles::default(),
             color: ColorLimits::default(),
@@ -1324,8 +1389,8 @@ impl Default for Options {
 }
 
 impl Options {
-    /// The parameters with the resolution `dpi` and the limits [`Limits::for_dpi`], the rest by
-    /// default.
+    /// The parameters with the resolution `dpi`, the limits [`Limits::for_dpi`] and the colour
+    /// limits [`ColorLimits::for_dpi`], the rest by default.
     ///
     /// # Examples
     ///
@@ -1340,6 +1405,7 @@ impl Options {
         Options {
             dpi,
             limits: Limits::for_dpi(dpi),
+            color: ColorLimits::for_dpi(dpi),
             ..Options::default()
         }
     }
@@ -2254,6 +2320,161 @@ pub(crate) struct Pass {
     bands: BandWork,
     /// The image decompression cache between the passes of a page (S1-75 P3, R2).
     pub(crate) cache: image::Cache,
+    /// A served plan of a streaming render (brief S1-181 P4, D2): set by its first pass.
+    pub(crate) budget: Option<Budget>,
+    /// The served plans are off for this render: it starts again after an overflow (D3).
+    pub(crate) memory_plan: bool,
+}
+
+/// α of the budget plan's capture limit (brief S1-181 P4, D2, D7): the share of the live bytes
+/// that the memory plan's larger passes would hold, as numerator and denominator. 1: a record of
+/// M1's pages at 256 MiB reaches 0.51 of C at α = 1, above ½ (`measurements.md`, P4 step 3).
+const CAPTURE_SHARE: (u64, u64) = (1, 1);
+
+/// α_m of the served memory plan (brief S1-181 P4, D2, D7): the share of the memory plan's rows
+/// a pass gives up so that its record fits, as numerator and denominator. ¼: grid G2 passes at ¼
+/// and ½, ¼ with the smaller mean wall (`measurements.md`, P4 step 4).
+const MEMORY_SHARE: (u64, u64) = (1, 4);
+
+/// The plan of a streaming render's passes (brief S1-181 P4, D2; `design.md` §3.6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PlanKind {
+    /// Today's memory plan: phase A in every pass.
+    Today,
+    /// The budget plan: passes of the even split below the memory plan's rows, served.
+    Budget,
+    /// The served memory plan: the memory plan's passes made smaller so that pass 1's record
+    /// fits beside them, served.
+    Memory,
+}
+
+/// A plan of passes ([`pass_plan`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PassPlan {
+    pub(crate) kind: PlanKind,
+    /// The passes n.
+    pub(crate) passes: u32,
+    /// The rows of a pass.
+    pub(crate) rows: u32,
+    /// The capture limit C of a served plan's record, bytes; 0 for today's plan.
+    pub(crate) limit: u64,
+}
+
+/// The plan of a streaming render's passes (brief S1-181 P4, D2): `pass_bytes` B, the page
+/// `height` H, the memory plan's rows R_m with whether they come from [`plan_rows`]' main rule
+/// (M ≥ a + R_m·`row`), the bytes of a row and of its live part ([`row_cost`]), α and α_m as
+/// numerator and denominator.
+///
+/// - The budget plan when ⌊B / `row`⌋ < R_m: n = ⌈H / max(⌊B / `row`⌋, 2)⌉ passes of the even
+///   split R_b = ⌈H / n⌉ rows, C = α·(R_m − R_b)·`live`; it needs R_b < R_m.
+/// - Else the served memory plan when R_m < H by the main rule: n = ⌈H / ⌊(1 − α_m)·R_m⌋⌉,
+///   R_s = ⌈H / n⌉, C = (R_m − R_s)·`live`; it needs R_s ≥ 2 and C > 0.
+/// - Else today's plan: ⌈H / R_m⌉ passes of R_m rows. B = 0 always gives it.
+pub(crate) fn pass_plan(
+    pass_bytes: u64,
+    height: u32,
+    (planned, main): (u32, bool),
+    (row, live): (u64, u64),
+    alpha: (u64, u64),
+    alpha_m: (u64, u64),
+) -> PassPlan {
+    let ceil = |a: u64, b: u64| a.div_ceil(b.max(1));
+    let h = u64::from(height);
+    let r_m = u64::from(planned.max(1));
+    let today = PassPlan {
+        kind: PlanKind::Today,
+        passes: u32::try_from(ceil(h, r_m)).unwrap_or(u32::MAX),
+        rows: planned,
+        limit: 0,
+    };
+    if pass_bytes == 0 || height == 0 {
+        return today;
+    }
+    let share = |bytes: u64, (num, den): (u64, u64)| {
+        u64::try_from(u128::from(bytes) * u128::from(num) / u128::from(den.max(1)))
+            .unwrap_or(u64::MAX)
+    };
+    let fits = pass_bytes / row.max(1);
+    if fits < r_m {
+        let n = ceil(h, fits.max(2));
+        let rows = ceil(h, n);
+        let limit = share(r_m.saturating_sub(rows).saturating_mul(live), alpha);
+        if rows < r_m && limit > 0 {
+            return PassPlan {
+                kind: PlanKind::Budget,
+                passes: u32::try_from(n).unwrap_or(u32::MAX),
+                rows: u32::try_from(rows).unwrap_or(u32::MAX),
+                limit,
+            };
+        }
+        return today;
+    }
+    if !main || r_m >= h {
+        return today;
+    }
+    let (num, den) = alpha_m;
+    let kept = u64::try_from(
+        u128::from(r_m) * u128::from(den.saturating_sub(num)) / u128::from(den.max(1)),
+    )
+    .unwrap_or(u64::MAX);
+    if kept == 0 {
+        return today;
+    }
+    let n = ceil(h, kept);
+    let rows = ceil(h, n);
+    let limit = r_m.saturating_sub(rows).saturating_mul(live);
+    if rows < 2 || limit == 0 {
+        return today;
+    }
+    PassPlan {
+        kind: PlanKind::Memory,
+        passes: u32::try_from(n).unwrap_or(u32::MAX),
+        rows: u32::try_from(rows).unwrap_or(u32::MAX),
+        limit,
+    }
+}
+
+/// A served plan's render between its passes (brief S1-181 P4, D2).
+#[derive(Clone, Default)]
+pub(crate) struct Budget {
+    /// The capture limit C.
+    limit: u64,
+    /// The walk limit of the capture: ⌊`content.operators` / (n − 1)⌋ commands and runs (D4).
+    walk: u64,
+    /// The first pass's capture while it runs.
+    capture: Option<Arc<std::sync::Mutex<list::Capture>>>,
+    /// The pass-local page record, after the first pass.
+    record: Option<Arc<PageRecord>>,
+}
+
+impl Budget {
+    /// The first pass's capture passed its limit: the attempt stopped.
+    fn over(&self) -> bool {
+        self.capture
+            .as_ref()
+            .is_some_and(|capture| capture.lock().unwrap_or_else(|e| e.into_inner()).over())
+    }
+}
+
+impl fmt::Debug for Budget {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Budget")
+            .field("limit", &self.limit)
+            .field("record", &self.record.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+/// A served plan may apply to this pass (brief S1-181 P4, D2): the first pass of a streaming
+/// render with `pass_bytes`, without `pass_rows` or a window, not started again.
+fn budget_applies(options: &Options, pass: &Pass) -> bool {
+    pass.streaming
+        && !pass.memory_plan
+        && pass.budget.is_none()
+        && pass.rows.is_none()
+        && options.pass_bytes > 0
+        && options.pass_rows == 0
+        && options.window.is_none()
 }
 
 /// The memory estimate of phase A (brief S1-36, R3, decision 8): the ceilings of the caches and
@@ -2293,60 +2514,110 @@ fn plan_rows(
     planes: usize,
     compose: Option<usize>,
 ) -> Result<u32, Error> {
+    plan_rows_main(options, geometry, planes, compose).map(|(rows, _)| rows)
+}
+
+/// [`plan_rows`], and whether its rows come from the main rule (one pass, or M ≥ a + R·row with
+/// R ≥ 2), not from the fallbacks below phase A (brief S1-181 P4, D2).
+fn plan_rows_main(
+    options: &Options,
+    geometry: &Geometry,
+    planes: usize,
+    compose: Option<usize>,
+) -> Result<(u32, bool), Error> {
     let height = geometry.height;
     if options.pass_rows > 0 {
-        return Ok(options.pass_rows.min(height).max(1));
+        return Ok((options.pass_rows.min(height).max(1), false));
     }
-    let sixteen = options.bits == Bits::Sixteen;
-    let compose_pixel = compose.map_or(0, |channels| {
-        device::compose::pixel_bytes(channels, sixteen)
-    });
     let area = u64::from(geometry.width).saturating_mul(u64::from(height));
     let a = a_memory(options);
-    // The mask of "smooth colour": a byte per pixel of the pass.
-    let mask_pixel = u64::from(options.smooth_mask);
-    let sample = match options.bits {
-        Bits::Eight => 1u64,
-        Bits::Sixteen => 2,
-    };
-    // A pass row: the plates twice — the bands and their joined copy (S1-94, decision 1) — and the
-    // compositor buffer once (S1-75 P3, R3: `docs/tasks/S1-75/measurements.md`, 'P3, step 5').
-    let row = u64::from(geometry.width)
-        .saturating_mul(
-            (planes as u64)
-                .saturating_mul(sample)
-                .saturating_mul(2)
-                .saturating_add(compose_pixel)
-                .saturating_add(mask_pixel),
-        )
-        .max(1);
+    let (compose_pixel, mask_pixel) = pixel_costs(options, compose);
+    let (row, _) = row_cost(options, geometry.width, planes, compose);
     let memory = options.limits.memory;
     let rows_of = |rows: u64| u32::try_from(rows).unwrap_or(u32::MAX).min(height);
     if a.saturating_add(u64::from(height).saturating_mul(row)) <= memory {
-        return Ok(height);
+        return Ok((height, true));
     }
     let rows = memory.saturating_sub(a) / row;
     if rows >= 2 {
-        return Ok(rows_of(rows));
+        return Ok((rows_of(rows), true));
     }
     // Below phase A and two rows: phase A's ceilings left out (they are ceilings, not what the
     // page holds); the live checks and the R / 2 retry hold the limit.
     let rows = memory / row;
     if rows >= 2 {
-        return Ok(rows_of(rows));
+        return Ok((rows_of(rows), false));
     }
     // Not even two rows: one pass when the page buffers fit (pages of at most 3 rows).
     let buffers = device::planes_memory(geometry, options.bits, planes)
         .saturating_add(area.saturating_mul(compose_pixel))
         .saturating_add(area.saturating_mul(mask_pixel));
     if buffers <= memory {
-        return Ok(height);
+        return Ok((height, false));
     }
     Err(Error::Limit {
         what: "memory",
         need: row.saturating_mul(2).min(buffers),
         limit: memory,
     })
+}
+
+/// The bytes of a pixel of the compositor page buffer (`compose` — its channels, `None` — no
+/// compositor) and of the mask of "smooth colour".
+fn pixel_costs(options: &Options, compose: Option<usize>) -> (u64, u64) {
+    let sixteen = options.bits == Bits::Sixteen;
+    let compose_pixel = compose.map_or(0, |channels| {
+        device::compose::pixel_bytes(channels, sixteen)
+    });
+    // The mask of "smooth colour": a byte per pixel of the pass.
+    (compose_pixel, u64::from(options.smooth_mask))
+}
+
+/// The bytes of a pass row by the plan ([`plan_rows`]) and its live part (brief S1-181 P2, D2):
+/// a row is the plates twice — the bands and their joined copy (S1-94, decision 1) — and the
+/// compositor buffer once (S1-75 P3, R3: `docs/tasks/S1-75/measurements.md`, 'P3, step 5'), with
+/// the mask; the live part counts the plates once (the joined copy is transient plane by plane).
+fn row_cost(options: &Options, width: u32, planes: usize, compose: Option<usize>) -> (u64, u64) {
+    let (compose_pixel, mask_pixel) = pixel_costs(options, compose);
+    let sample = match options.bits {
+        Bits::Eight => 1u64,
+        Bits::Sixteen => 2,
+    };
+    let plates = (planes as u64).saturating_mul(sample);
+    let row = u64::from(width)
+        .saturating_mul(
+            plates
+                .saturating_mul(2)
+                .saturating_add(compose_pixel)
+                .saturating_add(mask_pixel),
+        )
+        .max(1);
+    let live = u64::from(width).saturating_mul(
+        plates
+            .saturating_add(compose_pixel)
+            .saturating_add(mask_pixel),
+    );
+    (row, live)
+}
+
+/// The plan of a streaming render's passes by the options and the page ([`pass_plan`], with
+/// [`CAPTURE_SHARE`] and [`MEMORY_SHARE`]).
+fn plan_of(
+    options: &Options,
+    geometry: &Geometry,
+    planes: usize,
+    compose: Option<usize>,
+) -> Result<PassPlan, Error> {
+    let planned = plan_rows_main(options, geometry, planes, compose)?;
+    let costs = row_cost(options, geometry.width, planes, compose);
+    Ok(pass_plan(
+        options.pass_bytes,
+        geometry.height,
+        planned,
+        costs,
+        CAPTURE_SHARE,
+        MEMORY_SHARE,
+    ))
 }
 
 /// The streaming render of a page (brief S1-36, R2, R3, R5): the plate rows go to `sink` by
@@ -2459,30 +2730,64 @@ fn rows_masked_measured(
                 total_content,
             );
         }
-        if let Some((spent, content)) = &each {
-            let need = (
-                pass_sum(&total, spent),
-                content_sum(&total_content, content),
+        // A served pass (brief S1-181 P4, D4) repeats no phase A: the check before it is the sum
+        // so far.
+        let served = pass
+            .budget
+            .as_ref()
+            .is_some_and(|budget| budget.record.is_some());
+        let before = match (&each, served) {
+            (Some((spent, content)), false) => pass_work_over(
+                options,
+                &pass_sum(&total, spent),
+                &content_sum(&total_content, content),
+            ),
+            (_, true) => pass_work_over(options, &total, &total_content),
+            (None, false) => None,
+        };
+        if let Some((what, need, limit)) = before {
+            return (
+                Err(Error::Limit { what, need, limit }),
+                actual(&total, replayed),
+                total_content,
             );
-            if let Some((what, need, limit)) = pass_work_over(options, &need.0, &need.1) {
-                return (
-                    Err(Error::Limit { what, need, limit }),
-                    actual(&total, replayed),
-                    total_content,
-                );
-            }
         }
         pass.rows = plan.map(|(_, end, rows)| y0..y0.saturating_add(rows).min(end));
         let mut spent = Spent::default();
         let mut content = ifpdf_content::Spent::default();
         let result = run(doc, page, options, &mut spent, &mut content, &mut pass);
-        replayed = replayed.saturating_add(std::mem::take(&mut pass.cache.replayed));
-        total = pass_sum(&total, &spent);
-        total_content = content_sum(&total_content, &content);
-        each = Some(match each {
-            None => (spent, content),
-            Some((s, c)) => (pass_max(&s, &spent), max_content(c, content)),
-        });
+        let read = std::mem::take(&mut pass.cache.replayed);
+        // The first pass of a served plan stopped by its capture (brief S1-181 P4, D3): the
+        // attempt is charged, and the render starts again by the memory plan from its totals,
+        // which every later check sees. Its work stands for the restarted pass's in the check
+        // before it: the attempt is phase A cut short, at most a whole one. No row of it went
+        // to the sink.
+        if pass.budget.as_ref().is_some_and(Budget::over) {
+            replayed = replayed.saturating_add(read);
+            total = pass_sum(&total, &spent);
+            total_content = content_sum(&total_content, &content);
+            each = Some((spent, content));
+            plan = None;
+            y0 = 0;
+            pass = Pass {
+                streaming: true,
+                memory_plan: true,
+                ..Pass::default()
+            };
+            continue;
+        }
+        if served {
+            // Phase A's work is the first pass's, in the sums already; the pass adds its bands.
+            total = served_sum(&total, &spent);
+        } else {
+            replayed = replayed.saturating_add(read);
+            total = pass_sum(&total, &spent);
+            total_content = content_sum(&total_content, &content);
+            each = Some(match each {
+                None => (spent, content),
+                Some((s, c)) => (pass_max(&s, &spent), max_content(c, content)),
+            });
+        }
         if plan.is_none() {
             plan = pass.plan;
             y0 = plan.map_or(0, |(start, _, _)| start);
@@ -2554,6 +2859,18 @@ fn rows_masked_measured(
         pass.carry = pass.carry.plus(&pass.bands);
         let end = plan.map_or(y0, |(_, end, _)| end);
         if y0 >= end || held.is_empty() {
+            // A render started again (D3; diff review P4, finding 1): the check before its first
+            // pass took the attempt for that pass, so its last pass is checked on the sum, the
+            // attempt's work included: one set of work limits bounds the whole render.
+            if pass.memory_plan
+                && let Some((what, need, limit)) = pass_work_over(options, &total, &total_content)
+            {
+                return (
+                    Err(Error::Limit { what, need, limit }),
+                    actual(&total, replayed),
+                    total_content,
+                );
+            }
             rendered.spent.memory = memory;
             rendered.plates.height = end;
             if let Some(window) = window {
@@ -2809,6 +3126,19 @@ fn pass_sum(a: &Spent, b: &Spent) -> Spent {
         shade_bytes: a.shade_bytes.saturating_add(b.shade_bytes),
         shade_pieces: a.shade_pieces.saturating_add(b.shade_pieces),
         tiles: a.tiles.saturating_add(b.tiles),
+    }
+}
+
+/// The work after a served pass of a budget render (brief S1-181 P2, D2): its phase A is the first
+/// pass's, already in `a`; the pass adds what its bands carry — `pixels`, `touched` and the
+/// compositor's differences, which hold the bands of the past passes — and its memory peak.
+fn served_sum(a: &Spent, b: &Spent) -> Spent {
+    Spent {
+        pixels: b.pixels,
+        touched: b.touched,
+        compose_gs_differs: b.compose_gs_differs,
+        memory: a.memory.max(b.memory),
+        ..*a
     }
 }
 
@@ -3193,12 +3523,22 @@ fn run(
     let device_planes = device_planes(options);
     // The store of kept page parts (brief S1-178, D1): only for its own document; the page record
     // of this page and key (P2, D10), looked up before the census it replaces.
-    let kept = kept::of(doc, options);
-    let key = kept
+    // A budget render (brief S1-181 P2, D2) neither reads nor fills the store: its later passes
+    // are served from the pass-local record, and its first pass looks the store up only once the
+    // plan below shows the memory plan. A render started again has no budget: it uses the store
+    // as with 0.
+    let budget_first = budget_applies(options, pass);
+    let budget_record = pass
+        .budget
+        .as_ref()
+        .and_then(|budget| budget.record.clone());
+    let mut kept = kept::of(doc, options).filter(|_| pass.budget.is_none());
+    let mut key = kept
         .as_ref()
         .map(|_| kept::PageKey::of(page, options, pass.streaming));
-    let found = match (&kept, &key) {
-        (Some(kept), Some(key)) => kept.page(key),
+    let mut found = match (&kept, &key, &budget_record) {
+        (_, _, Some(record)) => Some(Arc::clone(record)),
+        (Some(kept), Some(key), None) if !budget_first => kept.page(key),
         _ => None,
     };
     let color = color_options(options);
@@ -3265,12 +3605,33 @@ fn run(
     // Passes (R2, R3): a streaming render — the rows of a pass by the memory plan.
     if pass.streaming && pass.rows.is_none() {
         let compose = composing.then(|| compose_channels(options, page, planes));
-        let rows = plan_rows(
-            options,
-            &plan_geometry(options, &layout.geometry),
-            count,
-            compose,
-        )?;
+        let geometry = plan_geometry(options, &layout.geometry);
+        let mut rows = plan_rows(options, &geometry, count, compose)?;
+        if budget_first {
+            let planned = plan_of(options, &geometry, count, compose)?;
+            match planned.kind {
+                // Today's plan: the store as without a budget.
+                PlanKind::Today => {
+                    found = match (&kept, &key) {
+                        (Some(kept), Some(key)) => kept.page(key),
+                        _ => None,
+                    };
+                }
+                // A served plan (brief S1-181 P4, D2, D4): the walk bound lets the served
+                // passes walk at most one operators limit.
+                PlanKind::Budget | PlanKind::Memory => {
+                    rows = planned.rows;
+                    let served = u64::from(planned.passes.saturating_sub(1)).max(1);
+                    pass.budget = Some(Budget {
+                        limit: planned.limit,
+                        walk: options.content.operators / served,
+                        ..Budget::default()
+                    });
+                    kept = None;
+                    key = None;
+                }
+            }
+        }
         pass.plan = Some((held_rows.start, held_rows.end, rows));
         pass.rows = Some(held_rows.start..held_rows.start.saturating_add(rows).min(held_rows.end));
     }
@@ -3281,6 +3642,7 @@ fn run(
     // The decompression cache (S1-75 P3, R2): filled only if the pass plan has more than one pass,
     // and not on the last.
     let filling = pass.streaming
+        && pass.budget.is_none()
         && pass
             .rows
             .as_ref()
@@ -3325,11 +3687,26 @@ fn run(
     // planes' memory with the record's phase A need is within the limit (brief S1-178 P2, D11).
     let one_pass = pass.rows.as_ref().is_none_or(|rows| *rows == held_rows);
     let shape = device::shape(&layout.geometry, options, planes, composing, pass);
+    // A later pass of a served plan is served from its pass-local record (brief S1-181 P4, D4):
+    // its planes, phase A's need and the record within the limit, else a refusal the caller
+    // retries with R / 2.
+    let budget_served = budget_record.is_some();
+    if let (true, Some(record)) = (budget_served, &found) {
+        let need = shape.memory.saturating_add(record.a.need_held());
+        if need > options.limits.memory {
+            return Err(Error::Limit {
+                what: "memory",
+                need,
+                limit: options.limits.memory,
+            });
+        }
+    }
     let served = found.filter(|record| {
-        one_pass
-            && shape.list
+        shape.list
             && record.cmds.is_some()
-            && shape.memory.saturating_add(record.a.need()) <= options.limits.memory
+            && (budget_served
+                || one_pass
+                    && shape.memory.saturating_add(record.a.need()) <= options.limits.memory)
     });
     if served.is_none() && fresh.is_none() {
         fresh = Some(fresh_head(
@@ -3369,10 +3746,21 @@ fn run(
     )?;
     device.images.cache = Some(&mut pass.cache);
     // The capture of the fill list for the store (brief S1-178 P2, D12): one pass, not served.
-    let capture = match (&kept, &served) {
-        (Some(kept), None) if one_pass => device.capture(kept.limit()),
+    // The first pass of a served plan captures into its pass-local record, stopping at either
+    // limit (brief S1-181 P4, D2, D4).
+    let budget_limit = pass
+        .budget
+        .as_ref()
+        .filter(|budget| budget.record.is_none())
+        .map(|budget| (budget.limit, budget.walk));
+    let capture = match (&kept, &served, budget_limit) {
+        (_, _, Some((limit, walk))) => device.capture_local(limit, walk),
+        (Some(kept), None, None) if one_pass => device.capture(kept.limit()),
         _ => None,
     };
+    if let (Some(budget), Some(capture), Some(_)) = (pass.budget.as_mut(), &capture, budget_limit) {
+        budget.capture = Some(Arc::clone(capture));
+    }
     // The fill list (brief S1-36, R2, device II): phase A — this thread, phase B — `threads − 1`
     // threads and this one after A; the bands — in row order. A served render replays its
     // record's commands through its own sinks instead of phase A (brief S1-178 P2, D9).
@@ -3393,7 +3781,8 @@ fn run(
                 }
                 let replayed = match (&served, fresh.as_mut()) {
                     (Some(record), _) => {
-                        let done = record.cmds.as_ref().is_none_or(|cmds| device.replay(cmds));
+                        let done = (record.cmds.as_ref())
+                            .is_none_or(|cmds| device.replay(cmds, budget_served));
                         device.seal_kept(record.a.pixels());
                         done
                     }
@@ -3411,6 +3800,15 @@ fn run(
             device.collect(&pipe)
         }
     };
+    // A pass-local capture past a limit stopped phase A (brief S1-181 P4, D3): the attempt ends
+    // here with its work, and the caller starts the render again by the memory plan.
+    if pass.budget.as_ref().is_some_and(Budget::over) {
+        *spent = device.spent();
+        if let (Some(fresh), Some((_, run_spent))) = (&fresh, &ran) {
+            *content = max_content(fresh.census_spent, *run_spent);
+        }
+        return Err(Error::Cancelled);
+    }
     let rows_held = pass.rows.clone().unwrap_or(0..layout.geometry.height);
     let window = (cut.as_ref(), held_cols.clone());
     let out = (&mut pass.bands, &mut pass.unpainted);
@@ -3659,8 +4057,12 @@ fn run(
         unpainted: device.unpainted(device_planes.unwrap_or_else(|| planes.count()) + 1),
     };
     let a = device.take_a(early);
-    let cmds = capture
-        .map(|capture| std::mem::take(&mut *capture.lock().unwrap_or_else(|e| e.into_inner())));
+    let cmds = capture.map(|capture| {
+        let mut cmds = std::mem::take(&mut *capture.lock().unwrap_or_else(|e| e.into_inner()));
+        // Its lists shrunk to their length (brief S1-181 P3, D5).
+        cmds.shrink();
+        cmds
+    });
     let record = PageRecord {
         head,
         tail,
@@ -3678,6 +4080,15 @@ fn run(
         out,
         spent,
     );
+    // The first pass of a served plan keeps its record for the later passes (brief S1-181 P4,
+    // D2); never in the store.
+    if let (Some(budget), Some(_)) = (pass.budget.as_mut(), budget_limit) {
+        budget.capture = None;
+        if result.is_ok() {
+            budget.record = Some(Arc::new(record));
+        }
+        return result;
+    }
     // The put (brief S1-178 P2, D12): an `Ok` render in one pass on the list path, not cancelled,
     // whose capture stayed within the store limit.
     if let (Ok(_), Some(kept), Some(key), Some(bytes)) = (
@@ -3928,3 +4339,228 @@ fn dedup(warnings: &mut Vec<Warning>) {
 
 /// The flags that the device met without a census (guard: the census did not give them).
 pub(crate) type Features = BTreeSet<Feature>;
+
+/// The plans of a streaming render's passes and an overflow at its first paint (brief S1-181 P4,
+/// T7, T3 (f)).
+#[cfg(test)]
+mod pass_plans {
+    use super::*;
+
+    /// T7: [`pass_plan`] on hand-computed inputs, as (plan, n, rows per pass, C).
+    #[test]
+    fn pass_plans() {
+        let plan = |kind, passes, rows, limit| PassPlan {
+            kind,
+            passes,
+            rows,
+            limit,
+        };
+        let costs = (100, 50);
+        let (one, half, quarter) = ((1, 1), (1, 2), (1, 4));
+        // The budget plan: ⌊30000 / 100⌋ = 300 < 1000; n = ⌈1000 / 300⌉ = 4, R_b = 250,
+        // C = α·(1000 − 250)·50.
+        let budget = pass_plan(30_000, 1000, (1000, true), costs, one, half);
+        assert_eq!(budget, plan(PlanKind::Budget, 4, 250, 37_500));
+        let budget = pass_plan(30_000, 1000, (1000, true), costs, quarter, half);
+        assert_eq!(budget, plan(PlanKind::Budget, 4, 250, 9_375));
+        // The served memory plan: R_m = 300 < 1000; α_m = ½: ⌊150⌋, n = ⌈1000 / 150⌉ = 7,
+        // R_s = ⌈1000 / 7⌉ = 143, C = (300 − 143)·50; α_m = ¼: ⌊225⌋, n = 5, R_s = 200.
+        let memory = pass_plan(u64::MAX, 1000, (300, true), costs, one, half);
+        assert_eq!(memory, plan(PlanKind::Memory, 7, 143, 7_850));
+        let memory = pass_plan(u64::MAX, 1000, (300, true), costs, one, quarter);
+        assert_eq!(memory, plan(PlanKind::Memory, 5, 200, 5_000));
+        // Today's plan: R_s = ⌈1000 / 1000⌉ = 1 < 2; R_m by the fallback below phase A; B = 0;
+        // one pass by the memory plan with B above a whole page.
+        let today = pass_plan(u64::MAX, 1000, (3, true), costs, one, half);
+        assert_eq!(today, plan(PlanKind::Today, 334, 3, 0));
+        let today = pass_plan(u64::MAX, 1000, (300, false), costs, one, half);
+        assert_eq!(today, plan(PlanKind::Today, 4, 300, 0));
+        let today = pass_plan(0, 1000, (300, true), costs, one, half);
+        assert_eq!(today, plan(PlanKind::Today, 4, 300, 0));
+        let today = pass_plan(0, 1000, (1000, true), costs, one, half);
+        assert_eq!(today, plan(PlanKind::Today, 1, 1000, 0));
+        let today = pass_plan(100_000, 1000, (1000, true), costs, one, half);
+        assert_eq!(today, plan(PlanKind::Today, 1, 1000, 0));
+    }
+
+    /// A one-page PDF of `media` with `content`, the image XObject `/Im` of `image` (its
+    /// dictionary and data) in the resources.
+    fn image_pdf(media: &str, content: &[u8], image: (&str, &[u8])) -> Vec<u8> {
+        let objects: Vec<Vec<u8>> = vec![
+            b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+            format!(
+                "<< /Type /Page /Parent 2 0 R /MediaBox [{media}] /Resources << /XObject << \
+                 /Im 5 0 R >> >> /Contents 4 0 R >>"
+            )
+            .into_bytes(),
+            [
+                format!("<< /Length {} >>\nstream\n", content.len()).as_bytes(),
+                content,
+                b"\nendstream",
+            ]
+            .concat(),
+            [
+                format!("<< {} /Length {} >>\nstream\n", image.0, image.1.len()).as_bytes(),
+                image.1,
+                b"\nendstream",
+            ]
+            .concat(),
+        ];
+        let mut pdf = b"%PDF-1.7\n".to_vec();
+        let mut offsets = Vec::new();
+        for (k, body) in objects.iter().enumerate() {
+            offsets.push(pdf.len());
+            pdf.extend_from_slice(format!("{} 0 obj\n", k + 1).as_bytes());
+            pdf.extend_from_slice(body);
+            pdf.extend_from_slice(b"\nendobj\n");
+        }
+        let xref = pdf.len();
+        pdf.extend_from_slice(
+            format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes(),
+        );
+        for offset in offsets {
+            pdf.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+        }
+        pdf.extend_from_slice(
+            format!(
+                "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+                objects.len() + 1
+            )
+            .as_bytes(),
+        );
+        pdf
+    }
+
+    /// The sink calls of a streaming render, the work and the interpreter's work.
+    fn rows_of(
+        doc: &Document,
+        page: &Page<'_>,
+        options: &Options,
+    ) -> (Vec<(u32, Plates)>, Spent, ifpdf_content::Spent) {
+        let mut calls = Vec::new();
+        let mut sink = |y0: u32, rows: Plates| {
+            calls.push((y0, rows));
+            Ok(())
+        };
+        let (result, spent, content) = render_rows_measured(doc, page, options, &mut sink);
+        result.expect("rows");
+        (calls, spent, content)
+    }
+
+    /// T3 (f): the first painted object, a full-page image of random samples, passes the budget
+    /// plan's capture limit before pass 1's first window hand-over: the attempt stops with no
+    /// window handed to the bands, and the render starts again by the memory plan. The rows and
+    /// the sink calls are B = 0's, the attempt's operators are charged.
+    #[test]
+    fn budget_overflow_at_first_paint() {
+        let (w, h) = (100usize, 150usize);
+        let mut state = 0x2545_f491_u32;
+        let samples: Vec<u8> = (0..w * h * 3)
+            .map(|_| {
+                state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+                (state >> 16) as u8
+            })
+            .collect();
+        let dict = format!(
+            "/Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceRGB \
+             /BitsPerComponent 8"
+        );
+        let content = b"q 200 0 0 300 0 0 cm /Im Do Q 0 0 1 0 k 10 10 50 50 re f \
+                        1 0 0 0 k 100 100 50 50 re f 0 1 0 0 k 20 200 100 50 re f";
+        let bytes = image_pdf("0 0 200 300", content, (&dict, &samples));
+        let doc = Document::open(
+            ifpdf_model::Bytes::from(bytes),
+            &ifpdf_model::Limits::default(),
+        )
+        .expect("open");
+        let page = doc.page(1).expect("page 1").expect("page");
+        let mut options = Options::new(72);
+        options.threads = 2;
+        let mut budget = options.clone();
+        // A row is the 4 plates twice (1600 bytes): 62 rows, n = 5 passes of 60 rows, C =
+        // α·240·800 bytes, below the image's run.
+        budget.pass_bytes = 100_000;
+        // The attempt: pass 1 alone.
+        let mut pass = Pass {
+            streaming: true,
+            ..Pass::default()
+        };
+        let (mut spent, mut content) = (Spent::default(), ifpdf_content::Spent::default());
+        let attempt = run(&doc, &page, &budget, &mut spent, &mut content, &mut pass);
+        assert!(matches!(attempt, Err(Error::Cancelled)), "{attempt:?}");
+        let capture = (pass.budget.as_ref())
+            .and_then(|budget| budget.capture.clone())
+            .expect("the attempt's capture");
+        let capture = capture.lock().unwrap_or_else(|e| e.into_inner());
+        assert!(capture.over(), "the capture passed its limit");
+        assert_eq!(
+            capture.handed(),
+            0,
+            "a window was handed over before the overflow"
+        );
+        assert!(content.operators > 0, "the attempt's work is counted");
+        drop(capture);
+        // The render: restarted, B = 0's rows and calls, the attempt charged.
+        let (with, _, with_content) = rows_of(&doc, &page, &budget);
+        let (without, _, without_content) = rows_of(&doc, &page, &options);
+        assert_eq!(with.len(), without.len(), "sink calls");
+        assert!(with == without, "rows ≠ B = 0's");
+        assert!(
+            with_content.operators > without_content.operators,
+            "{} ≤ {}",
+            with_content.operators,
+            without_content.operators
+        );
+    }
+
+    /// D3 (diff review P4, finding 1): a render started again into a one-pass plan stays within
+    /// one set of work limits. The image is drawn twice, the page fits one pass; `image_work` at
+    /// B = 0's count draws the page at B = 0, and refuses it at B > 0, where the attempt's image
+    /// work is charged on top.
+    #[test]
+    fn budget_restart_keeps_the_work_limit() {
+        let (w, h) = (100usize, 150usize);
+        let mut state = 0x2545_f491_u32;
+        let samples: Vec<u8> = (0..w * h * 3)
+            .map(|_| {
+                state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+                (state >> 16) as u8
+            })
+            .collect();
+        let dict = format!(
+            "/Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceRGB \
+             /BitsPerComponent 8"
+        );
+        let content = b"q 200 0 0 300 0 0 cm /Im Do Q q 100 0 0 150 0 0 cm /Im Do Q";
+        let bytes = image_pdf("0 0 200 300", content, (&dict, &samples));
+        let doc = Document::open(
+            ifpdf_model::Bytes::from(bytes),
+            &ifpdf_model::Limits::default(),
+        )
+        .expect("open");
+        let page = doc.page(1).expect("page 1").expect("page");
+        let mut options = Options::new(72);
+        options.threads = 2;
+        let (_, one, _) = rows_of(&doc, &page, &options);
+        assert!(one.image_work > 0, "the image is counted");
+        options.limits.image_work = one.image_work;
+        rows_of(&doc, &page, &options);
+        let mut budget = options.clone();
+        budget.pass_bytes = 100_000;
+        let mut sink = |_: u32, _: Plates| Ok(());
+        let (result, spent, _) = render_rows_measured(&doc, &page, &budget, &mut sink);
+        assert!(
+            matches!(
+                result,
+                Err(Error::Limit {
+                    what: "image_work",
+                    ..
+                })
+            ),
+            "{result:?}, image work {} at the limit {}",
+            spent.image_work,
+            one.image_work
+        );
+    }
+}

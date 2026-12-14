@@ -75,30 +75,36 @@ fn os_r1() -> Case {
 /// Type 1 F-r1, F-r2: `Domain [0 1 0 1]`, `Matrix [200 0 0 200 0 0]`, `/SM 0.2`; a table function
 /// `Size [21 2]` (both rows are identical) or PostScript.
 fn type1(function: Vec<u8>) -> Vec<u8> {
-    type1_page(function, true)
+    type1_sm(function, true, "0.2")
 }
 
-/// A type 1 page; without `sh` it is a page without shading (M in gs, R12).
-fn type1_page(function: Vec<u8>, sh: bool) -> Vec<u8> {
+/// A type 1 page at the smoothness `sm`; without `sh` it is a page without shading (M in gs, R12).
+fn type1_sm(function: Vec<u8>, sh: bool, sm: &str) -> Vec<u8> {
     let shading = "<< /ShadingType 1 /ColorSpace /DeviceCMYK /Domain [0 1 0 1] \
                    /Matrix [200 0 0 200 0 0] /Function 6 0 R >>";
     let mut pdf = Pdf::new("0 0 200 200", if sh { "/G0 gs /Sh0 sh" } else { "/G0 gs" });
-    pdf.resources = "/Shading << /Sh0 5 0 R >> /ExtGState << /G0 << /SM 0.2 >> >>".into();
+    pdf.resources = format!("/Shading << /Sh0 5 0 R >> /ExtGState << /G0 << /SM {sm} >> >>");
     pdf.objects.push(shading.as_bytes().to_vec());
     pdf.objects.push(function);
     pdf.bytes()
 }
 
 /// Kind F1 (S1-28, R3): type 1 as the 'smooth colour' class (R12 of S1-19), the twin is a constant
-/// type 4 function.
+/// type 4 function. The page sets `/SM 0.2`: by the standard (brief S1-197, D4, D8) the reference
+/// is gs on the same page at `/SM 0`, where gs is nearest to the value of the function at each
+/// pixel (ISO 32000-2 8.7.4.5.2, 10.7.3; measure `s197_sm`). The twin and the blank are at `/SM 0`
+/// too, and the own side is compared on the equivalent (`tests/shading.rs`, `compared_page`): the
+/// strip count of `/SM` moves single edge pixels in gs and in the engine alike (S1-197, measure
+/// `s197_f1`, coordinator ruling of 2026-12-14).
 fn smooth1(name: &str, function: Vec<u8>, dpis: &[u32]) -> Case {
     Case {
         name: format!("р11-{name}"),
         pdf: type1(function.clone()),
         dpis: dpis.to_vec(),
-        expect: Expect::Smooth {
-            twin: type1(ps2(CONST2)),
-            blank: type1_page(function, false),
+        expect: Expect::SmoothStandard {
+            equivalent: type1_sm(function.clone(), true, "0"),
+            twin: type1_sm(ps2(CONST2), true, "0"),
+            blank: type1_sm(function, false, "0"),
         },
         warning: None,
         built: None,
@@ -158,13 +164,13 @@ fn f_rows() -> Vec<Case> {
     ] {
         out.push(smooth1(name, cm(&row), &[72, 300]));
     }
-    // Probe: PostScript with a dip at x ∈ (0.2; 0.3) is always non-monotonic along x (§6.8).
+    // A dip at x ∈ (0.2; 0.3): a probe of the §6.8 monotonicity once; by the standard since S1-197.
     let ps = stream(
         "/FunctionType 4 /Domain [0 1 0 1] /Range [0 1 0 1 0 1 0 1]",
         b"{ pop dup 0.2 gt 1 index 0.3 lt and { pop 0.1 } { 1 exch sub 0.94118 mul } ifelse \
           0 0 0 }",
     );
-    out.push(exact("ф-ps-яма", type1(ps), &[72]));
+    out.push(smooth1("ф-ps-яма", ps, &[72]));
     out
 }
 

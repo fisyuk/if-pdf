@@ -1271,11 +1271,43 @@ impl<'i, 'd> Run<'i, 'd> {
         ));
         let read = page.group()?;
         let mut inks = None;
+        let mut ignored = None;
         // `Force::opaque`: the page group is not announced.
         let group = match self.memo.absorb(read) {
             Some(value) if !self.force.opaque => {
                 self.memo.hold(&value)?;
-                let mut group = self.group(&value)?;
+                // S1-194 D2, D3 (measures `s1194` `rs_pgrp`, `s1194_more` `rs_pgrpt`,
+                // `nb_pgrpt_rgb`): the page resources are looked up, a name not found keeps its
+                // reading (absent, no note).
+                let nested = self.group_cs_nested(&value, crate::ops::NameLookup::Page)?;
+                // S1-198 D5: the page run only (the run of one annotation keeps its reading).
+                let unresolved = match (self.pick, &nested) {
+                    (None, Some(crate::ops::Nested::Unknown(name))) => Some(name.clone()),
+                    (None, Some(crate::ops::Nested::Resource(name, found, _)))
+                        if crate::space::unknown_family_array(&mut self.memo, found)? =>
+                    {
+                        Some(name.clone())
+                    }
+                    _ => None,
+                };
+                let (mut group, name) = self.group(&value, nested)?;
+                // S1-198 D5: a held value that does not parse is not read as that resource.
+                let parsed = group.as_ref().is_some_and(|group| group.space.is_some());
+                if let Some(crate::ops::GroupName::Note(note)) = &name
+                    && (parsed || !matches!(note, crate::ops::NestedNote::Resource(_)))
+                {
+                    self.nested_note("page group", note, 0);
+                }
+                // S1-198 D5 (measures `s1198` `pg_*`, `s1198_dev`; S1-194 `nb_pgrpt_foo`): on a
+                // page whose resources hold a transparency sign gs ignores the whole page group
+                // whose `/CS` gives no space, `/K` and `/I` included, and stops on it under
+                // `-dPDFSTOPONERROR`.
+                if let Some(name) = unresolved
+                    && self.page_sign()?
+                {
+                    ignored = Some(name);
+                    group = None;
+                }
                 if let Some(group) = &mut group {
                     inks = self.group_select(group, true, 0)?;
                 }
@@ -1304,18 +1336,61 @@ impl<'i, 'd> Run<'i, 'd> {
             key: None,
         };
         self.enter(frame)?;
+        if let Some(name) = ignored {
+            self.stop_repair(
+                format!(
+                    "page group: /CS /{} gives no colour space on a page with transparency: the \
+                     page group is ignored, as gs does",
+                    quoted(name.as_bytes())
+                ),
+                0,
+            );
+        }
         if let Some(inks) = inks {
             self.register(&inks, 0)?;
         }
         Ok(())
     }
 
+    /// Whether the page resources hold a transparency sign ([`crate::compositor::signs`]) as the
+    /// render asks it: with the interpreter's annotations, `/BM` as an array no sign (brief S1-198,
+    /// D5). A walk over a limit is the run's `pdf.limit` error.
+    fn page_sign(&mut self) -> Result<bool, Error> {
+        let options = &self.it.options;
+        let page = self.page;
+        crate::compositor::signs(
+            self.memo.doc,
+            page,
+            options.annotations,
+            false,
+            &options.limits,
+        )
+        .map(|walked| walked.found)
+        .map_err(|exceeded| {
+            limit(
+                format!(
+                    "{} limit exceeded: the transparency sign walk of the page needs {}, the limit \
+                     is {}",
+                    exceeded.what, exceeded.need, exceeded.limit
+                ),
+                page.id(),
+            )
+        })
+    }
+
     /// The `/Group` dictionary (R3 item 1 of brief S1-20): a group for any dictionary, the `/S
     /// /Transparency` feature and the spaces from `/CS` and `/ColorSpace` separately. The census
-    /// features are set by the caller ([`Run::group_features`]).
-    pub(crate) fn group(&mut self, value: &Value) -> Result<Option<Group>, Error> {
+    /// features are set by the caller ([`Run::group_features`]). `nested` is the reading of a
+    /// `/CS` name under the gs reading at the caller's site (brief S1-194, D2, D3), with what it
+    /// gives beside the group.
+    pub(crate) fn group(
+        &mut self,
+        value: &Value,
+        nested: Option<crate::ops::Nested>,
+    ) -> Result<crate::ops::GroupRead, Error> {
+        use crate::ops::{GroupName, Nested, NestedNote};
         if value.dict().is_none() {
-            return Ok(None);
+            return Ok((None, None));
         }
         let get = |memo: &mut Memo<'d>, key: &[u8]| -> Result<Option<Value>, Error> {
             match value.key(key) {
@@ -1337,22 +1412,41 @@ impl<'i, 'd> Run<'i, 'd> {
         };
         let isolated = flag(get(&mut self.memo, b"I")?);
         let knockout = flag(get(&mut self.memo, b"K")?);
-        let space = match get(&mut self.memo, b"CS")? {
-            Some(found) => crate::space::as_before(self.space_of(found)?).ok(),
-            None => None,
+        let note = nested
+            .as_ref()
+            .and_then(|nested| NestedNote::of("/CS", nested))
+            .map(GroupName::Note);
+        let (space, name) = match (get(&mut self.memo, b"CS")?, nested) {
+            (Some(_), Some(Nested::Device(_, device))) => (Some(Arc::new(device)), note),
+            (Some(_), Some(Nested::Resource(_, found, _))) => (
+                crate::space::as_before(self.space_of(found, false)?.0).ok(),
+                note,
+            ),
+            (Some(found), Some(Nested::Unknown(name))) => (
+                crate::space::as_before(self.space_of(found, false)?.0).ok(),
+                Some(GroupName::Unfound(name)),
+            ),
+            (Some(found), None) => (
+                crate::space::as_before(self.space_of(found, false)?.0).ok(),
+                None,
+            ),
+            (None, _) => (None, None),
         };
         let color_space = match get(&mut self.memo, b"ColorSpace")? {
-            Some(found) => crate::space::as_before(self.space_of(found)?).ok(),
+            Some(found) => crate::space::as_before(self.space_of(found, false)?.0).ok(),
             None => None,
         };
-        Ok(Some(Group {
-            value: value.clone(),
-            transparency,
-            isolated,
-            knockout,
-            space,
-            color_space,
-        }))
+        Ok((
+            Some(Group {
+                value: value.clone(),
+                transparency,
+                isolated,
+                knockout,
+                space,
+                color_space,
+            }),
+            name,
+        ))
     }
 
     /// The features of the transparency group of a page or form: `/I`, `/K`, and for an isolated

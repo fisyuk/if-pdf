@@ -616,7 +616,7 @@
       "type": "array"
     },
     "layers": {
-      "description": "The layers (`/OCProperties /OCGs`) in order; no `/OCProperties` means empty.",
+      "description": "The layers (`/OCProperties /OCGs`) in order; no `/OCProperties` means empty. A\n`/OCProperties` the core refuses is read as absent: empty, and the lists count all optional\ncontent visible; a note carries the refusal code.",
       "items": {
         "additionalProperties": false,
         "description": "A layer (OCG).",
@@ -685,7 +685,7 @@
       "type": "object"
     },
     "output_intents": {
-      "description": "The elements of the catalog `/OutputIntents`, in order.",
+      "description": "The elements of the catalog `/OutputIntents`, in order. An `/OutputIntents` the core refuses\nis read as absent: empty, with a note carrying the refusal code.",
       "items": {
         "additionalProperties": false,
         "description": "Output intent.",

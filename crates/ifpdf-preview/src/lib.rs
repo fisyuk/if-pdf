@@ -9,7 +9,8 @@
 //! - The 1-bit image of the gray path (brief S1-78 P5b): screen or error diffusion of a gray
 //!   [`Image`] ([`Image::halftone`]) and its PBM, PNG and TIFF files ([`OneBitImage`]).
 //! - A viewer's inks (brief S1-190): the preview's averaged plates before the composite
-//!   ([`preview_plates_max_k`]) and one sRGB link for many composites ([`SrgbLink`]).
+//!   ([`preview_plates_max_k`]) and one sRGB link for many composites, and one Lab colour to and
+//!   from it ([`SrgbLink`]).
 //!
 //! # Examples
 //!

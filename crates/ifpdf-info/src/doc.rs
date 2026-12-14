@@ -3,7 +3,9 @@ use std::collections::BTreeMap;
 
 use ifpdf_host::Cancel;
 use ifpdf_model::filter::Work;
-use ifpdf_model::{Document, Error, ErrorKind, ObjId, Object, OutputIntent, Value, Version};
+use ifpdf_model::{
+    Document, Error, ErrorKind, Layers, ObjId, Object, OutputIntent, Value, Version,
+};
 use sha2::{Digest, Sha256};
 
 use crate::data::{FileData, IntentData, LayerData, MetadataData, ProfileData, State, ValueKind};
@@ -340,8 +342,9 @@ pub fn profile(reader: &mut Reader<'_>, value: &Value, place: &str) -> (Option<P
     (Some(data), count)
 }
 
-pub fn layers(reader: &mut Reader<'_>, doc: &Document) -> Result<Vec<LayerData>, Error> {
-    let layers = doc.layers()?;
+/// The layers of `layers` (`Data::layers`): the reading of the call, the same as its census
+/// interpreter's, so `/OCProperties` is read once. An absent or a refused key gives none.
+pub fn layers(reader: &mut Reader<'_>, layers: &Layers<'_>) -> Vec<LayerData> {
     let state = |on: bool| if on { State::On } else { State::Off };
     let mut out = Vec::with_capacity(layers.groups().len());
     for &ocg in layers.groups() {
@@ -374,7 +377,7 @@ pub fn layers(reader: &mut Reader<'_>, doc: &Document) -> Result<Vec<LayerData>,
             print: state(layers.is_on(ocg)),
         });
     }
-    Ok(out)
+    out
 }
 
 #[cfg(test)]

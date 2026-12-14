@@ -10,6 +10,10 @@ const BITS: [u8; 8] = [1, 2, 4, 8, 12, 16, 24, 32];
 /// than `MAX_DIMENSION`).
 const SMALL: usize = MAX_DIMENSION;
 
+/// Inputs up to which `/Order 1` reads the nodes of its cell once for all outputs
+/// ([`Sampled::cell`]): 2^4 corners on the stack.
+const CELL: usize = 4;
+
 #[derive(Debug)]
 pub(super) struct Sampled {
     size: Vec<u32>,
@@ -241,7 +245,9 @@ impl Sampled {
                 .copied()
                 .map_or(0, u64::from)
         };
-        let value = if bits % 8 == 0 {
+        let value = if bits == 8 {
+            byte(position / 8)
+        } else if bits % 8 == 0 {
             (0..bits / 8).fold(0u64, |acc, k| (acc << 8) | byte(position / 8 + k))
         } else {
             (0..bits).fold(0u64, |acc, bit| {
@@ -314,9 +320,20 @@ impl Sampled {
         let m = self.size.len();
         // Working arrays on the stack up to `SMALL` inputs, otherwise on the heap: without
         // allocations for the computation of an ordinary function (brief R2).
-        let mut small = ([0f32; SMALL], [0u64; SMALL], [0f32; SMALL]);
+        // Up to [`CELL`] inputs the arrays are of that length: the `SMALL` ones are not zeroed per
+        // call (brief S1-197, lever (e)).
+        let mut cell: ([f32; CELL], [u64; CELL], [f32; CELL]);
+        let mut small: ([f32; SMALL], [u64; SMALL], [f32; SMALL]);
         let mut large: (Vec<f32>, Vec<u64>, Vec<f32>);
-        let (position, index, phase): (&mut [f32], &mut [u64], &mut [f32]) = if m <= SMALL {
+        let (position, index, phase): (&mut [f32], &mut [u64], &mut [f32]) = if m <= CELL {
+            cell = ([0f32; CELL], [0u64; CELL], [0f32; CELL]);
+            (
+                cell.0.get_mut(..m).unwrap_or_default(),
+                cell.1.get_mut(..m).unwrap_or_default(),
+                cell.2.get_mut(..m).unwrap_or_default(),
+            )
+        } else if m <= SMALL {
+            small = ([0f32; SMALL], [0u64; SMALL], [0f32; SMALL]);
             (
                 small.0.get_mut(..m).unwrap_or_default(),
                 small.1.get_mut(..m).unwrap_or_default(),
@@ -367,15 +384,113 @@ impl Sampled {
                 *i = e.floor() as u64;
                 *phi = e - *i as f32;
             }
-            for j in 0..self.outputs {
-                let s = self.linear(index, phase, 0, 0, j);
-                let value = self.decoded(s, j);
-                if let Some(out) = output.get_mut(j) {
-                    *out = value as f32;
+            if m == 2 {
+                self.pair(index, phase, output);
+            } else if m <= CELL {
+                self.cell(index, phase, output);
+            } else {
+                for j in 0..self.outputs {
+                    let s = self.linear(index, phase, 0, 0, j);
+                    let value = self.decoded(s, j);
+                    if let Some(out) = output.get_mut(j) {
+                        *out = value as f32;
+                    }
                 }
             }
         }
         Ok(())
+    }
+
+    /// [`Sampled::linear`] of every output for two inputs (brief S1-197, lever (e4)): its recursion
+    /// written out, the same nodes, samples and roundings.
+    fn pair(&self, index: &[u64], phase: &[f32], output: &mut [f32]) {
+        let i0 = index.first().copied().unwrap_or(0);
+        let i1 = index.get(1).copied().unwrap_or(0);
+        let p0 = phase.first().copied().unwrap_or(0.0);
+        let p1 = phase.get(1).copied().unwrap_or(0.0);
+        // The stride of the first input is 1.
+        let stride = self.stride(1);
+        let along = |base: u64, j: usize| -> f32 {
+            let t0 = self.sample(base + i1 * stride, j);
+            if p1 == 0.0 {
+                return t0;
+            }
+            let t1 = self.sample(base + (i1 + 1) * stride, j);
+            (t1 - t0).mul_add(p1, t0)
+        };
+        for j in 0..self.outputs {
+            let s0 = along(i0, j);
+            let s = if p0 == 0.0 {
+                s0
+            } else {
+                let s1 = along(i0 + 1, j);
+                (s1 - s0).mul_add(p0, s0)
+            };
+            let value = self.decoded(s, j);
+            if let Some(out) = output.get_mut(j) {
+                *out = value as f32;
+            }
+        }
+    }
+
+    /// [`Sampled::linear`] of every output for at most [`CELL`] inputs (brief S1-197, lever (e)):
+    /// the nodes of the cell once, then per output the steps of the recursion in its order: the
+    /// last input first, a dimension with φ = 0 keeps s₀ and reads no s₁, s₀ + (s₁ − s₀)·φ in one
+    /// rounding. The same nodes, samples and roundings, so the same values.
+    fn cell(&self, index: &[u64], phase: &[f32], output: &mut [f32]) {
+        let m = index.len().min(CELL);
+        let mut strides = [0u64; CELL];
+        for (d, slot) in strides.iter_mut().enumerate().take(m) {
+            *slot = self.stride(d);
+        }
+        // The corners `b` whose bits are inputs with φ ≠ 0: the leaves the recursion reads.
+        let live = phase
+            .iter()
+            .take(m)
+            .enumerate()
+            .fold(
+                0usize,
+                |acc, (d, &phi)| if phi == 0.0 { acc } else { acc | (1 << d) },
+            );
+        let corners = 1usize << m;
+        let mut nodes = [0u64; 1 << CELL];
+        for (b, node) in nodes.iter_mut().enumerate().take(corners) {
+            if b & !live != 0 {
+                continue;
+            }
+            *node = (0..m).fold(0u64, |base, d| {
+                let i = index.get(d).copied().unwrap_or(0) + ((b >> d) & 1) as u64;
+                base + i * strides.get(d).copied().unwrap_or(0)
+            });
+        }
+        let mut values = [0f32; 1 << CELL];
+        for j in 0..self.outputs {
+            for (b, (value, &node)) in values.iter_mut().zip(&nodes).enumerate().take(corners) {
+                if b & !live == 0 {
+                    *value = self.sample(node, j);
+                }
+            }
+            for d in (0..m).rev() {
+                let phi = phase.get(d).copied().unwrap_or(0.0);
+                if phi == 0.0 {
+                    continue;
+                }
+                for b in 0..(1usize << d) {
+                    if b & !live != 0 {
+                        continue;
+                    }
+                    let s0 = values.get(b).copied().unwrap_or(0.0);
+                    let s1 = values.get(b | (1 << d)).copied().unwrap_or(0.0);
+                    if let Some(slot) = values.get_mut(b) {
+                        *slot = (s1 - s0).mul_add(phi, s0);
+                    }
+                }
+            }
+            let value = self.decoded(values.first().copied().unwrap_or(0.0), j);
+            if let Some(out) = output.get_mut(j) {
+                *out = value as f32;
+            }
+        }
     }
 
     /// The node step along dimension d: the product of the `/Size` of the lower dimensions.

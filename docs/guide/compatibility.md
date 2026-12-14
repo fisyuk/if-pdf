@@ -115,6 +115,50 @@ same synthetic files, recorded in the repository:
   anti-aliasing departure of the RGB and gray devices under
   [Differs by decision](#differs-by-decision) (measures `s177_alpha`, `s177_canvas_dev`
   `alpha6`).
+- A name of the `/ColorSpace` resources given as the `/ColorSpace` of a shading (at `sh` or
+  in a shading pattern) or of an image XObject, or as the group `/CS` of the page or of a
+  form, where the document is read as Ghostscript reads it (rendering, previews, `info`,
+  the devices): outside a content stream a colour space is given directly, not by a
+  resource name (ISO 32000-2, 8.6.3), and Ghostscript reads such a name as the resource,
+  so the engine reads it so with `pdf.gs_reading` and never stops, also under
+  `-dPDFSTOPONERROR` (measures `s1194` `rs_sh`, `rs_pat`, `rs_shform`, `rs_im`, `rs_pgrp`,
+  `s1194_more` `rs_pgrpt`, `rs_fgrpp`). A shading or image looks the name up as `cs`
+  does, in the stream that paints it and then its callers; the page group in the page
+  resources; a form group in the stream that runs its `Do`, not in the form's own
+  resources. A form group name outside the families that the calling stream does not
+  hold leaves the form undrawn (`pdf.gs_repair`, a stop under `-dPDFSTOPONERROR`; measures
+  `s1194` `rs_fgrp`, `s1194_more` `nb_fgrp_foo`). A luminosity soft mask group whose
+  `/CS` is a name outside the families drops the soft mask, as `/SMask /None` would, with
+  no lookup (`pdf.gs_reading`; `rs_mgrp`, `nb_mgrp_foo`). A page group name not found
+  stays absent; an annotation appearance group, an alpha soft mask group and the
+  `/ColorSpace` key of a group keep their reading.
+- A name of the `/ColorSpace` resources inside a colour-space array (an `/Indexed` base, a
+  Separation or DeviceN alternate, a Pattern base, an NChannel `/Colorants` entry or
+  `/Process /ColorSpace`, at any depth), and a resource value that names another resource,
+  at `cs`, `CS`, an inline image, an image XObject and a shading, where the document is
+  read as Ghostscript reads it: a colour space defined in terms of another is given
+  directly (ISO 32000-2, 8.6.3), and Ghostscript reads the resource silently, so the
+  engine reads it so with `pdf.gs_reading` (silent at a shading) and never stops, also
+  under `-dPDFSTOPONERROR` (measures `s1198` `ix_*`, `sep_*`, `dn_cs`, `pat_cs`,
+  `nch_col`, `nch_proc`, `top_chain`, `s1198_dev`; `s1194_more` `rs_imix`). The name is
+  looked up as `cs` looks it up, and each resolved name is one level of nesting.
+  `/G`, `/RGB` and `/CMYK` there, valid only in inline images (8.9.7), read as their
+  device family before any lookup, with a drawn `pdf.gs_repair` (`ab_*`). A `/Colorants`
+  entry or a `/Process /ColorSpace` that is a name no resource holds refuses the space,
+  as an `/Indexed` base no resource holds does: `cs` is skipped, a stop under
+  `-dPDFSTOPONERROR`, `pdfwrite` and `nullpage` included (`nch_colfoo`, `nch_procfoo`). A
+  group `/CS`, a Default space, an ICCBased `/Alternate` and the inks' capacity scan look
+  no member up.
+- On a page whose resources hold a transparency sign, a page group whose `/CS` is a name
+  the page resources do not hold, hold as null or hold as an array whose first item is no
+  colour space family, where the document is read as Ghostscript reads it: Ghostscript
+  ignores the whole page group, its `/K` and `/I` included, and stops on it under
+  `-dPDFSTOPONERROR`; so does the engine, with a drawn `pdf.gs_repair` ("page group: /CS
+  /<name> gives no colour space on a page with transparency: the page group is ignored,
+  as gs does") that stops under the switch on every device that checks, `pdfwrite` and
+  `nullpage` included (measures `s1198` `pg_unused`, `pg_null`, `pg_bad`, `pg_knock`,
+  `s1198_dev`; `s1194_more` `nb_pgrpt_foo`). Without a sign Ghostscript does not read the
+  page group, and the engine keeps it, silently (`nb_pgrp_foo`).
 
 A case in these tests where the engine follows the standard instead is marked as such.
 
@@ -148,6 +192,13 @@ what Ghostscript does.
   warning. Ghostscript applies the function to fills and images on every device
   measured (`pnggray`, `png16m`, `tiff32nc`, `tiffsep`, `pngmono`, `tiffsep1`). The
   ExtGState of a shading pattern still refuses a transfer function.
+- A function-based (type 1) shading: each pixel takes the value of the function at its
+  centre (ISO 32000-2, 8.7.4.5.2), whatever the smoothness `/SM`. Ghostscript divides the
+  domain and interpolates; at `/SM 0.2` its colour differs from its own `/SM 0` render by
+  up to 81 of 255 levels (measured on `s197_sm`, a 21 × 2 table with a bump, 72 dpi).
+  A type 1 shading may also differ from Ghostscript in the colour at the end of one of
+  its division lists (measured on `s197_f1`: one pixel, 20 of 255 levels against
+  Ghostscript at `/SM 0`).
 - DeviceGray on CMYK plates: Ghostscript passes the gray level through a tone curve
   before it becomes K; the engine writes K = 1 − gray and leaves C, M and Y empty,
   whatever the rendering intent (ISO 32000-2, 10.4.2.3).
@@ -336,10 +387,24 @@ what Ghostscript does.
   (`pdf.by_standard`), and, under `-dPDFSTOPONERROR`, a null own `/Resources` (on the page a
   stop, as Ghostscript stops there whatever the operator, measure `s1189_ab`, `ab_resnull`;
   in other streams the rows of a name the resources do not hold, not measured). `/I` is not
-  read so: it stays a name the resources do not hold, as in Ghostscript (`ab_i`).
+  read so: it stays a name the resources do not hold, as in Ghostscript (`ab_i`). As the
+  `/ColorSpace` of a shading (at `sh` or in a shading pattern) or of an image XObject, and
+  as the `/CS` of the page group, a form group or a luminosity soft mask group, `/RGB`,
+  `/G` and `/CMYK` are read as DeviceRGB, DeviceGray and DeviceCMYK even where a resource
+  holds the name, where the document is read as Ghostscript reads it: there the standard
+  and Ghostscript agree, since the abbreviations never name resources (8.9.7, NOTE 3); the
+  engine gives a drawn `pdf.gs_repair` and never stops (measures `s1194`, `s1194_more`,
+  `s1194_gc`, `nb_*`).
 - A page group whose `/CS` differs from the output colour space: the engine composes the
   page in that space, with or without transparency (ISO 32000-2, 11.4.7); Ghostscript
   uses the page group's `/CS` only on a page with transparency.
+- A reference to a number with no cross-reference entry at or above `/Size`, where a body
+  of that number lies outside the cross-reference sections: the engine reads null (ISO
+  32000-2, 7.3.10; Table 15) and counts such bodies in one `pdf.by_standard` warning at
+  open; Ghostscript rebuilds the table at the reference and reads the body (measure
+  `s1194_fr`, `fr_above`). A free entry, or a number below `/Size` with no entry, reads
+  null in both, whatever body of that number lies outside the sections (`fr_free`,
+  `fr_free0`, `fr_hole`, `fr_xo`).
 - Device colour in a transparency group with an ICCBased `/CS`: DeviceGray, DeviceRGB
   or DeviceCMYK with as many components as the group's space is read in that space
   (ISO 32000-2, 11.7.2); Ghostscript converts it from its default profile into the
@@ -860,6 +925,9 @@ what Ghostscript does.
   same way. Null and undefined items of the `/Annots`, `/AS`, `/OutputIntents`,
   `/Contents` and `/Kids` arrays are read as Ghostscript reads them where it loses
   nothing else; a null item followed by content streams or page tree items: the next item.
+  The malformed `/OCProperties` and `/OutputIntents` parts that Ghostscript draws are read
+  as it reads them, as listed in `codes.md`; an optional content membership dictionary
+  under an `/OCProperties` read as absent is drawn by the standard, as under an absent one.
 - A null or undefined item of `/Contents` or `/Kids` followed by other items: Ghostscript
   draws none of the later streams and finds no page at or after the item in its array
   (exit code 0); the engine skips only the item and reads the rest, with `pdf.beyond_gs`,
@@ -906,6 +974,12 @@ what Ghostscript does.
   `s177_pageoffset`), stays refused. `postscript.setpagedevice` refuses the offset on the
   1-bit devices, `inkcov`, `ink_cov`, `nullpage`, `pdfwrite` and `txtwrite`, with
   `-dDownScaleFactor` above 1 and with `-dPDFFitPage` or `-dFitPage`.
+- A `/ColorSpace` resource whose space names itself inside its array, directly or through
+  other resources (`/CS0 [/Indexed /CS0 0 <ff>]`), where the document is read as
+  Ghostscript reads it: Ghostscript ends the whole run ("Unrecoverable error"), exit code 1
+  also without `-dPDFSTOPONERROR`; the engine refuses only that space, nested too deeply
+  through resource names, so `cs` is skipped, a stop under the switch (measure `s1198`
+  `ix_loop`): a bad value fails only the object that holds it ([Principles](#principles)).
 
 ## CPU requirements
 
