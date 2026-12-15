@@ -1,4 +1,4 @@
-//! Averaging of the k × dpi raster of an RGB or grey device (brief S1-71 P2b, item 2; R7
+//! Averaging of the k × ppi raster of an RGB or grey device (brief S1-71 P2b, item 2; R7
 //! `design.md`): in the device space, by the grid and shift of the preview ([`crate::shift`]:
 //! output row i takes raster rows k·i + d … k·i + d + k − 1, d = H_k − k·H; there is no shift
 //! horizontally, the excess columns on the right are dropped).
@@ -19,7 +19,7 @@ use crate::ImageRows;
 use crate::composite::shift;
 use crate::image::Samples;
 
-/// Averaging of the k × dpi raster rows into an image `w × h`.
+/// Averaging of the k × ppi raster rows into an image `w × h`.
 pub(crate) struct Averager {
     k: usize,
     d: i64,
@@ -31,7 +31,7 @@ pub(crate) struct Averager {
     sums: Vec<u32>,
     /// Raster rows in the sums.
     rows_in: usize,
-    /// The width of the k × dpi raster (from the first rows).
+    /// The width of the k × ppi raster (from the first rows).
     raster_w: usize,
     /// The output row being accumulated.
     next: usize,
@@ -40,7 +40,7 @@ pub(crate) struct Averager {
 }
 
 impl Averager {
-    /// `kh` — the height of the k × dpi raster of the whole page, `w × h` — the output, `samples` —
+    /// `kh` — the height of the k × ppi raster of the whole page, `w × h` — the output, `samples` —
     /// its samples.
     pub(crate) fn new(k: u8, kh: u32, w: u32, h: u32, samples: Samples) -> Averager {
         let k8 = k.max(1);

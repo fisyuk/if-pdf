@@ -35,13 +35,13 @@ pub struct Screens {
 }
 
 impl Screens {
-    /// The screens at the resolution per axis `axes` (rx, ry) in dpi, fractional values as they
+    /// The screens at the resolution per axis `axes` (rx, ry) in ppi, fractional values as they
     /// are. A resolution the screen cannot take is `separate.ticket`.
     pub fn new(axes: [f64; 2]) -> Result<Screens, Error> {
         let [rx, ry] = axes;
         let one = |ink| {
             Screen::new(rx, ry, ink).map_err(|e| {
-                Error::new("separate.ticket", format!("screen at {rx} × {ry} dpi: {e}"))
+                Error::new("separate.ticket", format!("screen at {rx} × {ry} ppi: {e}"))
             })
         };
         Ok(Screens {

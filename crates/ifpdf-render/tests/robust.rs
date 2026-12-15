@@ -82,7 +82,7 @@ fn byte_replacements() {
     }
 }
 
-/// The 'draft' of `prod-1…3` at 72 and 300 dpi — `Ok`, two runs are equal, the plates by
+/// The 'draft' of `prod-1…3` at 72 and 300 ppi — `Ok`, two runs are equal, the plates by
 /// composition as in gs (brief S1-15, A4). Needs `corpus-private/prod/`.
 #[test]
 #[ignore]
@@ -101,8 +101,8 @@ fn draft_of_prod_files() {
     for (k, path) in files.iter().enumerate() {
         let bytes = std::fs::read(path).unwrap();
         let doc = open(&bytes);
-        for dpi in [72, 300] {
-            let mut o = common::gs_options(dpi);
+        for ppi in [72, 300] {
+            let mut o = common::gs_options(ppi);
             o.draft = true;
             for number in 1..=doc.page_count() {
                 let page = doc.page(number).unwrap().unwrap();
@@ -111,16 +111,16 @@ fn draft_of_prod_files() {
                 let (a, b) = match (a, b) {
                     (Ok(a), Ok(b)) => (a, b),
                     (Err(Error::Limit { what, .. }), _) => {
-                        panic!("prod-{}: p. {number}, {dpi} dpi: limit {what}", k + 1)
+                        panic!("prod-{}: p. {number}, {ppi} ppi: limit {what}", k + 1)
                     }
                     (Err(e), _) | (_, Err(e)) => {
-                        panic!("prod-{}: p. {number}, {dpi} dpi: {}", k + 1, e.code())
+                        panic!("prod-{}: p. {number}, {ppi} ppi: {}", k + 1, e.code())
                     }
                 };
                 assert_eq!(
                     plates_hash(&to_gsref(&a.plates)),
                     plates_hash(&to_gsref(&b.plates)),
-                    "prod-{}: p. {number}, {dpi} dpi",
+                    "prod-{}: p. {number}, {ppi} ppi",
                     k + 1
                 );
                 // Brief S1-15, A4: the plates of spot colourants by composition as in gs
@@ -138,22 +138,22 @@ fn draft_of_prod_files() {
                     sha256: gsref::sha256(&bytes),
                     tags: Vec::new(),
                 };
-                let mut recipe = gsref::Recipe::new(gsref::Device::Tiffsep, dpi);
+                let mut recipe = gsref::Recipe::new(gsref::Device::Tiffsep, ppi);
                 recipe.profiles = Some(Set::Gsref.recipe());
                 let (reference, complaint) =
                     gsref::reference(&cache, &input, number as u32, &recipe).unwrap_or_else(|e| {
-                        panic!("prod-{}: p. {number}, {dpi} dpi: no reference {e:?}", k + 1)
+                        panic!("prod-{}: p. {number}, {ppi} ppi: no reference {e:?}", k + 1)
                     });
                 let theirs: Vec<Vec<u8>> =
                     reference.plates.iter().map(|p| p.name.clone()).collect();
                 assert_eq!(
                     ours,
                     theirs,
-                    "prod-{}: p. {number}, {dpi} dpi: the plates are not as in gs",
+                    "prod-{}: p. {number}, {ppi} ppi: the plates are not as in gs",
                     k + 1
                 );
                 eprintln!(
-                    "prod-{}: p. {number}, {dpi} dpi — Ok, tasks skipped {}, plates {} as in gs (gs complaint: {complaint})",
+                    "prod-{}: p. {number}, {ppi} ppi — Ok, tasks skipped {}, plates {} as in gs (gs complaint: {complaint})",
                     k + 1,
                     a.skipped.len(),
                     ours.len()

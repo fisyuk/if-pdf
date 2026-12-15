@@ -5,11 +5,11 @@
 //!   (below), the behaviour at defaults is in `stroke_bombs.rs`;
 //! - `byte_replacements`: byte replacements in the content of five pages of the stroke synthetics,
 //!   10 000 positions per file (as A4 S1-12);
-//! - the 'draft' `prod-1…3` at 72 and 300 dpi: `draft_of_prod_files` in `tests/robust.rs` of S1-14
+//! - the 'draft' `prod-1…3` at 72 and 300 ppi: `draft_of_prod_files` in `tests/robust.rs` of S1-14
 //!   (the stroke is drawn there now).
 //!
 //! Catches: a panic or an unexpected error code of the stroke code on hostile strokes; axes:
-//! resolution — the stroke-adjust branch below 150 dpi and the one without it, 'huge' pages — the
+//! resolution — the stroke-adjust branch below 150 ppi and the one without it, 'huge' pages — the
 //! integer arithmetic of far numbers, draft — the draft path.
 
 mod common;
@@ -180,9 +180,9 @@ fn random_stroke(rng: &mut Lcg) -> String {
 const RESOURCES: &str = "/ExtGState << /SA1 << /SA true >> /SA0 << /SA false >> /FL << /FL \
                          0.2 >> /LN << /LW 3 /LC 1 /LJ 2 /ML 1.5 /D [[2 1] 0.5] >> >>";
 
-/// Resolutions (S1-81-P5, step 4): 72 and 150 dpi, one on each side of the 150-dpi
+/// Resolutions (S1-81-P5, step 4): 72 and 150 ppi, one on each side of the 150-ppi
 /// stroke-adjust threshold — the one place where the stroke code reads the scale beyond the
-/// matrix (audit A). The former third resolution, 300 dpi, took ≈ 90 % of the test time in
+/// matrix (audit A). The former third resolution, 300 ppi, took ≈ 90 % of the test time in
 /// debug (26 of 29 s, `docs/tasks/S1-81-P5/measurements.md`) and reaches no other branch.
 #[test]
 fn random_strokes() {

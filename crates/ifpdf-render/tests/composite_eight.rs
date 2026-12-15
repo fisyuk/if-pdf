@@ -1,6 +1,6 @@
 //! S1-196 P1, step 1: the 8-bit samples of the composite CMYK device against the plates.
 //!
-//! Two pages at 72 dpi (1 pt is 1 px), regions on whole pixels over a blank page, each region a
+//! Two pages at 72 ppi (1 pt is 1 px), regions on whole pixels over a blank page, each region a
 //! code path: fills, a coloured tiling pattern, an 8-bit DeviceRGB image through the ICC transform,
 //! an axial shading and an interpolated image mask; the second page is composed for transparency.
 //! Each page renders three times with `Process::Cmyk`: `Bits::Sixteen` gives the 16-bit colour

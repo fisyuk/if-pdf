@@ -7,8 +7,10 @@ mod common;
 use std::collections::BTreeMap;
 
 use common::{build, stream};
+use ifpdf_model::geometry::{IDENTITY, framed, present, resolve};
 use ifpdf_model::{
-    Bytes, Category, Chain, Document, Error, Limits, ObjId, Object, Place, Put, Repair, Warning,
+    Bytes, Category, Chain, Document, Error, ErrorKind, Limits, ObjId, Object, Place, Put, Rect,
+    Repair, Warning, loop_refusal,
 };
 
 const BOX: &str = "/MediaBox [0 0 100 60]";
@@ -312,25 +314,6 @@ fn an_edit_of_an_inner_link_rebuilds_the_view() {
         .unwrap();
     assert_eq!(doc.follow(id(20)).unwrap(), Chain::End(id(10)));
     assert_eq!(boxes(&doc), vec![[0.0, 0.0, 100.0, 60.0]; 2]);
-}
-
-/// D1: a page move on trees read past chains (`edit/pages.rs`).
-#[test]
-fn a_page_moves_in_trees_read_past_chains() {
-    let key = [
-        (2, "<< /Type /Pages /Kids 20 0 R /Count 2 >>"),
-        (20, "21 0 R"),
-        (21, "22 0 R"),
-        (22, "[10 0 R 11 0 R]"),
-    ];
-    for bytes in [two(TALL, "<< >>", "4 0 R", &key), kid_chain()] {
-        let mut doc = open(bytes).unwrap();
-        doc.move_page(2, 1).unwrap();
-        assert_eq!(
-            boxes(&doc),
-            vec![[0.0, 0.0, 50.0, 100.0], [0.0, 0.0, 100.0, 60.0]]
-        );
-    }
 }
 
 const LOOP: [(u32, &str); 2] = [(20, "21 0 R"), (21, "20 0 R")];
@@ -1045,4 +1028,92 @@ fn optional_content_by_a_chain_reads_the_end() {
             .collect();
         assert_eq!(notes, note.into_iter().collect::<Vec<_>>(), "{case}");
     }
+}
+
+/// S1-214 T3: `geometry::resolve` and `geometry::present` over the same values, `framed`,
+/// `loop_refusal` and the `Display` of `ObjId`. Loose objects: a chain 20 -> 21 -> `[1 2]`, 30
+/// `null`, 31 a reference to 30, a loop 42 -> 40 -> 41 -> 40; 4 is a stream, 43 a reference to it,
+/// 99 is undefined.
+#[test]
+fn geometry_and_chain_helpers_pin_their_results() {
+    let more = [
+        (20, "21 0 R"),
+        (21, "[1 2]"),
+        (30, "null"),
+        (31, "30 0 R"),
+        (40, "41 0 R"),
+        (41, "40 0 R"),
+        (42, "40 0 R"),
+        (43, "4 0 R"),
+    ];
+    let doc = open(two("", "<< >>", "4 0 R", &more)).unwrap();
+    let pair = Object::Array(vec![Object::Int(1), Object::Int(2)]);
+    let malformed = |message: &str, object: u32| Error {
+        kind: ErrorKind::Malformed,
+        message: message.to_string(),
+        object: Some(id(object)),
+        offset: None,
+    };
+    let value = |number: u32| Some(Object::Ref(id(number)));
+    // (value, resolve, present)
+    let cases = [
+        (None, Ok(None), false),
+        (Some(Object::Null), Ok(None), false),
+        (Some(Object::Int(5)), Ok(Some(Object::Int(5))), true),
+        (value(20), Ok(Some(pair)), true),
+        (value(30), Ok(None), false),
+        (value(99), Ok(None), false),
+        // The errors name the reference (43, 42), not the chain's end or loop point.
+        (
+            value(43),
+            Err(malformed("a non-stream was expected", 43)),
+            true,
+        ),
+        // The chain from 42 meets 40 a second time (`Document::follow`).
+        (
+            value(42),
+            Err(malformed(
+                "a value refers to a reference chain that loops at object 40 0",
+                42,
+            )),
+            true,
+        ),
+    ];
+    for (object, resolved, presence) in cases {
+        assert_eq!(resolve(&doc, object.as_ref()), resolved, "{object:?}");
+        assert_eq!(present(&doc, object.as_ref()), presence, "{object:?}");
+    }
+    // No chain is walked: 31 holds a reference, not `null`.
+    assert!(present(&doc, value(31).as_ref()));
+
+    // A quarter turn `[0 1 -1 0 0 0]` maps (x, y) to (-y, x).
+    let rect = Rect {
+        left: 0.0,
+        bottom: 0.0,
+        right: 10.0,
+        top: 20.0,
+    };
+    let turned = Rect {
+        left: -20.0,
+        bottom: 0.0,
+        right: 0.0,
+        top: 10.0,
+    };
+    assert_eq!(framed(&rect, &[0.0, 1.0, -1.0, 0.0, 0.0, 0.0]), turned);
+    assert_eq!(framed(&rect, &IDENTITY), rect);
+
+    let place = id(10);
+    let offset = doc.store().offset_of(place);
+    assert!(offset.is_some());
+    assert_eq!(
+        loop_refusal(doc.store(), Some(place), "/Kids", id(40)),
+        Error {
+            offset,
+            ..malformed(
+                "/Kids refers to a reference chain that loops at object 40 0",
+                10
+            )
+        }
+    );
+    assert_eq!(ObjId::new(12, 3).to_string(), "12 3");
 }

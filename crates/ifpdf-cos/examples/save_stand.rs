@@ -10,7 +10,7 @@
 //!   `<folder>/<kind>.csv` right after the file, finished files are skipped (the stand is
 //!   resumable);
 //! - `--gs` — foreign readers (A5): the gs class of the output (rules of `gs_stand`), rendering
-//!   `png16m` at 36 dpi per page and `pdftotext`; the results of inputs and outputs go to
+//!   `png16m` at 36 ppi per page and `pdftotext`; the results of inputs and outputs go to
 //!   `<folder>/gs_in.csv` and `gs_out.csv` (outputs by the SHA-256 of the bytes). External programs
 //!   run one process at a time, with a time limit;
 //! - `--bombs <name>` — the A8 measurement of one case (time; memory peak — `/usr/bin/time -l`).
@@ -846,7 +846,7 @@ fn observe(path: &Path, tmp: &Path, device: &'static str) -> Seen {
     }
 }
 
-/// gs rendering at 36 dpi: exit code and SHA-256 of every page in order.
+/// gs rendering at 36 ppi: exit code and SHA-256 of every page in order.
 fn render(path: &Path, tmp: &Path, device: &'static str) -> String {
     let pages = tmp.join("pages");
     let _ = std::fs::remove_dir_all(&pages);

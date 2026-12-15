@@ -166,11 +166,14 @@ impl Flat {
 }
 
 /// A path stroke: parameters, the limit R, subpaths.
+/// `rows` — the row window of the painting fills, `cut` — what it left out, accumulated (brief
+/// S1-215 P2, [`crate::fill_rows`]).
 pub(crate) fn run(
     path: &Path,
     s: &Stroke<'_>,
     gradient: &mut Gradient,
     spent: &mut StrokeWork,
+    (rows, cut): (crate::fill::Rows, &mut crate::fill::RowCut),
     out: &mut dyn FnMut(&Runs) -> Result<(), Error>,
 ) -> Result<(), Error> {
     spent.thin_frame = None;
@@ -219,6 +222,8 @@ pub(crate) fn run(
         bounds: s.clip.outer(),
         tolerance,
         combined: RefCell::new((s.variant == Variant::Transparent).then(|| (Vec::new(), 0))),
+        rows,
+        cut: Cell::new(crate::fill::RowCut::default()),
     };
     let flat = Flat::new(&matrix, hw, tolerance);
     let beyond = path.subpaths.iter().any(|sub| {
@@ -275,6 +280,7 @@ pub(crate) fn run(
         spent,
         out,
     );
+    cut.add(ctx.cut.get());
     let kinds = ctx.differs.get();
     if !kinds.is_empty() {
         spent.gs_differs += 1;
@@ -297,7 +303,7 @@ pub(crate) fn run(
         memory: s.fill_limits.memory.saturating_sub(bytes),
         ..*s.fill_limits
     };
-    let (runs, work) = crate::fill::fill(
+    let (runs, work, union_cut) = crate::fill::fill_rows(
         &Path::device(all),
         &crate::fill::Fill {
             rule: crate::fill::Rule::NonZero,
@@ -312,7 +318,9 @@ pub(crate) fn run(
             frame: s.frame,
             limits: &limits,
         },
+        rows,
     )?;
+    cut.add(union_cut);
     let total = &mut spent.fill;
     total.edges = total.edges.saturating_add(work.edges);
     total.records = total.records.saturating_add(work.records);
@@ -444,7 +452,7 @@ fn sanitize(p: DPoint) -> DPoint {
 /// the image of a circle of radius `hw · k`: `√(xx² + yx²)` along x, `√(xy² + yy²)` along y; for a
 /// rotation and a non-uniform matrix not measured.
 ///
-/// The measurement (72 dpi, `4 w`): a round point with the edge at −0.45 px erases the memory, at
+/// The measurement (72 ppi, `4 w`): a round point with the edge at −0.45 px erases the memory, at
 /// −0.5 — not; a square end with the edge at −0.6 px erases, a flat one — not; a right angle at
 /// `2.4 M` erases, at `1.5 M` — not; a path of one segment, a closed axial rectangle, `L` and `m l
 /// h` at `10 M` — as without a join; two segments in a line, two subpaths of one segment, an open

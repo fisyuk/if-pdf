@@ -24,7 +24,7 @@ fn plan() -> Plan {
         profile(P),
     );
     let mut target = ColorTarget::new(profile(P), sources);
-    target.output_intent = Some(OutputIntentRule::Keep);
+    target.output_intent = Some(OutputIntentRule::Drop);
     let mut plan = Plan::default();
     plan.colors = Some(target);
     plan
@@ -395,8 +395,7 @@ fn nested_forms_end_with_error() {
     }
 }
 
-/// A successful conversion with a warning at 9 places (output intent ≠ P) and a refusal with 9
-/// places.
+/// A successful conversion that drops 9 output intents and a refusal with 9 places.
 fn outcome() -> String {
     let pages: Vec<(String, Vec<u8>)> = (0..9)
         .map(|i| {
@@ -432,11 +431,9 @@ fn outcome() -> String {
         &pages,
         profiles,
     );
+    // The intents go by `Drop`: the bytes and the report text are compared (S1-211: the
+    // `transform.output_intent` warning of `Keep` is gone with that rule).
     let report = run(&mut doc, &plan(), &Limits::default()).expect("run");
-    assert!(
-        report.warnings.iter().any(|w| w.places.len() >= 8),
-        "{report}"
-    );
     let bytes = saved(&doc);
 
     let refused: Vec<(String, Vec<u8>)> = (0..9)

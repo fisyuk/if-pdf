@@ -12,7 +12,7 @@ use ifpdf_raster::image::{
     Rules as GeomRules, Target,
 };
 
-/// The CTM of one `cm` on the page base matrix at 72 dpi (§2.1).
+/// The CTM of one `cm` on the page base matrix at 72 ppi (§2.1).
 fn page_ctm(cm: [f64; 6], height: f64) -> [f32; 6] {
     let hpx = (f64::from(height as f32) + 0.5).floor();
     let [a, b, c, d, e, f] = cm.map(|v| f64::from(v as f32));

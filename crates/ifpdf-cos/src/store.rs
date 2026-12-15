@@ -10,7 +10,7 @@ use std::sync::{Arc, OnceLock};
 use crate::bytes::{Bytes, Slice};
 use crate::error::{Error, Limits, Warning, limit, malformed, unsupported};
 use crate::file::{Decoded, Entry, File, decode_with};
-use crate::filter::Work;
+use crate::filter::{self, Work};
 use crate::lexer::{Lexer, Token};
 use crate::object::{Body, Dict, Name, ObjId, Object, Parsed, Stream, Version};
 use crate::repair::RepairKind;
@@ -355,6 +355,57 @@ impl Store {
         work: &mut Work,
         append: impl FnMut(&[u8]),
     ) -> Result<Decoded, Error> {
+        self.decode_inner(stream, budget, work, append, None)
+    }
+
+    /// [`Store::decode`] that also builds the Flate restart index of the stream's data (S1-212
+    /// P1): for an internal stream whose chain is one `/FlateDecode` with no predictor or one
+    /// whose row is `row_bytes`, points `span` output bytes apart ([`filter::decode_indexed`]).
+    /// The bytes, warnings, work and logs are those of [`Store::decode`]; the index is `None`
+    /// for every other stream and every decode that does not end well.
+    #[doc(hidden)]
+    pub fn decode_indexed(
+        &self,
+        stream: &Stream,
+        budget: usize,
+        work: &mut Work,
+        append: impl FnMut(&[u8]),
+        row_bytes: usize,
+        span: u64,
+    ) -> Result<(Decoded, Option<filter::FlateIndex>), Error> {
+        let mut index = None;
+        let indexing = crate::file::Indexing {
+            row_bytes,
+            span,
+            index: &mut index,
+        };
+        let decoded = self.decode_inner(stream, budget, work, append, Some(indexing))?;
+        Ok((decoded, index))
+    }
+
+    /// The rows of the stream's data from row `from` on, resumed from `index`, built by
+    /// [`Store::decode_indexed`] over the same stream ([`filter::resume`]).
+    #[doc(hidden)]
+    pub fn resume(
+        &self,
+        stream: &Stream,
+        index: &filter::FlateIndex,
+        from: u64,
+        row: impl FnMut(u64, &[u8]) -> bool,
+    ) -> Result<(), Error> {
+        let object = self.file.as_ref().and_then(|file| file.owner(&stream.data));
+        filter::resume(&stream.data, index, from, row)
+            .map_err(|error| error.at(object, stream.data.range().start))
+    }
+
+    fn decode_inner(
+        &self,
+        stream: &Stream,
+        budget: usize,
+        work: &mut Work,
+        append: impl FnMut(&[u8]),
+        indexing: Option<crate::file::Indexing<'_>>,
+    ) -> Result<Decoded, Error> {
         let source = self.file.as_ref().filter(|file| file.owns(&stream.data));
         let object = source.and_then(|file| file.owner(&stream.data));
         let adler32 = source.is_some_and(|file| file.repair().contains(RepairKind::Adler32));
@@ -373,6 +424,7 @@ impl Store {
                 },
                 File::externals,
             ),
+            indexing,
         )?;
         if let Some(file) = source {
             file.record_adler32(object, &decoded.warnings);

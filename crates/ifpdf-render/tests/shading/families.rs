@@ -1,6 +1,6 @@
 //! The own families of A3 S1-19 (the brief, 'Own families') on types 2 and 3: Os, R, P, O, Ts. The
 //! seeds, ranges and the number of cases are fixed by this file before the first comparison with
-//! gs; pages of 100 × 100 pt, resolutions 72, 150, 300, 600 dpi.
+//! gs; pages of 100 × 100 pt, resolutions 72, 150, 300, 600 ppi.
 // The angle ranges are the literals 3.14 and 6.28, fixed before the first comparison with gs (the
 // brief, 'Own families'): replacing them with `PI` would change the cases.
 #![allow(clippy::approx_constant)]
@@ -9,7 +9,7 @@ use crate::cases::{Case, Expect, F01, FL, WHOLE, pattern_page, sh_page, t2, t3};
 use crate::common::{ISOCOATED, Pdf, SRGB, stream};
 
 const MB: &str = "0 0 100 100";
-const DPIS: [u32; 4] = [72, 150, 300, 600];
+const PPIS: [u32; 4] = [72, 150, 300, 600];
 const CMYK: &str = "/DeviceCMYK";
 
 /// The seeds of the families (the brief: 'the seeds, ranges and the number of cases by a commit
@@ -59,7 +59,7 @@ fn case(name: String, pdf: Vec<u8>, expect: Expect) -> Case {
     Case {
         name,
         pdf,
-        dpis: DPIS.to_vec(),
+        ppis: PPIS.to_vec(),
         expect,
         warning: None,
         built: None,
@@ -376,16 +376,16 @@ fn r() -> Vec<Case> {
                 .split(' ')
                 .map(|v| v.parse().unwrap())
                 .collect();
-            for dpi in DPIS {
+            for ppi in PPIS {
                 let mut c = case(
                     format!("r-{i:03}"),
                     pdf.clone(),
                     Expect::Standard {
                         equivalent: sh_page(MB, "", &shading, Vec::new(), ""),
-                        window: touched(&rect, dpi),
+                        window: touched(&rect, ppi),
                     },
                 );
-                c.dpis = vec![dpi];
+                c.ppis = vec![ppi];
                 c.warning = Some("pdf.by_standard");
                 out.push(c);
             }
@@ -396,11 +396,11 @@ fn r() -> Vec<Case> {
     out
 }
 
-/// The pixels of the page `MB` at `dpi` touched by the rectangle `[x y w h]` (pt): `[x0, y0, x1,
+/// The pixels of the page `MB` at `ppi` touched by the rectangle `[x y w h]` (pt): `[x0, y0, x1,
 /// y1)` in rows from the top, within the page. The side of the raster is `100·s` with rounding; the
 /// row counts from the top of the raster: `side − y·s`.
-fn touched(rect: &[f64], dpi: u32) -> [u32; 4] {
-    let s = f64::from(dpi) / 72.0;
+fn touched(rect: &[f64], ppi: u32) -> [u32; 4] {
+    let s = f64::from(ppi) / 72.0;
     let side = (100.0 * s).round();
     let [x, y, w, h] = [0, 1, 2, 3].map(|k| rect.get(k).copied().unwrap_or(0.0));
     let clamp = |v: f64| v.clamp(0.0, side) as u32;

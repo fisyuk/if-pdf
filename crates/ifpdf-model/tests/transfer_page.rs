@@ -813,11 +813,10 @@ fn hide_without_targets_is_dropped() {
     assert_eq!(moved.report.annot_refs, 3, "two actions and an element");
 }
 
-/// R12 'freed copy' (diff review, M7): `objects` and `forms` after `pages` of the same registry
-/// lead a page reference to its copy; the copy is freed in the target — `Argument`, the target as
-/// before.
+/// R12 'freed copy' (diff review, M7): `objects` after `pages` of the same registry leads a page
+/// reference to its copy; the copy is freed in the target — `Argument`, the target as before.
 #[test]
-fn freed_page_copy_refuses_objects_and_forms() {
+fn freed_page_copy_refuses_objects() {
     let source = doc(&[
         (1, "<< /Type /Catalog /Pages 2 0 R >>"),
         (
@@ -872,15 +871,6 @@ fn freed_page_copy_refuses_objects_and_forms() {
     let before = saved(&target);
     let error = transfer
         .objects(&mut target, &[ObjId::new(21, 0)])
-        .unwrap_err();
-    assert_eq!(error.kind, ErrorKind::Argument);
-    assert_eq!(saved(&target), before);
-    let error = transfer
-        .forms(
-            &mut target,
-            &[1],
-            &ifpdf_model::FormOptions::new(ifpdf_model::FormGroup::Drop),
-        )
         .unwrap_err();
     assert_eq!(error.kind, ErrorKind::Argument);
     assert_eq!(saved(&target), before);

@@ -1,5 +1,5 @@
 //! The separation API options (brief S1-46, R3) and their check. The defaults are a project
-//! decision (brief S1-16, R3): all pages, 300 dpi (a plate of the print size), MediaBox, 8 bit,
+//! decision (brief S1-16, R3): all pages, 300 ppi (a plate of the print size), MediaBox, 8 bit,
 //! lossless TIFF (as gs `tiffsep`), JPEG 90, composite, prefix `p`, print annotations, no 'draft'.
 
 use ifpdf_host::check_output_name;
@@ -63,9 +63,9 @@ pub struct Options {
     pub pages: Option<Vec<u32>>,
     /// The resolution on both axes, 1…65 535. Separation takes the resolution only from
     /// [`Options::axes`]: with `resolution` this field has no effect.
-    pub dpi: u32,
+    pub ppi: u32,
     /// The resolution per axis (rx, ry), fractional (brief S1-78 P2a, item 1): each axis in 1…65
-    /// 535, otherwise `separate.ticket`; none by default, meaning `dpi` on both axes.
+    /// 535, otherwise `separate.ticket`; none by default, meaning `ppi` on both axes.
     pub resolution: Option<[f64; 2]>,
     /// The canvas (brief S1-78 P2a, item 2): [`Media::Page`] by default, so the raster equals the
     /// page box. An invalid canvas is `render.options` of the render.
@@ -157,7 +157,7 @@ impl Default for Options {
     fn default() -> Self {
         Options {
             pages: None,
-            dpi: 300,
+            ppi: 300,
             resolution: None,
             media: Media::Page,
             page_box: BoxKind::Media,
@@ -196,11 +196,11 @@ fn page_error(text: impl Into<String>) -> Error {
 }
 
 impl Options {
-    /// The resolution per axis (rx, ry): `resolution` or `dpi` on both axes.
+    /// The resolution per axis (rx, ry): `resolution` or `ppi` on both axes.
     pub fn axes(&self) -> [f64; 2] {
         match self.resolution {
             Some(pair) => pair,
-            None => [f64::from(self.dpi); 2],
+            None => [f64::from(self.ppi); 2],
         }
     }
 
@@ -209,7 +209,7 @@ impl Options {
         let [rx, ry] = self.axes();
         if ![rx, ry].iter().all(|r| (1.0..=65_535.0).contains(r)) {
             return Err(options_error(if rx == ry {
-                format!("dpi {rx} is outside 1…65 535")
+                format!("ppi {rx} is outside 1…65 535")
             } else {
                 format!("resolution {rx} × {ry} is outside 1…65 535")
             }));
@@ -287,7 +287,7 @@ impl Options {
                 }
                 if screens.axes() != [rx, ry] {
                     return Err(options_error(format!(
-                        "1-bit plates: screens of {:?} dpi, resolution {rx} × {ry}",
+                        "1-bit plates: screens of {:?} ppi, resolution {rx} × {ry}",
                         screens.axes()
                     )));
                 }

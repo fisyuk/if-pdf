@@ -169,7 +169,7 @@ fn pixel(origin: [i64; 2]) -> [i64; 2] {
     origin.map(|c| (c + 128) >> 8)
 }
 
-/// §3, rows 18–34 of table §19 (a gs measurement, 72 dpi, a 120 pt page): the integer origin of the
+/// §3, rows 18–34 of table §19 (a gs measurement, 72 ppi, a 120 pt page): the integer origin of the
 /// first glyph of the string.
 #[test]
 fn origin_rounding_rows_18_34() {
@@ -207,7 +207,7 @@ fn origin_rounding_rows_18_34() {
 
 /// The shift of the gs chain by §10.2 from the show matrix M of the string: the `/Widths` width in
 /// `f32`, `Tc`/fs and `Tw`/fs (only for code 32) in `f32`, conversion to 24.8 by terms with
-/// truncation; the `TJ` numbers in `f64` without truncation. Example e18: 300 dpi, `Tz` 87.5.
+/// truncation; the `TJ` numbers in `f64` without truncation. Example e18: 300 ppi, `Tz` 87.5.
 #[test]
 fn advance_in_fixed_point() {
     let device = Options {
@@ -423,7 +423,7 @@ fn vertical_origin_shift() {
 }
 
 /// §13: the shift of a Type 3 glyph is in x by sign(W)·|FontMatrix·(W, 0)| (diff review of S1-18,
-/// item 3). The gs measurement (`measurements.md`, 72 dpi, 40 pt, 'AA'): for all four matrices the
+/// item 3). The gs measurement (`measurements.md`, 72 ppi, 40 pt, 'AA'): for all four matrices the
 /// second glyph is at (+40, 0) pixels at W = 1000 and at (−40, 0) at W = −1000. Both chains give
 /// the same shift: gs an integer origin in 24.8, the exact one Tm.
 #[test]

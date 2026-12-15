@@ -1,5 +1,5 @@
 //! JPEG of a grey plate (brief S1-16, R9): `ifpdf_jpeg` (libjpeg-turbo 3.2.1, baseline, `islow`),
-//! `Pixels::Gray` with 255 − v, the quality and the JFIF density = dpi. 8 bit only. Compression by
+//! `Pixels::Gray` with 255 − v, the quality and the JFIF density = ppi. 8 bit only. Compression by
 //! rows (brief S1-36, R5: `ifpdf_jpeg::Encoder`, the same bytes as whole compression), the output —
 //! into the file sink with the page ceiling.
 
@@ -23,8 +23,8 @@ pub const JPEG_MAX_SIDE: u32 = 65_500;
 const BLOCK_ROWS: usize = 64;
 
 /// Gray JPEG plate: the file holds 255 − v; `Empty` is white (255 everywhere).
-pub fn jpeg_gray(w: u32, h: u32, ink: Ink<'_>, dpi: u16, quality: u8) -> Result<Vec<u8>, Error> {
-    jpeg_gray_with_icc(w, h, ink, dpi, quality, None)
+pub fn jpeg_gray(w: u32, h: u32, ink: Ink<'_>, ppi: u16, quality: u8) -> Result<Vec<u8>, Error> {
+    jpeg_gray_with_icc(w, h, ink, ppi, quality, None)
 }
 
 /// [`jpeg_gray`] with an optional ICC profile in APP2 `ICC_PROFILE` markers after JFIF
@@ -34,14 +34,14 @@ pub fn jpeg_gray_with_icc(
     w: u32,
     h: u32,
     ink: Ink<'_>,
-    dpi: u16,
+    ppi: u16,
     quality: u8,
     icc: Option<&[u8]>,
 ) -> Result<Vec<u8>, Error> {
     if w == 0 || h == 0 {
         return Err(Error::Usage(format!("size {w} × {h}")));
     }
-    check(w, h, [f64::from(dpi); 2], quality)?;
+    check(w, h, [f64::from(ppi); 2], quality)?;
     ink.check(w, h)?;
     let spec = PlateSpec {
         bits: ink.bits(),
@@ -55,11 +55,11 @@ pub fn jpeg_gray_with_icc(
     if let Some(icc) = icc {
         file = file.with_icc(Arc::from(icc));
     }
-    one_file(w, h, u32::from(dpi), vec![spec], &[ink], file, u64::MAX)
+    one_file(w, h, u32::from(ppi), vec![spec], &[ink], file, u64::MAX)
 }
 
-/// The side, dpi and quality.
-fn check(w: u32, h: u32, dpi: [f64; 2], quality: u8) -> Result<(), Error> {
+/// The side, ppi and quality.
+fn check(w: u32, h: u32, ppi: [f64; 2], quality: u8) -> Result<(), Error> {
     if w > JPEG_MAX_SIDE || h > JPEG_MAX_SIDE {
         return Err(Error::Size {
             what: "JPEG side",
@@ -67,7 +67,7 @@ fn check(w: u32, h: u32, dpi: [f64; 2], quality: u8) -> Result<(), Error> {
             limit: u64::from(JPEG_MAX_SIDE),
         });
     }
-    crate::page::check_resolution(dpi)?;
+    crate::page::check_resolution(ppi)?;
     if !(1..=100).contains(&quality) {
         return Err(Error::Usage(format!("quality {quality} is outside 1…100")));
     }
@@ -94,18 +94,18 @@ impl<W: Write + Seek> JpegFile<W> {
     pub(crate) fn start(
         out: Out<W>,
         (w, h): (u32, u32),
-        dpi: [f64; 2],
+        ppi: [f64; 2],
         quality: u8,
         icc: Option<&[u8]>,
     ) -> Result<Self, Error> {
-        check(w, h, dpi, quality)?;
-        let [x, y] = dpi.map(|r| (r + 0.5).floor().min(f64::from(u16::MAX)) as u16);
+        check(w, h, ppi, quality)?;
+        let [x, y] = ppi.map(|r| (r + 0.5).floor().min(f64::from(u16::MAX)) as u16);
         let options = EncodeOptions {
             quality,
             // For grey the sampling does not apply: one component, 1 × 1.
             subsampling: Subsampling::S420,
             ycc: None,
-            dpi: Some(x),
+            ppi: Some(x),
         };
         let encoder = Encoder::with_icc(w, h, Pixels::Gray, &options, icc)
             .map_err(|err| Error::Codec(err.to_string()))?;
@@ -159,16 +159,16 @@ impl<W: Write + Seek> JpegFile<W> {
     pub(crate) fn start_cmyk(
         out: Out<W>,
         (w, h): (u32, u32),
-        dpi: [f64; 2],
+        ppi: [f64; 2],
         quality: u8,
         icc: Option<&[u8]>,
     ) -> Result<Self, Error> {
-        check(w, h, dpi, quality)?;
+        check(w, h, ppi, quality)?;
         let options = EncodeOptions {
             quality,
             subsampling: Subsampling::S420,
             ycc: Some(false),
-            dpi: None,
+            ppi: None,
         };
         let encoder = Encoder::with_icc(w, h, Pixels::Cmyk, &options, icc)
             .map_err(|err| Error::Codec(err.to_string()))?;

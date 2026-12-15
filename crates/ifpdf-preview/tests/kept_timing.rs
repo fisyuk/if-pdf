@@ -113,11 +113,11 @@ fn kept_timing() {
     let mut out = std::fs::File::create(format!("{DATA}/{name}")).expect("the TSV opens");
     writeln!(
         out,
-        "role\tsha12\tentry\tseries\tposition\tdpi\tseconds\toutcome\theld\titems\thits\tmisses\tevicted"
+        "role\tsha12\tentry\tseries\tposition\tppi\tseconds\toutcome\theld\titems\thits\tmisses\tevicted"
     )
     .unwrap();
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
-    println!("role\tentry\tposition\tdpi\tmedian_s\tfresh_s\tratio");
+    println!("role\tentry\tposition\tppi\tmedian_s\tfresh_s\tratio");
     for line in list.lines().filter(|line| !line.trim().is_empty()) {
         let fields: Vec<&str> = line.split('\t').collect();
         let [role, sha12, path] = fields[..] else {
@@ -125,22 +125,22 @@ fn kept_timing() {
         };
         let bytes = std::fs::read(path).expect("the case file reads");
         let doc = Arc::new(Document::open(Bytes::from(bytes), &Limits::default()).expect("opens"));
-        let dpis: &[u32] = match (role, cold_only) {
+        let ppis: &[u32] = match (role, cold_only) {
             (_, true) => &[72],
             ("big", _) => &[72, 150, 300],
             _ => &[72, 150, 300, 600],
         };
-        let options = |dpi: u32| {
-            let mut options = Options::new(dpi);
+        let options = |ppi: u32| {
+            let mut options = Options::new(ppi);
             options.threads = threads;
             options
         };
         for &entry in &entries {
             let entry_name = format!("{entry:?}").to_lowercase();
-            let mut row = |series: &str, position: usize, dpi: u32, run: (f64, String), stats| {
+            let mut row = |series: &str, position: usize, ppi: u32, run: (f64, String), stats| {
                 writeln!(
                     out,
-                    "{role}\t{sha12}\t{entry_name}\t{series}\t{position}\t{dpi}\t{:.4}\t{}\t{}",
+                    "{role}\t{sha12}\t{entry_name}\t{series}\t{position}\t{ppi}\t{:.4}\t{}\t{}",
                     run.0,
                     run.1,
                     stats_cells(stats)
@@ -151,39 +151,39 @@ fn kept_timing() {
             // sequence (alternating).
             let mut fresh = Vec::new();
             let mut fresh_times = Vec::new();
-            for (position, &dpi) in dpis.iter().enumerate() {
+            for (position, &ppi) in ppis.iter().enumerate() {
                 let mut times = Vec::new();
                 for _ in 0..if cold_only { 0 } else { 3 } {
-                    let run = timed(&doc, entry, &options(dpi));
+                    let run = timed(&doc, entry, &options(ppi));
                     times.push(run.0);
-                    row("fresh", position, dpi, run, None);
+                    row("fresh", position, ppi, run, None);
                 }
                 fresh_times.push(times);
             }
             // Store sequences: 72 (cold), each higher resolution, the closing 72; with
             // `S178_COLD_ONLY` the cold position only.
             let sequence: Vec<u32> = if cold_only {
-                dpis.to_vec()
+                ppis.to_vec()
             } else {
-                dpis.iter().copied().chain([dpis[0]]).collect()
+                ppis.iter().copied().chain([ppis[0]]).collect()
             };
             let mut times = vec![Vec::new(); sequence.len()];
             for series in 1..=sequences {
                 if cold_only {
-                    let run = timed(&doc, entry, &options(dpis[0]));
+                    let run = timed(&doc, entry, &options(ppis[0]));
                     fresh_times[0].push(run.0);
-                    row("fresh", 0, dpis[0], run, None);
+                    row("fresh", 0, ppis[0], run, None);
                 }
                 let kept = KeptDocument::new(doc.clone(), LIMIT);
-                for (position, &dpi) in sequence.iter().enumerate() {
-                    let mut served = options(dpi);
+                for (position, &ppi) in sequence.iter().enumerate() {
+                    let mut served = options(ppi);
                     served.kept = Some(kept.clone());
                     let run = timed(&doc, entry, &served);
                     times[position].push(run.0);
                     row(
                         &format!("kept{series}"),
                         position,
-                        dpi,
+                        ppi,
                         run,
                         Some(kept.stats()),
                     );
@@ -196,17 +196,17 @@ fn kept_timing() {
             for times in &mut fresh_times {
                 fresh.push(median(times));
             }
-            for (position, &dpi) in sequence.iter().enumerate() {
-                let at = dpis.iter().position(|&d| d == dpi).unwrap();
+            for (position, &ppi) in sequence.iter().enumerate() {
+                let at = ppis.iter().position(|&d| d == ppi).unwrap();
                 let got = median(&mut times[position]);
                 println!(
-                    "{role}\t{entry_name}\t{position}\t{dpi}\t{got:.4}\t{:.4}\t{:.3}",
+                    "{role}\t{entry_name}\t{position}\t{ppi}\t{got:.4}\t{:.4}\t{:.3}",
                     fresh[at],
                     got / fresh[at]
                 );
             }
-            for (at, &dpi) in dpis.iter().enumerate() {
-                println!("{role}\t{entry_name}\tfresh\t{dpi}\t{:.4}", fresh[at]);
+            for (at, &ppi) in ppis.iter().enumerate() {
+                println!("{role}\t{entry_name}\tfresh\t{ppi}\t{:.4}", fresh[at]);
             }
         }
     }

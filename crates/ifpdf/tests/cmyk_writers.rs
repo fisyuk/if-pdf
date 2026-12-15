@@ -192,7 +192,7 @@ fn plates(
     let sink = MemorySink::new();
     let options = Options {
         pages: Some(vec![page]),
-        dpi: 72,
+        ppi: 72,
         bits,
         composite: false,
         unavailable,
@@ -258,12 +258,12 @@ fn psd_equals_separate_and_format() {
             } else {
                 assert_eq!((res[0].1, res[1].1), (0, 0));
             }
-            let mut dpi = Vec::new();
+            let mut ppi = Vec::new();
             for _ in 0..2 {
-                dpi.extend_from_slice(&(72u32 << 16).to_be_bytes());
-                dpi.extend_from_slice(&[0, 1, 0, 1]);
+                ppi.extend_from_slice(&(72u32 << 16).to_be_bytes());
+                ppi.extend_from_slice(&[0, 1, 0, 1]);
             }
-            assert_eq!(res[2].2, dpi);
+            assert_eq!(res[2].2, ppi);
             assert_eq!(res[3].2, output_profile());
             let psd = gsref::read::psd(b, MAX).expect("psd");
             let api = plates(&doc, page, bits, vec![]);
@@ -444,7 +444,7 @@ fn jpegcmyk_equals_separate_and_format() {
         let sink = MemorySink::new();
         let options = Options {
             pages: Some(vec![page]),
-            dpi: 72,
+            ppi: 72,
             plates: false,
             composite_format: CompositeFormat::Jpeg,
             compression: Compression::None,
@@ -619,7 +619,7 @@ fn memory_limit_exact() {
     let icc = output_profile().len() as u64;
     let psd = Options {
         pages: Some(vec![1]),
-        dpi: 72,
+        ppi: 72,
         format: Format::Psd,
         composite: false,
         compression: Compression::None,
@@ -651,7 +651,7 @@ fn memory_limit_exact() {
     assert_eq!(b.len() as u64, plain_exact);
     let jpeg = Options {
         pages: Some(vec![1]),
-        dpi: 72,
+        ppi: 72,
         plates: false,
         composite_format: CompositeFormat::Jpeg,
         compression: Compression::None,
@@ -710,7 +710,7 @@ fn options_check() {
     let error = Separate::default()
         .run(
             &doc,
-            &Options { dpi: 72, ..c16 },
+            &Options { ppi: 72, ..c16 },
             &MemorySink::new(),
             ifpdf_host::Resources::default(),
         )

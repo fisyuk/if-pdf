@@ -9,7 +9,7 @@ use ifpdf_font::embed::{self, Embed, Report, Unavailable};
 use ifpdf_model::{Bytes, Document, Layout, Limits, SaveOptions};
 use ifpdf_render::Samples;
 
-pub const DPI: [u32; 4] = [72, 150, 300, 600];
+pub const PPI: [u32; 4] = [72, 150, 300, 600];
 pub const SIZES: [u32; 4] = [6, 9, 24, 100];
 const PDFTOTEXT: &str = "/opt/homebrew/bin/pdftotext";
 const PDFFONTS: &str = "/opt/homebrew/bin/pdffonts";
@@ -160,14 +160,14 @@ pub fn embed(input: &[u8], order: &Embed) -> (Vec<u8>, Report) {
     embed_with(input, order, &embed::Limits::default())
 }
 
-fn planes(doc: &Document, dpi: u32) -> (usize, usize, Vec<Vec<u8>>) {
-    planes_at(doc, 1, dpi)
+fn planes(doc: &Document, ppi: u32) -> (usize, usize, Vec<Vec<u8>>) {
+    planes_at(doc, 1, ppi)
 }
 
-fn planes_at(doc: &Document, number: usize, dpi: u32) -> (usize, usize, Vec<Vec<u8>>) {
+fn planes_at(doc: &Document, number: usize, ppi: u32) -> (usize, usize, Vec<Vec<u8>>) {
     let page = doc.page(number).expect("page").expect("the page reads");
     let rendered =
-        ifpdf_render::render(doc, &page, &ifpdf_render::Options::new(dpi)).expect("render");
+        ifpdf_render::render(doc, &page, &ifpdf_render::Options::new(ppi)).expect("render");
     let planes = rendered
         .plates
         .planes
@@ -210,29 +210,29 @@ pub fn diff_rasters(w: usize, h: usize, a: &[Vec<u8>], b: &[Vec<u8>]) -> (u64, u
     (n, far, ink)
 }
 
-/// (a): the engine render of the input and the output at 72/150/300/600 dpi — (dpi, differing, far,
+/// (a): the engine render of the input and the output at 72/150/300/600 ppi — (ppi, differing, far,
 /// colourant).
 pub fn engine_diff(input: &[u8], output: &[u8]) -> Vec<(u32, u64, u64, u64)> {
     let (a, b) = (open(input), open(output));
-    DPI.iter()
-        .map(|&dpi| {
-            let (w, h, pa) = planes(&a, dpi);
-            let (_, _, pb) = planes(&b, dpi);
+    PPI.iter()
+        .map(|&ppi| {
+            let (w, h, pa) = planes(&a, ppi);
+            let (_, _, pb) = planes(&b, ppi);
             let (n, far, ink) = diff_rasters(w, h, &pa, &pb);
-            (dpi, n, far, ink)
+            (ppi, n, far, ink)
         })
         .collect()
 }
 
-/// (a) of page `number`: the engine render of the input and the output at 72/150/300/600 dpi.
+/// (a) of page `number`: the engine render of the input and the output at 72/150/300/600 ppi.
 pub fn engine_diff_page(input: &[u8], output: &[u8], number: usize) -> Vec<(u32, u64, u64, u64)> {
     let (a, b) = (open(input), open(output));
-    DPI.iter()
-        .map(|&dpi| {
-            let (w, h, pa) = planes_at(&a, number, dpi);
-            let (_, _, pb) = planes_at(&b, number, dpi);
+    PPI.iter()
+        .map(|&ppi| {
+            let (w, h, pa) = planes_at(&a, number, ppi);
+            let (_, _, pb) = planes_at(&b, number, ppi);
             let (n, far, ink) = diff_rasters(w, h, &pa, &pb);
-            (dpi, n, far, ink)
+            (ppi, n, far, ink)
         })
         .collect()
 }
@@ -280,19 +280,19 @@ fn write(dir: &Path, name: &str, bytes: &[u8]) -> PathBuf {
 }
 
 /// gs with the engine map (`gsref::fonts::prepare`), `pgmraw`: the raster of page 1.
-fn gs_raster(dir: &Path, pdf: &Path, dpi: u32) -> (usize, usize, Vec<u8>) {
-    gs_raster_with(dir, pdf, dpi, 1, &[])
+fn gs_raster(dir: &Path, pdf: &Path, ppi: u32) -> (usize, usize, Vec<u8>) {
+    gs_raster_with(dir, pdf, ppi, 1, &[])
 }
 
 fn gs_raster_with(
     dir: &Path,
     pdf: &Path,
-    dpi: u32,
+    ppi: u32,
     page: usize,
     extra: &[String],
 ) -> (usize, usize, Vec<u8>) {
     let (map, _) = gsref::fonts::prepare(dir).expect("gsref map");
-    let out = pdf.with_extension(format!("{dpi}.{page}.pgm"));
+    let out = pdf.with_extension(format!("{ppi}.{page}.pgm"));
     let status = Command::new("gs")
         .args(["-q", "-dNOPAUSE", "-dBATCH", "-dSAFER", "-dNONATIVEFONTMAP"])
         .arg(format!("-sFONTMAP={}", map.display()))
@@ -300,7 +300,7 @@ fn gs_raster_with(
         .args(extra)
         .args([
             "-sDEVICE=pgmraw",
-            &format!("-r{dpi}"),
+            &format!("-r{ppi}"),
             &format!("-dFirstPage={page}"),
             &format!("-dLastPage={page}"),
             "-o",
@@ -331,18 +331,18 @@ fn gs_raster_with(
     )
 }
 
-/// (b): the gs render of the input and the output — (dpi, differing, far, colourant).
+/// (b): the gs render of the input and the output — (ppi, differing, far, colourant).
 pub fn gs_diff(name: &str, input: &[u8], output: &[u8]) -> Vec<(u32, u64, u64, u64)> {
     let dir = temp_dir(name);
     let (a, b) = (write(&dir, "in.pdf", input), write(&dir, "out.pdf", output));
-    DPI.iter()
-        .map(|&dpi| {
-            let (w, h, ra) = gs_raster(&dir, &a, dpi);
-            let (_, _, rb) = gs_raster(&dir, &b, dpi);
+    PPI.iter()
+        .map(|&ppi| {
+            let (w, h, ra) = gs_raster(&dir, &a, ppi);
+            let (_, _, rb) = gs_raster(&dir, &b, ppi);
             // pgm: 255 is white; colourant is not 255. The raster is one 'plate' with inversion.
             let inv = |r: Vec<u8>| vec![r.into_iter().map(|v| 255 - v).collect::<Vec<u8>>()];
             let (n, far, ink) = diff_rasters(w, h, &inv(ra), &inv(rb));
-            (dpi, n, far, ink)
+            (ppi, n, far, ink)
         })
         .collect()
 }
@@ -358,13 +358,13 @@ pub fn gs_diff_cid(
 ) -> Vec<(u32, u64, u64, u64)> {
     let dir = temp_dir(name);
     let (a, b) = (write(&dir, "in.pdf", input), write(&dir, "out.pdf", output));
-    DPI.iter()
-        .map(|&dpi| {
-            let (w, h, ra) = gs_raster_with(&dir, &a, dpi, page, &[]);
-            let (_, _, rb) = gs_raster_with(&dir, &b, dpi, page, &[]);
+    PPI.iter()
+        .map(|&ppi| {
+            let (w, h, ra) = gs_raster_with(&dir, &a, ppi, page, &[]);
+            let (_, _, rb) = gs_raster_with(&dir, &b, ppi, page, &[]);
             let inv = |r: Vec<u8>| vec![r.into_iter().map(|v| 255 - v).collect::<Vec<u8>>()];
             let (n, far, ink) = diff_rasters(w, h, &inv(ra), &inv(rb));
-            (dpi, n, far, ink)
+            (ppi, n, far, ink)
         })
         .collect()
 }

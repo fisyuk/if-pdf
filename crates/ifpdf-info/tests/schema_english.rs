@@ -40,6 +40,9 @@ fn schemas_are_english() {
     english::<ifpdf_info::ProfileData>("ProfileData");
     english::<ifpdf_info::State>("State");
     english::<ifpdf_info::LayerData>("LayerData");
+    english::<ifpdf_info::LayerConfig>("LayerConfig");
+    english::<ifpdf_info::OrderEntry>("OrderEntry");
+    english::<ifpdf_info::RefusalData>("RefusalData");
     english::<ifpdf_info::BoxName>("BoxName");
     english::<ifpdf_info::Boxes>("Boxes");
     english::<ifpdf_info::DeclaredBoxes>("DeclaredBoxes");

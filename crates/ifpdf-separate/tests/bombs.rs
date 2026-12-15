@@ -99,12 +99,12 @@ struct Bound {
 
 /// The render of page `number` outside the measurement: its `Spent::memory`, the memory and
 /// decompressed data of the interpreter, the largest plate.
-fn bound_of(pdf: &[u8], number: usize, dpi: u32, bits16: bool) -> Bound {
+fn bound_of(pdf: &[u8], number: usize, ppi: u32, bits16: bool) -> Bound {
     let doc =
         ifpdf_model::Document::open(ifpdf_model::Bytes::from(pdf.to_vec()), &Default::default())
             .unwrap();
     let page = doc.page(number).unwrap().unwrap();
-    let mut options = ifpdf_render::Options::new(dpi);
+    let mut options = ifpdf_render::Options::new(ppi);
     if bits16 {
         options.bits = ifpdf_render::Bits::Sixteen;
     }
@@ -139,7 +139,7 @@ fn outputs_bytes(run: &Run) -> u64 {
 
 const A4: &str = "0 0 595 842";
 
-/// `output_bytes` = 1 MiB, 50 A4 pages at 300 dpi, `tiff` — `separate.limit` by fact, no outputs.
+/// `output_bytes` = 1 MiB, 50 A4 pages at 300 ppi, `tiff` — `separate.limit` by fact, no outputs.
 #[test]
 #[ignore]
 fn output_limit_one_mib_fifty_a4_pages() {
@@ -155,7 +155,7 @@ fn output_limit_one_mib_fifty_a4_pages() {
     let (run, peak, seconds) = measured(
         limits,
         sep::Options {
-            dpi: 300,
+            ppi: 300,
             format: sep::Format::Tiff,
             ..Default::default()
         },
@@ -167,7 +167,7 @@ fn output_limit_one_mib_fifty_a4_pages() {
     check_peak("1 MiB, 50 × A4", peak, &bound, 1 << 20);
 }
 
-/// A PDF of about 1 KB: one empty A4 repeated in `/Kids` 10,000 times, 300 dpi; the same with a
+/// A PDF of about 1 KB: one empty A4 repeated in `/Kids` 10,000 times, 300 ppi; the same with a
 /// common Flate stream of 256 MiB — `separate.limit` (`samples`) without running the interpreter:
 /// the peak is much less than the decompressed stream.
 #[test]
@@ -183,7 +183,7 @@ fn kids_repeats_are_samples_limit_before_census() {
         let (run, peak, seconds) = measured(
             Limits::default(),
             sep::Options {
-                dpi: 300,
+                ppi: 300,
                 ..Default::default()
             },
             pdf,
@@ -209,7 +209,7 @@ fn kids_repeats_are_samples_limit_before_census() {
 }
 
 /// Diff review of step 3, item 1: 100 pages of 10 × 10 pt — repeats in `/Kids` with a common Flate
-/// stream of 64 MiB of spaces, 72 dpi. `samples` does not hold them; the interpreter work limit per
+/// stream of 64 MiB of spaces, 72 ppi. `samples` does not hold them; the interpreter work limit per
 /// call — `separate.limit` at the census faster than 5 s (without it — about 20 s: every page
 /// decompresses and reads 64 MiB three times).
 #[test]
@@ -226,7 +226,7 @@ fn kids_repeats_of_heavy_stream_are_work_limit() {
     let (run, peak, seconds) = measured(
         Limits::default(),
         sep::Options {
-            dpi: 72,
+            ppi: 72,
             ..Default::default()
         },
         &pdf,
@@ -245,7 +245,7 @@ fn kids_repeats_of_heavy_stream_are_work_limit() {
     assert!(seconds < 5.0, "{seconds:.2} s");
 }
 
-/// 1,100 × 10 pt, 6,000 dpi, `jpeg` — `separate.size` before the render.
+/// 1,100 × 10 pt, 6,000 ppi, `jpeg` — `separate.size` before the render.
 #[test]
 #[ignore]
 fn jpeg_side_is_size_before_render() {
@@ -254,7 +254,7 @@ fn jpeg_side_is_size_before_render() {
     let (run, peak, _) = measured(
         Limits::default(),
         sep::Options {
-            dpi: 6000,
+            ppi: 6000,
             format: sep::Format::Jpeg,
             ..Default::default()
         },
@@ -317,7 +317,7 @@ fn ten_thousand_small_pages_png() {
     assert!(per_page <= 8 << 10, "{per_page}");
 }
 
-/// 60 spot inks with a common name start of 252 bytes, A4 at 300 dpi, `tiff` (step 4): `Ok`, 65
+/// 60 spot inks with a common name start of 252 bytes, A4 at 300 ppi, `tiff` (step 4): `Ok`, 65
 /// files with different names — 64 plates and the composite; the spot ink names are truncated (`~`)
 /// and differ by the number `s<k>` (R5).
 #[test]
@@ -346,7 +346,7 @@ fn sixty_spots_with_common_prefix() {
     let (run, peak, seconds) = measured(
         Limits::default(),
         sep::Options {
-            dpi: 300,
+            ppi: 300,
             ..Default::default()
         },
         &pdf,
@@ -407,7 +407,7 @@ fn sixty_thousand_square_live_bytes() {
     let done = run_with(
         &engine(),
         &sep::Options {
-            dpi: 300,
+            ppi: 300,
             ..Default::default()
         },
         &pdf,
@@ -452,7 +452,7 @@ fn mib_a(options: &mut ifpdf_render::Options) {
 }
 
 /// T2 (S1-94): `separate` to disk on 4 threads with phase A's ceilings at 1 MiB and `memory`
-/// 48 MiB, a 5,120² pt page at 72 dpi (four 26 Mpx plates, 105 MB: at least three passes): the
+/// 48 MiB, a 5,120² pt page at 72 ppi (four 26 Mpx plates, 105 MB: at least three passes): the
 /// live peak of the call is within `memory` and the outcome is `Ok`. (a) the `tiffsep` settings
 /// (LZW plates and the TIFF composite) catch the held first pass and the writer outside the
 /// budget; (b) the `tiffsep1` settings with compression None catch the 1-bit page planes outside
@@ -469,7 +469,7 @@ fn separate_peak_within_memory() {
         "0.2 0.3 0.4 0.1 k 0 0 5120 5120 re f 0 0.5 0 0 k 0 0 2560 5120 re f",
     )]);
     let tiffsep = sep::Options {
-        dpi: 72,
+        ppi: 72,
         format: sep::Format::Tiff,
         compression: sep::Compression::Lzw,
         plates: true,
@@ -477,7 +477,7 @@ fn separate_peak_within_memory() {
         ..Default::default()
     };
     let tiffsep1 = sep::Options {
-        dpi: 72,
+        ppi: 72,
         format: sep::Format::Tiff,
         compression: sep::Compression::None,
         plates: true,

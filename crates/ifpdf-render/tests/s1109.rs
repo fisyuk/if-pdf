@@ -124,7 +124,7 @@ fn samples(plates: &Plates) -> Vec<(Vec<u8>, Vec<u8>)> {
 }
 
 /// T3 of brief S1-171 P1 (D1, D2; measure `s1171_twins`, whose generator writes the twins): the
-/// own appearance of an annotation without `/AP` draws equal to its twin content at 72 dpi,
+/// own appearance of an annotation without `/AP` draws equal to its twin content at 72 ppi,
 /// tolerance 0, one row per run path. `ci_ca`: two pieces, the opacity on the first only;
 /// `sq_ca`: one piece, the stroke at the opacity too; a gray `Square /C` on a page whose content
 /// leaves `cm`, `w`, `d`, a colour and a clip unrestored and whose `/DefaultGray` remaps the gray
@@ -187,7 +187,7 @@ const P2_RES: &str = "/ExtGState << /Ga << /CA 0.5 /ca 0.5 >> /Gm << /BM /Multip
 const P2_HELV: &str =
     "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>";
 
-/// One case of measure `s1171_p2_twins` as its generator writes it, at 72 dpi: page 1 the print
+/// One case of measure `s1171_p2_twins` as its generator writes it, at 72 ppi: page 1 the print
 /// annotation `annot` (with `/F 4`) without `/AP` on the cyan background, the catalog keys
 /// `catalog`; page 2 the twin content `twin` inside `q … Q` with Helvetica, Times-Bold (`/TB`)
 /// and the generator's `/Helv` as fonts, `xobjects` its forms (objects 5, 6, … as `/X0`, `/X1`).
@@ -211,7 +211,7 @@ fn p2_case(annot: &str, catalog: &str, twin: &str, xobjects: &[String]) -> (Plat
 }
 
 /// T4 of brief S1-171 P2 (measure `s1171_p2_twins`, where gs 10.08 with the reference font map
-/// draws each annotation page equal to its twin at 72 dpi): the engine draws the annotation page
+/// draws each annotation page equal to its twin at 72 ppi): the engine draws the annotation page
 /// equal to the twin page, tolerance 0, one row per run path. `ft_text_ca`: a `FreeText` text whose
 /// font is in its `/DR`, at `/CA 0.5`; `wd_q1_acro`: a `Widget` `/Q 1` whose font is only in
 /// `/AcroForm /DR`; `pp_own`: an open `Popup`, fonts of a name; `st_draft`: the `Stamp` caption

@@ -38,8 +38,8 @@ include = [
 [dependencies]
 # Decompression of the CJK substitution font (brief S1-41, R9, R11); BSD-3/MIT, already in Cargo.lock.
 brotli-decompressor = "5.0.3"
-# Embedding (brief S1-58): font program compression, tag, subset — as in `ifpdf-draw`,
-# MIT/Apache-2.0, already in Cargo.lock.
+# Embedding (brief S1-58): font program compression, tag, subset; MIT/Apache-2.0, already in
+# Cargo.lock.
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 libm = "0.2.16"
 ifpdf-content = { workspace = true }

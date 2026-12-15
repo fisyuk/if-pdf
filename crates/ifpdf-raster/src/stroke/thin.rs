@@ -134,7 +134,7 @@ mod tests {
         r.row(row).to_vec()
     }
 
-    /// Examples of §4.2 at 72 dpi (device y = 100 − y): `10 10 m 20 10 l` — row 90, columns 10–20;
+    /// Examples of §4.2 at 72 ppi (device y = 100 − y): `10 10 m 20 10 l` — row 90, columns 10–20;
     /// `10.5 → 20.5` — 10–19; `10.75 → 20.75` — 10–20.
     #[test]
     fn horizontal_ends() {

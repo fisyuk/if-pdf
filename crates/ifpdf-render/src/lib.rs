@@ -71,7 +71,7 @@ mod shading;
 // `device/tiles.rs`.
 mod tiling;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::Arc;
 
@@ -137,8 +137,8 @@ pub struct Limits {
     /// The page work: the sum of the edges and records of all fills and clip areas
     /// (intermediate diff review, item 4 (b)). The S1-24 stroke adds the work
     /// of the fills of its pieces. 2^34: a margin of 114× over the heavy synthetic page A8
-    /// (10 000 fills with curves on A4 at 600 dpi: 1.5·10⁸), 437 804× over the largest
-    /// on the ready pages of the corpus at 600 dpi (`tests/corpus.rs`). Images (S1-17)
+    /// (10 000 fills with curves on A4 at 600 ppi: 1.5·10⁸), 437 804× over the largest
+    /// on the ready pages of the corpus at 600 ppi (`tests/corpus.rs`). Images (S1-17)
     /// add the sampling work here (spans, slope samples) and the `/Interpolate` filter.
     pub work: u64,
     /// The data or codec output of one image, bytes (brief S1-17, R13): 1 GiB.
@@ -168,13 +168,13 @@ pub struct Limits {
     /// wedges (brief S1-19, R13). 2^28.
     pub shade_pieces: u64,
     /// The plate samples of a page: W × H × the number of planes, before the pass (brief S1-36, R4:
-    /// 'a huge empty page at 4000 dpi'). 2^40 ≈ 1.1·10¹², independent of dpi.
+    /// 'a huge empty page at 4000 ppi'). 2^40 ≈ 1.1·10¹², independent of ppi.
     pub plate_samples: u64,
     /// The clip area cache, bytes (brief S1-36, R3: in the memory estimate of phase A). 64 MiB.
     pub clip_cache: u64,
     /// The executions of tiling pattern cells per page (brief S1-49, part 3, rule 8):
     /// 2²⁴; the number of painting tiles is counted before their execution, beyond the remainder
-    /// `render.limit`. Independent of dpi. The render passes it to the interpreter
+    /// `render.limit`. Independent of ppi. The render passes it to the interpreter
     /// (`ifpdf_content::Limits::tiles`).
     pub tiles: u64,
     /// The raster of a cell sample at tile acceleration, bytes (brief S1-49, part 3, rule 7):
@@ -210,21 +210,21 @@ impl Default for Limits {
 }
 
 impl Limits {
-    /// The limits at the resolution `dpi` (brief S1-36, R4): up to 600 dpi, [`Limits::default`];
-    /// above it the area limits (`pixels`) grow as (dpi / 600)², the line limits are counted by
+    /// The limits at the resolution `ppi` (brief S1-36, R4): up to 600 ppi, [`Limits::default`];
+    /// above it the area limits (`pixels`) grow as (ppi / 600)², the line limits are counted by
     /// length (`work`,
-    /// `records`, `shade_pieces`, `stroke_thin_pixels`) as dpi / 600; the decompressed bytes
+    /// `records`, `shade_pieces`, `stroke_thin_pixels`) as ppi / 600; the decompressed bytes
     /// (`image_work`), the limits of one fill (`edges`), memory and the rest stay as before.
     /// The resolution is in the ticket: the limits do not depend on the machine. The colour
-    /// `function_ops` grows as `pixels` by [`ColorLimits::for_dpi`] (brief S1-197, D7).
-    pub fn for_dpi(dpi: u32) -> Limits {
+    /// `function_ops` grows as `pixels` by [`ColorLimits::for_ppi`] (brief S1-197, D7).
+    pub fn for_ppi(ppi: u32) -> Limits {
         let base = Limits::default();
-        if dpi <= 600 {
+        if ppi <= 600 {
             return base;
         }
-        let dpi = u128::from(dpi);
-        let line = |v: u64| u64::try_from(u128::from(v) * dpi / 600).unwrap_or(u64::MAX);
-        let area = |v: u64| u64::try_from(u128::from(v) * dpi * dpi / 360_000).unwrap_or(u64::MAX);
+        let ppi = u128::from(ppi);
+        let line = |v: u64| u64::try_from(u128::from(v) * ppi / 600).unwrap_or(u64::MAX);
+        let area = |v: u64| u64::try_from(u128::from(v) * ppi * ppi / 360_000).unwrap_or(u64::MAX);
         Limits {
             pixels: area(base.pixels),
             work: line(base.work),
@@ -252,7 +252,7 @@ pub struct ColorLimits {
     /// not counted. 128.
     pub links: u32,
     /// The function steps per page: an area limit (brief S1-197, D7), since a type 1 shading calls
-    /// its function once per pixel. 2^36; above 600 dpi [`ColorLimits::for_dpi`] raises it as
+    /// its function once per pixel. 2^36; above 600 ppi [`ColorLimits::for_ppi`] raises it as
     /// `pixels`.
     pub function_ops: u64,
     /// The decompressed bytes of one function or Indexed table. 64 MiB.
@@ -266,28 +266,28 @@ pub struct ColorLimits {
 }
 
 impl ColorLimits {
-    /// The colour limits at the resolution `dpi` (brief S1-197, D7): up to 600 dpi,
-    /// [`ColorLimits::default`]; above it `function_ops` grows as (dpi / 600)², as `pixels` of
-    /// [`Limits::for_dpi`], the rest stay.
+    /// The colour limits at the resolution `ppi` (brief S1-197, D7): up to 600 ppi,
+    /// [`ColorLimits::default`]; above it `function_ops` grows as (ppi / 600)², as `pixels` of
+    /// [`Limits::for_ppi`], the rest stay.
     ///
     /// # Examples
     ///
     /// ```
     /// use ifpdf_render::ColorLimits;
     ///
-    /// assert_eq!(ColorLimits::for_dpi(600), ColorLimits::default());
+    /// assert_eq!(ColorLimits::for_ppi(600), ColorLimits::default());
     /// assert_eq!(
-    ///     ColorLimits::for_dpi(1200).function_ops,
+    ///     ColorLimits::for_ppi(1200).function_ops,
     ///     4 * ColorLimits::default().function_ops
     /// );
     /// ```
-    pub fn for_dpi(dpi: u32) -> ColorLimits {
+    pub fn for_ppi(ppi: u32) -> ColorLimits {
         let base = ColorLimits::default();
-        if dpi <= 600 {
+        if ppi <= 600 {
             return base;
         }
-        let dpi = u128::from(dpi);
-        let area = |v: u64| u64::try_from(u128::from(v) * dpi * dpi / 360_000).unwrap_or(u64::MAX);
+        let ppi = u128::from(ppi);
+        let area = |v: u64| u64::try_from(u128::from(v) * ppi * ppi / 360_000).unwrap_or(u64::MAX);
         ColorLimits {
             function_ops: area(base.function_ops),
             ..base
@@ -519,7 +519,9 @@ impl fmt::Debug for Profiles {
 /// (the device matrix, the default clip, every rounding): it only clips the painting and sizes
 /// the buffers. The plate list, names, equivalents and warnings are those of the page; band
 /// counters and [`Spent`] are the window's. A refusal by a limit that counts painted work can
-/// differ: a window may pass where the page refuses.
+/// differ: a window may pass where the page refuses. An image is sampled only over the window
+/// where no sample outside it can add to the page's warnings, repairs or notes, which stay the
+/// page's.
 ///
 /// `width` and `height` are in 1 … `MAX_SIDE`, `x` and `y` in −`MAX_SIDE` … `MAX_SIDE`
 /// (`ifpdf_raster::MAX_SIDE`); a window is refused with `page_space`, [`Media::Fixed`],
@@ -569,6 +571,21 @@ impl Cut {
     /// has none.
     pub(crate) fn held_cols(&self, width: u32) -> std::ops::Range<u32> {
         held(&self.cols, width)
+    }
+
+    /// The held area in page device pixels (brief S1-207 P1, D2): the held columns and rows.
+    pub(crate) fn held_area(&self, geometry: &Geometry) -> ifpdf_raster::PixelRect {
+        let (cols, rows) = (
+            self.held_cols(geometry.width),
+            self.held_rows(geometry.height),
+        );
+        let at = |v: u32| i32::try_from(v).unwrap_or(i32::MAX);
+        ifpdf_raster::PixelRect {
+            x0: at(cols.start),
+            y0: at(rows.start),
+            x1: at(cols.end),
+            y1: at(rows.end),
+        }
     }
 
     /// The window rows (from its top) of page rows `rows`, inside the page.
@@ -673,16 +690,16 @@ pub struct Options {
     /// The resolution for both axes, an integer (as the `gsref` recipe): 72. The render takes the
     /// resolution
     /// only from [`Options::axes`]: with `resolution` this field has no effect.
-    pub dpi: u32,
-    /// The resolution per axis (rx, ry) in dpi, fractional as `-rXxY` of gs (brief S1-78 P2a, item
+    pub ppi: u32,
+    /// The resolution per axis (rx, ry) in ppi, fractional as `-rXxY` of gs (brief S1-78 P2a, item
     /// 1):
-    /// none by default, then `dpi` for both axes. Each axis is finite and not less than 1,
+    /// none by default, then `ppi` for both axes. Each axis is finite and not less than 1,
     /// otherwise
     /// `render.options`; with `page_space` it is also `render.options`. `Some([n, n])` with an
     /// integer n
-    /// gives the same bytes as `dpi = n`. The render does not touch the limits: whoever sets `Some`
-    /// also sets `limits`, [`Limits::for_dpi`] of ⌈max(rx, ry)⌉, and `color`,
-    /// [`ColorLimits::for_dpi`] of the same.
+    /// gives the same bytes as `ppi = n`. The render does not touch the limits: whoever sets `Some`
+    /// also sets `limits`, [`Limits::for_ppi`] of ⌈max(rx, ry)⌉, and `color`,
+    /// [`ColorLimits::for_ppi`] of the same.
     pub resolution: Option<[f64; 2]>,
     /// The canvas (brief S1-78 P2a, items 2–3): [`Media::Page`] by default, the raster equals the
     /// page
@@ -693,7 +710,7 @@ pub struct Options {
     /// The 'page space' geometry (brief S1-59, T3: the flattening raster): the box is MediaBox
     /// (`page_box` has no effect), without the `/Rotate` rotation, without the CropBox clip; the
     /// raster origin is
-    /// the lower left corner of MediaBox, the size grows upwards: W = ⌈w·dpi/72⌉, H = ⌈h·dpi/72⌉
+    /// the lower left corner of MediaBox, the size grows upwards: W = ⌈w·ppi/72⌉, H = ⌈h·ppi/72⌉
     /// (w, h are the MediaBox sides in pt with `/UserUnit`), the default clip is the whole raster.
     /// None by default: the plates stay byte for byte the same.
     pub page_space: bool,
@@ -862,6 +879,36 @@ pub struct Options {
     /// (`ifpdf_raster::MAX_SIDE`); `translate` is refused with `page_space`, [`Media::Fit`] and a
     /// [`Window`] (`render.options`).
     pub translate: Option<[f64; 2]>,
+    /// The reading of optional content the page is drawn by ([`LayerChoice`]; brief S1-195, D8):
+    /// the file's own by default. The page census runs on the page interpreter, so whatever of it
+    /// depends on visibility (the inks, the compositor signs) follows this choice, as it would on a
+    /// copy of the file with those states. The equality of `Options` compares it, so a kept page
+    /// record ([`KeptDocument`]) is kept per choice. The render applies neither `/RBGroups` nor
+    /// `/Locked`: those are rules of a viewer's user interface (ISO 32000-2 §8.11.4.3, Table 99).
+    pub layers: LayerChoice,
+}
+
+/// Which states of optional content a render draws by ([`Options::layers`]; brief S1-195, D8).
+#[non_exhaustive]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum LayerChoice {
+    /// The file's reading ([`Document::layers`]) with its warnings, as a render without the field.
+    #[default]
+    Document,
+    /// No optional content: the reading of a catalog without `/OCProperties` (ISO 32000-2
+    /// §8.11.4.2, [`Document::layers_ignored`]), every OCG on. `/OCProperties` is not read, so a
+    /// document whose `/OCProperties` is refused draws. The caller chose it, so there is neither
+    /// the `pdf.oc` note about the missing `/OCProperties` nor a `pdf.by_standard` note from it;
+    /// every other note and refusal of optional content stays.
+    Absent,
+    /// The file's reading with the caller's state per OCG, by `[num, gen]`
+    /// ([`ifpdf_model::Layers::with_states`]): each listed OCG takes its state over `/D` and
+    /// `/AS`, the unlisted ones keep the file's reading. The drawing equals that of a copy whose
+    /// `/D` sets those states and that has no `/AS`. An OCG whose intent makes it not affect
+    /// visibility (§8.11.2.3) is drawn as without a state. Each id must be an OCG of the catalog
+    /// `/OCGs`: another one, every id of a document without `/OCProperties` included, is
+    /// `render.options` before painting. The warnings of the file's reading stay.
+    States(BTreeMap<[u32; 2], bool>),
 }
 
 /// Rollbacks of the transparency rules (brief S1-20, A3 'Render rollbacks'): each flag changes one
@@ -1349,7 +1396,7 @@ fn kinds_with(
 impl Default for Options {
     fn default() -> Self {
         Options {
-            dpi: 72,
+            ppi: 72,
             resolution: None,
             media: Media::Page,
             page_box: BoxKind::Media,
@@ -1384,13 +1431,14 @@ impl Default for Options {
             window: None,
             kept: None,
             translate: None,
+            layers: LayerChoice::Document,
         }
     }
 }
 
 impl Options {
-    /// The parameters with the resolution `dpi`, the limits [`Limits::for_dpi`] and the colour
-    /// limits [`ColorLimits::for_dpi`], the rest by default.
+    /// The parameters with the resolution `ppi`, the limits [`Limits::for_ppi`] and the colour
+    /// limits [`ColorLimits::for_ppi`], the rest by default.
     ///
     /// # Examples
     ///
@@ -1398,24 +1446,24 @@ impl Options {
     /// use ifpdf_render::{Limits, Options};
     ///
     /// let options = Options::new(600);
-    /// assert_eq!(options.dpi, 600);
-    /// assert_eq!(options.limits, Limits::for_dpi(600));
+    /// assert_eq!(options.ppi, 600);
+    /// assert_eq!(options.limits, Limits::for_ppi(600));
     /// ```
-    pub fn new(dpi: u32) -> Options {
+    pub fn new(ppi: u32) -> Options {
         Options {
-            dpi,
-            limits: Limits::for_dpi(dpi),
-            color: ColorLimits::for_dpi(dpi),
+            ppi,
+            limits: Limits::for_ppi(ppi),
+            color: ColorLimits::for_ppi(ppi),
             ..Options::default()
         }
     }
 
-    /// The resolution per axis (rx, ry) in dpi: `resolution` or `dpi` for both axes. The render
+    /// The resolution per axis (rx, ry) in ppi: `resolution` or `ppi` for both axes. The render
     /// takes the resolution only from here.
     pub fn axes(&self) -> [f64; 2] {
         match self.resolution {
             Some(pair) => pair,
-            None => [f64::from(self.dpi); 2],
+            None => [f64::from(self.ppi); 2],
         }
     }
 }
@@ -1829,7 +1877,7 @@ fn stroke_by_standard(count: u64, kinds: ifpdf_raster::StrokeKinds, text: u64) -
     let mut items: Vec<String> = Vec::new();
     if kinds.adjust {
         items.push(
-            "table 51 and 10.7.5, no stroke adjustment unless /SA is set, gs adjusts below 150 dpi"
+            "table 51 and 10.7.5, no stroke adjustment unless /SA is set, gs adjusts below 150 ppi"
                 .into(),
         );
     }
@@ -2091,7 +2139,7 @@ fn device_planes(options: &Options) -> Option<usize> {
 }
 
 /// The geometry of the options (brief S1-78 P2a, items 1–2): the resolution axes are finite and at
-/// least 1; the page space — only with an integer `dpi` and without a canvas; the canvas sides are
+/// least 1; the page space — only with an integer `ppi` and without a canvas; the canvas sides are
 /// finite and greater than 0, for `Fixed` and `Fit` a side in pixels — no more than `MAX_SIDE`.
 /// Then [`check_translate`]. Otherwise `render.options`.
 pub(crate) fn check_geometry(options: &Options) -> Result<(), Error> {
@@ -2108,7 +2156,7 @@ fn check_canvas(options: &Options) -> Result<(), Error> {
         }
         if options.page_space {
             return Err(Error::Options(
-                "page_space only with an integer dpi and no resolution".into(),
+                "page_space only with an integer ppi and no resolution".into(),
             ));
         }
     }
@@ -2148,7 +2196,7 @@ fn check_translate(options: &Options) -> Result<(), Error> {
     };
     let max = f64::from(ifpdf_raster::MAX_SIDE);
     let [rx, ry] = options.axes();
-    let within = |v: f64, dpi: f64| v.is_finite() && (v * dpi / 72.0).abs() <= max;
+    let within = |v: f64, ppi: f64| v.is_finite() && (v * ppi / 72.0).abs() <= max;
     if !(within(tx, rx) && within(ty, ry)) {
         return Err(Error::Options(format!(
             "translate [{tx}, {ty}] pt: each number is finite and at most {max} pixels"
@@ -3325,6 +3373,68 @@ pub(crate) struct PageRecord {
     a: device::StateA,
     content: ifpdf_content::Spent,
     cmds: Option<list::Capture>,
+    /// E of brief S1-207 P1, D4: the bounding box of the areas the eligible image draws of phase A
+    /// sampled uncut; `None` when there were none.
+    extent: Option<ifpdf_raster::PixelRect>,
+    /// The row extent of brief S1-215 P2 (`design.md`, 'The store'): the uncut fill range rows of
+    /// the eligible paths phase A did not cut; `None` when there were none.
+    rows: Option<(i32, i32)>,
+    /// The page raster's rows (variant (B)'s predicate, [`device::half`]).
+    height: i32,
+}
+
+impl PageRecord {
+    /// A record serves a render with the held area `held` (`None`: the whole page) when its
+    /// eligible image draws sampled inside it (brief S1-207 P1, D4) and its eligible paths' range
+    /// rows lie inside its rows (brief S1-215 P2): a fresh render there cuts none of them. A held
+    /// area of at least half the page's rows cuts no path ([`device::half`], variant (B)).
+    pub(crate) fn serves(&self, held: Option<ifpdf_raster::PixelRect>) -> bool {
+        let Some(held) = held else {
+            return true;
+        };
+        let images = self
+            .extent
+            .is_none_or(|extent| device::inside(&extent, &held));
+        let (y0, y1) = device::window_rows(&held, self.height);
+        let paths =
+            device::half(&held, self.height) || self.rows.is_none_or(|(a, z)| a >= y0 && z <= y1);
+        images && paths
+    }
+}
+
+/// The layers of [`Options::layers`] and their warnings (brief S1-195, D8): the file's reading,
+/// the reading without `/OCProperties`, or the file's reading with the caller's states, whose ids
+/// must be OCGs of the catalog `/OCGs` (`render.options`).
+fn page_layers<'d>(
+    doc: &'d Document,
+    choice: &LayerChoice,
+) -> Result<(ifpdf_model::Layers<'d>, Vec<Warning>), Error> {
+    let unknown = |num: u32, r#gen: u32| {
+        Error::Options(format!("layer {num} {gen} is not in the catalog /OCGs"))
+    };
+    match choice {
+        LayerChoice::Document => {
+            let layers = doc.layers()?;
+            let warnings = layers.warnings().to_vec();
+            Ok((layers, warnings))
+        }
+        LayerChoice::Absent => Ok((doc.layers_ignored(), Vec::new())),
+        LayerChoice::States(states) => {
+            let layers = doc.layers()?;
+            let warnings = layers.warnings().to_vec();
+            let mut ids = BTreeMap::new();
+            for (&[num, r#gen], &on) in states {
+                let Ok(r#gen) = u16::try_from(r#gen) else {
+                    return Err(unknown(num, r#gen));
+                };
+                ids.insert(ifpdf_model::ObjId { num, r#gen }, on);
+            }
+            let layers = layers
+                .with_states(&ids)
+                .map_err(|id| unknown(id.num, u32::from(id.r#gen)))?;
+            Ok((layers, warnings))
+        }
+    }
 }
 
 fn fresh_head<'d>(
@@ -3340,8 +3450,11 @@ fn fresh_head<'d>(
         Ok(read) => read.value.geometry.device,
         Err(_) => [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
     };
-    let interpreter = Interpreter::new(
+    // The reading of optional content the caller chose (brief S1-195, D8).
+    let (layers, mut warnings) = page_layers(doc, &options.layers)?;
+    let mut interpreter = Interpreter::with_layers(
         doc,
+        layers,
         ifpdf_content::Options {
             limits: ifpdf_content::Limits {
                 tiles: options.limits.tiles,
@@ -3350,9 +3463,7 @@ fn fresh_head<'d>(
             annotations: options.annotations,
             device,
         },
-    )?;
-    let mut warnings = interpreter.warnings;
-    let mut interpreter = interpreter.value;
+    );
     // The target media of the print (brief S1-172 P2, D10d): a `Watermark` with `/FixedPrint` is
     // placed on it; none when the layout failed.
     interpreter.set_target_media(
@@ -3536,9 +3647,16 @@ fn run(
     let mut key = kept
         .as_ref()
         .map(|_| kept::PageKey::of(page, options, pass.streaming));
+    // The window's held area (brief S1-207 P1, D2, D4): the lookup key of a record cut for it.
+    let held_area = match (&kept, options.window) {
+        (Some(_), Some(window)) => geometry::layout(page, options)
+            .ok()
+            .map(|read| Cut::new(window, &read.value.geometry).held_area(&read.value.geometry)),
+        _ => None,
+    };
     let mut found = match (&kept, &key, &budget_record) {
         (_, _, Some(record)) => Some(Arc::clone(record)),
-        (Some(kept), Some(key), None) if !budget_first => kept.page(key),
+        (Some(kept), Some(key), None) if !budget_first => kept.page(key, held_area),
         _ => None,
     };
     let color = color_options(options);
@@ -3613,7 +3731,7 @@ fn run(
                 // Today's plan: the store as without a budget.
                 PlanKind::Today => {
                     found = match (&kept, &key) {
-                        (Some(kept), Some(key)) => kept.page(key),
+                        (Some(kept), Some(key)) => kept.page(key, held_area),
                         _ => None,
                     };
                 }
@@ -3745,6 +3863,9 @@ fn run(
         kept.clone(),
     )?;
     device.images.cache = Some(&mut pass.cache);
+    if let Some(cut) = &cut {
+        device.image_cut.hold(cut.held_area(&layout.geometry));
+    }
     // The capture of the fill list for the store (brief S1-178 P2, D12): one pass, not served.
     // The first pass of a served plan captures into its pass-local record, stopping at either
     // limit (brief S1-181 P4, D2, D4).
@@ -3774,10 +3895,15 @@ fn run(
             None
         }
         Some(pipe) => {
+            // The workers take the calling thread's priority class (brief S1-220).
+            let class = ifpdf_host::ThreadClass::current();
             replayed = std::thread::scope(|scope| {
                 let close = list::Close(&pipe);
                 for _ in 1..options.threads.max(1) {
-                    scope.spawn(|| pipe.work());
+                    scope.spawn(|| {
+                        class.apply();
+                        pipe.work();
+                    });
                 }
                 let replayed = match (&served, fresh.as_mut()) {
                     (Some(record), _) => {
@@ -4056,6 +4182,7 @@ fn run(
         page_cs,
         unpainted: device.unpainted(device_planes.unwrap_or_else(|| planes.count()) + 1),
     };
+    let image_cut = device.image_cut;
     let a = device.take_a(early);
     let cmds = capture.map(|capture| {
         let mut cmds = std::mem::take(&mut *capture.lock().unwrap_or_else(|e| e.into_inner()));
@@ -4069,6 +4196,9 @@ fn run(
         a,
         content: *content,
         cmds,
+        extent: image_cut.extent(),
+        rows: image_cut.rows(),
+        height: image_cut.height(),
     };
     device.put_a(&record.a, true);
     let result = assemble(
@@ -4090,7 +4220,8 @@ fn run(
         return result;
     }
     // The put (brief S1-178 P2, D12): an `Ok` render in one pass on the list path, not cancelled,
-    // whose capture stayed within the store limit.
+    // whose capture stayed within the store limit; under the held area when phase A cut an image
+    // draw (brief S1-207 P1, D4).
     if let (Ok(_), Some(kept), Some(key), Some(bytes)) = (
         &result,
         &kept,
@@ -4098,6 +4229,10 @@ fn run(
         record.cmds.as_ref().and_then(list::Capture::bytes),
     ) && !options.cancel.is_cancelled()
     {
+        let key = match held_area.filter(|_| image_cut.cut()) {
+            Some(held) => key.cut(held),
+            None => key,
+        };
         kept.put_page(key, Arc::new(record), bytes);
     }
     result
@@ -4562,5 +4697,128 @@ mod pass_plans {
             spent.image_work,
             one.image_work
         );
+    }
+}
+
+/// Brief S1-220: the engine's workers run at the calling thread's priority class. The worker
+/// bodies (`list::Pipeline::work`, the copy of `band::gather`) note their thread and class here
+/// while the test's child process arms the record; other tests leave it unarmed.
+#[cfg(test)]
+mod worker_class {
+    use std::sync::{Mutex, PoisonError};
+    use std::thread::ThreadId;
+
+    use ifpdf_host::ThreadClass;
+
+    type Seen = Vec<(&'static str, ThreadId, ThreadClass)>;
+
+    /// `Some` — armed: (site, thread, class) of each entry into a worker body.
+    static SEEN: Mutex<Option<Seen>> = Mutex::new(None);
+
+    /// The entry of the current thread into the worker body `site`, when the record is armed.
+    pub(crate) fn seen(site: &'static str) {
+        let mut seen = SEEN.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(seen) = seen.as_mut() {
+            seen.push((site, std::thread::current().id(), ThreadClass::current()));
+        }
+    }
+
+    /// A render with `threads` 4 (bands of 100 rows, so that the page is not one band) from a
+    /// thread set to `QOS_CLASS_UTILITY`: the fill-list workers and the band-copy workers run,
+    /// each at the caller's class (a `std::thread` worker starts at
+    /// `QOS_CLASS_DEFAULT` otherwise, `docs/tasks/S1-220/measurements.md`). Run in a child process
+    /// of its own, so that no other test's render adds its workers to the record. Rollback: drop
+    /// `class.apply()` at one site — the test fails.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn workers_take_the_caller_class() {
+        const CHILD: &str = "IFPDF_RENDER_WORKER_CLASS_CHILD";
+        const DONE: &str = "worker classes checked";
+        if std::env::var_os(CHILD).is_none() {
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "worker_class::workers_take_the_caller_class",
+                    "--nocapture",
+                    "--test-threads",
+                    "1",
+                ])
+                .env(CHILD, "1")
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(out.status.success(), "{stdout}\n{stderr}");
+            assert!(stdout.contains(DONE), "the child checked nothing: {stdout}");
+            return;
+        }
+        *SEEN.lock().unwrap() = Some(Vec::new());
+        let utility = ThreadClass::utility();
+        let caller = std::thread::spawn(move || {
+            utility.apply();
+            assert_eq!(ThreadClass::current(), utility, "the caller's class");
+            let doc = ifpdf_model::Document::open(
+                ifpdf_model::Bytes::from(page_pdf(
+                    2000,
+                    b"0 0 0 1 k 0 0 2000 2000 re f 0.5 0.2 0 0 k 100 300 1800 1500 re f",
+                )),
+                &ifpdf_model::Limits::default(),
+            )
+            .unwrap();
+            let page = doc.page(1).unwrap().unwrap();
+            let mut options = crate::Options::new(72);
+            (options.threads, options.band_rows) = (4, 100);
+            crate::render(&doc, &page, &options).unwrap();
+            std::thread::current().id()
+        })
+        .join()
+        .unwrap();
+        let seen = SEEN.lock().unwrap().take().unwrap();
+        for site in ["fill", "gather"] {
+            assert!(
+                seen.iter()
+                    .any(|&(s, thread, _)| s == site && thread != caller),
+                "{site}: no worker thread ran: {seen:?}, caller {caller:?}"
+            );
+        }
+        let off: Vec<_> = seen.iter().filter(|entry| entry.2 != utility).collect();
+        assert!(off.is_empty(), "not at the caller's class: {off:?}");
+        println!("{DONE}");
+    }
+
+    /// A file of one `side` × `side` pt page with the content `content`.
+    #[cfg(target_os = "macos")]
+    fn page_pdf(side: u32, content: &[u8]) -> Vec<u8> {
+        let objects: [Vec<u8>; 4] = [
+            b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+            format!(
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {side} {side}] /Contents 4 0 R >>"
+            )
+            .into_bytes(),
+            [
+                format!("<< /Length {} >>\nstream\n", content.len()).as_bytes(),
+                content,
+                b"\nendstream",
+            ]
+            .concat(),
+        ];
+        let mut pdf = b"%PDF-1.7\n".to_vec();
+        let mut offsets = Vec::new();
+        for (k, body) in objects.iter().enumerate() {
+            offsets.push(pdf.len());
+            pdf.extend_from_slice(format!("{} 0 obj\n", k + 1).as_bytes());
+            pdf.extend_from_slice(body);
+            pdf.extend_from_slice(b"\nendobj\n");
+        }
+        let xref = pdf.len();
+        pdf.extend_from_slice(b"xref\n0 5\n0000000000 65535 f \n");
+        for offset in offsets {
+            pdf.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+        }
+        pdf.extend_from_slice(
+            format!("trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n").as_bytes(),
+        );
+        pdf
     }
 }

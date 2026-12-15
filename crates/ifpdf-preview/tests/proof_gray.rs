@@ -148,8 +148,8 @@ fn decode_png(b: &[u8]) -> (png::ColorType, Vec<u8>) {
     (info.color_type, buf)
 }
 
-/// Grey PNG and JPEG: a white page — 255; PNG — type 0 without `iCCP`, `pHYs` 2835 at 72 dpi,
-/// luminance as is; JPEG — one component 1×1, JFIF in inches with dpi.
+/// Grey PNG and JPEG: a white page — 255; PNG — type 0 without `iCCP`, `pHYs` 2835 at 72 ppi,
+/// luminance as is; JPEG — one component 1×1, JFIF in inches with ppi.
 #[test]
 fn gray_png_and_jpeg() {
     let (w, h) = (40u32, 20u32);
@@ -183,13 +183,13 @@ fn gray_png_and_jpeg() {
 
     let jpeg = white.jpeg(150, 75, None).unwrap();
     let (jfif, comps) = jfif_and_sof0(&jpeg);
-    assert_eq!(jfif, (1, 150, 150), "JFIF: inches, dpi");
+    assert_eq!(jfif, (1, 150, 150), "JFIF: inches, ppi");
     assert_eq!(comps, [(1, 0x11)]);
     let d = ifpdf_jpeg::decode(&jpeg, &ifpdf_jpeg::Limits::default(), None).unwrap();
     assert!(d.data.iter().all(|&v| v == 255), "white → 255");
 }
 
-/// RGB JPEG: SOF0, Y 2×2, Cb and Cr 1×1, JFIF in inches with dpi; with alpha — a refusal.
+/// RGB JPEG: SOF0, Y 2×2, Cb and Cr 1×1, JFIF in inches with ppi; with alpha — a refusal.
 #[test]
 fn rgb_jpeg_is_s420() {
     let rgb = Image {

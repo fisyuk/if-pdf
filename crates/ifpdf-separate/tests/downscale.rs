@@ -17,7 +17,7 @@ use util::{
     Ink, Memory, Run, assemble, engine, error_code, run, run_with, sep, tiff_ink, tiff_raw,
 };
 
-/// Page 73 × 37 pt: a random CMYK image, one image sample per pixel at 72 dpi (sides not
+/// Page 73 × 37 pt: a random CMYK image, one image sample per pixel at 72 ppi (sides not
 /// divisible by 2, 3, 8).
 fn image_pdf() -> Vec<u8> {
     let (w, h) = (73usize, 37usize);
@@ -70,7 +70,7 @@ fn spot_pdf() -> Vec<u8> {
 
 fn options(n: u32) -> sep::Options {
     sep::Options {
-        dpi: 72,
+        ppi: 72,
         downscale: n,
         compression: sep::Compression::None,
         ..Default::default()

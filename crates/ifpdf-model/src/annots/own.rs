@@ -194,7 +194,7 @@ pub const OWN_WIDGET_FONT: &str =
 /// The largest text size of an own appearance drawn in any font (S1-179 P1, D3, coordinator
 /// decision P1 (1)): the render device's h of "Hy" equals the gs gauge in every face measured up to
 /// 45 pt (Helvetica, measure `s1179_p1`; Times-Bold and Courier, `s1179_p1c`); between 48 and 55 pt
-/// nine of the eleven gauges measured differ by one 720 dpi pixel (`s1179_p1c`), so a size above
+/// nine of the eleven gauges measured differ by one 720 ppi pixel (`s1179_p1c`), so a size above
 /// 45 and below the first of [`OWN_TEXT_MAP_FONT_SIZES`] is not drawn here.
 pub const OWN_TEXT_MAX_SIZE: f64 = 45.0;
 

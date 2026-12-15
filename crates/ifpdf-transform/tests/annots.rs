@@ -434,3 +434,262 @@ fn annotations_alone_equal_apply() {
         }
     }
 }
+
+/// S1-72 P2, the `false` cases of its T6, T7 and T10 (moved from `annot_colors.rs` with S1-211):
+/// the conversion leaves the colour entries of annotations, fields and the form untouched, and
+/// refuses `/NeedAppearances true` where a widget's rebuilt appearance would give a colour outside
+/// the model.
+mod entries {
+    use std::collections::BTreeSet;
+
+    use ifpdf_content::edit::annots::{Annotations, GsKeys};
+    use ifpdf_model::{Body, Dict, Document, ObjId, Object};
+    use ifpdf_transform::{ColorTarget, Error, Limits, Model, Plan, Report, Sources, code, run};
+
+    use super::{open, profile};
+
+    const MODELS: [Model; 3] = [Model::Cmyk, Model::Gray, Model::Rgb];
+
+    const SGREY: &str = "ifpdf-color/profiles/sGrey-v4.icc";
+    const SRGB: &str = "ifpdf-color/profiles/sRGB.icc";
+    const ISO: &str = "ifpdf-color/profiles/ISOcoated_v2_bas.ICC";
+
+    fn target(model: Model) -> ColorTarget {
+        let sources = Sources::new(profile(SGREY), profile(SRGB), profile(ISO));
+        let p = match model {
+            Model::Gray => profile(SGREY),
+            Model::Rgb => profile(SRGB),
+            Model::Cmyk => profile(ISO),
+        };
+        let mut target = ColorTarget::new(p, sources);
+        target.model = model;
+        target
+    }
+
+    fn plan(model: Model) -> Plan {
+        let mut plan = Plan::default();
+        plan.colors = Some(target(model));
+        plan
+    }
+
+    fn stream(dict: &str, data: &[u8]) -> String {
+        format!(
+            "<< /Length {} {dict} >>\nstream\n{}\nendstream",
+            data.len(),
+            String::from_utf8_lossy(data)
+        )
+    }
+
+    /// 1 — catalog (`catalog` — extra keys), 2 — pages, 3 — page (`page` — extra
+    /// keys), 4 — content, then `rest` from number 5.
+    fn pdf(catalog: &str, page: &str, content: &str, rest: &[String]) -> Vec<u8> {
+        let mut objects = vec![
+            format!("<< /Type /Catalog /Pages 2 0 R {catalog} >>").into_bytes(),
+            b"<< /Type /Pages /Count 1 /Kids [3 0 R] >>".to_vec(),
+            format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Contents 4 0 R {page} >>")
+                .into_bytes(),
+            stream("", content.as_bytes()).into_bytes(),
+        ];
+        objects.extend(rest.iter().map(|o| o.clone().into_bytes()));
+        ifpdf_cos::testing::document(&objects)
+    }
+
+    fn go(bytes: &[u8], plan: &Plan) -> (Document, Result<Report, Error>) {
+        let mut doc = open(bytes);
+        let result = run(&mut doc, plan, &Limits::default());
+        (doc, result)
+    }
+
+    fn changed(doc: &Document) -> BTreeSet<u32> {
+        doc.store().changed().map(|id| id.num).collect()
+    }
+
+    fn square(extra: &str) -> String {
+        format!("<< /Type /Annot /Subtype /Square /Rect [0 0 5 5] {extra} >>")
+    }
+
+    fn widget(extra: &str) -> String {
+        format!("<< /Type /Annot /Subtype /Widget /Rect [0 0 5 5] {extra} >>")
+    }
+
+    /// A form with widget 5 on the page: `form` — extra keys of `/AcroForm`, `extra` — of the
+    /// widget.
+    fn form_doc(form: &str, extra: &str, rest: &[String]) -> Vec<u8> {
+        let mut objects = vec![widget(&format!("/FT /Tx /T (a) {extra}"))];
+        objects.extend(rest.iter().cloned());
+        pdf(
+            &format!("/AcroForm << /Fields [5 0 R] {form} >>"),
+            "/Annots [5 0 R]",
+            "0 g",
+            &objects,
+        )
+    }
+
+    /// `Square` in the current `/Annots` of page 1.
+    fn squares(doc: &Document) -> Vec<Dict> {
+        let page = doc.page(1).expect("page").expect("page");
+        let annots = page.dict().get(b"Annots").cloned().expect("Annots");
+        let items = match annots {
+            Object::Ref(n) => match &doc.get(n).expect("get").expect("obj").body {
+                Body::Object(Object::Array(items)) => items.clone(),
+                other => panic!("{other:?}"),
+            },
+            Object::Array(items) => items,
+            other => panic!("{other:?}"),
+        };
+        items
+            .iter()
+            .filter_map(|item| match item {
+                Object::Dict(d) => Some(d.clone()),
+                Object::Ref(n) => match &doc.get(*n).ok()??.body {
+                    Body::Object(Object::Dict(d)) => Some(d.clone()),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .filter(|d| d.get(b"Subtype").and_then(Object::as_name) == Some(&b"Square"[..]))
+            .collect()
+    }
+
+    fn c_len(dict: &Dict) -> usize {
+        match dict.get(b"C") {
+            Some(Object::Array(items)) => items.len(),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// T6. `/NeedAppearances true`: a refusal only for widgets whose appearance would give a
+    /// colour outside the model.
+    #[test]
+    fn t6_need_appearances() {
+        let na = "/NeedAppearances true";
+        let rg = "/DA (/Helv 0 Tf 0.2 0.4 0.6 rg)";
+        let refuse = |input: Vec<u8>, plan: &Plan| {
+            let (doc, report) = go(&input, plan);
+            let error = report.expect_err("refusal");
+            assert_eq!(error.code, code::NOT_READY, "{error:?}");
+            assert!(error.message.contains("/NeedAppearances"), "{error:?}");
+            assert!(
+                error.places.iter().any(|p| p.contains("AcroForm")),
+                "{error:?}"
+            );
+            assert!(changed(&doc).is_empty());
+        };
+        refuse(form_doc(na, rg, &[]), &plan(Model::Gray));
+        let (_, report) = go(
+            &form_doc(na, "/DA (/Helv 0 Tf 0 g) /MK << /BC [0.5] >>", &[]),
+            &plan(Model::Gray),
+        );
+        report.expect("gray only");
+        // Inheritance: `/AcroForm /DA` and an ancestor's `/DA`.
+        refuse(form_doc(&format!("{na} {rg}"), "", &[]), &plan(Model::Gray));
+        // Widget 5 under field 6 (`fields` — `/Fields` of the form) with entries `extra` and
+        // objects `rest` from number 7.
+        let parent = |fields: &str, extra: &str, rest: &[String]| {
+            let mut objects = vec![
+                widget("/Parent 6 0 R"),
+                format!("<< /FT /Tx /T (p) {rg} {extra} /Kids [5 0 R] >>"),
+            ];
+            objects.extend(rest.iter().cloned());
+            pdf(
+                &format!("/AcroForm << /Fields {fields} {na} >>"),
+                "/Annots [5 0 R]",
+                "0 g",
+                &objects,
+            )
+        };
+        refuse(parent("[6 0 R]", "", &[]), &plan(Model::Gray));
+        // `/MK /BG` without `/DA` and `0 g` under `/DR /DefaultGray`.
+        refuse(
+            form_doc(na, "/MK << /BG [0.2 0.4 0.6] >>", &[]),
+            &plan(Model::Gray),
+        );
+        refuse(
+            form_doc(
+                &format!("{na} /DR << /ColorSpace << /DefaultGray /DeviceGray >> >>"),
+                "/DA (/Helv 0 Tf 0 g)",
+                &[],
+            ),
+            &plan(Model::Gray),
+        );
+        // `Widget` ∉ keep: `/AcroForm` is removed — no refusal.
+        let mut plan = plan(Model::Gray);
+        plan.annotations = Some(Annotations::gs(&GsKeys::default()));
+        let (_, report) = go(&form_doc(na, rg, &[]), &plan);
+        report.expect("acroform dropped");
+    }
+
+    /// T7. Non-interference: the entries stay byte for byte at every model.
+    #[test]
+    fn t7_untouched() {
+        let input = pdf(
+            "/AcroForm << /Fields [6 0 R] /DA (/Helv 0 Tf 0.2 0.4 0.6 rg) >>",
+            "/Annots [5 0 R 6 0 R 7 0 R]",
+            "0 g",
+            &[
+                square("/C [0.2 0.4 0.6] /IC [0.1 0.2 0.3 0.4]"),
+                widget(
+                    "/FT /Tx /T (a) /DA (/Helv 0 Tf 0.1 0.2 0.3 0.4 k) /MK << /BG [0.2 0.4 0.6] >>",
+                ),
+                "<< /Type /Annot /Subtype /Redact /Rect [0 0 5 5] /IC [0.2 0.4 0.6] /DS (x) >>"
+                    .to_string(),
+            ],
+        );
+        for model in MODELS {
+            let (doc, report) = go(&input, &plan(model));
+            report.expect("run");
+            assert!(changed(&doc).is_empty(), "{model:?}");
+        }
+    }
+
+    /// T10. The seam with the S1-59 P3 flatten (moved to S1-52 P1b, bundle 9): `Square` 6 stamped
+    /// into the raster is removed from the page; the hidden (`/F 2`) `Square` 8 is not drawn and
+    /// stays with its `/C` as it was.
+    #[test]
+    fn t10_with_flatten() {
+        let input = pdf(
+            "",
+            "/Resources << /ExtGState << /G 5 0 R >> >> /Annots [6 0 R 8 0 R]",
+            "0.2 0.4 0 0 k 0 0 10 10 re f /G gs 1 0 0 rg 2 2 5 5 re f",
+            &[
+                "<< /Type /ExtGState /ca 0.5 /CA 0.5 >>".to_string(),
+                square("/F 4 /C [1 0 0] /AP << /N 7 0 R >>"),
+                stream(
+                    "/Type /XObject /Subtype /Form /BBox [0 0 5 5] /Resources << >>",
+                    b"0 0 1 0 k 0 0 5 5 re f",
+                ),
+                square("/F 2 /C [0 1 0] /AP << /N 7 0 R >>"),
+            ],
+        );
+        let mut target = target(Model::Cmyk);
+        // S1-59 P3, R4 (6): the flatten raster is built with BPC.
+        target.bpc = true;
+        let mut plan = Plan::default();
+        plan.colors = Some(target);
+        plan.flatten = Some(ifpdf_flatten::Flatten {
+            ppi: 72,
+            color: ifpdf_flatten::Color {
+                gray: profile(SGREY),
+                rgb: profile(SRGB),
+                output: profile(ISO),
+            },
+            annotations: ifpdf_flatten::Annotations::Render,
+            unavailable: Vec::new(),
+            force: Vec::new(),
+            max_channels: 32,
+        });
+        let (left, report) = go(&input, &plan);
+        let report = report.expect("flatten");
+        let flattened = report.flatten.as_ref().expect("flatten");
+        assert_eq!(flattened.pages.len(), 1, "{report}");
+        let rendered: Vec<Option<ObjId>> = flattened.pages[0]
+            .rendered_annotations
+            .iter()
+            .map(|at| at.id)
+            .collect();
+        assert_eq!(rendered, [Some(ObjId { num: 6, r#gen: 0 })], "{report}");
+        let found = squares(&left);
+        assert_eq!(found.len(), 1);
+        assert_eq!(c_len(&found[0]), 3);
+    }
+}

@@ -27,7 +27,7 @@ ifpdf --version
 # document facts as JSON
 ifpdf info input.pdf
 
-# one TIFF per plate: process inks and each spot ink, page 1 at 72 dpi
+# one TIFF per plate: process inks and each spot ink, page 1 at 72 ppi
 ifpdf -q -sDEVICE=tiffsep -r72 -o plates%d.tif input.pdf
 
 # a composite CMYK TIFF of page 1

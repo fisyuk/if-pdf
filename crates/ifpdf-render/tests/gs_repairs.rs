@@ -786,7 +786,7 @@ const UNREAD: &str = "font /FooSans: embedded program not read (sfnt: table past
 
 /// T2 of brief S1-168, D1 (measure `s1168_bk`, `bk_tt_trunc`, `bk_t0_trunc`): a `/TrueType` font
 /// and a `/Type0` font over a `/CIDFontType2` whose `/FontFile2` is the first 3,000 bytes of
-/// Liberation Sans, against their twins without the program, at 72 dpi.
+/// Liberation Sans, against their twins without the program, at 72 ppi.
 fn unread_rows() -> Vec<(&'static str, Pdf, Pdf, Vec<String>)> {
     let lib = std::fs::read(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -1272,7 +1272,7 @@ fn plate(rendered: &Rendered, name: &[u8], x: u32, y: u32) -> u8 {
 }
 
 /// T3 (brief S1-96 P2). One case per engine route that changes for short image data, rebuilt with
-/// the bytes of the generators: drawn without the draft at 72 dpi, `repairs` holds the note of the
+/// the bytes of the generators: drawn without the draft at 72 ppi, `repairs` holds the note of the
 /// route, and the Backdrop / Black plates at the probes are those of gs (measures `s196_e1_shapes`,
 /// `s196_e1_fill`, `s196_e1_edges`) within 1, 0 and 255 exactly. Catches a route that still
 /// refuses or skips, or paints the missing rows: E1 drawn (`g8_half`), the `/Mask` skip

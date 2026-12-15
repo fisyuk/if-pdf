@@ -69,10 +69,10 @@ pub const COATED: &[u8] = include_bytes!("../../../ifpdf-color/profiles/ISOcoate
 pub const UNCOATED: &[u8] =
     include_bytes!("../../../ifpdf-icc/tests/fixtures/icc/PSO_Uncoated_ISO12647_bas.ICC");
 
-/// Flattening parameters: 72 dpi, the set's profiles (P — the built-in CMYK), `Keep`, 8 components.
+/// Flattening parameters: 72 ppi, the set's profiles (P — the built-in CMYK), `Keep`, 8 components.
 pub fn params() -> Flatten {
     Flatten {
-        dpi: 72,
+        ppi: 72,
         color: Color {
             gray: Arc::from(GRAY),
             rgb: Arc::from(RGB),
@@ -294,7 +294,7 @@ pub fn refused(objects: &[Vec<u8>], flatten: &Flatten) -> ifpdf_flatten::Error {
 /// (a)), the flattening's `unavailable` sorted without repeats, profiles with `cmyk` = P (T8). Both
 /// sides of (a) are rendered with them.
 pub fn sweep(flatten: &Flatten) -> ifpdf_render::Options {
-    let mut options = ifpdf_render::Options::new(flatten.dpi);
+    let mut options = ifpdf_render::Options::new(flatten.ppi);
     options.page_space = true;
     options.annotations = flatten.annotations == Annotations::Render;
     let unavailable: BTreeSet<Vec<u8>> = flatten

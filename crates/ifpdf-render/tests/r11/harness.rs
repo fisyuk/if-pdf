@@ -1,6 +1,6 @@
 //! Check of the S1-21 synthetics against gs (brief A2, A3): the shared stand `tests/layers.rs` and
-//! `tests/annots.rs`. A line of the `.tsv` file — case × mode × device at 72 dpi (or the case's
-//! dpi, [`Case::at_dpi`]): name, mode (`normal`, `draft`), device, dpi, sha256 of the input, size,
+//! `tests/annots.rs`. A line of the `.tsv` file — case × mode × device at 72 ppi (or the case's
+//! ppi, [`Case::at_ppi`]): name, mode (`normal`, `draft`), device, ppi, sha256 of the input, size,
 //! hash of the plate set (as `tests/color.rs`) or an expectation (`not_ready`, `error:<code>`).
 //!
 //! - `hashes` — everywhere, without gs: the own render against the file.
@@ -81,8 +81,8 @@ pub struct Case {
     pub psd: Option<Expect>,
     /// Printable annotations: `Options::annotations` and `-dShowAnnots` (`gsref` `annots`).
     pub annotations: bool,
-    /// Resolution of the case's works: [`DPI`] or [`Case::at_dpi`].
-    pub dpi: u32,
+    /// Resolution of the case's works: [`PPI`] or [`Case::at_ppi`].
+    pub ppi: u32,
     /// A declared `pdf.by_standard` for 'matched' ([`Case::match_counted`]): a part of its text.
     pub counted: Option<&'static str>,
     /// A `psdcmyk16` job besides the `tiffsep` one (S1-81-P6: a suite may keep one per
@@ -102,7 +102,7 @@ pub fn case(name: impl Into<String>, pdf: Vec<u8>) -> Case {
         forbid: Vec::new(),
         psd: None,
         annotations: true,
-        dpi: DPI,
+        ppi: PPI,
         counted: None,
         psd_job: true,
     }
@@ -175,9 +175,9 @@ impl Case {
         self
     }
 
-    /// The case's works at `dpi` instead of [`DPI`] (rules that are not visible at 72 dpi).
-    pub fn at_dpi(mut self, dpi: u32) -> Case {
-        self.dpi = dpi;
+    /// The case's works at `ppi` instead of [`PPI`] (rules that are not visible at 72 ppi).
+    pub fn at_ppi(mut self, ppi: u32) -> Case {
+        self.ppi = ppi;
         self
     }
 
@@ -205,7 +205,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "dgc-page-g-dev",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: GRAY16,
@@ -213,7 +213,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "dgc-page-g-dev@300",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: GRAY16,
@@ -221,7 +221,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "dgc-group-g-form-own",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: GRAY_GROUP,
@@ -229,7 +229,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "dgc-group-g-form-own",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: GRAY_GROUP,
@@ -237,7 +237,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "dgc-group-g-form-own@300",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: GRAY_GROUP,
@@ -245,7 +245,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "dgc-group-g-form-own@300",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: GRAY_GROUP,
@@ -253,7 +253,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "dr-cal-rg",
         device: "tiffsep",
-        dpi: 72,
+        ppi: 72,
         kind: ColorKind::Cal,
         also: &[],
         why: CAL_WHY,
@@ -261,7 +261,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "dr-cal-rg",
         device: "psdcmyk16",
-        dpi: 72,
+        ppi: 72,
         kind: ColorKind::Cal,
         also: &[],
         why: CAL_WHY,
@@ -269,7 +269,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "dr-cal-image",
         device: "tiffsep",
-        dpi: 72,
+        ppi: 72,
         kind: ColorKind::Cal,
         also: &[],
         why: CAL_WHY,
@@ -277,7 +277,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "dr-cal-image",
         device: "psdcmyk16",
-        dpi: 72,
+        ppi: 72,
         kind: ColorKind::Cal,
         also: &[],
         why: CAL_WHY,
@@ -285,7 +285,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "dr-cal-indexed",
         device: "tiffsep",
-        dpi: 72,
+        ppi: 72,
         kind: ColorKind::Cal,
         also: &[],
         why: CAL_WHY,
@@ -293,7 +293,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "dr-cal-indexed",
         device: "psdcmyk16",
-        dpi: 72,
+        ppi: 72,
         kind: ColorKind::Cal,
         also: &[],
         why: CAL_WHY,
@@ -301,7 +301,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "dgc-page-g-cal",
         device: "tiffsep",
-        dpi: 72,
+        ppi: 72,
         kind: ColorKind::Cal,
         also: &[],
         why: CAL_WHY,
@@ -309,7 +309,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "dgc-page-g-cal",
         device: "psdcmyk16",
-        dpi: 72,
+        ppi: 72,
         kind: ColorKind::Cal,
         also: &[],
         why: CAL_WHY,
@@ -317,7 +317,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "dgc-page-g-cal@300",
         device: "tiffsep",
-        dpi: 300,
+        ppi: 300,
         kind: ColorKind::Cal,
         also: &[],
         why: CAL_WHY,
@@ -325,7 +325,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "dgc-page-g-cal@300",
         device: "psdcmyk16",
-        dpi: 300,
+        ppi: 300,
         kind: ColorKind::Cal,
         also: &[],
         why: CAL_WHY,
@@ -333,7 +333,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "АГ-group_only",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::PageCs,
         also: &[],
         why: PAGE_CS_WHY,
@@ -341,7 +341,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "АГ-group_only",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::PageCs,
         also: &[],
         why: PAGE_CS_WHY,
@@ -370,7 +370,7 @@ const GRAY_GROUP: &str = "буфер изолированной группы ф�
 /// A work line in [`KIND_ROWS`]: the normal mode only, checked against gs.
 fn kind_of(job: &Job<'_>) -> Option<&'static KindRow> {
     (!job.draft && job.by_gs())
-        .then(|| kind_row(KIND_ROWS, &job.case.name, job.device.name(), job.case.dpi))
+        .then(|| kind_row(KIND_ROWS, &job.case.name, job.device.name(), job.case.ppi))
         .flatten()
 }
 
@@ -446,7 +446,7 @@ impl Device {
     }
 }
 
-pub const DPI: u32 = 72;
+pub const PPI: u32 = 72;
 
 struct Job<'a> {
     case: &'a Case,
@@ -461,12 +461,12 @@ impl Job<'_> {
             self.case.name,
             if self.draft { "draft" } else { "normal" },
             self.device.name(),
-            self.case.dpi,
+            self.case.ppi,
         )
     }
 
     fn options(&self) -> Options {
-        let mut o = gs_options(self.case.dpi);
+        let mut o = gs_options(self.case.ppi);
         o.bits = self.device.bits();
         o.draft = self.draft;
         o.profiles = Set::Gsref.render();
@@ -475,7 +475,7 @@ impl Job<'_> {
     }
 
     fn recipe(&self) -> gsref::Recipe {
-        let mut r = gsref::Recipe::new(self.device.gsref(), self.case.dpi);
+        let mut r = gsref::Recipe::new(self.device.gsref(), self.case.ppi);
         r.profiles = Some(Set::Gsref.recipe());
         if !self.case.annotations {
             r.annots = gsref::Annots::None;
@@ -777,11 +777,11 @@ fn read_file(path: &str) -> BTreeMap<String, (String, String, String)> {
         .filter(|l| !l.starts_with('#') && !l.is_empty())
     {
         let cols: Vec<&str> = line.split('\t').collect();
-        let [name, mode, device, dpi, sha, size, value] = cols[..] else {
+        let [name, mode, device, ppi, sha, size, value] = cols[..] else {
             panic!("row {path}: {line}")
         };
         rows.insert(
-            format!("{name}\t{mode}\t{device}\t{dpi}"),
+            format!("{name}\t{mode}\t{device}\t{ppi}"),
             (sha.to_string(), size.to_string(), value.to_string()),
         );
     }
@@ -1104,7 +1104,7 @@ pub fn with_gs(cases: &[Case], path: &str, title: &str, hint: &str) {
     });
     if regen {
         let mut text = format!(
-            "# {title} (бриф S1-21): имя\tрежим\tустройство\tdpi\tsha256 входа\tразмер\tхеш \
+            "# {title} (бриф S1-21): имя\tрежим\tустройство\tppi\tsha256 входа\tразмер\tхеш \
              пластин или ожидание. Пересчёт — только из эталонов gs.\n"
         );
         for (line, _) in &results {
@@ -1248,7 +1248,7 @@ fn composite_differs(
 
 /// The own render of a page with the warning codes (for rollbacks and spot checks).
 pub fn render_codes(pdf: &[u8], draft: bool) -> Result<(String, Vec<&'static str>), Error> {
-    let mut o = gs_options(DPI);
+    let mut o = gs_options(PPI);
     o.draft = draft;
     o.profiles = Set::Gsref.render();
     ours(pdf, &o, false).map(|(r, codes)| (plates_hash(&r), codes))

@@ -303,11 +303,11 @@ impl Starts {
 mod tests {
     use super::*;
 
-    /// The page x axis at `dpi`: xx = f32(dpi/72), without the `/Matrix` shift; the file numbers —
+    /// The page x axis at `ppi`: xx = f32(ppi/72), without the `/Matrix` shift; the file numbers —
     /// in `f32`, as gs reads them.
-    fn x_axis(dpi: f64, step: f32, width: f32) -> AxisIn {
+    fn x_axis(ppi: f64, step: f32, width: f32) -> AxisIn {
         AxisIn {
-            xx: (dpi / 72.0) as f32,
+            xx: (ppi / 72.0) as f32,
             tx: 0.0,
             step: f64::from(step),
             b0: 0.0,
@@ -326,7 +326,7 @@ mod tests {
         nested: false,
     };
 
-    /// `measurements.md` §6.4 (`frac_*`, 300 dpi) and §8.1 (72 dpi, `BBox` 5.3 at step 10.3): the
+    /// `measurements.md` §6.4 (`frac_*`, 300 ppi) and §8.1 (72 ppi, `BBox` 5.3 at step 10.3): the
     /// tile origins of gs.
     #[test]
     fn starts_follow_gs() {
@@ -357,20 +357,20 @@ mod tests {
         assert_eq!(starts(&standard, 8), vec![0, 10, 20, 30, 40, 50, 60, 70]);
     }
 
-    /// `measurements.md` §8.1: the period of the mode — round(b), not round(|s|): 300 dpi, `BBox`
-    /// 10.2 pt (b = 42.5 px in `f32` slightly less) — 42, 10.4 pt — 43; 72 dpi, step 10.3, `BBox`
+    /// `measurements.md` §8.1: the period of the mode — round(b), not round(|s|): 300 ppi, `BBox`
+    /// 10.2 pt (b = 42.5 px in `f32` slightly less) — 42, 10.4 pt — 43; 72 ppi, step 10.3, `BBox`
     /// 10.5 — 11; `BBox` 10.81 — already not the mode.
     #[test]
     fn period_is_round_of_bbox() {
-        for (dpi, width, want) in [
+        for (ppi, width, want) in [
             (300.0, 10.2, Step::Period(42)),
             (300.0, 10.4, Step::Period(43)),
             (72.0, 10.5, Step::Period(11)),
             (72.0, 9.81, Step::Period(10)),
         ] {
-            let a = x_axis(dpi, 10.3, width);
-            assert!(constant(1, &a, &a), "{dpi} {width}");
-            assert_eq!(axis(&a, GS, true).unwrap().step, want, "{dpi} {width}");
+            let a = x_axis(ppi, 10.3, width);
+            assert!(constant(1, &a, &a), "{ppi} {width}");
+            assert_eq!(axis(&a, GS, true).unwrap().step, want, "{ppi} {width}");
         }
         let a = x_axis(72.0, 10.3, 10.81);
         assert!(!constant(1, &a, &a));
@@ -418,13 +418,13 @@ mod tests {
     /// The numbers of tiles that touch the pixels — those and only those whose clip touches them.
     #[test]
     fn tiles_cover_exactly() {
-        for (dpi, step, width, tt) in [
+        for (ppi, step, width, tt) in [
             (72.0, 10.3, 10.3, 2u8),
             (300.0, 10.3, 10.3, 1),
             (72.0, -10.3, 10.3, 2),
             (600.0, 0.01, 0.01, 2),
         ] {
-            let a = x_axis(dpi, step, width);
+            let a = x_axis(ppi, step, width);
             let mode = Mode {
                 tiling_type: tt,
                 ..GS
@@ -436,8 +436,8 @@ mod tests {
                 let (from, to) = axis.span(k);
                 from < hi && to > lo && from < to
             };
-            assert!((k0..=k1).all(hit), "{dpi} {step}");
-            assert!(!hit(k0 - 1) && !hit(k1 + 1), "{dpi} {step}");
+            assert!((k0..=k1).all(hit), "{ppi} {step}");
+            assert!(!hit(k0 - 1) && !hit(k1 + 1), "{ppi} {step}");
         }
     }
 
@@ -446,7 +446,7 @@ mod tests {
     /// windows.
     #[test]
     fn starts_window_is_tiles_of_pixel() {
-        for (dpi, step, width, tt) in [
+        for (ppi, step, width, tt) in [
             (72.0, 10.3, 10.3, 2u8),
             (300.0, 10.3, 30.0, 1),
             (72.0, -10.3, 25.0, 2),
@@ -454,7 +454,7 @@ mod tests {
             (600.0, 0.06, 2.0, 2),
             (600.0, 0.06, 2.0, 1),
         ] {
-            let a = x_axis(dpi, step, width);
+            let a = x_axis(ppi, step, width);
             let mode = Mode {
                 tiling_type: tt,
                 by_standard: true,
@@ -474,11 +474,11 @@ mod tests {
                     .collect();
                 own.sort_unstable();
                 own.dedup();
-                assert_eq!(starts.window(at, axis.clip), own, "{dpi} {step} {at}");
+                assert_eq!(starts.window(at, axis.clip), own, "{ppi} {step} {at}");
                 widest = widest.max(own.len() as u64);
             }
-            assert!(starts.widest(axis.clip) >= widest, "{dpi} {step}");
-            assert!(starts.widest(axis.clip) <= axis.clip as u64, "{dpi} {step}");
+            assert!(starts.widest(axis.clip) >= widest, "{ppi} {step}");
+            assert!(starts.widest(axis.clip) <= axis.clip as u64, "{ppi} {step}");
         }
     }
 

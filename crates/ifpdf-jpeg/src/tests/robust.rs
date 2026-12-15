@@ -26,7 +26,7 @@ fn args(img: &super::Img) -> ffi::EncodeArgs {
         quality: 75,
         subsampling: 2,
         ycc: -1,
-        dpi: 0,
+        ppi: 0,
         progressive: false,
         lossless: false,
         out_cap: 0,

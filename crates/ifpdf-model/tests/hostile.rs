@@ -3,7 +3,9 @@
 use std::time::{Duration, Instant};
 
 use ifpdf_cos::testing::{Builder, Row};
-use ifpdf_model::{Bytes, Category, Document, ErrorKind, Limits, ObjId, Object, Repair};
+use ifpdf_model::{
+    Bytes, Category, Document, ErrorKind, LayerItem, LayerOrder, Limits, ObjId, Object, Repair,
+};
 
 /// A root with `/Kids` from `kids` and bodies `bodies` (number, body); catalog 1, root 2.
 fn tree(kids: &str, count: usize, bodies: &[(u32, Vec<u8>)]) -> Vec<u8> {
@@ -251,6 +253,117 @@ fn as_pairs_beyond_items_are_a_limit() {
     let error = document.layers().unwrap_err();
     assert_eq!(error.kind, ErrorKind::Limit, "{error}");
     assert!(error.message.contains("too many pairs"), "{error}");
+}
+
+/// The `/Order` walk of `Layers::config` (brief S1-195, M1): an array that holds itself is a loop
+/// skipped with a note; arrays that each hold the next one twice are bounded by `Limits::items`,
+/// not walked 2^20 times; a chain of one-element arrays deeper than `Limits::depth` is a limit, not
+/// a stack overflow; the bytes of one shared label taken once per entry are bounded by
+/// `Limits::file_bytes` (diff review P1, item 1).
+#[test]
+fn layer_order_bombs() {
+    let ocg = (20, String::from("<< /Type /OCG /Name (A) >>"));
+    let catalog = "/OCProperties << /OCGs [20 0 R] /D << /Order 10 0 R >> >>";
+    let open = |bodies: Vec<(u32, String)>, limits: &Limits| {
+        Document::open(Bytes::from(with_page(catalog, "", bodies)), limits).unwrap()
+    };
+    // (a) A loop after one OCG.
+    let document = open(
+        vec![ocg.clone(), (10, String::from("[20 0 R 10 0 R]"))],
+        &Limits::default(),
+    );
+    let config = document.layers().unwrap().config().unwrap();
+    assert_eq!(
+        config.value.order,
+        [LayerOrder {
+            level: 0,
+            item: LayerItem::Group(0)
+        }]
+    );
+    let loops = config
+        .warnings
+        .iter()
+        .filter(|warning| warning.code == "pdf.oc" && warning.text.contains("contains itself"))
+        .count();
+    assert_eq!(loops, 1, "{:?}", config.warnings);
+    // (b) Arrays A1…A20 (objects 10, 102…120), each holding the next one twice, the last one the
+    // OCG.
+    let twice = |next: u32| format!("[{next} 0 R {next} 0 R]");
+    let mut bodies = vec![
+        ocg.clone(),
+        (10, twice(102)),
+        (120, String::from("[20 0 R]")),
+    ];
+    bodies.extend((102..120).map(|number| (number, twice(number + 1))));
+    let limits = Limits {
+        items: 10_000,
+        ..Limits::default()
+    };
+    let error = open(bodies, &limits)
+        .layers()
+        .unwrap()
+        .config()
+        .unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Limit, "{error}");
+    assert!(error.message.contains("too many elements"), "{error}");
+    // (c) A chain of `Limits::depth` + 1 one-element arrays.
+    let depth = Limits::default().depth as u32;
+    let mut bodies = vec![ocg.clone()];
+    bodies.extend((0..=depth).map(|step| {
+        let number = if step == 0 { 10 } else { 100 + step };
+        let next = if step == depth {
+            String::from("20 0 R")
+        } else {
+            format!("{} 0 R", 101 + step)
+        };
+        (number, format!("[{next}]"))
+    }));
+    let error = open(bodies, &Limits::default())
+        .layers()
+        .unwrap()
+        .config()
+        .unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Limit, "{error}");
+    assert!(error.message.contains("nested deeper"), "{error}");
+    // (d) One label of `size` bytes (object 9) opening the array 11, which `/Order` holds
+    // `copies` times: the labels taken are `copies * size` bytes, while the file is far
+    // shorter. The bound admits exactly that sum and refuses one byte less.
+    let (size, copies) = (1_000, 40);
+    let bodies = || {
+        vec![
+            ocg.clone(),
+            (9, format!("({})", "l".repeat(size))),
+            (11, String::from("[9 0 R 20 0 R]")),
+            (10, format!("[{}]", vec!["11 0 R"; copies].join(" "))),
+        ]
+    };
+    let taken = copies * size;
+    let exact = Limits {
+        file_bytes: taken,
+        ..Limits::default()
+    };
+    let config = open(bodies(), &exact).layers().unwrap().config().unwrap();
+    let labels = config
+        .value
+        .order
+        .iter()
+        .filter(|entry| entry.item == LayerItem::Label(vec![b'l'; size]))
+        .count();
+    assert_eq!(labels, copies, "{:?}", config.warnings);
+    let short = Limits {
+        file_bytes: taken - 1,
+        ..Limits::default()
+    };
+    let error = open(bodies(), &short)
+        .layers()
+        .unwrap()
+        .config()
+        .unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Limit, "{error}");
+    assert!(
+        error.message.contains("longer than the file limit"),
+        "{error}"
+    );
 }
 
 /// 200,000 references in `/Annots` to one widget with a `/Parent` chain of 60 nodes: the annotation

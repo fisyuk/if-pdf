@@ -15,17 +15,17 @@ fn scene(name: &str) -> Vec<u8> {
     std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
 }
 
-fn draw(pdf: &[u8], dpi: u32, gs_mode: bool) -> Result<Rendered, Error> {
+fn draw(pdf: &[u8], ppi: u32, gs_mode: bool) -> Result<Rendered, Error> {
     let doc = common::open(pdf);
     let page = doc.page(1).expect("page").expect("the page can be read");
-    let mut options = common::gs_options(dpi);
+    let mut options = common::gs_options(ppi);
     options.gs_mode = gs_mode;
     ifpdf_render::render(&doc, &page, &options)
 }
 
-fn drawn(name: &str, dpi: u32, gs_mode: bool) -> Rendered {
-    draw(&scene(name), dpi, gs_mode)
-        .unwrap_or_else(|e| panic!("{name}, {dpi} dpi, gs mode {gs_mode}: {e}"))
+fn drawn(name: &str, ppi: u32, gs_mode: bool) -> Rendered {
+    draw(&scene(name), ppi, gs_mode)
+        .unwrap_or_else(|e| panic!("{name}, {ppi} ppi, gs mode {gs_mode}: {e}"))
 }
 
 /// Pixels with colourant on the plate `plate`.
@@ -42,8 +42,8 @@ fn inked(r: &Rendered, plate: &[u8]) -> Vec<bool> {
     }
 }
 
-/// 8-bit twins, 72 and 300 dpi.
-const DPIS: [u32; 2] = [72, 300];
+/// 8-bit twins, 72 and 300 ppi.
+const PPIS: [u32; 2] = [72, 300];
 
 /// T1: the shading pattern Ph paints at the text the same area as solid cyan (ISO 32000-2 §9.3.6:
 /// 'the same effects for a text object as they do for a path object'): fill `Tr` 0 (h1), stroke
@@ -64,19 +64,19 @@ fn shading_covers_like_solid() {
         ("e3_op_shade", "e1_op_plain", &[b"Cyan"]),
     ];
     for (name, twin, plates) in pairs {
-        for dpi in DPIS {
+        for ppi in PPIS {
             for gs_mode in [false, true] {
-                let (a, b) = (drawn(name, dpi, gs_mode), drawn(twin, dpi, gs_mode));
+                let (a, b) = (drawn(name, ppi, gs_mode), drawn(twin, ppi, gs_mode));
                 for &plate in plates {
                     let (x, y) = (inked(&a, plate), inked(&b, plate));
                     assert!(
                         x.iter().any(|&p| p),
-                        "{name}, {dpi} dpi: plate {} is empty",
+                        "{name}, {ppi} ppi: plate {} is empty",
                         String::from_utf8_lossy(plate)
                     );
                     assert!(
                         x == y,
-                        "{name} ≠ {twin}, {dpi} dpi, gs mode {gs_mode}, plate {}",
+                        "{name} ≠ {twin}, {ppi} ppi, gs mode {gs_mode}, plate {}",
                         String::from_utf8_lossy(plate)
                     );
                 }
@@ -88,7 +88,7 @@ fn shading_covers_like_solid() {
 /// T1, T3, T4: a text stroke with the tiling pattern Ps (the cell is solid cyan) is byte for byte
 /// equal to a stroke with cyan: `Tr` 1 (a2 = a1), 2 with a K fill per glyph (b2 = b1), 5 with a
 /// clip and a magenta fill after it (c1 = c1s), under the compositor `CA` 0.5 (d2 = d1) and `TK`
-/// true with an overlap (f2 = f1). 8-bit, 72 and 300 dpi, in the gs mode and outside it; the
+/// true with an overlap (f2 = f1). 8-bit, 72 and 300 ppi, in the gs mode and outside it; the
 /// `pdf.by_standard` records are the same.
 #[test]
 fn tiling_stroke_equals_solid() {
@@ -100,10 +100,10 @@ fn tiling_stroke_equals_solid() {
         ("f2_tile_tk", "f1_plain_tk"),
     ];
     for (name, twin) in pairs {
-        for dpi in DPIS {
+        for ppi in PPIS {
             for gs_mode in [false, true] {
-                let (a, b) = (drawn(name, dpi, gs_mode), drawn(twin, dpi, gs_mode));
-                let at = format!("{name} ≠ {twin}, {dpi} dpi, gs mode {gs_mode}");
+                let (a, b) = (drawn(name, ppi, gs_mode), drawn(twin, ppi, gs_mode));
+                let at = format!("{name} ≠ {twin}, {ppi} ppi, gs mode {gs_mode}");
                 assert!(inked(&a, b"Cyan").iter().any(|&p| p), "{at}: empty");
                 assert_eq!(
                     common::plates_hash(&common::to_gsref(&a.plates)),
@@ -143,16 +143,16 @@ fn empty_show_takes_no_tiles_of_later_path() {
     };
     let show = "BT /F 60 Tf 1 Tr 10 20 Td ( ) Tj ET";
     let path = "10 10 m 90 90 l S";
-    for dpi in DPIS {
+    for ppi in PPIS {
         for gs_mode in [false, true] {
             let render = |content: String| {
-                draw(&page(&content), dpi, gs_mode)
-                    .unwrap_or_else(|e| panic!("{content}, {dpi} dpi: {e}"))
+                draw(&page(&content), ppi, gs_mode)
+                    .unwrap_or_else(|e| panic!("{content}, {ppi} ppi: {e}"))
             };
             let both = render(format!("/Pattern CS /P SCN 3 w {show} {path}"));
             let alone = render(format!("/Pattern CS /P SCN 3 w {path}"));
             let empty = render(format!("/Pattern CS /P SCN 3 w {show}"));
-            let at = format!("{dpi} dpi, gs mode {gs_mode}");
+            let at = format!("{ppi} ppi, gs mode {gs_mode}");
             assert!(alone.spent.tiles > 0, "{at}");
             assert_eq!(both.spent.tiles, alone.spent.tiles, "{at}");
             assert_eq!(
@@ -170,7 +170,7 @@ fn empty_show_takes_no_tiles_of_later_path() {
 /// the gs mode: by §9.3.8 the glyphs are separate objects and the overlap accumulates (so in the
 /// solid twin f4), but the engine, like gs (the table of the S1-73 P2 brief: C 1 744 at f1–f6,
 /// overlap not accumulated), gives one area per show: f5 is byte for byte equal to itself in the gs
-/// mode and to f2 (`TK` true), cyan as a single value. 72 and 300 dpi. The 'For QUEUE' line is the
+/// mode and to f2 (`TK` true), cyan as a single value. 72 and 300 ppi. The 'For QUEUE' line is the
 /// model of the record.
 #[test]
 fn tiling_stroke_no_knockout_one_region_per_show() {
@@ -191,27 +191,27 @@ fn tiling_stroke_no_knockout_one_region_per_show() {
         }
     };
     let hash = |r: &Rendered| common::plates_hash(&common::to_gsref(&r.plates));
-    for dpi in DPIS {
-        let f5 = drawn("f5_tile_nk", dpi, false);
+    for ppi in PPIS {
+        let f5 = drawn("f5_tile_nk", ppi, false);
         assert_eq!(
             values(&f5).len(),
             1,
-            "f5, {dpi} dpi: the overlap is not accumulated"
+            "f5, {ppi} ppi: the overlap is not accumulated"
         );
         assert_eq!(
             hash(&f5),
-            hash(&drawn("f5_tile_nk", dpi, true)),
-            "f5, {dpi} dpi"
+            hash(&drawn("f5_tile_nk", ppi, true)),
+            "f5, {ppi} ppi"
         );
         assert_eq!(
             hash(&f5),
-            hash(&drawn("f2_tile_tk", dpi, false)),
-            "f5 ≠ f2, {dpi} dpi"
+            hash(&drawn("f2_tile_tk", ppi, false)),
+            "f5 ≠ f2, {ppi} ppi"
         );
-        let f4 = drawn("f4_plain_nk", dpi, false);
+        let f4 = drawn("f4_plain_nk", ppi, false);
         assert!(
             values(&f4).len() > 1,
-            "f4, {dpi} dpi: the overlap is accumulated (§9.3.8)"
+            "f4, {ppi} ppi: the overlap is accumulated (§9.3.8)"
         );
     }
 }
@@ -220,11 +220,11 @@ fn tiling_stroke_no_knockout_one_region_per_show() {
 /// without a failure): the cyan of b5 = (cyan ∪ black) of the twin b1 with a K fill, no black.
 #[test]
 fn shading_fill_of_fill_stroke_text_draws() {
-    for dpi in DPIS {
+    for ppi in PPIS {
         for gs_mode in [false, true] {
             let (a, b) = (
-                drawn("b5_shfill", dpi, gs_mode),
-                drawn("b1_plain", dpi, gs_mode),
+                drawn("b5_shfill", ppi, gs_mode),
+                drawn("b1_plain", ppi, gs_mode),
             );
             let union: Vec<bool> = inked(&b, b"Cyan")
                 .iter()
@@ -233,7 +233,7 @@ fn shading_fill_of_fill_stroke_text_draws() {
                 .collect();
             assert!(
                 inked(&a, b"Cyan") == union,
-                "b5, {dpi} dpi, gs mode {gs_mode}"
+                "b5, {ppi} ppi, gs mode {gs_mode}"
             );
             assert!(!inked(&a, b"Black").iter().any(|&k| k), "b5: no black");
         }
@@ -276,7 +276,7 @@ fn stencil_by_shading_is_refused() {
 /// fill K or Py; step 4) and p5 (b3 under the compositor) outside the gs mode: by the standard,
 /// fill and stroke per glyph; f6 (`TK` false, overlap, `CA` 0.5): the glyphs are composed with each
 /// other (§9.3.8, T6). The rows of `shading.tsv` are with the size `std`; in the gs mode (a show as
-/// a fill, then a stroke, as one object) byte for byte = gs at 72 and 300 dpi, `tiffsep` and
+/// a fill, then a stroke, as one object) byte for byte = gs at 72 and 300 ppi, `tiffsep` and
 /// `psdcmyk16` (the recipe of the `shading.tsv` set); outside the gs mode ≠ gs and writes
 /// `pdf.by_standard`.
 #[test]
@@ -313,12 +313,12 @@ fn fill_stroke_gs_mode_is_gs() {
         let name = name.replace('/', "-");
         let name = name.as_str();
         let input = common::input(&dir.0, name, &pdf);
-        for dpi in DPIS {
+        for ppi in PPIS {
             for (device, bits) in [
                 (gsref::Device::Tiffsep, ifpdf_render::Bits::Eight),
                 (gsref::Device::Psdcmyk16, ifpdf_render::Bits::Sixteen),
             ] {
-                let mut recipe = gsref::Recipe::new(device, dpi);
+                let mut recipe = gsref::Recipe::new(device, ppi);
                 recipe.profiles = Some(common::Set::Gsref.recipe());
                 let (reference, _) =
                     gsref::reference(&cache, &input, 1, &recipe).expect("gs reference");
@@ -326,13 +326,13 @@ fn fill_stroke_gs_mode_is_gs() {
                 let own = |gs_mode: bool| {
                     let doc = common::open(&pdf);
                     let page = doc.page(1).expect("page").expect("the page can be read");
-                    let mut options = common::gs_options(dpi);
+                    let mut options = common::gs_options(ppi);
                     options.bits = bits;
                     options.gs_mode = gs_mode;
                     ifpdf_render::render(&doc, &page, &options)
-                        .unwrap_or_else(|e| panic!("{name}, {dpi} dpi: {e}"))
+                        .unwrap_or_else(|e| panic!("{name}, {ppi} ppi: {e}"))
                 };
-                let at = format!("{name}, {dpi} dpi, {device:?}");
+                let at = format!("{name}, {ppi} ppi, {device:?}");
                 let gs_mode = own(true);
                 assert_eq!(
                     common::plates_hash(&common::to_gsref(&gs_mode.plates)),

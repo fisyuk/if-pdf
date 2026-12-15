@@ -299,16 +299,16 @@ fn engine_a(name: &str, input: &[u8], output: &[u8], pages: usize, children: &[u
     let mut whole: Option<Vec<u8>> = None;
     for page in 1..=pages {
         let mut control = false;
-        for (dpi, n, far, ink) in engine_diff_page(input, output, page) {
+        for (ppi, n, far, ink) in engine_diff_page(input, output, page) {
             if n == 0 {
                 continue;
             }
             eprintln!(
-                "{name}: (a) class 'subset autohinter without bytecode', p. {page}, {dpi} dpi: differing {n}, distant {far}, colourant {ink}"
+                "{name}: (a) class 'subset autohinter without bytecode', p. {page}, {ppi} ppi: differing {n}, distant {far}, colourant {ink}"
             );
             assert!(
                 free,
-                "{name}: (a) p. {page}, {dpi} dpi: {n} differing; a program with bytecode — the class does not apply"
+                "{name}: (a) p. {page}, {ppi} ppi: {n} differing; a program with bytecode — the class does not apply"
             );
             control = true;
         }
@@ -319,10 +319,10 @@ fn engine_a(name: &str, input: &[u8], output: &[u8], pages: usize, children: &[u
             };
             let whole =
                 whole.get_or_insert_with(|| embed_with(input, &all(Unavailable::Fail), &limits).0);
-            for (dpi, n, _, _) in engine_diff_page(input, whole, page) {
+            for (ppi, n, _, _) in engine_diff_page(input, whole, page) {
                 assert_eq!(
                     n, 0,
-                    "{name}: (a)(i) control 'whole file', page {page}, {dpi} dpi"
+                    "{name}: (a)(i) control 'whole file', page {page}, {ppi} ppi"
                 );
             }
         }
@@ -378,9 +378,9 @@ fn check(name: &str, input: &[u8], pages: usize, used: &[u32], empty: &[u32]) ->
     // input with its own CIDFont substitution, `-sCIDFSUBSTPATH`/`-sCIDFSUBSTFONT` have no effect
     // on a PDF input (`measurements.md`, 'Part 2, (b) on CID'); gs opens and draws the output.
     for page in 1..=pages {
-        for (dpi, n, far, ink) in gs_diff_cid(name, input, &output, page) {
+        for (ppi, n, far, ink) in gs_diff_cid(name, input, &output, page) {
             eprintln!(
-                "{name}: (b) by the report, p. {page}, {dpi} dpi: differing {n}, distant {far}, colourant {ink}"
+                "{name}: (b) by the report, p. {page}, {ppi} ppi: differing {n}, distant {far}, colourant {ink}"
             );
         }
     }
@@ -623,8 +623,8 @@ fn glyph_by_first_code_per_page() {
     let input = hinted(&[show(&[0x41, 0x42])]);
     let (output, report) = embed(&input, &all(Unavailable::Fail));
     assert_eq!(report.embedded.len(), 1, "{report:?}");
-    for (dpi, n, _, _) in engine_diff_page(&input, &output, 1) {
-        assert_eq!(n, 0, "(a) {dpi} dpi");
+    for (ppi, n, _, _) in engine_diff_page(&input, &output, 1) {
+        assert_eq!(n, 0, "(a) {ppi} ppi");
     }
     // Two pages with different first codes: the glyph of CID 100 is not a function of CID → `cmap`.
     let input = hinted(&[show(&[0x41]), show(&[0x42])]);

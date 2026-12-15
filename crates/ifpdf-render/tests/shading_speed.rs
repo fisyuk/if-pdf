@@ -6,8 +6,8 @@
 //! ```
 //!
 //! Pages (the seed is in the test): A4 with 1 000 axial and 200 radial shadings, each under its own
-//! `re W n` (brief A8, page 1), at 300 and 600 dpi; A0 with an axial shading over the whole page
-//! and a non-linear function at 100 dpi (do not measure 600 dpi: the coordinator's answer to
+//! `re W n` (brief A8, page 1), at 300 and 600 ppi; A0 with an axial shading over the whole page
+//! and a non-linear function at 100 ppi (do not measure 600 ppi: the coordinator's answer to
 //! `stop.md` bf21660a). The time is the best of three runs; twice as slow as gs or more is a
 //! failure.
 
@@ -151,18 +151,18 @@ fn shadings_against_gs() {
 fn against_gs(pages: Vec<(&str, Vec<u8>, Vec<u32>)>) {
     let dir = Temp::new("shading-speed");
     let mut slow = Vec::new();
-    for (name, bytes, dpis) in pages {
+    for (name, bytes, ppis) in pages {
         let path = dir.0.join(format!("{name}.pdf"));
         std::fs::write(&path, &bytes).unwrap();
-        for dpi in dpis {
+        for ppi in ppis {
             let mut warnings = Vec::new();
             let ours = best(|| {
                 let doc = open(&bytes);
                 let page = doc.page(1).unwrap().unwrap();
-                let r = render(&doc, &page, &Options::new(dpi)).unwrap();
+                let r = render(&doc, &page, &Options::new(ppi)).unwrap();
                 warnings = r.warnings.iter().map(|w| w.code).collect();
             });
-            let out = dir.0.join(format!("{name}-{dpi}"));
+            let out = dir.0.join(format!("{name}-{ppi}"));
             std::fs::create_dir_all(&out).unwrap();
             let gs = best(|| {
                 let status = Command::new(GS)
@@ -172,7 +172,7 @@ fn against_gs(pages: Vec<(&str, Vec<u8>, Vec<u32>)>) {
                         "-dBATCH",
                         "-dNOPAUSE",
                         "-dNONATIVEFONTMAP",
-                        &format!("-r{dpi}"),
+                        &format!("-r{ppi}"),
                         "-sDEVICE=tiffsep",
                         "-dTIFFDateTime=false",
                         "-dPrintSpotCMYK=true",
@@ -189,12 +189,12 @@ fn against_gs(pages: Vec<(&str, Vec<u8>, Vec<u32>)>) {
             });
             let ratio = ours.as_secs_f64() / gs.as_secs_f64();
             eprintln!(
-                "{name}, {dpi} dpi: own {:.3} s, gs {:.3} s, ratio {ratio:.2}, warnings {warnings:?}",
+                "{name}, {ppi} ppi: own {:.3} s, gs {:.3} s, ratio {ratio:.2}, warnings {warnings:?}",
                 ours.as_secs_f64(),
                 gs.as_secs_f64()
             );
             if ratio >= 2.0 {
-                slow.push(format!("{name} {dpi}"));
+                slow.push(format!("{name} {ppi}"));
             }
         }
     }
@@ -327,7 +327,7 @@ fn lab_page() -> Vec<u8> {
     )
 }
 
-/// A8 S1-28: F1, Ts9 and Lab at 300 dpi against gs.
+/// A8 S1-28: F1, Ts9 and Lab at 300 ppi against gs.
 #[test]
 #[ignore]
 fn r11_against_gs() {

@@ -1,11 +1,12 @@
 //! Transfer layers (brief S1-33, A5): the selection of OCGs and `/D` lists, the states of copies,
 //! OCGs with the same name, OC structures that became effective, `/Configs`, a direct OCG,
 //! `objects`, the determinism of merging the layers of two inputs (A10). Merging the inputs' output
-//! intents is a product step (S1-63).
+//! intents is a product step (S1-63). A source page enters by `Transfer::pages` (its insertion as a
+//! form moved to Edit, S1-211).
 use ifpdf_cos::testing::flat;
 use ifpdf_model::{
-    Body, Bytes, Dict, Document, FormGroup, FormOptions, Layout, Limits, ObjId, Object,
-    SaveOptions, Transfer, Version, Warning,
+    Body, Bytes, Dict, Document, Layout, Limits, ObjId, Object, SaveOptions, Transfer, Version,
+    Warning,
 };
 
 fn id(number: u32) -> ObjId {
@@ -61,11 +62,8 @@ fn fresh() -> Document {
     Document::new(Version { major: 1, minor: 7 }, &Limits::default()).unwrap()
 }
 
-fn form(transfer: &mut Transfer<'_>, target: &mut Document) -> Vec<Warning> {
-    transfer
-        .forms(target, &[1], &FormOptions::new(FormGroup::Drop))
-        .unwrap()
-        .warnings
+fn insert(transfer: &mut Transfer<'_>, target: &mut Document) -> Vec<Warning> {
+    transfer.pages(target, &[1], 1).unwrap().warnings
 }
 
 fn value(doc: &Document, object: &Object) -> Object {
@@ -128,11 +126,9 @@ fn new_oc_properties_from_source() {
     assert!(source_layers.is_on_default(id(12)) && !source_layers.is_on(id(12)));
     let mut target = fresh();
     let mut transfer = Transfer::new(&src);
-    let moved = transfer
-        .forms(&mut target, &[1], &FormOptions::new(FormGroup::Drop))
-        .unwrap();
+    let moved = transfer.pages(&mut target, &[1], 1).unwrap();
     assert_eq!(moved.report.layers, 3);
-    // A form XObject, resources (direct), OCG 10, 11, 12, `/OCProperties` last.
+    // Every copy of the call, `/OCProperties` last.
     let at = target
         .catalog()
         .get(b"OCProperties")
@@ -202,7 +198,7 @@ fn sublayers_of_a_missing_parent_are_flattened() {
     );
     let mut target = fresh();
     let mut transfer = Transfer::new(&src);
-    form(&mut transfer, &mut target);
+    insert(&mut transfer, &mut target);
     let copies = transfer
         .objects(&mut target, &[id(11), id(12)])
         .unwrap()
@@ -247,7 +243,7 @@ fn states_survive_both_base_states() {
         );
         let mut target = open(&target_bytes);
         let mut transfer = Transfer::new(&src);
-        form(&mut transfer, &mut target);
+        insert(&mut transfer, &mut target);
         let copies = transfer
             .objects(&mut target, &[id(10), id(11), id(12)])
             .unwrap()
@@ -260,13 +256,14 @@ fn states_survive_both_base_states() {
         let order = refs(d(&target).get(b"Order"));
         assert_eq!(order[0], id(5));
         assert_eq!(&order[1..], &copies[..]);
+        // 2: the page tree root, changed by the insertion of the page.
         assert_eq!(
             target
                 .store()
                 .changed()
                 .filter(|c| c.num < 7)
                 .collect::<Vec<_>>(),
-            vec![id(1), id(6)]
+            vec![id(1), id(2), id(6)]
         );
     }
 }
@@ -302,7 +299,7 @@ fn same_named_layers() {
     ] {
         let mut target = target_with(state);
         let mut transfer = Transfer::new(&src);
-        let warnings = form(&mut transfer, &mut target);
+        let warnings = insert(&mut transfer, &mut target);
         assert_eq!(
             codes(&warnings).contains(&"transfer.layer_name"),
             warned,
@@ -393,16 +390,16 @@ fn layer_lists_do_not_depend_on_calls() {
         &[10],
         &[(10, ocg("Q"))],
     );
-    let options = FormOptions::new(FormGroup::Drop);
+    let options = 1usize;
     let run = |calls: &[&[usize]]| {
         let mut target = fresh();
         let mut transfer = Transfer::new(&src);
         let mut second = Transfer::new(&other);
         for (k, pages) in calls.iter().enumerate() {
-            let moved = transfer.forms(&mut target, pages, &options).unwrap();
+            let moved = transfer.pages(&mut target, pages, options).unwrap();
             assert!(codes(&moved.warnings).is_empty(), "{:?}", moved.warnings);
             if k == 0 {
-                form(&mut second, &mut target);
+                insert(&mut second, &mut target);
             }
         }
         named_lists(&target)
@@ -460,15 +457,15 @@ fn first_contribution_to_a_list_goes_last() {
         &[10],
         &[(10, ocg("Q"))],
     );
-    let options = FormOptions::new(FormGroup::Drop);
+    let options = 1usize;
     let run = |calls: &[&[usize]]| {
         let mut target = fresh();
         let mut transfer = Transfer::new(&src);
         let mut second = Transfer::new(&other);
         for (k, pages) in calls.iter().enumerate() {
-            transfer.forms(&mut target, pages, &options).unwrap();
+            transfer.pages(&mut target, pages, options).unwrap();
             if k == 0 {
-                form(&mut second, &mut target);
+                insert(&mut second, &mut target);
             }
         }
         named_lists(&target)
@@ -500,7 +497,7 @@ fn revived_layers() {
     );
     let mut target = fresh();
     let mut transfer = Transfer::new(&unlisted);
-    let warnings = form(&mut transfer, &mut target);
+    let warnings = insert(&mut transfer, &mut target);
     assert!(codes(&warnings).contains(&"transfer.ocg_unlisted"));
     let copy = transfer.objects(&mut target, &[id(10)]).unwrap().value[0];
     assert!(!target.layers().unwrap().is_on(copy), "by base: off");
@@ -520,7 +517,7 @@ fn revived_layers() {
     );
     let mut target = fresh();
     let mut first = Transfer::new(&bare);
-    let warnings = form(&mut first, &mut target);
+    let warnings = insert(&mut first, &mut target);
     let revived: Vec<&Warning> = warnings
         .iter()
         .filter(|w| w.code == "transfer.oc_revived")
@@ -534,7 +531,7 @@ fn revived_layers() {
         revived[0].text
     );
     let mut second = Transfer::new(&declared);
-    form(&mut second, &mut target);
+    insert(&mut second, &mut target);
     let a = first.objects(&mut target, &[id(10)]).unwrap().value[0];
     let b = second.objects(&mut target, &[id(10)]).unwrap().value[0];
     let layers = target.layers().unwrap();
@@ -543,9 +540,9 @@ fn revived_layers() {
 
     let mut target = fresh();
     let mut second = Transfer::new(&declared);
-    form(&mut second, &mut target);
+    insert(&mut second, &mut target);
     let mut first = Transfer::new(&bare);
-    let warnings = form(&mut first, &mut target);
+    let warnings = insert(&mut first, &mut target);
     assert!(codes(&warnings).contains(&"transfer.oc_revived"));
     let a = first.objects(&mut target, &[id(10)]).unwrap().value[0];
     let b = second.objects(&mut target, &[id(10)]).unwrap().value[0];
@@ -568,7 +565,7 @@ fn configs_direct_ocg_and_objects() {
     );
     let mut target = fresh();
     let mut transfer = Transfer::new(&src);
-    assert!(codes(&form(&mut transfer, &mut target)).contains(&"transfer.layer_configs"));
+    assert!(codes(&insert(&mut transfer, &mut target)).contains(&"transfer.layer_configs"));
 
     let mut target = fresh();
     let mut transfer = Transfer::new(&src);
@@ -619,8 +616,8 @@ fn same_layers_same_bytes() {
         let mut target = doc("1.7", "", "", &[]);
         let mut first = Transfer::new(&one);
         let mut second = Transfer::new(&two);
-        form(&mut first, &mut target);
-        form(&mut second, &mut target);
+        insert(&mut first, &mut target);
+        insert(&mut second, &mut target);
         let saved = target.save(&options).unwrap().bytes.to_vec();
         let again = open(&saved).save(&options).unwrap().bytes.to_vec();
         (saved, again)
@@ -645,7 +642,7 @@ fn chained_oc_properties_transfer_as_the_end() {
         let src = layered(catalog, &[10], &extra);
         let mut target = fresh();
         let result = Transfer::new(&src)
-            .forms(&mut target, &[1], &FormOptions::new(FormGroup::Drop))
+            .pages(&mut target, &[1], 1)
             .map(|moved| moved.report.layers)
             .map_err(|error| error.message);
         let off = result.is_ok().then(|| refs(d(&target).get(b"OFF")).len());
@@ -670,9 +667,7 @@ fn chained_oc_properties_transfer_as_the_end() {
         (30, ocg("T")),
     ];
     let mut target = doc("1.7", "/OCProperties 20 0 R", "", &chain);
-    Transfer::new(&src)
-        .forms(&mut target, &[1], &FormOptions::new(FormGroup::Drop))
-        .unwrap();
+    Transfer::new(&src).pages(&mut target, &[1], 1).unwrap();
     assert_eq!(value(&target, &Object::Ref(id(20))), Object::Ref(id(21)));
     let Object::Dict(end) = value(&target, &Object::Ref(id(21))) else {
         panic!("not a dictionary");
@@ -682,7 +677,7 @@ fn chained_oc_properties_transfer_as_the_end() {
     let loops = [(20, b"21 0 R".to_vec()), (21, b"20 0 R".to_vec())];
     let mut target = doc("1.7", "/OCProperties 20 0 R", "", &loops);
     let error = Transfer::new(&src)
-        .forms(&mut target, &[1], &FormOptions::new(FormGroup::Drop))
+        .pages(&mut target, &[1], 1)
         .err()
         .map(|error| error.message);
     assert_eq!(

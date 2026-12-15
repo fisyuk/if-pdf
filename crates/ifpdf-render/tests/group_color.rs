@@ -12,8 +12,8 @@
 //! The families and seeds are set by a commit before the first comparison with gs (the brief, step
 //! 0).
 //!
-//! Catches: a colour of a transparency group with its own space ≠ gs; axes: 72 and 300 dpi; 600 dpi
-//! for families MS and MA; `psdcmyk16` at 72 dpi — 16-bit samples (S1-81-P6).
+//! Catches: a colour of a transparency group with its own space ≠ gs; axes: 72 and 300 ppi; 600 ppi
+//! for families MS and MA; `psdcmyk16` at 72 ppi — 16-bit samples (S1-81-P6).
 
 mod common;
 #[path = "group_color/scene.rs"]
@@ -165,21 +165,21 @@ impl Recipe {
 /// §11.7.3: a process colourant in a group with its own space — through the alternate.
 const P_CLAUSE: &str = "ISO 32000-1 §11.7.3";
 
-/// Resolutions: 72 dpi for every case; pages up to 100 × 100 pt also 300 and, in the
-/// families of [`ALL_DPIS`], 600 (S1-81-P6, audit A rule: 150 dpi dropped for every case,
-/// 600 dpi kept only for these families).
-const DPIS: [u32; 3] = [72, 300, 600];
+/// Resolutions: 72 ppi for every case; pages up to 100 × 100 pt also 300 and, in the
+/// families of [`ALL_PPIS`], 600 (S1-81-P6, audit A rule: 150 ppi dropped for every case,
+/// 600 ppi kept only for these families).
+const PPIS: [u32; 3] = [72, 300, 600];
 
-/// Families kept at 600 dpi by the audit A rule: MS and MA.
-const ALL_DPIS: [&str; 2] = ["МС", "МА"];
+/// Families kept at 600 ppi by the audit A rule: MS and MA.
+const ALL_PPIS: [&str; 2] = ["МС", "МА"];
 
 /// Family of a case: its name up to the first `-` (`P-SepCm-page` — P).
 fn family(name: &str) -> &str {
     name.split('-').next().unwrap_or(name)
 }
 
-/// The reference device (brief S1-30, R8): `tiffsep` — 8 bit at [`DPIS`], `psdcmyk16` — 16 bit only
-/// at 72 dpi (as in the `transparency` harness).
+/// The reference device (brief S1-30, R8): `tiffsep` — 8 bit at [`PPIS`], `psdcmyk16` — 16 bit only
+/// at 72 ppi (as in the `transparency` harness).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Device {
     Tiffsep,
@@ -211,30 +211,30 @@ impl Device {
 
 struct Job<'a> {
     case: &'a Case,
-    dpi: u32,
+    ppi: u32,
     device: Device,
 }
 
 impl Job<'_> {
     fn key(&self) -> String {
-        format!("{}\t{}\t{}", self.case.name, self.device.name(), self.dpi)
+        format!("{}\t{}\t{}", self.case.name, self.device.name(), self.ppi)
     }
 
     fn options(&self) -> Options {
-        let mut o = options(self.case, self.dpi);
+        let mut o = options(self.case, self.ppi);
         o.bits = self.device.bits();
         o
     }
 
     fn recipe(&self) -> gsref::Recipe {
-        let mut r = gsref::Recipe::new(self.device.gsref(), self.dpi);
+        let mut r = gsref::Recipe::new(self.device.gsref(), self.ppi);
         r.profiles = Some(self.case.set.recipe());
         r
     }
 }
 
-fn options(case: &Case, dpi: u32) -> Options {
-    let mut o = common::gs_options(dpi);
+fn options(case: &Case, ppi: u32) -> Options {
+    let mut o = common::gs_options(ppi);
     o.profiles = case.set.render();
     o
 }
@@ -276,32 +276,32 @@ fn jobs(cases: &[Case]) -> Vec<Job<'_>> {
     let mut jobs = Vec::new();
     for case in gs_cases() {
         let (w, h) = media(&case.pdf);
-        for dpi in DPIS {
-            // The PSO recipe — up to 300 dpi: at 600 dpi the gs reference by the keys of the
+        for ppi in PPIS {
+            // The PSO recipe — up to 300 ppi: at 600 ppi the gs reference by the keys of the
             // `gsref` recipe (`-dMaxBitmap=2000000000` and `-dFirstPage`) gives DeviceCMYK in a
             // `/CS /DeviceCMYK` group a different colour than gs without either of these keys and
-            // than gs at 72–550 dpi (the step 4 measurement, `measurements.md` §9; a queue line).
-            if case.set == Recipe::Pso && dpi > 300 {
+            // than gs at 72–550 ppi (the step 4 measurement, `measurements.md` §9; a queue line).
+            if case.set == Recipe::Pso && ppi > 300 {
                 continue;
             }
-            if dpi == 600 && !ALL_DPIS.contains(&family(&case.name)) {
+            if ppi == 600 && !ALL_PPIS.contains(&family(&case.name)) {
                 continue;
             }
-            if dpi == 72 || (w <= 100 && h <= 100) {
+            if ppi == 72 || (w <= 100 && h <= 100) {
                 jobs.push(Job {
                     case,
-                    dpi,
+                    ppi,
                     device: Device::Tiffsep,
                 });
             }
         }
     }
-    // `psdcmyk16` — 72 dpi, rows after all `tiffsep` rows (the former rows of the file stay in
+    // `psdcmyk16` — 72 ppi, rows after all `tiffsep` rows (the former rows of the file stay in
     // their places).
     for case in gs_cases() {
         jobs.push(Job {
             case,
-            dpi: 72,
+            ppi: 72,
             device: Device::Psd16,
         });
     }
@@ -377,7 +377,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "А-DnAll-fGray",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: GRAY_BUFFER,
@@ -385,7 +385,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "А-DnAll-fGray",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: GRAY_BUFFER,
@@ -393,7 +393,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "А-AllM-fGray",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: GRAY_BUFFER,
@@ -401,7 +401,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "А-AllM-fGray",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: GRAY_BUFFER,
@@ -409,7 +409,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "А-рампа-k256-fGray",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: GRAY_BUFFER,
@@ -417,7 +417,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "А-рампа-k256-fGray",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: GRAY_BUFFER,
@@ -425,7 +425,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "П-DnCA-fGray",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: GRAY_BUFFER,
@@ -433,7 +433,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "П-DnCA-fGray",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: GRAY_BUFFER,
@@ -441,7 +441,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "П-DnCMY-fGray",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: GRAY_BUFFER,
@@ -449,7 +449,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "П-DnCMY-fGray",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: GRAY_BUFFER,
@@ -457,7 +457,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "П-IdxC-fGray",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: GRAY_BUFFER,
@@ -465,7 +465,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "П-IdxC-fGray",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: GRAY_BUFFER,
@@ -473,7 +473,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "П-SepCm-fGray",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: GRAY_BUFFER,
@@ -481,7 +481,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "П-SepCm-fGray",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: GRAY_BUFFER,
@@ -489,7 +489,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "П-SepKg-fGray",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: GRAY_BUFFER,
@@ -497,7 +497,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "П-SepKg-fGray",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: GRAY_BUFFER,
@@ -505,7 +505,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "П-SepKk-fGray",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: GRAY_BUFFER,
@@ -513,7 +513,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "П-SepKk-fGray",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: GRAY_BUFFER,
@@ -521,7 +521,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "П-SepMr-fGray",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: GRAY_BUFFER,
@@ -529,7 +529,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "П-SepMr-fGray",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: GRAY_BUFFER,
@@ -537,7 +537,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "П-изобр-fGray",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: GRAY_BUFFER,
@@ -545,7 +545,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "П-изобр-fGray",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: GRAY_BUFFER,
@@ -553,7 +553,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "П-рампа-DnCMY-fGray",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: GRAY_BUFFER,
@@ -561,7 +561,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "П-рампа-DnCMY-fGray",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: GRAY_BUFFER,
@@ -569,7 +569,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "П-рампа-SepCm-fGray",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: GRAY_BUFFER,
@@ -577,7 +577,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "П-рампа-SepCm-fGray",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: GRAY_BUFFER,
@@ -585,7 +585,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "П-рампа-SepKg-fGray",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: GRAY_BUFFER,
@@ -593,7 +593,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "П-рампа-SepKg-fGray",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: GRAY_BUFFER,
@@ -601,7 +601,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "П-случай-05-fGray",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: GRAY_BUFFER,
@@ -609,7 +609,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "П-случай-05-fGray",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: GRAY_BUFFER,
@@ -617,7 +617,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "П-случай-06-fGray",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: GRAY_BUFFER,
@@ -625,7 +625,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "П-случай-06-fGray",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: GRAY_BUFFER,
@@ -633,7 +633,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "П-шейд-fGray",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: GRAY_BUFFER,
@@ -641,7 +641,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "П-шейд-fGray",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: GRAY_BUFFER,
@@ -649,7 +649,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Cal-CalRGB-fRGB",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Cal,
         also: &[],
         why: CAL_WHY,
@@ -657,7 +657,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Cal-IdxCal-fRGB",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Cal,
         also: &[],
         why: CAL_WHY,
@@ -665,7 +665,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Cal-image-fRGB",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Cal,
         also: &[],
         why: CAL_WHY,
@@ -673,7 +673,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Cal-CalRGB-fRGB",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Cal,
         also: &[],
         why: CAL_WHY,
@@ -681,7 +681,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Cal-CalGray-fRGB",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Cal,
         also: &[],
         why: CAL_WHY,
@@ -689,7 +689,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Cal-IdxCal-fRGB",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Cal,
         also: &[],
         why: CAL_WHY,
@@ -697,7 +697,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Cal-image-fRGB",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Cal,
         also: &[],
         why: CAL_WHY,
@@ -705,7 +705,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "П-SepMr-ficcW",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::GroupCie,
         also: &[],
         why: GROUP_CIE_WHY,
@@ -713,7 +713,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "П-SepMr-ficcW",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::GroupCie,
         also: &[],
         why: GROUP_CIE_WHY,
@@ -721,7 +721,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "П-случай-01-ficcW",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::GroupCie,
         also: &[],
         why: GROUP_CIE_WHY,
@@ -729,7 +729,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "П-случай-01-ficcW",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::GroupCie,
         also: &[],
         why: GROUP_CIE_WHY,
@@ -737,7 +737,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "П-случай-07-ficcW",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::GroupCie,
         also: &[],
         why: GROUP_CIE_WHY,
@@ -745,7 +745,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "П-случай-07-ficcW",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::GroupCie,
         also: &[],
         why: GROUP_CIE_WHY,
@@ -753,7 +753,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "П-случай-12-ficcW",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::GroupCie,
         also: &[],
         why: GROUP_CIE_WHY,
@@ -761,7 +761,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "П-случай-12-ficcW",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::GroupCie,
         also: &[],
         why: GROUP_CIE_WHY,
@@ -769,7 +769,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "П-случай-21-ficcW",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::GroupCie,
         also: &[],
         why: GROUP_CIE_WHY,
@@ -777,7 +777,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "П-случай-21-ficcW",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::GroupCie,
         also: &[],
         why: GROUP_CIE_WHY,
@@ -785,7 +785,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "П-случай-23-ficcW",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::GroupCie,
         also: &[],
         why: GROUP_CIE_WHY,
@@ -793,7 +793,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "П-случай-23-ficcW",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::GroupCie,
         also: &[],
         why: GROUP_CIE_WHY,
@@ -814,7 +814,7 @@ const GRAY_BUFFER: &str = "буфер изолированной группы ф
 
 /// The work row in [`KIND_ROWS`].
 fn kind_of(job: &Job<'_>) -> Option<&'static KindRow> {
-    kind_row(KIND_ROWS, &job.case.name, job.device.name(), job.dpi)
+    kind_row(KIND_ROWS, &job.case.name, job.device.name(), job.ppi)
 }
 
 /// The render with the row's kind in the set: the hash.
@@ -932,11 +932,11 @@ fn read_file() -> BTreeMap<String, (String, String, String)> {
         .filter(|l| !l.starts_with('#') && !l.is_empty())
     {
         let cols: Vec<&str> = line.split('\t').collect();
-        let [name, device, dpi, sha, size, value] = cols[..] else {
+        let [name, device, ppi, sha, size, value] = cols[..] else {
             panic!("line of group_color.tsv: {line}")
         };
         rows.insert(
-            format!("{name}\t{device}\t{dpi}"),
+            format!("{name}\t{device}\t{ppi}"),
             (sha.to_string(), size.to_string(), value.to_string()),
         );
     }
@@ -1187,7 +1187,7 @@ fn with_gs() {
     });
     if regen {
         let mut text = String::from(
-            "# Синтетика S1-29 (бриф A3): имя\tустройство\tdpi\tsha256 входа\tразмер\tхеш \
+            "# Синтетика S1-29 (бриф A3): имя\tустройство\tppi\tsha256 входа\tразмер\tхеш \
              пластин или ожидание. Пересчёт — только из эталонов gs.\n",
         );
         for (line, _) in &results {
@@ -1250,7 +1250,7 @@ pub fn census_missing(pdf: &[u8]) -> Vec<ifpdf_render::Missing> {
 }
 
 /// A3 'census ⇔ render' (brief): the census is ready ⇔ the render without a 'draft' (`tiffsep`, 8
-/// bit, 72 dpi) is not `NotReady`. No gs.
+/// bit, 72 ppi) is not `NotReady`. No gs.
 #[test]
 fn census_matches_render() {
     // Not-ready after a pass that the census does not see — kind S1-20, not S1-29: the alternate
@@ -1477,7 +1477,7 @@ fn process() -> Vec<Case> {
 /// P of a 2 × 1 image (tones 1.0 and 0.5) and an axial shading (`m_paths.py`): Separation `/Cyan`
 /// with the alternate DeviceCMYK (0, t, 0, 0); the twin — the same through the alternate. The twin
 /// of the image — Indexed with base DeviceCMYK (one component, as for Separation): for a DeviceCMYK
-/// image gs paints an extra column of the right edge at 300 dpi (measurement of step 4,
+/// image gs paints an extra column of the right edge at 300 ppi (measurement of step 4,
 /// `measurements.md` §9); the colour of the entries — the output of the tint transform.
 fn image_page(ctx: &str, twin: bool) -> Vec<u8> {
     let mut doc = Doc::new();
@@ -1517,7 +1517,7 @@ fn shading_page(ctx: &str, twin: bool) -> Vec<u8> {
 
 /// A shading of an even tone (1.0 and 0.5 — two bands) for a non-native CMYK group: the tint
 /// gradient of Separation through the alternate is interpolated by gs differently from the four
-/// components of the DeviceCMYK twin (±1–3 at 72–300 dpi; own twin = gs of the twin, own gradient =
+/// components of the DeviceCMYK twin (±1–3 at 72–300 ppi; own twin = gs of the twin, own gradient =
 /// gs in RGB groups — measurement of step 4, `measurements.md` §9), so the twin checks the 'shading
 /// through the alternate' path, not the interpolation.
 fn flat_shading_page(ctx: &str, twin: bool) -> Vec<u8> {

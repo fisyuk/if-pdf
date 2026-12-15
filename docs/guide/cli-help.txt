@@ -14,7 +14,7 @@ the run with exit code 1 and a message; the class of each is listed below.
 Common switches:
   device       -sDEVICE=<name> (list below)
   output       -o <file> or -sOutputFile=<file>; %d in the name numbers pages, - is stdout
-  resolution   -r<dpi>
+  resolution   -r<ppi>
   pages        -dFirstPage=<n> -dLastPage=<n> or -sPageList=<list>
   quiet        -q: no banner, no progress lines
   arguments    @<file> takes more arguments from a file
@@ -31,8 +31,8 @@ Switches (class on CMYK / RGB and gray devices; on nullpage, and on txtwrite exc
   -sOutputFile: supported; output file; %d, %0Nd, %Nd, %ld, %x, %%; - for stdout
   -sDEVICE: supported; device
   -dNODISPLAY (value: true): supported; null device; stronger than -sDEVICE
-  -r (value: a whole dpi, the same for X and Y): supported; resolution; without -r: 72, inkcov and ink_cov 75, tiffscaled, tiffscaled4, tiffscaled8, tiffscaled24 and tiffscaled32 600
-  -r (value: X and Y from 1 to 1000000): supported / refused (exit 1); fractional resolution or different X and Y; RGB and gray devices, with or without the print proof, take one whole dpi
+  -r (value: a whole ppi, the same for X and Y): supported; resolution; without -r: 72, inkcov and ink_cov 75, tiffscaled, tiffscaled4, tiffscaled8, tiffscaled24 and tiffscaled32 600
+  -r (value: X and Y from 1 to 1000000): supported / refused (exit 1); fractional resolution or different X and Y; RGB and gray devices, with or without the print proof, take one whole ppi
   -r: refused (exit 1); resolution above 1000000
   -g: supported; canvas WxH pixels, fixed as with -dFIXEDMEDIA
   -dFIXEDMEDIA: supported; fixed canvas: the page at the lower left, not scaled; any value, false too, as gs

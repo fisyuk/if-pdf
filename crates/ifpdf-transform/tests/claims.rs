@@ -768,18 +768,12 @@ fn t67_device_color_claims() {
     );
 }
 
-/// T6. No action: confirmation at `Keep`, `None`, `Replace` and at `Drop` without intents
-/// gives the same as without it; `ColorTarget::new` — `false`.
+/// T6. No action: confirmation at `None` and at `Drop` without intents gives the same as without
+/// it; `ColorTarget::new` — `false`.
 #[test]
 fn t6_no_effect() {
     let x1a = claimed(&ifpdf_pdfx::X1a2001);
-    let rules = [
-        Some(OutputIntentRule::Keep),
-        None,
-        Some(OutputIntentRule::Replace {
-            identifier: b"x".to_vec(),
-        }),
-    ];
+    let rules: [Option<OutputIntentRule>; 1] = [None];
     let bare = Synth {
         catalog: Vec::new(),
         ..x1a.clone()

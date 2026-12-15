@@ -1589,7 +1589,7 @@ fn axial(
 /// The lattice, the count and the order are in device space (in the pattern drawing frame): the
 /// matrix pattern → device is the gs chain (`Matrix::gs`, started from the device matrix; the tile
 /// cell is drawn with it too), not the exact `Matrix::exact` — that one is started from the user
-/// space of the page, and the tile count would grow as dpi².
+/// space of the page, and the tile count would grow as ppi².
 fn free(tiling: &Tiling<'_>, bounds: &PixelRect, remaining: u64) -> Option<Count> {
     let [a, b, c, d, e, f] = tiling.matrix.gs.map(f64::from);
     let bb = &tiling.bbox;

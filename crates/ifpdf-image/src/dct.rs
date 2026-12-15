@@ -221,7 +221,10 @@ fn error_of(
 /// output × the number of scans is charged to `work` (the page's `image_work`): each libjpeg scan
 /// passes through the whole coefficient buffer (diff review of steps 4–5, item 2); more than
 /// `max_scans` scans — `Limit max_scans` by the marker count, without decompression.
-/// `inline`: the data of an inline image.
+/// `inline`: the data of an inline image. `threads`: the threads of
+/// [`ifpdf_jpeg::decode_threaded`], the same bytes as one; its bands run only when `work` also
+/// covers a second decode, which a band that fails costs and which is then charged too (security
+/// review of brief S1-203).
 pub(crate) fn decode(
     data: &[u8],
     transform: Option<u8>,
@@ -229,10 +232,11 @@ pub(crate) fn decode(
     work: &mut Work,
     notes: &mut Notes,
     inline: bool,
+    threads: usize,
 ) -> Result<(Vec<u8>, u32, u32), Error> {
     let lead = lead_before_soi(data);
     let data = data.get(lead..).unwrap_or(data);
-    let decoded = decode_jpeg(data, transform, limits, work, notes, inline)
+    let decoded = decode_jpeg(data, transform, limits, work, notes, inline, threads)
         .map_err(|error| undrawn_data(data, inline, error))?;
     if lead > 0 {
         notes.warn(format!(
@@ -296,6 +300,7 @@ fn decode_jpeg(
     work: &mut Work,
     notes: &mut Notes,
     inline: bool,
+    threads: usize,
 ) -> Result<(Vec<u8>, u32, u32), Error> {
     let found = markers(data);
     let coefficients = found.frame.as_ref().map_or(0, coefficient_bytes);
@@ -321,8 +326,22 @@ fn decode_jpeg(
     }
     let color = color_of(header.components, header.adobe_transform, transform)
         .ok_or_else(|| not_ready(format!("DCT: {} components", header.components)))?;
-    let decoded = ifpdf_jpeg::decode(data, &limits_of(limits), Some(color))
-        .map_err(|e| error_of(e, limits, Some(output), coefficients))?;
+    // A failed band decodes the image again (`fallback`): the bands run only when the work left
+    // covers that decode, and it is charged to the page as the first one.
+    let threads = if (work.left() as u64) < need {
+        1
+    } else {
+        threads
+    };
+    let mut again = false;
+    let decoded =
+        ifpdf_jpeg::decode_threaded(data, &limits_of(limits), Some(color), threads, &mut || {
+            again = true
+        });
+    if again {
+        *work = Work::new(work.left().saturating_sub(need as usize));
+    }
+    let decoded = decoded.map_err(|e| error_of(e, limits, Some(output), coefficients))?;
     let eof = ifpdf_jpeg::warning_code_eof();
     if decoded.warning_codes.contains(&eof) {
         notes.not_ready(TRUNCATED);
@@ -422,11 +441,77 @@ mod tests {
 
     type Decoded = Result<(Vec<u8>, u32, u32), Error>;
 
+    /// A baseline gray JPEG of 4096 x 2048, 8 MiB of output: two bands at the 4 MiB floor of
+    /// `decode_threaded` (brief S1-203, D3). One Huffman code of 1 bit per table (DC difference
+    /// category 0, AC EOB), so every block is flat and an MCU row of 512 blocks is 128 zero bytes;
+    /// a restart interval of one MCU row (ITU-T T.81, B.2.4.1–B.2.4.4, F.1.2). `short`: MCU row 200
+    /// lacks its last 16 bytes, so libjpeg reaches the RST marker inside it and warns.
+    fn restart_jpeg(short: bool) -> Vec<u8> {
+        let (width, height) = (4096u16, 2048u16);
+        let [w1, w0] = width.to_be_bytes();
+        let [h1, h0] = height.to_be_bytes();
+        let per_row = width / 8;
+        let [r1, r0] = per_row.to_be_bytes();
+        let mut data = vec![0xFF, 0xD8, 0xFF, 0xDB, 0, 67, 0];
+        data.extend([1u8; 64]);
+        data.extend([0xFF, 0xC0, 0, 11, 8, h1, h0, w1, w0, 1, 1, 0x11, 0]);
+        for class in [0x00, 0x10] {
+            data.extend([0xFF, 0xC4, 0, 20, class, 1]);
+            data.extend([0u8; 15]);
+            data.push(0);
+        }
+        data.extend([0xFF, 0xDD, 0, 4, r1, r0]);
+        data.extend([0xFF, 0xDA, 0, 8, 1, 1, 0, 0, 63, 0]);
+        for row in 0..height / 8 {
+            if row > 0 {
+                data.extend([0xFF, 0xD0 + ((row - 1) % 8) as u8]);
+            }
+            let cut = if short && row == 200 { 16 } else { 0 };
+            data.extend(vec![0u8; usize::from(per_row) / 4 - cut]);
+        }
+        data.extend([0xFF, 0xD9]);
+        data
+    }
+
+    /// The band path's fallback is charged (security review of brief S1-203): with 4 threads the
+    /// image and its notes are those of one thread; an intact image is charged as on one thread
+    /// (output x scans, `decode`'s rule); a damaged one, whose band warns and which then decodes
+    /// whole, twice that; with a budget one short of two decodes, the work left after the first
+    /// cannot cover a second, so no band runs and the charge is that of one thread. Catches a fallback outside the page's `image_work`, a charge on a band
+    /// path that kept its bands, and a band path that could exceed the work left.
+    #[test]
+    fn band_fallback_is_charged() {
+        let run = |data: &[u8], threads: usize, budget: usize| {
+            let mut notes = Notes::default();
+            let mut work = Work::new(budget);
+            let limits = Limits::default();
+            let result = super::decode(data, None, &limits, &mut work, &mut notes, false, threads);
+            (result, notes, budget - work.left())
+        };
+        // Compared without printing the 8 MiB of rows.
+        let same = |a: &(Decoded, Notes, usize), b: &(Decoded, Notes, usize)| {
+            assert!(a.0 == b.0, "rows or error differ");
+            assert_eq!((&a.1, a.2), (&b.1, b.2));
+        };
+        let output = 4096 * 2048;
+        let intact = restart_jpeg(false);
+        let one = run(&intact, 1, usize::MAX);
+        assert_eq!(one.2, output);
+        same(&run(&intact, 4, usize::MAX), &one);
+        let damaged = restart_jpeg(true);
+        let one = run(&damaged, 1, usize::MAX);
+        assert!(one.0.is_ok() && !one.1.warnings.is_empty(), "{:?}", one.1);
+        let four = run(&damaged, 4, usize::MAX);
+        same(&four, &(one.0.clone(), one.1.clone(), 2 * one.2));
+        let short = 2 * one.2 - 1;
+        same(&run(&damaged, 4, short), &run(&damaged, 1, short));
+    }
+
     fn decode(data: &[u8]) -> (Decoded, Notes) {
         let mut notes = Notes::default();
         let limits = Limits::default();
         let mut work = Work::new(usize::MAX);
-        let result = super::decode(data, None, &limits, &mut work, &mut notes, false);
+        let result = super::decode(data, None, &limits, &mut work, &mut notes, false, 1);
         (result, notes)
     }
 

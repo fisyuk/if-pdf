@@ -2406,7 +2406,7 @@ impl Device<'_> {
         };
         // The `d1` frame relative to the integer origin: the linear part of the glyph matrix of the
         // gs chain (`f32`), the corners — in fixed-point 24.8 with truncation toward zero
-        // (measurement §19-120 at 72–600 dpi and §19-127 at 150, 300: 300 × 0.040000003 =
+        // (measurement §19-120 at 72–600 ppi and §19-127 at 150, 300: 300 × 0.040000003 =
         // 12.0000008 gives 12, 300 × 0.5833333 = 174.99999 gives 174).
         let m = state.ctm.gs.map(f64::from);
         let fixed = |v: f64| (v * 256.0).trunc() / 256.0;
@@ -2441,7 +2441,7 @@ impl Device<'_> {
         } else {
             // The cache refused (§9): an 'any part' clip by a rectangle from the corner of the `d1`
             // frame at the unrounded origin of the size of the cache frame, without a shift
-            // (measurement §19-127 at 600 dpi — one point, the T family).
+            // (measurement §19-127 at 600 ppi — one point, the T family).
             let x0 = exact[0] + x_lo;
             let y0 = exact[1] + y_lo;
             let mut path = Path::new(DEVICE);

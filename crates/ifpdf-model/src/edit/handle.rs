@@ -217,8 +217,9 @@ fn dict_at(store: &Store, ends: &Ends, id: ObjId) -> Result<(ObjId, Dict), Error
     }
 }
 
-/// The greatest `N` of the names of the form `pdfeN`.
-pub(crate) fn largest_pdfe<'n>(names: impl Iterator<Item = &'n Name>) -> u64 {
+/// The greatest `N` among the names `pdfeN` where `N` is non-empty ASCII digits (no sign) that fit
+/// `u64`. With no such name it is 0.
+pub fn largest_pdfe<'n>(names: impl Iterator<Item = &'n Name>) -> u64 {
     names
         .filter_map(|name| {
             let digits = name.as_bytes().strip_prefix(b"pdfe")?;
@@ -236,10 +237,14 @@ fn free(entries: &Dict, avoid: &BTreeSet<Name>, name: &Name) -> bool {
     !entries.contains_key(name.as_bytes()) && !avoid.contains(name)
 }
 
-/// A free `pdfeN` (R12): the greatest used `N` + 1. On a counter overflow (the name
-/// `/pdfe18446744073709551615`) or a used name — the smallest free one by trying from 1: among the
-/// first 'used + 1' numbers there is always a free one.
-pub(crate) fn free_pdfe(entries: &Dict, avoid: &BTreeSet<Name>) -> Option<Name> {
+/// A free resource name `pdfeN` for the category `entries` (ISO 32000-2 §7.8.3; S1-26 R12): a name
+/// neither among the keys of `entries` nor in `avoid`.
+///
+/// It is `pdfe` + ([`largest_pdfe`] over the keys and `avoid`) + 1, if neither holds it. On a
+/// counter overflow (the name `/pdfe18446744073709551615`) or a taken name, it is the smallest free
+/// `pdfeK` for K = 1, 2, …: among the first (keys + `avoid` + 1) numbers one is always free, so the
+/// result is always `Some`.
+pub fn free_pdfe(entries: &Dict, avoid: &BTreeSet<Name>) -> Option<Name> {
     let largest = largest_pdfe(entries.iter().map(|(name, _)| name).chain(avoid.iter()));
     if let Some(next) = largest.checked_add(1) {
         let name = Name::new(format!("pdfe{next}"));

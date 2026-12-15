@@ -70,7 +70,52 @@ pub struct Fill<'a> {
 /// the clamp is less than 1, or the object is under transparency ([`Variant::Transparent`]),
 /// otherwise chains with trapezoids (§4.1).
 pub fn fill(path: &Path, fill: &Fill<'_>) -> Result<(Runs, Work), Error> {
-    fill_keep(path, fill, None)
+    fill_keep(path, fill, None, None).map(|(runs, work, _)| (runs, work))
+}
+
+/// A row window: the device rows [a, z) whose pixels a fill builds; `None`: every row (brief
+/// S1-215 P2, `design.md`, 'The raster rule').
+pub type Rows = Option<(i32, i32)>;
+
+/// What a row window left out of a fill or a stroke's fills ([`fill_rows`], brief S1-215 P2,
+/// `design.md`, 'The raster rule', item 5).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct RowCut {
+    /// A fill range held a row outside the window: only the rows it needs were built.
+    pub cut: bool,
+    /// The union of the uncut fill ranges [b, end), device rows; `None`: no fill had a range.
+    pub rows: Option<(i32, i32)>,
+}
+
+impl RowCut {
+    /// The facts of one more fill.
+    pub fn add(&mut self, other: RowCut) {
+        self.cut |= other.cut;
+        self.rows = match (self.rows, other.rows) {
+            (Some((a, z)), Some((b, e))) => Some((a.min(b), z.max(e))),
+            (a, b) => a.or(b),
+        };
+    }
+
+    /// The uncut range [b, end) against the window `rows`.
+    fn of(b: i64, end: i64, rows: Rows) -> RowCut {
+        if end <= b {
+            return RowCut::default();
+        }
+        let clamp = |v: i64| v.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+        RowCut {
+            cut: rows.is_some_and(|(a, z)| b < i64::from(a) || end > i64::from(z)),
+            rows: Some((clamp(b), clamp(end))),
+        }
+    }
+}
+
+/// [`fill`] building only the rows of the window `rows`: each built row equals the uncut fill's
+/// row (principle 5), rows outside it are empty; the range, the walker's rounding at its edges and
+/// the chains' trapezoids keep their uncut inputs (brief S1-215 P2). Records, memory and the
+/// limits follow the built rows.
+pub fn fill_rows(path: &Path, fill: &Fill<'_>, rows: Rows) -> Result<(Runs, Work, RowCut), Error> {
+    fill_keep(path, fill, None, rows)
 }
 
 /// The pixels of double painting ([`fill_twice`]): `(row, column)`.
@@ -82,17 +127,29 @@ pub type Twice = Vec<(i32, i32)>;
 /// per-row variant the list is empty. The pixels and the work are as in [`fill`]; the list memory
 /// is no more than the number of row segments.
 pub fn fill_twice(path: &Path, fill: &Fill<'_>) -> Result<(Runs, Work, Twice), Error> {
-    let mut twice = Vec::new();
-    let (runs, work) = fill_keep(path, fill, Some(&mut twice))?;
-    Ok((runs, work, twice))
+    fill_twice_rows(path, fill, None).map(|(runs, work, twice, _)| (runs, work, twice))
 }
 
-/// [`fill`]; `keep` — where to hand the pixels of the double painting ([`fill_twice`]).
+/// [`fill_twice`] building only the rows of the window `rows` ([`fill_rows`]): the list holds
+/// the pixels of the built rows.
+pub fn fill_twice_rows(
+    path: &Path,
+    fill: &Fill<'_>,
+    rows: Rows,
+) -> Result<(Runs, Work, Twice, RowCut), Error> {
+    let mut twice = Vec::new();
+    let (runs, work, cut) = fill_keep(path, fill, Some(&mut twice), rows)?;
+    Ok((runs, work, twice, cut))
+}
+
+/// [`fill`]; `keep` — where to hand the pixels of the double painting ([`fill_twice`]); `rows` —
+/// the window ([`fill_rows`]).
 fn fill_keep(
     path: &Path,
     fill: &Fill<'_>,
     keep: Option<&mut Vec<(i32, i32)>>,
-) -> Result<(Runs, Work), Error> {
+    rows: Rows,
+) -> Result<(Runs, Work, RowCut), Error> {
     let method = if path.subpaths_len() <= 50 {
         Method::Exact
     } else {
@@ -105,7 +162,7 @@ fn fill_keep(
         .source
         .is_some_and(|source| reaches(&source, fill.clip))
     {
-        return Ok((Runs::default(), Work::default()));
+        return Ok((Runs::default(), Work::default(), RowCut::default()));
     }
     plan.check()?;
     check("work", plan.points, fill.limits.work)?;
@@ -118,7 +175,7 @@ fn fill_keep(
     if fill.variant == Variant::Transparent
         && let Some(rect) = rectangle(&outline)
     {
-        return rect_pixels(&outline, &rect, fill);
+        return rect_pixels(&outline, &rect, fill, rows);
     }
     let paint = if fill.variant == Variant::Transparent
         || (path.is_curved() && flatten::clamped(fill.flatness) < 1.0)
@@ -127,7 +184,7 @@ fn fill_keep(
     } else {
         Paint::Chains
     };
-    pixels_keep(&outline, fill, paint, keep)
+    pixels_keep(&outline, fill, paint, keep, rows)
 }
 
 /// A path under transparency is a rectangle (`research/27` §17.2 item 1): one subpath of four
@@ -176,8 +233,14 @@ fn rectangle(o: &Outline) -> Option<FBox> {
 
 /// Pixels of a rectangle under transparency: 'any part' — [⌊x₀⌋, ⌈x₁⌉) × [⌊y₀⌋, ⌈y₁⌉); by centre —
 /// the centre in [x₀, x₁) × [y₀, y₁) (`research/27` §17.2 item 1, §17.4 item 4). Rows are built
-/// only inside the outer clip box, memory — under the `memory` limit before allocation.
-fn rect_pixels(o: &Outline, r: &FBox, fill: &Fill<'_>) -> Result<(Runs, Work), Error> {
+/// only inside the outer clip box and the window `rows`, memory — under the `memory` limit before
+/// allocation.
+fn rect_pixels(
+    o: &Outline,
+    r: &FBox,
+    fill: &Fill<'_>,
+    rows: Rows,
+) -> Result<(Runs, Work, RowCut), Error> {
     let (x0, y0, x1, y1) = match fill.coverage {
         Coverage::AnyPart => (
             r.x0.div_euclid(256),
@@ -206,7 +269,19 @@ fn rect_pixels(o: &Outline, r: &FBox, fill: &Fill<'_>) -> Result<(Runs, Work), E
         double: 0,
     };
     if rect.is_empty() {
-        return Ok((Runs::default(), work));
+        return Ok((Runs::default(), work, RowCut::default()));
+    }
+    let cut = RowCut::of(i64::from(rect.y0), i64::from(rect.y1), rows);
+    let rect = match rows {
+        Some((a, z)) => PixelRect {
+            y0: rect.y0.max(a),
+            y1: rect.y1.min(z),
+            ..rect
+        },
+        None => rect,
+    };
+    if rect.is_empty() {
+        return Ok((Runs::default(), work, cut));
     }
     // A set row is a start (4 bytes) and a span (8 bytes).
     let rows = u64::from(rect.y1.abs_diff(rect.y0));
@@ -220,7 +295,7 @@ fn rect_pixels(o: &Outline, r: &FBox, fill: &Fill<'_>) -> Result<(Runs, Work), E
         .memory
         .saturating_add(built.memory())
         .saturating_add(runs.memory());
-    Ok((runs, work))
+    Ok((runs, work, cut))
 }
 
 /// The painting variant (§4.1, §4.6).
@@ -234,16 +309,18 @@ pub(crate) enum Paint {
 
 /// Pixels of the flattened path inside the clip `fill.clip`.
 pub(crate) fn pixels(o: &Outline, fill: &Fill<'_>, paint: Paint) -> Result<(Runs, Work), Error> {
-    pixels_keep(o, fill, paint, None)
+    pixels_keep(o, fill, paint, None, None).map(|(runs, work, _)| (runs, work))
 }
 
-/// [`pixels`]; `keep` — pixels of the double painting ([`fill_twice`]).
+/// [`pixels`]; `keep` — pixels of the double painting ([`fill_twice`]); `rows` — the window
+/// ([`fill_rows`]).
 fn pixels_keep(
     o: &Outline,
     fill: &Fill<'_>,
     paint: Paint,
     keep: Option<&mut Vec<(i32, i32)>>,
-) -> Result<(Runs, Work), Error> {
+    rows: Rows,
+) -> Result<(Runs, Work, RowCut), Error> {
     let mut work = Work {
         edges: o.edges(),
         records: 0,
@@ -252,13 +329,14 @@ fn pixels_keep(
     };
     // An edge number is 32 bits; the limit lets through no more than 2³² − 1 edges.
     check("edges", o.edges() as u64, u64::from(u32::MAX))?;
+    let mut cut = RowCut::default();
     let runs = match fill.coverage {
-        Coverage::AnyPart => any_part(o, fill, paint, &mut work, keep)?,
-        Coverage::Center => center(o, fill, paint, &mut work)?,
+        Coverage::AnyPart => any_part(o, fill, paint, &mut work, keep, (rows, &mut cut))?,
+        Coverage::Center => center(o, fill, paint, &mut work, (rows, &mut cut))?,
     };
     let runs = fill.clip.cut(&runs);
     work.memory = work.memory.saturating_add(runs.memory());
-    Ok((runs, work))
+    Ok((runs, work, cut))
 }
 
 /// The outer clip box in `fixed`.
@@ -332,13 +410,14 @@ fn any_part(
     paint: Paint,
     work: &mut Work,
     keep: Option<&mut Vec<(i32, i32)>>,
+    (rows, cut): (Rows, &mut RowCut),
 ) -> Result<Runs, Error> {
     let (Some(bounds), Some(source)) = (o.bounds(), o.source) else {
         return Ok(Runs::default());
     };
     let clip = fixed_box(&fill.clip.outer());
     if bounds.y0 == bounds.y1 {
-        return zero_height(o, &bounds, &clip, work);
+        return zero_height(o, &bounds, &clip, work, (rows, cut));
     }
     // §4.2 item 2: the box of the source path inside the inner clip box — the clip does not affect
     // the range; otherwise the intersection with the outer box.
@@ -361,45 +440,34 @@ fn any_part(
         return Ok(Runs::default());
     }
     let range = Range { b, end: b + n };
-    // R11: records — before building; a record is a 32-bit index.
-    let need = count_records(o, &range);
-    work.records = need;
-    check(
-        "records",
-        need,
-        fill.limits.records.min(u64::from(u32::MAX)),
-    )?;
-    check("work", work.total(), fill.limits.work)?;
-    // Records, spans, chain rows and the result: the result has no more spans than records.
-    let per_record = (size_of::<Rec>() + size_of::<Span>() + size_of::<&[Span]>()) as u64;
-    let output = need
-        .saturating_mul(8)
-        .saturating_add((n as u64).saturating_mul(4));
-    check(
-        "memory",
-        work.memory
-            .saturating_add(need.saturating_mul(per_record))
-            .saturating_add(output),
-        fill.limits.memory,
-    )?;
-    let mut records = Vec::new();
-    reserve(&mut records, need as usize)?;
-    let mut spans = Vec::new();
-    reserve(&mut spans, need as usize)?;
-    work.memory = work.memory.saturating_add(need.saturating_mul(per_record));
-    walk(o, &range, &mut records);
-    records.sort_unstable_by_key(|r| {
-        (
-            r.row,
-            r.l,
-            r.r,
-            2 * u64::from(r.nl) + u64::from(r.dir < 0),
-            r.nr,
-        )
-    });
-    apply_rule(&records, fill.rule, &mut spans);
-    drop(records);
-    let mut out = Builder::new(range.b as i32);
+    // S1-215 P2: the window W filters rows; the range stays uncut.
+    *cut = RowCut::of(range.b, range.end, rows);
+    let (w0, w1) = held(&range, rows);
+    if w0 >= w1 {
+        return Ok(Runs::default());
+    }
+    let mut spans = row_spans(o, fill, &range, (w0, w1), work)?;
+    if paint == Paint::Chains {
+        // The chains that W cuts are closed by rows above and below it ('The raster rule', item 3).
+        let (mut n0, mut n1, mut m) = (w0, w1, 64i64);
+        while n0 > range.b && chain_reaches(&spans, w0, n0) {
+            let lo = grow(n0 - m, (n0, n1), &range).max(range.b);
+            let mut more = row_spans(o, fill, &range, (lo, n0), work)?;
+            more.append(&mut spans);
+            spans = more;
+            n0 = lo;
+            m = m.saturating_mul(2);
+        }
+        m = 64;
+        while n1 < range.end && chain_reaches(&spans, w1 - 1, n1 - 1) {
+            let hi = grow(n1 + m, (n0, n1), &range).min(range.end);
+            let more = row_spans(o, fill, &range, (n1, hi), work)?;
+            spans.extend(more);
+            n1 = hi;
+            m = m.saturating_mul(2);
+        }
+    }
+    let mut out = Builder::new(w0 as i32);
     match paint {
         Paint::Rows => {
             // The row spans after merging (§4.5) do not overlap: neighbours share at most one
@@ -429,19 +497,128 @@ fn any_part(
                 }
             }
         }
-        Paint::Chains => paint_chains(&spans, &mut out)?,
+        Paint::Chains => paint_chains(&spans, &mut out, (w0, w1))?,
     }
     Ok(out.finish())
 }
 
+/// The rows of the range that the window `rows` holds, [w0, w1); the whole range without one.
+fn held(range: &Range, rows: Rows) -> (i64, i64) {
+    match rows {
+        Some((a, z)) => (
+            i64::from(a).max(range.b),
+            i64::from(z).min(range.end).max(range.b),
+        ),
+        None => (range.b, range.end),
+    }
+}
+
+/// A closure round's far row `to` for the need set [n0, n1): once N would pass half of the range,
+/// the rest of that side in one step (`design.md`, 'The raster rule', item 3).
+fn grow(to: i64, (n0, n1): (i64, i64), range: &Range) -> i64 {
+    let width = n1.max(to) - n0.min(to);
+    if width.saturating_mul(2) > range.end - range.b {
+        if to < n0 { range.b } else { range.end }
+    } else {
+        to
+    }
+}
+
+/// The spans of the rows [lo, hi) of the range (§4.3–§4.5): the walk of every edge writes records
+/// only in these rows; records and memory are charged to `work` before allocation (R11).
+fn row_spans(
+    o: &Outline,
+    fill: &Fill<'_>,
+    range: &Range,
+    (lo, hi): (i64, i64),
+    work: &mut Work,
+) -> Result<Vec<Span>, Error> {
+    // R11: records — before building; a record is a 32-bit index.
+    let need = count_records(o, (lo, hi));
+    let total = work.records.saturating_add(need);
+    work.records = total;
+    check(
+        "records",
+        total,
+        fill.limits.records.min(u64::from(u32::MAX)),
+    )?;
+    check("work", work.total(), fill.limits.work)?;
+    // Records, spans, chain rows and the result: the result has no more spans than records.
+    let per_record = (size_of::<Rec>() + size_of::<Span>() + size_of::<&[Span]>()) as u64;
+    let output = need
+        .saturating_mul(8)
+        .saturating_add(((hi - lo) as u64).saturating_mul(4));
+    check(
+        "memory",
+        work.memory
+            .saturating_add(need.saturating_mul(per_record))
+            .saturating_add(output),
+        fill.limits.memory,
+    )?;
+    let mut records = Vec::new();
+    reserve(&mut records, need as usize)?;
+    let mut spans = Vec::new();
+    reserve(&mut spans, need as usize)?;
+    work.memory = work.memory.saturating_add(need.saturating_mul(per_record));
+    walk(o, range, (lo, hi), &mut records);
+    records.sort_unstable_by_key(|r| {
+        (
+            r.row,
+            r.l,
+            r.r,
+            2 * u64::from(r.nl) + u64::from(r.dir < 0),
+            r.nr,
+        )
+    });
+    apply_rule(&records, fill.rule, &mut spans);
+    Ok(spans)
+}
+
+/// The spans of the row `row` in `spans` (sorted by rows).
+fn row_of(spans: &[Span], row: i64) -> &[Span] {
+    let a = spans.partition_point(|s| i64::from(s.row) < row);
+    let z = spans.partition_point(|s| i64::from(s.row) <= row);
+    spans.get(a..z).unwrap_or_default()
+}
+
+/// The chain of the row `w` (§4.6) runs without a break through every row up to the row `edge` of
+/// the built rows: its end beyond `edge` is unknown.
+fn chain_reaches(spans: &[Span], w: i64, edge: i64) -> bool {
+    let head = row_of(spans, w);
+    if head.is_empty() {
+        return false;
+    }
+    let step = if edge < w { -1 } else { 1 };
+    let mut r = w;
+    while r != edge {
+        r += step;
+        let next = row_of(spans, r);
+        if next.is_empty() || !same_chain(head, next) {
+            return false;
+        }
+    }
+    true
+}
+
 /// §4.4: the whole flattened path on one y — each subpath paints in the row ⌊y/256⌋ the span
-/// [x_min, x_max] of its points, even if y is on a row boundary.
-fn zero_height(o: &Outline, bounds: &FBox, clip: &FBox, work: &mut Work) -> Result<Runs, Error> {
+/// [x_min, x_max] of its points, even if y is on a row boundary; nothing outside the window `rows`.
+fn zero_height(
+    o: &Outline,
+    bounds: &FBox,
+    clip: &FBox,
+    work: &mut Work,
+    (rows, cut): (Rows, &mut RowCut),
+) -> Result<Runs, Error> {
     let y = bounds.y0;
     if y < clip.y0 || y > clip.y1 || bounds.x1 < clip.x0 || bounds.x0 > clip.x1 {
         return Ok(Runs::default());
     }
-    let row = y.div_euclid(256) as i32;
+    let row = y.div_euclid(256);
+    *cut = RowCut::of(row, row + 1, rows);
+    if cut.cut {
+        return Ok(Runs::default());
+    }
+    let row = row as i32;
     let mut spans = Vec::new();
     reserve(&mut spans, o.ends.len())?;
     work.records = o.ends.len() as u64;
@@ -473,8 +650,9 @@ fn edges(sub: &[Stored]) -> impl Iterator<Item = (FPoint, FPoint)> + '_ {
 }
 
 /// There are no more records than edge pieces (one piece per row the edge touches in the range, and
-/// per horizontal) plus two per subpath (§4.3, the end of the subpath).
-fn count_records(o: &Outline, range: &Range) -> u64 {
+/// per horizontal) plus two per subpath (§4.3, the end of the subpath); the pieces are counted in
+/// the rows [lo, hi) the walk writes.
+fn count_records(o: &Outline, (lo, hi): (i64, i64)) -> u64 {
     let mut total = 0u64;
     for sub in o.subpaths() {
         total = total.saturating_add(2);
@@ -482,9 +660,9 @@ fn count_records(o: &Outline, range: &Range) -> u64 {
             let rows = if s.1 == e.1 {
                 1
             } else {
-                let lo = s.1.min(e.1).div_euclid(256).max(range.b);
-                let hi = s.1.max(e.1).div_euclid(256).min(range.end);
-                (hi - lo + 1).max(0) as u64
+                let from = s.1.min(e.1).div_euclid(256).max(lo);
+                let to = s.1.max(e.1).div_euclid(256).min(hi);
+                (to - from + 1).max(0) as u64
             };
             total = total.saturating_add(rows);
         }
@@ -493,14 +671,15 @@ fn count_records(o: &Outline, range: &Range) -> u64 {
 }
 
 /// Row records of all subpaths (§4.3). The edge number runs from 1 through the path order; a
-/// subpath of m points has m edges: m − 1 segments and the implicit closing.
-fn walk(o: &Outline, range: &Range, out: &mut Vec<Rec>) {
+/// subpath of m points has m edges: m − 1 segments and the implicit closing. Only the records of
+/// the rows `need` are written (brief S1-215 P2); the walk itself reads the range alone.
+fn walk(o: &Outline, range: &Range, need: (i64, i64), out: &mut Vec<Rec>) {
     let mut number: u32 = 0;
     for sub in o.subpaths() {
         let Some(&first) = sub.first() else {
             continue;
         };
-        let mut w = Walker::new(*range, out, wide(first), number.wrapping_add(1));
+        let mut w = Walker::new(*range, need, out, wide(first), number.wrapping_add(1));
         for (s, e) in edges(sub) {
             number = number.wrapping_add(1);
             w.edge(s, e, number);
@@ -512,6 +691,8 @@ fn walk(o: &Outline, range: &Range, out: &mut Vec<Rec>) {
 /// Walking a subpath: one open record, holding the first (§4.3).
 struct Walker<'a> {
     range: Range,
+    /// The rows [lo, hi) whose records are written.
+    need: (i64, i64),
     out: &'a mut Vec<Rec>,
     cur: Option<Rec>,
     held: Option<Rec>,
@@ -533,9 +714,16 @@ fn point_record(p: FPoint, number: u32) -> Option<Rec> {
 }
 
 impl<'a> Walker<'a> {
-    fn new(range: Range, out: &'a mut Vec<Rec>, first: FPoint, number: u32) -> Walker<'a> {
+    fn new(
+        range: Range,
+        need: (i64, i64),
+        out: &'a mut Vec<Rec>,
+        first: FPoint,
+        number: u32,
+    ) -> Walker<'a> {
         Walker {
             range,
+            need,
             out,
             cur: point_record(first, number),
             held: None,
@@ -544,9 +732,10 @@ impl<'a> Walker<'a> {
         }
     }
 
-    /// A row record outside the range is not written.
+    /// A row record outside the range or the needed rows is not written.
     fn emit(&mut self, rec: Rec) {
-        if self.range.contains(rec.row) {
+        let row = i64::from(rec.row);
+        if self.range.contains(rec.row) && self.need.0 <= row && row < self.need.1 {
             self.out.push(rec);
         }
     }
@@ -882,8 +1071,9 @@ fn same_chain(a: &[Span], b: &[Span]) -> bool {
 }
 
 /// The trapezoid variant (§4.6): the first and last rows of the chain — as row spans, the inner
-/// ones — a trapezoid at each place by the centre rule.
-fn paint_chains(spans: &[Span], out: &mut Builder) -> Result<(), Error> {
+/// ones — a trapezoid at each place by the centre rule. Only the rows [w0, w1) of `held` are
+/// written.
+fn paint_chains(spans: &[Span], out: &mut Builder, held: (i64, i64)) -> Result<(), Error> {
     let mut rows: Vec<&[Span]> = Vec::new();
     reserve(&mut rows, spans.len())?;
     rows.extend(spans.chunk_by(|a, b| a.row == b.row));
@@ -900,23 +1090,35 @@ fn paint_chains(spans: &[Span], out: &mut Builder) -> Result<(), Error> {
             h += 1;
         }
         let chain = rows.get(g..h).unwrap_or_default();
-        paint_chain(chain, &mut buf, out);
+        paint_chain(chain, &mut buf, out, held);
         g = h;
     }
     Ok(())
 }
 
-fn paint_chain(chain: &[&[Span]], buf: &mut Vec<(i64, i64)>, out: &mut Builder) {
+fn paint_chain(
+    chain: &[&[Span]],
+    buf: &mut Vec<(i64, i64)>,
+    out: &mut Builder,
+    (w0, w1): (i64, i64),
+) {
     let len = chain.len();
     let (Some(&first), Some(&last)) = (chain.first(), chain.last()) else {
         return;
     };
-    paint_row(first, buf, out);
+    let top = first.first().map_or(0, |s| i64::from(s.row));
+    let inside = |k: usize| (w0..w1).contains(&(top + k as i64));
+    if inside(0) {
+        paint_row(first, buf, out);
+    }
     if len >= 3 {
         let (Some(&second), Some(&before)) = (chain.get(1), chain.get(len - 2)) else {
             return;
         };
-        for &row in chain.iter().take(len - 1).skip(1) {
+        // The rows of a chain are adjacent: the inner rows inside the window by index.
+        let from = (w0 - top).clamp(1, len as i64 - 1) as usize;
+        let to = (w1 - top).clamp(1, len as i64 - 1) as usize;
+        for &row in chain.get(from..to.max(from)).unwrap_or_default() {
             let Some(span) = row.first() else {
                 continue;
             };
@@ -939,7 +1141,7 @@ fn paint_chain(chain: &[&[Span]], buf: &mut Vec<(i64, i64)>, out: &mut Builder) 
             out.row(span.row, buf);
         }
     }
-    if len >= 2 {
+    if len >= 2 && inside(len - 1) {
         paint_row(last, buf, out);
     }
 }
@@ -1033,7 +1235,13 @@ fn bresenham(xa: i64, xb: i64, n: i64, j: i64) -> i64 {
 /// points §20.5, the row-by-row variant §20.6 or trapezoids §20.7. Splitting into parts by a table
 /// larger than 1 MiB (§20.8 item 1) is not repeated: not measured in gs, no such paths in the
 /// synthetic A5.
-fn center(o: &Outline, fill: &Fill<'_>, paint: Paint, work: &mut Work) -> Result<Runs, Error> {
+fn center(
+    o: &Outline,
+    fill: &Fill<'_>,
+    paint: Paint,
+    work: &mut Work,
+    (rows, cut): (Rows, &mut RowCut),
+) -> Result<Runs, Error> {
     let clip = fixed_box(&fill.clip.outer());
     let (mut y_min, mut y_max) = (i64::MAX, i64::MIN);
     for sub in o.subpaths() {
@@ -1053,38 +1261,182 @@ fn center(o: &Outline, fill: &Fill<'_>, paint: Paint, work: &mut Work) -> Result
     if end <= b {
         return Ok(Runs::default());
     }
+    // S1-215 P2: the window filters the rows of the hits; the range [b, end) stays uncut.
+    *cut = RowCut::of(b, end, rows);
+    let range = Range { b, end };
+    let (w0, w1) = held(&range, rows);
+    if w0 >= w1 {
+        return Ok(Runs::default());
+    }
+    let mut lines = center_rows(o, fill, paint, &range, (w0, w1), work)?;
+    if paint == Paint::Chains {
+        // §20.7: spans with R = L are dropped; a group is consecutive rows with the same list of
+        // edge pairs. The groups that W cuts are closed as the chains of `any_part`.
+        for (_, list) in &mut lines {
+            list.retain(|s| s.1 != s.0);
+        }
+        let (mut n0, mut n1, mut m) = (w0, w1, 64i64);
+        while n0 > b && group_reaches(&lines, w0, n0) {
+            let lo = grow(n0 - m, (n0, n1), &range).max(b);
+            let mut more = center_rows(o, fill, paint, &range, (lo, n0), work)?;
+            for (_, list) in &mut more {
+                list.retain(|s| s.1 != s.0);
+            }
+            more.append(&mut lines);
+            lines = more;
+            n0 = lo;
+            m = m.saturating_mul(2);
+        }
+        m = 64;
+        while n1 < end && group_reaches(&lines, w1 - 1, n1 - 1) {
+            let hi = grow(n1 + m, (n0, n1), &range).min(end);
+            let mut more = center_rows(o, fill, paint, &range, (n1, hi), work)?;
+            for (_, list) in &mut more {
+                list.retain(|s| s.1 != s.0);
+            }
+            lines.append(&mut more);
+            n1 = hi;
+            m = m.saturating_mul(2);
+        }
+    }
+    // Row by row: L < x_c ≤ R — the columns ⌊(L − 128)/256⌋ + 1 … ⌊(R − 128)/256⌋.
+    let row_cols = |l: i64, r: i64| ((l - 128).div_euclid(256) + 1, (r - 128).div_euclid(256) + 1);
+    let mut out = Builder::new(w0 as i32);
+    let mut buf = Vec::new();
+    let inside = |r: i32| (w0..w1).contains(&i64::from(r));
+    match paint {
+        Paint::Rows => {
+            for (r, list) in &lines {
+                buf.extend(list.iter().map(|&(l, rr, ..)| row_cols(l, rr)));
+                out.row(*r, &mut buf);
+            }
+        }
+        Paint::Chains => {
+            // §20.7: one row — row by row, more — trapezoids through the first and last row, the
+            // sides up to Y_j + 1, X_L ≤ x_c < X_R. The edge pairs are compared without allocation.
+            let mut groups: Vec<Vec<CenterRow>> = Vec::new();
+            for (r, list) in lines {
+                let joins = groups
+                    .last()
+                    .and_then(|g| g.first().zip(g.last()))
+                    .is_some_and(|((_, head), (last, _))| r == last + 1 && same_pairs(head, &list));
+                match groups.last_mut() {
+                    Some(group) if joins => group.push((r, list)),
+                    _ => groups.push(vec![(r, list)]),
+                }
+            }
+            for group in &groups {
+                let (Some((ri, first)), Some((rj, last))) = (group.first(), group.last()) else {
+                    continue;
+                };
+                if ri == rj {
+                    if inside(*ri) {
+                        buf.extend(first.iter().map(|&(l, r, ..)| row_cols(l, r)));
+                        out.row(*ri, &mut buf);
+                    }
+                    continue;
+                }
+                let den = 256 * i128::from(rj - ri) + 1;
+                let col = |a: i64, z: i64, k: i128| -> i64 {
+                    let num = i128::from(a) * den + i128::from(z - a) * 256 * k;
+                    ceil_div(num - 128 * den, 256 * den) as i64
+                };
+                let from = i64::from(*ri).max(w0) as i32;
+                let to = i64::from(*rj).min(w1 - 1) as i32;
+                for r in from..=to {
+                    let k = i128::from(r - ri);
+                    for (s, t) in first.iter().zip(last) {
+                        buf.push((col(s.0, t.0, k), col(s.1, t.1, k)));
+                    }
+                    out.row(r, &mut buf);
+                }
+            }
+        }
+    }
+    Ok(out.finish())
+}
+
+/// A row span of the centre rule: (L, R, edge L, edge R).
+type CenterSpan = (i64, i64, u32, u32);
+/// A row of the centre rule with its own spans.
+type CenterRow = (i32, Vec<CenterSpan>);
+
+/// The same list of edge pairs (§20.7).
+fn same_pairs(a: &[CenterSpan], z: &[CenterSpan]) -> bool {
+    a.iter()
+        .map(|s| (s.2, s.3))
+        .eq(z.iter().map(|s| (s.2, s.3)))
+}
+
+/// The group of the row `w` (§20.7) runs without a break through every row up to the row `edge`
+/// of the built rows `lines` (sorted, one per row).
+fn group_reaches(lines: &[CenterRow], w: i64, edge: i64) -> bool {
+    let find = |r: i64| {
+        lines
+            .binary_search_by_key(&r, |(row, _)| i64::from(*row))
+            .ok()
+            .and_then(|i| lines.get(i))
+    };
+    let Some((_, head)) = find(w) else {
+        return false;
+    };
+    let step = if edge < w { -1 } else { 1 };
+    let mut r = w;
+    while r != edge {
+        r += step;
+        match find(r) {
+            Some((_, next)) if same_pairs(head, next) => {}
+            _ => return false,
+        }
+    }
+    true
+}
+
+/// The rows [lo, hi) of the centre rule (§20.5, §20.6): the hits of every edge computed from the
+/// uncut range (`center_edge`), only those in these rows; records and memory charged to `work`
+/// before allocation.
+fn center_rows(
+    o: &Outline,
+    fill: &Fill<'_>,
+    paint: Paint,
+    range: &Range,
+    (lo, hi): (i64, i64),
+    work: &mut Work,
+) -> Result<Vec<CenterRow>, Error> {
+    let (b, end) = (range.b, range.end);
+    // The hits of the edge with the row `first` and `n` + 1 rows inside [lo, hi): j in [j0, j1].
+    let within = |first: i64, n: i64| ((lo - first).max(0), (hi - 1 - first).min(n));
     let (mut need, mut crossing) = (0u64, 0u64);
     for sub in o.subpaths() {
         for (s, e) in edges(sub) {
-            if let Some((_, n, ..)) = center_edge(s, e, b, end) {
-                need = need.saturating_add(n as u64 + 1);
+            if let Some((first, n, ..)) = center_edge(s, e, b, end) {
+                let (j0, j1) = within(first, n);
+                need = need.saturating_add((j1 - j0 + 1).max(0) as u64);
                 crossing += 1;
             }
         }
     }
-    work.records = need;
+    let total = work.records.saturating_add(need);
+    work.records = total;
     check(
         "records",
-        need,
+        total,
         fill.limits.records.min(u64::from(u32::MAX)),
     )?;
     check("work", work.total(), fill.limits.work)?;
     type Hit = (i32, i64, u32, i8);
-    // (L, R, edge L, edge R) and a row with its own spans.
-    type Span = (i64, i64, u32, u32);
-    type Row = (i32, Vec<Span>);
     let output = need
         .saturating_mul(8)
-        .saturating_add(((end - b) as u64).saturating_mul(4));
+        .saturating_add(((hi - lo) as u64).saturating_mul(4));
     // Rows, trapezoid groups and the row buffer (diff review of S1-18 step 4, N9) — by an upper
     // estimate before allocation: no more rows than the height and points; no more spans in a row
     // than half its points (the room for them is exact); the row and group lists have a growth
     // reserve ×2 and a smallest size of 4; the row buffer has no more spans than edges.
-    let rows_max = need.min((end - b) as u64);
+    let rows_max = need.min((hi - lo) as u64);
     let lists = rows_max.saturating_mul(2).saturating_add(4);
     let mut layout = lists
-        .saturating_mul(size_of::<Row>() as u64)
-        .saturating_add((need / 2).saturating_mul(size_of::<Span>() as u64))
+        .saturating_mul(size_of::<CenterRow>() as u64)
+        .saturating_add((need / 2).saturating_mul(size_of::<CenterSpan>() as u64))
         .saturating_add(
             crossing
                 .saturating_add(4)
@@ -1092,7 +1444,7 @@ fn center(o: &Outline, fill: &Fill<'_>, paint: Paint, work: &mut Work) -> Result
         );
     if matches!(paint, Paint::Chains) {
         layout = layout.saturating_add(
-            lists.saturating_mul((size_of::<Vec<Row>>() + 3 * size_of::<Row>()) as u64),
+            lists.saturating_mul((size_of::<Vec<CenterRow>>() + 3 * size_of::<CenterRow>()) as u64),
         );
     }
     let structures = need
@@ -1118,7 +1470,8 @@ fn center(o: &Outline, fill: &Fill<'_>, paint: Paint, work: &mut Work) -> Result
             let Some((first, n, xa, xb, dir)) = center_edge(s, e, b, end) else {
                 continue;
             };
-            for j in 0..=n {
+            let (j0, j1) = within(first, n);
+            for j in j0..=j1 {
                 hits.push(((first + j) as i32, bresenham(xa, xb, n, j), id, dir));
             }
         }
@@ -1129,7 +1482,7 @@ fn center(o: &Outline, fill: &Fill<'_>, paint: Paint, work: &mut Work) -> Result
         Rule::EvenOdd => w % 2 != 0,
     };
     // The row spans by the rule: (L, R, edge L, edge R).
-    let spans = |row: &[Hit]| -> Vec<Span> {
+    let spans = |row: &[Hit]| -> Vec<CenterSpan> {
         let mut out = Vec::with_capacity(row.len() / 2);
         let (mut w, mut from) = (0i32, (0i64, 0u32));
         for &(_, x, id, d) in row {
@@ -1143,68 +1496,10 @@ fn center(o: &Outline, fill: &Fill<'_>, paint: Paint, work: &mut Work) -> Result
         }
         out
     };
-    // Row by row: L < x_c ≤ R — the columns ⌊(L − 128)/256⌋ + 1 … ⌊(R − 128)/256⌋.
-    let row_cols = |l: i64, r: i64| ((l - 128).div_euclid(256) + 1, (r - 128).div_euclid(256) + 1);
-    let mut out = Builder::new(b as i32);
-    let mut buf = Vec::new();
-    let rows: Vec<Row> = hits
+    Ok(hits
         .chunk_by(|a, b| a.0 == b.0)
         .filter_map(|row| row.first().map(|h| (h.0, spans(row))))
-        .collect();
-    match paint {
-        Paint::Rows => {
-            for (r, list) in &rows {
-                buf.extend(list.iter().map(|&(l, rr, ..)| row_cols(l, rr)));
-                out.row(*r, &mut buf);
-            }
-        }
-        Paint::Chains => {
-            // §20.7: spans with R = L are dropped; a group is consecutive rows with the same list
-            // of edge pairs; one row — row by row, more — trapezoids through the first and last
-            // row, the sides up to Y_j + 1, X_L ≤ x_c < X_R.
-            // The edge pairs are compared without allocation; empty spans are removed in place.
-            let same = |a: &[Span], z: &[Span]| {
-                a.iter()
-                    .map(|s| (s.2, s.3))
-                    .eq(z.iter().map(|s| (s.2, s.3)))
-            };
-            let mut groups: Vec<Vec<Row>> = Vec::new();
-            for (r, mut list) in rows {
-                list.retain(|s| s.1 != s.0);
-                let joins = groups
-                    .last()
-                    .and_then(|g| g.first().zip(g.last()))
-                    .is_some_and(|((_, head), (last, _))| r == last + 1 && same(head, &list));
-                match groups.last_mut() {
-                    Some(group) if joins => group.push((r, list)),
-                    _ => groups.push(vec![(r, list)]),
-                }
-            }
-            for group in &groups {
-                let (Some((ri, first)), Some((rj, last))) = (group.first(), group.last()) else {
-                    continue;
-                };
-                if ri == rj {
-                    buf.extend(first.iter().map(|&(l, r, ..)| row_cols(l, r)));
-                    out.row(*ri, &mut buf);
-                    continue;
-                }
-                let den = 256 * i128::from(rj - ri) + 1;
-                let col = |a: i64, z: i64, k: i128| -> i64 {
-                    let num = i128::from(a) * den + i128::from(z - a) * 256 * k;
-                    ceil_div(num - 128 * den, 256 * den) as i64
-                };
-                for (k, r) in (*ri..=*rj).enumerate() {
-                    let k = k as i128;
-                    for (s, t) in first.iter().zip(last) {
-                        buf.push((col(s.0, t.0, k), col(s.1, t.1, k)));
-                    }
-                    out.row(r, &mut buf);
-                }
-            }
-        }
-    }
-    Ok(out.finish())
+        .collect())
 }
 
 #[cfg(test)]

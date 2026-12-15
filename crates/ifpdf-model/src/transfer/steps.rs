@@ -27,7 +27,7 @@
 //!    warnings
 //!    ([`Session::warn`]), rewritten values ([`Done::extra`]). Whether the registry copies that an
 //!    entry referred to are alive in the target, `finish` does not check (it is checked by
-//!    [`PagesStep::finish`]).
+//!    [`PagesStep::finish`], and by [`Done::check_used`] in the same batch after `finish`).
 //! 5. After a successful transaction — [`Transfer::absorb`](crate::Transfer::absorb): the
 //!    registry's
 //!    copy map changes only here; an error in `batch` rolls back the target, the registry stays as
@@ -65,5 +65,5 @@
 //! Their
 //! revision is before the engine's publication (S1-46).
 pub use super::page::PageWidget;
-pub use super::walk::{Build, Done, ExtraBuild, Rewriter, Session, external};
+pub use super::walk::{Build, Done, ExtraBuild, Rewriter, Session, external, refuse_external};
 pub use super::{Budget, PagesCall, PagesStep, malformed, warning};

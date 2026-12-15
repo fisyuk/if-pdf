@@ -103,9 +103,7 @@ pub(crate) fn walk(
         .iter()
         .any(|k| spaces.get(k).is_some());
     let defaults = own_defaults || page_defaults;
-    let Some(chain) = group(doc, colors, out, id, caller, chain, defaults, limits.depth) else {
-        return;
-    };
+    let chain = group(doc, colors, out, id, chain, defaults);
     let keep_blend = colors.target.blend == Some(crate::Blend::Keep);
     let rgb = Arc::new(ColorSpace::DeviceRGB);
     let cmyk = Arc::new(ColorSpace::DeviceCMYK);
@@ -425,28 +423,23 @@ pub(crate) fn walk(
 
 /// The `/Group` of the stream `id` without calls (brief P1v, item 3) — by the value of `blend` and
 /// isolation, as in the pass: `None` — a refusal at an effective group ≠ the target; `Replace` — an
-/// edit of `/CS`; `Keep` — the T6 (a) chain; `KeepContent` — the stream and the forms of its
-/// resources are not converted (`None` — do not traverse). `defaults` — the `/Default*` in the
-/// scope (its own or the pages'): a Device group under them and the `Replace` write are a refusal,
-/// as the `/Default*` rule of the pass (here — by presence: a conversion in such a scope is a
-/// refusal anyway). The caller's colour inheritance by the scope — by the caller's spaces (without
-/// parsing the paintings). Returns the T6 (a) chain for the stream.
-#[allow(clippy::too_many_arguments)]
+/// edit of `/CS`; `Keep` — the T6 (a) chain. `defaults` — the `/Default*` in the scope (its own
+/// or the pages'): a Device group under them and the `Replace` write are a refusal, as the
+/// `/Default*` rule of the pass (here — by presence: a conversion in such a scope is a refusal
+/// anyway). Returns the T6 (a) chain for the stream.
 fn group(
     doc: &Document,
     colors: &mut Colors<'_>,
     out: &mut Collected,
     id: ObjId,
-    caller: Caller,
     chain: Option<bool>,
     defaults: bool,
-    depth: usize,
-) -> Option<Option<bool>> {
+) -> Option<bool> {
     let Some(raw) = stream_dict(doc, id).and_then(|d| d.get(b"Group").cloned()) else {
-        return Some(chain);
+        return chain;
     };
     let Some(dict) = resolve_dict(doc, &raw).ok().flatten() else {
-        return Some(chain);
+        return chain;
     };
     let key: &[u8] = if dict.get(b"CS").is_some() {
         b"CS"
@@ -454,7 +447,7 @@ fn group(
         b"ColorSpace"
     };
     let Some(cs) = dict.get(key).and_then(|v| resolve(doc, v).ok().flatten()) else {
-        return Some(chain);
+        return chain;
     };
     let isolated = dict
         .get(b"I")
@@ -497,7 +490,7 @@ fn group(
         out.group_edits.insert(at, place.clone());
     }
     if !isolated {
-        return Some(chain);
+        return chain;
     }
     if defaults && (family.is_some() || (replace && !device)) {
         out.refuse(code::NOT_READY, "group /CS under /Default*", place.clone());
@@ -513,50 +506,9 @@ fn group(
                 out.groups_kept.insert(at);
             }
             Some(crate::Blend::Replace) => {}
-            Some(crate::Blend::KeepContent) => {
-                out.groups_regions.insert(at);
-                if caller.fill != Space::Other || caller.stroke != Space::Other {
-                    out.refuse(
-                        code::NOT_READY,
-                        "KeepContent group inherits caller's color",
-                        place,
-                    );
-                }
-                keep_area(doc, out, id, depth);
-                return None;
-            }
         }
     }
-    Some(cie.or(chain))
-}
-
-/// A `KeepContent` scope without calls: the stream, its resource dictionary and the resource forms
-/// (nested — up to `depth`) into the scope's sets (brief P1v, item 2).
-fn keep_area(doc: &Document, out: &mut Collected, id: ObjId, depth: usize) {
-    let mut todo = vec![(id, 0usize)];
-    while let Some((id, level)) = todo.pop() {
-        if !out.keep_streams.insert(id) {
-            continue;
-        }
-        if let Some(dict) = stream_dict(doc, id)
-            && let Some(resources) = dict.get(b"Resources")
-        {
-            let dict = match resources.as_ref_id() {
-                Some(holder) => crate::pass::ResDict {
-                    holder,
-                    indirect: true,
-                },
-                None => crate::pass::ResDict {
-                    holder: id,
-                    indirect: false,
-                },
-            };
-            out.keep_dicts.insert(dict);
-        }
-        if level < depth {
-            todo.extend(resource_forms(doc, id).into_iter().map(|f| (f, level + 1)));
-        }
-    }
+    cie.or(chain)
 }
 
 /// The `/XObject` forms of the resources of the stream `id`.

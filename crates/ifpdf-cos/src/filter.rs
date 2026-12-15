@@ -13,8 +13,13 @@ use crate::error::{Error, Warning, limit, malformed, unsupported};
 use crate::lexer::whitespace;
 
 mod flate;
+mod index;
 mod predictor;
+#[allow(unsafe_code)]
+mod zran;
 
+#[doc(hidden)]
+pub use index::{FlateIndex, decode_indexed, resume};
 pub use predictor::{MAX_COLORS_PNG, MAX_COLORS_TIFF, Predictor, PredictorKind};
 
 /// The longest accepted filter chain.

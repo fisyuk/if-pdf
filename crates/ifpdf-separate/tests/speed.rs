@@ -1,4 +1,4 @@
-//! A10 (brief S1-16): speed, release. Three heavy synthetic pages of S1-14 A8 at 300 dpi: the
+//! A10 (brief S1-16): speed, release. Three heavy synthetic pages of S1-14 A8 at 300 ppi: the
 //! operation (`tiff`, `png`, `jpeg`, the whole `Registry::run`) against gs with the `tiffsep`
 //! recipe (the whole process, with writing the files). Shares: the operation census (the third
 //! interpreter pass, R11), the render, the encoding (plates and composite). `#[ignore]`:
@@ -38,7 +38,7 @@ fn best(mut f: impl FnMut()) -> Duration {
         .unwrap()
 }
 
-const DPI: u32 = 300;
+const PPI: u32 = 300;
 
 #[test]
 #[ignore]
@@ -63,7 +63,7 @@ fn heavy_pages_against_gs() {
                     "-dBATCH",
                     "-dNOPAUSE",
                     "-dNONATIVEFONTMAP",
-                    &format!("-r{DPI}"),
+                    &format!("-r{PPI}"),
                     "-sDEVICE=tiffsep",
                     "-dTIFFDateTime=false",
                     "-dPrintSpotCMYK=true",
@@ -82,7 +82,7 @@ fn heavy_pages_against_gs() {
         let census = best(|| {
             let doc = open(&bytes);
             let page = doc.page(1).unwrap().unwrap();
-            let g = geometry(&page, &Options::new(DPI)).unwrap().value;
+            let g = geometry(&page, &Options::new(PPI)).unwrap().value;
             let interpreter = Interpreter::new(
                 &doc,
                 ifpdf_content::Options {
@@ -97,12 +97,12 @@ fn heavy_pages_against_gs() {
         let rendered = best(|| {
             let doc = open(&bytes);
             let page = doc.page(1).unwrap().unwrap();
-            render(&doc, &page, &Options::new(DPI)).unwrap();
+            render(&doc, &page, &Options::new(PPI)).unwrap();
         });
         let plates = {
             let doc = open(&bytes);
             let page = doc.page(1).unwrap().unwrap();
-            render(&doc, &page, &Options::new(DPI)).unwrap().plates
+            render(&doc, &page, &Options::new(PPI)).unwrap().plates
         };
         let inks: Vec<&[u8]> = plates
             .planes
@@ -119,9 +119,9 @@ fn heavy_pages_against_gs() {
                 for ink in &inks {
                     let ink = Ink::U8(ink);
                     match format {
-                        "tiff" => drop(tiff_gray(w, h, ink, DPI, TiffCompression::Lzw, u64::MAX)),
-                        "png" => drop(png_gray(w, h, ink, DPI, u64::MAX)),
-                        _ => drop(jpeg_gray(w, h, ink, DPI as u16, 90)),
+                        "tiff" => drop(tiff_gray(w, h, ink, PPI, TiffCompression::Lzw, u64::MAX)),
+                        "png" => drop(png_gray(w, h, ink, PPI, u64::MAX)),
+                        _ => drop(jpeg_gray(w, h, ink, PPI as u16, 90)),
                     }
                 }
                 let with: Vec<(Ink<'_>, Equivalent)> = inks
@@ -133,13 +133,13 @@ fn heavy_pages_against_gs() {
                     w,
                     h,
                     &with,
-                    DPI,
+                    PPI,
                     TiffCompression::Lzw,
                     u64::MAX,
                 ));
             });
             let ticket = sep::Options {
-                dpi: DPI,
+                ppi: PPI,
                 format: format_of(format),
                 ..Default::default()
             };

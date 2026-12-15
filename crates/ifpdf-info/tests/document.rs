@@ -22,6 +22,8 @@ fn layers(catalog: &str, objects: &[(u32, &[u8])]) -> Vec<(Option<String>, State
 #[test]
 fn layer_states_and_names() {
     assert!(layers("", &[]).is_empty());
+    let bare = Doc::one(b"0 0 10 10 re f", "<<>>").bytes();
+    assert_eq!(data(&bare).layer_config, None);
     let found = layers(
         " /OCProperties <</OCGs [100 0 R 101 0 R] /D <</BaseState /OFF /ON [100 0 R]>>>>",
         &[
@@ -60,6 +62,154 @@ fn layer_states_and_names() {
             .bytes(),
     );
     assert!(codes(&report).iter().any(|code| code == "info.value"));
+}
+
+/// A file with the OCGs `objects` and the catalog `/OCProperties` `properties`.
+fn layer_file(properties: &str, objects: &[(u32, &[u8])]) -> Vec<u8> {
+    let catalog = format!(" /OCProperties {properties}");
+    let mut doc = Doc::one(b"0 0 10 10 re f", "<<>>").catalog(&catalog);
+    for (number, body) in objects {
+        doc = doc.obj(*number, body);
+    }
+    doc.bytes()
+}
+
+/// `/Order` entries as (level, layer, label).
+fn order(report: &ifpdf_info::Report) -> Vec<(u32, Option<usize>, Option<&str>)> {
+    let config = report.data.layer_config.as_ref().expect("a configuration");
+    config
+        .order
+        .iter()
+        .map(|entry| (entry.level, entry.layer, entry.label.as_deref()))
+        .collect()
+}
+
+/// I1 (brief S1-195): the `/Order` walk by ISO 32000-2 §8.11.4.3, Examples 1 and 2 (objects 101…
+/// for 1…, `/OCGs` in number order), and Example 2 with an OCG outside `/OCGs`, a text string that
+/// does not open an array, a repeat and a labelled array after an OCG. Catches a wrong sublayer,
+/// label or skip rule.
+#[test]
+fn layer_order_examples() {
+    let ocg = |name: &str| format!("<</Type /OCG /Name ({name})>>").into_bytes();
+    let groups = [ocg("1"), ocg("2"), ocg("3"), ocg("4"), ocg("9")];
+    let objects: Vec<(u32, &[u8])> = [101, 102, 103, 104, 109]
+        .into_iter()
+        .zip(groups.iter().map(Vec::as_slice))
+        .collect();
+    let example1 = report(&layer_file(
+        "<</OCGs [101 0 R 102 0 R 103 0 R 104 0 R] /D <</Order [[(Frog Anatomy) 101 0 R 102 0 R] \
+         [(Tree Anatomy) 103 0 R 104 0 R]]>>>>",
+        &objects,
+    ));
+    assert_eq!(
+        order(&example1),
+        [
+            (0, None, Some("Frog Anatomy")),
+            (1, Some(0), None),
+            (1, Some(1), None),
+            (0, None, Some("Tree Anatomy")),
+            (1, Some(2), None),
+            (1, Some(3), None),
+        ]
+    );
+    let groups3 = "/OCGs [101 0 R 102 0 R 103 0 R]";
+    let example2 = report(&layer_file(
+        &format!("<<{groups3} /D <</Order [101 0 R [102 0 R 103 0 R]]>>>>"),
+        &objects,
+    ));
+    assert_eq!(
+        order(&example2),
+        [(0, Some(0), None), (1, Some(1), None), (1, Some(2), None)]
+    );
+    let skips = report(&layer_file(
+        &format!(
+            "<<{groups3} /D <</Order [101 0 R [102 0 R 103 0 R] 109 0 R (x) 101 0 R \
+             [(Group) 102 0 R]]>>>>"
+        ),
+        &objects,
+    ));
+    assert_eq!(
+        order(&skips),
+        [
+            (0, Some(0), None),
+            (1, Some(1), None),
+            (1, Some(2), None),
+            (0, Some(0), None),
+            (0, None, Some("Group")),
+            (1, Some(1), None),
+        ]
+    );
+    let notes: Vec<_> = skips
+        .notes
+        .iter()
+        .filter(|note| note.code == "pdf.oc")
+        .collect();
+    assert_eq!(notes.len(), 2, "{notes:?}");
+    assert!(
+        notes.iter().all(|note| note.text.starts_with("/Order")),
+        "{notes:?}"
+    );
+}
+
+/// I2 (brief S1-195): `/Name`, `/Locked`, `/RBGroups`, `id` and `counts`. Catches `counts` by the
+/// bare standard, a kept empty radio array, a radio repeat listed twice, a wrong `id` or `locked`,
+/// and a `counts()` refusal that refuses the call.
+#[test]
+fn layer_config_keys() {
+    let objects: [(u32, &[u8]); 6] = [
+        (101, b"<</Type /OCG /Name (A)>>"),
+        (102, b"<</Type /OCG /Name (B)>>"),
+        (103, b"<</Type /OCG /Name (C) /Intent /Design>>"),
+        (104, b"<</Type /OCG /Name (D)>>"),
+        (105, b"<</Type /OCG /Name (H) /Intent 106 0 R>>"),
+        (106, b"106 0 R"),
+    ];
+    let report = report(&layer_file(
+        "<</OCGs [101 0 R 102 0 R 103 0 R 104 0 R 105 0 R] /D <</Name (Config) /Locked [101 0 R] \
+         /RBGroups [[101 0 R 102 0 R] [] [103 0 R 103 0 R]]>>>>",
+        &objects,
+    ));
+    let found = &report.data;
+    let config = found.layer_config.as_ref().expect("a configuration");
+    assert_eq!(config.name.as_deref(), Some("Config"));
+    assert_eq!(config.rb_groups, [vec![0, 1], vec![2]]);
+    let ids: Vec<_> = found.layers.iter().map(|layer| layer.id).collect();
+    assert_eq!(ids, [[101, 0], [102, 0], [103, 0], [104, 0], [105, 0]]);
+    let flags: Vec<_> = found
+        .layers
+        .iter()
+        .map(|layer| (layer.locked, layer.counts))
+        .collect();
+    assert_eq!(
+        flags,
+        [
+            (true, true),
+            (false, true),
+            (false, false),
+            (false, true),
+            (false, true)
+        ]
+    );
+    let radio: Vec<_> = report
+        .notes
+        .iter()
+        .filter(|note| note.text.contains("/RBGroups"))
+        .collect();
+    assert_eq!(radio.len(), 1, "{radio:?}");
+    assert!(radio[0].text.contains("empty"), "{radio:?}");
+    let intent: Vec<_> = report
+        .notes
+        .iter()
+        .filter(|note| note.text.starts_with("layer 105 0"))
+        .collect();
+    assert_eq!(intent.len(), 1, "{intent:?}");
+    assert_eq!(intent[0].code, "pdf.malformed", "{intent:?}");
+    let view = data(&layer_file(
+        "<</OCGs [101 0 R] /D <</Intent /Design>>>>",
+        &[(101, b"<</Type /OCG /Name (V) /Intent /View>>")],
+    ))
+    .layers;
+    assert!(view.iter().all(|layer| layer.counts), "{view:?}");
 }
 
 #[test]
@@ -241,6 +391,14 @@ fn refused_layers_read_as_absent() {
     let report = report(&bytes);
     let data = &report.data;
     assert!(data.layers.is_empty(), "{:?}", data.layers);
+    let config = data.layer_config.as_ref().expect("a refused configuration");
+    let refusal = config.refused.as_ref().expect("the refusal");
+    let message = open(&bytes).layers().expect_err("a refusal").message;
+    assert_eq!(
+        (refusal.code.as_str(), &refusal.text),
+        ("pdf.malformed", &message)
+    );
+    assert!(config.order.is_empty() && config.rb_groups.is_empty());
     assert!(data.unread.is_empty(), "{:?}", data.unread);
     let spot = ink(data, InkKind::Spot, "Spot").expect("the ink Spot");
     assert_eq!((&spot.plates, &spot.painted), (&page1, &page1));

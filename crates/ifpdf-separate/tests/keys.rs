@@ -25,7 +25,7 @@ fn files(resources: &str, content: &str, force: Force, bits: sep::Bits) -> Vec<O
 
 fn options(force: Force, bits: sep::Bits) -> sep::Options {
     sep::Options {
-        dpi: 72,
+        ppi: 72,
         bits,
         // The 16-bit composite goes without plates: plates alone.
         composite: bits == sep::Bits::Eight,
@@ -312,10 +312,10 @@ fn link(name: &str) -> std::sync::Arc<[u8]> {
         .into()
 }
 
-/// The plate files (no composite) of `bytes` at 72 dpi, with a device link or without.
+/// The plate files (no composite) of `bytes` at 72 ppi, with a device link or without.
 fn linked(bytes: &[u8], device_link: Option<&str>, bits: sep::Bits, downscale: u32) -> Vec<Output> {
     let options = sep::Options {
-        dpi: 72,
+        ppi: 72,
         bits,
         composite: false,
         compression: sep::Compression::None,
@@ -524,7 +524,7 @@ fn k7_a_profile_that_is_no_link_is_refused() {
     .expect("output profile");
     for wrong in [output, b"not a profile".to_vec(), Vec::new()] {
         let options = sep::Options {
-            dpi: 72,
+            ppi: 72,
             device_link: Some(wrong.into()),
             ..sep::Options::default()
         };

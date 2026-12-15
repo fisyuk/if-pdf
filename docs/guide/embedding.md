@@ -49,7 +49,7 @@ and a report of its own; the rustdoc of the crate gives them.
 
 | Task | Crate | Entry function |
 |---|---|---|
-| Open and save | `ifpdf-model` | `Document::open`, `Document::open_with` (with repair), `Document::open_gs_reading` (for drawing and reporting) and its `-dPDFSTOPONERROR` variant `Document::open_gs_reading_stop`, `Document::save`. A null or undefined item of `/Annots`, `/AS`, `/OutputIntents` or `/Contents` is read as Ghostscript reads it or, in `/Contents`, past it (`pdf.beyond_gs`) only in a document opened with `open_gs_reading`; `open` and `open_with` refuse it. Such an item of `/Kids` is skipped by `open` and `open_with` too (`open_gs_reading_stop` keeps its refusals), and `Document::null_kids` names the nodes that hold one; the page tree edits (`Document::insert_pages`, `Document::remove_pages`, `Document::reorder_pages`, `Document::move_page`, `Document::split_repeated_pages`, `Transfer::pages` into such a document) refuse such a tree until `Document::drop_null_kids` drops the items and sets `/Count` to the pages found, and the checks read the pages found and list the tree unchecked (`conform.page_tree`), so their verdict is never a pass. A document opened with `open_gs_reading` is never written: `Document::save` and a transfer from it refuse. It refuses edits too, unless `Document::edits_for_drawing` declares it a drawing copy that is edited in memory only to be drawn. Under that reading a page standing in the page tree more than once is read by the run that `Document::set_run` sets, a page with no `/MediaBox` as Ghostscript reads it takes the current page size along that run, whose start, canvas and device box `Document::set_page_sizes` sets, and `Document::skipped_by_gs` names a page Ghostscript does not draw (`docs/guide/codes.md`, "The kinds of `pdf.gs_repair`"). `Document::skipped_by_gs` names such a page in every reading but `Document::open_gs_reading_stop`, `open` and `open_with` included. |
+| Open and save | `ifpdf-model` | `Document::open`, `Document::open_with` (with repair), `Document::open_gs_reading` (for drawing and reporting) and its `-dPDFSTOPONERROR` variant `Document::open_gs_reading_stop`, `Document::save`. A null or undefined item of `/Annots`, `/AS`, `/OutputIntents` or `/Contents` is read as Ghostscript reads it or, in `/Contents`, past it (`pdf.beyond_gs`) only in a document opened with `open_gs_reading`; `open` and `open_with` refuse it. Such an item of `/Kids` is skipped by `open` and `open_with` too (`open_gs_reading_stop` keeps its refusals), and `Document::null_kids` names the nodes that hold one; the page tree edits (`Document::insert_with`, `Document::remove_pages`, `Document::split_repeated_pages`, `Transfer::pages` into such a document) refuse such a tree until `Document::drop_null_kids` drops the items and sets `/Count` to the pages found, and the checks read the pages found and list the tree unchecked (`conform.page_tree`), so their verdict is never a pass. A document opened with `open_gs_reading` is never written: `Document::save` and a transfer from it refuse. It refuses edits too, unless `Document::edits_for_drawing` declares it a drawing copy that is edited in memory only to be drawn. Under that reading a page standing in the page tree more than once is read by the run that `Document::set_run` sets, a page with no `/MediaBox` as Ghostscript reads it takes the current page size along that run, whose start, canvas and device box `Document::set_page_sizes` sets, and `Document::skipped_by_gs` names a page Ghostscript does not draw (`docs/guide/codes.md`, "The kinds of `pdf.gs_repair`"). `Document::skipped_by_gs` names such a page in every reading but `Document::open_gs_reading_stop`, `open` and `open_with` included. |
 | File information | `ifpdf-info` | `info`, `info_cancellable` (with the cancel flag `ifpdf_host::Cancel`) |
 | Plates | `ifpdf-separate` | `Separate::run`, with `ifpdf_host::Resources` (threads, memory, the cancel flag `ifpdf_host::Cancel`) and an output sink (`ifpdf_host::MemorySink`) |
 | Plates | `ifpdf-render` | `Options::new`, `geometry` (page geometry by render options), `device_link` |
@@ -63,7 +63,7 @@ and a report of its own; the rustdoc of the crate gives them.
 | Conversion | `ifpdf-transform` | `run` with a `Plan`: colour, black, inks, transparency flattening, annotations |
 | Conversion | `ifpdf-downsample` | `run`: image resolution and compression |
 | Conversion | `ifpdf-text-paths` | `run`: text to outlines |
-| Conversion | `ifpdf-version` | `lower` with `Limits::for_dpi`: the PDF version lowered to 1.3–1.6 |
+| Conversion | `ifpdf-version` | `lower` with `Limits::for_ppi`: the PDF version lowered to 1.3–1.6 |
 | Conversion | `ifpdf-pdfx` | `convert`, then `write`: PDF/X-1a, PDF/X-3 and PDF/X-4 |
 | Conversion | `ifpdf-pdfa` | `convert`, then `write` or `write_with` (the cross-reference layout): PDF/A |
 | Conformance checks | `ifpdf-conform` | `check` with `ifpdf_pdfx::SET` or `ifpdf_pdfa::SET`; `Guard::begin` before edits and `Guard::save` after them check the PDF/X and PDF/A claims of a file again when it is written |
@@ -92,6 +92,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+`Bytes::from(Vec<u8>)` takes the whole file into the heap. A host that maps the file into
+memory itself passes the mapping to `Bytes::from_owner` (an
+`Arc<dyn AsRef<[u8]> + Send + Sync>`): the engine reads the owner's memory without a copy. The
+owner must give the same bytes for as long as any `Bytes` made from it lives; a mapped file
+truncated or changed meanwhile is the host's risk.
+
+### Mixing hints, raw trees, screening
+
+Each ink of the `info` report carries its mixing hints (`InkData::mixing`): the
+`/MixingHints` of the output intents and of the DeviceN and NChannel spaces the pages install.
+`ifpdf_info::info_request` takes a `Request` with two hooks and two switches. The hooks are
+`equivalent` (`ifpdf_inks::equivalent`, the CMYK equivalents of ink definitions) and `sample`
+(`ifpdf_inks::sample`, the 256 samples of each `/DotGain` function; without it they are
+`null`). `trees` adds `Data::trees`: the raw catalog, its decoded XMP packet, the output
+intent dictionaries and each page's `/PieceInfo`, as stored, for the host to interpret.
+`screening` adds `Data::screening`: the halftones in effect at the painting operators, with the
+inks painted under each per page. `Screening::Pages` costs about what the plain report costs:
+ask it first. `Screening::Boxes` also gives the box of each painted object, and skips no
+repeated form, glyph or pattern cell, so a page's work grows up to a render's: a page over the
+page limits is an entry with `error`, and the work counts toward the call ceiling, so later pages
+may land in `unread`. With the default `Request` the report is the one `info_cancellable` gives.
+
 ### Plates
 
 ```rust,no_run
@@ -103,7 +125,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let bytes = std::fs::read("input.pdf")?;
     let doc = Document::open(Bytes::from(bytes), &Limits::default())?;
     let options = Options {
-        dpi: 150,
+        ppi: 150,
         ..Options::default()
     };
     let sink = MemorySink::new();
@@ -274,6 +296,40 @@ page rendering. `Resources::default()` is one thread and 4 GiB;
 `Resources::for_machine` takes the number of cores and the physical memory and gives
 all cores and ¾ of the memory, as the command line does with `ifpdf_host::physical_memory()`:
 ¾ of physical memory, or of the cgroup memory limit on Linux when it is lower.
+A render's `threads` also decode a baseline JPEG with restart markers in bands, with the same
+bytes as one thread.
+
+The engine keeps no thread pool: a call spawns its worker threads and joins them before it
+returns. A new thread starts at the system's default class, whatever its creator's class; on
+macOS that is `QOS_CLASS_DEFAULT` (Apple's SDK header `sys/qos.h`). A worker takes the class of
+the thread that made the call only when that class is below the default: on macOS
+`QOS_CLASS_UTILITY` or `QOS_CLASS_BACKGROUND` (`qos_class_self()` of the caller, set on the
+worker with `pthread_set_qos_class_self_np`, relative priority 0). A caller at the default class
+or above it (`QOS_CLASS_USER_INITIATED`, `QOS_CLASS_USER_INTERACTIVE`) leaves its workers at
+`QOS_CLASS_DEFAULT`, so an engine worker never runs above the default; the command line, whose
+main thread in a terminal is `QOS_CLASS_USER_INTERACTIVE`, sees no change. On other platforms
+the workers start as the system makes them. The output does not depend on the class, only the
+scheduling does. A viewer keeps its interface responsive by calling the engine from a thread of
+a lower class (`QOS_CLASS_UTILITY`, or `QOS_CLASS_BACKGROUND` for work the user does not wait
+for) and by capping `threads`. `ifpdf_host::ThreadClass` is the helper the engine uses
+(`current()` on the calling thread, `apply()` in a worker); a host that spawns its own threads
+may use it in the same way.
+
+## Layers of a viewer
+
+A layer panel reads `ifpdf_info::Data`: `layers` gives each layer its `id` (`[num, gen]` of
+the group), its states, `locked` (in `/Locked` of `/D`) and `counts` (false when its intent
+makes the engine ignore its state when drawing). `layer_config` gives `/D`'s name, its
+`order` and its radio groups `rb_groups`, or the refusal of `/OCProperties`. `order` is the
+`/Order` tree listed flat: an entry's children are the entries that follow it with level + 1,
+up to the next entry whose level is at most its own; an entry is a layer index or a label.
+
+`ifpdf_render::Options::layers` chooses what a render draws by: `LayerChoice::Document` (the
+file's reading, the default), `LayerChoice::Absent` (no optional content; it also draws a
+document whose `/OCProperties` is refused), or `LayerChoice::States` (a state per layer
+`id`, the others as in the file). The page census follows the choice, so the inks of the
+page are those of the drawing. The engine applies neither radio groups nor locks: the panel
+keeps those rules and passes the states it wants drawn.
 
 ## Repeated renders
 
@@ -286,8 +342,24 @@ skips building a link or decoding an image that the store holds; the previews of
 The store also keeps a page record per page and options, `Options::window` aside: what the
 render derived from the page's content before rasterising it (the fill list of the page).
 Every window of one resolution shares it, so a tile of a zoom level already drawn replays
-only the rasterisation. Records of several resolutions live at once (a viewer's current
+only the rasterisation. A window samples an image only over its own area, so on a page whose
+images a window cuts, its record serves only that window again; a record that cut no image
+serves every window holding the visible parts of the page's images, and a page without images
+keeps one record per level. Records of several resolutions live at once (a viewer's current
 level and its neighbours), the least recently used leaving first with the other entries.
+
+Pass one store to every render of a document: a new store per call serves nothing. A store
+smaller than the page's decoded images serves none of them when they are read in content
+order, since each one is evicted before its next use.
+
+Such a store still keeps, beside each large Flate image (at least 2 MiB decoded, its data one
+`/FlateDecode` filter, with no predictor or one whose row is the image row), the restart points
+of its compressed data: a few MB per page, put after the image's own record and evicted like any
+entry. While the images are drawn again, a window inflates only the rows it samples, from the
+latest point before them, instead of the whole stream: panning and zooming a page whose images
+outgrow the store no longer decodes them whole on every call. A gray or Indexed image drawn onto
+the plates, whose window notes follow every sample, still inflates whole. The first render of the
+page builds the points as it decodes, at no visible cost.
 
 - The output equals that of a render without the store, byte for byte: the same plates,
   warnings, counters and refusals. Only the actual work that the `*_measured` functions
@@ -305,10 +377,14 @@ level and its neighbours), the least recently used leaving first with the other 
   render in several passes (`render_rows`) render fresh, with links and images still served.
 - The store holds at most the limit given to `KeptDocument::new`, in bytes; the least
   recently used entries leave first, and `0` keeps nothing. Its bytes are outside the
-  render's own `memory` limit. `KeptDocument::stats` reports the bytes held, the entries,
-  hits, misses and evictions, the page records held (`pages`) and the renders served from
-  them (`page_hits`); `KeptDocument::clear` drops the entries. An image with its data in an
-  external file (`/F`) is not kept: it is decoded on every render.
+  render's own `memory` limit. An image being decoded for the store counts against the limit
+  as it grows, in chunks charged before they are allocated; one that does not fit beside the
+  other images in progress is not kept and is drawn as without the store.
+  `KeptDocument::stats` reports the bytes held, the entries, hits, misses and evictions, the
+  page records held (`pages`) and the renders served from them (`page_hits`), and the image
+  draws served from restart points (`resumed`; their lookups count as neither hits nor misses);
+  `KeptDocument::clear` drops the entries. An image with its data in an external file (`/F`)
+  is not kept: it is decoded on every render.
 - A clone shares the store. Renders of one store may run at once on several threads.
 
 ```rust,no_run

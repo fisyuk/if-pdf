@@ -453,6 +453,35 @@ impl Document {
         self.store.decode(stream, budget, work, append)
     }
 
+    /// `Store::decode_indexed`: [`Document::decode`] that also builds the Flate restart index of
+    /// the stream's data (S1-212 P1); the same bytes, warnings, work and logs.
+    #[doc(hidden)]
+    pub fn decode_indexed(
+        &self,
+        stream: &Stream,
+        budget: usize,
+        work: &mut Work,
+        append: impl FnMut(&[u8]),
+        row_bytes: usize,
+        span: u64,
+    ) -> Result<(Decoded, Option<ifpdf_cos::filter::FlateIndex>), Error> {
+        self.store
+            .decode_indexed(stream, budget, work, append, row_bytes, span)
+    }
+
+    /// `Store::resume`: the rows of the stream's data from row `from` on, resumed from `index`
+    /// (S1-212 P1).
+    #[doc(hidden)]
+    pub fn resume(
+        &self,
+        stream: &Stream,
+        index: &ifpdf_cos::filter::FlateIndex,
+        from: u64,
+        row: impl FnMut(u64, &[u8]) -> bool,
+    ) -> Result<(), Error> {
+        self.store.resume(stream, index, from, row)
+    }
+
     /// Set where the external files of streams with `/F` (ISO 32000-2, 7.3.8.2) are read from
     /// (D8 of S1-159, briefs S1-167, S1-169). A document opened through the API reads none
     /// ([`ExternalFiles::Off`], the default): only the caller knows the folder of the input.

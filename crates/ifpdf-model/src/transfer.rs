@@ -1,5 +1,5 @@
 //! Transfer between documents (brief S1-33): a copy of the source object graph into the target in
-//! one transaction, a source page as a target Form XObject, layers. The session [`Session`] —
+//! one transaction, pages, layers. The session [`Session`] —
 //! transfer of objects in the caller's transaction; the steps for extensions — [`steps`] (brief
 //! S1-63).
 //!
@@ -17,10 +17,8 @@ use ifpdf_cos::{Error, ErrorKind, Name, ObjId, Stream, Warning};
 
 use crate::document::Document;
 use crate::edit::Batch;
-use crate::page::{BoxKind, Rect};
 
 mod annots;
-mod form;
 mod layers;
 mod page;
 pub mod steps;
@@ -33,8 +31,8 @@ use walk::{Done, Session};
 #[cfg(test)]
 mod tests;
 
-/// The transfer registry from one source (R2): the map of copies, changed copies of annotation
-/// appearances and page forms. The target is the document the registry is first called with.
+/// The transfer registry from one source (R2): the map of copies and the copies of pages,
+/// annotations and fields. The target is the document the registry is first called with.
 #[derive(Debug)]
 pub struct Transfer<'s> {
     source: &'s Document,
@@ -42,18 +40,10 @@ pub struct Transfer<'s> {
     target: Option<u64>,
     /// A source object → its copy in the target.
     map: BTreeMap<ObjId, ObjId>,
-    /// Changed copies of annotation appearances (R9): source appearance and edit → copy.
-    changed: BTreeMap<(ObjId, u8), ObjId>,
-    /// Page forms: the page number (from 1) and parameters → form (R2).
-    forms: BTreeMap<(usize, FormOptions), Form>,
     /// Objects that are not copied (R4): pages, tree nodes, their holders and the catalog.
     pages: BTreeSet<ObjId>,
     /// The source's contribution to the target's layers (R15).
     layers: layers::Contribution,
-    /// Headers of the ICCBased profiles of page groups (R8): source stream → the first 20 bytes of
-    /// the decompressed profile. A header depends only on the object, so it is read once per
-    /// registry, not per call.
-    headers: BTreeMap<ObjId, Vec<u8>>,
     /// Page copies (S1-35, R2): a source tree entry → copies in order k.
     page_copies: BTreeMap<usize, Vec<ObjId>>,
     /// Annotation copies (R4): (annotation, k) → the first copy; its own map, not `map`.
@@ -62,71 +52,6 @@ pub struct Transfer<'s> {
     field_copies: BTreeMap<(ObjId, usize), ObjId>,
     /// The R4 set: built at the first `pages`, does not depend on rollback.
     members: Option<annots::Members>,
-}
-
-/// How a page becomes a form (R6–R10).
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct FormOptions {
-    /// The form box (`/BBox`): the effective CropBox by default.
-    pub clip: BoxKind,
-    /// The form group is the caller's decision (R8), there is no default.
-    pub group: FormGroup,
-    /// Printable annotations: flattened (the default) or not.
-    pub annotations: Stamp,
-    /// `/Metadata`, `/PieceInfo`, `/LastModified` of the page go into the form (R10): no.
-    pub page_data: bool,
-}
-
-impl FormOptions {
-    /// Default parameters with group `group`: CropBox, printable annotations, without page data.
-    pub fn new(group: FormGroup) -> FormOptions {
-        FormOptions {
-            clip: BoxKind::Crop,
-            group,
-            annotations: Stamp::Printed,
-            page_data: false,
-        }
-    }
-}
-
-/// The form group (R8).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum FormGroup {
-    /// `<< /S /Transparency … /I true >>`: a page with a compositor.
-    Isolate,
-    /// No group: a page without a compositor.
-    Drop,
-    /// `/Group` as in the source.
-    AsIs,
-}
-
-/// Printable annotations in the form (R9).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Stamp {
-    Printed,
-    None,
-}
-
-/// The page as a target form.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Form {
-    pub id: ObjId,
-    /// The size after `/Matrix`: pt at `/UserUnit` 1 of the page leaf (R6).
-    pub size: (f64, f64),
-    /// The effective source boxes in form space, normalized.
-    pub boxes: FormBoxes,
-    /// The form group: `None` — none, `Some(I)`.
-    pub isolated: Option<bool>,
-}
-
-/// The source boxes in form space (R6).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct FormBoxes {
-    pub media: Rect,
-    pub crop: Rect,
-    pub bleed: Rect,
-    pub trim: Rect,
-    pub art: Rect,
 }
 
 /// The result of a transfer call (R20).
@@ -217,13 +142,13 @@ impl Budget {
     }
 
     /// The remainder: the smaller of the two counters.
-    pub(crate) fn left(&self) -> usize {
+    pub fn left(&self) -> usize {
         self.left.min(self.work.left())
     }
 
     /// Charge work outside [`Budget::decode`] to both counters; beyond the remainder — `Limit`, the
     /// budget is exhausted.
-    pub(crate) fn charge(&mut self, amount: usize) -> Result<(), Error> {
+    pub fn charge(&mut self, amount: usize) -> Result<(), Error> {
         let left = self.left();
         let rest = left.checked_sub(amount);
         self.left = rest.unwrap_or(0);
@@ -261,18 +186,31 @@ pub fn malformed(object: Option<ObjId>, message: impl Into<String>) -> Error {
     }
 }
 
-/// The registry copies that the call's write referred to are in use in the target (R12, S1-33 R2):
-/// a freed one — `edit.argument`, the transaction is rolled back.
-fn check_used(batch: &crate::edit::Batch<'_>, used: &BTreeSet<ObjId>) -> Result<(), Error> {
-    for copy in used {
-        if batch.get(*copy)?.is_none() {
-            return Err(argument(format!(
-                "registry copy was freed in the target (object {} {}): the transfer registry is stale",
-                copy.num, copy.r#gen
-            )));
+impl Done {
+    /// The registry copies that the call's write referred to ([`Done::used`]) are in use in the
+    /// target `batch` (R12, S1-33 R2), checked in ascending order. Returned from the batch, the
+    /// error rolls the transaction back.
+    ///
+    /// The write notes the copies of source pages and of R4 set members it refers to; a registry
+    /// copy the walk reaches is checked by the walk itself ([`Session::alive`]).
+    ///
+    /// # Errors
+    ///
+    /// - The first one missing from the target: `Argument`, object and offset `None`, and the
+    ///   text `registry copy was freed in the target (object N G): the transfer registry is
+    ///   stale`, where `N G` is the [`Display`](std::fmt::Display) of the copy.
+    /// - Read errors pass through.
+    pub fn check_used(&self, batch: &Batch<'_>) -> Result<(), Error> {
+        for copy in &self.used {
+            if batch.get(*copy)?.is_none() {
+                return Err(argument(format!(
+                    "registry copy was freed in the target (object {} {}): the transfer registry is stale",
+                    copy.num, copy.r#gen
+                )));
+            }
         }
+        Ok(())
     }
-    Ok(())
 }
 
 /// A warning of a transfer call.
@@ -297,11 +235,8 @@ impl<'s> Transfer<'s> {
             source,
             target: None,
             map: BTreeMap::new(),
-            changed: BTreeMap::new(),
-            forms: BTreeMap::new(),
             pages,
             layers: layers::Contribution::default(),
-            headers: BTreeMap::new(),
             page_copies: BTreeMap::new(),
             annot_copies: BTreeMap::new(),
             field_copies: BTreeMap::new(),
@@ -357,7 +292,7 @@ impl<'s> Transfer<'s> {
             for id in ids {
                 if this.pages.contains(id) {
                     return Err(argument(format!(
-                        "object {} {} is a page, page tree node or catalog of the source: it is transferred by forms",
+                        "object {} {} is a page, page tree node or catalog of the source: it is transferred by pages",
                         id.num, id.r#gen
                     )));
                 }
@@ -374,41 +309,7 @@ impl<'s> Transfer<'s> {
                 .map(|id| session.copy_of(*id))
                 .collect::<Result<Vec<_>, Error>>()?;
             let done = session.finish(batch)?;
-            check_used(batch, &done.used)?;
-            Ok((value, done))
-        })?;
-        Ok(self.absorb(target, value, done))
-    }
-
-    /// Pages `pages` (from 1) as forms (R6–R10, R15); a repeated (page, parameters) pair gives the
-    /// same [`Form`] without new objects. The target version is as in [`Transfer::objects`].
-    pub fn forms(
-        &mut self,
-        target: &mut Document,
-        pages: &[usize],
-        options: &FormOptions,
-    ) -> Result<Moved<Vec<Form>>, Error> {
-        self.check_target(target)?;
-        if pages.is_empty() {
-            return Ok(Moved {
-                value: Vec::new(),
-                report: Report::default(),
-                warnings: Vec::new(),
-            });
-        }
-        let count = self.source.page_count();
-        if let Some(bad) = pages.iter().find(|page| **page == 0 || **page > count) {
-            return Err(argument(format!(
-                "page number {bad} is outside 1..={count}"
-            )));
-        }
-        form::source_check(self.source)?;
-        let this = &*self;
-        let (value, done) = target.batch(|batch| {
-            let mut session = walk::Session::new(this, batch)?;
-            let value = form::plan(&mut session, batch, pages, options)?;
-            let done = session.finish(batch)?;
-            check_used(batch, &done.used)?;
+            done.check_used(batch)?;
             Ok((value, done))
         })?;
         Ok(self.absorb(target, value, done))
@@ -531,9 +432,6 @@ impl<'s> Transfer<'s> {
         }
         self.field_copies.extend(done.fields);
         self.map.extend(done.map);
-        self.changed.extend(done.changed);
-        self.forms.extend(done.forms);
-        self.headers.extend(done.headers);
         if let Some(layers) = done.layers {
             self.layers = layers;
         }
@@ -646,7 +544,7 @@ impl<'t, 's> PagesStep<'t, 's> {
         }
         let done = self.session.finish(batch)?;
         crate::edit::write_nodes(batch, self.insert, &self.pages)?;
-        check_used(batch, &done.used)?;
+        done.check_used(batch)?;
         Ok((self.pages, done))
     }
 }

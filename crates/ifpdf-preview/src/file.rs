@@ -6,7 +6,7 @@
 //!    `preview.scale`.
 //! 2. `ifpdf_model::Document::open`: an encrypted file (also with an empty password) —
 //!    `preview.encrypted`, other open refusals — `preview.open`; no page — `preview.page`.
-//! 3. The output size at dpi before the render: empty — `preview.scale`, more than 2²⁷ pixels or a
+//! 3. The output size at ppi before the render: empty — `preview.scale`, more than 2²⁷ pixels or a
 //!    JPEG side larger than 65,500 — `preview.limit`.
 //! 4. The preview at the resource memory limit (brief S1-36, R3: the library default is 4 GiB); k —
 //!    from the options (antialiasing — 4), not by memory (brief S1-21, R6, R11); a render refusal —
@@ -36,7 +36,7 @@ use crate::{
 
 /// The largest input, in bytes.
 pub const MAX_INPUT_BYTES: usize = 64 * 1024 * 1024;
-/// The largest output, in pixels: 2²⁷ ≈ 134 Mpx, checked before the render (A2 at 600 dpi is 139.2
+/// The largest output, in pixels: 2²⁷ ≈ 134 Mpx, checked before the render (A2 at 600 ppi is 139.2
 /// Mpx: `preview.limit`). Below it the page is limited by the resource memory limit
 /// (`crate::preview`; brief S1-36, R3): at k the render planes take (4 + n)·k²·W·H, plus the
 /// preview's reserve: 7·W·H on a white background, 12·W·H on a transparent one; n is the
@@ -66,10 +66,10 @@ pub struct Data {
     /// The preview size, in pixels.
     pub width: u32,
     pub height: u32,
-    /// The actual scale: dpi / 72.
+    /// The actual scale: ppi / 72.
     pub scale: f64,
     /// The actual resolution.
-    pub dpi: u32,
+    pub ppi: u32,
     /// Smoothing was requested.
     pub antialias: bool,
     /// The actual smoothing factor: 4, 2 or 1.
@@ -78,7 +78,7 @@ pub struct Data {
 }
 
 /// The options of the preview file (brief S1-46, R3). The defaults are a project decision (brief
-/// S1-21, R7): page 1, 72 dpi (one pixel per default user space unit, 1/72 inch: ISO 32000-1,
+/// S1-21, R7): page 1, 72 ppi (one pixel per default user space unit, 1/72 inch: ISO 32000-1,
 /// 7.7.3.3, Table 30), CropBox, printable annotations, smoothing, PNG on a white background, JPEG
 /// 90, no 'draft'.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -86,14 +86,14 @@ pub struct FileOptions {
     /// The page number from 1.
     pub page: u32,
     /// The resolution on both axes, 1…65 535.
-    pub dpi: u32,
+    pub ppi: u32,
     /// The page box.
     pub page_box: BoxKind,
     /// Printable annotations are drawn.
     pub annotations: bool,
     /// A transparent background: alpha by the share of painted subpixels, PNG only.
     pub transparent: bool,
-    /// Smoothing: a render at k × dpi (k = 4, with a shortage of memory 2 or 1) and averaging of k
+    /// Smoothing: a render at k × ppi (k = 4, with a shortage of memory 2 or 1) and averaging of k
     /// × k blocks.
     pub antialias: bool,
     pub format: Format,
@@ -107,7 +107,7 @@ impl Default for FileOptions {
     fn default() -> Self {
         FileOptions {
             page: 1,
-            dpi: 72,
+            ppi: 72,
             page_box: BoxKind::Crop,
             annotations: true,
             transparent: false,
@@ -155,8 +155,8 @@ impl FileOptions {
     /// A check without a document: the resolution, a transparent background with JPEG, the JPEG
     /// quality.
     pub fn check(&self) -> Result<(), Error> {
-        if !(1..=65_535).contains(&self.dpi) {
-            return Err(scale_error(format!("dpi {} is outside 1…65 535", self.dpi)));
+        if !(1..=65_535).contains(&self.ppi) {
+            return Err(scale_error(format!("ppi {} is outside 1…65 535", self.ppi)));
         }
         if self.format == Format::Jpeg && self.transparent {
             return Err(options_error(
@@ -174,7 +174,7 @@ impl FileOptions {
 
     /// The preview parameters; memory and threads are resources (brief S1-36, R3).
     fn preview(&self, resources: Resources) -> PreviewOptions {
-        let mut render = Options::new(self.dpi);
+        let mut render = Options::new(self.ppi);
         render.page_box = self.page_box;
         render.annotations = self.annotations;
         render.draft = self.draft;
@@ -289,8 +289,8 @@ fn encode(
             page: number,
             width,
             height,
-            scale: f64::from(s.dpi) / 72.0,
-            dpi: s.dpi,
+            scale: f64::from(s.ppi) / 72.0,
+            ppi: s.ppi,
             antialias: s.antialias,
             k: result.k,
             format: s.format,
@@ -349,10 +349,10 @@ fn draw(
     notes: &mut Notes,
 ) -> Result<Drawn, Error> {
     let options = s.preview(resources);
-    // The output size at dpi — before the render. A geometry refusal — in `preview`: after the
+    // The output size at ppi — before the render. A geometry refusal — in `preview`: after the
     // census, as with the render (what is not ready — as a list).
     if let Ok(size) = geometry(page, &options.render).map(|read| read.value) {
-        check_size(s.format, s.dpi, size.width, size.height)?;
+        check_size(s.format, s.ppi, size.width, size.height)?;
     }
     // `preview` is `preview_max_k` with 4 or 1; the image comes without a whole composite.
     let samples = if options.transparent {
@@ -367,7 +367,7 @@ fn draw(
     let (result, size, file) = match s.format {
         Format::Png => {
             let mut png = PngFile {
-                png: PngRows::new(s.dpi, None),
+                png: PngRows::new(s.ppi, None),
                 size: (0, 0),
                 error: None,
             };
@@ -392,7 +392,7 @@ fn draw(
                     image.width,
                     image.height,
                     &image.data,
-                    s.dpi,
+                    s.ppi,
                     s.quality,
                     None,
                 )
@@ -418,12 +418,12 @@ fn draw(
     })
 }
 
-/// The output size at dpi: empty — `preview.scale`; more than [`MAX_OUTPUT_PIXELS`] or a JPEG side
+/// The output size at ppi: empty — `preview.scale`; more than [`MAX_OUTPUT_PIXELS`] or a JPEG side
 /// larger than [`ifpdf_plates::JPEG_MAX_SIDE`] — `preview.limit`.
-pub(crate) fn check_size(format: Format, dpi: u32, width: u32, height: u32) -> Result<(), Error> {
+pub(crate) fn check_size(format: Format, ppi: u32, width: u32, height: u32) -> Result<(), Error> {
     if width == 0 || height == 0 {
         return Err(scale_error(format!(
-            "preview {width} × {height} pixels at {dpi} dpi: less than a pixel on a side"
+            "preview {width} × {height} pixels at {ppi} ppi: less than a pixel on a side"
         )));
     }
     let pixels = u64::from(width) * u64::from(height);
@@ -431,7 +431,7 @@ pub(crate) fn check_size(format: Format, dpi: u32, width: u32, height: u32) -> R
         return Err(Error::new(
             "preview.limit",
             format!(
-                "preview {width} × {height} = {pixels} pixels exceeds the limit of {MAX_OUTPUT_PIXELS} (2²⁷); reduce dpi"
+                "preview {width} × {height} = {pixels} pixels exceeds the limit of {MAX_OUTPUT_PIXELS} (2²⁷); reduce ppi"
             ),
         ));
     }

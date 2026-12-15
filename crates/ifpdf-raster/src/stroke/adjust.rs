@@ -227,7 +227,7 @@ mod tests {
         (o, e, p)
     }
 
-    /// §5.2: a centre line at 72 dpi paints `round½↑(W) + 1` pixels: 1 pt (W2 = 256, T = 2 px) — a
+    /// §5.2: a centre line at 72 ppi paints `round½↑(W) + 1` pixels: 1 pt (W2 = 256, T = 2 px) — a
     /// pixel boundary; 1.5 pt (W2 = 512, T = 3) — the middle.
     #[test]
     fn transversal_snaps_by_parity() {
@@ -243,7 +243,7 @@ mod tests {
         assert_eq!(p, (0, 0));
     }
 
-    /// §5.3, 72 dpi, `2 w`: `0 J` 10 → 10.3 — column 10 (piece [10, 11)); `1 J` — a circle with
+    /// §5.3, 72 ppi, `2 w`: `0 J` 10 → 10.3 — column 10 (piece [10, 11)); `1 J` — a circle with
     /// centre 10.5.
     #[test]
     fn longitudinal_examples() {

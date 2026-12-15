@@ -11,9 +11,10 @@ use ifpdf_model::filter::Work;
 use ifpdf_model::{Bytes, Dict, Document, Limits as OpenLimits, ObjId, Object, SaveOptions};
 use ifpdf_transform::{ColorTarget, ImageEncode, Limits, Model, Plan, Report, Sources, code, run};
 
+/// T13 of S1-52 (only `lab`, `de00` and what they call are used here).
+#[allow(dead_code)]
 #[path = "common/delta_e.rs"]
 mod delta_e;
-use delta_e::{pixels, t13};
 
 fn profile(rel: &str) -> Arc<[u8]> {
     let path = format!("{}/../{rel}", env!("CARGO_MANIFEST_DIR"));
@@ -437,21 +438,6 @@ fn s196_inline_read_past_ei_is_refused() {
 #[test]
 fn refusals() {
     let rgb = "/Width 1 /Height 1 /BitsPerComponent 8 /ColorSpace /DeviceRGB";
-    let mut dct = plan();
-    if let Some(target) = dct.colors.as_mut() {
-        target.image_encode = Some(ImageEncode::Dct { quality: 90 });
-    }
-    refused(
-        "16-bit Dct",
-        one(
-            "/Width 1 /Height 1 /BitsPerComponent 16 /ColorSpace /DeviceRGB",
-            &[1, 2, 3, 4, 5, 6],
-            vec![],
-        ),
-        &dct,
-        code::IMAGE_ENCODE,
-        "16-bit image with Dct",
-    );
     let mut none = plan();
     if let Some(target) = none.colors.as_mut() {
         target.image_encode = None;
@@ -921,68 +907,6 @@ fn jpx_own_color() {
         "transform.not_ready",
         "JPX own color other than CMYK or RGB",
     );
-}
-
-/// `Dct` (brief, checks: '`Dct`: ΔE (T13)'): an RGB XObject and an inline RGB image convert
-/// to 8-bit DeviceCMYK DCT data, ΔE00 within T13 against the source render; the XObject gets
-/// `/Filter /DCTDecode`, the inline image `/F /DCT` and `/CS /CMYK`.
-#[test]
-fn dct_delta_e() {
-    let mut plan = plan();
-    if let Some(target) = plan.colors.as_mut() {
-        target.image_encode = Some(ImageEncode::Dct { quality: 90 });
-    }
-    // A smooth 8 × 8 ramp (no byte 0x45, so no `EI` inside the inline data).
-    let data: Vec<u8> = (0..64u8)
-        .flat_map(|i| [40 + 20 * (i % 8), 40 + 20 * (i / 8), 180])
-        .collect();
-    let xobject = || {
-        one(
-            "/Width 8 /Height 8 /BitsPerComponent 8 /ColorSpace /DeviceRGB",
-            &data,
-            vec![],
-        )
-    };
-    let inline = || {
-        let content = [
-            &b"q 8 0 0 8 0 0 cm BI /W 8 /H 8 /BPC 8 /CS /RGB ID "[..],
-            &data,
-            b"\nEI Q",
-        ]
-        .concat();
-        doc("", &content, vec![])
-    };
-    let cases: [(&str, &dyn Fn() -> Document); 2] = [("XObject", &xobject), ("inline", &inline)];
-    for (label, make) in cases {
-        let mut after = make();
-        let report =
-            run(&mut after, &plan, &Limits::default()).unwrap_or_else(|e| panic!("{label}: {e}"));
-        assert_eq!(report.images, 1, "{label}: {report}");
-        let after = reopened(&after);
-        if let Err(e) = t13(&pixels(&make(), &plan), &pixels(&after, &plan)) {
-            panic!("{label}: {e}");
-        }
-        if label == "XObject" {
-            let (dict, _) = image(&after, 5);
-            assert_eq!(name(&dict, b"Filter").as_deref(), Some(&b"DCTDecode"[..]));
-            assert_eq!(
-                name(&dict, b"ColorSpace").as_deref(),
-                Some(&b"DeviceCMYK"[..])
-            );
-            assert_eq!(dict.get(b"BitsPerComponent"), Some(&Object::Int(8)));
-        } else {
-            let dict = page_ops(&after)
-                .into_iter()
-                .find_map(|(_, _, dict)| dict)
-                .expect("inline dictionary");
-            assert_eq!(name(&dict, b"F").as_deref(), Some(&b"DCT"[..]), "{dict:?}");
-            assert_eq!(
-                name(&dict, b"CS").as_deref(),
-                Some(&b"CMYK"[..]),
-                "{dict:?}"
-            );
-        }
-    }
 }
 
 /// T12 `/Matte` beyond 8-bit Flate masks: a soft mask written with `DCTDecode` (its decoded

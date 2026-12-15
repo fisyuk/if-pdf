@@ -26,13 +26,11 @@ ifpdf-flatten = { workspace = true }
 ifpdf-icc = { workspace = true }
 ifpdf-image = { workspace = true }
 ifpdf-inks = { workspace = true }
-ifpdf-info = { workspace = true }
 ifpdf-model = { workspace = true }
 ifpdf-pdfa = { workspace = true }
 ifpdf-pdfx = { workspace = true }
 ifpdf-xmp = { workspace = true }
 
 [dev-dependencies]
-ifpdf-output-intent = { path = "../ifpdf-output-intent" }
 ifpdf-render = { path = "../ifpdf-render" }
 ifpdf-cos = { path = "../ifpdf-cos", features = ["testing"] }

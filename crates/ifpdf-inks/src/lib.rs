@@ -1,6 +1,6 @@
 //! The ink manager of native PDF (brief S1-43): the list of inks and the replacement of a spot ink
 //! by process inks (`convert`, R9–R14). The order: [`plan()`] reads the document and changes
-//! nothing: the census of the name places (R3), the matching of the ticket patterns (R4), the
+//! nothing: the census of the name places (R3), the selection of the ticket's inks (R4), the
 //! conversion edits; [`apply()`] makes the edits in one `Document::edit_pages` transaction (R8,
 //! R12): the `/ColorSpace` entries of the resources in place and the stream edits; an error or a
 //! panic inside rolls back and the document stays as it was. [`equivalent`] is the evaluator of the
@@ -21,15 +21,12 @@
     )
 )]
 
-// `apply`, `pattern`, `plan`, `walk` — open to the caller (brief S1-51, section 'U'): it makes its
+// `apply`, `plan`, `walk` — open to the caller (brief S1-51, section 'U'): it makes its
 // own edits of ink name places by a walk and the engine edit.
 pub mod apply;
 mod convert;
 mod equivalent;
-mod function;
-// Edit of parts by an explicit condition (brief S1-68).
-pub mod parts;
-pub mod pattern;
+pub mod function;
 pub mod plan;
 pub mod walk;
 
@@ -42,53 +39,30 @@ use serde::{Deserialize, Serialize};
 pub use apply::{apply, apply_untouched, write};
 #[doc(hidden)]
 pub use convert::Census;
-pub use equivalent::equivalent;
+pub use equivalent::{equivalent, sample};
 pub use plan::{
     Alternates, Compose, DefinitionKey, Destination, Filter, Output, Place, Plan, Replaced, check,
     definition_key, plan, plan_composed, plan_to, plan_with, space_key, tint_key,
 };
 
 /// The ticket of the ink manager (R4). All fields are optional; an empty ticket changes nothing.
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Ticket {
-    /// Compare names and patterns with case; `false` compares after `char::to_lowercase` by
-    /// characters (for non-UTF-8 names, ASCII only). The default is `true` (brief S1-43, R4).
-    #[serde(default = "yes")]
-    pub case_sensitive: bool,
     /// The replacement of spot inks by process inks (R9–R14).
     #[serde(default)]
     pub convert: Option<Convert>,
-    /// The date `/LastModified` of the pages and forms with `/PieceInfo` (the PDF date format, ISO
-    /// 32000-1 §7.9.4); if absent, later than the dates in the data.
-    #[serde(default)]
-    pub modified: Option<String>,
-}
-
-fn yes() -> bool {
-    true
-}
-
-impl Default for Ticket {
-    fn default() -> Self {
-        Ticket {
-            case_sensitive: true,
-            convert: None,
-            modified: None,
-        }
-    }
 }
 
 /// The replacement of spot inks by process inks (R9–R14): 'as a device without this ink'.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Convert {
-    /// Names or patterns of inks.
+    /// The inks: `*` alone is every ink; any other string is one ink name (`#xx` is a byte, `#2a`
+    /// a literal `*`). A `*` inside a name is refused; a name the document lacks selects nothing;
+    /// a process name, `All` or `None` is refused.
     #[serde(default)]
     pub inks: Vec<String>,
-    /// Names or patterns that are not converted.
-    #[serde(default)]
-    pub except: Vec<String>,
     /// Painting under overprint whose channel of the conversion trace is zero (in the input it
     /// erases the plate of its own ink and leaves the others; after the conversion there is no
     /// exact equivalent): `keep` (the default, Ilya's decision of 2026-12-03: a zero tint under
@@ -132,8 +106,7 @@ pub enum OverprintZero {
 /// A warning: the code `inks.*`, `edit.*`, the text and the object (brief S1-44, R13).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Warning {
-    /// The object the warning is about (an example is the count of parts); for the warnings of
-    /// S1-43, `None`. In the data of an operation the object is named in the text.
+    /// The object the warning is about; for the warnings of S1-43, `None`. In the data of an operation the object is named in the text.
     pub object: Option<ObjId>,
     pub code: &'static str,
     pub text: String,

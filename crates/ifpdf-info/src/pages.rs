@@ -101,6 +101,41 @@ pub struct Lists {
     pub profiles: Vec<ProfileUseData>,
     pub fonts: Vec<FontData>,
     pub images: Vec<ImageData>,
+    /// The pages' `/PieceInfo` trees (brief S1-213, D3), with `trees`.
+    pub piece_info: Option<Vec<crate::data::PieceInfoData>>,
+    /// The halftones in effect (brief S1-213, D4), with screening.
+    pub screening: Option<Vec<crate::data::ScreenData>>,
+}
+
+/// What a collection asks beyond the lists (brief S1-213, D1).
+pub struct Ask<'a> {
+    /// The evaluator of the equivalents of ink definitions (R2 S1-43).
+    pub hook: Option<Equivalent>,
+    /// The sampler of the `/DotGain` functions.
+    pub sample: Option<crate::Sample>,
+    /// The profiles of drawing are read (`info`; `inks_with` reads none).
+    pub profiles: bool,
+    /// The output intents whose `/MixingHints` are read (`inks_with`: none).
+    pub intents: &'a [ifpdf_model::OutputIntent],
+    /// The pages' `/PieceInfo` trees are built.
+    pub trees: bool,
+    /// The screening level.
+    pub screening: crate::Screening,
+}
+
+/// The state a page read borrows from the call: the tree budget, the screening, the `/PieceInfo`
+/// groups.
+pub struct Carry {
+    pub budget: crate::tree::Budget,
+    screen: Option<crate::screen::Screen>,
+    pieces: Option<Pieces>,
+}
+
+/// The `/PieceInfo` trees grouped by their record digest.
+#[derive(Default)]
+struct Pieces {
+    list: Vec<crate::data::PieceInfoData>,
+    by: BTreeMap<[u8; 32], usize>,
 }
 
 /// The profile objects of drawing read in a call (brief S1-191, D5): a failed read is `None`.
@@ -215,7 +250,7 @@ impl Book {
         }
     }
 
-    pub fn finish(self, unread: Pages) -> Lists {
+    fn finish(self, unread: Pages) -> Lists {
         let order = order(&self.registered, self.inks.keys());
         let inks = self
             .inks
@@ -231,6 +266,7 @@ impl Book {
                 painted: acc.painted,
                 dropped: acc.dropped,
                 definitions: acc.definitions.into_iter().map(|(_, data)| data).collect(),
+                mixing: Vec::new(),
             })
             .collect();
         let color_spaces = self
@@ -305,6 +341,8 @@ impl Book {
             profiles,
             fonts,
             images,
+            piece_info: None,
+            screening: None,
         }
     }
 }
@@ -530,7 +568,7 @@ pub struct Sigs {
     equivalents: BTreeMap<Key, Option<[f64; 4]>>,
     /// Decompression budget of the hook for the whole collection.
     hook_work: ifpdf_model::filter::Work,
-    /// The hook budget ran out: further equivalents — `None`.
+    /// The hook budget ran out: further equivalents and `/DotGain` samples — `None`.
     pub(crate) hook_limited: bool,
 }
 
@@ -557,6 +595,12 @@ fn digest(out: Vec<u8>) -> Vec<u8> {
 }
 
 impl Sigs {
+    /// The decompression budget of the hooks for the whole collection (brief S1-213, D2: the
+    /// `/DotGain` samples share it with the equivalents).
+    pub(crate) fn hook_work(&mut self) -> &mut ifpdf_model::filter::Work {
+        &mut self.hook_work
+    }
+
     /// Equivalent through the hook: one call per definition value, a common budget; when the budget
     /// runs out — `None` without a cache entry and a limit mark. A value signature with an unknown
     /// part (`certain` false) — bypasses the cache.
@@ -841,6 +885,7 @@ fn read(
     number: usize,
     notes: &mut Vec<(&'static str, String)>,
     spent: &mut Work,
+    carry: &mut Carry,
 ) -> (PageData, Option<(Outcome, Facts)>) {
     let mut data = empty();
     let page = match doc.page(number) {
@@ -860,6 +905,27 @@ fn read(
             return (data, None);
         }
     };
+    let page_number = u32::try_from(number).unwrap_or(u32::MAX);
+    // The page's own `/PieceInfo` (not inheritable, ISO 32000-2 Table 31; brief S1-213, D3): read
+    // before anything that may fail the page, as only a page in `unread` is not read (diff review
+    // S1-213, DR1).
+    if let Some(pieces) = carry.pieces.as_mut()
+        && let Some(found) = page.dict().get(b"PieceInfo")
+    {
+        let built = crate::tree::object(doc, &mut carry.budget, found, "page /PieceInfo", notes);
+        if built.tree != crate::tree::Tree::Null {
+            let at = *pieces.by.entry(built.digest).or_insert_with(|| {
+                pieces.list.push(crate::data::PieceInfoData {
+                    pages: Pages::new(),
+                    tree: built.tree,
+                });
+                pieces.list.len() - 1
+            });
+            if let Some(entry) = pieces.list.get_mut(at) {
+                push(&mut entry.pages, page_number);
+            }
+        }
+    }
     data.rotate = Some(page.rotate());
     data.user_unit = Some(page.user_unit());
     let (boxes, declared, declared_boxes) = match boxes(&page, notes) {
@@ -913,8 +979,21 @@ fn read(
     }
     data.annotations = Some(counts);
     let mut census = Census::new(Reader::new(doc));
+    if let Some(mut screen) = carry.screen.take() {
+        screen.start_page(page_number, crop);
+        screen.budget = std::mem::take(&mut carry.budget);
+        census.screen = Some(screen);
+    }
     let (result, work) = interpreter.census_measured(&page, &mut census);
     *spent = spent.plus(Work::of(&work));
+    if let Some(mut screen) = census.screen.take() {
+        match &result {
+            Ok(_) => screen.end_page(&mut census.reader),
+            Err(_) => screen.drop_page(),
+        }
+        carry.budget = std::mem::take(&mut screen.budget);
+        carry.screen = Some(screen);
+    }
     notes.append(&mut census.reader.notes);
     let outcome = match result {
         Ok(outcome) => outcome,
@@ -944,10 +1023,19 @@ pub fn collect(
     interpreter: &Interpreter<'_>,
     limits: &Limits,
     notes: &mut Notes,
-    hook: Option<Equivalent>,
+    ask: &Ask<'_>,
     cancel: &Cancel,
-    profiles: bool,
+    budget: crate::tree::Budget,
 ) -> Lists {
+    let hook = ask.hook;
+    let profiles = ask.profiles;
+    let mut carry = Carry {
+        budget,
+        screen: (ask.screening != crate::Screening::Off)
+            .then(|| crate::screen::Screen::new(ask.screening == crate::Screening::Boxes)),
+        pieces: ask.trees.then(Pieces::default),
+    };
+    let mut mixing = crate::mixing::Mixing::default();
     let mut book = Book::default();
     let mut read_profiles = Read::new();
     let mut not_read = BTreeSet::new();
@@ -956,6 +1044,11 @@ pub fn collect(
     let count = doc.page_count();
     let mut limited = false;
     let mut unread = Pages::new();
+    let mut raw = Vec::new();
+    mixing.intents(doc, ask.intents, ask.sample, &mut sigs, &mut raw);
+    for (code, text) in raw {
+        notes.add(None, code, &text);
+    }
     for index in 1..=count {
         if cancel.is_cancelled() {
             break;
@@ -982,14 +1075,20 @@ pub fn collect(
             continue;
         }
         let mut raw = Vec::new();
-        let (data, read) = read(doc, interpreter, index, &mut raw, &mut spent);
+        let (data, read) = read(doc, interpreter, index, &mut raw, &mut spent, &mut carry);
         for (code, text) in raw {
             notes.add(Some(number), code, &text);
         }
         notes.next_page();
-        if let Some((outcome, facts)) = read
+        if let Some((outcome, mut facts)) = read
             && data.error.is_none()
         {
+            let mut raw = Vec::new();
+            let spaces = std::mem::take(&mut facts.devicen);
+            mixing.page(doc, number, spaces, ask.sample, &mut sigs, &mut raw);
+            for (code, text) in raw {
+                notes.add(Some(number), code, &text);
+            }
             let defs = definitions(doc, number, &outcome, &facts, hook, &mut sigs);
             if facts.bases_limited {
                 notes.add(
@@ -1057,7 +1156,11 @@ pub fn collect(
             ),
         );
     }
-    book.finish(unread)
+    let mut lists = book.finish(unread);
+    mixing.apply(&mut lists.inks);
+    lists.piece_info = carry.pieces.map(|pieces| pieces.list);
+    lists.screening = carry.screen.map(|screen| screen.finish());
+    lists
 }
 
 /// A profile object of drawing read as the output intents read theirs (brief S1-191, D5): the
@@ -1159,7 +1262,12 @@ mod tests {
             .expect("interpreter")
             .value;
         let (mut notes, mut spent) = (Vec::new(), Work::ZERO);
-        let (data, read) = read(&doc, &interpreter, 1, &mut notes, &mut spent);
+        let mut carry = Carry {
+            budget: crate::tree::Budget::default(),
+            screen: None,
+            pieces: None,
+        };
+        let (data, read) = read(&doc, &interpreter, 1, &mut notes, &mut spent, &mut carry);
         assert!(data.error.is_none(), "{:?}", data.error);
         let (_, facts) = read.expect("census");
         assert_eq!(facts.set.len(), 1);
@@ -1366,9 +1474,16 @@ mod tests {
                 &interpreter,
                 &Limits::default(),
                 &mut notes,
-                hook,
+                &Ask {
+                    hook,
+                    sample: None,
+                    profiles: true,
+                    intents: &[],
+                    trees: false,
+                    screening: crate::Screening::Off,
+                },
                 cancel,
-                true,
+                crate::tree::Budget::default(),
             );
             notes
                 .finish()

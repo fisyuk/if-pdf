@@ -427,10 +427,8 @@ fn convert_scn_1m() {
     let ticket = Ticket {
         convert: Some(ifpdf_inks::Convert {
             inks: vec!["X".to_string()],
-            except: Vec::new(),
             ..Default::default()
         }),
-        ..Ticket::default()
     };
     let started = Instant::now();
     let edited = edit(&bytes, &ticket).expect("edit");
@@ -478,10 +476,8 @@ fn convert_devicen_image_4m_colors() {
     let ticket = Ticket {
         convert: Some(ifpdf_inks::Convert {
             inks: vec!["*".to_string()],
-            except: Vec::new(),
             ..Default::default()
         }),
-        ..Ticket::default()
     };
     let started = Instant::now();
     let edited = edit(&bytes, &ticket).expect("edit");
@@ -524,10 +520,8 @@ fn convert_x() -> Ticket {
     Ticket {
         convert: Some(ifpdf_inks::Convert {
             inks: vec!["X".into()],
-            except: Vec::new(),
             ..Default::default()
         }),
-        ..Ticket::default()
     }
 }
 
@@ -946,81 +940,6 @@ fn views_times_needs_linear() {
         times.push(seconds.0);
     }
     eprintln!("time ratio {:.1}", times[1] / times[0].max(1e-3));
-}
-
-/// One overprint rule over path fills (brief S1-73-P3, B5).
-fn overprint_fills() -> Vec<ifpdf_inks::parts::Rule> {
-    let mut change = ifpdf_inks::parts::Change::default();
-    change.overprint = Some(true);
-    vec![ifpdf_inks::parts::Rule {
-        select: ifpdf_inks::parts::Select::new(
-            [ifpdf_inks::parts::Side::PathFill].into_iter().collect(),
-            ifpdf_inks::parts::Layers::All,
-        ),
-        change,
-    }]
-}
-
-/// `n` pages, each calls form 3000 without own `/Resources`, which fills.
-fn form_without_resources_on(n: usize) -> Vec<u8> {
-    let page = Page::new(b"0 0 0 1 k /F Do", "<</XObject <</F 3000 0 R>>>>");
-    Doc::new(vec![page; n])
-        .obj(3000, &common::form(b"0 0 50 50 re f", "", ""))
-        .bytes()
-}
-
-/// Brief S1-73-P3, D4 (B5): one form without own `/Resources` on 1 000 pages with an
-/// overprint edit. Each page holds the place (ISO 32000-2 §7.8.3), so the plan edits the form
-/// stream once and writes the new name into all 1 000 page dictionaries. With `edit_memory`
-/// between the one-page pass and the 1 000-page pass, the meter refuses with `pdf.limit`
-/// while counting the places' holders, without a panic.
-#[test]
-fn form_without_resources_on_1000_pages() {
-    use ifpdf_inks::parts::{apply, memory_probe, plan as parts_plan};
-    let rules = overprint_fills();
-    let bytes = form_without_resources_on(1000);
-    let mut doc = support::open(&bytes);
-    let planned = parts_plan(&doc, &rules, &ifpdf_inks::Limits::default()).expect("plan");
-    assert_eq!(planned.report().streams, 1, "one stream edit");
-    let applied = apply(&mut doc, &planned, &ifpdf_model::EditOptions::default()).expect("apply");
-    let written: std::collections::BTreeSet<_> = applied.objects.iter().copied().collect();
-    for index in 0..1000 {
-        let id = ifpdf_model::ObjId::new(Doc::page_object(index), 0);
-        assert!(written.contains(&id), "page {index} dictionary edited");
-    }
-    let probe = |bytes: &[u8]| {
-        memory_probe(
-            &support::open(bytes),
-            &rules,
-            &ifpdf_inks::Limits::default(),
-            &mut || {},
-        )
-        .expect("probe")
-    };
-    let one = probe(&form_without_resources_on(1));
-    let all = probe(&bytes);
-    assert!(
-        all.pass_end > one.pass_peak,
-        "holders grow: {} > {}",
-        all.pass_end,
-        one.pass_peak
-    );
-    let limits = ifpdf_inks::Limits {
-        edit_memory: one.pass_peak + (all.pass_end - one.pass_peak) / 2,
-        ..ifpdf_inks::Limits::default()
-    };
-    let error = within(60, move || {
-        parts_plan(&support::open(&bytes), &rules, &limits)
-            .err()
-            .map(|e| (e.code.into_owned(), e.text))
-    })
-    .expect("limit");
-    assert_eq!(error.0, "pdf.limit", "{}", error.1);
-    assert!(error.1.contains("edit_memory"), "{}", error.1);
-    eprintln!(
-        "one page: pass peak {} B; 1 000 pages: pass end {} B; refusal: {}",
-        one.pass_peak, all.pass_end, error.1
-    );
 }
 
 /// Walk of `bytes` (entries up to 10⁶) with a fresh budget: result and seconds.

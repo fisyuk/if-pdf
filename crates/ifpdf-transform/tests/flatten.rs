@@ -1,4 +1,4 @@
-//! S1-59 P3: the flatten step in `run` (brief P3, 'Checks' 1–7). Synthetic 72 dpi, the raster test
+//! S1-59 P3: the flatten step in `run` (brief P3, 'Checks' 1–7). Synthetic 72 ppi, the raster test
 //! (check 2) — also 150. P — `ISOcoated_v2_bas.ICC`; 'colour' — CMYK on P with `bpc: true` (as the
 //! gs mode), 'flatten' — `Flatten` of the gs mode (T17: `Render`, 32 components).
 use std::collections::BTreeSet;
@@ -37,11 +37,11 @@ fn colors() -> ColorTarget {
     target
 }
 
-/// Flatten of the gs mode (T17) at `dpi`.
-fn flatten_at(dpi: u32) -> Flatten {
+/// Flatten of the gs mode (T17) at `ppi`.
+fn flatten_at(ppi: u32) -> Flatten {
     let sources = sources();
     Flatten {
-        dpi,
+        ppi,
         color: Color {
             gray: sources.gray,
             rgb: sources.rgb,
@@ -379,7 +379,7 @@ fn run_with_flatten_alone_is_flatten() {
         let expected = ifpdf_flatten::flatten(
             &mut alone,
             &flatten,
-            &ifpdf_flatten::Limits::for_dpi(flatten.dpi),
+            &ifpdf_flatten::Limits::for_ppi(flatten.ppi),
         )
         .expect("flatten");
         assert_eq!(report.flatten.as_ref(), Some(&expected), "{name}");
@@ -432,25 +432,25 @@ fn colors_and_flatten() {
         color_report.resources > 0,
         "the colour is written by the /ColorSpace entry"
     );
-    for dpi in [72, 150] {
-        let flatten = flatten_at(dpi);
+    for ppi in [72, 150] {
+        let flatten = flatten_at(ppi);
         let (report, doc) = ok(&objects, &plan(Some(colors()), Some(flatten.clone())));
         let (flat_report, flat_only) = ok(&objects, &plan(None, Some(flatten)));
         let flat = report.flatten.as_ref().expect("Report::flatten");
-        assert_eq!(flat.pages.len(), 1, "{dpi}");
+        assert_eq!(flat.pages.len(), 1, "{ppi}");
         assert_eq!(flat.pages[0].page, 0);
         // (a)
         assert_eq!(
             rasters(&doc, &report),
             rasters(&flat_only, &flat_report),
-            "{dpi}"
+            "{ppi}"
         );
         // (b)
-        assert_eq!(residual(&doc), Vec::<String>::new(), "{dpi}");
-        assert_eq!(residual(&reopened(&doc)), Vec::<String>::new(), "{dpi}");
+        assert_eq!(residual(&doc), Vec::<String>::new(), "{ppi}");
+        assert_eq!(residual(&reopened(&doc)), Vec::<String>::new(), "{ppi}");
         // (v)
-        assert_eq!(contents(&doc, 2), contents(&color_only, 2), "{dpi}");
-        assert_eq!(parsed(&doc, id(10)), parsed(&color_only, id(10)), "{dpi}");
+        assert_eq!(contents(&doc, 2), contents(&color_only, 2), "{ppi}");
+        assert_eq!(parsed(&doc, id(10)), parsed(&color_only, id(10)), "{ppi}");
         // (g)
         let page = page_dict(&doc, 1);
         assert!(page.get(b"Group").is_none());
@@ -466,7 +466,7 @@ fn colors_and_flatten() {
         };
         assert_eq!(images, vec![Object::Ref(flat.images[0])]);
         assert!(matches!(page.get(b"Contents"), Some(Object::Ref(_))));
-        assert_eq!(contents(&doc, 1), contents(&flat_only, 1), "{dpi}");
+        assert_eq!(contents(&doc, 1), contents(&flat_only, 1), "{ppi}");
         // (d)
         let out = reopened(&doc);
         let gone = [
@@ -479,7 +479,7 @@ fn colors_and_flatten() {
             {
                 assert!(
                     !gone.contains(&stream.data.to_vec()),
-                    "{dpi}: a copy of the content of page 1 — object {num}"
+                    "{ppi}: a copy of the content of page 1 — object {num}"
                 );
             }
         }
@@ -751,7 +751,7 @@ fn flatten_error_reaches_run() {
     assert_eq!(error.code, ifpdf_flatten::error::SPOTS, "{error}");
     assert!(error.places.contains(&"page 1".to_string()), "{error:?}");
 
-    let limits = ifpdf_flatten::Limits::for_dpi(flatten.dpi);
+    let limits = ifpdf_flatten::Limits::for_ppi(flatten.ppi);
     let direct = ifpdf_flatten::flatten(&mut open(&spot_doc()), &flatten, &limits)
         .expect_err("flattening refusal");
     assert_eq!(error.code, direct.code, "{error}");

@@ -164,7 +164,7 @@ pub(super) fn downscale_factor(plan: &Plan) -> Result<u32, CliError> {
             ),
         )
     })?;
-    let axes = plan.resolution.unwrap_or([f64::from(plan.dpi); 2]);
+    let axes = plan.resolution.unwrap_or([f64::from(plan.ppi); 2]);
     if axes.iter().any(|r| r / f64::from(n) < 1.0) {
         return Err(CliError::new(
             "switch.value",
@@ -453,7 +453,7 @@ pub(super) fn profiles(plan: &Plan, doc: &Document) -> Result<ifpdf_render::Prof
 /// Box of page `number` by the input keys (R5; brief P7, item 1: the choice on the page —
 /// [`boxes`]) and a check of side 0 of the selected box before the render ([`boxes::side`]).
 /// Without keys the page is not read; if the page cannot be read the path is as before, the render
-/// gives the error. The side check gets the `dpi`, `resolution` and `media` of `plan`, the same
+/// gives the error. The side check gets the `ppi`, `resolution` and `media` of `plan`, the same
 /// values the page render gets, so `-g`, `-dFIXEDMEDIA` and a fractional `-r` size the box as the
 /// render does.
 pub(super) fn page_box(
@@ -471,7 +471,7 @@ pub(super) fn page_box(
     };
     let chosen = boxes::choose(&keys.boxes, |kind| boxes::drawn(&page, kind));
     if let Some(name) = chosen.name {
-        let mut options = ifpdf_render::Options::new(plan.dpi);
+        let mut options = ifpdf_render::Options::new(plan.ppi);
         options.resolution = plan.resolution;
         options.media = plan.media;
         options.page_box = chosen.kind;
@@ -845,7 +845,7 @@ fn pages(
     let onebit = match dev {
         Dev::Tiffsep1 => Some(OneBit::Plates {
             compression: onebit_compression(plan, OneBitCompression::G4),
-            screens: Screens::new(plan.resolution.unwrap_or([f64::from(plan.dpi); 2]))
+            screens: Screens::new(plan.resolution.unwrap_or([f64::from(plan.ppi); 2]))
                 .map_err(|e| api(e, plan.device.name))?,
         }),
         Dev::Tiffscaled4 => Some(OneBit::Composite {
@@ -919,7 +919,7 @@ fn pages(
             let label = format!("{}: page {number}", o.label);
             let options = Options {
                 pages: Some(vec![number]),
-                dpi: plan.dpi,
+                ppi: plan.ppi,
                 resolution: plan.resolution,
                 media: plan.media,
                 downscale,

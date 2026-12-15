@@ -99,7 +99,7 @@ fn cancel_band_pipeline_four_threads() {
     );
 }
 
-/// Brief S1-188, T3: 150 `sh` operators of type 3 over the page at 300 dpi, about 0.2 s each in a
+/// Brief S1-188, T3: 150 `sh` operators of type 3 over the page at 300 ppi, about 0.2 s each in a
 /// debug build (30 s in all); each is one operator whose rows the shading fill writes, so only the
 /// poll in `Canvas::count` stops it (R3).
 #[test]
@@ -124,7 +124,7 @@ fn cells() -> Vec<u8> {
     )
 }
 
-/// Brief S1-188, T3: 75 full-page fills of the tiling pattern at 432 dpi (18-pixel cells), about
+/// Brief S1-188, T3: 75 full-page fills of the tiling pattern at 432 ppi (18-pixel cells), about
 /// 0.32 s each in a debug build (24 s in all), at most 825 operators with the cell's. Each fill is
 /// one replication of the cell over every row of the page, so only the poll per row of
 /// `Band::periodic` stops it (R4).

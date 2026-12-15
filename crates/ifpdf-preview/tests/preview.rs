@@ -829,7 +829,7 @@ fn chunks(png: &[u8]) -> Vec<([u8; 4], Vec<u8>)> {
     out
 }
 
-/// R5 item 7: the PNG decompresses to the same bytes (RGB and RGBA); `pHYs` by dpi, without `tIME`
+/// R5 item 7: the PNG decompresses to the same bytes (RGB and RGBA); `pHYs` by ppi, without `tIME`
 /// and text; two runs are byte for byte equal.
 #[test]
 fn png_decodes_to_same_bytes() {
@@ -900,7 +900,7 @@ fn jpeg_is_direct_encode() {
             quality: 75,
             subsampling: ifpdf_jpeg::Subsampling::S420,
             ycc: None,
-            dpi: Some(72),
+            ppi: Some(72),
         },
     )
     .unwrap();

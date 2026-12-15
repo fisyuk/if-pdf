@@ -55,11 +55,11 @@ fn jpeg(
 }
 
 /// A page with an image covering the whole `w × h` pt.
-fn full(name: String, w: u32, h: u32, dict: &str, data: &[u8], dpis: Vec<u32>) -> Case {
+fn full(name: String, w: u32, h: u32, dict: &str, data: &[u8], ppis: Vec<u32>) -> Case {
     case(
         name,
         &page(&format!("{w}×{h}"), &format!("{w} 0 0 {h} 0 0"), dict, data),
-        dpis,
+        ppis,
     )
 }
 
@@ -229,7 +229,7 @@ pub fn all() -> Vec<Case> {
             (pixels, ycc),
             (Pixels::Gray, _) | (Pixels::Rgb, None | Some(true))
         );
-        for (k, dpi) in [(0, None), (1, jfif.then_some(300u16))] {
+        for (k, ppi) in [(0, None), (1, jfif.then_some(300u16))] {
             let data = jpeg(
                 &mut rng,
                 w,
@@ -239,7 +239,7 @@ pub fn all() -> Vec<Case> {
                     quality,
                     subsampling,
                     ycc,
-                    dpi,
+                    ppi,
                 },
             );
             let dict = format!(

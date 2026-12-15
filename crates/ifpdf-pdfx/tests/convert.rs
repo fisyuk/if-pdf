@@ -91,7 +91,7 @@ fn open(bytes: &[u8]) -> Document {
 
 fn flatten() -> ifpdf_flatten::Flatten {
     ifpdf_flatten::Flatten {
-        dpi: 72,
+        ppi: 72,
         color: ifpdf_flatten::Color {
             gray: Arc::from(GRAY),
             rgb: Arc::from(RGB),

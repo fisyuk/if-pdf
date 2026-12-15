@@ -23,7 +23,7 @@
 //! - `--compare <pub|web|prod>` — comparison P2 (step 6), part (a): the operation in the gs mode
 //!   `-dPreserveAnnots=false` (and with `-dPrinted=false`), the output written and read again; for
 //!   every page with flattening — own render of the input and of the output with annotations (36
-//!   dpi) and the compositor flag of the two sides. Classes: equal; compositor (the flag of the two
+//!   ppi) and the compositor flag of the two sides. Classes: equal; compositor (the flag of the two
 //!   sides differs); input not drawn (`NotReady`); render error; divergence — with the file key and
 //!   the page number. Part (v) — gs `tiffsep -r36` of the input and of the output of the same pages
 //!   in the same `-dPrinted` mode (folder — `ANNOTS_STAND_TMP`, else `<system
@@ -1292,7 +1292,7 @@ fn placement(set: &str) -> ExitCode {
 
 // ---------------------------------------------------------------- comparison P2, part (a)
 
-/// Own render of a page with annotations at 36 dpi and the compositor flag; an error — the class.
+/// Own render of a page with annotations at 36 ppi and the compositor flag; an error — the class.
 fn drawn(doc: &Document, number: usize) -> Result<(ifpdf_render::Plates, bool), String> {
     let page = doc
         .page(number)
@@ -1529,7 +1529,7 @@ fn compare(set: &str) -> ExitCode {
 // ---------------------------------------------------------------- comparison P2, part (v)
 
 const GS: &str = "/opt/homebrew/bin/gs";
-const DPI: u32 = 36;
+const PPI: u32 = 36;
 
 /// A page of part (v): the input and the output file, the places of the input annotations, the
 /// compositor flag of the two sides differs.
@@ -1590,7 +1590,7 @@ fn transparent(doc: &Document, appearance: &Dict) -> bool {
 }
 
 /// The annotations of the page `number` of the input in the mode `purpose`: the place on the gs
-/// raster (`MediaBox`, `/Rotate`, 36 dpi) and the flags of the classes (v).
+/// raster (`MediaBox`, `/Rotate`, 36 ppi) and the flags of the classes (v).
 fn marks(doc: &Document, at: usize, purpose: ifpdf_model::Purpose, dr: Option<&Dict>) -> Vec<Mark> {
     use ifpdf_model::Place;
     let categories: [&[u8]; 6] = [
@@ -1609,7 +1609,7 @@ fn marks(doc: &Document, at: usize, purpose: ifpdf_model::Purpose, dr: Option<&D
     };
     let media = page.media_box();
     let (w, h) = (media.right - media.left, media.top - media.bottom);
-    let scale = f64::from(DPI) / 72.0;
+    let scale = f64::from(PPI) / 72.0;
     let rotate = page.rotate();
     let device = |x: f64, y: f64| {
         let (u, v) = (x - media.left, y - media.bottom);
@@ -1715,7 +1715,7 @@ fn gs_raster(
         command.args(["-dShowAnnots=false", "-dShowAcroForm=false"]);
     }
     command
-        .arg(format!("-r{DPI}"))
+        .arg(format!("-r{PPI}"))
         .arg(format!("-dFirstPage={page}"))
         .arg(format!("-dLastPage={page}"))
         .arg(format!("-sOutputFile={}", dir.join("p.tif").display()))

@@ -96,13 +96,19 @@ pub(crate) fn reach_in(
     let mut reader = Reader::new(store, None, ends);
     match reader.reach(id, false)? {
         Reach::At(end, parsed) => Ok((end, parsed)),
-        Reach::Loop(at) => Err(looped(store, place, what, at)),
+        Reach::Loop(at) => Err(loop_refusal(store, place, what, at)),
     }
 }
 
-/// The refusal of a reference chain that loops at the object `at` (S1-131 D4): `what` names the
-/// key or item, `place` the object that holds it.
-pub(crate) fn looped(file: &Store, place: Option<ObjId>, what: &str, at: ObjId) -> Error {
+/// The refusal of a reference chain that loops at the object `at` (ISO 32000-2 §7.3.10; S1-131 D4):
+/// `what` names the key or item, `place` the object that holds it.
+///
+/// The error is `Malformed` with object `place` and offset `file.offset_of(place)` (see
+/// [`Store::offset_of`]), and the text `{what} refers to a reference chain that loops at object
+/// N G`, where `N G` is the [`Display`](std::fmt::Display) of `at`. Pass the store of the document
+/// that holds `place` ([`Document::store`](crate::Document::store), or
+/// [`Batch::store`](crate::Batch::store) inside a batch).
+pub fn loop_refusal(file: &Store, place: Option<ObjId>, what: &str, at: ObjId) -> Error {
     malformed(
         file,
         place,
@@ -779,7 +785,7 @@ impl<'d> Reader<'d> {
         Ok(match self.reach(id, settle)? {
             Reach::At(end, Some(parsed)) => Got::Found(Value::whole(parsed, end)),
             Reach::At(end, None) => Got::Missing(end),
-            Reach::Loop(at) => return Err(looped(self.file, place, what, at)),
+            Reach::Loop(at) => return Err(loop_refusal(self.file, place, what, at)),
         })
     }
 
@@ -1179,7 +1185,7 @@ pub(crate) fn kind_of(object: Option<&Object>) -> &'static str {
     }
 }
 
-/// The object number for texts.
+/// The object number for texts: the `Display` of [`ObjId`].
 pub(crate) fn number(id: ObjId) -> String {
-    format!("{} {}", id.num, id.r#gen)
+    id.to_string()
 }

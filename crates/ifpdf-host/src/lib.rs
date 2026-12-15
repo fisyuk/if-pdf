@@ -22,6 +22,10 @@
 //! The cancel of a run (brief S1-174): the flag [`Cancel`] in [`Resources::cancel`], and for the
 //! command line on Unix the handler of SIGINT and SIGTERM ([`cancel_on_signals`],
 //! [`end_by_signal`]).
+//!
+//! The priority class of the engine's worker threads (brief S1-220): [`ThreadClass`] — each worker
+//! a call spawns takes the calling thread's class (macOS: `qos_class_self()`,
+//! `pthread_set_qos_class_self_np`, the SDK headers `sys/qos.h` and `pthread/qos.h`).
 #![cfg_attr(
     not(test),
     deny(
@@ -40,6 +44,7 @@ use std::path::{Path, PathBuf};
 mod cancel;
 #[cfg(any(target_os = "linux", test))]
 mod cgroup;
+mod class;
 mod name;
 mod output;
 mod resources;
@@ -54,6 +59,7 @@ use unix as sys;
 use windows as sys;
 
 pub use cancel::{Cancel, Interrupts, cancel_on_signals, end_by_signal};
+pub use class::ThreadClass;
 pub use name::{NAME_MAX_BYTES, check_output_name};
 pub use output::{CommitError, Error, HostFile, MemorySink, OutputSink, SinkKind, commit_all};
 pub use resources::{LIBRARY_MEMORY, MACHINE_SHARE, MAX_THREADS, Resources};

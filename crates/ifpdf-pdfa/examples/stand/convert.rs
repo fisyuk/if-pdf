@@ -2,19 +2,19 @@
 //!
 //! ```text
 //! pdfa_stand convert <sets.tsv | file.pdf> [--part 1b|2b|3b] [--sets pub,web,prod]
-//!     [--policy keep|remove|fail] [--fields on|off] [--render <dpi>] [--out <dir>]
+//!     [--policy keep|remove|fail] [--fields on|off] [--render <ppi>] [--out <dir>]
 //! ```
 //!
 //! Every file of the sets (or the one file) is converted to each part (all three without `--part`)
 //! under the policy (`remove` by default) with the fields `output_intent` and `device_defaults`
 //! (off with `--fields off`): sRGB for every file, ISOcoated v2 for a file that paints with
 //! DeviceCMYK (R0 of part 2 finds 6.2.4.3-3) or, for part 1, whose transparency the `flatten` field
-//! takes (72 dpi, ISOcoated v2 raster); `device_defaults` with the same profiles; `fonts` (every
+//! takes (72 ppi, ISOcoated v2 raster); `device_defaults` with the same profiles; `fonts` (every
 //! substituted font, `Unavailable::Fail`). The outcome per file is "claimed", "no claim" (`Keep`),
 //! "refused" with the refusal code and rules, "write failed", "not opened" or "panic". Every
 //! claimed output goes to veraPDF by its part: a rejection fails the run (exit 1).
 //!
-//! `--render <dpi>`: each file is converted once more under `Keep` without fields, so only `Fix`
+//! `--render <ppi>`: each file is converted once more under `Keep` without fields, so only `Fix`
 //! steps run, and every page of the input and of the written output is rendered by `ifpdf-render`;
 //! the plates must be equal byte for byte (S1-60 design, "Checks P4b", third item). A page that
 //! differs fails the run. `--out <dir>` keeps the outputs.
@@ -123,11 +123,11 @@ fn defaults() -> DeviceDefaults {
     }
 }
 
-/// The `flatten` field of the stand: 72 dpi, raster in ISOcoated v2 (its intent goes with
+/// The `flatten` field of the stand: 72 ppi, raster in ISOcoated v2 (its intent goes with
 /// it), annotations kept, the part limit on channels.
 fn flatten() -> ifpdf_flatten::Flatten {
     ifpdf_flatten::Flatten {
-        dpi: 72,
+        ppi: 72,
         color: ifpdf_flatten::Color {
             gray: SGREY.into(),
             rgb: SRGB.into(),
@@ -242,9 +242,9 @@ fn run(bytes: &[u8], target: &PdfaTarget) -> (Done, Option<Converted>) {
 }
 
 /// Plates of every page; `None` for a page `ifpdf-render` does not render.
-fn plates(bytes: &[u8], dpi: u32) -> Option<Vec<Option<ifpdf_render::Plates>>> {
+fn plates(bytes: &[u8], ppi: u32) -> Option<Vec<Option<ifpdf_render::Plates>>> {
     let doc = Document::open(Bytes::from(bytes.to_vec()), &Limits::default()).ok()?;
-    let options = ifpdf_render::Options::new(dpi);
+    let options = ifpdf_render::Options::new(ppi);
     let pages = (1..=doc.page_count())
         .map(|number| {
             let page = doc.page(number)?.ok()?;
@@ -257,7 +257,7 @@ fn plates(bytes: &[u8], dpi: u32) -> Option<Vec<Option<ifpdf_render::Plates>>> {
 }
 
 /// Render "before/after" of the `Keep` conversion without fields: only `Fix` steps run.
-fn render(bytes: &[u8], part: &'static Part, dpi: u32, label: &str, render: &mut Render) {
+fn render(bytes: &[u8], part: &'static Part, ppi: u32, label: &str, render: &mut Render) {
     let target = PdfaTarget {
         part,
         policy: Policy::Keep,
@@ -280,7 +280,7 @@ fn render(bytes: &[u8], part: &'static Part, dpi: u32, label: &str, render: &mut
     let Ok(Some(after)) = written else {
         return;
     };
-    let (Some(before), after) = (plates(bytes, dpi), plates(&after, dpi)) else {
+    let (Some(before), after) = (plates(bytes, ppi), plates(&after, ppi)) else {
         return;
     };
     render.files += 1;
@@ -432,9 +432,9 @@ pub(super) fn convert_mode(vera: &VeraPdf, work: &Path, target: &Path, flags: &F
         Some(other) => panic!("--policy keep|remove|fail: {other}"),
     };
     let fields = flags.get("--fields").is_none_or(|value| value != "off");
-    let dpi: Option<u32> = flags
+    let ppi: Option<u32> = flags
         .get("--render")
-        .map(|value| value.parse().expect("--render <dpi>"));
+        .map(|value| value.parse().expect("--render <ppi>"));
     let flavours: Vec<Flavour> = match flags.get("--part") {
         Some(arg) => vec![super::flavour(arg).expect("--part 1b|2b|3b")],
         None => vec![Flavour::A1b, Flavour::A2b, Flavour::A3b],
@@ -517,8 +517,8 @@ pub(super) fn convert_mode(vera: &VeraPdf, work: &Path, target: &Path, flags: &F
                         }
                     }
                 }
-                if let Some(dpi) = dpi {
-                    render(&bytes, part, dpi, label, &mut group.render);
+                if let Some(ppi) = ppi {
+                    render(&bytes, part, ppi, label, &mut group.render);
                 }
             }
         }

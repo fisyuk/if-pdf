@@ -5,8 +5,10 @@
 //! N: the number of different spot colourant names by the gs count. gs leaves a colourant beyond N
 //! off its separation; the engine registers it like any other, with a `pdf.gs_limit` note (ISO
 //! 32000-2 §8.6.6.5; brief S1-172, D8), except a colourant of a DeviceN that names `All`, which is
-//! discarded (class G, S1-148). Which names are registered and counted is the gs rules (brief
-//! S1-15, R10 items 1–3; `research/23` §1.1, §1.3, §1.4), not `color::spot()`.
+//! discarded (class G, S1-148), and, under the gs reading, a colourant of a colour space written in
+//! an inline image, which §8.9.7 forbids there, discarded with a `pdf.gs_reading` note (brief
+//! S1-201, D1). Which names are registered and counted is the gs rules (brief S1-15, R10 items 1–3;
+//! `research/23` §1.1, §1.3, §1.4), not `color::spot()`.
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -131,6 +133,31 @@ impl Run<'_, '_> {
         shared: bool,
         measured: bool,
     ) -> Result<(), Error> {
+        self.register_from(space, at, shared, measured, false)
+    }
+
+    /// The registration of the space of an image, as [`Run::register_as`] with `measured`;
+    /// `written`: the `/CS` of an inline image is written in its dictionary as an array (brief
+    /// S1-201, D1, I1).
+    pub(crate) fn register_image(
+        &mut self,
+        space: &Arc<ColorSpace>,
+        at: usize,
+        shared: bool,
+        written: bool,
+    ) -> Result<(), Error> {
+        self.register_from(space, at, shared, true, written)
+    }
+
+    /// [`Run::register_as`]; `written` as in [`Run::register_image`].
+    fn register_from(
+        &mut self,
+        space: &Arc<ColorSpace>,
+        at: usize,
+        shared: bool,
+        measured: bool,
+        written: bool,
+    ) -> Result<(), Error> {
         let Some(frame) = self.frame() else {
             return Ok(());
         };
@@ -167,8 +194,11 @@ impl Run<'_, '_> {
         // Beyond the capacity gs leaves the colourant off its separation, a limit of its own making:
         // the colourant is registered like any other (ISO 32000-2 §8.6.6.5; brief S1-172, D8). A
         // colourant of a DeviceN that names `All` is broken by §8.6.6.5 and keeps the drop
-        // (S1-148), also where a later space sets it.
+        // (S1-148), also where a later space sets it. Under the gs reading so does a colourant of a
+        // space written in an inline image, which §8.9.7 forbids there (brief S1-201, D1; measures
+        // `s1201`, `s1201_d`): gs counts the resources only.
         let all_named = matches!(owner, ColorSpace::DeviceN { derived, .. } if derived.all_name);
+        let inline_written = written && self.it.gs_reading;
         for index in 0..plates.len() {
             let Some((name, component)) = plates.get(index) else {
                 continue;
@@ -177,7 +207,7 @@ impl Run<'_, '_> {
                 continue;
             }
             let beyond = self.inks.spots.len() >= capacity;
-            if !beyond || !(all_named || self.inks.dropped_set.contains(name)) {
+            if !beyond || !(all_named || inline_written || self.inks.dropped_set.contains(name)) {
                 self.memo.retain(3 * ENTRY, None)?;
                 let first = self.first(space, owner, name, component, &mut base)?;
                 self.inks.set.insert(name.clone());
@@ -207,12 +237,24 @@ impl Run<'_, '_> {
                 self.inks.dropped_set.insert(name.clone());
                 self.inks.dropped.push(name.clone());
                 self.memo.feature(Feature::InkDrop);
-                // S1-184 D3 (measures `s1184` `all_fill`, `all_sep`, `s1184_mb`): gs draws the
-                // page, also under `-dPDFSTOPONERROR`, on every device.
-                self.drawn_repair(
-                    "spot colourant beyond the page capacity: no plate on a separation device, painted through its alternate on a composite one",
-                    at,
-                );
+                if all_named {
+                    // S1-184 D3 (measures `s1184` `all_fill`, `all_sep`, `s1184_mb`): gs draws the
+                    // page, also under `-dPDFSTOPONERROR`, on every device.
+                    self.drawn_repair(
+                        "spot colourant beyond the page capacity: no plate on a separation device, painted through its alternate on a composite one",
+                        at,
+                    );
+                } else {
+                    // S1-201 D1 (measures `s1201`, `s1201_b`, `s1201_d`): gs reports nothing about
+                    // the space and exits 0 under `-dPDFSTOPONERROR`.
+                    self.reading(
+                        format!(
+                            "BI: spot colourant {} of a colour space written in the inline image (ISO 32000-2 8.9.7: a device space, an Indexed over one or a /ColorSpace resource name) beyond the page capacity: no plate on a separation device, painted through its alternate on a composite one, as gs does",
+                            String::from_utf8_lossy(name.as_bytes())
+                        ),
+                        at,
+                    );
+                }
             }
         }
         if remember {

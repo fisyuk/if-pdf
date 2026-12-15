@@ -35,15 +35,4 @@ fn schemas_are_english() {
     english::<ifpdf_inks::Ticket>("Ticket");
     english::<ifpdf_inks::Convert>("Convert");
     english::<ifpdf_inks::OverprintZero>("OverprintZero");
-    english::<ifpdf_inks::parts::SideCount>("parts::SideCount");
-    english::<ifpdf_inks::parts::RuleReport>("parts::RuleReport");
-    english::<ifpdf_inks::parts::Report>("parts::Report");
-    english::<ifpdf_inks::parts::ColorTest>("parts::ColorTest");
-    english::<ifpdf_inks::parts::Layers>("parts::Layers");
-    english::<ifpdf_inks::parts::Select>("parts::Select");
-    english::<ifpdf_inks::parts::Change>("parts::Change");
-    english::<ifpdf_inks::parts::NewColor>("parts::NewColor");
-    english::<ifpdf_inks::parts::Definition>("parts::Definition");
-    english::<ifpdf_inks::parts::Tint>("parts::Tint");
-    english::<ifpdf_inks::parts::Rule>("parts::Rule");
 }

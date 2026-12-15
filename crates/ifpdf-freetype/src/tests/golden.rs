@@ -299,7 +299,7 @@ pub(crate) struct Case {
     pub name: String,
     pub font: usize,
     pub size: i64,
-    pub dpi: u32,
+    pub ppi: u32,
     pub matrix: [i64; 4],
     pub flags: LoadFlags,
     pub chars: Vec<u32>,
@@ -334,7 +334,7 @@ pub(crate) fn run_case(side: &mut dyn Side, font: &Font, case: &Case) -> Vec<u8>
     if case.untrick {
         side.untrick();
     }
-    let sized = side.set_size(case.size, case.size, case.dpi, case.dpi);
+    let sized = side.set_size(case.size, case.size, case.ppi, case.ppi);
     out.result(&sized);
     side.set_transform(case.matrix);
     let ppem = if font.truetype { 2048 } else { 1000 };
@@ -392,7 +392,7 @@ pub(crate) fn run_case(side: &mut dyn Side, font: &Font, case: &Case) -> Vec<u8>
 const ASCII: &str = "Hamburgefonstiv0123";
 const CYRILLIC: &str = "ЖёлтыйЯщик";
 
-/// A4 cases: point sizes 4–700 pt at 72/300/600 dpi, rotations, skew, anisotropy, mirrors,
+/// A4 cases: point sizes 4–700 pt at 72/300/600 ppi, rotations, skew, anisotropy, mirrors,
 /// overflow; the §5.1 flags and `NO_AUTOHINT`. The rotations are ready 16.16 numbers (cos, −sin,
 /// sin, cos, rounded to nearest): no trigonometry, the same on all OSes.
 pub(crate) fn cases(fonts: &[Font]) -> Vec<Case> {
@@ -412,7 +412,7 @@ pub(crate) fn cases(fonts: &[Font]) -> Vec<Case> {
         ("miry", [0x10000, 0, 0, -0x10000]),
     ];
     let sizes_pt: [f64; 7] = [4.0, 7.0, 12.0, 33.0, 72.25, 162.25, 700.0];
-    let dpis = [72u32, 300, 600];
+    let ppis = [72u32, 300, 600];
     let mut out = Vec::new();
     for (fi, font) in fonts.iter().enumerate() {
         let flag_sets: Vec<(&str, LoadFlags)> = if font.truetype {
@@ -428,11 +428,11 @@ pub(crate) fn cases(fonts: &[Font]) -> Vec<Case> {
             vec![("ps", PS_FLAGS)]
         };
         for (gi, (fname, flags)) in flag_sets.iter().enumerate() {
-            for (di, &dpi) in dpis.iter().enumerate() {
+            for (di, &ppi) in ppis.iter().enumerate() {
                 for (si, &pt) in sizes_pt.iter().enumerate() {
                     let (mname, matrix) = matrices[(fi + gi + di + si) % matrices.len()];
                     let size = (pt * 64.0) as i64;
-                    let ppem = pt * f64::from(dpi) / 72.0;
+                    let ppem = pt * f64::from(ppi) / 72.0;
                     let text: Vec<u32> = if ppem <= 120.0 {
                         ASCII
                             .chars()
@@ -445,10 +445,10 @@ pub(crate) fn cases(fonts: &[Font]) -> Vec<Case> {
                         "o".chars().map(u32::from).collect()
                     };
                     out.push(Case {
-                        name: format!("{}/{fname}/{dpi}/{pt}/{mname}", font.name),
+                        name: format!("{}/{fname}/{ppi}/{pt}/{mname}", font.name),
                         font: fi,
                         size,
-                        dpi,
+                        ppi,
                         matrix,
                         flags: *flags,
                         chars: text,
@@ -462,7 +462,7 @@ pub(crate) fn cases(fonts: &[Font]) -> Vec<Case> {
         }
         // Overflow: a matrix at 2³¹ and a point size of 10⁵ pt (brief, A4, LLP64).
         let flags = if font.truetype { TT_FLAGS } else { PS_FLAGS };
-        for (name, size, dpi, matrix) in [
+        for (name, size, ppi, matrix) in [
             ("big-matrix", 12 * 64, 72, [0x7fff_0000, 0, 0, 0x7fff_0000]),
             ("big-size", 100_000 * 64, 72, [0x10000, 0, 0, 0x10000]),
             ("big-size-600", 100_000 * 64, 600, [0x10000, 0, 0, 0x10000]),
@@ -480,7 +480,7 @@ pub(crate) fn cases(fonts: &[Font]) -> Vec<Case> {
                 name: format!("{}/{name}", font.name),
                 font: fi,
                 size,
-                dpi,
+                ppi,
                 matrix,
                 flags,
                 chars: "o".chars().map(u32::from).collect(),

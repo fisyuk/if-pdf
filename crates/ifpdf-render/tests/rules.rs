@@ -20,8 +20,8 @@ fn hash(rendered: &Rendered) -> String {
     plates_hash(&to_gsref(&rendered.plates))
 }
 
-fn draft(dpi: u32) -> Options {
-    let mut o = Options::new(dpi);
+fn draft(ppi: u32) -> Options {
+    let mut o = Options::new(ppi);
     o.draft = true;
     o
 }
@@ -111,7 +111,7 @@ fn page_sized_clip_changes_nothing() {
 /// equal.
 #[test]
 fn guard_frame_relations() {
-    // A 64 × 64 pt page at 72 dpi: the matrix [1 0 0 −1 0 64], the device points are exact in
+    // A 64 × 64 pt page at 72 ppi: the matrix [1 0 0 −1 0 64], the device points are exact in
     // `f32`. The vertex (32, 32), the edges with slopes ±½ go off to 2²⁵ px (beyond 2²³) — and the
     // same lines up to 2²⁰ px.
     let far = Pdf::new(
@@ -716,17 +716,17 @@ fn color_deterministic_across_threads() {
 /// — in the rule; 0.04 pt and 595.02 × 842.025 (d = 0.001025), landscape near A4 — outside.
 /// Relation: the render of a page in the rule equals the render of the same page wider by 0.04 pt
 /// (outside the rule) where the rasters are of one size — there is no fitting. The left edge of the
-/// rectangle 10.0824 pt — 42.01 px at 300 dpi: the gs shift (595 − 595.01)/2 pt = −0.0208 px would
+/// rectangle 10.0824 pt — 42.01 px at 300 ppi: the gs shift (595 − 595.01)/2 pt = −0.0208 px would
 /// paint column 41 (diff review of step 6, item 5).
 #[test]
 fn gs_page_format_is_recognized_not_applied() {
     let content = "0 0 0 1 k 10.0824 20.004 30 20 re f";
-    let format = |media: &str, dpi: u32| {
+    let format = |media: &str, ppi: u32| {
         let pdf = Pdf::new(media, content);
         let bytes = pdf.bytes();
         let doc = open(&bytes);
         let page = doc.page(1).unwrap().unwrap();
-        let read = ifpdf_render::geometry(&page, &Options::new(dpi)).unwrap();
+        let read = ifpdf_render::geometry(&page, &Options::new(ppi)).unwrap();
         (read.value, read.warnings)
     };
     for (media, name) in [
@@ -751,11 +751,11 @@ fn gs_page_format_is_recognized_not_applied() {
             assert!(said[0].text.contains(name), "{}", said[0].text);
         }
     }
-    // The raster — from the MediaBox: at 600 dpi 595.02 × 841.98 — 4959 × 7016 (the A4 format would
+    // The raster — from the MediaBox: at 600 ppi 595.02 × 841.98 — 4959 × 7016 (the A4 format would
     // be 4958 × 7017, §24.6 e20).
     let (geometry, _) = format("0 0 595.02 841.98", 600);
     assert_eq!((geometry.width, geometry.height), (4959, 7016));
-    // The content in place: at 300 dpi for 595.01 × 842 and 595.04 × 842 the raster is 2479 × 3508.
+    // The content in place: at 300 ppi for 595.01 × 842 and 595.04 × 842 the raster is 2479 × 3508.
     let near = run(&Pdf::new("0 0 595.01 842", content), &Options::new(300)).unwrap();
     let off = run(&Pdf::new("0 0 595.04 842", content), &Options::new(300)).unwrap();
     assert_eq!(hash(&near), hash(&off));
@@ -785,8 +785,8 @@ fn gs_page_format_is_recognized_not_applied() {
 
 /// Render parameters where the names (a) S1-50 Ts5a (`/Non`) — a means of the alternate path: the
 /// colourant is not on the device (`unavailable`), the alternate function is computed as before.
-fn means(dpi: u32) -> Options {
-    let mut options = Options::new(dpi);
+fn means(ppi: u32) -> Options {
+    let mut options = Options::new(ppi);
     options.unavailable = common::names_means();
     options
 }

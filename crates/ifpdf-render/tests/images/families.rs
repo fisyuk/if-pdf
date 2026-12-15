@@ -1,7 +1,7 @@
 //! The A3 families of S1-17 with a seed (brief A3) and the test's data encoders: zlib without
 //! compression, the predictors TIFF 2 and PNG, LZW.
 
-use super::{Case, DEVICEN, DPIS, Expect, Page, SPOT1, page, rot};
+use super::{Case, DEVICEN, Expect, PPIS, Page, SPOT1, page, rot};
 use crate::common::{Lcg, fmt, stream};
 
 /// The seed of family G is constant; `PDFE_RENDER_SEED` (the reviewer's seed) adds cases
@@ -17,11 +17,11 @@ fn extra_seed() -> Option<u64> {
     })
 }
 
-pub fn case(name: String, page: &Page, dpis: Vec<u32>) -> Case {
+pub fn case(name: String, page: &Page, ppis: Vec<u32>) -> Case {
     Case {
         name,
         pdf: page.pdf(),
-        dpis,
+        ppis,
         expect: Expect::Match,
         smooth: page.dict.contains("/Interpolate true"),
         close: false,
@@ -119,7 +119,7 @@ fn geometry(rng: &mut Lcg) -> Vec<Case> {
             1 + rng.below(6) as u32
         };
         let cm = matrix(rng);
-        let dpi = pick(rng, &DPIS);
+        let ppi = pick(rng, &PPIS);
         let kind = rng.below(6);
         let pg = match kind {
             0 | 1 => {
@@ -169,7 +169,7 @@ fn geometry(rng: &mut Lcg) -> Vec<Case> {
                 .pre(pre)
             }
         };
-        out.push(case(format!("Г{n:03}"), &pg, vec![dpi]));
+        out.push(case(format!("Г{n:03}"), &pg, vec![ppi]));
     }
     out
 }
@@ -710,7 +710,7 @@ fn interpolation(rng: &mut Lcg) -> Vec<Case> {
         ("16 0 0 0.3 0 2.1", "0 0 0 1 k", 4, 1),
         ("0.3 0 0 16 2.1 0", "0 0 0 1 k", 1, 4),
     ];
-    // Mask reduction 4w × 4h at 2 < s < 4 — R7+ (§4.4 'Not checked'): for mask 2 — at 72 dpi, for 8
+    // Mask reduction 4w × 4h at 2 < s < 4 — R7+ (§4.4 'Not checked'): for mask 2 — at 72 ppi, for 8
     // and 9 — at 300.
     let shrink = |n: usize| match n {
         2 => Some(72),
@@ -725,13 +725,13 @@ fn interpolation(rng: &mut Lcg) -> Vec<Case> {
             &samples(rng, *w, *h, 1, 1),
         )
         .pre(fill);
-        let dpis: Vec<u32> = [72, 300]
+        let ppis: Vec<u32> = [72, 300]
             .into_iter()
             .filter(|&d| Some(d) != shrink(n))
             .collect();
-        out.push(case(format!("И-маска{n}"), &pg, dpis));
-        if let Some(dpi) = shrink(n) {
-            let mut r7 = case(format!("И-маска{n}-уменьшение"), &pg, vec![dpi]);
+        out.push(case(format!("И-маска{n}"), &pg, ppis));
+        if let Some(ppi) = shrink(n) {
+            let mut r7 = case(format!("И-маска{n}-уменьшение"), &pg, vec![ppi]);
             r7.expect = Expect::NotReady("R7+ (S1-17)");
             out.push(r7);
         }

@@ -64,7 +64,7 @@ enum Entry {
 struct Tile {
     level: char,
     name: char,
-    dpi: u32,
+    ppi: u32,
     window: Window,
 }
 
@@ -110,23 +110,23 @@ fn stats_cells(stats: Option<KeptStats>) -> String {
 /// The tiles `c`, `r`, `d` of a level: the grid tile holding the page centre, its right and its
 /// lower neighbour. Each must intersect the page raster: a tile off the page is one no viewer
 /// draws.
-fn tiles(doc: &Document, level: char, dpi: u32, threads: usize) -> [Tile; 3] {
+fn tiles(doc: &Document, level: char, ppi: u32, threads: usize) -> [Tile; 3] {
     let page = doc.page(1).expect("page 1").expect("page 1 opens");
-    let mut options = Options::new(dpi);
+    let mut options = Options::new(ppi);
     options.threads = threads;
     let size = geometry(&page, &options).expect("the geometry").value;
     let (cx, cy) = (size.width / 2 / TILE, size.height / 2 / TILE);
     let tile = |name: char, col: u32, row: u32| {
         assert!(
             col * TILE < size.width && row * TILE < size.height,
-            "tile {level}{name} ({col}, {row}) at {dpi} ppi lies off the page raster {} × {}",
+            "tile {level}{name} ({col}, {row}) at {ppi} ppi lies off the page raster {} × {}",
             size.width,
             size.height
         );
         Tile {
             level,
             name,
-            dpi,
+            ppi,
             window: Window {
                 x: (col * TILE) as i32,
                 y: (row * TILE) as i32,
@@ -184,7 +184,7 @@ fn kept_tiles() {
     if new {
         writeln!(
             out,
-            "role\tsha12\tentry\tseries\tposition\ttile\tdpi\tx\ty\tseconds\toutcome\theld\titems\thits\tmisses\tevicted\tpages\tpage_hits"
+            "role\tsha12\tentry\tseries\tposition\ttile\tppi\tx\ty\tseconds\toutcome\theld\titems\thits\tmisses\tevicted\tpages\tpage_hits"
         )
         .unwrap();
     }
@@ -207,7 +207,7 @@ fn kept_tiles() {
         let fresh_tiles = [ac, ar, ad, bc, br];
         let sequence = [ac, ar, ad, bc, br, ac];
         let options = |tile: &Tile| {
-            let mut options = Options::new(tile.dpi);
+            let mut options = Options::new(tile.ppi);
             options.threads = threads;
             options.window = Some(tile.window);
             options
@@ -224,7 +224,7 @@ fn kept_tiles() {
                     "{role}\t{sha12}\t{entry_name}\t{series}\t{position}\t{}{}\t{}\t{}\t{}\t{:.4}\t{}\t{}",
                     tile.level,
                     tile.name,
-                    tile.dpi,
+                    tile.ppi,
                     tile.window.x,
                     tile.window.y,
                     run.0,
@@ -268,7 +268,7 @@ fn kept_tiles() {
                         "{role}\t{entry_name}\tfresh-{side}\t{}{}\t{}\t{:.4}",
                         tile.level,
                         tile.name,
-                        tile.dpi,
+                        tile.ppi,
                         median(&mut fresh[position])
                     );
                 }
@@ -279,7 +279,7 @@ fn kept_tiles() {
                         "{role}\t{entry_name}\tkept\t{position}\t{}{}\t{}\t{:.4}",
                         tile.level,
                         tile.name,
-                        tile.dpi,
+                        tile.ppi,
                         median(&mut kept_times[position])
                     );
                 }

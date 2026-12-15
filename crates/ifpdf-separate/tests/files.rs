@@ -2,14 +2,14 @@
 //! `Options`. The synthetic PDFs are the builders of `ifpdf-render/tests` (Contract item 6): each
 //! case of `synthetic.tsv` at its resolution and device bit depth (`tiffsep` — 8 bit, `psdcmyk16` —
 //! 16) and each case of `color.tsv` of S1-15 with built-in profiles (normal mode and 'draft', 72
-//! dpi), formats `tiff` and `png`, through `Registry::run`.
+//! ppi), formats `tiff` and `png`, through `Registry::run`.
 //!
 //! - Decompression — `gsref` readers and by a second path: `png` for PNG, LZW `ifpdf_cos` for TIFF.
 //! - `plane_hash` of every plate = the render hash; names and order — R4, R5; the composite at 8
 //!   bit = `tiff_composite` of the same plates and their `Plane::equivalent` (R10), for process
 //!   ones — 32760 on their own channel; at 16 bit there is no composite.
 //! - JPEG: bytes = `ifpdf_jpeg::encode` of 255 − plate, 1 component, 8 bit, baseline, JFIF density
-//!   = dpi; a white page decompresses into 255; the empty plates of a page — the same bytes.
+//!   = ppi; a white page decompresses into 255; the empty plates of a page — the same bytes.
 //! - A refusal: what is not ready without 'draft' — `render.not_ready`, no outputs, the list by
 //!   R11; the raster was not allocated (the thread's counting allocator); with 'draft' — files,
 //!   `render.draft`, `skipped`.
@@ -150,11 +150,11 @@ impl Device {
 struct Job<'a> {
     case: &'a Case,
     device: Device,
-    dpi: u32,
+    ppi: u32,
 }
 
 fn options(job: &Job<'_>) -> Options {
-    let mut o = Options::new(job.dpi);
+    let mut o = Options::new(job.ppi);
     o.bits = job.device.bits();
     o.page_box = job.case.page_box;
     o
@@ -163,7 +163,7 @@ fn options(job: &Job<'_>) -> Options {
 /// API options of a job: the composite — at 8 bit.
 fn api_options(job: &Job<'_>, format: &str) -> sep::Options {
     sep::Options {
-        dpi: job.dpi,
+        ppi: job.ppi,
         bits: bits_of(job.device.number()),
         format: format_of(format),
         page_box: job.case.page_box,
@@ -262,7 +262,7 @@ fn check_files(
     run: &Run,
     plates: &Plates,
     format: &str,
-    dpi: u32,
+    ppi: u32,
     label: &str,
     composite: bool,
 ) -> Vec<String> {
@@ -364,7 +364,7 @@ fn check_files(
             plates.width,
             plates.height,
             &inks,
-            dpi,
+            ppi,
             TiffCompression::Lzw,
             u64::MAX,
         )
@@ -385,8 +385,8 @@ fn jobs(cases: &[Case]) -> Vec<Job<'_>> {
     let mut jobs = Vec::new();
     for case in cases {
         for device in [Device::Tiffsep, Device::Psd16] {
-            for &dpi in &case.dpis {
-                jobs.push(Job { case, device, dpi });
+            for &ppi in &case.ppis {
+                jobs.push(Job { case, device, ppi });
             }
         }
     }
@@ -420,10 +420,10 @@ fn synthetic_files(step: usize) {
     let checked = AtomicUsize::new(0);
     let errors = parallel(&jobs, |job| {
         let label = format!(
-            "{} {}бит {} dpi",
+            "{} {}бит {} ppi",
             job.case.name,
             job.device.number(),
-            job.dpi
+            job.ppi
         );
         let doc = common::open(&job.case.pdf);
         let page = doc.page(1).unwrap().unwrap();
@@ -456,7 +456,7 @@ fn synthetic_files(step: usize) {
                         &run,
                         &rendered.plates,
                         format,
-                        job.dpi,
+                        job.ppi,
                         &label,
                         true,
                     ));
@@ -486,7 +486,7 @@ fn synthetic_files(step: usize) {
 
 // ---------- colour synthetics of S1-15 ----------
 
-/// A colour synthetics job: case × mode × device, 72 dpi (as `color.tsv`).
+/// A colour synthetics job: case × mode × device, 72 ppi (as `color.tsv`).
 struct ColorJob<'a> {
     case: &'a color_cases::Case,
     draft: bool,
@@ -561,7 +561,7 @@ fn color_files(step: usize) {
             render(&doc, &page, &options)
         });
         let t = |format: &str| sep::Options {
-            dpi: 72,
+            ppi: 72,
             bits: bits_of(job.device.number()),
             format: format_of(format),
             draft: job.draft,
@@ -616,7 +616,7 @@ fn color_files(step: usize) {
 
 // ---------- JPEG ----------
 
-fn facade(w: u32, h: u32, ink: &[u8], dpi: u16, quality: u8) -> Vec<u8> {
+fn facade(w: u32, h: u32, ink: &[u8], ppi: u16, quality: u8) -> Vec<u8> {
     let inverted: Vec<u8> = ink.iter().map(|v| 255 - v).collect();
     ifpdf_jpeg::encode(
         &ifpdf_jpeg::Image {
@@ -629,7 +629,7 @@ fn facade(w: u32, h: u32, ink: &[u8], dpi: u16, quality: u8) -> Vec<u8> {
             quality,
             subsampling: ifpdf_jpeg::Subsampling::S420,
             ycc: None,
-            dpi: Some(dpi),
+            ppi: Some(ppi),
         },
     )
     .unwrap()
@@ -644,7 +644,7 @@ fn jfif_density(b: &[u8]) -> Option<(u8, u16, u16)> {
     Some((units, x, y))
 }
 
-/// A4, JPEG: all 8-bit synthetics cases at 72 dpi and their own resolution, quality 90 and 75 —
+/// A4, JPEG: all 8-bit synthetics cases at 72 ppi and their own resolution, quality 90 and 75 —
 /// `#[ignore]`, release (a CI step, as for [`synthetic_files_all`]).
 #[test]
 #[ignore]
@@ -664,12 +664,12 @@ fn jpeg_files(step: usize) {
         .into_iter()
         .filter(|j| matches!(j.device, Device::Tiffsep))
         .filter(|j| matches!(j.case.expect, Expect::Match))
-        .filter(|j| j.dpi == 72 || j.dpi == *j.case.dpis.first().unwrap())
+        .filter(|j| j.ppi == 72 || j.ppi == *j.case.ppis.first().unwrap())
         .step_by(step)
         .collect();
     let engine = engine();
     let errors = parallel(&jobs, |job| {
-        let label = format!("{} {} dpi", job.case.name, job.dpi);
+        let label = format!("{} {} ppi", job.case.name, job.ppi);
         let doc = common::open(&job.case.pdf);
         let page = doc.page(1).unwrap().unwrap();
         let plates = render(&doc, &page, &options(job)).unwrap().plates;
@@ -688,8 +688,8 @@ fn jpeg_files(step: usize) {
                 let Samples::U8(ink) = &plane.samples else {
                     unreachable!()
                 };
-                let dpi = job.dpi as u16;
-                if *bytes != facade(plates.width, plates.height, ink, dpi, quality) {
+                let ppi = job.ppi as u16;
+                if *bytes != facade(plates.width, plates.height, ink, ppi, quality) {
                     errors.push(format!("{label} q{quality} {file}: not a facade call"));
                 }
                 let header =
@@ -700,7 +700,7 @@ fn jpeg_files(step: usize) {
                 {
                     errors.push(format!("{label} {file}: заголовок {header:?}"));
                 }
-                if jfif_density(bytes) != Some((1, dpi, dpi)) {
+                if jfif_density(bytes) != Some((1, ppi, ppi)) {
                     errors.push(format!("{label} {file}: density {:?}", jfif_density(bytes)));
                 }
                 if ink.iter().all(|&v| v == 0) {
@@ -729,7 +729,7 @@ fn white_jpeg_page_decodes_to_255() {
     let run = run(
         &engine(),
         sep::Options {
-            dpi: 72,
+            ppi: 72,
             format: sep::Format::Jpeg,
             ..Default::default()
         },
@@ -777,7 +777,7 @@ fn not_ready_page_refuses_before_any_raster() {
         run(
             &engine,
             sep::Options {
-                dpi: 300,
+                ppi: 300,
                 ..Default::default()
             },
             &file,
@@ -788,7 +788,7 @@ fn not_ready_page_refuses_before_any_raster() {
         error_text(&refused),
         "page 3: gs draws, we do not: text_type0_cmap_refused"
     );
-    // One A4 plate at 300 dpi is 2,480 × 3,508 bytes; none was allocated.
+    // One A4 plate at 300 ppi is 2,480 × 3,508 bytes; none was allocated.
     let plane = 2480 * 3508;
     assert!(peak < plane / 2, "peak {peak} at plate {plane}");
 
@@ -797,7 +797,7 @@ fn not_ready_page_refuses_before_any_raster() {
     let run2 = run(
         &engine,
         sep::Options {
-            dpi: 72,
+            ppi: 72,
             pages: Some(vec![3, 1]),
             ..Default::default()
         },
@@ -812,7 +812,7 @@ fn not_ready_page_refuses_before_any_raster() {
     let draft = run(
         &engine,
         sep::Options {
-            dpi: 72,
+            ppi: 72,
             draft: true,
             ..Default::default()
         },
@@ -848,7 +848,7 @@ fn not_ready_page_refuses_before_any_raster() {
     let rect_only = run(
         &engine,
         sep::Options {
-            dpi: 72,
+            ppi: 72,
             pages: Some(vec![3]),
             draft: true,
             ..Default::default()
@@ -888,7 +888,7 @@ fn pages_order_prefix_and_sixteen_bits() {
     let r = run(
         &engine,
         sep::Options {
-            dpi: 72,
+            ppi: 72,
             pages: Some(vec![2, 1]),
             prefix: "job-".into(),
             ..Default::default()
@@ -922,7 +922,7 @@ fn pages_order_prefix_and_sixteen_bits() {
     let sixteen = run(
         &engine,
         sep::Options {
-            dpi: 72,
+            ppi: 72,
             bits: sep::Bits::Sixteen,
             format: sep::Format::Png,
             composite: false,
@@ -943,7 +943,7 @@ fn pages_order_prefix_and_sixteen_bits() {
     let no_composite = run(
         &engine,
         sep::Options {
-            dpi: 72,
+            ppi: 72,
             composite: false,
             ..Default::default()
         },
@@ -978,7 +978,7 @@ fn samples_exact_counts_census_spots() {
         run(
             &engine,
             sep::Options {
-                dpi: 72,
+                ppi: 72,
                 ..Default::default()
             },
             &pdf,
@@ -1012,7 +1012,7 @@ fn output_bytes_is_checked_by_fact() {
     let whole = run(
         &engine(),
         sep::Options {
-            dpi: 72,
+            ppi: 72,
             ..Default::default()
         },
         &pdf,
@@ -1027,7 +1027,7 @@ fn output_bytes_is_checked_by_fact() {
             run(
                 &engine,
                 sep::Options {
-                    dpi: 72,
+                    ppi: 72,
                     format: format_of(format),
                     ..Default::default()
                 },
@@ -1037,7 +1037,7 @@ fn output_bytes_is_checked_by_fact() {
         let fits: u64 = run(
             &engine(),
             sep::Options {
-                dpi: 72,
+                ppi: 72,
                 format: format_of(format),
                 ..Default::default()
             },
@@ -1106,7 +1106,7 @@ fn interpreter_work_is_summed_over_the_call() {
         run(
             &engine,
             sep::Options {
-                dpi: 72,
+                ppi: 72,
                 ..Default::default()
             },
             &pdf,
@@ -1196,7 +1196,7 @@ fn interpreter_work_of_render_is_checked_by_fact() {
         run(
             &engine,
             sep::Options {
-                dpi: 72,
+                ppi: 72,
                 ..Default::default()
             },
             &pdf,
@@ -1236,7 +1236,7 @@ fn jpeg_worst_size_is_checked_before_render() {
         run(
             &engine,
             sep::Options {
-                dpi: 72,
+                ppi: 72,
                 format: sep::Format::Jpeg,
                 composite: false,
                 ..Default::default()
@@ -1254,7 +1254,7 @@ fn jpeg_worst_size_is_checked_before_render() {
     );
 }
 
-/// A page 14,400 × 14,400 pt at 300 dpi (60,000² px, a TIFF larger than 2³² − 1 bytes by the worst
+/// A page 14,400 × 14,400 pt at 300 ppi (60,000² px, a TIFF larger than 2³² − 1 bytes by the worst
 /// estimate — BigTIFF, not `separate.size`, brief S1-36, R5; the BigTIFF choice by size —
 /// `ifpdf-plates/tests/rules.rs` `huge_tiff_is_bigtiff_and_cap_stops_it_without_allocation`) at
 /// `memory` 4 GiB is drawn by passes (R3; coordinator's decision 2026-12-02, item 1 — formerly the
@@ -1316,7 +1316,7 @@ fn large_page_work_is_estimated_per_pass() {
             run(
                 &engine,
                 sep::Options {
-                    dpi: 300,
+                    ppi: 300,
                     ..Default::default()
                 },
                 &pdf,
@@ -1356,7 +1356,7 @@ fn tiff_over_four_gib_renders_in_passes() {
     let done = run_with(
         &engine(),
         &sep::Options {
-            dpi: 300,
+            ppi: 300,
             ..Default::default()
         },
         &pdf,
@@ -1395,31 +1395,31 @@ fn passes_write_same_files() {
     let pdf = pdf(&[spec, page("0 0 50 70", "0 0 0 1 k 10 10 30 50 re f")]);
     let tickets = [
         sep::Options {
-            dpi: 72,
+            ppi: 72,
             format: sep::Format::Tiff,
             ..Default::default()
         },
         sep::Options {
-            dpi: 72,
+            ppi: 72,
             format: sep::Format::Tiff,
             bits: sep::Bits::Sixteen,
             composite: false,
             ..Default::default()
         },
         sep::Options {
-            dpi: 72,
+            ppi: 72,
             format: sep::Format::Png,
             bits: sep::Bits::Sixteen,
             composite: false,
             ..Default::default()
         },
         sep::Options {
-            dpi: 72,
+            ppi: 72,
             format: sep::Format::Png,
             ..Default::default()
         },
         sep::Options {
-            dpi: 72,
+            ppi: 72,
             format: sep::Format::Jpeg,
             ..Default::default()
         },
@@ -1539,7 +1539,7 @@ fn streamed_outputs_and_disk_limit() {
     let memory = run(
         &engine,
         sep::Options {
-            dpi: 150,
+            ppi: 150,
             ..Default::default()
         },
         &pdf,
@@ -1557,7 +1557,7 @@ fn streamed_outputs_and_disk_limit() {
             ..ifpdf_host::Resources::default()
         };
         let options = sep::Options {
-            dpi: 150,
+            ppi: 150,
             ..Default::default()
         };
         let run = run_with(&engine, &options, &pdf, &sink, resources);
@@ -1638,7 +1638,7 @@ fn first_partial_pass_is_written_at_once() {
         ..engine()
     };
     let options = sep::Options {
-        dpi: 72,
+        ppi: 72,
         format: sep::Format::Tiff,
         plates: true,
         composite: true,
@@ -1686,7 +1686,7 @@ fn glyph_bitmap_follows_plates() {
     for (plates, want) in [(false, 2), (true, 1)] {
         GLYPH_BITMAP.store(0, Ordering::Relaxed);
         let options = sep::Options {
-            dpi: 72,
+            ppi: 72,
             format: sep::Format::Tiff,
             plates,
             composite: true,
@@ -1717,12 +1717,12 @@ fn glyph_bitmap_follows_plates() {
 /// S1-94, decision 4 (rollbacks R4, R4-check): the page reserve is counted before the render, and
 /// a reserve that reaches `memory` is a `separate.limit` refusal naming it. `tiffsep1` plates hold
 /// one 1-bit plane per plate beside the render, ⌈width / 8⌉ bytes per row: four process plates of a
-/// 1000 × 1000 pt page at 72 dpi against 256 KiB.
+/// 1000 × 1000 pt page at 72 ppi against 256 KiB.
 #[test]
 fn page_reserve_over_memory_is_separate_limit() {
     let pdf = pdf(&[page("0 0 1000 1000", "0 0 0 1 k 0 0 1000 1000 re f")]);
     let options = sep::Options {
-        dpi: 72,
+        ppi: 72,
         format: sep::Format::Tiff,
         compression: sep::Compression::None,
         plates: true,

@@ -153,7 +153,7 @@ pub(crate) fn translate32(m: [f32; 6], dx: f64, dy: f64) -> [f32; 6] {
 /// The scale of a gs chain by (sx, sy): xx, xy by sx, yx, yy by sy, the products in `f64` with
 /// `sx`, `sy` in `f64`, written to `f32`; the shift does not change. `research/21` and
 /// `research/29` have no rule (a line for the describer); the S1-21 measurement (`z2_scale.py`, 600
-/// dpi): so, 5 cases of 5, by the `cm` rule (`f32(sx)` first), 0.
+/// ppi): so, 5 cases of 5, by the `cm` rule (`f32(sx)` first), 0.
 pub(crate) fn scale32(m: [f32; 6], sx: f64, sy: f64) -> [f32; 6] {
     let [xx, xy, yx, yy, tx, ty] = m;
     let scale = |value: f32, k: f64| (f64::from(value) * k) as f32;
@@ -266,8 +266,8 @@ mod tests {
         top: 80.0,
     };
 
-    /// Media 100 × 200 pt at 144 dpi, D_m [2 0 0 −2 0 400]; D_u [0 2 2 0 0 0] is `/Rotate 90` of
-    /// MediaBox [0 0 200 100]. At 144 dpi D_u is not its own inverse, so a chain × D_u instead of
+    /// Media 100 × 200 pt at 144 ppi, D_m [2 0 0 −2 0 400]; D_u [0 2 2 0 0 0] is `/Rotate 90` of
+    /// MediaBox [0 0 200 100]. At 144 ppi D_u is not its own inverse, so a chain × D_u instead of
     /// × D_u⁻¹ fails row 1 (S1-172 P2 diff review, 1).
     fn place(matrix: [f64; 6]) -> Option<Matrix> {
         let print = FixedPrint {

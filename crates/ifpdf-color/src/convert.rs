@@ -5115,12 +5115,13 @@ impl<'d> Converter<'d> {
             })));
         }
         // An RGB or grey device (brief S1-71, R3; ISO 32000-2 §8.6.6.5): DeviceN goes through the
-        // alternate; an NChannel with a CMYK `/Process` goes by components (mixed into the CMYK
-        // leaf, then the leaf to the device) if every non-process ink has a `/Colorants` entry
-        // (S1-43, R9), else through the alternate too. A CMYK `/Process` is the one check of
-        // parsing ([`ColorSpace::cmyk_process`], S1-50 C5b, A7).
+        // alternate; an NChannel with a CMYK `/Process`, or of spot colourants only without
+        // `/Process` (brief S1-200, D3), goes by components (mixed into the CMYK leaf, then the
+        // leaf to the device) if every non-process ink has a `/Colorants` entry (S1-43, R9), else
+        // through the alternate too. A CMYK `/Process` is the one check of parsing
+        // ([`ColorSpace::cmyk_process`], S1-50 C5b, A7).
         let additive = self.device_additive();
-        if additive && !space.cmyk_process() {
+        if additive && !space.cmyk_process() && !self.spots_only(space, names.len(), attributes)? {
             return Ok(Prepared::Alternate(Box::new(Alternate {
                 first: Vec::new(),
                 function,
@@ -5157,7 +5158,7 @@ impl<'d> Converter<'d> {
                 Dest::Dropped
             } else if nchannel
                 && (additive || self.planes.unavailable(name))
-                && let Some(function) = self.colorant_cmyk(attributes, name)?
+                && let Some(function) = self.colorant_cmyk(space, attributes, name)?
             {
                 mixed.push((component, function));
                 Dest::Nowhere
@@ -5197,11 +5198,40 @@ impl<'d> Converter<'d> {
         })))
     }
 
+    /// An NChannel of spot colourants only, its `count` names without a process plane
+    /// ([`ColorSpace::process_plane`]), whose attributes have no `/Process` key (brief S1-200,
+    /// D3; ISO 32000-2 §8.6.6.5): on an RGB or grey device each component is a spot that is not on
+    /// the device, evaluated individually. The key is read as [`Self::process_link`] reads it,
+    /// whatever its value: a `/Process` naming no components is broken input (Table 71), not an
+    /// absent one, and so is a name Cyan…Black without `/Process` (Table 70); both keep the
+    /// alternate.
+    fn spots_only(
+        &mut self,
+        space: &ColorSpace,
+        count: usize,
+        attributes: Option<&Src>,
+    ) -> Result<bool, Error> {
+        if !space.nchannel() || (0..count).any(|index| space.process_plane(index).is_some()) {
+            return Ok(false);
+        }
+        let process = match attributes {
+            Some(attributes) => match self.resolve(node_of(attributes))? {
+                Some(node) => self.key_of(&node, b"Process")?,
+                None => None,
+            },
+            None => None,
+        };
+        Ok(process.is_none())
+    }
+
     /// The function of the `/Colorants` entry of the colourant `name` (brief S1-43, R9, R10):
     /// Separation with an alternate DeviceCMYK and a 1 → 4 function; otherwise `None`: the whole
-    /// space goes through the alternate (re-review M8).
+    /// space goes through the alternate (re-review M8). An entry that is a name reads as the value
+    /// the parse of `space` looked up for it ([`ColorSpace::held_colorant`]; brief S1-200, D2),
+    /// one level: no held value, or one that fails the same checks, gives `None`.
     fn colorant_cmyk(
         &mut self,
+        space: &ColorSpace,
         attributes: Option<&Src>,
         name: &Name,
     ) -> Result<Option<Arc<Function>>, Error> {
@@ -5225,6 +5255,14 @@ impl<'d> Converter<'d> {
         };
         let Some(entry) = self.key_of(&colorants, key.as_bytes())? else {
             return Ok(None);
+        };
+        // S1-200 D2: a name entry held under the gs reading (S1-198 D1) reads as its value.
+        let entry = match node_object(&entry).and_then(Object::as_name) {
+            Some(_) => match space.held_colorant(&key) {
+                Some(held) => Node::Value(held.clone()),
+                None => return Ok(None),
+            },
+            None => entry,
         };
         if array_len(&entry) != Some(4) {
             return Ok(None);

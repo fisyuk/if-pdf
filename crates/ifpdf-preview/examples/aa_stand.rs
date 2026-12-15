@@ -6,10 +6,10 @@
 //! (or `PDFE_GSREF_CACHE`).
 //!
 //! Per page:
-//! 1. our own preview with antialiasing (k = 4) and our own plates at k × dpi;
-//! 2. the class of our plates at k × dpi against `tiffsep` at k × dpi (`gsref::compare`);
+//! 1. our own preview with antialiasing (k = 4) and our own plates at k × ppi;
+//! 2. the class of our plates at k × ppi against `tiffsep` at k × ppi (`gsref::compare`);
 //! 3. the exact check R6 item 1: our composite against the same path from the `tiffsep` plates at k
-//!    × dpi (averaging, the composite by `%%SeparationColor`) — by composite classes; the class is
+//!    × ppi (averaging, the composite by `%%SeparationColor`) — by composite classes; the class is
 //!    not worse than the class of plates;
 //! 4. the class 'antialiasing edge' against `tiffsep` and `png16m -dOverprint=/simulate` with
 //!    `-dGraphicsAlphaBits=4 -dTextAlphaBits=4`; a real pixel of ours in `png16m` is accepted if in
@@ -37,8 +37,8 @@ const FULL: u16 = 32760;
 /// The reference recipe of the preview: the set's profiles and the engine's map of non-embedded
 /// fonts for all devices — `png16m` has none by default (Hayro base, S1-13), and the preview draws
 /// non-embedded fonts by it (`crates/ifpdf-content/data/fontmap.txt`).
-fn recipe(device: gsref::Device, dpi: u32) -> gsref::Recipe {
-    let mut r = gsref::Recipe::new(device, dpi);
+fn recipe(device: gsref::Device, ppi: u32) -> gsref::Recipe {
+    let mut r = gsref::Recipe::new(device, ppi);
     r.profiles = Some(Set::Gsref.recipe());
     r.fonts = true;
     r
@@ -51,7 +51,7 @@ fn u8_ink(plane: &gsref::Plane) -> Option<&[u8]> {
     }
 }
 
-/// The same path from the `tiffsep` plates at k × dpi: averaging and the composite.
+/// The same path from the `tiffsep` plates at k × ppi: averaging and the composite.
 fn from_plates(k_raster: &gsref::Rendered, k: u8, w: u32, h: u32) -> Option<Vec<u8>> {
     let colors = &k_raster.composite.as_ref()?.colors;
     let process = [b"Cyan".as_slice(), b"Magenta", b"Yellow", b"Black"];
@@ -155,7 +155,7 @@ fn aa_cell(r: &gsref::AaResult) -> String {
     )
 }
 
-fn page_row(path: &str, number: usize, dpi: u32) -> Result<String, String> {
+fn page_row(path: &str, number: usize, ppi: u32) -> Result<String, String> {
     let data = std::fs::read(path).map_err(|e| format!("io: {e}"))?;
     let doc = Document::open(Bytes::from(data.clone()), &Limits::default())
         .map_err(|e| format!("open: {}", e.code()))?;
@@ -163,7 +163,7 @@ fn page_row(path: &str, number: usize, dpi: u32) -> Result<String, String> {
         .page(number)
         .ok_or("страницы нет")?
         .map_err(|e| format!("page: {}", e.code()))?;
-    let mut options = common::gs_options(dpi);
+    let mut options = common::gs_options(ppi);
     options.profiles = Set::Gsref.render();
     let o = PreviewOptions {
         render: options.clone(),
@@ -175,7 +175,7 @@ fn page_row(path: &str, number: usize, dpi: u32) -> Result<String, String> {
     let preview_ms = started.elapsed().as_millis();
     let (w, h, k) = (p.width, p.height, p.k);
     let mut kopt = options.clone();
-    kopt.dpi = dpi * u32::from(k);
+    kopt.ppi = ppi * u32::from(k);
     kopt.bits = Bits::Eight;
     let own_k = render(&doc, &page, &kopt).map_err(|e| format!("render k: {}", e.code()))?;
     let own_k = to_gsref(&own_k.plates);
@@ -194,7 +194,7 @@ fn page_row(path: &str, number: usize, dpi: u32) -> Result<String, String> {
             .map_err(|e| format!("gs: {e:?}"))
     };
     let t = gsref::Thresholds::default();
-    let k_raster = reference(&recipe(gsref::Device::Tiffsep, kopt.dpi))?;
+    let k_raster = reference(&recipe(gsref::Device::Tiffsep, kopt.ppi))?;
     let plates = gsref::compare(&own_k, &k_raster, &t).verdict();
     let path_cmyk = from_plates(&k_raster, k, w, h).ok_or("the path from the tiffsep plates")?;
     let composite = gsref::compare(
@@ -203,7 +203,7 @@ fn page_row(path: &str, number: usize, dpi: u32) -> Result<String, String> {
         &t,
     )
     .verdict();
-    let mut aa = recipe(gsref::Device::Tiffsep, dpi);
+    let mut aa = recipe(gsref::Device::Tiffsep, ppi);
     aa.aa = 4;
     let tiffsep_aa = reference(&aa)?;
     let theirs = tiffsep_aa
@@ -217,7 +217,7 @@ fn page_row(path: &str, number: usize, dpi: u32) -> Result<String, String> {
         4,
         &thresholds,
     );
-    let mut sim = recipe(gsref::Device::Png16m, dpi);
+    let mut sim = recipe(gsref::Device::Png16m, ppi);
     sim.aa = 4;
     sim.simulate = true;
     let png = reference(&sim)?;
@@ -290,7 +290,7 @@ fn main() -> ExitCode {
         eprintln!("--list and --out are required");
         return ExitCode::from(2);
     };
-    let dpi: u32 = value("--dpi").and_then(|d| d.parse().ok()).unwrap_or(72);
+    let ppi: u32 = value("--dpi").and_then(|d| d.parse().ok()).unwrap_or(72);
     let text = match std::fs::read_to_string(&list) {
         Ok(text) => text,
         Err(e) => {
@@ -299,7 +299,7 @@ fn main() -> ExitCode {
         }
     };
     let mut report = String::from(
-        "# путь\tстраница\tk\tразмер\tпревью, мс\tпластины k×dpi\tкомпозит против пути\t\
+        "# путь\tстраница\tk\tразмер\tпревью, мс\tпластины k×ppi\tкомпозит против пути\t\
          не хуже\tAA tiffsep: итог\tотличий\tкрай\tвнутри\tнастоящих\tнаибольшая\tпервые\t\
          принято\tзнак\tAA png16m: итог\tотличий\tкрай\tвнутри\tнастоящих\tнаибольшая\t\
          первые\tпринято (gs против себя)\tзнак\t\
@@ -319,7 +319,7 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         };
         let tags = cols.get(3).copied().unwrap_or_default();
-        let row = match page_row(path, number, dpi) {
+        let row = match page_row(path, number, ppi) {
             Ok(row) => format!("{row}\t{tags}"),
             Err(e) => format!("{path}\t{number}\tошибка\t{e}\t{tags}"),
         };

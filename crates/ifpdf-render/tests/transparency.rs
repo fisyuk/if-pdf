@@ -4,14 +4,14 @@
 //! `transparency.tsv` and the gs reference (`tiffsep`, the `gsref` recipe with the S1-15 profiles).
 //! The file is recomputed with `PDFE_RENDER_REGEN=1`, only from gs references.
 //!
-//! 16 bits (brief S1-30, step 6, A5): the same cases on `psdcmyk16` at 72 dpi (the coverage does not
+//! 16 bits (brief S1-30, step 6, A5): the same cases on `psdcmyk16` at 72 ppi (the coverage does not
 //! depend on the bit depth, §19.15) with an expectation per device ([`Case::on_psd`]) and the new
 //! cases of step 0 (`sixteen`).
 //!
 //! The seeds and the number of cases of the families are fixed here by a commit before the first
 //! comparison with gs.
 //!
-//! Catches: a blend, group or soft-mask raster of the own render ≠ gs; axes: 72 and 300 dpi for
+//! Catches: a blend, group or soft-mask raster of the own render ≠ gs; axes: 72 and 300 ppi for
 //! every case; 150/300/600 for families Sh, ShM, Iz and the `TIFFSEP_WITHIN`/`KIND_ROWS` rows —
 //! mask scale and image interpolation; `psdcmyk16` — 16-bit samples (S1-81-P6).
 
@@ -89,7 +89,7 @@ struct Case {
     /// Without `tiffsep` rows (brief S1-30, step 6: RGB, CMYK and DeviceN images of 16 bits in a
     /// mask differ from gs at 8 bits, a gap of the 8-bit engine, a queue line).
     sixteen_only: bool,
-    /// Only 72 dpi (brief S1-40, A1: the rows of the step 0 synthetics are `tiffsep` and
+    /// Only 72 ppi (brief S1-40, A1: the rows of the step 0 synthetics are `tiffsep` and
     /// `psdcmyk16` at 72).
     only72: bool,
     /// [`Expect::StandardAs`] on `psdcmyk16`: the largest sample difference from the gs twin and
@@ -183,8 +183,8 @@ impl Case {
     }
 }
 
-/// The reference device (brief S1-30, step 6): `tiffsep` is 8 bits at all [`DPIS`]; `psdcmyk16` is
-/// 16 bits only at 72 dpi (decision 17, §19.15).
+/// The reference device (brief S1-30, step 6): `tiffsep` is 8 bits at all [`PPIS`]; `psdcmyk16` is
+/// 16 bits only at 72 ppi (decision 17, §19.15).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Device {
     Tiffsep,
@@ -214,22 +214,22 @@ impl Device {
     }
 }
 
-/// Resolutions: 72 dpi for all; 10 × 20 pt pages also 150, 300, 600 (A3).
-const DPIS: [u32; 4] = [72, 150, 300, 600];
+/// Resolutions: 72 ppi for all; 10 × 20 pt pages also 150, 300, 600 (A3).
+const PPIS: [u32; 4] = [72, 150, 300, 600];
 
 struct Job<'a> {
     case: &'a Case,
-    dpi: u32,
+    ppi: u32,
     device: Device,
 }
 
 impl Job<'_> {
     fn key(&self) -> String {
-        format!("{}\t{}\t{}", self.case.name, self.device.name(), self.dpi)
+        format!("{}\t{}\t{}", self.case.name, self.device.name(), self.ppi)
     }
 
     fn options(&self) -> Options {
-        let mut o = common::gs_options(self.dpi);
+        let mut o = common::gs_options(self.ppi);
         o.bits = self.device.bits();
         o.annotations = self.case.annotations;
         o.draft = self.case.draft;
@@ -253,7 +253,7 @@ impl Job<'_> {
         if self.device == Device::Tiffsep
             && let Some((.., most, why)) = TIFFSEP_WITHIN
                 .iter()
-                .find(|(name, dpi, ..)| self.case.name == *name && self.dpi == *dpi)
+                .find(|(name, ppi, ..)| self.case.name == *name && self.ppi == *ppi)
         {
             return Expect::Within(*most, why);
         }
@@ -272,7 +272,7 @@ impl Job<'_> {
     }
 
     fn recipe(&self) -> gsref::Recipe {
-        let mut r = gsref::Recipe::new(self.device.gsref(), self.dpi);
+        let mut r = gsref::Recipe::new(self.device.gsref(), self.ppi);
         r.profiles = Some(Set::Gsref.recipe());
         if !self.case.annotations {
             r.annots = gsref::Annots::None;
@@ -281,17 +281,17 @@ impl Job<'_> {
     }
 }
 
-/// Families at every resolution of [`DPIS`] (S1-81-P6, audit A): shadings in masks (Sh, ShM) and
+/// Families at every resolution of [`PPIS`] (S1-81-P6, audit A): shadings in masks (Sh, ShM) and
 /// images (Iz, interpolation and resampling read the scale).
-const ALL_DPIS: [&str; 3] = ["Ш", "ШМ", "Из"];
+const ALL_PPIS: [&str; 3] = ["Ш", "ШМ", "Из"];
 
-/// Whether a case runs at every resolution of [`DPIS`] (S1-81-P6, audit A; a job's cost is mostly
-/// fixed, so the cut drops whole jobs): the families of [`ALL_DPIS`] and the cases of
+/// Whether a case runs at every resolution of [`PPIS`] (S1-81-P6, audit A; a job's cost is mostly
+/// fixed, so the cut drops whole jobs): the families of [`ALL_PPIS`] and the cases of
 /// [`TIFFSEP_WITHIN`] and [`KIND_ROWS`], and the cases of [`pattern_b_parts`] (prefix `B-uzor-`:
-/// `pattern_b_rollback` reads their file rows at every dpi); the others at 72 and 300 dpi — their
+/// `pattern_b_rollback` reads their file rows at every ppi); the others at 72 and 300 ppi — their
 /// compositing reads no scale beyond the matrix.
-fn all_dpis(case: &Case) -> bool {
-    ALL_DPIS.contains(&case.name.split('-').next().unwrap_or(""))
+fn all_ppis(case: &Case) -> bool {
+    ALL_PPIS.contains(&case.name.split('-').next().unwrap_or(""))
         || case.name.starts_with("Б-узор-")
         || TIFFSEP_WITHIN.iter().any(|(name, ..)| *name == case.name)
         || KIND_ROWS.iter().any(|row| row.case == case.name)
@@ -300,20 +300,20 @@ fn all_dpis(case: &Case) -> bool {
 fn jobs(cases: &[Case]) -> Vec<Job<'_>> {
     let mut jobs = Vec::new();
     for case in cases {
-        let all = all_dpis(case);
-        for dpi in DPIS.iter().copied().filter(|&dpi| {
-            !case.sixteen_only && (!case.only72 || dpi == 72) && (all || dpi == 72 || dpi == 300)
+        let all = all_ppis(case);
+        for ppi in PPIS.iter().copied().filter(|&ppi| {
+            !case.sixteen_only && (!case.only72 || ppi == 72) && (all || ppi == 72 || ppi == 300)
         }) {
             jobs.push(Job {
                 case,
-                dpi,
+                ppi,
                 device: Device::Tiffsep,
             });
         }
         if !case.eight_only {
             jobs.push(Job {
                 case,
-                dpi: 72,
+                ppi: 72,
                 device: Device::Psd16,
             });
         }
@@ -415,7 +415,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "ОП-calrgb-плашка",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Cal,
         also: &[],
         why: CAL_WHY,
@@ -423,7 +423,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "ОП-calrgb-плашка",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Cal,
         also: &[],
         why: CAL_WHY,
@@ -431,7 +431,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "С1-spaces-nomask-CR-op",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Cal,
         also: &[],
         why: CAL_WHY,
@@ -439,7 +439,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "С1-spaces-nomask-CR-op",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Cal,
         also: &[],
         why: CAL_WHY,
@@ -447,7 +447,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "С1-spaces-own-CR-op",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Cal,
         also: &[],
         why: CAL_WHY,
@@ -455,7 +455,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "С1-spaces-own-CR-op",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Cal,
         also: &[],
         why: CAL_WHY,
@@ -463,7 +463,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "16-М1-gray",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -471,7 +471,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "16-О1г-Darken-0.25",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -479,7 +479,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "16-О1г-Darken-0.25",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY8,
@@ -487,7 +487,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "16-О1г-Darken-0.7",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -495,7 +495,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "16-О1г-Darken-0.7",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY8,
@@ -503,7 +503,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "16-О1г-Multiply-0.2",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -511,7 +511,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "16-О1г-Multiply-0.2",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY8,
@@ -519,7 +519,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "16-О1г-Multiply-0.5",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -527,7 +527,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "16-О1г-Multiply-0.5",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY8,
@@ -535,7 +535,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "16-О1г-Screen-0.3",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -543,7 +543,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "16-О1г-Screen-0.3",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY8,
@@ -551,7 +551,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "G3",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY_GROUP,
@@ -559,7 +559,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "G3",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY_GROUP,
@@ -567,7 +567,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "P-gray-C",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY_GROUP,
@@ -575,7 +575,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "P-gray-C",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY_GROUP,
@@ -583,7 +583,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "P-gray-K",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY_GROUP,
@@ -591,7 +591,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "P-gray-K",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY_GROUP,
@@ -599,7 +599,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "P-gray-K50",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY_GROUP,
@@ -607,7 +607,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "P-gray-K50",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY_GROUP,
@@ -615,7 +615,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "P-gray-X",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY_GROUP,
@@ -623,7 +623,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "P-gray-X",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY_GROUP,
@@ -631,7 +631,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "ВК-page-gray-knockout",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY_GROUP,
@@ -639,7 +639,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "ВК-page-gray-knockout",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY_GROUP,
@@ -647,7 +647,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Гр-cs-1-0",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY_GROUP,
@@ -655,7 +655,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Гр-cs-1-0",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY_GROUP,
@@ -663,7 +663,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Гр-cs-1-1",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY_GROUP,
@@ -671,7 +671,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Гр-cs-1-1",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY_GROUP,
@@ -679,7 +679,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Гр-cs-1-2",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY_GROUP,
@@ -687,7 +687,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Гр-cs-1-2",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY_GROUP,
@@ -695,7 +695,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Гр-р-cs-1-0",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY_GROUP,
@@ -703,7 +703,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Гр-р-cs-1-0",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY_GROUP,
@@ -711,7 +711,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Гр-р-cs-1-1",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY_GROUP,
@@ -719,7 +719,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Гр-р-cs-1-1",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY_GROUP,
@@ -727,7 +727,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Гр-р-cs-1-2",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY_GROUP,
@@ -735,7 +735,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Гр-р-cs-1-2",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY_GROUP,
@@ -743,7 +743,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Из-isolated",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -751,7 +751,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Из-mask-ключ",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -759,7 +759,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Из-matte-gray",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -767,7 +767,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Из-matte-gray",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY8,
@@ -775,7 +775,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Из-multiply",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -783,7 +783,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Из-op-multiply",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -791,7 +791,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Из-smask-decode",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -799,7 +799,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Из-smask-тонкая",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -807,7 +807,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Из-интерполяция",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -815,7 +815,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Из-интерполяция",
         device: "tiffsep",
-        dpi: 300,
+        ppi: 300,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY8,
@@ -823,7 +823,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Из-интерполяция",
         device: "tiffsep",
-        dpi: 600,
+        ppi: 600,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY8,
@@ -831,7 +831,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Из-маска-состояния-ca",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -839,7 +839,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Из-р-19",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -847,7 +847,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Из-р-29",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -855,7 +855,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "ОП-03",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -863,7 +863,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "ОП-07",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -871,7 +871,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "ОП-11",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -879,7 +879,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "ОП-27",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -887,7 +887,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "С1-spaces-nomask-IG-op",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY_ICC,
@@ -895,7 +895,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "С1-spaces-nomask-IG-op",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY_ICC,
@@ -903,7 +903,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "С1-spaces-own-IG-noop-mul",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY_ICC,
@@ -911,7 +911,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "С1-spaces-own-IG-noop-mul",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY_ICC,
@@ -919,7 +919,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "С1-spaces-own-IG-op",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY_ICC,
@@ -927,7 +927,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "С1-spaces-own-IG-op",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY_ICC,
@@ -935,7 +935,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "С1-spaces-own-IG-op-mul",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY_ICC,
@@ -943,7 +943,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "С1-spaces-own-IG-op-mul",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY_ICC,
@@ -951,7 +951,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "С1-spaces-own-XIG-noop",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY_ICC,
@@ -959,7 +959,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "С1-spaces-own-XIG-noop",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY_ICC,
@@ -967,7 +967,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "С1-spaces-own-XIG-op",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY_ICC,
@@ -975,7 +975,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "С1-spaces-own-XIG-op",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY_ICC,
@@ -983,7 +983,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Т-изобр-в-глифе",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -991,7 +991,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Т-изобр-в-глифе-tk-false",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -999,7 +999,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Ш-CMYK-в-группе-Gray",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY_GROUP,
@@ -1007,7 +1007,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Ш-CMYK-в-группе-Gray",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY_GROUP,
@@ -1015,7 +1015,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Ш-Gray-в-группе-Gray",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY_GROUP,
@@ -1023,7 +1023,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Ш-Gray-в-группе-Gray",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY_GROUP,
@@ -1031,7 +1031,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Ш-RGB-в-группе-Gray",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY_GROUP,
@@ -1039,7 +1039,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Ш-RGB-в-группе-Gray",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY_GROUP,
@@ -1047,7 +1047,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Ш-sRGB-в-группе-Gray",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY_GROUP,
@@ -1055,7 +1055,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Ш-sRGB-в-группе-Gray",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY_GROUP,
@@ -1076,7 +1076,7 @@ const WHY_ICC: &str = "ICCBased with the bytes of the gray profile of the set: b
 
 /// S1-50 C8b: rows that leave "match" by kind `luminosity` (C8 §3, step 4.3 (i) of the part
 /// brief): the non-separable modes by ISO 32000-2 §11.3.5.3 in real numbers; gs takes the
-/// integer rule of `research/27` §5.3 and §16.4. Every resolution of the set (`dpi` 0).
+/// integer rule of `research/27` §5.3 and §16.4. Every resolution of the set (`ppi` 0).
 const C8_ROWS: &[KindRow] = &[
     c8("§15-S112", "psdcmyk16"),
     c8("§15-S114", "psdcmyk16"),
@@ -1164,7 +1164,7 @@ const fn c8(case: &'static str, device: &'static str) -> KindRow {
     KindRow {
         case,
         device,
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Luminosity,
         also: &[],
         why: "non-separable modes by ISO 32000-2 §11.3.5.3 (Table 135) in real numbers, rounded \
@@ -1175,8 +1175,8 @@ const fn c8(case: &'static str, device: &'static str) -> KindRow {
 
 /// The work row in [`KIND_ROWS`] or [`C8_ROWS`].
 fn kind_of(job: &Job<'_>) -> Option<&'static KindRow> {
-    kind_row(KIND_ROWS, &job.case.name, job.device.name(), job.dpi)
-        .or_else(|| kind_row(C8_ROWS, &job.case.name, job.device.name(), job.dpi))
+    kind_row(KIND_ROWS, &job.case.name, job.device.name(), job.ppi)
+        .or_else(|| kind_row(C8_ROWS, &job.case.name, job.device.name(), job.ppi))
         .or_else(|| C9_CASES.contains(&&*job.case.name).then_some(&C9_ROW))
 }
 
@@ -1206,7 +1206,7 @@ const C9_CASES: &[&str] = &[
 const C9_ROW: KindRow = KindRow {
     case: "C9_CASES",
     device: "any",
-    dpi: 0,
+    ppi: 0,
     kind: ColorKind::PageCs,
     also: &[],
     why: "page group colour space without transparency in the resources: by the standard \
@@ -1221,28 +1221,28 @@ const GRAY_SAME: &[SameRow] = &[
     SameRow {
         case: "Из-интерполяция",
         device: "tiffsep",
-        dpi: 72,
+        ppi: 72,
         why: "изображение DeviceGray 8 бит с /Interpolate: событие Ц1 — по значениям, которые \
-              переводит рендер (отсчёты и промежуточные значения интерполяции); на 72 dpi \
+              переводит рендер (отсчёты и промежуточные значения интерполяции); на 72 ppi \
               расходящиеся значения в видимые пиксели 8 бит не попали",
     },
     SameRow {
         case: "Из-р-20",
         device: "psdcmyk16",
-        dpi: 72,
+        ppi: 72,
         why: "DeviceGray image at 8 bits: the count Ts1 is by the table of 2^bpc tones (brief S1-50, 'Count Ts1'), and the 16 visible samples are equal by the gs curve and by K = 1 − g",
     },
     SameRow {
         case: "ОП-15",
         device: "psdcmyk16",
-        dpi: 72,
+        ppi: 72,
         why: "fill `0.956863 g` with op under its own ExtGState: K by the gs curve and by 1 − g differs at 16 bits (the light edge), but after composition with the background the pixels are equal",
     },
 ];
 
 /// A job row in [`GRAY_SAME`].
 fn same_of(job: &Job<'_>) -> Option<&'static SameRow> {
-    same_row(GRAY_SAME, &job.case.name, job.device.name(), job.dpi)
+    same_row(GRAY_SAME, &job.case.name, job.device.name(), job.ppi)
 }
 
 /// A render with the row's kind in the set: the hash.
@@ -1312,43 +1312,43 @@ const C8_SAME: &[SameRow] = &[
     SameRow {
         case: "§15-S72",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         why: C8_SAME_WHY,
     },
     SameRow {
         case: "Гр-р-14",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         why: C8_SAME_WHY,
     },
     SameRow {
         case: "Гр-р-29",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         why: C8_SAME_WHY,
     },
     SameRow {
         case: "ВГ-05",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         why: C8_SAME_WHY,
     },
     SameRow {
         case: "ВГ-15",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         why: C8_SAME_WHY,
     },
     SameRow {
         case: "Из-оп-режим-изобр-icc-Luminosity",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         why: C8_SAME_WHY,
     },
     SameRow {
         case: "Из-оп-режим-изобр-rgb-Luminosity",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         why: C8_SAME_WHY,
     },
 ];
@@ -1358,7 +1358,7 @@ const C8_SAME_WHY: &str = "the blend results differ by the rounding of one rule 
 
 /// The work row in [`C8_SAME`].
 fn c8_same_of(job: &Job<'_>) -> Option<&'static SameRow> {
-    same_row(C8_SAME, &job.case.name, job.device.name(), job.dpi)
+    same_row(C8_SAME, &job.case.name, job.device.name(), job.ppi)
 }
 
 /// A [`C8_SAME`] row: C8 count > 0 with its record, no other S1-50 count; the hash goes
@@ -1538,7 +1538,7 @@ const BY_STANDARD_SAME: &[(&str, &str)] = &[
     (
         "Ш-узор-B-ca",
         "S1-85 R2: the shading fill part of the implicit group keeps the record of its single \
-         pattern object (SHADING_PATTERN_GROUP: at 150 dpi and above the shading paints outside \
+         pattern object (SHADING_PATTERN_GROUP: at 150 ppi and above the shading paints outside \
          the gs §18.5 frame); on this input those pixels leave the plates equal to gs",
     ),
 ];
@@ -1584,11 +1584,11 @@ fn read_file() -> BTreeMap<String, (String, String, String)> {
         .filter(|l| !l.starts_with('#') && !l.is_empty())
     {
         let cols: Vec<&str> = line.split('\t').collect();
-        let [name, device, dpi, sha, size, value] = cols[..] else {
+        let [name, device, ppi, sha, size, value] = cols[..] else {
             panic!("row of transparency.tsv: {line}")
         };
         rows.insert(
-            format!("{name}\t{device}\t{dpi}"),
+            format!("{name}\t{device}\t{ppi}"),
             (sha.to_string(), size.to_string(), value.to_string()),
         );
     }
@@ -1935,7 +1935,7 @@ fn with_gs() {
     });
     if regen {
         let mut text = String::from(
-            "# Синтетика прозрачности S1-20 (бриф A3): имя\tустройство\tdpi\tsha256 входа\t\
+            "# Синтетика прозрачности S1-20 (бриф A3): имя\tустройство\tppi\tsha256 входа\t\
              размер\tхеш пластин или ожидание. Пересчёт — только из эталонов gs.\n",
         );
         for (line, _) in &results {
@@ -1961,7 +1961,7 @@ fn with_gs() {
     eprintln!("transparency synthetics with gs: {total} of {total}");
 }
 
-/// Scenes of §15 at 72 dpi without gs: a sample pixel of the render equals the gs value from the
+/// Scenes of §15 at 72 ppi without gs: a sample pixel of the render equals the gs value from the
 /// measurement of step 0 (`scenes.tsv`, column 4: gs 10.08.0, the `gsref` recipe `tiffsep`). The
 /// scene PDF is built by this test, not by `scene.py`; it is equivalent in content (the colourant
 /// bytes are b/255, as in `scene.py`).
@@ -2252,7 +2252,7 @@ fn family_softlight() -> Vec<Case> {
     cases
 }
 
-/// C (a 16-bit colourant) in the middle of strip k of the page [`softlight_pairs_pdf`] at 72 dpi.
+/// C (a 16-bit colourant) in the middle of strip k of the page [`softlight_pairs_pdf`] at 72 ppi.
 fn c_in_strip(r: &gsref::Rendered, k: usize) -> i64 {
     let (x, y) = (10 * k + 5, 5);
     match &r.plates[0].ink {
@@ -2455,7 +2455,7 @@ fn section21() -> Vec<Case> {
     // On `tiffsep`: `Twin` is by the standard with a twin at both bit depths; `Match`: on this
     // input the standard and gs branches matched at 8 bits; `By`: the twin does not fit at 8 bits
     // (measurement S1-30: an explicit knockout group with `op` over a background with alpha < 1
-    // itself differs from gs within the tolerance: Cyan, 48 points at 72 dpi, real 0; a queue
+    // itself differs from gs within the tolerance: Cyan, 48 points at 72 ppi, real 0; a queue
     // line), by the standard without a twin (R11).
     #[derive(Clone, Copy, PartialEq)]
     enum Eight {
@@ -2733,8 +2733,8 @@ const PSD_WITHIN: &[(&str, u32, &str)] = &[
 /// (`docs/tasks/S1-70/measurements.md`).
 const MASK_CMYK: &str = "S1-70: the Δ of the mask are removed: Y of the node of the mask CMYK profile by the PostScript formula without corrections (brief R8); the tolerance is a measurement, `docs/tasks/S1-70/measurements.md`";
 
-/// `tiffsep` cases with a tolerance at one resolution ([`Expect::Within`]): name, dpi, the largest
-/// sample difference, reason. At the other dpi, the expectation of the case.
+/// `tiffsep` cases with a tolerance at one resolution ([`Expect::Within`]): name, ppi, the largest
+/// sample difference, reason. At the other ppi, the expectation of the case.
 const TIFFSEP_WITHIN: &[(&str, u32, u32, &str)] = &[
     ("Ш-в-маске-ca", 300, 1, MASK_CMYK),
     ("Ш-в-маске-ca", 600, 1, MASK_CMYK),
@@ -4231,7 +4231,7 @@ fn sixteen() -> Vec<Case> {
 /// overprint: the same plates as without it (a compositor in colourant = the direct path).
 #[test]
 fn unused_alpha_is_invisible() {
-    for dpi in [72, 300] {
+    for ppi in [72, 300] {
         let items = || vec![fill(C), fill(X), fill(K50)];
         let with = Scene {
             items: items(),
@@ -4243,13 +4243,13 @@ fn unused_alpha_is_invisible() {
             enabler: false,
             ..Scene::default()
         };
-        let a = ours(&scene::pdf(&with), &common::gs_options(dpi))
+        let a = ours(&scene::pdf(&with), &common::gs_options(ppi))
             .unwrap()
             .0;
-        let b = ours(&scene::pdf(&without), &common::gs_options(dpi))
+        let b = ours(&scene::pdf(&without), &common::gs_options(ppi))
             .unwrap()
             .0;
-        assert_eq!(plates_hash(&a), plates_hash(&b), "{dpi} dpi");
+        assert_eq!(plates_hash(&a), plates_hash(&b), "{ppi} ppi");
     }
 }
 
@@ -4330,7 +4330,7 @@ fn plates_are_eight_bit() {
 /// A rollback: a rule, a flag, a case.
 type Row = (&'static str, fn(&mut ifpdf_render::Rollback), &'static str);
 
-/// Render rollbacks (brief A3): with the rule switched off the case hash at 72 dpi is not equal to
+/// Render rollbacks (brief A3): with the rule switched off the case hash at 72 ppi is not equal to
 /// the file hash (the gs reference or the own by the standard), without gs.
 #[test]
 fn rollbacks() {
@@ -4464,10 +4464,10 @@ fn gs_mode_gate_kinds() {
             .pdf
             .clone()
     };
-    let gate = |pdf: &[u8], dpi: u32| {
+    let gate = |pdf: &[u8], ppi: u32| {
         let doc = open(pdf);
         let page = doc.page(1).expect("page 1").expect("page");
-        let r = render(&doc, &page, &common::gs_options(dpi)).expect("render");
+        let r = render(&doc, &page, &common::gs_options(ppi)).expect("render");
         let records = r
             .warnings
             .iter()
@@ -4499,7 +4499,7 @@ fn gs_mode_gate_kinds() {
         .collect();
     let mut covered: Vec<&str> = own.iter().map(|(code, _)| *code).collect();
     // Tiling patterns (brief S1-49, landing 3): TT 1 outside the constant-step mode at a fractional
-    // step (`BBox` 5.3 × 10.3, step 10.3, 72 dpi; the scenes are in `tests/tiling.rs`).
+    // step (`BBox` 5.3 × 10.3, step 10.3, 72 ppi; the scenes are in `tests/tiling.rs`).
     covered.push("tiling_tt1_spacing");
     let mut tiling = Pdf::new("0 0 200 100", "/Pattern cs /P scn 0 0 200 100 re f");
     tiling.resources = "/Pattern << /P 5 0 R >>".into();
@@ -4668,16 +4668,16 @@ fn skipped_masks() -> Vec<(String, bool, Scene, Scene)> {
 fn skipped_mask_keeps_outer_region() {
     let mut bad = Vec::new();
     for (name, _, with, without) in skipped_masks() {
-        for dpi in [72, 150] {
-            let mut draft = common::gs_options(dpi);
+        for ppi in [72, 150] {
+            let mut draft = common::gs_options(ppi);
             draft.draft = true;
             let got = ours(&scene::pdf(&with), &draft).map(|(r, _)| plates_hash(&r));
             let want =
-                ours(&scene::pdf(&without), &common::gs_options(dpi)).map(|(r, _)| plates_hash(&r));
+                ours(&scene::pdf(&without), &common::gs_options(ppi)).map(|(r, _)| plates_hash(&r));
             match (got, want) {
                 (Ok(got), Ok(want)) if got == want => {}
                 (got, want) => bad.push(format!(
-                    "{name} {dpi} dpi: with the mask {got:?}, without {want:?}"
+                    "{name} {ppi} ppi: with the mask {got:?}, without {want:?}"
                 )),
             }
         }
@@ -4789,8 +4789,8 @@ fn unlinked_group_space_is_unmodeled() {
 fn sixteen_bit_soft_mask() {
     let with = scene::pdf(&scene::parse("f(C); s[f(G[0])]; f(M, out)"));
     let without = scene::pdf(&scene::parse("f(C); f(M, out)"));
-    for dpi in [72, 150] {
-        let mut o = common::gs_options(dpi);
+    for ppi in [72, 150] {
+        let mut o = common::gs_options(ppi);
         o.bits = Bits::Sixteen;
         let run = |pdf: &[u8], o: &Options| {
             let doc = open(pdf);
@@ -4804,7 +4804,7 @@ fn sixteen_bit_soft_mask() {
         assert_ne!(
             hash,
             plates_hash(&to_gsref(&c.plates)),
-            "{dpi} dpi: the mask works"
+            "{ppi} ppi: the mask works"
         );
         o.draft = true;
         let b = run(&with, &o);
@@ -4812,7 +4812,7 @@ fn sixteen_bit_soft_mask() {
         assert_eq!(
             hash,
             plates_hash(&to_gsref(&b.plates)),
-            "{dpi} dpi: 'draft'"
+            "{ppi} ppi: 'draft'"
         );
     }
 }
@@ -6672,7 +6672,7 @@ fn case1_pdf(set: &str, name: &str) -> Vec<u8> {
 }
 
 /// A1–A3 of the S1-40 brief: the rows of the step 0 synthetics
-/// (`docs/tasks/S1-40/method/case1_syn.py`), `tiffsep` and `psdcmyk16` at 72 dpi; the gs mode = gs
+/// (`docs/tasks/S1-40/method/case1_syn.py`), `tiffsep` and `psdcmyk16` at 72 ppi; the gs mode = gs
 /// for each. Classes: standard = gs ([`CASE1_MATCH`]); a gs-mode kind record ([`CASE1_SPACE`],
 /// [`CASE1_MODE`], [`CASE1_STATE`]); O12 ([`CASE1_O12`]). `own-K-op-lum` = gs with the R2 record
 /// ([`BY_STANDARD_SAME`]): of the set `main` at 8 bits, of `nospot` at both bit depths.
@@ -6765,7 +6765,7 @@ fn case1_kinds(pdf: &[u8], bits: Bits) -> ([u64; ifpdf_render::COLOR_KINDS], gsr
     (counts, plates)
 }
 
-/// The sample of the plate `plate` in the column `col` of a case 1 row (72 dpi: columns of 20 px
+/// The sample of the plate `plate` in the column `col` of a case 1 row (72 ppi: columns of 20 px
 /// from x 20, the middle of the row is y 26).
 fn case1_at(r: &gsref::Rendered, plate: &str, col: u32) -> u32 {
     let p = r
@@ -7293,7 +7293,7 @@ const CASE3: &[(&str, &str, Option<&str>, &str, bool)] = &[
 ];
 
 /// A5–A6 of the S1-40 brief with gs references: the masks of case 3 ([`CASE3`]), `tiffsep` and
-/// `psdcmyk16` at 72 dpi: own = gs, the gs mode = gs (the decision of Ilya 2026-12-01: a mask
+/// `psdcmyk16` at 72 ppi: own = gs, the gs mode = gs (the decision of Ilya 2026-12-01: a mask
 /// without colour management, as gs, no record).
 fn case3() -> Vec<Case> {
     CASE3
@@ -7918,21 +7918,21 @@ fn glyph_collects_own_level() {
     // object. One strip without overlap: the union of `d1` equals the `d0` fill, the 'draft' gives
     // the same plates.
     let cases = all();
-    let plates = |name: &str, dpi: u32| {
+    let plates = |name: &str, ppi: u32| {
         let case = cases.iter().find(|c| c.name == name).expect("case");
-        let mut options = common::gs_options(dpi);
+        let mut options = common::gs_options(ppi);
         options.draft = true;
         ours(&case.pdf, &options).expect("render").0
     };
-    for dpi in [72, 300] {
+    for ppi in [72, 300] {
         let (d1, d0) = (
-            plates("Т-маска-полоса-d1", dpi),
-            plates("Т-маска-полоса-d0", dpi),
+            plates("Т-маска-полоса-d1", ppi),
+            plates("Т-маска-полоса-d0", ppi),
         );
         for (a, b) in d1.plates.iter().zip(&d0.plates) {
             assert!(
                 a.ink == b.ink,
-                "{dpi} dpi, {}: d1 ≠ d0",
+                "{ppi} ppi, {}: d1 ≠ d0",
                 String::from_utf8_lossy(&a.name)
             );
         }
@@ -7952,7 +7952,7 @@ fn smask_state_note_only_with_later_object() {
 
 /// A stroke: a path from the tile corner, the operator, the stroke colour, fills (`B`, `b`), a
 /// line, the `ExtGState` body.
-/// `/SA` is not set: an explicit `false`: otherwise below 150 dpi gs adjusts by itself, and the own
+/// `/SA` is not set: an explicit `false`: otherwise below 150 ppi gs adjusts by itself, and the own
 /// render does not (S1-24: the `pdf.by_standard` record of the stroke count, table 52).
 /// A shading `shade` by an operation: `sh` under a clip `path` (`1 1 8 8 re` by default) or a path
 /// fill with a pattern (`pattern`) with the state `f`.
@@ -7970,10 +7970,10 @@ fn shade(shade: Shade, pattern: bool, path: Option<&str>, f: impl FnOnce(&mut Fi
     )
 }
 
-/// A triangle with fractional vertices inside the operation: the edge is off the grid at every dpi.
+/// A triangle with fractional vertices inside the operation: the edge is off the grid at every ppi.
 const TRIANGLE: &str = "1.3 1.2 m 8.7 2.1 l 4.4 8.6 l h";
 
-/// A rectangle with edges x = 1.88 and 8.2: at 72, 150, 300 and 600 dpi the edge touches a column
+/// A rectangle with edges x = 1.88 and 8.2: at 72, 150, 300 and 600 ppi the edge touches a column
 /// by less than a half; with a pattern in a shading group gs loses it (measurement `pat`: pixels
 /// outside the path frame rounded to the nearest integers).
 const QUAD: &str = "1.88 1.2 m 8.2 1.2 l 8.2 8.7 l 1.88 8.7 l h";
@@ -8358,7 +8358,7 @@ fn shadings() -> Vec<Case> {
         ]),
     ));
     // A pattern with a background at `ca 0.5` is the `QUAD` path (the edge is touched by less than
-    // a half at all dpi): gs cuts the background too with the frame of the shading group (§18.5):
+    // a half at all ppi): gs cuts the background too with the frame of the shading group (§18.5):
     // by the standard; the twin is the same fill at `ca` 1 in a non-isolated knockout group of a
     // form with `ca 0.5` (the frame of the form group does not cut, there is no shading group).
     let background = |group: bool| {
@@ -8588,7 +8588,7 @@ fn mask_shadings() -> Vec<Case> {
     // M5: an isolated group with `/CS` in a mask: the service profile of its space. CMYK into the
     // service RGB: for the mask profiles only Y is described (`research/27` §8.3), while the §6.9
     // check goes over the three RGB channels: the boundary of the pieces at the kink is different
-    // in gs (measurement of step 6: columns 7–8 at 72 dpi), there is no model.
+    // in gs (measurement of step 6: columns 7–8 at 72 ppi), there is no model.
     let mut nested = |name: &str, sc: Scene, label: &'static str| {
         cases.push(case(format!("ШМ-{name}"), &sc).expect(Expect::NotReady(label)));
     };
@@ -9073,44 +9073,44 @@ fn mask_shadings() -> Vec<Case> {
 
 /// R1–R6 (`research/27` §18.5, §18.6): the frame of the shading group for a pattern fill. A
 /// rectangle with a K pattern (`FlatK`) over C; the sides are in device pixels at the case's own
-/// dpi, the fraction `d` at one side, the others on integers. The twin is the same fill at `ca` 1
+/// ppi, the fraction `d` at one side, the others on integers. The twin is the same fill at `ca` 1
 /// in a non-isolated knockout group of a form with `ca 0.5` (or `/BM`) where gs does not cut. The
 /// own render is by the standard and equals the gs of the twin; the `pdf.by_standard` record is
 /// present exactly when gs cuts (its page reference ≠ the twin reference).
 struct Frame {
     name: String,
-    dpi: u32,
+    ppi: u32,
     page: Scene,
     twin: Scene,
 }
 
 fn frame_cases() -> Vec<Frame> {
     let mut out = Vec::new();
-    // A 24 × 72 pt page is a whole number of pixels at 72, 150 and 300 dpi. Device pixels → pt: x =
-    // px·72/dpi; y is from the top of the page.
-    let pt = |px: f64, dpi: u32| px * 72.0 / f64::from(dpi);
-    let ypt = |px: f64, dpi: u32| 72.0 - px * 72.0 / f64::from(dpi);
+    // A 24 × 72 pt page is a whole number of pixels at 72, 150 and 300 ppi. Device pixels → pt: x =
+    // px·72/ppi; y is from the top of the page.
+    let pt = |px: f64, ppi: u32| px * 72.0 / f64::from(ppi);
+    let ypt = |px: f64, ppi: u32| 72.0 - px * 72.0 / f64::from(ppi);
     let sized = |mut sc: Scene| {
         sc.size = Some((24, 72));
         sc
     };
-    let rect = |l: f64, r: f64, t: f64, b: f64, dpi: u32| {
+    let rect = |l: f64, r: f64, t: f64, b: f64, ppi: u32| {
         format!(
             "{:.6} {:.6} m {:.6} {:.6} l {:.6} {:.6} l {:.6} {:.6} l h",
-            pt(l, dpi),
-            ypt(b, dpi),
-            pt(r, dpi),
-            ypt(b, dpi),
-            pt(r, dpi),
-            ypt(t, dpi),
-            pt(l, dpi),
-            ypt(t, dpi)
+            pt(l, ppi),
+            ypt(b, ppi),
+            pt(r, ppi),
+            ypt(b, ppi),
+            pt(r, ppi),
+            ypt(t, ppi),
+            pt(l, ppi),
+            ypt(t, ppi)
         )
     };
-    // The integer sides at dpi: the left ≈ 2 pt, the right ≈ 7 pt, the top ≈ 65 pt from the top of
+    // The integer sides at ppi: the left ≈ 2 pt, the right ≈ 7 pt, the top ≈ 65 pt from the top of
     // the page (y 7 pt), the bottom ≈ 70 (y 2 pt): inside the C fill of the tile.
-    let sides = |dpi: u32| {
-        let k = f64::from(dpi) / 72.0;
+    let sides = |ppi: u32| {
+        let k = f64::from(ppi) / 72.0;
         (
             (2.0 * k).round(),
             (7.0 * k).round(),
@@ -9136,26 +9136,26 @@ fn frame_cases() -> Vec<Frame> {
         ..Group::default()
     };
     let half = |p: &mut Fill| p.ca = Some("0.5".into());
-    let one_side = |side: usize, d: f64, dpi: u32| {
-        let (l, r, t, b) = sides(dpi);
+    let one_side = |side: usize, d: f64, ppi: u32| {
+        let (l, r, t, b) = sides(ppi);
         let mut v = [l, r, t, b];
         v[side] += d;
         v
     };
     const SIDE: [&str; 4] = ["лев", "прав", "верх", "низ"];
-    // R1: 72 dpi, d ∈ {¼, ½, ½ + 1/256, ¾}; R2: 150 and 300 dpi, d ∈ {¼, ¾}.
-    for (dpi, ds) in [
+    // R1: 72 ppi, d ∈ {¼, ½, ½ + 1/256, ¾}; R2: 150 and 300 ppi, d ∈ {¼, ¾}.
+    for (ppi, ds) in [
         (72, &[0.25, 0.5, 0.5 + 1.0 / 256.0, 0.75][..]),
         (150, &[0.25, 0.75][..]),
         (300, &[0.25, 0.75][..]),
     ] {
         for (side, side_name) in SIDE.iter().enumerate() {
             for &d in ds {
-                let [l, r, t, b] = one_side(side, d, dpi);
-                let path = rect(l, r, t, b, dpi);
+                let [l, r, t, b] = one_side(side, d, ppi);
+                let path = rect(l, r, t, b, ppi);
                 out.push(Frame {
-                    name: format!("Р1-{side_name}-{d}-{dpi}"),
-                    dpi,
+                    name: format!("Р1-{side_name}-{d}-{ppi}"),
+                    ppi,
                     page: pattern_page(path.clone(), &half),
                     twin: twin_page(path, ca_group()),
                 });
@@ -9169,7 +9169,7 @@ fn frame_cases() -> Vec<Frame> {
             let path = rect(l, r, t, b, 72);
             out.push(Frame {
                 name: format!("Р3-sh-{side_name}-{d}"),
-                dpi: 72,
+                ppi: 72,
                 page: sized(on(vec![
                     fill(C),
                     shade(Shade::FlatK, false, Some(&path), half),
@@ -9204,18 +9204,18 @@ fn frame_cases() -> Vec<Frame> {
         );
         out.push(Frame {
             name: "Р4-кривая".into(),
-            dpi: 72,
+            ppi: 72,
             page: pattern_page(path.clone(), &half),
             twin: twin_page(path, ca_group()),
         });
     }
     // R5: `ca` 1: with Normal there is no shading group, no loss; with Multiply there is.
-    for dpi in [72, 300] {
-        let [l, r, t, b] = one_side(1, 0.25, dpi);
-        let path = rect(l, r, t, b, dpi);
+    for ppi in [72, 300] {
+        let [l, r, t, b] = one_side(1, 0.25, ppi);
+        let path = rect(l, r, t, b, ppi);
         out.push(Frame {
-            name: format!("Р5-normal-{dpi}"),
-            dpi,
+            name: format!("Р5-normal-{ppi}"),
+            ppi,
             page: pattern_page(path.clone(), &|_| {}),
             twin: twin_page(
                 path.clone(),
@@ -9226,8 +9226,8 @@ fn frame_cases() -> Vec<Frame> {
             ),
         });
         out.push(Frame {
-            name: format!("Р5-multiply-{dpi}"),
-            dpi,
+            name: format!("Р5-multiply-{ppi}"),
+            ppi,
             page: pattern_page(path.clone(), &|p| p.mode = Some("Multiply".into())),
             twin: twin_page(
                 path,
@@ -9267,7 +9267,7 @@ fn frame_cases() -> Vec<Frame> {
         let twin = base(vec![Item::Group(vec![Item::Raw(stroke(""))], ca_group())]);
         out.push(Frame {
             name: format!("Р6-обводка-{d}"),
-            dpi: 72,
+            ppi: 72,
             page,
             twin,
         });
@@ -9277,10 +9277,10 @@ fn frame_cases() -> Vec<Frame> {
 
 /// Whether the own render of the page has a `pdf.by_standard` record about the shading group frame
 /// (the extent of the shading pattern is trimmed in gs).
-fn frame_noted(page: &[u8], dpi: u32) -> bool {
+fn frame_noted(page: &[u8], ppi: u32) -> bool {
     let doc = common::open(page);
     let page = doc.page(1).expect("page").expect("the page can be read");
-    ifpdf_render::render(&doc, &page, &common::gs_options(dpi)).is_ok_and(|r| {
+    ifpdf_render::render(&doc, &page, &common::gs_options(ppi)).is_ok_and(|r| {
         r.warnings.iter().any(|w| {
             w.code == ifpdf_color::BY_STANDARD && w.text.contains("with a shading pattern")
         })
@@ -9293,13 +9293,13 @@ fn frame_noted(page: &[u8], dpi: u32) -> bool {
 /// the page there too.
 const FRAME_FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/pattern_frame.tsv");
 
-/// A row of the hash file R1–R5: name, dpi, the sha256 of the page input, the plate hash, the
+/// A row of the hash file R1–R5: name, ppi, the sha256 of the page input, the plate hash, the
 /// `pdf.by_standard` record (the Russian words for yes and no).
 fn frame_line(f: &Frame, page: &[u8], hash: &str, noted: bool) -> String {
     format!(
         "{}\t{}\t{}\t{hash}\t{}",
         f.name,
-        f.dpi,
+        f.ppi,
         gsref::hex(&gsref::sha256(page)),
         if noted { "да" } else { "нет" }
     )
@@ -9328,9 +9328,9 @@ fn frame_errors() -> Vec<String> {
             errors.push(format!("{}: no row in pattern_frame.tsv; {HINT}", f.name));
             continue;
         };
-        match ours(&page, &common::gs_options(f.dpi)) {
+        match ours(&page, &common::gs_options(f.ppi)) {
             Ok((r, _)) => {
-                let noted = frame_noted(&page, f.dpi);
+                let noted = frame_noted(&page, f.ppi);
                 let line = frame_line(f, &page, &plates_hash(&r), noted);
                 if line != *want {
                     errors.push(format!("{}: свой {line}, файл {want}", f.name));
@@ -9366,7 +9366,7 @@ fn pattern_frame_against_gs() {
     let file = read_frame_file();
     let mut lines = Vec::new();
     for f in &cases {
-        let mut recipe = gsref::Recipe::new(gsref::Device::Tiffsep, f.dpi);
+        let mut recipe = gsref::Recipe::new(gsref::Device::Tiffsep, f.ppi);
         recipe.profiles = Some(Set::Gsref.recipe());
         let reference = |name: &str, pdf: &[u8]| {
             let input = input(&inputs.0, name, pdf);
@@ -9389,7 +9389,7 @@ fn pattern_frame_against_gs() {
             bad.push(format!("{}: file ≠ gs ({line}); {HINT}", f.name));
         }
         lines.push(line);
-        match ours(&page, &common::gs_options(f.dpi)) {
+        match ours(&page, &common::gs_options(f.ppi)) {
             Ok((r, _)) => {
                 let own = plates_hash(&r);
                 if own != gs_twin {
@@ -9397,8 +9397,8 @@ fn pattern_frame_against_gs() {
                 }
                 // The record about the shading group frame is for fills (or strokes, brief S1-73
                 // P2) with a shading pattern; the other `pdf.by_standard` records are not about it
-                // (for the R6 stroke at 72 dpi it is the stroke rule of S1-24, table 52 `/SA`).
-                let noted = frame_noted(&page, f.dpi);
+                // (for the R6 stroke at 72 ppi it is the stroke rule of S1-24, table 52 `/SA`).
+                let noted = frame_noted(&page, f.ppi);
                 if noted != differs {
                     bad.push(format!(
                         "{}: pdf.by_standard record {noted}, but gs cuts {differs}",
@@ -9410,7 +9410,7 @@ fn pattern_frame_against_gs() {
         }
         // The gs mode (brief S1-39, R3, A5): the shading group frame cuts, as in the gs of the
         // page.
-        let mut options = common::gs_options(f.dpi);
+        let mut options = common::gs_options(f.ppi);
         common::gs_rules(&mut options, true);
         match ours(&page, &options) {
             Ok((r, _)) if plates_hash(&r) == gs_page => {}
@@ -9424,7 +9424,7 @@ fn pattern_frame_against_gs() {
     }
     if regen {
         let mut text = String::from(
-            "# Р1–Р5 S1-20 (ревью диффа шага 6, Ж1): имя\tdpi\tsha256 входа страницы\t\
+            "# Р1–Р5 S1-20 (ревью диффа шага 6, Ж1): имя\tppi\tsha256 входа страницы\t\
              хеш пластин gs двойника\tgs режет (pdf.by_standard). Пересчёт — только из \
              эталонов gs.\n",
         );
@@ -9503,7 +9503,7 @@ fn text_strokes() -> Vec<Case> {
         sc.size = Some((200, 40));
         sc
     };
-    // Width 2: thinner ones at 72 dpi get the gs adjustment (S1-24, `pdf.by_standard`).
+    // Width 2: thinner ones at 72 ppi get the gs adjustment (S1-24, `pdf.by_standard`).
     let k_stroke = "2 w 0 0 0 1 K";
     let m_fill = M.clone();
     let mut add = |name: &str, sc: Scene| cases.push(case(format!("ТО-{name}"), &sc));
@@ -9625,7 +9625,7 @@ fn text_strokes() -> Vec<Case> {
     // Overlap of the glyphs of a show: at `TK` true (a knockout group) and one colourant the same
     // as gs; at `TK` false or different colourants of the fill and the stroke by the standard.
     // Straight edges: for slanted ones gs also composes the pixels of narrow notches twice (§17.2
-    // item 3). Size 48 on a 200 × 60 pt page: inside the strokes the fill is visible at 72 dpi too.
+    // item 3). Size 48 on a 200 × 60 pt page: inside the strokes the fill is visible at 72 ppi too.
     let overlap = "2 w 0 0 0 1 K -20 Tc";
     let big = |shows: &[&str], render: u8, tk: Option<bool>| Text {
         size: 48,
@@ -9940,7 +9940,7 @@ fn strokes() -> Vec<Case> {
         ],
     );
     // The frame of the implicit group of `B` in gs cuts the 'ceiling' pixel of a stroke with an
-    // integer boundary: it is present with adjustment (`/SA true`; below 150 dpi gs adjusts even
+    // integer boundary: it is present with adjustment (`/SA true`; below 150 ppi gs adjusts even
     // without it, measurement D1 against D15). Under a mask at Normal there is no `B` group: the
     // frame of the temporary mask group does not cut.
     for (name, gs, masked) in [
@@ -10167,8 +10167,8 @@ fn pattern_b_parts() -> Vec<Case> {
     };
     let mut cases = Vec::new();
     // A pick by measurement (before R1, `tiffsep`, the standard mode): `B` with `OP` of a triangle
-    // with 1.1 pt differs from gs at 72 dpi, of a polyline with 1.9 pt at 600 (by 1 pixel of
-    // SpotB); 0.7 pt and thinner at 72 dpi are the thin lines of S1-24 (the stroke record).
+    // with 1.1 pt differs from gs at 72 ppi, of a polyline with 1.9 pt at 600 (by 1 pixel of
+    // SpotB); 0.7 pt and thinner at 72 ppi are the thin lines of S1-24 (the stroke record).
     for (geometry, path, line) in [
         ("вершины", tri, "1.1 w 0 j 10 M"),
         ("стык", zig4, "1.9 w 0 j 4 M"),
@@ -10203,7 +10203,7 @@ fn pattern_b_parts() -> Vec<Case> {
     }
     // Diff review of landing 1, Zh3: after `B` with a pattern a separate `S` of SpotB with `OP` by
     // the same triangle shifted up by a tile (not under the `B` stroke): the flag of the `B` part,
-    // not cleared after it, would give this `S` the variant of the `B` part, which at 72 dpi
+    // not cleared after it, would give this `S` the variant of the `B` part, which at 72 ppi
     // differs by 1 pixel of SpotB from gs.
     let up = "1.3 11.7 m 8.6 12.2 l 4.1 18.9 l h";
     cases.push(
@@ -10221,7 +10221,7 @@ fn pattern_b_parts() -> Vec<Case> {
 }
 
 /// A path wider than the page (brief S1-39, A2): the gs shading group frame (`research/27` §18.5)
-/// is the clip frame, an integer one; there are no cuts at any dpi.
+/// is the clip frame, an integer one; there are no cuts at any ppi.
 const WIDE: &str = "-5 -5 20 30 re";
 
 /// A neutral soft mask: white Luminosity over the whole tile (`method/brief_mask.py`).
@@ -10303,7 +10303,7 @@ fn gs_pattern_op() -> Vec<Case> {
 
 /// B-srez: the gs mode, the gs shading group frame for a pattern fill (brief S1-39, R3, A3;
 /// `research/27` §18.5; measurements `method/brief_mask.py`, `brief_mask2.py`): the path [`QUAD`]:
-/// gs cuts the edges 1.88 and 8.2 at all dpi. Under a neutral mask with a mode that is not
+/// gs cuts the edges 1.88 and 8.2 at all ppi. Under a neutral mask with a mode that is not
 /// idempotent for a shading (Multiply, Screen, Multiply `ca 0.5`): by the standard with a new
 /// record; with Normal `ca 0.5` under a mask gs does not cut: 'matched' without a record. Under a
 /// mask a K 100 % → 100 % pattern over C: the cut is visible at both edges in any mode. An axial
@@ -10369,7 +10369,7 @@ fn gs_pattern_cut() -> Vec<Case> {
 }
 
 /// Two fill parts with a gap 5.07…5.13 pt inside the window 5.04…5.16 pt (at 72, 150, 300 and 600
-/// dpi: inside the columns 5, 10, 21, 42): two segments touch the row.
+/// ppi: inside the columns 5, 10, 21, 42): two segments touch the row.
 const TWO_PARTS: &str = "1 1 m 5.07 1 l 5.07 9 l 1 9 l h 5.13 1 m 9 1 l 9 9 l 5.13 9 l h";
 /// Three parts, gaps 5.06…5.08 and 5.12…5.14 pt in the same window (`method/brief_triple.py`).
 const THREE_PARTS: &str = "1 1 m 5.06 1 l 5.06 9 l 1 9 l h 5.08 1 m 5.12 1 l 5.12 9 l 5.08 9 l \
@@ -10377,7 +10377,7 @@ const THREE_PARTS: &str = "1 1 m 5.06 1 l 5.06 9 l 1 9 l h 5.08 1 m 5.12 1 l 5.1
 
 /// B-dvoynoy: the gs mode, a pixel of k segments of a row is k applications (brief S1-39, R4, A4;
 /// `research/27` §17.2 item 3, §17.3; `method/divg_syn_b429.py`, `brief_triple.py`): one `f` of two
-/// or three parts, Multiply, K 0.6: gs composes the common column two or three times (at 72 dpi 214
+/// or three parts, Multiply, K 0.6: gs composes the common column two or three times (at 72 ppi 214
 /// and 239 instead of 153); the same in the temporary mask group. By the standard a pixel is
 /// composed once; the twin is the same fill in a non-isolated knockout form group (the repeat there
 /// is onto the same background). With `ca 0.5` in a knockout group a repeat does not change the
@@ -10436,7 +10436,7 @@ fn gs_double_paint() -> Vec<Case> {
     cases
 }
 
-/// Rollbacks of the gs-mode rules R2–R4 (brief S1-39, A6), without gs, at the dpi of the case: the
+/// Rollbacks of the gs-mode rules R2–R4 (brief S1-39, A6), without gs, at the ppi of the case: the
 /// render in the gs mode with the rollback ≠ without it (and without the rollback the gs mode = gs:
 /// `with_gs`); in the standard mode the flag changes nothing.
 #[test]
@@ -10470,12 +10470,12 @@ fn gs_rule_rollbacks() {
         ),
     ];
     let mut bad = Vec::new();
-    for &(flag, names, dpi) in rows {
+    for &(flag, names, ppi) in rows {
         let rollback = ifpdf_render::Rollback::from_stand(flag).expect("flag");
         for name in names {
             let case = cases.iter().find(|c| c.name == *name).expect(name);
             let hash = |gs_mode: bool, rolled: bool| {
-                let mut options = common::gs_options(dpi);
+                let mut options = common::gs_options(ppi);
                 common::gs_rules(&mut options, gs_mode);
                 if rolled {
                     options.rollback = rollback;
@@ -10487,13 +10487,13 @@ fn gs_rule_rollbacks() {
             let (gs, gs_rolled) = (hash(true, false), hash(true, true));
             if gs.is_err() || gs == gs_rolled {
                 bad.push(format!(
-                    "{flag} ({name}, {dpi} dpi): the rollback is not caught: {gs:?}"
+                    "{flag} ({name}, {ppi} ppi): the rollback is not caught: {gs:?}"
                 ));
             }
             let (standard, standard_rolled) = (hash(false, false), hash(false, true));
             if standard.is_err() || standard != standard_rolled {
                 bad.push(format!(
-                    "{flag} ({name}, {dpi} dpi): the rollback changes the standard mode: {standard:?} → {standard_rolled:?}"
+                    "{flag} ({name}, {ppi} ppi): the rollback changes the standard mode: {standard:?} → {standard_rolled:?}"
                 ));
             }
         }
@@ -10503,8 +10503,8 @@ fn gs_rule_rollbacks() {
 
 /// The R1 rollback (brief S1-39, A6): a `B` stroke with a pattern as a single `S` with the feature.
 /// Without gs, against the file hashes (from the gs reference): for each `B` case with `OP` the
-/// hash with the rollback ≠ the file hash at at least one dpi (where the painting variants differ);
-/// for the controls (`OP` false, '`f`, then `S`') the rollback changes the hash at no dpi.
+/// hash with the rollback ≠ the file hash at at least one ppi (where the painting variants differ);
+/// for the controls (`OP` false, '`f`, then `S`') the rollback changes the hash at no ppi.
 #[test]
 fn pattern_b_rollback() {
     let file = read_file();
@@ -10512,23 +10512,23 @@ fn pattern_b_rollback() {
     for case in pattern_b_parts() {
         let control = !case.name.starts_with("Б-узор-B-OP-");
         let mut caught = Vec::new();
-        for dpi in DPIS {
-            let key = format!("{}\ttiffsep\t{dpi}", case.name);
+        for ppi in PPIS {
+            let key = format!("{}\ttiffsep\t{ppi}", case.name);
             let (_, _, want) = file
                 .get(&key)
                 .unwrap_or_else(|| panic!("{key}: no row; {HINT}"));
-            let mut options = common::gs_options(dpi);
+            let mut options = common::gs_options(ppi);
             options.rollback =
                 ifpdf_render::Rollback::from_stand("pattern_b_stroke_alone").expect("flag R1");
             match ours(&case.pdf, &options).map(|(r, _)| plates_hash(&r)) {
                 Ok(hash) if hash == *want => {}
-                Ok(_) if !control => caught.push(dpi),
+                Ok(_) if !control => caught.push(ppi),
                 other => bad.push(format!("{key}: с откатом {other:?}, файл {want}")),
             }
         }
         if !control && caught.is_empty() {
             bad.push(format!(
-                "{}: the R1 rollback is not caught at any dpi",
+                "{}: the R1 rollback is not caught at any ppi",
                 case.name
             ));
         }
@@ -10574,8 +10574,8 @@ fn thin_pattern_b(b: bool) -> Vec<u8> {
 }
 
 /// A thin `B` stroke with a shading pattern (brief S1-39, R1, A1; [`thin_pattern_b`]): the stroke
-/// is part of `B` without the feature; the gs mode = gs at 72, 300 and 600 dpi (before R1, at 300
-/// dpi 4 pixels of SpotB differed), '`f`, then `S`' too. The standard mode is not compared: the
+/// is part of `B` without the feature; the gs mode = gs at 72, 300 and 600 ppi (before R1, at 300
+/// ppi 4 pixels of SpotB differed), '`f`, then `S`' too. The standard mode is not compared: the
 /// thin lines there follow the rules of S1-24 (the stroke record).
 #[test]
 fn thin_pattern_b_against_gs() {
@@ -10589,24 +10589,24 @@ fn thin_pattern_b_against_gs() {
         ("Б-тонкий-B", thin_pattern_b(true)),
         ("Б-тонкий-fS", thin_pattern_b(false)),
     ] {
-        for dpi in [72, 300, 600] {
-            let mut recipe = gsref::Recipe::new(gsref::Device::Tiffsep, dpi);
+        for ppi in [72, 300, 600] {
+            let mut recipe = gsref::Recipe::new(gsref::Device::Tiffsep, ppi);
             recipe.profiles = Some(Set::Gsref.recipe());
             let gs = {
                 let input = input(&inputs.0, name, &pdf);
                 let _gs = GS.lock().unwrap_or_else(|e| e.into_inner());
                 gsref::reference(&cache, &input, 1, &recipe).map(|(r, _)| plates_hash(&r))
             };
-            let mut options = common::gs_options(dpi);
+            let mut options = common::gs_options(ppi);
             common::gs_rules(&mut options, true);
             match (gs, ours(&pdf, &options)) {
                 (Ok(gs), Ok((r, _))) if plates_hash(&r) == gs => {}
                 (Ok(gs), Ok((r, _))) => bad.push(format!(
-                    "{name} {dpi} dpi: режим gs {} ≠ gs {gs}",
+                    "{name} {ppi} ppi: режим gs {} ≠ gs {gs}",
                     plates_hash(&r)
                 )),
                 (gs, own) => bad.push(format!(
-                    "{name} {dpi} dpi: gs {gs:?}, свой {:?}",
+                    "{name} {ppi} ppi: gs {gs:?}, свой {:?}",
                     own.map(|_| ())
                 )),
             }
@@ -10632,7 +10632,7 @@ fn paint_variants() -> Vec<Case> {
     let mut cases = Vec::new();
     let mut add =
         |name: &str, items: Vec<Item>| cases.push(case(format!("О-закраска-{name}"), &on(items)));
-    // Paths with sharp vertices: the variants differ (72–600 dpi).
+    // Paths with sharp vertices: the variants differ (72–600 ppi).
     let tri = "1.3 1.7 m 8.6 2.2 l 4.1 8.9 l h";
     let quad = "0.7 9.3 m 9.1 5.2 l 2.4 0.8 l 6.6 4.9 l h";
     let zig = "1.5 1.5 m 5.3 8.2 l 8.7 1.9 l";
@@ -10763,7 +10763,7 @@ fn paint_variants() -> Vec<Case> {
         ],
     );
     // Under a mask there is no feature (`research/27` §17.5): an opaque thin line in the frame of
-    // its polygons: an end on an integer boundary (72 dpi) loses an extra pixel, on a fractional
+    // its polygons: an end on an integer boundary (72 ppi) loses an extra pixel, on a fractional
     // one and with a round end it does not; a point of another subpath extends the frame.
     let masked = [
         ("целый", "2 5.5 m 8 5.5 l", "0 w"),
@@ -10830,7 +10830,7 @@ fn paint_variants() -> Vec<Case> {
     // At 16 bits the composition of a group rounds differently from a single application of an
     // object (§19.8, §16.5): the `psdcmyk16` twin is without a knockout group. `CA`: a fill with
     // the same alpha on the same pixels (a rectangle with the feature: columns 3…7, rows 0…8, §17.2
-    // item 1, as the stroke pixels at 72 dpi); Multiply: a Normal stroke with alpha 1 (the repeat
+    // item 1, as the stroke pixels at 72 ppi); Multiply: a Normal stroke with alpha 1 (the repeat
     // is not visible) in an isolated group with the mode.
     for (name, color, gs) in [
         ("CA", K, "/CA 0.5"),
@@ -10906,7 +10906,7 @@ fn paint_variants() -> Vec<Case> {
 
 /// A3 S1-29 'census ⇔ render' (brief S1-29, A3): for all cases of this file the census is ready
 /// (`ifpdf_render::missing` by the `inks` features and the compositor by the resources) ⇔ a render
-/// without a 'draft' (`tiffsep`, 8 bits, 72 dpi) is not `NotReady`. Without gs. Differences outside
+/// without a 'draft' (`tiffsep`, 8 bits, 72 ppi) is not `NotReady`. Without gs. Differences outside
 /// the S1-29 kinds are by name, with a reason.
 #[test]
 fn census_matches_render_s129() {

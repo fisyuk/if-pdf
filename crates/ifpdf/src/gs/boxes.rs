@@ -107,15 +107,15 @@ pub fn side(
 ) -> Result<(), CliError> {
     match ifpdf_render::geometry(page, options) {
         Ok(read) if read.value.width == 0 || read.value.height == 0 => {
-            // The resolution the render uses: `-rXxY` when given, else the whole dpi.
+            // The resolution the render uses: `-rXxY` when given, else the whole ppi.
             let at = match options.resolution {
                 Some([x, y]) => format!("{x}x{y}"),
-                None => options.dpi.to_string(),
+                None => options.ppi.to_string(),
             };
             Err(CliError::new(
                 "switch.unsupported",
                 format!(
-                    "-d{name}: {label}: the box is less than one pixel wide or high at {at} dpi"
+                    "-d{name}: {label}: the box is less than one pixel wide or high at {at} ppi"
                 ),
             ))
         }

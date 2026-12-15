@@ -8,7 +8,7 @@ use crate::limits::Limits;
 use crate::path::Path;
 use crate::region::{Area, Builder, PixelRect, Runs};
 
-/// A page [0 0 side side] at `dpi` by §1.2, §1.3: the raster W × H, the initial matrix [r 0 0 −r 0
+/// A page [0 0 side side] at `ppi` by §1.2, §1.3: the raster W × H, the initial matrix [r 0 0 −r 0
 /// H], the default clip — the whole raster (§1.6, the height fraction is not ½).
 pub(crate) struct Page {
     pub(crate) matrix: [f32; 6],
@@ -16,10 +16,10 @@ pub(crate) struct Page {
     pub(crate) height: u32,
 }
 
-pub(crate) fn page(dpi: u32, side: f64) -> Page {
+pub(crate) fn page(ppi: u32, side: f64) -> Page {
     let w = f64::from(side as f32);
-    let n = (w * f64::from(dpi) / 72.0 + 0.5).floor() as u32;
-    let r = (f64::from(dpi) / 72.0) as f32;
+    let n = (w * f64::from(ppi) / 72.0 + 0.5).floor() as u32;
+    let r = (f64::from(ppi) / 72.0) as f32;
     Page {
         matrix: [r, 0.0, 0.0, -r, 0.0, n as f32],
         width: n,

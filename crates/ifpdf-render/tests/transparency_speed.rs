@@ -1,7 +1,7 @@
 //! A8 of transparency (brief S1-20): the own render against gs with the reference recipe
-//! (`tiffsep`, the whole process) on A4 pages: fills and groups at 300 and 600 dpi, `TK` text at
-//! 600 dpi (step 5b), stroke and `B` at 300 and 600 dpi (step 5v), shadings at 300 and 600 dpi,
-//! text stroke at 600 dpi (step 5g). `#[ignore]`, release, one at a time; gs runs one process at a
+//! (`tiffsep`, the whole process) on A4 pages: fills and groups at 300 and 600 ppi, `TK` text at
+//! 600 ppi (step 5b), stroke and `B` at 300 and 600 ppi (step 5v), shadings at 300 and 600 ppi,
+//! text stroke at 600 ppi (step 5g). `#[ignore]`, release, one at a time; gs runs one process at a
 //! time:
 //!
 //! ```sh
@@ -31,8 +31,8 @@ fn bits() -> Bits {
 }
 
 /// The render parameters with the bit depth of the run.
-fn opts(dpi: u32) -> Options {
-    let mut o = Options::new(dpi);
+fn opts(ppi: u32) -> Options {
+    let mut o = Options::new(ppi);
     o.bits = bits();
     o
 }
@@ -361,18 +361,18 @@ fn transparency_against_gs() {
     }
     let dir = Temp::new("transparency-speed");
     let mut slow = Vec::new();
-    for (k, (name, bytes, dpis)) in pages().into_iter().enumerate() {
+    for (k, (name, bytes, ppis)) in pages().into_iter().enumerate() {
         let path = dir.0.join(format!("p{k}.pdf"));
         std::fs::write(&path, &bytes).unwrap();
-        for &dpi in dpis {
+        for &ppi in ppis {
             let mut work = 0;
             let ours = best(|| {
                 let doc = open(&bytes);
                 let page = doc.page(1).unwrap().unwrap();
-                let r = render(&doc, &page, &opts(dpi)).unwrap();
+                let r = render(&doc, &page, &opts(ppi)).unwrap();
                 work = r.spent.work;
             });
-            let out = dir.0.join(format!("p{k}-{dpi}"));
+            let out = dir.0.join(format!("p{k}-{ppi}"));
             std::fs::create_dir_all(&out).unwrap();
             let (device, file): (&[&str], &str) = match bits() {
                 Bits::Eight => (
@@ -393,7 +393,7 @@ fn transparency_against_gs() {
                         "-dBATCH",
                         "-dNOPAUSE",
                         "-dNONATIVEFONTMAP",
-                        &format!("-r{dpi}"),
+                        &format!("-r{ppi}"),
                     ])
                     .args(device)
                     .args([
@@ -410,13 +410,13 @@ fn transparency_against_gs() {
             });
             let ratio = ours.as_secs_f64() / gs.as_secs_f64();
             eprintln!(
-                "{name}, {dpi} dpi, {:?}: own {:.3} s, gs {:.3} s, ratio {ratio:.2}, work {work}",
+                "{name}, {ppi} ppi, {:?}: own {:.3} s, gs {:.3} s, ratio {ratio:.2}, work {work}",
                 bits(),
                 ours.as_secs_f64(),
                 gs.as_secs_f64()
             );
             if ratio >= 2.0 {
-                slow.push(format!("{name} {dpi}"));
+                slow.push(format!("{name} {ppi}"));
             }
         }
     }
@@ -437,7 +437,7 @@ fn transparency_against_gs() {
 #[test]
 #[ignore]
 fn ours() {
-    let dpis: Vec<u32> = std::env::var("PDFE_A8_DPI")
+    let ppis: Vec<u32> = std::env::var("PDFE_A8_DPI")
         .unwrap_or_else(|_| "300,600".into())
         .split(',')
         .map(|v| v.trim().parse().expect("PDFE_A8_DPI"))
@@ -447,16 +447,16 @@ fn ours() {
         if only.as_ref().is_some_and(|o| !name.contains(o.as_str())) {
             continue;
         }
-        for &dpi in dpis.iter().filter(|d| own.contains(d)) {
+        for &ppi in ppis.iter().filter(|d| own.contains(d)) {
             let mut hash = String::new();
             let time = best(|| {
                 let doc = open(&bytes);
                 let page = doc.page(1).unwrap().unwrap();
-                let r = render(&doc, &page, &opts(dpi)).unwrap();
+                let r = render(&doc, &page, &opts(ppi)).unwrap();
                 hash = plates_hash(&to_gsref(&r.plates));
             });
             eprintln!(
-                "{name}, {dpi} dpi, {:?}: own {:.3} s, plates {hash}",
+                "{name}, {ppi} ppi, {:?}: own {:.3} s, plates {hash}",
                 bits(),
                 time.as_secs_f64()
             );
@@ -465,7 +465,7 @@ fn ours() {
 }
 
 /// The speed of SoftLight (brief S1-49, landing 1, A1; decision 2 of the S1-34 review): an A4 page
-/// at 300 dpi, two fills of the whole page, the second in the mode SoftLight, Overlay or Multiply;
+/// at 300 ppi, two fills of the whole page, the second in the mode SoftLight, Overlay or Multiply;
 /// 8 and 16 bits, work (16 bits with the count O13), the best of 5. The thresholds are the
 /// coordinator's decision of 2026-12-03 (`docs/tasks/S1-49/review.md`, 'stop of landing 1:
 /// SoftLight speed', item 1): SoftLight no longer than 1.8 × (at 8 bits) and 3 × (at 16 bits) of

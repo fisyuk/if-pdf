@@ -1,7 +1,7 @@
 //! The own families of A3 S1-19, part 3 (the brief, 'Own families'): F is type 1, S is meshes 4–7,
 //! O is mesh and type 1 errors, Ts is colour spaces on types 4 and 6. The seeds, ranges and the
 //! number of cases are fixed by this file before the first comparison with gs; pages of 100 × 100
-//! pt, resolutions 72, 150, 300, 600 dpi. The 'smooth colour' expectation is with the R12 twin (the
+//! pt, resolutions 72, 150, 300, 600 ppi. The 'smooth colour' expectation is with the R12 twin (the
 //! same geometry with solid colours) and a page without shading (M in gs).
 // The angle range is the literal 6.28, fixed before the first comparison with gs (as in
 // `families.rs`).
@@ -17,7 +17,7 @@ const SEED_S: u64 = 0x5119_0012;
 const SEED_C: u64 = 0x5119_0014;
 
 const MB: &str = "0 0 100 100";
-const DPIS: [u32; 4] = [72, 150, 300, 600];
+const PPIS: [u32; 4] = [72, 150, 300, 600];
 /// The mesh coordinates of the families: `Decode [0 100]` is the whole page.
 const XY: (f64, f64) = (0.0, 100.0);
 
@@ -46,7 +46,7 @@ pub(crate) fn smooth(
     Case {
         name,
         pdf: page(env, res, shading, objects, true),
-        dpis: DPIS.to_vec(),
+        ppis: PPIS.to_vec(),
         expect: Expect::Smooth {
             twin: page(env, res, twin, twin_objects, true),
             blank: page(env, res, shading, objects, false),
@@ -62,7 +62,7 @@ fn plain(name: String, pdf: Vec<u8>, expect: Expect, draft: bool) -> Case {
     Case {
         name,
         pdf,
-        dpis: DPIS.to_vec(),
+        ppis: PPIS.to_vec(),
         expect,
         warning: None,
         built: None,

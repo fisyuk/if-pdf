@@ -22,9 +22,9 @@ impl fmt::Display for EncodeError {
 
 impl std::error::Error for EncodeError {}
 
-/// Dots per metre from dots per inch: ⌊(dpi·10 000 + 127) / 254⌋, as for PNG plates.
-pub fn pixels_per_meter(dpi: u32) -> u32 {
-    let ppm = (u64::from(dpi) * 10_000 + 127) / 254;
+/// Pixels per metre from pixels per inch: ⌊(ppi·10 000 + 127) / 254⌋, as for PNG plates.
+pub fn pixels_per_meter(ppi: u32) -> u32 {
+    let ppm = (u64::from(ppi) * 10_000 + 127) / 254;
     u32::try_from(ppm).unwrap_or(u32::MAX)
 }
 
@@ -49,11 +49,11 @@ pub(crate) fn png_color(
     height: u32,
     alpha: bool,
     samples: &[u8],
-    dpi: u32,
+    ppi: u32,
     profile: Option<FileProfile<'_>>,
 ) -> Result<Vec<u8>, EncodeError> {
     let kind = if alpha { Samples::Rgba } else { Samples::Rgb };
-    png_rows(width, height, kind, samples, dpi, profile)
+    png_rows(width, height, kind, samples, ppi, profile)
 }
 
 /// The PNG of a whole image through [`PngRows`], fed row by row.
@@ -62,10 +62,10 @@ pub(crate) fn png_rows(
     height: u32,
     kind: Samples,
     samples: &[u8],
-    dpi: u32,
+    ppi: u32,
     profile: Option<FileProfile<'_>>,
 ) -> Result<Vec<u8>, EncodeError> {
-    let mut png = PngRows::new(dpi, profile);
+    let mut png = PngRows::new(ppi, profile);
     png.start(width, height, kind)?;
     let row = (width as usize).saturating_mul(kind.channels()).max(1);
     for line in samples.chunks(row) {
@@ -99,7 +99,7 @@ impl std::io::Write for Shared {
 /// The PNG writer of the preview's 8-bit images by rows (brief S1-181 P2, D6, `design.md` §3.3):
 /// every 8-bit PNG of this crate comes from it, so an image written whole and the same image
 /// written by rows give the same bytes. Gray is type 0, RGB type 2, RGBA type 6, 8 bits;
-/// `Compression::Fast`, `pHYs` by `dpi`, no `tIME` or text. Colour chunks by `profile`
+/// `Compression::Fast`, `pHYs` by `ppi`, no `tIME` or text. Colour chunks by `profile`
 /// ([`FileProfile`]): none — no colour chunk; [`FileProfile::Srgb`] — `sRGB` with intent 1 and
 /// `gAMA` 45455 (PNG 3rd ed. §11.3.2.5), no `iCCP` or `cHRM`, and a refusal on gray;
 /// [`FileProfile::Icc`] — `iCCP` written by hand before the image data (`png` 0.18 names the
@@ -125,7 +125,7 @@ impl std::io::Write for Shared {
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 pub struct PngRows<'p> {
-    dpi: u32,
+    ppi: u32,
     profile: Option<FileProfile<'p>>,
     out: Shared,
     stream: Option<png::StreamWriter<'static, Shared>>,
@@ -134,7 +134,7 @@ pub struct PngRows<'p> {
 impl fmt::Debug for PngRows<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("PngRows")
-            .field("dpi", &self.dpi)
+            .field("ppi", &self.ppi)
             .field("profile", &self.profile)
             .finish_non_exhaustive()
     }
@@ -145,11 +145,11 @@ fn codec(error: png::EncodingError) -> EncodeError {
 }
 
 impl<'p> PngRows<'p> {
-    /// A writer of files at `dpi` with the colour chunks of `profile`; no file until
+    /// A writer of files at `ppi` with the colour chunks of `profile`; no file until
     /// [`PngRows::start`] or [`ImageRows::begin`].
-    pub fn new(dpi: u32, profile: Option<FileProfile<'p>>) -> PngRows<'p> {
+    pub fn new(ppi: u32, profile: Option<FileProfile<'p>>) -> PngRows<'p> {
         PngRows {
-            dpi,
+            ppi,
             profile,
             out: Shared::default(),
             stream: None,
@@ -172,7 +172,7 @@ impl<'p> PngRows<'p> {
         });
         encoder.set_depth(png::BitDepth::Eight);
         encoder.set_compression(png::Compression::Fast);
-        let ppm = pixels_per_meter(self.dpi);
+        let ppm = pixels_per_meter(self.ppi);
         encoder.set_pixel_dims(Some(png::PixelDimensions {
             xppu: ppm,
             yppu: ppm,
@@ -247,13 +247,13 @@ impl ImageRows for PngRows<'_> {
     }
 }
 
-/// JPEG RGB: `ifpdf_jpeg::encode_with_icc`, subsampling `S420`, JFIF density — `dpi`; profile `icc`
+/// JPEG RGB: `ifpdf_jpeg::encode_with_icc`, subsampling `S420`, JFIF density — `ppi`; profile `icc`
 /// — APP2 `ICC_PROFILE` markers (ICC.1:2010, B.4), `None` — none.
 pub(crate) fn jpeg_rgb(
     width: u32,
     height: u32,
     rgb: &[u8],
-    dpi: u32,
+    ppi: u32,
     quality: u8,
     icc: Option<&[u8]>,
 ) -> Result<Vec<u8>, EncodeError> {
@@ -264,7 +264,7 @@ pub(crate) fn jpeg_rgb(
             pixels: ifpdf_jpeg::Pixels::Rgb,
             data: rgb,
         },
-        &jpeg_options(dpi, quality),
+        &jpeg_options(ppi, quality),
         icc,
     )
     .map_err(|e| EncodeError(format!("JPEG: {}", e.message)))
@@ -285,36 +285,36 @@ impl Preview {
         }
     }
 
-    /// PNG RGB (without alpha) or RGBA (with alpha), 8 bits; `pHYs` follows `dpi`.
-    pub fn png(&self, dpi: u32) -> Result<Vec<u8>, EncodeError> {
+    /// PNG RGB (without alpha) or RGBA (with alpha), 8 bits; `pHYs` follows `ppi`.
+    pub fn png(&self, ppi: u32) -> Result<Vec<u8>, EncodeError> {
         png_color(
             self.width,
             self.height,
             self.alpha.is_some(),
             &png_samples(self),
-            dpi,
+            ppi,
             None,
         )
     }
 
     /// JPEG RGB: `ifpdf_jpeg::encode`, quality `quality` (1…100), `S420` sampling, JFIF density
-    /// `dpi` (above 65 535 there is no density). With alpha it is a refusal: JPEG has none.
-    pub fn jpeg(&self, dpi: u32, quality: u8) -> Result<Vec<u8>, EncodeError> {
+    /// `ppi` (above 65 535 there is no density). With alpha it is a refusal: JPEG has none.
+    pub fn jpeg(&self, ppi: u32, quality: u8) -> Result<Vec<u8>, EncodeError> {
         if self.alpha.is_some() {
             return Err(EncodeError(
                 "JPEG without alpha: a transparent background is PNG only".into(),
             ));
         }
-        jpeg_rgb(self.width, self.height, &self.rgb, dpi, quality, None)
+        jpeg_rgb(self.width, self.height, &self.rgb, ppi, quality, None)
     }
 }
 
 /// The preview JPEG parameters.
-fn jpeg_options(dpi: u32, quality: u8) -> ifpdf_jpeg::EncodeOptions {
+fn jpeg_options(ppi: u32, quality: u8) -> ifpdf_jpeg::EncodeOptions {
     ifpdf_jpeg::EncodeOptions {
         quality,
         subsampling: ifpdf_jpeg::Subsampling::S420,
         ycc: None,
-        dpi: u16::try_from(dpi).ok(),
+        ppi: u16::try_from(ppi).ok(),
     }
 }

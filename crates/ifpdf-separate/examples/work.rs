@@ -6,7 +6,7 @@
 //! ```
 //!
 //! 1. The corpus (the list is a path per line): the sum of `Interpreter::inks` over all pages of
-//!    the document at 72 dpi — what the census of the operation counts, and the sum of the whole
+//!    the document at 72 ppi — what the census of the operation counts, and the sum of the whole
 //!    call as the operation counts it: census + 2 × `Rendered::content` (`render_measured`; for a
 //!    page that is not ready — its census). Into the output — only numbers, no paths and `/Info`.
 //! 2. Speed: synthetic pages — a Flate stream of 64 MiB of spaces (decompression and the lexer) and

@@ -1,5 +1,5 @@
 //! A5: synthetics of text with gs (brief S1-18). The hashes of the reference planes are in
-//! `tests/text.tsv`: a row per case × device × resolution: name, device, dpi, sha256 of the input,
+//! `tests/text.tsv`: a row per case × device × resolution: name, device, ppi, sha256 of the input,
 //! size, the hash of the plane set (as `tests/synthetic.tsv`) or an expectation (`not_ready`), for
 //! a 'draft' `draft:` and the gs hash.
 //!
@@ -11,9 +11,9 @@
 //!   ifpdf-render --test text`.
 //! - `PDFE_TEXT_ONLY=<substring>`: only the cases with the substring in the name (debugging).
 //!
-//! Catches: a glyph raster of the own render ≠ gs (fonts, render modes, Type 3); axes: 300 dpi
-//! everywhere — sub-pixel advance; 600 dpi and up for family T, §19 Type 3 and the explicit
-//! 1200/2400/4800 rows — the glyph cache threshold; `psdcmyk16` at 72 dpi — 16-bit samples
+//! Catches: a glyph raster of the own render ≠ gs (fonts, render modes, Type 3); axes: 300 ppi
+//! everywhere — sub-pixel advance; 600 ppi and up for family T, §19 Type 3 and the explicit
+//! 1200/2400/4800 rows — the glyph cache threshold; `psdcmyk16` at 72 ppi — 16-bit samples
 //! (S1-81-P6).
 
 #[path = "text/build.rs"]
@@ -81,26 +81,26 @@ impl Device {
 struct Job<'a> {
     case: &'a Case,
     device: Device,
-    dpi: u32,
+    ppi: u32,
 }
 
 impl Job<'_> {
     fn key(&self) -> (String, &'static str, u32) {
-        (self.case.name.clone(), self.device.name(), self.dpi)
+        (self.case.name.clone(), self.device.name(), self.ppi)
     }
 
     fn options(&self, draft: bool) -> Options {
-        let mut o = common::gs_options(self.dpi);
+        let mut o = common::gs_options(self.ppi);
         o.bits = self.device.bits();
         o.draft = draft;
         o
     }
 
-    /// The reference recipe at `dpi`: the `gsref.txt` profiles (as the S1-15 synthetics) and the
+    /// The reference recipe at `ppi`: the `gsref.txt` profiles (as the S1-15 synthetics) and the
     /// font map (R13); for [`Case::symbolic`] with the symbolic fonts of the engine (brief S1-74,
     /// R6).
-    fn recipe(&self, dpi: u32) -> gsref::Recipe {
-        let mut r = gsref::Recipe::new(self.device.gsref(), dpi);
+    fn recipe(&self, ppi: u32) -> gsref::Recipe {
+        let mut r = gsref::Recipe::new(self.device.gsref(), ppi);
         r.profiles = Some(Set::Gsref.recipe());
         assert!(r.fonts);
         if self.case.symbolic {
@@ -110,11 +110,11 @@ impl Job<'_> {
     }
 
     /// The gs input and its resolution: for the contour it is the contour of the pieces of its own
-    /// stroke at 72 dpi ([`Equivalent::Contour`]), otherwise [`Case::gs_pdf`] at the resolution of
+    /// stroke at 72 ppi ([`Equivalent::Contour`]), otherwise [`Case::gs_pdf`] at the resolution of
     /// the job.
     fn gs_input(&self) -> Result<(Vec<u8>, u32), String> {
         match self.case.gs_pdf() {
-            Some(pdf) => Ok((pdf.to_vec(), self.dpi)),
+            Some(pdf) => Ok((pdf.to_vec(), self.ppi)),
             None => contour::contour(&self.case.pdf, 1, &self.options(false))
                 .1
                 .map(|pdf| (pdf, 72))
@@ -157,11 +157,11 @@ fn selected(cases: Vec<Case>) -> Vec<Case> {
 
 /// Whether a job runs (S1-81-P6, audit A; a job's cost is mostly fixed, so the cut drops
 /// whole jobs): the resolution rule [`families::at_resolution`] (shared with
-/// `substitute.rs`); `psdcmyk16` at 72 dpi and at the explicit 1200/2400/4800-dpi rows only —
+/// `substitute.rs`); `psdcmyk16` at 72 ppi and at the explicit 1200/2400/4800-ppi rows only —
 /// glyphs in K change only the sample type at 16 bits.
-fn kept(case: &Case, device: Device, dpi: u32) -> bool {
-    let resolution = families::at_resolution(&case.name, dpi);
-    let depth = device == Device::Tiffsep || dpi == 72 || dpi >= 1200;
+fn kept(case: &Case, device: Device, ppi: u32) -> bool {
+    let resolution = families::at_resolution(&case.name, ppi);
+    let depth = device == Device::Tiffsep || ppi == 72 || ppi >= 1200;
     resolution && depth
 }
 
@@ -169,9 +169,9 @@ fn jobs(cases: &[Case]) -> Vec<Job<'_>> {
     let mut jobs = Vec::new();
     for case in cases {
         for device in Device::ALL {
-            for &dpi in &case.dpis {
-                if kept(case, device, dpi) {
-                    jobs.push(Job { case, device, dpi });
+            for &ppi in &case.ppis {
+                if kept(case, device, ppi) {
+                    jobs.push(Job { case, device, ppi });
                 }
             }
         }
@@ -194,11 +194,11 @@ fn read_file() -> BTreeMap<(String, String, u32), Row> {
         .filter(|l| !l.starts_with('#') && !l.is_empty())
     {
         let cols: Vec<&str> = line.split('\t').collect();
-        let [name, device, dpi, sha256, size, hash] = cols[..] else {
+        let [name, device, ppi, sha256, size, hash] = cols[..] else {
             panic!("row of text.tsv: {line}")
         };
         rows.insert(
-            (name.to_string(), device.to_string(), dpi.parse().unwrap()),
+            (name.to_string(), device.to_string(), ppi.parse().unwrap()),
             Row {
                 sha256: sha256.into(),
                 size: size.into(),
@@ -230,7 +230,7 @@ fn own(pdf: &[u8], options: &Options) -> Result<common::shared::Seen, Error> {
 /// with gs (the coordinator's load rule of 2026-11-29), their file rows remain.
 fn fit(jobs: Vec<Job<'_>>) -> (Vec<Job<'_>>, Vec<Job<'_>>) {
     jobs.into_iter()
-        .partition(|job| job.case.gs_frame(job.dpi, job.device.bytes()) <= cases::FRAME_LIMIT)
+        .partition(|job| job.case.gs_frame(job.ppi, job.device.bytes()) <= cases::FRAME_LIMIT)
 }
 
 /// The gs reference: one gs process at a time (Ilya's decision of 2026-11-29 on the load), the own
@@ -313,12 +313,12 @@ fn own_result(job: &Job<'_>) -> Result<(String, String), String> {
                         noted.join(" | ")
                     ));
                 }
-                // Below 150 dpi the initial `/SA` in gs is `true`, by the standard `false` (S1-24):
+                // Below 150 ppi the initial `/SA` in gs is `true`, by the standard `false` (S1-24):
                 // a stroke without an explicit `/SA` goes into the count of differences also where
                 // the pixels are the same. As in `stroke.rs`: the same result and no warning on the
                 // input with an explicit `/SA false`; the comparison with gs is by the file
                 // (`hashes`, `with_gs`).
-                (None, false) if job.dpi < 150 => {
+                (None, false) if job.ppi < 150 => {
                     let explicit = own(&sa_false(&job.case.pdf), &job.options(false))
                         .map_err(|e| format!("рендер с /SA false: {e}"))?;
                     if explicit.hash != r.hash || !explicit.noted.is_empty() {
@@ -362,12 +362,12 @@ fn hashes() {
     let file = read_file();
     let results = parallel(&jobs, |job| {
         let sha = job.case.input_sha();
-        let (name, device, dpi) = job.key();
-        let Some(row) = file.get(&(name.clone(), device.to_string(), dpi)) else {
-            return Err(format!("{name} {device} {dpi}: no row in the file; {HINT}"));
+        let (name, device, ppi) = job.key();
+        let Some(row) = file.get(&(name.clone(), device.to_string(), ppi)) else {
+            return Err(format!("{name} {device} {ppi}: no row in the file; {HINT}"));
         };
         if row.sha256 != sha {
-            return Err(format!("{name} {device} {dpi}: вход изменился; {HINT}"));
+            return Err(format!("{name} {device} {ppi}: вход изменился; {HINT}"));
         }
         // The contour is an equivalent input only if the own render of it is the same as that of
         // the case.
@@ -386,10 +386,10 @@ fn hashes() {
                 Ok(true) => {}
                 Ok(false) => {
                     return Err(format!(
-                        "{name} {device} {dpi}: own render of the contour ≠ own render of the case"
+                        "{name} {device} {ppi}: own render of the contour ≠ own render of the case"
                     ));
                 }
-                Err(e) => return Err(format!("{name} {device} {dpi}: {e}")),
+                Err(e) => return Err(format!("{name} {device} {ppi}: {e}")),
             }
         }
         match own_result(job) {
@@ -400,10 +400,10 @@ fn hashes() {
                 Ok(())
             }
             Ok((hash, size)) => Err(format!(
-                "{name} {device} {dpi}: свой {hash} {size}, файл {} {}",
+                "{name} {device} {ppi}: свой {hash} {size}, файл {} {}",
                 row.hash, row.size
             )),
-            Err(e) => Err(format!("{name} {device} {dpi}: {e}")),
+            Err(e) => Err(format!("{name} {device} {ppi}: {e}")),
         }
     });
     let errors: Vec<String> = results.into_iter().filter_map(Result::err).collect();
@@ -469,17 +469,17 @@ fn frames_fit() {
     let mut worst = (0u64, String::new());
     let mut over = Vec::new();
     for case in &cases {
-        for &dpi in &case.dpis {
-            let frame = case.frame(dpi);
+        for &ppi in &case.ppis {
+            let frame = case.frame(ppi);
             if frame > cases::FRAME_LIMIT {
-                over.push(format!("{} {dpi}: {frame} байт", case.name));
+                over.push(format!("{} {ppi}: {frame} байт", case.name));
             }
-            let page = case.gs_page(dpi, Device::Psd16.bytes());
+            let page = case.gs_page(ppi, Device::Psd16.bytes());
             if page > cases::gs_max_bitmap() {
-                over.push(format!("{} {dpi}: gs frame {page} bytes, bands", case.name));
+                over.push(format!("{} {ppi}: gs frame {page} bytes, bands", case.name));
             }
             if frame > worst.0 {
-                worst = (frame, format!("{} {dpi}", case.name));
+                worst = (frame, format!("{} {ppi}", case.name));
             }
         }
     }
@@ -489,7 +489,7 @@ fn frames_fit() {
     let (_, heavy) = fit(all);
     let mut by: std::collections::BTreeMap<(&str, u32), usize> = Default::default();
     for job in &heavy {
-        *by.entry((job.device.name(), job.dpi)).or_default() += 1;
+        *by.entry((job.device.name(), job.ppi)).or_default() += 1;
     }
     eprintln!("gs frame over 4 GB: {} of {total} runs {by:?}", heavy.len());
     if let Some(dir) = std::env::var_os("PDFE_TEXT_DUMP") {
@@ -504,7 +504,7 @@ fn frames_fit() {
                 Some((Equivalent::Page(pdf), _)) => {
                     fs::write(Path::new(&dir).join(format!("{}.std.pdf", case.name)), pdf).unwrap();
                 }
-                // The contour is at the 72 dpi of the case.
+                // The contour is at the 72 ppi of the case.
                 Some((Equivalent::Contour, _)) => {
                     if let Some(pdf) = contour::contour(&case.pdf, 1, &common::gs_options(72)).1 {
                         fs::write(
@@ -520,12 +520,12 @@ fn frames_fit() {
     }
     if std::env::var_os("PDFE_TEXT_FRAMES").is_some() {
         for case in &cases {
-            for &dpi in case.dpis.iter().filter(|d| **d >= 1200) {
+            for &ppi in case.ppis.iter().filter(|d| **d >= 1200) {
                 eprintln!(
-                    "{} {dpi}: {:?} pt, {} байт",
+                    "{} {ppi}: {:?} pt, {} байт",
                     case.name,
                     case.size,
-                    case.frame(dpi)
+                    case.frame(ppi)
                 );
             }
         }
@@ -549,11 +549,11 @@ fn same_pixels() {
         let other = case.same.as_deref().unwrap();
         for device in Device::ALL {
             // The jobs of the axis rule ([`kept`]) only: the file has no other rows.
-            for &dpi in case.dpis.iter().filter(|&&dpi| kept(case, device, dpi)) {
-                let row = |name: &str| file.get(&(name.to_string(), device.name().into(), dpi));
+            for &ppi in case.ppis.iter().filter(|&&ppi| kept(case, device, ppi)) {
+                let row = |name: &str| file.get(&(name.to_string(), device.name().into(), ppi));
                 let (Some(a), Some(b)) = (row(&case.name), row(other)) else {
                     panic!(
-                        "{} {} {dpi}: no rows of the pair; {HINT}",
+                        "{} {} {ppi}: no rows of the pair; {HINT}",
                         case.name,
                         device.name()
                     );
@@ -561,7 +561,7 @@ fn same_pixels() {
                 assert_eq!(
                     a.hash,
                     b.hash,
-                    "{} = {other}, {} {dpi}",
+                    "{} = {other}, {} {ppi}",
                     case.name,
                     device.name()
                 );
@@ -678,17 +678,17 @@ fn with_gs() {
         table: Option<String>,
     }
     let results = parallel(&jobs, |job| {
-        let (name, device, dpi) = job.key();
+        let (name, device, ppi) = job.key();
         let sha = job.case.input_sha();
         let draft = match &job.case.expect {
             Expect::NotReady(_) => {
                 let line = match own_result(job) {
-                    Ok((hash, size)) => format!("{name}\t{device}\t{dpi}\t{sha}\t{size}\t{hash}"),
-                    Err(e) => format!("{name}\t{device}\t{dpi}\t{sha}\t-\tошибка: {e}"),
+                    Ok((hash, size)) => format!("{name}\t{device}\t{ppi}\t{sha}\t{size}\t{hash}"),
+                    Err(e) => format!("{name}\t{device}\t{ppi}\t{sha}\t-\tошибка: {e}"),
                 };
                 let error = own_result(job)
                     .err()
-                    .map(|e| format!("{name} {device} {dpi}: {e}"));
+                    .map(|e| format!("{name} {device} {ppi}: {e}"));
                 return Res {
                     line: Some(line),
                     error,
@@ -698,23 +698,23 @@ fn with_gs() {
             Expect::Draft(_) => true,
             Expect::Match => false,
         };
-        let (pdf, gs_dpi) = match job.gs_input() {
+        let (pdf, gs_ppi) = match job.gs_input() {
             Ok(v) => v,
             Err(e) => {
                 return Res {
                     line: None,
-                    error: Some(format!("{name} {device} {dpi}: {e}")),
+                    error: Some(format!("{name} {device} {ppi}: {e}")),
                     table: None,
                 };
             }
         };
         let input = input(&inputs.0, &name, &pdf);
-        let reference = match reference(&cache, &input, &job.recipe(gs_dpi)) {
+        let reference = match reference(&cache, &input, &job.recipe(gs_ppi)) {
             Ok(r) => r,
             Err(e) => {
                 return Res {
                     line: None,
-                    error: Some(format!("{name} {device} {dpi}: нет эталона gs: {e}")),
+                    error: Some(format!("{name} {device} {ppi}: нет эталона gs: {e}")),
                     table: None,
                 };
             }
@@ -729,10 +729,10 @@ fn with_gs() {
         } else {
             gs_hash.clone()
         };
-        let line = format!("{name}\t{device}\t{dpi}\t{sha}\t{size}\t{stored}");
+        let line = format!("{name}\t{device}\t{ppi}\t{sha}\t{size}\t{stored}");
         let mut errors = Vec::new();
         if !regen {
-            match file.get(&(name.clone(), device.to_string(), dpi)) {
+            match file.get(&(name.clone(), device.to_string(), ppi)) {
                 Some(row) if row.sha256 == sha && row.hash == stored => {}
                 Some(row) if row.sha256 != sha => errors.push(format!("вход изменился; {HINT}")),
                 Some(_) => errors.push(format!("reference changed; {HINT}")),
@@ -775,7 +775,7 @@ fn with_gs() {
                                 )
                             })
                             .collect();
-                        let stem = format!("{name}-{device}-{dpi}");
+                        let stem = format!("{name}-{device}-{ppi}");
                         dump(&out.0, &stem, &side, &reference);
                         errors.push(format!(
                             "own ≠ gs: {:?}, size {}x{} / {size}; {}",
@@ -792,7 +792,7 @@ fn with_gs() {
             Err(e) => errors.push(format!("рендер: {e}")),
         }
         let table = match &job.case.check {
-            Some(check) if check.dpi == dpi && job.device == Device::Tiffsep => {
+            Some(check) if check.ppi == ppi && job.device == Device::Tiffsep => {
                 table(check, &reference)
                     .err()
                     .map(|e| format!("{name}: {e}"))
@@ -802,7 +802,7 @@ fn with_gs() {
         Res {
             line: Some(line),
             error: (!errors.is_empty())
-                .then(|| format!("{name} {device} {dpi}: {}", errors.join("; "))),
+                .then(|| format!("{name} {device} {ppi}: {}", errors.join("; "))),
             table,
         }
     });
@@ -835,13 +835,13 @@ fn with_gs() {
             .collect();
         let all = cases::all();
         let mut text = String::from(
-            "# Синтетика текста S1-18 (бриф A5): имя\tустройство\tdpi\tsha256 входа\t\
+            "# Синтетика текста S1-18 (бриф A5): имя\tустройство\tppi\tsha256 входа\t\
              размер\tхеш пластин gs или ожидание; std: — хеш gs на равносильном файле \
              (расхождение gs со стандартом). Пересчёт — только из эталонов gs.\n",
         );
         for job in self::jobs(&all) {
-            let (name, device, dpi) = job.key();
-            let key = (name, device.to_string(), dpi);
+            let (name, device, ppi) = job.key();
+            let key = (name, device.to_string(), ppi);
             let line = match (fresh.get(&key), file.get(&key)) {
                 (Some(line), _) => line.clone(),
                 (None, Some(row)) => format!(
@@ -882,7 +882,7 @@ fn with_gs() {
 fn gs_mode_check(job: &Job<'_>, cache: &gsref::Cache, dir: &Path) -> Result<(), String> {
     let (name, ..) = job.key();
     let input = input(dir, &name, &job.case.pdf);
-    let reference = reference(cache, &input, &job.recipe(job.dpi))
+    let reference = reference(cache, &input, &job.recipe(job.ppi))
         .map_err(|e| format!("no gs reference of the original: {e}"))?;
     let mut o = job.options(false);
     common::gs_rules(&mut o, true);
@@ -907,7 +907,7 @@ fn gs_reading_check(
 ) -> Result<(), String> {
     let (name, ..) = job.key();
     let input = input(dir, &name, &job.case.pdf);
-    let reference = reference(cache, &input, &job.recipe(job.dpi))
+    let reference = reference(cache, &input, &job.recipe(job.ppi))
         .map_err(|e| format!("no gs reference of the original: {e}"))?;
     let reading = own(page, &job.options(false)).map_err(|e| format!("gs reading: {e}"))?;
     let mine = own(&job.case.pdf, &job.options(false)).map_err(|e| format!("рендер: {e}"))?;
@@ -938,27 +938,27 @@ fn without_map() {
     let inputs = Temp::new("text-nomap");
     let file = read_file();
     let errors: Vec<String> = parallel(&jobs, |job| {
-        let (name, device, dpi) = job.key();
-        let (pdf, gs_dpi) = match job.gs_input() {
+        let (name, device, ppi) = job.key();
+        let (pdf, gs_ppi) = match job.gs_input() {
             Ok(v) => v,
-            Err(e) => return Some(format!("{name} {device} {dpi}: {e}")),
+            Err(e) => return Some(format!("{name} {device} {ppi}: {e}")),
         };
         let input = input(&inputs.0, &name, &pdf);
-        let mut recipe = job.recipe(gs_dpi);
+        let mut recipe = job.recipe(gs_ppi);
         recipe.fonts = false;
         let reference = match reference(&cache, &input, &recipe) {
             Ok(r) => r,
-            Err(e) => return Some(format!("{name} {device} {dpi}: нет эталона: {e}")),
+            Err(e) => return Some(format!("{name} {device} {ppi}: нет эталона: {e}")),
         };
         let hash = plates_hash(&reference);
-        let row = file.get(&(name.clone(), device.to_string(), dpi))?;
+        let row = file.get(&(name.clone(), device.to_string(), ppi))?;
         let stored = row
             .hash
             .strip_prefix("draft:")
             .or_else(|| row.hash.strip_prefix("std:"))
             .unwrap_or(&row.hash);
         (stored != hash)
-            .then(|| format!("{name} {device} {dpi}: another reference without the map"))
+            .then(|| format!("{name} {device} {ppi}: another reference without the map"))
     })
     .into_iter()
     .flatten()
@@ -1051,7 +1051,7 @@ fn row_runs(ink: &[bool], width: usize, y: usize) -> Vec<(usize, usize)> {
 /// operations, such as line width, shall be interpreted in user space rather than in text space').
 /// `4 w`, `50 Tz`, a slanted Tm (the vertical edge of the glyph is tilted by θ, tan θ = 0.25; the
 /// horizontal one stays horizontal), `1 Tr (I) Tj`: the stroke band along the normal to the edge,
-/// across the stem and across the top edge, is the same, W = 4·dpi/72, at 72 and 300 dpi. A run of
+/// across the stem and across the top edge, is the same, W = 4·ppi/72, at 72 and 300 ppi. A run of
 /// pixels across a band of width W' (along a row at the stem W' = W / cos θ, along a column at the
 /// edge W' = W) when a stroke piece is painted by 'any part' (`research/21` §4, S1-24) is from ⌈W'⌉
 /// to ⌈W'⌉ + 1, that is W' + 1 ± 1. The gs pen (Trm × CTM: a circle of radius h' = |Trm⁻¹·(hw, 0)|
@@ -1065,24 +1065,24 @@ fn text_stroke_pen_in_user_space() {
     let doc = open(&pdf);
     let page = doc.page(1).unwrap().unwrap();
     let cos = 1.0 / (1.0 + SKEW * SKEW).sqrt();
-    for dpi in [72u32, 300] {
-        let rendered = render(&doc, &page, &common::gs_options(dpi)).unwrap();
+    for ppi in [72u32, 300] {
+        let rendered = render(&doc, &page, &common::gs_options(ppi)).unwrap();
         let (ink, width, height) = black(&rendered.plates);
-        let band = 4.0 * f64::from(dpi) / 72.0;
+        let band = 4.0 * f64::from(ppi) / 72.0;
         let rows: Vec<usize> = (0..height)
             .filter(|&y| ink[y * width..(y + 1) * width].iter().any(|&on| on))
             .collect();
         let (Some(&top), Some(&bottom)) = (rows.first(), rows.last()) else {
-            panic!("{dpi} dpi: no stroke");
+            panic!("{ppi} ppi: no stroke");
         };
         // The stem: in the middle of the height there are two bands (the left and right edges).
         let mid = row_runs(&ink, width, (top + bottom) / 2);
-        assert_eq!(mid.len(), 2, "{dpi} dpi: the middle row {mid:?}");
+        assert_eq!(mid.len(), 2, "{ppi} ppi: the middle row {mid:?}");
         let any_part = |run: usize, exact: f64| (run as f64 - (exact + 1.0)).abs() <= 1.0;
         for (a, b) in &mid {
             assert!(
                 any_part(b - a, band / cos),
-                "{dpi} dpi: the stem band along the row {} px, expected {:.2} + 1 ± 1",
+                "{ppi} ppi: the stem band along the row {} px, expected {:.2} + 1 ± 1",
                 b - a,
                 band / cos
             );
@@ -1093,16 +1093,16 @@ fn text_stroke_pen_in_user_space() {
         assert_eq!(
             below.len(),
             2,
-            "{dpi} dpi: the row below the edge {below:?}"
+            "{ppi} ppi: the row below the edge {below:?}"
         );
         let x = (below[0].1 + below[1].0) / 2;
         let Some(start) = (0..height).find(|&y| ink[y * width + x]) else {
-            panic!("{dpi} dpi: no colourant in the column {x}");
+            panic!("{ppi} ppi: no colourant in the column {x}");
         };
         let across = (start..height).take_while(|&y| ink[y * width + x]).count();
         assert!(
             any_part(across, band),
-            "{dpi} dpi: the band of the top edge {across} px, expected {band:.2} + 1 ± 1"
+            "{ppi} ppi: the band of the top edge {across} px, expected {band:.2} + 1 ± 1"
         );
     }
 }
@@ -1214,7 +1214,7 @@ fn text_fill_stroke_glyphs_under_compositor() {
 }
 
 /// The check of the overlaps of the glyphs of a show in mode 2 under the compositor (diff review of
-/// step 5g, item 1): 'H' 40 pt, glyphs on top of each other (`Tc` = −width), `ca CA 0.5`, 150 dpi.
+/// step 5g, item 1): 'H' 40 pt, glyphs on top of each other (`Tc` = −width), `ca CA 0.5`, 150 ppi.
 /// - `TK` false, one colourant: the overlap is a record at the second glyph, no check after that:
 ///   the growth of work from 8 to 16 glyphs is the same as with `TK` true (no check at all);
 /// - `TK` true, different colourants (a fill over the stroke of the previous one is without a

@@ -23,9 +23,9 @@ fn open(page: &str, content: &str) -> Document {
     .expect("the synthetics open")
 }
 
-fn plates(doc: &Document, dpi: u32, page_space: bool) -> Plates {
+fn plates(doc: &Document, ppi: u32, page_space: bool) -> Plates {
     let page = doc.page(1).expect("page").expect("the page is readable");
-    let mut options = Options::new(dpi);
+    let mut options = Options::new(ppi);
     options.page_space = page_space;
     render(doc, &page, &options).expect("render").plates
 }
@@ -48,20 +48,20 @@ const CONTENT: &str = "0 0 0 1 k 0 0 10 10 re f 90 0 10 10 re f 0 40 10 10 re f 
 
 #[test]
 fn integral_size_matches_default_geometry() {
-    // 100 × 50 pt at 72 and 144 dpi — integer sides: the plates are byte-for-byte the same.
+    // 100 × 50 pt at 72 and 144 ppi — integer sides: the plates are byte-for-byte the same.
     let doc = open("/MediaBox [0 0 100 50]", CONTENT);
-    for dpi in [72, 144] {
+    for ppi in [72, 144] {
         assert_eq!(
-            plates(&doc, dpi, true),
-            plates(&doc, dpi, false),
-            "{dpi} dpi"
+            plates(&doc, ppi, true),
+            plates(&doc, ppi, false),
+            "{ppi} ppi"
         );
     }
 }
 
 #[test]
 fn fractional_size_rounds_up_and_differs_only_in_rounding_band() {
-    // 100.3 × 50.2 pt at 72 dpi: by default 100 × 50, in the page space — 101 × 51 (rounded up);
+    // 100.3 × 50.2 pt at 72 ppi: by default 100 × 50, in the page space — 101 × 51 (rounded up);
     // the grid is anchored at the lower left corner: the row y of the default raster is the row y +
     // 1 of the page space (an extra row on top), the columns are the same.
     let doc = open("/MediaBox [0 0 100.3 50.2]", CONTENT);
@@ -115,7 +115,7 @@ fn rotate_and_crop_box_do_not_apply() {
 
 #[test]
 fn user_unit_and_media_box_origin() {
-    // `/UserUnit 2`: the sides in pt are twice as large, the raster 200 × 100 at 72 dpi; a K square
+    // `/UserUnit 2`: the sides in pt are twice as large, the raster 200 × 100 at 72 ppi; a K square
     // of 10 × 10 units — 20 × 20 pixels in the lower left corner.
     let doc = open("/MediaBox [0 0 100 50] /UserUnit 2", CONTENT);
     let space = plates(&doc, 72, true);
@@ -138,7 +138,7 @@ fn user_unit_and_media_box_origin() {
 
 #[test]
 fn near_integral_side_is_integral() {
-    // 110.8 − 10.5 = 100.3 pt and 70.95 − 20.25 = 50.7 pt at 720 dpi — exactly 1003 × 507; in `f32`
+    // 110.8 − 10.5 = 100.3 pt and 70.95 − 20.25 = 50.7 pt at 720 ppi — exactly 1003 × 507; in `f32`
     // the side 100.3 is slightly larger, and a plain 'round up' would give 1004 (the step 0
     // measurement of P1b).
     let doc = open("/MediaBox [10.5 20.25 110.8 70.95]", "");

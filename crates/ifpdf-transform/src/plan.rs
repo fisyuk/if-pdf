@@ -31,7 +31,7 @@ pub struct Plan {
     /// Spot colourants to process (S1-52 P1g): the S1-43 mechanism one step before the colour
     /// conversion (T1); name
     /// patterns are case-sensitive (the default of the S1-43 ticket).
-    /// Inside soft-mask groups and `KeepContent` regions a replaced definition is rewritten
+    /// Inside soft-mask groups a replaced definition is rewritten
     /// as on the page when its alternate is on the target, and one whose alternate is off
     /// the target is composed only where the nearest effective group space of the paint
     /// is the target's own, else the document is refused `transform.not_ready` 'replaced
@@ -138,7 +138,6 @@ impl Sources {
 pub enum Blend {
     Keep,
     Replace,
-    KeepContent,
 }
 
 /// Overprint after conversion (T5).
@@ -154,11 +153,6 @@ pub enum Overprint {
 /// Output intent of the document (T10).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OutputIntentRule {
-    Keep,
-    /// P1v: the intent profile → P, `OutputConditionIdentifier` is `identifier`.
-    Replace {
-        identifier: Vec<u8>,
-    },
     Drop,
 }
 
@@ -166,7 +160,6 @@ pub enum OutputIntentRule {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ImageEncode {
     Flate,
-    Dct { quality: u8 },
 }
 
 /// Conversion of document colour to model `model` of profile `destination` (P).
@@ -190,13 +183,6 @@ pub struct ColorTarget {
     pub overprint: Overprint,
     pub output_intent: Option<OutputIntentRule>,
     pub image_encode: Option<ImageEncode>,
-    /// Colour of the entries of annotations, fields and the form (`/C`, `/IC`, `/MK /BC`, `/MK
-    /// /BG`, `/DA`;
-    /// S1-72 P2, design R9): `false` leaves the entries untouched, as gs 10.08.0 does (the standard
-    /// does not require conversion); `true` converts by R2 of the target model with all three
-    /// models,
-    /// `/IC` of Redact, `/Opt`, `/MK /CA`, `/DS`, `/RC`, `/RV` are not touched.
-    pub annotation_colors: bool,
     /// Confirmation that the guard removes PDF/X and PDF/A claims (S1-72 P3, design R10): `true`
     /// means
     /// the caller began `ifpdf_conform::Guard::begin` before [`run`](fn@crate::run) with the sets
@@ -216,13 +202,12 @@ pub struct ColorTarget {
     /// `gray: KOnly` (brief S1-54-Ch3b) replaces, at every model, an ICCBased N = 1 space
     /// (with `/Range` [0 1] or none, a grey profile that loads) and a CalGray space (points
     /// accepted at `OFF`), wherever the render reads them as DeviceGray
-    /// (`ifpdf_color::Converter::gray_replaced`): outside soft masks and `KeepContent`
-    /// regions they are written `/DeviceGray` with the same numbers (DeviceGray on CMYK is
-    /// K = 1 − g, ISO 32000-2 §10.4.2.3); data, functions, tables and operands stay byte for
-    /// byte, no image is re-encoded, overprint does not change (§8.6.7). A replaced
-    /// `/DefaultGray` is removed (seen by a mask or a `KeepContent` frame:
-    /// `transform.context`); a group kept by [`Blend::Keep`] with a replaced ICCBased `/CS`
-    /// gets `/CS /DeviceGray`. What is not replaced goes as at `OFF`. With the inks step or
+    /// (`ifpdf_color::Converter::gray_replaced`): outside soft masks they are written
+    /// `/DeviceGray` with the same numbers (DeviceGray on CMYK is K = 1 − g, ISO 32000-2
+    /// §10.4.2.3); data, functions, tables and operands stay byte for byte, no image is
+    /// re-encoded, overprint does not change (§8.6.7). A replaced `/DefaultGray` is removed
+    /// (seen by a mask: `transform.context`); a group kept by [`Blend::Keep`] with a replaced
+    /// ICCBased `/CS` gets `/CS /DeviceGray`. What is not replaced goes as at `OFF`. With the inks step or
     /// the black paint `gray: KOnly` is refused (`transform.not_ready`). With flattened pages
     /// ([`Plan::flatten`]) a mode is refused (`transform.not_ready`): their raster is built
     /// at `OFF`.
@@ -251,18 +236,16 @@ pub struct ColorTarget {
     /// Two recorded differences from the render of the source in the mode: under
     /// [`Blend::Replace`] a group that is not CMYK becomes CMYK and its operands are
     /// corrected as the mode means, while the render converts them into the source group
-    /// uncorrected; content of regions kept by [`Blend::KeepContent`] stays untouched, so
-    /// no mode acts in it, while the render corrects paint colours in a kept CMYK region.
+    /// uncorrected.
     pub keep_black: ifpdf_color::KeepBlack,
 }
 
 impl ColorTarget {
     /// Values by the standard: the intent of the object, BPC off (decision 2026-12-03),
-    /// what is visible under overprint is kept, no replacement of embedded profiles, annotation
-    /// entries are not touched (`annotation_colors: false`, as gs); the judgement fields
-    /// (`blend`, `output_intent`, `image_encode`) are `None`; claims are not entrusted to the guard
-    /// (`claims_guarded: false`: a refusal, not a behavioural default); keep-black off
-    /// (`KeepBlack::OFF`: keeping black is an explicit choice, never a default).
+    /// what is visible under overprint is kept, no replacement of embedded profiles; the
+    /// judgement fields (`blend`, `output_intent`, `image_encode`) are `None`; claims are not
+    /// entrusted to the guard (`claims_guarded: false`: a refusal, not a behavioural default);
+    /// keep-black off (`KeepBlack::OFF`: keeping black is an explicit choice, never a default).
     pub fn new(destination: Arc<[u8]>, sources: Sources) -> ColorTarget {
         ColorTarget {
             model: Model::Cmyk,
@@ -275,7 +258,6 @@ impl ColorTarget {
             overprint: Overprint::Visible,
             output_intent: None,
             image_encode: None,
-            annotation_colors: false,
             claims_guarded: false,
             keep_black: ifpdf_color::KeepBlack::OFF,
         }

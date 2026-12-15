@@ -55,39 +55,39 @@ fn page(twin: bool) -> Vec<u8> {
 }
 
 /// The render's plate hash.
-fn draw(bytes: &[u8], dpi: u32) -> String {
+fn draw(bytes: &[u8], ppi: u32) -> String {
     let doc = open(bytes);
     let page = doc.page(1).unwrap().unwrap();
-    let r = render(&doc, &page, &Options::new(dpi)).unwrap();
+    let r = render(&doc, &page, &Options::new(ppi)).unwrap();
     plates_hash(&to_gsref(&r.plates))
 }
 
 /// A8: 10,000 `rg` at an ICCBased `/DefaultRGB` — not slower than the same page with an explicit
-/// `/X cs … scn` by more than 1.1 times; the render is the same (72 and 300 dpi).
+/// `/X cs … scn` by more than 1.1 times; the render is the same (72 and 300 ppi).
 #[test]
 #[ignore]
 fn default_rgb_no_slower_than_explicit() {
     let with_default = page(false);
     let twin = page(true);
     let mut slow = Vec::new();
-    for dpi in [72, 300] {
-        assert_eq!(draw(&with_default, dpi), draw(&twin, dpi), "{dpi} dpi");
+    for ppi in [72, 300] {
+        assert_eq!(draw(&with_default, ppi), draw(&twin, ppi), "{ppi} ppi");
         let (t_twin, t_default) = best_pair(
             || {
-                draw(&twin, dpi);
+                draw(&twin, ppi);
             },
             || {
-                draw(&with_default, dpi);
+                draw(&with_default, ppi);
             },
         );
         let ratio = t_default.as_secs_f64() / t_twin.as_secs_f64();
         eprintln!(
-            "{dpi} dpi: /DefaultRGB {:.3} s, /X cs … scn {:.3} s, ratio {ratio:.3}",
+            "{ppi} ppi: /DefaultRGB {:.3} s, /X cs … scn {:.3} s, ratio {ratio:.3}",
             t_default.as_secs_f64(),
             t_twin.as_secs_f64()
         );
         if ratio > 1.1 {
-            slow.push(format!("{dpi} dpi: {ratio:.3}"));
+            slow.push(format!("{ppi} ppi: {ratio:.3}"));
         }
     }
     assert!(

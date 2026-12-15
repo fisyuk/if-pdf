@@ -61,13 +61,13 @@ impl<'a> Case<'a> {
 }
 
 fn judge(name: &str, side: &str, tol: Tol, rows: &[(u32, u64, u64, u64)]) {
-    for &(dpi, n, far, ink) in rows {
+    for &(ppi, n, far, ink) in rows {
         match tol {
-            Tol::Exact => assert_eq!(n, 0, "{name}: {side} {dpi} dpi"),
-            Tol::Chain => assert_eq!(far, 0, "{name}: {side} {dpi} dpi, distant"),
+            Tol::Exact => assert_eq!(n, 0, "{name}: {side} {ppi} ppi"),
+            Tol::Chain => assert_eq!(far, 0, "{name}: {side} {ppi} ppi, distant"),
             Tol::Hmtx => assert!(
                 n as f64 <= 0.3 * ink as f64,
-                "{name}: {side} {dpi} dpi, differing {n} at colourant {ink}"
+                "{name}: {side} {ppi} ppi, differing {n} at colourant {ink}"
             ),
         }
     }

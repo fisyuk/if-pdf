@@ -624,7 +624,7 @@ fn text_content(
         }
     }
     let width = |byte: u8| widths.get(&byte).copied().unwrap_or(0.0);
-    let scale = crate::MARK_DPI / 72.0;
+    let scale = crate::MARK_PPI / 72.0;
     let mut mark = |codes: &[u8]| {
         let shown: Vec<f64> = codes.iter().map(|code| width(*code)).collect();
         let glyphs = crate::marking_glyphs(codes, &shown, size, tz);

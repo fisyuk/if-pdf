@@ -256,15 +256,15 @@ pub fn content_streams(doc: &Document) -> Vec<ObjId> {
 }
 
 /// Plates of the page `page`: name, 8-bit samples, width, height.
-pub fn plates(doc: &Document, page: usize, dpi: u32) -> Vec<Plate> {
-    try_plates(doc, page, dpi).unwrap()
+pub fn plates(doc: &Document, page: usize, ppi: u32) -> Vec<Plate> {
+    try_plates(doc, page, ppi).unwrap()
 }
 
 /// As [`plates`]; a render refusal (`NotReady`, for example R9 tiles) is given as text.
-pub fn try_plates(doc: &Document, page: usize, dpi: u32) -> Result<Vec<Plate>, String> {
+pub fn try_plates(doc: &Document, page: usize, ppi: u32) -> Result<Vec<Plate>, String> {
     let page = doc.page(page).unwrap().unwrap();
     let mut options = Options::default();
-    options.dpi = dpi;
+    options.ppi = ppi;
     let rendered = render(doc, &page, &options).map_err(|e| format!("{e:?}"))?;
     let (w, h) = (
         rendered.plates.width as usize,
@@ -288,7 +288,7 @@ pub fn try_plates(doc: &Document, page: usize, dpi: u32) -> Result<Vec<Plate>, S
         .collect())
 }
 
-/// 'Edge shift' (S1-27 A7, `crates/ifpdf-draw/tests/text_plates.rs`, `shift`): the number of
+/// 'Edge shift' (S1-27 A7): the number of
 /// differing samples and the largest Chebyshev distance to a sample of the same value in the other
 /// raster (0 means equal; not found within 8 gives 99).
 pub fn shift(a: &[u8], b: &[u8], w: usize, h: usize) -> (usize, u32) {
@@ -323,8 +323,8 @@ pub fn shift(a: &[u8], b: &[u8], w: usize, h: usize) -> (usize, u32) {
 
 /// E over all plates of two pages: the largest distance and the number of differing samples; the
 /// sets of plates must agree.
-pub fn edge(a: &Document, pa: usize, b: &Document, pb: usize, dpi: u32) -> (u32, usize) {
-    try_edge(a, pa, b, pb, dpi).unwrap()
+pub fn edge(a: &Document, pa: usize, b: &Document, pb: usize, ppi: u32) -> (u32, usize) {
+    try_edge(a, pa, b, pb, ppi).unwrap()
 }
 
 /// As [`edge`]; a render refusal is given as text.
@@ -333,10 +333,10 @@ pub fn try_edge(
     pa: usize,
     b: &Document,
     pb: usize,
-    dpi: u32,
+    ppi: u32,
 ) -> Result<(u32, usize), String> {
-    let x = try_plates(a, pa, dpi)?;
-    let y = try_plates(b, pb, dpi)?;
+    let x = try_plates(a, pa, ppi)?;
+    let y = try_plates(b, pb, ppi)?;
     let names = |p: &[Plate]| p.iter().map(|(n, ..)| n.clone()).collect::<Vec<_>>();
     assert_eq!(names(&x), names(&y), "plate sets");
     let mut far = 0;
@@ -350,8 +350,8 @@ pub fn try_edge(
 }
 
 /// Painted samples on all plates (not 0).
-pub fn ink(doc: &Document, page: usize, dpi: u32) -> usize {
-    plates(doc, page, dpi)
+pub fn ink(doc: &Document, page: usize, ppi: u32) -> usize {
+    plates(doc, page, ppi)
         .iter()
         .map(|(_, s, ..)| s.iter().filter(|v| **v != 0).count())
         .sum()

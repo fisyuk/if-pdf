@@ -1079,14 +1079,14 @@ fn devices_by_row() {
         "{e}"
     );
     let ink = devices::find("inkcov").unwrap();
-    assert_eq!((ink.dpi, devices::find("tiffsep").unwrap().dpi), (75, 72));
-    // K3 (brief S1-78 P5a, decision 3): the `tiffscaled*` family renders at 600 dpi without
+    assert_eq!((ink.ppi, devices::find("tiffsep").unwrap().ppi), (75, 72));
+    // K3 (brief S1-78 P5a, decision 3): the `tiffscaled*` family renders at 600 ppi without
     // `-r`, as gs (measure p5_dev2).
     for name in ["tiffscaled8", "tiffscaled24", "tiffscaled32"] {
-        assert_eq!(devices::find(name).unwrap().dpi, 600, "{name}");
+        assert_eq!(devices::find(name).unwrap().ppi, 600, "{name}");
     }
     // K6 (brief S1-78 P5b, decision 7): 600 on `tiffscaled`, `tiffscaled4`, 72 on the others.
-    for (name, dpi) in [
+    for (name, ppi) in [
         ("tiffscaled", 600),
         ("tiffscaled4", 600),
         ("tiffsep1", 72),
@@ -1094,7 +1094,7 @@ fn devices_by_row() {
         ("pngmono", 72),
         ("pngmonod", 72),
     ] {
-        assert_eq!(devices::find(name).unwrap().dpi, dpi, "{name}");
+        assert_eq!(devices::find(name).unwrap().ppi, ppi, "{name}");
     }
 }
 
@@ -1103,7 +1103,7 @@ fn devices_by_row() {
 /// included, S1-166 P1 D6) on `tiffscaled4`; `tiffsep -dBitsPerComponent=1` keeps its class;
 /// `crle` is accepted on `tiffscaled` and `tiffsep1`. Code 1 and nothing written:
 /// `-dMinFeatureSize=5` on `tiffscaled` (`switch.value`), a fractional `-r` on `pbmraw` (the
-/// gray path takes one whole dpi).
+/// gray path takes one whole ppi).
 #[test]
 fn p5b_onebit_classes() {
     for line in [
@@ -1140,11 +1140,11 @@ fn p5b_onebit_classes() {
     }
 }
 
-/// `-r` (brief S1-78 P2a, item 5): an integer and X = Y — `dpi`, otherwise a pair; the last `-r` in
+/// `-r` (brief S1-78 P2a, item 5): an integer and X = Y — `ppi`, otherwise a pair; the last `-r` in
 /// the line decides.
 #[test]
 fn resolution_in_plan() {
-    for (line, dpi, pair) in [
+    for (line, ppi, pair) in [
         (
             "-sDEVICE=tiffsep -o x.tif -r150x300",
             72,
@@ -1164,7 +1164,7 @@ fn resolution_in_plan() {
         ),
     ] {
         let plan = plan_of(line).unwrap();
-        assert_eq!((plan.dpi, plan.resolution), (dpi, pair), "{line}");
+        assert_eq!((plan.ppi, plan.resolution), (ppi, pair), "{line}");
     }
 }
 

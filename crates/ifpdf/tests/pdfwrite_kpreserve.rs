@@ -2,7 +2,7 @@
 //! «Checks», CLI). Inputs: the five pages of `docs/tasks/S1-54-Ch3b/method/kp_pdfwrite_gen.py`
 //! (ICCBased CMYK over the CGATS micro profile, which is not the output profile). Expectations:
 //! the written colour data are K only, and the output rendered by the engine (`pamcmyk32`,
-//! 72 dpi, without `-sOutputICCProfile`, so DeviceCMYK goes as written) equals at the probes
+//! 72 ppi, without `-sOutputICCProfile`, so DeviceCMYK goes as written) equals at the probes
 //! the render of gs 10.08.0 `pdfwrite` with the same keys (`measurements.md`, «measure
 //! kp_pdfwrite», column `pw1` = `pw2`), ±1; the other keys by relations between runs.
 
@@ -22,7 +22,7 @@ const CGATS: &str = "ifpdf-color/tests/fixtures/CGATS001Compat-v2-micro.icc";
 const CMYK: &str = "-sColorConversionStrategy=CMYK";
 const OUTPUT: &str = "-sOutputICCProfile={iso}";
 
-/// Probes of `kp_pdfwrite.json` (x, y in pixels at 72 dpi).
+/// Probes of `kp_pdfwrite.json` (x, y in pixels at 72 ppi).
 const PROBES: [(usize, usize); 2] = [(25, 50), (75, 50)];
 
 /// gs 10.08.0 `pw1` = `pw2` at the probes (C, M, Y, K), `measurements.md`, «measure
@@ -87,7 +87,7 @@ fn pdfwrite(d: &Path, input: &[u8], args: &[&str]) -> Result<Vec<u8>, (i32, Stri
     }
 }
 
-/// The engine's `pamcmyk32` of `pdf` at 72 dpi without an output profile: the probes.
+/// The engine's `pamcmyk32` of `pdf` at 72 ppi without an output profile: the probes.
 fn render(d: &Path, pdf: &[u8]) -> [[u8; 4]; 2] {
     std::fs::write(d.join("render.pdf"), pdf).expect("render input");
     let r = gs(
@@ -114,7 +114,7 @@ fn render(d: &Path, pdf: &[u8]) -> [[u8; 4]; 2] {
         .find_map(|l| l.strip_prefix("WIDTH "))
         .and_then(|w| w.trim().parse().ok())
         .expect("WIDTH");
-    assert_eq!(width, 100, "100 pt at 72 dpi");
+    assert_eq!(width, 100, "100 pt at 72 ppi");
     PROBES.map(|(x, y)| {
         let at = end + (y * width + x) * 4;
         [bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]

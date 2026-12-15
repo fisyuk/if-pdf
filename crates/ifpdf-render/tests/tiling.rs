@@ -4,7 +4,7 @@
 //! 'Landing 3, step 0').
 //!
 //! Catches: a tiling-pattern raster of the own render ≠ gs (cell, period, phase, cell colour);
-//! axes: 72/300/600 dpi — the tiling period reads the scale (`src/tiling.rs`); `psdcmyk16` — 16-bit
+//! axes: 72/300/600 ppi — the tiling period reads the scale (`src/tiling.rs`); `psdcmyk16` — 16-bit
 //! samples (S1-81-P6).
 
 mod common;
@@ -141,9 +141,9 @@ fn fill(p: &Pat) -> Vec<u8> {
 
 // ---------------------------------------------------------------- scenes
 
-fn at(name: &str, pdf: Vec<u8>, dpis: &[u32]) -> Vec<Case> {
-    dpis.iter()
-        .map(|&dpi| case(format!("{name}@{dpi}"), pdf.clone()).at_dpi(dpi))
+fn at(name: &str, pdf: Vec<u8>, ppis: &[u32]) -> Vec<Case> {
+    ppis.iter()
+        .map(|&ppi| case(format!("{name}@{ppi}"), pdf.clone()).at_ppi(ppi))
         .collect()
 }
 
@@ -270,9 +270,9 @@ fn text_and_stencil() -> Vec<Case> {
     let mut out = Vec::new();
     let p = pat(&format!("{C}0 0 10 10 re f {M}10 10 10 10 re f"));
     let font = "/F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>";
-    // A text stroke at 300 dpi: at 72, a 2–3 pt stroke in black is already 'by the standard' at the
+    // A text stroke at 300 ppi: at 72, a 2–3 pt stroke in black is already 'by the standard' at the
     // stroker (thin lines, `/SA`; not from the pattern).
-    let text = |name: &str, body: &str, dpis: &[u32]| {
+    let text = |name: &str, body: &str, ppis: &[u32]| {
         at(
             name,
             pdf(
@@ -281,7 +281,7 @@ fn text_and_stencil() -> Vec<Case> {
                 &[p.object()],
                 (200, 100),
             ),
-            dpis,
+            ppis,
         )
     };
     out.extend(text(
@@ -365,7 +365,7 @@ fn images() -> Vec<Case> {
          /BitsPerComponent 8",
         &[0, 255, 128, 64],
     );
-    // `BBox` 19.2 with step 19.3: the constant-step mode with scale at both 72 and 300 dpi (|b −
+    // `BBox` 19.2 with step 19.3: the constant-step mode with scale at both 72 and 300 ppi (|b −
     // |s|| = 0.1 and 0.42 px).
     let img = pat("q 15 0 0 15 2 2 cm /Im Do Q")
         .bbox("0 0 19.2 19.2")
@@ -696,7 +696,7 @@ fn start_scenes() -> Vec<(&'static str, Vec<u8>)> {
     ]
 }
 
-/// The rows of the scene set [`start_scenes`] at 72 dpi: 'matched' with gs; t6s is by the standard,
+/// The rows of the scene set [`start_scenes`] at 72 ppi: 'matched' with gs; t6s is by the standard,
 /// the twin is t6 (another pattern object in Fm, the same picture by the standard); t2 is by the
 /// stroke rule of S1-24.
 fn starts() -> Vec<Case> {
@@ -814,7 +814,7 @@ const QUANT16: [&str; 6] = [
 const QUANT16_TOLERANCE: u16 = 2;
 
 /// Scenes of the S1-73 P2 brief (`docs/tasks/S1-73/method/s173_p2.py`, `tests/fixtures/s173_p2/`):
-/// a text stroke with a tiling pattern. The stroke is at 300 dpi: at 72 the cyan twin is 'by the
+/// a text stroke with a tiling pattern. The stroke is at 300 ppi: at 72 the cyan twin is 'by the
 /// standard' by the stroke rule of S1-24 (table 52 `/SA`). b2, b4 (`Tr` 2, overlap) are per glyph
 /// (§9.3.6, T2), the twin for gs is the same glyphs as separate shows. f5 (`TK` false) is the T6
 /// limitation, the test `text_pattern.rs::tiling_stroke_no_knockout_one_region_per_show`.
@@ -851,7 +851,7 @@ fn text_strokes() -> Vec<Case> {
 
 /// Scenes of brief S1-85 (`docs/tasks/S1-85/method/`, `tests/fixtures/s185/`): a `B` with a
 /// tiling part in the implicit group §11.7.4.4 (left) beside its explicit twin (right), case
-/// `<state>_<fill><stroke>` as in `fill_stroke_pattern.rs`. At 300 dpi: at 72 the solid twin
+/// `<state>_<fill><stroke>` as in `fill_stroke_pattern.rs`. At 300 ppi: at 72 the solid twin
 /// is "by the standard" by the stroke rule S1-24 (table 52 `/SA`). Not here yet: SU and the
 /// text t1–t5s, "by the standard" as their solid twins (`docs/tasks/S1-85/measurements.md`).
 fn fill_strokes() -> Vec<Case> {
@@ -917,7 +917,7 @@ fn with_gs() {
     harness::with_gs(&all(), FILE, TITLE, HINT);
 }
 
-/// Debugging: the pixels of the own render against gs for the scene `PDFE_TILING_CASE` (name@dpi),
+/// Debugging: the pixels of the own render against gs for the scene `PDFE_TILING_CASE` (name@ppi),
 /// the first differences per plate.
 #[test]
 #[ignore]
@@ -925,12 +925,12 @@ fn debug_case() {
     let Ok(name) = std::env::var("PDFE_TILING_CASE") else {
         return;
     };
-    // `pwNN@dpi`: row NN of the pairwise plan A3.
+    // `pwNN@ppi`: row NN of the pairwise plan A3.
     let mut cases = all();
-    if let Some((n, dpi)) = name.strip_prefix("pw").and_then(|r| r.split_once('@'))
-        && let (Ok(n), Ok(dpi)) = (n.parse::<usize>(), dpi.parse::<u32>())
+    if let Some((n, ppi)) = name.strip_prefix("pw").and_then(|r| r.split_once('@'))
+        && let (Ok(n), Ok(ppi)) = (n.parse::<usize>(), ppi.parse::<u32>())
     {
-        cases = at(&format!("pw{n:02}"), pair_pdf(&PAIRWISE[n]), &[dpi]);
+        cases = at(&format!("pw{n:02}"), pair_pdf(&PAIRWISE[n]), &[ppi]);
     }
     let case = cases.iter().find(|c| c.name == name).expect("scene");
     let dir = common::Temp::new("tiling-debug");
@@ -943,10 +943,10 @@ fn debug_case() {
     } else {
         gsref::Device::Tiffsep
     };
-    let mut recipe = gsref::Recipe::new(device, case.dpi);
+    let mut recipe = gsref::Recipe::new(device, case.ppi);
     recipe.profiles = Some(common::Set::Gsref.recipe());
     let (gs, _) = gsref::reference_full(&cache, &input, 1, &recipe).expect("reference");
-    let mut options = ifpdf_render::Options::new(case.dpi);
+    let mut options = ifpdf_render::Options::new(case.ppi);
     options.profiles = common::Set::Gsref.render();
     if psd {
         options.bits = ifpdf_render::Bits::Sixteen;
@@ -999,7 +999,7 @@ fn debug_case() {
 // ---------------------------------------------------------------- record `tiling_tt1_spacing`
 
 /// TT 1 outside the constant-step mode (|b − |s|| ≥ 0.5 px): a 3 × 3 pt square at the start of the
-/// cell; (name, `BBox` along x, step, dpi).
+/// cell; (name, `BBox` along x, step, ppi).
 const SPACING: [(&str, &str, &str, u32); 3] = [
     ("spacing_5_3", "5.3", "10.3", 72),
     ("spacing_10_1", "10.1", "10.3", 300),
@@ -1015,10 +1015,10 @@ fn spacing_pdf(bbox_x: &str, step: &str) -> Vec<u8> {
 }
 
 /// The own render `tiffsep`: plates `gsref`, texts `pdf.by_standard`.
-fn own(pdf: &[u8], dpi: u32, gs_mode: bool, rollback: bool) -> (gsref::Rendered, Vec<String>) {
+fn own(pdf: &[u8], ppi: u32, gs_mode: bool, rollback: bool) -> (gsref::Rendered, Vec<String>) {
     let doc = common::open(pdf);
     let page = doc.page(1).expect("page").expect("the page can be read");
-    let mut options = ifpdf_render::Options::new(dpi);
+    let mut options = ifpdf_render::Options::new(ppi);
     options.profiles = common::Set::Gsref.render();
     options.gs_mode = gs_mode;
     options.rollback.tiling_tt1_spacing = rollback;
@@ -1060,18 +1060,18 @@ fn spacing_text() -> &'static str {
 }
 
 /// By the standard (table 75): the tile starts are k·round(s) from the start of the raster of tile
-/// 0 (phase 0 for `BBox` at the origin), the square width is ⌈3·dpi/72⌉ (the 'touched is painted'
+/// 0 (phase 0 for `BBox` at the origin), the square width is ⌈3·ppi/72⌉ (the 'touched is painted'
 /// rule from an integer start); exactly one record. The rollback is the ⌊k·s⌋ of gs: other starts,
 /// no record.
 #[test]
 fn tt1_spacing_by_standard() {
-    for (name, bbox, step, dpi) in SPACING {
+    for (name, bbox, step, ppi) in SPACING {
         let pdf = spacing_pdf(bbox, step);
-        let scale = (f64::from(dpi) / 72.0) as f32;
+        let scale = (f64::from(ppi) / 72.0) as f32;
         let s = f64::from(step.parse::<f32>().unwrap() * scale);
         let p = s.round() as u32;
-        let width = (3.0 * f64::from(dpi) / 72.0 - 1e-9).ceil() as u32;
-        let (r, standard) = own(&pdf, dpi, false, false);
+        let width = (3.0 * f64::from(ppi) / 72.0 - 1e-9).ceil() as u32;
+        let (r, standard) = own(&pdf, ppi, false, false);
         let row = r.height - 2;
         let runs = runs_of(&r, row);
         assert!(runs.len() >= 8, "{name}: {runs:?}");
@@ -1082,7 +1082,7 @@ fn tt1_spacing_by_standard() {
             }
         }
         assert_eq!(standard, vec![spacing_text().to_string()], "{name}");
-        let (back, standard) = own(&pdf, dpi, false, true);
+        let (back, standard) = own(&pdf, ppi, false, true);
         let starts: Vec<u32> = runs_of(&back, row).iter().map(|r| r.0).collect();
         let floor: Vec<u32> = (0..starts.len() as u32)
             .map(|k| f64::from(k as f32 * s as f32).floor() as u32)
@@ -1100,18 +1100,18 @@ fn tt1_spacing_gs_mode_is_gs() {
     }
     let cache = common::cache();
     let dir = common::Temp::new("s149-spacing");
-    for (name, bbox, step, dpi) in SPACING {
+    for (name, bbox, step, ppi) in SPACING {
         let pdf = spacing_pdf(bbox, step);
         let input = common::input(&dir.0, name, &pdf);
-        let mut recipe = gsref::Recipe::new(gsref::Device::Tiffsep, dpi);
+        let mut recipe = gsref::Recipe::new(gsref::Device::Tiffsep, ppi);
         recipe.profiles = Some(common::Set::Gsref.recipe());
         let (reference, _) =
             gsref::reference_full(&cache, &input, 1, &recipe).expect("gs reference");
         let gs = common::plates_hash(&reference);
-        let (mode, standard) = own(&pdf, dpi, true, false);
+        let (mode, standard) = own(&pdf, ppi, true, false);
         assert_eq!(common::plates_hash(&mode), gs, "{name}: gs mode");
         assert!(standard.is_empty(), "{name}: gs mode without a record");
-        let (normal, _) = own(&pdf, dpi, false, false);
+        let (normal, _) = own(&pdf, ppi, false, false);
         assert_ne!(
             common::plates_hash(&normal),
             gs,
@@ -1167,7 +1167,7 @@ fn own_with(
     (common::to_gsref(&r.plates), standard)
 }
 
-/// The C colourant of the pixel (x, y) pt of a 200 × 100 page at 72 dpi.
+/// The C colourant of the pixel (x, y) pt of a 200 × 100 page at 72 ppi.
 fn cyan_at(r: &gsref::Rendered, x: u32, y: u32) -> u32 {
     let plate = r.plates.iter().find(|p| p.name == b"Cyan").expect("Cyan");
     let gsref::Samples::U8(v) = &plate.ink else {
@@ -1321,13 +1321,13 @@ fn text_fill_stroke_per_glyph() {
 /// outcome.
 fn raster_run(
     pdf: &[u8],
-    dpi: u32,
+    ppi: u32,
     sixteen: bool,
     rollback: ifpdf_render::Rollback,
 ) -> Result<(String, u64), String> {
     let doc = common::open(pdf);
     let page = doc.page(1).expect("page").expect("the page can be read");
-    let mut options = ifpdf_render::Options::new(dpi);
+    let mut options = ifpdf_render::Options::new(ppi);
     options.profiles = common::Set::Gsref.render();
     options.rollback = rollback;
     if sixteen {
@@ -1344,7 +1344,7 @@ fn raster_run(
 
 /// Scenes of the sample (brief S1-49, 'Checks A3', 'Acceleration'; Zh2): a key tile outside the
 /// page (`/Matrix` shift −10⁴), a cell larger than the page, an area at the page edge, narrow
-/// sheets 10 × 5000 pt and 5000 × 10 pt at 1200 dpi (up to 83 333 px along the axis, |X| ≥ 2¹⁶ px).
+/// sheets 10 × 5000 pt and 5000 × 10 pt at 1200 ppi (up to 83 333 px along the axis, |X| ≥ 2¹⁶ px).
 fn sample_scenes() -> Vec<(String, Vec<u8>, u32)> {
     let cell = format!("{C}0 0 6 6 re f {M}6 6 4 4 re f");
     let p = pat(&cell).bbox("0 0 10.3 10.3").step("10.3", "10.3");
@@ -1397,14 +1397,14 @@ fn sample_scenes() -> Vec<(String, Vec<u8>, u32)> {
 #[test]
 fn raster_equals_per_tile() {
     let mut scenes: Vec<(String, Vec<u8>, u32)> =
-        all().into_iter().map(|c| (c.name, c.pdf, c.dpi)).collect();
+        all().into_iter().map(|c| (c.name, c.pdf, c.ppi)).collect();
     scenes.extend(sample_scenes());
     let off = ifpdf_render::Rollback::from_stand("tiling_raster_off").expect("rollback");
     let mut accelerated = Vec::new();
-    for (name, pdf, dpi) in &scenes {
+    for (name, pdf, ppi) in &scenes {
         for sixteen in [false, true] {
-            let fast = raster_run(pdf, *dpi, sixteen, ifpdf_render::Rollback::default());
-            let slow = raster_run(pdf, *dpi, sixteen, off);
+            let fast = raster_run(pdf, *ppi, sixteen, ifpdf_render::Rollback::default());
+            let slow = raster_run(pdf, *ppi, sixteen, off);
             match (fast, slow) {
                 (Ok((a, ta)), Ok((b, tb))) => {
                     assert_eq!(a, b, "{name} {sixteen}: acceleration ≠ tiles one at a time");
@@ -1435,7 +1435,7 @@ fn raster_equals_per_tile() {
     }
 }
 
-/// Bomb B5 (M2): a cell of 0.01 pt with step 0.01 pt on A4 at 600 dpi, TT 1 and TT 2: by the
+/// Bomb B5 (M2): a cell of 0.01 pt with step 0.01 pt on A4 at 600 ppi, TT 1 and TT 2: by the
 /// acceleration in ≤ 5 s (one execution of the cell); the rollback `tiling_raster_off` gives more
 /// than 2²⁴ tiles: `render.limit` (`tiles`). Release: `cargo test --release -p ifpdf-render --test
 /// tiling -- --ignored bomb_fine`.
@@ -1473,12 +1473,12 @@ fn bomb_fine_raster() {
 /// failure is returned as it is.
 fn tuned(
     pdf: &[u8],
-    dpi: u32,
+    ppi: u32,
     tune: impl Fn(&mut ifpdf_render::Options),
 ) -> Result<(String, u64), ifpdf_render::Error> {
     let doc = common::open(pdf);
     let page = doc.page(1).expect("page").expect("the page can be read");
-    let mut options = ifpdf_render::Options::new(dpi);
+    let mut options = ifpdf_render::Options::new(ppi);
     options.profiles = common::Set::Gsref.render();
     tune(&mut options);
     let r = ifpdf_render::render(&doc, &page, &options)?;
@@ -1538,7 +1538,7 @@ fn tiles_limit_is_render_limit() {
 /// also measures the load of the machine.
 fn tuned_in_time(
     pdf: Vec<u8>,
-    dpi: u32,
+    ppi: u32,
     what: &str,
 ) -> (Result<(String, u64), ifpdf_render::Error>, f64) {
     let pdf = std::sync::Arc::new(pdf);
@@ -1547,7 +1547,7 @@ fn tuned_in_time(
         let (tx, rx) = std::sync::mpsc::channel();
         let pdf = std::sync::Arc::clone(&pdf);
         std::thread::spawn(move || {
-            let _ = tx.send(cpu_time::spent(|| tuned(&pdf, dpi, |_| {})));
+            let _ = tx.send(cpu_time::spent(|| tuned(&pdf, ppi, |_| {})));
         });
         let (spent, r) = rx
             .recv_timeout(std::time::Duration::from_secs(10))
@@ -1621,7 +1621,7 @@ fn raster_work_falls_back() {
 }
 
 /// The acceleration bomb (the coordinator's decision on the safety check, item 3): step ≪ cell on
-/// A4 at 600 dpi: for TT 2 step 0.5 px with a cell of 800 px (1 600 tiles per pixel along each
+/// A4 at 600 ppi: for TT 2 step 0.5 px with a cell of 800 px (1 600 tiles per pixel along each
 /// axis, 800 shifts), for TT 1 by the standard step 1 px (800). Acceleration work beyond
 /// `Limits::work`, tiles one by one beyond `Limits::tiles`: `render.limit` (`tiles`) in ≤ 1 s.
 /// Release: `cargo test --release -p ifpdf-render --test tiling -- --ignored bomb_overlap`.
@@ -1822,7 +1822,7 @@ fn pair_pdf(&(tt, paint, m, bbox, cmp, draw, res, _): &Pair) -> Vec<u8> {
 /// rotation and skew, the cell reaches the edge of `BBox`; the standard is silent on the
 /// rasterization of seams, there is no gs model (the raster of a super-cell is a queue line). A
 /// closed list: the plan row, 16 bits, the largest number of 'real' pixels per plate and the
-/// largest |Δ| among them (72 dpi, step 10, `measurements.md`). Outside the list is a difference; a
+/// largest |Δ| among them (72 ppi, step 10, `measurements.md`). Outside the list is a difference; a
 /// list row with another class or larger numbers is red. For pw06 the bound of |Δ| is the whole
 /// scale (255 and 65 535): it is empty, only the pixel count holds the row.
 const UNMODELED_SEAMS: [(&str, bool, u64, u32); 10] = [
@@ -1849,14 +1849,14 @@ const STENCIL16_ALPHA: &str = "stencil mask painted with a tiling";
 /// The own render of a plan row: plates, `pdf.by_standard` records, `Spent::tiles`.
 fn pair_own(
     pdf: &[u8],
-    dpi: u32,
+    ppi: u32,
     sixteen: bool,
     gs_mode: bool,
     raster_off: bool,
 ) -> (gsref::Rendered, Vec<String>, u64) {
     let doc = common::open(pdf);
     let page = doc.page(1).expect("page").expect("the page can be read");
-    let mut options = scene_options(dpi, sixteen, raster_off);
+    let mut options = scene_options(ppi, sixteen, raster_off);
     options.gs_mode = gs_mode;
     let r = ifpdf_render::render(&doc, &page, &options).expect("own render");
     let records = r
@@ -1873,7 +1873,7 @@ fn pair_own(
     (plates, records, r.spent.tiles)
 }
 
-/// The classes of the plan row `row` on `tiffsep` and `psdcmyk16` (72 dpi): an output line; errors
+/// The classes of the plan row `row` on `tiffsep` and `psdcmyk16` (72 ppi): an output line; errors
 /// go to `errors`.
 fn pair_check(
     row: &Pair,
@@ -1883,7 +1883,7 @@ fn pair_check(
     errors: &mut Vec<String>,
 ) -> String {
     // Parsing: `PDFE_PAIR_DPI` is another resolution (72 by default).
-    let dpi = std::env::var("PDFE_PAIR_DPI")
+    let ppi = std::env::var("PDFE_PAIR_DPI")
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(72);
@@ -1895,12 +1895,12 @@ fn pair_check(
         (gsref::Device::Tiffsep, false),
         (gsref::Device::Psdcmyk16, true),
     ] {
-        let mut recipe = gsref::Recipe::new(device, dpi);
+        let mut recipe = gsref::Recipe::new(device, ppi);
         recipe.profiles = Some(common::Set::Gsref.recipe());
         let (reference, _) =
             gsref::reference_full(cache, &input, 1, &recipe).expect("gs reference");
         let gs = common::plates_hash(&reference);
-        let (own, records, tiles) = pair_own(&pdf, dpi, sixteen, false, raster_off);
+        let (own, records, tiles) = pair_own(&pdf, ppi, sixteen, false, raster_off);
         if !raster_off && tiles != 1 {
             errors.push(format!("{name}: without acceleration"));
         }
@@ -1928,7 +1928,7 @@ fn pair_check(
         } else if shifted(&own) {
             "edge shift".to_string()
         } else {
-            let (mode, _, _) = pair_own(&pdf, dpi, sixteen, true, raster_off);
+            let (mode, _, _) = pair_own(&pdf, ppi, sixteen, true, raster_off);
             if near(&mode) && !records.is_empty() {
                 format!("по стандарту {records:?}")
             } else if records
@@ -1988,7 +1988,7 @@ fn pair_check(
     line
 }
 
-/// A3, the pairwise plan: each row and device (`tiffsep`, `psdcmyk16`, 72 dpi) has the class
+/// A3, the pairwise plan: each row and device (`tiffsep`, `psdcmyk16`, 72 ppi) has the class
 /// 'matched' (byte for byte with gs), '16-bit quantization' (|Δ| ≤ 2, `psdcmyk16`) or 'by the
 /// standard' (a `pdf.by_standard` record, and the gs mode = gs); there is no other. The
 /// 'acceleration' rows run with the acceleration. The table is in the test output
@@ -2008,7 +2008,7 @@ fn pairwise_a3() {
     assert!(errors.is_empty(), "{errors:#?}");
 }
 
-/// The sample of the colourant `name` at the pixel (x, y) pt of the page at 72 dpi (y is from the
+/// The sample of the colourant `name` at the pixel (x, y) pt of the page at 72 ppi (y is from the
 /// page bottom).
 fn ink_at(r: &gsref::Rendered, name: &[u8], x: u32, y: u32) -> u32 {
     let plate = r.plates.iter().find(|p| p.name == name).expect("colourant");
@@ -2163,7 +2163,7 @@ fn sample_at(plate: &gsref::Plane, i: usize) -> u32 {
 /// 180 pt fill and a fill of the whole page give the same pixels inside the smaller area, the tiles
 /// cut by its edge too) and is periodic: for the whole page the pixel (x, y) = (x + 19, y) = (x,
 /// y + 19) (the period of the constant-step mode p = round(0.190933 · 100) = 19 px,
-/// `crate::tiling`). 8 and 16 bits, 72 dpi.
+/// `crate::tiling`). 8 and 16 bits, 72 ppi.
 #[test]
 fn shading_cell_one_raster() {
     let p = 19;
@@ -2217,7 +2217,7 @@ fn shading_cell_one_raster() {
     }
 }
 
-/// A3: a shading in the cell of a tiling pattern against gs (`tiffsep`, `psdcmyk16`, 72 dpi):
+/// A3: a shading in the cell of a tiling pattern against gs (`tiffsep`, `psdcmyk16`, 72 ppi):
 /// DeviceRGB (ICC conversion) and DeviceCMYK are 'matched', byte for byte (before S3 of the diff
 /// review of landing 3 DeviceRGB was 'no model': 559 'real' pixels per plate, |Δ| 5 at 8 bits).
 #[test]
@@ -2316,7 +2316,7 @@ fn pairwise_rows() {
     let cache = common::cache();
     let dir = common::Temp::new("s149-pairwise-rows");
     let spec = std::env::var("PDFE_PAIRS").unwrap_or_default();
-    let dpi = std::env::var("PDFE_PAIR_DPI")
+    let ppi = std::env::var("PDFE_PAIR_DPI")
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(72);
@@ -2349,10 +2349,10 @@ fn pairwise_rows() {
             (gsref::Device::Tiffsep, false),
             (gsref::Device::Psdcmyk16, true),
         ] {
-            let mut recipe = gsref::Recipe::new(device, dpi);
+            let mut recipe = gsref::Recipe::new(device, ppi);
             recipe.profiles = Some(common::Set::Gsref.recipe());
             let (gs, _) = gsref::reference_full(&cache, &input, 1, &recipe).expect("gs reference");
-            let (own, _, _) = pair_own(&pdf, dpi, sixteen, false, pair.7 == "tile");
+            let (own, _, _) = pair_own(&pdf, ppi, sixteen, false, pair.7 == "tile");
             for plate in &gs.plates {
                 let Some(mine) = own.plates.iter().find(|p| p.name == plate.name) else {
                     continue;
@@ -2396,12 +2396,12 @@ fn pairwise_rows() {
 fn b5(
     name: &str,
     pdf: &[u8],
-    dpi: u32,
+    ppi: u32,
     tune: impl Fn(&mut ifpdf_render::Options),
 ) -> (Result<ifpdf_render::Spent, ifpdf_render::Error>, f64) {
     let doc = common::open(pdf);
     let page = doc.page(1).expect("page").expect("the page can be read");
-    let mut options = ifpdf_render::Options::new(dpi);
+    let mut options = ifpdf_render::Options::new(ppi);
     options.profiles = common::Set::Gsref.render();
     tune(&mut options);
     let (cpu0, start) = (cpu_seconds(), std::time::Instant::now());
@@ -2457,7 +2457,7 @@ fn a4(p: &Pat, more: &[Vec<u8>], res: &str, before: &str) -> Vec<u8> {
 /// Rotation by 30°.
 const TURN30: &str = "0.866025 0.5 -0.5 0.866025 0 0";
 
-/// B5: a hatching with a cell 0.01 pt with step 0.01 pt, rotated by 30°, A4, 600 dpi: the 'per
+/// B5: a hatching with a cell 0.01 pt with step 0.01 pt, rotated by 30°, A4, 600 ppi: the 'per
 /// tile' path, more than 2²⁴ tiles: `render.limit` (`tiles`) in ≤ 1 s.
 #[test]
 #[ignore]
@@ -2471,7 +2471,7 @@ fn b5_turn30_limit() {
     assert!(took <= 1.0, "{took}");
 }
 
-/// B5: a 10⁶ × 10⁶ pt cell on A4 at 600 dpi: one tile, the sample raster is larger than
+/// B5: a 10⁶ × 10⁶ pt cell on A4 at 600 ppi: one tile, the sample raster is larger than
 /// `Limits::tile_raster`: the 'per tile' path; `Ok` or a refusal by a limit in ≤ 60 s.
 #[test]
 #[ignore]
@@ -2485,7 +2485,7 @@ fn b5_huge_cell() {
 }
 
 /// B5: 64 levels of nested patterns (the cell of level i draws the pattern of level i + 1) on A4 at
-/// 600 dpi: `Ok` or a failure with a kind (depth) in ≤ 60 s.
+/// 600 ppi: `Ok` or a failure with a kind (depth) in ≤ 60 s.
 #[test]
 #[ignore]
 fn b5_nested64() {
@@ -2514,7 +2514,7 @@ fn b5_nested64() {
     assert!(took <= 60.0, "{took}");
 }
 
-/// B5: a pattern whose cell draws itself (a self-reference) on A4 at 600 dpi: `Ok` or a failure
+/// B5: a pattern whose cell draws itself (a self-reference) on A4 at 600 ppi: `Ok` or a failure
 /// with a kind in ≤ 60 s, no hang.
 #[test]
 #[ignore]
@@ -2531,7 +2531,7 @@ fn b5_self_reference() {
 }
 
 /// B5: the 'per tile' path at the limit: a hatching with step 0.18 pt, rotated by 30°, A4 at 600
-/// dpi (≈ 1.55·10⁷ tiles, not more than 2²⁴): a picture, not a failure, `Ok` in ≤ 60 s.
+/// ppi (≈ 1.55·10⁷ tiles, not more than 2²⁴): a picture, not a failure, `Ok` in ≤ 60 s.
 #[test]
 #[ignore]
 fn b5_turn30_at_limit() {
@@ -2556,7 +2556,7 @@ fn big_tiles(b: &str) -> Vec<u8> {
 }
 
 /// B5 (Sr3 of the diff review of landing 3): the pixels of tiles one by one are in `Limits::work`.
-/// A large tile with overlap (`BBox` 40 pt with step 1 pt, 600 dpi: ≈ 5·10⁵ tiles of ≈ 2·10⁵ frame
+/// A large tile with overlap (`BBox` 40 pt with step 1 pt, 600 ppi: ≈ 5·10⁵ tiles of ≈ 2·10⁵ frame
 /// pixels: ≈ 10¹¹ writes) gives `render.limit` (`work`) before the execution, in ≤ 1 s; at the work
 /// limit (`BBox` 15 pt, ≈ 1.5·10¹⁰ of 2³⁴) a picture or a failure by a limit in ≤ 60 s of CPU.
 #[test]
@@ -2608,7 +2608,7 @@ fn child_peak_rss(name: &str, scene: &str) -> u64 {
 }
 
 /// B5 (S2 of the diff review of landing 3): a non-axis-aligned grid (rotation 30°) with step
-/// 0.000016 pt along x and 100 pt along y on A4 at 72 dpi: ≈ 3.8·10⁸ tiles in ≈ 2²⁶ columns:
+/// 0.000016 pt along x and 100 pt along y on A4 at 72 ppi: ≈ 3.8·10⁸ tiles in ≈ 2²⁶ columns:
 /// `render.limit` (`tiles`) in ≤ 1 s, and the columns are not stored: the peak RSS of the process
 /// is not above the peak of the same page with a solid fill + 10 % (before the fix: 2.46 GB).
 /// Release: `cargo test --release -p ifpdf-render --test tiling -- --ignored --exact
@@ -2651,12 +2651,12 @@ fn b5_free_columns() {
 }
 
 /// A non-axis-aligned grid is counted in device space: the number of tiles of one scene (rotation
-/// 30° and skew, step 1 pt, a 200 × 100 pt page) at 72, 300 and 600 dpi is the same up to the edge
+/// 30° and skew, step 1 pt, a 200 × 100 pt page) at 72, 300 and 600 ppi is the same up to the edge
 /// ones: the tiles whose frame touches the frame of the area only by the one-pixel margin and the
-/// rounding of the frame to pixels (a band not wider than 2 px = 2 pt at 72 dpi on each side). The
+/// rounding of the frame to pixels (a band not wider than 2 px = 2 pt at 72 ppi on each side). The
 /// cell is drawn (there are at least as many tiles as steps over the area).
 #[test]
-fn free_grid_count_is_dpi_free() {
+fn free_grid_count_is_ppi_free() {
     let (w, h, step) = (200.0_f64, 100.0_f64, 1.0_f64);
     // Edge ones: a 2 pt band around the frame of the area, extended by the frame of the cell (≤ 2
     // steps).
@@ -2666,9 +2666,9 @@ fn free_grid_count_is_dpi_free() {
             .bbox("0 0 1 1")
             .step("1", "1")
             .matrix(m);
-        let count = |dpi: u32| {
-            tuned(&fill(&p), dpi, |_| {})
-                .unwrap_or_else(|e| panic!("M [{m}], {dpi} dpi: {e:?}"))
+        let count = |ppi: u32| {
+            tuned(&fill(&p), ppi, |_| {})
+                .unwrap_or_else(|e| panic!("M [{m}], {ppi} ppi: {e:?}"))
                 .1
         };
         let base = count(72);
@@ -2676,12 +2676,12 @@ fn free_grid_count_is_dpi_free() {
             base as f64 >= w * h / (step * step),
             "M [{m}]: tiles {base}"
         );
-        for dpi in [300, 600] {
-            let n = count(dpi);
-            eprintln!("M [{m}]: tiles {base} at 72 dpi, {n} at {dpi} dpi (edge ≤ {edge})");
+        for ppi in [300, 600] {
+            let n = count(ppi);
+            eprintln!("M [{m}]: tiles {base} at 72 ppi, {n} at {ppi} ppi (edge ≤ {edge})");
             assert!(
                 (n as f64 - base as f64).abs() <= edge,
-                "M [{m}]: tiles {n} at {dpi} dpi, {base} at 72 dpi (edge ≤ {edge})"
+                "M [{m}]: tiles {n} at {ppi} ppi, {base} at 72 ppi (edge ≤ {edge})"
             );
         }
     }
@@ -2705,7 +2705,7 @@ fn group_hatch(step: &str, tt: u8) -> Vec<u8> {
     a4(&p, &[form], "", &format!("{C}0 0 595 842 re f "))
 }
 
-/// B5 (Zh3): a cell with a group on a hatching of A4 0.5 pt at 600 dpi (≈ 2·10⁶ tiles) and at the
+/// B5 (Zh3): a cell with a group on a hatching of A4 0.5 pt at 600 ppi (≈ 2·10⁶ tiles) and at the
 /// limit 2²⁴ (TT 2, step 0.175 pt: ≈ 1.6·10⁷ tiles): the 'per tile' path, `Ok` in ≤ 60 s each.
 #[test]
 #[ignore]
@@ -2726,7 +2726,7 @@ fn b5_group_at_limit() {
 }
 
 /// A bomb under the compositor (the coordinator's decision at step 8, item 1): a 0.01 pt cell with
-/// step 0.01 pt under `ca 0.5` on A4 at 600 dpi: tiles one by one in the group of rule 2, more than
+/// step 0.01 pt under `ca 0.5` on A4 at 600 ppi: tiles one by one in the group of rule 2, more than
 /// 2²⁴ tiles: `render.limit` (`tiles`) before the execution, in ≤ 1 s, not a hang.
 #[test]
 #[ignore]
@@ -2763,9 +2763,9 @@ fn scene(name: &str) -> Case {
         .unwrap_or_else(|| panic!("no scene {name}"))
 }
 
-fn scene_options(dpi: u32, sixteen: bool, raster_off: bool) -> ifpdf_render::Options {
+fn scene_options(ppi: u32, sixteen: bool, raster_off: bool) -> ifpdf_render::Options {
     // Compared with gs: explicit `bpc: true` (S1-50 landing 1, "Infrastructure" (b)).
-    let mut options = common::gs_options(dpi);
+    let mut options = common::gs_options(ppi);
     options.profiles = common::Set::Gsref.render();
     options.rollback.tiling_raster_off = raster_off;
     if sixteen {
@@ -2794,7 +2794,7 @@ fn a10_bands() {
         let doc = common::open(&case.pdf);
         let page = doc.page(1).expect("page").expect("the page can be read");
         for sixteen in [false, true] {
-            let options = scene_options(case.dpi, sixteen, raster_off);
+            let options = scene_options(case.ppi, sixteen, raster_off);
             let one = common::render_with(&doc, &page, &options, common::A2::Full)
                 .unwrap_or_else(|e| panic!("{name}: {e}"));
             let want = view(&one);
@@ -2823,7 +2823,7 @@ fn a11_determinism() {
         let case = scene(name);
         let doc = common::open(&case.pdf);
         let page = doc.page(1).expect("page").expect("the page can be read");
-        let mut options = scene_options(case.dpi, false, false);
+        let mut options = scene_options(case.ppi, false, false);
         options.threads = 1;
         options.band_rows = 5;
         let one = ifpdf_render::render(&doc, &page, &options).expect("render");

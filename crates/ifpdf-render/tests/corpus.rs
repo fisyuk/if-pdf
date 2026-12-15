@@ -1,4 +1,4 @@
-//! The limits margin (brief S1-14, 'limits, the largest on the corpus and synthetics at 600 dpi and
+//! The limits margin (brief S1-14, 'limits, the largest on the corpus and synthetics at 600 ppi and
 //! the margin'; brief S1-15, R14 — the colour count and spot colourants) and `pdf.gs_limit` on the
 //! ready pages of the corpus (A4). `#[ignore]`: needs the list `corpus-private/s115/ready.tsv` of
 //! the main copy (the example `census` after S1-15; before it — `s114/ready.tsv`).
@@ -113,7 +113,7 @@ impl Max {
     }
 }
 
-/// Synthetics at 600 dpi (pages no larger than 100 × 100 pt) or at their own resolution.
+/// Synthetics at 600 ppi (pages no larger than 100 × 100 pt) or at their own resolution.
 #[test]
 #[ignore]
 fn synthetic_spent_at_600() {
@@ -122,18 +122,18 @@ fn synthetic_spent_at_600() {
         if !matches!(case.expect, Expect::Match) {
             continue;
         }
-        let dpi = *case.dpis.iter().max().unwrap();
+        let ppi = *case.ppis.iter().max().unwrap();
         let doc = open(&case.pdf);
         let page = doc.page(1).unwrap().unwrap();
-        let mut options = common::gs_options(dpi);
+        let mut options = common::gs_options(ppi);
         options.page_box = case.page_box;
         let rendered = render(&doc, &page, &options).unwrap();
-        max.add(&rendered, &format!("{} {dpi}", case.name));
+        max.add(&rendered, &format!("{} {ppi}", case.name));
     }
     max.report("синтетика");
 }
 
-/// The ready pages of the corpus at 600 dpi: `Ok`, without `pdf.gs_limit`; the largest counts.
+/// The ready pages of the corpus at 600 ppi: `Ok`, without `pdf.gs_limit`; the largest counts.
 /// `NotReady` only 'Ilya' (a gs colour conversion complaint) — by a count, without an error.
 #[test]
 #[ignore]

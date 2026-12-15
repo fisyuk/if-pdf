@@ -32,8 +32,8 @@ fn plates(doc: &Document, options: &Options) -> Plates {
     render(doc, &page, options).expect("render").plates
 }
 
-fn with_media(dpi: u32, media: Media) -> Options {
-    let mut options = Options::new(dpi);
+fn with_media(ppi: u32, media: Media) -> Options {
+    let mut options = Options::new(ppi);
     options.media = media;
     options
 }
@@ -42,7 +42,7 @@ const CONTENT: &str = "0 0 0 1 k 0 0 72 36 re f 1 0 0 0 k 0 30 6 6 re f \
                        0 1 0 0 K 1.7 w 5.13 2 m 5.13 34 l 2 3.21 m 70 3.21 l S";
 
 /// A canvas equal to the page box after `/Rotate` — no shift and no scale: the `Fixed` and `Fit`
-/// plates equal the `Page` plates. The target media of `Page` has those sides in pt at any dpi and
+/// plates equal the `Page` plates. The target media of `Page` has those sides in pt at any ppi and
 /// the default matrix (brief S1-172 P2, D10a; diff review 2).
 #[test]
 fn canvas_equal_to_box_is_page() {
@@ -54,23 +54,23 @@ fn canvas_equal_to_box_is_page() {
         ),
     ] {
         let doc = open(page, CONTENT);
-        for dpi in [72u32, 150] {
+        for ppi in [72u32, 150] {
             let [width, height] = size;
-            let base = plates(&doc, &Options::new(dpi));
+            let base = plates(&doc, &Options::new(ppi));
             let first = doc.page(1).unwrap().unwrap();
-            let read = geometry(&first, &Options::new(dpi)).expect("geometry");
+            let read = geometry(&first, &Options::new(ppi)).expect("geometry");
             assert_eq!(
                 read.value.media,
                 Some(ifpdf_content::TargetMedia {
                     size,
                     device: read.value.default
                 }),
-                "{page}, {dpi} dpi"
+                "{page}, {ppi} ppi"
             );
             for media in [Media::Fixed { width, height }, Media::Fit { width, height }] {
                 assert!(
-                    plates(&doc, &with_media(dpi, media)) == base,
-                    "{page}, {dpi} dpi, {media:?}"
+                    plates(&doc, &with_media(ppi, media)) == base,
+                    "{page}, {ppi} ppi, {media:?}"
                 );
             }
         }
@@ -197,7 +197,7 @@ fn assert_moved(got: &Plates, page: &Plates, dx: u32, dy: u32, what: &str) {
 }
 
 /// T5 (brief S1-177 P2, decisions 1–3): a `/Rotate 90` page with its MediaBox origin off zero and a
-/// CropBox inside, everything at whole pixels at 144 dpi; `translate [6, −3.5]` pt moves it 12
+/// CropBox inside, everything at whole pixels at 144 ppi; `translate [6, −3.5]` pt moves it 12
 /// columns right and 7 rows down on the medium. On `Page` that is the page render moved, with
 /// the medium (the `/FixedPrint` target) unmoved; on a `Fixed` canvas 30 × 20 pt larger, the
 /// same page moved from the canvas's lower left corner, the moved CropBox its only page clip.
@@ -238,7 +238,7 @@ fn translate_whole_pixels() {
 }
 
 /// T5 (brief S1-177 P2, decision 3): the `over5` page of measure `s177_half` (40.5 × 30.5 pt, a
-/// fill past the page box) at 72 dpi, probed at row 20 and column 20 as gs 10.08.0 paints them
+/// fill past the page box) at 72 ppi, probed at row 20 and column 20 as gs 10.08.0 paints them
 /// (`s177_half` `n6`, `g3`, `g6`): the moved box clips outward, and on `Page` the raster's own
 /// clip of the untranslated page (its top side at 0.5 px loses row 0) stays.
 #[test]

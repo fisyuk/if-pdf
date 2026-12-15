@@ -52,7 +52,7 @@ impl Drop for Temp {
     }
 }
 
-/// The `tiffsep` reference at 72 dpi of page 1 with the composite.
+/// The `tiffsep` reference at 72 ppi of page 1 with the composite.
 struct Stand {
     temp: Temp,
     cache: Cache,

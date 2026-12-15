@@ -34,7 +34,7 @@ pub struct Device {
     /// The output is a file with rewinding: it does not write to stdout (R2).
     pub seekable: bool,
     /// The resolution without `-r` (§2 A).
-    pub dpi: u32,
+    pub ppi: u32,
 }
 
 const fn dev(name: &'static str, family: Family, landing: &'static str, seekable: bool) -> Device {
@@ -44,8 +44,8 @@ const fn dev(name: &'static str, family: Family, landing: &'static str, seekable
     );
     // Proof by key — all RGB and gray devices (P5a, P5b; S1-78 P5a).
     let proof = matches!(family, Family::Rgb | Family::Gray);
-    // The `tiffscaled*` family: 600 dpi, as gs (brief S1-78 P5a, decision 3; measure p5_dev2).
-    let dpi = match name.as_bytes() {
+    // The `tiffscaled*` family: 600 ppi, as gs (brief S1-78 P5a, decision 3; measure p5_dev2).
+    let ppi = match name.as_bytes() {
         b"inkcov" | b"ink_cov" => 75,
         b"tiffscaled8" | b"tiffscaled24" | b"tiffscaled32" => 600,
         // `tiffscaled` and `tiffscaled4` as their family (brief S1-78 P5b, decision 7).
@@ -59,7 +59,7 @@ const fn dev(name: &'static str, family: Family, landing: &'static str, seekable
         ready,
         proof,
         seekable,
-        dpi,
+        ppi,
     }
 }
 

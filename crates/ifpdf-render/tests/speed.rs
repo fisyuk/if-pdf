@@ -1,5 +1,5 @@
 //! A8: speed (brief S1-14; the colour pages are S1-15, the image pages S1-17). Three heavy
-//! synthetic A4 pages at 300 and 600 dpi: the own render (opening, census, run, planes) against gs
+//! synthetic A4 pages at 300 and 600 ppi: the own render (opening, census, run, planes) against gs
 //! with the reference recipe (`tiffsep`, recipe R13, the whole process). `#[ignore]`, release, one
 //! at a time:
 //!
@@ -43,15 +43,15 @@ fn heavy_pages_against_gs() {
     for (name, bytes) in pages() {
         let path = dir.0.join(format!("{name}.pdf"));
         std::fs::write(&path, &bytes).unwrap();
-        for dpi in [300, 600] {
+        for ppi in [300, 600] {
             let mut work = 0;
             let ours = best(|| {
                 let doc = open(&bytes);
                 let page = doc.page(1).unwrap().unwrap();
-                let r = render(&doc, &page, &Options::new(dpi)).unwrap();
+                let r = render(&doc, &page, &Options::new(ppi)).unwrap();
                 work = r.spent.work;
             });
-            let out = dir.0.join(format!("{name}-{dpi}"));
+            let out = dir.0.join(format!("{name}-{ppi}"));
             std::fs::create_dir_all(&out).unwrap();
             let gs = best(|| {
                 let status = Command::new(GS)
@@ -61,7 +61,7 @@ fn heavy_pages_against_gs() {
                         "-dBATCH",
                         "-dNOPAUSE",
                         "-dNONATIVEFONTMAP",
-                        &format!("-r{dpi}"),
+                        &format!("-r{ppi}"),
                         "-sDEVICE=tiffsep",
                         "-dTIFFDateTime=false",
                         "-dPrintSpotCMYK=true",
@@ -78,12 +78,12 @@ fn heavy_pages_against_gs() {
             });
             let ratio = ours.as_secs_f64() / gs.as_secs_f64();
             eprintln!(
-                "{name}, {dpi} dpi: own {:.3} s, gs {:.3} s, ratio {ratio:.2}, work {work}",
+                "{name}, {ppi} ppi: own {:.3} s, gs {:.3} s, ratio {ratio:.2}, work {work}",
                 ours.as_secs_f64(),
                 gs.as_secs_f64()
             );
             if ratio >= 2.0 {
-                slow.push(format!("{name} {dpi}"));
+                slow.push(format!("{name} {ppi}"));
             }
         }
     }
@@ -194,7 +194,7 @@ fn color_pages() -> [(&'static str, Vec<u8>); 3] {
     ]
 }
 
-/// A8 (brief S1-15): the colour pages at 300 and 600 dpi against `gs tiffsep` with the reference
+/// A8 (brief S1-15): the colour pages at 300 and 600 ppi against `gs tiffsep` with the reference
 /// recipe and the profiles `gsref.txt` (the whole process, one gs at a time): the goal is not
 /// slower than gs; twice as slow or more is a stop with a profile.
 #[test]
@@ -210,15 +210,15 @@ fn color_pages_against_gs() {
     for (name, bytes) in color_pages() {
         let path = dir.0.join("page.pdf");
         std::fs::write(&path, &bytes).unwrap();
-        for dpi in [300, 600] {
+        for ppi in [300, 600] {
             let mut spent = None;
             let ours = best(|| {
                 let doc = open(&bytes);
                 let page = doc.page(1).unwrap().unwrap();
-                let r = render(&doc, &page, &Options::new(dpi)).unwrap();
+                let r = render(&doc, &page, &Options::new(ppi)).unwrap();
                 spent = Some(r.spent);
             });
-            let out = dir.0.join(format!("out-{dpi}"));
+            let out = dir.0.join(format!("out-{ppi}"));
             std::fs::create_dir_all(&out).unwrap();
             let gs = best(|| {
                 let status = Command::new(GS)
@@ -228,7 +228,7 @@ fn color_pages_against_gs() {
                         "-dBATCH",
                         "-dNOPAUSE",
                         "-dNONATIVEFONTMAP",
-                        &format!("-r{dpi}"),
+                        &format!("-r{ppi}"),
                         "-sDEVICE=tiffsep",
                         "-dTIFFDateTime=false",
                         "-dPrintSpotCMYK=true",
@@ -250,7 +250,7 @@ fn color_pages_against_gs() {
             let ratio = ours.as_secs_f64() / gs.as_secs_f64();
             let spent = spent.unwrap();
             eprintln!(
-                "{name}, {dpi} dpi: own {:.3} s, gs {:.3} s, ratio {ratio:.2}; links {}, function operations {}, memory {} MiB",
+                "{name}, {ppi} ppi: own {:.3} s, gs {:.3} s, ratio {ratio:.2}; links {}, function operations {}, memory {} MiB",
                 ours.as_secs_f64(),
                 gs.as_secs_f64(),
                 spent.color.links,
@@ -258,7 +258,7 @@ fn color_pages_against_gs() {
                 spent.memory >> 20
             );
             if ratio >= 2.0 {
-                slow.push(format!("{name} {dpi}"));
+                slow.push(format!("{name} {ppi}"));
             }
         }
     }
@@ -419,7 +419,7 @@ fn image_pages(dir: &std::path::Path) -> Vec<(&'static str, Vec<u8>)> {
     ]
 }
 
-/// A8 (brief S1-17): the image pages at 300 and 600 dpi against `gs tiffsep` with the reference
+/// A8 (brief S1-17): the image pages at 300 and 600 ppi against `gs tiffsep` with the reference
 /// recipe and the profiles `gsref.txt` (the whole process, one gs at a time; the gs time is M10).
 /// The goal is not slower than gs; twice as slow or more is a stop with a profile.
 #[test]
@@ -435,15 +435,15 @@ fn image_pages_against_gs() {
     for (name, bytes) in image_pages(&dir.0) {
         let path = dir.0.join("page.pdf");
         std::fs::write(&path, &bytes).unwrap();
-        for dpi in [300, 600] {
+        for ppi in [300, 600] {
             let mut spent = None;
             let ours = best(|| {
                 let doc = open(&bytes);
                 let page = doc.page(1).unwrap().unwrap();
-                let r = render(&doc, &page, &Options::new(dpi)).unwrap();
+                let r = render(&doc, &page, &Options::new(ppi)).unwrap();
                 spent = Some(r.spent);
             });
-            let out = dir.0.join(format!("out-{dpi}"));
+            let out = dir.0.join(format!("out-{ppi}"));
             std::fs::create_dir_all(&out).unwrap();
             let gs = best(|| {
                 let output = Command::new(GS)
@@ -452,7 +452,7 @@ fn image_pages_against_gs() {
                         "-dBATCH",
                         "-dNOPAUSE",
                         "-dNONATIVEFONTMAP",
-                        &format!("-r{dpi}"),
+                        &format!("-r{ppi}"),
                         "-sDEVICE=tiffsep",
                         "-dTIFFDateTime=false",
                         "-dPrintSpotCMYK=true",
@@ -480,7 +480,7 @@ fn image_pages_against_gs() {
             let ratio = ours.as_secs_f64() / gs.as_secs_f64();
             let spent = spent.unwrap();
             eprintln!(
-                "{name}, {dpi} dpi: own {:.3} s, gs {:.3} s, ratio {ratio:.2}; image_work {} MiB, image_bytes {} MiB, work {}, memory {} MiB",
+                "{name}, {ppi} ppi: own {:.3} s, gs {:.3} s, ratio {ratio:.2}; image_work {} MiB, image_bytes {} MiB, work {}, memory {} MiB",
                 ours.as_secs_f64(),
                 gs.as_secs_f64(),
                 spent.image_work >> 20,
@@ -489,7 +489,7 @@ fn image_pages_against_gs() {
                 spent.memory >> 20
             );
             if ratio >= 2.0 {
-                slow.push(format!("{name} {dpi}"));
+                slow.push(format!("{name} {ppi}"));
             }
         }
     }
@@ -502,7 +502,7 @@ fn image_pages_against_gs() {
 /// K5 of S1-138 (D6, "Where P is read"): a document of 20 pages, each a full-page fill in one
 /// shared ICCBased `/N 4` space with the ISO Coated v2 profile `/FlateDecode` (N = P, so the
 /// drawing is as before and the only new work is the header read, a whole decode of the profile
-/// per page), at 72 dpi: the own render of the 20 pages against `gs -sDEVICE=tiff32nc -r72` of the
+/// per page), at 72 ppi: the own render of the 20 pages against `gs -sDEVICE=tiff32nc -r72` of the
 /// file with the reference profiles, best of three, and `R` = 20 × the best of three decodes of
 /// the profile stream. Prints own, gs, own/gs and (own − R)/gs.
 #[test]
@@ -609,7 +609,7 @@ fn icc_header_read_against_gs() {
     });
     let (own, gs) = (ours.as_secs_f64(), gs.as_secs_f64());
     eprintln!(
-        "icc header read, {PAGES} pages, 72 dpi: own {own:.3} s, gs {gs:.3} s, R {read:.3} s, own/gs {:.2}, (own - R)/gs {:.2}",
+        "icc header read, {PAGES} pages, 72 ppi: own {own:.3} s, gs {gs:.3} s, R {read:.3} s, own/gs {:.2}, (own - R)/gs {:.2}",
         own / gs,
         (own - read) / gs
     );

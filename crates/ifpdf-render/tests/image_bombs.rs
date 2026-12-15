@@ -106,8 +106,8 @@ fn run(bytes: &[u8], options: &Options) -> Run {
 }
 
 /// The render defaults with `image_bytes` = `codec_memory` = 256 MiB (brief A5).
-fn options(dpi: u32) -> Options {
-    let mut o = Options::new(dpi);
+fn options(ppi: u32) -> Options {
+    let mut o = Options::new(ppi);
     o.limits.image_bytes = 256 * MIB;
     o.limits.codec_memory = 256 * MIB;
     o
@@ -830,7 +830,7 @@ fn big_image_on_one_point() {
     check_peak("16 000² on 1 pt", &r);
 }
 
-/// 1 × 1 over the whole A0 page at 600 dpi, `Do` × 10^4 — `Limit pixels`.
+/// 1 × 1 over the whole A0 page at 600 ppi, `Do` × 10^4 — `Limit pixels`.
 #[test]
 #[ignore]
 fn full_page_draws_hit_pixel_limit() {
@@ -876,7 +876,7 @@ fn skew_run(width: u64) -> Run {
 }
 
 fn fills_run() -> Run {
-    // 2,000 circles of 4 curves of radius 150 pt on A4 at 600 dpi.
+    // 2,000 circles of 4 curves of radius 150 pt on A4 at 600 ppi.
     let mut content = String::from("0 0 0 1 k ");
     for i in 0..2_000 {
         let (x, y, r) = (
@@ -901,7 +901,7 @@ fn page_of(media: &str, content: &str) -> Vec<u8> {
     Pdf::new(media, content).bytes()
 }
 
-/// Fills with almost no pixels: 200 zigzags of 4,000 vertices on 10 × 10 pt at 72 dpi — work (edges
+/// Fills with almost no pixels: 200 zigzags of 4,000 vertices on 10 × 10 pt at 72 ppi — work (edges
 /// and row records) without painting, as for a slope outside the page.
 fn zigzag_run() -> Run {
     let mut content = String::from("0 0 0 1 k ");
@@ -935,7 +935,7 @@ fn skew_work_weight_matches_fills() {
     let (s, l, h) = (ns_per_unit(&skew), ns_per_unit(&light), ns_per_unit(&heavy));
     let full = |ns: f64| ns * (1u64 << 34) as f64 / 1e9;
     eprintln!(
-        "slope: {:?}, work {}, {s:.2} ns/unit (2^34 — {:.0} s); zigzags: {:?}, work {}, {l:.2} ns/unit ({:.0} s); curves A4 600 dpi: {:?}, work {}, {h:.2} ns/unit ({:.0} s)",
+        "slope: {:?}, work {}, {s:.2} ns/unit (2^34 — {:.0} s); zigzags: {:?}, work {}, {l:.2} ns/unit ({:.0} s); curves A4 600 ppi: {:?}, work {}, {h:.2} ns/unit ({:.0} s)",
         skew.elapsed,
         skew.spent.work,
         full(s),

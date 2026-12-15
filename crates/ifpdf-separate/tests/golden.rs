@@ -42,12 +42,12 @@ const SETS: [(&str, u32); 5] = [
 struct Case {
     name: String,
     pdf: Vec<u8>,
-    dpi: u32,
+    ppi: u32,
     page_box: BoxKind,
 }
 
 /// The first case 'matched' of each S1-14 synthetics family — by the start of the name; then the
-/// same for the colour synthetics of S1-15 (the `gsref` set, 72 dpi), the line name starts with
+/// same for the colour synthetics of S1-15 (the `gsref` set, 72 ppi), the line name starts with
 /// `\u{446}\u{432}\u{435}\u{442} ` (the Russian for 'colour').
 fn chosen() -> Vec<Case> {
     let families = ["A", "Г-", "К-", "З-", "О-", "Ч-"];
@@ -62,7 +62,7 @@ fn chosen() -> Vec<Case> {
             Case {
                 name: case.name.clone(),
                 pdf: case.pdf.clone(),
-                dpi: case.dpis[0],
+                ppi: case.ppis[0],
                 page_box: case.page_box,
             }
         })
@@ -80,7 +80,7 @@ fn chosen() -> Vec<Case> {
         out.push(Case {
             name: format!("цвет {}", case.name),
             pdf: case.pdf.clone(),
-            dpi: 72,
+            ppi: 72,
             page_box: BoxKind::Media,
         });
     }
@@ -90,7 +90,7 @@ fn chosen() -> Vec<Case> {
 /// API options of a case: the composite — at 8 bit.
 fn options(case: &Case, format: &str, bits: u32) -> sep::Options {
     sep::Options {
-        dpi: case.dpi,
+        ppi: case.ppi,
         bits: bits_of(bits),
         format: format_of(format),
         page_box: case.page_box,
@@ -191,7 +191,7 @@ fn two_runs_and_four_threads_agree() {
     ]);
     for (format, bits) in SETS {
         let ticket = sep::Options {
-            dpi: 72,
+            ppi: 72,
             format: format_of(format),
             bits: bits_of(bits),
             composite: bits == 8,

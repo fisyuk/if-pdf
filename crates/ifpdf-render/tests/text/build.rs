@@ -485,14 +485,14 @@ fn program_widths(font: &FontDef, first: u32, last: u32) -> Vec<i64> {
         .collect()
 }
 
-/// The glyph of the first code of the show `content` on the page `page` at `dpi`: the contour
+/// The glyph of the first code of the show `content` on the page `page` at `ppi`: the contour
 /// (§6.2) by the answer of `ifpdf-font`. Only for choosing sizes at the threshold (family R): the
 /// check is the comparison with gs.
-pub fn is_outline(page: &Page, dpi: u32) -> bool {
+pub fn is_outline(page: &Page, ppi: u32) -> bool {
     let bytes = page.bytes();
     let doc = Document::open(Bytes::from(bytes), &Limits::default()).unwrap();
     let doc_page = doc.page(1).unwrap().unwrap();
-    let geometry = ifpdf_render::geometry(&doc_page, &ifpdf_render::Options::new(dpi))
+    let geometry = ifpdf_render::geometry(&doc_page, &ifpdf_render::Options::new(ppi))
         .unwrap()
         .value;
     let options = Options {
@@ -519,7 +519,7 @@ pub fn is_outline(page: &Page, dpi: u32) -> bool {
     let library = ifpdf_font::Library::new(&ifpdf_font::Limits::default().freetype).unwrap();
     let mut fonts = ifpdf_font::Fonts::new(&doc, &library, &ifpdf_font::Limits::default()).unwrap();
     matches!(
-        fonts.glyph(&font, code, matrix, dpi),
+        fonts.glyph(&font, code, matrix, ppi),
         Ok(ifpdf_font::GlyphImage::Outline(_))
     )
 }

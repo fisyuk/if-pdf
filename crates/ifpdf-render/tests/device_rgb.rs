@@ -157,6 +157,29 @@ fn m22(tones: &str) -> Pdf {
     pdf
 }
 
+/// M22 without its CMYK `/Process` (brief S1-200, T2): the names `names`, the attributes entry
+/// `process` (may be empty), M22's `/Colorants`; the alternate is CMYK 0 0 1 0 by a function of as
+/// many inputs as names.
+fn m22_no_cmyk(names: &str, process: &str, tones: &str) -> Pdf {
+    let mut pdf = page(
+        10,
+        &format!(
+            "/ColorSpace << /CS0 [/DeviceN [{names}] /DeviceCMYK 5 0 R << /Subtype /NChannel \
+             {process} /Colorants << /Spot [/Separation /Spot /DeviceCMYK << /FunctionType 2 \
+             /Domain [0 1] /C0 [0 0 0 0] /C1 [0 1 0 0] /N 1 >>] >> >>] >>"
+        ),
+        &format!("/CS0 cs {tones} scn {RECT}"),
+    );
+    let inputs = names.split_whitespace().count();
+    let domain = vec!["0 1"; inputs].join(" ");
+    let pops = vec!["pop"; inputs].join(" ");
+    pdf.objects = vec![stream(
+        &format!("/FunctionType 4 /Domain [{domain}] /Range [0 1 0 1 0 1 0 1]"),
+        format!("{{{pops} 0 0 1 0}}").as_bytes(),
+    )];
+    pdf
+}
+
 /// NChannel M23: `[/Red /Green /Blue /Spot]`, Process DeviceRGB, `Spot` has no `/Colorants` entry;
 /// the alternate is RGB 0 0 1.
 fn m23(tones: &str) -> Pdf {
@@ -359,6 +382,34 @@ fn synthetic() -> Vec<Case> {
         m22("1 1"),
         Some([47, 37, 131]),
         Some(51),
+        None,
+    ));
+    // S1-200 T2 (D3; ISO 32000-2 §8.6.6.5): an NChannel of spot colourants only, no `/Process`,
+    // goes by components: `Spot` at tint 1 is its own `/Colorants` Separation, as `m22b` paints it
+    // (gs: the whole alternate, 255 237 0, measure `s1200` `nc_spot_t`).
+    cases.push(case(
+        "m22s",
+        m22_no_cmyk("/Spot", "", "1"),
+        Some([230, 0, 125]),
+        None,
+        None,
+    ));
+    // A name Cyan…Black without `/Process` (broken input, Table 70) keeps the whole alternate, as
+    // gs paints M22.
+    cases.push(case(
+        "m22n",
+        m22_no_cmyk("/Cyan /Spot", "", "1 1"),
+        Some([255, 237, 0]),
+        None,
+        None,
+    ));
+    // A `/Process` with no `/Components` (broken input, Table 71) is not an absent one: the whole
+    // alternate, today's engine value.
+    cases.push(case(
+        "m22r",
+        m22_no_cmyk("/Spot", "/Process << /ColorSpace /DeviceRGB >>", "1"),
+        Some([255, 237, 0]),
+        None,
         None,
     ));
     // A page group wider or narrower than the device (step 2 item 2: 1 → 3, 3 → 1, 4 → 1), `ca`
@@ -1053,7 +1104,7 @@ fn sample11(plates: &Plates, name: &[u8]) -> u16 {
     }
 }
 
-/// An inline image over a `w` × `h` pt page at 72 dpi, one sample per pixel: `head` the image
+/// An inline image over a `w` × `h` pt page at 72 ppi, one sample per pixel: `head` the image
 /// keys, `data` the samples in hex.
 fn inline_image(w: u32, h: u32, head: &str, data: &str) -> Pdf {
     let mut pdf = Pdf::new(
@@ -1078,7 +1129,7 @@ fn planes8(pdf: &Pdf, o: &Options) -> Vec<Vec<u8>> {
 }
 
 /// U1 (brief S1-166 P1, D1–D3): the image samples of a composite contone device, render API at
-/// 72 dpi, one sample per pixel. (a) Rule A: under `contone_samples` a DeviceGray 16-bit image
+/// 72 ppi, one sample per pixel. (a) Rule A: under `contone_samples` a DeviceGray 16-bit image
 /// of every value equals the 8-bit image of round(v/257) (`s1166_w16`); without it the
 /// plates keep `frac`: a DeviceCMYK 16-bit K 0x8000 gives K 127 (`research/24` V10), where
 /// round(v/257) is 128. (b) Rule B: under `contone_samples` a DeviceRGB 8-bit image, samples
@@ -1155,7 +1206,7 @@ fn composite_samples() {
 }
 
 /// U1 (brief S1-154 P1, D1, D3): the value each paint gives the screen input on `Gray` and on the
-/// `Cmyk` plates (the Black plate), 4 × 4 pt at 72 dpi, the sample at (1, 1). The level of a fill
+/// `Cmyk` plates (the Black plate), 4 × 4 pt at 72 ppi, the sample at (1, 1). The level of a fill
 /// at frac 16382 is the frac itself (`research/35` §1.5 step 1: n = ⌊w/2⌋ − ⌊w/8192⌋), which
 /// the raw cv misses there; on the plates the screen sample is `quant::screen_w` of the plate cv
 /// of the render without `screen`. An 8-bit image keeps its 8-bit sample; a constant shading, a

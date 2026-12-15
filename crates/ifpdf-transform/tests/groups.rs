@@ -487,9 +487,8 @@ fn replace_writes_device_name() {
     assert_eq!((object(&doc, 5), object(&doc, 6)), (f5, f6));
 }
 
-/// Copy on write (P1d, decision 3): `run` passes, and the objects `kept` (masks,
-/// `KeepContent` regions, the originals) stay untouched in the change layer, so they are
-/// written byte for byte.
+/// Copy on write (P1d, decision 3): `run` passes, and the objects `kept` (masks, the
+/// originals) stay untouched in the change layer, so they are written byte for byte.
 fn copied(name: &str, mut doc: Document, plan: &Plan, kept: &[u32]) -> (Document, Report) {
     let report = run(&mut doc, plan, &Limits::default()).unwrap_or_else(|e| panic!("{name}: {e}"));
     let changed: Vec<u32> = doc.store().changed().map(|id| id.num).collect();
@@ -691,104 +690,6 @@ fn copies_along_references() {
     );
 }
 
-/// P1v, item 2: `KeepContent` — a group ≠ the target and everything inside it are not converted,
-/// outside it — conversion; a group = the target — the content is converted.
-#[test]
-fn keep_content_leaves_area() {
-    let keep = plan(Model::Cmyk, Some(Blend::KeepContent));
-    // A page group ≠ the target: the page is the old one byte for byte.
-    let mut doc = one(
-        "/Group << /S /Transparency /CS /DeviceRGB >>",
-        RGB_FILL,
-        vec![],
-    );
-    let before = saved(&doc);
-    let report = run(&mut doc, &keep, &Limits::default()).expect("page area");
-    assert_eq!(saved(&doc), before, "the page in the scope is changed");
-    assert_eq!(report.groups.keep_content, 1);
-    assert_eq!(report.groups.keep_content_paints, 1);
-    // An isolated form ≠ the target — the old one, the page outside it — converted.
-    let page = "/Resources << /XObject << /F 5 0 R >> >>";
-    let content = [RGB_FILL, b" /F Do"].concat();
-    let doc = passed(
-        "keep content form area",
-        one(
-            page,
-            &content,
-            vec![form("/I true /CS /DeviceRGB", RGB_FILL)],
-        ),
-        &keep,
-    );
-    assert!(
-        names(&doc, 4).contains(&b"k".to_vec()),
-        "the page outside the scope"
-    );
-    // A group = the target (DeviceCMYK) — not a region: the form is converted.
-    let mut doc = one(
-        page,
-        b"/F Do",
-        vec![form("/I true /CS /DeviceCMYK", RGB_FILL)],
-    );
-    run(&mut doc, &keep, &Limits::default()).expect("target group");
-    assert!(
-        names(&doc, 5).contains(&b"k".to_vec()),
-        "the form in the target group"
-    );
-}
-
-/// P1v, item 2 and P1d, decision 3: a stream converted outside a `KeepContent` region and
-/// drawn in it is copied for the page; a paint in the region with the caller's colour
-/// (T6 (g)) is refused.
-#[test]
-fn keep_content_copies_shared_and_refuses_inherited() {
-    let keep = plan(Model::Cmyk, Some(Blend::KeepContent));
-    // Form 6 is drawn both in the region of form 5 and on the page: copy 7 for the page.
-    let (doc, report) = copied(
-        "stream in area and outside",
-        one(
-            "/Resources << /XObject << /F 5 0 R /G 6 0 R >> >>",
-            b"/F Do /G Do",
-            vec![
-                stream(
-                    "/Type /XObject /Subtype /Form /BBox [0 0 1 1] /Group << /S /Transparency /I true /CS /DeviceRGB >> /Resources << /XObject << /G 6 0 R >> >>",
-                    b"/G Do",
-                ),
-                stream("/Type /XObject /Subtype /Form /BBox [0 0 1 1]", RGB_FILL),
-            ],
-        ),
-        &keep,
-        &[5, 6],
-    );
-    assert_eq!(at(&doc, 3, &[b"Resources", b"XObject", b"G"]), reference(7));
-    assert_eq!(at(&doc, 3, &[b"Resources", b"XObject", b"F"]), reference(5));
-    assert!(names(&doc, 7).contains(&b"k".to_vec()), "copy converted");
-    assert!(names(&doc, 6).contains(&b"rg".to_vec()), "region keeps 6");
-    assert_eq!(report.copies, 1);
-    // The colour is set by the caller before `Do`, the form paints with it.
-    refused(
-        "inherited color",
-        one(
-            "/Resources << /XObject << /F 5 0 R >> >>",
-            b"0.1 0.2 0.3 rg /F Do",
-            vec![form("/I true /CS /DeviceRGB", b"0 0 1 1 re f")],
-        ),
-        &keep,
-        code::NOT_READY,
-        "KeepContent group inherits caller's color",
-        "obj 5 0",
-    );
-    // Its own setting in the region — not inheritance.
-    passed(
-        "own color in area",
-        one(
-            "/Resources << /XObject << /F 5 0 R >> >>",
-            b"0.1 0.2 0.3 rg /F Do",
-            vec![form("/I true /CS /DeviceRGB", RGB_FILL)],
-        ),
-        &keep,
-    );
-}
-
 /// P1v, item 1 (Table 145): the Device space of a group under a convertible `/Default*` of its
 /// family, and the `/CS` written by `Replace` under a `/Default*` of the model ≠ P, — a refusal;
 /// the same group under the model's entry = P (T2: the entry stays) — not. The group's `/CS` is
@@ -904,8 +805,8 @@ fn replace_reports_grpopm_and_grpdev() {
 }
 
 /// P1v, item 3: a form without a call (`lexical.rs`) with `/Group` — by the value of `blend`, as in
-/// the pass: `None` — a refusal, `Replace` — `/CS`, `KeepContent` — the form is the old one, `Keep`
-/// — T6 (a) along the chain of walk groups.
+/// the pass: `None` — a refusal, `Replace` — `/CS`, `Keep` — T6 (a) along the chain of walk
+/// groups.
 #[test]
 fn uncalled_form_group_by_blend() {
     let unused = |group: &str| {
@@ -933,18 +834,6 @@ fn uncalled_form_group_by_blend() {
     .expect("uncalled Replace");
     assert_eq!(body(&doc, 5), ("DeviceCMYK".to_string(), false));
     assert!(names(&doc, 5).contains(&b"k".to_vec()), "form conversion");
-    let mut doc = unused(rgb);
-    let report = run(
-        &mut doc,
-        &plan(Model::Cmyk, Some(Blend::KeepContent)),
-        &Limits::default(),
-    )
-    .expect("uncalled KeepContent");
-    assert!(
-        names(&doc, 5).contains(&b"rg".to_vec()),
-        "the form in the scope"
-    );
-    assert_eq!(report.groups.keep_content, 1);
     refused(
         "uncalled Keep under PSO",
         unused("/I true /CS [/ICCBased 6 0 R]"),
@@ -964,40 +853,8 @@ fn uncalled_form_group_by_blend() {
     assert!(names(&doc, 5).contains(&b"k".to_vec()));
 }
 
-/// P1v, item 1 (Table 145): an annotation appearance is painted in the space of the page group —
-/// the `KeepContent` region of the page group includes it; with a group = the target the appearance
-/// is converted.
-#[test]
-fn keep_content_page_area_includes_annotation_appearance() {
-    let keep = plan(Model::Cmyk, Some(Blend::KeepContent));
-    let annotated = |group: &str| {
-        one(
-            &format!("/Group << /S /Transparency /CS {group} >> /Annots [5 0 R]"),
-            b"",
-            vec![
-                b"<< /Type /Annot /Subtype /Square /Rect [0 0 1 1] /F 4 /AP << /N 6 0 R >> >>"
-                    .to_vec(),
-                stream("/Type /XObject /Subtype /Form /BBox [0 0 1 1]", RGB_FILL),
-            ],
-        )
-    };
-    let mut doc = annotated("/DeviceRGB");
-    run(&mut doc, &keep, &Limits::default()).expect("page area");
-    assert!(
-        names(&doc, 6).contains(&b"rg".to_vec()),
-        "the appearance in the scope"
-    );
-    let mut doc = annotated("/DeviceCMYK");
-    run(&mut doc, &keep, &Limits::default()).expect("target page group");
-    assert!(
-        names(&doc, 6).contains(&b"k".to_vec()),
-        "the appearance outside the scope"
-    );
-}
-
 /// P1v, item 1 (Table 145): a DeviceRGB annotation appearance under an ICC CMYK page group ≠ P —
-/// `Keep` refuses (conversion under a CIE group ≠ the target), `KeepContent` leaves the appearance
-/// byte for byte (the page group's region), `Replace` converts.
+/// `Keep` refuses (conversion under a CIE group ≠ the target), `Replace` converts.
 #[test]
 fn annotation_appearance_under_cie_page_group() {
     let annotated = || {
@@ -1019,25 +876,6 @@ fn annotation_appearance_under_cie_page_group() {
         code::GROUP_SPACE,
         "Keep: CIE group /CS ≠ destination",
         "obj 6 0 ",
-    );
-    let appearance = |doc: &Document| {
-        doc.get(ifpdf_model::ObjId { num: 6, r#gen: 0 })
-            .ok()
-            .flatten()
-            .map(|p| format!("{:?}", p.body))
-    };
-    let mut doc = annotated();
-    let before = appearance(&doc);
-    run(
-        &mut doc,
-        &plan(Model::Cmyk, Some(Blend::KeepContent)),
-        &Limits::default(),
-    )
-    .expect("KeepContent");
-    assert_eq!(
-        appearance(&doc),
-        before,
-        "KeepContent: the appearance byte for byte"
     );
     let mut doc = annotated();
     run(

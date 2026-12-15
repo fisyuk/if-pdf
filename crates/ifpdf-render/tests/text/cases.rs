@@ -28,10 +28,10 @@ pub enum Expect {
 }
 
 /// The gs result from the table §19 (one more check, brief A5): the number of painted pixels of the
-/// plate and the box of K (columns and rows inclusive) at `dpi`.
+/// plate and the box of K (columns and rows inclusive) at `ppi`.
 #[derive(Clone, Debug, Default)]
 pub struct Check {
-    pub dpi: u32,
+    pub ppi: u32,
     pub k: Option<u64>,
     pub c: Option<u64>,
     pub m: Option<u64>,
@@ -43,7 +43,7 @@ pub struct Check {
 pub struct Case {
     pub name: String,
     pub pdf: Vec<u8>,
-    pub dpis: Vec<u32>,
+    pub ppis: Vec<u32>,
     pub expect: Expect,
     pub check: Option<Check>,
     /// There is a non-embedded font: the reference depends on the map in the recipe.
@@ -51,7 +51,7 @@ pub struct Case {
     /// The name of a case with the same pixels (method e12: non-embedded = the embedded
     /// Liberation).
     pub same: Option<String>,
-    /// MediaBox, pt: the gs frame at dpi is [`Case::frame`].
+    /// MediaBox, pt: the gs frame at ppi is [`Case::frame`].
     pub size: (f64, f64),
     /// A known difference of gs from the standard (Ilya's decision of 2026-11-29 'the standard wins
     /// over gs'): the reference is gs on an equivalent input where the behaviour by the standard is
@@ -72,7 +72,7 @@ pub struct Case {
 pub enum Equivalent {
     /// The own file.
     Page(Vec<u8>),
-    /// The contour of the pieces of its own stroke as a fill at 72 dpi (`stroke/contour.rs`,
+    /// The contour of the pieces of its own stroke as a fill at 72 ppi (`stroke/contour.rs`,
     /// S1-24): a page in device pixels has in gs the same grid at any resolution of the case. The
     /// case is only a text stroke in one colourant K without a clip; the equivalence is checked by
     /// `hashes` (the own render of the contour = the own render of the case).
@@ -80,12 +80,12 @@ pub enum Equivalent {
 }
 
 /// Four resolutions for pages of at most 100 × 100 pt (brief A5).
-pub const DPIS: [u32; 4] = [72, 150, 300, 600];
+pub const PPIS: [u32; 4] = [72, 150, 300, 600];
 
-pub fn dpis(own: &[u32], page: &Page) -> Vec<u32> {
+pub fn ppis(own: &[u32], page: &Page) -> Vec<u32> {
     let mut list = own.to_vec();
     if page.width <= 100.0 && page.height <= 100.0 {
-        list.extend(DPIS);
+        list.extend(PPIS);
     }
     list.sort_unstable();
     list.dedup();
@@ -96,7 +96,7 @@ pub fn case(name: impl Into<String>, page: &Page, own: &[u32], expect: Expect) -
     Case {
         name: name.into(),
         pdf: page.bytes(),
-        dpis: dpis(own, page),
+        ppis: ppis(own, page),
         expect,
         check: None,
         unembedded: false,
@@ -123,9 +123,9 @@ pub fn gs_max_bitmap() -> u64 {
         .expect("MAX_BITMAP is '-dMaxBitmap=<bytes>'")
 }
 
-/// The pixels of the frame `w × h` pt at `dpi`.
-fn pixels(w: f64, h: f64, dpi: u32) -> u64 {
-    let px = |pt: f64| (pt * f64::from(dpi) / 72.0).ceil() as u64;
+/// The pixels of the frame `w × h` pt at `ppi`.
+fn pixels(w: f64, h: f64, ppi: u32) -> u64 {
+    let px = |pt: f64| (pt * f64::from(ppi) / 72.0).ceil() as u64;
     px(w) * px(h)
 }
 
@@ -135,9 +135,9 @@ impl Case {
         self
     }
 
-    pub fn k(self, dpi: u32, k: u64) -> Case {
+    pub fn k(self, ppi: u32, k: u64) -> Case {
         self.check(Check {
-            dpi,
+            ppi,
             k: Some(k),
             ..Check::default()
         })
@@ -156,15 +156,15 @@ impl Case {
         self
     }
 
-    /// The page frame at `dpi`, bytes: ⌈w·dpi/72⌉ × ⌈h·dpi/72⌉ × [`FRAME_BYTES`].
-    pub fn frame(&self, dpi: u32) -> u64 {
-        pixels(self.size.0, self.size.1, dpi) * FRAME_BYTES
+    /// The page frame at `ppi`, bytes: ⌈w·ppi/72⌉ × ⌈h·ppi/72⌉ × [`FRAME_BYTES`].
+    pub fn frame(&self, ppi: u32) -> u64 {
+        pixels(self.size.0, self.size.1, ppi) * FRAME_BYTES
     }
 
     /// The page frame in gs, bytes: [`GS_COMPONENTS`] components × `bytes` (1 is `tiffsep`, 2 is
     /// `psdcmyk16`).
-    pub fn gs_page(&self, dpi: u32, bytes: u64) -> u64 {
-        pixels(self.size.0, self.size.1, dpi) * GS_COMPONENTS * bytes
+    pub fn gs_page(&self, ppi: u32, bytes: u64) -> u64 {
+        pixels(self.size.0, self.size.1, ppi) * GS_COMPONENTS * bytes
     }
 
     /// The memory of the gs frames by the plate recipe, bytes (the measurement of
@@ -173,9 +173,9 @@ impl Case {
     /// [`gs_max_bitmap`] it keeps whole, a larger one it cuts into bands (their memory is tens of
     /// MB, here 0). The sum is an upper bound: the measured peak is closer to the larger of the
     /// two.
-    pub fn gs_frame(&self, dpi: u32, bytes: u64) -> u64 {
+    pub fn gs_frame(&self, ppi: u32, bytes: u64) -> u64 {
         let whole = |frame: u64| if frame <= gs_max_bitmap() { frame } else { 0 };
-        whole(pixels(612.0, 792.0, dpi) * GS_COMPONENTS * bytes) + whole(self.gs_page(dpi, bytes))
+        whole(pixels(612.0, 792.0, ppi) * GS_COMPONENTS * bytes) + whole(self.gs_page(ppi, bytes))
     }
 
     /// The gs reference is on the equivalent file `page` (the behaviour by the standard, the clause
@@ -367,11 +367,11 @@ fn e1() -> Vec<Case> {
         (17, 72.0, 600, None),
     ];
     rows.iter()
-        .map(|&(n, size, dpi, k)| {
+        .map(|&(n, size, ppi, k)| {
             let page = line(ls_font(), HAMBURG, size, 10.3, 50.0);
-            let c = case(format!("§19-{n}"), &page, &[dpi], Expect::Match);
+            let c = case(format!("§19-{n}"), &page, &[ppi], Expect::Match);
             match k {
-                Some(k) => c.k(dpi, k),
+                Some(k) => c.k(ppi, k),
                 None => c,
             }
         })
@@ -381,7 +381,7 @@ fn e1() -> Vec<Case> {
 /// e2: the start, matrices, `Tz`/`Ts`/`Tc`/`Tw`, contour sizes (18–61).
 fn e2() -> Vec<Case> {
     let mut v = Vec::new();
-    // 18–34: the start of §3 on a 200 × 120 pt page at 72 dpi.
+    // 18–34: the start of §3 on a 200 × 120 pt page at 72 ppi.
     let origin: [(u32, &str, &str, &str); 17] = [
         (18, "Hil", "10", "50"),
         (19, "Hil", "10.4375", "50"),
@@ -426,7 +426,7 @@ fn e2() -> Vec<Case> {
         format!("BT /F0 24 Tf 0.3 50 Td {} ET", tj("HH")),
     );
     v.push(case("§19-36", &page, &[150], Expect::Match).k(150, 824));
-    // 37–48: rotations, mirrors, slant, anisotropy at 150 dpi.
+    // 37–48: rotations, mirrors, slant, anisotropy at 150 ppi.
     let rotations: [(u32, f64, u64); 8] = [
         (37, 5.0, 784),
         (38, 30.0, 789),
@@ -494,7 +494,7 @@ fn e2() -> Vec<Case> {
             None => c,
         });
     }
-    // 58–61: 'W' as a contour at 300 dpi.
+    // 58–61: 'W' as a contour at 300 ppi.
     for (n, size) in [(58, 130.0), (59, 136.0), (60, 160.0), (61, 300.0)] {
         let page = line(ls_font(), "W", size, 5.0, 20.0);
         v.push(case(format!("§19-{n}"), &page, &[300], Expect::Match));
@@ -528,9 +528,9 @@ fn e3() -> Vec<Case> {
         (78, "o", 22.875, 4800),
     ];
     rows.iter()
-        .map(|&(n, ch, size, dpi)| {
+        .map(|&(n, ch, size, ppi)| {
             let page = line(ls_font(), ch, size, 5.0, 20.0);
-            case(format!("§19-{n}"), &page, &[dpi], Expect::Match)
+            case(format!("§19-{n}"), &page, &[ppi], Expect::Match)
         })
         .collect()
 }
@@ -588,11 +588,11 @@ fn e4_e5() -> Vec<Case> {
         (90, otf_font, 48.0, 300, Some(66_422)),
     ];
     rows.iter()
-        .map(|&(n, font, size, dpi, k)| {
+        .map(|&(n, font, size, ppi, k)| {
             let page = line(font(), text, size, 10.3, 50.0);
-            let c = case(format!("§19-{n}"), &page, &[dpi], Expect::Match);
+            let c = case(format!("§19-{n}"), &page, &[ppi], Expect::Match);
             match k {
-                Some(k) => c.k(dpi, k),
+                Some(k) => c.k(ppi, k),
                 None => c,
             }
         })
@@ -660,7 +660,7 @@ fn e6() -> Vec<Case> {
             72,
             Expect::Match,
             Check {
-                dpi: 72,
+                ppi: 72,
                 c: Some(656),
                 ..Check::default()
             },
@@ -722,9 +722,9 @@ fn e6() -> Vec<Case> {
             none(),
         ),
     ];
-    for (n, page, dpi, expect, check) in rows {
-        let c = case(format!("§19-{n}"), &page, &[dpi], expect);
-        v.push(if check.dpi == 0 { c } else { c.check(check) });
+    for (n, page, ppi, expect, check) in rows {
+        let c = case(format!("§19-{n}"), &page, &[ppi], expect);
+        v.push(if check.ppi == 0 { c } else { c.check(check) });
     }
     // 100: an invisible 'Hob', then 'H'.
     let shown = |explicit: &str| {
@@ -759,7 +759,7 @@ fn e6() -> Vec<Case> {
     );
     v.push(
         case("§19-101", &page, &[72], Expect::Draft(ILYA)).check(Check {
-            dpi: 72,
+            ppi: 72,
             c: Some(269),
             ..Check::default()
         }),
@@ -772,7 +772,7 @@ fn e6() -> Vec<Case> {
         format!("BT 7 Tr ET {k_rect}"),
     );
     // There is no clip (ISO 32000-1 §9.3.6; gs clips everything): K is the whole rectangle, 300 ×
-    // 100 pt at 72 dpi. The equivalent file has no text object.
+    // 100 pt at 72 ppi. The equivalent file has no text object.
     let equivalent = Page::new(300.0, 100.0, vec![ls_font()], k_rect.to_string());
     v.push(
         case("§19-102", &page, &[72], Expect::Match)
@@ -792,7 +792,7 @@ fn e6() -> Vec<Case> {
     );
     v.push(
         case("§19-109", &page, &[72], Expect::Draft(ILYA)).check(Check {
-            dpi: 72,
+            ppi: 72,
             cols: Some((5, 9)),
             rows: Some((89, 99)),
             ..Check::default()
@@ -801,9 +801,9 @@ fn e6() -> Vec<Case> {
     v
 }
 
-pub fn kc(dpi: u32, k: u64) -> Check {
+pub fn kc(ppi: u32, k: u64) -> Check {
     Check {
-        dpi,
+        ppi,
         k: Some(k),
         ..Check::default()
     }
@@ -877,7 +877,7 @@ fn e7() -> Vec<Case> {
                 p,
                 Expect::Match,
                 Check {
-                    dpi: 72,
+                    ppi: 72,
                     k: Some(576),
                     cols: Some((14, 37)),
                     ..Check::default()
@@ -891,7 +891,7 @@ fn e7() -> Vec<Case> {
                 p,
                 Expect::Match,
                 Check {
-                    dpi: 72,
+                    ppi: 72,
                     k: Some(576),
                     cols: Some((14, 37)),
                     ..Check::default()
@@ -905,7 +905,7 @@ fn e7() -> Vec<Case> {
                 p,
                 Expect::Match,
                 Check {
-                    dpi: 72,
+                    ppi: 72,
                     k: Some(576),
                     cols: Some((15, 38)),
                     ..Check::default()
@@ -919,7 +919,7 @@ fn e7() -> Vec<Case> {
                 p,
                 Expect::Match,
                 Check {
-                    dpi: 72,
+                    ppi: 72,
                     k: Some(576),
                     m: Some(0),
                     ..Check::default()
@@ -933,7 +933,7 @@ fn e7() -> Vec<Case> {
                 p,
                 Expect::Match,
                 Check {
-                    dpi: 72,
+                    ppi: 72,
                     k: Some(0),
                     m: Some(576),
                     ..Check::default()
@@ -969,7 +969,7 @@ fn e7() -> Vec<Case> {
                 p,
                 Expect::Match,
                 Check {
-                    dpi: 72,
+                    ppi: 72,
                     k: Some(25),
                     cols: Some((11, 15)),
                     rows: Some((74, 78)),
@@ -984,7 +984,7 @@ fn e7() -> Vec<Case> {
                 p,
                 Expect::Match,
                 Check {
-                    dpi: 72,
+                    ppi: 72,
                     k: Some(25),
                     cols: Some((11, 15)),
                     rows: Some((74, 78)),
@@ -1005,7 +1005,7 @@ fn e7() -> Vec<Case> {
                 p,
                 Expect::Match,
                 Check {
-                    dpi: 72,
+                    ppi: 72,
                     k: Some(1012),
                     cols: Some((10, 53)),
                     ..Check::default()
@@ -1015,7 +1015,7 @@ fn e7() -> Vec<Case> {
     ];
     for (n, page, expect, check) in rows {
         let c = case(format!("§19-{n}"), &page, &[72], expect);
-        v.push(if check.dpi == 0 { c } else { c.check(check) });
+        v.push(if check.ppi == 0 { c } else { c.check(check) });
     }
     // 125: `7 Tr` in a Type 3: the glyph is drawn, there is no clip (ISO 32000-1 §9.3.6; gs has an
     // empty clip, C 0): the C rectangle after `ET` is the whole 100 × 100 pt page and knocks out
@@ -1026,7 +1026,7 @@ fn e7() -> Vec<Case> {
     v.push(
         case(format!("§19-{n}"), &original, &[72], Expect::Match)
             .check(Check {
-                dpi: 72,
+                ppi: 72,
                 k: Some(0),
                 c: Some(10_000),
                 ..Check::default()
@@ -1509,8 +1509,8 @@ fn e11_e12() -> Vec<Case> {
             Expect::Match,
         ),
     ];
-    for (n, font, dpi, expect) in rows {
-        v.push(case(format!("§19-{n}"), &show(font), &[dpi], expect).unembedded());
+    for (n, font, ppi, expect) in rows {
+        v.push(case(format!("§19-{n}"), &show(font), &[ppi], expect).unembedded());
     }
     // 181: not a font program, 'Ilya: a broken program'; 182 (truncated) and 183 (empty) are read
     // as not embedded and draw the substitute as gs (S1-168 D1); 184 is a TrueType in FontFile.
@@ -2285,11 +2285,11 @@ fn cmaps() -> Vec<Case> {
             vertical(font, format!("{} Tj", hexs(codes))),
             Expect::Match,
         );
-        // At 150 dpi the vertical with the default `/DW2` differs from gs on edge pixels ('with a
+        // At 150 ppi the vertical with the default `/DW2` differs from gs on edge pixels ('with a
         // tolerance'), and so does `Identity-V` of the same CIDs: before S1-41 this path was not
-        // compared at 150 dpi (the queue row of 2026-12-02); here it is 72, 300, 600.
+        // compared at 150 ppi (the queue row of 2026-12-02); here it is 72, 300, 600.
         if let Some(last) = v.last_mut() {
-            last.dpis.retain(|&dpi| dpi != 150);
+            last.ppis.retain(|&ppi| ppi != 150);
         }
     }
     // An unknown CMap and a broken stream give a font refusal (R5): gs substitutes the font. The

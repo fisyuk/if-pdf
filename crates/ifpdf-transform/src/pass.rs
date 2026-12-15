@@ -124,7 +124,7 @@ pub(crate) struct DefaultUse {
     pub incomplete: bool,
     /// `gray: KOnly`: a `/DefaultGray` whose space is replaced (decision 3).
     pub gray: bool,
-    /// A frame other than a mask or a `KeepContent` region sees the entry.
+    /// A frame other than a mask sees the entry.
     pub converted: bool,
 }
 
@@ -178,8 +178,6 @@ fn is_device_gray(value: &Object) -> bool {
 enum Frame {
     Plain,
     Mask,
-    /// A `KeepContent` group scope (brief P1v, item 2): not converted, its own sets.
-    Keep,
     /// A `d1` glyph or a `PaintType 2` cell: the caller sets the colour.
     Uncolored,
 }
@@ -370,12 +368,11 @@ pub(crate) struct Collected {
     pub mask_streams: BTreeSet<ObjId>,
     /// Image XObjects in translatable spaces by number (P2, step 1.1).
     pub images: BTreeMap<ObjId, ImageUse>,
-    /// Image XObjects painted in a soft mask or a `KeepContent` group.
+    /// Image XObjects painted in a soft mask.
     pub mask_images: BTreeSet<ObjId>,
     /// Shadings in translatable spaces by the place edited (P3, step 2).
     pub shadings: BTreeMap<ShadingAt, ShadingUse>,
-    /// Shadings (or patterns holding them directly) painted in a soft mask or a
-    /// `KeepContent` group.
+    /// Shadings (or patterns holding them directly) painted in a soft mask.
     pub mask_shadings: BTreeSet<ShadingAt>,
     /// Inline images whose `BI … EI` span is rewritten (P2, step 1.2), one entry per call.
     pub inline_images: Vec<InlineUse>,
@@ -400,14 +397,6 @@ pub(crate) struct Collected {
     pub group_defaults: BTreeMap<ResEntry, BTreeSet<String>>,
     /// Groups ≠ the target at `Keep`.
     pub groups_kept: BTreeSet<GroupAt>,
-    /// Groups ≠ the target at `KeepContent` (scopes).
-    pub groups_regions: BTreeSet<GroupAt>,
-    /// Paintings in `KeepContent` scopes in spaces that are converted outside the scope.
-    pub region_paints: usize,
-    /// A `KeepContent` scope: streams, resource dictionaries, space objects (as for masks).
-    pub keep_streams: BTreeSet<ObjId>,
-    pub keep_dicts: BTreeSet<ResDict>,
-    pub keep_spaces: BTreeSet<ObjId>,
     /// The `grpopm` and `grpdev` places at `Replace` (brief P1v, item 2).
     pub group_opm: BTreeSet<String>,
     pub group_dev: BTreeSet<String>,
@@ -423,15 +412,11 @@ pub(crate) struct Collected {
     pub dn_paths: BTreeMap<(Pos, bool), DnPath>,
     /// `/ColorSpace` names that the interpreter looked up (a DeviceN name does not occupy them).
     pub cs_names: BTreeSet<Vec<u8>>,
-    /// Copy on write (P1d, decision 3): streams with operators outside masks and
-    /// `KeepContent` regions, and objects found by name there (resource dictionaries of
+    /// Copy on write (P1d, decision 3): streams with operators outside masks, and objects
+    /// found by name there (resource dictionaries of
     /// the lookup, values other than XObjects, the references of colour space arrays).
     pub region_streams: BTreeSet<ObjId>,
     pub region_objs: BTreeSet<ObjId>,
-    /// Paints outside masks and `KeepContent` regions in DeviceCMYK (or CalCMYK) as the
-    /// state's space, after `/Default*` (output intent `Replace`, T10: left unconverted at
-    /// the CMYK target).
-    pub cmyk_paints: usize,
     pub work: u64,
 }
 
@@ -467,7 +452,7 @@ impl Collected {
 }
 
 /// The refusal of a replaced ink with a composed alternate painted inside a soft-mask
-/// group or a `KeepContent` region whose effective group space is not the target's own.
+/// group whose effective group space is not the target's own.
 pub(crate) const INKS_KEPT_FRAME: &str =
     "replaced ink with an alternate off the target inside a kept non-target frame";
 
@@ -1515,14 +1500,11 @@ pub(crate) struct Pass<'c, 'd> {
     /// The effective group of the frame (brief P1v, item 1; parallel to `frames`): the group of the
     /// page or of an isolated form with a space outside the masks.
     groups: Vec<Option<Grp>>,
-    /// Per scope, the effective group of soft-mask and `KeepContent` frames: `Some(the
+    /// Per scope, the effective group of soft-mask frames: `Some(the
     /// group space is the target's own)`; `None` inherits (ruling 5 of 2026-12-07, replaced).
     kept: Vec<Option<bool>>,
     /// The page group: an annotation appearance is drawn in its space (Table 145).
     page_group: Option<Grp>,
-    /// The page group is a `KeepContent` region: annotation appearances are in it (brief P1v, item
-    /// 1).
-    page_region: bool,
     /// The render composes the page (S1-54 Ch3a, ruling on D2-A; `run.rs`, `composed`): only
     /// then it honours the page group. `true` wherever [`Pass::kept_non_cmyk`] does not ask.
     pub composed: bool,
@@ -1580,7 +1562,6 @@ impl<'c, 'd> Pass<'c, 'd> {
             groups: Vec::new(),
             kept: Vec::new(),
             page_group: None,
-            page_region: false,
             composed: true,
             res: Vec::new(),
             page_res: None,
@@ -1606,7 +1587,6 @@ impl<'c, 'd> Pass<'c, 'd> {
         self.groups.clear();
         self.kept.clear();
         self.page_group = None;
-        self.page_region = false;
         self.composed = true;
         self.res.clear();
         self.page_res = None;
@@ -1668,8 +1648,6 @@ impl<'c, 'd> Pass<'c, 'd> {
     fn frame(&self) -> Frame {
         if self.frames.contains(&Frame::Mask) {
             Frame::Mask
-        } else if self.frames.contains(&Frame::Keep) {
-            Frame::Keep
         } else {
             self.frames.last().copied().unwrap_or(Frame::Plain)
         }
@@ -1707,9 +1685,7 @@ impl<'c, 'd> Pass<'c, 'd> {
     /// conversion rewrites: the mask content stays as it was (T6), while the space of the caller
     /// becomes `/DeviceCMYK` — shared with the mask, `transform.not_ready`.
     ///
-    /// In a `KeepContent` region (brief P1v, item 2) — the same with the group's text; paintings
-    /// with spaces that are converted outside the region — counted in `region_paints`. Image in a
-    /// translatable space `space` (decision 1, step 1.1): its context goes into
+    /// Image in a translatable space `space` (decision 1, step 1.1): its context goes into
     /// [`Collected::images`], the space object of an Indexed, Separation or DeviceN image into the
     /// P1b sets. Inline images wait for step 1.2, `/Matte` and colour keys of converted images for
     /// step 1.3.
@@ -2116,19 +2092,6 @@ impl<'c, 'd> Pass<'c, 'd> {
         for at in self.shadings_of(paint) {
             self.out.mask_shadings.insert(at);
         }
-        let keep = self.frame() == Frame::Keep;
-        if keep {
-            let counted: Option<&ColorSpace> = match &paint.kind {
-                PaintKind::Image(image) => image.space.as_deref(),
-                PaintKind::Shading { space, .. } => Some(space),
-                _ => None,
-            };
-            if let Some(space) = counted
-                && self.colors.kind(space) != Kind::No
-            {
-                self.out.region_paints += 1;
-            }
-        }
         let Some((fill_inherited, stroke_inherited)) = self.inherit.last().copied() else {
             return;
         };
@@ -2152,16 +2115,13 @@ impl<'c, 'd> Pass<'c, 'd> {
             (stroke, stroke_inherited, &state.stroke),
         ] {
             let translated = used && self.colors.kind(&color.space) != Kind::No;
-            if keep && translated {
-                self.out.region_paints += 1;
-            }
             if translated && inherited {
                 let place = paint
                     .spans
                     .last()
                     .map_or_else(|| format!("page {}", self.page), place_of);
                 self.out
-                    .refuse(crate::code::NOT_READY, inherits_text(keep), place);
+                    .refuse(crate::code::NOT_READY, MASK_INHERITS, place);
             }
             // A replaced ink the caller set, painted here: the caller's composed numbers
             // would be painted in this frame's group (second delta review, S1).
@@ -2198,12 +2158,8 @@ impl<'c, 'd> Pass<'c, 'd> {
             &op.state.stroke
         };
         if inherited && self.colors.kind(&color.space) != Kind::No {
-            let keep = self.frame() == Frame::Keep;
-            self.out.refuse(
-                crate::code::NOT_READY,
-                inherits_text(keep),
-                place_of(&op.span),
-            );
+            self.out
+                .refuse(crate::code::NOT_READY, MASK_INHERITS, place_of(&op.span));
         }
         // A tint set here in a replaced ink space of the caller: the inks step would write
         // the composed numbers into this frame's stream (second delta review, S1).
@@ -2214,7 +2170,7 @@ impl<'c, 'd> Pass<'c, 'd> {
     }
 
     /// Whether a colour of the replaced ink space `space`, inherited from the caller into
-    /// a soft mask or a `KeepContent` region, is refused: [`Self::inks_kept_frame`] for
+    /// a soft mask, is refused: [`Self::inks_kept_frame`] for
     /// the definition of the space. A space that carries no definition is left to the
     /// inks step's own refusal of an inherited colour.
     fn inks_inherited_refused(&mut self, space: &Arc<ColorSpace>) -> bool {
@@ -2223,11 +2179,11 @@ impl<'c, 'd> Pass<'c, 'd> {
     }
 
     /// Whether a paint of the replaced `definition` here is refused (ruling 5 of
-    /// 2026-12-07, replaced after the measurement): inside a soft mask or a `KeepContent`
-    /// region the composed numbers are right only where the frame blends in the target's
-    /// own space; elsewhere the reader converts them once more and the colour moves.
+    /// 2026-12-07, replaced after the measurement): inside a soft mask the composed numbers
+    /// are right only where the frame blends in the target's own space; elsewhere the reader
+    /// converts them once more and the colour moves.
     fn inks_kept_frame(&mut self, definition: &Arc<ColorSpace>) -> bool {
-        matches!(self.frame(), Frame::Mask | Frame::Keep)
+        self.frame() == Frame::Mask
             && self.kept.iter().rev().find_map(|k| *k) != Some(true)
             && self.inks_composed(definition)
     }
@@ -2875,21 +2831,19 @@ impl<'c, 'd> Pass<'c, 'd> {
     /// the space and are not subject to the other P1v rules. The target is the Device space of the
     /// model or ICCBased with N of the model equal to P (T3). A group ≠ the target: `None` —
     /// `transform.group_space`; `Keep` — the dictionary is not touched, T6 (a) — on conversion
-    /// inside (`used`); `KeepContent` — a region. `res` — `/Default*` of the resources of the
-    /// group's content. Returns the effective group and the `KeepContent` region flag.
+    /// inside (`used`). `res` — `/Default*` of the resources of the group's content. Returns the
+    /// effective group.
     fn group(
         &mut self,
         group: &ifpdf_content::Group,
         page: bool,
         id: Option<ObjId>,
         res: Option<&ResDefaults>,
-    ) -> (Option<Grp>, bool) {
-        if matches!(self.frame(), Frame::Mask | Frame::Keep) {
-            return (None, false);
+    ) -> Option<Grp> {
+        if self.frame() == Frame::Mask {
+            return None;
         }
-        let Some(space) = group.space.as_ref().or(group.color_space.as_ref()) else {
-            return (None, false);
-        };
+        let space = group.space.as_ref().or(group.color_space.as_ref())?;
         let model = self.colors.target.model;
         let n = model.components();
         let own = match model {
@@ -2936,7 +2890,7 @@ impl<'c, 'd> Pass<'c, 'd> {
             if self.colors.target.blend == Some(crate::Blend::Keep) {
                 self.gray_group(space, family, at);
             }
-            return (None, false);
+            return None;
         }
         let cie = match space.as_ref() {
             ColorSpace::IccBased { n: m, profile, .. } if usize::from(*m) == n => {
@@ -2974,7 +2928,6 @@ impl<'c, 'd> Pass<'c, 'd> {
                 }
             }
         }
-        let mut region = false;
         if !device && cie != Some(true) {
             match self.colors.target.blend {
                 None => self.out.refuse(
@@ -2987,13 +2940,9 @@ impl<'c, 'd> Pass<'c, 'd> {
                     self.gray_group(space, family, at);
                 }
                 Some(crate::Blend::Replace) => {}
-                Some(crate::Blend::KeepContent) => {
-                    self.out.groups_regions.insert(at);
-                    region = true;
-                }
             }
         }
-        (Some(Grp { device, cie }), region)
+        Some(Grp { device, cie })
     }
 
     /// `gray: KOnly` (decision 4) under `Blend::Keep`: a replaced ICCBased group `/CS` is
@@ -3079,7 +3028,6 @@ impl Sink for Pass<'_, '_> {
         self.last_stack.push(self.last);
         self.last_marks.push(self.last_stack.len());
         let mut found = None;
-        let mut region = false;
         let top_res = self
             .res
             .last()
@@ -3116,20 +3064,18 @@ impl Sink for Pass<'_, '_> {
                     res = defaults_of(&own);
                 }
                 if let Some(group) = group {
-                    (found, region) = self.group(group, false, form.id(), res.as_ref());
+                    found = self.group(group, false, form.id(), res.as_ref());
                 }
                 Frame::Plain
             }
             Scope::Page { group: Some(group) } => {
-                (found, region) = self.group(group, true, None, top_res.as_ref());
+                found = self.group(group, true, None, top_res.as_ref());
                 self.page_group = found;
-                self.page_region = region;
                 Frame::Plain
             }
             Scope::Annotation { .. } => {
                 if self.groups.iter().all(Option::is_none) {
                     found = self.page_group;
-                    region = self.page_region;
                 }
                 Frame::Plain
             }
@@ -3147,9 +3093,8 @@ impl Sink for Pass<'_, '_> {
             }
             _ => Frame::Plain,
         };
-        // The effective group of a paint inside a soft mask or a `KeepContent` region: the
-        // mask's own group; inside such a frame an isolated group with a space; else the
-        // group found by the rules outside.
+        // The effective group of a paint inside a soft mask: the mask's own group; inside a
+        // mask an isolated group with a space; else the group found by the rules outside.
         let kept = match scope {
             Scope::SoftMask { group, .. } => Some(
                 group
@@ -3158,7 +3103,7 @@ impl Sink for Pass<'_, '_> {
             ),
             Scope::Form {
                 group: Some(group), ..
-            } if matches!(self.frame(), Frame::Mask | Frame::Keep) => {
+            } if self.frame() == Frame::Mask => {
                 if group.isolated {
                     self.kept_group(group)
                 } else {
@@ -3167,14 +3112,10 @@ impl Sink for Pass<'_, '_> {
             }
             _ => found.map(|g| g.device || g.cie == Some(true)),
         };
-        // A mask and a region of a group form start with the caller's colour (T6 (g), §8.10.1);
-        // the region of a page and of an annotation appearance — with the initial state.
-        let fresh = matches!(scope, Scope::SoftMask { .. })
-            || (region && matches!(scope, Scope::Form { .. }));
+        // A mask starts with the caller's colour (T6 (g), §8.10.1).
+        let fresh = matches!(scope, Scope::SoftMask { .. });
         let frame = match self.frame() {
             Frame::Mask => Frame::Mask,
-            Frame::Keep => Frame::Keep,
-            _ if region => Frame::Keep,
             _ => frame,
         };
         self.frames.push(frame);
@@ -3248,12 +3189,6 @@ impl Sink for Pass<'_, '_> {
         match self.frame() {
             Frame::Mask => {
                 self.out.mask_streams.insert(stream);
-                self.mask_color(op);
-                self.mask_operator(op);
-                return Flow::Continue;
-            }
-            Frame::Keep => {
-                self.out.keep_streams.insert(stream);
                 self.mask_color(op);
                 self.mask_operator(op);
                 return Flow::Continue;
@@ -3369,7 +3304,7 @@ impl Sink for Pass<'_, '_> {
         if self.colors.inks.is_some() {
             self.inks_paint(paint);
         }
-        if matches!(self.frame(), Frame::Mask | Frame::Keep) {
+        if self.frame() == Frame::Mask {
             self.mask_paint(paint);
             return Flow::Continue;
         }
@@ -3378,27 +3313,6 @@ impl Sink for Pass<'_, '_> {
         }
         let state = paint.state;
         let at = paint.spans.last();
-        let cmyk =
-            |space: &ColorSpace| matches!(space, ColorSpace::DeviceCMYK | ColorSpace::CalCMYK(_));
-        let in_cmyk = match &paint.kind {
-            PaintKind::Path { fill, stroke, .. } => {
-                (fill.is_some() && cmyk(&state.fill.space))
-                    || (*stroke && cmyk(&state.stroke.space))
-            }
-            PaintKind::Text { .. } => {
-                let render = state.text.render;
-                (matches!(render, 0 | 2 | 4 | 6) && cmyk(&state.fill.space))
-                    || (matches!(render, 1 | 2 | 5 | 6) && cmyk(&state.stroke.space))
-            }
-            PaintKind::Image(image) => match &image.space {
-                Some(space) => cmyk(space),
-                None => image.masks.stencil && cmyk(&state.fill.space),
-            },
-            PaintKind::Shading { space, .. } => cmyk(space),
-        };
-        if in_cmyk {
-            self.out.cmyk_paints += 1;
-        }
         // The DeviceN wrapper (brief P1v, item 4): the path — before the first span of the
         // construction, text, `Do` and `BI` — before the operator; the return — after the painting
         // operator.
@@ -3446,7 +3360,7 @@ impl Sink for Pass<'_, '_> {
     fn lookup(&mut self, lookup: &Lookup<'_>) {
         let frame = self.frame();
         // Holders of the translatable region (copy on write, P1d decision 3). Forms count by
-        // their operators: a `KeepContent` form is looked up here but painted as a region.
+        // their operators.
         if matches!(frame, Frame::Plain | Frame::Uncolored)
             && let Some((value, resources)) = lookup.found
         {
@@ -3472,15 +3386,11 @@ impl Sink for Pass<'_, '_> {
                     return;
                 };
                 let entry = (dict, Name::new(lookup.name));
-                if matches!(frame, Frame::Mask | Frame::Keep) {
-                    let (dicts, spaces) = if frame == Frame::Mask {
-                        (&mut self.out.mask_dicts, &mut self.out.mask_spaces)
-                    } else {
-                        (&mut self.out.keep_dicts, &mut self.out.keep_spaces)
-                    };
-                    dicts.insert(dict);
-                    // The space object shared by a mask (a `KeepContent` region) and
-                    // a convertible one (brief P1b, item 7; P1v, item 2).
+                if frame == Frame::Mask {
+                    self.out.mask_dicts.insert(dict);
+                    // The space object shared by a mask and a convertible one (brief P1b, item 7;
+                    // P1v, item 2).
+                    let spaces = &mut self.out.mask_spaces;
                     spaces.extend(value.id());
                     if let Some(Object::Array(items)) = value.object() {
                         spaces.extend(items.iter().filter_map(Object::as_ref_id));
@@ -3495,7 +3405,7 @@ impl Sink for Pass<'_, '_> {
                     let usage = self.out.defaults.entry(entry).or_default();
                     usage.value = value.object().cloned();
                     usage.gray = gray;
-                    if matches!(frame, Frame::Mask | Frame::Keep) {
+                    if frame == Frame::Mask {
                         usage.incomplete = true;
                     } else {
                         usage.converted = true;
@@ -3548,14 +3458,8 @@ impl Sink for Pass<'_, '_> {
     }
 }
 
-/// The kind of refusal of painting with an inherited colour: a mask (T6) or a `KeepContent` region.
-fn inherits_text(keep: bool) -> &'static str {
-    if keep {
-        "KeepContent group inherits caller's color"
-    } else {
-        "soft mask inherits caller's color"
-    }
-}
+/// The refusal of painting with an inherited colour in a mask (T6).
+const MASK_INHERITS: &str = "soft mask inherits caller's color";
 
 fn is_form(value: &Value) -> bool {
     value

@@ -108,10 +108,8 @@ fn convert(inks: &[&str]) -> Ticket {
     Ticket {
         convert: Some(Convert {
             inks: inks.iter().map(|s| s.to_string()).collect(),
-            except: Vec::new(),
             ..Default::default()
         }),
-        ..Ticket::default()
     }
 }
 
@@ -1081,4 +1079,51 @@ fn inherited_same_direct_definitions() {
         refused(&two(&other), &convert(&["X"])),
         "inks.convert_context"
     );
+}
+
+/// S1-211 T3: the ink names of the ticket. `*` alone converts every ink; any other string is one
+/// ink name (`#2a` is a literal `*`); a `*` inside a name is `ticket.invalid`, from `check` before
+/// the document and from `plan`; a process name is `inks.reserved`.
+#[test]
+fn ticket_names_are_literal_or_star() {
+    const INKS: [&str; 3] = ["PANTONE 185 C", "PANTONE 286 C", "*Star"];
+    let separation = |name: &str| {
+        format!(
+            "[/Separation /{name} /DeviceCMYK <</FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] \
+             /C1 [0 1 1 0] /N 1>>]"
+        )
+    };
+    let input = doc(vec![page(
+        "/A cs 1 scn 10 10 20 20 re f /B cs 1 scn 40 10 20 20 re f /C cs 1 scn 70 10 20 20 re f",
+        &format!(
+            "<</ColorSpace <</A {} /B {} /C {}>>>>",
+            separation("PANTONE#20185#20C"),
+            separation("PANTONE#20286#20C"),
+            separation("*Star")
+        ),
+    )]);
+    let before = ink_names(&input);
+    assert!(
+        INKS.iter().all(|ink| before.contains(&ink.to_string())),
+        "{before:?}"
+    );
+    for (ticket, converted) in [
+        (&["*"][..], &INKS[..]),
+        (&["PANTONE 185 C"], &["PANTONE 185 C"]),
+        (&["#2aStar"], &["*Star"]),
+    ] {
+        let edited = edit(&input, &convert(ticket)).unwrap();
+        let after = ink_names(&edited.bytes);
+        for ink in INKS {
+            assert_eq!(
+                after.contains(&ink.to_string()),
+                !converted.contains(&ink),
+                "{ticket:?}: {ink}"
+            );
+        }
+    }
+    let star = convert(&["PANTONE*"]);
+    assert_eq!(ifpdf_inks::check(&star).unwrap_err().code, "ticket.invalid");
+    assert_eq!(refused(&input, &star), "ticket.invalid");
+    assert_eq!(refused(&input, &convert(&["Cyan"])), "inks.reserved");
 }

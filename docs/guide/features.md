@@ -22,10 +22,13 @@ instead: the error or warning code it reports. Every code is described in
   read. Encrypted PDF is refused with `pdf.encrypted`.
 - The content interpreter: graphics state, drawing events and the inks a page uses
   (`ifpdf-content`).
-- File facts without rendering: inks, fonts, images, ICC profiles of drawing,
-  transparency, layers. On the command line `ifpdf info input.pdf` prints them as JSON
-  (`ifpdf-info`); a report over a limit stops with `info.limit`. Through the API, the
-  gathering stops on the cancel flag with `info.cancelled`.
+- File facts without rendering: inks with their mixing hints, fonts, images, ICC profiles
+  of drawing, transparency, layers and their configuration for a layer panel (order, radio
+  groups, locks). On the command line `ifpdf info input.pdf` prints them as JSON
+  (`ifpdf-info`); a report over a limit stops with `info.limit`. On request, the raw
+  catalog, XMP, output-intent and `/PieceInfo` trees, and the halftones in effect per page
+  with the inks and boxes painted under them (library call `info_request`). Through the API,
+  the gathering stops on the cancel flag with `info.cancelled`.
 
 ## Rendering to plates
 
@@ -67,7 +70,8 @@ Every raster device of the command line draws pages with this renderer
   their `/SMask`, strokes and shadings inside groups, the SoftLight blend mode at 8 and
   16 bits (`ifpdf-blend`).
 - Optional content (`/OC`) and the choice of printed annotations; on raster devices
-  `-dShowAnnots=false` leaves annotations out.
+  `-dShowAnnots=false` leaves annotations out. Through the API a render also takes a
+  caller's layer states, or draws without optional content.
 - Annotation appearances (`/AP`) on the plates; form fields without an appearance are
   drawn as Ghostscript draws them.
 - Anti-aliasing and an sRGB or gray preview made from the plates, written as PNG or
@@ -94,7 +98,7 @@ Every raster device of the command line draws pages with this renderer
   `/DefaultRGB` and `/DefaultCMYK` (ISO 32000-2, 8.6.5.6) and for tiling patterns.
 - Transparency at 16 bits per sample, for 16-bit plates (`ifpdf-separate`; on the
   command line `tiff64nc` and `psdcmyk16`).
-- Rendering in bands at device resolution (1200 to 4000 dpi): memory use does not grow
+- Rendering in bands at device resolution (1200 to 4000 ppi): memory use does not grow
   with the resolution, plates are written to TIFF or BigTIFF as they are drawn, and
   bands are painted on all cores.
 - A window of a page: one rectangle of the page raster rendered alone, every pixel equal
@@ -184,7 +188,6 @@ Every raster device of the command line draws pages with this renderer
   the output.
 - Writing only the objects reachable from the document; with `pdfwrite`, objects of
   pages left out are not written.
-- Pages placed as forms on a new page (`ifpdf-model`).
 - The command line: Ghostscript-style switches and their classes, `-c`, `@` files, exit
   codes; devices `nullpage`, `pdfwrite` (joining inputs, page selection, page boxes,
   `-dNoUserUnit`), `tiffsep`, `tiff32nc`, `tiffscaled32`, `tiff64nc`, `pamcmyk32`,
@@ -248,9 +251,10 @@ character code (ISO 32000-2, 9.10.2); positions follow `-r` and the page box swi
 ## Editing
 
 - Several edits of one document in memory, written in one pass (`ifpdf-model`).
-- Pages: add, remove, reorder; page boxes, rotation, `/UserUnit` (`ifpdf-model`). On the
-  command line `pdfwrite` selects pages, applies `-dUseCropBox` and the other box
-  switches, and removes `/UserUnit` with `-dNoUserUnit`.
+- Pages: remove; page boxes, `/UserUnit`; a read-only view of the page tree and inserting
+  pages at a place, for edits built on top (`ifpdf-model`). On the command line `pdfwrite`
+  selects pages, applies `-dUseCropBox` and the other box switches, and removes `/UserUnit`
+  with `-dNoUserUnit`.
 - Content placed above or below a page, with the graphics state of the page isolated
   (`ifpdf-content`).
 - Resources and annotations: add and remove.
@@ -258,27 +262,11 @@ character code (ISO 32000-2, 9.10.2); positions follow `-r` and the page box swi
 
 ## Moving between documents
 
-- A page as a form XObject in another document (`ifpdf-model`), its printable annotations
-  stamped into the form, the border of a `Link` without an appearance included.
 - A page as a page: annotations stay annotations and form fields go into `/AcroForm`.
   On the command line `pdfwrite` joins several inputs this way; what does not come
   along is reported with `transfer` warnings.
 - Optional content and output intents come along, with one map of copied objects per
   target document.
-
-## Creating
-
-All of this is in the Rust API (`ifpdf-draw`).
-
-- A new document and pages with page boxes, `/Info` and XMP metadata kept in step.
-- A canvas: paths, fill, stroke, clipping, graphics state.
-- Inks: spot inks, `All` and `None`, DeviceN sets.
-- Overprint, transparency and groups; a soft mask outside the described cases is
-  refused with `draw.mask_group`.
-- Layers: optional content groups and marked content.
-- Forms, and repeats by reference to one form.
-- Fonts: embedded subsets, `ToUnicode`, text as outlines.
-- Images: JPEG without re-encoding, PNG, TIFF, masks, ICC profiles.
 
 ## Inks and colour edits
 
@@ -286,12 +274,6 @@ All of this is in the Rust API (`ifpdf-draw`).
   what happens to zero tones under overprint (keep, erase, erase in vectors only); the
   list of inks and their CMYK equivalents (`ifpdf-inks`). The `info` report lists the
   inks too.
-- Changing the overprint and the colour of content parts chosen by explicit rules:
-  by side, colour and layer; overprint keys; vector colours as gray, CMYK, CMYK from
-  gray or a Separation; images in DeviceGray and Indexed over it as CMYK from gray
-  (`ifpdf-inks`). Rules the engine cannot apply stop with a `parts` error.
-- Output intents: set, replace or remove, also from a profile file (Rust API,
-  `ifpdf-output-intent`).
 - Facts for PDF/X in the `info` report: version, page boxes, `/Trapped`, font embedding,
   transparency, output intent.
 

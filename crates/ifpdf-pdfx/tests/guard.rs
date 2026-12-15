@@ -11,10 +11,10 @@ use ifpdf_conform::{
     Claim, Date, Edit, Error, Guard, Limits, OnBreak, Options, Preserve, Preserved, RuleSet,
     Verdict,
 };
-use ifpdf_draw::{Draw, DrawLimits, Info, IntentEdit};
 use ifpdf_model::{
     Body, Bytes, Dict, Document, EditOptions, Name, ObjId, Object, Put, Saved, StreamData,
 };
+use ifpdf_pdfx::output_intents::{self, IntentEdit, IntentLimits};
 use ifpdf_pdfx::{SET, X1a2001, X1a2003, X4, X5g};
 use ifpdf_xmp::Value;
 
@@ -76,22 +76,29 @@ fn same_info(doc: &mut Document) {
     doc.put(id, Put::Object(Object::Dict(info))).unwrap();
 }
 
-/// A new `/Title` (`Draw::set_info`) breaks `pdfx.meta.info_xmp` in X-4.
+/// A new `/Info` `/Title` through `Document::batch` (XMP keeps the old title) breaks
+/// `pdfx.meta.info_xmp` in X-4.
 fn new_title(doc: &mut Document) {
-    let info = Info {
-        title: Some("Other".to_string()),
-        ..Info::default()
-    };
-    Draw::new(DrawLimits::default())
-        .set_info(doc, &info)
+    let id = doc
+        .store()
+        .trailer()
+        .get(b"Info")
+        .and_then(Object::as_ref_id)
+        .unwrap();
+    let mut info = doc.info().unwrap().clone();
+    info.insert(Name::new("Title"), Object::Str(b"Other".to_vec()));
+    doc.batch(|batch| batch.put(id, Put::Object(Object::Dict(info))))
         .unwrap();
 }
 
-/// The `GTS_PDFX` intents removed (`Draw::apply_intent_edit`) break `pdfx.oi.count`.
+/// The `GTS_PDFX` intents removed (`output_intents::edit`) break `pdfx.oi.count`.
 fn remove_intents(doc: &mut Document) {
-    Draw::new(DrawLimits::default())
-        .apply_intent_edit(doc, &IntentEdit::Remove(Some(b"GTS_PDFX".to_vec())))
-        .unwrap();
+    output_intents::edit(
+        doc,
+        &IntentEdit::Remove(Some(b"GTS_PDFX".to_vec())),
+        &IntentLimits::default(),
+    )
+    .unwrap();
 }
 
 /// A catalog key through `doc.batch`.

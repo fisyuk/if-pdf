@@ -248,7 +248,7 @@ fn far_terms_by_standard_formula() {
 }
 
 /// The sample [`far_terms_by_standard_formula`] for `cargo test` (≈ 6 s in debug): s76-001 (without
-/// `pdf.by_standard`) and s76-004 (with it, under a clip) at 9 dpi; a pixel is 8 pt, and the colour
+/// `pdf.by_standard`) and s76-004 (with it, under a clip) at 9 ppi; a pixel is 8 pt, and the colour
 /// is compared with the formula over the whole pixel ±1. Trimming the parts of the fallback path as
 /// gs does (the §20.6 rollback) gives 10 pixels off the formula for s76-004 (`measurements.md`
 /// §18).
@@ -258,9 +258,9 @@ fn far_terms_by_standard_formula_sample() {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
-/// A comparison of the s76 cases `names` at `dpi` with the formula (`whole_pixel` is a tolerance
+/// A comparison of the s76 cases `names` at `ppi` with the formula (`whole_pixel` is a tolerance
 /// over the whole pixel, not at the centre); the result is a list of differences.
-fn far_formula(names: &[&str], dpi: u32, whole_pixel: bool) -> Vec<String> {
+fn far_formula(names: &[&str], ppi: u32, whole_pixel: bool) -> Vec<String> {
     let mut failures = Vec::new();
     for case in cases::far() {
         let k = case.name.as_str();
@@ -290,11 +290,11 @@ fn far_formula(names: &[&str], dpi: u32, whole_pixel: bool) -> Vec<String> {
         let r = {
             let doc = open(&case.pdf);
             let page = doc.page(1).unwrap().unwrap();
-            render(&doc, &page, &Options::new(dpi)).unwrap()
+            render(&doc, &page, &Options::new(ppi)).unwrap()
         };
         let cyan = levels(&r, b"Cyan");
         // A pixel in page units.
-        let px = 72.0 / f64::from(dpi);
+        let px = 72.0 / f64::from(ppi);
         let (w, h) = (r.plates.width as usize, r.plates.height as usize);
         let [a, b, c, d, e, f] = cm;
         let det = a * d - b * c;
@@ -354,8 +354,8 @@ fn far_formula(names: &[&str], dpi: u32, whole_pixel: bool) -> Vec<String> {
                 }
             }
         }
-        // At least 1 000 checked pixels at 72 dpi, converted to `dpi`.
-        if checked * 72 * 72 <= 1000 * (dpi * dpi) as usize {
+        // At least 1 000 checked pixels at 72 ppi, converted to `ppi`.
+        if checked * 72 * 72 <= 1000 * (ppi * ppi) as usize {
             failures.push(format!("{k}: checked {checked}"));
         }
         if !bad.is_empty() {
@@ -670,7 +670,7 @@ fn shading_file_link_once_under_group() {
     assert_eq!(few.spent.color.links, many.spent.color.links);
 }
 
-/// The hash of the plates of a render of a mesh page (normal mode, 72 dpi).
+/// The hash of the plates of a render of a mesh page (normal mode, 72 ppi).
 fn mesh_hash(pdf: &[u8]) -> String {
     let r = draw(pdf, false).expect("render of the mesh");
     plates_hash(&to_gsref(&r.plates))
@@ -814,9 +814,10 @@ fn approx_kind(pdf: &[u8]) -> Option<String> {
     }
 }
 
-/// S1-28, R2: a cubic table function (after the `Size` < 4 rule) is `NotReady` 'R9 approximate'
-/// with a kind, also inside a stitched one and an array; Ts9 (`Order 1`, 9 outputs) and F1 (two
-/// inputs `Order 1`) are ready.
+/// S1-28, R2: in shading types 2–7 a cubic table function (after the `Size` < 4 rule) is
+/// `NotReady` 'R9 approximate' with a kind, also inside a stitched one and an array; Ts9 (`Order
+/// 1`, 9 outputs) is ready. Type 1 is ready with any table (S1-199, D1): plain, with `/Encode`, in
+/// a pattern and with 9 outputs.
 #[test]
 fn lattice_kinds() {
     let axial = |function: &str, objects: Vec<Vec<u8>>| {
@@ -870,23 +871,42 @@ fn lattice_kinds() {
         approx_kind(&pdf.bytes()).as_deref(),
         Some("pattern with Order 3")
     );
-    // Type 1: two inputs `Order 3` is F3; `Order 1` is ready (F1).
-    let type1 = |f: Vec<u8>| {
-        let shading = "<< /ShadingType 1 /ColorSpace /DeviceCMYK /Domain [0 1 0 1] \
-                       /Matrix [100 0 0 100 0 0] /Function 6 0 R >>";
-        sh_page(MB, "", shading, vec![f], "")
+    // Type 1: two inputs `Order 3` is ready (S1-199, D1), as `Order 1` (F1).
+    let type1_in = |space: &str, function: &str| {
+        format!(
+            "<< /ShadingType 1 /ColorSpace {space} /Domain [0 1 0 1] \
+             /Matrix [100 0 0 100 0 0] /Function {function} >>"
+        )
     };
+    let type1 = |f: Vec<u8>| sh_page(MB, "", &type1_in("/DeviceCMYK", "6 0 R"), vec![f], "");
     let grid = bump(16, 4);
-    assert_eq!(
-        approx_kind(&type1(table(&[4, 4], 4, &grid, " /Order 3"))).as_deref(),
-        Some("F3")
-    );
+    let cubic44 = table(&[4, 4], 4, &grid, " /Order 3");
+    assert_eq!(approx_kind(&type1(cubic44.clone())), None);
     assert_eq!(approx_kind(&type1(table(&[4, 4], 4, &grid, ""))), None);
-    // A cubic on one input of two (`Size [5 2]`, the second input has `Size` < 4) is also F3.
+    // A cubic on one input of two (`Size [5 2]`, the second input has `Size` < 4).
     assert_eq!(
-        approx_kind(&type1(table(&[5, 2], 4, &bump(10, 4), " /Order 3"))).as_deref(),
-        Some("F3")
+        approx_kind(&type1(table(&[5, 2], 4, &bump(10, 4), " /Order 3"))),
+        None
     );
+    // A cubic with a non-default `Encode`.
+    assert_eq!(
+        approx_kind(&type1(table(
+            &[4, 4],
+            4,
+            &grid,
+            " /Order 3 /Encode [0 2 0 3]"
+        ))),
+        None
+    );
+    // The type 1 shading as a shading pattern filling a rectangle.
+    let mut pdf = Pdf::new(MB, "/Pattern cs /P0 scn 0 0 100 100 re f");
+    pdf.resources = "/Pattern << /P0 5 0 R >>".into();
+    pdf.objects
+        .push(b"<< /PatternType 2 /Shading 6 0 R >>".to_vec());
+    pdf.objects
+        .push(type1_in("/DeviceCMYK", "7 0 R").into_bytes());
+    pdf.objects.push(cubic44);
+    assert_eq!(approx_kind(&pdf.bytes()), None);
     // Mesh 4 with a function `Order 3` is S3.
     let mesh = meshes::Mesh::with_function(4, "6 0 R");
     let records = meshes::triangles(&[[
@@ -935,6 +955,18 @@ fn lattice_kinds() {
     };
     assert_eq!(approx_kind(&devicen(" /Order 3")).as_deref(), Some("Ts9-3"));
     assert_eq!(approx_kind(&devicen("")), None);
+    // Type 1 in the same 9-ink DeviceN with a 2-in 9-out cubic.
+    let type1_nine = sh_page(
+        MB,
+        "",
+        &type1_in(
+            &format!("[/DeviceN [{}] /DeviceCMYK 7 0 R]", names.join(" ")),
+            "6 0 R",
+        ),
+        vec![table(&[4, 4], 9, &bump(16, 9), " /Order 3"), alternate],
+        "",
+    );
+    assert_eq!(approx_kind(&type1_nine), None);
 }
 
 /// The own render of a page with an axial shading `space` and a type 2 function with the ends `c0`,
@@ -1046,10 +1078,10 @@ fn icc_wide_range_clamps_like_twin() {
 /// 1 with the limit is a kink of the function within the tolerance, as with the twin that has
 /// `/Range [0 1 …]` on the function; without the limit the space check sees a 16-bit code beyond
 /// 65535 (`research/26` §22.2 item 2) and divides differently. The render = the render of the twin
-/// at 72 and 300 dpi, the dictionary's `Range` [0 2] and [−0.5 1.5].
+/// at 72 and 300 ppi, the dictionary's `Range` [0 2] and [−0.5 1.5].
 #[test]
 fn icc_wide_range_clamp_drives_division() {
-    let at = |range: &str, c0: &str, c1: &str, extra: &str, dpi: u32| {
+    let at = |range: &str, c0: &str, c1: &str, extra: &str, ppi: u32| {
         let function =
             format!("<< /FunctionType 2 /Domain [0 1] /C0 [{c0}] /C1 [{c1}] /N 1{extra} >>");
         let shading = t2(
@@ -1069,20 +1101,20 @@ fn icc_wide_range_clamp_drives_division() {
         );
         let doc = open(&pdf);
         let page = doc.page(1).unwrap().unwrap();
-        render(&doc, &page, &Options::new(dpi)).unwrap()
+        render(&doc, &page, &Options::new(ppi)).unwrap()
     };
     let twin = " /Range [0 1 0 1 0 1]";
     for (range, c0, c1) in [
         ("0 2 0 2 0 2", "0 0.2 0.4", "2 1.6 1.2"),
         ("-0.5 1.5 -0.5 1.5 -0.5 1.5", "-0.5 0 1.5", "1.5 1 -0.5"),
     ] {
-        for dpi in [72, 300] {
-            let own = at(range, c0, c1, "", dpi);
-            let tw = at(range, c0, c1, twin, dpi);
+        for ppi in [72, 300] {
+            let own = at(range, c0, c1, "", ppi);
+            let tw = at(range, c0, c1, twin, ppi);
             assert_eq!(
                 hash_of(&own),
                 hash_of(&tw),
-                "Range [{range}], {dpi} dpi: render ≠ twin"
+                "Range [{range}], {ppi} ppi: render ≠ twin"
             );
             assert!(gs_limit(&own), "{:?}", own.warnings);
             assert!(!gs_limit(&tw), "{:?}", tw.warnings);
@@ -1483,7 +1515,7 @@ fn t1_page() -> Vec<u8> {
     pdf.bytes()
 }
 
-/// The parameters `(x, y)` of the centre of the device pixel `(i, j)` at 72 dpi on the 100 pt page,
+/// The parameters `(x, y)` of the centre of the device pixel `(i, j)` at 72 ppi on the 100 pt page,
 /// unclamped: the page matrix `[1 0 0 −1 0 100]`, then the inverse of `/Matrix`, in `f64`.
 fn t1_params(i: usize, j: usize) -> (f64, f64) {
     let (px, py) = (i as f64 + 0.5, 100.0 - (j as f64 + 0.5));
@@ -1650,7 +1682,7 @@ fn tile_page(pattern: [f64; 6], nest: bool, direct: bool) -> Vec<u8> {
 /// lattice index (0, 0) moved by its lattice offset (ISO 32000-2 8.7.3.1): a pixel painted by the
 /// direct `sh` under the pattern matrix and the pixel one or more lattice steps away on the
 /// pattern page, when painted, carry the same C and M within 1 level. The steps are whole device
-/// pixels at 72 dpi: (50·0.6, −50·0.8) and (−50·0.8, −50·0.6) for the turned lattice (the path
+/// pixels at 72 ppi: (50·0.6, −50·0.8) and (−50·0.8, −50·0.6) for the turned lattice (the path
 /// without the cell raster), (50, 0) and (0, −50) for the axis-aligned one (the cell raster),
 /// (100, 0) and (0, −100) for the turned pattern in the cell of an axis-aligned one (a non-zero
 /// tile shift without the cell raster).

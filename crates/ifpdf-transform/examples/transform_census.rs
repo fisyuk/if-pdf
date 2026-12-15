@@ -412,7 +412,7 @@ fn inks_plan(convert: &ifpdf_inks::Convert) -> ifpdf_transform::Plan {
         Arc::from(ifpdf_color::builtin_cmyk_profile()),
     );
     let mut target = ifpdf_transform::ColorTarget::new(Arc::from(&target().p[..]), sources);
-    target.output_intent = Some(ifpdf_transform::OutputIntentRule::Keep);
+    target.output_intent = Some(ifpdf_transform::OutputIntentRule::Drop);
     target.blend = Some(ifpdf_transform::Blend::Keep);
     target.image_encode = Some(ifpdf_transform::ImageEncode::Flate);
     let mut plan = ifpdf_transform::Plan::default();
@@ -464,7 +464,6 @@ fn inks_page(
     let mut counts: BTreeMap<String, usize> = BTreeMap::new();
     let ticket = ifpdf_inks::Ticket {
         convert: Some(convert.clone()),
-        ..Default::default()
     };
     let p = &target().p;
     let same = |profile: &[u8]| ifpdf_transform::same_profile(profile, p);
@@ -573,7 +572,6 @@ fn inks_columns(doc: &Document, rows: &mut [String]) {
             inks: vec!["*".to_string()],
             ..Default::default()
         }),
-        ..Default::default()
     };
     let limits = ifpdf_inks::Limits {
         overprint_census: true,

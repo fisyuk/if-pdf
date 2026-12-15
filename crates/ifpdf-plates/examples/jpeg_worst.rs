@@ -42,7 +42,7 @@ fn pattern(kind: &str, w: u32, h: u32) -> Vec<u8> {
     out
 }
 
-fn jpeg(w: u32, h: u32, data: &[u8], quality: u8, dpi: u16) -> usize {
+fn jpeg(w: u32, h: u32, data: &[u8], quality: u8, ppi: u16) -> usize {
     let image = Image {
         width: w,
         height: h,
@@ -53,7 +53,7 @@ fn jpeg(w: u32, h: u32, data: &[u8], quality: u8, dpi: u16) -> usize {
         quality,
         subsampling: Subsampling::S420,
         ycc: None,
-        dpi: Some(dpi),
+        ppi: Some(ppi),
     };
     encode(&image, &options).expect("encode").len()
 }

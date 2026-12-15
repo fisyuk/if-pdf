@@ -1,6 +1,7 @@
 //! Unit tests of `ifpdf-jpeg` (brief S1-23, A3, A5–A8). The inputs are synthetic, built by the
 //! test; the reference is Homebrew 3.2.1 `cjpeg`/`djpeg` (macOS only).
 
+mod bands;
 mod golden;
 mod homebrew;
 mod robust;
@@ -270,11 +271,11 @@ fn gray_ignores_subsampling() {
 /// The JFIF density: units 1, densities 300 and 300 by the APP0 JFIF layout (ITU-T T.871:
 /// identifier 5 bytes, version 2, units 1, X 2, Y 2).
 #[test]
-fn dpi_goes_to_jfif() {
+fn ppi_goes_to_jfif() {
     for pixels in [Pixels::Gray, Pixels::Rgb] {
         let img = &images(pixels)[0];
         let opts = EncodeOptions {
-            dpi: Some(300),
+            ppi: Some(300),
             ..EncodeOptions::default()
         };
         let jpeg = crate::encode(&img.image(), &opts).unwrap();
@@ -284,7 +285,7 @@ fn dpi_goes_to_jfif() {
             "{pixels:?}: SOI and APP0"
         );
         assert_eq!(&jpeg[6..11], b"JFIF\0", "{pixels:?}");
-        assert_eq!(jpeg[13], 1, "{pixels:?}: units are dots per inch");
+        assert_eq!(jpeg[13], 1, "{pixels:?}: units byte is 1 (per inch)");
         assert_eq!(
             u16::from_be_bytes([jpeg[14], jpeg[15]]),
             300,
@@ -296,11 +297,11 @@ fn dpi_goes_to_jfif() {
             "{pixels:?}: Y"
         );
         let plain = crate::encode(&img.image(), &EncodeOptions::default()).unwrap();
-        assert_eq!(plain[13], 0, "{pixels:?}: without dpi — without units");
+        assert_eq!(plain[13], 0, "{pixels:?}: without ppi — without units");
     }
     let cmyk = &images(Pixels::Cmyk)[0];
     let opts = EncodeOptions {
-        dpi: Some(300),
+        ppi: Some(300),
         ..EncodeOptions::default()
     };
     let err = crate::encode(&cmyk.image(), &opts).unwrap_err();
@@ -321,13 +322,13 @@ fn rows_encoder_is_encode() {
                     quality: 100,
                     subsampling: Subsampling::S444,
                     ycc: Some(pixels != Pixels::Gray),
-                    dpi: (pixels != Pixels::Cmyk).then_some(300),
+                    ppi: (pixels != Pixels::Cmyk).then_some(300),
                 },
                 EncodeOptions {
                     quality: 30,
                     subsampling: Subsampling::S422,
                     ycc: (pixels != Pixels::Gray).then_some(false),
-                    dpi: None,
+                    ppi: None,
                 },
             ] {
                 let whole = crate::encode(&img.image(), &options).unwrap();

@@ -789,9 +789,9 @@ fn soft_mask_keeps_its_objects() {
     }
 }
 
-/// Groups (decision 4): a `KeepContent` region with `<G>` — the output of `OFF`; a `<G>`
-/// page group without a blend rule — the `group_space` refusal of `OFF`; under `Replace` a
-/// `/CS <G>` form group — its `/CS` as at `OFF`, its content by relations (1), (3), (4).
+/// Groups (decision 4): a `<G>` page group without a blend rule — the `group_space` refusal
+/// of `OFF`; under `Replace` a `/CS <G>` form group — its `/CS` as at `OFF`, its content by
+/// relations (1), (3), (4).
 #[test]
 fn groups_as_decided() {
     let form = inputs()
@@ -800,12 +800,6 @@ fn groups_as_decided() {
         .expect("page");
     let with =
         |blend: Option<Blend>, keep_black| plan(Model::Cmyk, keep_black, |t| t.blend = blend);
-    let region = Some(Blend::KeepContent);
-    assert!(
-        outcome(form.doc(), &with(region, KONLY))
-            == outcome(form.doc(), &with(region, KeepBlack::OFF)),
-        "KeepContent"
-    );
     let group = inputs()
         .into_iter()
         .find(|p| p.name.starts_with("page group /CS <G>"))
@@ -850,8 +844,8 @@ fn groups_as_decided() {
     data_kept(&form.doc(), &out, true).expect("Replace: relation (4)");
 }
 
-/// A replaced `/DefaultGray` that only a soft mask's own resources or only a `KeepContent`
-/// region sees, the page painting DeviceCMYK: no converted object reads it, so the outcome
+/// A replaced `/DefaultGray` that only a soft mask's own resources see, the page painting
+/// DeviceCMYK: no converted object reads it, so the outcome
 /// is that of `OFF` (decisions 1, 5). Seen by the page and by a mask form without
 /// `/Resources` (it reads the page's): the area reads it two ways, `transform.context`
 /// (decision 3), where `OFF` converts.
@@ -880,24 +874,14 @@ fn default_gray_seen_where_kept() {
         let bytes = ifpdf_cos::testing::document(&objects);
         Document::open(Bytes::from(bytes), &OpenLimits::default()).expect("open")
     };
-    let cases = [
-        (
-            "soft mask",
-            Blend::Keep,
-            "/ExtGState << /GS << /SMask << /Type /Mask /S /Luminosity /G 6 0 R >> >> >>",
-            "/GS gs 0 0 0 1 k 0 0 10 10 re f",
-            "/CS /DeviceGray",
-            "0.7 g 0 0 6 10 re f",
-        ),
-        (
-            "KeepContent region",
-            Blend::KeepContent,
-            "/XObject << /X 6 0 R >>",
-            "/X Do 0 0 0 1 k 0 0 10 10 re f",
-            "/I true /CS /DeviceRGB",
-            "0.5 g 0 0 6 10 re f",
-        ),
-    ];
+    let cases = [(
+        "soft mask",
+        Blend::Keep,
+        "/ExtGState << /GS << /SMask << /Type /Mask /S /Luminosity /G 6 0 R >> >> >>",
+        "/GS gs 0 0 0 1 k 0 0 10 10 re f",
+        "/CS /DeviceGray",
+        "0.7 g 0 0 6 10 re f",
+    )];
     let mut failed = Vec::new();
     for (name, blend, res, content, group, paint) in cases {
         let with = |keep_black| plan(Model::Cmyk, keep_black, |t| t.blend = Some(blend));

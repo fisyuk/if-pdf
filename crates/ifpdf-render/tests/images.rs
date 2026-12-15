@@ -1,5 +1,5 @@
 //! A3: gs synthetics of images (brief S1-17). The plate hashes are in `tests/images.tsv`: a row per
-//! case × mode × device × resolution — the name, the mode (`normal`, `draft`), the device, dpi, the
+//! case × mode × device × resolution — the name, the mode (`normal`, `draft`), the device, ppi, the
 //! sha256 of the input, the size, the hash of the plate set (as in `tests/synthetic.rs`; for
 //! `psdcmyk16` — with the free slots of the shared buffer, as in `tests/color.rs`) or the
 //! expectation (`not_ready`). A hash with the prefix `smooth:` is own: for a case with
@@ -20,7 +20,7 @@
 //! additionally requires that the gs reference of the page itself differ from the own.
 //!
 //! Catches: an image raster of the own render ≠ gs (decode, masks, `/Matte`, colour key,
-//! interpolation); axes: 72/150/300/600 dpi — image resampling and interpolation read the scale;
+//! interpolation); axes: 72/150/300/600 ppi — image resampling and interpolation read the scale;
 //! `psdcmyk16` — 16-bit samples of the image colour path (S1-81-P6).
 
 #[path = "images/cases.rs"]
@@ -76,7 +76,7 @@ struct Job<'a> {
     case: &'a Case,
     draft: bool,
     device: Device,
-    dpi: u32,
+    ppi: u32,
 }
 
 impl Job<'_> {
@@ -86,19 +86,19 @@ impl Job<'_> {
             self.case.name,
             if self.draft { "draft" } else { "normal" },
             self.device.name(),
-            self.dpi
+            self.ppi
         )
     }
 
     fn options(&self) -> Options {
-        let mut o = common::gs_options(self.dpi);
+        let mut o = common::gs_options(self.ppi);
         o.bits = self.device.bits();
         o.draft = self.draft;
         o
     }
 
     fn recipe(&self) -> gsref::Recipe {
-        let mut r = gsref::Recipe::new(self.device.gsref(), self.dpi);
+        let mut r = gsref::Recipe::new(self.device.gsref(), self.ppi);
         r.profiles = Some(Set::Gsref.recipe());
         r
     }
@@ -118,19 +118,19 @@ fn jobs(cases: &[Case]) -> Vec<Job<'_>> {
     let mut jobs = Vec::new();
     for case in cases {
         for device in Device::ALL {
-            for &dpi in &case.dpis {
+            for &ppi in &case.ppis {
                 jobs.push(Job {
                     case,
                     draft: false,
                     device,
-                    dpi,
+                    ppi,
                 });
                 if case.expect == Expect::Repair {
                     jobs.push(Job {
                         case,
                         draft: true,
                         device,
-                        dpi,
+                        ppi,
                     });
                 }
             }
@@ -222,7 +222,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "§9-A20",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -230,7 +230,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "§9-A22",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -238,7 +238,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "§9-A26",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -246,7 +246,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "§9-A27",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -254,7 +254,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "§9-A7",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -262,7 +262,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "§9-E6",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -270,7 +270,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "§9-E9",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -278,7 +278,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "§9-I1",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -286,7 +286,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "§9-I1",
         device: "tiffsep",
-        dpi: 150,
+        ppi: 150,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY8,
@@ -294,7 +294,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "§9-I1",
         device: "tiffsep",
-        dpi: 600,
+        ppi: 600,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY8,
@@ -302,7 +302,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "§9-I10",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -310,7 +310,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "§9-I11",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -318,7 +318,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "§9-I12",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -326,7 +326,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "§9-I12",
         device: "tiffsep",
-        dpi: 150,
+        ppi: 150,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY8,
@@ -334,7 +334,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "§9-I12",
         device: "tiffsep",
-        dpi: 600,
+        ppi: 600,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY8,
@@ -342,7 +342,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "§9-I13",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -350,7 +350,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "§9-I13",
         device: "tiffsep",
-        dpi: 150,
+        ppi: 150,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY8,
@@ -358,7 +358,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "§9-I13",
         device: "tiffsep",
-        dpi: 600,
+        ppi: 600,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY8,
@@ -366,7 +366,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "§9-I14",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -374,7 +374,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "§9-I15",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -382,7 +382,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "§9-I16",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -390,7 +390,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "§9-I17",
         device: "psdcmyk16",
-        dpi: 150,
+        ppi: 150,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -398,7 +398,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "§9-I17",
         device: "psdcmyk16",
-        dpi: 300,
+        ppi: 300,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -406,7 +406,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "§9-I17",
         device: "psdcmyk16",
-        dpi: 600,
+        ppi: 600,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -414,7 +414,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "§9-I18",
         device: "psdcmyk16",
-        dpi: 150,
+        ppi: 150,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -422,7 +422,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "§9-I18",
         device: "psdcmyk16",
-        dpi: 300,
+        ppi: 300,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -430,7 +430,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "§9-I18",
         device: "psdcmyk16",
-        dpi: 600,
+        ppi: 600,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -438,7 +438,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "§9-I19",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -446,7 +446,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "§9-I19",
         device: "tiffsep",
-        dpi: 300,
+        ppi: 300,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY8,
@@ -454,7 +454,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "§9-I19",
         device: "tiffsep",
-        dpi: 600,
+        ppi: 600,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY8,
@@ -462,7 +462,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "§9-I2",
         device: "psdcmyk16",
-        dpi: 150,
+        ppi: 150,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -470,7 +470,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "§9-I2",
         device: "psdcmyk16",
-        dpi: 300,
+        ppi: 300,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -478,7 +478,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "§9-I2",
         device: "psdcmyk16",
-        dpi: 600,
+        ppi: 600,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -486,7 +486,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "§9-I2",
         device: "tiffsep",
-        dpi: 600,
+        ppi: 600,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY8,
@@ -494,7 +494,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "§9-I22",
         device: "psdcmyk16",
-        dpi: 72,
+        ppi: 72,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -502,7 +502,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "§9-I22",
         device: "psdcmyk16",
-        dpi: 300,
+        ppi: 300,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -510,7 +510,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "§9-I22",
         device: "psdcmyk16",
-        dpi: 600,
+        ppi: 600,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -518,7 +518,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "§9-I3",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -526,7 +526,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "§9-I9",
         device: "psdcmyk16",
-        dpi: 150,
+        ppi: 150,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -534,7 +534,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "§9-I9",
         device: "psdcmyk16",
-        dpi: 300,
+        ppi: 300,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -542,7 +542,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "§9-I9",
         device: "psdcmyk16",
-        dpi: 600,
+        ppi: 600,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -550,7 +550,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "§9-K27",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -558,7 +558,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "§9-K28",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -566,7 +566,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "§9-K29",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -574,7 +574,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "§9-K31",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -582,7 +582,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "§9-M13",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -590,7 +590,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "§9-M14",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -598,7 +598,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "§9-M15",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -606,7 +606,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "§9-M16",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -614,7 +614,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "§9-R1",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -622,7 +622,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "§9-R11",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -630,7 +630,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "§9-R12",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -638,7 +638,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "§9-R2",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -646,7 +646,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "§9-R3",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -654,7 +654,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "§9-R4",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -662,7 +662,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "§9-R5",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -670,7 +670,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "§9-R6",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -678,7 +678,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "§9-R8",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -686,7 +686,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "§9-V26",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -694,7 +694,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г007",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -702,7 +702,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г020",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -710,7 +710,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г042",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -718,7 +718,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г054",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -726,7 +726,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г060",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -734,7 +734,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г065",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -742,7 +742,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г068",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -750,7 +750,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г069",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -758,7 +758,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г076",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -766,7 +766,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г087",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -774,7 +774,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г088",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -782,7 +782,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г091",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -790,7 +790,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г111",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -798,7 +798,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г112",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -806,7 +806,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г116",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -814,7 +814,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г124",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -822,7 +822,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г125",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -830,7 +830,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г155",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -838,7 +838,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г167",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -846,7 +846,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г171",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -854,7 +854,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г175",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -862,7 +862,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г178",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -870,7 +870,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г193",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -878,7 +878,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г198",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -886,7 +886,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г200",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -894,7 +894,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г205",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -902,7 +902,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г209",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -910,7 +910,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г214",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -918,7 +918,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г227",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -926,7 +926,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г237",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -934,7 +934,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г241",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -942,7 +942,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г245",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -950,7 +950,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г247",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -958,7 +958,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г249",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -966,7 +966,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г252",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -974,7 +974,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г264",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -982,7 +982,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г266",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -990,7 +990,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г274",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -998,7 +998,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г283",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1006,7 +1006,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г285",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1014,7 +1014,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г296",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1022,7 +1022,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г300",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1030,7 +1030,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г316",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1038,7 +1038,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г322",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1046,7 +1046,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г326",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1054,7 +1054,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г331",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1062,7 +1062,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г332",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1070,7 +1070,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г353",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1078,7 +1078,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г361",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1086,7 +1086,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г363",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1094,7 +1094,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г372",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1102,7 +1102,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г377",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1110,7 +1110,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г378",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1118,7 +1118,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г379",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1126,7 +1126,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г386",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1134,7 +1134,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г387",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1142,7 +1142,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г390",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1150,7 +1150,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г391",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1158,7 +1158,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г401",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1166,7 +1166,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г411",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1174,7 +1174,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г413",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1182,7 +1182,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г414",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1190,7 +1190,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г416",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1198,7 +1198,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г417",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1206,7 +1206,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г426",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1214,7 +1214,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г433",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1222,7 +1222,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г438",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1230,7 +1230,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г440",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1238,7 +1238,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г455",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1246,7 +1246,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г480",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1254,7 +1254,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г502",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1262,7 +1262,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г505",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1270,7 +1270,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г507",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1278,7 +1278,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г516",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1286,7 +1286,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г525",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1294,7 +1294,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г527",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1302,7 +1302,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г559",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1310,7 +1310,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г560",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1318,7 +1318,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г565",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1326,7 +1326,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г568",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1334,7 +1334,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г569",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1342,7 +1342,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г571",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1350,7 +1350,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г576",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1358,7 +1358,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г580",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1366,7 +1366,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г596",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1374,7 +1374,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г601",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1382,7 +1382,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г613",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1390,7 +1390,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г615",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1398,7 +1398,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г617",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1406,7 +1406,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г619",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1414,7 +1414,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г622",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1422,7 +1422,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г624",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1430,7 +1430,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г627",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1438,7 +1438,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г628",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1446,7 +1446,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Г632",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1454,7 +1454,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Д-dct-серый-decode",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1462,7 +1462,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Д-dct-серый0",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1470,7 +1470,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Д-dct-серый1",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1478,7 +1478,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Д-dct_gray_arith",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1486,7 +1486,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Д-dct_gray_progressive",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1494,7 +1494,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Д-dct_gray_restart",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1502,7 +1502,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Д-jpx-gray12-cs-std",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1510,7 +1510,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Д-jpx-gray12-cs-std",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY8,
@@ -1518,7 +1518,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Д-jpx00-gray8_53",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1526,7 +1526,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Д-jpx02-gray8_97_1",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1534,7 +1534,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Д-jpx04-gray8_tiles",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1542,7 +1542,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Д-jpx08-gray16_97",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1550,7 +1550,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Д-jpx08-gray16_97",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY8,
@@ -1558,7 +1558,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Д-lzw-0",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1566,7 +1566,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Д-lzw-1",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1574,7 +1574,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Д-lzw-сброс",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1582,7 +1582,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Д-png-серое16-0",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1590,7 +1590,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Д-png-серое16-0",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY8,
@@ -1598,7 +1598,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Д-png-серое16-4",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1606,7 +1606,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Д-png-серое16-4",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY8,
@@ -1614,7 +1614,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Д-png-серое8-0",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1622,7 +1622,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Д-png-серое8-4",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1630,7 +1630,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Д-tiff2-серое8",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1638,7 +1638,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "З-decode01",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1646,7 +1646,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "З-decode09",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1654,7 +1654,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "З-decode13",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1662,7 +1662,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "З-decode17",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1670,7 +1670,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "З-decode18",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1678,7 +1678,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "З-decode26",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1686,7 +1686,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "З-decode29",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1694,7 +1694,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "З-decode31",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1702,7 +1702,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "З-decode35",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1710,7 +1710,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "З-decode36",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1718,7 +1718,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "З-decode38",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1726,7 +1726,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "З-indexed09",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1734,7 +1734,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "З-рампа16-aG",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1742,7 +1742,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "З-рампа16-aG",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY8,
@@ -1750,7 +1750,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "З-рампа16-bG",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1758,7 +1758,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "З-рампа16-cG",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1766,7 +1766,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "З-рампа16-cG",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY8,
@@ -1774,7 +1774,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "З-рампа8-серое",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1782,7 +1782,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "И-ничья0",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1790,7 +1790,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "И-ничья1",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1798,7 +1798,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "И-ничья2",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1806,7 +1806,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "И-ничья3",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1814,7 +1814,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "И-ничья4",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1822,7 +1822,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "И-ничья5",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1830,7 +1830,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "И-пространство1",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1838,7 +1838,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "И-пространство1",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY8,
@@ -1846,7 +1846,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "И-пространство4",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1854,7 +1854,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "И00",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1862,7 +1862,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "И01",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1870,7 +1870,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "И10",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1878,7 +1878,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "И10",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY8,
@@ -1886,7 +1886,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "И14",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1894,7 +1894,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "И24",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1902,7 +1902,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "И29",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1910,7 +1910,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "И29",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY8,
@@ -1918,7 +1918,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "И30",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1926,7 +1926,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "И30",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY8,
@@ -1934,7 +1934,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "М-ключ0",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1942,7 +1942,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "М-ключ2",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1950,7 +1950,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "М-ключ4",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1958,7 +1958,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "М-ключ6",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1966,7 +1966,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "М-оп30",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1974,7 +1974,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "М-оп31",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1982,7 +1982,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Р-dn0",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -1990,7 +1990,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Р-dn0",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY8,
@@ -1998,7 +1998,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Р-dn1",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -2006,7 +2006,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Р-dn1",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY8,
@@ -2014,7 +2014,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Р-dn2",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -2022,7 +2022,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Р-dn2",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY8,
@@ -2030,7 +2030,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Р-dn3",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -2038,7 +2038,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Р-ix0",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -2046,7 +2046,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Р-ix0",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY8,
@@ -2054,7 +2054,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Р-ix1",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -2062,7 +2062,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Р-ix1",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY8,
@@ -2070,7 +2070,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Р-ix2",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -2078,7 +2078,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Р-ix2",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY8,
@@ -2086,7 +2086,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Р-ix3",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -2094,7 +2094,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Р-sep0",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -2102,7 +2102,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Р-sep0",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY8,
@@ -2110,7 +2110,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Р-sep1",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -2118,7 +2118,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Р-sep1",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY8,
@@ -2126,7 +2126,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Р-sep2",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -2134,7 +2134,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Р-sep2",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY8,
@@ -2142,7 +2142,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "Р-sep3",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -2150,7 +2150,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "З-цвет1",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::LabWhite,
         also: &[],
         why: LAB_WHITE_WHY,
@@ -2158,7 +2158,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "З-цвет1",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::LabWhite,
         also: &[],
         why: LAB_WHITE_WHY,
@@ -2166,7 +2166,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "З-цвет4",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::LabWhite,
         also: &[],
         why: LAB_WHITE_WHY,
@@ -2174,7 +2174,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "З-цвет4",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::LabWhite,
         also: &[],
         why: LAB_WHITE_WHY,
@@ -2182,7 +2182,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "З-цвет7",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::LabWhite,
         also: &[],
         why: LAB_WHITE_WHY,
@@ -2190,7 +2190,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "З-цвет7",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::LabWhite,
         also: &[],
         why: LAB_WHITE_WHY,
@@ -2209,49 +2209,49 @@ const GRAY_SAME: &[SameRow] = &[
     SameRow {
         case: "Г051",
         device: "psdcmyk16",
-        dpi: 72,
+        ppi: 72,
         why: TABLE_SAME,
     },
     SameRow {
         case: "Г108",
         device: "psdcmyk16",
-        dpi: 600,
+        ppi: 600,
         why: TABLE_SAME,
     },
     SameRow {
         case: "Г128",
         device: "psdcmyk16",
-        dpi: 300,
+        ppi: 300,
         why: TABLE_SAME,
     },
     SameRow {
         case: "Г132",
         device: "psdcmyk16",
-        dpi: 72,
+        ppi: 72,
         why: TABLE_SAME,
     },
     SameRow {
         case: "Г250",
         device: "psdcmyk16",
-        dpi: 72,
+        ppi: 72,
         why: TABLE_SAME,
     },
     SameRow {
         case: "Г275",
         device: "psdcmyk16",
-        dpi: 300,
+        ppi: 300,
         why: TABLE_SAME,
     },
     SameRow {
         case: "Г376",
         device: "psdcmyk16",
-        dpi: 72,
+        ppi: 72,
         why: TABLE_SAME,
     },
     SameRow {
         case: "Г599",
         device: "psdcmyk16",
-        dpi: 300,
+        ppi: 300,
         why: TABLE_SAME,
     },
 ];
@@ -2263,14 +2263,14 @@ const TABLE_SAME: &str = "изображение DeviceGray 8 бит под /Mas
 /// The work row in [`GRAY_SAME`].
 fn same_of(job: &Job<'_>) -> Option<&'static SameRow> {
     job.by_gs()
-        .then(|| same_row(GRAY_SAME, &job.case.name, job.device.name(), job.dpi))
+        .then(|| same_row(GRAY_SAME, &job.case.name, job.device.name(), job.ppi))
         .flatten()
 }
 
 /// The work row in [`KIND_ROWS`].
 fn kind_of(job: &Job<'_>) -> Option<&'static KindRow> {
     job.by_gs()
-        .then(|| kind_row(KIND_ROWS, &job.case.name, job.device.name(), job.dpi))
+        .then(|| kind_row(KIND_ROWS, &job.case.name, job.device.name(), job.ppi))
         .flatten()
 }
 
@@ -2375,11 +2375,11 @@ fn read_file() -> BTreeMap<String, (String, String, String)> {
         .filter(|l| !l.starts_with('#') && !l.is_empty())
     {
         let cols: Vec<&str> = line.split('\t').collect();
-        let [name, mode, device, dpi, sha, size, value] = cols[..] else {
+        let [name, mode, device, ppi, sha, size, value] = cols[..] else {
             panic!("line of images.tsv: {line}")
         };
         rows.insert(
-            format!("{name}\t{mode}\t{device}\t{dpi}"),
+            format!("{name}\t{mode}\t{device}\t{ppi}"),
             (sha.to_string(), size.to_string(), value.to_string()),
         );
     }
@@ -2750,7 +2750,7 @@ fn with_gs() {
     });
     if regen && std::env::var_os("PDFE_RENDER_ONLY").is_none() {
         let mut text = String::from(
-            "# Синтетика изображений S1-17 (бриф A3): имя\tрежим\tустройство\tdpi\tsha256 \
+            "# Синтетика изображений S1-17 (бриф A3): имя\tрежим\tустройство\tppi\tsha256 \
              входа\tразмер\tхеш пластин gs, smooth:<свой хеш> или ожидание. Пересчёт — \
              только из эталонов gs.\n",
         );

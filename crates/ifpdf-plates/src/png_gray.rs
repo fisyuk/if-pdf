@@ -1,5 +1,5 @@
 //! PNG of a grey plate (brief S1-16, R8): `png` 0.18, grey 8 or 16 bit, without alpha, `gAMA`,
-//! `iCCP`, `tIME` and text. `pHYs` is ⌊(r·10,000 + 127) / 254⌋ dots per metre per axis.
+//! `iCCP`, `tIME` and text. `pHYs` is ⌊(r·10,000 + 127) / 254⌋ pixels per metre per axis.
 //! `Compression::Fast` — `fdeflate` (the bytes do not depend on the `flate2` backend), the filter
 //! is the crate default for `Fast` (`Adaptive`). The write is a `StreamWriter` with a row per
 //! `write_all` call, into the file sink (brief S1-36, R5) — the same bytes with any cutting of
@@ -17,8 +17,8 @@ use crate::tiff::one_file;
 use crate::{Bits, Ink, PlateSpec};
 
 /// Gray PNG plate: the file holds 255 − v or 65535 − v (big-endian, as PNG requires).
-pub fn png_gray(w: u32, h: u32, ink: Ink<'_>, dpi: u32, cap: u64) -> Result<Vec<u8>, Error> {
-    png_gray_with_icc(w, h, ink, dpi, cap, None)
+pub fn png_gray(w: u32, h: u32, ink: Ink<'_>, ppi: u32, cap: u64) -> Result<Vec<u8>, Error> {
+    png_gray_with_icc(w, h, ink, ppi, cap, None)
 }
 
 /// ICC profile of a PNG file: the profile bytes and the name its `iCCP` keyword is made of
@@ -36,7 +36,7 @@ pub fn png_gray_with_icc(
     w: u32,
     h: u32,
     ink: Ink<'_>,
-    dpi: u32,
+    ppi: u32,
     cap: u64,
     icc: Option<PngIcc<'_>>,
 ) -> Result<Vec<u8>, Error> {
@@ -44,8 +44,8 @@ pub fn png_gray_with_icc(
     if w == 0 || h == 0 {
         return Err(Error::Usage(format!("size {w} × {h}")));
     }
-    if dpi == 0 {
-        return Err(Error::Usage("dpi 0".into()));
+    if ppi == 0 {
+        return Err(Error::Usage("ppi 0".into()));
     }
     let spec = PlateSpec {
         bits: ink.bits(),
@@ -57,7 +57,7 @@ pub fn png_gray_with_icc(
             .with_icc(Arc::from(icc.profile))
             .with_icc_name(Arc::from(icc.name));
     }
-    one_file(w, h, dpi, vec![spec], &[ink], file, cap)
+    one_file(w, h, ppi, vec![spec], &[ink], file, cap)
 }
 
 /// PNG keyword of an `iCCP` profile name (PNG 3rd ed. §11.3.2.3: 1 to 79 bytes of Latin-1
@@ -103,7 +103,7 @@ pub fn png_iccp(name: &[u8], profile: &[u8]) -> Result<Vec<u8>, Error> {
     Ok(data)
 }
 
-/// Dots per metre from dots per inch: ⌊(r·10,000 + 127) / 254⌋ (for an integer r the same as in
+/// Pixels per metre from pixels per inch: ⌊(r·10,000 + 127) / 254⌋ (for an integer r the same as in
 /// integers: a quotient with a fraction is at least 1/254 away from an integer).
 pub(crate) fn pixels_per_meter(r: f64) -> u32 {
     let ppm = ((r * 10_000.0 + 127.0) / 254.0).floor();
@@ -160,7 +160,7 @@ impl<W: Write + Seek + 'static> PngFile<W> {
         w: u32,
         h: u32,
         bits: Bits,
-        dpi: [f64; 2],
+        ppi: [f64; 2],
         iccp: Option<&[u8]>,
     ) -> Result<Self, Error> {
         let state = Arc::new(Mutex::new(TapState {
@@ -175,8 +175,8 @@ impl<W: Write + Seek + 'static> PngFile<W> {
         });
         encoder.set_compression(png::Compression::Fast);
         encoder.set_pixel_dims(Some(png::PixelDimensions {
-            xppu: pixels_per_meter(dpi[0]),
-            yppu: pixels_per_meter(dpi[1]),
+            xppu: pixels_per_meter(ppi[0]),
+            yppu: pixels_per_meter(ppi[1]),
             unit: png::Unit::Meter,
         }));
         // `iCCP` by hand: `png` 0.18 names the profile `_` (brief S1-71 P2b, item 5).

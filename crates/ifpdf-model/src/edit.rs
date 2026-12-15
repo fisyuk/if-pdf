@@ -21,12 +21,12 @@ mod handle;
 mod pages;
 mod split;
 
-pub use handle::PageEdit;
-pub(crate) use handle::{free_pdfe, largest_pdfe};
-pub use pages::{EditOptions, Edited, PageSpec, Removed};
-pub(crate) use pages::{
-    InsertPlan, number_object, plan_insert, record_value, rect_object, write_nodes,
+pub use handle::{PageEdit, free_pdfe, largest_pdfe};
+pub use pages::{
+    EditOptions, Edited, Removed, check_range, dict_of, distinct, kids_of, null_kids_refusal,
+    number_object, page_labels_warning, page_of, rect_object,
 };
+pub(crate) use pages::{InsertPlan, Shape, argument, plan_insert, record_value, write_nodes};
 
 /// The keys of a node or page dictionary that the tree reads (`tree.rs`): `/Type`, `/Kids`,
 /// `/Count`, `/Parent`, the inheritable attributes (Table 30) and `/UserUnit`.

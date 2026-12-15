@@ -4,12 +4,12 @@
 //! of each — a chain 'clamp by `/Domain`, `/Encode`' of the same numbers as in the evaluator), a
 //! piece is selected by a balanced `ifelse` tree; an input on the boundary — the right piece
 //! (§7.10.4, as `ifpdf-color`). A brace depth over 10 or a number that cannot be written in not
-//! more than 16 characters — the sampled path ([`Fail::Sample`]); a program over 1 MB (an estimate
-//! before unfolding or the record) or unfolding links over 2^20 — `pdf.limit` ([`Fail::Limit`]).
+//! more than 16 characters — the sampled path (`Fail::Sample`); a program over 1 MB (an estimate
+//! before unfolding or the record) or unfolding links over 2^20 — `pdf.limit` (`Fail::Limit`).
 //!
 //! A shared node (one function as a part of many junctions) is walked once: 'has a sampled
 //! function', 'identically zero' and the number of outputs are counted at construction
-//! ([`Shape::stitch`]); the unfolding shares the path of a piece by `Rc` links, without copies, and
+//! (`Shape::stitch`); the unfolding shares the path of a piece by `Rc` links, without copies, and
 //! spends the estimate of the program length before the record (security review of step 2.5, items
 //! 1 and 2).
 use std::rc::Rc;
@@ -309,7 +309,7 @@ impl Writer {
 
 /// A program number: an integer (|v| < 2^31) — without a point, otherwise — the shortest form of an
 /// f32 or fixed point; not longer than 16 characters (FACTS 443, re-review M1), otherwise `None`.
-pub(crate) fn number(value: f32) -> Option<String> {
+pub fn number(value: f32) -> Option<String> {
     if !value.is_finite() {
         return None;
     }

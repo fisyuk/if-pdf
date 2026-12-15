@@ -1,5 +1,5 @@
 //! A3 of the stroke (brief S1-24, R16): the reference plate hashes are in `tests/stroke.tsv`, a row
-//! per case × device × resolution: name, device, dpi, sha256 of the input, size, hash of the plate
+//! per case × device × resolution: name, device, ppi, sha256 of the input, size, hash of the plate
 //! set (as `synthetic.rs` of S1-14). The cases are in `tests/stroke/cases.rs`.
 //!
 //! - `hashes`: everywhere, without gs: the own render against the file.
@@ -10,10 +10,10 @@
 //!   four threads (Ilya's decision of 2026-11-29).
 //! - The file is recomputed only from the gs references: `PDFE_RENDER_REGEN=1 cargo test --release
 //!   -p ifpdf-render --test stroke`.
-//! - A gs input (the sha256 in the file) below 150 dpi is the case with an explicit `/SA false` at
+//! - A gs input (the sha256 in the file) below 150 ppi is the case with an explicit `/SA false` at
 //!   the start ([`sa_false`]: the initial `/SA` by ISO 32000-1 is `false`, gs turns the adjustment
 //!   on by itself there); for a known difference, the equivalent input `cases::Standard` (for a
-//!   thin non-zero stroke, the contour of the pieces by a fill at 72 dpi, [`contour`]).
+//!   thin non-zero stroke, the contour of the pieces by a fill at 72 ppi, [`contour`]).
 //! - The reviewer's seed for the family L: `PDFE_RENDER_SEED=<n>`: its cases are compared with gs
 //!   without a file.
 //!
@@ -80,23 +80,23 @@ impl Device {
 struct Job<'a> {
     case: &'a Case,
     device: Device,
-    dpi: u32,
+    ppi: u32,
 }
 
 impl Job<'_> {
     fn key(&self) -> (String, &'static str, u32) {
-        (self.case.name.clone(), self.device.name(), self.dpi)
+        (self.case.name.clone(), self.device.name(), self.ppi)
     }
 
     fn options(&self) -> Options {
-        let mut o = common::gs_options(self.dpi);
+        let mut o = common::gs_options(self.ppi);
         o.bits = self.device.bits();
         o.draft = self.case.draft;
         o
     }
 
-    fn recipe(&self, dpi: u32) -> gsref::Recipe {
-        let mut r = gsref::Recipe::new(self.device.gsref(), dpi);
+    fn recipe(&self, ppi: u32) -> gsref::Recipe {
+        let mut r = gsref::Recipe::new(self.device.gsref(), ppi);
         r.profiles = Some(Set::Gsref.recipe());
         r
     }
@@ -109,7 +109,7 @@ fn family(name: &str) -> &str {
 
 /// The jobs (S1-81-P6, audit A): `psdcmyk16` only for the first case of every family, at all
 /// its resolutions — a stroke in K changes only the sample type at 16 bits; `tiffsep` for every
-/// case and resolution (stroke adjust below 150 dpi reads the scale).
+/// case and resolution (stroke adjust below 150 ppi reads the scale).
 fn jobs(cases: &[Case]) -> Vec<Job<'_>> {
     let mut jobs = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
@@ -119,8 +119,8 @@ fn jobs(cases: &[Case]) -> Vec<Job<'_>> {
             if device != Device::Tiffsep && !first {
                 continue;
             }
-            for &dpi in &case.dpis {
-                jobs.push(Job { case, device, dpi });
+            for &ppi in &case.ppis {
+                jobs.push(Job { case, device, ppi });
             }
         }
     }
@@ -142,11 +142,11 @@ fn read_file() -> BTreeMap<(String, String, u32), Row> {
         .filter(|l| !l.starts_with('#') && !l.is_empty())
     {
         let cols: Vec<&str> = line.split('\t').collect();
-        let [name, device, dpi, sha256, size, hash] = cols[..] else {
+        let [name, device, ppi, sha256, size, hash] = cols[..] else {
             panic!("row of stroke.tsv: {line}")
         };
         rows.insert(
-            (name.to_string(), device.to_string(), dpi.parse().unwrap()),
+            (name.to_string(), device.to_string(), ppi.parse().unwrap()),
             Row {
                 sha256: sha256.into(),
                 size: size.into(),
@@ -199,14 +199,14 @@ fn parallel<T: Send>(jobs: &[Job<'_>], f: impl Fn(&Job<'_>) -> T + Sync) -> Vec<
         .collect()
 }
 
-/// The own render of a case (the plate hash, the size) and the relations: below 150 dpi the result
+/// The own render of a case (the plate hash, the size) and the relations: below 150 ppi the result
 /// equals the result on the input with an explicit `/SA false` (ISO 32000-1, Table 52), the count
 /// `stroke_gs_differs` on it is by the list `cases::STANDARD` ([`differs`]); for a contour, the own
-/// render of the contour at 72 dpi equals the own render of the case.
+/// render of the contour at 72 ppi equals the own render of the case.
 fn own_result(job: &Job<'_>) -> Result<(String, String), String> {
     let r = own(&job.case.pdf, &job.options()).map_err(|e| format!("рендер: {e}"))?;
     let hash = r.hash.clone();
-    let count = if job.dpi < 150 {
+    let count = if job.ppi < 150 {
         let explicit = own(&sa_false(&job.case.pdf), &job.options())
             .map_err(|e| format!("рендер с /SA false: {e}"))?;
         if explicit.hash != hash {
@@ -242,12 +242,12 @@ fn standard<'c>(job: &Job<'c>) -> Option<&'c cases::Standard> {
     job.case
         .standard
         .as_ref()
-        .filter(|s| s.dpis.is_none_or(|d| d.contains(&job.dpi)))
+        .filter(|s| s.ppis.is_none_or(|d| d.contains(&job.ppi)))
 }
 
-/// Below 150 dpi with an explicit `/SA false` ([`sa_false`]), otherwise as is.
-fn below150(pdf: &[u8], dpi: u32) -> Vec<u8> {
-    if dpi < 150 {
+/// Below 150 ppi with an explicit `/SA false` ([`sa_false`]), otherwise as is.
+fn below150(pdf: &[u8], ppi: u32) -> Vec<u8> {
+    if ppi < 150 {
         sa_false(pdf)
     } else {
         pdf.to_vec()
@@ -262,12 +262,12 @@ fn contour(job: &Job<'_>) -> Vec<u8> {
 }
 
 /// The input for gs and its resolution: the equivalent one for a known difference
-/// (`cases::Standard`), otherwise the case itself; below 150 dpi with an explicit `/SA false`.
+/// (`cases::Standard`), otherwise the case itself; below 150 ppi with an explicit `/SA false`.
 fn gs_input(job: &Job<'_>) -> (Vec<u8>, u32) {
     match standard(job).map(|s| &s.gs_input) {
         Some(Equivalent::Contour) => (contour(job), 72),
-        Some(Equivalent::Bytes(pdf)) => (below150(pdf, job.dpi), job.dpi),
-        _ => (below150(&job.case.pdf, job.dpi), job.dpi),
+        Some(Equivalent::Bytes(pdf)) => (below150(pdf, job.ppi), job.ppi),
+        _ => (below150(&job.case.pdf, job.ppi), job.ppi),
     }
 }
 
@@ -282,7 +282,7 @@ fn unmatched(job: &Job<'_>) -> bool {
     )
 }
 
-/// The count `stroke_gs_differs` (below 150 dpi, on the input with an explicit `/SA false`): for
+/// The count `stroke_gs_differs` (below 150 ppi, on the input with an explicit `/SA false`): for
 /// the cases from `cases::STANDARD` at their resolutions it is not 0, for the others it is 0 (this
 /// keeps the list of differences complete).
 fn differs(job: &Job<'_>, count: u64) -> Result<(), String> {
@@ -313,21 +313,21 @@ fn hashes() {
     }
     let errors: Vec<String> = parallel(&jobs, |job| {
         let sha = gsref::hex(&gsref::sha256(&gs_input(job).0));
-        let (name, device, dpi) = job.key();
-        let Some(row) = file.get(&(name.clone(), device.to_string(), dpi)) else {
-            return Err(format!("{name} {device} {dpi}: no row in the file; {HINT}"));
+        let (name, device, ppi) = job.key();
+        let Some(row) = file.get(&(name.clone(), device.to_string(), ppi)) else {
+            return Err(format!("{name} {device} {ppi}: no row in the file; {HINT}"));
         };
         if row.sha256 != sha {
-            return Err(format!("{name} {device} {dpi}: вход изменился; {HINT}"));
+            return Err(format!("{name} {device} {ppi}: вход изменился; {HINT}"));
         }
         match own_result(job) {
             Ok(_) if unmatched(job) => Ok(()),
             Ok((hash, size)) if hash == row.hash && size == row.size => Ok(()),
             Ok((hash, size)) => Err(format!(
-                "{name} {device} {dpi}: свой {hash} {size}, файл {} {}",
+                "{name} {device} {ppi}: свой {hash} {size}, файл {} {}",
                 row.hash, row.size
             )),
-            Err(e) => Err(format!("{name} {device} {dpi}: {e}")),
+            Err(e) => Err(format!("{name} {device} {ppi}: {e}")),
         }
     })
     .into_iter()
@@ -388,29 +388,29 @@ fn with_gs() {
     let file = read_file();
     let thresholds = gsref::Thresholds::default();
     let results: Vec<(Option<String>, Option<String>)> = parallel(&jobs, |job| {
-        let (name, device, dpi) = job.key();
-        let (gs_pdf, gs_dpi) = gs_input(job);
+        let (name, device, ppi) = job.key();
+        let (gs_pdf, gs_ppi) = gs_input(job);
         let sha = gsref::hex(&gsref::sha256(&gs_pdf));
         let in_file = base_names.contains(&name);
-        let input = input(&inputs.0, &format!("{name}-{dpi}"), &gs_pdf);
+        let input = input(&inputs.0, &format!("{name}-{ppi}"), &gs_pdf);
         // gs is one process at a time (Ilya's decision of 2026-11-29); from the cache also one at a
         // time.
-        let reference = common::shared::reference(&cache, &input, &job.recipe(gs_dpi), &GS_ONE);
+        let reference = common::shared::reference(&cache, &input, &job.recipe(gs_ppi), &GS_ONE);
         let reference = match reference {
             Ok((r, _)) => r,
             Err(e) => {
                 return (
                     None,
-                    Some(format!("{name} {device} {dpi}: нет эталона gs: {e:?}")),
+                    Some(format!("{name} {device} {ppi}: нет эталона gs: {e:?}")),
                 );
             }
         };
         let gs_hash = plates_hash(&reference);
         let size = format!("{}x{}", reference.width, reference.height);
-        let line = in_file.then(|| format!("{name}\t{device}\t{dpi}\t{sha}\t{size}\t{gs_hash}"));
+        let line = in_file.then(|| format!("{name}\t{device}\t{ppi}\t{sha}\t{size}\t{gs_hash}"));
         let mut errors = Vec::new();
         if in_file && !regen {
-            match file.get(&(name.clone(), device.to_string(), dpi)) {
+            match file.get(&(name.clone(), device.to_string(), ppi)) {
                 Some(row) if row.sha256 == sha && row.hash == gs_hash => {}
                 Some(row) if row.sha256 != sha => errors.push(format!("вход изменился; {HINT}")),
                 Some(_) => errors.push(format!("reference changed; {HINT}")),
@@ -444,7 +444,7 @@ fn with_gs() {
                         )
                     })
                     .collect();
-                dump(&out.0, &format!("{name}-{device}-{dpi}"), &side, &reference);
+                dump(&out.0, &format!("{name}-{device}-{ppi}"), &side, &reference);
                 errors.push(format!(
                     "own ≠ gs: {:?}, size {}x{} / {size}; {}",
                     results.verdict(),
@@ -457,13 +457,13 @@ fn with_gs() {
         }
         (
             line,
-            (!errors.is_empty()).then(|| format!("{name} {device} {dpi}: {}", errors.join("; "))),
+            (!errors.is_empty()).then(|| format!("{name} {device} {ppi}: {}", errors.join("; "))),
         )
     });
     let errors: Vec<String> = results.iter().filter_map(|r| r.1.clone()).collect();
     if regen {
         let mut text = String::from(
-            "# Синтетика обводки S1-24 (бриф A3): имя\tустройство\tdpi\tsha256 входа\tразмер\t\
+            "# Синтетика обводки S1-24 (бриф A3): имя\tустройство\tppi\tsha256 входа\tразмер\t\
              хеш пластин gs. Пересчёт — только из эталонов gs.\n",
         );
         for line in results.iter().filter_map(|r| r.0.clone()) {
@@ -509,8 +509,8 @@ const PATHS: [&str; 3] = [
 #[test]
 fn fill_stroke_equals_fill_then_stroke() {
     for path in PATHS {
-        for dpi in [72, 150, 300] {
-            let o = common::gs_options(dpi);
+        for ppi in [72, 150, 300] {
+            let o = common::gs_options(ppi);
             for (op, fill, close) in [
                 ("B", "f", false),
                 ("B*", "f*", false),
@@ -521,7 +521,7 @@ fn fill_stroke_equals_fill_then_stroke() {
                 let h = if close { "h " } else { "" };
                 let one = page(&format!("{colors} {path} {op}"));
                 let two = page(&format!("{colors} q {path} {h}{fill} Q {path} {h}S"));
-                assert_eq!(hash_of(&one, &o), hash_of(&two, &o), "{op} {dpi} {path}");
+                assert_eq!(hash_of(&one, &o), hash_of(&two, &o), "{op} {ppi} {path}");
             }
         }
     }
@@ -529,17 +529,17 @@ fn fill_stroke_equals_fill_then_stroke() {
 
 /// Stroke adjust by default is `/SA false` at any resolution (ISO 32000-1, Table 52: 'Initial
 /// value: false', the parameter does not depend on the device; the coordinator's answer of
-/// 2026-11-29). Below 150 dpi gs turns the adjustment on by itself: a stroke where the adjustment
+/// 2026-11-29). Below 150 ppi gs turns the adjustment on by itself: a stroke where the adjustment
 /// applies (an axial transverse vector) is counted in `stroke_gs_differs`; with an explicit `/SA`,
 /// it is not.
 #[test]
 fn default_stroke_adjust_is_false() {
-    for dpi in [72, 100, 149, 150, 151, 300] {
-        let o = common::gs_options(dpi);
+    for ppi in [72, 100, 149, 150, 151, 300] {
+        let o = common::gs_options(ppi);
         // Axial lines with the centre at the pixel centre: with the adjustment, round½↑(W) + 1
         // pixels across (§5.2), without it, as many as the interval crosses: W = 1.2 px gives 2 and
         // 3, W = 2.6 px gives 4 and 3.
-        let s = f64::from(dpi) / 72.0;
+        let s = f64::from(ppi) / 72.0;
         let mut body = String::from("0 G 0 J ");
         for (k, w) in [(10.0, 1.2), (20.0, 2.6)] {
             let x = fmt((k + 0.5) / s);
@@ -549,12 +549,12 @@ fn default_stroke_adjust_is_false() {
         let plain = hash_of(&page(&body), &o);
         let off = hash_of(&page(&format!("/S0 gs {body}")), &o);
         let on = hash_of(&page(&format!("/S1 gs {body}")), &o);
-        assert_eq!(plain, off, "{dpi}");
-        assert_ne!(plain, on, "{dpi}: the page must distinguish the fitting");
-        let expected = if dpi < 150 { 2 } else { 0 };
-        assert_eq!(count(&page(&body)), expected, "{dpi}");
-        assert_eq!(count(&page(&format!("/S0 gs {body}"))), 0, "{dpi}");
-        assert_eq!(count(&page(&format!("/S1 gs {body}"))), 0, "{dpi}");
+        assert_eq!(plain, off, "{ppi}");
+        assert_ne!(plain, on, "{ppi}: the page must distinguish the fitting");
+        let expected = if ppi < 150 { 2 } else { 0 };
+        assert_eq!(count(&page(&body)), expected, "{ppi}");
+        assert_eq!(count(&page(&format!("/S0 gs {body}"))), 0, "{ppi}");
+        assert_eq!(count(&page(&format!("/S1 gs {body}"))), 0, "{ppi}");
     }
 }
 
@@ -577,8 +577,8 @@ fn stroke_clears_smooth_mask() {
     };
     let strokes = "0 0 0 1 K 3 w 1 J 1 j 5 10 m 50 45 l 20 55 l S 0 w 8 50 m 52 6 l S";
     let picture = "q 50 0 0 50 5 5 cm /Im0 Do Q";
-    for dpi in [72, 150] {
-        let mut o = common::gs_options(dpi);
+    for ppi in [72, 150] {
+        let mut o = common::gs_options(ppi);
         o.smooth_mask = true;
         let mask = |pdf: &[u8]| {
             rendered(pdf, &o)
@@ -595,27 +595,27 @@ fn stroke_clears_smooth_mask() {
             gsref::Samples::U8(v) => v.iter().map(|&x| x != 0).collect(),
             gsref::Samples::U16(v) => v.iter().map(|&x| x != 0).collect(),
         };
-        assert_eq!(under.len(), stroked.len(), "{dpi}");
+        assert_eq!(under.len(), stroked.len(), "{ppi}");
         let (mut cleared, mut kept) = (0, 0);
         for (i, &hit) in stroked.iter().enumerate() {
             if hit {
-                assert_eq!(over[i], None, "{dpi}: pixel {i} under the stroke");
+                assert_eq!(over[i], None, "{ppi}: pixel {i} under the stroke");
                 cleared += usize::from(under[i].is_some());
             } else {
-                assert_eq!(over[i], under[i], "{dpi}: pixel {i} outside the stroke");
+                assert_eq!(over[i], under[i], "{ppi}: pixel {i} outside the stroke");
                 kept += usize::from(under[i].is_some());
             }
         }
         assert!(
             cleared > 0 && kept > 0,
-            "{dpi}: removed {cleared}, left {kept}"
+            "{ppi}: removed {cleared}, left {kept}"
         );
     }
 }
 
 /// The stroke's `pdf.by_standard` (the coordinator's answer of 2026-11-29; brief S1-151, D2):
 /// once per page, the number in the text is `Spent::stroke_gs_differs`; without strokes by the
-/// standard, none. Axial strokes at 72 dpi without `/SA`: gs adjusts, the engine does not (ISO
+/// standard, none. Axial strokes at 72 ppi without `/SA`: gs adjusts, the engine does not (ISO
 /// 32000-2 table 51): each is in the count, the note names the adjustment and nothing else; with
 /// an explicit `/SA false`, none. A fine dash and a `0.2 w` stroke with `/SA false`, the dash
 /// first: the thin item, then the dash item, no adjustment item.
@@ -624,7 +624,7 @@ fn by_standard_warning_once_per_page() {
     // The items of the note, word for word by brief S1-151, D2.
     const LEAD: &str = "by the standard (ISO 32000-2: ";
     const ADJUST: &str =
-        "table 51 and 10.7.5, no stroke adjustment unless /SA is set, gs adjusts below 150 dpi";
+        "table 51 and 10.7.5, no stroke adjustment unless /SA is set, gs adjusts below 150 ppi";
     const THIN: &str =
         "10.7.4, a stroke thinner than a pixel marks every pixel it touches, gs one pixel per row";
     const DASH: &str = "8.4.3.6, dashes at any length and the array in order, gs solid under half \
@@ -682,25 +682,25 @@ fn by_standard_warning_once_per_page() {
 #[test]
 fn empty_dash_equals_solid_small_dash_counted() {
     let body = "0 G 1 w 2 J 1 j 5 5 m 40 12 l 30 50 l S";
-    for dpi in [72, 300] {
-        let o = common::gs_options(dpi);
+    for ppi in [72, 300] {
+        let o = common::gs_options(ppi);
         let solid = hash_of(&page(body), &o);
         assert_eq!(hash_of(&page(&format!("[] 0 d {body}")), &o), solid);
-        let small = if dpi == 72 { "0.2" } else { "0.05" };
+        let small = if ppi == 72 { "0.2" } else { "0.05" };
         let counted = |dash: &str| {
             rendered(&page(&format!("[{dash}] 0 d {body}")), &o)
                 .unwrap()
                 .spent
                 .stroke_gs_differs
         };
-        assert_eq!(counted(small), 1, "{dpi}");
-        assert_eq!(counted("3"), 0, "{dpi}");
+        assert_eq!(counted(small), 1, "{ppi}");
+        assert_eq!(counted("3"), 0, "{ppi}");
         assert_ne!(hash_of(&page(&format!("[3] 0 d {body}")), &o), solid);
     }
 }
 
 /// The examples of Table 56 of ISO 32000-1:2008 (§8.4.3.6): the array and the phase give the same
-/// 'on' spans as the table. A line along x from 2 to 26 pt at 72 dpi, `1 w 0 J`, without
+/// 'on' spans as the table. A line along x from 2 to 26 pt at 72 ppi, `1 w 0 J`, without
 /// adjustment: a span [a, b) paints the columns 2 + a … 2 + b − 1.
 #[test]
 fn dash_examples_of_table_56() {
@@ -838,15 +838,15 @@ fn opaque_stroke_under_compositor_equals_plain() {
     for path in PATHS {
         for op in ["S", "B", "b*"] {
             let content = format!("0 1 0 0 k 0 0 0 1 K 4 w 0 j 3 M 1 J [5 2] 1 d {path} {op}");
-            for dpi in [72, 150] {
-                let o = common::gs_options(dpi);
+            for ppi in [72, 150] {
+                let o = common::gs_options(ppi);
                 let plain = rendered(&with(&content, false), &o).unwrap();
                 let composed = rendered(&with(&content, true), &o).unwrap();
                 assert!(composed.skipped.is_empty(), "{:?}", composed.skipped);
                 assert_eq!(
                     plates_hash(&to_gsref(&plain.plates)),
                     plates_hash(&to_gsref(&composed.plates)),
-                    "{path} {op} {dpi} dpi"
+                    "{path} {op} {ppi} ppi"
                 );
             }
         }
@@ -854,7 +854,7 @@ fn opaque_stroke_under_compositor_equals_plain() {
 }
 
 /// The count of gs adjustment for a thin line (S1-20, diff review of step 5v, item 1; `research/27`
-/// §17.4 item 2, §17.6): at 72 dpi without `/SA` gs adjusts by itself, but a thin line without the
+/// §17.4 item 2, §17.6): at 72 ppi without `/SA` gs adjusts by itself, but a thin line without the
 /// 'transparent painting' feature never, and with the feature it moves only the axial polygon.
 /// Without the compositor, and with the feature for a slanted one: neither a count nor
 /// `pdf.by_standard`; for an axial with the feature: a count.
@@ -903,26 +903,26 @@ fn masked_thin_frame_keeps_thick_pieces() {
         ));
         pdf.bytes()
     };
-    let inked = |pdf: &[u8], dpi: u32| -> Vec<bool> {
-        let r = ours(pdf, &common::gs_options(dpi)).unwrap();
+    let inked = |pdf: &[u8], ppi: u32| -> Vec<bool> {
+        let r = ours(pdf, &common::gs_options(ppi)).unwrap();
         let black = r.plates.iter().find(|p| p.name == b"Black").unwrap();
         match &black.ink {
             gsref::Samples::U8(v) => v.iter().map(|&x| x != 0).collect(),
             gsref::Samples::U16(v) => v.iter().map(|&x| x != 0).collect(),
         }
     };
-    for dpi in [72, 150] {
-        let mixed = inked(&page("30.3 500 m 30.3 2500 l 50.4 2500 l"), dpi);
-        let piece = inked(&page("30.3 500 m 30.3 2500 l"), dpi);
+    for ppi in [72, 150] {
+        let mixed = inked(&page("30.3 500 m 30.3 2500 l 50.4 2500 l"), ppi);
+        let piece = inked(&page("30.3 500 m 30.3 2500 l"), ppi);
         let lost = piece
             .iter()
             .zip(&mixed)
             .filter(|(p, m)| **p && !**m)
             .count();
-        assert!(piece.iter().any(|&p| p), "{dpi}");
+        assert!(piece.iter().any(|&p| p), "{ppi}");
         assert_eq!(
             lost, 0,
-            "{dpi} dpi: the frame clipped {lost} pixels of the piece"
+            "{ppi} ppi: the frame clipped {lost} pixels of the piece"
         );
     }
 }
@@ -1017,7 +1017,7 @@ fn shaded_fill_stroke_under_compositor() {
 #[test]
 fn far_line_equals_cut_line() {
     let o = common::gs_options(72);
-    // 72 dpi: 1 pt = 1 px. The end at 10⁹ along x; the cut box is the page guard box (margin 2¹⁶
+    // 72 ppi: 1 pt = 1 px. The end at 10⁹ along x; the cut box is the page guard box (margin 2¹⁶
     // px) plus 2R, R = hw·√2 = 2√2 (R13 items 1–2).
     let far = page("0 G 4 w 0 J 10 20 m 1000000000 30 l S");
     let edge = 60.0 + 65_536.0 + 2.0 * (2.0 * std::f64::consts::SQRT_2);
@@ -1127,10 +1127,10 @@ fn stroke_spent_and_limits() {
 fn draft_marks_match_readiness() {
     let mut errors = Vec::new();
     for case in cases::all() {
-        let Some(&dpi) = case.dpis.first() else {
+        let Some(&ppi) = case.ppis.first() else {
             continue;
         };
-        let result = ours(&case.pdf, &common::gs_options(dpi));
+        let result = ours(&case.pdf, &common::gs_options(ppi));
         match (case.draft, &result) {
             (true, Err(Error::NotReady(_))) | (false, Ok(_)) => {}
             (_, other) => errors.push(format!(

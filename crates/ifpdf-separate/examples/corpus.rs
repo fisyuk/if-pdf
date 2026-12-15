@@ -8,7 +8,7 @@
 //!   (step 4);
 //! - the spot ink equivalents (step 4): `Plane::equivalent` of the render in 'draft' (spot inks and
 //!   equivalents do not depend on what is not ready: they are from the census) = the numbers of
-//!   `%%SeparationColor` of the `tiffsep` reference at 72 dpi (the recipe with `--profiles` — the
+//!   `%%SeparationColor` of the `tiffsep` reference at 72 ppi (the recipe with `--profiles` — the
 //!   set `gsref.txt`, the `gsref` cache; on a cache miss gs builds the reference itself, one
 //!   process) — the set line `equiv`; unequal with `pdf.by_standard` of the function rules S1–S5 in
 //!   the page render — the result `by_standard` ('the standard is stronger than gs', S1-15), not an
@@ -110,7 +110,7 @@ fn compare(
     run: &Outcome,
     doc: &Document,
     page: u32,
-    dpi: u32,
+    ppi: u32,
     bits: Bits,
     ext: &str,
 ) -> Option<String> {
@@ -123,7 +123,7 @@ fn compare(
         Some(Err(error)) => return Some(format!("page: {}", error.kind.code())),
         None => return Some("нет страницы".into()),
     };
-    let mut options = Options::new(dpi);
+    let mut options = Options::new(ppi);
     options.bits = bits;
     let plates = match render(doc, &page_ref, &options) {
         Ok(rendered) => rendered.plates,
@@ -178,7 +178,7 @@ fn compare(
             plates.width,
             plates.height,
             &inks,
-            dpi,
+            ppi,
             TiffCompression::Lzw,
             u64::MAX,
         ) {
@@ -302,7 +302,7 @@ fn equivalents(
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let mut dpis = vec![72u32, 300];
+    let mut ppis = vec![72u32, 300];
     let mut list = None;
     let mut only_equivalents = false;
     let mut it = args.iter();
@@ -311,7 +311,7 @@ fn main() {
             "--equivalents-only" => only_equivalents = true,
             "--dpi" => {
                 let value = it.next().expect("--dpi N,N");
-                dpis = value.split(',').map(|v| v.parse().expect("dpi")).collect();
+                ppis = value.split(',').map(|v| v.parse().expect("ppi")).collect();
             }
             other => list = Some(other.to_string()),
         }
@@ -334,9 +334,9 @@ fn main() {
         ("png", 16, Bits::Sixteen, "png"),
     ];
     println!(
-        "# A5 S1-16: separate over ready pages — set, dpi, result, operation ms; the set equiv — spot ink equivalents against %%SeparationColor (72 dpi)"
+        "# A5 S1-16: separate over ready pages — set, ppi, result, operation ms; the set equiv — spot ink equivalents against %%SeparationColor (72 ppi)"
     );
-    println!("label or path\tpage\tset\tdpi\tresult\tms");
+    println!("label or path\tpage\tset\tppi\tresult\tms");
     let mut failed = 0;
     let mut total = 0;
     let (mut spot_pages, mut equiv_equal, mut equiv_differ, mut equiv_missing) = (0, 0, 0, 0);
@@ -352,10 +352,10 @@ fn main() {
         for &page in &row.pages {
             let sets = if only_equivalents { &[][..] } else { &sets[..] };
             for &(format, bits_number, bits, ext) in sets {
-                for &dpi in &dpis {
+                for &ppi in &ppis {
                     let options = ifpdf_separate::Options {
                         pages: Some(vec![page]),
-                        dpi,
+                        ppi,
                         format: match format {
                             "png" => ifpdf_separate::Format::Png,
                             _ => ifpdf_separate::Format::Tiff,
@@ -373,7 +373,7 @@ fn main() {
                         .run(&doc, &options, &files, Resources::default())
                         .map(|_| files.take());
                     let ms = started.elapsed().as_secs_f64() * 1000.0;
-                    let verdict = compare(&run, &doc, page, dpi, bits, ext);
+                    let verdict = compare(&run, &doc, page, ppi, bits, ext);
                     total += 1;
                     millis.push(ms);
                     let result = match &verdict {
@@ -383,7 +383,7 @@ fn main() {
                             format!("error: {why}")
                         }
                     };
-                    println!("{name}\t{page}\t{format}{bits_number}\t{dpi}\t{result}\t{ms:.1}");
+                    println!("{name}\t{page}\t{format}{bits_number}\t{ppi}\t{result}\t{ms:.1}");
                 }
             }
             let result = match equivalents(&cache, row, &bytes, &doc, page) {

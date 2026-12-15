@@ -2182,7 +2182,7 @@ impl TextLevel {
 /// `T-maska-v-glife-d1*`: own ≠ gs; a form with `/Group` is not drawn by gs), no model.
 /// A text stroke without a fill (`Tr` 1, 5) inside a Type 3 glyph with a cache (`d1`): gs draws
 /// differently from the union of the glyph stroke (measurement A3 `O-glif-tekst-d1-1-*`: own ≠ gs
-/// at all dpi; at 72 dpi gs `1 Tr` = `2 Tr`), no model. A fill with a stroke (`Tr` 2, 6) — the
+/// at all ppi; at 72 ppi gs `1 Tr` = `2 Tr`), no model. A fill with a stroke (`Tr` 2, 6) — the
 /// glyph union, as gs (`O-glif-tekst-d1-2-*`).
 pub(crate) const GLYPH_TEXT_STROKE: &str = "text stroke in a Type 3 glyph with a cache (d1): gs draws it differently, the model is not measured";
 
@@ -3697,6 +3697,45 @@ impl Device<'_> {
             Some(compose) if compose.device.is_some() => variant_of(state, op, false, false),
             _ => variant(state, op),
         }
+    }
+
+    /// A consumer of the compositor reads more of the runs of a path (`stroke`: its stroke) in
+    /// `state` than the painting inside them (brief S1-215 P2, `design.md`, the consumer table):
+    /// the repeat of a double pixel ([`repeat_changes`] over the alphas and modes the path's
+    /// looks can take; the [`DOUBLE_PAINT`] note, the gs mode's list), a soft mask or an open
+    /// text object (the temporary group's drawn frame, `text_overlap`, the `TK` group's last
+    /// drawn set and gs counts O10, O11), overprint (`op_seen`, the plain-spots note, the last
+    /// drawn set), all read on runs of every row or on their emptiness. Such a path is not cut.
+    pub(crate) fn reads_whole_path(&self, state: &GState<'_>, stroke: bool) -> bool {
+        let Some(compose) = self.compose.as_ref() else {
+            return false;
+        };
+        if state.soft_mask.is_some()
+            || !compose.texts.is_empty()
+            || state.overprint.fill
+            || (stroke && state.overprint.stroke)
+        {
+            return true;
+        }
+        let mode = mode_of(&state.blend);
+        [state.alpha.fill, state.alpha.stroke, 1.0]
+            .into_iter()
+            .any(|alpha| {
+                let ca = unit(alpha);
+                let (opacity, shape) = if state.alpha.is_shape {
+                    (1.0, ca)
+                } else {
+                    (ca, 1.0)
+                };
+                [mode, Mode::Normal].into_iter().any(|mode| {
+                    repeat_changes(
+                        object_alpha(opacity, shape),
+                        object_alpha(1.0, shape),
+                        mode,
+                        compose.sixteen,
+                    )
+                })
+            })
     }
 
     /// The fill variant of a glyph path in the compositor ([`text_variant`]); on an RGB or gray

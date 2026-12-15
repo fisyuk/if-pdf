@@ -132,7 +132,7 @@ fn random_dictionaries_100k() {
     random_dictionaries_n(100_000);
 }
 
-/// A page of 20 × 20 pt at 72 dpi, CTM and clip are random; a pattern on every fifth; the 'draft'
+/// A page of 20 × 20 pt at 72 ppi, CTM and clip are random; a pattern on every fifth; the 'draft'
 /// on every fourth.
 fn random_dictionaries_n(count: u32) {
     let mut rng = Lcg(0x5119_a6a6);
@@ -320,7 +320,7 @@ fn random_meshes_100k() {
     random_meshes_n(100_000);
 }
 
-/// A page of 20 × 20 pt at 72 dpi, the CTM is random on a third; a pattern on every fifth; the
+/// A page of 20 × 20 pt at 72 ppi, the CTM is random on a third; a pattern on every fifth; the
 /// 'draft' on every fourth.
 fn random_meshes_n(count: u32) {
     let mut rng = Lcg(0x5119_a6a7);

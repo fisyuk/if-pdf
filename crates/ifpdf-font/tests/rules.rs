@@ -662,7 +662,7 @@ fn threshold_on_real_glyphs() {
     let font: Arc<_> = first_font(&doc);
     let lib = Library::new(&Limits::default().freetype).unwrap();
     let mut fonts = Fonts::new(&doc, &lib, &Limits::default()).unwrap();
-    for (ch, dpi, bitmap, outline) in [
+    for (ch, ppi, bitmap, outline) in [
         (b'o', 300, 162.25, 162.5),
         (b'O', 300, 112.25, 112.5),
         (b'g', 600, 68.0, 68.25),
@@ -671,12 +671,12 @@ fn threshold_on_real_glyphs() {
         let at = |pt: f64| (pt * 65536.0) as i32;
         let glyph = |fonts: &mut Fonts<'_, '_>, pt| {
             fonts
-                .glyph_at(&font, u32::from(ch), [at(pt), 0, 0, at(pt)], dpi)
+                .glyph_at(&font, u32::from(ch), [at(pt), 0, 0, at(pt)], ppi)
                 .unwrap()
         };
         match glyph(&mut fonts, bitmap) {
             GlyphImage::Bitmap(b) => {
-                if ch == b'o' && dpi == 300 {
+                if ch == b'o' && ppi == 300 {
                     // The §6.2 box is 319×371 (e3); the FreeType raster is inside it.
                     assert_eq!(b.width, 319, "e3");
                     assert!((370..=371).contains(&b.rows), "{}", b.rows);
@@ -758,8 +758,8 @@ fn limits_and_cache_capacity() {
 /// one answer); for a 90° rotation — a permutation.
 #[test]
 fn char_tm_assembly() {
-    for dpi in [72u32, 300, 600] {
-        let r = dpi as f32 / 72.0;
+    for ppi in [72u32, 300, 600] {
+        let r = ppi as f32 / 72.0;
         let device = [r, 0.0, 0.0, -r, 0.0, 792.0 * r];
         for fs in [6.0f32, 9.0, 12.0, 24.0, 72.0, 162.25] {
             for fm in [
@@ -778,17 +778,17 @@ fn char_tm_assembly() {
                 let show = trm
                     .then(&ifpdf_content::Matrix::start(device.map(f64::from)))
                     .gs;
-                let got = ifpdf_font::char_tm(fm, show, dpi).unwrap();
+                let got = ifpdf_font::char_tm(fm, show, ppi).unwrap();
                 let v = (fm[0] * f64::from(fs) * 65536.0 + 0.5).trunc() as i32;
                 if fs == 162.25 {
-                    // The f32 chain (×dpi/72, ×72/dpi) loses the low digit: 10 633 215 at 300 dpi
+                    // The f32 chain (×ppi/72, ×72/ppi) loses the low digit: 10 633 215 at 300 ppi
                     // against 10 633 216 from the direct formula — the §4.1 rule.
                     assert!(
                         (got[0] - v).abs() <= 1 && got[0] == got[3],
-                        "{fs} pt {dpi} dpi"
+                        "{fs} pt {ppi} ppi"
                     );
                 } else {
-                    assert_eq!(got, [v, 0, 0, v], "{fs} pt {dpi} dpi {fm:?}");
+                    assert_eq!(got, [v, 0, 0, v], "{fs} pt {ppi} ppi {fm:?}");
                 }
             }
         }
@@ -796,10 +796,10 @@ fn char_tm_assembly() {
         let show = rot
             .then(&ifpdf_content::Matrix::start(device.map(f64::from)))
             .gs;
-        let got = ifpdf_font::char_tm([1.0, 0.0, 0.0, 1.0, 0.0, 0.0], show, dpi).unwrap();
+        let got = ifpdf_font::char_tm([1.0, 0.0, 0.0, 1.0, 0.0, 0.0], show, ppi).unwrap();
         // Rotation by 90° counter-clockwise: in FreeType (y axis up) xx = cos = 0, xy = −sin, yx =
         // sin, yy = 0.
-        assert_eq!(got, [0, -(12 << 16), 12 << 16, 0], "{dpi}: a 90° rotation");
+        assert_eq!(got, [0, -(12 << 16), 12 << 16, 0], "{ppi}: a 90° rotation");
     }
     let huge = [1e6f32, 0.0, 0.0, -1e6, 0.0, 0.0];
     assert_eq!(

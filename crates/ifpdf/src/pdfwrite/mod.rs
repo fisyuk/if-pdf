@@ -458,12 +458,12 @@ fn change_version(
         Change::Keep | Change::Require(_) => return Ok(()),
     };
     let flatten = plan::version_flatten(doc, plan, label, false, strategy)?;
-    let dpi = flatten.as_ref().map_or(720, |f| f.dpi);
+    let ppi = flatten.as_ref().map_or(720, |f| f.ppi);
     let order = ifpdf_version::Lower {
         version: wanted,
         flatten,
     };
-    let lowered = ifpdf_version::lower(doc, &order, &ifpdf_version::Limits::for_dpi(dpi))
+    let lowered = ifpdf_version::lower(doc, &order, &ifpdf_version::Limits::for_ppi(ppi))
         .map_err(|e| version_error(label, e))?;
     for warning in &lowered.warnings {
         lines.push(format!(

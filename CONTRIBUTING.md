@@ -58,7 +58,6 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace --no-fail-fast
 cargo test -p ifpdf-cos --test golden
-cargo test -p ifpdf-draw --test golden
 cargo test --release -p ifpdf-separate --test files -- --include-ignored
 ```
 

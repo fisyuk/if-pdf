@@ -1,14 +1,14 @@
-//! A5 of brief S1-21: simple antialiasing (R6) — the k × dpi raster and averaging of k × k blocks.
+//! A5 of brief S1-21: simple antialiasing (R6) — the k × ppi raster and averaging of k × k blocks.
 //!
 //! - `block_average`: known values, raster edges, the grid shift d, k = 1, 2, 4.
 //! - The choice of k under limits: the estimate before allocation, the census of spot inks,
 //!   `Error::Limit` in the middle of a run, k = 1 with `render.aa`.
 //! - A transparent background at k > 1: the colour is the composite over the painted subpixels
 //!   (S2).
-//! - The family **SG** (`sg_cases`) at 72 and 150 dpi: `sg_hashes` — everywhere, without gs: our
+//! - The family **SG** (`sg_cases`) at 72 and 150 ppi: `sg_hashes` — everywhere, without gs: our
 //!   own antialiased composite against `tests/aa.tsv`, the colour of the transparent background at
 //!   α = 255 is the colour on paper; `sg_with_gs` — on macOS: the exact check (our composite and
-//!   alpha = the same path from the `tiffsep` plates at k × dpi, 'matched') and the class
+//!   alpha = the same path from the `tiffsep` plates at k × ppi, 'matched') and the class
 //!   'antialiasing edge' against `tiffsep` and `png16m -dOverprint=/simulate` with
 //!   `-dGraphicsAlphaBits=4 -dTextAlphaBits=4`: for vector cases — no 'real' ones, for the rest — a
 //!   count with a reason (R6). In `png16m` our real pixel is accepted if in the same place a real
@@ -16,8 +16,8 @@
 //!   of non-embedded fonts of the engine. Regenerating the file — only from the gs references:
 //!   `PDFE_RENDER_REGEN=1`.
 //!
-//! Catches: an anti-aliased composite ≠ the block average of the own `tiffsep` plates at k × dpi,
-//! or edge pixels gs does not have (SG); axes: 72 and 150 dpi — the block grid at k × dpi
+//! Catches: an anti-aliased composite ≠ the block average of the own `tiffsep` plates at k × ppi,
+//! or edge pixels gs does not have (SG); axes: 72 and 150 ppi — the block grid at k × ppi
 //! (S1-81-P6).
 
 #[path = "../../ifpdf-render/tests/common/mod.rs"]
@@ -40,7 +40,7 @@ const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/aa.tsv");
 const HINT: &str =
     "regenerate — PDFE_RENDER_REGEN=1 cargo test --release -p ifpdf-preview --test aa sg_with_gs";
 const FULL: u16 = 32760;
-const DPIS: [u32; 2] = [72, 150];
+const PPIS: [u32; 2] = [72, 150];
 
 // ---------- block_average ----------
 
@@ -201,8 +201,8 @@ fn run(pdf: &[u8], o: &PreviewOptions) -> Result<Preview, Error> {
     preview(&doc, &page, o)
 }
 
-fn aa_options(dpi: u32) -> PreviewOptions {
-    let mut render = common::gs_options(dpi);
+fn aa_options(ppi: u32) -> PreviewOptions {
+    let mut render = common::gs_options(ppi);
     render.profiles = Set::Gsref.render();
     PreviewOptions {
         render,
@@ -222,13 +222,13 @@ fn no_aa_text(p: &Preview) -> &str {
 }
 
 /// R6, R11; brief S1-36, R3: k comes from the parameters (4 with antialiasing), not by memory: the
-/// least render memory at k × dpi (two rows of the pass plan, brief S1-94, decision 1) and the
+/// least render memory at k × ppi (two rows of the pass plan, brief S1-94, decision 1) and the
 /// preview memory are larger than the limit — the refusal `memory` before the render at the same
 /// k, without a repeat with a smaller one (otherwise the output would depend on the machine).
 #[test]
 fn k_is_not_chosen_by_memory() {
     let pdf = page("0 0 100 100", "0 0 0 1 k 10.3 10.3 50 50 re f\n", "");
-    // 100 × 100 at 72 dpi: preview memory 7·10⁴; a row of the plan — the four plates twice:
+    // 100 × 100 at 72 ppi: preview memory 7·10⁴; a row of the plan — the four plates twice:
     // k = 4 — 2·(2·4·400) + 7·10⁴ = 76,400; k = 2 — 73,200; k = 1 — 71,600.
     let with = |memory: u64| {
         let mut o = aa_options(72);
@@ -387,11 +387,11 @@ fn max_k_bounds_k() {
 }
 
 /// Brief S1-188, T1: with `render.resolution` the k-raster is drawn at k × that resolution and its
-/// limits scale from ⌈max(rx, ry)⌉, not from `dpi` (which the render ignores): `resolution` 300 at
-/// `dpi` 72 gives the same preview as `dpi` 300. The `pixels` limit admits the 1200 ppi raster of a
+/// limits scale from ⌈max(rx, ry)⌉, not from `ppi` (which the render ignores): `resolution` 300 at
+/// `ppi` 72 gives the same preview as `ppi` 300. The `pixels` limit admits the 1200 ppi raster of a
 /// full-page fill only once scaled from 300 to 1200 ppi.
 ///
-/// Catches: the k-attempt keeping the base resolution (R1); the limits scaled from `dpi` 72 to 288,
+/// Catches: the k-attempt keeping the base resolution (R1); the limits scaled from `ppi` 72 to 288,
 /// which leaves them as they are and stops k = 4 (R2).
 #[test]
 fn resolution_scales_with_k() {
@@ -399,30 +399,30 @@ fn resolution_scales_with_k() {
     // A fill of the whole page writes W_k·H_k samples; W_k = H_k = trunc(100 · 1200 / 72 + ½).
     let side = (100.0 * 1200.0 / 72.0 + 0.5_f64).trunc() as u64;
     let need = side * side;
-    let ratio = Limits::for_dpi(1200).pixels / Limits::for_dpi(300).pixels;
+    let ratio = Limits::for_ppi(1200).pixels / Limits::for_ppi(300).pixels;
     let pixels = need.div_ceil(ratio);
     assert!(pixels < need, "the limit must bind before scaling");
-    let with = |dpi: u32, resolution: Option<[f64; 2]>| {
-        let mut o = aa_options(dpi);
+    let with = |ppi: u32, resolution: Option<[f64; 2]>| {
+        let mut o = aa_options(ppi);
         o.render.resolution = resolution;
         o.render.limits = Limits {
             pixels,
-            ..Limits::for_dpi(300)
+            ..Limits::for_ppi(300)
         };
         run(&pdf, &o).unwrap()
     };
     let by_axes = with(72, Some([300.0, 300.0]));
-    let by_dpi = with(300, None);
-    assert_eq!((by_axes.k, by_dpi.k), (4, 4));
-    assert!(by_axes.cmyk == by_dpi.cmyk, "cmyk");
-    assert!(by_axes.rgb == by_dpi.rgb, "rgb");
-    assert_eq!(codes(&by_axes), codes(&by_dpi));
+    let by_ppi = with(300, None);
+    assert_eq!((by_axes.k, by_ppi.k), (4, 4));
+    assert!(by_axes.cmyk == by_ppi.cmyk, "cmyk");
+    assert!(by_axes.rgb == by_ppi.rgb, "rgb");
+    assert_eq!(codes(&by_axes), codes(&by_ppi));
 }
 
 /// Brief S1-188, T2: a fractional resolution per axis (100.5, 75.25) at `max_k` 2 gives the k-raster
 /// at (201, 150.5): the preview's composite equals [`compose`] of a direct render at those axes,
 /// with the render options the preview's k-attempt derives (8 bits, no smooth mask; the limits
-/// stay as given, since [`Limits::for_dpi`] of 101 and 201 are both the default ones).
+/// stay as given, since [`Limits::for_ppi`] of 101 and 201 are both the default ones).
 ///
 /// Catches: a k-raster scaled on one axis only, or by one factor on both, or not at all (R1).
 #[test]
@@ -493,7 +493,7 @@ fn other(name: &'static str, pdf: Vec<u8>, reason: &'static str) -> Sg {
     }
 }
 
-/// A stroke of width `width` pt: vector, except at resolutions where at k × dpi it goes by the thin
+/// A stroke of width `width` pt: vector, except at resolutions where at k × ppi it goes by the thin
 /// path ([`thin_path`]).
 fn stroke(name: &'static str, pdf: Vec<u8>, width: f64) -> Sg {
     Sg {
@@ -503,18 +503,18 @@ fn stroke(name: &'static str, pdf: Vec<u8>, width: f64) -> Sg {
 }
 
 /// The path mark (coordinator's decision 1 by `stop.md` 13fd6a30): a stroke without `/SA` at k ×
-/// dpi goes by the thin path — a pixel per step — if its width is zero (`0 w`, ISO 32000-1 §10.6.4
+/// ppi goes by the thin path — a pixel per step — if its width is zero (`0 w`, ISO 32000-1 §10.6.4
 /// by the coordinator's decision: '1 device pixel wide'; the engine — as gs, FACTS 'Thin lines'). A
 /// non-zero width smaller than a pixel without `/SA` is drawn by the engine by the standard — every
 /// touched pixel (FACTS, same place), this is not the thin path. gs AA4 builds the same line as an
 /// outline on the subpixel grid (`research/29` §3.4, items 2, 4): for a slanted line it touches
-/// more subpixels than a pixel per step at 4 × dpi.
+/// more subpixels than a pixel per step at 4 × ppi.
 fn thin_path(width: f64) -> bool {
     width == 0.0
 }
 
 /// The R6 reason 'thin line' — only by the path mark, not by the numbers of the difference.
-const THIN: &str = "thin line: at k × dpi — the thin path, a pixel per step (research/22 §4.1), in gs AA4 — an outline on the subpixel grid (research/29 §3.4)";
+const THIN: &str = "thin line: at k × ppi — the thin path, a pixel per step (research/22 §4.1), in gs AA4 — an outline on the subpixel grid (research/29 §3.4)";
 
 /// The reason of a case: its own or, for a stroke by the thin path, 'thin line'.
 fn reason_of(case: &Sg) -> Option<&'static str> {
@@ -544,7 +544,7 @@ fn circle(cx: f64, cy: f64, r: f64) -> String {
     )
 }
 
-/// A page of height `h` pt (d ≠ 0 at 72 dpi: 80.45 — +2, 80.55 — −2, 80.3 — +1, 80.7 — −1) with a
+/// A page of height `h` pt (d ≠ 0 at 72 ppi: 80.45 — +2, 80.55 — −2, 80.3 — +1, 80.7 — −1) with a
 /// rectangle and a circle inside the page: the page edge is not touched.
 fn tall(h: &str) -> Vec<u8> {
     sg(
@@ -559,28 +559,28 @@ fn tall(h: &str) -> Vec<u8> {
 }
 
 /// Text is an R6 reason (coordinator's decision M3 by the diff review of part 3). gs AA4 fills the
-/// glyph outline built at dpi, simple antialiasing averages glyphs built at k × dpi; our composite
+/// glyph outline built at ppi, simple antialiasing averages glyphs built at k × ppi; our composite
 /// is byte for byte equal to the path from the gs plates (the exact check), so the difference is a
-/// property of the method. Three mechanisms: the glyph origin — a whole pixel at dpi against a
-/// whole pixel at k × dpi (`research/25` §3, `research/29` §3.5; |Δ| up to 255 — a row shift);
-/// TrueType hinting at dpi against k × dpi (`research/25` §8 item 1, §5.1); the rounding of P0 of
+/// property of the method. Three mechanisms: the glyph origin — a whole pixel at ppi against a
+/// whole pixel at k × ppi (`research/25` §3, `research/29` §3.5; |Δ| up to 255 — a row shift);
+/// TrueType hinting at ppi against k × ppi (`research/25` §8 item 1, §5.1); the rounding of P0 of
 /// quadratic curves to a whole pixel at their own resolution (`research/25` §8 item 4). The
 /// non-embedded `Helvetica` of the engine and of the reference is TrueType Liberation Sans
 /// (`crates/ifpdf-content/data/fontmap.txt`). Measurement `SG-text_px` (embedded Type 1, origins on
-/// whole pixels, d = 0): at 72 dpi — 'matched within tolerance', at 150 — 25 real ones up to 72;
-/// the remainder is the outline at dpi at the subpixel centre (`research/29` §3.5) against the
-/// FreeType bitmap at k × dpi (`research/25` §6.2).
-const TEXT: &str = "text: the glyph origin is a whole pixel at dpi and at k × dpi (research/25 §3), TrueType hinting and P0 of quadratics (research/25 §8 items 1, 4), the outline at dpi against the bitmap at k × dpi (research/25 §6)";
+/// whole pixels, d = 0): at 72 ppi — 'matched within tolerance', at 150 — 25 real ones up to 72;
+/// the remainder is the outline at ppi at the subpixel centre (`research/29` §3.5) against the
+/// FreeType bitmap at k × ppi (`research/25` §6.2).
+const TEXT: &str = "text: the glyph origin is a whole pixel at ppi and at k × ppi (research/25 §3), TrueType hinting and P0 of quadratics (research/25 §8 items 1, 4), the outline at ppi against the bitmap at k × ppi (research/25 §6)";
 
-/// An edge 1/1024 of a pixel short of a whole one at 72 dpi (coordinator's decision M4): in gs AA4
-/// the path at dpi is in fixed point 1/256 of a pixel, ⌊256·X + ½⌋ (`research/21` §1.5 item 2), and
+/// An edge 1/1024 of a pixel short of a whole one at 72 ppi (coordinator's decision M4): in gs AA4
+/// the path at ppi is in fixed point 1/256 of a pixel, ⌊256·X + ½⌋ (`research/21` §1.5 item 2), and
 /// the edge lies on a whole subpixel boundary, which does not touch the neighbouring subpixel on
-/// the left and above (`research/29` §3.3 item 2); with the 4 × dpi raster the quantum is 1/256 of
+/// the left and above (`research/29` §3.3 item 2); with the 4 × ppi raster the quantum is 1/256 of
 /// a subpixel, and the edge touches subpixel 4n − 1. Measurement `SG-subpixel_edge`: the left and
 /// top edges — ours has one more row of subpixels (|Δ| 64 per edge pixel, sign +59/−0), the right
 /// and bottom are equal; against `tiffsep` AA4 — 2 real ones of 64 in the corners, as in
 /// `GenericBusinessIcon.pdf` of the corpus.
-const SUBPIXEL: &str = "subpixel boundary: the path quantum of gs AA4 is 1/256 of a pixel at dpi, for the k × dpi raster — 1/256 of a subpixel (research/21 §1.5, research/29 §3.3)";
+const SUBPIXEL: &str = "subpixel boundary: the path quantum of gs AA4 is 1/256 of a pixel at ppi, for the k × ppi raster — 1/256 of a subpixel (research/21 §1.5, research/29 §3.3)";
 
 /// A simple Type 1 with the embedded program `crates/ifpdf-font/tests/fixtures/t1.pfb` (SIL OFL
 /// 1.1, `README.md` there): objects 5 (font), 6 (descriptor), 7 (program).
@@ -767,7 +767,7 @@ fn sg_cases() -> Vec<Sg> {
         ),
         // Axial shading (type 2, ready since part 2 of S1-19) in a clip with fractional edges. gs
         // AA4 antialiases neither `sh` nor the clip edge (`research/29` §3.2, G7, G8b): the real
-        // ones are on the extreme columns and rows of the clip and, with `png16m` at 150 dpi, one
+        // ones are on the extreme columns and rows of the clip and, with `png16m` at 150 ppi, one
         // column inside with |Δ| 3.
         other(
             "СГ-sh",
@@ -780,7 +780,7 @@ fn sg_cases() -> Vec<Sg> {
             "sh and the clip edge: gs does not antialias (research/29 §3.2)",
         ),
         // Content beyond the top of the page at d = −2: gs cuts it by the page clip in whole pixels
-        // and paints the top row whole, while in the k × dpi raster above row 0 there is paper.
+        // and paints the top row whole, while in the k × ppi raster above row 0 there is paper.
         other(
             "СГ-page_edge",
             sg(
@@ -835,9 +835,9 @@ fn sg_cases() -> Vec<Sg> {
             TEXT,
         ),
         // An embedded Type 1 (`t1.pfb` — Liberation Sans outlines, cubic, without bytecode): a
-        // height of 84 pt gives d = 0 at 72 and 150 dpi (84 and 175 rows, at 4 × dpi — 336 and
-        // 700); the origin of every glyph and the baseline are on a whole pixel at dpi and at 4 ×
-        // dpi (x a multiple of 24 pt, y 60 pt: 24 and 50 pixels from the top). Neither glyph
+        // height of 84 pt gives d = 0 at 72 and 150 ppi (84 and 175 rows, at 4 × ppi — 336 and
+        // 700); the origin of every glyph and the baseline are on a whole pixel at ppi and at 4 ×
+        // ppi (x a multiple of 24 pt, y 60 pt: 24 and 50 pixels from the top). Neither glyph
         // origins nor TrueType.
         other(
             "СГ-text_px",
@@ -850,7 +850,7 @@ fn sg_cases() -> Vec<Sg> {
             ),
             TEXT,
         ),
-        // All four edges are 1/1024 of a pixel short of a whole one at 72 dpi: x 19.999… and
+        // All four edges are 1/1024 of a pixel short of a whole one at 72 ppi: x 19.999… and
         // 49.999…, device y 60 − 50.000… = 39.999… and 60 − 20.000… = 69.999….
         other(
             "СГ-subpixel_edge",
@@ -880,8 +880,8 @@ fn sg_cases() -> Vec<Sg> {
     ]
 }
 
-fn sg_options(dpi: u32) -> PreviewOptions {
-    let mut o = aa_options(dpi);
+fn sg_options(ppi: u32) -> PreviewOptions {
+    let mut o = aa_options(ppi);
     o.transparent = true;
     o
 }
@@ -892,22 +892,22 @@ type Own = Result<Option<Preview>, String>;
 /// The preview of a case: for a waiting one — `NotReady` with its label (`None`); for a ready one —
 /// k = 4. One preview per input and resolution for `sg_hashes` and `sg_with_gs` (S1-81-P6, pattern
 /// 1).
-fn own(case: &Sg, dpi: u32) -> Own {
+fn own(case: &Sg, ppi: u32) -> Own {
     type Cell = Arc<OnceLock<Own>>;
     type Key = (Vec<u8>, u32, Option<&'static str>);
     static MEMO: Mutex<BTreeMap<Key, Cell>> = Mutex::new(BTreeMap::new());
     let cell = MEMO
         .lock()
         .unwrap()
-        .entry((case.pdf.clone(), dpi, case.waits))
+        .entry((case.pdf.clone(), ppi, case.waits))
         .or_default()
         .clone();
-    cell.get_or_init(|| own_once(case, dpi)).clone()
+    cell.get_or_init(|| own_once(case, ppi)).clone()
 }
 
 /// [`own`] without the memo.
-fn own_once(case: &Sg, dpi: u32) -> Own {
-    match (run(&case.pdf, &sg_options(dpi)), case.waits) {
+fn own_once(case: &Sg, ppi: u32) -> Own {
+    match (run(&case.pdf, &sg_options(ppi)), case.waits) {
         (Err(Error::NotReady(missing)), Some(label)) if missing.iter().any(|m| m.task == label) => {
             Ok(None)
         }
@@ -944,10 +944,10 @@ fn own_memo_equals_preview() {
     };
     let mut checked = 0;
     for case in sg_cases().into_iter().step_by(5) {
-        for dpi in DPIS {
-            let direct = seen(own_once(&case, dpi));
+        for ppi in PPIS {
+            let direct = seen(own_once(&case, ppi));
             for _ in 0..2 {
-                assert_eq!(seen(own(&case, dpi)), direct, "{} {dpi}", case.name);
+                assert_eq!(seen(own(&case, ppi)), direct, "{} {ppi}", case.name);
             }
             checked += 1;
         }
@@ -976,11 +976,11 @@ fn read_file() -> BTreeMap<String, Row> {
         .filter(|l| !l.starts_with('#') && !l.is_empty())
         .map(|line| {
             let cols: Vec<&str> = line.split('\t').collect();
-            let [name, dpi, sha, size, composite, alpha] = cols[..] else {
+            let [name, ppi, sha, size, composite, alpha] = cols[..] else {
                 panic!("line of {FILE}: {line}")
             };
             (
-                format!("{name}\t{dpi}"),
+                format!("{name}\t{ppi}"),
                 (
                     sha.to_string(),
                     size.to_string(),
@@ -1003,7 +1003,7 @@ fn sg_family_is_complete() {
     assert_eq!(names.len(), cases.len(), "a repeated name");
 }
 
-/// The SG rows that run, `(index in sg_cases, dpi)` in the order of the file: all, or the sample
+/// The SG rows that run, `(index in sg_cases, ppi)` in the order of the file: all, or the sample
 /// of `PDFE_SUITE_SAMPLE` by the row's index ([`gsref::sample::Sample`], S1-81-P7). Under a sample
 /// the count of rows run is printed, and a rewrite of the file (`PDFE_RENDER_REGEN=1`) stops: it
 /// needs every row.
@@ -1015,7 +1015,7 @@ fn sg_rows(suite: &str, cases: &[Sg]) -> Vec<(usize, u32)> {
         gsref::sample::VAR
     );
     let rows: Vec<(usize, u32)> = (0..cases.len())
-        .flat_map(|c| DPIS.map(|dpi| (c, dpi)))
+        .flat_map(|c| PPIS.map(|ppi| (c, ppi)))
         .collect();
     let total = rows.len();
     let rows = sample.pick(rows);
@@ -1034,10 +1034,10 @@ fn sg_hashes() {
     let profiles = Set::Gsref.render();
     let mut errors = Vec::new();
     let cases = sg_cases();
-    for (c, dpi) in sg_rows("aa sg_hashes", &cases) {
+    for (c, ppi) in sg_rows("aa sg_hashes", &cases) {
         let case = &cases[c];
-        let key = format!("{}\t{dpi}", case.name);
-        let p = match own(case, dpi) {
+        let key = format!("{}\t{ppi}", case.name);
+        let p = match own(case, ppi) {
             Ok(Some(p)) => p,
             Ok(None) => continue,
             Err(e) => {
@@ -1077,8 +1077,8 @@ fn sg_hashes() {
 /// The reference recipe of the preview: the set's profiles and the engine's map of non-embedded
 /// fonts for all devices — `png16m` has none by default (Hayro base, S1-13), and the preview draws
 /// non-embedded fonts by it (`crates/ifpdf-content/data/fontmap.txt`).
-fn recipe(device: gsref::Device, dpi: u32) -> gsref::Recipe {
-    let mut r = gsref::Recipe::new(device, dpi);
+fn recipe(device: gsref::Device, ppi: u32) -> gsref::Recipe {
+    let mut r = gsref::Recipe::new(device, ppi);
     r.profiles = Some(Set::Gsref.recipe());
     r.fonts = true;
     r
@@ -1091,7 +1091,7 @@ fn u8_ink(plane: &gsref::Plane) -> &[u8] {
     }
 }
 
-/// The same path from the `tiffsep` plates at k × dpi (R6, Check 1): averaging of every plate onto
+/// The same path from the `tiffsep` plates at k × ppi (R6, Check 1): averaging of every plate onto
 /// the `w × h` grid, the composite by the equivalents of `%%SeparationColor`; alpha — the share of
 /// subpixels where at least one plate is > 0.
 fn from_plates(k_raster: &gsref::Rendered, w: u32, h: u32) -> (Vec<u8>, Vec<u8>) {
@@ -1207,12 +1207,12 @@ fn sg_with_gs() {
     let mut report = Vec::new();
     let mut shifts = Vec::new();
     let cases = sg_cases();
-    for (c, dpi) in sg_rows("aa sg_with_gs", &cases) {
+    for (c, ppi) in sg_rows("aa sg_with_gs", &cases) {
         let case = &cases[c];
         let input = input(&inputs.0, case.name, &case.pdf);
-        let key = format!("{}\t{dpi}", case.name);
+        let key = format!("{}\t{ppi}", case.name);
         let mut fail = |e: String| errors.push(format!("{key}: {e}"));
-        let p = match own(case, dpi) {
+        let p = match own(case, ppi) {
             Ok(Some(p)) => p,
             Ok(None) => continue,
             Err(e) => {
@@ -1226,8 +1226,8 @@ fn sg_with_gs() {
                 gsref::reference_full(&cache, &input, 1, r).expect("gs reference");
             (rendered, complaint)
         };
-        // The exact check: the same path from the `tiffsep` plates at 4 × dpi.
-        let (k_raster, complaint) = reference(&recipe(gsref::Device::Tiffsep, 4 * dpi));
+        // The exact check: the same path from the `tiffsep` plates at 4 × ppi.
+        let (k_raster, complaint) = reference(&recipe(gsref::Device::Tiffsep, 4 * ppi));
         if complaint {
             fail("gs complaint at tiffsep".into());
         }
@@ -1242,17 +1242,17 @@ fn sg_with_gs() {
         let d = diff(&p.cmyk, &cmyk, 4);
         if d > 0 {
             fail(format!(
-                "the composite ≠ the path from tiffsep at k × dpi in {d} pixels"
+                "the composite ≠ the path from tiffsep at k × ppi in {d} pixels"
             ));
         }
         let d = diff(p.alpha.as_deref().unwrap(), &alpha, 1);
         if d > 0 {
             fail(format!(
-                "the alpha ≠ the path from tiffsep at k × dpi in {d} pixels"
+                "the alpha ≠ the path from tiffsep at k × ppi in {d} pixels"
             ));
         }
         // The class 'antialiasing edge' against gs AA 4.
-        let mut aa = recipe(gsref::Device::Tiffsep, dpi);
+        let mut aa = recipe(gsref::Device::Tiffsep, ppi);
         aa.aa = 4;
         let (tiffsep_aa, _) = reference(&aa);
         let theirs = tiffsep_aa.composite.as_ref().expect("tiffsep AA composite");
@@ -1262,7 +1262,7 @@ fn sg_with_gs() {
             4,
             &thresholds,
         );
-        let mut sim = recipe(gsref::Device::Png16m, dpi);
+        let mut sim = recipe(gsref::Device::Png16m, ppi);
         sim.aa = 4;
         sim.simulate = true;
         let (png, _) = reference(&sim);
@@ -1330,8 +1330,8 @@ fn sg_with_gs() {
     }
     if regen() {
         let mut text = String::from(
-            "# СГ (бриф S1-21, A5): имя\tdpi\tsha256 входа\tразмер\tхеш композита и sha256 \
-             альфы пути от пластин tiffsep при 4 × dpi. Пересчёт — только из эталонов gs.\n",
+            "# СГ (бриф S1-21, A5): имя\tppi\tsha256 входа\tразмер\tхеш композита и sha256 \
+             альфы пути от пластин tiffsep при 4 × ppi. Пересчёт — только из эталонов gs.\n",
         );
         for line in &lines {
             text.push_str(line);
@@ -1377,7 +1377,7 @@ fn big(w: u32, h: u32, spots: usize) -> Vec<u8> {
     page(&format!("0 0 {w} {h}"), &content, &resources)
 }
 
-/// A8: A4 at 300 dpi, antialiasing, memory limit 1 GiB — k = 4.
+/// A8: A4 at 300 ppi, antialiasing, memory limit 1 GiB — k = 4.
 #[test]
 #[ignore]
 fn a8_a4_300_k4_in_1gib() {
@@ -1386,5 +1386,5 @@ fn a8_a4_300_k4_in_1gib() {
     let started = std::time::Instant::now();
     let p = run(&big(595, 842, 0), &o).unwrap();
     assert_eq!(p.k, 4);
-    eprintln!("A4 300 dpi: k = 4, {} ms", started.elapsed().as_millis());
+    eprintln!("A4 300 ppi: k = 4, {} ms", started.elapsed().as_millis());
 }

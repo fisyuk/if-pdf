@@ -62,7 +62,7 @@ fn doc(resources: &str, content: &[u8], rest: Vec<Vec<u8>>) -> Document {
 }
 
 /// The pixel (C, M, Y, K) 0–255 of page 1 at the point (`x`, `y`) from the upper left corner;
-/// the render on P (`coated`), 72 dpi.
+/// the render on P (`coated`), 72 ppi.
 fn pixel(doc: &Document, x: usize, y: usize) -> [u8; 4] {
     let mut options = ifpdf_render::Options::new(72);
     options.bits = ifpdf_render::Bits::Eight;

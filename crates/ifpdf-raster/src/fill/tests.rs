@@ -31,7 +31,7 @@ fn triangles(n: usize) -> String {
         .collect()
 }
 
-/// §9.3 B, C, D: edges, points and spans at 72 dpi.
+/// §9.3 B, C, D: edges, points and spans at 72 ppi.
 #[test]
 fn edges_points_and_lines() {
     let p = page(72, 100.0);
@@ -395,8 +395,8 @@ fn counts_and_boxes() {
             (3281, (9, 89), (10, 90)),
         ),
     ];
-    for (name, dpi, flatness, content, expected) in &cases {
-        let p = page(*dpi, 100.0);
+    for (name, ppi, flatness, content, expected) in &cases {
+        let p = page(*ppi, 100.0);
         let runs = paint(&p, content, *flatness);
         assert_eq!(count_and_box(&runs), *expected, "{name}");
     }
@@ -455,7 +455,7 @@ fn trapezoid_differs_from_rows() {
 type Known<'a> = (&'a str, &'a Page, &'a str, Summary, (i32, i32), bool);
 
 /// §4.3, clipping both ends by the range: the second edge — from the already clipped first. G19–G22
-/// are rows of §9.3 (`cm` 1/256 at 72 dpi — the matrix [1/256 0 0 −1/256 0 60] by §1.4); ra1…ra6
+/// are rows of §9.3 (`cm` 1/256 at 72 ppi — the matrix [1/256 0 0 −1/256 0 60] by §1.4); ra1…ra6
 /// are random 60 × 60 pt pages of the interim review: ra1, ra2 are its two cases, ra3…ra6 are from
 /// its own set of the same kind (`measurements.md`). By the earlier text each differs from gs at
 /// the named pixel (row, column).
@@ -565,7 +565,7 @@ fn both_ends_cut_by_range() {
 
 /// §4.3, the new x at the range edge: t = trunc₀(((ex − sx)·d + trunc₀(h/2)) / h), not the nearest
 /// to (ex − sx)·d/h. An edge across the clip edge (cut1) and across the top and bottom of the page
-/// (cut2, cut3), 20 × 20 pt, 72 dpi; the gs answer — all pixels (`measurements.md`, section 2).
+/// (cut2, cut3), 20 × 20 pt, 72 ppi; the gs answer — all pixels (`measurements.md`, section 2).
 #[test]
 fn range_cut_formula() {
     let p = page(72, 20.0);
@@ -596,7 +596,7 @@ fn range_cut_formula() {
 
 /// §4.3, holding the first record: the first record of a subpath is deferred and at the end merges
 /// with the last if that is in the same row and of the same direction. Subpaths inside the page
-/// (hold1…hold3), across the clip edge (hold4) and the page edge (hold5), 20 × 20 pt, 72 dpi; the
+/// (hold1…hold3), across the clip edge (hold4) and the page edge (hold5), 20 × 20 pt, 72 ppi; the
 /// gs answer — all pixels (`measurements.md`, section 2).
 #[test]
 fn first_record_held() {
@@ -951,7 +951,7 @@ fn huge_points_keep_the_line() {
 }
 
 /// Both ends of an edge far away and on different sides of the box (diff review of the part 1
-/// fixes, item 1): a 60 pt page at 72 dpi, CTM — C×4 and C×5, C = `1000000000 0 0 1000000000 0 0
+/// fixes, item 1): a 60 pt page at 72 ppi, CTM — C×4 and C×5, C = `1000000000 0 0 1000000000 0 0
 /// cm` (`research/21` §1.4: [10³⁶ 0 0 −10³⁶ 0 60] in `f32` and [+∞ 0 0 −∞ 0 60]). gs 10.08.0: `-1
 /// -1 m 1 1 l 1 -1 l h f` — the whole page, `-1 -1 m 1 1 l -1 1 l h f` — empty (`measurements.md`,
 /// section 4, rows big36d, big36e, inf3, inf4). The diagonal passes through the page corner: its
@@ -1021,9 +1021,9 @@ fn records_counted_before_building() {
     let (path, _) = parse(&p, &format!("{CIRCLE} {} f", triangles(50)));
     let o = outline(&path, Method::Bisect, 1.0, &frame, &limits).unwrap();
     let range = Range { b: 0, end: 209 };
-    let need = count_records(&o, &range);
+    let need = count_records(&o, (range.b, range.end));
     let mut out = Vec::new();
-    walk(&o, &range, &mut out);
+    walk(&o, &range, (range.b, range.end), &mut out);
     assert!(out.len() as u64 <= need);
     let clip = p.clip();
     let tight = Limits {
@@ -1156,7 +1156,7 @@ fn transparent_rect_is_built_inside_clip() {
     assert_eq!(what, "memory");
 }
 
-/// Fill `content` under transparency (row by row) at 72 dpi on a 100 pt page with the clip `clip`:
+/// Fill `content` under transparency (row by row) at 72 ppi on a 100 pt page with the clip `clip`:
 /// [`fill_twice`] and [`fill`] on one input.
 fn twice_and_fill(content: &str, clip: Option<PixelRect>) -> ((Runs, Work, Twice), (Runs, Work)) {
     let p = page(72, 100.0);
@@ -1253,4 +1253,160 @@ fn twice_cut_by_clip() {
         assert!(!inside.is_empty());
         assert_eq!(twice, inside, "{content}");
     }
+}
+
+/// The rows [a, z) of `runs`, every column.
+fn rows_of(runs: &Runs, (a, z): (i32, i32)) -> Runs {
+    runs.clip_rect(&PixelRect {
+        x0: i32::MIN,
+        y0: a,
+        x1: i32::MAX,
+        y1: z,
+    })
+}
+
+/// The windows of T-cut over the uncut range [b, end) with the step `step`: prefixes, suffixes,
+/// one- and two-row windows.
+fn windows((b, end): (i32, i32), step: usize) -> Vec<(i32, i32)> {
+    let (lo, hi) = (b - 2, end + 2);
+    let mut all = Vec::new();
+    for v in (lo..=hi).step_by(step) {
+        all.extend([(lo, v), (v, hi), (v, v + 1), (v, v + 2)]);
+    }
+    all
+}
+
+/// T-cut (brief S1-215 P2): a fill built for a row window W = [a, z) equals the uncut fill's
+/// rows inside W, every column, and its cut fact is 'the range holds a row outside W'. Paths: a
+/// slanted quadrilateral of 300 rows (one long chain whose trapezoid rows differ from its row
+/// spans), a self-crossing star, two subpaths whose spans merge, a subpath whose first edge is
+/// horizontal inside the range, a curve at flatness 0.5; each by both rules, both coverages, both
+/// paints, under the page clip, a rectangle cutting the path and a set of runs; the rectangle and
+/// the zero-height path under transparency.
+#[test]
+fn a_row_window_builds_the_uncut_rows() {
+    let p = page(72, 400.0);
+    let frame = p.frame();
+    let limits = Limits::default();
+    let paths: [(&str, f64, usize); 5] = [
+        ("50 50 m 300 60 l 320 350 l 80 340 l h f", 1.0, 3),
+        (
+            "100 393 m 89.42 360.44 l 117.12 380.56 l 82.88 380.56 l 110.58 360.44 l h f",
+            1.0,
+            1,
+        ),
+        (
+            "150 395 m 140 360 l 160 360 l h 175 395 m 155 360 l 195 360 l h f",
+            1.0,
+            1,
+        ),
+        (
+            "250 380.5 m 270 380.5 l 280 395 l 290 362 l 245 362 l h f",
+            1.0,
+            1,
+        ),
+        (
+            "330 395 m 370 395 370 360 330 360 c 290 360 290 395 330 395 c h f",
+            0.5,
+            1,
+        ),
+    ];
+    let mut calls = 0usize;
+    for (content, flatness, step) in paths {
+        let (path, _) = parse(&p, content);
+        let o = outline(&path, Method::Exact, flatness, &frame, &limits).unwrap();
+        let page_clip = p.clip();
+        let whole = |clip: &Area| {
+            let f = Fill {
+                rule: Rule::NonZero,
+                coverage: Coverage::AnyPart,
+                variant: crate::Variant::Opaque,
+                flatness,
+                clip,
+                frame: &frame,
+                limits: &limits,
+            };
+            pixels_keep(&o, &f, Paint::Rows, None, None)
+                .unwrap()
+                .2
+                .rows
+                .unwrap()
+        };
+        let (b, end) = whole(&page_clip);
+        let h = end - b;
+        let cutting = Area::Rect(PixelRect {
+            x0: 0,
+            y0: b + h / 3,
+            x1: 400,
+            y1: end - h / 4,
+        });
+        let mut set = Builder::new(b + 1);
+        for r in b + 1..end - 2 {
+            set.row(r, &mut vec![(0, 100 + i64::from(r % 7) * 20), (150, 400)]);
+        }
+        let set = Area::Runs(set.finish());
+        for clip in [&page_clip, &cutting, &set] {
+            for rule in [Rule::NonZero, Rule::EvenOdd] {
+                for coverage in [Coverage::AnyPart, Coverage::Center] {
+                    for paint in [Paint::Rows, Paint::Chains] {
+                        let f = Fill {
+                            rule,
+                            coverage,
+                            variant: crate::Variant::Opaque,
+                            flatness,
+                            clip,
+                            frame: &frame,
+                            limits: &limits,
+                        };
+                        let (all, _, whole_cut) = pixels_keep(&o, &f, paint, None, None).unwrap();
+                        let Some((b, end)) = whole_cut.rows else {
+                            continue;
+                        };
+                        assert!(!whole_cut.cut);
+                        for w in windows((b, end), step) {
+                            let (got, _, cut) = pixels_keep(&o, &f, paint, None, Some(w)).unwrap();
+                            calls += 1;
+                            let what = (content, clip, rule, coverage, paint, w);
+                            assert_eq!(got, rows_of(&all, w), "{what:?}");
+                            assert_eq!(cut.cut, b < w.0 || end > w.1, "{what:?}");
+                            assert_eq!(cut.rows, Some((b, end)), "{what:?}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // The rectangle and the zero-height path under transparency (`rect_pixels`, `zero_height`).
+    for content in [
+        "60 60 m 300 60 l 300 360 l 60 360 l h f",
+        "60 200.5 m 300 200.5 l 150 200.5 l f",
+    ] {
+        let (path, rule) = parse(&p, content);
+        let clip = p.clip();
+        for coverage in [Coverage::AnyPart, Coverage::Center] {
+            let f = Fill {
+                rule,
+                coverage,
+                variant: crate::Variant::Transparent,
+                flatness: 1.0,
+                clip: &clip,
+                frame: &frame,
+                limits: &limits,
+            };
+            let (all, _, whole_cut) = fill_rows(&path, &f, None).unwrap();
+            // A zero-height path has no row centre to paint.
+            if all.is_empty() && coverage == Coverage::Center {
+                continue;
+            }
+            let (b, end) = whole_cut.rows.unwrap();
+            assert!(!all.is_empty(), "{content} {coverage:?}");
+            for w in windows((b, end), 3) {
+                let (got, _, cut) = fill_rows(&path, &f, Some(w)).unwrap();
+                calls += 1;
+                assert_eq!(got, rows_of(&all, w), "{content} {coverage:?} {w:?}");
+                assert_eq!(cut.cut, b < w.0 || end > w.1, "{content} {w:?}");
+            }
+        }
+    }
+    assert!(calls > 20_000, "{calls}");
 }

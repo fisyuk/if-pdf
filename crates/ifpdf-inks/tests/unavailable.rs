@@ -75,6 +75,12 @@ fn b3() -> Page {
 
 /// V4: NChannel `[/X /Cyan]` with a record of X, without it, and NChannel `[/X /Y]`.
 fn b4() -> Page {
+    b4_of(X, Y, "")
+}
+
+/// V4 with the `/Colorants` entries `x`, `y` of `/N` and `/P`, and the `/ColorSpace` resources
+/// `more` beside the spaces.
+fn b4_of(x: &str, y: &str, more: &str) -> Page {
     page(
         &format!(
             "/N cs 0.5 0.3 scn 5 5 25 25 re f /M cs 0.5 0.3 scn 35 5 25 25 re f \
@@ -83,9 +89,23 @@ fn b4() -> Page {
         ),
         &format!(
             "<</ColorSpace <</N [/DeviceN [/X /Cyan] /DeviceCMYK 101 0 R \
-             <</Subtype /NChannel /Colorants <</X {X}>>>>] \
+             <</Subtype /NChannel /Colorants <</X {x}>>>>] \
              /M [/DeviceN [/X /Cyan] /DeviceCMYK 101 0 R <</Subtype /NChannel>>] \
-             /P [/DeviceN [/X /Y] /DeviceCMYK 100 0 R <</Subtype /NChannel /Colorants <</X {X} /Y {Y}>>>>]>> {GS}>>"
+             /P [/DeviceN [/X /Y] /DeviceCMYK 100 0 R <</Subtype /NChannel /Colorants <</X {x} /Y {y}>>>>] \
+             {more}>> {GS}>>"
+        ),
+    )
+}
+
+/// NChannel `[/X]` (alternate: tint 1 → (0 0.3 0.9 0)) whose `/Colorants` entry of X is `entry`,
+/// beside the resource `/CB [/Foo]`, a value that is no Separation.
+fn b5(entry: &str) -> Page {
+    page(
+        "/B cs 0.6 scn 10 10 30 30 re f",
+        &format!(
+            "<</ColorSpace <</B [/DeviceN [/X] /DeviceCMYK \
+             <</FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [0 0.3 0.9 0] /N 1>> \
+             <</Subtype /NChannel /Colorants <</X {entry}>>>>] /CB [/Foo]>>>>"
         ),
     )
 }
@@ -187,6 +207,30 @@ fn nchannel_by_components() {
     // 0.2: C = 1 − 0.2·0.8 = 0.84; M is knocked out (all four process inks are painted).
     assert!(at("Cyan", 15, 70).abs_diff(expect(0.84)) <= 1);
     assert_eq!(at("Magenta", 15, 70), 0);
+}
+
+/// T1 of S1-200 (D2): a `/Colorants` entry written as a name that the `/ColorSpace` resources hold
+/// (the render reads as gs reads, S1-198 D1) paints as that value written in the entry. (a): V4
+/// with the entries `/CX`, `/CY` holding X, Y; (b): an entry holding `[/Foo]`, no Separation, paints
+/// as that array written there (the whole alternate), never an error. With Y also off the device,
+/// `/P` reads both held values, each by its own key (diff review P1).
+#[test]
+fn held_colorant_name_reads_as_value() {
+    let more = format!("/CX {X} /CY {Y}");
+    let input = doc(vec![b4_of("/CX", "/CY", &more), b5("/CB")]);
+    let twin_doc = doc(vec![b4_of(X, Y, &more), b5("[/Foo]")]);
+    let reference = plates_device(&input, &["X"]);
+    let twin = plates_device(&twin_doc, &["X"]);
+    assert_eq!(reference[0], twin[0], "(a): the held Separations");
+    assert_eq!(
+        reference[1], twin[1],
+        "(b): a held value that is no Separation"
+    );
+    assert_eq!(
+        plates_device(&input, &["X", "Y"])[0],
+        plates_device(&twin_doc, &["X", "Y"])[0],
+        "(a) without X and Y: each held value by its key"
+    );
 }
 
 /// The plate threshold for shadings — our renderer against ours (diff review of part 2, B-M5: the

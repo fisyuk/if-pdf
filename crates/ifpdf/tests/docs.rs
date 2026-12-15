@@ -4,7 +4,7 @@
 //! - D2 — every `ifpdf` command of the ` ```sh ` blocks in `README.md` and
 //!   `docs/guide/*.md` is executed: code 0, output on disk, the `info` output is JSON;
 //! - D3 — block lines outside the rules are an error with file and line; the `-r` resolution in an
-//!   example is not above [`MAX_DPI`] (`design.md` §4);
+//!   example is not above [`MAX_PPI`] (`design.md` §4);
 //! - D4 (brief P2a, R6) — every example is executed twice: the second run after deleting
 //!   what the first created gives the same files and the same stdout (principle 5);
 //! - D5 (R4, R10) — the names in backticks of the `###` headings of the page `output.md` are the
@@ -26,8 +26,8 @@ const HELP_FILE: &str = "docs/guide/cli-help.txt";
 const PROGRAM: &str = "ifpdf";
 /// The ` ```sh ` lines that are not executed: installation and changing into a directory.
 const SKIPPED: [&str; 3] = ["cargo ", "git clone ", "cd "];
-/// The resolution limit in the examples, dpi: the example run stays fast (`design.md` §4).
-const MAX_DPI: f64 = 150.0;
+/// The resolution limit in the examples, ppi: the example run stays fast (`design.md` §4).
+const MAX_PPI: f64 = 150.0;
 /// The code catalog from the repository root.
 const CODES_FILE: &str = "docs/guide/codes.md";
 /// The output devices page from the repository root (D5).
@@ -45,7 +45,7 @@ const INTERNAL: [&str; 7] = [
     "DECISIONS.md",
     "FEATURES.md",
     "QUEUE.md",
-    "STATE.md",
+    "docs/board/",
     "PLAN.md",
 ];
 
@@ -125,9 +125,9 @@ fn examples(name: &str, text: &str) -> Result<Vec<Example>, Vec<String>> {
                     ));
                 } else {
                     let args: Vec<String> = words.map(str::to_owned).collect();
-                    if args.iter().any(|a| above_max_dpi(a)) {
+                    if args.iter().any(|a| above_max_ppi(a)) {
                         errors.push(format!(
-                            "{name}:{line}: resolution above {MAX_DPI} dpi in an example"
+                            "{name}:{line}: resolution above {MAX_PPI} ppi in an example"
                         ));
                     } else {
                         out.push(Example { line, args });
@@ -146,13 +146,13 @@ fn examples(name: &str, text: &str) -> Result<Vec<Example>, Vec<String>> {
     }
 }
 
-/// `-r<N>` or `-r<X>x<Y>` with a number above [`MAX_DPI`]; other arguments — no.
-fn above_max_dpi(arg: &str) -> bool {
+/// `-r<N>` or `-r<X>x<Y>` with a number above [`MAX_PPI`]; other arguments — no.
+fn above_max_ppi(arg: &str) -> bool {
     arg.strip_prefix("-r").is_some_and(|value| {
         value
             .split('x')
             .filter_map(|n| n.parse::<f64>().ok())
-            .any(|n| n > MAX_DPI)
+            .any(|n| n > MAX_PPI)
     })
 }
 
@@ -303,11 +303,11 @@ fn example_rules() {
         ("```sh\nifpdf -h\n", "a.md: code block is not closed"),
         (
             "```sh\nifpdf -sDEVICE=tiffsep -r300 -o p%d.tif input.pdf\n```\n",
-            "a.md:2: resolution above 150 dpi",
+            "a.md:2: resolution above 150 ppi",
         ),
         (
             "```sh\nifpdf -sDEVICE=tiffsep -r72x151 -o p%d.tif input.pdf\n```\n",
-            "a.md:2: resolution above 150 dpi",
+            "a.md:2: resolution above 150 ppi",
         ),
     ];
     for (text, part) in cases {
@@ -621,7 +621,7 @@ const LIMITS_SKIPPED_FILES: [&str; 2] = ["tests.rs", "testing.rs"];
 type DebugText = fn() -> String;
 
 /// The types of the page: path, source file, `Debug` of `Default`; sorted by path.
-/// `ifpdf_flatten::Limits` has no `Default`: its values are those of `for_dpi` at up to 600 dpi,
+/// `ifpdf_flatten::Limits` has no `Default`: its values are those of `for_ppi` at up to 600 ppi,
 /// where they do not depend on the resolution.
 const LIMITS: [(&str, &str, DebugText); 23] = [
     (
@@ -640,14 +640,9 @@ const LIMITS: [(&str, &str, DebugText); 23] = [
         || format!("{:?}", ifpdf_downsample::Limits::default()),
     ),
     (
-        "ifpdf_draw::DrawLimits",
-        "crates/ifpdf-draw/src/limits.rs",
-        || format!("{:?}", ifpdf_draw::DrawLimits::default()),
-    ),
-    (
         "ifpdf_flatten::Limits",
         "crates/ifpdf-flatten/src/lib.rs",
-        || format!("{:?}", ifpdf_flatten::Limits::for_dpi(600)),
+        || format!("{:?}", ifpdf_flatten::Limits::for_ppi(600)),
     ),
     ("ifpdf_font::Limits", "crates/ifpdf-font/src/lib.rs", || {
         format!("{:?}", ifpdf_font::Limits::default())
@@ -686,6 +681,11 @@ const LIMITS: [(&str, &str, DebugText); 23] = [
         "ifpdf_model::Limits",
         "crates/ifpdf-cos/src/error.rs",
         || format!("{:?}", ifpdf_model::Limits::default()),
+    ),
+    (
+        "ifpdf_pdfx::output_intents::IntentLimits",
+        "crates/ifpdf-pdfx/src/output_intents.rs",
+        || format!("{:?}", ifpdf_pdfx::output_intents::IntentLimits::default()),
     ),
     (
         "ifpdf_raster::Limits",

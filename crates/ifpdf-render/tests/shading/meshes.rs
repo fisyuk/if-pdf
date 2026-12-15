@@ -338,7 +338,7 @@ pub fn blank() -> Vec<u8> {
 
 fn smooth(
     name: String,
-    dpi: u32,
+    ppi: u32,
     pdf: Vec<u8>,
     twin: Vec<u8>,
     built: Option<(&'static str, &'static str)>,
@@ -346,7 +346,7 @@ fn smooth(
     Case {
         name,
         pdf,
-        dpis: vec![dpi],
+        ppis: vec![ppi],
         expect: Expect::Smooth {
             twin,
             blank: blank(),
@@ -383,7 +383,7 @@ fn t1(domain: &str, matrix: &str) -> Vec<u8> {
 pub fn research26() -> Vec<Case> {
     let mut out = Vec::new();
     // 74–79: type 1.
-    for (n, dpi, program, domain, matrix, plate, sha) in [
+    for (n, ppi, program, domain, matrix, plate, sha) in [
         (
             74,
             72,
@@ -443,7 +443,7 @@ pub fn research26() -> Vec<Case> {
         let twin = sh_page(t1(domain, matrix), vec![ps2(CONST2)]);
         out.push(smooth(
             format!("r26-{n:03}"),
-            dpi,
+            ppi,
             pdf,
             twin,
             Some((plate, sha)),
@@ -453,10 +453,10 @@ pub fn research26() -> Vec<Case> {
         |a: (f64, f64), b: (f64, f64), c: (f64, f64), ca: Vec<f64>, cb: Vec<f64>, cc: Vec<f64>| {
             [(a, ca), (b, cb), (c, cc)]
         };
-    let mesh_case = |n: u32, dpi: u32, mesh: &Mesh, records: &[Record], plate, sha| {
+    let mesh_case = |n: u32, ppi: u32, mesh: &Mesh, records: &[Record], plate, sha| {
         let pdf = sh_page(mesh.stream(records), Vec::new());
         let twin = sh_page(twin(mesh, records), Vec::new());
-        smooth(format!("r26-{n:03}"), dpi, pdf, twin, Some((plate, sha)))
+        smooth(format!("r26-{n:03}"), ppi, pdf, twin, Some((plate, sha)))
     };
     // 80–83: the triangle (20,20) (180,30) (100,180).
     let direct = triangles(&[tri(
@@ -644,7 +644,7 @@ pub fn research26() -> Vec<Case> {
             colors: colors.clone(),
         }]
     };
-    for (n, dpi, kind, f, sha) in [
+    for (n, ppi, kind, f, sha) in [
         (99, 72, 6, "", "fb35fc3fdfb4"),
         (100, 72, 7, "", "fb35fc3fdfb4"),
         (101, 72, 6, crate::cases::FN2, "eaf044fc2370"),
@@ -659,7 +659,7 @@ pub fn research26() -> Vec<Case> {
         } else {
             (Mesh::with_function(kind, f), &tvals)
         };
-        out.push(mesh_case(n, dpi, &m, &patch(kind, colors), "Cyan", sha));
+        out.push(mesh_case(n, ppi, &m, &patch(kind, colors), "Cyan", sha));
     }
     // 107, 108: a patch x0…x1 × 40…160, C = 0.5.
     for (n, x0, x1, sha) in [
@@ -863,7 +863,7 @@ pub fn research26() -> Vec<Case> {
         out.push(Case {
             name: format!("r26-{n:03}"),
             pdf: sh_page(Mesh::cmyk(4).stream(&records), Vec::new()),
-            dpis: vec![72],
+            ppis: vec![72],
             expect: Expect::NotReady("Ilya"),
             warning: None,
             built: None,
@@ -888,7 +888,7 @@ pub fn research26() -> Vec<Case> {
         out.push(Case {
             name: "r26-091".into(),
             pdf: sh_page(m.stream(&r), Vec::new()),
-            dpis: vec![72],
+            ppis: vec![72],
             expect: Expect::NotReady("Ilya"),
             warning: None,
             built: Some(("Cyan", "e7e2dcff542d")),
@@ -953,7 +953,7 @@ pub fn review() -> Vec<Case> {
     let case = |name: &str, pdf: Vec<u8>, warning: Option<&'static str>| Case {
         name: format!("рв-{name}"),
         pdf,
-        dpis: vec![72],
+        ppis: vec![72],
         expect: Expect::Match,
         warning,
         built: None,
@@ -1045,7 +1045,7 @@ pub fn review() -> Vec<Case> {
     out.push(Case {
         name: "рв-t1-plain".into(),
         pdf: functional(plain),
-        dpis: vec![72],
+        ppis: vec![72],
         expect: Expect::Smooth {
             twin: page_of(plain, CONST2, true),
             blank: page_of(plain, "{ 0 0 }", false),

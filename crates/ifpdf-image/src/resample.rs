@@ -63,7 +63,7 @@ pub struct Size {
 }
 
 /// The drawing resolution as gs computes it (§10.3): the drawing matrix `[a b c d e f]` (pt per
-/// unit square of the image) becomes the device matrix of 720 dots per inch with the elements
+/// unit square of the image) becomes the device matrix of 720 pixels per inch with the elements
 /// f32(10·a), f32(10·b), f32(10·c), f32(10·d) (gs matrices are float32); the sample step along the
 /// row is (xx/W, xy/W), along the column (yx/H, yy/H); the ppi of an axis is 1 / hypot(step/720) in
 /// double; the ppi is the smaller of the two axes. A zero axis does not give ∞: an image with no

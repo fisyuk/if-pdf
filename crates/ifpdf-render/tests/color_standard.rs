@@ -2,7 +2,7 @@
 //! `docs/tasks/S1-50/measurements.md` ('Synthetics', 'Step 0 of the task', (4)). They were computed
 //! by lcms 2.19.1 through ctypes (`method/s150_std.py`), not by `ifpdf-icc`; the test holds both
 //! branches of black point compensation — `bpc: true` and `bpc: false`. A page of 72 × 72 pt, 72
-//! dpi, the value is at the centre of the fill; C, M, Y, K are the first four plates.
+//! ppi, the value is at the centre of the fill; C, M, Y, K are the first four plates.
 mod common;
 #[path = "../../ifpdf-cos/tests/cpu_time/mod.rs"]
 mod cpu_time;
@@ -1956,7 +1956,7 @@ fn c4m_patch(i: usize) -> (u32, u32) {
     (2 + 18 * (i as u32 % 4), 6 + 36 * (i as u32 / 4))
 }
 
-/// A pixel (x, row from the top) inside any spot colourant (72 dpi: a pixel is a point).
+/// A pixel (x, row from the top) inside any spot colourant (72 ppi: a pixel is a point).
 fn c4m_inside(x: u32, row: u32) -> bool {
     let y = 71 - row;
     (0..8).any(|i| {

@@ -50,6 +50,10 @@ pub struct Image {
     /// The space is the shared `Arc` of the run (an image XObject, a `/ColorSpace` resource of the
     /// inline image), not one parsed from the inline image dictionary at this `BI`.
     pub(crate) shared_space: bool,
+    /// The space is written in the inline image dictionary as an array, not as a family or a
+    /// `/ColorSpace` resource name (brief S1-201, D1, I1): ISO 32000-2 §8.9.7 allows only a device
+    /// space, an Indexed over one or a resource name there.
+    pub(crate) written_space: bool,
     /// The bytes of the content stream of the inline image and the segment of its data in them: a
     /// slice without a copy (brief S1-17, R2).
     pub(crate) inline_bytes: Option<(Arc<[u8]>, Range<usize>)>,

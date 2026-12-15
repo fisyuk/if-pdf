@@ -25,10 +25,8 @@ fn convert(inks: &[&str]) -> Ticket {
     Ticket {
         convert: Some(Convert {
             inks: inks.iter().map(|s| s.to_string()).collect(),
-            except: Vec::new(),
             ..Default::default()
         }),
-        ..Ticket::default()
     }
 }
 
@@ -667,7 +665,7 @@ fn jpeg3(ycc: Option<bool>) -> Vec<u8> {
             quality: 90,
             subsampling: ifpdf_jpeg::Subsampling::S444,
             ycc,
-            dpi: None,
+            ppi: None,
         },
     )
     .unwrap()

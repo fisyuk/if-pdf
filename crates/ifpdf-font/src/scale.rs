@@ -24,14 +24,14 @@ pub fn nondegenerate(m: [i64; 4]) -> [i64; 4] {
     }
 }
 
-/// The device resolution per axis (rx, ry) in dpi, fractional (brief S1-78 P2a, item 1). An integer
-/// `dpi` is the same number on both axes. The cache keys and the pair count are by the axis bits.
+/// The device resolution per axis (rx, ry) in ppi, fractional (brief S1-78 P2a, item 1). An integer
+/// `ppi` is the same number on both axes. The cache keys and the pair count are by the axis bits.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Resolution(pub [f64; 2]);
 
 impl From<u32> for Resolution {
-    fn from(dpi: u32) -> Resolution {
-        Resolution([f64::from(dpi); 2])
+    fn from(ppi: u32) -> Resolution {
+        Resolution([f64::from(ppi); 2])
     }
 }
 

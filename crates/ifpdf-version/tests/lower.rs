@@ -54,12 +54,12 @@ fn saved(doc: &Document) -> Vec<u8> {
 }
 
 fn limits() -> ifpdf_version::Limits {
-    ifpdf_version::Limits::for_dpi(72)
+    ifpdf_version::Limits::for_ppi(72)
 }
 
 fn flatten() -> ifpdf_flatten::Flatten {
     ifpdf_flatten::Flatten {
-        dpi: 72,
+        ppi: 72,
         color: ifpdf_flatten::Color {
             gray: Arc::from(GRAY),
             rgb: Arc::from(RGB),
@@ -136,7 +136,7 @@ fn lowering_flattens_below_1_4_only() {
     assert_eq!(open(&saved(&doc)).version(), v(1, 3));
 }
 
-/// The page planes at 72 dpi: names and samples.
+/// The page planes at 72 ppi: names and samples.
 fn raster(doc: &Document) -> Vec<Vec<(Vec<u8>, Vec<u16>)>> {
     (1..=doc.page_count())
         .map(|number| {

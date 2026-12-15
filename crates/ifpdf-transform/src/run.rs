@@ -78,7 +78,7 @@ pub struct Limits {
     pub depth: usize,
     /// The colour conversion limits.
     pub color: ifpdf_color::Limits,
-    /// Flattening limits (S1-59 P3, R5); `None` is `ifpdf_flatten::Limits::for_dpi(dpi)`.
+    /// Flattening limits (S1-59 P3, R5); `None` is `ifpdf_flatten::Limits::for_ppi(ppi)`.
     /// Flattening does not count against `work` and `memory`: it has its own `bytes` and `pixels`.
     pub flatten: Option<ifpdf_flatten::Limits>,
     /// Limits of spot colourants to process (S1-52 P1g); `None` is `ifpdf_inks::Limits::default()`.
@@ -130,8 +130,6 @@ struct Prepared {
     drop_intents: Option<Vec<usize>>,
     /// Prepared flatten (S1-59 P3, R3).
     flatten: Option<ifpdf_flatten::Prepared>,
-    /// Colour of annotation entries (S1-72 P2): `Some` with `annotation_colors: true`.
-    entries: Option<crate::entries::Prepared>,
     /// Groups for which `Replace` writes `/CS` with the Device name of the model (brief P1v, item
     /// 2).
     groups: BTreeSet<GroupAt>,
@@ -145,10 +143,6 @@ struct Prepared {
     inks: Option<ifpdf_inks::Plan>,
     /// Copies on write (P1d, decision 3): numbered after DeviceN, written before the rest.
     copies: crate::copies::Copies,
-    /// Output intent `Replace` (P1d, decision 4): the new profile stream (numbered after
-    /// the copies) and the new intent dictionaries by place.
-    intent_profile: Option<(ObjId, Dict, Bytes)>,
-    intents: Vec<(ObjId, IntentAt, Dict)>,
     report: Report,
 }
 
@@ -200,8 +194,7 @@ impl DeviceN {
 impl Prepared {
     /// Written by one `edit_pages` if at least one step is non-empty (S1-59 P3, R3): resource
     /// entries and output intent, colour streams, then flatten — `put_raster` writes after the
-    /// colour at the page level, then annotations (last, S1-57 P3 R1), then the colour entries of
-    /// annotations by the current state of the transaction (S1-72 P2, item 5). `/LastModified` —
+    /// colour at the page level, then annotations (last, S1-57 P3 R1). `/LastModified` —
     /// one `touch_contents` per transaction ([`crate::annots::touch`]): pages rewritten by colour,
     /// flattenable pages and annotation pages. New objects with numbers predicted at preparation
     /// (the spot colourant functions of S1-52 P1b) are written first; the `commit` of flatten and
@@ -223,15 +216,12 @@ impl Prepared {
             images,
             drop_intents,
             flatten,
-            entries,
             groups,
             group_cs,
             gray_groups,
             devicen,
             inks,
             copies,
-            intent_profile,
-            intents,
             mut report,
         } = self;
         let flatten = match flatten {
@@ -252,12 +242,10 @@ impl Prepared {
             && drop_intents.is_none()
             && flatten.is_none()
             && annotations.is_none()
-            && entries.is_none()
             && groups.is_empty()
             && devicen.is_none()
             && inks.is_none()
             && copies.is_empty()
-            && intents.is_empty()
         {
             return Ok(report);
         }
@@ -268,7 +256,7 @@ impl Prepared {
             .unwrap_or_default();
         let mut general = Vec::new();
         let step = inks.is_some();
-        let (flattened, annotated, entries) = doc
+        let (flattened, annotated) = doc
             .edit_pages(|page_edit| {
                 for (id, dict, data) in &functions {
                     let added = page_edit.batch().add(Put::Stream {
@@ -299,18 +287,6 @@ impl Prepared {
                     }
                 }
                 copies.write(page_edit)?;
-                if let Some((id, dict, data)) = &intent_profile {
-                    let added = page_edit.batch().add(Put::Stream {
-                        dict: dict.clone(),
-                        data: StreamData::Plain(data.clone()),
-                    })?;
-                    if added != *id {
-                        return Err(ifpdf_model::Error::new(
-                            ifpdf_model::ErrorKind::Malformed,
-                            "new output intent profile number differs from the predicted one",
-                        ));
-                    }
-                }
                 write_resources(page_edit, b"ColorSpace", &resources)?;
                 write_resources(page_edit, b"Pattern", &patterns)?;
                 write_resources(page_edit, b"Shading", &shading_entries)?;
@@ -328,7 +304,6 @@ impl Prepared {
                         Ok(())
                     })?;
                 }
-                write_intents(page_edit, &intents)?;
                 for image in &images {
                     match &image.data {
                         // New data under new codec keys: a whole new stream value.
@@ -366,10 +341,6 @@ impl Prepared {
                     Some(step) => Some(step.commit(page_edit)?),
                     None => None,
                 };
-                let entries = match &entries {
-                    Some(step) => Some(step.commit(page_edit)?),
-                    None => None,
-                };
                 // The common `touch` sets the date on flattenable pages (S1-59 P3, 'Seam', item 2).
                 rewritten.pages.extend(flat_pages);
                 let annotated = crate::annots::touch(
@@ -378,7 +349,7 @@ impl Prepared {
                     annotations,
                     step.then_some(&mut general),
                 )?;
-                Ok((flattened, annotated, entries))
+                Ok((flattened, annotated))
             })
             .map_err(crate::annots::error)?;
         if flattened.is_some() {
@@ -387,20 +358,6 @@ impl Prepared {
         report.annotations = annotated;
         if !general.is_empty() {
             report.warnings.extend(general);
-            report
-                .warnings
-                .sort_by(|a, b| (&a.code, &a.message).cmp(&(&b.code, &b.message)));
-        }
-        if let Some((written, warnings)) = entries {
-            let a = &mut report.annotation_entries;
-            a.written_da = written.written_da;
-            a.written_mk = written.written_mk;
-            a.written_c = written.written_c;
-            a.written_ic = written.written_ic;
-            a.redact_ic = written.redact_ic;
-            a.rich = written.rich;
-            a.malformed = written.malformed;
-            report.warnings.extend(warnings);
             report
                 .warnings
                 .sort_by(|a, b| (&a.code, &a.message).cmp(&(&b.code, &b.message)));
@@ -499,7 +456,7 @@ fn run_with(
         Some(flatten) => {
             let flatten_limits = limits
                 .flatten
-                .unwrap_or_else(|| ifpdf_flatten::Limits::for_dpi(flatten.dpi));
+                .unwrap_or_else(|| ifpdf_flatten::Limits::for_ppi(flatten.ppi));
             let flattening = ifpdf_flatten::prepare(doc, flatten, &flatten_limits)?;
             prepared_combinations(plan, annotations.as_ref(), &flattening)?;
             Some(flattening)
@@ -792,21 +749,14 @@ fn prepare(
         .annotations
         .as_ref()
         .is_some_and(|a| !a.keep.contains(&Name::new(&b"Widget"[..])));
-    // The walk of holders and the writing of entries — counted against `limits.work` after the
-    // streams.
+    // The walk of holders — counted against `limits.work` after the streams.
     let mut work = crate::entries::Work {
         used: out.work,
         limit: limits.work,
     };
     if need_appearances(doc)
         && !acroform_dropped
-        && crate::entries::appearances_refused(
-            doc,
-            &mut colors,
-            target.annotation_colors,
-            limits.depth,
-            &mut work,
-        )?
+        && crate::entries::appearances_refused(doc, &mut colors, limits.depth, &mut work)?
     {
         out.refuse(
             code::NOT_READY,
@@ -814,21 +764,7 @@ fn prepare(
             "AcroForm".to_string(),
         );
     }
-    let entries = if target.annotation_colors {
-        Some(crate::entries::prepare(
-            doc,
-            &mut colors,
-            &mut out,
-            limits.depth,
-            &mut work,
-        )?)
-    } else {
-        None
-    };
-    let mut prepared = Prepared {
-        entries,
-        ..Prepared::default()
-    };
+    let mut prepared = Prepared::default();
     decide(
         doc,
         &mut colors,
@@ -844,7 +780,6 @@ fn prepare(
         &mut out,
         &mut prepared,
         &mut report,
-        limits,
     )?;
     refusal(&out)?;
     // Decision 5: the inks plan with the alternates converted in their contexts.
@@ -968,15 +903,6 @@ fn prepare(
                 .keys()
                 .map(|id| crate::inks::Write::Path(*id, Vec::new())),
         );
-        // Colour entries of S1-72 annotations (item 5): the holder and the path of each entry.
-        if let Some(entries) = &prepared.entries {
-            writes.extend(
-                entries
-                    .paths()
-                    .iter()
-                    .map(|(holder, path)| crate::inks::Write::Path(*holder, path.clone())),
-            );
-        }
         let inks_writes = crate::inks::writes(&step.plan);
         crate::inks::check_three(
             &writes,
@@ -1128,8 +1054,7 @@ fn decide(
     for place in conflicts {
         out.refuse(code::CONTEXT, "different results across calls", place);
     }
-    // Objects a mask or a `KeepContent` region shares with the region are copied (P1d,
-    // decision 3): streams, group holders, space objects, images, shadings, dictionaries.
+    // Objects a mask shares with the region are copied (P1d, decision 3): streams, group holders, space objects, images, shadings, dictionaries.
     let mut seeds = crate::copies::Seeds {
         objects: BTreeSet::new(),
         dicts: BTreeSet::new(),
@@ -1140,8 +1065,6 @@ fn decide(
         .extend(group_edits.keys().map(|(holder, _)| *holder));
     report.groups.replaced = group_edits.len();
     report.groups.kept = out.groups_kept.len();
-    report.groups.keep_content = out.groups_regions.len();
-    report.groups.keep_content_paints = out.region_paints;
     report.groups.opm_places = out.group_opm.iter().cloned().collect();
     report.groups.dev_places = out.group_dev.iter().cloned().collect();
     if !group_edits.is_empty() {
@@ -1361,9 +1284,9 @@ fn decide(
             continue;
         };
         // `gray: KOnly` (decision 3): the uses of a replaced `/DefaultGray` keep their
-        // operators as DeviceGray, so the entry goes; seen by a mask or a `KeepContent`
-        // frame (which keep it) and by a converted one, the area would read it two ways.
-        // Seen only by masks and `KeepContent` frames: as at `OFF` (decisions 1, 5).
+        // operators as DeviceGray, so the entry goes; seen by a mask (which keeps it) and by
+        // a converted frame, the area would read it two ways. Seen only by masks: as at `OFF`
+        // (decisions 1, 5).
         if usage.gray && !(usage.incomplete && !usage.converted) {
             if usage.incomplete {
                 out.refuse(
@@ -1741,7 +1664,6 @@ fn output_intent(
     out: &mut Collected,
     prepared: &mut Prepared,
     report: &mut Report,
-    limits: &Limits,
 ) -> Result<(), Error> {
     let intents = doc.output_intents()?.value;
     let mut differing: Vec<String> = Vec::new();
@@ -1785,26 +1707,6 @@ fn output_intent(
                     place,
                 );
             }
-        }
-        Some(OutputIntentRule::Keep) => {
-            if !differing.is_empty() {
-                report.warnings.push(Warning {
-                    code: code::OUTPUT_INTENT.to_string(),
-                    message: "output intent profile differs from destination".to_string(),
-                    places: differing,
-                });
-            }
-        }
-        Some(OutputIntentRule::Replace { identifier }) => {
-            replace_intents(
-                doc,
-                colors,
-                target,
-                identifier,
-                (out, limits),
-                prepared,
-                report,
-            )?;
         }
         Some(OutputIntentRule::Drop) => {
             let mut pages = Vec::new();
@@ -2363,258 +2265,6 @@ fn devicen(doc: &Document, out: &mut Collected, report: &mut Report, next: u32) 
     }
     report.devicen_dicts = dn.dicts.len();
     Some(dn)
-}
-
-/// A text string as S1-45 writes it (`ifpdf-draw`; ISO 32000-2 §7.9.2.2): printable ASCII as
-/// is (PDFDocEncoding equals ASCII there), else UTF-16BE after the mark `FE FF`, characters
-/// outside the BMP as surrogate pairs.
-fn text_string(value: &str) -> Object {
-    if value.bytes().all(|byte| (0x20..=0x7e).contains(&byte)) {
-        return Object::Str(value.as_bytes().to_vec());
-    }
-    let mut bytes = vec![0xfe, 0xff];
-    for unit in value.encode_utf16() {
-        bytes.extend_from_slice(&unit.to_be_bytes());
-    }
-    Object::Str(bytes)
-}
-
-/// Where an output intent dictionary sits: an indirect object, or item `index` of the
-/// `/OutputIntents` array of a catalog or page dictionary (`key`) or of an array object.
-#[derive(Clone, Copy, Debug)]
-enum IntentAt {
-    Object,
-    Item { key: bool, index: usize },
-}
-
-/// Output intent `Replace` (P1d, decision 4; T10): each catalog and page intent dictionary becomes
-/// one with the key set of S1-45: `/Type` and `/S` kept, `/DestOutputProfile` = P (an existing
-/// intent profile equal to P by reference, else one new stream), `/OutputConditionIdentifier` from
-/// the rule, `/Info` = P's description. Other keys go. Warnings `transform.output_intent`:
-/// DeviceCMYK paints left at the CMYK target, and P's class off S1-45's rule for `/S` (`GTS_PDFX`:
-/// `prtr`; `GTS_PDFA1`: `prtr` or `mntr`).
-fn replace_intents(
-    doc: &Document,
-    colors: &mut Colors<'_>,
-    target: &ColorTarget,
-    identifier: &[u8],
-    (out, limits): (&mut Collected, &Limits),
-    prepared: &mut Prepared,
-    report: &mut Report,
-) -> Result<(), Error> {
-    let mut found: Vec<(ObjId, IntentAt, Dict, String)> = Vec::new();
-    let mut holders: Vec<(ObjId, Dict, String)> = Vec::new();
-    if let Some(root) = doc.store().root() {
-        holders.push((root, doc.catalog().clone(), "Catalog".to_string()));
-    }
-    for number in 1..=doc.page_count() {
-        if let Some(Ok(page)) = doc.page(number)
-            && let Some(id) = page.id()
-        {
-            holders.push((id, page.dict().clone(), format!("page {number}")));
-        }
-    }
-    let mut seen: BTreeSet<ObjId> = BTreeSet::new();
-    // An indirect array met through many owners is collected once; every item collected is
-    // charged to the work limit (security review 2026-12-06, principle 7).
-    let mut arrays: BTreeSet<ObjId> = BTreeSet::new();
-    for (holder, dict, place) in holders {
-        let (owner, key, items) = match dict.get(b"OutputIntents") {
-            Some(Object::Ref(id)) => {
-                if !arrays.insert(*id) {
-                    continue;
-                }
-                match resolve(doc, &Object::Ref(*id)).ok().flatten() {
-                    Some(Object::Array(items)) => (*id, false, items),
-                    _ => continue,
-                }
-            }
-            Some(Object::Array(items)) => (holder, true, items.clone()),
-            _ => continue,
-        };
-        out.work = out.work.saturating_add(items.len() as u64);
-        if out.work > limits.work {
-            return Err(Error::new(code::LIMIT, "work limit exceeded"));
-        }
-        for (index, item) in items.iter().enumerate() {
-            match item {
-                Object::Ref(id) => {
-                    if seen.insert(*id)
-                        && let Some(intent) = resolve_dict(doc, item).ok().flatten()
-                    {
-                        found.push((*id, IntentAt::Object, intent, place.clone()));
-                    }
-                }
-                Object::Dict(intent) => found.push((
-                    owner,
-                    IntentAt::Item { key, index },
-                    intent.clone(),
-                    place.clone(),
-                )),
-                _ => {}
-            }
-        }
-    }
-    if found.is_empty() {
-        return Ok(());
-    }
-    // New bytes (the profile stream, the new dictionaries) count against the memory limit
-    // (security review 2026-12-06, principle 7).
-    let mut new_bytes = 0usize;
-    let over = |prepared: &Prepared, new_bytes: usize| {
-        prepared.bytes.saturating_add(new_bytes) > limits.memory
-    };
-    // P by reference: an existing intent profile equal to P, else a new stream.
-    let existing = found
-        .iter()
-        .filter_map(|(_, _, intent, _)| {
-            intent.get(b"DestOutputProfile").and_then(Object::as_ref_id)
-        })
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .find(|id| colors.is_p_id(*id));
-    let profile = match existing {
-        Some(id) => id,
-        None => {
-            let id = ObjId::new(prepared.copies.next, 0);
-            let mut dict = Dict::default();
-            let n = i64::try_from(target.model.components()).unwrap_or(4);
-            dict.insert(Name::new(&b"N"[..]), Object::Int(n));
-            prepared.intent_profile = Some((id, dict, Bytes::from(target.destination.to_vec())));
-            // The new profile stream counts against the memory limit.
-            new_bytes = new_bytes.saturating_add(target.destination.len());
-            id
-        }
-    };
-    let header = ifpdf_info::icc_header(&target.destination);
-    let info = header
-        .description
-        .clone()
-        .filter(|text| !text.trim().is_empty());
-    let class = header.class.clone().unwrap_or_default();
-    let mut off_class: Vec<String> = Vec::new();
-    for (holder, at, old, place) in found {
-        let mut new = Dict::default();
-        for key in [&b"Type"[..], b"S"] {
-            if let Some(value) = old.get(key) {
-                new.insert(Name::new(key), value.clone());
-            }
-        }
-        new.insert(Name::new(&b"DestOutputProfile"[..]), Object::Ref(profile));
-        new.insert(
-            Name::new(&b"OutputConditionIdentifier"[..]),
-            Object::Str(identifier.to_vec()),
-        );
-        if let Some(info) = &info {
-            new.insert(Name::new(&b"Info"[..]), text_string(info));
-        }
-        if let Some(id) = old.get(b"DestOutputProfile").and_then(Object::as_ref_id)
-            && id != profile
-        {
-            report.removed_refs += 1;
-        }
-        let fits = match old.get(b"S").and_then(Object::as_name) {
-            Some(b"GTS_PDFX") => class == "prtr",
-            Some(b"GTS_PDFA1") => class == "prtr" || class == "mntr",
-            _ => true,
-        };
-        if !fits {
-            off_class.push(place);
-        }
-        if new != old {
-            // The new dictionary: its fixed keys and names, the identifier and `/Info`.
-            new_bytes = new_bytes
-                .saturating_add(INTENT_BYTES)
-                .saturating_add(identifier.len())
-                .saturating_add(info.as_ref().map_or(0, String::len));
-            if over(prepared, new_bytes) {
-                return Err(Error::new(code::LIMIT, "memory limit exceeded"));
-            }
-            prepared.intents.push((holder, at, new));
-        }
-    }
-    if over(prepared, new_bytes) {
-        return Err(Error::new(code::LIMIT, "memory limit exceeded"));
-    }
-    prepared.bytes = prepared.bytes.saturating_add(new_bytes);
-    if target.model == Model::Cmyk && out.cmyk_paints > 0 {
-        report.warnings.push(Warning {
-            code: code::OUTPUT_INTENT.to_string(),
-            message: format!(
-                "{} DeviceCMYK paints left unconverted under the replaced output intent",
-                out.cmyk_paints
-            ),
-            places: Vec::new(),
-        });
-    }
-    if !off_class.is_empty() {
-        off_class.dedup();
-        report.warnings.push(Warning {
-            code: code::OUTPUT_INTENT.to_string(),
-            message: format!(
-                "destination profile class {class} off the output intent /S rule (GTS_PDFX: \
-                 prtr; GTS_PDFA1: prtr or mntr)"
-            ),
-            places: off_class,
-        });
-    }
-    Ok(())
-}
-
-/// Bytes counted for a new output intent dictionary besides its identifier and `/Info`:
-/// the keys `/Type`, `/S`, `/DestOutputProfile`, `/OutputConditionIdentifier`, `/Info` with
-/// the two names and the reference, rounded up.
-const INTENT_BYTES: usize = 128;
-
-/// New output intent dictionaries (`Replace`) in the transaction.
-fn write_intents(
-    edit: &mut PageEdit<'_>,
-    intents: &[(ObjId, IntentAt, Dict)],
-) -> Result<(), ifpdf_model::Error> {
-    // One edit per holder: the items of one array are set in place, the array is not
-    // copied per item.
-    let mut by_holder: BTreeMap<ObjId, Vec<(IntentAt, &Dict)>> = BTreeMap::new();
-    for (holder, at, dict) in intents {
-        by_holder.entry(*holder).or_default().push((*at, dict));
-    }
-    for (holder, items) in by_holder {
-        edit.batch().edit(holder, |put| {
-            // The direct `/OutputIntents` array of a catalog or page dictionary: taken
-            // out once, put back once.
-            let mut direct = None;
-            for (at, dict) in &items {
-                let item = Object::Dict((*dict).clone());
-                match *at {
-                    IntentAt::Object => *put = Put::Object(item),
-                    IntentAt::Item { key: false, index } => {
-                        if let Put::Object(Object::Array(list)) = put
-                            && let Some(slot) = list.get_mut(index)
-                        {
-                            *slot = item;
-                        }
-                    }
-                    IntentAt::Item { key: true, index } => {
-                        if direct.is_none() {
-                            direct = dict_mut(put).and_then(|d| {
-                                match d.get(b"OutputIntents").cloned() {
-                                    Some(Object::Array(list)) => Some(list),
-                                    _ => None,
-                                }
-                            });
-                        }
-                        if let Some(slot) = direct.as_mut().and_then(|l| l.get_mut(index)) {
-                            *slot = item;
-                        }
-                    }
-                }
-            }
-            if let (Some(list), Some(d)) = (direct, dict_mut(put)) {
-                d.insert(Name::new(&b"OutputIntents"[..]), Object::Array(list));
-            }
-            Ok(())
-        })?;
-    }
-    Ok(())
 }
 
 fn drop_output_intents(edit: &mut PageEdit<'_>, pages: &[usize]) -> Result<(), ifpdf_model::Error> {

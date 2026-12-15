@@ -78,9 +78,9 @@ fn window_options() {
     }
 }
 
-/// The page of the families: 144 × 108 pt, at 100 dpi 200 × 150 pixels.
+/// The page of the families: 144 × 108 pt, at 100 ppi 200 × 150 pixels.
 const MEDIA: &str = "0 0 144 108";
-const DPI: u32 = 100;
+const PPI: u32 = 100;
 
 /// Family 1: nonzero and even-odd curves, zero-width lines, a wide stroke with round joins,
 /// dashes, a `W n` clip.
@@ -407,7 +407,7 @@ struct Config {
 
 /// C0–C4 of T1.
 fn configs() -> Vec<Config> {
-    let base = Options::new(DPI);
+    let base = Options::new(PPI);
     let mut c1 = base.clone();
     c1.bits = Bits::Sixteen;
     let mut c2 = base.clone();
@@ -687,6 +687,7 @@ fn check_family(name: &str) {
             options.kept = Some(kept.clone());
             options
         };
+        let first = chosen.first().copied().copied();
         for window in chosen {
             let mut options = config.options.clone();
             options.window = Some(*window);
@@ -701,10 +702,30 @@ fn check_family(name: &str) {
         let (fresh, _) = outcome(&doc, &config.options, config.rows);
         let (served, _) = outcome(&doc, &through(&config.options), config.rows);
         assert_eq!(served, fresh, "{name} {}: the whole page kept", config.name);
-        // C4's windows of one to five rows take one pass, the others several (L3).
-        if config.name != "C4" {
+        // C4's windows of one to five rows take one pass, the others several (L3): no record.
+        // A window that cuts an image draw (brief S1-207 P1, T2) or a path's rows (brief S1-215
+        // P2) keeps a record for its own held area only: the first chosen window rendered once
+        // more through the store is a page hit.
+        if config.name != "C4"
+            && let Some(window) = first
+        {
+            let mut options = config.options.clone();
+            options.window = Some(window);
+            let before = kept.stats().page_hits;
+            let (served, _) = outcome(&doc, &through(&options), config.rows);
+            let (fresh, _) = outcome(&doc, &options, config.rows);
+            assert_eq!(
+                served, fresh,
+                "{name} {} {window:?}: kept again",
+                config.name
+            );
             let stats = kept.stats();
-            assert!(stats.page_hits >= 1, "{name} {}: {stats:?}", config.name);
+            assert_eq!(
+                stats.page_hits,
+                before + 1,
+                "{name} {}: {stats:?}",
+                config.name
+            );
         }
     }
 }
@@ -807,4 +828,709 @@ fn huge_window_refused() {
     })
     .unwrap_or_else(|e| panic!("render_rows: {e}"));
     assert_eq!(rows, 1000, "every window row reached the receiver");
+}
+
+/// The samples of an unpainted pixel per plate: those of a page without content.
+fn unpainted_of(pdf: &Pdf, options: &Options) -> Vec<(Vec<u8>, u16)> {
+    let blank = open(
+        &Pdf {
+            content: Vec::new(),
+            ..pdf.clone()
+        }
+        .bytes(),
+    );
+    plates(&blank, options, false)
+        .planes
+        .iter()
+        .map(|plane| {
+            let v = match &plane.samples {
+                Samples::U8(v) => u16::from(v[0]),
+                Samples::U16(v) => v[0],
+            };
+            (plane.name.as_bytes().to_vec(), v)
+        })
+        .collect()
+}
+
+/// T1 of brief S1-207 P1: on C0 and C2 the window's warnings, repairs and skipped kinds equal the
+/// page's, and its plates the page's crop. `want`: a text the page's notes hold on C0.
+fn check_notes(name: &str, pdf: &Pdf, window: Window, want: &str) {
+    let doc = open(&pdf.bytes());
+    let page = doc.page(1).expect("page 1").expect("page");
+    let notes =
+        |r: &ifpdf_render::Rendered| format!("{:?}\n{:?}\n{:?}", r.warnings, r.repairs, r.skipped);
+    for config in configs()
+        .into_iter()
+        .filter(|c| matches!(c.name, "C0" | "C2"))
+    {
+        let whole = ifpdf_render::render(&doc, &page, &config.options)
+            .unwrap_or_else(|e| panic!("{name} {}: {e}", config.name));
+        if config.name == "C0" {
+            assert!(
+                notes(&whole).contains(want),
+                "{name}: the page holds no {want:?}: {}",
+                notes(&whole)
+            );
+        }
+        let mut options = config.options.clone();
+        options.window = Some(window);
+        let got = ifpdf_render::render(&doc, &page, &options)
+            .unwrap_or_else(|e| panic!("{name} {} window: {e}", config.name));
+        assert_eq!(notes(&got), notes(&whole), "{name} {}: notes", config.name);
+        let want = crop(&whole.plates, &window, &unpainted_of(pdf, &config.options));
+        if let Some(diff) = first_difference(&got.plates, &want) {
+            panic!("{name} {} {window:?}: {diff}", config.name);
+        }
+    }
+}
+
+/// The page of T1 (S1-207 P1): `content` over a fill inside the window, `objects` from 5.
+fn notes_page(content: &str, resources: &str, objects: Vec<Vec<u8>>) -> Pdf {
+    let content = format!("0 0.6 0.2 0 k 80 10 60 60 re f {content}");
+    let mut pdf = Pdf::new(MEDIA, &content);
+    pdf.resources = resources.into();
+    pdf.objects = objects;
+    pdf
+}
+
+/// The window of T1: page pixels 110–170 × 40–100 (the page is 200 × 150).
+const NOTES_WINDOW: Window = Window {
+    x: 110,
+    y: 40,
+    width: 60,
+    height: 60,
+};
+
+/// T1 (a): an image with its own `/SMask` and a `/Mask` stream wholly outside the window, clipped
+/// to its own square (so that the clip, which `draw` reads, lies outside the window too): the
+/// window keeps the page's note that the `/SMask` cancels the `/Mask`.
+#[test]
+fn image_notes_smask_over_mask() {
+    let rgb: Vec<u8> = (0..48u32).map(|k| (k * 53 % 256) as u8).collect();
+    let smask: Vec<u8> = (0..16u32).map(|k| (k * 15) as u8).collect();
+    let pdf = notes_page(
+        "q 8 30 40 40 re W n 40 0 0 40 8 30 cm /Im Do Q",
+        "/XObject << /Im 5 0 R >>",
+        vec![
+            stream(
+                "/Type /XObject /Subtype /Image /Width 4 /Height 4 /ColorSpace /DeviceRGB \
+                 /BitsPerComponent 8 /SMask 6 0 R /Mask 7 0 R",
+                &rgb,
+            ),
+            stream(
+                "/Type /XObject /Subtype /Image /Width 4 /Height 4 /ColorSpace /DeviceGray \
+                 /BitsPerComponent 8",
+                &smask,
+            ),
+            stream(
+                "/Type /XObject /Subtype /Image /Width 4 /Height 4 /ImageMask true \
+                 /BitsPerComponent 1",
+                &[0x50, 0xa0, 0x50, 0xa0],
+            ),
+        ],
+    );
+    check_notes("smask over mask", &pdf, NOTES_WINDOW, "cancels the /Mask");
+}
+
+/// T1 (b), the Ts1 count: a DeviceGray image whose mid gray (K = 1 − g against the gs curve)
+/// lies outside the window after its first row, its white elsewhere.
+#[test]
+fn image_notes_gray() {
+    let pdf = notes_page(
+        SPLIT_DRAW,
+        "/XObject << /Im 5 0 R >>",
+        vec![split_image(
+            "/DeviceGray",
+            "/Intent /Perceptual",
+            &[255],
+            &[128],
+        )],
+    );
+    check_notes("gray", &pdf, NOTES_WINDOW, "1 − g");
+    check_cut("gray", &pdf, NOTES_WINDOW);
+}
+
+/// T1-cut of brief S1-215 P1: on C0 the window samples fewer pixels than the page. Its page does
+/// not compose and its fill is not cut, so only the image's sampling differs: the valued draw is
+/// cut.
+fn check_cut(name: &str, pdf: &Pdf, window: Window) {
+    let doc = open(&pdf.bytes());
+    let page = doc.page(1).expect("page 1").expect("page");
+    let pixels = |options: &Options| {
+        let (result, spent, _) = ifpdf_render::render_measured(&doc, &page, options);
+        result.unwrap_or_else(|e| panic!("{name}: {e}"));
+        spent.pixels
+    };
+    let options = Options::new(PPI);
+    let whole = pixels(&options);
+    let mut windowed = options.clone();
+    windowed.window = Some(window);
+    let got = pixels(&windowed);
+    assert!(
+        got < whole,
+        "{name}: the window's pixels {got}, the page's {whole}"
+    );
+}
+
+/// T1 (b), the first evaluation: an `ICCBased` image whose profile is not read, wholly outside
+/// the window: its note comes from the space's preparation, which the window's cut draw makes
+/// on its first row.
+#[test]
+fn image_notes_first_evaluation() {
+    let pdf = notes_page(
+        "q 40 0 0 40 8 30 cm /Im Do Q",
+        "/XObject << /Im 5 0 R >>",
+        vec![
+            stream(
+                "/Type /XObject /Subtype /Image /Width 2 /Height 2 /ColorSpace [/ICCBased 6 0 R] \
+                 /BitsPerComponent 8",
+                &[10, 200, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120],
+            ),
+            stream("/N 3 /Alternate /DeviceRGB", b"not a profile"),
+        ],
+    );
+    check_notes("first evaluation", &pdf, NOTES_WINDOW, "pdf.");
+}
+
+/// T1 (c): an image inside a tiling cell, an image mask alone inside another cell, and an image
+/// mask inside a cached Type 3 glyph, all cut by the window: they paint outside page coordinates
+/// and are not cut. The lone mask's cell is first executed once in its own frame (the cell sample
+/// of S1-49, part 3, rule 7), away from the window: cut there, it would leave the sample empty.
+#[test]
+fn image_notes_cell_and_glyph() {
+    let rgb: Vec<u8> = (0..48u32).map(|k| (k * 29 % 256) as u8).collect();
+    let mut glyph = b"1000 0 0 0 1000 1000 d1 q 1000 0 0 1000 0 0 cm \
+        BI /W 8 /H 8 /IM true /BPC 1 ID "
+        .to_vec();
+    glyph.extend_from_slice(&[0x0f, 0x3c, 0xf0, 0xc3, 0x0f, 0x3c, 0xf0, 0xc3]);
+    glyph.extend_from_slice(b" EI Q");
+    let mut cell = b"0.2 0.7 0 0 k q 13 0 0 11 0 0 cm BI /W 8 /H 8 /IM true /BPC 1 ID ".to_vec();
+    cell.extend_from_slice(&[0x0f, 0x3c, 0xf0, 0xc3, 0x0f, 0x3c, 0xf0, 0xc3]);
+    cell.extend_from_slice(b" EI Q");
+    let pdf = notes_page(
+        "q /Pattern cs /P scn 60 30 70 50 re f Q \
+         q /Pattern cs /P2 scn 90 40 50 40 re f Q \
+         BT /T3 18 Tf 0.9 0 0.1 0 k 4 52 Td (aaaaaaa) Tj ET",
+        "/Pattern << /P 6 0 R /P2 9 0 R >> /Font << /T3 7 0 R >>",
+        vec![
+            stream(
+                "/Type /XObject /Subtype /Image /Width 4 /Height 4 /ColorSpace /DeviceRGB \
+                 /BitsPerComponent 8",
+                &rgb,
+            ),
+            stream(
+                "/PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 13 11] /XStep 13 \
+                 /YStep 11 /Resources << /XObject << /Im 5 0 R >> >>",
+                b"q 13 0 0 11 0 0 cm /Im Do Q",
+            ),
+            b"<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] \
+               /FontMatrix [0.001 0 0 0.001 0 0] /CharProcs << /a 8 0 R >> \
+               /Encoding << /Type /Encoding /Differences [97 /a] >> /FirstChar 97 \
+               /LastChar 97 /Widths [1100] >>"
+                .to_vec(),
+            stream("", &glyph),
+            stream(
+                "/PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 13 11] /XStep 13 \
+                 /YStep 11 /Resources << >>",
+                &cell,
+            ),
+        ],
+    );
+    check_notes("cell and glyph", &pdf, NOTES_WINDOW, "");
+}
+
+/// A 2 × 2 image of `components` per sample: its first row and its right column `a`, the sample
+/// of its second row and left column `n`. Drawn by [`SPLIT_DRAW`], the left column lies outside
+/// [`NOTES_WINDOW`] and the right column crosses it, so a window cut through the image never
+/// samples `n` after the first row (T1 (b) of S1-207 P1).
+fn split_samples(a: &[u8], n: &[u8]) -> Vec<u8> {
+    [a, a, n, a].concat()
+}
+
+/// The placement of the split image: page pixels 28–167 × 53–122.
+const SPLIT_DRAW: &str = "q 100 0 0 50 20 20 cm /Im Do Q";
+
+/// The split image's dictionary over `space`.
+fn split_image(space: &str, extra: &str, a: &[u8], n: &[u8]) -> Vec<u8> {
+    stream(
+        &format!(
+            "/Type /XObject /Subtype /Image /Width 2 /Height 2 /ColorSpace {space} \
+             /BitsPerComponent 8 {extra}"
+        ),
+        &split_samples(a, n),
+    )
+}
+
+/// T1 (b), `INDEX_NOTE`: an Indexed image whose index after `/Decode` (1.506) rounds otherwise
+/// than gs truncates it, only in the sample outside the window.
+#[test]
+fn image_notes_indexed() {
+    let pdf = notes_page(
+        SPLIT_DRAW,
+        "/XObject << /Im 5 0 R >>",
+        vec![split_image(
+            "[/Indexed /DeviceRGB 3 <ff0000 00ff00 0000ff 808080>]",
+            "/Decode [0 3]",
+            &[0],
+            &[128],
+        )],
+    );
+    check_notes("indexed", &pdf, NOTES_WINDOW, "Indexed index after /Decode");
+    check_cut("indexed", &pdf, NOTES_WINDOW);
+}
+
+/// The gray image of T2 (S1-215 P1), object 5: 4 × 3, white except 128 in its first and last
+/// columns on image rows 1 and 2 (under `/Perceptual` every tone but white raises the K = 1 − g
+/// mark).
+fn steps_gray() -> Vec<u8> {
+    stream(
+        "/Type /XObject /Subtype /Image /Width 4 /Height 3 /ColorSpace /DeviceGray \
+         /BitsPerComponent 8 /Intent /Perceptual",
+        &[255, 255, 255, 255, 128, 255, 255, 128, 128, 255, 255, 128],
+    )
+}
+
+/// T2 of S1-215 P1 on one page and its windows, on C0: the plates equal the page's crop and the
+/// notes the page's, which hold every text of `wants`; with `fewer`, each window samples fewer
+/// pixels.
+fn check_steps(name: &str, pdf: &Pdf, windows: &[Window], wants: &[&str], fewer: bool) {
+    let doc = open(&pdf.bytes());
+    let page = doc.page(1).expect("page 1").expect("page");
+    let notes =
+        |r: &ifpdf_render::Rendered| format!("{:?}\n{:?}\n{:?}", r.warnings, r.repairs, r.skipped);
+    let render = |options: &Options| {
+        let (result, spent, _) = ifpdf_render::render_measured(&doc, &page, options);
+        (
+            result.unwrap_or_else(|e| panic!("{name}: {e}")),
+            spent.pixels,
+        )
+    };
+    let options = Options::new(PPI);
+    let (whole, whole_pixels) = render(&options);
+    for want in wants {
+        assert!(
+            notes(&whole).contains(want),
+            "{name}: the page holds no {want}: {}",
+            notes(&whole)
+        );
+    }
+    let unpainted = unpainted_of(pdf, &options);
+    for (k, window) in windows.iter().enumerate() {
+        let mut windowed = options.clone();
+        windowed.window = Some(*window);
+        let (got, pixels) = render(&windowed);
+        assert_eq!(notes(&got), notes(&whole), "{name} w{}: notes", k + 1);
+        let want = crop(&whole.plates, window, &unpainted);
+        if let Some(diff) = first_difference(&got.plates, &want) {
+            panic!("{name} w{} {window:?}: {diff}", k + 1);
+        }
+        if fewer {
+            assert!(
+                pixels < whole_pixels,
+                "{name} w{}: the window's pixels {pixels}, the page's {whole_pixels}",
+                k + 1
+            );
+        }
+    }
+}
+
+/// T2 of brief S1-215 P1. Page 1, the page `deep` in miniature: two copies of a form whose
+/// transparency group draws the gray image (composed onto the plates: the `1 − g` mark) and over
+/// it an Indexed image with its own `/SMask`, each under a luminosity soft mask whose `/G` group
+/// (`/CS /DeviceCMYK`) draws an Indexed image with `/Decode [0 3]` (its note only in its outer
+/// columns) and over it the gray image, both converted to the mask's gray; beside them a
+/// DeviceCMYK image and a DeviceCMYK image with a `/SMask`. Page 2, without transparency: the gray image turned by 90°
+/// (`Landscape`, painted by the phase B `Rows`) and by 30° (a skew, not cut). The windows: w1
+/// through the first copy or the 90° image, w2 missing every image, w3 through the second copy or
+/// the 30° image, each holding only samples of the middle two columns of the images it crosses.
+#[test]
+fn image_steps() {
+    let window = |x: i32, y: i32, width: u32, height: u32| Window {
+        x,
+        y,
+        width,
+        height,
+    };
+    let mut first = Pdf::new(
+        MEDIA,
+        "q 1 0 0 1 10 60 cm /M gs /Fm Do Q q 1 0 0 1 60 60 cm /M gs /Fm Do Q \
+         q 40 0 0 30 10 10 cm /C Do Q q 40 0 0 30 60 10 cm /Cs Do Q",
+    );
+    first.resources = "/ExtGState << /M << /SMask << /S /Luminosity /G 9 0 R >> >> >> \
+        /XObject << /Fm 6 0 R /C 10 0 R /Cs 11 0 R >>"
+        .into();
+    let cmyk: Vec<u8> = (0..48u32).map(|k| (k * 37 % 256) as u8).collect();
+    let soft = [255u8, 200, 150, 100, 220, 180, 140, 90, 250, 170, 130, 60];
+    first.objects = vec![
+        steps_gray(),
+        // 6: the form with a transparency group.
+        stream(
+            "/Type /XObject /Subtype /Form /BBox [0 0 40 30] /Group << /S /Transparency >> \
+             /Resources << /XObject << /Gi 5 0 R /Ix 7 0 R >> >>",
+            b"q 40 0 0 30 0 0 cm /Gi Do Q q 40 0 0 30 0 0 cm /Ix Do Q",
+        ),
+        // 7: the Indexed image with its own `/SMask`, the identity `/Decode`.
+        stream(
+            "/Type /XObject /Subtype /Image /Width 4 /Height 3 \
+             /ColorSpace [/Indexed /DeviceCMYK 1 <00000000c0408020>] /BitsPerComponent 8 \
+             /Decode [0 255] /SMask 8 0 R",
+            &[0, 1, 0, 1, 1, 0, 1, 0, 0, 1, 1, 0],
+        ),
+        stream(
+            "/Type /XObject /Subtype /Image /Width 4 /Height 3 /ColorSpace /DeviceGray \
+             /BitsPerComponent 8",
+            &soft,
+        ),
+        // 9: the luminosity mask's group.
+        stream(
+            "/Type /XObject /Subtype /Form /BBox [0 0 40 30] \
+             /Group << /S /Transparency /CS /DeviceCMYK >> \
+             /Resources << /XObject << /Gi 5 0 R /Id 13 0 R >> >>",
+            b"q 40 0 0 30 0 0 cm /Id Do Q q 40 0 0 30 0 0 cm /Gi Do Q",
+        ),
+        stream(
+            "/Type /XObject /Subtype /Image /Width 4 /Height 3 /ColorSpace /DeviceCMYK \
+             /BitsPerComponent 8",
+            &cmyk,
+        ),
+        stream(
+            "/Type /XObject /Subtype /Image /Width 4 /Height 3 /ColorSpace /DeviceCMYK \
+             /BitsPerComponent 8 /SMask 12 0 R",
+            &cmyk,
+        ),
+        stream(
+            "/Type /XObject /Subtype /Image /Width 4 /Height 3 /ColorSpace /DeviceGray \
+             /BitsPerComponent 8",
+            &soft,
+        ),
+        // 13: the mask's Indexed image; 128 (index 1.506 after `/Decode`, `image_notes_indexed`)
+        // only in its outer columns, on image rows 1 and 2; 0, 85, 170 and 255 give whole indexes.
+        stream(
+            "/Type /XObject /Subtype /Image /Width 4 /Height 3 \
+             /ColorSpace [/Indexed /DeviceCMYK 3 <00000000c0408020208040c0000000ff>] \
+             /BitsPerComponent 8 /Decode [0 3]",
+            &[0, 85, 170, 255, 128, 170, 85, 128, 128, 0, 255, 128],
+        ),
+    ];
+    // The copies' middle two columns: page pixels 27.8–55.6 and 97.2–125, rows 25–66.7.
+    check_steps(
+        "page 1",
+        &first,
+        &[
+            window(29, 20, 25, 52),
+            window(150, 5, 40, 30),
+            window(99, 20, 25, 52),
+        ],
+        &["1 − g", "Indexed index after /Decode"],
+        false,
+    );
+    let mut second = Pdf::new(
+        MEDIA,
+        "q 0 40 -30 0 50 10 cm /G Do Q q 34.64 20 -15 25.98 100 20 cm /G Do Q",
+    );
+    second.resources = "/XObject << /G 5 0 R >>".into();
+    second.objects = vec![steps_gray()];
+    // The 90° image's middle two columns: page pixel rows 94.4–122.2, its rows 27.8–69.4; the
+    // 30° image's centre (152.5, 90.3) in its row 1 and columns 1 and 2.
+    check_steps(
+        "page 2",
+        &second,
+        &[
+            window(20, 96, 60, 25),
+            window(5, 5, 20, 20),
+            window(150, 88, 6, 6),
+        ],
+        &["1 − g"],
+        true,
+    );
+}
+
+/// T1 (b), Ts2: a Lab image with a D65 white point; its black is the same relative to either
+/// white, its saturated sample (outside the window) is not.
+#[test]
+fn image_notes_lab() {
+    let pdf = notes_page(
+        SPLIT_DRAW,
+        "/XObject << /Im 5 0 R >>",
+        vec![split_image(
+            "[/Lab << /WhitePoint [0.9505 1 1.089] >>]",
+            "/Decode [0 100 0 100 0 0]",
+            &[0, 0, 0],
+            &[128, 255, 0],
+        )],
+    );
+    check_notes("lab", &pdf, NOTES_WINDOW, "Lab always relative to D50");
+}
+
+/// T1 (b), Ts3: a CalRGB image; its black is the same by either gamma, its colour (outside the
+/// window) is not.
+#[test]
+fn image_notes_cal() {
+    let pdf = notes_page(
+        SPLIT_DRAW,
+        "/XObject << /Im 5 0 R >>",
+        vec![split_image(
+            "[/CalRGB << /WhitePoint [0.9505 1 1.089] /Gamma [2.2 2.2 2.2] >>]",
+            "",
+            &[0, 0, 0],
+            &[200, 60, 120],
+        )],
+    );
+    check_notes("cal", &pdf, NOTES_WINDOW, "CAT02");
+}
+
+/// T1 (b), C10: a DeviceRGB image on a page whose group space is an ICCBased RGB other than the
+/// page's RGB (gamma 1.8, ISO 32000-2 §11.7.2): each of its colours is counted, the one outside
+/// the window too.
+#[test]
+fn image_notes_group_cie() {
+    let profile = ifpdf_color::transform_api::cal_profile_bytes(
+        [0.9642, 1.0, 0.8249],
+        [0.0; 3],
+        &[1.8, 1.8, 1.8],
+        Some([
+            0.4361, 0.2225, 0.0139, 0.3851, 0.7169, 0.0971, 0.1431, 0.0606, 0.7141,
+        ]),
+    );
+    let mut pdf = notes_page(
+        SPLIT_DRAW,
+        "/XObject << /Im 5 0 R >>",
+        vec![
+            split_image("/DeviceRGB", "", &[0, 0, 0], &[200, 60, 120]),
+            stream("/N 3", &profile),
+        ],
+    );
+    pdf.page
+        .push_str(" /Group << /S /Transparency /CS [/ICCBased 6 0 R] >>");
+    check_notes("group cie", &pdf, NOTES_WINDOW, "11.7.2: in a group");
+}
+
+/// T1 (b), the C10 rule's boundary (the coordinator's ruling of 2026-12-14): a DeviceCMYK image
+/// under a page group `/CS /DeviceCMYK` (a Device group space does not block the cut), and the
+/// same page with a `/DefaultCMYK` other than the output profile, which remaps the group space
+/// (ISO 32000-2 §8.6.5.6): each with the window equal to the page and with a window inside it.
+#[test]
+fn image_notes_group_device() {
+    let page = Window {
+        x: 0,
+        y: 0,
+        width: 200,
+        height: 150,
+    };
+    for (label, defaults, want) in [
+        ("group device", "", ""),
+        (
+            "group device default",
+            " /ColorSpace << /DefaultCMYK [/ICCBased 6 0 R] >>",
+            "/DefaultCMYK is applied",
+        ),
+    ] {
+        let mut pdf = notes_page(
+            SPLIT_DRAW,
+            &format!("/XObject << /Im 5 0 R >>{defaults}"),
+            vec![
+                split_image("/DeviceCMYK", "", &[0, 0, 0, 0], &[200, 60, 120, 30]),
+                stream("/N 4", PSO),
+            ],
+        );
+        pdf.page
+            .push_str(" /Group << /S /Transparency /CS /DeviceCMYK >>");
+        for window in [page, NOTES_WINDOW] {
+            check_notes(label, &pdf, window, want);
+        }
+    }
+}
+
+/// T1 (b), a Separation through its alternate: in a luminosity soft mask the spot takes its Lab
+/// alternate (D65 white), whose saturated sample lies outside the window.
+#[test]
+fn image_notes_separation() {
+    let pdf = notes_page(
+        "q /M gs 0 0 0 1 k 0 0 144 108 re f Q",
+        "/ExtGState << /M << /SMask << /S /Luminosity /G 6 0 R >> >> >>",
+        vec![
+            split_image(
+                "[/Separation /Spot [/Lab << /WhitePoint [0.9505 1 1.089] >>] 7 0 R]",
+                "",
+                &[0],
+                &[255],
+            ),
+            stream(
+                "/Type /XObject /Subtype /Form /BBox [0 0 144 108] \
+                 /Group << /S /Transparency /CS /DeviceGray >> \
+                 /Resources << /XObject << /Im 5 0 R >> >>",
+                SPLIT_DRAW.as_bytes(),
+            ),
+            b"<< /FunctionType 2 /Domain [0 1] /C0 [0 0 0] /C1 [50 100 0] /N 1 >>".to_vec(),
+        ],
+    );
+    check_notes(
+        "separation",
+        &pdf,
+        NOTES_WINDOW,
+        "Lab always relative to D50",
+    );
+}
+
+/// T1 (b), a colour key: an image whose profile is not read, its first row and right column
+/// hidden by the key, its one shown sample outside the window: the space is prepared (and
+/// noted) only when that sample is evaluated.
+#[test]
+fn image_notes_color_key() {
+    let pdf = notes_page(
+        SPLIT_DRAW,
+        "/XObject << /Im 5 0 R >>",
+        vec![
+            split_image(
+                "[/ICCBased 6 0 R]",
+                "/Mask [0 10 0 10 0 10]",
+                &[0, 0, 0],
+                &[200, 60, 120],
+            ),
+            stream("/N 3 /Alternate /DeviceRGB", b"not a profile"),
+        ],
+    );
+    check_notes("color key", &pdf, NOTES_WINDOW, "pdf.");
+}
+
+/// The row window of brief S1-215 P2's tests: page rows 50 to 100 of 150, under half of them,
+/// so variant (B) cuts as (A).
+const ROWS_WINDOW: Window = Window {
+    x: 0,
+    y: 50,
+    width: 200,
+    height: 50,
+};
+
+/// A page of `media` drawing the transparency group form 5 whose content is `group`.
+fn group_page(media: &str, content: &str, group: &str, resources: &str) -> Pdf {
+    let mut pdf = Pdf::new(media, content);
+    pdf.resources = "/XObject << /G 5 0 R >>".into();
+    pdf.objects = vec![stream(
+        &format!(
+            "/Type /XObject /Subtype /Form /BBox [{media}] /Group << /S /Transparency >> \
+             /Resources << {resources} >>"
+        ),
+        group.as_bytes(),
+    )];
+    pdf
+}
+
+/// The tall page of T-sites: 144 × 432 pt, 200 × 600 pixels at [`PPI`].
+const TALL: &str = "0 0 144 432";
+
+/// The window of T-sites: page rows 250 to 300 of 600, so a closure round of 64 rows stays under
+/// half of the bar's range.
+const SITES_WINDOW: Window = Window {
+    x: 0,
+    y: 250,
+    width: 200,
+    height: 50,
+};
+
+/// T-sites of brief S1-215 P2: each path site builds only the window's rows. On C0 and C2 the
+/// window's notes equal the page's and its plates the page's crop; on C0 the opaque sites (1)
+/// to (4) spend less `work` than the page. (5) is a stroke painted by a shading pattern whose
+/// `/ExtGState` raises a warning, wholly outside the window's rows: it is not cut, so the window
+/// keeps the warning.
+#[test]
+fn path_sites_cut() {
+    // (1) A tall slanted bar (`Chains`, rows 17 to 586) with a second subpath beside it at rows
+    // 220 to 240 and 310 to 330, so the closure stops inside the page's rows.
+    let bar = "0 0.6 0.2 0 k 60 10 m 90 10 l 110 420 l 80 420 l h \
+               20 260 m 40 260 l 40 273 l 20 273 l h 120 195 m 140 195 l 140 208 l 120 208 l h f";
+    // (2) A zigzag of segments 7 pt (about 10 rows) tall.
+    let zigzag: String = (0..60)
+        .map(|i| {
+            let (x, y) = (if i % 2 == 0 { 20 } else { 40 }, 10 + 7 * i);
+            format!("{x} {y} {} ", if i == 0 { "m" } else { "l" })
+        })
+        .collect::<String>()
+        + "S";
+    let zigzag = format!("3 w 0 0 0 1 K {zigzag}");
+    let tall = |content: &str| Pdf::new(TALL, content);
+    let group = |content: &str| group_page(TALL, "/G Do", content, "");
+    let pages = [
+        ("fill", tall(bar)),
+        ("stroke", tall(&zigzag)),
+        ("group fill", group(bar)),
+        ("group stroke", group(&zigzag)),
+    ];
+    for (name, pdf) in &pages {
+        check_notes(name, pdf, SITES_WINDOW, "");
+        let doc = open(&pdf.bytes());
+        let page = doc.page(1).expect("page 1").expect("page");
+        let work = |options: &Options| {
+            let (result, spent, _) = ifpdf_render::render_measured(&doc, &page, options);
+            result.unwrap_or_else(|e| panic!("{name}: {e}"));
+            spent.work
+        };
+        let options = Options::new(PPI);
+        let mut windowed = options.clone();
+        windowed.window = Some(SITES_WINDOW);
+        let (whole, got) = (work(&options), work(&windowed));
+        assert!(
+            got < whole,
+            "{name}: the window's work {got}, the page's {whole}"
+        );
+    }
+    let mut pdf = tall("/Pattern CS /P SCN 4 w 20 10 m 120 15 l S");
+    pdf.resources = "/Pattern << /P 5 0 R >>".into();
+    pdf.objects = vec![
+        b"<< /PatternType 2 /ExtGState << /TR /Default >> /Shading << /ShadingType 2 \
+           /ColorSpace /DeviceGray /Coords [0 0 144 0] /Function << /FunctionType 2 \
+           /Domain [0 1] /C0 [0] /C1 [1] /N 1 >> >> >>"
+            .to_vec(),
+    ];
+    check_notes("pattern stroke", &pdf, SITES_WINDOW, "/TR /Default");
+}
+
+/// T-double of brief S1-215 P2: a fill at `/ca 0.5` in a transparency group whose path has a
+/// notch narrower than a pixel only in rows 11 to 32, outside the window: the compositor's repeat
+/// reads the whole path, so the window is not cut and keeps the page's `DOUBLE_PAINT` note.
+#[test]
+fn double_paint_not_cut() {
+    let pdf = group_page(
+        MEDIA,
+        "/G Do",
+        "/H gs 0.9 0 0 0 k 20 5 m 100 5 l 100 100 l 60.3 100 l 60.1 85 l 59.9 100 l 20 100 l h f",
+        "/ExtGState << /H << /ca 0.5 >> >>",
+    );
+    check_notes("double", &pdf, ROWS_WINDOW, "a narrow notch");
+}
+
+/// T-serve of brief S1-215 P2, one store: a small opaque fill (page rows 73 to 95); window H1
+/// holds its rows whole (an uncut record), H2 cuts them. H2 through the store equals H2 fresh
+/// field by field, and H1 again is a page hit. Step 7 (variant (B)): H3, rows 0 to 80 of 150 (over
+/// half) and cutting the fill's rows, after H1 is a page hit equal to H3 fresh field by field.
+#[test]
+fn row_extent_serves() {
+    let doc = Arc::new(open(
+        &Pdf::new(MEDIA, "0 0.6 0.2 0 k 60 40 20 15 re f").bytes(),
+    ));
+    let kept = KeptDocument::new(doc.clone(), u64::MAX);
+    let at = |y: i32, store: bool| {
+        let mut options = Options::new(PPI);
+        options.window = Some(Window { y, ..ROWS_WINDOW });
+        if store {
+            options.kept = Some(kept.clone());
+        }
+        outcome(&doc, &options, false).0
+    };
+    let (h1, h2) = (60, 80);
+    assert_eq!(at(h1, true), at(h1, false), "H1");
+    assert_eq!(at(h2, true), at(h2, false), "H2");
+    assert_eq!(kept.stats().page_hits, 0, "{:?}", kept.stats());
+    assert_eq!(at(h1, true), at(h1, false), "H1 again");
+    assert_eq!(kept.stats().page_hits, 1, "{:?}", kept.stats());
+    let mut h3 = Options::new(PPI);
+    h3.window = Some(Window {
+        y: 0,
+        height: 80,
+        ..ROWS_WINDOW
+    });
+    let fresh = outcome(&doc, &h3, false).0;
+    h3.kept = Some(kept.clone());
+    assert_eq!(outcome(&doc, &h3, false).0, fresh, "H3");
+    assert_eq!(kept.stats().page_hits, 2, "{:?}", kept.stats());
 }

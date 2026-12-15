@@ -29,10 +29,8 @@ fn convert(inks: &[&str]) -> Ticket {
     Ticket {
         convert: Some(Convert {
             inks: inks.iter().map(|s| s.to_string()).collect(),
-            except: Vec::new(),
             ..Default::default()
         }),
-        ..Ticket::default()
     }
 }
 

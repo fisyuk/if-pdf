@@ -1,4 +1,4 @@
-//! The cases of the stroke synthetics of A3 (brief S1-24): `research/22` §15 at 72 and 300 dpi (the
+//! The cases of the stroke synthetics of A3 (brief S1-24): `research/22` §15 at 72 and 300 ppi (the
 //! own resolution is in `synthetic.rs` of S1-14), the rows of the author's measurements and of step
 //! 0 from the table of the `ifpdf-raster` harness (`stroke_table.tsv`, except §15), the own
 //! families L (stroke) and P (dash). The ranges, seeds and the number of cases of each family are
@@ -12,7 +12,7 @@ use crate::common::{Lcg, Pdf, fmt, gs_number};
 pub struct Case {
     pub name: String,
     pub pdf: Vec<u8>,
-    pub dpis: Vec<u32>,
+    pub ppis: Vec<u32>,
     /// A render by the 'draft': the page has something not ready that gs does not draw (text in
     /// mode 3, an image outside the page) or a gs complaint about a line operator (G, brief R10).
     pub draft: bool,
@@ -28,15 +28,15 @@ pub struct Standard {
     /// The input on which gs draws what the standard demands on the original.
     pub gs_input: Equivalent,
     /// The resolutions where the rule fires; `None` is all the resolutions of the case.
-    pub dpis: Option<&'static [u32]>,
+    pub ppis: Option<&'static [u32]>,
 }
 
 /// The equivalent gs input of a known difference.
 #[derive(Clone, Debug)]
 pub enum Equivalent {
-    /// The own file of the same size (below 150 dpi `stroke.rs` adds `/SA false` to it).
+    /// The own file of the same size (below 150 ppi `stroke.rs` adds `/SA false` to it).
     Bytes(Vec<u8>),
-    /// The contour of the pieces of the own stroke by a fill at 72 dpi (`stroke.rs`, `contour`): a
+    /// The contour of the pieces of the own stroke by a fill at 72 ppi (`stroke.rs`, `contour`): a
     /// case only of strokes of one colourant K, without a clip and the tolerance `i`.
     Contour,
     /// None: the comparison is only by the count `Spent::stroke_gs_differs`.
@@ -74,7 +74,7 @@ const STANDARD: [(&str, Change, Option<&[u32]>, &str); 42] = [
         "S-Ж32",
         Change::None,
         None,
-        "ISO 32000-1 §8.4.3.6: a dash of 0.121 px at 72 dpi gives dashes, gs gives a solid line (research/22 §10.2); the subpaths of the dashes do not fall exactly on the fixed grid",
+        "ISO 32000-1 §8.4.3.6: a dash of 0.121 px at 72 ppi gives dashes, gs gives a solid line (research/22 §10.2); the subpaths of the dashes do not fall exactly on the fixed grid",
     ),
     (
         "П-вершина-0",
@@ -123,7 +123,7 @@ const STANDARD: [(&str, Change, Option<&[u32]>, &str); 42] = [
 
 /// The difference of the case `name` from its equivalent input from `pdf`.
 fn standard(name: &str, pdf: &Pdf) -> Option<Standard> {
-    let (_, change, dpis, reason) = STANDARD.iter().find(|(n, ..)| *n == name)?;
+    let (_, change, ppis, reason) = STANDARD.iter().find(|(n, ..)| *n == name)?;
     let gs_input = match *change {
         Change::Replace("", _) => Equivalent::Bytes(pdf.bytes()),
         Change::Replace(from, to) => {
@@ -139,7 +139,7 @@ fn standard(name: &str, pdf: &Pdf) -> Option<Standard> {
     Some(Standard {
         reason,
         gs_input,
-        dpis: *dpis,
+        ppis: *ppis,
     })
 }
 
@@ -164,9 +164,9 @@ pub fn all() -> Vec<Case> {
     cases
 }
 
-/// The family 'St-tonk': a non-zero width thinner than a pixel at 72 dpi (ISO 32000-1 §10.6.4:
+/// The family 'St-tonk': a non-zero width thinner than a pixel at 72 ppi (ISO 32000-1 §10.6.4:
 /// every touched pixel; in gs it is the thin path, `research/22` §4). The equivalent gs input is
-/// the stroke contour written out here by hand as a fill (the numbers are binary: at 72 dpi they
+/// the stroke contour written out here by hand as a fill (the numbers are binary: at 72 ppi they
 /// land on the `fixed` grid exactly), without the own stroker.
 pub fn thin_cases() -> Vec<Case> {
     // A circle of radius r by four Bézier curves (κ = 0.5522847).
@@ -230,12 +230,12 @@ pub fn thin_cases() -> Vec<Case> {
             Case {
                 name: format!("Ст-тонк-{name}"),
                 pdf: pdf.bytes(),
-                dpis: vec![72],
+                ppis: vec![72],
                 draft: false,
                 standard: Some(Standard {
                     reason: THIN,
                     gs_input: Equivalent::Bytes(other.bytes()),
-                    dpis: None,
+                    ppis: None,
                 }),
             }
         })
@@ -244,7 +244,7 @@ pub fn thin_cases() -> Vec<Case> {
 
 // ---------- the standard is stronger than gs: a fine dash ----------
 
-/// A polyline along the axes with binary numbers: at 72 dpi the dashes land on the `fixed` grid
+/// A polyline along the axes with binary numbers: at 72 ppi the dashes land on the `fixed` grid
 /// exactly. The vertices are at the distance 50 (inside a dash) and 100 (in a gap).
 const POLYLINE: [(f64, f64); 4] = [(10.0, 20.0), (60.0, 20.0), (60.0, 70.0), (20.0, 70.0)];
 
@@ -289,7 +289,7 @@ fn dashes(on: f64, off: f64, phase: f64) -> String {
     out
 }
 
-/// Family 'St': a dash finer than the gs threshold (§10.2) at 72 dpi. The equivalent gs input is
+/// Family 'St': a dash finer than the gs threshold (§10.2) at 72 ppi. The equivalent gs input is
 /// the same strokes as subpaths (they have no threshold); the engine's result on the original must
 /// equal the gs result on it byte for byte.
 pub fn standard_cases() -> Vec<Case> {
@@ -323,12 +323,12 @@ pub fn standard_cases() -> Vec<Case> {
             Case {
                 name: format!("Ст-{name}"),
                 pdf: pdf.bytes(),
-                dpis: vec![72],
+                ppis: vec![72],
                 draft: false,
                 standard: Some(Standard {
                     reason: "ISO 32000-1 §8.4.3.6: a dash pattern finer than the gs threshold (research/22 §10.2) gives dashes; the gs input is dashes as subpaths",
                     gs_input: Equivalent::Bytes(other.bytes()),
-                    dpis: None,
+                    ppis: None,
                 }),
             }
         })
@@ -344,7 +344,7 @@ const CASES22: &str = include_str!("../synthetic/cases22.tsv");
 /// with the 'draft'.
 const REPAIRS22: [&str; 6] = ["В14", "В15", "Г23", "Ж15", "Ж16", "Ж17"];
 
-/// The page size `0 0 W H` is at most 100 × 100 pt (brief A3: also 72 and 300 dpi).
+/// The page size `0 0 W H` is at most 100 × 100 pt (brief A3: also 72 and 300 ppi).
 fn small(media: &str) -> bool {
     let v: Vec<f64> = media
         .split_whitespace()
@@ -357,24 +357,24 @@ fn section15() -> Vec<Case> {
     let mut cases = Vec::new();
     for line in CASES22.lines().filter(|l| !l.starts_with('#')) {
         let cols: Vec<&str> = line.split('\t').collect();
-        let [name, media, dpi, gstate, content] = cols[..] else {
+        let [name, media, ppi, gstate, content] = cols[..] else {
             panic!("row of cases22: {line}")
         };
-        let own: u32 = dpi.parse().unwrap();
+        let own: u32 = ppi.parse().unwrap();
         let repair = REPAIRS22.contains(&name);
-        let mut dpis: Vec<u32> = if small(media) {
+        let mut ppis: Vec<u32> = if small(media) {
             vec![72, 300]
         } else {
             Vec::new()
         };
         if repair {
-            dpis.push(own);
+            ppis.push(own);
         } else {
-            dpis.retain(|&d| d != own);
+            ppis.retain(|&d| d != own);
         }
-        dpis.sort_unstable();
-        dpis.dedup();
-        if dpis.is_empty() {
+        ppis.sort_unstable();
+        ppis.dedup();
+        if ppis.is_empty() {
             continue;
         }
         let mut pdf = Pdf::new(media, content);
@@ -386,7 +386,7 @@ fn section15() -> Vec<Case> {
             standard: standard(&name, &pdf),
             name,
             pdf: pdf.bytes(),
-            dpis,
+            ppis,
             draft: repair,
         });
     }
@@ -424,7 +424,7 @@ fn measured() -> Vec<Case> {
     {
         let f: Vec<&str> = line.split('\t').collect();
         assert_eq!(f.len(), 7, "{line}");
-        let (name, w, h, dpi, sa, ops) = (f[0], f[1], f[2], f[3], f[4], f[5]);
+        let (name, w, h, ppi, sa, ops) = (f[0], f[1], f[2], f[3], f[4], f[5]);
         if section.contains(&name) {
             continue;
         }
@@ -442,7 +442,7 @@ fn measured() -> Vec<Case> {
             standard: standard(&label, &pdf),
             name: label,
             pdf: pdf.bytes(),
-            dpis: vec![dpi.parse().unwrap()],
+            ppis: vec![ppi.parse().unwrap()],
             draft: REPAIRS.contains(&name),
         });
     }
@@ -452,7 +452,7 @@ fn measured() -> Vec<Case> {
 // ---------- measurement of step 4: the recognizer memory for a stroke without colourant ----------
 
 /// Z7 (`measurements.md`): the recognizer memory for strokes that paint nothing. The pair B70 (`2.4
-/// w 0 J`, x = 10.95 and 12.95, 72 dpi): whether the recognizer fired on the second shows in column
+/// w 0 J`, x = 10.95 and 12.95, 72 ppi): whether the recognizer fired on the second shows in column
 /// 14. Between them is an insertion; the first stroke is a visible one, `Separation /None` or an
 /// overprint without drawable planes (`OP`, OPM 1, `0 0 0 0 K`).
 fn step4() -> Vec<Case> {
@@ -527,7 +527,7 @@ fn step4() -> Vec<Case> {
             Case {
                 name: format!("З7-{name}"),
                 pdf: pdf.bytes(),
-                dpis: vec![72],
+                ppis: vec![72],
                 draft: false,
                 standard: None,
             }
@@ -550,8 +550,8 @@ struct Builder {
 }
 
 impl Builder {
-    fn push(&mut self, name: &str, media: &str, page: &str, content: String, dpis: &[u32]) {
-        self.push_with(name, media, page, content, dpis, false);
+    fn push(&mut self, name: &str, media: &str, page: &str, content: String, ppis: &[u32]) {
+        self.push_with(name, media, page, content, ppis, false);
     }
 
     fn push_with(
@@ -560,7 +560,7 @@ impl Builder {
         media: &str,
         page: &str,
         content: String,
-        dpis: &[u32],
+        ppis: &[u32],
         draft: bool,
     ) {
         let mut pdf = Pdf::new(media, &content);
@@ -573,7 +573,7 @@ impl Builder {
             standard: standard(&name, &pdf),
             name,
             pdf: pdf.bytes(),
-            dpis: dpis.to_vec(),
+            ppis: ppis.to_vec(),
             draft,
         });
     }
@@ -648,7 +648,7 @@ pub fn family_l(seed: u64, family: &str) -> Vec<Case> {
         (300, ["0.24", "0.2400001", "0.25", "0.23", "0"]),
         (600, ["0.12", "0.1201", "0.13", "0.11", "0"]),
     ];
-    for (dpi, widths) in thresholds {
+    for (ppi, widths) in thresholds {
         for rotate in [false, true] {
             let mut c = String::from("0 G ");
             if rotate {
@@ -671,8 +671,8 @@ pub fn family_l(seed: u64, family: &str) -> Vec<Case> {
                     polyline(&mut rng, 3, 50.0, 78.0)
                 ));
             }
-            let name = format!("порог-{dpi}{}", if rotate { "-пов" } else { "" });
-            b.push(&name, "0 0 80 70", "", c, &[dpi]);
+            let name = format!("порог-{ppi}{}", if rotate { "-пов" } else { "" });
+            b.push(&name, "0 0 80 70", "", c, &[ppi]);
         }
     }
     // 2. All `J`, `j` with `M` at the threshold and in the √2 band: a right angle and random ones.
@@ -705,11 +705,11 @@ pub fn family_l(seed: u64, family: &str) -> Vec<Case> {
                 polyline(&mut rng, 4, 30.0, 90.0)
             ));
         }
-        let dpi = [72, 150, 72, 300, 72][k];
-        b.push(&format!("стыки-{k}"), "0 0 96 96", "", c, &[dpi]);
+        let ppi = [72, 150, 72, 300, 72][k];
+        b.push(&format!("стыки-{k}"), "0 0 96 96", "", c, &[ppi]);
     }
     // 3. Axial and nearly axial lines with `/SA` on and off, fractional positions.
-    for (dpi, sa) in [(72, "S1"), (72, "S0"), (300, "S1"), (300, "S0"), (150, "")] {
+    for (ppi, sa) in [(72, "S1"), (72, "S0"), (300, "S1"), (300, "S0"), (150, "")] {
         let mut c = if sa.is_empty() {
             String::from("0 G ")
         } else {
@@ -735,7 +735,7 @@ pub fn family_l(seed: u64, family: &str) -> Vec<Case> {
             };
             c.push_str(&format!("{w} w {cap} {line} S "));
         }
-        b.push(&format!("ось-{dpi}-{sa}"), "0 0 60 60", "", c, &[dpi]);
+        b.push(&format!("ось-{ppi}-{sa}"), "0 0 60 60", "", c, &[ppi]);
     }
     // 4. 'Combs' for the §5.4 recognizer: touching strokes of `0 J` with a fill, invisible text (`3
     //    Tr`) and an inline image off the page between them: on a page without transparency the
@@ -748,15 +748,15 @@ pub fn family_l(seed: u64, family: &str) -> Vec<Case> {
     ];
     for (k, insert) in between.iter().enumerate() {
         for dir in [false, true] {
-            let dpi = if dir { 72 } else { 100 };
+            let ppi = if dir { 72 } else { 100 };
             // The positions are in device pixels, after the pattern of B70 (`2.4 w`, 10.95 and
-            // 12.95 at 72 dpi): thickness 2.4 px, step 2 px (a touch with a small overlap, §5.4
+            // 12.95 at 72 ppi): thickness 2.4 px, step 2 px (a touch with a small overlap, §5.4
             // items 2–3), fraction 0.95: the §5.2 adjustment shifts the stroke by 0.45 px and
             // breaks the touch (item 4), and the firing shifts the far edge across the pixel
             // boundary. A fix after the first comparison with gs: with a step equal to the
             // thickness and random fractions the recognizer did not fire or fired invisibly, and
             // the family did not catch memory rollbacks (the row of `result.md`).
-            let scale = f64::from(dpi) / 72.0;
+            let scale = f64::from(ppi) / 72.0;
             let w = fmt(2.4 / scale);
             // The adjustment is an explicit `/SA true` (`/S1`): by default `/SA` is `false`.
             let mut c = format!("/S1 gs 0 G {w} w 0 J ");
@@ -773,7 +773,7 @@ pub fn family_l(seed: u64, family: &str) -> Vec<Case> {
                 ));
             }
             // The horizontal comb: the same along device y (the page top, 60 pt, is row 0 in
-            // `research/21` §1.6; at 100 dpi the offset of the top is in the fraction).
+            // `research/21` §1.6; at 100 ppi the offset of the top is in the fraction).
             let y0 = 2.0 + rng.below(4) as f64 + 0.95;
             for i in 0..4 {
                 let y = 60.0 - (y0 + 2.0 * i as f64) / scale;
@@ -794,7 +794,7 @@ pub fn family_l(seed: u64, family: &str) -> Vec<Case> {
                 "0 0 60 60",
                 "",
                 c,
-                &[dpi],
+                &[ppi],
                 draft,
             );
         }
@@ -832,7 +832,7 @@ pub fn family_l(seed: u64, family: &str) -> Vec<Case> {
         b.push(&format!("re0-{k}"), "0 0 60 60", "", c, &[[72, 150][k]]);
     }
     // 7. Curves with a wide line: circles, `v`, `y` with `P1 = P0`, `P2 = P3`.
-    for (k, dpi) in [72u32, 150, 300].iter().enumerate() {
+    for (k, ppi) in [72u32, 150, 300].iter().enumerate() {
         let mut c = format!("0 G {} ", pick(&mut rng, &joins));
         c.push_str(&format!(
             "{} w {} {}S ",
@@ -866,7 +866,7 @@ pub fn family_l(seed: u64, family: &str) -> Vec<Case> {
             point(&mut rng, 50.0, 90.0),
             point(&mut rng, 50.0, 90.0)
         ));
-        b.push(&format!("кривые-{k}"), "0 0 96 96", "", c, &[*dpi]);
+        b.push(&format!("кривые-{k}"), "0 0 96 96", "", c, &[*ppi]);
     }
     // 8. Matrices: non-uniform, rotated, reflected, degenerate and nearly so.
     let matrices = [
@@ -1007,8 +1007,8 @@ fn tokens_near(v: f32) -> Vec<String> {
 /// The §10.2 threshold of a fine dash at the matrix [d 0 0 −d]: a pair (solid, dashed) of
 /// neighbouring f32 of the element and their writings, the solid one by the formula of the
 /// description (`fma32` in `det`).
-fn small_dash_pair(dpi: u32) -> Option<(String, String)> {
-    let r = (f64::from(dpi) / 72.0) as f32;
+fn small_dash_pair(ppi: u32) -> Option<(String, String)> {
+    let r = (f64::from(ppi) / 72.0) as f32;
     let det = r.mul_add(-r, -(0f32 * 0f32));
     let solid = |m: f32| (det.abs() * (m * m)) * 65536.0 < 128f32 * 128f32;
     let mut m = 0.5f32 / r;
@@ -1077,9 +1077,9 @@ pub fn family_p(seed: u64, family: &str) -> Vec<Case> {
             &[[72, 150, 300][k]],
         );
     }
-    // 2. The §10.2 threshold ±1 ulp (an array element) at 72 and 300 dpi, `1 w` and `4 w`.
-    for dpi in [72u32, 300] {
-        let (solid, dashed) = small_dash_pair(dpi).expect("threshold records");
+    // 2. The §10.2 threshold ±1 ulp (an array element) at 72 and 300 ppi, `1 w` and `4 w`.
+    for ppi in [72u32, 300] {
+        let (solid, dashed) = small_dash_pair(ppi).expect("threshold records");
         let mut c = String::from("0 G 0 J ");
         for (i, m) in [&solid, &dashed, &solid, &dashed].iter().enumerate() {
             let y = 6.0 + 9.0 * i as f64;
@@ -1091,7 +1091,7 @@ pub fn family_p(seed: u64, family: &str) -> Vec<Case> {
                 fmt(y)
             ));
         }
-        b.push(&format!("порог-{dpi}"), "0 0 40 40", "", c, &[dpi]);
+        b.push(&format!("порог-{ppi}"), "0 0 40 40", "", c, &[ppi]);
     }
     // 3. Carry across the start of a closed subpath: `re`, `h`, `s`.
     for k in 0..2 {
@@ -1133,8 +1133,8 @@ pub fn family_p(seed: u64, family: &str) -> Vec<Case> {
         );
         b.push(&format!("вершина-{k}"), "0 0 44 50", "", c, &[72]);
     }
-    // 5. Drift on a long line at 300 and 600 dpi.
-    for dpi in [300u32, 600] {
+    // 5. Drift on a long line at 300 and 600 ppi.
+    for ppi in [300u32, 600] {
         let c = format!(
             "0 G 0 J 0.5 w [1 1] 0 d 2 10 m 92 10 l S [{} {}] {} d 2 20 m 92 20 l S \
              0 w [0.5 0.5] 0 d 2 30 m 92 30.1 l S",
@@ -1142,7 +1142,7 @@ pub fn family_p(seed: u64, family: &str) -> Vec<Case> {
             rng.decimal(0.3, 2.0),
             rng.decimal(0.0, 2.0)
         );
-        b.push(&format!("дрейф-{dpi}"), "0 0 94 40", "", c, &[dpi]);
+        b.push(&format!("дрейф-{ppi}"), "0 0 94 40", "", c, &[ppi]);
     }
     // 6. Dash on curves.
     for k in 0..2 {
@@ -1166,7 +1166,7 @@ pub fn family_p(seed: u64, family: &str) -> Vec<Case> {
         b.push(&format!("кривые-{k}"), "0 0 80 80", "", c, &[[72, 300][k]]);
     }
     // 7. A fine dash; zero dashes at height k + ½ (§4.3, §10.5).
-    for (k, dpi) in [72u32, 150].iter().enumerate() {
+    for (k, ppi) in [72u32, 150].iter().enumerate() {
         let c = format!(
             "0 G 0 w [2 2] 0 d 2 4 m 38 4 l S [0 2] 0 d 2 10.5 m 38 10.5 l S \
              [0 2] 1 d 2 16 m 38 16 l S 1 J [0 3] 0 d 2 22.5 m 38 22.5 l S \
@@ -1174,7 +1174,7 @@ pub fn family_p(seed: u64, family: &str) -> Vec<Case> {
             rng.decimal(0.0, 3.0),
             fmt(35.0 + rng.below(3) as f64 * 0.5)
         );
-        b.push(&format!("тонкий-{k}"), "0 0 40 40", "", c, &[*dpi]);
+        b.push(&format!("тонкий-{k}"), "0 0 40 40", "", c, &[*ppi]);
     }
     b.cases
 }

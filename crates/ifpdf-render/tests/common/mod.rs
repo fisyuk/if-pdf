@@ -25,12 +25,12 @@ pub fn names_means() -> Vec<Vec<u8>> {
 }
 
 /// Render parameters in the gs setup (brief S1-50, part 1, 'Infrastructure' (b)): everything
-/// compared with the gs reference renders with them — `Options::new(dpi)` and `bpc: true` (gs has
+/// compared with the gs reference renders with them — `Options::new(ppi)` and `bpc: true` (gs has
 /// black point compensation on at Relative and Saturation, the group buffer — with it at any key;
 /// `docs/tasks/S1-50/measurements.md`, scene 13). Where there is no gs reference — the
 /// `Options::new` default.
-pub fn gs_options(dpi: u32) -> ifpdf_render::Options {
-    let mut options = ifpdf_render::Options::new(dpi);
+pub fn gs_options(ppi: u32) -> ifpdf_render::Options {
+    let mut options = ifpdf_render::Options::new(ppi);
     options.bpc = true;
     options
 }
@@ -47,7 +47,7 @@ pub struct KindRow {
     /// The device: `tiffsep` or `psdcmyk16`.
     pub device: &'static str,
     /// The resolution; 0 — any resolution of the set.
-    pub dpi: u32,
+    pub ppi: u32,
     pub kind: ifpdf_render::ColorKind,
     /// More kinds by which the row leaves 'matched' (part 2: a §10 family page leaves by both Ts1
     /// and Ts3) — also in the set of the render with kinds and also with count > 0.
@@ -69,10 +69,10 @@ pub fn kind_row<'a>(
     rows: &'a [KindRow],
     case: &str,
     device: &str,
-    dpi: u32,
+    ppi: u32,
 ) -> Option<&'a KindRow> {
     rows.iter()
-        .find(|r| r.case == case && r.device == device && (r.dpi == 0 || r.dpi == dpi))
+        .find(|r| r.case == case && r.device == device && (r.ppi == 0 || r.ppi == ppi))
 }
 
 /// Parameters of a row with the row's kind in the set (the gs rule of the kind).
@@ -146,7 +146,7 @@ pub struct SameRow {
     pub case: &'static str,
     pub device: &'static str,
     /// The resolution; 0 — any resolution of the set.
-    pub dpi: u32,
+    pub ppi: u32,
     /// Why there is a count, yet the pixels are equal.
     pub why: &'static str,
 }
@@ -157,10 +157,10 @@ pub fn same_row<'a>(
     rows: &'a [SameRow],
     case: &str,
     device: &str,
-    dpi: u32,
+    ppi: u32,
 ) -> Option<&'a SameRow> {
     rows.iter()
-        .find(|r| r.case == case && r.device == device && (r.dpi == 0 || r.dpi == dpi))
+        .find(|r| r.case == case && r.device == device && (r.ppi == 0 || r.ppi == ppi))
 }
 
 /// Narrowing [`kinds_on_match`] for a [`SameRow`] row: the exact Ts1 sub-count is lawful and
@@ -479,7 +479,7 @@ fn kept_check<C: std::fmt::Debug>(
     let mut warm = options.clone();
     warm.kept = Some(kept.clone());
     match options.resolution {
-        None => warm.dpi = (options.dpi / 2).max(1),
+        None => warm.ppi = (options.ppi / 2).max(1),
         Some([x, y]) => warm.resolution = Some([(x / 2.0).max(1.0), (y / 2.0).max(1.0)]),
     }
     let warmed = ifpdf_render::render_measured(&again, &again_page, &warm);
@@ -808,7 +808,7 @@ pub fn input(dir: &Path, name: &str, pdf: &[u8]) -> gsref::Input {
 /// The same file with an explicit `/SA false` at the start of the content: an increment (new
 /// objects 3 — the page with `/PDFE_SA0` in `/ExtGState` — and the stream `/PDFE_SA0 gs`,
 /// `/Contents [N 0 R 4 0 R]`). The initial `/SA` by ISO 32000-1 (Table 52) is `false`, gs turns
-/// stroke adjustment on itself below 150 dpi (the coordinator's answer of 2026-11-29, `review.md`):
+/// stroke adjustment on itself below 150 ppi (the coordinator's answer of 2026-11-29, `review.md`):
 /// this is an equivalent gs input. The files are from `Pdf::bytes` and `Page::bytes` of the text
 /// synthetics (the catalog is object 1, the page — 3, the stream — 4).
 pub fn sa_false(pdf: &[u8]) -> Vec<u8> {
@@ -923,7 +923,7 @@ fn seed(options: &ifpdf_render::Options, want: &(Option<Plates>, String)) -> u64
         (plates.width, plates.height, plates.planes.len()).hash(&mut h);
     }
     (
-        options.dpi,
+        options.ppi,
         options.bits == Bits::Sixteen,
         options.draft,
         options.smooth_mask,

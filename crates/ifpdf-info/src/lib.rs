@@ -36,11 +36,14 @@
 mod data;
 mod doc;
 mod icc;
+mod mixing;
 mod notes;
 mod pages;
 mod read;
+mod screen;
 mod sink;
 mod text;
+mod tree;
 mod xmp;
 
 use std::borrow::Cow;
@@ -51,13 +54,18 @@ use ifpdf_host::Cancel;
 use ifpdf_model::{Document, ErrorKind};
 
 pub use data::{
-    AnnotationCount, BoxName, Boxes, ColorSpaceData, Context, Data, DeclaredBoxes, DefSource,
-    FileData, FontData, ImageData, InkData, InkDefData, InkKind, IntentData, LayerData,
-    MetadataData, PageData, PageError, Pages, ProfileData, ProfileUseData, Role, SCHEMA, SpaceData,
-    State, ValueKind,
+    AnnotationCount, BoxName, Boxes, ColorSpaceData, ComponentData, ComponentHalftone, Context,
+    Data, DeclaredBoxes, DefSource, DotGain, FileData, FontData, HalftoneData, HintFrom, ImageData,
+    InkData, InkDefData, InkKind, InkScreen, IntentData, LayerConfig, LayerData, MetadataData,
+    MixingData, OrderEntry, PageData, PageError, Pages, PieceInfoData, Placed, ProfileData,
+    ProfileUseData, RefusalData, Role, SCHEMA, ScreenData, ScreenPage, Solidity, SpaceData,
+    SpotFunction, State, Transfer, TreesData, ValueKind,
 };
 pub use icc::{Header as IccHeader, parse as icc_header};
+pub use mixing::{MIXING_SPACES, ORDER_NAMES};
+pub use screen::{BOXES, HALFTONES};
 pub use text::{name, name_bytes, text};
+pub use tree::{CALL_BYTES, CALL_NODES, TREE_BYTES, TREE_DEPTH, TREE_NODES, Tree};
 
 /// The evaluator of the equivalent of an ink definition (brief S1-43, R2): CMYK at tint 1 of the
 /// space of the first registration (Separation or DeviceN) and the component number, for the
@@ -71,6 +79,53 @@ pub type Equivalent = fn(
     usize,
     &mut ifpdf_model::filter::Work,
 ) -> Option<[f64; 4]>;
+
+/// The sampler of the `/DotGain` functions of the mixing hints (brief S1-213, D2): the 256 values
+/// of a 1-in, 1-out function at i/255, i = 0…255; otherwise `None`. The evaluator lives outside
+/// `ifpdf-info` (`ifpdf_inks::sample`): only a hook is here. The last argument is the shared
+/// decompression budget of the call, the one [`Equivalent`] draws on. Answers are cached by the
+/// function's object.
+pub type Sample =
+    fn(&Document, &ifpdf_model::Value, &mut ifpdf_model::filter::Work) -> Option<Vec<f32>>;
+
+/// How much screening [`info_request`] gathers (`Data::screening`, brief S1-213, D1).
+///
+/// `Pages` gives per page the halftones in effect and the inks painted under each: a repeated
+/// region (a form, a glyph, a pattern cell) runs again only where the halftone in effect differs
+/// from its earlier run, so the cost is about that of `Off` on typical files. Ask it first.
+///
+/// `Boxes` adds the box of each painted object: no repeat is skipped, so a page's interpretation
+/// work grows up to a render's, within the same page limits and call ceiling. A page over them
+/// is an entry with `error`, and the work counts toward the call ceiling, so later pages may land
+/// in `unread`.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Screening {
+    /// No screening: `Data::screening` is `null`.
+    #[default]
+    Off,
+    /// The halftones and the inks painted under them per page.
+    Pages,
+    /// As `Pages`, with the boxes of the painted objects (up to render-level work).
+    Boxes,
+}
+
+/// What [`info_request`] gathers beyond [`info`] (brief S1-213, D1). The default is the work of
+/// [`info`]: no hooks, no trees, no screening.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Request {
+    /// The call limits.
+    pub limits: Limits,
+    /// The evaluator of the equivalents of ink definitions (`ifpdf_inks::equivalent`).
+    pub equivalent: Option<Equivalent>,
+    /// The sampler of the `/DotGain` functions (`ifpdf_inks::sample`); without it the samples
+    /// are `null`.
+    pub sample: Option<Sample>,
+    /// `Data::trees`: the raw catalog, XMP, output-intent and `/PieceInfo` trees.
+    pub trees: bool,
+    /// `Data::screening`.
+    pub screening: Screening,
+}
 
 /// The call limits (R12).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -252,7 +307,7 @@ pub fn info_with(
     equivalent: Option<Equivalent>,
 ) -> Result<Report, ifpdf_model::Error> {
     // An unset flag is never set: the gathering does not return `Cancelled` (design G1).
-    gather(doc, limits, equivalent, &Cancel::new()).map_err(|error| match error {
+    gather(doc, &basic(limits, equivalent), &Cancel::new()).map_err(|error| match error {
         Error::Pdf(error) => error,
         Error::Cancelled => ifpdf_model::Error::new(ErrorKind::Limit, "the run is cancelled"),
     })
@@ -289,7 +344,45 @@ pub fn info_cancellable(
     equivalent: Option<Equivalent>,
     cancel: &Cancel,
 ) -> Result<Report, Error> {
-    let result = gather(doc, limits, equivalent, cancel);
+    info_request(doc, &basic(limits, equivalent), cancel)
+}
+
+/// The request of the entries before [`info_request`]: no sampler, no trees, no screening.
+fn basic(limits: &Limits, equivalent: Option<Equivalent>) -> Request {
+    Request {
+        limits: *limits,
+        equivalent,
+        ..Request::default()
+    }
+}
+
+/// [`info_cancellable`] with the switches of `request` (brief S1-213, D1): the `/DotGain` samples
+/// of the mixing hints (`Request::sample`), the raw trees (`Data::trees`) and the screening
+/// (`Data::screening`, see [`Screening`] for its cost). The cancel rules are those of
+/// [`info_cancellable`]: a flag set when the call returns gives [`Error::Cancelled`]. With the
+/// default request it gives what [`info_cancellable`] gives.
+///
+/// # Examples
+///
+/// ```no_run
+/// use ifpdf_model::{Bytes, Document};
+///
+/// let bytes = std::fs::read("input.pdf")?;
+/// let doc = Document::open(Bytes::from(bytes), &ifpdf_model::Limits::default())?;
+/// let mut request = ifpdf_info::Request::default();
+/// request.trees = true;
+/// request.screening = ifpdf_info::Screening::Pages;
+/// // The hooks: `ifpdf_inks::equivalent` and `ifpdf_inks::sample`, where that crate is a
+/// // dependency.
+/// let cancel = ifpdf_host::Cancel::new();
+/// let report = ifpdf_info::info_request(&doc, &request, &cancel)?;
+/// for screen in report.data.screening.iter().flatten() {
+///     println!("{:?}: {} pages", screen.halftone.halftone_type, screen.pages.len());
+/// }
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+pub fn info_request(doc: &Document, request: &Request, cancel: &Cancel) -> Result<Report, Error> {
+    let result = gather(doc, request, cancel);
     // The rule "cancel wins" (S1-174, D2): no page entry with the census's cancel error reaches
     // the caller.
     if cancel.is_cancelled() {
@@ -299,20 +392,15 @@ pub fn info_cancellable(
     }
 }
 
-/// The gathering of [`info_with`] and [`info_cancellable`]: `cancel` is polled as
-/// [`info_cancellable`] says.
-fn gather(
-    doc: &Document,
-    limits: &Limits,
-    equivalent: Option<Equivalent>,
-    cancel: &Cancel,
-) -> Result<Report, Error> {
+/// The gathering of [`info_request`]: `cancel` is polled as [`info_cancellable`] says.
+fn gather(doc: &Document, request: &Request, cancel: &Cancel) -> Result<Report, Error> {
+    let limits = &request.limits;
     let bytes = doc::unedited(doc)?;
     let mut notes = notes::Notes::default();
     for warning in doc.warnings() {
         notes.add(None, warning.code, &warning.text);
     }
-    let layers = layers_or_absent(doc, &mut notes);
+    let (layers, refused) = layers_or_absent(doc, &mut notes);
     for warning in layers.warnings() {
         notes.add(None, warning.code, &warning.text);
     }
@@ -327,6 +415,11 @@ fn gather(
     // The page report agrees with the render: the gs reading of what gs draws (brief S1-102, D4).
     interpreter.set_gs_reading(true);
     interpreter.set_cancel(cancel.clone());
+    interpreter.set_census_detail(match request.screening {
+        Screening::Off => ifpdf_content::CensusDetail::Base,
+        Screening::Pages => ifpdf_content::CensusDetail::Halftone,
+        Screening::Boxes => ifpdf_content::CensusDetail::Placement,
+    });
     // A refused set is read as absent, with a note carrying the refusal code (design G7).
     let intents = match doc.output_intents() {
         Ok(intents) => {
@@ -350,12 +443,29 @@ fn gather(
     let mut reader = read::Reader::new(doc);
     let mut file = doc::file(&mut reader, doc, bytes);
     let (document_info, document_info_kinds) = doc::document_info(&mut reader, doc);
-    let (xmp, metadata) = doc::xmp(&mut reader, doc);
+    let (xmp, metadata, packet) = doc::xmp(&mut reader, doc);
     let output_intents = doc::intents(&mut reader, &intents, cancel);
+    // The raw trees before the pages: one budget for the call (brief S1-213, D3).
+    let mut budget = tree::Budget::default();
+    let trees = request.trees.then(|| {
+        let mut raw = Vec::new();
+        let catalog = tree::catalog(doc, &mut budget, &mut raw).tree;
+        let intent_trees = intents
+            .iter()
+            .enumerate()
+            .map(|(index, intent)| {
+                let what = format!("output intent {index}");
+                tree::value(doc, &mut budget, &intent.value, &what, &mut raw).tree
+            })
+            .collect();
+        reader.notes.append(&mut raw);
+        (catalog, intent_trees)
+    });
     if cancel.is_cancelled() {
         return Err(Error::Cancelled);
     }
-    let layers = doc::layers(&mut reader, &layers);
+    let (layer_config, locked) = doc::layer_config(&mut reader, &layers, refused);
+    let layers = doc::layers(&mut reader, &layers, &locked);
     for (code, text) in reader.notes {
         notes.add(None, code, &text);
     }
@@ -364,9 +474,16 @@ fn gather(
         &interpreter,
         limits,
         &mut notes,
-        equivalent,
+        &pages::Ask {
+            hook: request.equivalent,
+            sample: request.sample,
+            profiles: true,
+            intents: &intents,
+            trees: request.trees,
+            screening: request.screening,
+        },
         cancel,
-        true,
+        budget,
     );
     // R6: `doc::file` is built before the pages are read — the repair codes come after them.
     file.repairs = notes.repairs();
@@ -382,12 +499,20 @@ fn gather(
             metadata,
             output_intents,
             layers,
+            layer_config,
             pages: lists.pages,
             inks: lists.inks,
             color_spaces: lists.color_spaces,
             profiles: lists.profiles,
             fonts: lists.fonts,
             images: lists.images,
+            trees: trees.map(|(catalog, output_intents)| TreesData {
+                catalog,
+                xmp: packet,
+                output_intents,
+                piece_info: lists.piece_info.unwrap_or_default(),
+            }),
+            screening: lists.screening,
         },
         notes: notes.finish(),
     })
@@ -407,7 +532,8 @@ pub struct InkList {
 
 /// Only the inks (`Data::inks`) by the same gathering as [`info_with`], but also for an edited
 /// document in memory: without the 'document not edited' check and without the file information
-/// (brief S1-43, R2, re-review C1). The gathering notes come with the inks. A `/OCProperties` the
+/// (brief S1-43, R2, re-review C1). The mixing hints of the inks come from the DeviceN spaces
+/// only: no output intent is read, and no `/DotGain` is sampled (brief S1-213, D2). The gathering notes come with the inks. A `/OCProperties` the
 /// core refuses is read as absent, as [`info`] reads it: all optional content visible, and a note
 /// in [`InkList::notes`] carries the refusal code.
 pub fn inks_with(
@@ -416,7 +542,7 @@ pub fn inks_with(
     equivalent: Option<Equivalent>,
 ) -> Result<InkList, ifpdf_model::Error> {
     let mut notes = notes::Notes::default();
-    let layers = layers_or_absent(doc, &mut notes);
+    let (layers, _) = layers_or_absent(doc, &mut notes);
     let mut interpreter = Interpreter::with_layers(
         doc,
         layers,
@@ -432,9 +558,16 @@ pub fn inks_with(
         &interpreter,
         limits,
         &mut notes,
-        equivalent,
+        &pages::Ask {
+            hook: equivalent,
+            sample: None,
+            profiles: false,
+            intents: &[],
+            trees: false,
+            screening: Screening::Off,
+        },
         &Cancel::new(),
-        false,
+        tree::Budget::default(),
     );
     Ok(InkList {
         inks: lists.inks,
@@ -444,11 +577,15 @@ pub fn inks_with(
 
 /// The layers of the call, read once for the census interpreter and `Data::layers` (design G7):
 /// [`Document::layers`], or, on a refusal, the absent reading ([`Document::layers_absent`]) and
-/// one note in `notes` carrying the refusal code. The warnings of the reading stay with the layers:
-/// [`info`] adds them to its notes, [`inks_with`] drops them.
-fn layers_or_absent<'d>(doc: &'d Document, notes: &mut notes::Notes) -> ifpdf_model::Layers<'d> {
+/// one note in `notes` carrying the refusal code, with the refusal (`LayerConfig::refused`). The
+/// warnings of the reading stay with the layers: [`info`] adds them to its notes, [`inks_with`]
+/// drops them.
+fn layers_or_absent<'d>(
+    doc: &'d Document,
+    notes: &mut notes::Notes,
+) -> (ifpdf_model::Layers<'d>, Option<RefusalData>) {
     match doc.layers() {
-        Ok(layers) => layers,
+        Ok(layers) => (layers, None),
         Err(error) => {
             notes.add(
                 None,
@@ -458,7 +595,11 @@ fn layers_or_absent<'d>(doc: &'d Document, notes: &mut notes::Notes) -> ifpdf_mo
                     error.message
                 ),
             );
-            doc.layers_absent()
+            let refused = RefusalData {
+                code: error.kind.code().to_string(),
+                text: error.message,
+            };
+            (doc.layers_absent(), Some(refused))
         }
     }
 }
@@ -485,7 +626,7 @@ pub fn output_intents(doc: &Document) -> Result<(Vec<IntentData>, Vec<Note>), if
 /// `gts_pdfx_version` is the PDF/X claim of the packet (brief S1-45, R9).
 pub fn metadata(doc: &Document) -> Result<(MetadataData, Vec<Note>), ifpdf_model::Error> {
     let mut reader = read::Reader::new(doc);
-    let (_, metadata) = doc::xmp(&mut reader, doc);
+    let (_, metadata, _) = doc::xmp(&mut reader, doc);
     let mut notes = notes::Notes::default();
     for (code, text) in reader.notes {
         notes.add(None, code, &text);

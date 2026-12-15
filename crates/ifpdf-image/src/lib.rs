@@ -44,6 +44,9 @@ use ifpdf_model::Document;
 
 pub use data::Opened;
 pub use dct::color_of as dct_color;
+/// The Flate restart index of an image's data (S1-212 P1; [`Opened::build_index`]).
+#[doc(hidden)]
+pub use ifpdf_cos::filter::FlateIndex;
 pub use image_mask_upscale::{kernel, table_text, upscale_mask};
 pub use jbig2::{Scan, scan};
 pub use key::ColorKey;

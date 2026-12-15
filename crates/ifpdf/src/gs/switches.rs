@@ -814,7 +814,7 @@ pub const ROWS: &[Row] = &[
             When::Res,
             Supported,
             true,
-            "fractional resolution or different X and Y; RGB and gray devices, with or without the print proof, take one whole dpi",
+            "fractional resolution or different X and Y; RGB and gray devices, with or without the print proof, take one whole ppi",
         ),
         Supported,
         Refused,

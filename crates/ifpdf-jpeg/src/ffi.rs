@@ -132,6 +132,13 @@ unsafe extern "C" {
         len: usize,
         report: *mut Report,
     ) -> i32;
+    fn pdfe_jpeg_decoder_read_after(
+        d: *mut RawDecoder,
+        skip: u32,
+        out: *mut u8,
+        len: usize,
+        report: *mut Report,
+    ) -> i32;
     fn pdfe_jpeg_encode(
         data: *const u8,
         width: u32,
@@ -140,10 +147,11 @@ unsafe extern "C" {
         quality: i32,
         subsampling: i32,
         ycc: i32,
-        dpi: u32,
+        ppi: u32,
         progressive: i32,
         lossless: i32,
         out_cap: usize,
+        restart_interval: u32,
         icc: *const u8,
         icc_len: usize,
         out: *mut *mut u8,
@@ -162,7 +170,7 @@ unsafe extern "C" {
         quality: i32,
         subsampling: i32,
         ycc: i32,
-        dpi: u32,
+        ppi: u32,
         icc: *const u8,
         icc_len: usize,
         report: *mut Report,
@@ -238,7 +246,7 @@ impl Stream {
                 args.quality,
                 args.subsampling,
                 args.ycc,
-                args.dpi,
+                args.ppi,
                 icc.as_ptr(),
                 icc.len(),
                 &mut *stream.report,
@@ -438,6 +446,25 @@ impl<'a> Decoder<'a> {
     }
 }
 
+impl Decoder<'_> {
+    /// As [`Decoder::read`], but the first `skip` rows are decoded and dropped; `out` takes the
+    /// rest (brief S1-203, D2: a band's lead-in step).
+    pub(crate) fn read_after(&mut self, skip: u32, out: &mut [u8]) -> Result<(), ()> {
+        // SAFETY: `out` is a live buffer of length `out.len()`; the shim writes no more than that
+        // into it, having checked the length against the rows after `skip`.
+        let kind = unsafe {
+            pdfe_jpeg_decoder_read_after(
+                self.raw.as_ptr(),
+                skip,
+                out.as_mut_ptr(),
+                out.len(),
+                &mut *self.report,
+            )
+        };
+        if kind == KIND_OK { Ok(()) } else { Err(()) }
+    }
+}
+
 impl Drop for Decoder<'_> {
     fn drop(&mut self) {
         // SAFETY: the pointer was obtained from `pdfe_jpeg_decoder_new` and is freed once.
@@ -453,7 +480,7 @@ pub(crate) struct EncodeArgs {
     pub quality: i32,
     pub subsampling: i32,
     pub ycc: i32,
-    pub dpi: u32,
+    pub ppi: u32,
     /// Tests only: `jpeg_simple_progression`, as `cjpeg -progressive`.
     pub progressive: bool,
     /// Tests only: `jpeg_enable_lossless(1, 0)`, as `cjpeg -lossless 1`.
@@ -471,6 +498,26 @@ pub(crate) fn encode(data: &[u8], args: &EncodeArgs) -> Result<Vec<u8>, Box<Repo
 pub(crate) fn encode_icc(
     data: &[u8],
     args: &EncodeArgs,
+    icc: &[u8],
+) -> Result<Vec<u8>, Box<Report>> {
+    encode_full(data, args, 0, icc)
+}
+
+/// Tests only: [`encode`] with a restart interval of `restart_interval` MCUs (brief S1-203, T1).
+#[cfg(test)]
+pub(crate) fn encode_restart(
+    data: &[u8],
+    args: &EncodeArgs,
+    restart_interval: u32,
+) -> Result<Vec<u8>, Box<Report>> {
+    encode_full(data, args, restart_interval, &[])
+}
+
+/// Compression with a restart interval in MCUs (0: none) and an ICC profile (empty: none).
+fn encode_full(
+    data: &[u8],
+    args: &EncodeArgs,
+    restart_interval: u32,
     icc: &[u8],
 ) -> Result<Vec<u8>, Box<Report>> {
     let components: usize = match args.pixels {
@@ -501,10 +548,11 @@ pub(crate) fn encode_icc(
             args.quality,
             args.subsampling,
             args.ycc,
-            args.dpi,
+            args.ppi,
             i32::from(args.progressive),
             i32::from(args.lossless),
             args.out_cap,
+            restart_interval,
             icc.as_ptr(),
             icc.len(),
             &mut out,

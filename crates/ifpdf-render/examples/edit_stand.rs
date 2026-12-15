@@ -8,9 +8,8 @@
 //! - list — lines 'path'; the files from `corpus-private/prod/` are labelled `prod-N`: in the CSV
 //!   they have only numbers and codes;
 //! - kind `pages` (part 2) — edits of the tree and of the attributes, checked against the own model
-//!   of the output: `reorder` (reverse order), `remove` (every second), `insert` (an empty page at
-//!   the start and at the end with the MediaBox of the first), `rotate` (all by 1 in one call),
-//!   `trim` (the TrimBox of all = CropBox, shrunk by 1 pt);
+//!   of the output: `remove` (every second), `trim` (the TrimBox of all = CropBox, shrunk by 1
+//!   pt); `reorder`, `insert` and `rotate` moved to ifPDF Edit with those edits (S1-211);
 //! - the edited document is written by a full save `Auto` and opened with `Document::open` with
 //!   `Limits::default()`; `changed()` — equal to the expected set; the untouched objects of the
 //!   output — the same values (a stream — the same data bytes);
@@ -27,14 +26,13 @@ use std::time::Instant;
 
 use ifpdf_cos::Entry;
 use ifpdf_model::{
-    Body, BoxKind, Bytes, Dict, Document, Error, Limits, ObjId, Object, PageSpec, Rect,
-    SaveOptions, Warning,
+    Body, BoxKind, Bytes, Dict, Document, Error, Limits, ObjId, Object, Rect, SaveOptions, Warning,
 };
 
 const HEADER: &str =
     "file,edit,status,pages,edit_ms,save_ms,size_in,size_out,changed,untouched,warnings";
 const FIELDS: usize = 11;
-const EDITS: [&str; 5] = ["reorder", "remove", "insert", "rotate", "trim"];
+const EDITS: [&str; 2] = ["remove", "trim"];
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -490,7 +488,7 @@ fn pages_edit(
     edit: &str,
 ) -> Row {
     let n = before.len();
-    if matches!(edit, "reorder" | "remove") && n < 2 {
+    if edit == "remove" && n < 2 {
         return Row::status("skip:one-page");
     }
     let Ok(mut doc) = open(bytes) else {
@@ -500,20 +498,6 @@ fn pages_edit(
     let started = Instant::now();
     let mut expected: BTreeSet<ObjId> = BTreeSet::new();
     let result: Result<Vec<Warning>, Error> = match edit {
-        "reorder" => {
-            let order: Vec<usize> = (1..=n).rev().collect();
-            for i in 0..n {
-                let old = before[i].id;
-                let new = before[n - 1 - i].id;
-                if old != new {
-                    expected.extend(parent(old));
-                    if parent(new) != parent(old) {
-                        expected.insert(new);
-                    }
-                }
-            }
-            doc.reorder_pages(&order).map(|edited| edited.warnings)
-        }
         "remove" => {
             let numbers: Vec<usize> = (2..=n).step_by(2).collect();
             if let Some(shape) = shape {
@@ -532,30 +516,6 @@ fn pages_edit(
                 }
             }
             doc.remove_pages(&numbers).map(|removed| removed.warnings)
-        }
-        "insert" => {
-            let spec = PageSpec::new(rect_of(&before[0].boxes[0]));
-            if let Some(shape) = shape {
-                for id in [before[0].id, before[n - 1].id] {
-                    if let Some(node) = parent(id) {
-                        expected.extend(shape.chain(node));
-                    }
-                }
-            }
-            doc.insert_pages(1, &[spec])
-                .and_then(|first| {
-                    expected.extend(first);
-                    doc.insert_pages(n + 2, &[spec])
-                })
-                .map(|last| {
-                    expected.extend(last);
-                    Vec::new()
-                })
-        }
-        "rotate" => {
-            expected.extend(before.iter().map(|facts| facts.id));
-            let all: Vec<usize> = (1..=n).collect();
-            doc.rotate(&all, 1).map(|edited| edited.warnings)
         }
         _ => {
             let mut edits = Vec::with_capacity(n);
@@ -679,14 +639,6 @@ fn trim_object(rect: &Rect) -> Object {
 fn check(edit: &str, before: &[Facts], after: &[Facts]) -> Option<String> {
     let n = before.len();
     match edit {
-        "reorder" => {
-            if after.len() != n {
-                return Some("count".into());
-            }
-            (0..n)
-                .find(|i| after[*i] != before[n - 1 - i])
-                .map(|i| format!("page{}", i + 1))
-        }
         "remove" => {
             let kept: Vec<&Facts> = before
                 .iter()
@@ -699,35 +651,6 @@ fn check(edit: &str, before: &[Facts], after: &[Facts]) -> Option<String> {
             }
             (0..kept.len())
                 .find(|i| &after[*i] != kept[*i])
-                .map(|i| format!("page{}", i + 1))
-        }
-        "insert" => {
-            if after.len() != n + 2 {
-                return Some("count".into());
-            }
-            let media = before[0].boxes[0];
-            for new in [&after[0], &after[n + 1]] {
-                if new.boxes.iter().any(|b| *b != media)
-                    || new.rotate != 0
-                    || new.contents.is_some()
-                {
-                    return Some("new-page".into());
-                }
-            }
-            (0..n)
-                .find(|i| after[i + 1] != before[*i])
-                .map(|i| format!("page{}", i + 1))
-        }
-        "rotate" => {
-            if after.len() != n {
-                return Some("count".into());
-            }
-            (0..n)
-                .find(|i| {
-                    let mut expected = before[*i].clone();
-                    expected.rotate = (expected.rotate + 90) % 360;
-                    after[*i] != expected
-                })
                 .map(|i| format!("page{}", i + 1))
         }
         _ => {
@@ -748,7 +671,7 @@ fn check(edit: &str, before: &[Facts], after: &[Facts]) -> Option<String> {
 
 // ---------- common to the kinds 'annotations' and 'span': own render and the gs raster ----------
 
-const DPI: u32 = 36;
+const PPI: u32 = 36;
 const GS: &str = "/opt/homebrew/bin/gs";
 
 /// The plates of a page by name; a render refusal — the code.
@@ -767,7 +690,7 @@ fn own_render(doc: &Document, number: usize) -> (Planes, bool) {
         Some(Err(e)) => return (Err(e.code().to_string()), false),
         None => return (Err("номер".into()), false),
     };
-    let mut options = ifpdf_render::Options::new(DPI);
+    let mut options = ifpdf_render::Options::new(PPI);
     // The comparison with gs is in the gs set-up (brief S1-50, part 1, 'Infrastructure' (b)).
     options.bpc = true;
     options.draft = true;
@@ -877,7 +800,7 @@ impl Gs {
     }
 
     fn planes(&self, input: &gsref::Input, page: usize) -> Planes {
-        let recipe = gsref::Recipe::new(gsref::Device::Tiffsep, DPI);
+        let recipe = gsref::Recipe::new(gsref::Device::Tiffsep, PPI);
         let (rendered, _) = gsref::reference(&self.cache, input, page as u32, &recipe)
             .map_err(|e| format!("gs:{e:?}").chars().take(60).collect::<String>())?;
         Ok(rendered

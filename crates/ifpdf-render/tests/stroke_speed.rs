@@ -1,4 +1,4 @@
-//! A8 of the stroke: speed (brief S1-24). Three heavy synthetic A4 pages at 300 and 600 dpi: the
+//! A8 of the stroke: speed (brief S1-24). Three heavy synthetic A4 pages at 300 and 600 ppi: the
 //! own render (opening, census, run, planes) against gs with the reference recipe (`tiffsep`, the
 //! whole process). `#[ignore]`, release, one at a time:
 //!
@@ -133,15 +133,15 @@ fn heavy_stroke_pages_against_gs() {
     for (k, (name, bytes)) in pages.iter().enumerate() {
         let path = dir.0.join(format!("{k}.pdf"));
         std::fs::write(&path, bytes).unwrap();
-        for dpi in [300, 600] {
+        for ppi in [300, 600] {
             let mut spent = None;
             let ours = best(|| {
                 let doc = open(bytes);
                 let page = doc.page(1).unwrap().unwrap();
-                let r = render(&doc, &page, &Options::new(dpi)).unwrap();
+                let r = render(&doc, &page, &Options::new(ppi)).unwrap();
                 spent = Some(r.spent);
             });
-            let out = dir.0.join(format!("{k}-{dpi}"));
+            let out = dir.0.join(format!("{k}-{ppi}"));
             std::fs::create_dir_all(&out).unwrap();
             let gs = best(|| {
                 let status = Command::new(GS)
@@ -151,7 +151,7 @@ fn heavy_stroke_pages_against_gs() {
                         "-dBATCH",
                         "-dNOPAUSE",
                         "-dNONATIVEFONTMAP",
-                        &format!("-r{dpi}"),
+                        &format!("-r{ppi}"),
                         "-sDEVICE=tiffsep",
                         "-dTIFFDateTime=false",
                         "-dPrintSpotCMYK=true",
@@ -168,7 +168,7 @@ fn heavy_stroke_pages_against_gs() {
             });
             let spent = spent.unwrap();
             eprintln!(
-                "{name}, {dpi} dpi: own {:.3} s, gs {:.3} s, ratio {:.2}; segments {}, piece edges {}, thin pixels {}, work {}",
+                "{name}, {ppi} ppi: own {:.3} s, gs {:.3} s, ratio {:.2}; segments {}, piece edges {}, thin pixels {}, work {}",
                 ours.as_secs_f64(),
                 gs.as_secs_f64(),
                 ours.as_secs_f64() / gs.as_secs_f64(),

@@ -40,7 +40,10 @@ pub mod stroke;
 #[cfg(test)]
 mod testing;
 
-pub use fill::{Coverage, Fill, Rule, Twice, Variant, fill, fill_twice};
+pub use fill::{
+    Coverage, Fill, RowCut, Rows, Rule, Twice, Variant, fill, fill_rows, fill_twice,
+    fill_twice_rows,
+};
 pub use fixed::{FIXED_LIMIT, device_point, to_fixed};
 pub use guard::{FRAME_MARGIN, Frame, MAX_SIDE};
 pub use limits::{Error, Limits, Work};
@@ -61,5 +64,5 @@ pub fn curve_split_depth(p: &[(i64, i64); 4], tolerance: i64) -> u32 {
 
 pub use stroke::{
     Cap, Dash, Gradient, Join, STROKE_WIDTH, Stroke, StrokeKinds, StrokeLimits, StrokeWork, stroke,
-    stroke_area,
+    stroke_area, stroke_area_rows, stroke_rows,
 };

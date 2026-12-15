@@ -522,7 +522,7 @@
             "type": "array"
           },
           "dropped": {
-            "description": "The pages where a spot ink is dropped: a colourant of a DeviceN that names `All`, beyond\nthe Ghostscript plate capacity. Any other spot ink beyond that capacity gets a plate.",
+            "description": "The pages where a spot ink is dropped: a colourant of a DeviceN that names `All`, or a\ncolourant of a colour space written in an inline image (ISO 32000-2 8.9.7), beyond the\nGhostscript plate capacity. Any other spot ink beyond that capacity gets a plate.",
             "items": {
               "items": {
                 "format": "uint32",
@@ -557,6 +557,161 @@
                 "type": "string"
               }
             ]
+          },
+          "mixing": {
+            "description": "The mixing hints that reach this ink (ISO 32000-2 §8.6.6.5, Tables 70 and 72; §14.11.5,\nTable 401), from the `/MixingHints` of the output intents and of the DeviceN and NChannel\nspaces installed on the pages, in a file of any version. Distinct entries by value: those\nwith an output intent first (by the lowest intent index), then the others by first page.\nEmpty for `all`.",
+            "items": {
+              "additionalProperties": false,
+              "description": "The mixing hints of one or more sources for one ink.",
+              "properties": {
+                "dot_gain": {
+                  "additionalProperties": false,
+                  "description": "`/DotGain`; `null` without an entry reaching this ink.",
+                  "properties": {
+                    "from": {
+                      "description": "Which entry of a hint dictionary gives the value.",
+                      "oneOf": [
+                        {
+                          "const": "ink",
+                          "description": "The ink's own key.",
+                          "type": "string"
+                        },
+                        {
+                          "const": "default",
+                          "description": "The `/Default` key.",
+                          "type": "string"
+                        },
+                        {
+                          "const": "unspecified",
+                          "description": "No key: a `/Solidities` with neither the ink nor `/Default` gives 0.0 by Table 72, which\nlets interactive processors use other values.",
+                          "type": "string"
+                        }
+                      ]
+                    },
+                    "samples": {
+                      "description": "The 256 values of the function at i/255, i = 0…255, rounded to 4 decimals, not clamped;\n`null` without the sampling hook in the call or when the hook gives none (not a 1 → 1\nfunction, a parse error, the decompression budget).",
+                      "items": {
+                        "format": "double",
+                        "type": "number"
+                      },
+                      "type": [
+                        "array",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "from",
+                    "samples"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "intents": {
+                  "description": "The indices (from 0) into `output_intents` of the intents giving these hints; an output\nintent's hints apply to every ink of the document.",
+                  "items": {
+                    "format": "uint32",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "type": "array"
+                },
+                "pages": {
+                  "description": "The registration pages of those spaces (hidden content included, as `plates`).",
+                  "items": {
+                    "items": {
+                      "format": "uint32",
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "maxItems": 2,
+                    "minItems": 2,
+                    "type": "array"
+                  },
+                  "type": "array"
+                },
+                "position": {
+                  "description": "The index from 0 of this ink in `printing_order`; `null` when it is not listed.",
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "printing_order": {
+                  "description": "The whole `/PrintingOrder` array as names (at most 256); `null` without it or when it is\nnot an array.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                },
+                "solidity": {
+                  "additionalProperties": false,
+                  "description": "`/Solidities`; `null` without `/Solidities` in the source, or for a malformed value.",
+                  "properties": {
+                    "from": {
+                      "description": "Which entry of a hint dictionary gives the value.",
+                      "oneOf": [
+                        {
+                          "const": "ink",
+                          "description": "The ink's own key.",
+                          "type": "string"
+                        },
+                        {
+                          "const": "default",
+                          "description": "The `/Default` key.",
+                          "type": "string"
+                        },
+                        {
+                          "const": "unspecified",
+                          "description": "No key: a `/Solidities` with neither the ink nor `/Default` gives 0.0 by Table 72, which\nlets interactive processors use other values.",
+                          "type": "string"
+                        }
+                      ]
+                    },
+                    "value": {
+                      "format": "double",
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "value",
+                    "from"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "spaces": {
+                  "description": "The colorant names of the DeviceN spaces giving these hints, distinct, in first\nregistration order; such a space's hints reach the inks it names.",
+                  "items": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "intents",
+                "spaces",
+                "pages",
+                "solidity",
+                "printing_order",
+                "position",
+                "dot_gain"
+              ],
+              "type": "object"
+            },
+            "type": "array"
           },
           "name": {
             "type": "string"
@@ -609,11 +764,107 @@
           "painted",
           "dropped",
           "order",
-          "definitions"
+          "definitions",
+          "mixing"
         ],
         "type": "object"
       },
       "type": "array"
+    },
+    "layer_config": {
+      "additionalProperties": false,
+      "description": "The layer configuration of `/OCProperties /D` (ISO 32000-2 §8.11.4.3, Table 99) for a\nlayer panel; `None` without `/OCProperties` (absent, null, a missing object, or read as\nabsent under the gs reading). A `/OCProperties` the core refuses gives `Some` with\n`refused`. The engine applies neither the radio-button groups nor the locks when drawing:\nthey are rules of a viewer's user interface.",
+      "properties": {
+        "name": {
+          "description": "`/Name` of `/D` as text.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "order": {
+          "description": "`/Order`, the tree listed in pre-order with levels: an entry's children are the entries\nthat follow it with level + 1, up to the next entry whose level is at most its own.",
+          "items": {
+            "additionalProperties": false,
+            "description": "An entry of `/Order`: exactly one of `layer` and `label` is set.",
+            "properties": {
+              "label": {
+                "description": "A label: the text string that opens a nested array of `/Order`, as text.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "layer": {
+                "description": "A layer: an index into `layers`.",
+                "format": "uint",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "level": {
+                "description": "The nesting level: 0 for the elements of `/Order` itself.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "level",
+              "layer",
+              "label"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "rb_groups": {
+          "description": "`/RBGroups`: the radio-button groups in order, each a set of indices into `layers`. An\nempty group, or one none of whose elements is a layer, is not listed.",
+          "items": {
+            "items": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "refused": {
+          "additionalProperties": false,
+          "description": "The refusal of `/OCProperties` by the core: then `order` and `rb_groups` are empty.",
+          "properties": {
+            "code": {
+              "description": "The machine code, such as `pdf.malformed`.",
+              "type": "string"
+            },
+            "text": {
+              "description": "The message.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "code",
+            "text"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "order",
+        "rb_groups",
+        "refused"
+      ],
+      "type": [
+        "object",
+        "null"
+      ]
     },
     "layers": {
       "description": "The layers (`/OCProperties /OCGs`) in order; no `/OCProperties` means empty. A\n`/OCProperties` the core refuses is read as absent: empty, and the lists count all optional\ncontent visible; a note carries the refusal code.",
@@ -621,6 +872,10 @@
         "additionalProperties": false,
         "description": "A layer (OCG).",
         "properties": {
+          "counts": {
+            "description": "The state of the OCG affects visibility as the engine draws: false when its `/Intent` is\nvalid and lacks `View` while the `/Intent` of `/D` is absent or `View` (§8.11.2.3). Under\nany other intent of `/D` every layer counts, as Ghostscript draws.",
+            "type": "boolean"
+          },
           "default": {
             "description": "The default state: `/D` and the standard (§8.11.4.5), without `/AS`.",
             "enum": [
@@ -628,6 +883,21 @@
               "off"
             ],
             "type": "string"
+          },
+          "id": {
+            "description": "The object number and generation of the OCG: the key of a caller's layer state in the\nrender.",
+            "items": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "locked": {
+            "description": "The OCG is in `/Locked` of `/D`: a viewer does not let its user change the state.",
+            "type": "boolean"
           },
           "name": {
             "description": "`/Name` as text.",
@@ -646,9 +916,12 @@
           }
         },
         "required": [
+          "id",
           "name",
           "default",
-          "print"
+          "print",
+          "locked",
+          "counts"
         ],
         "type": "object"
       },
@@ -1254,6 +1527,958 @@
       "minimum": 0,
       "type": "integer"
     },
+    "screening": {
+      "description": "The halftones in effect at the painting operators, with the inks painted under each per\npage (`ifpdf_info::info_request` with `screening`); `null` otherwise. The default halftone\nfirst, then by first use (page, then event order).",
+      "items": {
+        "additionalProperties": false,
+        "description": "One halftone in effect at painting operators (ISO 32000-2 §10.6.5).",
+        "properties": {
+          "halftone": {
+            "additionalProperties": false,
+            "description": "The standard entries of a halftone (Tables 127, 128, 132), read without failing the page: a\nwrong type is `null` with a note.",
+            "properties": {
+              "angle": {
+                "description": "Type 1 `/Angle`.",
+                "format": "double",
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "components": {
+                "description": "Type 5: one per colorant key, `Default` included, sorted by name bytes.",
+                "items": {
+                  "additionalProperties": false,
+                  "description": "A colorant of a type 5 halftone.",
+                  "properties": {
+                    "colorant": {
+                      "type": "string"
+                    },
+                    "halftone": {
+                      "additionalProperties": false,
+                      "description": "The halftone of a type 5 colorant: the fields of a type 1, or the type alone.",
+                      "properties": {
+                        "angle": {
+                          "format": "double",
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "frequency": {
+                          "format": "double",
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "halftone_type": {
+                          "format": "uint32",
+                          "minimum": 0,
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        },
+                        "spot_function": {
+                          "anyOf": [
+                            {
+                              "description": "A type 1 `/SpotFunction` by form.",
+                              "oneOf": [
+                                {
+                                  "additionalProperties": false,
+                                  "description": "A predefined spot function name.",
+                                  "properties": {
+                                    "name": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "name"
+                                  ],
+                                  "type": "object"
+                                },
+                                {
+                                  "additionalProperties": false,
+                                  "description": "An array of names (PDF 2.0): the first one known to the device is used.",
+                                  "properties": {
+                                    "names": {
+                                      "items": {
+                                        "type": "string"
+                                      },
+                                      "type": "array"
+                                    }
+                                  },
+                                  "required": [
+                                    "names"
+                                  ],
+                                  "type": "object"
+                                },
+                                {
+                                  "const": "function",
+                                  "description": "A function dictionary or stream.",
+                                  "type": "string"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "transfer": {
+                          "anyOf": [
+                            {
+                              "description": "A `/TransferFunction` by form.",
+                              "oneOf": [
+                                {
+                                  "const": "identity",
+                                  "description": "The name `Identity`.",
+                                  "type": "string"
+                                },
+                                {
+                                  "const": "function",
+                                  "description": "A function.",
+                                  "type": "string"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "halftone_type",
+                        "frequency",
+                        "angle",
+                        "spot_function",
+                        "transfer"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "colorant",
+                    "halftone"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "default": {
+                "description": "No `/HT` set, or `/HT /Default`: the device's halftone at the start of the page.",
+                "type": "boolean"
+              },
+              "frequency": {
+                "description": "Type 1 `/Frequency`.",
+                "format": "double",
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "halftone_type": {
+                "description": "`/HalftoneType`.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "spot_function": {
+                "anyOf": [
+                  {
+                    "description": "A type 1 `/SpotFunction` by form.",
+                    "oneOf": [
+                      {
+                        "additionalProperties": false,
+                        "description": "A predefined spot function name.",
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "name"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "description": "An array of names (PDF 2.0): the first one known to the device is used.",
+                        "properties": {
+                          "names": {
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array"
+                          }
+                        },
+                        "required": [
+                          "names"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "const": "function",
+                        "description": "A function dictionary or stream.",
+                        "type": "string"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Type 1 `/SpotFunction`."
+              },
+              "transfer": {
+                "anyOf": [
+                  {
+                    "description": "A `/TransferFunction` by form.",
+                    "oneOf": [
+                      {
+                        "const": "identity",
+                        "description": "The name `Identity`.",
+                        "type": "string"
+                      },
+                      {
+                        "const": "function",
+                        "description": "A function.",
+                        "type": "string"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Type 1 `/TransferFunction`."
+              }
+            },
+            "required": [
+              "default",
+              "halftone_type",
+              "frequency",
+              "angle",
+              "spot_function",
+              "transfer",
+              "components"
+            ],
+            "type": "object"
+          },
+          "objects": {
+            "description": "The indirect objects (`\"N G\"`) holding this value.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "pages": {
+            "description": "The pages where something is painted under this halftone, by page.",
+            "items": {
+              "additionalProperties": false,
+              "description": "One page under a halftone.",
+              "properties": {
+                "inks": {
+                  "description": "The inks painted under the halftone on this page, by name bytes: Separation and DeviceN\nnames, `Black` for a space whose final base is DeviceGray, the four process inks for any\nother space.",
+                  "items": {
+                    "additionalProperties": false,
+                    "description": "An ink painted under a halftone.",
+                    "properties": {
+                      "component": {
+                        "description": "For a type 5 halftone, the key that screens the ink: its own name, else `Default`; `null`\nwhen neither exists, and for the other types (one screen for all colorants).",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "name": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "component"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "page": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "placed": {
+                  "additionalProperties": false,
+                  "description": "The placement of the painted objects (`Screening::Boxes`); `null` otherwise.",
+                  "properties": {
+                    "bounds": {
+                      "description": "The union of `boxes`; `null` when no box.",
+                      "items": {
+                        "format": "double",
+                        "type": "number"
+                      },
+                      "maxItems": 4,
+                      "minItems": 4,
+                      "type": [
+                        "array",
+                        "null"
+                      ]
+                    },
+                    "boxes": {
+                      "description": "The first 1024 boxes `[left, bottom, right, top]` in event order, each clipped and rounded\noutward to 1/1000; a glyph box is the font's `/FontBBox`, else an estimate. An event\nclipped away has no box. `count` greater than the length tells a cut.",
+                      "items": {
+                        "items": {
+                          "format": "double",
+                          "type": "number"
+                        },
+                        "maxItems": 4,
+                        "minItems": 4,
+                        "type": "array"
+                      },
+                      "type": "array"
+                    },
+                    "count": {
+                      "description": "The painting events (a tiling-pattern operator is one).",
+                      "format": "uint32",
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "count",
+                    "bounds",
+                    "boxes"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "page",
+                "inks",
+                "placed"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "tree": {
+            "anyOf": [
+              {
+                "description": "A PDF object as stored: a one-key object naming its kind, or the string `null` or `cut`.",
+                "oneOf": [
+                  {
+                    "description": "`null`: a null object or a reference to a missing object; `cut`: a bound was hit here or the object could not be read.",
+                    "enum": [
+                      "null",
+                      "cut"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "bool": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "bool"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "int": {
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "int"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "real": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "real"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "name": {
+                        "description": "A name, spelled as the other names of the data.",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "name"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "string": {
+                        "description": "The bytes of a string in lower-case hex.",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "string"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "array": {
+                        "description": "The elements, each a tree.",
+                        "type": "array"
+                      }
+                    },
+                    "required": [
+                      "array"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "dict": {
+                        "description": "The keys and their trees, keys sorted by their bytes.",
+                        "type": "object"
+                      }
+                    },
+                    "required": [
+                      "dict"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "stream": {
+                        "description": "The stream dictionary; the data is not decoded.",
+                        "type": "object"
+                      }
+                    },
+                    "required": [
+                      "stream"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "ref": {
+                        "description": "A reference not followed (a cycle, or a structural key of the catalog): [number, generation].",
+                        "items": {
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "maxItems": 2,
+                        "minItems": 2,
+                        "type": "array"
+                      }
+                    },
+                    "required": [
+                      "ref"
+                    ],
+                    "type": "object"
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The halftone's raw tree; `null` for the default halftone."
+          }
+        },
+        "required": [
+          "halftone",
+          "objects",
+          "tree",
+          "pages"
+        ],
+        "type": "object"
+      },
+      "type": [
+        "array",
+        "null"
+      ]
+    },
+    "trees": {
+      "additionalProperties": false,
+      "description": "The raw trees of the catalog, its XMP packet, the output intents and the page `/PieceInfo`\n(`ifpdf_info::info_request` with `trees`); `null` otherwise.",
+      "properties": {
+        "catalog": {
+          "description": "The catalog. The values of the keys of ISO 32000-2 Table 29 (the document's structure,\n`PieceInfo` excepted) are not followed through references.",
+          "oneOf": [
+            {
+              "description": "`null`: a null object or a reference to a missing object; `cut`: a bound was hit here or the object could not be read.",
+              "enum": [
+                "null",
+                "cut"
+              ],
+              "type": "string"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "bool": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "bool"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "int": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "int"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "real": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "real"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "description": "A name, spelled as the other names of the data.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "string": {
+                  "description": "The bytes of a string in lower-case hex.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "string"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "array": {
+                  "description": "The elements, each a tree.",
+                  "type": "array"
+                }
+              },
+              "required": [
+                "array"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "dict": {
+                  "description": "The keys and their trees, keys sorted by their bytes.",
+                  "type": "object"
+                }
+              },
+              "required": [
+                "dict"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "stream": {
+                  "description": "The stream dictionary; the data is not decoded.",
+                  "type": "object"
+                }
+              },
+              "required": [
+                "stream"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "ref": {
+                  "description": "A reference not followed (a cycle, or a structural key of the catalog): [number, generation].",
+                  "items": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "type": "array"
+                }
+              },
+              "required": [
+                "ref"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "output_intents": {
+          "description": "Each output intent dictionary, in the order and count of `output_intents`.",
+          "items": {
+            "description": "A PDF object as stored: a one-key object naming its kind, or the string `null` or `cut`.",
+            "oneOf": [
+              {
+                "description": "`null`: a null object or a reference to a missing object; `cut`: a bound was hit here or the object could not be read.",
+                "enum": [
+                  "null",
+                  "cut"
+                ],
+                "type": "string"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "bool": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "bool"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "int": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "int"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "real": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "real"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "name": {
+                    "description": "A name, spelled as the other names of the data.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "string": {
+                    "description": "The bytes of a string in lower-case hex.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "string"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "array": {
+                    "description": "The elements, each a tree.",
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "array"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "dict": {
+                    "description": "The keys and their trees, keys sorted by their bytes.",
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "dict"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "stream": {
+                    "description": "The stream dictionary; the data is not decoded.",
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "stream"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "ref": {
+                    "description": "A reference not followed (a cycle, or a structural key of the catalog): [number, generation].",
+                    "items": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "maxItems": 2,
+                    "minItems": 2,
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "ref"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "type": "array"
+        },
+        "piece_info": {
+          "description": "The pages' own `/PieceInfo` (ISO 32000-2 §14.5), equal trees grouped, by first page.",
+          "items": {
+            "additionalProperties": false,
+            "description": "The pages that have one `/PieceInfo` tree.",
+            "properties": {
+              "pages": {
+                "items": {
+                  "items": {
+                    "format": "uint32",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "type": "array"
+                },
+                "type": "array"
+              },
+              "tree": {
+                "description": "A PDF object as stored: a one-key object naming its kind, or the string `null` or `cut`.",
+                "oneOf": [
+                  {
+                    "description": "`null`: a null object or a reference to a missing object; `cut`: a bound was hit here or the object could not be read.",
+                    "enum": [
+                      "null",
+                      "cut"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "bool": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "bool"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "int": {
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "int"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "real": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "real"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "name": {
+                        "description": "A name, spelled as the other names of the data.",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "name"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "string": {
+                        "description": "The bytes of a string in lower-case hex.",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "string"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "array": {
+                        "description": "The elements, each a tree.",
+                        "type": "array"
+                      }
+                    },
+                    "required": [
+                      "array"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "dict": {
+                        "description": "The keys and their trees, keys sorted by their bytes.",
+                        "type": "object"
+                      }
+                    },
+                    "required": [
+                      "dict"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "stream": {
+                        "description": "The stream dictionary; the data is not decoded.",
+                        "type": "object"
+                      }
+                    },
+                    "required": [
+                      "stream"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "ref": {
+                        "description": "A reference not followed (a cycle, or a structural key of the catalog): [number, generation].",
+                        "items": {
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "maxItems": 2,
+                        "minItems": 2,
+                        "type": "array"
+                      }
+                    },
+                    "required": [
+                      "ref"
+                    ],
+                    "type": "object"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "pages",
+              "tree"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "xmp": {
+          "description": "The decoded XMP packet of the catalog `/Metadata` (hex); `null` without it or when it is not\ndecoded.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "catalog",
+        "xmp",
+        "output_intents",
+        "piece_info"
+      ],
+      "type": [
+        "object",
+        "null"
+      ]
+    },
     "unread": {
       "description": "The pages whose information is not in the lists `inks`, `color_spaces`, `fonts`, `images`:\nthe numbers of the `pages` entries with `error` (the core does not read the page, or the\ncall limit was hit, `info.limit`). Empty means the lists are complete. Judge the\ncompleteness of the lists by `unread`, not by the report status.",
       "items": {
@@ -1284,12 +2509,15 @@
     "metadata",
     "output_intents",
     "layers",
+    "layer_config",
     "pages",
     "inks",
     "color_spaces",
     "profiles",
     "fonts",
-    "images"
+    "images",
+    "trees",
+    "screening"
   ],
   "title": "Data",
   "type": "object"

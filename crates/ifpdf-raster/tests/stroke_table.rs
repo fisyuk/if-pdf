@@ -25,7 +25,7 @@ struct Case {
     name: String,
     width: String,
     height: String,
-    dpi: u32,
+    ppi: u32,
     sa: String,
     ops: String,
     expected: String,
@@ -42,7 +42,7 @@ fn cases() -> Vec<Case> {
                 name: f[0].into(),
                 width: f[1].into(),
                 height: f[2].into(),
-                dpi: f[3].parse().unwrap(),
+                ppi: f[3].parse().unwrap(),
                 sa: f[4].into(),
                 ops: f[5].into(),
                 expected: f[6].into(),
@@ -97,16 +97,16 @@ struct Geometry {
     clip: PixelRect,
 }
 
-fn geometry(w: &str, h: &str, dpi: u32) -> Geometry {
+fn geometry(w: &str, h: &str, ppi: u32) -> Geometry {
     let (w, h) = (
         w.parse::<f64>().unwrap() as f32,
         h.parse::<f64>().unwrap() as f32,
     );
-    let dpi = f64::from(dpi);
-    let width = (f64::from(w) * dpi / 72.0 + 0.5).floor() as u32;
-    let height = (f64::from(h) * dpi / 72.0 + 0.5).floor() as u32;
-    let r = (dpi / 72.0) as f32;
-    let yy = (-dpi / 72.0) as f32;
+    let ppi = f64::from(ppi);
+    let width = (f64::from(w) * ppi / 72.0 + 0.5).floor() as u32;
+    let height = (f64::from(h) * ppi / 72.0 + 0.5).floor() as u32;
+    let r = (ppi / 72.0) as f32;
+    let yy = (-ppi / 72.0) as f32;
     // §1.6: the page top is f32(f32(h·yy) + H), into `fixed` with truncation, then to the pixel
     // with half up.
     let top = (h * yy) + height as f32;
@@ -163,7 +163,7 @@ enum Mode {
 struct Painter {
     geo: Geometry,
     frame: Frame,
-    dpi: u32,
+    ppi: u32,
     mode: Mode,
     /// gs mode (`Stroke::gs`, diff review of steps 4–5, item 2).
     gs: bool,
@@ -174,13 +174,13 @@ struct Painter {
 }
 
 impl Painter {
-    fn new(geo: Geometry, dpi: u32, mode: Mode, gs: bool) -> Painter {
+    fn new(geo: Geometry, ppi: u32, mode: Mode, gs: bool) -> Painter {
         let frame = Frame::new(geo.width, geo.height).unwrap();
         let plane = vec![false; geo.width as usize * geo.height as usize];
         Painter {
             geo,
             frame,
-            dpi,
+            ppi,
             mode,
             gs,
             plane,
@@ -258,11 +258,11 @@ impl Painter {
                 array: &array,
                 phase: line.dash.phase,
             }),
-            // The harness repeats the gs device: `/SA` by default is below 150 dpi, as in the §15
+            // The harness repeats the gs device: `/SA` by default is below 150 ppi, as in the §15
             // canon. The default of the standard (`false`) is in the `ifpdf-render` device, its
             // check is `tests/stroke.rs` and `synthetic.rs` on the equivalent input.
-            adjust: state.stroke_adjust.unwrap_or(self.dpi < 150),
-            gs_adjust: state.stroke_adjust.unwrap_or(self.dpi < 150),
+            adjust: state.stroke_adjust.unwrap_or(self.ppi < 150),
+            gs_adjust: state.stroke_adjust.unwrap_or(self.ppi < 150),
             gs: self.gs,
             glyph: false,
             flatness: state.flatness,
@@ -423,14 +423,14 @@ fn raster_in(
 ) -> Result<(usize, usize, Vec<bool>, StrokeWork), String> {
     let bytes = pdf(case);
     let doc = Document::open(Bytes::from(bytes), &ModelLimits::default()).unwrap();
-    let geo = geometry(&case.width, &case.height, case.dpi);
+    let geo = geometry(&case.width, &case.height, case.ppi);
     let options = Options {
         device: geo.device,
         ..Options::default()
     };
     let interpreter = Interpreter::new(&doc, options).unwrap().value;
     let page = doc.page(1).unwrap().unwrap();
-    let mut painter = Painter::new(geo, case.dpi, mode, gs);
+    let mut painter = Painter::new(geo, case.ppi, mode, gs);
     interpreter.run(&page, &mut painter).unwrap();
     if let Some(e) = painter.error {
         return Err(e);
@@ -453,7 +453,7 @@ enum Equivalent {
     /// A stream of the same size and resolution; the gs result is in [`STANDARD`].
     Ops(&'static str),
     /// A 'contour' table row (the dump `contour_rows` that built it is deleted, S1-81-P5): its own
-    /// piece contour fill at 72 dpi; the gs result is in the row itself.
+    /// piece contour fill at 72 ppi; the gs result is in the row itself.
     Row(&'static str),
     /// No: only the count.
     None,
@@ -475,7 +475,7 @@ const THIN_AXIS: &str = "ISO 32000-1 §10.6.4: non-zero width — every touched 
 ///
 /// Diff review of steps 4–5 (the coordinator's decisions): a thin non-zero width with adjustment —
 /// a thin path, as in gs (§10.6.5), the √2 band — as in gs; the cases A18, A19, A30, A36, I3, I5,
-/// I11, TL-1, TL-2 (the harness adjustment below 150 dpi), G9 and G10 are compared with the gs
+/// I11, TL-1, TL-2 (the harness adjustment below 150 ppi), G9 and G10 are compared with the gs
 /// canon directly. The 'contour' rows of the first nine remain ordinary cases: the contour fill
 /// against gs.
 const STANDARD: [(&str, Equivalent, &str, &str); 16] = [
@@ -634,7 +634,7 @@ fn table_polylines() {
 
 /// Diff review of steps 4–5, item 1: with adjustment a non-zero width thinner than a pixel is a
 /// single-pixel line (ISO 32000-1 §10.6.5), the gs thin path. The diagonal A30 (`0.9999 w` at 53°,
-/// 72 dpi, harness adjustment) — a pixel per row, the gs canon §15, no count. The same stream
+/// 72 ppi, harness adjustment) — a pixel per row, the gs canon §15, no count. The same stream
 /// without adjustment (`/SA false`) — every touched pixel (§10.6.4): more than a pixel in a row,
 /// count 1. The rollback (the thin path only for `0 w`) fails the test.
 #[test]
@@ -669,8 +669,8 @@ fn thin_with_adjust_is_single_pixel_line() {
 /// gs mode (diff review of steps 4–5, item 2; repeated review, item 2): each table row — both the
 /// [`STANDARD`] cases and the 'contour' rows — in gs mode equals the gs canon from the table,
 /// count 0. The rasterizer switches: a fine dash (Zh23, Zh25, Zh27, Zh29, Zh49), the `a[0]`
-/// error (Zh41), a thin path without adjustment (A21, A22 at 150 dpi, A24…A28 above, Z8, G25,
-/// G26, I16 — with `/SA false` or without `/SA` at 150 dpi and above). The rollback of any of
+/// error (Zh41), a thin path without adjustment (A21, A22 at 150 ppi, A24…A28 above, Z8, G25,
+/// G26, I16 — with `/SA false` or without `/SA` at 150 ppi and above). The rollback of any of
 /// the three fails the test (`a[0]` — on Zh41).
 #[test]
 fn gs_mode_equals_gs_canon() {

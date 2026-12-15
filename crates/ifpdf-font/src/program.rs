@@ -221,7 +221,7 @@ pub(crate) enum Class {
 const UNKNOWN_FILE_FORMAT: i32 = 0x02;
 
 /// D1 of brief S1-168: the measured shapes of an embedded program that gs 10.08 draws exactly as
-/// the same font without the program, at 72 and 300 dpi (`twin:gs`, `twin:gs3` 0; measures
+/// the same font without the program, at 72 and 300 ppi (`twin:gs`, `twin:gs3` 0; measures
 /// `s1168_bk` and `s1168_noopen` in `docs/tasks/S1-168/measurements.md`). Class A when gs draws
 /// none of the font's text under `-dPDFSTOPONERROR` (gs:gsstop ≠ 0), class B otherwise. A shape
 /// joins only by a measurement; any other key, fault, limit or FreeType error keeps the refusal.

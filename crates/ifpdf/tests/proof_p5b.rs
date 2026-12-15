@@ -102,11 +102,11 @@ fn set(rgb: Option<&str>, cmyk_and_output: Option<&str>) -> Profiles {
 }
 
 /// The API chain (brief P5b, K8): `preview_max_k` with the P5a options → gray proof (gray) →
-/// a flat image file with the same dpi, quality, compression and profile.
+/// a flat image file with the same ppi, quality, compression and profile.
 fn chain(
     pdf: &[u8],
     device: &str,
-    dpi: u32,
+    ppi: u32,
     k: u8,
     quality: u8,
     compression: TiffCompression,
@@ -116,7 +116,7 @@ fn chain(
     let page = doc.page(1).unwrap().unwrap();
     let cores = std::thread::available_parallelism().map_or(1, usize::from);
     let (resources, _) = Resources::for_machine(cores, ifpdf_host::physical_memory());
-    let mut render = ifpdf_render::Options::new(dpi);
+    let mut render = ifpdf_render::Options::new(ppi);
     render.page_box = BoxKind::Media;
     render.bpc = true;
     render.profiles = profiles.clone();
@@ -151,16 +151,16 @@ fn chain(
         FileProfile::Srgb(icc)
     };
     match ext(device) {
-        "jpg" => image.jpeg(dpi, quality, Some(profile)).unwrap(),
+        "jpg" => image.jpeg(ppi, quality, Some(profile)).unwrap(),
         "tif" => image
             .tiff(
-                dpi,
+                ppi,
                 compression,
                 Some(icc),
                 ifpdf_separate::Limits::default().output_bytes,
             )
             .unwrap(),
-        _ => image.png(dpi, Some(profile)).unwrap(),
+        _ => image.png(ppi, Some(profile)).unwrap(),
     }
 }
 
@@ -176,8 +176,8 @@ fn file(d: &Path, device: &str, extra: &[&str], input: &str) -> Vec<u8> {
     std::fs::read(d.join(&out)).unwrap()
 }
 
-/// K8-P5b: on five devices the CLI file is byte-equal to the API chain — 72 dpi without keys and
-/// 150 dpi with antialiasing 4, `-dJPEGQ=50` for JPEG, `-sCompression=lzw` for TIFF.
+/// K8-P5b: on five devices the CLI file is byte-equal to the API chain — 72 ppi without keys and
+/// 150 ppi with antialiasing 4, `-dJPEGQ=50` for JPEG, `-sCompression=lzw` for TIFF.
 #[test]
 fn k8_cli_equals_api_chain() {
     let d = dir("p5b_k8");
@@ -194,7 +194,7 @@ fn k8_cli_equals_api_chain() {
             TiffCompression::None,
             Profiles::default(),
         );
-        assert!(cli == api, "{device}, 72 dpi");
+        assert!(cli == api, "{device}, 72 ppi");
         let extra = match ext(device) {
             "jpg" => "-dJPEGQ=50",
             "tif" => "-sCompression=lzw",
@@ -215,7 +215,7 @@ fn k8_cli_equals_api_chain() {
             TiffCompression::Lzw,
             Profiles::default(),
         );
-        assert!(cli == api, "{device}, 150 dpi");
+        assert!(cli == api, "{device}, 150 ppi");
     }
 }
 
@@ -552,9 +552,9 @@ fn switches_act() {
     assert_eq!(code(&o), 1);
 }
 
-/// The proof JPEG at dpi above 65,535 (brief P7, item 2): JFIF without density — in APP0
+/// The proof JPEG at ppi above 65,535 (brief P7, item 2): JFIF without density — in APP0
 /// units 0, density 1 × 1 (bytes 13–17); outside them the file equals the `-r65535` file (a page
-/// 1 × 1 pt — the same raster: 65,535 and 65,536 dpi give 910 pixels each). `jpeggray` — as
+/// 1 × 1 pt — the same raster: 65,535 and 65,536 ppi give 910 pixels each). `jpeggray` — as
 /// `jpeg`, `jpeg` has the earlier one (P5b).
 #[test]
 fn jpeg_density_beyond_16_bits() {
@@ -578,7 +578,7 @@ fn jpeg_density_beyond_16_bits() {
             over[..13] == max[..13] && over[18..] == max[18..],
             "{device}: outside bytes 13–17"
         );
-        // SOF0: height and width — 1 pt at 65,536 dpi, rounded to the nearest.
+        // SOF0: height and width — 1 pt at 65,536 ppi, rounded to the nearest.
         let sof = over
             .windows(2)
             .position(|w| w == [0xFF, 0xC0])

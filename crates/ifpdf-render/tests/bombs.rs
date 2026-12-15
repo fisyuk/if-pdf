@@ -157,7 +157,7 @@ fn media_14400_at_600_is_memory_limit() {
     let (what, need, _) = limit(&r);
     assert_eq!(what, "memory");
     assert_eq!(need, 4 * 120_000 * 120_000);
-    before_planes("14400 pt, 600 dpi", &r);
+    before_planes("14400 pt, 600 ppi", &r);
 }
 
 #[test]
@@ -188,7 +188,7 @@ fn page_wider_than_frame_is_size_limit() {
     let (what, need, limit) = limit(&r);
     assert_eq!(what, "size");
     assert!(need > limit);
-    before_planes("1 100 000 × 10 pt, 600 dpi", &r);
+    before_planes("1 100 000 × 10 pt, 600 ppi", &r);
 }
 
 const A0: &str = "0 0 2383.94 3370.39";
@@ -221,7 +221,7 @@ fn a0_at_300_eight_bits_in_768_mib() {
         (rendered.plates.width, rendered.plates.height),
         (9933, 14043)
     );
-    check_peak("A0, 300 dpi, 8 bits", &r, true);
+    check_peak("A0, 300 ppi, 8 bits", &r, true);
 }
 
 #[test]
@@ -233,7 +233,7 @@ fn a0_at_300_sixteen_bits_is_memory_limit() {
     o.bits = Bits::Sixteen;
     let r = run(&page(A0, &a0_content()), &o);
     assert_eq!(limit(&r).0, "memory");
-    before_planes("A0, 300 dpi, 16 bits", &r);
+    before_planes("A0, 300 ppi, 16 bits", &r);
 }
 
 const NARROW: &str = "0 0 10 3370.39";
@@ -374,7 +374,7 @@ fn not_ready_before_planes() {
         panic!("expected NotReady")
     };
     assert!(!missing.is_empty());
-    before_planes("NotReady, 6000 pt, 600 dpi", &r);
+    before_planes("NotReady, 6000 pt, 600 ppi", &r);
 }
 
 // ---------- S1-15: colour conversion limits (brief A5, R14) ----------
@@ -680,7 +680,7 @@ fn spots_page(n: usize, used: usize, all: bool) -> Vec<u8> {
     pdf.bytes()
 }
 
-/// A4 at 600 dpi, 16 bits, 64 spot colourants: the planes 4 + 64 of W·H·2 bytes (≈ 4.7 GB) — `Limit
+/// A4 at 600 ppi, 16 bits, 64 spot colourants: the planes 4 + 64 of W·H·2 bytes (≈ 4.7 GB) — `Limit
 /// memory` before allocation.
 #[test]
 #[ignore]
@@ -692,8 +692,8 @@ fn a4_600_sixteen_bits_64_spots_is_memory_limit() {
     let (what, need, limit) = limit(&r);
     assert_eq!(what, "memory");
     assert!(need > limit && need % (2 * 68) == 0, "{need}");
-    eprintln!("A4, 600 dpi, 16 bits, 64 spot colourants: need {need} bytes");
-    before_planes("A4, 600 dpi, 16 bits, 64 spot colourants", &r);
+    eprintln!("A4, 600 ppi, 16 bits, 64 spot colourants: need {need} bytes");
+    before_planes("A4, 600 ppi, 16 bits, 64 spot colourants", &r);
 }
 
 /// 65 spot colourants: `Limit spots` (64) before the planes are allocated.
@@ -706,7 +706,7 @@ fn sixty_five_spots_is_spots_limit() {
     before_planes("65 spot colourants", &r);
 }
 
-/// `All` and 60 names in the resources with 5 registered spot colourants, A4 at 600 dpi, 16 bits:
+/// `All` and 60 names in the resources with 5 registered spot colourants, A4 at 600 ppi, 16 bits:
 /// the free places (55) — one common buffer; `Ok` within the `memory` limit: the planes 4 + 5 + the
 /// common buffer.
 #[test]
@@ -725,9 +725,9 @@ fn all_with_sixty_names_shares_one_buffer() {
     let pixels = u64::from(plates.width) * u64::from(plates.height);
     assert!(rendered.spent.memory >= pixels * 2 * 10);
     assert!(rendered.spent.memory <= o.limits.memory);
-    check_color_peak("All and 60 names, A4, 600 dpi, 16 bits", &r);
+    check_color_peak("All and 60 names, A4, 600 ppi, 16 bits", &r);
     eprintln!(
-        "All and 60 names, A4, 600 dpi, 16 bits: {:?}",
+        "All and 60 names, A4, 600 ppi, 16 bits: {:?}",
         start.elapsed()
     );
 }
@@ -1226,9 +1226,9 @@ fn huge_text_size() {
         "BT /F1 100000 Tf -20000 -20000 Td (AW@) Tj ET",
     );
     pdf.resources = "/Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >>".into();
-    for dpi in [72, 300] {
-        let r = run(&pdf.bytes(), &Options::new(dpi));
-        eprintln!("10⁵ pt at {dpi} dpi: {:?}", r.result.as_ref().err());
+    for ppi in [72, 300] {
+        let r = run(&pdf.bytes(), &Options::new(ppi));
+        eprintln!("10⁵ pt at {ppi} ppi: {:?}", r.result.as_ref().err());
         // The 16.16 overflow of the glyph matrix — a refusal of R8+ of step 3 (the outline with
         // diag(256) is not measured): 'we cannot', not a panic (a deviation from the expectation of
         // A8 — `result.md`).
@@ -1337,7 +1337,7 @@ fn cff_index_beyond_end_is_broken() {
     check_text_peak("CFF beyond the end, read as not embedded", &r);
 }
 
-/// A9 (brief S1-36, R4): a 200 × 200 in page at 4000 dpi — empty and with one fill — the refusal
+/// A9 (brief S1-36, R4): a 200 × 200 in page at 4000 ppi — empty and with one fill — the refusal
 /// `plate_samples` before the pass: 800 000² pixels × 4 planes more than 2⁴⁰, without planes,
 /// faster than a second.
 #[test]
@@ -1359,20 +1359,20 @@ fn plate_samples_refuses_huge_page_before_pass() {
         assert_eq!(what, "plate_samples", "{content:?}");
         assert_eq!(need, 4 * 800_000 * 800_000);
         assert_eq!(limit, 1 << 40);
-        before_planes("200 × 200 in, 4000 dpi", &r);
+        before_planes("200 × 200 in, 4000 ppi", &r);
         assert!(elapsed.as_secs_f64() < 1.0, "{content:?}: {elapsed:?}");
     }
 }
 
-/// R4: the work limits by resolution — up to 600 dpi the old ones, above that the area ones as (dpi
-/// / 600)², the row ones as dpi / 600, the others the old ones; `Options::new` takes them.
+/// R4: the work limits by resolution — up to 600 ppi the old ones, above that the area ones as (ppi
+/// / 600)², the row ones as ppi / 600, the others the old ones; `Options::new` takes them.
 #[test]
-fn limits_grow_with_dpi() {
+fn limits_grow_with_ppi() {
     let base = ifpdf_render::Limits::default();
-    for dpi in [1, 72, 300, 600] {
-        assert_eq!(ifpdf_render::Limits::for_dpi(dpi), base, "{dpi}");
+    for ppi in [1, 72, 300, 600] {
+        assert_eq!(ifpdf_render::Limits::for_ppi(ppi), base, "{ppi}");
     }
-    let hi = ifpdf_render::Limits::for_dpi(1200);
+    let hi = ifpdf_render::Limits::for_ppi(1200);
     assert_eq!(hi.pixels, 4 * base.pixels);
     assert_eq!(hi.work, 2 * base.work);
     assert_eq!(hi.records, 2 * base.records);
@@ -1387,7 +1387,7 @@ fn limits_grow_with_dpi() {
         ..hi
     };
     assert_eq!(same, base, "the other limits — the old ones");
-    let odd = ifpdf_render::Limits::for_dpi(2540);
+    let odd = ifpdf_render::Limits::for_ppi(2540);
     assert_eq!(
         u128::from(odd.pixels),
         u128::from(base.pixels) * 2540 * 2540 / 360_000
@@ -1397,10 +1397,10 @@ fn limits_grow_with_dpi() {
     assert_eq!(Options::new(300).limits, base);
     // Brief S1-197, D7: the colour `function_ops` grows as `pixels`, the other colour limits stay.
     let color = ifpdf_render::ColorLimits::default();
-    for dpi in [1, 72, 300, 600] {
-        assert_eq!(ifpdf_render::ColorLimits::for_dpi(dpi), color, "{dpi}");
+    for ppi in [1, 72, 300, 600] {
+        assert_eq!(ifpdf_render::ColorLimits::for_ppi(ppi), color, "{ppi}");
     }
-    let hi = ifpdf_render::ColorLimits::for_dpi(1200);
+    let hi = ifpdf_render::ColorLimits::for_ppi(1200);
     assert_eq!(hi.function_ops, 4 * color.function_ops);
     assert_eq!(
         ifpdf_render::ColorLimits {
@@ -1412,7 +1412,7 @@ fn limits_grow_with_dpi() {
     );
     assert_eq!(
         Options::new(2540).color,
-        ifpdf_render::ColorLimits::for_dpi(2540)
+        ifpdf_render::ColorLimits::for_ppi(2540)
     );
 }
 
@@ -1468,7 +1468,7 @@ fn small_a(options: &mut Options) {
     options.limits.clip_cache = 1 << 10;
 }
 
-/// A9 (brief S1-36): 10⁵ fills over the full height of a 1000 × 1000 pt page at 2540 dpi (35 278²
+/// A9 (brief S1-36): 10⁵ fills over the full height of a 1000 × 1000 pt page at 2540 ppi (35 278²
 /// px, 4 planes — more than the `memory` of 4 GiB: passes), all threads — a refusal or a result,
 /// the peak of live bytes not above `memory`.
 #[test]
@@ -1484,7 +1484,7 @@ fn hundred_thousand_fills_through_height_at_2540() {
     o.threads = all_threads();
     let (r, passes, seconds) = run_rows(&doc, &o);
     eprintln!(
-        "10⁵ fills, 2540 dpi: {}, passes {passes}, {seconds:.1} s, peak {} MiB, memory {} MiB",
+        "10⁵ fills, 2540 ppi: {}, passes {passes}, {seconds:.1} s, peak {} MiB, memory {} MiB",
         outcome(&r),
         r.peak >> 20,
         o.limits.memory >> 20
@@ -1536,7 +1536,7 @@ fn thousand_nested_groups_cross_all_bands() {
     let a2_seconds = started.elapsed().as_secs_f64();
     let r = run_doc(&doc, &o);
     eprintln!(
-        "1 000 nested groups, 600 dpi: {}, A2 {a2_seconds:.1} s, peak {} MiB",
+        "1 000 nested groups, 600 ppi: {}, A2 {a2_seconds:.1} s, peak {} MiB",
         outcome(&r),
         r.peak >> 20
     );
@@ -1545,7 +1545,7 @@ fn thousand_nested_groups_cross_all_bands() {
 }
 
 /// A9 (brief S1-36): a 16 384 × 16 383 CMYK 8-bit image (1 GiB decompressed) on a 100 × 100 pt page
-/// at 300 dpi — decompressed and walked once per page: `image_work` and the other work with bands
+/// at 300 ppi — decompressed and walked once per page: `image_work` and the other work with bands
 /// of 7 rows and 4 threads — the same as with one band.
 #[test]
 #[ignore]
@@ -1597,7 +1597,7 @@ fn one_gib_image_is_decoded_once_per_page() {
     check_peak("1 GiB image", &b, true);
 }
 
-/// A9 (brief S1-36): the time to the refusal by the work limit at 4000 dpi — 10⁶ fills over a whole
+/// A9 (brief S1-36): the time to the refusal by the work limit at 4000 ppi — 10⁶ fills over a whole
 /// 100 × 100 pt page, all threads.
 #[test]
 #[ignore]
@@ -1608,7 +1608,7 @@ fn work_limit_time_at_4000() {
     o.threads = all_threads();
     let (r, passes, seconds) = run_rows(&doc, &o);
     eprintln!(
-        "10⁶ fills, 4000 dpi: {} in {seconds:.2} s, passes {passes}, peak {} MiB",
+        "10⁶ fills, 4000 ppi: {} in {seconds:.2} s, passes {passes}, peak {} MiB",
         outcome(&r),
         r.peak >> 20
     );
@@ -1617,11 +1617,11 @@ fn work_limit_time_at_4000() {
         "{}",
         outcome(&r)
     );
-    check_peak("10⁶ fills, 4000 dpi", &r, true);
+    check_peak("10⁶ fills, 4000 ppi", &r, true);
 }
 
 /// A7 (brief S1-36, review-2 Zh1, Zh2): a dense path over the full height of a 10 × 1000 pt page at
-/// 4000 dpi. The border — the memory named by the `memory` refusal (the rasterizer's request before
+/// 4000 ppi. The border — the memory named by the `memory` refusal (the rasterizer's request before
 /// the allocation, not the actual peak of the render in memory; coordinator decision, end of step
 /// 13, item 1). The refusal names the memory of the first failed check, a repeat with it reaches
 /// the next one; the last one named — the border. Below the border (from the least memory: memory A
@@ -1692,7 +1692,7 @@ fn dense_path_through_height_at_4000() {
         at = need;
     };
     eprintln!(
-        "dense path, 4000 dpi: {w} × {h} px, entries {}, the actual peak of the fill {live} B, the least memory {least} B, the refusals name {chain:?}; border − least − actual = {} B",
+        "dense path, 4000 ppi: {w} × {h} px, entries {}, the actual peak of the fill {live} B, the least memory {least} B, the refusals name {chain:?}; border − least − actual = {} B",
         whole.spent.records,
         i128::from(border) - i128::from(least) - i128::from(live)
     );
@@ -1758,7 +1758,7 @@ fn dense_path_through_height_at_4000() {
     );
 }
 
-/// A7 (brief S1-36): a limit smaller than a row — a wide 14 400 × 10 pt page at 4000 dpi (800 000
+/// A7 (brief S1-36): a limit smaller than a row — a wide 14 400 × 10 pt page at 4000 ppi (800 000
 /// px), `memory` of 1 MiB — a `memory` refusal before the pass faster than a second, the peak less
 /// than 100 MB (RSS — outside, `/usr/bin/time -l … --exact`).
 #[test]
@@ -1791,8 +1791,8 @@ fn memory_below_one_row_refuses_fast() {
 
 /// Render parameters where the names (a) S1-50 Ts5a (`/Non`) — a means of the alternate path: the
 /// colourant is not on the device (`unavailable`), the alternate function is computed as before.
-fn means(dpi: u32) -> Options {
-    let mut options = Options::new(dpi);
+fn means(ppi: u32) -> Options {
+    let mut options = Options::new(ppi);
     options.unavailable = common::names_means();
     options
 }

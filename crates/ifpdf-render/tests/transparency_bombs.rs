@@ -29,8 +29,8 @@ fn sixteen() -> bool {
 }
 
 /// The render parameters with the bit depth of the run.
-fn opts(dpi: u32) -> Options {
-    let mut o = Options::new(dpi);
+fn opts(ppi: u32) -> Options {
+    let mut o = Options::new(ppi);
     if sixteen() {
         o.bits = Bits::Sixteen;
     }
@@ -228,7 +228,7 @@ fn nested_groups_hit_depth() {
     assert!(pdf_limit(&run), "{:?}", run.result.as_ref().err());
 }
 
-/// 200 nested groups over the whole A4, a fill of the whole page at each level, 300 dpi, 768 MiB:
+/// 200 nested groups over the whole A4, a fill of the whole page at each level, 300 ppi, 768 MiB:
 /// `Limit` `memory` before the allocation (about the 13th level).
 #[test]
 #[ignore]
@@ -265,7 +265,7 @@ fn nested_full_groups_hit_memory() {
     check_peak("nested_full_groups_hit_memory", &run, true);
 }
 
-/// A form with `/Group` over the whole A4 and a fill of the whole frame, `Do` × 10⁶, 72 dpi:
+/// A form with `/Group` over the whole A4 and a fill of the whole frame, `Do` × 10⁶, 72 ppi:
 /// `Limit` `pixels`; the work is the same in the two runs.
 #[test]
 #[ignore]
@@ -284,7 +284,7 @@ fn million_group_calls_hit_pixels() {
     check_peak("million_group_calls_hit_pixels", &a, true);
 }
 
-/// `re B` over the whole A4 with `ca` and `CA` 0.5 × 10⁶, 72 dpi (step 5v): each has an implicit
+/// `re B` over the whole A4 with `ca` and `CA` 0.5 × 10⁶, 72 ppi (step 5v): each has an implicit
 /// knockout group §11.7.4.4 on the frame of the path, every second one under a mask; the frames and
 /// the stroke count in the work: `Limit` `pixels`; the work is the same in the two runs.
 #[test]
@@ -307,7 +307,7 @@ fn million_fill_strokes_hit_pixels() {
     check_peak("million_fill_strokes_hit_pixels", &a, true);
 }
 
-/// 10⁵ strokes with `CA 0.5` dashed `[0.5 0.5]` across A4, 300 dpi (step 5v): a stroke is a union
+/// 10⁵ strokes with `CA 0.5` dashed `[0.5 0.5]` across A4, 300 ppi (step 5v): a stroke is a union
 /// of pieces (2 000 per stroke), the memory of the union is within the fill limit; `Ok` or `Limit`
 /// after the planes are allocated, the peak is in the formula, the work is the same in the two
 /// runs.
@@ -337,7 +337,7 @@ fn dashed_strokes_union_bounded() {
     );
 }
 
-/// One `S` of ~10⁷ dashes with `CA 0.5`, 72 dpi, `limits.memory` 768 MiB (diff review of step 5v,
+/// One `S` of ~10⁷ dashes with `CA 0.5`, 72 ppi, `limits.memory` 768 MiB (diff review of step 5v,
 /// item 3): under the feature the pieces accumulate by one path (`research/27` §17.3): its memory
 /// is in the count `Spent::memory`, the limit fires on the path before the fill: `Limit` `memory`,
 /// the peak is in the formula.
@@ -373,7 +373,7 @@ fn one_dashed_stroke_path_hits_memory() {
     );
 }
 
-/// An image with its own `/SMask` over the whole A4, `Do` × 10⁶, 72 dpi: `Limit` `pixels` (diff
+/// An image with its own `/SMask` over the whole A4, `Do` × 10⁶, 72 ppi: `Limit` `pixels` (diff
 /// review of step 5a, item 12): the mask and the group of the image count in the work; the work is
 /// the same in the two runs.
 #[test]
@@ -400,7 +400,7 @@ fn million_smask_images_hit_pixels() {
 }
 
 /// 10⁵ images with their own `/SMask` under a state mask, interleaved with fills under another mask
-/// (10 after each), 72 dpi (a finding of the security review of e1684d74): each `gs` has its own
+/// (10 after each), 72 ppi (a finding of the security review of e1684d74): each `gs` has its own
 /// mask holder; the accounting of masks under an image with its own mask has no scan, the time is
 /// bounded. `Ok`, the work is the same in the two runs.
 #[test]
@@ -452,7 +452,7 @@ fn smask_images_between_masks_bounded() {
     check_peak("smask_images_between_masks_bounded", &a, true);
 }
 
-/// A Type 3 glyph with `d1` of 10⁶ fills 1 × 1 under a compositor, 72 dpi (diff review of steps 5a
+/// A Type 3 glyph with `d1` of 10⁶ fills 1 × 1 under a compositor, 72 ppi (diff review of steps 5a
 /// and 5b, item 3): the fills of a glyph with a cache accumulate to its end: the parts are merged
 /// every 256, the memory is in the formula; `Ok`, the work is the same in the two runs.
 #[test]
@@ -500,7 +500,7 @@ fn sans_objects() -> Vec<Vec<u8>> {
     ]
 }
 
-/// A show of 10⁵ glyphs 'I' of mode 2 under a compositor (`ca CA 0.5`, `TK` false), A4 at 600 dpi;
+/// A show of 10⁵ glyphs 'I' of mode 2 under a compositor (`ca CA 0.5`, `TK` false), A4 at 600 ppi;
 /// the line is rotated by 45°, `TJ` spreads the glyphs over the whole diagonal of the page: the
 /// frame of the show is the size of the page (security review 9bb13c1c: merging the show by a
 /// bitmap of the common frame every 256 glyphs is O(glyphs × area)). The gs mode is the path of the
@@ -568,7 +568,7 @@ fn text_show_scattered_glyphs() {
 
 /// One `Tj` of glyphs '@' of mode 2 under a compositor in the gs mode (security review f2d1bce6):
 /// the path of the whole show is held while it is filled and stroked: its bytes are in the memory
-/// of the page. A page 100 × 100 pt, 72 dpi, the planes are small. 2·10⁴ glyphs below the page: the
+/// of the page. A page 100 × 100 pt, 72 ppi, the planes are small. 2·10⁴ glyphs below the page: the
 /// raster clips them at once, the memory is almost one path (without counting it the peak goes
 /// outside the formula); 2 000 glyphs on the page: the path and the raster. Both are `Ok`, the peak
 /// is in the formula.
@@ -654,7 +654,7 @@ fn comb_truetype(teeth: u16) -> Vec<u8> {
 
 /// A comparison of glyph overlaps (diff review of step 5g, item 1): a 'comb' of 800 teeth (3 200
 /// edges; a tooth 1.7 px with a step of 5 px, 167 rows), 72 glyphs on top of each other (`Tc` =
-/// −width), mode 2, `ca CA 0.5`, `0.001 w`, 600 dpi, a page 500 × 40 pt.
+/// −width), mode 2, `ca CA 0.5`, `0.001 w`, 600 ppi, a page 500 × 40 pt.
 /// - `TK` false, one colourant: an overlap at the second glyph: a record, then no comparison;
 /// - `TK` true, fill C and stroke K: the fill over the stroke of the previous one is covered by its
 ///   own stroke: no record, the comparison with the last 64 glyphs goes to the end (their copies
@@ -708,7 +708,7 @@ fn glyph_overlap_comb() {
     check_peak("glyph_overlap_comb, 96 MiB", &a, true);
 }
 
-/// 10⁵ `sh` under `ca 0.5`, A4 at 72 dpi (step 5g, `research/27` §7.4): each has a temporary
+/// 10⁵ `sh` under `ca 0.5`, A4 at 72 ppi (step 5g, `research/27` §7.4): each has a temporary
 /// knockout group on `R`. The small ones (clip 10 × 10 pt): `Ok`, the peak is in the formula, the
 /// time is at most 10 times that of the same `sh` without `ca` plus 2 s. Over the whole page the
 /// group and the application count in the compositor's samples (`pixels`): at a limit of 2³³:
@@ -769,7 +769,7 @@ fn shadings_under_alpha_bounded() {
 /// The price of a compositor call per segment (diff review of step 5g, item 6): one `sh` over the
 /// whole A4 with `ca 0.5` (a shading group), axial along x: the stripes are vertical, the fill is
 /// by columns of one pixel (short segments); the function is tabular, 1 024 noisy CMYK samples, 300
-/// dpi. The compositor's price (the time with `ca 0.5` minus the time without a compositor) against
+/// ppi. The compositor's price (the time with `ca 0.5` minus the time without a compositor) against
 /// the same `sh` with a smooth function (long segments) at the same `pixels` count: at most 4 times
 /// plus 0.2 s (otherwise the price of a call is not in the count). Measured: without a compositor
 /// 0.19 and 1.39 s, with it 0.32 and 1.63 s at 2.96·10⁸ samples: 0.44 and 0.81 ns per sample.
@@ -858,7 +858,7 @@ fn shading_noisy_columns_counted() {
 
 /// The union of the fills of a Type 3 glyph with a cache is in the count of the work (security
 /// review 9bb13c1c): a glyph of 10⁶ fills 1 × 1 under a compositor (the parts are merged every 256
-/// by a bitmap of their common frame, ≥ 150 × 150 px at 200 pt and 72 dpi) against the same without
+/// by a bitmap of their common frame, ≥ 150 × 150 px at 200 pt and 72 ppi) against the same without
 /// a compositor (the cache, no merges): the work is larger by at least 3 906 frames.
 #[test]
 #[ignore]
@@ -906,7 +906,7 @@ fn type3_glyph_union_counted() {
     );
 }
 
-/// 2·10⁵ pairs of 'a `gs` with a mask, an image with its own `/SMask`', 72 dpi (diff review of
+/// 2·10⁵ pairs of 'a `gs` with a mask, an image with its own `/SMask`', 72 ppi (diff review of
 /// steps 5a and 5b, item 4): each `gs` has its own mask holder, the previous one dies: the mask
 /// accounting does not hold them after its own `/SMask`; `Ok`, the memory is in the formula.
 #[test]
@@ -950,7 +950,7 @@ fn mask_group() -> Vec<u8> {
     )
 }
 
-/// A `gs` with a mask over the whole A4 and a fill of the whole page × 10⁶, 72 dpi: `Limit`
+/// A `gs` with a mask over the whole A4 and a fill of the whole page × 10⁶, 72 ppi: `Limit`
 /// `pixels`.
 #[test]
 #[ignore]
@@ -999,7 +999,7 @@ fn nested_masks_hit_depth() {
     assert!(pdf_limit(&run), "{:?}", run.result.as_ref().err());
 }
 
-/// 10⁶ small fills under a mask over the whole A4, 72 dpi: the work by the area of the objects.
+/// 10⁶ small fills under a mask over the whole A4, 72 ppi: the work by the area of the objects.
 #[test]
 #[ignore]
 fn million_small_masked_fills() {
@@ -1023,7 +1023,7 @@ fn million_small_masked_fills() {
     );
 }
 
-/// A knockout group over the whole A4, 10⁶ small objects inside, 72 dpi: the work by the touched
+/// A knockout group over the whole A4, 10⁶ small objects inside, 72 ppi: the work by the touched
 /// area.
 #[test]
 #[ignore]
@@ -1057,7 +1057,7 @@ fn knockout_group_million_objects() {
     );
 }
 
-/// A group with `/BBox` 10⁹ pt; a mask with `/Matrix [0 0 0 0 0 0]`, 72 dpi: the frame is at most
+/// A group with `/BBox` 10⁹ pt; a mask with `/Matrix [0 0 0 0 0 0]`, 72 ppi: the frame is at most
 /// the page, an empty frame, no panic.
 #[test]
 #[ignore]
@@ -1203,7 +1203,7 @@ fn spots_group_page(spots: usize, groups: usize) -> Vec<u8> {
     file(A4, &format!("{use_spots}/F Do"), &resources, objects)
 }
 
-/// A4, 600 dpi, 60 spot colourants, one group over the whole page with a fill: `Limit` `memory`.
+/// A4, 600 ppi, 60 spot colourants, one group over the whole page with a fill: `Limit` `memory`.
 /// Accounting by the touched area (R12): rows are allocated as they are touched, the limit fires at
 /// the last rows: the RSS peak is near `limits.memory`, not below 1 GB (the exception V4, diff
 /// review of step 4); the counter peak is at most `limits.memory` + C.
@@ -1223,7 +1223,7 @@ fn sixty_spots_group_hits_memory() {
     );
 }
 
-/// A4, 600 dpi, 20 spot colourants, two groups over the whole page (a fill with `ca` in a group; in
+/// A4, 600 ppi, 20 spot colourants, two groups over the whole page (a fill with `ca` in a group; in
 /// the inner one a text with `ca`, a `TK` group): `Ok` at 4 GiB: the plates and the buffer are one
 /// estimate. At 16 bits the estimate ×2 (≈ 5.6 GiB) is above the limit: `Limit` `memory` (brief
 /// S1-30, A9). The plates (×2) count into the limit, and the rows of the groups are allocated as
@@ -1250,7 +1250,7 @@ fn twenty_spots_two_groups_ok() {
     check_peak("twenty_spots_two_groups_ok", &run, true);
 }
 
-/// The positive case at 16 bits (brief S1-30, A9): A4, 600 dpi, 10 spot colourants, two groups:
+/// The positive case at 16 bits (brief S1-30, A9): A4, 600 ppi, 10 spot colourants, two groups:
 /// `Ok` at 4 GiB at both bit depths; the peak is in the formula.
 #[test]
 #[ignore]
@@ -1267,7 +1267,7 @@ fn ten_spots_two_groups_ok() {
     check_peak("ten_spots_two_groups_ok", &run, true);
 }
 
-/// 20 masks, each with a `/TR` of type 4 of 10⁶ operators, 72 dpi: `Limit` `function_ops`. The limit
+/// 20 masks, each with a `/TR` of type 4 of 10⁶ operators, 72 ppi: `Limit` `function_ops`. The limit
 /// is set to 2³² explicitly (brief S1-197, D7): the page needs about 5·10⁹ steps, which the default
 /// of 2³⁶ passes.
 #[test]
@@ -1297,7 +1297,7 @@ fn transfer_calculators_hit_function_ops() {
     assert_eq!(limit(&run).0, "function_ops");
 }
 
-/// The gs mode (brief S1-39, R4, B7): a tall fill of A4 at 600 dpi with Multiply, with 128 thin
+/// The gs mode (brief S1-39, R4, B7): a tall fill of A4 at 600 ppi with Multiply, with 128 thin
 /// subpaths in one column in the first and the last row (column 100, x = 12 pt): the width of each
 /// is 1/256 of a pixel, the gap is 1/256, the edges are at a quarter of a `fixed` unit from the
 /// grid. The column pixel in these rows is touched by 128 segments: 127 extra applications per row.
@@ -1358,7 +1358,7 @@ fn split_file(media: &str, parts: &[[(f64, f64); 4]]) -> Vec<u8> {
 }
 
 /// The fill of `parts` by the raster (`ifpdf_raster::fill_twice`): the page matrix `size` (width
-/// and height, pt) at 600 dpi (the y axis down), the clip is the whole page, the row-by-row
+/// and height, pt) at 600 ppi (the y axis down), the clip is the whole page, the row-by-row
 /// variant.
 fn raster_twice(
     parts: &[[(f64, f64); 4]],
@@ -1397,7 +1397,7 @@ fn raster_twice(
 }
 
 /// The gs mode (diff review of landing 2, Zh1): many separated pixels in a row. A page 12 000 × 5
-/// pt at 600 dpi (100 000 × 42 px), one fill with Multiply of `N` = 49 990 vertical stripes: stripe
+/// pt at 600 ppi (100 000 × 42 px), one fill with Multiply of `N` = 49 990 vertical stripes: stripe
 /// i is x from 2i + 0.5 to 2i + 2.25 px, y from 0.5 to 4.5 pt; neighbours share the column 2i + 2
 /// (the gap is a quarter of a pixel inside it). In each row of the fill there are N − 1 extra
 /// applications, and each is its own segment of the clipped list. The outcome is `Ok` or `Limit`,
@@ -1456,7 +1456,7 @@ fn gs_mode_split_row() {
 }
 
 /// Brief S1-85, check 6: 10 000 `B` with a tiling fill and a tiling stroke (solid-colour
-/// cells) under `ca` = `CA` = 0.5 on A4 at 72 dpi: one implicit group per `B`, open across
+/// cells) under `ca` = `CA` = 0.5 on A4 at 72 ppi: one implicit group per `B`, open across
 /// its two cells (R3). `Ok`, the same work in two runs, peak in the formula.
 #[test]
 fn tiling_fill_strokes_one_group_each() {
@@ -1487,7 +1487,7 @@ fn tiling_fill_strokes_one_group_each() {
 }
 
 /// Brief S1-85, check 6: 10 000 glyphs «I» `Tr` 2 with a shading fill (axial, CMYK) and a
-/// solid stroke under `ca` = `CA` = 0.5, 100 lines of 100 on A4 at 72 dpi, in the standard
+/// solid stroke under `ca` = `CA` = 0.5, 100 lines of 100 on A4 at 72 ppi, in the standard
 /// (a group per glyph) and in gs mode (a group per show). `Ok`, the same work in two runs,
 /// peak in the formula.
 #[test]

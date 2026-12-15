@@ -67,7 +67,7 @@ Standards come first: ISO 32000-2, ICC.1 v4 / ISO 15076-1, PDF/X (ISO 15930).
 # document facts as JSON, without rendering
 ifpdf info input.pdf
 
-# separations of page 1 at 72 dpi: one TIFF per ink
+# separations of page 1 at 72 ppi: one TIFF per ink
 ifpdf -q -sDEVICE=tiffsep -r72 -o plates%d.tif input.pdf
 
 # a new PDF with the selected pages

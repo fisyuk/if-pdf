@@ -103,7 +103,7 @@ fn geometry(
     page: &ifpdf_model::Page<'_>,
     label: &str,
 ) -> Result<ifpdf_model::Read<ifpdf_render::Geometry>, CliError> {
-    let mut options = ifpdf_render::Options::new(plan.dpi);
+    let mut options = ifpdf_render::Options::new(plan.ppi);
     options.resolution = plan.resolution;
     options.media = plan.media;
     options.page_box = page_box(&source.keys, doc, number, plan, label)?;
@@ -135,7 +135,7 @@ fn pages(
         .map_err(|e| CliError::new("pdf.limit", e.to_string()))?;
     let resolution = plan
         .resolution
-        .unwrap_or([f64::from(plan.dpi), f64::from(plan.dpi)]);
+        .unwrap_or([f64::from(plan.ppi), f64::from(plan.ppi)]);
     let mut n = 0u32;
     let mut all = Vec::new();
     for (source, o) in plan.inputs.iter().zip(opened) {

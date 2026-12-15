@@ -25,7 +25,6 @@ include = [
 ifpdf-conform = { workspace = true }
 ifpdf-content = { workspace = true }
 ifpdf-cos = { workspace = true }
-ifpdf-draw = { workspace = true }
 ifpdf-flatten = { workspace = true }
 ifpdf-font = { workspace = true }
 ifpdf-info = { workspace = true }

@@ -84,7 +84,7 @@ fn process_only_page_is_device_cmyk() {
     let (report, output) = flattened(&objects, &params());
     assert_eq!(report.pages.len(), 1);
     let page = &report.pages[0];
-    assert_eq!((page.width, page.height, page.dpi), (100, 100, 72));
+    assert_eq!((page.width, page.height, page.ppi), (100, 100, 72));
     assert!(page.spots.is_empty());
     let (dict, _) = &common::raster_images(&output, &report)[0];
     assert_eq!(
@@ -230,9 +230,9 @@ fn geometry_of_page_space() {
             PAINT,
             vec![obj(ALPHA)],
         );
-        for dpi in [72, 150] {
+        for ppi in [72, 150] {
             let mut flatten = params();
-            flatten.dpi = dpi;
+            flatten.ppi = ppi;
             let (report, output) = flattened(&objects, &flatten);
             let source = open(&objects);
             let before = source.page(1).expect("page").expect("is readable");
@@ -242,7 +242,7 @@ fn geometry_of_page_space() {
             assert_eq!(after.crop_box(), before.crop_box(), "{page}");
             let media = before.media_box();
             let side =
-                |v: f64| (v * before.user_unit() * f64::from(dpi) / 72.0 - 1e-6).ceil() as u32;
+                |v: f64| (v * before.user_unit() * f64::from(ppi) / 72.0 - 1e-6).ceil() as u32;
             assert_eq!(
                 (report.pages[0].width, report.pages[0].height),
                 (
@@ -446,7 +446,7 @@ fn output_is_deterministic() {
 
 #[test]
 fn default_limits_do_not_change_output() {
-    // T16: the `Limits::for_dpi` limits do not change the output on an ordinary page — the same
+    // T16: the `Limits::for_ppi` limits do not change the output on an ordinary page — the same
     // output as without limits.
     let (objects, flatten) = spots("/G gs /SA cs 1 scn 0 0 30 30 re f", 8);
     let run = |limits: &ifpdf_flatten::Limits| {
@@ -463,10 +463,10 @@ fn default_limits_do_not_change_output() {
     let unlimited = ifpdf_flatten::Limits {
         bytes: u64::MAX,
         pixels: u64::MAX,
-        ..ifpdf_flatten::Limits::for_dpi(flatten.dpi)
+        ..ifpdf_flatten::Limits::for_ppi(flatten.ppi)
     };
     assert_eq!(
-        run(&ifpdf_flatten::Limits::for_dpi(flatten.dpi)),
+        run(&ifpdf_flatten::Limits::for_ppi(flatten.ppi)),
         run(&unlimited)
     );
 }

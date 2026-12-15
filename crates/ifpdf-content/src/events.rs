@@ -136,7 +136,7 @@ pub trait Sink {
     }
     /// The box the glyph images of `glyphs` mark (S1-171 P2, the text of own appearances): each
     /// glyph drawn by the sink's own glyph placement at its gs chain, which the caller gives in a
-    /// space of [`crate::MARK_DPI`] with no page matrix (the y axis down,
+    /// space of [`crate::MARK_PPI`] with no page matrix (the y axis down,
     /// [`crate::marking_glyphs`]); the union of a bitmap's pixel box and of an outline's path box,
     /// `[x0, y0, x1, y1]` in the pixels of that space. `None`: the sink measures nothing (the
     /// default), or no glyph marks anything.

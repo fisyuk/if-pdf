@@ -23,12 +23,16 @@ pub(crate) enum Funcs {
 }
 
 impl Funcs {
-    /// The lattice kind that is not ready (brief S1-28, R2): any cubic tabular one (after the
-    /// `/Size` < 4 rule) — it needs the gs pole cache (`research/26` §22.1 item 8), which does not
-    /// exist. The kind — in order: a non-default `/Encode`, a pattern, more than 8 outputs, the
-    /// shading type `kind`. Ts9 (`Order 1`, more than 8 outputs) and F1 (two inputs `Order 1`) are
-    /// ready.
+    /// The lattice kind that is not ready (brief S1-28, R2): for shading types 2–7, any cubic
+    /// tabular one (after the `/Size` < 4 rule) — their gs rule subdivides with the pole cache
+    /// (`research/26` §22.1 item 8), which does not exist. The kind — in order: a non-default
+    /// `/Encode`, a pattern, more than 8 outputs, the shading type `kind`. Ts9 (`Order 1`, more
+    /// than 8 outputs) is ready. Type 1 is ready with any table (brief S1-199, D1): it takes the
+    /// function's value at every pixel (ISO 32000-2 8.7.4.5.2) and never subdivides for colour.
     pub(crate) fn not_ready(&self, kind: u8, pattern: bool) -> Option<&'static str> {
+        if kind == 1 {
+            return None;
+        }
         let list: &[Arc<Function>] = match self {
             Funcs::One(f) => std::slice::from_ref(f),
             Funcs::Many(list) => list,
@@ -48,7 +52,6 @@ impl Funcs {
             "Ts9-3"
         } else {
             match kind {
-                1 => "F3",
                 2 | 3 => "Os3",
                 _ => "C3",
             }

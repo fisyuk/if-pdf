@@ -2,8 +2,8 @@
 //! rows 15 and 18).
 //!
 //! - `output_intent` replaces the `GTS_PDFA1` intents of the catalog by one new intent
-//!   (`ifpdf-draw`, `IntentEdit::Replace`) when the file has no PDF/A intent or its PDF/A intent is
-//!   in violation (6.2.3-1, part 1 6.2.2-1) or cannot be read. A readable PDF/A intent without a
+//!   (`ifpdf_pdfx::output_intents`, `IntentEdit::Replace`) when the file has no PDF/A intent or
+//!   its PDF/A intent is in violation (6.2.3-1, part 1 6.2.2-1) or cannot be read. A readable PDF/A intent without a
 //!   violation is never replaced: device colour it allows would lose it. An intent of another `/S`
 //!   is not touched: its profile must decode to the field's bytes, else 6.2.3-2 (part 1 6.2.2-2) is
 //!   class `Cannot`.
@@ -21,6 +21,7 @@ use std::sync::Arc;
 use ifpdf_conform::{Error, Limits, Place};
 use ifpdf_cos::{Body, Bytes, Dict, Name, ObjId, Object, Put, Store, StreamData};
 use ifpdf_model::{Batch, Document};
+use ifpdf_pdfx::output_intents;
 
 /// A field value cannot serve the target part.
 pub const FIELD: &str = "pdfa.field";
@@ -380,27 +381,28 @@ pub(crate) fn spot(doc: &Document, place: &Place) -> Option<Spot> {
 
 /// Replace the PDF/A intents by the field's; returns whether the catalog changed.
 pub(crate) fn run_intent(doc: &mut Document, intent: &PdfaIntent) -> Result<bool, Error> {
-    let mut draw = ifpdf_draw::Draw::new(ifpdf_draw::DrawLimits::default());
-    let failed = |error: ifpdf_draw::Error| field(format!("output_intent: {}", error.message));
-    let profile = draw.icc(Arc::from(&intent.profile[..])).map_err(failed)?;
-    let spec = ifpdf_draw::OutputIntentSpec {
+    let failed = |error: Error| field(format!("output_intent: {}", error.message));
+    let spec = output_intents::OutputIntentSpec {
         subtype: b"GTS_PDFA1".to_vec(),
         condition_identifier: intent.condition_identifier.clone(),
         condition: intent.condition.clone(),
         registry_name: intent.registry_name.clone(),
         info: intent.info.clone(),
-        profile: Some(profile),
+        profile: Some(Arc::from(&intent.profile[..])),
     };
-    let done = draw
-        .apply_intent_edit(doc, &ifpdf_draw::IntentEdit::Replace(spec))
-        .map_err(failed)?;
-    if let Some(version) = done.value.facts.version_low {
+    let done = output_intents::edit(
+        doc,
+        &output_intents::IntentEdit::Replace(spec),
+        &output_intents::IntentLimits::default(),
+    )
+    .map_err(failed)?;
+    if let Some(version) = done.facts.version_low {
         super::batch(doc, |batch| {
             batch.require_version(version);
             Ok(())
         })?;
     }
-    Ok(done.value.action != ifpdf_draw::IntentAction::Kept)
+    Ok(done.action != output_intents::IntentAction::Kept)
 }
 
 /// Put `/Default*` of the models in `spots` with the profiles of `defaults`; returns the

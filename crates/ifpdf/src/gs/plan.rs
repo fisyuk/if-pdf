@@ -60,8 +60,8 @@ pub struct Plan {
     pub before: Vec<Vec<Switch>>,
     pub checks: Vec<Check>,
     /// `-r` as an integer; without the key — by the device.
-    pub dpi: u32,
-    /// `-r` with a fraction or X ≠ Y (brief S1-78 P2a, item 5): (X, Y); then `dpi` does not act.
+    pub ppi: u32,
+    /// `-r` with a fraction or X ≠ Y (brief S1-78 P2a, item 5): (X, Y); then `ppi` does not act.
     pub resolution: Option<[f64; 2]>,
     /// The canvas of the keys `-g`, `-dFIXEDMEDIA`, `-dPDFFitPage`, `-sPAPERSIZE` and the sizes
     /// (brief S1-78 P2a, item 5) — on CMYK, `txtwrite`, RGB and gray (brief S1-177 P2, decision
@@ -144,7 +144,7 @@ pub fn plan(items: &[Item], gs_device: Option<&str>) -> Result<Plan, CliError> {
         inputs: Vec::new(),
         before: Vec::new(),
         checks: Vec::new(),
-        dpi: device.dpi,
+        ppi: device.ppi,
         resolution: None,
         media: ifpdf_separate::Media::Page,
         start: LETTER,
@@ -340,7 +340,7 @@ pub fn plan(items: &[Item], gs_device: Option<&str>) -> Result<Plan, CliError> {
             }
             ("r", Value::Res(x, y)) if decision.class == Class::Supported => {
                 if x == y && x.fract() == 0.0 {
-                    plan.dpi = *x as u32;
+                    plan.ppi = *x as u32;
                     plan.resolution = None;
                 } else {
                     plan.resolution = Some([*x, *y]);
@@ -352,7 +352,7 @@ pub fn plan(items: &[Item], gs_device: Option<&str>) -> Result<Plan, CliError> {
             _ => {}
         }
     }
-    let axes = plan.resolution.unwrap_or([f64::from(plan.dpi); 2]);
+    let axes = plan.resolution.unwrap_or([f64::from(plan.ppi); 2]);
     plan.start = canvas.size(axes);
     // The canvas on CMYK, `txtwrite`, and RGB and gray (brief S1-177 P2, decision 6).
     if matches!(

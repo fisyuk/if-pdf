@@ -27,11 +27,15 @@ second, removes the files it has written and ends by the same signal, with no me
 as Ghostscript 10.08 ends (measure `s174_gs_sig`). A signal that is ignored when the run
 starts stays ignored, and the run goes on to its end, as with Ghostscript.
 
-Raster devices render at `-r<dpi>`. The CMYK devices also take a fractional resolution
+Resolution is the pixel density of a raster, in ppi (pixels per inch): the density of PNG
+`pHYs` (per metre, converted), TIFF `XResolution` and JFIF `Xdensity`, and the value of
+`-r` (`gs -h`: "pixels/inch resolution").
+
+Raster devices render at `-r<ppi>`. The CMYK devices also take a fractional resolution
 and one value per axis (`-r100.5`, `-r150x300`); the RGB and gray devices take one whole
-number for both axes. Without `-r` the devices render at 72 dpi, `inkcov` and
-`ink_cov` at 75 dpi, and `tiffscaled32`, `tiffscaled24`, `tiffscaled8`, `tiffscaled` and
-`tiffscaled4` at 600 dpi, as in gs. The raster covers the MediaBox,
+number for both axes. Without `-r` the devices render at 72 ppi, `inkcov` and
+`ink_cov` at 75 ppi, and `tiffscaled32`, `tiffscaled24`, `tiffscaled8`, `tiffscaled` and
+`tiffscaled4` at 600 ppi, as in gs. The raster covers the MediaBox,
 or the box chosen with `-dUseCropBox`, `-dUseTrimBox`, `-dUseBleedBox` or `-dUseArtBox`.
 
 ## CMYK devices
@@ -63,7 +67,7 @@ and every spot ink the page uses.
 - The composite is a CMYK TIFF with four 8-bit channels; each spot plate is added to it
   through the CMYK equivalent of the ink. It carries no ICC profile.
 - Compression is LZW; `-sCompression=none` writes the files uncompressed.
-- Each file records its resolution in dpi.
+- Each file records its resolution in ppi.
 - More than one page needs a number in the output name.
 
 ```sh
@@ -81,7 +85,7 @@ ifpdf -q -sDEVICE=tiffsep -r72 -o sep%d.tif input.pdf
 - The files are uncompressed; `-sCompression=lzw` writes LZW.
 - The file carries the output profile as its ICC profile: the built-in print profile,
   the profile given with `-sOutputICCProfile`, or the output intent profile with
-  `-dUsePDFX3Profile`. It records its resolution in dpi.
+  `-dUsePDFX3Profile`. It records its resolution in ppi.
 - More than one page needs a number in the output name.
 
 ```sh
@@ -94,10 +98,10 @@ ifpdf -q -sDEVICE=tiff32nc -r72 -sCompression=lzw -o cmyk%d.tif input.pdf
 - The file of `tiff32nc` with `-dDownScaleFactor` applied (see Downscaling below):
   compression, profile, resolution and names as on `tiff32nc`. Without the switch, or
   with `-dDownScaleFactor=1`, it writes the same bytes as `tiff32nc` at the same `-r`.
-- Without `-r` it renders at 600 dpi, as gs; `tiff32nc` renders at 72.
+- Without `-r` it renders at 600 ppi, as gs; `tiff32nc` renders at 72.
 
 ```sh
-# page 1 rendered at 144 dpi and reduced to 72 dpi
+# page 1 rendered at 144 ppi and reduced to 72 ppi
 ifpdf -q -sDEVICE=tiffscaled32 -r144 -dDownScaleFactor=2 -o cmyk%d.tif input.pdf
 ```
 
@@ -107,7 +111,7 @@ ifpdf -q -sDEVICE=tiffscaled32 -r144 -dDownScaleFactor=2 -o cmyk%d.tif input.pdf
   through their alternate colour space.
 - The files are uncompressed; `-sCompression=lzw` writes LZW.
 - The file carries the output profile, as on `tiff32nc`, and records its resolution in
-  dpi.
+  ppi.
 - More than one page needs a number in the output name.
 
 ### `pamcmyk32`
@@ -136,7 +140,7 @@ ifpdf -q -sDEVICE=pamcmyk32 -r72 -o page%d.pam input.pdf
   CMYK equivalent of the ink.
 - The file is uncompressed; `-sCompression` has no effect.
 - The file carries the output profile, as on `tiff32nc`, and records its resolution in
-  dpi.
+  ppi.
 - More than one page needs a number in the output name, also on standard output; a
   single page can go to standard output.
 - A side over 30 000 pixels, more than 52 spot inks or an ink name longer than 255 bytes
@@ -245,8 +249,8 @@ converted through the print profile to sRGB, or to sGrey on the gray devices. Te
 graphics share one anti-aliasing setting, the larger of `-dTextAlphaBits` and
 `-dGraphicsAlphaBits`; without these switches it is 1 (none), and 4 on `pngalpha`.
 
-PNG and JPEG files record the resolution: PNG in pixels per metre, JPEG as its density
-in dots per inch. Without a number in the output name, the PNG or JPEG files of all
+PNG and JPEG files record the resolution: PNG in pixels per metre, JPEG as its JFIF density
+in pixels per inch. Without a number in the output name, the PNG or JPEG files of all
 pages follow each other in one file or on standard output.
 
 ### `png16m`
@@ -282,7 +286,7 @@ profile is embedded in APP2 `ICC_PROFILE` markers.
 
 TIFF with three 8-bit channels (RGB). The files are uncompressed; `-sCompression=lzw`
 writes LZW. The file carries the device profile (sRGB by default) and records its
-resolution in dpi. More
+resolution in ppi. More
 than one page needs a number in the output name.
 
 ### `tiffscaled24`
@@ -293,7 +297,7 @@ than one page needs a number in the output name.
   `-dDownScaleFactor=1`, it writes the bytes of `tiff24nc` at the same `-r`.
 
 ```sh
-# page 1 rendered at 144 dpi and reduced to 72 dpi
+# page 1 rendered at 144 ppi and reduced to 72 ppi
 ifpdf -q -sDEVICE=tiffscaled24 -r144 -dDownScaleFactor=2 -o rgb%d.tif input.pdf
 ```
 
@@ -311,7 +315,7 @@ in APP2 `ICC_PROFILE` markers.
 
 TIFF with one 8-bit gray channel where 255 is white. Compression is as on `tiff24nc`.
 The file carries the device profile (sGrey by default) and records its resolution in
-dpi. More than one
+ppi. More than one
 page needs a number in the output name.
 
 ### `tiffscaled8`
@@ -330,7 +334,7 @@ number in the output name the images of all pages follow each other in one file.
 `-dDownScaleFactor`, `-dTextAlphaBits` and `-dGraphicsAlphaBits` have no effect, as in gs.
 
 ```sh
-# every page as a screened 1-bit image at 150 dpi, one after another in one file
+# every page as a screened 1-bit image at 150 ppi, one after another in one file
 ifpdf -q -sDEVICE=pbmraw -r150 -o pages.pbm input.pdf
 ```
 
@@ -377,15 +381,15 @@ On `tiffsep1`, on a page without spot inks, an 8-bit image of one component per 
 (DeviceGray, ICCBased gray, `Indexed` with the default `/Decode`) with no `/Mask`, drawn
 with its axes along the device axes and with no transfer function of its own in effect, is
 screened by its 8-bit plate byte as gs's 8-bit screen does: a byte b carries ink where the
-gray screen turns the sample 255 − b black, which differs from a fill of b at 72 dpi for
-b = 127 and 128 and at 300 dpi for b = 172 on cyan and magenta. An `Indexed` DeviceRGB
+gray screen turns the sample 255 − b black, which differs from a fill of b at 72 ppi for
+b = 127 and 128 and at 300 ppi for b = 172 on cyan and magenta. An `Indexed` DeviceRGB
 image there converts each palette entry as a DeviceRGB colour and takes the byte
 round(o/257) of its 16-bit output o; over DeviceCMYK the palette bytes stay as they are.
 Every other 8-bit image goes as above.
 
-- Screen (`pbmraw`, `pngmono`, `tiffsep1`): below 150 dpi a 16 × 16 dispersed dither;
-  from 150 dpi a dot screen at 45°, on `tiffsep1` cyan 75°, magenta 15°, yellow 90°, black
-  and spot 45°; one 45° screen from 800 dpi. From 150 to 799 dpi the default transfer
+- Screen (`pbmraw`, `pngmono`, `tiffsep1`): below 150 ppi a 16 × 16 dispersed dither;
+  from 150 ppi a dot screen at 45°, on `tiffsep1` cyan 75°, magenta 15°, yellow 90°, black
+  and spot 45°; one 45° screen from 800 ppi. From 150 to 799 ppi the default transfer
   lightens the tones once. A fractional resolution builds the screen from the exact value.
 - Error diffusion (`tiffscaled`, `pngmonod`, `tiffscaled4`): serpentine rows, the error
   in whole numbers truncated toward zero, weights 7, 3, 5 and 1 sixteenths; with

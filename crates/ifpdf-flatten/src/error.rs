@@ -5,8 +5,8 @@ use ifpdf_model::ObjId;
 
 /// The colour target is not CMYK or the profile cannot be parsed (T4).
 pub const TARGET: &str = "flatten.target";
-/// `dpi` is outside the allowed range (T3).
-pub const DPI: &str = "flatten.dpi";
+/// `ppi` is outside the allowed range (T3).
+pub const PPI: &str = "flatten.ppi";
 /// A spot colourant does not fit into the raster: it fell out of the renderer capacity or exceeds
 /// `max_channels`
 /// (T13).

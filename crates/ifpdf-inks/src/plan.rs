@@ -11,7 +11,7 @@ use crate::convert::ImageSpace;
 use crate::walk::{Step, walk};
 use crate::{Error, Ticket, Warning};
 
-/// The length of a name and of a pattern in bytes: not more than this (ISO 32000-1 Annex C).
+/// The length of a name in bytes: not more than this (ISO 32000-1 Annex C).
 pub const MAX_NAME: usize = 127;
 /// Work of the plan per call: resolutions of references of the place walk and of the name checks
 /// (security review), beyond that — `pdf.limit`.
@@ -20,7 +20,6 @@ const RULES_WORK: u64 = 1 << 25;
 /// The edit plan: what to change and where; the document is untouched.
 #[derive(Clone, Debug)]
 pub struct Plan {
-    pub(crate) modified: Option<Vec<u8>>,
     /// The inks of R3 before the edit (all places, without the reserved ones).
     pub(crate) universe: BTreeSet<Vec<u8>>,
     pub warnings: Vec<Warning>,
@@ -136,15 +135,60 @@ pub fn ink(name: &[u8]) -> bool {
     !process(name) && !no_ink(name) && name != b"All" && name != b"Default"
 }
 
-/// The check of the ticket without a document (R1: `ticket.invalid` and the pattern codes come
-/// before the file is opened; diff review of part 1, M5).
+/// The check of the ticket without a document (R1: `ticket.invalid` comes before the file is
+/// opened; diff review of part 1, M5).
 pub fn check(ticket: &Ticket) -> Result<(), Error> {
     if let Some(convert) = &ticket.convert {
-        for text in convert.inks.iter().chain(&convert.except) {
-            crate::pattern::split(text).map_err(|message| Error::new("ticket.invalid", message))?;
+        for text in &convert.inks {
+            selector(text)?;
         }
     }
     Ok(())
+}
+
+/// One string of [`crate::Convert::inks`] (R4): `*` alone is every ink (`None`); any other string
+/// is one ink name in the notation of `ifpdf_info::name_bytes` (`#2a` is a literal `*`). A `*`
+/// elsewhere or a malformed name is `ticket.invalid`.
+fn selector(text: &str) -> Result<Option<Vec<u8>>, Error> {
+    if text == "*" {
+        return Ok(None);
+    }
+    if text.contains('*') {
+        return Err(Error::new(
+            "ticket.invalid",
+            format!("ink {text}: a `*` stands alone and means every ink; a `*` in a name is #2a"),
+        ));
+    }
+    ifpdf_info::name_bytes(text)
+        .map(Some)
+        .map_err(|message| Error::new("ticket.invalid", message))
+}
+
+/// The inks of `convert` (R4): for `*` every ink of the universe, else each named ink the document
+/// has (a name it lacks selects nothing); a process name, `All` or `None` named explicitly is
+/// `inks.reserved`.
+fn targets(
+    convert: &crate::Convert,
+    universe: &BTreeSet<Vec<u8>>,
+) -> Result<BTreeSet<Vec<u8>>, Error> {
+    let mut out = BTreeSet::new();
+    for text in &convert.inks {
+        match selector(text)? {
+            None => out.extend(universe.iter().cloned()),
+            Some(name) => {
+                if process(&name) || name == b"All" || no_ink(&name) {
+                    return Err(Error::new(
+                        "inks.reserved",
+                        format!("ink {text} is not converted: process or reserved"),
+                    ));
+                }
+                if universe.contains(&name) {
+                    out.insert(name);
+                }
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// The plan: it changes nothing (R8). The limits are [`crate::Limits::default`].
@@ -406,7 +450,7 @@ pub fn plan_composed(
         .collect();
     let convert = match &ticket.convert {
         Some(convert) => {
-            let targets = crate::convert::targets(convert, ticket.case_sensitive, &universe)?;
+            let targets = targets(convert, &universe)?;
             let conversion = crate::convert::prepare(
                 doc,
                 targets,
@@ -422,10 +466,6 @@ pub fn plan_composed(
     };
     Ok(Plan {
         convert,
-        modified: ticket
-            .modified
-            .as_ref()
-            .map(|text| text.as_bytes().to_vec()),
         universe,
         warnings,
         inks,

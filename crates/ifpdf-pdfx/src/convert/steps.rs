@@ -9,6 +9,7 @@ use ifpdf_model::{Batch, BoxKind, Document, Page};
 
 use super::{CANNOT_CONFORM, Mode, PdfxIntent};
 use crate::facts::{Got, got_past};
+use crate::output_intents;
 
 /// A box as an array of four numbers.
 fn rect(rect: ifpdf_model::Rect) -> Result<Object, Error> {
@@ -345,27 +346,27 @@ pub(crate) fn remove_annots(doc: &mut Document, annots: &BTreeSet<ObjId>) -> Res
 /// D9: the `GTS_PDFX` output intent of the target written as S1-45 writes intents (replacing
 /// the intents with `/S /GTS_PDFX`); whether the catalog changed.
 pub(crate) fn intent(doc: &mut Document, intent: &PdfxIntent) -> Result<bool, Error> {
-    let mut draw = ifpdf_draw::Draw::new(ifpdf_draw::DrawLimits::default());
-    let failed = |error: ifpdf_draw::Error| {
-        Error::new(CANNOT_CONFORM, format!("output_intent: {}", error.message))
-    };
-    let profile = draw.icc(Arc::from(&intent.profile[..])).map_err(failed)?;
-    let spec = ifpdf_draw::OutputIntentSpec {
+    let failed =
+        |error: Error| Error::new(CANNOT_CONFORM, format!("output_intent: {}", error.message));
+    let spec = output_intents::OutputIntentSpec {
         subtype: b"GTS_PDFX".to_vec(),
         condition_identifier: intent.condition_identifier.clone(),
         condition: intent.condition.clone(),
         registry_name: intent.registry_name.clone(),
         info: intent.info.clone(),
-        profile: Some(profile),
+        profile: Some(Arc::from(&intent.profile[..])),
     };
-    let done = draw
-        .apply_intent_edit(doc, &ifpdf_draw::IntentEdit::Replace(spec))
-        .map_err(failed)?;
-    if let Some(version) = done.value.facts.version_low {
+    let done = output_intents::edit(
+        doc,
+        &output_intents::IntentEdit::Replace(spec),
+        &output_intents::IntentLimits::default(),
+    )
+    .map_err(failed)?;
+    if let Some(version) = done.facts.version_low {
         super::batch(doc, |batch| {
             batch.require_version(version);
             Ok(())
         })?;
     }
-    Ok(done.value.action != ifpdf_draw::IntentAction::Kept)
+    Ok(done.action != output_intents::IntentAction::Kept)
 }

@@ -157,9 +157,9 @@ fn run_with(pdf: Vec<u8>, options: FileOptions, resources: Resources) -> Run {
     }
 }
 
-/// The resolution from the scale: round(72 · scale) — 72 dpi per unit of scale (the default user
+/// The resolution from the scale: round(72 · scale) — 72 ppi per unit of scale (the default user
 /// space unit is 1/72 inch, ISO 32000-1, 7.7.3.3, Table 30).
-fn dpi_of(scale: f32) -> u32 {
+fn ppi_of(scale: f32) -> u32 {
     (72.0 * f64::from(scale)).round() as u32
 }
 
@@ -253,17 +253,17 @@ impl Image {
     }
 }
 
-/// The library preview with default operation parameters (72 dpi, CropBox, print annotations,
+/// The library preview with default operation parameters (72 ppi, CropBox, print annotations,
 /// antialiasing, the resource memory limit without a host — 4 GiB): the second path to the same
 /// answer.
-fn library(pdf: &[u8], dpi: u32, annotations: bool, transparent: bool) -> crate::Preview {
+fn library(pdf: &[u8], ppi: u32, annotations: bool, transparent: bool) -> crate::Preview {
     let doc = ifpdf_model::Document::open(
         ifpdf_model::Bytes::from(pdf.to_vec()),
         &ifpdf_model::Limits::default(),
     )
     .unwrap();
     let page = doc.page(1).unwrap().unwrap();
-    let mut render = ifpdf_render::Options::new(dpi);
+    let mut render = ifpdf_render::Options::new(ppi);
     render.page_box = ifpdf_model::BoxKind::Crop;
     render.annotations = annotations;
     render.limits.memory = ifpdf_host::LIBRARY_MEMORY;
@@ -337,7 +337,7 @@ fn defaults_draw_own_preview() {
     let image = Image::decode(&result);
     assert_eq!(
         result.outcome.data,
-        Some(json!({"page":1,"width":20,"height":10,"scale":1.0,"dpi":72,
+        Some(json!({"page":1,"width":20,"height":10,"scale":1.0,"ppi":72,
                     "antialias":true,"k":4,"format":"png"}))
     );
     assert!(!image.rgba);
@@ -360,9 +360,9 @@ fn defaults_draw_own_preview() {
 /// valid options pass.
 #[test]
 fn api_checks_options() {
-    for dpi in [0, 65_536] {
+    for ppi in [0, 65_536] {
         let options = FileOptions {
-            dpi,
+            ppi,
             ..Default::default()
         };
         assert_error(&run(BASIC.to_vec(), options), "preview.scale");
@@ -453,14 +453,14 @@ fn rejects_pages_outside_the_document() {
 
 #[test]
 fn output_size_is_checked_before_render() {
-    // A8: A2 at 600 dpi — 9,925 × 14,033 > 2²⁷ — `preview.limit` before the render: there is
+    // A8: A2 at 600 ppi — 9,925 × 14,033 > 2²⁷ — `preview.limit` before the render: there is
     // something not ready on the page, and the refusal is by size, not `render.not_ready`.
     let a2 = page_with(1191.0, 1684.0, "", &[SYNTH]);
     assert_error(
         &run(
             a2.clone(),
             FileOptions {
-                dpi: 72,
+                ppi: 72,
                 ..Default::default()
             },
         ),
@@ -470,7 +470,7 @@ fn output_size_is_checked_before_render() {
         &run(
             a2,
             FileOptions {
-                dpi: 600,
+                ppi: 600,
                 ..Default::default()
             },
         ),
@@ -515,19 +515,19 @@ fn output_size_is_checked_before_render() {
 }
 
 /// The resource memory limit of the operation (R11; diff review of part 4, Zh2, Zh3; brief S1-36,
-/// R3; step 12): the k × dpi raster is drawn by passes and combined as it goes, only the preview is
+/// R3; step 12): the k × ppi raster is drawn by passes and combined as it goes, only the preview is
 /// in memory whole (CMYK composite, RGB, alpha and ink composite — (4 + 3 + 1 + 4)·W·H bytes), the
-/// render gets the remainder. An empty page 1100 × 1600 pt at 600 dpi on a transparent background,
+/// render gets the remainder. An empty page 1100 × 1600 pt at 600 ppi on a transparent background,
 /// the memory one byte below the preview and the smallest render memory at k = 4 — two rows of the
-/// k × dpi raster, a row twice the four plates (brief S1-94, decision 1: below two rows above phase
+/// k × ppi raster, a row twice the four plates (brief S1-94, decision 1: below two rows above phase
 /// A the plan leaves phase A's ceilings out) — `render.limit` before the render, and k is not
 /// reduced by memory. (At the 4 GiB without a host, its memory before S1-94, the page is drawn by
-/// passes now: the remainder holds more than two rows. An empty A3 at 600 dpi used to be refused
-/// by the estimate 'four planes at k × dpi'; it is drawn by passes since S1-36.)
+/// passes now: the remainder holds more than two rows. An empty A3 at 600 ppi used to be refused
+/// by the estimate 'four planes at k × ppi'; it is drawn by passes since S1-36.)
 #[test]
-fn transparent_page_at_600_dpi_exceeds_operation_memory() {
+fn transparent_page_at_600_ppi_exceeds_operation_memory() {
     let source = page_with(1100.0, 1600.0, "", &[]);
-    // W × H — the render geometry at 600 and 2400 dpi, the second path to the size.
+    // W × H — the render geometry at 600 and 2400 ppi, the second path to the size.
     let doc = ifpdf_model::Document::open(
         ifpdf_model::Bytes::from(source.clone()),
         &ifpdf_model::Limits::default(),
@@ -537,7 +537,7 @@ fn transparent_page_at_600_dpi_exceeds_operation_memory() {
     let mut options = ifpdf_render::Options::new(2400);
     options.page_box = ifpdf_model::BoxKind::Crop;
     let big = ifpdf_render::geometry(&page, &options).unwrap().value;
-    options.dpi = 600;
+    options.ppi = 600;
     let size = ifpdf_render::geometry(&page, &options).unwrap().value;
     let area = u64::from(size.width) * u64::from(size.height);
     let own = (4 + 3 + 1 + 4) * area;
@@ -546,7 +546,7 @@ fn transparent_page_at_600_dpi_exceeds_operation_memory() {
     let refused = run_with(
         source,
         FileOptions {
-            dpi: 600,
+            ppi: 600,
             transparent: true,
             ..Default::default()
         },
@@ -562,7 +562,7 @@ fn transparent_page_at_600_dpi_exceeds_operation_memory() {
     );
 }
 
-/// Brief S1-36, step 12: the preview by render passes (the k × dpi raster rows are combined as they
+/// Brief S1-36, step 12: the preview by render passes (the k × ppi raster rows are combined as they
 /// go, the tail — until the next pass) — the same bytes as with one pass: with antialiasing and
 /// without, on a transparent background and not; passes of 1, 3, 5 and 64 raster rows.
 #[test]
@@ -754,7 +754,7 @@ fn transparent_background_alpha_is_ink_coverage() {
     assert_eq!(
         result.outcome.data,
         Some(
-            json!({"page":1,"width":120,"height":160,"scale":1.0,"dpi":72,
+            json!({"page":1,"width":120,"height":160,"scale":1.0,"ppi":72,
                     "antialias":true,"k":4,"format":"png"})
         )
     );
@@ -867,78 +867,11 @@ fn same_page_in_four_threads_gives_same_bytes() {
 // before S1-21 — Hayro), not our own visibility function: the sheet is drawn the same way as its
 // inputs.
 
-const LAYERS: [&str; 3] = ["L1", "L2", "L3"];
-
-/// Layer squares: L1 — blue, L2 — red, L3 — green.
-fn fill(layer: &str) -> &'static str {
-    match layer {
-        "L1" => "0 0 1 rg 2 2 10 10 re f",
-        "L2" => "1 0 0 rg 14 2 10 10 re f",
-        _ => "0 1 0 rg 26 2 10 10 re f",
-    }
-}
-
-fn marked(layers: &[&str]) -> String {
-    let mut paint = String::from("0 0 0 rg 2 16 36 10 re f\n");
-    for layer in layers {
-        paint.push_str(&format!("/OC /{layer} BDC {} EMC\n", fill(layer)));
-    }
-    paint
-}
-
-fn plain_fills(layers: &[&str]) -> String {
-    let mut paint = String::from("0 0 0 rg 2 16 36 10 re f\n");
-    for layer in layers {
-        paint.push_str(fill(layer));
-        paint.push('\n');
-    }
-    paint
-}
-
-/// An input 40×30 pt; OCG — objects 5–7, `extra` — from the 8th.
-fn layer_source(catalog: &str, paint: &str, extra: &[&str]) -> Vec<u8> {
-    let catalog = format!("<< /Type /Catalog /Pages 2 0 R {catalog} >>");
-    let content = stream("", paint);
-    let ocgs = LAYERS.map(|name| format!("<< /Type /OCG /Name ({name}) >>"));
-    let mut bodies: Vec<&[u8]> = vec![
-        catalog.as_bytes(),
-        b"<< /Type /Pages /Count 1 /Kids [3 0 R] /MediaBox [0 0 40 30] >>",
-        b"<< /Type /Page /Parent 2 0 R /Contents 4 0 R
-             /Resources << /Properties << /L1 5 0 R /L2 6 0 R /L3 7 0 R >> >> >>",
-        &content,
-    ];
-    bodies.extend(ocgs.iter().map(|body| body.as_bytes()));
-    bodies.extend(extra.iter().map(|body| body.as_bytes()));
-    write_pdf(&bodies, "")
-}
-
-/// An input with layers, the same input without `/OCProperties` and its visible part without
-/// layers.
-struct Case {
-    layered: Vec<u8>,
-    unlayered: Vec<u8>,
-    visible: Vec<u8>,
-}
-
-impl Case {
-    fn new(properties: &str, visible: &[&str]) -> Self {
-        Self {
-            layered: layer_source(
-                &format!("/OCProperties {properties}"),
-                &marked(&LAYERS),
-                &[],
-            ),
-            unlayered: layer_source("", &marked(&LAYERS), &[]),
-            visible: layer_source("", &plain_fills(visible), &[]),
-        }
-    }
-}
-
 fn png(pdf: Vec<u8>) -> Vec<u8> {
     let result = run(
         pdf,
         FileOptions {
-            dpi: 144,
+            ppi: 144,
             ..Default::default()
         },
     );
@@ -946,136 +879,41 @@ fn png(pdf: Vec<u8>) -> Vec<u8> {
     result.outputs[0].bytes.clone()
 }
 
-/// A sheet on the new core, as the `layout` operation (brief S1-33, part 2): page 1 of the input —
-/// a form with a group by the render's decision about the compositor, `(input, x, y)` — placements;
-/// annotations — the `Report` count by subtype. The sheet does not merge the output intents of the
-/// inputs: that is a product step (brief S1-63, T3), the inputs of these tests have no
-/// `/OutputIntents`.
+/// A sheet as the `layout` operation built it (brief S1-33, part 2): page 1 of each input placed as
+/// a form with a group by the render's decision about the compositor. The transfer of a page as a
+/// form moved to Edit (S1-211), so the sheets are fixtures written at the base by that code
+/// (`tests/fixtures/sheets/README.md`); `name` is the test's name, `_<n>` for its n-th sheet.
 struct Sheet {
     pdf: Vec<u8>,
-    stamped: std::collections::BTreeMap<String, usize>,
-    dropped: std::collections::BTreeMap<String, usize>,
 }
 
-fn layout(sources: &[&[u8]], width: f64, height: f64, origins: &[(usize, f64, f64)]) -> Sheet {
-    use ifpdf_model::{
-        Category, Dict, Document, FormGroup, FormOptions, Limits, Object, PageSpec, Put, Rect,
-        SaveOptions, StreamData, Transfer, Version,
-    };
-    let docs: Vec<Document> = sources
-        .iter()
-        .map(|bytes| {
-            Document::open(ifpdf_model::Bytes::from(bytes.to_vec()), &Limits::default()).unwrap()
-        })
-        .collect();
-    let mut sheet = Document::new(Version { major: 1, minor: 7 }, &Limits::default()).unwrap();
-    sheet
-        .insert_pages(
-            1,
-            &[PageSpec::new(Rect {
-                left: 0.0,
-                bottom: 0.0,
-                right: width,
-                top: height,
-            })],
-        )
-        .unwrap();
-    let mut transfers: Vec<Transfer<'_>> = docs.iter().map(Transfer::new).collect();
-    let (mut stamped, mut dropped) = (Default::default(), Default::default());
-    let mut placed = Vec::new();
-    for &(source, x, y) in origins {
-        let doc = &docs[source - 1];
-        let page = doc.page(1).unwrap().unwrap();
-        let group = if ifpdf_render::Composes::new(doc, true)
-            .unwrap()
-            .page(&page)
-            .unwrap()
-        {
-            FormGroup::Isolate
-        } else {
-            FormGroup::Drop
-        };
-        let moved = transfers[source - 1]
-            .forms(&mut sheet, &[1], &FormOptions::new(group))
-            .unwrap();
-        for (into, from) in [
-            (&mut stamped, &moved.report.stamped),
-            (&mut dropped, &moved.report.dropped),
-        ] {
-            let into: &mut std::collections::BTreeMap<String, usize> = into;
-            for (name, count) in from {
-                *into
-                    .entry(String::from_utf8_lossy(name.as_bytes()).into_owned())
-                    .or_default() += count;
-            }
-        }
-        placed.push((moved.value[0].id, x, y));
-    }
-    sheet
-        .edit_pages(|edit| {
-            let mut paint = String::new();
-            for (id, x, y) in &placed {
-                let name = edit.add_resource(
-                    1,
-                    Category::XObject,
-                    Object::Ref(*id),
-                    None,
-                    &std::collections::BTreeSet::new(),
-                )?;
-                paint.push_str(&format!(
-                    "q 1 0 0 1 {x} {y} cm /{} Do Q\n",
-                    String::from_utf8_lossy(name.as_bytes())
-                ));
-            }
-            let part = edit.batch().add(Put::Stream {
-                dict: Dict::default(),
-                data: StreamData::Plain(paint.into_bytes().into()),
-            })?;
-            edit.set_contents(1, &[part])
-        })
-        .unwrap();
-    Sheet {
-        pdf: sheet.save(&SaveOptions::default()).unwrap().bytes.to_vec(),
-        stamped,
-        dropped,
-    }
+fn layout(name: &str) -> Sheet {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/sheets")
+        .join(format!("{name}.pdf"));
+    let pdf = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    Sheet { pdf }
 }
 
-fn sheet(sources: &[&[u8]], width: f64, height: f64, origins: &[(usize, f64)]) -> Vec<u8> {
-    let placements: Vec<_> = origins
-        .iter()
-        .map(|&(source, x)| (source, x, 5.0))
-        .collect();
-    layout(sources, width, height, &placements).pdf
+fn sheet(name: &str) -> Vec<u8> {
+    layout(name).pdf
 }
 
+/// Inputs of the sheets: three cases of `/OCProperties` (`/BaseState /OFF /ON [L1]`;
+/// `/OFF [L2] /Locked [L2]`; `/BaseState /Unchanged /OFF [L2]`, where L3 is named nowhere in `/D`
+/// and a wrong expansion of `/Unchanged` would hide it) and a plain input with the three layer
+/// squares, placed at x 0, 50, 100, 150 of a 200 × 40 sheet. Sheet 1 takes the layered inputs,
+/// sheet 2 the same inputs without `/OCProperties`, sheet 3 the visible squares without layers.
 #[test]
 fn merged_layers_hide_what_each_source_hides() {
-    let all = "[5 0 R 6 0 R 7 0 R]";
-    let cases = [
-        Case::new(
-            &format!("<< /OCGs {all} /D << /BaseState /OFF /ON [5 0 R] >> >>"),
-            &["L1"],
-        ),
-        Case::new(
-            &format!("<< /OCGs {all} /D << /OFF [6 0 R] /Locked [6 0 R] >> >>"),
-            &["L1", "L3"],
-        ),
-        // L3 is not named anywhere in /D: a wrong expansion of /Unchanged would hide it.
-        Case::new(
-            &format!("<< /OCGs {all} /D << /BaseState /Unchanged /OFF [6 0 R] >> >>"),
-            &["L1", "L3"],
-        ),
-    ];
-    let plain = layer_source("", &plain_fills(&LAYERS), &[]);
-    let origins = [(1, 0.0), (2, 50.0), (3, 100.0), (4, 150.0)];
-    let build = |pick: fn(&Case) -> &[u8]| {
-        let sources: Vec<&[u8]> = cases.iter().map(pick).chain([plain.as_slice()]).collect();
-        png(sheet(&sources, 200.0, 40.0, &origins))
+    let build = |n: usize| {
+        png(sheet(&format!(
+            "merged_layers_hide_what_each_source_hides_{n}"
+        )))
     };
-    let merged = build(|case| &case.layered);
-    assert_ne!(merged, build(|case| &case.unlayered));
-    assert_eq!(merged, build(|case| &case.visible));
+    let merged = build(1);
+    assert_ne!(merged, build(2));
+    assert_eq!(merged, build(3));
 }
 
 // Annotations on a sheet: the input is drawn by the preview with print annotations (before S1-21 —
@@ -1148,7 +986,7 @@ fn input_png(pdf: &[u8], scale: f32, annotations: bool) -> Vec<u8> {
     let result = run(
         pdf.to_vec(),
         FileOptions {
-            dpi: dpi_of(scale),
+            ppi: ppi_of(scale),
             annotations: annotations == "print",
             ..Default::default()
         },
@@ -1158,22 +996,8 @@ fn input_png(pdf: &[u8], scale: f32, annotations: bool) -> Vec<u8> {
 }
 
 /// A sheet from the input page at (0, 0) of the size of its visible area.
-fn sheet_of(pdf: &[u8]) -> Sheet {
-    let (width, height) = visible_size(pdf);
-    layout(&[pdf], width, height, &[(1, 0.0, 0.0)])
-}
-
-/// The visible size of page 1 of the input, pt: the size of the transfer form (`Transfer::forms`) —
-/// the CropBox with `/Rotate` and `/UserUnit`.
-fn visible_size(pdf: &[u8]) -> (f64, f64) {
-    use ifpdf_model::{Document, FormGroup, FormOptions, Limits, Transfer, Version};
-    let source =
-        Document::open(ifpdf_model::Bytes::from(pdf.to_vec()), &Limits::default()).unwrap();
-    let mut sheet = Document::new(Version { major: 1, minor: 7 }, &Limits::default()).unwrap();
-    let moved = Transfer::new(&source)
-        .forms(&mut sheet, &[1], &FormOptions::new(FormGroup::Drop))
-        .unwrap();
-    moved.value[0].size
+fn sheet_of(name: &str) -> Sheet {
+    layout(name)
 }
 
 /// The preview PNG of a sheet in 'draft': `layout` wraps the page content in a form, and the extra
@@ -1182,12 +1006,12 @@ fn visible_size(pdf: &[u8]) -> (f64, f64) {
 /// 'Draft' repairs it as gs does (closes `q` at the end of the form), and the sheet picture is
 /// comparable with the input picture (a queue line about `layout`). Only this was skipped and
 /// repaired: other messages fail the test (diff review of part 4, Zh4).
-fn sheet_png(pdf: &[u8], scale: f32) -> Vec<u8> {
-    let sheet = sheet_of(pdf).pdf;
+fn sheet_png(name: &str, scale: f32) -> Vec<u8> {
+    let sheet = sheet_of(name).pdf;
     let result = run(
         sheet.clone(),
         FileOptions {
-            dpi: dpi_of(scale),
+            ppi: ppi_of(scale),
             draft: true,
             ..Default::default()
         },
@@ -1211,7 +1035,7 @@ fn sheet_png(pdf: &[u8], scale: f32) -> Vec<u8> {
     let refused = run(
         sheet,
         FileOptions {
-            dpi: dpi_of(scale),
+            ppi: ppi_of(scale),
             ..Default::default()
         },
     );
@@ -1223,24 +1047,14 @@ fn sheet_png(pdf: &[u8], scale: f32) -> Vec<u8> {
     result.outputs[0].bytes.clone()
 }
 
-fn counts(pairs: &[(&str, usize)]) -> std::collections::BTreeMap<String, usize> {
-    pairs
-        .iter()
-        .map(|(subtype, count)| (subtype.to_string(), *count))
-        .collect()
-}
-
 #[test]
 fn printable_annotations_print_as_readers_draw_them() {
-    for page in ["", "/Rotate 90 /CropBox [10 5 190 195]"] {
+    for (n, page) in ["", "/Rotate 90 /CropBox [10 5 190 195]"]
+        .into_iter()
+        .enumerate()
+    {
+        let name = format!("printable_annotations_print_as_readers_draw_them_{}", n + 1);
         let source = annotated_source("", page, &[STAMP, WIDGET, TRANSLUCENT, MARK]);
-        let sheet = sheet_of(&source);
-        assert_eq!(
-            sheet.stamped,
-            counts(&[("PrinterMark", 1), ("Stamp", 2), ("Widget", 1)]),
-            "{page}"
-        );
-        assert!(sheet.dropped.is_empty());
         for scale in [1.0, 2.0] {
             let expected = input_png(&source, scale, true);
             assert_ne!(
@@ -1248,7 +1062,7 @@ fn printable_annotations_print_as_readers_draw_them() {
                 expected,
                 "guard: the annotations are visible"
             );
-            assert_eq!(sheet_png(&source, scale), expected, "{page} × {scale}");
+            assert_eq!(sheet_png(&name, scale), expected, "{page} × {scale}");
         }
     }
 }
@@ -1258,7 +1072,7 @@ fn printer_mark_is_printed() {
     let source = annotated_source("", "", &[MARK]);
     let expected = input_png(&source, 2.0, true);
     assert_ne!(input_png(&source, 2.0, false), expected);
-    assert_eq!(sheet_png(&source, 2.0), expected);
+    assert_eq!(sheet_png("printer_mark_is_printed", 2.0), expected);
 }
 
 #[test]
@@ -1276,10 +1090,10 @@ fn unprinted_annotations_are_left_out() {
         "guard: the same stamp with the Print flag is visible"
     );
     assert_eq!(input_png(&source, 1.0, true), expected);
-    assert_eq!(sheet_png(&source, 1.0), expected);
-    let sheet = sheet_of(&source);
-    assert_eq!(sheet.stamped, counts(&[("Stamp", 1)]));
-    assert_eq!(sheet.dropped, counts(&[("Stamp", 1), ("Widget", 1)]));
+    assert_eq!(
+        sheet_png("unprinted_annotations_are_left_out", 1.0),
+        expected
+    );
 }
 
 #[test]
@@ -1289,13 +1103,16 @@ fn annotation_layer_decides_visibility_on_the_sheet() {
     let shown = "/OCProperties << /OCGs [10 0 R] /D << >> >>";
     let without = input_png(&annotated_source(hidden, "", &[]), 1.0, true);
     assert_eq!(
-        sheet_png(&annotated_source(hidden, "", &[&annot]), 1.0),
+        sheet_png("annotation_layer_decides_visibility_on_the_sheet_1", 1.0),
         without
     );
     let visible = annotated_source(shown, "", &[&annot]);
     let with = input_png(&visible, 1.0, true);
     assert_ne!(with, without);
-    assert_eq!(sheet_png(&visible, 1.0), with);
+    assert_eq!(
+        sheet_png("annotation_layer_decides_visibility_on_the_sheet_2", 1.0),
+        with
+    );
 }
 
 // ---------- A8 of the operation: limits (release, one at a time, `--ignored`) ----------
@@ -1306,7 +1123,7 @@ fn filled(w: f64, h: f64) -> Vec<u8> {
     page_with(w, h, &paint, &[])
 }
 
-/// A8: an A4 preview at 300 dpi with antialiasing — k = 4 within the preview limit of 1 GiB,
+/// A8: an A4 preview at 300 ppi with antialiasing — k = 4 within the preview limit of 1 GiB,
 /// without `render.aa`; the file is the library preview with the same parameters.
 #[test]
 #[ignore]
@@ -1316,7 +1133,7 @@ fn a8_operation_a4_300_keeps_k4() {
     let result = run(
         a4.clone(),
         FileOptions {
-            dpi: 300,
+            ppi: 300,
             ..Default::default()
         },
     );
@@ -1328,7 +1145,7 @@ fn a8_operation_a4_300_keeps_k4() {
     assert_eq!(own.k, 4);
     assert_eq!(image.pixels, Image::of(&own));
     eprintln!(
-        "A8 of the operation: A4 300 dpi — {} × {}, k = 4, {} ms",
+        "A8 of the operation: A4 300 ppi — {} × {}, k = 4, {} ms",
         image.width,
         image.height,
         elapsed.as_millis()
@@ -1343,7 +1160,7 @@ fn group_source(page: &str, paint: &str) -> Vec<u8> {
     write_pdf(&[CATALOG, PAGES, page.as_bytes(), &content], "")
 }
 
-/// CMYK plates (`ifpdf_render::render`, 72 dpi) of page 1 of `pdf`.
+/// CMYK plates (`ifpdf_render::render`, 72 ppi) of page 1 of `pdf`.
 fn cmyk_plates(pdf: &[u8], bpc: bool) -> ifpdf_render::Plates {
     let doc = ifpdf_model::Document::open(
         ifpdf_model::Bytes::from(pdf.to_vec()),
@@ -1378,13 +1195,7 @@ fn page_cs_group_kept_on_sheet() {
             .unwrap(),
         "Composes keeps the page group"
     );
-    let sheet = layout(
-        &[&rgb, &plain],
-        80.0,
-        40.0,
-        &[(1, 0.0, 0.0), (2, 40.0, 0.0)],
-    )
-    .pdf;
+    let sheet = layout("page_cs_group_kept_on_sheet").pdf;
     for bpc in [false, true] {
         let whole = cmyk_plates(&sheet, bpc);
         assert_eq!((whole.width, whole.height), (80, 40));
@@ -1452,8 +1263,8 @@ fn window_preview_k4() {
         blank.page(1).unwrap().unwrap(),
     );
     let base = ifpdf_render::Options::new(72);
-    let size = |dpi: u32| {
-        ifpdf_render::geometry(&page, &ifpdf_render::Options::new(dpi))
+    let size = |ppi: u32| {
+        ifpdf_render::geometry(&page, &ifpdf_render::Options::new(ppi))
             .unwrap()
             .value
     };

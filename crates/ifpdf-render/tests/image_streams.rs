@@ -1,6 +1,6 @@
 //! A3, 'corpus streams' (brief S1-17): each DCT and JPX stream of the corpus page images
 //! (`corpus-private/s112/stand_list.txt`; each image stream object, without inline ones) — as an
-//! image on a synthetic page, without `/SMask`, `/Mask` and `SMaskInData`, at 1:1 (72 dpi, sample =
+//! image on a synthetic page, without `/SMask`, `/Mask` and `SMaskInData`, at 1:1 (72 ppi, sample =
 //! pixel) and at a random matrix (the seed — from the hash of the 1:1 page). The own render against
 //! gs: the recipe with the profiles `gsref.txt`, `tiffsep` and `psdcmyk16`.
 //!
@@ -735,7 +735,7 @@ fn kind_of(text: &str) -> String {
 
 /// A census of the corpus images (brief S1-17, 'Census' in `result.md`): the pages of the stand
 /// list with the `image` flag — ready and not ready by tasks (R10 only because of `/SMask` —
-/// separately) and the 'draft' at 72 dpi: the kinds R7+ and G of images with the page count (G —
+/// separately) and the 'draft' at 72 ppi: the kinds R7+ and G of images with the page count (G —
 /// complaints with the prefix 'image: '). The output — only the count and the kinds without
 /// numbers.
 #[test]

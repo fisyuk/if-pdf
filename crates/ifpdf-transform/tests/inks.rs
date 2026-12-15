@@ -170,7 +170,6 @@ fn inks_alone_is_apply_untouched_with_one_touch() {
     let mut reference = make();
     let ticket = ifpdf_inks::Ticket {
         convert: Some(all()),
-        ..ifpdf_inks::Ticket::default()
     };
     let inks_plan =
         ifpdf_inks::plan_with(&reference, &ticket, &ifpdf_inks::Limits::default()).expect("plan");
@@ -732,7 +731,7 @@ fn default_gray_by_area() {
     assert_eq!(report.inks.as_ref().map(|i| i.definitions), Some(1));
 }
 
-/// The plates of page 1 (72 dpi, 8 bits) on the repository's P: the name and the samples;
+/// The plates of page 1 (72 ppi, 8 bits) on the repository's P: the name and the samples;
 /// `unavailable` — colourants without their own plates (the composite through the alternate, as the
 /// P1b stand).
 fn plates(doc: &Document, unavailable: &[&str]) -> Vec<(String, Vec<u8>)> {
@@ -920,7 +919,6 @@ fn overprint_zero_not_wrapped() {
     let mut reference = make("/DeviceCMYK");
     let ticket = ifpdf_inks::Ticket {
         convert: Some(all()),
-        ..ifpdf_inks::Ticket::default()
     };
     let inks_plan =
         ifpdf_inks::plan_with(&reference, &ticket, &ifpdf_inks::Limits::default()).expect("plan");
@@ -1024,7 +1022,7 @@ fn flatten_and_annotations_with_inks() {
     for colors in [None, Some(target(P, P))] {
         let mut flatten = plan(colors.clone());
         flatten.flatten = Some(ifpdf_flatten::Flatten {
-            dpi: 72,
+            ppi: 72,
             color: ifpdf_flatten::Color {
                 gray: profile("ifpdf-color/profiles/sGrey-v4.icc"),
                 rgb: profile("ifpdf-color/profiles/sRGB.icc"),
@@ -1222,43 +1220,6 @@ fn inks_deterministic_in_two_processes() {
         .and_then(|t| t.split(">>ИТОГ").next())
         .expect("the result of the second process");
     assert_eq!(theirs, inks_outcome());
-}
-
-#[test]
-fn annotation_entries_with_inks() {
-    // The S1-72 annotation colour write with `inks` is allowed: both writes are made.
-    let spot = sep("/DeviceCMYK", "[0.1 0.8 0 0.05]");
-    let shading = format!(
-        "/ShadingType 2 /ColorSpace {spot} /Coords [0 0 8 0] /Function << /FunctionType 2 \
-         /Domain [0 1] /C0 [0.2] /C1 [0.9] /N 1 >> /Extend [true true]"
-    );
-    let annotation = "/Type /Annot /Subtype /Square /Rect [0 0 4 4] /F 4 /C [0 1 0]";
-    let mut colors = target(P, P);
-    colors.annotation_colors = true;
-    let d = doc(
-        &format!("/Resources << /ColorSpace << /CS1 {spot} >> >> /Annots [5 0 R]"),
-        SPOT,
-        vec![format!("<< {annotation} >>").into_bytes()],
-    );
-    let report = ran(d, &plan(Some(colors.clone()))).0.expect("run");
-    assert_eq!(report.annotation_entries.written_c, 1);
-    assert_eq!(report.inks.as_ref().map(|i| i.definitions), Some(1));
-    // A dictionary — both an annotation with `/C` and a shading that the spot colourants replace:
-    // the paths intersect.
-    let d = doc(
-        "/Resources << /Shading << /Sh1 5 0 R >> >> /Annots [5 0 R]",
-        b"q 0 0 8 8 re W n /Sh1 sh Q",
-        vec![format!("<< {annotation} {shading} >>").into_bytes()],
-    );
-    let before = saved(&d);
-    let (result, after) = ran(d, &plan(Some(colors)));
-    let error = result.expect_err("one place");
-    assert_eq!(
-        (error.code.as_str(), error.message.as_str()),
-        (code::NOT_READY, "inks and colors edit one place")
-    );
-    assert_eq!(error.places, ["obj 5 0 /C"]);
-    assert_eq!(after, before);
 }
 
 #[test]
@@ -1652,36 +1613,26 @@ fn framed_with(
 const MASK_PAGE: &str =
     "/Resources << /ExtGState << /GS1 << /SMask << /S /Luminosity /G 5 0 R >> >> >> >>";
 const MASK_CONTENT: &[u8] = b"/GS1 gs 0 0 0 1 k 0 0 8 8 re f";
-const KEEP_PAGE: &str = "/Resources << /XObject << /F 5 0 R >> >>";
 /// The frame's own colour operator: the colours step leaves it byte for byte.
 const OWN: &str = "1 0 0 rg 0 0 8 1 re f ";
 
-fn keep_content() -> Plan {
-    let mut colors = target(P, P);
-    colors.blend = Some(ifpdf_transform::Blend::KeepContent);
-    plan(Some(colors))
-}
-
 /// «Ruling 5, replaced after the measurement» (`review.md`, 2026-12-07), (i): a replaced
 /// definition whose alternate is off the target (Lab), painted inside a luminosity mask
-/// over a gray or an RGB group or inside a `KeepContent` region over a gray or an RGB
-/// group, is refused by name before any edit: composed there, its numbers would be
-/// converted once more by the reader and the colour would move (`measurements.md`: up to
-/// 88 levels in a mask, 82 in a gray region, 14 in an RGB one). The refusal wins when the
-/// page paints the same definition too.
+/// over a gray or an RGB group, is refused by name before any edit: composed there, its
+/// numbers would be converted once more by the reader and the colour would move
+/// (`measurements.md`: up to 88 levels in a mask). The refusal wins when the page paints
+/// the same definition too.
 ///
 /// Second delta review (`review.md`, rulings of 2026-12-07). S1: the same for an ink
-/// colour the caller set and the frame paints or sets a tint in by inheritance (the
-/// places are the frame's operators: the paint, and the `scn` before it). M1: the roads
-/// other than `cs` in the frame's own stream (`sh`, an image, an isolated group of
-/// another space inside a mask over a DeviceCMYK group). M2: at a gray target a
+/// colour the caller set and the frame paints by inheritance (the place is the frame's
+/// operator). M1: the roads other than `cs` in the frame's own stream (`sh`, an isolated
+/// group of another space inside a mask over a DeviceCMYK group). M2: at a gray target a
 /// DeviceCMYK group is not the target's own space.
 #[test]
 fn composed_ink_in_kept_frame_of_another_space_refused() {
     let spot = sep(LAB, "[55 60 20]");
     let body = format!("{OWN}{}", strips());
     let mask = |group: &str| framed(MASK_PAGE, MASK_CONTENT, group, &body, &spot, "");
-    let keep = |group: &str| framed(KEEP_PAGE, b"/F Do", group, &body, &spot, "");
     let both = || {
         framed(
             &format!(
@@ -1710,16 +1661,6 @@ fn composed_ink_in_kept_frame_of_another_space_refused() {
             "",
         )
     };
-    let inherited_keep = |body: &str| {
-        framed(
-            &format!("/Resources << /ColorSpace << /CS1 {spot} >> /XObject << /F 5 0 R >> >>"),
-            b"/CS1 cs 0.5 scn /F Do",
-            "/I true /CS /DeviceGray",
-            body,
-            &spot,
-            "",
-        )
-    };
     // Objects 8 and 9: a holder of the ink space (object 9) painted by the frame.
     let held =
         |page: &str, content: &[u8], group: &str, body: &str, extra: &str, holder: Vec<u8>| {
@@ -1736,46 +1677,17 @@ fn composed_ink_in_kept_frame_of_another_space_refused() {
     let shading = b"<< /ShadingType 2 /ColorSpace 9 0 R /Coords [0 0 8 0] /Function << \
                     /FunctionType 2 /Domain [0 1] /C0 [0.2] /C1 [0.9] /N 1 >> /Extend [true true] >>"
         .to_vec();
-    let image = stream(
-        "/Type /XObject /Subtype /Image /Width 2 /Height 1 /BitsPerComponent 8 /ColorSpace 9 0 R",
-        &[64, 200],
-    );
     let gray = || plan(Some(model_target(Model::Gray)));
     let cases = [
         ("mask, gray group", mask("/CS /DeviceGray"), colors(), 1),
         ("mask, RGB group", mask("/CS /DeviceRGB"), colors(), 1),
         ("mask, no group space", mask(""), colors(), 1),
-        (
-            "region, gray group",
-            keep("/I true /CS /DeviceGray"),
-            keep_content(),
-            1,
-        ),
-        (
-            "region, RGB group",
-            keep("/I true /CS /DeviceRGB"),
-            keep_content(),
-            1,
-        ),
         ("mask and the page", both(), colors(), 1),
         (
             "inherited paint, gray mask",
             inherited_mask("0 0 8 8 re f"),
             colors(),
             1,
-        ),
-        (
-            "inherited paint, gray region",
-            inherited_keep("0 0 8 8 re f"),
-            keep_content(),
-            1,
-        ),
-        // Two operators of the region's stream: the `scn` and the paint.
-        (
-            "inherited scn, gray region",
-            inherited_keep("0.25 scn 0 0 8 8 re f"),
-            keep_content(),
-            2,
         ),
         (
             "sh, gray mask",
@@ -1788,19 +1700,6 @@ fn composed_ink_in_kept_frame_of_another_space_refused() {
                 shading,
             ),
             colors(),
-            1,
-        ),
-        (
-            "image, RGB region",
-            held(
-                KEEP_PAGE,
-                b"/F Do",
-                "/I true /CS /DeviceRGB",
-                "q 8 0 0 8 0 0 cm /Im1 Do Q",
-                "/XObject << /Im1 8 0 R >>",
-                image,
-            ),
-            keep_content(),
             1,
         ),
         (
@@ -1871,9 +1770,8 @@ fn composed_ink_in_kept_frame_of_another_space_refused() {
 /// the paint is the target's own space the definition is composed as on the page. The
 /// frame's own colour operator stays byte for byte, the ink's part of the stream is
 /// exactly what the page case writes (the paints carry the Perceptual intent: the
-/// composition is the one of the place). The render against the source composite is
-/// within ±1, as on the page, for an isolated DeviceCMYK group inside a `KeepContent`
-/// region; a mask over a DeviceCMYK group is checked by its bytes only.
+/// composition is the one of the place). The render of the page case against the source
+/// composite is within ±1; a mask over a DeviceCMYK group is checked by its bytes only.
 #[test]
 fn composed_ink_in_kept_frame_of_the_target_space() {
     let spot = sep(LAB, "[55 60 20]");
@@ -1897,30 +1795,6 @@ fn composed_ink_in_kept_frame_of_the_target_space() {
     assert!(!on_page.contains("0.5 scn"), "{on_page}");
     assert!(apart(&page(), &out) <= 1, "the page case");
 
-    // A `KeepContent` region (RGB group) calling an isolated DeviceCMYK group, object 7.
-    let outer = format!("{OWN}/G Do");
-    let region = || {
-        framed(
-            KEEP_PAGE,
-            b"/F Do",
-            "/I true /CS /DeviceRGB",
-            &outer,
-            &spot,
-            "/XObject << /G 7 0 R >>",
-        )
-    };
-    let (result, bytes) = ran(region(), &keep_content());
-    let report = result.expect("region");
-    assert_eq!(report.inks.as_ref().map(|i| i.definitions), Some(1));
-    assert_eq!(report.groups.keep_content, 1);
-    assert_eq!(space_entry(&bytes, 6, "CS1"), cmyk());
-    let out = Document::open(Bytes::from(bytes), &OpenLimits::default()).expect("open");
-    assert_eq!(content(&out), "/F Do");
-    assert_eq!(stream_text(&out, ObjId { num: 5, r#gen: 0 }), outer);
-    assert_eq!(stream_text(&out, ObjId { num: 7, r#gen: 0 }), on_page);
-    let measured = apart(&region(), &out);
-    assert!(measured <= 1, "region: {measured}");
-
     // A luminosity mask over a DeviceCMYK group: composed, the same relation of bytes. Its
     // render is not compared: ISO 32000-2 §11.5.3 converts the group's colour «to
     // luminosity … depending on the group's colour space», and `ifpdf-render` takes the
@@ -1937,43 +1811,6 @@ fn composed_ink_in_kept_frame_of_the_target_space() {
         stream_text(&out, ObjId { num: 5, r#gen: 0 }),
         format!("{OWN}{on_page}")
     );
-
-    // Second delta review, S1: the page sets the ink, an isolated DeviceCMYK group
-    // (object 8) inside a `KeepContent` region (RGB group) paints it by inheritance. The
-    // nearest group is the target's own: composed, the page's colour operators are what
-    // the page case writes for the same paint, the frames' streams stay byte for byte.
-    const SET: &str = "/Perceptual ri /CS1 cs 0.5 scn";
-    const PAINT: &str = "0 0 8 8 re f";
-    let resources =
-        format!("/Resources << /ColorSpace << /CS1 {spot} >> /XObject << /F 5 0 R >> >>");
-    let direct = || doc(&resources, format!("{SET} {PAINT}").as_bytes(), vec![]);
-    let (result, bytes) = ran(direct(), &plan(Some(target(P, P))));
-    result.expect("the page case of one paint");
-    let out = Document::open(Bytes::from(bytes), &OpenLimits::default()).expect("open");
-    let painted = content(&out);
-    let set = painted.strip_suffix(PAINT).expect("the paint is left");
-    assert!(!set.contains("0.5 scn"), "{painted}");
-    let inherited = || {
-        framed_with(
-            &resources,
-            format!("{SET} /F Do").as_bytes(),
-            "/I true /CS /DeviceRGB",
-            "/G Do",
-            &spot,
-            "/XObject << /G 8 0 R >>",
-            vec![group_form("/I true /CS /DeviceCMYK", PAINT)],
-        )
-    };
-    let (result, bytes) = ran(inherited(), &keep_content());
-    let report = result.expect("inherited paint in an inner DeviceCMYK group");
-    assert_eq!(report.groups.keep_content, 1);
-    assert_eq!(space_entry(&bytes, 3, "CS1"), cmyk());
-    let out = Document::open(Bytes::from(bytes), &OpenLimits::default()).expect("open");
-    assert_eq!(content(&out), format!("{set}/F Do"));
-    assert_eq!(stream_text(&out, ObjId { num: 5, r#gen: 0 }), "/G Do");
-    assert_eq!(stream_text(&out, ObjId { num: 8, r#gen: 0 }), PAINT);
-    let measured = apart(&inherited(), &out);
-    assert!(measured <= 1, "inherited paint: {measured}");
 
     // Second delta review, M2: «the target's own space» is the model's, not DeviceCMYK. At
     // a gray target a mask over a DeviceGray group is composed: the ink's part of the

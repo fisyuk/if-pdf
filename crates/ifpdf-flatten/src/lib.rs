@@ -8,7 +8,7 @@
 //! named in [`Flatten::force`]) is replaced by a raster of the whole page in the page space
 //! (T3): a DeviceCMYK or DeviceN image with spot colourants (T5), the samples are the renderer
 //! plates
-//! by channels at `dpi`, Flate with the PNG Up predictor (T6). Part P2: `Annotations::Render`
+//! by channels at `ppi`, Flate with the PNG Up predictor (T6). Part P2: `Annotations::Render`
 //! (the drawn annotations of a flattened page go into the raster and out of `/Annots`),
 //! `unavailable`
 //! (spot colourants through the alternate, T14), warnings about layers and structure (T15).
@@ -53,8 +53,8 @@ pub use error::{Error, Warning};
 /// sets them explicitly (T17).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Flatten {
-    /// Raster resolution, dots per inch (T3; gs mode: `-r` or 720).
-    pub dpi: u32,
+    /// Raster resolution, pixels per inch (T3; gs mode: `-r` or 720).
+    pub ppi: u32,
     /// Colour target of the raster (T4, T8).
     pub color: Color,
     /// Annotations on a flattenable page (T10).
@@ -98,34 +98,34 @@ pub struct Limits {
     /// 'by presence' of the appearance streams (all together), the neutralization walk, the search
     /// for places of direct
     /// dictionaries. Bound: the work of the walks per document is at most 3 × `walk` elements
-    /// (deviation 4 of P1a). In [`Limits::for_dpi`] it is 2²⁴.
+    /// (deviation 4 of P1a). In [`Limits::for_ppi`] it is 2²⁴.
     pub walk: usize,
-    /// Bytes of the compressed raster per document (T16). In [`Limits::for_dpi`] it is 1 GiB.
+    /// Bytes of the compressed raster per document (T16). In [`Limits::for_ppi`] it is 1 GiB.
     pub bytes: u64,
-    /// Pixels of the page raster (T16). In [`Limits::for_dpi`] it is as for the renderer at the
+    /// Pixels of the page raster (T16). In [`Limits::for_ppi`] it is as for the renderer at the
     /// same
-    /// resolution (`ifpdf_render::Limits::for_dpi(dpi).pixels`).
+    /// resolution (`ifpdf_render::Limits::for_ppi(ppi).pixels`).
     pub pixels: u64,
 }
 
 impl Limits {
-    /// Limits at raster resolution `dpi` (T16; decision from the review of P1a, item 9; values in
+    /// Limits at raster resolution `ppi` (T16; decision from the review of P1a, item 9; values in
     /// `measurements.md` of S1-59, 'Part 1b', 'Values T16'):
     /// - `content`: `ifpdf_content::Limits::default()`;
     /// - `walk`: 2²⁴: the census of the P1a corpus ran with this limit, no limit refusals;
     /// - `bytes`: 1 GiB: the threshold of step 0 of P1b; the largest compressed page raster of the
     ///   corpus is
-    ///   18.8 MB (720 dpi);
+    ///   18.8 MB (720 ppi);
     /// - `pixels`: the renderer limit at this resolution: the flattening refusal `flatten.limit`
     ///   happens where the renderer would refuse.
     ///
     /// The resolution is in the ticket: the limits do not depend on the machine.
-    pub fn for_dpi(dpi: u32) -> Limits {
+    pub fn for_ppi(ppi: u32) -> Limits {
         Limits {
             content: ifpdf_content::Limits::default(),
             walk: 1 << 24,
             bytes: 1 << 30,
-            pixels: ifpdf_render::Limits::for_dpi(dpi).pixels,
+            pixels: ifpdf_render::Limits::for_ppi(ppi).pixels,
         }
     }
 }
@@ -149,7 +149,7 @@ pub struct PageReport {
     /// Raster size, pixels (T3).
     pub width: u32,
     pub height: u32,
-    pub dpi: u32,
+    pub ppi: u32,
     /// Spot colourants of the raster: DeviceN channels after the process ones (T5); empty means
     /// DeviceCMYK.
     pub spots: Vec<Name>,
@@ -268,8 +268,8 @@ fn check(doc: &Document, flatten: &Flatten) -> Result<(), Error> {
             format!("page {page} (from 0) from force does not exist: {count} pages"),
         ));
     }
-    if flatten.dpi == 0 {
-        return Err(Error::new(error::DPI, "dpi 0 (T3)"));
+    if flatten.ppi == 0 {
+        return Err(Error::new(error::PPI, "ppi 0 (T3)"));
     }
     // ICC header (ICC.1 §7.2.6): the data space — bytes 16…20.
     if flatten.color.output.get(16..20) != Some(&b"CMYK"[..]) {

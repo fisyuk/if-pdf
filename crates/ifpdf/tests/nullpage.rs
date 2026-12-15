@@ -547,7 +547,7 @@ fn leaf(parent: u32, keys: &str) -> String {
 /// S1-119 T2: the gs command line reads a page tree as gs 10.08 draws it (`s1119_more`,
 /// `s1119_rev`): the selection is the run of a repeated page, a page with a null `/MediaBox` item
 /// leaves the selection after the run without renumbering the others, and `-dPDFSTOPONERROR`
-/// before the input opens the stop variant. Page sizes from the PNG header at 9 dpi: 60 × 100 pt
+/// before the input opens the stop variant. Page sizes from the PNG header at 9 ppi: 60 × 100 pt
 /// → 8 × 13, 100 × 100 → 13 × 13.
 #[test]
 fn page_tree_as_gs_draws_it() {
@@ -723,7 +723,7 @@ fn pdfwrite_leaves_out_pages_gs_does_not_draw() {
 }
 
 /// The exit code, the page sizes in pixels of the PNG files written in output order and the
-/// standard error of `pnggray` at 9 dpi with the keys `keys` over the inputs `inputs` in `d`.
+/// standard error of `pnggray` at 9 ppi with the keys `keys` over the inputs `inputs` in `d`.
 fn pnggray(
     d: &Path,
     out: &str,

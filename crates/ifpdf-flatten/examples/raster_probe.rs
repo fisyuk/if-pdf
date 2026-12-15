@@ -3,33 +3,33 @@
 //! `cargo run --release -p ifpdf-flatten --example raster_probe -- grid` — (1), (2): an image W ×
 //! H, 8 bits, DeviceCMYK and DeviceN (Cyan Magenta Yellow Black and two spot colourants, alternate
 //! — a type 4 function), on a page with MediaBox [10.5 20.25 110.8 70.95] (sides 100.3 × 50.7) and
-//! `/UserUnit` 1 and 2, placed by the `cm` matrix of two forms (T18): `A` — one `W·72/(dpi·U) 0 0
-//! H·72/(dpi·U) x0 y0 cm`; `B` — `s 0 0 s x0 y0 cm W 0 0 H 0 0 cm`, s = 72/(dpi·U). Render in page
-//! space (`Options::page_space`) at the same dpi; a row: dpi, space, form, U, W × H, pixels where
+//! `/UserUnit` 1 and 2, placed by the `cm` matrix of two forms (T18): `A` — one `W·72/(ppi·U) 0 0
+//! H·72/(ppi·U) x0 y0 cm`; `B` — `s 0 0 s x0 y0 cm W 0 0 H 0 0 cm`, s = 72/(ppi·U). Render in page
+//! space (`Options::page_space`) at the same ppi; a row: ppi, space, form, U, W × H, pixels where
 //! the plate ≠ the sample.
 //!
-//! `… -- corpus <file> <page from 1> <dpi>` — (3): `render_rows` render in page space, Flate by
+//! `… -- corpus <file> <page from 1> <ppi>` — (3): `render_rows` render in page space, Flate by
 //! bands with the PNG Up predictor and without; a row: W × H, plates, the render time with
 //! compression (ms), bytes with the predictor, bytes without. Peak memory — `/usr/bin/time -l`;
-//! `PROBE_MEMORY=<bytes>` — the render memory limit instead of `Limits::for_dpi`;
+//! `PROBE_MEMORY=<bytes>` — the render memory limit instead of `Limits::for_ppi`;
 //! `PROBE_PASS_ROWS=<rows>` — rows per render pass.
 //!
 //! `… -- sizes <file>` — page sides in pt with `/UserUnit`: a row `page from 1, w, h`.
 //!
-//! `… -- check <file> <page from 1> <dpi>` — checks (a) and (b) on the corpus: flattening of the
+//! `… -- check <file> <page from 1> <ppi>` — checks (a) and (b) on the corpus: flattening of the
 //! document, writing and reopening; the plates of the page (flattening render: page space, without
 //! annotations, profiles with `cmyk` = P) of the source and of the output; a row: whether the page
 //! was flattened, whether the names are equal, pixels with a sample divergence, the largest
 //! divergence of the equivalent (frac), whether the output page is transparent by `detect`.
 //!
-//! `… -- flatten <file> <dpi> [page from 1]` — flattening of the document
+//! `… -- flatten <file> <ppi> [page from 1]` — flattening of the document
 //! (`ifpdf_flatten::flatten`, the profiles of the built-in set, `max_channels` 32, the page in
 //! `force`) and writing with `strip_unreachable`; a row: flattened pages, the largest raster W × H,
 //! bytes of compressed rasters, bytes of the output, ms. Peak memory — `/usr/bin/time -l` (the
 //! coordinator's ruling on step 0 of P1b, check (b)). `PROBE_OUT=<file>` — write the output (report
 //! (g)).
 //!
-//! `… -- composite <file> <page from 1> <dpi>` — (v) on the corpus, report: flattening, as for
+//! `… -- composite <file> <page from 1> <ppi>` — (v) on the corpus, report: flattening, as for
 //! `check`; a render of the source page and of the output with `unavailable` = all the page's spot
 //! colourants (names — the plates of the source render), CMYK plates (255 — full colourant) → Lab
 //! D50 through P (`ifpdf_color::Link`, relative colorimetric intent with BPC — as for the engine's
@@ -37,7 +37,7 @@
 //! colourants, points, the mean, p99 (by a histogram with step 0.01), the share of points with ΔE00
 //! > 5, the largest, the mean plate samples C/M/Y/K of the source > the output.
 //!
-//! `… -- form <file> <dpi>` — P4, K3: flatten the whole file with `Annotations::Render`, write with
+//! `… -- form <file> <ppi>` — P4, K3: flatten the whole file with `Annotations::Render`, write with
 //! `strip_unreachable` (to `PROBE_OUT` when set), reopen. One line: flattened pages, widgets
 //! painted, nodes taken out of the field tree, `/AcroForm` before and after, violations (i)–(iv) of
 //! K3 and the column of fields kept only by kids in no `/Annots`; or the error code, object and
@@ -53,7 +53,7 @@ use ifpdf_cos::testing::{document, stream_object};
 use ifpdf_model::{Bytes, Document};
 use ifpdf_render::{Options, Plates, Samples, render, render_rows};
 
-const DPIS: [u32; 9] = [72, 150, 254, 300, 600, 720, 1200, 2400, 2540];
+const PPIS: [u32; 9] = [72, 150, 254, 300, 600, 720, 1200, 2400, 2540];
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -69,9 +69,9 @@ fn main() -> ExitCode {
         }
         _ => {
             eprintln!(
-                "raster_probe grid | corpus <file> <page> <dpi> | sizes <file> | \
-                 check | composite <file> <page> <dpi> | flatten <file> <dpi> [page] | \
-                 form <file> <dpi>"
+                "raster_probe grid | corpus <file> <page> <ppi> | sizes <file> | \
+                 check | composite <file> <page> <ppi> | flatten <file> <ppi> [page] | \
+                 form <file> <ppi>"
             );
             return ExitCode::FAILURE;
         }
@@ -90,12 +90,12 @@ fn sample(x: u32, y: u32, c: u32) -> u8 {
 
 fn grid() {
     let (x0, y0, w, h) = (10.5f64, 20.25f64, 100.3f64, 50.7f64);
-    for dpi in DPIS {
+    for ppi in PPIS {
         for unit in [1.0f64, 2.0] {
             // As the render in page space: the side is `f32`, rounded up, an almost-integer is an
             // integer.
             let side = |v: f64| {
-                let v = f64::from(v as f32) * unit * f64::from(dpi) / 72.0;
+                let v = f64::from(v as f32) * unit * f64::from(ppi) / 72.0;
                 if (v - v.round()).abs() <= v * 1e-6 {
                     v.round()
                 } else {
@@ -112,7 +112,7 @@ fn grid() {
                         }
                     }
                 }
-                let s = 72.0 / (f64::from(dpi) * unit);
+                let s = 72.0 / (f64::from(ppi) * unit);
                 for form in ["A", "B"] {
                     let content = match form {
                         "A" => format!(
@@ -156,20 +156,20 @@ fn grid() {
                     )
                     .expect("synthetic");
                     let page = doc.page(1).expect("page").expect("is readable");
-                    let mut options = Options::new(dpi);
+                    let mut options = Options::new(ppi);
                     options.page_space = true;
                     let plates = match render(&doc, &page, &options) {
                         Ok(r) => r.plates,
                         Err(e) => {
                             println!(
-                                "{dpi}\t{space}\t{form}\t{unit}\t{width}x{height}\trefusal {e}"
+                                "{ppi}\t{space}\t{form}\t{unit}\t{width}x{height}\trefusal {e}"
                             );
                             continue;
                         }
                     };
                     let bad = mismatches(&plates, width, height, n);
                     println!(
-                        "{dpi}\t{space}\t{form}\t{unit}\t{width}x{height}\t{}x{}\tplanes={}\tbad={bad}",
+                        "{ppi}\t{space}\t{form}\t{unit}\t{width}x{height}\t{}x{}\tplanes={}\tbad={bad}",
                         plates.width,
                         plates.height,
                         plates.planes.len()
@@ -199,16 +199,16 @@ fn mismatches(plates: &Plates, width: u32, height: u32, n: u32) -> u64 {
     bad
 }
 
-fn corpus(path: &str, page: &str, dpi: &str) {
+fn corpus(path: &str, page: &str, ppi: &str) {
     let bytes = std::fs::read(path).expect("file");
     let doc = Document::open(Bytes::from(bytes), &ifpdf_model::Limits::default()).expect("opening");
     let number: usize = page.parse().expect("page");
-    let dpi: u32 = dpi.parse().expect("dpi");
+    let ppi: u32 = ppi.parse().expect("ppi");
     let page = doc.page(number).expect("page").expect("is readable");
-    let mut options = Options::new(dpi);
+    let mut options = Options::new(ppi);
     options.page_space = true;
     options.annotations = false;
-    // Render memory limit, bytes (`PROBE_MEMORY`; without it — `Limits::for_dpi`).
+    // Render memory limit, bytes (`PROBE_MEMORY`; without it — `Limits::for_ppi`).
     if let Some(memory) = std::env::var("PROBE_MEMORY")
         .ok()
         .and_then(|v| v.parse().ok())
@@ -290,11 +290,11 @@ fn sizes(path: &str) {
     }
 }
 
-fn params(dpi: &str, page: Option<&str>) -> (ifpdf_flatten::Flatten, ifpdf_flatten::Limits) {
+fn params(ppi: &str, page: Option<&str>) -> (ifpdf_flatten::Flatten, ifpdf_flatten::Limits) {
     let builtin = ifpdf_render::Profiles::default();
     let bytes = builtin.bytes();
     let params = ifpdf_flatten::Flatten {
-        dpi: dpi.parse().expect("dpi"),
+        ppi: ppi.parse().expect("ppi"),
         color: ifpdf_flatten::Color {
             gray: std::sync::Arc::from(bytes.gray),
             rgb: std::sync::Arc::from(bytes.rgb),
@@ -323,7 +323,7 @@ fn params(dpi: &str, page: Option<&str>) -> (ifpdf_flatten::Flatten, ifpdf_flatt
 }
 
 fn sweep(params: &ifpdf_flatten::Flatten) -> Options {
-    let mut options = Options::new(params.dpi);
+    let mut options = Options::new(params.ppi);
     options.page_space = true;
     options.annotations = params.annotations == ifpdf_flatten::Annotations::Render;
     options.profiles = ifpdf_render::Profiles::new(
@@ -335,10 +335,10 @@ fn sweep(params: &ifpdf_flatten::Flatten) -> Options {
     options
 }
 
-fn check(path: &str, page: &str, dpi: &str) {
+fn check(path: &str, page: &str, ppi: &str) {
     let source = open(path);
     let mut doc = open(path);
-    let (params, limits) = params(dpi, None);
+    let (params, limits) = params(ppi, None);
     let number: usize = page.parse().expect("page");
     let report = match ifpdf_flatten::flatten(&mut doc, &params, &limits) {
         Ok(report) => report,
@@ -471,7 +471,7 @@ fn de2000(x: [f64; 3], y: [f64; 3]) -> f64 {
         .sqrt()
 }
 
-fn composite(path: &str, page: &str, dpi: &str) {
+fn composite(path: &str, page: &str, ppi: &str) {
     // Pairs 1, 25 and 17 of Table 1 of Sharma et al. (2005): ΔE00 2.0425, 2.0373 and 27.1492.
     for (x, y, want) in [
         ([50.0, 2.6772, -79.7751], [50.0, 0.0, -82.7485], 2.0425),
@@ -486,7 +486,7 @@ fn composite(path: &str, page: &str, dpi: &str) {
     }
     let source = open(path);
     let mut doc = open(path);
-    let (params, limits) = params(dpi, None);
+    let (params, limits) = params(ppi, None);
     let number: usize = page.parse().expect("page");
     let report = match ifpdf_flatten::flatten(&mut doc, &params, &limits) {
         Ok(report) => report,
@@ -637,9 +637,9 @@ fn composite(path: &str, page: &str, dpi: &str) {
     );
 }
 
-fn flatten(path: &str, dpi: &str, page: Option<&str>) {
+fn flatten(path: &str, ppi: &str, page: Option<&str>) {
     let mut doc = open(path);
-    let (params, limits) = params(dpi, page);
+    let (params, limits) = params(ppi, page);
     let start = Instant::now();
     match ifpdf_flatten::flatten(&mut doc, &params, &limits) {
         Ok(report) => {
@@ -753,10 +753,10 @@ fn is_widget(doc: &Document, id: ifpdf_model::ObjId) -> bool {
         if dict.get(b"Subtype").and_then(ifpdf_model::Object::as_name) == Some(&b"Widget"[..]))
 }
 
-fn form(path: &str, dpi: &str) {
+fn form(path: &str, ppi: &str) {
     let source = open(path);
     let mut doc = open(path);
-    let (mut params, limits) = params(dpi, None);
+    let (mut params, limits) = params(ppi, None);
     params.annotations = ifpdf_flatten::Annotations::Render;
     let report = match ifpdf_flatten::flatten(&mut doc, &params, &limits) {
         Ok(report) => report,

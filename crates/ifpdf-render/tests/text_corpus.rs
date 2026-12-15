@@ -80,7 +80,7 @@ impl Max {
 }
 
 /// A7: all the font programs of the ready pages with text pass through `Fonts::program`; the number
-/// of faces, failures by kinds, substitutions; then a page render at 300 dpi: the largest `loads`,
+/// of faces, failures by kinds, substitutions; then a page render at 300 ppi: the largest `loads`,
 /// `sizes`, opcodes and bytecode runs, the font memory per page. The time of the dry run is the
 /// font load time of the page (A11).
 #[test]
@@ -241,7 +241,7 @@ fn ready_fonts_dry_run() {
         load_total.as_secs_f64() * 1e3 / rows.len().max(1) as f64
     );
     for (what, n) in &not_ready {
-        eprintln!("A7: not supported at 300 dpi: {what}: {n}");
+        eprintln!("A7: not supported at 300 ppi: {what}: {n}");
     }
     assert!(errors.is_empty(), "{}", errors.join("\n"));
 }

@@ -47,7 +47,7 @@ fn run(
         });
     }
     let options = EditOptions {
-        modified: plan.modified.clone().or_else(|| options.modified.clone()),
+        modified: options.modified.clone(),
     };
     let mut objects = Vec::new();
     // Pages and forms of rewritten conversion streams without `/LastModified` (`touch` = false).

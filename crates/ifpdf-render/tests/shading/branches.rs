@@ -14,11 +14,11 @@ const CMYK: &str = "/DeviceCMYK";
 
 /// The R11 branch, kind `NotReady`: the normal mode is `NotReady`, the 'draft' is not compared with
 /// gs (brief S1-28 R2; Os3 in the 'draft' ≠ gs on 3 jobs of 160, `measurements.md` §3).
-fn branch(name: &str, pdf: Vec<u8>, dpis: &[u32]) -> Case {
+fn branch(name: &str, pdf: Vec<u8>, ppis: &[u32]) -> Case {
     Case {
         name: format!("р11-{name}"),
         pdf,
-        dpis: dpis.to_vec(),
+        ppis: ppis.to_vec(),
         expect: Expect::NotReady(R11),
         warning: None,
         built: None,
@@ -28,11 +28,11 @@ fn branch(name: &str, pdf: Vec<u8>, dpis: &[u32]) -> Case {
 }
 
 /// A ready kind: 'matched' byte for byte.
-fn exact(name: &str, pdf: Vec<u8>, dpis: &[u32]) -> Case {
+fn exact(name: &str, pdf: Vec<u8>, ppis: &[u32]) -> Case {
     Case {
         name: format!("р11-{name}"),
         pdf,
-        dpis: dpis.to_vec(),
+        ppis: ppis.to_vec(),
         expect: Expect::Match,
         warning: None,
         built: None,
@@ -96,11 +96,11 @@ fn type1_sm(function: Vec<u8>, sh: bool, sm: &str) -> Vec<u8> {
 /// too, and the own side is compared on the equivalent (`tests/shading.rs`, `compared_page`): the
 /// strip count of `/SM` moves single edge pixels in gs and in the engine alike (S1-197, measure
 /// `s197_f1`, coordinator ruling of 2026-12-14).
-fn smooth1(name: &str, function: Vec<u8>, dpis: &[u32]) -> Case {
+fn smooth1(name: &str, function: Vec<u8>, ppis: &[u32]) -> Case {
     Case {
         name: format!("р11-{name}"),
         pdf: type1(function.clone()),
-        dpis: dpis.to_vec(),
+        ppis: ppis.to_vec(),
         expect: Expect::SmoothStandard {
             equivalent: type1_sm(function.clone(), true, "0"),
             twin: type1_sm(ps2(CONST2), true, "0"),
@@ -307,19 +307,19 @@ fn pattern_ext() -> Vec<Case> {
         );
         pdf.bytes()
     };
-    let dpis = [72, 300];
+    let ppis = [72, 300];
     let mut out = vec![
-        exact("пэ-нет", page("", "", ""), &dpis),
-        exact("пэ-tr-identity", page("/TR /Identity", "", ""), &dpis),
+        exact("пэ-нет", page("", "", ""), &ppis),
+        exact("пэ-tr-identity", page("/TR /Identity", "", ""), &ppis),
         Case {
             warning: Some("pdf.content"),
-            ..exact("пэ-tr-default", page("/TR /Default", "", ""), &dpis)
+            ..exact("пэ-tr-default", page("/TR /Default", "", ""), &ppis)
         },
-        exact("пэ-tr2-identity", page("/TR2 /Identity", "", ""), &dpis),
-        exact("пэ-tr2-default", page("/TR2 /Default", "", ""), &dpis),
-        exact("пэ-sm", page("/SM 0.2", "", ""), &dpis),
-        exact("пэ-с12", page("", "/S1 gs", ""), &dpis),
-        exact("пэ-с14", page("", "", "/S1 gs"), &dpis),
+        exact("пэ-tr2-identity", page("/TR2 /Identity", "", ""), &ppis),
+        exact("пэ-tr2-default", page("/TR2 /Default", "", ""), &ppis),
+        exact("пэ-sm", page("/SM 0.2", "", ""), &ppis),
+        exact("пэ-с12", page("", "/S1 gs", ""), &ppis),
+        exact("пэ-с14", page("", "", "/S1 gs"), &ppis),
     ];
     let f = "<< /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [1] /N 2 >>";
     for (name, ext) in [
@@ -329,7 +329,7 @@ fn pattern_ext() -> Vec<Case> {
     ] {
         out.push(Case {
             expect: Expect::NotReady("R9 ExtGState of a pattern"),
-            ..exact(name, page(&ext, "", ""), &dpis)
+            ..exact(name, page(&ext, "", ""), &ppis)
         });
     }
     out
@@ -550,7 +550,7 @@ fn tone_standard(name: &str, size: u32, bits: u32, decode: &str) -> Case {
 /// Seeds of the grid kinds (coordinator's decisions, item 2): fixed before the first comparison.
 const SEED_OS3: u64 = 0x5128_0003;
 const SEED_C9: u64 = 0x5128_0009;
-const DPIS: [u32; 4] = [72, 150, 300, 600];
+const PPIS: [u32; 4] = [72, 150, 300, 600];
 
 /// Os3: a table function with one input `Order 3` (`Decode` = `Range`), axial and radial with
 /// random geometry, `Extend`, `Domain`; 4 outputs (C, M random, Y, K are 0); `Size` 4…10. The
@@ -624,7 +624,7 @@ fn os3() -> Vec<Case> {
         out.push(branch(
             &format!("ос3-{i:03}"),
             sh_page("0 0 100 100", env, &shading, vec![f], &ext_gs),
-            &DPIS,
+            &PPIS,
         ));
     }
     out
@@ -676,30 +676,35 @@ fn c9() -> Vec<Case> {
         out.push(exact(
             &format!("ц9-{i:03}"),
             sh_page("0 0 100 100", "", &shading, vec![f, alt], ""),
-            &DPIS,
+            &PPIS,
         ));
     }
     out
 }
 
-/// The other `NotReady` kinds of R2 (brief S1-28, A3: '2 per other kind'): F3 (including the cubic
-/// by one input of two), S3 (meshes 4 and 6), Ts9-3 (axial and radial), `Order 3` with a
-/// non-default `Encode`, a pattern with `Order 3`. The normal mode is `NotReady` 'R9 approximate',
-/// the kind is in the file row; the 'draft' is not compared with gs.
+/// The other `NotReady` kinds of R2 (brief S1-28, A3: '2 per other kind'): S3 (meshes 4 and 6),
+/// Ts9-3 (axial and radial), `Order 3` with a non-default `Encode`, a pattern with `Order 3`. The
+/// normal mode is `NotReady` 'R9 approximate', the kind is in the file row; the 'draft' is not
+/// compared with gs. The two type 1 cases with a cubic table (`Size [4 4]` and `[5 2]`, the cubic
+/// by one input of two) are ready (brief S1-199, D1) and compared as the 'smooth colour' class
+/// (D4); `[5 2]` carries the `pdf.gs_reading` warning of a cubic with `Size` below 4 on one input.
 fn kinds() -> Vec<Case> {
     let cubic = |size: &[u32], extra: &str| {
         let count = size.iter().product::<u32>() as usize;
         let c: Vec<u8> = (0..count).map(|k| [0u8, 200, 90, 255, 30][k % 5]).collect();
         table_c(size, &c, &format!(" /Order 3{extra}"))
     };
-    let dpis = [72, 300];
+    let ppis = [72, 300];
     let page =
         |shading: &str, function: Vec<u8>| sh_page("0 0 100 100", "", shading, vec![function], "");
     let axial = t2(CMYK, "10 0 90 0", "false false", "6 0 R", "");
     let radial = t3(CMYK, "50 50 5 55 52 45", "true true", "6 0 R", "");
     let mut out = vec![
-        branch("вид-ф3-4x4", type1(cubic(&[4, 4], "")), &dpis),
-        branch("вид-ф3-5x2", type1(cubic(&[5, 2], "")), &dpis),
+        smooth1("вид-ф3-4x4", cubic(&[4, 4], ""), &[72]),
+        Case {
+            warning: Some("pdf.gs_reading"),
+            ..smooth1("вид-ф3-5x2", cubic(&[5, 2], ""), &[72])
+        },
     ];
     let tri = triangles(&[[
         ((20.0, 20.0), vec![0.0]),
@@ -717,8 +722,8 @@ fn kinds() -> Vec<Case> {
             vec![cubic(&[size], "")],
         )
     };
-    out.push(branch("вид-с3-тип4", mesh_page(4, &tri, 5), &dpis));
-    out.push(branch("вид-с3-тип6", mesh_page(6, &patch, 6), &dpis));
+    out.push(branch("вид-с3-тип4", mesh_page(4, &tri, 5), &ppis));
+    out.push(branch("вид-с3-тип6", mesh_page(6, &patch, 6), &ppis));
     let names: Vec<String> = (0..9).map(|j| format!("/K93x{j}")).collect();
     let samples: Vec<u8> = (0..5 * 9).map(|k| [0u8, 200, 90, 255, 30][k % 5]).collect();
     let range = ["0 1"; 9].join(" ");
@@ -754,17 +759,17 @@ fn kinds() -> Vec<Case> {
             vec![c93.clone(), alt.clone()],
             "",
         );
-        out.push(branch(name, pdf, &dpis));
+        out.push(branch(name, pdf, &ppis));
     }
     out.push(branch(
         "вид-encode-ос",
         page(&axial, cubic(&[5], " /Encode [0 3]")),
-        &dpis,
+        &ppis,
     ));
     out.push(branch(
         "вид-encode-рад",
         page(&radial, cubic(&[6], " /Encode [5 0]")),
-        &dpis,
+        &ppis,
     ));
     for (name, coords, size) in [("вид-пат-о3-ос", &axial, 5), ("вид-пат-о3-рад", &radial, 6)]
     {
@@ -775,7 +780,7 @@ fn kinds() -> Vec<Case> {
             .push(b"<< /PatternType 2 /Shading 6 0 R >>".to_vec());
         pdf.objects.push(shading.into_bytes());
         pdf.objects.push(cubic(&[size], ""));
-        out.push(branch(name, pdf.bytes(), &dpis));
+        out.push(branch(name, pdf.bytes(), &ppis));
     }
     out
 }
@@ -789,7 +794,7 @@ fn kinds() -> Vec<Case> {
 fn indexed() -> Vec<Case> {
     use crate::common::SRGB;
     use crate::meshes::{indexed_pair, sh_page as mesh_page};
-    let dpis = [72, 300];
+    let ppis = [72, 300];
     let lab = |range: &str| format!("[/Lab << /WhitePoint [0.9505 1 1.089]{range} >>]");
     let mut out = Vec::new();
     for (name, range, a) in [
@@ -807,7 +812,7 @@ fn indexed() -> Vec<Case> {
                 window: crate::cases::WHOLE,
             },
             warning: Some("pdf.by_standard"),
-            ..exact(name, mesh_page(shading, Vec::new()), &dpis)
+            ..exact(name, mesh_page(shading, Vec::new()), &ppis)
         });
     }
     let unit = [(0.0, 1.0); 3];
@@ -822,12 +827,12 @@ fn indexed() -> Vec<Case> {
     };
     out.push(Case {
         warning: Some("pdf.content"),
-        ..exact("инд-icc-шире", icc("0 2 0 2 0 2"), &dpis)
+        ..exact("инд-icc-шире", icc("0 2 0 2 0 2"), &ppis)
     });
-    out.push(exact("инд-icc", icc(""), &dpis));
+    out.push(exact("инд-icc", icc(""), &ppis));
     out.push(Case {
         warning: Some("pdf.content"),
-        ..exact("инд-icc-узкий", icc("0.2 0.8 0.2 0.8 0.2 0.8"), &dpis)
+        ..exact("инд-icc-узкий", icc("0.2 0.8 0.2 0.8 0.2 0.8"), &ppis)
     });
     let (shading, _) = indexed_pair("[/ICCBased 6 0 R]", "/DeviceRGB", &unit);
     out.push(branch(
@@ -836,14 +841,14 @@ fn indexed() -> Vec<Case> {
             shading,
             vec![stream("/N 3", &crate::random_r11::lab_profile())],
         ),
-        &dpis,
+        &ppis,
     ));
     out
 }
 
 /// Diff review of S1-28, item 2 (`measurements.md` §14): Lab with a `/Range` that is not 4 numbers:
 /// the input is broken, gs complains and does not draw; the space does not parse and `sh` draws
-/// nothing, 'matched' (brief S1-172, D6). The axial of case 132, 72 dpi.
+/// nothing, 'matched' (brief S1-172, D6). The axial of case 132, 72 ppi.
 fn lab_broken() -> Vec<Case> {
     let f132 = lab_f("90 -60 40", "30 60 -40");
     [
@@ -876,12 +881,12 @@ fn icc_wide_axial(range: &str) -> (String, Vec<u8>) {
 
 /// Diff review of S1-28, items 3, 6: Lab (case 132 and 'one sign') and ICC wider, in a soft mask
 /// `/S /Luminosity` with a group `/CS /DeviceGray` and under a compositor (`/ca 0.5`, `/BM
-/// /Multiply`, both), 72 and 300 dpi. Lab is 'matched', ICC wider is own = the gs of the twin
+/// /Multiply`, both), 72 and 300 ppi. Lab is 'matched', ICC wider is own = the gs of the twin
 /// (`/Range [0 1 …]` of the function), `pdf.gs_limit`, in the mask `NotReady`; at 16 bits the same
 /// expectations (the 16-bit label of the compositor of S1-20 was removed by S1-30, R8). The inputs
 /// and expectations are before the comparison with gs (except ICC wider in the mask).
 fn composed() -> Vec<Case> {
-    let dpis = [72, 300];
+    let ppis = [72, 300];
     let mb = "0 0 200 200";
     let f132 = lab_f("90 -60 40", "30 60 -40");
     let same_sign = lab_f("90 10 20", "30 60 70");
@@ -901,11 +906,11 @@ fn composed() -> Vec<Case> {
         pdf.bytes()
     };
     let mut out = vec![
-        exact("маска-л-132", masked(&lab_axial(&f132), Vec::new()), &dpis),
+        exact("маска-л-132", masked(&lab_axial(&f132), Vec::new()), &ppis),
         exact(
             "маска-л-р2",
             masked(&lab_axial(&same_sign), Vec::new()),
-            &dpis,
+            &ppis,
         ),
     ];
     // ICC wider in a mask (the profile is object 7): own ≠ the gs of the twin (`measurements.md`
@@ -915,7 +920,7 @@ fn composed() -> Vec<Case> {
         let (shading, profile) = icc_wide_axial(range);
         masked(&shading.replace("6 0 R", "7 0 R"), vec![profile])
     };
-    out.push(branch("маска-icc-шире", icc_masked(""), &dpis));
+    out.push(branch("маска-icc-шире", icc_masked(""), &ppis));
     for (name, ext) in [
         ("ca", "/ca 0.5"),
         ("bm", "/BM /Multiply"),
@@ -925,7 +930,7 @@ fn composed() -> Vec<Case> {
         out.push(exact(
             &format!("комп-{name}-л-132"),
             sh_page(mb, "/S1 gs", &lab_axial(&f132), Vec::new(), &res),
-            &dpis,
+            &ppis,
         ));
         let icc_page = |range: &str| {
             let (shading, profile) = icc_wide_axial(range);
@@ -937,7 +942,7 @@ fn composed() -> Vec<Case> {
                 window: crate::cases::WHOLE,
             },
             warning: Some("pdf.gs_limit"),
-            ..exact(&format!("комп-{name}-icc-шире"), icc_page(""), &dpis)
+            ..exact(&format!("комп-{name}-icc-шире"), icc_page(""), &ppis)
         });
     }
     out

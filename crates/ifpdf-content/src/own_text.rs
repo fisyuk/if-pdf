@@ -3,17 +3,17 @@
 use crate::font::{Glyph, GlyphGs};
 
 /// The resolution of the space in which the height h of "Hy" and the width W of a caption are
-/// measured: 720 dpi with no page matrix (`docs/research/29` §1.6.17).
-pub const MARK_DPI: f64 = 720.0;
+/// measured: 720 ppi with no page matrix (`docs/research/29` §1.6.17).
+pub const MARK_PPI: f64 = 720.0;
 
 /// The glyphs of a [`crate::Sink::marked`] query: the one-byte codes `codes` of a simple font
 /// shown at `size` with the horizontal scaling `tz` (percent) from the origin of the space of
-/// [`MARK_DPI`], the y axis down; `widths` the width of each code in thousandths of the text
+/// [`MARK_PPI`], the y axis down; `widths` the width of each code in thousandths of the text
 /// unit, as `/Widths`. The gs chain as the interpreter keeps it (`research/25` §3, §10): the show
 /// matrix in `f32`, each origin `round½↑(v·256)` of the current point, each advance truncated to
 /// 24.8.
 pub fn marking_glyphs(codes: &[u8], widths: &[f64], size: f64, tz: f64) -> Vec<Glyph> {
-    let scale = MARK_DPI / 72.0;
+    let scale = MARK_PPI / 72.0;
     let matrix = [
         (size * tz / 100.0 * scale) as f32,
         0.0,

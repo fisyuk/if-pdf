@@ -12,16 +12,16 @@
 //! with [`api_bpc`], so it relies on those copied parameters: telling a page with an ICC link apart
 //! takes a render.
 //!
-//! - `k8_synthetic` (CI): a grid of pages × dpi × box × annotations × antialiasing, all pairs of
+//! - `k8_synthetic` (CI): a grid of pages × ppi × box × annotations × antialiasing, all pairs of
 //!   values (`PAIRS`), the full product — `k8_synthetic_full` (`#[ignore]`); `pngalpha`,
 //!   `png16malpha` — the same command with their device and a transparent background;
 //! - `corpus_k8` (`#[ignore]`, release): page 1 of every PDF of the corpus `PDFE_S147_CORPUS`
-//!   (by default `corpus-private/web` of the main copy), 72 dpi, `media`, `print`, `aa` 1 and
+//!   (by default `corpus-private/web` of the main copy), 72 ppi, `media`, `print`, `aa` 1 and
 //!   4; the gate — 0 byte divergences among the pages that both sides gave, outside the
 //!   pages opened with repair (`Warning: pdf.repair_*`).
 //!
 //! Catches: a CLI option mapped to the wrong `preview_file` parameter, alone or with another;
-//! axes: page, dpi, box, annotations, antialiasing — the option mapping, device — the
+//! axes: page, ppi, box, annotations, antialiasing — the option mapping, device — the
 //! transparent background of the alpha devices.
 mod common;
 
@@ -70,8 +70,8 @@ fn resources() -> Resources {
     Resources::for_machine(cores, ifpdf_host::physical_memory()).0
 }
 
-fn recipe(dpi: u32, page_box: PageBox, annots: Annots, aa: u8) -> Recipe {
-    let mut r = Recipe::new(Device::Png16m, dpi);
+fn recipe(ppi: u32, page_box: PageBox, annots: Annots, aa: u8) -> Recipe {
+    let mut r = Recipe::new(Device::Png16m, ppi);
     r.page_box = page_box;
     r.annots = annots;
     r.aa = aa;
@@ -81,7 +81,7 @@ fn recipe(dpi: u32, page_box: PageBox, annots: Annots, aa: u8) -> Recipe {
 fn file_options(page: u32, r: &Recipe, transparent: bool) -> FileOptions {
     FileOptions {
         page,
-        dpi: r.dpi,
+        ppi: r.dpi,
         page_box: match r.page_box {
             PageBox::Crop => BoxKind::Crop,
             PageBox::Trim => BoxKind::Trim,
@@ -121,7 +121,7 @@ fn api_bpc(
         .ok_or_else(|| "preview.page".to_owned())?
         .map_err(|e| e.kind.code().to_owned())?;
     let file = file_options(page, r, transparent);
-    let mut render = ifpdf_render::Options::new(file.dpi);
+    let mut render = ifpdf_render::Options::new(file.ppi);
     render.page_box = file.page_box;
     render.annotations = file.annotations;
     render.draft = file.draft;
@@ -134,7 +134,7 @@ fn api_bpc(
         transparent: file.transparent,
     };
     let proof = preview(&doc, &at, &options).map_err(|e| e.code().to_owned())?;
-    proof.png(file.dpi).map_err(|e| e.0)
+    proof.png(file.ppi).map_err(|e| e.0)
 }
 
 /// The result of an engine call: a PNG or an error code (the last stderr line), and stderr.
@@ -229,7 +229,7 @@ fn grid_pdf() -> Vec<u8> {
     ])
 }
 
-/// The grid of `k8_synthetic` (S1-81-P5, step 5): page (1–5), dpi (72, 150), page box
+/// The grid of `k8_synthetic` (S1-81-P5, step 5): page (1–5), ppi (72, 150), page box
 /// (`media`, `crop`, `trim`), annotations (`print`, none), antialiasing (1, 4). The CLI and the
 /// API share one code path past the options, so a defect of this test is a wrong mapping of
 /// one option or of two options together: every pair of values of every two factors appears in
@@ -257,11 +257,11 @@ const PAIRS: [(u32, u32, PageBox, Annots, u8); 15] = [
 fn full_grid() -> Vec<(u32, u32, PageBox, Annots, u8)> {
     let mut rows = Vec::new();
     for page in 1..=5 {
-        for dpi in [72, 150] {
+        for ppi in [72, 150] {
             for page_box in [PageBox::Media, PageBox::Crop, PageBox::Trim] {
                 for annots in [Annots::Print, Annots::None] {
                     for aa in [1, 4] {
-                        rows.push((page, dpi, page_box, annots, aa));
+                        rows.push((page, ppi, page_box, annots, aa));
                     }
                 }
             }
@@ -290,12 +290,12 @@ fn k8_on(grid: &[(u32, u32, PageBox, Annots, u8)]) {
             .unwrap()
             .bytes
     };
-    for &(page, dpi, page_box, annots, aa) in grid {
-        let r = recipe(dpi, page_box, annots, aa);
+    for &(page, ppi, page_box, annots, aa) in grid {
+        let r = recipe(ppi, page_box, annots, aa);
         let got = call(&input, page, &r, &d.join("call"), None);
         let png = got.png.unwrap_or_else(|e| panic!("{e}: {}", got.stderr));
         let png = without_srgb(&png);
-        let what = format!("page {page}, {dpi} dpi, {page_box:?}, {annots:?}, aa {aa}");
+        let what = format!("page {page}, {ppi} ppi, {page_box:?}, {annots:?}, aa {aa}");
         if page != 3 || annots != Annots::Print {
             assert!(png == Some(default(page, &r, false)), "{what}");
         } else {
@@ -304,7 +304,7 @@ fn k8_on(grid: &[(u32, u32, PageBox, Annots, u8)]) {
             // black point compensation shows.
             assert!(
                 png != Some(default(page, &r, false)),
-                "page 3, {dpi} dpi, {page_box:?}, aa {aa}: `preview_file` (engine default) \
+                "page 3, {ppi} ppi, {page_box:?}, aa {aa}: `preview_file` (engine default) \
                  equals the CLI proof, so either the API default turned black point \
                  compensation on or the CLI proof lost it (the engine default is off)"
             );

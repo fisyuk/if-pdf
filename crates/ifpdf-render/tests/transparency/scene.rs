@@ -1657,5 +1657,5 @@ fn uses(items: &[Item], f: &dyn Fn(&Col) -> bool) -> bool {
     })
 }
 
-/// The sample pixel at 72 dpi: (4, 14), the centre of the tile.
+/// The sample pixel at 72 ppi: (4, 14), the centre of the tile.
 pub const SAMPLE: (usize, usize) = (4, 14);

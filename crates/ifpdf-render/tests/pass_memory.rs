@@ -73,7 +73,7 @@ static ALLOCATOR: Counting = Counting;
 /// One at a time: the peak counter is shared.
 static SERIAL: Mutex<()> = Mutex::new(());
 
-/// The page side in pixels at 72 dpi.
+/// The page side in pixels at 72 ppi.
 const SIDE: u64 = 1500;
 
 /// A few hundred commands over the page: rectangles in four inks and a stroked diagonal.

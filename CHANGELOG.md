@@ -13,6 +13,72 @@ exit codes and the diagnostic codes of [Diagnostic codes](docs/guide/codes.md)) 
 public API of the library crates. While the major version is 0, anything may change at
 any time (Semantic Versioning, item 4).
 
+## [Unreleased]
+
+Capabilities that no path of the command line or of the gs-compatible output uses leave the
+engine for a separate product; what every kept path writes and prints stays byte for byte.
+The engine keeps the hooks such code needs. A breaking change of the library API.
+
+### Removed
+
+- The crates `ifpdf-draw` (creating PDF) and `ifpdf-output-intent` (setting, replacing or
+  removing output intents); the codes `draw.*`.
+- The parts edit of `ifpdf-inks` (`ifpdf_inks::parts`, the codes `parts.*`) and the name
+  patterns of the ink ticket (`pub mod pattern`, `Ticket::case_sensitive`, `Ticket::modified`,
+  `Convert::except`).
+- A page as a Form XObject: `Transfer::forms`, `FormOptions`, `FormGroup`, `Stamp`, `Form`,
+  `FormBoxes`; the codes `transfer.annotations` and `transfer.page_output_intent`.
+- The page tree edits `Document::insert_pages`, `reorder_pages`, `move_page`, `set_rotations`,
+  `set_rotate`, `rotate` and `PageSpec`.
+- Conversion options of `ifpdf-transform` that the command line does not set:
+  `Blend::KeepContent` (with `Groups::keep_content` and `keep_content_paints`),
+  `OutputIntentRule::Keep` and `Replace` (with the code `transform.output_intent`),
+  `ImageEncode::Dct`, and `ColorTarget::annotation_colors` (with the written counts of
+  `AnnotationEntries` and the code `transform.redact_ic`). The annotation colour entries stay
+  untouched, as before by default.
+
+### Added
+
+- `ifpdf_pdfx::output_intents`: the output intent writer of `-dPDFX` and `-dPDFA`
+  (`edit`, `IntentEdit`, `OutputIntentSpec`, `IntentLimits`); its errors are `intents.spec`,
+  `intents.profile` and `intents.internal`.
+- `ifpdf_model::page_tree`: a read-only view of the page tree (`Document::page_tree`,
+  `PageTree`, `TreeEntry`, `Inheritable`), `Document::insert_with`, which inserts pages a
+  caller writes at a place, and `rect_object`, `number_object`.
+- Transfer hooks: `Session::set_refuse_bare_forms`, `Done::used`; `Rewriter::copy_dict`,
+  `Budget::charge` and `Budget::left` are public.
+- `ifpdf_inks::function` is public with `number`.
+- The model helpers the moved page tree edits and page-as-form transfer call, with their
+  refusal texts: `ifpdf_model::geometry` (`resolve`, `present`, `framed`, `IDENTITY`);
+  `largest_pdfe`, `free_pdfe` and `loop_refusal`; in `page_tree`, `dict_of`, `kids_of`,
+  `page_of`, `check_range`, `distinct`, `null_kids_refusal` and `page_labels_warning`;
+  `Rect::is_finite` and `Rect::is_zero_area`; `transfer_steps::refuse_external`,
+  `Session::alive` and `Done::check_used`; `Display` for `ObjId` (`12 0`); and
+  `ifpdf_pdfx::output_intents::check_profile`.
+- `ifpdf_host::ThreadClass`: the priority class of a thread (macOS: its QoS class), taken on
+  the calling thread (`current`) and given to a worker (`apply`) when it is below the default
+  class (macOS: `QOS_CLASS_UTILITY`, `QOS_CLASS_BACKGROUND`); nothing off macOS.
+
+### Changed
+
+- The worker threads the engine spawns for a call (render fill list and band copy, JPEG band
+  decode, plate strips, the batch commit of `ifpdf_host::commit_all`) take the calling
+  thread's priority class when it is below the default (macOS: `QOS_CLASS_UTILITY`,
+  `QOS_CLASS_BACKGROUND`); before, they always started at `QOS_CLASS_DEFAULT`. A caller at the
+  default class or above it, the command line included, sees no change; a host lowers its
+  engine calls by calling from a lower-class thread. The output is the same. `ifpdf-jpeg` and
+  `ifpdf-plates` now depend on `ifpdf-host`.
+- A name of the ink ticket's `Convert::inks` is an ink name, or `*` alone for every ink; a
+  `*` elsewhere is `ticket.invalid` (a literal `*` in a name is written `#2a`).
+- Pixel density is written ppi (pixels per inch), not dpi, in the API, messages, help and
+  guide: `ifpdf_render` (`Options::ppi`, `Options::new(ppi)`, `Limits::for_ppi`,
+  `ColorLimits::for_ppi`), `ifpdf_flatten` (`Flatten::ppi`, `PageReport::ppi`,
+  `Limits::for_ppi`, also reached as `ifpdf_version::Limits`, `error::PPI`), `ifpdf_separate`
+  (`Options::ppi`), `ifpdf_preview` (`FileOptions::ppi`, the report `Data::ppi`), `ifpdf_jpeg`
+  (`EncodeOptions::ppi`), `ifpdf_content` (`MARK_PPI`), and `ifpdf::gs` (`Device::ppi`,
+  `Plan::ppi`, `FileParams::ppi`); the preview report key `dpi` is `ppi`; the code
+  `flatten.dpi` is `flatten.ppi`; `ifpdf -h` shows `-r<ppi>`; no aliases.
+
 ## [0.4.0] - 2026-12-13
 
 More of what Ghostscript 10.08 opens, draws and writes is opened, drawn and written as it

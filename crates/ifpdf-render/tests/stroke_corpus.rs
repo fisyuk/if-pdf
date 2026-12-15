@@ -1,5 +1,5 @@
 //! The margin of the stroke limits (brief S1-24, R14: 'checks the defaults against the largest on
-//! the corpus (digest R16) and on synthetics at 600 dpi'), `pdf.gs_limit` on the ready pages of the
+//! the corpus (digest R16) and on synthetics at 600 ppi'), `pdf.gs_limit` on the ready pages of the
 //! corpus (A4) and the time per page of the digest (A8, for reference). `#[ignore]`, release:
 //!
 //! ```sh
@@ -115,7 +115,7 @@ fn stroke_synthetic_spent_at_600() {
     max.report("stroke synthetics");
 }
 
-/// The ready pages of the corpus at 600 dpi: `Ok`, without `pdf.gs_limit`; the largest counts.
+/// The ready pages of the corpus at 600 ppi: `Ok`, without `pdf.gs_limit`; the largest counts.
 /// `NotReady` is only a list: the census does not see the gs complaint about the ICC profile stream
 /// (the same 5 pages 'not supported' at the stand, `measurements.md` §7). One more list is the
 /// refusal `Error::Limit { what: "memory" }` on a page without a stroke (`ready.tsv` has no
@@ -147,7 +147,7 @@ fn stroke_ready_corpus_at_600() {
     let oversized = Mutex::new(Vec::new());
     let next = AtomicUsize::new(0);
     // Two threads (Ilya's decision of 2026-11-29 about the load): the page memory is held by the
-    // `memory` limit (4 GiB by default); a page whose planes at 600 dpi need more is refused before
+    // `memory` limit (4 GiB by default); a page whose planes at 600 ppi need more is refused before
     // allocation (the corpus has one: 57.6 GB, without a stroke).
     std::thread::scope(|scope| {
         for _ in 0..2 {
@@ -187,7 +187,7 @@ fn stroke_ready_corpus_at_600() {
     });
     let unready = unready.into_inner().unwrap();
     eprintln!(
-        "corpus, 600 dpi: pages {}, NotReady {}",
+        "corpus, 600 ppi: pages {}, NotReady {}",
         rows.len(),
         unready.len()
     );
@@ -207,7 +207,7 @@ fn stroke_ready_corpus_at_600() {
     max.into_inner().unwrap().report("корпус");
 }
 
-/// The digest of strokes at 600 dpi in one thread: the largest counts and the time per page (the
+/// The digest of strokes at 600 ppi in one thread: the largest counts and the time per page (the
 /// median and the largest).
 #[test]
 #[ignore]
@@ -238,7 +238,7 @@ fn stroke_digest_at_600() {
     times.sort_by(|a, b| a.0.total_cmp(&b.0));
     if let (Some(mid), Some(last)) = (times.get(times.len() / 2), times.last()) {
         eprintln!(
-            "digest, 600 dpi: pages {}, median {:.3} s, largest {:.3} s ({})",
+            "digest, 600 ppi: pages {}, median {:.3} s, largest {:.3} s ({})",
             times.len(),
             mid.0,
             last.0,
@@ -250,10 +250,10 @@ fn stroke_digest_at_600() {
 }
 
 /// The count `Spent::stroke_gs_differs` (known differences from gs: the standard wins over gs) for
-/// the ready pages of the corpus and for the digest at 72 and 300 dpi, for the analysis of the A4
+/// the ready pages of the corpus and for the digest at 72 and 300 ppi, for the analysis of the A4
 /// stand: a page with count 0 must match gs, one with count above 0 is 'by the standard'. Results —
 /// `differs-ready.tsv` and `differs-digest.tsv` in the output folder (module doc; label `<sha256 of
-/// file, 12>-p<N>`, dpi, count), in four threads.
+/// file, 12>-p<N>`, ppi, count), in four threads.
 #[test]
 #[ignore]
 fn stroke_corpus_differs() {
@@ -264,22 +264,22 @@ fn stroke_corpus_differs() {
     for l in ready.lines() {
         let c: Vec<&str> = l.split('\t').collect();
         let label = format!("{}-p{}", c[4].chars().take(12).collect::<String>(), c[2]);
-        for dpi in [72, 300] {
+        for ppi in [72, 300] {
             jobs.push((
                 PathBuf::from(c[0]),
                 label.clone(),
                 c[2].parse().unwrap(),
-                dpi,
+                ppi,
                 "ready",
             ));
         }
     }
     let digest = root.join("digest");
-    for (list, dpi) in [("list72.txt", 72), ("list300.txt", 300)] {
+    for (list, ppi) in [("list72.txt", 72), ("list300.txt", 300)] {
         let text = std::fs::read_to_string(digest.join(list)).expect(list);
         for line in text.lines() {
             let (file, label) = line.split_once('\t').unwrap_or((line, ""));
-            jobs.push((digest.join(file), label.to_string(), 1, dpi, "digest"));
+            jobs.push((digest.join(file), label.to_string(), 1, ppi, "digest"));
         }
     }
     let next = AtomicUsize::new(0);
@@ -289,19 +289,19 @@ fn stroke_corpus_differs() {
             scope.spawn(|| {
                 loop {
                     let k = next.fetch_add(1, Ordering::Relaxed);
-                    let Some((path, label, number, dpi, _)) = jobs.get(k) else {
+                    let Some((path, label, number, ppi, _)) = jobs.get(k) else {
                         break;
                     };
                     let bytes = std::fs::read(path).unwrap();
                     let doc = open(&bytes);
                     let page = doc.page(*number).unwrap().unwrap();
-                    let count = match render(&doc, &page, &common::gs_options(*dpi)) {
+                    let count = match render(&doc, &page, &common::gs_options(*ppi)) {
                         Ok(r) => r.spent.stroke_gs_differs.to_string(),
                         Err(e) => e.code().to_string(),
                     };
                     out.lock()
                         .unwrap()
-                        .push((k, format!("{label}\t{dpi}\t{count}\n")));
+                        .push((k, format!("{label}\t{ppi}\t{count}\n")));
                 }
             });
         }
@@ -309,7 +309,7 @@ fn stroke_corpus_differs() {
     let mut out = out.into_inner().unwrap();
     out.sort();
     for kind in ["ready", "digest"] {
-        let mut text = String::from("# метка\tdpi\tstroke_gs_differs или код отказа\n");
+        let mut text = String::from("# метка\tppi\tstroke_gs_differs или код отказа\n");
         let mut counted = 0;
         for (k, line) in &out {
             if jobs[*k].4 == kind {
@@ -320,13 +320,13 @@ fn stroke_corpus_differs() {
             }
         }
         std::fs::write(results.join(format!("differs-{kind}.tsv")), text).unwrap();
-        eprintln!("{kind}: pages × dpi with a nonzero count: {counted}");
+        eprintln!("{kind}: pages × ppi with a nonzero count: {counted}");
     }
 }
 
 /// The digest, pages 'by the standard' (count `stroke_gs_differs` not 0, `differs-digest.tsv` of
 /// the output folder from [`stroke_corpus_differs`]): the own result against gs on the contour of
-/// the pieces ([`contour::contour`], 72 dpi, `tiffsep`). The contour is equivalent only if the own
+/// the pieces ([`contour::contour`], 72 ppi, `tiffsep`). The contour is equivalent only if the own
 /// result of the contour equals the own result of the page (without clip, fills `B`, `b`);
 /// otherwise the page is 'not equivalent'. Result — `digest-contour.tsv` in the output folder; gs
 /// is one process at a time, the own render in four threads.
@@ -359,22 +359,22 @@ fn digest_contours_against_gs() {
             scope.spawn(|| {
                 loop {
                     let k = next.fetch_add(1, Ordering::Relaxed);
-                    let Some((label, dpi)) = jobs.get(k) else {
+                    let Some((label, ppi)) = jobs.get(k) else {
                         break;
                     };
                     let bytes =
                         std::fs::read(root.join("digest").join(format!("{label}.pdf"))).unwrap();
-                    let verdict = contour_verdict(&bytes, label, *dpi, &cache, &inputs.0, &gs);
+                    let verdict = contour_verdict(&bytes, label, *ppi, &cache, &inputs.0, &gs);
                     out.lock()
                         .unwrap()
-                        .push((k, format!("{label}\t{dpi}\t{verdict}\n")));
+                        .push((k, format!("{label}\t{ppi}\t{verdict}\n")));
                 }
             });
         }
     });
     let mut out = out.into_inner().unwrap();
     out.sort();
-    let mut text = String::from("# метка\tdpi\tитог против gs на контуре\n");
+    let mut text = String::from("# метка\tppi\tитог против gs на контуре\n");
     let mut tally = std::collections::BTreeMap::<String, usize>::new();
     for (_, line) in &out {
         let verdict = line.split('\t').nth(2).unwrap().trim();
@@ -384,7 +384,7 @@ fn digest_contours_against_gs() {
     }
     std::fs::write(results.join("digest-contour.tsv"), text).unwrap();
     eprintln!(
-        "digest 'by the standard' against gs on the contour, {} pages × dpi: {tally:?}",
+        "digest 'by the standard' against gs on the contour, {} pages × ppi: {tally:?}",
         jobs.len()
     );
 }
@@ -392,12 +392,12 @@ fn digest_contours_against_gs() {
 fn contour_verdict(
     pdf: &[u8],
     label: &str,
-    dpi: u32,
+    ppi: u32,
     cache: &gsref::Cache,
     dir: &std::path::Path,
     gs: &Mutex<()>,
 ) -> String {
-    let options = common::gs_options(dpi);
+    let options = common::gs_options(ppi);
     let (rendered, equivalent) = contour::contour(pdf, 1, &options);
     let (Ok(rendered), Some(equivalent)) = (rendered, equivalent) else {
         return "отказ".into();
@@ -411,7 +411,7 @@ fn contour_verdict(
     if plates_hash(&to_gsref(&theirs.plates)) != ours {
         return "неравносилен".into();
     }
-    let input = input(dir, &format!("{label}-{dpi}"), &equivalent);
+    let input = input(dir, &format!("{label}-{ppi}"), &equivalent);
     let mut recipe = gsref::Recipe::new(gsref::Device::Tiffsep, 72);
     recipe.profiles = Some(Set::Gsref.recipe());
     let reference = {

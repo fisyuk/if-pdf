@@ -51,7 +51,7 @@ same synthetic files, recorded in the repository:
   `Squiggly` shapes, the Note icon of a `Text`, the `/MK` border of a `Widget` and the
   background and border of a `FreeText` without text, drawn as Ghostscript draws its own
   appearance of each (measure `s1171_twins`: Ghostscript draws each equal to its twin content at
-  72 dpi, the engine draws the twin as Ghostscript draws the annotation at 150 dpi), with a
+  72 ppi, the engine draws the twin as Ghostscript draws the annotation at 150 ppi), with a
   `pdf.gs_reading` note; the `Link` with `/RD`, and with a number or a name for its dash.
   Also the `Highlight` (one group per quadrilateral, the second and later composited
   Multiply), the text of a `FreeText` with its border colour, its callout under
@@ -60,7 +60,7 @@ same synthetic files, recorded in the repository:
   endings, the endings of an `/IC` of a wrong form without their fill, and what an
   annotation draws before a colour key of a wrong form, where Ghostscript then ends it with
   an error (measure `s1171_p2_twins`: Ghostscript draws each equal to its twin content at 72
-  dpi, and so does the engine; at 150 dpi the engine draws each as Ghostscript within one
+  ppi, and so does the engine; at 150 ppi the engine draws each as Ghostscript within one
   level per channel but a `Highlight` with an anticlockwise arc, `hl_ccw`, at one pixel, and
   the `Stamp` captions `Draft`, `Confidential` and `ForPublicRelease` at one pixel each, by
   up to 63 levels; Ghostscript's own twin differs from it there too). A text of a size above
@@ -68,7 +68,7 @@ same synthetic files, recorded in the repository:
   to 97 points in a font that is not embedded and whose name the engine's font map holds,
   where Ghostscript places it by the glyph outlines (measures `s1179_p1`, `s1179_p1b`,
   `s1179_p1c`: the engine places "Hy" at Ghostscript's height to 0.0005 point there). Between
-  45 and 58 points, where the engine's height of some faces is one 720 dpi pixel off, above 97
+  45 and 58 points, where the engine's height of some faces is one 720 ppi pixel off, above 97
   points, where Ghostscript places the text on the top line, above 45 points in another font,
   and a widget text with `Tz` other than 100 above 30 points are not drawn yet.
   Keys Ghostscript does not read there are read as absent, as it reads them (measures
@@ -175,17 +175,17 @@ what Ghostscript does.
     takes halftones of type 1 and 6 on `tiffsep1` and `pbmraw`.
   - `/TR /Identity` and `/TR2 /Default` are ignored, as deprecated in PDF 2.0, so the
     default transfer stays; Ghostscript's `/TR /Identity` removes its lightening at 150
-    to 799 dpi.
+    to 799 ppi.
   - The default transfer is applied once (10.5). On a page whose resources hold an
     ExtGState with `/ca` below 1, Ghostscript screens opaque objects as if it were applied
-    twice, so at 150 to 799 dpi on `pbmraw`, `pngmono` and `tiffsep1` such pages come out
+    twice, so at 150 to 799 ppi on `pbmraw`, `pngmono` and `tiffsep1` such pages come out
     darker than in Ghostscript.
   - Paint inside a coloured tiling cell is screened at the device-space phase, as every
     other paint ("All halftones are defined in device space", 10.6.1; 10.6.4). Ghostscript
     anchors each plate's screen at the cell's own raster, so cells that do not lie on
     whole screen tiles from the page origin differ (measured on `s1166_p2`, `s1154_kind`:
-    `k_pat1` 43,255 pixels on `pngmono` at 150 dpi, `c_c48` 693,687 on `tiffsep1` at
-    300 dpi).
+    `k_pat1` 43,255 pixels on `pngmono` at 150 ppi, `c_c48` 693,687 on `tiffsep1` at
+    300 ppi).
 - A transfer function in an ExtGState (`/TR` or `/TR2`, alone or an array of four) is
   ignored on every device, as deprecated in PDF 2.0 (ISO 32000-2, Table 57, 10.5, 3.15):
   the run goes on with the default transfer and the page gets one `pdf.by_standard`
@@ -195,7 +195,7 @@ what Ghostscript does.
 - A function-based (type 1) shading: each pixel takes the value of the function at its
   centre (ISO 32000-2, 8.7.4.5.2), whatever the smoothness `/SM`. Ghostscript divides the
   domain and interpolates; at `/SM 0.2` its colour differs from its own `/SM 0` render by
-  up to 81 of 255 levels (measured on `s197_sm`, a 21 × 2 table with a bump, 72 dpi).
+  up to 81 of 255 levels (measured on `s197_sm`, a 21 × 2 table with a bump, 72 ppi).
   A type 1 shading may also differ from Ghostscript in the colour at the end of one of
   its division lists (measured on `s197_f1`: one pixel, 20 of 255 levels against
   Ghostscript at `/SM 0`).
@@ -217,7 +217,7 @@ what Ghostscript does.
   clause and what Ghostscript does:
   - stroke adjustment: unless the file sets `/SA`, the engine does not adjust strokes,
     at any resolution (table 51: initial value false; 10.7.5). Ghostscript adjusts them
-    when the lower of the horizontal and vertical resolutions is below 150 dpi, path
+    when the lower of the horizontal and vertical resolutions is below 150 ppi, path
     strokes and the strokes of text alike. When the file sets `/SA`, both follow it;
   - thin lines: without stroke adjustment, a stroke thinner than a device pixel marks
     every pixel it touches (10.7.4); Ghostscript draws one pixel per row. The engine
@@ -349,6 +349,24 @@ what Ghostscript does.
 - NChannel: the components named in `/Process` `/Components` are the process colorants
   of a CMYK process space, by place (ISO 32000-2, 8.6.6.5); Ghostscript makes spot
   plates of them.
+- NChannel with a spot colorant that is not on the device: its components are evaluated
+  individually (ISO 32000-2, 8.6.6.5). On the CMYK composite devices (`tiff32nc`,
+  `tiff64nc`, `tiffscaled32`, `tiffscaled4`, `pamcmyk32`, `jpegcmyk`, `inkcov`, `ink_cov`)
+  and on the RGB and gray devices, the engine paints a spot colorant through its own
+  `/Colorants` Separation (Table 70), a process component as its process colorant, and
+  mixes the two. Ghostscript paints the whole colour through the DeviceN alternate
+  (measure `s1200` `nc_spot_t`, `nc_mix_t`). Where the document is read as Ghostscript
+  reads it, a `/Colorants` entry that is a name of the `/ColorSpace` resources reads as
+  the value the resource holds, as if written there (`nc_spot`, `nc_mix`). Painted as
+  Ghostscript paints them, through the alternate:
+  - a spot colorant with no `/Colorants` entry (`nc_nocol`);
+  - an entry that is not a Separation with a DeviceCMYK alternate and a function of one
+    input and four outputs (`nc_rgbcol`); the standard asks for the alternate of that
+    Separation, which the engine does not do there;
+  - a DeviceN without `/Subtype /NChannel` (`dn_spot`);
+  - on RGB and gray devices, an NChannel with a `/Process` that is not CMYK and names
+    components, and one with a name Cyan, Magenta, Yellow or Black but no `/Process`,
+    broken input by Table 70.
 - An ICCBased colour space whose profile cannot be used, for example a damaged profile
   stream or a profile of version 5: the engine paints through its `/Alternate`, a
   Separation alternate with its own plate (ISO 32000-2, 8.6.5.5). Ghostscript, measured
@@ -803,7 +821,17 @@ what Ghostscript does.
   colourant that a DeviceN naming `All`, which 8.6.6.5 does not allow, pushes beyond that
   count keeps the Ghostscript drop, drawn with a `pdf.gs_repair` note, also under
   `-dPDFSTOPONERROR`: no plate on `tiffsep`, its alternate on `tiff32nc` and the RGB and gray
-  devices, as Ghostscript paints it (measures `s1184`, `s1184_mb`, `all_*`).
+  devices, as Ghostscript paints it (measures `s1184`, `s1184_mb`, `all_*`). So does, where
+  the document is read as Ghostscript reads it, a colourant of a colour space written in an
+  inline image beyond that count (Ghostscript counts the resources only, so such a space can
+  take a slot it did not count; ISO 32000-2 8.9.7 allows there only a device space, an
+  Indexed over one or a `/ColorSpace` resource name): no plate on `tiffsep`, no channel on
+  `psdcmyk`, painted
+  through its alternate on a composite device, with one `pdf.gs_reading` note per colourant
+  and no stop under `-dPDFSTOPONERROR` (measures `s1201`, `inl_ix`, `inl_sep`, `inl_dn`, and
+  `s1201_d`, `inl_ixres_beyond`); a colourant beyond the count that an inline image reaches
+  through a resource name given as its `/CS` keeps its own plate and `pdf.gs_limit` note, as
+  above (`s1201`, `inl_res_beyond`).
   Ghostscript reads a content number token of 256 characters or more from what follows its
   first 256 characters and stops on it under `-dPDFSTOPONERROR`; the engine keeps the value
   of a valid number by ISO 32000-2 7.3.3 (the representation limits of Annex C are
@@ -820,9 +848,9 @@ what Ghostscript does.
   `tiffscaled4`) screen or diffuse the 8-bit image of their family. Ghostscript works
   from the colour before it is stored in 8 bits: on fills whose colour is not a multiple
   of 1/255, up to 0.2 % of the pixels differ. On `tiffsep1` a spot (Separation) plate
-  differs at 800 dpi too: on an image of every 8-bit level the 8-bit `tiffsep` plates are
+  differs at 800 ppi too: on an image of every 8-bit level the 8-bit `tiffsep` plates are
   equal, yet 25 of 80 000 pixels of the 1-bit spot plate differ, on six levels; the
-  process plates are equal, and so is the spot plate at 72 and 300 dpi. The cause is not
+  process plates are equal, and so is the spot plate at 72 and 300 ppi. The cause is not
   measured yet, nor are other resolutions.
 - `tiffscaled4` refuses `-sCompression=g3`, `g4` and `crle` (TIFF 6.0 defines CCITT
   compression for bilevel images, sections 10 and 11); Ghostscript writes `g3` and `g4`
@@ -837,8 +865,10 @@ what Ghostscript does.
     8 bits first, a few levels inside a shading;
   - with a profile switch, the device space of the device family stays as it is
     (DeviceRGB on RGB devices); Ghostscript converts it through the given profiles;
-  - NChannel with `/Process` DeviceCMYK is drawn by components (ISO 32000-2 8.6.6.5);
-    Ghostscript draws the alternate space for the whole colour;
+  - NChannel with a CMYK `/Process`, or of spot colorants only without `/Process`, is
+    drawn by components (ISO 32000-2 8.6.6.5; "Differs by the standard", NChannel with a
+    spot colorant that is not on the device); Ghostscript draws the alternate space for
+    the whole colour;
   - overprint inside a CMYK group is not applied on `pnggray` (8.6.7, 11.7.4.1);
     Ghostscript applies it there, not on `png16m`;
   - default profiles are the engine's own: `0 0 0 1 k` is 26, 25, 24 on `png16m` with
@@ -849,7 +879,7 @@ what Ghostscript does.
   - PNG RGB with the built-in sRGB has an `sRGB` chunk with the `gAMA` chunk the PNG
     specification recommends (11.3.2.5); Ghostscript writes `sRGB` alone.
 - TIFF resolution tags with a fractional `-r`: the engine writes the resolution as a
-  reduced fraction (100.7 dpi is 1007/10), Ghostscript writes its whole part (100/1);
+  reduced fraction (100.7 ppi is 1007/10), Ghostscript writes its whole part (100/1);
   TIFF 6.0 defines the tag as the number of pixels per resolution unit. The same holds
   for the resolution divided by `-dDownScaleFactor`.
 - `-dDownScaleFactor` above 8, a resolution below the factor and a page side shorter

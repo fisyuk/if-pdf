@@ -152,10 +152,10 @@ fn files(options: &Options) -> Result<Vec<(String, Vec<u8>)>, Error> {
         .collect())
 }
 
-/// Brief S1-78 P2a, K5: `resolution: Some([300, 300])` and `dpi = 300` — the same bytes (`tiffsep`,
+/// Brief S1-78 P2a, K5: `resolution: Some([300, 300])` and `ppi = 300` — the same bytes (`tiffsep`,
 /// `psdcmyk16`, `tiff32nc`).
 #[test]
-fn integer_pair_equals_dpi() {
+fn integer_pair_equals_ppi() {
     let tiffsep = Options::default();
     let psd16 = Options {
         format: Format::Psd,

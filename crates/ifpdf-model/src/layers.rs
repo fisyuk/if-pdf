@@ -26,7 +26,7 @@ use ifpdf_cos::{Body, Dict, Error, ObjId, Object, Parsed, Warning};
 use crate::Read;
 use crate::document::Document;
 use crate::read::{
-    ABSENT, GS_REPAIR, Got, Nulls, Reach, Reader, SKIPPED, Unusable, kind_of, limit, looped,
+    ABSENT, GS_REPAIR, Got, Nulls, Reach, Reader, SKIPPED, Unusable, kind_of, limit, loop_refusal,
     malformed, number, warning,
 };
 
@@ -36,6 +36,21 @@ const BY_STANDARD: &str = "pdf.by_standard";
 /// `null` for a reference to a missing object read as null without a copy.
 static NULL: Object = Object::Null;
 use crate::value::Value;
+
+mod config;
+
+pub use config::{LayerConfiguration, LayerItem, LayerOrder};
+
+/// Why a reading has no `/OCProperties`: it chooses the text of its absent `pdf.oc` notes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Absence {
+    /// The catalog has none, or a reading reads the key as absent ([`Document::layers`]).
+    File,
+    /// The key is refused ([`Document::layers_absent`]).
+    Refused,
+    /// The caller chose to draw without optional content ([`Document::layers_ignored`]).
+    Ignored,
+}
 
 /// Document layers for printing.
 #[derive(Clone, Debug)]
@@ -60,9 +75,13 @@ pub struct Layers<'a> {
     /// time is the `/Intent` length × the number of OCMD (diff review part 1, item 4).
     intent_memo: Arc<Mutex<BTreeMap<IntentKey, Intent>>>,
     warnings: Vec<Warning>,
-    /// The absent reading of a refused `/OCProperties` ([`Document::layers_absent`]): the absent
-    /// `pdf.oc` notes say the key is refused. Unset in every reading of [`Document::layers`].
-    refused: bool,
+    /// Why an absent reading has no `/OCProperties`: [`Absence::File`] in every reading of
+    /// [`Document::layers`].
+    absence: Absence,
+    /// The caller's states of listed OCGs ([`Layers::with_states`]): over `/D` and `/AS`.
+    states: BTreeMap<ObjId, bool>,
+    /// `/D` as the reading kept it, where it is a dictionary ([`Layers::config`]).
+    config: Option<Value>,
 }
 
 impl Document {
@@ -80,7 +99,7 @@ impl Document {
     /// with `pdf.malformed`.
     pub fn layers(&self) -> Result<Layers<'_>, Error> {
         let mut reader = self.reader();
-        let mut layers = self.absent(false);
+        let mut layers = self.absent(Absence::File);
         let file = reader.file();
         let catalog = self.catalog_value();
         let place = Some(catalog.holder());
@@ -152,12 +171,23 @@ impl Document {
     /// notes of this reading say the key is refused, without a claim about Ghostscript. No
     /// warnings of its own.
     pub fn layers_absent(&self) -> Layers<'_> {
-        self.absent(true)
+        self.absent(Absence::Refused)
     }
 
-    /// The reading of a catalog without `/OCProperties`; `refused` chooses the text of its absent
+    /// The layers of this document read as if the catalog had no `/OCProperties` (ISO 32000-2
+    /// §8.11.4.2), by the caller's choice: every OCG is on and optional content has no effect.
+    /// `/OCProperties` is not read, so a document whose `/OCProperties` is refused draws. Its page
+    /// readings give neither the `pdf.oc` note about the missing `/OCProperties` nor a
+    /// `pdf.by_standard` note from it: the file has the key, so §8.11.4.2 is not the clause that
+    /// applies, and Ghostscript has no such reading to compare with. Every other note and refusal
+    /// of [`Layers::visible`] stays. No warnings of its own.
+    pub fn layers_ignored(&self) -> Layers<'_> {
+        self.absent(Absence::Ignored)
+    }
+
+    /// The reading of a catalog without `/OCProperties`; `absence` chooses the text of its absent
     /// `pdf.oc` notes.
-    fn absent(&self, refused: bool) -> Layers<'_> {
+    fn absent(&self, absence: Absence) -> Layers<'_> {
         Layers {
             doc: self,
             declared: false,
@@ -171,7 +201,9 @@ impl Document {
             intent_passed: false,
             intent_memo: Arc::default(),
             warnings: Vec::new(),
-            refused,
+            absence,
+            states: BTreeMap::new(),
+            config: None,
         }
     }
 }
@@ -378,7 +410,7 @@ fn reach_end(
 ) -> Result<(ObjId, Option<Arc<Parsed>>), Error> {
     match reader.reach(id, true)? {
         Reach::At(end, parsed) => Ok((end, parsed)),
-        Reach::Loop(at) => Err(looped(reader.file(), place, what, at)),
+        Reach::Loop(at) => Err(loop_refusal(reader.file(), place, what, at)),
     }
 }
 
@@ -564,6 +596,7 @@ impl<'a> Layers<'a> {
                 return Ok(());
             }
         };
+        self.config = Some(config.clone());
         let place = Some(config.holder());
         // `/BaseState` that is null or refers to a null or an undefined object is the absent key:
         // ON (ISO 32000-2 Table 99), then `/OFF` (§7.3.7, §7.3.10; S1-95 P2, N5 F5; S1-103 P5).
@@ -909,6 +942,9 @@ impl<'a> Layers<'a> {
         if !self.declared {
             return true;
         }
+        if let Some(state) = self.states.get(&ocg) {
+            return *state;
+        }
         let mut on = !self.base_off || self.on.contains(&ocg);
         if self.off.contains(&ocg) {
             on = false;
@@ -933,6 +969,44 @@ impl<'a> Layers<'a> {
         &self.warnings
     }
 
+    /// These layers with the caller's states of OCGs: each listed OCG takes its state in
+    /// [`Layers::is_on`] and in visibility, over `/D` and `/AS` (an `/AS` entry no longer applies
+    /// to it); the other OCGs keep this reading. The intent rule is unchanged, so a state of an
+    /// OCG that does not affect visibility ([`Layers::counts`]) changes nothing. `/RBGroups` and
+    /// `/Locked` are not applied: a set is drawn as given. The warnings and
+    /// [`Layers::is_on_default`] stay as they are, since they describe the file.
+    ///
+    /// `Err` is the first id, in map order, that is not in [`Layers::groups`]; so every id is
+    /// one for a reading without `/OCProperties`.
+    pub fn with_states(mut self, states: &BTreeMap<ObjId, bool>) -> Result<Layers<'a>, ObjId> {
+        if let Some(id) = states.keys().find(|id| !self.listed.contains(id)) {
+            return Err(*id);
+        }
+        self.states.extend(states.iter().map(|(id, on)| (*id, *on)));
+        Ok(self)
+    }
+
+    /// Whether the state of the OCG `ocg` affects visibility (§8.11.2.3), as the engine draws:
+    /// false exactly when the OCG's `/Intent` is valid and lacks `View`, and the `/Intent` of `/D`
+    /// is absent, null, missing or `/View`. An invalid `/Intent` is read as Ghostscript reads it,
+    /// so the OCG counts; under any other intent of `/D` every OCG counts, as Ghostscript draws.
+    /// An object that is not a dictionary counts. No warnings; `Err` is a refusal of the
+    /// `/Intent` chain (a loop) or of reading the object.
+    pub fn counts(&self, ocg: ObjId) -> Result<bool, Error> {
+        if !self.declared || !self.intents {
+            return Ok(true);
+        }
+        let mut reader = self.doc.reader();
+        let Some(parsed) = reader.get(ocg)? else {
+            return Ok(true);
+        };
+        let Body::Object(Object::Dict(dict)) = &parsed.body else {
+            return Ok(true);
+        };
+        let intent = self.intent_of(&mut reader, ocg, dict, false)?;
+        Ok(!matches!(intent, Intent::Other))
+    }
+
     /// The OCG state by `/D` as Ghostscript reads it (`research/29` §2.1): without `/AS`. This is
     /// the state of an OCG inside an OCMD given as an array and before `/Usage` for an OCMD given
     /// as a dictionary.
@@ -940,7 +1014,16 @@ impl<'a> Layers<'a> {
         if !self.declared {
             return true;
         }
+        if let Some(state) = self.states.get(&ocg) {
+            return *state;
+        }
         (!self.base_off || self.on.contains(&ocg)) && !self.off.contains(&ocg)
+    }
+
+    /// Whether the OCG has an `/AS` state with `/Event /Print` that applies: not one the caller's
+    /// states replace ([`Layers::with_states`]).
+    fn printed(&self, ocg: ObjId) -> bool {
+        self.print.contains_key(&ocg) && !self.states.contains_key(&ocg)
     }
 
     /// Visibility when printing: `oc` is the value of `/OC` or an entry of `/Properties` as in the
@@ -1045,16 +1128,17 @@ impl<'a> Layers<'a> {
     ) -> Result<Seen, Error> {
         let file = reader.file();
         if !self.declared {
-            reader.warn(warning(
-                file,
-                "pdf.oc",
-                Some(id).filter(|id| *id != DIRECT),
-                if self.refused {
-                    REFUSED
-                } else {
-                    "no /OCProperties: optional content has no effect (§8.11.4.2); in gs the OCG is visible too"
-                },
-            ));
+            let text = match self.absence {
+                Absence::Ignored => None,
+                Absence::Refused => Some(REFUSED),
+                Absence::File => Some(
+                    "no /OCProperties: optional content has no effect (§8.11.4.2); in gs the OCG is visible too",
+                ),
+            };
+            if let Some(text) = text {
+                let object = Some(id).filter(|id| *id != DIRECT);
+                reader.warn(warning(file, "pdf.oc", object, text));
+            }
             return Ok(Seen::both(true));
         }
         if !self.listed.contains(&id) {
@@ -1096,17 +1180,14 @@ impl<'a> Layers<'a> {
         why: &mut Why,
     ) -> Result<Seen, Error> {
         let file = reader.file();
-        if !self.declared {
-            reader.warn(warning(
-                file,
-                "pdf.oc",
-                id,
-                if self.refused {
-                    REFUSED
-                } else {
-                    "no /OCProperties: optional content has no effect (§8.11.4.2)"
-                },
-            ));
+        let text = match self.absence {
+            _ if self.declared => None,
+            Absence::Ignored => None,
+            Absence::Refused => Some(REFUSED),
+            Absence::File => Some("no /OCProperties: optional content has no effect (§8.11.4.2)"),
+        };
+        if let Some(text) = text {
+            reader.warn(warning(file, "pdf.oc", id, text));
         }
         // Without a copy: an OCG by number; a direct dictionary is object 0, as in gs (measurement
         // Z1 `on_direct_base_off`). Items that are not dictionaries (except `null`) and an `/OCGs`
@@ -1334,6 +1415,11 @@ impl<'a> Layers<'a> {
             (_, all) => apply(all.iter().map(|(group, _, _)| self.base(*group)).collect()),
         };
         let ours = if !self.declared {
+            // The caller's choice to draw without optional content (`layers_ignored`): §8.11.4.2
+            // is not the clause that applies, and gs has no such reading, so no gs side.
+            if self.absence == Absence::Ignored {
+                return Ok(Seen::both(true));
+            }
             why.properties = true;
             true
         } else {
@@ -1372,7 +1458,7 @@ impl<'a> Layers<'a> {
                         // OCMD is visible.
                         true
                     } else if let (Shape::Single, [(group, _, usage)]) = (shape, all) {
-                        if self.print.contains_key(group) {
+                        if self.printed(*group) {
                             // An OCG from `/AS` with `/Event /Print` — as gs: `/Usage /Print
                             // /PrintState` over `/P` (the coordinator's decision on the diff review
                             // of part 1, item 5). By the standard `/P` is from the state after
@@ -1614,6 +1700,17 @@ impl Layers<'_> {
     /// reference are counted once (a direct OCG — object 0 — every time: its dictionary is its
     /// own).
     fn intent(&self, reader: &mut Reader<'_>, id: ObjId, dict: &Dict) -> Result<Intent, Error> {
+        self.intent_of(reader, id, dict, true)
+    }
+
+    /// [`Layers::intent`]; `remember` writes the intent memory.
+    fn intent_of(
+        &self,
+        reader: &mut Reader<'_>,
+        id: ObjId,
+        dict: &Dict,
+        remember: bool,
+    ) -> Result<Intent, Error> {
         let group = (id != DIRECT).then_some(IntentKey::Group(id));
         if let Some(found) = group.and_then(|key| self.remembered(key)) {
             return Ok(found);
@@ -1638,13 +1735,15 @@ impl Layers<'_> {
                             Intent::View
                         }
                     };
-                    self.remember(IntentKey::Target(*target), found);
+                    if remember {
+                        self.remember(IntentKey::Target(*target), found);
+                    }
                     found
                 }
             },
             Some(object) => intent_names(object),
         };
-        if let Some(key) = group {
+        if let Some(key) = group.filter(|_| remember) {
             self.remember(key, intent);
         }
         Ok(intent)

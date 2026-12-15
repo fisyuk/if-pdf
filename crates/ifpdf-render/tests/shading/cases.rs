@@ -37,7 +37,7 @@ pub enum Expect {
     /// Types 1, 4–7: like [`Expect::Smooth`], but where the own render writes `pdf.by_standard` (gs
     /// colour errors at the ends of the lists, `research/26` §20.4 item 4, we do not repeat them),
     /// the size in the file is `std`, and a difference from gs is allowed only in the jobs
-    /// `allowed` (device, dpi) from the measurement; in the others it is a stand error (brief
+    /// `allowed` (device, ppi) from the measurement; in the others it is a stand error (brief
     /// S1-28: cases where a trial repeat of the gs error gives 'matched', `measurements.md` §8, §9;
     /// diff review, item 4).
     SmoothOrStandard {
@@ -78,7 +78,7 @@ pub const WHOLE: [u32; 4] = [0, 0, u32::MAX, u32::MAX];
 pub struct Case {
     pub name: String,
     pub pdf: Vec<u8>,
-    pub dpis: Vec<u32>,
+    pub ppis: Vec<u32>,
     pub expect: Expect,
     /// The warning that the own render must have (a code).
     pub warning: Option<&'static str>,
@@ -187,11 +187,11 @@ pub fn pattern_page(media: &str, content: &str, pattern_extra: &str, shading: &s
 const MB: &str = "0 0 200 200";
 const CMYK: &str = "/DeviceCMYK";
 
-fn case(n: u32, dpi: u32, pdf: Vec<u8>, plate: &'static str, sha: &'static str) -> Case {
+fn case(n: u32, ppi: u32, pdf: Vec<u8>, plate: &'static str, sha: &'static str) -> Case {
     Case {
         name: format!("r26-{n:03}"),
         pdf,
-        dpis: vec![dpi],
+        ppis: vec![ppi],
         expect: Expect::Match,
         warning: None,
         built: Some((plate, sha)),
@@ -218,15 +218,15 @@ pub fn research26() -> Vec<Case> {
     let with_s1 = |sm: &str, shading: String| sh_page(MB, "/S1 gs", &shading, Vec::new(), &s1(sm));
     let ff = "false false";
     // 1–4
-    for (n, dpi, sha) in [
+    for (n, ppi, sha) in [
         (1, 72, "993287d03081"),
         (2, 150, "3b50b7842599"),
         (3, 300, "78c6566c770c"),
         (4, 600, "d2c7f1dd16cb"),
     ] {
-        out.push(case(n, dpi, page(s2("0 0 200 0", ff, F01)), "Cyan", sha));
+        out.push(case(n, ppi, page(s2("0 0 200 0", ff, F01)), "Cyan", sha));
     }
-    for (n, dpi, sha, coords, f) in [
+    for (n, ppi, sha, coords, f) in [
         (5, 72, "4b3ddc41eed1", "0 0 200 0", FN2),
         (6, 72, "327adf12c6d0", "10 0 190 0", FN05),
         (7, 72, "15f4883911cd", "10 0 190 0", FST),
@@ -246,10 +246,10 @@ pub fn research26() -> Vec<Case> {
         (31, 300, "2b82e856651a", "200 0 0 0", FN2),
         (46, 300, "b3ea564280b3", "-900 0 1100 0", FN2),
     ] {
-        out.push(case(n, dpi, page(s2(coords, ff, f)), "Cyan", sha));
+        out.push(case(n, ppi, page(s2(coords, ff, f)), "Cyan", sha));
     }
     // 8, 15: a table function with one output is a gs complaint (R8).
-    for (n, dpi, sha) in [(8, 72, "e7e2dcff542d"), (15, 300, "90a7ff19515b")] {
+    for (n, ppi, sha) in [(8, 72, "e7e2dcff542d"), (15, 300, "90a7ff19515b")] {
         let pdf = sh_page(
             MB,
             "",
@@ -257,9 +257,9 @@ pub fn research26() -> Vec<Case> {
             vec![sampled_one()],
             "",
         );
-        out.push(not_ready(case(n, dpi, pdf, "Cyan", sha), "Ilya"));
+        out.push(not_ready(case(n, ppi, pdf, "Cyan", sha), "Ilya"));
     }
-    for (n, dpi, sha, coords, e) in [
+    for (n, ppi, sha, coords, e) in [
         (23, 72, "d5ce99f108ca", "50 0 150 0", "true true"),
         (24, 300, "47898232265e", "50 50 150 150", "true true"),
         (25, 72, "868fbae05a30", "50 0 150 0", "true false"),
@@ -267,7 +267,7 @@ pub fn research26() -> Vec<Case> {
         (27, 72, "084baa0d3098", "50 0 150 0", "false true"),
         (28, 300, "5d081eae157e", "50 50 150 150", "false true"),
     ] {
-        out.push(case(n, dpi, page(s2(coords, e, FL)), "Cyan", sha));
+        out.push(case(n, ppi, page(s2(coords, e, FL)), "Cyan", sha));
     }
     out.push(case(
         29,
@@ -391,7 +391,7 @@ pub fn research26() -> Vec<Case> {
         "5a18562d0a1f",
     ));
     // Type 3.
-    for (n, dpi, sha, coords, e, f) in [
+    for (n, ppi, sha, coords, e, f) in [
         (47, 72, "765924298911", "100 100 0 100 100 90", ff, F01),
         (48, 72, "2bacafa45e83", "100 100 20 100 100 90", ff, FN2),
         (
@@ -506,7 +506,7 @@ pub fn research26() -> Vec<Case> {
         ),
         (70, 150, "e657b98d8449", "-100 100 0 -100 100 400", ff, FN2),
     ] {
-        out.push(case(n, dpi, page(s3x(coords, e, f)), "Cyan", sha));
+        out.push(case(n, ppi, page(s3x(coords, e, f)), "Cyan", sha));
     }
     for (n, coords) in [
         (65, "100 100 -20 100 100 50"),
@@ -768,12 +768,12 @@ pub fn research26() -> Vec<Case> {
         "993287d03081",
     ));
     // Second pass.
-    let six = |f: Vec<u8>, sm: Option<&str>, dpi: u32| {
+    let six = |f: Vec<u8>, sm: Option<&str>, ppi: u32| {
         let (e, x) = match sm {
             Some(sm) => ("/S1 gs", s1(sm)),
             None => ("", String::new()),
         };
-        let _ = dpi;
+        let _ = ppi;
         sh_page(MB, e, &t2(CMYK, "0 0 200 0", ff, "6 0 R", ""), vec![f], &x)
     };
     out.push(case(
@@ -1112,7 +1112,7 @@ pub fn far() -> Vec<Case> {
                 Vec::new(),
                 "",
             ),
-            dpis: vec![72],
+            ppis: vec![72],
             expect: Expect::Match,
             warning: None,
             built: None,
@@ -1127,12 +1127,12 @@ pub fn far() -> Vec<Case> {
 /// - `fl-001`: §19.2 item 2 (row wedges v = 0, 3), the input of §20.7 item 1: nested circles with
 ///   `/FL 10`;
 /// - `rot-004`, `rot-010`: a CTM rotation with division down to the pixel (§19.9, §20.2), shortened
-///   repeats of pages 556–559 of the corpus (`method/a4_rotated.py` v4 and v10, 300 dpi).
+///   repeats of pages 556–559 of the corpus (`method/a4_rotated.py` v4 and v10, 300 ppi).
 pub fn third_round() -> Vec<Case> {
-    let plain = |name: &str, pdf: Vec<u8>, dpi: u32| Case {
+    let plain = |name: &str, pdf: Vec<u8>, ppi: u32| Case {
         name: name.into(),
         pdf,
-        dpis: vec![dpi],
+        ppis: vec![ppi],
         expect: Expect::Match,
         warning: None,
         built: None,
@@ -1210,7 +1210,7 @@ fn order3_small() -> Case {
     Case {
         name: "o3-001".into(),
         pdf: page(" /Order 3"),
-        dpis: vec![72, 300],
+        ppis: vec![72, 300],
         expect: Expect::Standard {
             equivalent: page(""),
             window: WHOLE,
@@ -1229,7 +1229,7 @@ pub fn all() -> Vec<Case> {
 }
 
 /// The start of a shading pattern (brief S1-73 P1, T3; scenes s1–s3 are
-/// `docs/tasks/S1-73/method/s173_syn.py`, a page of 100 × 100 pt, 72 dpi): the intent of the
+/// `docs/tasks/S1-73/method/s173_syn.py`, a page of 100 × 100 pt, 72 ppi): the intent of the
 /// pattern is taken from the start of the frame where it is set as a colour (ISO 32000-2 §8.7.4.1,
 /// Table 75); for `sh` it is the current state. 'Matched' with gs.
 pub fn starts() -> Vec<Case> {
@@ -1269,7 +1269,7 @@ pub fn starts() -> Vec<Case> {
         .map(|(name, pdf)| Case {
             name: format!("start-{name}"),
             pdf: pdf.bytes(),
-            dpis: vec![72],
+            ppis: vec![72],
             expect: Expect::Match,
             warning: None,
             built: None,
@@ -1283,7 +1283,7 @@ pub fn starts() -> Vec<Case> {
 /// `docs/tasks/S1-73/method/s173_p2.py`, `tests/fixtures/s173_p2/`; Helvetica 60 pt, 'HH', `3 w`,
 /// Ph is an axial C 0 → 1). The area is as for a solid colour (T1), the layout box of the shading
 /// is by the gs measurement (`measurements.md`, 'P2, step 1'): a5, h1, c2, e3 are 'matched' at 72
-/// and 300 dpi. b3, b5 (`Tr` 2): fill and stroke by glyph (ISO 32000-2 §9.3.6, T2) are by the
+/// and 300 ppi. b3, b5 (`Tr` 2): fill and stroke by glyph (ISO 32000-2 §9.3.6, T2) are by the
 /// standard, the own render writes `pdf.by_standard`; the gs mode = gs is
 /// `text_pattern.rs::fill_stroke_gs_mode_is_gs`.
 pub fn text_patterns() -> Vec<Case> {
@@ -1305,7 +1305,7 @@ pub fn text_patterns() -> Vec<Case> {
         // fill.
         ("p2_path_shade_ca", Expect::Match),
         ("p3_path_shade_cmp", Expect::Match),
-        // 72 dpi is by the standard by the stroke rule of S1-24 (Table 52 `/SA`), 300 is 'matched'.
+        // 72 ppi is by the standard by the stroke rule of S1-24 (Table 52 `/SA`), 300 is 'matched'.
         ("p4_path_B_shade", Expect::MatchOrStandard),
         // Text (T4): `CA` 0.5 with `Tr` 1; `Tr` 0 with `ca` 0.5; `TK` true with overlap; b3 in the
         // compositor (as b3 is by glyph, T2). f6 (`TK` false, overlap) is by the standard: the
@@ -1325,7 +1325,7 @@ pub fn text_patterns() -> Vec<Case> {
     .map(|(name, expect)| Case {
         name: format!("s173p2-{name}"),
         pdf: scene(name),
-        dpis: vec![72, 300],
+        ppis: vec![72, 300],
         expect,
         warning: None,
         built: None,
@@ -1337,7 +1337,7 @@ pub fn text_patterns() -> Vec<Case> {
 
 /// Scenes of brief S1-85 (`docs/tasks/S1-85/method/`, `tests/fixtures/s185/`): a `B` with a
 /// shading part in the implicit group §11.7.4.4 (left) beside its explicit twin (right), case
-/// `<state>_<fill><stroke>` as in `fill_stroke_pattern.rs`. At 300 dpi: at 72 the solid twin
+/// `<state>_<fill><stroke>` as in `fill_stroke_pattern.rs`. At 300 ppi: at 72 the solid twin
 /// is "by the standard" by the stroke rule S1-24 (table 52 `/SA`). "Match"; SU by the
 /// standard with the record of its solid twin (`ca` ≠ `CA` under a mask,
 /// `FILL_STROKE_MASK_CA`).
@@ -1363,7 +1363,7 @@ pub fn fill_strokes() -> Vec<Case> {
         .map(|name| Case {
             name: format!("s185-{name}"),
             pdf: scene(&name),
-            dpis: vec![300],
+            ppis: vec![300],
             expect: if name.starts_with("SU_") {
                 Expect::MatchOrStandard
             } else {

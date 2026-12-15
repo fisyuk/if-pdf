@@ -152,7 +152,7 @@ fn tiff_file(
         bits: Bits::Eight,
         photometric,
         compression: TiffCompression::None,
-        dpi: resolution,
+        ppi: resolution,
         inkset: samples == 4,
         one_bit: Some(compression.tag()),
     };
@@ -181,7 +181,7 @@ fn tiff_file(
 }
 
 /// TIFF bilevel (`tiffsep1` plates, `tiffscaled`): one plane `plane`, 1 = ink, written with
-/// Photometric 1 as 0 = ink; the resolution per axis (rx, ry) in dpi, to 1/1000 as the 8-bit
+/// Photometric 1 as 0 = ink; the resolution per axis (rx, ry) in ppi, to 1/1000 as the 8-bit
 /// files; ICC profile `icc` in tag 34675 only when given; file cap `cap`.
 pub fn tiff_bilevel(
     w: u32,

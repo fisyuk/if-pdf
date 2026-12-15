@@ -114,7 +114,7 @@ pub(super) fn data_error(error: &Error, data: &[u8]) -> bool {
 }
 
 /// A zlib header (RFC 1950, 2.2: CM 8, CINFO up to 7, FCHECK, no FDICT).
-fn valid_header(cmf: u8, flg: u8) -> bool {
+pub(super) fn valid_header(cmf: u8, flg: u8) -> bool {
     valid_cmf(cmf) && (u16::from(cmf) << 8 | u16::from(flg)) % 31 == 0 && flg & 0x20 == 0
 }
 
@@ -126,7 +126,7 @@ fn valid_cmf(cmf: u8) -> bool {
 /// nor a cut start of it followed by white space only is wrong: a refusal, with `adler32` the first
 /// four bytes (all, if fewer) are the wrong sum, `pdf.repair_adler32`, and the rest reads as the
 /// tail after a right sum (S1-133 P1, D3; RFC 1950 §2.3 asks for an error indication).
-fn finish(
+pub(super) fn finish(
     rest: &[u8],
     expected: [u8; 4],
     tail: Tail,
@@ -170,14 +170,14 @@ fn finish(
     Ok(warnings)
 }
 
-fn truncated() -> Warning {
+pub(super) fn truncated() -> Warning {
     Warning::new("pdf.flate_truncated", TRUNCATED)
 }
 
 /// adler32 by RFC 1950, §8.2: the function of `zlib-rs` (vector where NEON or AVX2 is available;
 /// brief S1-37, R12). The value is the same as that of the byte-by-byte count (the test is
 /// `flate/tests.rs`).
-struct Adler(u32);
+pub(super) struct Adler(u32);
 
 impl Default for Adler {
     fn default() -> Self {
@@ -186,11 +186,11 @@ impl Default for Adler {
 }
 
 impl Adler {
-    fn update(&mut self, bytes: &[u8]) {
+    pub(super) fn update(&mut self, bytes: &[u8]) {
         self.0 = zlib_rs::adler32::adler32(self.0, bytes);
     }
 
-    fn value(&self) -> u32 {
+    pub(super) fn value(&self) -> u32 {
         self.0
     }
 }

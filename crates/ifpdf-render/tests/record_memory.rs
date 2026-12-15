@@ -4,8 +4,11 @@
 //! `KeptDocument::clear` frees is no more than 1.1 × `held` + 64 KiB, (3) the plates equal a
 //! one-band render without a list, (4) the record captured again and served to the window of
 //! rows 240–480, whose hand-overs fall inside runs (D4), paints what a fresh render of that window
-//! does (diff review P3, finding 1). A counting global allocator gives the live heap; the cases
-//! run one at a time.
+//! does (diff review P3, finding 1). On the image pages that window cuts the image (S1-207 D4):
+//! the whole page's record does not serve it, so its first render puts the window's own record
+//! and the second is served from it. T3 of brief S1-206: a capture in progress is charged to the
+//! store's limit. A counting global allocator gives the live heap and its peak; the cases run one
+//! at a time.
 #![allow(unsafe_code)]
 
 mod common;
@@ -21,6 +24,14 @@ use ifpdf_render::{KeptDocument, Options, Window, render};
 struct Counting;
 
 static CURRENT: AtomicUsize = AtomicUsize::new(0);
+/// The peak of `CURRENT` since its last reset.
+static PEAK: AtomicUsize = AtomicUsize::new(0);
+
+/// Adds `bytes` to the live heap and keeps the peak.
+fn add(bytes: usize) {
+    let now = CURRENT.fetch_add(bytes, Ordering::Relaxed) + bytes;
+    PEAK.fetch_max(now, Ordering::Relaxed);
+}
 
 // SAFETY: each call is passed to the system allocator as is; the counter is atomic.
 unsafe impl GlobalAlloc for Counting {
@@ -28,7 +39,7 @@ unsafe impl GlobalAlloc for Counting {
         // SAFETY: the same `layout` as the caller's.
         let p = unsafe { System.alloc(layout) };
         if !p.is_null() {
-            CURRENT.fetch_add(layout.size(), Ordering::Relaxed);
+            add(layout.size());
         }
         p
     }
@@ -37,7 +48,7 @@ unsafe impl GlobalAlloc for Counting {
         // SAFETY: the same `layout` as the caller's.
         let p = unsafe { System.alloc_zeroed(layout) };
         if !p.is_null() {
-            CURRENT.fetch_add(layout.size(), Ordering::Relaxed);
+            add(layout.size());
         }
         p
     }
@@ -52,7 +63,7 @@ unsafe impl GlobalAlloc for Counting {
         // SAFETY: `ptr` and `layout` are from this allocator; the new size is not 0.
         let p = unsafe { System.realloc(ptr, layout, new_size) };
         if !p.is_null() {
-            CURRENT.fetch_add(new_size, Ordering::Relaxed);
+            add(new_size);
             CURRENT.fetch_sub(layout.size(), Ordering::Relaxed);
         }
         p
@@ -65,7 +76,7 @@ static ALLOCATOR: Counting = Counting;
 /// The live heap is shared: one case at a time.
 static SERIAL: Mutex<()> = Mutex::new(());
 
-/// The page, pt (one point per device pixel at 72 dpi).
+/// The page, pt (one point per device pixel at 72 ppi).
 const PAGE: (u32, u32) = (720, 480);
 
 /// A DeviceCMYK 8-bit image of 300 × 200 samples of a fixed pseudo-random sequence, at 2.4
@@ -131,8 +142,9 @@ fn rows() -> Arc<Document> {
 }
 
 /// The render through a store, the checks (1) and (2), then (3) and (4). `bound`: twice the
-/// branch's `held` (`docs/tasks/S1-181/measurements.md`, "P3 step 5").
-fn check(name: &str, doc: Arc<Document>, bound: u64) {
+/// branch's `held` (`docs/tasks/S1-181/measurements.md`, "P3 step 5"). `cut`: the window cuts an
+/// image draw, so the whole page's record does not serve it (S1-207 D4).
+fn check(name: &str, doc: Arc<Document>, bound: u64, cut: bool) {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let page = doc.page(1).expect("a page").expect("the page");
     let kept = KeptDocument::new(Arc::clone(&doc), u64::MAX);
@@ -175,6 +187,15 @@ fn check(name: &str, doc: Arc<Document>, bound: u64) {
         width: PAGE.0,
         height: 240,
     });
+    if cut {
+        // The window's first render is fresh and puts its own record (S1-207 D4).
+        render(&doc, &page, &options).expect("the window's capture");
+        assert_eq!(
+            kept.stats().page_hits,
+            hits,
+            "{name}: the cut window served by the page's record"
+        );
+    }
     let served = render(&doc, &page, &options).expect("the served window");
     assert_eq!(
         kept.stats().page_hits,
@@ -191,15 +212,70 @@ fn check(name: &str, doc: Arc<Document>, bound: u64) {
 
 #[test]
 fn image_spans_record() {
-    check("spans", spans(), 2_032_304);
+    check("spans", spans(), 2_032_304, true);
 }
 
 #[test]
 fn image_marks_record() {
-    check("marks", marks(), 1_593_464);
+    check("marks", marks(), 1_593_464, true);
 }
 
 #[test]
 fn shading_rows_record() {
-    check("rows", rows(), 320_960);
+    check("rows", rows(), 320_960, false);
+}
+
+/// T3 of brief S1-206: two `/FlateDecode` DeviceGray 8-bit images of 2048 × 3072 samples (6 MiB
+/// decoded each, a ramp), each drawn into half of a page of 72 × 72 pt.
+fn two_images() -> Arc<Document> {
+    let (w, h) = (2048usize, 3072usize);
+    let image = |seed: usize| {
+        let data: Vec<u8> = (0..w * h).map(|i| (i % w + i / w + seed) as u8).collect();
+        stream(
+            &format!(
+                "/Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceGray \
+                 /BitsPerComponent 8 /Filter /FlateDecode"
+            ),
+            &ifpdf_cos::testing::zlib(&data),
+        )
+    };
+    let mut pdf = Pdf::new(
+        "0 0 72 72",
+        "q 36 0 0 72 0 0 cm /A Do Q q 36 0 0 72 36 0 cm /B Do Q",
+    );
+    pdf.resources = "/XObject << /A 5 0 R /B 6 0 R >>".into();
+    pdf.objects = vec![image(0), image(85)];
+    Arc::new(Document::open(Bytes::from(pdf.bytes()), &Limits::default()).expect("the file opens"))
+}
+
+/// The peak live heap of `run` above the live heap before it.
+fn peak_above<T>(run: impl FnOnce() -> T) -> (T, usize) {
+    let before = CURRENT.load(Ordering::Relaxed);
+    PEAK.store(before, Ordering::Relaxed);
+    let out = run();
+    (out, PEAK.load(Ordering::Relaxed).saturating_sub(before))
+}
+
+/// T3 of brief S1-206: through a store of 8 MiB, the second image's capture grows while the first
+/// is held only within the store's limit: the peak live heap of the render passes a fresh
+/// render's by at most the limit and 1 MiB.
+#[test]
+fn capture_within_limit() {
+    let doc = two_images();
+    let page = doc.page(1).expect("a page").expect("the page");
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let mut options = Options::new(72);
+    options.threads = 1;
+    let (fresh, d_fresh) = peak_above(|| render(&doc, &page, &options).expect("the fresh render"));
+    let limit = 8usize << 20;
+    let (stored, d_store) = peak_above(|| {
+        options.kept = Some(KeptDocument::new(Arc::clone(&doc), limit as u64));
+        render(&doc, &page, &options).expect("the render with the store")
+    });
+    eprintln!("peak above the start: fresh {d_fresh}, with the store {d_store}");
+    assert!(
+        d_store <= d_fresh + limit + (1 << 20),
+        "fresh {d_fresh}, with the store {d_store}"
+    );
+    assert!(stored.plates == fresh.plates, "the plates differ");
 }

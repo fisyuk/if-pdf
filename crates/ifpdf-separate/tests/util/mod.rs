@@ -11,7 +11,7 @@ use ifpdf_separate::{Limits, Separate};
 use serde::Serialize;
 use serde_json::Value;
 
-/// API options: `sep::Options { dpi: 72, ..Default::default() }`.
+/// API options: `sep::Options { ppi: 72, ..Default::default() }`.
 pub use ifpdf_separate as sep;
 
 pub fn engine() -> Separate {

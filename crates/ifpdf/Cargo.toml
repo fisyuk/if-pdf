@@ -45,7 +45,6 @@ serde_json = "1"
 gsref = { path = "../gsref" }
 ifpdf-conform = { path = "../ifpdf-conform", features = ["testing"] }
 ifpdf-cos = { path = "../ifpdf-cos", features = ["testing"] }
-ifpdf-draw = { path = "../ifpdf-draw" }
 ifpdf-flatten = { path = "../ifpdf-flatten" }
 ifpdf-freetype = { path = "../ifpdf-freetype" }
 ifpdf-icc = { path = "../ifpdf-icc" }

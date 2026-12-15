@@ -41,7 +41,7 @@ pub fn tiff_gray(
     w: u32,
     h: u32,
     ink: Ink<'_>,
-    dpi: u32,
+    ppi: u32,
     compression: TiffCompression,
     cap: u64,
 ) -> Result<Vec<u8>, Error> {
@@ -53,7 +53,7 @@ pub fn tiff_gray(
     one_file(
         w,
         h,
-        dpi,
+        ppi,
         vec![spec],
         &[ink],
         FileSpec::new(
@@ -71,7 +71,7 @@ pub fn tiff_composite(
     w: u32,
     h: u32,
     plates: &[(Ink<'_>, Equivalent)],
-    dpi: u32,
+    ppi: u32,
     compression: TiffCompression,
     cap: u64,
 ) -> Result<Vec<u8>, Error> {
@@ -91,7 +91,7 @@ pub fn tiff_composite(
     one_file(
         w,
         h,
-        dpi,
+        ppi,
         specs,
         &inks,
         FileSpec::new(
@@ -116,23 +116,23 @@ pub enum TiffSamples {
 /// A flat 8-bit image (brief S1-47, P5b, item 3): the samples `data` as is, rows top to bottom, `w
 /// × h × (1 or 3)` bytes, without 332. The layout, bands, LZW and BigTIFF are as for plates and the
 /// composite; the profile `icc` goes in tag 34675. The file cap is `cap`. The same as
-/// [`tiff_image_at`] with `dpi` on both axes.
+/// [`tiff_image_at`] with `ppi` on both axes.
 #[allow(clippy::too_many_arguments)]
 pub fn tiff_image(
     w: u32,
     h: u32,
     samples: TiffSamples,
     data: &[u8],
-    dpi: u32,
+    ppi: u32,
     compression: TiffCompression,
     icc: Option<&[u8]>,
     cap: u64,
 ) -> Result<Vec<u8>, Error> {
-    let resolution = [f64::from(dpi); 2];
+    let resolution = [f64::from(ppi); 2];
     tiff_image_at(w, h, samples, data, resolution, compression, icc, cap)
 }
 
-/// [`tiff_image`] with a resolution per axis (rx, ry) in dpi, fractional (brief S1-78 P5a,
+/// [`tiff_image`] with a resolution per axis (rx, ry) in ppi, fractional (brief S1-78 P5a,
 /// decision 2): tags 282 and 283 as the CMYK files write them, r to 1/1000; for an integer r
 /// the bytes are those of [`tiff_image`]. Each axis is finite and at least 1.
 #[allow(clippy::too_many_arguments)]
@@ -157,7 +157,7 @@ pub fn tiff_image_at(
         bits: Bits::Eight,
         photometric,
         compression,
-        dpi: resolution,
+        ppi: resolution,
         inkset: false,
         one_bit: None,
     };
@@ -192,13 +192,13 @@ pub fn tiff_image_at(
 pub(crate) fn one_file(
     w: u32,
     h: u32,
-    dpi: u32,
+    ppi: u32,
     specs: Vec<PlateSpec>,
     inks: &[Ink<'_>],
     file: FileSpec<Capped>,
     cap: u64,
 ) -> Result<Vec<u8>, Error> {
-    let mut page = PageWriter::new(w, h, dpi, specs, vec![file], 1, cap)?;
+    let mut page = PageWriter::new(w, h, ppi, specs, vec![file], 1, cap)?;
     page.rows(0, h, inks)?;
     let mut files = page.finish()?;
     match files.pop() {
@@ -216,8 +216,8 @@ pub(crate) struct Layout {
     pub bits: Bits,
     pub photometric: u16,
     pub compression: TiffCompression,
-    /// The resolution by axes (rx, ry), dpi.
-    pub dpi: [f64; 2],
+    /// The resolution by axes (rx, ry), ppi.
+    pub ppi: [f64; 2],
     pub inkset: bool,
     /// 1-bit samples (brief S1-78 P5a, decision 4): the Compression tag value, which replaces
     /// `bits` and `compression`; rows are `w × samples` bits padded to a byte. The caller
@@ -355,7 +355,7 @@ impl TiffFile {
         if layout.w == 0 || layout.h == 0 {
             return Err(Error::Usage(format!("size {} × {}", layout.w, layout.h)));
         }
-        crate::page::check_resolution(layout.dpi)?;
+        crate::page::check_resolution(layout.ppi)?;
         let extra = icc.as_ref().map_or(0, |icc| icc.len() as u64);
         let big = force_big || layout.big(extra);
         let row_bytes = layout.row_bytes();
@@ -482,8 +482,8 @@ impl TiffFile {
                 Value::of(longs(&[offset(self.rps as u64)?]), room),
             ),
             (279, strip_kind, strips, Value::of(counts, room)),
-            (282, RATIONAL, 1, Value::of(rational(layout.dpi[0])?, room)),
-            (283, RATIONAL, 1, Value::of(rational(layout.dpi[1])?, room)),
+            (282, RATIONAL, 1, Value::of(rational(layout.ppi[0])?, room)),
+            (283, RATIONAL, 1, Value::of(rational(layout.ppi[1])?, room)),
             (284, SHORT, 1, Value::of(shorts(&[1]), room)),
             (296, SHORT, 1, Value::of(shorts(&[2]), room)),
         ];

@@ -348,6 +348,49 @@ int32_t pdfe_jpeg_decoder_read(pdfe_jpeg_decoder *d, uint8_t *out, size_t len,
   return PDFE_JPEG_OK;
 }
 
+/* As pdfe_jpeg_decoder_read, but the first skip rows go to one scratch row and the rest into out
+   (exactly len bytes): a band's lead-in step, decoded only so that the restart marker that ends it
+   is processed as in the whole image (brief S1-203, D2). */
+int32_t pdfe_jpeg_decoder_read_after(pdfe_jpeg_decoder *d, uint32_t skip, uint8_t *out,
+                                     size_t len, pdfe_jpeg_report *report) {
+  size_t stride;
+  JSAMPROW row;
+  JSAMPLE *scratch;
+
+  if (!d->alive || !d->started) {
+    usage(report, "decoder is not started");
+    return report->kind;
+  }
+  stride = (size_t)d->cinfo.output_width * (size_t)d->cinfo.output_components;
+  if (skip > d->cinfo.output_height ||
+      len != stride * (size_t)(d->cinfo.output_height - skip)) {
+    usage(report, "output buffer size does not match the image");
+    return report->kind;
+  }
+  scratch = (JSAMPLE *)malloc(stride > 0 ? stride : 1);
+  if (scratch == NULL) {
+    report->kind = PDFE_JPEG_LIMIT;
+    snprintf(report->message, JMSG_LENGTH_MAX, "out of memory");
+    return report->kind;
+  }
+  d->err.report = report;
+  if (setjmp(d->err.jump)) {
+    free(scratch);
+    return decoder_failed(d, report);
+  }
+  while (d->cinfo.output_scanline < d->cinfo.output_height) {
+    if (d->cinfo.output_scanline < skip)
+      row = scratch;
+    else
+      row = out + (size_t)(d->cinfo.output_scanline - skip) * stride;
+    (void)jpeg_read_scanlines(&d->cinfo, &row, 1);
+  }
+  (void)jpeg_finish_decompress(&d->cinfo);
+  free(scratch);
+  report->kind = PDFE_JPEG_OK;
+  return PDFE_JPEG_OK;
+}
+
 /* ---- compression ------------------------------------------------------------- */
 
 typedef struct {
@@ -382,7 +425,7 @@ static boolean grow_output(j_compress_ptr cinfo) {
    same settings — same bytes. */
 static void encoder_params(j_compress_ptr cinfo, uint32_t width, uint32_t height,
                            J_COLOR_SPACE in_space, int components, int32_t quality, int h,
-                           int v, int32_t ycc, uint32_t dpi) {
+                           int v, int32_t ycc, uint32_t ppi) {
   int ci;
   cinfo->image_width = width;
   cinfo->image_height = height;
@@ -401,10 +444,10 @@ static void encoder_params(j_compress_ptr cinfo, uint32_t width, uint32_t height
       cinfo->comp_info[ci].v_samp_factor = luma ? v : 1;
     }
   }
-  if (dpi != 0) {
+  if (ppi != 0) {
     cinfo->density_unit = 1;
-    cinfo->X_density = (UINT16)dpi;
-    cinfo->Y_density = (UINT16)dpi;
+    cinfo->X_density = (UINT16)ppi;
+    cinfo->Y_density = (UINT16)ppi;
   }
 }
 
@@ -417,17 +460,18 @@ static void write_icc(j_compress_ptr cinfo, const uint8_t *icc, size_t icc_len) 
 }
 
 /* pixels: 0 — grey, 1 — RGB, 2 — CMYK. subsampling: 0 — 4:4:4, 1 — 4:2:2,
-   2 — 4:2:0. ycc: −1 — default, 0 — no YCC, 1 — YCbCr/YCCK. dpi: 0 —
+   2 — 4:2:0. ycc: −1 — default, 0 — no YCC, 1 — YCbCr/YCCK. ppi: 0 —
    the default density (1:1 without units). For tests only (the facade API does not
    set them): progressive — jpeg_simple_progression, as cjpeg -progressive;
    lossless — jpeg_enable_lossless(1, 0), as cjpeg -lossless 1; out_cap —
-   an output size limit below PDFE_JPEG_OUT_CAP (0 — PDFE_JPEG_OUT_CAP).
+   an output size limit below PDFE_JPEG_OUT_CAP (0 — PDFE_JPEG_OUT_CAP);
+   restart_interval — cinfo->restart_interval in MCUs (0 — none, the default; brief S1-203, T1).
    The buffer *out is freed by pdfe_jpeg_buffer_free. Argument checks are in Rust. */
 int32_t pdfe_jpeg_encode(const uint8_t *data, uint32_t width, uint32_t height,
                          int32_t pixels, int32_t quality, int32_t subsampling,
-                         int32_t ycc, uint32_t dpi, int32_t progressive,
-                         int32_t lossless, size_t out_cap, const uint8_t *icc,
-                         size_t icc_len, uint8_t **out, size_t *out_len,
+                         int32_t ycc, uint32_t ppi, int32_t progressive,
+                         int32_t lossless, size_t out_cap, uint32_t restart_interval,
+                         const uint8_t *icc, size_t icc_len, uint8_t **out, size_t *out_len,
                          pdfe_jpeg_report *report) {
   pdfe_jpeg_encoder *e;
   J_COLOR_SPACE in_space;
@@ -483,9 +527,10 @@ int32_t pdfe_jpeg_encode(const uint8_t *data, uint32_t width, uint32_t height,
   e->out_size = e->cinfo.dest->free_in_buffer; /* empty buffer: all of it is free */
   e->grow = e->cinfo.dest->empty_output_buffer;
   e->cinfo.dest->empty_output_buffer = grow_output;
-  encoder_params(&e->cinfo, width, height, in_space, components, quality, h, v, ycc, dpi);
+  encoder_params(&e->cinfo, width, height, in_space, components, quality, h, v, ycc, ppi);
   if (progressive) jpeg_simple_progression(&e->cinfo);
   if (lossless) jpeg_enable_lossless(&e->cinfo, 1, 0);
+  if (restart_interval) e->cinfo.restart_interval = (unsigned int)restart_interval;
   jpeg_start_compress(&e->cinfo, TRUE);
   write_icc(&e->cinfo, icc, icc_len);
   stride = (size_t)width * (size_t)components;
@@ -584,7 +629,7 @@ static int32_t stream_failed(pdfe_jpeg_stream *s, pdfe_jpeg_report *report) {
    the start markers go into the accumulator. */
 int32_t pdfe_jpeg_stream_start(pdfe_jpeg_stream *s, uint32_t width, uint32_t height,
                                int32_t pixels, int32_t quality, int32_t subsampling,
-                               int32_t ycc, uint32_t dpi, const uint8_t *icc,
+                               int32_t ycc, uint32_t ppi, const uint8_t *icc,
                                size_t icc_len, pdfe_jpeg_report *report) {
   J_COLOR_SPACE in_space;
   int components, h, v;
@@ -615,7 +660,7 @@ int32_t pdfe_jpeg_stream_start(pdfe_jpeg_stream *s, uint32_t width, uint32_t hei
   s->dest.empty_output_buffer = stream_empty_output_buffer;
   s->dest.term_destination = stream_term_destination;
   s->cinfo.dest = &s->dest;
-  encoder_params(&s->cinfo, width, height, in_space, components, quality, h, v, ycc, dpi);
+  encoder_params(&s->cinfo, width, height, in_space, components, quality, h, v, ycc, ppi);
   jpeg_start_compress(&s->cinfo, TRUE);
   write_icc(&s->cinfo, icc, icc_len);
   report->kind = PDFE_JPEG_OK;

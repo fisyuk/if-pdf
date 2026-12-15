@@ -6,8 +6,10 @@
 use std::collections::BTreeSet;
 
 use ifpdf_cos::testing::flat;
+use ifpdf_model::transfer_steps::{Session, refuse_external};
 use ifpdf_model::{
-    Body, Bytes, Document, ErrorKind, Layout, Limits, ObjId, Object, SaveOptions, Transfer, Version,
+    Body, Bytes, Dict, Document, Error, ErrorKind, Layout, Limits, Name, ObjId, Object,
+    SaveOptions, Transfer, Version,
 };
 
 fn id(number: u32) -> ObjId {
@@ -482,6 +484,88 @@ fn freed_copy_is_refused() {
     assert_eq!(error.code(), "edit.argument");
     assert!(error.message.contains("freed"));
     assert_eq!(changed(&target), before);
+}
+
+/// S1-214 T2: the published transfer hooks give their whole refusals. `refuse_external` on each
+/// external-data key. Then, on the source of [`freed_copy_is_refused`], in one target batch:
+/// `Session::alive` on the registry copy of 7, and `Done::check_used` of a session whose write
+/// refers to source page 3, copied before by `pages`. `Done::used` holds only such page (and R4
+/// set) copies; a copy the walk reaches, like that of 7, is checked by the walk. Both are `Ok`
+/// before the copies are freed, both refuse after; the batch is then rolled back.
+#[test]
+fn transfer_hooks_pin_their_refusals() {
+    let stream = id(9);
+    for key in ["F", "FFilter", "FDecodeParms"] {
+        let dict = Dict::from_pairs(vec![(Name::new(key), Object::Int(1))]).unwrap();
+        assert_eq!(
+            refuse_external(&dict, stream, "stream"),
+            Err(Error {
+                kind: ErrorKind::Unsupported,
+                message: "stream with /F, /FFilter or /FDecodeParms (data in an external file, \
+                          §7.3.8.2) is not transferred"
+                    .to_string(),
+                object: Some(stream),
+                offset: None,
+            }),
+            "{key}"
+        );
+    }
+    let plain = Dict::from_pairs(vec![(Name::new("Length"), Object::Int(0))]).unwrap();
+    assert_eq!(refuse_external(&plain, stream, "stream"), Ok(()));
+
+    let source = source_with(
+        "1.7",
+        &[
+            (6, b"<< /A 7 0 R >>"),
+            (7, b"<< /X 1 >>"),
+            (8, b"<< /B 7 0 R >>"),
+        ],
+    );
+    let mut target = target_file("1.7");
+    let mut transfer = Transfer::new(&source);
+    let moved = transfer.objects(&mut target, &[id(6)]).unwrap();
+    // The copy of 7 follows the copy of 6 in walk order (R3).
+    let copy = id(moved.value[0].num + 1);
+    let page = transfer.pages(&mut target, &[1], 2).unwrap().value[0];
+    let stale = |text: &str, freed: ObjId| Error {
+        kind: ErrorKind::Argument,
+        message: format!(
+            "{text} was freed in the target (object {} {}): the transfer registry is stale",
+            freed.num, freed.r#gen
+        ),
+        object: None,
+        offset: None,
+    };
+    let before = changed(&target);
+    let rollback = Error::new(ErrorKind::Argument, "roll the probe back");
+    let mut seen = None;
+    let result = target.batch(|batch| {
+        let mut session = Session::new(&transfer, batch)?;
+        session.walk_live(batch, &Object::Ref(id(8)), 1)?;
+        session.extra(batch, Object::Ref(id(3)))?;
+        let done = session.finish(batch)?;
+        let other = Session::new(&transfer, batch)?;
+        let live = (done.check_used(batch), other.alive(batch, copy));
+        batch.free(copy)?;
+        batch.free(page)?;
+        let freed = (done.check_used(batch), other.alive(batch, copy));
+        seen = Some((done.extra().to_vec(), done.used().clone(), live, freed));
+        Err::<(), _>(rollback.clone())
+    });
+    assert_eq!(result, Err(rollback));
+    assert_eq!(changed(&target), before);
+    let (extra, used, live, freed) = seen.unwrap();
+    // The write rewrote the page reference onto the registry copy and noted that copy.
+    assert_eq!(extra, vec![Object::Ref(page)]);
+    assert_eq!(used, BTreeSet::from([page]));
+    assert_eq!(live, (Ok(()), Ok(())));
+    assert_eq!(
+        freed,
+        (
+            Err(stale("registry copy", page)),
+            Err(stale("source object copy", copy))
+        )
+    );
 }
 
 /// Limits: a closure larger than the free `entries` — `Limit` before the write; slices beyond

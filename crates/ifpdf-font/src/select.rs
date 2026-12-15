@@ -106,7 +106,7 @@ pub(crate) struct Hint {
 
 /// The standard's clause for a CID without a glyph in the CIDFont (R2): the standard — the glyph of
 /// the code's notdef entry, otherwise CID 0; gs draws glyph 0, and even with notdef-CID 0 not the
-/// way it draws its own glyph of CID 0 (the edge differs by a pixel at 72–300 dpi; measurement
+/// way it draws its own glyph of CID 0 (the edge differs by a pixel at 72–300 ppi; measurement
 /// S1-41, step 3.5, `Sh-gid-past-end`).
 pub(crate) const CID_NOTDEF_CLAUSE: &str = "CID without a glyph in the CIDFont is the notdef entry of the code, otherwise CID 0 (ISO 32000-1 §9.7.6.3)";
 

@@ -579,7 +579,7 @@ fn flatten_with_a_mode_refused() {
         // The raster of flattening is built with BPC.
         let mut plan = plan(Model::Cmyk, keep_black, |t| t.bpc = true);
         plan.flatten = Some(ifpdf_flatten::Flatten {
-            dpi: 72,
+            ppi: 72,
             color: ifpdf_flatten::Color {
                 gray: profile(SGREY),
                 rgb: profile(SRGB),
@@ -810,29 +810,6 @@ fn replaced_group_k_only() {
     let source_mode = plates(&source, &off, keep_black);
     assert_eq!(source_mode, plates(&source, &off, KeepBlack::OFF), "source");
     assert!(!close(&source_mode, &out_plates), "the recorded difference");
-}
-
-/// Ruling on D2, item 3: a region kept by `Blend::KeepContent` (here an isolated group
-/// `/CS <PSO>`) is untouched in every mode — the output equals the output at `OFF` byte for
-/// byte and renders at `OFF` as the source. A recorded difference from method (a): the
-/// render of the source in a mode corrects paint colours in this CMYK group.
-#[test]
-fn kept_content_untouched() {
-    let group = "/Group << /S /Transparency /I true /CS [/ICCBased 8 0 R] >>";
-    let off = blend(KeepBlack::OFF, Blend::KeepContent);
-    let source = grouped(group, BLACKS);
-    let source_off = plates(&source, &off, KeepBlack::OFF);
-    let out_off = blended(grouped(group, BLACKS), KeepBlack::OFF, Blend::KeepContent);
-    assert_eq!(plates(&out_off, &off, KeepBlack::OFF), source_off, "OFF");
-    for keep_black in modes() {
-        let out = blended(grouped(group, BLACKS), keep_black, Blend::KeepContent);
-        assert!(saved(&out) == saved(&out_off), "{keep_black:?}");
-    }
-    let pure = keep(KeepCmyk::Pure, KeepGray::Off, KeepRgb::Off);
-    assert!(
-        !close(&plates(&source, &off, pure), &source_off),
-        "the recorded difference"
-    );
 }
 
 /// Page `0 0 20 10` with the page group `/CS /DeviceRGB` and two blacks the modes correct

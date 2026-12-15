@@ -146,9 +146,9 @@ fn device(name: &str) -> Result<(Samples, Format), CliError> {
 /// The parameters of the page file by the keys (brief P5b, items 3, 5).
 #[derive(Clone, Debug)]
 pub struct FileParams {
-    pub dpi: u32,
-    /// The TIFF resolution per axis: `dpi`, or `dpi`/N with `-dDownScaleFactor=N` (brief S1-78
-    /// P5a, decision 2). PNG and JPEG take `dpi`.
+    pub ppi: u32,
+    /// The TIFF resolution per axis: `ppi`, or `ppi`/N with `-dDownScaleFactor=N` (brief S1-78
+    /// P5a, decision 2). PNG and JPEG take `ppi`.
     pub resolution: [f64; 2],
     /// The JPEG quality 1…100: `-dJPEGQ`, and `=0` and no key — 75 (measurement A).
     pub quality: u8,
@@ -226,8 +226,8 @@ pub fn file_profile(samples: Samples, o: &FileParams) -> FileProfile<'_> {
 pub fn page_file(image: &Image, format: Format, o: &FileParams) -> Result<Vec<u8>, EncodeError> {
     let profile = Some(file_profile(image.samples, o));
     match format {
-        Format::Png => image.png(o.dpi, profile),
-        Format::Jpeg => image.jpeg(o.dpi, o.quality, profile),
+        Format::Png => image.png(o.ppi, profile),
+        Format::Jpeg => image.jpeg(o.ppi, o.quality, profile),
         Format::Tiff => image.tiff_at(o.resolution, o.compression, Some(&o.icc), o.cap),
         Format::Pbm => Err(EncodeError("PBM: 1-bit devices only".into())),
     }
@@ -531,8 +531,8 @@ fn pages(
     let mode = screened(plan.device.name);
     let screen = match mode {
         Some(true) => Some(
-            Screen::new(f64::from(plan.dpi), f64::from(plan.dpi), ScreenInk::Gray).map_err(
-                |e| CliError::new("switch.value", format!("-r{}: screen: {e}", plan.dpi)),
+            Screen::new(f64::from(plan.ppi), f64::from(plan.ppi), ScreenInk::Gray).map_err(
+                |e| CliError::new("switch.value", format!("-r{}: screen: {e}", plan.ppi)),
             )?,
         ),
         _ => None,
@@ -545,8 +545,8 @@ fn pages(
     let compression1 = onebit_compression(plan, OneBitCompression::None);
     let device_path = on_device(plan);
     let mut file = FileParams {
-        dpi: plan.dpi,
-        resolution: [f64::from(plan.dpi) / f64::from(factor); 2],
+        ppi: plan.ppi,
+        resolution: [f64::from(plan.ppi) / f64::from(factor); 2],
         quality: quality(plan),
         compression: compression(plan),
         icc: Vec::new(),
@@ -569,7 +569,7 @@ fn pages(
                 .warnings
                 .push(format!("Warning: {}: {}: {}", w.code, o.label, w.text));
         }
-        let mut render = ifpdf_render::Options::new(plan.dpi);
+        let mut render = ifpdf_render::Options::new(plan.ppi);
         // The canvas and `PageOffset` (brief S1-177 P2, decisions 5–6).
         render.media = plan.media;
         render.translate = plan.translate;
@@ -666,7 +666,7 @@ fn pages(
             // (brief S1-181 P2, D6), the same bytes as `page_file`.
             if format == Format::Png && halftone.is_none() && factor < 2 {
                 let mut png = PngFile {
-                    png: PngRows::new(file.dpi, Some(file_profile(samples, &file))),
+                    png: PngRows::new(file.ppi, Some(file_profile(samples, &file))),
                     error: None,
                 };
                 let rows = if device_path {

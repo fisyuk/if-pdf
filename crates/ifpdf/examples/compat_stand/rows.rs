@@ -88,7 +88,7 @@ pub const ROWS: &[Row] = &[
         args: im!("pbmraw", ["-dPrinted=false"]),
     },
     // OCRmyPDF e3c7cb869365dc61882f104cf7a9951c2b8471c9: `src/ocrmypdf/_exec/ghostscript.py`,
-    // `rasterize_pdf`, lines 288–311 (page 1, 300 dpi; `-dUseCropBox`, `-dFILTERVECTOR`,
+    // `rasterize_pdf`, lines 288–311 (page 1, 300 ppi; `-dUseCropBox`, `-dFILTERVECTOR`,
     // `-dPDFSTOPONERROR` by flags).
     Row {
         n: "6",

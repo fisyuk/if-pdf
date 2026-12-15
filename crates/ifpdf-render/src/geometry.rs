@@ -17,7 +17,7 @@ pub struct Geometry {
     /// The raster size in pixels (§1.2).
     pub width: u32,
     pub height: u32,
-    /// The default device matrix [r 0 0 f32(−dpi/72) 0 H], `f32` values (§1.3
+    /// The default device matrix [r 0 0 f32(−ppi/72) 0 H], `f32` values (§1.3
     /// item 1); S1-24 takes the stroke mirroring flag from it.
     pub default: [f64; 6],
     /// The initial CTM of the page, after the rotation, the shift to the box origin and `/UserUnit`
@@ -67,7 +67,7 @@ impl Media {
         }
     }
 
-    /// The canvas in pixels for `Fixed` and `Fit` (measurement: A4 at 10 dpi — 83 × 117): W =
+    /// The canvas in pixels for `Fixed` and `Fit` (measurement: A4 at 10 ppi — 83 × 117): W =
     /// trunc(width·rx/72 + ½), H — the same by ry.
     pub(crate) fn pixels(&self, [rx, ry]: [f64; 2]) -> Option<[f64; 2]> {
         match *self {
@@ -343,9 +343,9 @@ pub(crate) fn layout(page: &Page<'_>, options: &Options) -> Result<Read<Layout>,
     // The size — to the nearest (§1.2); in the page space — up (brief S1-59, T3): the raster covers
     // MediaBox entirely. A side in `f32` carries an error of up to 2⁻²⁴ of the value: a whole
     // number of pixels with an error of no more than 10⁻⁶ of the value is whole (100.3 pt at 720
-    // dpi — 1003, not 1004; measurement of step 0 P1b of S1-59).
-    let side = |v: f64, dpi: f64| {
-        let v = v * dpi / 72.0;
+    // ppi — 1003, not 1004; measurement of step 0 P1b of S1-59).
+    let side = |v: f64, ppi: f64| {
+        let v = v * ppi / 72.0;
         if !page_space {
             (v + 0.5).floor()
         } else if (v - v.round()).abs() <= v.abs() * 1e-6 {
@@ -603,7 +603,7 @@ mod tests {
         assert_eq!(t[5], 270.0);
     }
 
-    /// §1.6: a height of k + ½ pixel loses row 0 (A02: 100.5 pt at 72 dpi).
+    /// §1.6: a height of k + ½ pixel loses row 0 (A02: 100.5 pt at 72 ppi).
     #[test]
     fn half_pixel_height_loses_row_zero() {
         let m = [1.0f32, 0.0, 0.0, -1.0, 0.0, 101.0];

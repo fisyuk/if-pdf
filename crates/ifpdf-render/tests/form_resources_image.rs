@@ -17,14 +17,14 @@ fn scene(name: &str) -> Vec<u8> {
     std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
 }
 
-fn render(name: &str, dpi: u32, gs_mode: bool) -> Rendered {
+fn render(name: &str, ppi: u32, gs_mode: bool) -> Rendered {
     let pdf = scene(name);
     let doc = common::open(&pdf);
     let page = doc.page(1).expect("page").expect("page reads");
-    let mut options = common::gs_options(dpi);
+    let mut options = common::gs_options(ppi);
     options.gs_mode = gs_mode;
     ifpdf_render::render(&doc, &page, &options)
-        .unwrap_or_else(|e| panic!("{name}, {dpi} dpi, gs mode {gs_mode}: {e}"))
+        .unwrap_or_else(|e| panic!("{name}, {ppi} ppi, gs mode {gs_mode}: {e}"))
 }
 
 fn hash(r: &Rendered) -> String {
@@ -47,14 +47,14 @@ fn inked(r: &Rendered, plate: &[u8]) -> usize {
 
 /// The control draws: the image covers the whole page, so every pixel of the cyan and the
 /// yellow plate carries ink (RGB green converts to C and Y > 0, step 0 table).
-fn control(dpi: u32, gs_mode: bool) -> String {
-    let r = render("i1r", dpi, gs_mode);
+fn control(ppi: u32, gs_mode: bool) -> String {
+    let r = render("i1r", ppi, gs_mode);
     let pixels = (r.plates.width * r.plates.height) as usize;
     for plate in [&b"Cyan"[..], b"Yellow"] {
         assert_eq!(
             inked(&r, plate),
             pixels,
-            "i1r, {dpi} dpi, gs mode {gs_mode}: {} plate covers the page",
+            "i1r, {ppi} ppi, gs mode {gs_mode}: {} plate covers the page",
             String::from_utf8_lossy(plate)
         );
     }
@@ -66,14 +66,14 @@ fn control(dpi: u32, gs_mode: bool) -> String {
 /// `/Im`. Each draws the control's plates byte for byte.
 #[test]
 fn image_in_form_without_resources_equals_control() {
-    for dpi in [72, 300] {
+    for ppi in [72, 300] {
         for gs_mode in [false, true] {
-            let want = control(dpi, gs_mode);
+            let want = control(ppi, gs_mode);
             for name in ["i1n", "i3", "i4"] {
                 assert_eq!(
-                    hash(&render(name, dpi, gs_mode)),
+                    hash(&render(name, ppi, gs_mode)),
                     want,
-                    "{name} = i1r at {dpi} dpi, gs mode {gs_mode}"
+                    "{name} = i1r at {ppi} ppi, gs mode {gs_mode}"
                 );
             }
         }
@@ -85,12 +85,12 @@ fn image_in_form_without_resources_equals_control() {
 /// control's: the image is drawn in full over the fill.
 #[test]
 fn image_over_fill_in_form_without_resources() {
-    for dpi in [72, 300] {
+    for ppi in [72, 300] {
         for gs_mode in [false, true] {
             assert_eq!(
-                hash(&render("i2n", dpi, gs_mode)),
-                control(dpi, gs_mode),
-                "i2n = i1r at {dpi} dpi, gs mode {gs_mode}"
+                hash(&render("i2n", ppi, gs_mode)),
+                control(ppi, gs_mode),
+                "i2n = i1r at {ppi} ppi, gs mode {gs_mode}"
             );
         }
     }

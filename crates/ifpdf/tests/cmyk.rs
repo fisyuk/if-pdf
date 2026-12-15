@@ -195,7 +195,7 @@ fn k2_tiffsep_names() {
 }
 
 /// K3: the `tiffsep` plates and composite from the CLI are byte-equal to the `separate` files of
-/// the same page and dpi; the `tiff32nc` composite equals the `separate` composite with the same
+/// the same page and ppi; the `tiff32nc` composite equals the `separate` composite with the same
 /// `unavailable` (all spot inks of the page), without compression and with an ICC tag; the
 /// `pamcmyk32` data are a strip of the same composite (an uncompressed TIFF: one strip right after
 /// the 8-byte header).
@@ -219,7 +219,7 @@ fn k3_equals_separate() {
         let sink = MemorySink::new();
         let options = Options {
             pages: Some(vec![page]),
-            dpi: 72,
+            ppi: 72,
             ..Options::default()
         };
         let done = Separate::default()
@@ -261,7 +261,7 @@ fn k3_equals_separate() {
         let sink = MemorySink::new();
         let options = Options {
             pages: Some(vec![page]),
-            dpi: 72,
+            ppi: 72,
             plates: false,
             compression: Compression::None,
             composite_format: CompositeFormat::Tiff,
@@ -295,7 +295,7 @@ fn k3_equals_separate() {
 
 /// K4, gate 1: the `inkcov`/`ink_cov` number is the formula on our composite; the line format —
 /// measurement P3 (`%8.5f` separated by spaces, ` CMYK OK`). Gate 2 — gs on the same synthetics
-/// (edges on the pixel grid at 72 dpi, at 75 dpi — the half-up rule).
+/// (edges on the pixel grid at 72 ppi, at 75 ppi — the half-up rule).
 #[test]
 fn k4_coverage() {
     let d = dir("k4");

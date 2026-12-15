@@ -1,5 +1,5 @@
 //! Resolution per axis (brief S1-78 P2a, item 1): the field `Options::resolution` and `axes()`. A
-//! pair (n, n) with an integer n — the same plates as `dpi = n`; the size and the initial matrix —
+//! pair (n, n) with an integer n — the same plates as `ppi = n`; the size and the initial matrix —
 //! per axis; stroke adjust by default — by the smaller axis; invalid axes — `render.options`.
 
 use ifpdf_cos::testing::{document, stream_object};
@@ -41,17 +41,17 @@ const CONTENT: &str = "0 0 0 1 k 0 0 72 36 re f 1 0 0 0 k 0 30 6 6 re f \
                        0 1 0 0 K 1.7 w 5.13 2 m 5.13 34 l 2 3.21 m 70 3.21 l S";
 
 #[test]
-fn integer_pair_equals_dpi() {
+fn integer_pair_equals_ppi() {
     for page in [
         "/MediaBox [0 0 72 36] /Resources << >>",
         "/MediaBox [10 20 82 56] /Rotate 90 /Resources << >>",
     ] {
         let doc = open(page, CONTENT);
-        for dpi in [72u32, 100, 150, 300] {
-            let pair = with_axes([f64::from(dpi); 2]);
+        for ppi in [72u32, 100, 150, 300] {
+            let pair = with_axes([f64::from(ppi); 2]);
             assert!(
-                plates(&doc, &pair) == plates(&doc, &Options::new(dpi)),
-                "{page}, {dpi} dpi"
+                plates(&doc, &pair) == plates(&doc, &Options::new(ppi)),
+                "{page}, {ppi} ppi"
             );
         }
     }

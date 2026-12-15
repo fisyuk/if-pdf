@@ -1,7 +1,7 @@
 //! Random cases of the S1-28 kinds (the brief, step 0 and A3): F1, Lab within the encoding, Lab and
 //! ICC wider, ICC on Lab, types 4 and 5 with a function output outside the space, Ts9 on meshes.
 //! The seeds, ranges and the number of cases are fixed by this file before the first comparison
-//! with gs; pages of 100 × 100 pt, resolutions 72, 150, 300, 600 dpi. The numbers are in decimal
+//! with gs; pages of 100 × 100 pt, resolutions 72, 150, 300, 600 ppi. The numbers are in decimal
 //! notation.
 // The angle range is the literal 6.28, as in `mesh_families.rs`.
 #![allow(clippy::approx_constant)]
@@ -21,7 +21,7 @@ const SEED_T45: u64 = 0x5128_0016;
 const SEED_C9_MESH: u64 = 0x5128_0017;
 
 const MB: &str = "0 0 100 100";
-const DPIS: [u32; 4] = [72, 150, 300, 600];
+const PPIS: [u32; 4] = [72, 150, 300, 600];
 const EXTENDS: [&str; 4] = ["false false", "true false", "false true", "true true"];
 /// The mesh coordinates: the whole page.
 const XY: (f64, f64) = (0.0, 100.0);
@@ -30,7 +30,7 @@ fn case(name: String, pdf: Vec<u8>, expect: Expect, warning: Option<&'static str
     Case {
         name: format!("р11-{name}"),
         pdf,
-        dpis: DPIS.to_vec(),
+        ppis: PPIS.to_vec(),
         expect,
         warning,
         built: None,
@@ -279,7 +279,7 @@ fn f1() -> Vec<Case> {
         out.push(Case {
             name: format!("р11-ф1-{i:03}"),
             pdf: page(&env, &res, &shading, &objects, true),
-            dpis: DPIS.to_vec(),
+            ppis: PPIS.to_vec(),
             expect,
             warning: None,
             built: None,
@@ -955,7 +955,7 @@ fn c9_mesh() -> Vec<Case> {
 /// Cases where 1–2 pixels differ are a gs colour error at the ends of the lists (§20.4 item 4): a
 /// trial repeat of the error gives 'matched' (`measurements.md` §8, §9). The expectation was
 /// changed after the first comparison to [`Expect::SmoothOrStandard`]; a difference is allowed only
-/// in the jobs (device, dpi) where it was measured (diff review, item 4; `measurements.md` §14).
+/// in the jobs (device, ppi) where it was measured (diff review, item 4; `measurements.md` §14).
 ///
 /// Case 2 of [`f1`] is a type 1 `SmoothStandard` case since S1-197 (its page sets `/SM` above 0.02), so
 /// [`all`] does not change it, and the type 1 paint pass writes no `pdf.by_standard`. Its listed

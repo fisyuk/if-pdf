@@ -14,6 +14,7 @@
 //! differs — `pdf.by_standard` (decision of 2026-11-29). The pass goes to the end; the refusal —
 //! after the pass (`lib.rs`), as for the not-ready kinds of the colour conversion of S1-15.
 
+use std::cell::Cell;
 use std::sync::Arc;
 
 use ifpdf_color::{Converter, Ink, Intent, Painted, indexed_index, intent_of};
@@ -22,8 +23,8 @@ use ifpdf_image::{Decode, Layout, Opened};
 use ifpdf_model::filter::Work as Data;
 use ifpdf_model::{Document, Object};
 use ifpdf_raster::image::{
-    Axis, Branch, Context, Depth, Filter, FilterRules, FilterSpec, Interpolation, Kind, Placement,
-    Rules, Target,
+    Axis, Branch, Context, Depth, Filter, FilterRules, FilterSpec, Interpolation, Kind,
+    Orientation, Placement, Rules, Target,
 };
 use ifpdf_raster::{Area, PixelRect};
 
@@ -73,24 +74,84 @@ fn push(list: &mut Vec<String>, text: String) {
 /// and the rows.
 type Key = (ifpdf_model::ObjId, usize, u32);
 
+/// The bytes of a chunk of a record (S1-206, D1): a record grows by whole rows in chunks of about
+/// this size, never by doubling one buffer. 16 MiB: the least margin of S1-206 step 7 of 4, 8, 16.
+pub(crate) const CHUNK: usize = 16 << 20;
+
 /// The rows of a stream without a codec, given by one decompression (S1-75 P3, R2): the row samples
 /// in order, their number, the decompression notes and the `image_work` count charged by it. The
 /// store of [`crate::KeptDocument`] holds the same record for a stream with any codec (S1-178).
+///
+/// The rows are held in chunks of `per` whole rows (S1-206, D1), each allocated once, at its first
+/// row, with the capacity of the rows it can still take: row `y` is in chunk `y / per` at offset
+/// `(y % per) × row_bytes`. A whole record holds `row_bytes × count` bytes of rows, with no spare
+/// capacity and no growth copy.
 pub(crate) struct Kept {
-    rows: Vec<u8>,
+    chunks: Vec<Vec<u8>>,
+    row_bytes: usize,
+    height: u32,
+    /// Rows per chunk, at least 1.
+    per: usize,
     count: u32,
     notes: ifpdf_image::Notes,
     work: u64,
 }
 
 impl Kept {
-    fn new(capacity: usize) -> Kept {
+    /// An empty record of an image of `height` rows of `row_bytes` bytes, in chunks of
+    /// `max(1, chunk / row_bytes)` rows ([`CHUNK`] outside the tests).
+    pub(crate) fn new(row_bytes: usize, height: u32, chunk: usize) -> Kept {
         Kept {
-            rows: Vec::with_capacity(capacity),
+            chunks: Vec::new(),
+            row_bytes,
+            height,
+            per: chunk.checked_div(row_bytes).unwrap_or(usize::MAX).max(1),
             count: 0,
             notes: ifpdf_image::Notes::default(),
             work: 0,
         }
+    }
+
+    /// Append the next row. A new chunk of `b` bytes is allocated only once `grow(b)` grants it.
+    /// False, the row not kept: `grow` refused, or the row is past the image's height or not of
+    /// its row size (a decode gives neither).
+    fn push(&mut self, data: &[u8], grow: impl FnOnce(u64) -> bool) -> bool {
+        if self.count >= self.height || data.len() != self.row_bytes {
+            return false;
+        }
+        let at = self.count as usize % self.per;
+        if at == 0 {
+            let rows = self.per.min((self.height - self.count) as usize);
+            let bytes = rows.saturating_mul(self.row_bytes);
+            if !grow(bytes as u64) {
+                return false;
+            }
+            self.chunks.push(Vec::with_capacity(bytes));
+        }
+        let Some(chunk) = self.chunks.last_mut() else {
+            return false;
+        };
+        chunk.extend_from_slice(data);
+        self.count += 1;
+        true
+    }
+
+    /// Row `y` of the record.
+    fn row(&self, y: u32) -> Option<&[u8]> {
+        let y = y as usize;
+        let at = (y % self.per) * self.row_bytes;
+        self.chunks.get(y / self.per)?.get(at..at + self.row_bytes)
+    }
+
+    /// A whole record of `rows` of `row_bytes` bytes with the warning `note` (T2 of S1-206).
+    #[cfg(test)]
+    pub(crate) fn built(row_bytes: usize, rows: &[Vec<u8>], note: &str) -> Kept {
+        let mut kept = Kept::new(row_bytes, rows.len() as u32, CHUNK);
+        for row in rows {
+            assert!(kept.push(row, |_| true), "a row of {row_bytes} bytes");
+        }
+        kept.notes.warnings.push(note.to_string());
+        kept
     }
 
     /// The bytes of the record in the store (S1-178, D6): its rows and its notes.
@@ -111,7 +172,8 @@ impl Kept {
             .iter()
             .map(|note| note.text.len() + note.was.as_ref().map_or(0, String::len))
             .sum();
-        (self.rows.capacity() + texts + drawn) as u64
+        let rows: usize = self.chunks.iter().map(Vec::capacity).sum();
+        (rows + texts + drawn) as u64
     }
 }
 
@@ -188,14 +250,24 @@ pub(crate) struct Reader<'a> {
     /// The store's record, served in place of the decode (a hit).
     stored: Option<Arc<Kept>>,
     /// The rows of a decode for the store when the pass record does not take them. Unlike the pass
-    /// record it is not reserved before the decode (security review of S1-178 P1): it grows as
-    /// decoded rows arrive, so a broken file that declares a huge image allocates nothing for it.
+    /// record it is not reserved before the decode (security review of S1-178 P1): it grows by one
+    /// chunk at the first row of each chunk, of at most the larger of [`CHUNK`] bytes and one row,
+    /// charged to the store before it is allocated, so a broken file that declares a huge image
+    /// and gives few rows allocates one chunk for it. An image past the store limit or
+    /// `limits.image_bytes` is not captured.
     capture: Option<Kept>,
-    /// The bytes a capture may reach: the image's `row_bytes × height`. An image past the store
-    /// limit or `limits.image_bytes` is not captured, and a capture grows by at most this size.
-    bound: u64,
+    /// The capture's charge to the store (S1-206, D2): each chunk is charged before it is
+    /// allocated. It stays beside the capture and goes to the put with it, never into the record.
+    charge: Option<crate::kept::Charge>,
     /// A capture read in full.
     captured: Option<Kept>,
+    /// The Flate restart index of the stream (S1-212 P1), found in the store after its record
+    /// missed while no pass record is being filled: [`Reader::rows_wanted`] may serve from it.
+    index: Option<Arc<crate::kept::Index>>,
+    /// The index the decode built, with its notes and charge, for the store.
+    built: Option<crate::kept::Index>,
+    /// The draw was served from `index`.
+    resumed: bool,
 }
 
 impl<'a> std::ops::Deref for Reader<'a> {
@@ -230,8 +302,11 @@ impl<'a> Reader<'a> {
             store: None,
             stored: None,
             capture: None,
-            bound: 0,
+            charge: None,
             captured: None,
+            index: None,
+            built: None,
+            resumed: false,
         };
         let layout = reader.opened.layout();
         let id = match src {
@@ -267,11 +342,18 @@ impl<'a> Reader<'a> {
             let bound = kept.limit().min(dev.limits.image_bytes);
             match kept.image(&key, &layout) {
                 Some(record) => reader.stored = Some(record),
-                None if reader.record.is_none() && need <= bound => {
-                    reader.capture = Some(Kept::new(0));
-                    reader.bound = need;
+                None => {
+                    // S1-212 P1: the stream's Flate restart index, else its build by the decode.
+                    match kept.index(&key, &layout) {
+                        Some(index) if reader.record.is_none() => reader.index = Some(index),
+                        Some(_) => {}
+                        None => reader.opened.build_index(),
+                    }
+                    if reader.record.is_none() && need <= bound {
+                        reader.capture = Some(Kept::new(layout.row_bytes, layout.height, CHUNK));
+                        reader.charge = Some(kept.charge());
+                    }
                 }
-                None => {}
             }
             reader.store = Some(key);
         }
@@ -303,12 +385,12 @@ impl<'a> Reader<'a> {
         if cache.memory.saturating_add(need) > image_bytes {
             return;
         }
-        let Ok(capacity) = usize::try_from(need) else {
+        if usize::try_from(need).is_err() {
             return;
-        };
+        }
         cache.used = true;
         reader.key = Some(key);
-        reader.record = Some(Kept::new(capacity));
+        reader.record = Some(Kept::new(layout.row_bytes, layout.height, CHUNK));
         reader.held = need;
         dev.images.held = dev.images.held.saturating_add(need);
     }
@@ -331,10 +413,8 @@ impl<'a> Reader<'a> {
             }
             *work = Data::new(work.left().saturating_sub(kept.work as usize));
             self.replayed = self.replayed.saturating_add(kept.work);
-            let bytes = self.opened.layout().row_bytes;
             for y in 0..kept.count {
-                let at = y as usize * bytes;
-                let Some(data) = kept.rows.get(at..at + bytes) else {
+                let Some(data) = kept.row(y) else {
                     break;
                 };
                 if row(y, data) == Flow::Stop {
@@ -350,17 +430,18 @@ impl<'a> Reader<'a> {
             if kept.work <= work.left() as u64 {
                 *work = Data::new(work.left().saturating_sub(kept.work as usize));
                 self.replayed = self.replayed.saturating_add(kept.work);
-                let bytes = self.opened.layout().row_bytes;
                 let mut record = self.record.take();
                 let mut whole = true;
                 for y in 0..kept.count {
-                    let at = y as usize * bytes;
-                    let Some(data) = kept.rows.get(at..at + bytes) else {
+                    let Some(data) = kept.row(y) else {
                         break;
                     };
-                    if let Some(record) = record.as_mut() {
-                        record.rows.extend_from_slice(data);
-                        record.count += 1;
+                    // The pass record's chunks are granted: its reservation is in `images.held`.
+                    if record
+                        .as_mut()
+                        .is_some_and(|record| !record.push(data, |_| true))
+                    {
+                        record = None;
                     }
                     if row(y, data) == Flow::Stop {
                         whole = false;
@@ -381,38 +462,37 @@ impl<'a> Reader<'a> {
             self.store = None;
         }
         let into_pass = self.record.is_some();
+        // Taken first: a capture left behind frees its chunks before its charge releases them.
+        let mut charge = self.charge.take();
         let Some(mut record) = self.record.take().or_else(|| self.capture.take()) else {
-            return self.opened.rows(work, row);
+            let before = work.left();
+            let result = self.opened.rows(work, row);
+            self.take_built(&result, before.saturating_sub(work.left()));
+            return result;
         };
-        // The pass record was reserved for all its rows; a capture grows as rows arrive, doubling
-        // its capacity by `reserve_exact` but never past the image's size, so it allocates no more
-        // than the record it becomes (diff review of S1-178 P1).
-        let bound = match into_pass {
-            true => u64::MAX,
-            false => self.bound,
-        };
-        let cap = usize::try_from(bound).unwrap_or(usize::MAX);
+        // Both records grow by chunks as rows arrive (D1 of S1-206), never past the image's size:
+        // the pass record's are granted, its reservation being in `images.held`; a capture's are
+        // charged to the store before they are allocated (D2).
         let before = work.left();
         let mut whole = true;
         let result = self.opened.rows(work, |y, data| {
-            let len = record.rows.len();
-            if whole && (len + data.len()) as u64 <= bound {
-                if record.rows.capacity() - len < data.len() {
-                    let more = record.rows.capacity().max(data.len()).min(cap - len);
-                    record.rows.reserve_exact(more);
-                }
-                record.rows.extend_from_slice(data);
-                record.count += 1;
-            } else if whole {
-                // Defensive: a decode gives at most `/Height` rows, so its rows never pass the
-                // image's size.
-                record.rows = Vec::new();
+            if whole
+                && !record.push(data, |bytes| {
+                    into_pass || charge.as_mut().is_some_and(|charge| charge.grow(bytes))
+                })
+            {
+                // A growth the store refused, or defensive (a decode gives at most `/Height` rows
+                // of the row size): the record and its charge are dropped, the lock released, and
+                // the decode goes on as without them.
+                record.chunks = Vec::new();
+                charge = None;
                 whole = false;
             }
             let flow = row(y, data);
             whole &= flow == Flow::Continue;
             flow
         });
+        self.take_built(&result, before.saturating_sub(work.left()));
         if let Ok(notes) = &result
             && whole
         {
@@ -420,10 +500,99 @@ impl<'a> Reader<'a> {
             record.work = before.saturating_sub(work.left()) as u64;
             match into_pass {
                 true => self.done = Some(record),
-                false => self.captured = Some(record),
+                false => {
+                    self.captured = Some(record);
+                    self.charge = charge;
+                }
             }
         }
         result
+    }
+
+    /// The index a decode built and kept (S1-212 P1), with the decode's notes and `image_work`
+    /// charge `work`, as a record holds them; its bytes are the index's and the notes'.
+    fn take_built(&mut self, result: &Result<ifpdf_image::Notes, ifpdf_image::Error>, work: usize) {
+        if let (Some(index), Ok(notes)) = (self.opened.take_index(), result) {
+            let mut sized = Kept::new(0, 0, CHUNK);
+            sized.notes = notes.clone();
+            self.built = Some(crate::kept::Index {
+                bytes: index.bytes().saturating_add(sized.bytes()),
+                index,
+                notes: notes.clone(),
+                work: work as u64,
+            });
+        }
+    }
+
+    /// The rows of [`draw_opened`]'s loop (S1-212 P1, design "Serving"). With the stream's Flate
+    /// restart index and its charge within the work left, and `wanted` not all rows (`None`): the
+    /// charge and notes of the decode that built it, and only the rows the loop acts on: from the
+    /// first row to the one after which `warm` is set, then `[r0, r1]` of `wanted`, resumed from
+    /// the latest point serving `r0` when that point lies past the row reached (else inflated on,
+    /// delivering nothing); with no rows (`Some(None)`) it stops after the warm rows. `wanted`
+    /// gets the whole rows the data hold (the index's), past which no row is delivered. Otherwise
+    /// [`Reader::rows`].
+    pub(crate) fn rows_wanted(
+        &mut self,
+        work: &mut Data,
+        warm: &Cell<bool>,
+        wanted: impl FnOnce(u64) -> Option<Option<(u32, u32)>>,
+        mut row: impl FnMut(u32, &[u8]) -> Flow,
+    ) -> Result<ifpdf_image::Notes, ifpdf_image::Error> {
+        let served = self
+            .index
+            .take()
+            .filter(|entry| entry.work <= work.left() as u64)
+            .and_then(|entry| Some((wanted(entry.index.rows())?, entry)));
+        let Some((range, entry)) = served else {
+            return self.rows(work, row);
+        };
+        *work = Data::new(work.left().saturating_sub(entry.work as usize));
+        // A served draw captures nothing: the capture leaves before its charge releases.
+        self.capture = None;
+        self.charge = None;
+        self.resumed = true;
+        let index = &entry.index;
+        let row_bytes = self.opened.layout().row_bytes as u64;
+        // The rows inflated, from point 0 and then from the point serving `r0`.
+        let mut rows = 0u64;
+        let mut jump = false;
+        let mut stopped = false;
+        let mut result = self.opened.resumed_rows(index, 0, |y, data| {
+            rows = u64::from(y) + 1;
+            if warm.get() {
+                let Some((r0, r1)) = range else {
+                    return Flow::Stop;
+                };
+                if y > r1 {
+                    return Flow::Stop;
+                }
+                if y < r0 {
+                    jump = index.point_row(u64::from(r0)) > u64::from(y);
+                    return if jump { Flow::Stop } else { Flow::Continue };
+                }
+            }
+            let flow = row(y, data);
+            stopped = flow == Flow::Stop;
+            flow
+        });
+        if let (Ok(()), Some((r0, r1)), true, false) = (&result, range, jump, stopped) {
+            let first = index.point_row(u64::from(r0));
+            let mut last = None;
+            result = self.opened.resumed_rows(index, r0, |y, data| {
+                last = Some(u64::from(y));
+                if y > r1 {
+                    return Flow::Stop;
+                }
+                row(y, data)
+            });
+            rows += last.map_or(0, |last| (last + 1).saturating_sub(first));
+        }
+        let inflated = rows.saturating_mul(row_bytes);
+        self.replayed = self
+            .replayed
+            .saturating_add(entry.work.saturating_sub(inflated));
+        result.map(|()| entry.notes.clone())
     }
 
     /// The rows of an image as [`Opened::rows_padded`]: all `/Height` rows, the incomplete last row
@@ -452,7 +621,16 @@ impl<'a> Reader<'a> {
         {
             let record = done.clone().or(self.captured.map(Arc::new));
             if let Some(record) = record {
-                kept.put_image(key, self.opened.layout(), record);
+                kept.put_image(key, self.opened.layout(), record, self.charge);
+            }
+        }
+        // S1-212 P1: the index a decode built, after its record; a draw served from one.
+        if let (Some(kept), Some(key)) = (dev.kept.as_ref(), self.store.as_ref()) {
+            if let Some(index) = self.built {
+                kept.put_index(key, self.opened.layout(), index);
+            }
+            if self.resumed {
+                kept.resumed();
             }
         }
         let Some(cache) = dev.images.cache.as_deref_mut() else {
@@ -462,7 +640,10 @@ impl<'a> Reader<'a> {
         if let (Some(key), Some(record)) = (self.key, done)
             && !cache.closed
         {
-            cache.memory = cache.memory.saturating_add(record.rows.capacity() as u64);
+            // The pass record's reservation, `row_bytes × height` (D1 of S1-206): a record of a
+            // decode that ended short holds less, and the accounting of later passes stays as
+            // it was.
+            cache.memory = cache.memory.saturating_add(self.held);
             cache.entries.insert(key, record);
         }
     }
@@ -670,7 +851,7 @@ fn consume(dev: &mut Device<'_>, image: &Image, work: &mut Data) -> Result<(), E
     let limits = image_limits(dev);
     let declared = as_declared(image);
     let opened = match ifpdf_image::open(dev.doc, &declared, image.inline_data(), &limits, work) {
-        Ok(opened) => opened,
+        Ok(opened) => opened.with_threads(dev.threads()),
         Err(error) => return refused(dev, error),
     };
     let mut opened = Reader::new(
@@ -1011,6 +1192,74 @@ fn context(dev: &Device<'_>) -> Context {
     }
 }
 
+/// D3 (i) of S1-207 P1: a draw paints in page device coordinates: not into a tiling cell or its
+/// region, not inside a Type 3 glyph.
+fn cuttable(dev: &Device<'_>) -> bool {
+    !dev.in_tile()
+        && !dev.tiling_collecting()
+        && !dev.in_glyph()
+        && !dev.glyph_collecting()
+        && dev.offset() == (0, 0)
+}
+
+/// The window cut of a draw by its colour space (S1-207 P1 D3 (ii); S1-215 P1, `design.md`,
+/// 'Eligibility after this task').
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ColourCut {
+    /// Not cut.
+    No,
+    /// No evaluation of a sample adds to the page's warnings, repairs or notes, or refuses other
+    /// than by a limit, beyond the first evaluation of the draw: cut after S1-207's warm row.
+    Plain,
+    /// The evaluations add a union over the sample values the draw evaluates (the K = 1 − g count,
+    /// the Indexed note, a short table's mark): cut with the values pass ([`Values`]).
+    Valued,
+}
+
+/// D3 (ii) of S1-207 P1 with S1-215 P1: a Device or ICCBased space into a soft mask's gray is
+/// plain; into the plates of a CMYK device outside any group with its own colour space other than
+/// a Device one (the CIE count of ISO 32000-2 §11.7.2 counts evaluations) it is plain, gray
+/// valued (the K = 1 − g count follows the values). An Indexed space over such a base is valued
+/// (its note and a short table's mark follow the values); Separation, DeviceN, Lab and Cal spaces,
+/// and every space into a process space, are not cut (their notes and counts follow more than
+/// one value, or count evaluations).
+fn colour_cuttable(dev: &Device<'_>, space: &ColorSpace) -> ColourCut {
+    let (base, indexed) = match space {
+        ColorSpace::Indexed { base, .. } => (&**base, true),
+        space => (space, false),
+    };
+    let gray = match base {
+        ColorSpace::DeviceGray => true,
+        ColorSpace::DeviceRGB | ColorSpace::DeviceCMYK => false,
+        ColorSpace::IccBased {
+            n,
+            alternate_dropped: false,
+            ..
+        } if matches!(n, 1 | 3 | 4) => *n == 1,
+        _ => return ColourCut::No,
+    };
+    let Some(converter) = dev.converter.as_ref() else {
+        return ColourCut::No;
+    };
+    let cut = match converter.target() {
+        ifpdf_color::Target::MaskGray => ColourCut::Plain,
+        ifpdf_color::Target::Planes
+            if !converter.device_additive() && (!dev.composing() || dev.image_cut.spaced == 0) =>
+        {
+            if gray {
+                ColourCut::Valued
+            } else {
+                ColourCut::Plain
+            }
+        }
+        ifpdf_color::Target::Planes | ifpdf_color::Target::Process(_) => ColourCut::No,
+    };
+    match cut {
+        ColourCut::Plain if indexed => ColourCut::Valued,
+        cut => cut,
+    }
+}
+
 /// The `ifpdf-image` limits from the render limits.
 fn image_limits(dev: &Device<'_>) -> ifpdf_image::Limits {
     ifpdf_image::Limits {
@@ -1050,8 +1299,8 @@ fn draw_in_as(
     let limits = image_limits(dev);
     let declared = as_declared(image);
     let opened = match ifpdf_image::open(doc, &declared, image.inline_data(), &limits, work) {
-        Ok(opened) if soft => opened.marked_mask(),
-        Ok(opened) => opened,
+        Ok(opened) if soft => opened.marked_mask().with_threads(dev.threads()),
+        Ok(opened) => opened.with_threads(dev.threads()),
         Err(error) => return refused(dev, error),
     };
     let mut opened = Reader::new(
@@ -1146,14 +1395,30 @@ fn draw_opened(
             .not_ready("/Interpolate of an image with a stream /Mask (not measured)");
         return Ok(());
     }
+    // S1-207 P1 D2, D3: the area the loops sample, cut to the window's held area for an eligible
+    // draw (the `/Interpolate` filter is not cut). S1-215 P1: a valued draw is cut only when its
+    // placement gives the samples its rows paint (not a skew) and its rows hold one component (the
+    // values pass keys on component 0, `Values::seen`).
+    let vis = visible.intersect(&placement.bounds());
+    let cut = if interp.is_none() && !key && sgray.is_none() && cuttable(dev) {
+        colour_cuttable(dev, &space)
+    } else {
+        ColourCut::No
+    };
+    let samples = match cut {
+        ColourCut::Valued if layout.components == 1 => placement.row_samples(&vis),
+        ColourCut::Valued | ColourCut::Plain | ColourCut::No => None,
+    };
+    let held = if cut == ColourCut::Plain || samples.is_some() {
+        dev.image_cut.take(vis)
+    } else {
+        vis
+    };
     let open = match &mask_src {
-        Some(src) => {
-            let rect = visible.intersect(&placement.bounds());
-            match mask_raster(dev, src, &ctm, &layout, rect, work)? {
-                Some(raster) => Some(raster),
-                None => return Ok(()),
-            }
-        }
+        Some(src) => match mask_raster(dev, src, &ctm, &layout, held, work)? {
+            Some(raster) => Some(raster),
+            None => return Ok(()),
+        },
         None => None,
     };
     if let Some(interp) = interp {
@@ -1307,7 +1572,6 @@ fn draw_opened(
         && !round16
         && takes16(dev, &colors.space, &decode);
     colors.exact = raw16;
-    let vis = visible.intersect(&placement.bounds());
     let mut sampler = Sampler {
         decode: &decode,
         key: color_key.as_ref(),
@@ -1332,13 +1596,37 @@ fn draw_opened(
         && !dev.tiling_collecting()
         && open.is_none();
     let mut rows = if taken {
-        Rows::new(&placement, vis, area, colors.planes)
+        Rows::new(&placement, held, area, colors.planes)
     } else {
         None
     };
+    // S1-215 P1: a cut valued draw runs the values pass over the uncut area.
+    let mut values = samples
+        .filter(|_| held != vis)
+        .map(|samples| Values::new(vis, samples, layout.bits));
+    // S1-207 P1 D2: a cut plain draw samples its rows uncut up to the first row that evaluates a
+    // sample, so that the converter's first evaluation (the space's preparation) happens as in the
+    // uncut draw even when no sample lies inside the held area. A valued draw starts warm: its
+    // values pass makes that evaluation (S1-215 P1, `design.md`, 'The values pass', 2).
+    let warm = Cell::new(held == vis || values.is_some());
     let mut failure: Option<Error> = None;
-    let notes = opened.rows(work, |j, row| {
-        if failure.is_some() || vis.is_empty() {
+    // S1-212 P1: with a Flate restart index of the image in the store, the rows after the warm
+    // row that act over `held` (design "Skipped rows"); computed only once one is found, over
+    // the rows the data hold; `examined` counts the rows looked at, for the store's test hook. A
+    // cut valued draw wants every row (`None`): its values pass runs on each row that paints over
+    // the uncut area (S1-215 `design.md`, 'With S1-212').
+    let examined = Cell::new(0u64);
+    let valued = values.is_some();
+    let wanted = |rows: u64| {
+        if valued {
+            return None;
+        }
+        let rows = u32::try_from(rows).unwrap_or(u32::MAX).min(layout.height);
+        wanted_rows(&placement, held, rows, &examined)
+    };
+    let notes = opened.rows_wanted(work, &warm, wanted, |j, row| {
+        let vis = if warm.get() { held } else { vis };
+        if failure.is_some() || (vis.is_empty() && values.is_none()) {
             return Flow::Continue;
         }
         // The cancel flag, once per source row (brief S1-174, D4 items 2, 4): the rows of one
@@ -1347,8 +1635,19 @@ fn draw_opened(
             failure = Some(Error::Cancelled);
             return Flow::Stop;
         }
+        // S1-215 P1: the values the uncut row evaluates, before the row's cut paint (by spans or
+        // by `Rows`), also when the held area is empty.
+        if let Some(values) = values.as_mut()
+            && let Err(error) = values.row(dev, &mut colors, &mut sampler, &placement, j, row)
+        {
+            failure = Some(error);
+            return Flow::Stop;
+        }
+        if vis.is_empty() {
+            return Flow::Continue;
+        }
         let left = dev.limits.work.saturating_sub(dev.spent.work);
-        if let Some(rows) = rows.as_mut()
+        if let Some(rows) = rows.as_mut().filter(|_| warm.get())
             && let Some(extent) = placement.row_extent(j, &vis)
             && let Some(result) = rows.row(
                 dev,
@@ -1368,10 +1667,12 @@ fn draw_opened(
             return Flow::Continue;
         }
         let mut inner: Option<Error> = None;
+        let mut sampled = false;
         let spans = placement.row_spans(j, &vis, left, |y, x0, x1, i| {
             if inner.is_some() {
                 return;
             }
+            sampled = true;
             let outcome = match sampler.outcome(dev, &mut colors, row, i) {
                 Ok((outcome, _)) => outcome,
                 Err(error) => {
@@ -1391,16 +1692,113 @@ fn draw_opened(
             (Ok(done), None) => charge(dev, done),
             (Err(error), None) => Err(dev.raster_error(error)),
         };
+        warm.set(warm.get() | sampled);
         if let Err(error) = result {
             failure = Some(error);
             return Flow::Stop;
         }
         Flow::Continue
     });
+    if examined.get() > 0
+        && let Some(kept) = dev.kept.as_ref()
+    {
+        kept.scanned(examined.get());
+    }
     if sampler.differs {
         push(&mut dev.images.notes.standard, INDEX_NOTE.into());
     }
     finish(dev, notes, failure, colors.memory())
+}
+
+/// The values pass of a cut valued draw (brief S1-215 P1, `design.md`, 'The values pass'): before
+/// the cut paint of each image row that paints over the uncut area, each sample the uncut row
+/// paints whose raw value the draw has not evaluated yet goes through [`Sampler::outcome`], in the
+/// order of the uncut paint, without painting. A value evaluated once adds nothing to a union, so
+/// the draw's notes and marks are the uncut draw's; no device pixel is walked.
+struct Values {
+    /// The uncut sampled area.
+    vis: PixelRect,
+    /// [`Placement::row_samples`] of `vis`.
+    samples: Vec<u32>,
+    /// The raw values evaluated, one bit each: a valued space has one component of at most 16
+    /// bits.
+    seen: Vec<u64>,
+}
+
+impl Values {
+    fn new(vis: PixelRect, samples: Vec<u32>, bits: u8) -> Values {
+        let values = 1usize << bits.clamp(1, 16);
+        Values {
+            vis,
+            samples,
+            seen: vec![0; values.div_ceil(64)],
+        }
+    }
+
+    /// The pass over image row `j`; an error of [`Colors::get`] stops it.
+    fn row(
+        &mut self,
+        dev: &mut Device<'_>,
+        colors: &mut Colors,
+        sampler: &mut Sampler<'_>,
+        placement: &Placement,
+        j: u32,
+        row: &[u8],
+    ) -> Result<(), Error> {
+        if !placement.row_paints(j, &self.vis) {
+            return Ok(());
+        }
+        for &i in &self.samples {
+            let value = sampler.decode.sample(row, i, 0) as usize;
+            let (word, bit) = (value / 64, 1u64 << (value % 64));
+            if self.seen.get(word).is_some_and(|w| w & bit != 0) {
+                continue;
+            }
+            sampler.outcome(dev, colors, row, i)?;
+            if let Some(w) = self.seen.get_mut(word) {
+                *w |= bit;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The image rows whose body in [`draw_opened`]'s loop acts over `held` after the warm row
+/// (S1-212 P1, design "Serving", "Skipped rows"): `[r0, r1]` from the first to the last row whose
+/// spans over `held` paint or count work, or that the phase B rows take, widened by one row on each
+/// side; `Some(None)` when no row does. `None` (all rows) for a skew placement, whose every row
+/// counts work, and when the range holds every row. Only the first `rows` rows are looked at: the
+/// `/Height` rows the data hold whole, the only ones delivered (a forged `/Height` past the data
+/// costs no scan); `examined` grows by the rows looked at.
+fn wanted_rows(
+    placement: &Placement,
+    held: PixelRect,
+    rows: u32,
+    examined: &Cell<u64>,
+) -> Option<Option<(u32, u32)>> {
+    if placement.orientation == Orientation::Skew {
+        return None;
+    }
+    examined.set(examined.get().saturating_add(u64::from(rows)));
+    let mut range: Option<(u32, u32)> = None;
+    for j in 0..rows {
+        let mut painted = false;
+        let acts = placement.row_extent(j, &held).is_some()
+            || match placement.row_spans(j, &held, u64::MAX, |_, _, _, _| painted = true) {
+                Ok(done) => done > 0 || painted,
+                Err(_) => true,
+            };
+        if acts {
+            range = Some(range.map_or((j, j), |(r0, _)| (r0, j)));
+        }
+    }
+    match range {
+        Some((r0, r1)) => {
+            let (r0, r1) = (r0.saturating_sub(1), r1.saturating_add(1).min(rows - 1));
+            (r0 > 0 || r1 + 1 < rows).then_some(Some((r0, r1)))
+        }
+        None => Some(None),
+    }
 }
 
 /// The colour outcome of one sample in the sample loop of [`draw_opened`].
@@ -2820,7 +3218,7 @@ fn mask_raster_in(
     let doc: &Document = dev.doc;
     let limits = image_limits(dev);
     let opened = match ifpdf_image::open_mask(doc, src, &limits, work) {
-        Ok(opened) => opened,
+        Ok(opened) => opened.with_threads(dev.threads()),
         Err(error) => return refused(dev, error).map(|()| None),
     };
     let mut opened = Reader::new(dev, src, false, true, opened);
@@ -3170,6 +3568,12 @@ fn stencil(
         );
     }
     let vis = visible.intersect(&placement.bounds());
+    // S1-207 P1 D2, D3: the fill colour is evaluated once, before the rows.
+    let vis = if cuttable(dev) {
+        dev.image_cut.take(vis)
+    } else {
+        vis
+    };
     let mut failure: Option<Error> = None;
     let notes = opened.rows(work, |j, row| {
         if failure.is_some() || vis.is_empty() {
@@ -3438,3 +3842,43 @@ fn draw_upscaled_mask(
 /// The flags that the device met without a census — the type in `lib.rs`.
 #[allow(dead_code)]
 type Unexpected = Features;
+
+/// T1 of brief S1-206: the chunk layout of a record.
+#[cfg(test)]
+mod chunk_tests {
+    use super::Kept;
+
+    /// Pushes `height` rows of distinct bytes into a record of chunks of `chunk` bytes, reads each
+    /// row back and gives the chunks' capacities; each chunk is full and was granted its capacity.
+    fn layout(row_bytes: usize, height: u32, chunk: usize) -> Vec<usize> {
+        let mut kept = Kept::new(row_bytes, height, chunk);
+        let rows: Vec<Vec<u8>> = (0..height as usize)
+            .map(|y| (0..row_bytes).map(|x| (y * row_bytes + x) as u8).collect())
+            .collect();
+        let mut asked = Vec::new();
+        for row in &rows {
+            assert!(kept.push(row, |b| {
+                asked.push(b as usize);
+                true
+            }));
+        }
+        assert_eq!(kept.count, height);
+        for (y, row) in rows.iter().enumerate() {
+            assert_eq!(kept.row(y as u32), Some(row.as_slice()), "row {y}");
+        }
+        let capacities: Vec<usize> = kept.chunks.iter().map(Vec::capacity).collect();
+        let lengths: Vec<usize> = kept.chunks.iter().map(Vec::len).collect();
+        assert_eq!(lengths, capacities, "spare capacity");
+        assert_eq!(asked, capacities, "a chunk not of its grant");
+        assert_eq!(kept.bytes(), (row_bytes * height as usize) as u64);
+        capacities
+    }
+
+    #[test]
+    fn chunk_layout() {
+        // (a) Two rows of 3 bytes per chunk of 7: four chunks of 6 bytes and a last one of 3.
+        assert_eq!(layout(3, 9, 7), [6, 6, 6, 6, 3]);
+        // (b) A row of 5 bytes longer than the chunk of 4: one row per chunk.
+        assert_eq!(layout(5, 3, 4), [5, 5, 5]);
+    }
+}

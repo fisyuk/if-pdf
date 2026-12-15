@@ -503,7 +503,7 @@ fn k4_cli() {
 /// pages with `%d` (five files), also with `-sCompression=lzw`; five pages without `%d`
 /// are the same refusal on both (code 1, `output.template`, no file: the engine writes no
 /// multi-page TIFF); a page side shorter than N is `separate.size` with no file left.
-/// Without `-r` `tiffscaled32` renders at 600 dpi, so `tiff32nc` takes `-r600` (brief S1-78
+/// Without `-r` `tiffscaled32` renders at 600 ppi, so `tiff32nc` takes `-r600` (brief S1-78
 /// P5a, decision 3).
 #[test]
 fn k4_tiffscaled32_is_tiff32nc() {

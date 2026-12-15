@@ -11,7 +11,7 @@
 //! - `a` — no edit; `b` — `put` of the `/Info` object with the same value; `c` — the first content
 //!   stream of page 1 anew, with the decompressed bytes as `Plain`; `a`–`c` — `Refuse`;
 //! - `d` — a breakage, `Drop`: among the claims there is X-4 or X-4p — `/Perms` with `/DocMDP`
-//!   (`pdfx.perms`); otherwise, except X-5*, — `apply_intent_edit` with `Remove(Some(GTS_PDFX))`
+//!   (`pdfx.perms`); otherwise, except X-5*, — `output_intents::edit` with `Remove(Some(GTS_PDFX))`
 //!   (`pdfx.oi.count`); X-5* — `skip`;
 //! - an inapplicable edit (no `/Info` by reference, no stream, no decompression; nothing to remove
 //!   — no `GTS_PDFX` intents) — outcome `skip`.
@@ -39,9 +39,9 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use ifpdf_conform::{Claim, Date, Edit, Guard, Limits, OnBreak, Preserve, RuleSet};
-use ifpdf_draw::{Draw, DrawLimits, IntentEdit};
 use ifpdf_model::filter::Work;
 use ifpdf_model::{Bytes, Dict, Document, Name, Object, Put, StreamData};
+use ifpdf_pdfx::output_intents::{self, IntentEdit, IntentLimits};
 use ifpdf_pdfx::{SET, X4, X4p, X5g, X5n, X5pg};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -126,9 +126,12 @@ fn apply(
             } else if parts.iter().any(|part| [&X5g, &X5pg, &X5n].contains(part)) {
                 return Err("X-5".to_string());
             } else {
-                Draw::new(DrawLimits::default())
-                    .apply_intent_edit(doc, &IntentEdit::Remove(Some(b"GTS_PDFX".to_vec())))
-                    .map_err(|error| format!("apply_intent_edit: {error}"))?;
+                output_intents::edit(
+                    doc,
+                    &IntentEdit::Remove(Some(b"GTS_PDFX".to_vec())),
+                    &IntentLimits::default(),
+                )
+                .map_err(|error| format!("output_intents::edit: {error}"))?;
                 if doc.store().changed().next().is_none() {
                     return Err("нет намерений GTS_PDFX".to_string());
                 }

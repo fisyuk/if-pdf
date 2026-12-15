@@ -96,10 +96,10 @@ const WIDE: &[u8] = include_bytes!("../../ifpdf-color/src/group/WideGamutCompat-
 fn links_reused_across_resolutions() {
     let doc = icc_page();
     let kept = KeptDocument::new(doc.clone(), u64::MAX);
-    for (k, dpi) in [72, 150, 72].into_iter().enumerate() {
-        same(&doc, &kept, &Options::new(dpi)).expect("renders");
+    for (k, ppi) in [72, 150, 72].into_iter().enumerate() {
+        same(&doc, &kept, &Options::new(ppi)).expect("renders");
         if k > 0 {
-            assert!(kept.stats().hits > 0, "{dpi} dpi: {:?}", kept.stats());
+            assert!(kept.stats().hits > 0, "{ppi} ppi: {:?}", kept.stats());
         }
     }
 }
@@ -295,8 +295,8 @@ fn store_is_bounded() {
     assert_eq!(small.stats().items, 0);
     let one = record + record / 2;
     let kept = KeptDocument::new(doc.clone(), one);
-    for dpi in [72, 150, 72] {
-        same(&doc, &kept, &Options::new(dpi)).expect("renders");
+    for ppi in [72, 150, 72] {
+        same(&doc, &kept, &Options::new(ppi)).expect("renders");
         assert!(kept.stats().held <= one, "{:?}", kept.stats());
     }
     assert!(kept.stats().evicted > 0, "{:?}", kept.stats());
@@ -307,22 +307,22 @@ fn two_threads_and_refused_decode() {
     let doc = icc_page();
     let page = doc.page(1).unwrap().unwrap();
     let fresh: Vec<String> = [72, 150]
-        .map(|dpi| view(&render(&doc, &page, &Options::new(dpi))))
+        .map(|ppi| view(&render(&doc, &page, &Options::new(ppi))))
         .into();
     let serial = KeptDocument::new(doc.clone(), u64::MAX);
-    for dpi in [72, 150] {
-        render(&doc, &page, &with(&Options::new(dpi), &serial)).unwrap();
+    for ppi in [72, 150] {
+        render(&doc, &page, &with(&Options::new(ppi), &serial)).unwrap();
     }
     for _ in 0..4 {
         let kept = KeptDocument::new(doc.clone(), u64::MAX);
         let barrier = Barrier::new(2);
         std::thread::scope(|scope| {
-            for (k, dpi) in [72, 150].into_iter().enumerate() {
+            for (k, ppi) in [72, 150].into_iter().enumerate() {
                 let (doc, kept, barrier, fresh) = (&doc, &kept, &barrier, &fresh);
                 scope.spawn(move || {
                     let page = doc.page(1).unwrap().unwrap();
                     barrier.wait();
-                    let got = render(doc, &page, &with(&Options::new(dpi), kept));
+                    let got = render(doc, &page, &with(&Options::new(ppi), kept));
                     assert_eq!(view(&got), fresh[k]);
                 });
             }
@@ -518,9 +518,9 @@ fn broken_flate_as_image_and_smask() {
     }
 }
 
-/// `threads` 4 and `band_rows` 16 at `dpi`: every level of the P2 tests takes the fill list.
-fn banded(dpi: u32) -> Options {
-    let mut options = Options::new(dpi);
+/// `threads` 4 and `band_rows` 16 at `ppi`: every level of the P2 tests takes the fill list.
+fn banded(ppi: u32) -> Options {
+    let mut options = Options::new(ppi);
     options.threads = 4;
     options.band_rows = 16;
     options
@@ -534,23 +534,23 @@ fn page_records_by_level() {
     let weak = Arc::downgrade(&doc);
     let page = doc.page(1).unwrap().unwrap();
     let probe = KeptDocument::new(doc.clone(), u64::MAX);
-    for dpi in [72, 102, 144] {
-        render(&doc, &page, &with(&banded(dpi), &probe)).expect("renders");
+    for ppi in [72, 102, 144] {
+        render(&doc, &page, &with(&banded(ppi), &probe)).expect("renders");
     }
     // The 144 put evicts exactly the least recently used entry, 72's record: the links and the
     // image record were touched by 144's interpretation.
     let limit = probe.stats().held - 1;
     let kept = KeptDocument::new(doc.clone(), limit);
     let mut served = Vec::new();
-    for dpi in [72, 102, 144, 102, 72, 102] {
+    for ppi in [72, 102, 144, 102, 72, 102] {
         let before = kept.stats().page_hits;
-        let fresh = render(&doc, &page, &banded(dpi));
-        let got = render(&doc, &page, &with(&banded(dpi), &kept));
-        assert_eq!(view(&got), view(&fresh), "{dpi} dpi");
+        let fresh = render(&doc, &page, &banded(ppi));
+        let got = render(&doc, &page, &with(&banded(ppi), &kept));
+        assert_eq!(view(&got), view(&fresh), "{ppi} ppi");
         let stats = kept.stats();
         assert!(
             stats.held <= limit && stats.pages <= 2,
-            "{dpi} dpi: {stats:?}"
+            "{ppi} ppi: {stats:?}"
         );
         served.push(stats.page_hits > before);
     }
@@ -772,7 +772,12 @@ fn served_render_cancelled() {
 const FILLS: usize = 30000;
 
 /// L6. A cheap page served: the one-band repeat of the whole page and a window across the band
-/// boundary replay a record captured by a window without it.
+/// boundary replay a record captured by a window without it. Brief S1-215 P2 (coordinator's
+/// decision, `review.md`): the windows hold every row and cut columns only, so no path is cut;
+/// they are wider than 1,048 columns, so their 1,000 rows take two bands of the fill list (fewer
+/// columns take one band and no list, hence no record). A window over rows 0 to 64 (under half
+/// of the rows) cuts the page's paths and its record serves no whole page (the trade-off of
+/// `design.md`, 'The store').
 #[test]
 fn cheap_page_served() {
     let (sender, receiver) = mpsc::channel();
@@ -801,15 +806,15 @@ fn cheap_page_served() {
             Some(Window {
                 x: 0,
                 y: 0,
-                width: 1200,
-                height: 64,
+                width: 1100,
+                height: 1000,
             }),
             None,
             Some(Window {
-                x: 0,
-                y: 200,
-                width: 1200,
-                height: 799,
+                x: 100,
+                y: 0,
+                width: 1100,
+                height: 1000,
             }),
         ] {
             let mut options = options.clone();
@@ -820,10 +825,382 @@ fn cheap_page_served() {
                 "{window:?}"
             );
         }
-        let _ = sender.send(kept.stats().page_hits);
+        let hits = kept.stats().page_hits;
+        let rows = KeptDocument::new(doc.clone(), u64::MAX);
+        for window in [
+            Some(Window {
+                x: 0,
+                y: 0,
+                width: 1200,
+                height: 64,
+            }),
+            None,
+        ] {
+            let mut options = options.clone();
+            options.window = window;
+            assert_eq!(
+                measured(&with(&options, &rows)),
+                measured(&options),
+                "{window:?}"
+            );
+        }
+        let _ = sender.send((hits, rows.stats().page_hits));
     });
     let hits = receiver
         .recv_timeout(Duration::from_secs(60))
         .expect("L6 returns within 60 s");
-    assert_eq!(hits, 2);
+    assert_eq!(hits, (2, 0));
+}
+
+/// T3 of brief S1-207 P1: a page of fills and one small CMYK image (page pixels 83–112 × 66–95
+/// at 100 ppi). Windows A and B hold the image's visible area, C cuts through it.
+#[test]
+fn page_records_follow_the_cut() {
+    // Brief S1-215 P2: a window that cuts a fill's rows cuts the record too, so both fills lie
+    // inside B's rows [60, 120) with a margin (rows 70 to 108 and 80 to 101): A holds them whole
+    // and its record's row extent lets B be served.
+    let mut pdf = Pdf::new(
+        "0 0 144 108",
+        "0 0.5 0 0 k 0 30 144 27 re f 0.2 0 0.7 0 k 10 35 50 15 re f \
+         q 20 0 0 20 60 40 cm /Im Do Q",
+    );
+    pdf.resources = "/XObject << /Im 5 0 R >>".into();
+    pdf.objects = vec![stream(
+        "/Type /XObject /Subtype /Image /Width 4 /Height 4 /ColorSpace /DeviceCMYK \
+         /BitsPerComponent 8",
+        &samples(64, 3),
+    )];
+    let doc = open(pdf.bytes());
+    let kept = KeptDocument::new(doc.clone(), u64::MAX);
+    let window = |x, y, width, height| {
+        let mut options = banded(100);
+        options.window = Some(Window {
+            x,
+            y,
+            width,
+            height,
+        });
+        options
+    };
+    let (a, b, c) = (
+        window(60, 50, 80, 80),
+        window(70, 60, 60, 60),
+        window(90, 50, 80, 80),
+    );
+    let mut served = Vec::new();
+    for options in [&a, &b, &c, &c] {
+        let before = kept.stats().page_hits;
+        same(&doc, &kept, options).expect("renders");
+        served.push(kept.stats().page_hits - before);
+    }
+    assert_eq!(served, [0, 1, 0, 1], "{:?}", kept.stats());
+}
+
+/// T4 of brief S1-207 P1: a 400 × 400 px page covered by one image; the page record of a window
+/// of 1/16 of the page is at most 1/4 of the record of the window covering it, per cut loop.
+#[test]
+fn page_records_by_cut_area() {
+    // One sample per pixel, scattered values: the record's commands outweigh its fixed part.
+    let side = 400u32;
+    let n = (side * side) as usize;
+    let scattered = |n: usize, seed: u32| -> Vec<u8> {
+        (0..n as u32)
+            .map(|i| ((i ^ seed).wrapping_mul(2_654_435_761) >> 13) as u8)
+            .collect()
+    };
+    let image = |extra: &str, data: &[u8]| {
+        stream(
+            &format!(
+                "/Type /XObject /Subtype /Image /Width {side} /Height {side} \
+                 /BitsPerComponent 8 {extra}"
+            ),
+            data,
+        )
+    };
+    let gray = |seed| scattered(n, seed);
+    let cmyk = scattered(n * 4, 7);
+    let bits: Vec<u8> = (0..(side / 8 * side))
+        .map(|k| (k * 37 % 256) as u8)
+        .collect();
+    let stencil = stream(
+        &format!(
+            "/Type /XObject /Subtype /Image /Width {side} /Height {side} /ImageMask true \
+             /BitsPerComponent 1"
+        ),
+        &bits,
+    );
+    let cases: Vec<(&str, Vec<Vec<u8>>)> = vec![
+        ("rows", vec![image("/ColorSpace /DeviceCMYK", &cmyk)]),
+        (
+            "own smask",
+            vec![
+                image("/ColorSpace /DeviceCMYK /SMask 6 0 R", &cmyk),
+                image("/ColorSpace /DeviceGray", &gray(9)),
+            ],
+        ),
+        ("stencil", vec![stencil.clone()]),
+        (
+            "mask stream",
+            vec![image("/ColorSpace /DeviceCMYK /Mask 6 0 R", &cmyk), stencil],
+        ),
+    ];
+    for (name, objects) in cases {
+        let content = match name {
+            "stencil" => "0.3 0 0.8 0 k 400 0 0 400 0 0 cm /Im Do",
+            _ => "400 0 0 400 0 0 cm /Im Do",
+        };
+        let mut pdf = Pdf::new("0 0 400 400", content);
+        pdf.resources = "/XObject << /Im 5 0 R >>".into();
+        pdf.objects = objects;
+        let doc = open(pdf.bytes());
+        let page = doc.page(1).unwrap().unwrap();
+        let record = |x, y, side| {
+            let kept = KeptDocument::new(doc.clone(), u64::MAX);
+            let mut whole = Options::new(72);
+            whole.threads = 1;
+            render(&doc, &page, &with(&whole, &kept)).expect("renders");
+            let before = kept.stats();
+            assert_eq!(before.pages, 0, "{name}: {before:?}");
+            let mut options = banded(72);
+            options.window = Some(Window {
+                x,
+                y,
+                width: side,
+                height: side,
+            });
+            render(&doc, &page, &with(&options, &kept)).expect("renders");
+            let after = kept.stats();
+            assert_eq!(after.pages, 1, "{name}: {after:?}");
+            after.held - before.held
+        };
+        let (small, full) = (record(150, 150, 100), record(0, 0, 400));
+        assert!(small * 4 <= full, "{name}: {small} B against {full} B");
+    }
+}
+
+/// T3 of brief S1-212 P1: a page of four Flate images of at least 2 MiB decoded, in stored blocks
+/// of 64 KiB (a point every `S` = 1 MiB, no gap above 2·`S`): A, DeviceCMYK, 8 MiB, its rows
+/// differing, over the page's left two thirds; its `/SMask`, Gray with a PNG predictor (Up and
+/// Paeth rows); B, in the `ICCBased` space of S1-207's `image_notes_first_evaluation` (its first
+/// evaluation gives a note), top right; C, bottom right, a 1 × 1 DeviceCMYK image whose `/SMask`
+/// is Gray with a PNG predictor whose data end inside the last row (rule P): a soft mask is drawn
+/// to the mask's gray, a plain draw that a window cuts, whose index, were one kept, would serve it (R4; its data end inside the last row, so none is kept) (onto the plates a Gray
+/// draw is valued and decodes in full: S1-215 `design.md`, 'With S1-212'). W1 holds only A's
+/// first rows; W2 holds A's last quarter of rows (past its fifth point) and C's last rows, not B.
+/// The store's limit lies below every Flate image's record (A's `/SMask`'s 2 MiB): it keeps the indexes,
+/// the page record and the links. Every render equals the same render without a store.
+#[test]
+fn flate_index_serves_windows() {
+    let w = 1024usize;
+    let tagged = |rows: usize, seed: usize| -> Vec<u8> {
+        (0..rows)
+            .flat_map(|r| {
+                let tag = if r % 2 == 0 { 2 } else { 4 };
+                std::iter::once(tag)
+                    .chain((0..w).map(move |i| ((r * 11 + i * 5 + seed) % 253) as u8))
+            })
+            .collect()
+    };
+    let a: Vec<u8> = (0..2048usize)
+        .flat_map(|r| (0..w * 4).map(move |i| ((r * 7 + i * 13) % 251) as u8))
+        .collect();
+    let b: Vec<u8> = (0..700usize)
+        .flat_map(|r| (0..w * 3).map(move |i| ((r * 3 + i * 17) % 249) as u8))
+        .collect();
+    let c = tagged(2100, 5);
+    let png = format!(
+        "/Filter /FlateDecode /DecodeParms << /Predictor 15 /Columns {w} /Colors 1 \
+         /BitsPerComponent 8 >>"
+    );
+    let image = |height: u32, rest: &str| {
+        format!(
+            "/Type /XObject /Subtype /Image /Width {w} /Height {height} /BitsPerComponent 8 {rest}"
+        )
+    };
+    let mut pdf = Pdf::new(
+        "0 0 300 600",
+        "q 200 0 0 600 0 0 cm /A Do Q q 80 0 0 80 210 500 cm /B Do Q \
+         q 80 0 0 100 210 20 cm /C Do Q",
+    );
+    pdf.resources = "/XObject << /A 5 0 R /B 7 0 R /C 9 0 R >>".into();
+    pdf.objects = vec![
+        stream(
+            &image(
+                2048,
+                "/ColorSpace /DeviceCMYK /SMask 6 0 R /Filter /FlateDecode",
+            ),
+            &zlib(&a),
+        ),
+        stream(
+            &image(2048, &format!("/ColorSpace /DeviceGray {png}")),
+            &zlib(&tagged(2048, 1)),
+        ),
+        stream(
+            &image(700, "/ColorSpace [/ICCBased 8 0 R] /Filter /FlateDecode"),
+            &zlib(&b),
+        ),
+        stream("/N 3 /Alternate /DeviceRGB", b"not a profile"),
+        stream(
+            "/Type /XObject /Subtype /Image /Width 1 /Height 1 /BitsPerComponent 8 \
+             /ColorSpace /DeviceCMYK /SMask 10 0 R",
+            &[30, 160, 90, 10],
+        ),
+        stream(
+            &image(2100, &format!("/ColorSpace /DeviceGray {png}")),
+            &zlib(&c[..c.len() - 500]),
+        ),
+    ];
+    let bytes = pdf.bytes();
+    let (fresh, doc) = (open(bytes.clone()), open(bytes));
+    let kept = KeptDocument::new(doc.clone(), (2 << 20) - 1);
+    let window = |y, width, height| {
+        let mut options = banded(36);
+        options.window = Some(Window {
+            x: 0,
+            y,
+            width,
+            height,
+        });
+        options
+    };
+    let (w1, w2) = (window(0, 100, 30), window(250, 150, 50));
+    // Below A's charge (8 MiB) whichever of A and its `/SMask` is drawn first.
+    let mut refused = w2.clone();
+    refused.limits.image_work = (8 << 20) - 1;
+    let check = |options: &Options| {
+        let page = fresh.page(1).unwrap().unwrap();
+        let alone = render(&fresh, &page, options);
+        let page = doc.page(1).unwrap().unwrap();
+        let served = render(&doc, &page, &with(options, &kept));
+        assert_eq!(view(&served), view(&alone), "kept ≠ fresh");
+        assert_eq!(
+            format!("{:?}", doc.repair_warnings()),
+            format!("{:?}", fresh.repair_warnings())
+        );
+    };
+    check(&w1);
+    let first = kept.stats();
+    assert!(
+        first.evicted == 0 && first.pages == 1 && first.resumed == 0,
+        "{first:?}"
+    );
+    check(&w2);
+    let second = kept.stats();
+    assert_eq!(second.resumed, 3, "{second:?}");
+    // W2's lookups (the page record, five image records, the links) equal those of W2 on a store
+    // that holds every record, after W1: there no record misses, so no index is looked up. (W1's
+    // own step makes the same index lookups as W2, each after a record miss, so it would not show
+    // one counted.)
+    let lookups = |stats: &ifpdf_render::KeptStats| stats.hits + stats.misses;
+    let whole = KeptDocument::new(doc.clone(), u64::MAX);
+    let page = doc.page(1).unwrap().unwrap();
+    render(&doc, &page, &with(&w1, &whole)).expect("renders");
+    let before = whole.stats();
+    render(&doc, &page, &with(&w2, &whole)).expect("renders");
+    let after = whole.stats();
+    assert_eq!(after.resumed, 0, "{after:?}");
+    assert_eq!(
+        lookups(&second) - lookups(&first),
+        lookups(&after) - lookups(&before),
+        "{first:?} {second:?} {before:?} {after:?}"
+    );
+    check(&refused);
+}
+
+/// T3-kept of brief S1-215 P1 (step 5; S1-215 `design.md`, 'With S1-212'): a Flate DeviceGray
+/// image of 1024 × 2048 in stored blocks, `/Intent /Perceptual`, white except 128 in the first
+/// column of its last 8 rows (under `/Perceptual` every tone but white raises the K = 1 − g mark),
+/// drawn onto the plates of the CMYK device: a valued draw, cut with the values pass. The store's
+/// limit lies below its record (2 MiB): it keeps the index, not the record. The page at 71 ppi
+/// builds the index; at 72 ppi, where no page record serves them, a window missing the image, then
+/// one over its top rows (after the second, a page record of its cut could serve the first).
+/// Each served window equals the same window without a store, and the page at 72 ppi holds the
+/// mark.
+#[test]
+fn flate_index_valued_draw() {
+    let w = 1024usize;
+    let mut gray = vec![255u8; w * 2048];
+    for r in 2040..2048 {
+        gray[r * w] = 128;
+    }
+    let mut pdf = Pdf::new("0 0 700 300", "q 600 0 0 300 0 0 cm /A Do Q");
+    pdf.resources = "/XObject << /A 5 0 R >>".into();
+    pdf.objects = vec![stream(
+        "/Type /XObject /Subtype /Image /Width 1024 /Height 2048 /BitsPerComponent 8 \
+         /ColorSpace /DeviceGray /Intent /Perceptual /Filter /FlateDecode",
+        &zlib(&gray),
+    )];
+    let bytes = pdf.bytes();
+    let (fresh, doc) = (open(bytes.clone()), open(bytes));
+    let kept = KeptDocument::new(doc.clone(), (2 << 20) - 1);
+    let page = doc.page(1).unwrap().unwrap();
+    render(&doc, &page, &with(&Options::new(71), &kept)).expect("renders");
+    let alone_page = fresh.page(1).unwrap().unwrap();
+    let whole = render(&fresh, &alone_page, &Options::new(72)).expect("renders");
+    let notes = format!(
+        "{:?}\n{:?}\n{:?}",
+        whole.warnings, whole.repairs, whole.skipped
+    );
+    assert!(notes.contains("1 − g"), "the page holds no 1 − g: {notes}");
+    for (x, y, width, height) in [(620, 0, 60, 60), (0, 0, 600, 30)] {
+        let mut options = Options::new(72);
+        options.window = Some(Window {
+            x,
+            y,
+            width,
+            height,
+        });
+        let alone = render(&fresh, &alone_page, &options);
+        let served = render(&doc, &page, &with(&options, &kept));
+        assert_eq!(view(&served), view(&alone), "kept ≠ fresh at ({x}, {y})");
+    }
+}
+
+/// Diff review P1 of S1-212, finding 1: a Gray image whose `/Height` (10^9) far exceeds its data
+/// (64 KiB of stored Flate blocks, one byte a row) keeps its index; a later window served from it
+/// looks only at the rows the data hold (counted by the store's test hook, not timed: a scan of
+/// every `/Height` row looks at 10^9) and equals the fresh W2. The Gray image is the `/SMask` of a
+/// 1 × 1 DeviceCMYK image (the mask's gray: a plain draw; onto the plates it is valued and
+/// decodes in full, S1-215 `design.md`, 'With S1-212').
+#[test]
+fn forged_height_served_by_data_rows() {
+    // One byte a row (`/Width 1`, 8 bits, one component): the data hold `data.len()` rows.
+    let data = samples(64 << 10, 3);
+    let mut pdf = Pdf::new("0 0 300 600", "q 300 0 0 600 0 0 cm /A Do Q");
+    pdf.resources = "/XObject << /A 5 0 R >>".into();
+    pdf.objects = vec![
+        stream(
+            "/Type /XObject /Subtype /Image /Width 1 /Height 1 /BitsPerComponent 8 \
+             /ColorSpace /DeviceCMYK /SMask 6 0 R",
+            &[30, 160, 90, 10],
+        ),
+        stream(
+            "/Type /XObject /Subtype /Image /Width 1 /Height 1000000000 /BitsPerComponent 8 \
+             /ColorSpace /DeviceGray /Filter /FlateDecode",
+            &zlib(&data),
+        ),
+    ];
+    let bytes = pdf.bytes();
+    let (fresh, doc) = (open(bytes.clone()), open(bytes));
+    // W2 at another resolution, so that it misses W1's page record.
+    let window = |ppi, y, width, height| {
+        let mut options = Options::new(ppi);
+        options.window = Some(Window {
+            x: 0,
+            y,
+            width,
+            height,
+        });
+        options
+    };
+    let (w1, w2) = (window(36, 0, 100, 30), window(37, 250, 150, 50));
+    let kept = KeptDocument::new(doc.clone(), 64 << 20);
+    let page = doc.page(1).unwrap().unwrap();
+    render(&doc, &page, &with(&w1, &kept)).expect("renders");
+    let alone = render(&fresh, &fresh.page(1).unwrap().unwrap(), &w2);
+    let before = kept.scanned_rows();
+    let served = render(&doc, &page, &with(&w2, &kept));
+    assert_eq!(view(&served), view(&alone), "kept ≠ fresh");
+    assert_eq!(kept.stats().resumed, 1, "{:?}", kept.stats());
+    assert_eq!(kept.scanned_rows() - before, data.len() as u64);
 }

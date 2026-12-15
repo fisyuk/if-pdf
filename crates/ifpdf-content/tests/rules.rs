@@ -122,9 +122,9 @@ fn f1_gs_chain_drifts_exact_does_not() {
     assert_eq!(shot.exact[4], 1000.0);
 }
 
-/// `Options::device` 600 dpi and a shift of 0.1 10,000 times: gs has `e` in [8333, 8334).
+/// `Options::device` 600 ppi and a shift of 0.1 10,000 times: gs has `e` in [8333, 8334).
 #[test]
-fn f1_device_600_dpi_column_8333() {
+fn f1_device_600_ppi_column_8333() {
     let scale = 600.0 / 72.0;
     let options = Options {
         device: [scale, 0.0, 0.0, scale, 0.0, 0.0],

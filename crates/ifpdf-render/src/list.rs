@@ -2004,6 +2004,8 @@ impl Pipeline {
 
     /// A fill thread: tasks while A has not finished and the windows are not filled.
     pub(crate) fn work(&self) {
+        #[cfg(test)]
+        crate::worker_class::seen("fill");
         let mut state = self.lock();
         loop {
             // More tasks than threads — a batch (its share of the queue): fewer lock grabs on small

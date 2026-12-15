@@ -2,19 +2,17 @@
 //! run --release -p ifpdf-model --example edit_bombs -- <name>|all`; the peak memory —
 //! `/usr/bin/time -l`. The summary is on stdout, a line per measurement: name, time, result.
 //!
-//! - `rotate-all`, `boxes-all`, `insert-10000`, `remove-5000`, `reorder-reverse` — 10,000 pages in
-//!   a flat tree, one call, threshold 1 s;
-//! - `rotate-each-1000`, `insert-each-1000` — one edit at a time 1,000 times, time without a
-//!   threshold;
+//! - `boxes-all`, `remove-5000` — 10,000 pages in a flat tree, one call, threshold 1 s;
 //! - `deep-60` — a tree of depth 60, `wide-100000` — a node with 100,000 children (`Limits {
-//!   entries: 200_000, .. }`): insertion, removal, reordering without stack overflow, threshold 2 s
-//!   per edit;
+//!   entries: 200_000, .. }`): removal without stack overflow, threshold 2 s per edit;
+//! - the bombs of rotation, insertion and reordering moved to ifPDF Edit with those edits
+//!   (S1-211);
 //! - part 3a: `names-100000` — `add_resource` with 10⁵ names in a category (threshold 10 ms);
 //!   `handle-resources-10000` — a resource on 10,000 pages with one handle (threshold 1 s) and one
 //!   handle per page 1,000 times (measurement).
 use std::time::Instant;
 
-use ifpdf_model::{BoxKind, Bytes, Category, Document, Limits, Object, PageSpec, Rect};
+use ifpdf_model::{BoxKind, Bytes, Category, Document, Limits, Object, Rect};
 
 /// A file with an xref table from bodies by numbers 1…n (a `None` body is a free number).
 fn file(bodies: &[Option<String>]) -> Vec<u8> {
@@ -117,13 +115,6 @@ fn run(name: &str) {
     let n = 10_000;
     let all: Vec<usize> = (1..=n).collect();
     match name {
-        "rotate-all" => {
-            let mut doc = open(flat(n), &limits);
-            time(name, Some(1.0), || {
-                doc.rotate(&all, 1).expect("rotate");
-            });
-            assert_eq!(doc.page(n).unwrap().unwrap().rotate(), 90);
-        }
         "boxes-all" => {
             let mut doc = open(flat(n), &limits);
             let edits: Vec<_> = all
@@ -137,14 +128,6 @@ fn run(name: &str) {
                 doc.set_boxes(&edits).expect("set_boxes");
             });
         }
-        "insert-10000" => {
-            let mut doc = open(flat(n), &limits);
-            let specs = vec![PageSpec::new(rect(0.0, 0.0, 10.0, 10.0)); n];
-            time(name, Some(1.0), || {
-                doc.insert_pages(n / 2, &specs).expect("insert");
-            });
-            assert_eq!(doc.page_count(), 2 * n);
-        }
         "remove-5000" => {
             let mut doc = open(flat(n), &limits);
             let half: Vec<usize> = (1..=n).step_by(2).collect();
@@ -153,42 +136,10 @@ fn run(name: &str) {
             });
             assert_eq!(doc.page_count(), n / 2);
         }
-        "reorder-reverse" => {
-            let mut doc = open(flat(n), &limits);
-            let order: Vec<usize> = (1..=n).rev().collect();
-            time(name, Some(1.0), || {
-                doc.reorder_pages(&order).expect("reorder");
-            });
-        }
-        "rotate-each-1000" => {
-            let mut doc = open(flat(n), &limits);
-            time(name, None, || {
-                for page in 1..=1000 {
-                    doc.rotate(&[page], 1).expect("rotate");
-                }
-            });
-        }
-        "insert-each-1000" => {
-            let mut doc = open(flat(n), &limits);
-            let spec = [PageSpec::new(rect(0.0, 0.0, 10.0, 10.0))];
-            time(name, None, || {
-                for _ in 0..1000 {
-                    doc.insert_pages(1, &spec).expect("insert");
-                }
-            });
-        }
         "deep-60" => {
             let mut doc = open(deep(60), &limits);
-            time("deep-60 insert", Some(2.0), || {
-                doc.insert_pages(60, &[PageSpec::new(rect(0.0, 0.0, 5.0, 5.0))])
-                    .expect("insert");
-            });
             time("deep-60 remove", Some(2.0), || {
                 doc.remove_pages(&[59, 60]).expect("remove");
-            });
-            let order: Vec<usize> = (1..=doc.page_count()).rev().collect();
-            time("deep-60 reorder", Some(2.0), || {
-                doc.reorder_pages(&order).expect("reorder");
             });
         }
         "wide-100000" => {
@@ -198,16 +149,8 @@ fn run(name: &str) {
             };
             let n = 100_000;
             let mut doc = open(flat(n), &wide);
-            time("wide-100000 insert", Some(2.0), || {
-                doc.insert_pages(n / 2, &[PageSpec::new(rect(0.0, 0.0, 5.0, 5.0))])
-                    .expect("insert");
-            });
             time("wide-100000 remove", Some(2.0), || {
                 doc.remove_pages(&[1, n]).expect("remove");
-            });
-            let order: Vec<usize> = (1..=doc.page_count()).rev().collect();
-            time("wide-100000 reorder", Some(2.0), || {
-                doc.reorder_pages(&order).expect("reorder");
             });
         }
         "wide-100000-remove-half" => {
@@ -282,14 +225,9 @@ fn run(name: &str) {
     }
 }
 
-const ALL: [&str; 12] = [
-    "rotate-all",
+const ALL: [&str; 7] = [
     "boxes-all",
-    "insert-10000",
     "remove-5000",
-    "reorder-reverse",
-    "rotate-each-1000",
-    "insert-each-1000",
     "deep-60",
     "wide-100000",
     "wide-100000-remove-half",

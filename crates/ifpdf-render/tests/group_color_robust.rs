@@ -142,7 +142,7 @@ fn ok_or_limit(run: &Run, allowed: &[&str]) {
 }
 
 /// 1,000 nested isolated groups `/CS /DeviceRGB` 100 × 100 pt, in each `/All` 0.5 and DeviceN
-/// `[/Cyan /SpotA]` (0.5 0.5), 72 dpi: `Limit` (depth, memory) or `Ok`; the peak within the
+/// `[/Cyan /SpotA]` (0.5 0.5), 72 ppi: `Limit` (depth, memory) or `Ok`; the peak within the
 /// formula.
 #[test]
 #[ignore]
@@ -185,7 +185,7 @@ fn dated_srgb(i: u32) -> Vec<u8> {
 }
 
 /// 10,000 different Separation `/Cyan` with an alternate ICCBased (different profiles — the date)
-/// in a page group `/CS /DeviceRGB`, 72 dpi: `Limit` `links` or `Ok`; the peak within the formula.
+/// in a page group `/CS /DeviceRGB`, 72 ppi: `Limit` `links` or `Ok`; the peak within the formula.
 #[test]
 #[ignore]
 fn ten_thousand_icc_alternates() {

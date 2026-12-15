@@ -118,7 +118,7 @@ impl<W> FileSpec<W> {
         self
     }
 
-    /// File with its own resolution pair (rx, ry) in dpi, overriding the page pair of
+    /// File with its own resolution pair (rx, ry) in ppi, overriding the page pair of
     /// [`PageWriter::with_resolution`]. Checked when the writer opens: each axis finite and
     /// above 0 — not at least 1 as the page pair, because gs writes PSD 1005 below 1 (brief
     /// S1-78 P2b, decision 3: Letter at `-r2`, factor 2).
@@ -329,13 +329,13 @@ pub(crate) fn check_file_resolution(res: [f64; 2]) -> Result<(), Error> {
 }
 
 impl<W: Write + Seek + Send + 'static> PageWriter<W> {
-    /// A page `width × height` at `dpi`: plates `plates`, files `files`; compression on `threads`
+    /// A page `width × height` at `ppi`: plates `plates`, files `files`; compression on `threads`
     /// threads; `cap` is the cap on the sum of the file bytes. The file headers are written at
-    /// once. The same as [`PageWriter::with_resolution`] with `dpi` on both axes.
+    /// once. The same as [`PageWriter::with_resolution`] with `ppi` on both axes.
     pub fn new(
         width: u32,
         height: u32,
-        dpi: u32,
+        ppi: u32,
         plates: Vec<PlateSpec>,
         files: Vec<FileSpec<W>>,
         threads: usize,
@@ -344,13 +344,13 @@ impl<W: Write + Seek + Send + 'static> PageWriter<W> {
         if width == 0 || height == 0 {
             return Err(Error::Usage(format!("size {width} × {height}")));
         }
-        if dpi == 0 {
-            return Err(Error::Usage("dpi 0".into()));
+        if ppi == 0 {
+            return Err(Error::Usage("ppi 0".into()));
         }
         Self::with_resolution(
             width,
             height,
-            [f64::from(dpi); 2],
+            [f64::from(ppi); 2],
             plates,
             files,
             threads,
@@ -358,7 +358,7 @@ impl<W: Write + Seek + Send + 'static> PageWriter<W> {
         )
     }
 
-    /// [`PageWriter::new`] with a resolution per axis (rx, ry) in dpi, fractional (brief S1-78 P2a,
+    /// [`PageWriter::new`] with a resolution per axis (rx, ry) in ppi, fractional (brief S1-78 P2a,
     /// item 4): the TIFF tags 282, 283, the PSD resource 1005, the PNG `pHYs` and the JFIF density
     /// follow the axes; for an integer r the bytes are those of `new`. Each axis is finite and at
     /// least 1.
@@ -378,7 +378,7 @@ impl<W: Write + Seek + Send + 'static> PageWriter<W> {
         let budget = Budget::new(cap);
         let mut out_files = Vec::with_capacity(files.len());
         for spec in files {
-            let dpi = match spec.resolution {
+            let ppi = match spec.resolution {
                 Some(pair) => {
                     check_file_resolution(pair)?;
                     pair
@@ -432,7 +432,7 @@ impl<W: Write + Seek + Send + 'static> PageWriter<W> {
                         bits,
                         photometric: if composite { 5 } else { 1 },
                         compression,
-                        dpi,
+                        ppi,
                         inkset: composite,
                         one_bit: None,
                     };
@@ -453,7 +453,7 @@ impl<W: Write + Seek + Send + 'static> PageWriter<W> {
                         out,
                         (width, height),
                         bits,
-                        dpi,
+                        ppi,
                         channels,
                         spec.icc.as_deref(),
                     )?))))
@@ -465,7 +465,7 @@ impl<W: Write + Seek + Send + 'static> PageWriter<W> {
                     State::Serial(Mutex::new(Some(Serial::Jpeg(JpegFile::start_cmyk(
                         out,
                         (width, height),
-                        dpi,
+                        ppi,
                         quality,
                         spec.icc.as_deref(),
                     )?))))
@@ -485,7 +485,7 @@ impl<W: Write + Seek + Send + 'static> PageWriter<W> {
                         width,
                         height,
                         bits,
-                        dpi,
+                        ppi,
                         iccp.as_deref(),
                     )?)))))
                 }
@@ -496,7 +496,7 @@ impl<W: Write + Seek + Send + 'static> PageWriter<W> {
                     State::Serial(Mutex::new(Some(Serial::Jpeg(JpegFile::start(
                         out,
                         (width, height),
-                        dpi,
+                        ppi,
                         quality,
                         spec.icc.as_deref(),
                     )?))))
@@ -1036,7 +1036,10 @@ where
         .saturating_add(WINDOW_PER_THREAD);
     let lock = || shared.lock().unwrap_or_else(PoisonError::into_inner);
 
+    // The workers take the calling thread's priority class (brief S1-220).
+    let class = ifpdf_host::ThreadClass::current();
     let worker = || {
+        class.apply();
         let mut lzw = None;
         let mut row = Vec::new();
         loop {
@@ -1176,6 +1179,75 @@ mod tests;
 #[cfg(test)]
 mod jpeg_tests;
 
+/// Brief S1-220: the strip workers of [`run`] at 4 threads, called from a thread set to
+/// `QOS_CLASS_UTILITY`, build their strips at the caller's class (a `std::thread` worker starts
+/// at `QOS_CLASS_DEFAULT` otherwise, `docs/tasks/S1-220/measurements.md`). Rollback: drop
+/// `class.apply()` in [`run`] — the test fails.
+#[cfg(all(test, target_os = "macos"))]
+mod worker_class {
+    use ifpdf_host::ThreadClass;
+
+    use super::*;
+
+    #[test]
+    fn workers_take_the_caller_class() {
+        let utility = ThreadClass::utility();
+        let (caller, seen) = std::thread::spawn(move || {
+            utility.apply();
+            assert_eq!(ThreadClass::current(), utility, "the caller's class");
+            // 8 strips of 16 raw bytes in chunks of 16 bytes: 8 pool tasks for 4 workers.
+            let raw = vec![16; 8];
+            let seen = Mutex::new(Vec::new());
+            let strip = |task: usize, _: &mut Option<Lzw>, _: &mut Vec<u8>| {
+                let entry = (std::thread::current().id(), ThreadClass::current());
+                seen.lock().unwrap().push(entry);
+                Ok(vec![0; raw.get(task).copied().unwrap_or(0)])
+            };
+            let serial = |_: usize, _: &mut Vec<u8>| Ok(());
+            run(4, 16, &raw, 0, strip, serial, |_, _| Ok(())).unwrap();
+            (std::thread::current().id(), seen.into_inner().unwrap())
+        })
+        .join()
+        .unwrap();
+        assert!(
+            seen.iter().any(|&(thread, _)| thread != caller),
+            "no worker thread ran: {seen:?}"
+        );
+        let off: Vec<_> = seen.iter().filter(|entry| entry.1 != utility).collect();
+        assert!(off.is_empty(), "not at the caller's class: {off:?}");
+    }
+
+    /// Diff review of S1-220, finding 1: a caller at `QOS_CLASS_USER_INTERACTIVE`, above the
+    /// default, leaves the strip workers at `QOS_CLASS_DEFAULT`, the class a new thread starts
+    /// at. Rollback: drop the limit of `ThreadClass::apply` — the workers run at
+    /// `USER_INTERACTIVE`, the test fails.
+    #[test]
+    fn workers_stay_at_default_under_a_higher_caller() {
+        let high = ThreadClass::user_interactive();
+        let (caller, seen) = std::thread::spawn(move || {
+            high.set_unlimited();
+            assert_eq!(ThreadClass::current(), high, "the caller's class");
+            let raw = vec![16; 8];
+            let seen = Mutex::new(Vec::new());
+            let strip = |task: usize, _: &mut Option<Lzw>, _: &mut Vec<u8>| {
+                let entry = (std::thread::current().id(), ThreadClass::current());
+                seen.lock().unwrap().push(entry);
+                Ok(vec![0; raw.get(task).copied().unwrap_or(0)])
+            };
+            let serial = |_: usize, _: &mut Vec<u8>| Ok(());
+            run(4, 16, &raw, 0, strip, serial, |_, _| Ok(())).unwrap();
+            (std::thread::current().id(), seen.into_inner().unwrap())
+        })
+        .join()
+        .unwrap();
+        let workers: Vec<_> = seen.iter().filter(|entry| entry.0 != caller).collect();
+        assert!(!workers.is_empty(), "no worker thread ran: {seen:?}");
+        let default = ThreadClass::default_class();
+        let off: Vec<_> = workers.iter().filter(|entry| entry.1 != default).collect();
+        assert!(off.is_empty(), "not at the default class: {off:?}");
+    }
+}
+
 /// Resolution by axes (brief S1-78 P2a, item 4, K5, K7): for an integer r the bytes of
 /// `with_resolution` and `new` are the same; tags by axes.
 #[cfg(test)]
@@ -1281,7 +1353,7 @@ mod resolution_tests {
         }
     }
 
-    /// `pHYs` of a PNG: dots per metre by x and by y.
+    /// `pHYs` of a PNG: pixels per metre by x and by y.
     fn phys(png: &[u8]) -> (u32, u32) {
         let at = png.windows(4).position(|w| w == b"pHYs").expect("pHYs") + 4;
         let be = |i: usize| u32::from_be_bytes(png[i..i + 4].try_into().unwrap());
@@ -1289,12 +1361,12 @@ mod resolution_tests {
     }
 
     #[test]
-    fn integer_pair_equals_dpi() {
-        for dpi in [72u32, 300, 65_535] {
+    fn integer_pair_equals_ppi() {
+        for ppi in [72u32, 300, 65_535] {
             let old = write(|specs, files| {
-                PageWriter::new(W, H, dpi, specs, files, 1, u64::MAX).unwrap()
+                PageWriter::new(W, H, ppi, specs, files, 1, u64::MAX).unwrap()
             });
-            assert!(old == with([f64::from(dpi); 2]), "{dpi} dpi");
+            assert!(old == with([f64::from(ppi); 2]), "{ppi} ppi");
         }
     }
 

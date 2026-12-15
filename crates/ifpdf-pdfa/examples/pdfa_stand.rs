@@ -8,7 +8,7 @@
 //! pdfa_stand times <sets.tsv> [--part 2b] [--sets pub,web,prod]
 //! pdfa_stand content-times <sets.tsv> [--part 2b] [--sets pub,web,prod]
 //! pdfa_stand report <file> [--part 2b]
-//! pdfa_stand convert <sets.tsv | file.pdf> [--part 1b|2b|3b] [--sets …] [--policy …] [--render <dpi>]
+//! pdfa_stand convert <sets.tsv | file.pdf> [--part 1b|2b|3b] [--sets …] [--policy …] [--render <ppi>]
 //! ```
 //!
 //! Variables — as in 'Comparison': `PDFE_VERAPDF`, `JAVA_HOME`.

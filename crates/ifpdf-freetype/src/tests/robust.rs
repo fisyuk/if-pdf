@@ -13,8 +13,8 @@ fn exercise(lib: &Library, bytes: Arc<[u8]>) {
     };
     let _ = face.charmaps();
     let n = face.num_glyphs();
-    for (size, dpi) in [(12 * 64, 72), (40 * 64, 300)] {
-        if face.set_size(size, size, dpi, dpi).is_err() {
+    for (size, ppi) in [(12 * 64, 72), (40 * 64, 300)] {
+        if face.set_size(size, size, ppi, ppi).is_err() {
             continue;
         }
         face.set_transform([0xb505, -0xb505, 0xb505, 0xb505]);

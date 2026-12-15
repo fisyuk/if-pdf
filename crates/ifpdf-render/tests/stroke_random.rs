@@ -15,7 +15,7 @@
 //! beside the pages) — `PDFE_STROKE_RANDOM_OUT=<folder>`. gs is one process at a time (Ilya's
 //! decision of 2026-11-29), the own render in four threads. Outside macOS: a skip.
 //!
-//! Below 150 dpi the gs input is the same page after an explicit `/SA false` (`pages.py`: the
+//! Below 150 ppi the gs input is the same page after an explicit `/SA false` (`pages.py`: the
 //! initial `/SA` by ISO 32000-1, table 52, is `false`, and gs turns the adjustment on itself
 //! there); the own render of the original must equal the own render of this input.
 //!
@@ -40,9 +40,9 @@ use ifpdf_render::{Bits, render};
 struct Page {
     set: String,
     seed: u64,
-    dpi: u32,
+    ppi: u32,
     path: PathBuf,
-    /// The gs input: below 150 dpi, with an explicit `/SA false`.
+    /// The gs input: below 150 ppi, with an explicit `/SA false`.
     gs_path: PathBuf,
 }
 
@@ -70,13 +70,13 @@ fn pages(dir: &std::path::Path) -> Vec<Page> {
         .filter(|l| !l.starts_with('#') && !l.is_empty())
         .map(|line| {
             let cols: Vec<&str> = line.split('\t').collect();
-            let [set, seed, dpi, file, gs_file] = cols[..] else {
+            let [set, seed, ppi, file, gs_file] = cols[..] else {
                 panic!("row of pages.tsv: {line}; run method/pages.py again")
             };
             Page {
                 set: set.into(),
                 seed: seed.parse().unwrap(),
-                dpi: dpi.parse().unwrap(),
+                ppi: ppi.parse().unwrap(),
                 path: dir.join(file),
                 gs_path: dir.join(gs_file),
             }
@@ -106,7 +106,7 @@ fn check(page: &Page, cache: &gsref::Cache, gs: &Mutex<()>) -> Checked {
 
 fn compare(page: &Page, cache: &gsref::Cache, gs: &Mutex<()>, standard: &mut bool) -> Verdict {
     let pdf = fs::read(&page.path).unwrap();
-    let mut options = common::gs_options(page.dpi);
+    let mut options = common::gs_options(page.ppi);
     options.bits = Bits::Eight;
     let doc = open(&pdf);
     let Some(Ok(first)) = doc.page(1) else {
@@ -144,7 +144,7 @@ fn compare(page: &Page, cache: &gsref::Cache, gs: &Mutex<()>, standard: &mut boo
         sha256: gsref::sha256(&gs_pdf),
         tags: Vec::new(),
     };
-    let mut recipe = gsref::Recipe::new(gsref::Device::Tiffsep, page.dpi);
+    let mut recipe = gsref::Recipe::new(gsref::Device::Tiffsep, page.ppi);
     recipe.profiles = Some(Set::Gsref.recipe());
     let reference = {
         let _one = gs.lock().unwrap();
@@ -254,7 +254,7 @@ fn random_pages_against_gs() {
         .into_iter()
         .map(Option::unwrap)
         .collect();
-    let mut report = String::from("# набор\tзерно\tdpi\tитог\tподробно\n");
+    let mut report = String::from("# набор\tзерно\tppi\tитог\tподробно\n");
     // matched, differs, refusal; with the count 'by the standard': matched gs, did not match, and
     // the gs mode equals the reference ('by the standard').
     let mut totals: BTreeMap<&str, [usize; 5]> = BTreeMap::new();
@@ -285,15 +285,15 @@ fn random_pages_against_gs() {
         };
         report.push_str(&format!(
             "{}\t{}\t{}\t{code}\t{detail}\n",
-            page.set, page.seed, page.dpi
+            page.set, page.seed, page.ppi
         ));
         if !matches!(
             (&checked.verdict, checked.standard),
             (Verdict::Same, _) | (Verdict::Differs(_), true)
         ) {
             bad.push(format!(
-                "{} {} ({} dpi): {code} {detail}",
-                page.set, page.seed, page.dpi
+                "{} {} ({} ppi): {code} {detail}",
+                page.set, page.seed, page.ppi
             ));
         }
     }

@@ -248,3 +248,54 @@ pub(crate) fn raise_default(signal: i32) {
         libc::raise(signal);
     }
 }
+
+// --- The priority class of a thread (brief S1-220) ---
+
+#[cfg(target_os = "macos")]
+unsafe extern "C" {
+    /// The requested QoS class of the calling thread: one of the `qos_class_t` values of the
+    /// macOS SDK header `sys/qos.h` (libSystem; the `libc` crate does not bind it). Taken as a
+    /// plain number, so that a value outside the enumeration is not undefined behaviour.
+    safe fn qos_class_self() -> libc::c_uint;
+}
+
+/// macOS: `qos_class_self()` (`sys/qos.h` of the SDK).
+#[cfg(target_os = "macos")]
+pub(crate) fn thread_class() -> u32 {
+    qos_class_self()
+}
+
+/// macOS: `pthread_set_qos_class_self_np(class, 0)` (`pthread/qos.h` of the SDK) for one of the
+/// five classes it accepts; any other value (`QOS_CLASS_UNSPECIFIED`: a thread out of the QoS
+/// system) — nothing. A refusal (`EPERM` for a thread opted out of the QoS system) is ignored: only
+/// the scheduling depends on it.
+#[cfg(target_os = "macos")]
+pub(crate) fn set_thread_class(raw: u32) {
+    use libc::qos_class_t::{
+        QOS_CLASS_BACKGROUND, QOS_CLASS_DEFAULT, QOS_CLASS_USER_INITIATED,
+        QOS_CLASS_USER_INTERACTIVE, QOS_CLASS_UTILITY,
+    };
+    let known = [
+        QOS_CLASS_USER_INTERACTIVE,
+        QOS_CLASS_USER_INITIATED,
+        QOS_CLASS_DEFAULT,
+        QOS_CLASS_UTILITY,
+        QOS_CLASS_BACKGROUND,
+    ];
+    if let Some(class) = known.into_iter().find(|&class| class as u32 == raw) {
+        // SAFETY: no pointers; `class` is a value the call accepts, the relative priority 0 is in
+        // its range (0 down to `QOS_MIN_RELATIVE_PRIORITY`).
+        let _ = unsafe { libc::pthread_set_qos_class_self_np(class, 0) };
+    }
+}
+
+/// The classes of `sys/qos.h` that [`crate::ThreadClass`] names: the two below
+/// `QOS_CLASS_DEFAULT` a worker takes, the default and `QOS_CLASS_USER_INTERACTIVE` (test hooks).
+#[cfg(target_os = "macos")]
+pub(crate) const UTILITY: u32 = libc::qos_class_t::QOS_CLASS_UTILITY as u32;
+#[cfg(target_os = "macos")]
+pub(crate) const BACKGROUND: u32 = libc::qos_class_t::QOS_CLASS_BACKGROUND as u32;
+#[cfg(target_os = "macos")]
+pub(crate) const DEFAULT: u32 = libc::qos_class_t::QOS_CLASS_DEFAULT as u32;
+#[cfg(target_os = "macos")]
+pub(crate) const USER_INTERACTIVE: u32 = libc::qos_class_t::QOS_CLASS_USER_INTERACTIVE as u32;

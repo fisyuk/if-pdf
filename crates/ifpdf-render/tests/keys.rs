@@ -688,7 +688,7 @@ fn k3_opaque_page_is_not_composed() {
 
 // ---------------------------------------------------------------- K4, K5: colour keys
 
-/// A render at 72 dpi with the options changed by `set`.
+/// A render at 72 ppi with the options changed by `set`.
 fn render_with(pdf: &Pdf, bits: Bits, set: impl Fn(&mut Options)) -> Plates {
     let doc = open(&pdf.bytes());
     let page = doc.page(1).unwrap().unwrap();

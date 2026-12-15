@@ -369,7 +369,9 @@ impl Sampled {
                 *slot = e;
             }
         }
-        if self.cubic {
+        if self.cubic && m == 2 {
+            self.cubic_pair(position, output);
+        } else if self.cubic {
             // `research/26` §21.7 item 1: interpolation over the raw samples, `Decode` and clamping
             // into `/Range` — after it.
             for j in 0..self.outputs {
@@ -399,6 +401,62 @@ impl Sampled {
             }
         }
         Ok(())
+    }
+
+    /// [`Sampled::cubic_node`] of every output for two inputs (brief S1-199, lever (f)): its
+    /// recursion written out. Per input once per call: the nodes of its level with the clamp and its
+    /// step ([`Sampled::cubic_axis`]); per output: the inner level along the second input at each
+    /// node of the first, each rounded to `f32`, then the outer level, then [`Sampled::decoded`].
+    /// The same nodes, samples, expressions and roundings, so the same values.
+    fn cubic_pair(&self, position: &[f32], output: &mut [f32]) {
+        let (outer, first) = self.cubic_axis(position, 0);
+        let (inner, second) = self.cubic_axis(position, 1);
+        // The stride of the first input is 1.
+        let stride = self.stride(1);
+        let mut nodes = [[0u64; 4]; 4];
+        for (row, &k0) in nodes.iter_mut().zip(&outer).take(first.count()) {
+            for (node, &k1) in row.iter_mut().zip(&inner).take(second.count()) {
+                *node = k0 + k1 * stride;
+            }
+        }
+        for j in 0..self.outputs {
+            let mut along = [0f32; 4];
+            for (value, row) in along.iter_mut().zip(&nodes).take(first.count()) {
+                let mut f = [0f32; 4];
+                for (sample, &node) in f.iter_mut().zip(row).take(second.count()) {
+                    *sample = self.sample(node, j);
+                }
+                *value = second.apply(f);
+            }
+            let value = self.decoded(first.apply(along), j);
+            if let Some(out) = output.get_mut(j) {
+                *out = value as f32;
+            }
+        }
+    }
+
+    /// One level of [`Sampled::cubic_node`] at input `d` without its samples: the node indices it
+    /// reads along `d` (clamped into `/Size`) and the step that combines their values.
+    fn cubic_axis(&self, position: &[f32], d: usize) -> ([u64; 4], Step) {
+        let size = i64::from(self.size.get(d).copied().unwrap_or(1));
+        let e = position.get(d).copied().unwrap_or(0.0);
+        let i = e.floor() as i64;
+        let phi = e - i as f32;
+        let at = |k: i64| -> u64 { k.clamp(0, size - 1) as u64 };
+        if phi == 0.0 {
+            return ([at(i), 0, 0, 0], Step::Node);
+        }
+        if size == 2 {
+            return ([at(0), at(1), 0, 0], Step::Line(phi));
+        }
+        let (k, x) = if i == 0 {
+            ([at(0), at(0), at(1), at(2)], phi + 1.0)
+        } else if i == size - 2 {
+            ([at(i + 1), at(i + 1), at(i), at(i - 1)], 2.0 - phi)
+        } else {
+            ([at(i - 1), at(i), at(i + 1), at(i + 2)], phi + 1.0)
+        };
+        (k, Step::Keys(keys_weights(f64::from(x))))
     }
 
     /// [`Sampled::linear`] of every output for two inputs (brief S1-197, lever (e4)): its recursion
@@ -1124,13 +1182,54 @@ impl Span {
     }
 }
 
+/// The step of one level of [`Sampled::cubic_node`] (brief S1-199, lever (f)).
+#[derive(Clone, Copy, Debug)]
+enum Step {
+    /// `φ = 0`: the value of the node line.
+    Node,
+    /// A two-node input: the straight line between nodes 0 and 1 at `φ`, one rounding.
+    Line(f32),
+    /// The Keys cubic: its weights ([`keys_weights`]) at the point of the cell.
+    Keys([f64; 4]),
+}
+
+impl Step {
+    /// The node values the step reads.
+    fn count(self) -> usize {
+        match self {
+            Step::Node => 1,
+            Step::Line(_) => 2,
+            Step::Keys(_) => 4,
+        }
+    }
+
+    /// The level value by the values `f` at its nodes (the first [`Step::count`] of them).
+    fn apply(self, f: [f32; 4]) -> f32 {
+        let [s0, s1, ..] = f;
+        match self {
+            Step::Node => s0,
+            Step::Line(phi) => (s1 - s0).mul_add(phi, s0),
+            Step::Keys(w) => keys_sum(w, f.map(f64::from)) as f32,
+        }
+    }
+}
+
 /// The Keys cubic with `a = −0.5` at the point `x` ∈ [1, 2] by the values at nodes 0, 1, 2, 3
 /// (`research/26` §21.7 item 1), in `f64`.
 fn keys(f: [f64; 4], x: f64) -> f64 {
+    keys_sum(keys_weights(x), f)
+}
+
+/// The weights of [`keys`] at the point `x`: of nodes 0, 1, 2, 3.
+fn keys_weights(x: f64) -> [f64; 4] {
     let a = -0.5;
     let near = |d: f64| (a + 2.0) * d * d * d - (a + 3.0) * d * d + 1.0;
     let far = |d: f64| a * d * d * d - 5.0 * a * d * d + 8.0 * a * d - 4.0 * a;
-    let w = [far(x), near(x - 1.0), near(2.0 - x), far(3.0 - x)];
+    [far(x), near(x - 1.0), near(2.0 - x), far(3.0 - x)]
+}
+
+/// The sum of [`keys`] by the weights `w`, in the order of nodes 0, 1, 2, 3.
+fn keys_sum(w: [f64; 4], f: [f64; 4]) -> f64 {
     w[0] * f[0] + w[1] * f[1] + w[2] * f[2] + w[3] * f[3]
 }
 
@@ -1172,6 +1271,95 @@ mod tests {
             outputs,
             data: samples.to_vec(),
             marks: OnceLock::new(),
+        }
+    }
+
+    /// A table with two inputs `size`, 8 bits, `/Order 3`, `Range` and `Decode` [0 1] for each of
+    /// `outputs` outputs; the samples from a fixed generator.
+    fn table2(size: [u32; 2], outputs: usize) -> Sampled {
+        let mut state = 0x5119_9002u64;
+        let n = (size[0] * size[1]) as usize * outputs;
+        let data = (0..n)
+            .map(|_| {
+                state = state
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1_442_695_040_888_963_407);
+                (state >> 56) as u8
+            })
+            .collect();
+        Sampled {
+            size: size.to_vec(),
+            bits: 8,
+            reads: 1,
+            cubic: true,
+            encode: vec![0.0, (size[0] - 1) as f32, 0.0, (size[1] - 1) as f32],
+            encode_given: false,
+            decode: [0.0, 1.0].repeat(outputs),
+            range: [0.0, 1.0].repeat(outputs),
+            outputs,
+            data,
+            marks: OnceLock::new(),
+        }
+    }
+
+    /// The position of `x` on input `d` by the position loop of [`Sampled::eval`] for an `/Order 3`
+    /// table without `/Encode`.
+    fn position(f: &Sampled, domain: &[f32], x: f32, d: usize) -> f32 {
+        let x = super::clamp(x, domain, d);
+        let (d0, d1) = (domain[2 * d], domain[2 * d + 1]);
+        (x - d0) * (f.size[d] - 1) as f32 / (d1 - d0)
+    }
+
+    /// T2 (brief S1-199, lever (f)): `Sampled::eval` of a two-input `/Order 3` table, the path
+    /// written out, gives the bits of the recursion `Sampled::cubic_node` on the same positions,
+    /// then `Sampled::decoded`; a NaN output stays NaN. Inputs: a 41 × 41 grid over the domain
+    /// widened by 10 % on each side, and NaN on each input. Tables: the first, inner and last cells
+    /// (`[4 4]`, `[7 5]`), a two-node input on either side (`[5 2]`, `[2 5]`), and a position above
+    /// the top node at the end of a non-unit domain (the general branch with clamped indices).
+    #[test]
+    fn cubic_pair_equals_recursion() {
+        let unit = [0.0, 1.0, 0.0, 1.0];
+        let over = [4.391_491_4_f32, 8.209_722, 0.0, 1.0];
+        let tables = [
+            ([4, 4], unit),
+            ([7, 5], unit),
+            ([5, 2], unit),
+            ([2, 5], unit),
+            ([4, 4], over),
+        ];
+        let e = position(&table2([4, 4], 1), &over, over[1], 0);
+        assert!(e > 3.0, "no overshoot: {e}");
+        for (size, domain) in tables {
+            for outputs in [1, 4] {
+                let f = table2(size, outputs);
+                let grid = |d: usize| -> Vec<f32> {
+                    let (lo, hi) = (domain[2 * d], domain[2 * d + 1]);
+                    let w = hi - lo;
+                    (0..=40)
+                        .map(|k| lo - 0.1 * w + 1.2 * w * k as f32 / 40.0)
+                        .chain([f32::NAN])
+                        .collect()
+                };
+                for x in grid(0) {
+                    for y in grid(1) {
+                        let mut got = vec![0f32; outputs];
+                        assert!(f.eval(&domain, &[x, y], &mut got).is_ok());
+                        let p = [position(&f, &domain, x, 0), position(&f, &domain, y, 1)];
+                        for (j, &g) in got.iter().enumerate() {
+                            let want = f.decoded(f.cubic_node(&p, 0, 0, j), j) as f32;
+                            if want.is_nan() {
+                                assert!(g.is_nan(), "{size:?} {outputs} ({x}, {y}) {j}: {g}");
+                            } else {
+                                assert_eq!(
+                                    g.to_bits(),
+                                    want.to_bits(),
+                                    "{size:?} {outputs} ({x}, {y}) {j}: {g} against {want}"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 

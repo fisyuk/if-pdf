@@ -398,7 +398,7 @@ mod tests {
     }
 
     /// §10.2: Zh49/Zh50 — `det` 0.99999994 gives a solid line for `[0.5 0.5]` at `2 w`, `det` 1 — a
-    /// dash; 72 dpi `1 w`: 0.48828125 — solid, 0.5 — a dash.
+    /// dash; 72 ppi `1 w`: 0.48828125 — solid, 0.5 — a dash.
     #[test]
     fn small_dash_threshold() {
         let ctm = |a: f32, b: f32| Matrix::new(&[a, -b, -b, -a, 0.0, 40.0]);

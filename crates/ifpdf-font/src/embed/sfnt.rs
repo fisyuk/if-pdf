@@ -32,7 +32,7 @@ pub(crate) struct Built {
     pub glyphs: usize,
 }
 
-/// Source data for the descriptor (S1-27 formulas, `write_descriptor` of `ifpdf-draw`).
+/// Source data for the descriptor (S1-27 formulas).
 #[derive(Clone, Debug)]
 pub(crate) struct Facts {
     pub upem: u16,

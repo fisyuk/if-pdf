@@ -1,6 +1,6 @@
 //! The P1 stand of S1-55 (brief, step 7; check (g)): translating the corpus files in memory, a
-//! refusal by code, otherwise the `ifpdf-render` plates of the source and of the output at 72 dpi
-//! for all pages (for `prod` pages with glyphs smaller than 10 pt also at 300 dpi), the structure
+//! refusal by code, otherwise the `ifpdf-render` plates of the source and of the output at 72 ppi
+//! for all pages (for `prod` pages with glyphs smaller than 10 pt also at 300 ppi), the structure
 //! (the number of fonts in the output is as many as the `Report` named), time and size; `gs
 //! -dNoOutputFonts`: the time and size in the report, its output is the floor of the ratio (g) on
 //! pages above the threshold (decision 2 of the coordinator on the second stop of P1, `review.md`).
@@ -11,9 +11,9 @@
 //! temporary (`mktemp -d`), the gs file in it is deleted after each input. Finished files are
 //! skipped on a restart. The `prod` label is the file name without path and extension (`bN-NN`,
 //! `prod-N`); there are no font names, colourants or `/Info` in the output.
-//! `S155_E300_PAGES=<file>`: also 300 dpi on the pages from the file (lines
+//! `S155_E300_PAGES=<file>`: also 300 ppi on the pages from the file (lines
 //! 'group<TAB>file<TAB>page…', like the `<output>.fail.tsv` of the summary): a re-check of the
-//! pages that did not pass the ratio at 72 dpi. `S155_REPORT_ONLY=1`: only the translation, the
+//! pages that did not pass the ratio at 72 ppi. `S155_REPORT_ONLY=1`: only the translation, the
 //! write and the structure (without gs and plates).
 //!
 //! Both gs calls (`-dNoOutputFonts` and the raster) are with the engine map (brief P3, item 1):
@@ -22,11 +22,11 @@
 //! without the three keys, `-dNoOutputFonts` only with `-dNONATIVEFONTMAP`): the measurement 'the
 //! map applied'.
 //!
-//! P5 (brief, item 4): for pages with text, three gs rasters at 72 dpi (the source, our output, the
+//! P5 (brief, item 4): for pages with text, three gs rasters at 72 ppi (the source, our output, the
 //! gs output; one call per file, `-sPageList`) and the columns of `<output>.pages.tsv` after the
 //! mark: A = E(source, ours), B = E(source, gs output), C = E(ours, gs output) ('?': no raster or
 //! the sizes differ), the features `t3r7`, `std`, `unemb`, `hidden` ([`Marks`]); for a file
-//! `kept_appearances`. E(ours, gs output) at 72 dpi is column C (the mark `og72` is absent).
+//! `kept_appearances`. E(ours, gs output) at 72 ppi is column C (the mark `og72` is absent).
 //! `S155_KEEP=<folder>`: our output and the gs output of each file stay in the folder (snapshots,
 //! item 6).
 #[path = "../tests/support/mod.rs"]
@@ -227,9 +227,9 @@ fn fonts_in(doc: &Document) -> usize {
 }
 
 /// E of two pages over all plates; a render refusal or different plate sets: as text.
-fn edge(a: &Document, pa: usize, b: &Document, pb: usize, dpi: u32) -> Result<u32, String> {
-    let x: Vec<Plate> = try_plates(a, pa, dpi).map_err(|e| format!("рендер a: {e}"))?;
-    let y: Vec<Plate> = try_plates(b, pb, dpi).map_err(|e| format!("рендер b: {e}"))?;
+fn edge(a: &Document, pa: usize, b: &Document, pb: usize, ppi: u32) -> Result<u32, String> {
+    let x: Vec<Plate> = try_plates(a, pa, ppi).map_err(|e| format!("рендер a: {e}"))?;
+    let y: Vec<Plate> = try_plates(b, pb, ppi).map_err(|e| format!("рендер b: {e}"))?;
     let names = |p: &[Plate]| p.iter().map(|(n, ..)| n.clone()).collect::<Vec<_>>();
     if names(&x) != names(&y) {
         return Err("plate sets".into());
@@ -287,7 +287,7 @@ fn gs(input: &str, out: &Path) -> (u128, u64, String) {
 }
 
 /// The gs raster keys (`pgmraw`, gray) with the engine map.
-fn raster_cmd(dpi: u32) -> Command {
+fn raster_cmd(ppi: u32) -> Command {
     let mut c = Command::new("gs");
     c.args(["-q", "-dNOPAUSE", "-dBATCH", "-dSAFER", "-sDEVICE=pgmraw"])
         .args(if map_args().is_empty() {
@@ -296,7 +296,7 @@ fn raster_cmd(dpi: u32) -> Command {
             &["-dNONATIVEFONTMAP"][..]
         })
         .args(map_args())
-        .arg(format!("-r{dpi}"))
+        .arg(format!("-r{ppi}"))
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     c
@@ -304,8 +304,8 @@ fn raster_cmd(dpi: u32) -> Command {
 
 /// The gs raster of the page `page` of the file `input`: the samples (ink is 255 − gray), the
 /// width, the height.
-fn gs_raster(input: &Path, page: usize, dpi: u32, out: &Path) -> Result<Plate, String> {
-    let status = raster_cmd(dpi)
+fn gs_raster(input: &Path, page: usize, ppi: u32, out: &Path) -> Result<Plate, String> {
+    let status = raster_cmd(ppi)
         .arg(format!("-dFirstPage={page}"))
         .arg(format!("-dLastPage={page}"))
         .arg(format!("-sOutputFile={}", out.display()))
@@ -320,7 +320,7 @@ fn gs_raster(input: &Path, page: usize, dpi: u32, out: &Path) -> Result<Plate, S
     plate
 }
 
-/// The gs rasters of the pages `list` (`-sPageList`) of the file `input` at 72 dpi in one call (P5
+/// The gs rasters of the pages `list` (`-sPageList`) of the file `input` at 72 ppi in one call (P5
 /// item 4): `<dir>/<tag><k>.pgm`, k is the serial number in the list from 1 (`measurements.md`,
 /// 'Part 5'); the limit is [`GS_TIMEOUT`], as for `-dNoOutputFonts`. A gs code ≠ 0 is text.
 fn gs_rasters(input: &Path, list: &str, dir: &Path, tag: &str) -> Result<(), String> {
@@ -398,9 +398,9 @@ fn page_list(pages: &[usize]) -> String {
 }
 
 /// E of the gs rasters of two files on the page `page`.
-fn gs_edge(one: &Path, two: &Path, page: usize, dpi: u32, tmp: &Path) -> Result<u32, String> {
-    let a = gs_raster(one, page, dpi, &tmp.join("a.pgm"))?;
-    let b = gs_raster(two, page, dpi, &tmp.join("b.pgm"))?;
+fn gs_edge(one: &Path, two: &Path, page: usize, ppi: u32, tmp: &Path) -> Result<u32, String> {
+    let a = gs_raster(one, page, ppi, &tmp.join("a.pgm"))?;
+    let b = gs_raster(two, page, ppi, &tmp.join("b.pgm"))?;
     if (a.2, a.3) != (b.2, b.3) {
         return Err("gs: размеры растров".into());
     }
@@ -619,21 +619,21 @@ fn main() {
                 u8::from(m.hidden).to_string(),
             ];
             let mut note = Vec::new();
-            let measure = |dpi: u32| {
-                catch_unwind(AssertUnwindSafe(|| edge(&src, p, &outdoc, p, dpi)))
+            let measure = |ppi: u32| {
+                catch_unwind(AssertUnwindSafe(|| edge(&src, p, &outdoc, p, ppi)))
                     .unwrap_or_else(|_| Err("паника рендера".into()))
             };
             // The floor (g): E(source, gs output) by the `ifpdf-render` render; a gs output that it
             // does not draw (for example, the alternate ICCBased Lab of a Separation) by the gs
             // rasters of both sides (`pgmraw`, the mark 'g').
-            let floor = |dpi: u32, note: &mut Vec<String>| -> String {
+            let floor = |ppi: u32, note: &mut Vec<String>| -> String {
                 let Some(g) = gsdoc.as_ref().filter(|_| same_pages) else {
                     note.push("gs: нет выхода или другое число страниц".into());
                     return "?".into();
                 };
-                match catch_unwind(AssertUnwindSafe(|| edge(&src, p, g, p, dpi))) {
+                match catch_unwind(AssertUnwindSafe(|| edge(&src, p, g, p, ppi))) {
                     Ok(Ok(v)) => v.to_string(),
-                    _ => match gs_edge(Path::new(path), &gs_out, p, dpi, gs_dir) {
+                    _ => match gs_edge(Path::new(path), &gs_out, p, ppi, gs_dir) {
                         Ok(v) => format!("g{v}"),
                         Err(e) => {
                             note.push(e);
@@ -648,7 +648,7 @@ fn main() {
                 continue;
             }
             // A = E(source, ours), B = E(source, gs output), C = E(ours, gs output) by gs rasters,
-            // 72 dpi; no raster or different sizes: '?' and a mark.
+            // 72 ppi; no raster or different sizes: '?' and a mark.
             let k = ordinal[&p];
             let ras = |r: &Result<(), String>, tag: &str| {
                 r.clone().map(|()| rdir.join(format!("{tag}{k}.pgm")))

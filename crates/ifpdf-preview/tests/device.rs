@@ -1,5 +1,5 @@
 //! An RGB or grey device page (brief S1-71 P2b, step 2): `device_max_k` — a render in the device
-//! space at k × dpi and k × k averaging by the grid and shift of the preview. The k × dpi raster —
+//! space at k × ppi and k × k averaging by the grid and shift of the preview. The k × ppi raster —
 //! by ISO 32000-2 §10.7.4: a subpixel that the shape touches is painted.
 
 #[path = "../../ifpdf-render/tests/common/mod.rs"]
@@ -15,7 +15,7 @@ const GREY: &[u8] = include_bytes!("../../ifpdf-color/profiles/sGrey-v4.icc");
 const SRGB: &[u8] = include_bytes!("../../ifpdf-color/profiles/sRGB.icc");
 const COATED: &[u8] = include_bytes!("../../ifpdf-color/profiles/ISOcoated_v2_bas.ICC");
 
-/// Options at 72 dpi: profiles sGrey, sRGB, ISO Coated, output — sRGB or sGrey.
+/// Options at 72 ppi: profiles sGrey, sRGB, ISO Coated, output — sRGB or sGrey.
 fn options(process: Process, transparent: bool) -> PreviewOptions {
     let mut render = Options::new(72);
     let output = if process == Process::Gray { GREY } else { SRGB };
@@ -39,13 +39,13 @@ fn device(pdf: &[u8], o: &PreviewOptions, max_k: u8) -> Result<DevicePage, Error
     device_max_k(&doc, &page, o, max_k)
 }
 
-/// The planes of the render `ifpdf_render::render` at `dpi` with the device page options — pixel
+/// The planes of the render `ifpdf_render::render` at `ppi` with the device page options — pixel
 /// after pixel; width and height.
-fn planes(pdf: &[u8], o: &PreviewOptions, dpi: u32) -> (usize, usize, Vec<u8>) {
+fn planes(pdf: &[u8], o: &PreviewOptions, ppi: u32) -> (usize, usize, Vec<u8>) {
     let doc = open(pdf);
     let page = doc.page(1).expect("page").expect("the page reads");
     let mut render_options = o.render.clone();
-    render_options.dpi = dpi;
+    render_options.ppi = ppi;
     render_options.alpha = o.transparent;
     let plates = render(&doc, &page, &render_options).expect("render").plates;
     let (w, h) = (plates.width as usize, plates.height as usize);
@@ -61,11 +61,11 @@ fn planes(pdf: &[u8], o: &PreviewOptions, dpi: u32) -> (usize, usize, Vec<u8>) {
     (w, h, out)
 }
 
-/// The page height in pixels at `dpi`.
-fn height(pdf: &[u8], dpi: u32) -> i64 {
+/// The page height in pixels at `ppi`.
+fn height(pdf: &[u8], ppi: u32) -> i64 {
     let doc = open(pdf);
     let page = doc.page(1).expect("page").expect("the page reads");
-    let mut o = Options::new(dpi);
+    let mut o = Options::new(ppi);
     o.process = Process::Gray;
     i64::from(geometry(&page, &o).expect("geometry").value.height)
 }
@@ -114,7 +114,7 @@ fn k1_is_the_render_planes() {
 }
 
 /// G1 `research/29` §3.7: DeviceGray 0, x 10.3…20.6, y 5.4…14.6, page 40 × 20 pt, k = 4. Row 10 —
-/// the averaging of the k × dpi raster computed here; the edges x = 10 and 20 — not further than 17
+/// the averaging of the k × ppi raster computed here; the edges x = 10 and 20 — not further than 17
 /// from the gs level 67 (the level step at bits 4), inside 0, as in gs.
 #[test]
 fn g1_row_is_the_average_of_the_raster() {

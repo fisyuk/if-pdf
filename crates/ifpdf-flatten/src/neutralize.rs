@@ -152,7 +152,7 @@ pub(crate) fn prepare(doc: &Document, flatten: &Flatten, limits: &Limits) -> Res
             forced: *forced,
             width: raster.width,
             height: raster.height,
-            dpi: flatten.dpi,
+            ppi: flatten.ppi,
             spots: raster.spots(),
             bytes,
             unavailable: raster.unavailable.clone(),

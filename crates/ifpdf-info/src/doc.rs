@@ -1,14 +1,17 @@
 //! Document info (brief S1-9, R9): file, `/Info`, XMP, output intents, layers.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use ifpdf_host::Cancel;
 use ifpdf_model::filter::Work;
 use ifpdf_model::{
-    Document, Error, ErrorKind, Layers, ObjId, Object, OutputIntent, Value, Version,
+    Document, Error, ErrorKind, LayerItem, Layers, ObjId, Object, OutputIntent, Value, Version,
 };
 use sha2::{Digest, Sha256};
 
-use crate::data::{FileData, IntentData, LayerData, MetadataData, ProfileData, State, ValueKind};
+use crate::data::{
+    FileData, IntentData, LayerConfig, LayerData, MetadataData, OrderEntry, ProfileData,
+    RefusalData, State, ValueKind,
+};
 use crate::read::{Found, Reader, VALUE};
 use crate::{icc, text, xmp};
 
@@ -152,14 +155,15 @@ pub fn document_info(reader: &mut Reader<'_>, doc: &Document) -> Info {
 /// `/Metadata` of the catalog — the stream (`Data.xmp`) and the properties of the packet (S1-42
 /// R3); `/Metadata` is read once. Decompression — with the budget [`xmp::XMP_BUDGET`]: an error — a
 /// core code, an image filter — `info.value`, warnings — into notes; otherwise — [`xmp::read`].
-pub fn xmp(reader: &mut Reader<'_>, doc: &Document) -> (bool, MetadataData) {
+/// The third value is the decoded packet (brief S1-213, D3), `None` when it is not decoded.
+pub fn xmp(reader: &mut Reader<'_>, doc: &Document) -> (bool, MetadataData, Option<Vec<u8>>) {
     let what = "catalog /Metadata";
     let Some(found) = doc
         .catalog()
         .get(b"Metadata")
         .and_then(|object| reader.found(object, what))
     else {
-        return (false, xmp::unread());
+        return (false, xmp::unread(), None);
     };
     let stream = match &found {
         Found::Value(value) => value.stream(),
@@ -169,7 +173,7 @@ pub fn xmp(reader: &mut Reader<'_>, doc: &Document) -> (bool, MetadataData) {
         if !matches!(found.object(), Some(Object::Null)) {
             reader.note(VALUE, format!("{what}: not a stream"));
         }
-        return (false, xmp::unread());
+        return (false, xmp::unread(), None);
     };
     let mut bytes = Vec::new();
     let mut work = Work::new(xmp::XMP_BUDGET);
@@ -181,7 +185,7 @@ pub fn xmp(reader: &mut Reader<'_>, doc: &Document) -> (bool, MetadataData) {
         Ok(decoded) => decoded,
         Err(error) => {
             reader.note(error.code(), format!("XMP: {error}"));
-            return (true, xmp::unread());
+            return (true, xmp::unread(), None);
         }
     };
     for warning in decoded.warnings {
@@ -189,14 +193,14 @@ pub fn xmp(reader: &mut Reader<'_>, doc: &Document) -> (bool, MetadataData) {
     }
     if decoded.image.is_some() {
         reader.note(VALUE, "XMP: image filter".to_string());
-        return (true, xmp::unread());
+        return (true, xmp::unread(), None);
     }
     let mut notes = Vec::new();
     let metadata = xmp::read(&bytes, &mut notes);
     for (code, text) in notes {
         reader.note(code, text);
     }
-    (true, metadata)
+    (true, metadata, Some(bytes))
 }
 
 /// Output intents in array order (R4): the former fields, `/RegistryName`, `/Info`,
@@ -343,13 +347,34 @@ pub fn profile(reader: &mut Reader<'_>, value: &Value, place: &str) -> (Option<P
 }
 
 /// The layers of `layers` (`Data::layers`): the reading of the call, the same as its census
-/// interpreter's, so `/OCProperties` is read once. An absent or a refused key gives none.
-pub fn layers(reader: &mut Reader<'_>, layers: &Layers<'_>) -> Vec<LayerData> {
+/// interpreter's, so `/OCProperties` is read once. An absent or a refused key gives none. `locked`
+/// holds the indices of the locked layers ([`layer_config`]). A layer whose object cannot be read
+/// counts, with no note beyond that of its `/Name`; another refusal of [`Layers::counts`] counts
+/// too, with a note carrying its code.
+pub fn layers(
+    reader: &mut Reader<'_>,
+    layers: &Layers<'_>,
+    locked: &BTreeSet<usize>,
+) -> Vec<LayerData> {
     let state = |on: bool| if on { State::On } else { State::Off };
     let mut out = Vec::with_capacity(layers.groups().len());
-    for &ocg in layers.groups() {
+    for (index, &ocg) in layers.groups().iter().enumerate() {
+        let mut counts = true;
         let name = match reader.doc.value(ocg) {
             Ok(Some(value)) => {
+                counts = match layers.counts(ocg) {
+                    Ok(counts) => counts,
+                    Err(error) => {
+                        reader.note(
+                            error.code(),
+                            format!(
+                                "layer {} {}: /Intent: {error}: counted as affecting visibility",
+                                ocg.num, ocg.r#gen
+                            ),
+                        );
+                        true
+                    }
+                };
                 let what = format!("layer /Name {} {}", ocg.num, ocg.r#gen);
                 match reader.get(&value, b"Name", &what) {
                     Some(found) => match found.object() {
@@ -372,12 +397,75 @@ pub fn layers(reader: &mut Reader<'_>, layers: &Layers<'_>) -> Vec<LayerData> {
             }
         };
         out.push(LayerData {
+            id: [ocg.num, u32::from(ocg.r#gen)],
             name,
             default: state(layers.is_on_default(ocg)),
             print: state(layers.is_on(ocg)),
+            locked: locked.contains(&index),
+            counts,
         });
     }
     out
+}
+
+/// The layer configuration of `layers` (`Data::layer_config`) and the indices of the locked
+/// layers: `None` without `/OCProperties`; with `refused`, the refusal and nothing else. The
+/// warnings of [`Layers::config`] become notes; its refusal leaves the configuration empty, with a
+/// note carrying its code, since drawing is not affected.
+pub fn layer_config(
+    reader: &mut Reader<'_>,
+    layers: &Layers<'_>,
+    refused: Option<RefusalData>,
+) -> (Option<LayerConfig>, BTreeSet<usize>) {
+    let mut config = LayerConfig {
+        name: None,
+        order: Vec::new(),
+        rb_groups: Vec::new(),
+        refused: None,
+    };
+    if refused.is_some() {
+        config.refused = refused;
+        return (Some(config), BTreeSet::new());
+    }
+    if !layers.declared() {
+        return (None, BTreeSet::new());
+    }
+    let read = match layers.config() {
+        Ok(read) => read,
+        Err(error) => {
+            reader.note(
+                error.code(),
+                format!("layer configuration /D: {error}: none read"),
+            );
+            return (Some(config), BTreeSet::new());
+        }
+    };
+    for warning in read.warnings {
+        reader.note(warning.code, warning.text);
+    }
+    let value = read.value;
+    config.name = value.name.as_deref().map(text::text);
+    config.order = value
+        .order
+        .into_iter()
+        .map(|entry| {
+            let level = u32::try_from(entry.level).unwrap_or(u32::MAX);
+            match entry.item {
+                LayerItem::Group(index) => OrderEntry {
+                    level,
+                    layer: Some(index),
+                    label: None,
+                },
+                LayerItem::Label(bytes) => OrderEntry {
+                    level,
+                    layer: None,
+                    label: Some(text::text(&bytes)),
+                },
+            }
+        })
+        .collect();
+    config.rb_groups = value.rb_groups;
+    (Some(config), value.locked.into_iter().collect())
 }
 
 #[cfg(test)]

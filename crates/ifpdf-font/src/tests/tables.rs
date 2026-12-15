@@ -249,8 +249,8 @@ fn mac_roman_against_lib10() {
 /// §6.2).
 #[test]
 fn bitmap_threshold() {
-    for dpi in [72, 150, 300, 600] {
-        assert_eq!(scale::bitmap_cap(dpi), 15_000);
+    for ppi in [72, 150, 300, 600] {
+        assert_eq!(scale::bitmap_cap(ppi), 15_000);
     }
     assert_eq!(scale::bitmap_cap(1200), 18_000);
     assert_eq!(scale::bitmap_cap(2400), 68_400);
@@ -285,10 +285,10 @@ fn bitmap_threshold() {
 }
 
 /// Decomposition §4.3: step 7 (minimum 37.5/xr) and scale preservation — the height of 'H' in
-/// pixels equals cap height × point size × dpi/72 (two paths to one answer).
+/// pixels equals cap height × point size × ppi/72 (two paths to one answer).
 #[test]
 fn decomposition_keeps_scale() {
-    // 0.25 pt at 72 dpi: step 6 (s < 1 → 1.016), size trunc(1.016·64) = 65.
+    // 0.25 pt at 72 ppi: step 6 (s < 1 → 1.016), size trunc(1.016·64) = 65.
     let s = scale::decompose([16384, 0, 0, 16384], 72, 2048);
     assert_eq!((s.size, s.xr, s.yr), (65, 72, 72));
     // 16/65536: step 3 (fx = 4, xr = 18), step 6, step 7 (s·xr < 35.4375 → s = 37.5/18).
@@ -310,7 +310,7 @@ fn decomposition_keeps_scale() {
             .unwrap();
         (l.cbox[3] - l.cbox[1]) as f64 / 64.0 / 2048.0
     };
-    for (pt, dpi) in [
+    for (pt, ppi) in [
         (4.0, 72),
         (12.0, 300),
         (100.0, 600),
@@ -318,7 +318,7 @@ fn decomposition_keeps_scale() {
         (9.0, 2400),
     ] {
         let m = (pt * 65536.0) as i64;
-        let s = scale::decompose([m, 0, 0, m], dpi, 2048);
+        let s = scale::decompose([m, 0, 0, m], ppi, 2048);
         f.set_size(s.size, s.size, s.xr, s.yr).unwrap();
         f.set_transform(s.matrix);
         let l = f
@@ -329,10 +329,10 @@ fn decomposition_keeps_scale() {
             )
             .unwrap();
         let h = (l.cbox[3] - l.cbox[1]) as f64 / 64.0;
-        let want = head_cap * pt * f64::from(dpi) / 72.0;
+        let want = head_cap * pt * f64::from(ppi) / 72.0;
         assert!(
             (h - want).abs() <= 0.02 * want + 1.0,
-            "{pt} pt {dpi} dpi: {h} against {want}"
+            "{pt} pt {ppi} ppi: {h} against {want}"
         );
     }
 }
@@ -424,7 +424,7 @@ const LLP64_NUMBERS: &str = "b66ccdde18eb898af0b9bda69273dca087fb15d9f550e007aaa
 /// with a 64-bit `FT_Long` (macOS, Linux) does not exceed 32 bits either on input (the size
 /// request, the 16.16 matrix) or on output (box, offset, outline): hence the same numbers with a
 /// 32-bit `FT_Long`. The sweep — glyph matrices from 1 to 2³¹ − 1 on the diagonal and off it, at
-/// 72, 600 and 2400 dpi; the fonts — `pdfetest-sans.ttf` with upem 2048, 64, 16, 1 (at small em the
+/// 72, 600 and 2400 ppi; the fonts — `pdfetest-sans.ttf` with upem 2048, 64, 16, 1 (at small em the
 /// outline goes beyond 2³¹ with 64 bits), OpenType-CFF, Type 1 and the same TrueType and Type 1
 /// with a zero box (N2: the glyph box is from the `NO_SCALE` load, not from `FontBBox`). Where the
 /// check rejects, the refusal `Limit { what: "llp64" }` occurs only with 32 bits. Matrix elements
@@ -489,8 +489,8 @@ fn llp64_bound_is_sound() {
         for (&gid, &a) in gids.iter().flat_map(|g| values.iter().map(move |a| (g, a))) {
             for &b in &[0, 1 << 16, 1 << 24, (1 << 31) - 1] {
                 for &d in &values {
-                    for dpi in [72, 600, 2400] {
-                        let s = scale::decompose([a, b, 0, d], dpi, upem);
+                    for ppi in [72, 600, 2400] {
+                        let s = scale::decompose([a, b, 0, d], ppi, upem);
                         if !s.matrix.iter().all(|&v| fit(v)) {
                             wide += 1;
                         }
@@ -504,7 +504,7 @@ fn llp64_bound_is_sound() {
                             continue;
                         }
                         let case =
-                            format!("upem {upem} {bbox:?} gid {gid} [{a} {b} 0 {d}] {dpi}: {s:?}");
+                            format!("upem {upem} {bbox:?} gid {gid} [{a} {b} 0 {d}] {ppi}: {s:?}");
                         assert!(s.matrix.iter().all(|&v| fit(v)), "{case}");
                         assert!(
                             !ifpdf_freetype::request_overflows_long(s.size, s.size, s.xr, s.yr),
@@ -666,7 +666,7 @@ fn multiply_matches_freetype() {
 }
 
 /// Widths from the program on LLP64 (CI 46187696178): for prepared Type 1 and CFF the FreeType face
-/// has upem 1, and the width matrix `METRICS_TM` at 72 dpi must not hit the scale 2³¹ — otherwise
+/// has upem 1, and the width matrix `METRICS_TM` at 72 ppi must not hit the scale 2³¹ — otherwise
 /// `metrics` refuses on Windows. The same check for TrueType. 1000 pt does hit it (the §4.3
 /// decomposition gives 512 px, the scale 2³¹).
 #[test]
@@ -703,7 +703,7 @@ fn freetype_gets_whole_resolution() {
     use crate::Resolution;
     assert_eq!(Resolution([100.5, 100.5]).whole(), [100, 100]);
     assert_eq!(Resolution([150.9, 300.2]).whole(), [150, 300]);
-    // A 12 pt matrix at 100 dpi: FreeType's size and resolution tell 100 from 101.
+    // A 12 pt matrix at 100 ppi: FreeType's size and resolution tell 100 from 101.
     for m in [
         [12 << 16, 0, 0, 12 << 16],
         [9 << 16, 3 << 15, -(3 << 15), 9 << 16],

@@ -5,10 +5,10 @@
 //! the output device; these are gs 10.08.0's, as `docs/research/35_gs_1bit_halftone.md` (R35)
 //! describes them from measurements:
 //!
-//! - the choice by `r = min(rx, ry)` (R35 §1.1): below 150 dpi a 16 × 16 dispersed dither for
-//!   every component; from 150 dpi a dot screen at 45° (gray, black, spot), 75° (cyan), 15°
-//!   (magenta), 90° (yellow), one 45° screen for every plate from 800 dpi; the transfer
-//!   `x^0.8` from 150 to 799 dpi, the identity otherwise;
+//! - the choice by `r = min(rx, ry)` (R35 §1.1): below 150 ppi a 16 × 16 dispersed dither for
+//!   every component; from 150 ppi a dot screen at 45° (gray, black, spot), 75° (cyan), 15°
+//!   (magenta), 90° (yellow), one 45° screen for every plate from 800 ppi; the transfer
+//!   `x^0.8` from 150 to 799 ppi, the identity otherwise;
 //! - the cell from frequency and angle (§1.2), the pixel order with its single-precision steps
 //!   (§1.3), the spot functions (§1.4), the level arithmetic (§1.5); phase 0 from the raster
 //!   origin.
@@ -84,7 +84,7 @@ struct Cell {
 }
 
 impl Screen {
-    /// The default screen of component `ink` at resolution `rx` × `ry` dpi (fractional values
+    /// The default screen of component `ink` at resolution `rx` × `ry` ppi (fractional values
     /// as they are). Non-finite or non-positive resolutions, a degenerate cell or one of more
     /// than 2²² levels are [`Error::Usage`].
     pub fn new(rx: f64, ry: f64, ink: ScreenInk) -> Result<Screen, Error> {
@@ -116,24 +116,24 @@ impl Screen {
             f32::min(f0, r as f32 / 4.01)
         };
         let cell = cell(rx, ry, freq, angle)
-            .ok_or_else(|| Error::Usage(format!("no screen cell at {rx} × {ry} dpi")))?;
+            .ok_or_else(|| Error::Usage(format!("no screen cell at {rx} × {ry} ppi")))?;
         let (ma, na, m2a, n2a) = (cell.m.abs(), cell.n.abs(), cell.m2.abs(), cell.n2.abs());
         let c = ma * m2a + na * n2a;
         let d = gcd(m2a, na);
         let d2 = gcd(ma, n2a);
         if c <= 0 || d <= 0 || d2 <= 0 {
             return Err(Error::Usage(format!(
-                "degenerate screen cell at {rx} × {ry} dpi"
+                "degenerate screen cell at {rx} × {ry} ppi"
             )));
         }
         if c > MAX_LEVELS {
             return Err(Error::Usage(format!(
-                "screen cell of {c} levels at {rx} × {ry} dpi, limit {MAX_LEVELS}"
+                "screen cell of {c} levels at {rx} × {ry} ppi, limit {MAX_LEVELS}"
             )));
         }
         let (w, h) = (c / d, c / d2);
         let shift = shift(&cell, d, w)
-            .ok_or_else(|| Error::Usage(format!("no screen shift at {rx} × {ry} dpi")))?;
+            .ok_or_else(|| Error::Usage(format!("no screen shift at {rx} × {ry} ppi")))?;
         let ranks = ranks(&cell, c, w, d, dither);
         let transfer = (!dither && r < 800.0).then(transfer_table);
         let mut screen = Screen {
@@ -470,7 +470,7 @@ fn spot(s: f32, t: f32, dither: bool) -> f32 {
 
 /// The ranks ρ of the strip, `W × D` (R35 §1.3 steps 1–5). Each cell coefficient is
 /// `2·R·M'/C` (and so on) rounded once to single precision: with `G = 2/C` rounded first, the
-/// 400, 799 and 800 dpi and 300 × 600 tiles differ from gs (`measurements.md`, P5b step 1).
+/// 400, 799 and 800 ppi and 300 × 600 tiles differ from gs (`measurements.md`, P5b step 1).
 fn ranks(cell: &Cell, c: i64, w: i64, d: i64, dither: bool) -> Vec<u32> {
     let g = 2.0 / c as f64;
     let rr = cell.r;
@@ -572,7 +572,7 @@ mod tests {
                         assert_eq!(
                             bit,
                             screen.ink_at(x, y, u32::from(code)),
-                            "{res} dpi, byte {b}, ({x}, {y})"
+                            "{res} ppi, byte {b}, ({x}, {y})"
                         );
                     }
                 }

@@ -138,7 +138,7 @@ fn page(media: &str, content: &str, shading: &str, objects: Vec<Vec<u8>>) -> Vec
     cases::sh_page(media, content, shading, objects, "")
 }
 
-/// A type 4 function of 10^4 operators, A0 at 300 dpi, `/SM 0`: `Limit` `function_ops`. The limit
+/// A type 4 function of 10^4 operators, A0 at 300 ppi, `/SM 0`: `Limit` `function_ops`. The limit
 /// is set to 2³² explicitly (brief S1-197, D7): under the default of 2³⁶ the trip takes 16 times
 /// longer.
 #[test]
@@ -205,15 +205,15 @@ fn huge_axis_and_radii() {
         ),
     ];
     for (i, shading) in list.iter().enumerate() {
-        for dpi in [72, 600] {
+        for ppi in [72, 600] {
             let r = run(
                 &page("0 0 595 842", "", shading, Vec::new()),
-                &Options::new(dpi),
+                &Options::new(ppi),
             );
             match &r.result {
-                Ok(_) => check_peak(&format!("huge {i} at {dpi}"), &r, true),
+                Ok(_) => check_peak(&format!("huge {i} at {ppi}"), &r, true),
                 Err(Error::Limit { .. }) => {}
-                Err(e) => panic!("huge {i} at {dpi}: {e}"),
+                Err(e) => panic!("huge {i} at {ppi}: {e}"),
             }
         }
     }
@@ -449,7 +449,7 @@ fn sampled_marks_lazy() {
 /// thread with a 2 MB stack, without a stack overflow, `Ok` or `Limit`: (1) the fallback path of
 /// §7.6 with an axis of ~10^27 pixels (CTM 10^18, `Coords` ±10^9); (2) the deepest of the inputs
 /// found: internal tangency on A0, a type 4 function (division down to the pixel), `/SM 0`, 150
-/// dpi: nesting 24 of [`ifpdf_render::SHADE_DEPTH`] (`measurements.md` §17).
+/// ppi: nesting 24 of [`ifpdf_render::SHADE_DEPTH`] (`measurements.md` §17).
 #[test]
 #[ignore]
 fn deep_nesting_in_2mb_stack() {
@@ -483,14 +483,14 @@ fn deep_nesting_in_2mb_stack() {
         vec![calc],
         " /ExtGState << /GS0 << /SM 0 >> >>",
     );
-    for (name, bytes, dpi) in [
-        ("§7.6, 72 dpi", far.clone(), 72),
-        ("§7.6, 600 dpi", far, 600),
-        ("tangent on A0, 150 dpi", tangent, 150),
+    for (name, bytes, ppi) in [
+        ("§7.6, 72 ppi", far.clone(), 72),
+        ("§7.6, 600 ppi", far, 600),
+        ("tangent on A0, 150 ppi", tangent, 150),
     ] {
         let outcome = std::thread::Builder::new()
             .stack_size(2 << 20)
-            .spawn(move || match run(&bytes, &Options::new(dpi)).result {
+            .spawn(move || match run(&bytes, &Options::new(ppi)).result {
                 Ok(_) => "Ok".to_string(),
                 Err(Error::Limit { what, .. }) => format!("Limit {what}"),
                 Err(e) => format!("ошибка {e}"),
@@ -542,7 +542,7 @@ fn rect_patch(x0: f64, y0: f64, x1: f64, y1: f64) -> meshes::Record {
     }
 }
 
-/// Type 6: 10^6 patches over a whole A4 at 600 dpi: `Limit` `pixels` or `shade_pieces`; the peak is
+/// Type 6: 10^6 patches over a whole A4 at 600 ppi: `Limit` `pixels` or `shade_pieces`; the peak is
 /// in the formula. The `pixels` limit is lowered to 2^33 so that the run takes seconds, not
 /// minutes.
 #[test]
@@ -565,7 +565,7 @@ fn million_patches_hit_limit() {
     check_peak("10^6 patches", &r, true);
 }
 
-/// Type 4: a triangle with sides larger than 2^21 `fixed` at 600 dpi (§11.3): `Ok` or `Limit`
+/// Type 4: a triangle with sides larger than 2^21 `fixed` at 600 ppi (§11.3): `Ok` or `Limit`
 /// `shade_pieces`, no panic.
 #[test]
 #[ignore]
@@ -701,12 +701,12 @@ fn folded_tensor_patches() {
     }
     let (dict, data) = split_stream(&m.stream(&records));
     let bytes = mesh_page("0 0 100 100", "/Sh0 sh", &dict, &data);
-    for dpi in [72, 300] {
-        let r = run(&bytes, &Options::new(dpi));
+    for ppi in [72, 300] {
+        let r = run(&bytes, &Options::new(ppi));
         match &r.result {
             Ok(_) => check_peak("10^5 folded patches", &r, true),
             Err(Error::Limit { .. }) => {}
-            Err(e) => panic!("10^5 folded patches at {dpi}: {e}"),
+            Err(e) => panic!("10^5 folded patches at {ppi}: {e}"),
         }
     }
 }
@@ -863,7 +863,7 @@ fn ops_or_ok(name: &str, r: &Run) {
 }
 
 /// F1: type 1, `Size [4096 4096]`, 8 bits; `Size [2 16777216]`, 1 bit (2²⁴ rows); `Size [256 256]`,
-/// n = 64, 1 bit (enumeration of outputs). A4 at 300 dpi, `/SM 0`.
+/// n = 64, 1 bit (enumeration of outputs). A4 at 300 ppi, `/SM 0`.
 #[test]
 #[ignore]
 fn f1_lattice_bombs() {
@@ -888,7 +888,7 @@ fn f1_lattice_bombs() {
     assert!(r.peak < GIB);
 }
 
-/// Ts9: type 2, `Size [1048576]`, n = 32, 1 bit; A4 at 300 dpi, `/SM 0`.
+/// Ts9: type 2, `Size [1048576]`, n = 32, 1 bit; A4 at 300 ppi, `/SM 0`.
 #[test]
 #[ignore]
 fn c9_lattice_bomb() {
@@ -901,9 +901,9 @@ fn c9_lattice_bomb() {
     ops_or_ok("Ts9 2²⁰ × 32", &r);
 }
 
-/// F3: `Size [4096 4096]`, n = 32, 1 bit, `Order 3` (the gs cache ≈ 38.6 GB: do not run gs): the
-/// normal mode is `NotReady` without evaluating the function; the 'draft' is `Limit` `function_ops`
-/// or `Ok`; the peak < 1 GiB.
+/// F3: `Size [4096 4096]`, n = 32, 1 bit, `Order 3` (the gs cache ≈ 38.6 GB: do not run gs). A
+/// type 1 shading is ready with a cubic table (brief S1-199, D1): the normal mode is `Limit`
+/// `function_ops` or `Ok`; the peak < 1 GiB.
 #[test]
 #[ignore]
 fn f3_lattice_bomb() {
@@ -918,46 +918,16 @@ fn f3_lattice_bomb() {
         " /Order 3",
         4096 * 4096 * 32 / 8,
     );
-    let bytes = a4(&type1(&space), vec![f, tint]);
-    let mut o = Options::new(300);
-    let r = run(&bytes, &o);
-    match &r.result {
-        Err(Error::NotReady(m)) => assert!(
-            m.iter()
-                // The kind is the first by predicate order: n > 8 gives 'Ts9-3', otherwise 'F3'.
-                .any(|m| m.task == "R9 approximate"
-                    && m.kinds.iter().any(|k| k == "F3" || k == "Ts9-3")),
-            "{m:?}"
-        ),
-        other => panic!(
-            "expected NotReady 'R9 approximate', got {:?}",
-            other.as_ref().map(|_| ())
-        ),
-    }
-    // The function of the shading was not evaluated: the work of the functions is the same as for a
-    // page with a tiny table of the same kind (only the alternate DeviceN function is evaluated,
-    // the plate mask).
-    let (space_small, tint_small) = devicen(32);
-    let tiny = zero_table("0 1 0 1", &range, "4 4", 1, " /Order 3", 4 * 4 * 32 / 8);
-    let small = run(&a4(&type1(&space_small), vec![tiny, tint_small]), &o);
-    assert!(matches!(small.result, Err(Error::NotReady(_))));
-    assert_eq!(
-        r.spent.color.function_ops, small.spent.color.function_ops,
-        "the normal mode evaluated the shading function"
-    );
-    assert!(r.peak < GIB, "peak {}", r.peak);
-    o.draft = true;
-    let r = run(&bytes, &o);
-    ops_or_ok("F3 draft", &r);
+    let r = run(&a4(&type1(&space), vec![f, tint]), &Options::new(300));
+    ops_or_ok("F3", &r);
 }
 
 /// Diff review of S1-28, item 5: F3 with `Decode` wider than `Range`: `Order 3`, `Size [4096
 /// 4096]`, n = 32, 1 bit, `Decode [0 2 …]`, `Range [0 1 …]`, zeros (all nodes inside: the
-/// `ORDER3_DECODE` check enumerates all 2²⁴·32 samples). The normal mode is `NotReady` without
-/// evaluating the function and without the check (the work of the functions is as for a page with
-/// the same table at `Decode` = `Range`). The 'draft' on a small page: the work of the check is in
-/// `function_ops` before the enumeration, exactly 2²⁴ nodes × 32 outputs × 1 read more than for the
-/// same table at `Decode` = `Range` (the evaluations are the same: the nodes are zeros).
+/// `ORDER3_DECODE` check enumerates all 2²⁴·32 samples). The normal mode on a small page: the work
+/// of the check is in `function_ops` before the enumeration, exactly 2²⁴ nodes × 32 outputs × 1
+/// read more than for the same table at `Decode` = `Range` (the evaluations are the same: the
+/// nodes are zeros).
 #[test]
 #[ignore]
 fn f3_decode_scan_bomb() {
@@ -976,25 +946,8 @@ fn f3_decode_scan_bomb() {
     };
     let wide = table(&vec!["0 2"; 32].join(" "));
     let plain = table(&range);
-    let mut o = Options::new(300);
-    let normal =
-        |f: &[u8], o: &Options| run(&a4(&type1(&space), vec![f.to_vec(), tint.clone()]), o);
-    let (a, b) = (normal(&wide, &o), normal(&plain, &o));
-    for r in [&a, &b] {
-        assert!(
-            matches!(&r.result, Err(Error::NotReady(m)) if m.iter().any(|m| m.task == "R9 approximate")),
-            "{:?}",
-            r.result.as_ref().err()
-        );
-        assert!(r.peak < GIB, "peak {}", r.peak);
-    }
-    assert_eq!(
-        a.spent.color.function_ops, b.spent.color.function_ops,
-        "the normal mode checked the nodes"
-    );
-    // The 'draft': a page of 20 × 20 pt at 72 dpi: few evaluations, the result is `Ok`.
-    o = Options::new(72);
-    o.draft = true;
+    // A page of 20 × 20 pt at 72 ppi: few evaluations, the result is `Ok`.
+    let o = Options::new(72);
     let shading = |space: &str| {
         format!(
             "<< /ShadingType 1 /ColorSpace {space} /Domain [0 1 0 1] /Matrix [20 0 0 20 0 0] \
@@ -1020,7 +973,7 @@ fn f3_decode_scan_bomb() {
         b.result.as_ref().err()
     );
     eprintln!(
-        "F3 Decode is wider, 'draft': function_ops {} against {}",
+        "F3 Decode is wider: function_ops {} against {}",
         a.spent.color.function_ops, b.spent.color.function_ops
     );
     assert_eq!(

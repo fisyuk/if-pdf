@@ -465,6 +465,71 @@ pub(crate) struct CensusKey {
     /// The space signatures of the fill and stroke of the colour pattern starts, in the order of
     /// [`starts`] (brief S1-73 P1, T5).
     pub(crate) starts: Vec<(Signature, Signature)>,
+    /// The halftone in effect at the region's entry, under [`crate::CensusDetail::Halftone`] and
+    /// [`crate::CensusDetail::Placement`] (brief S1-213, D6); `None` under `Base`.
+    pub(crate) halftone: Option<HalftoneKey>,
+}
+
+/// The identity of the halftone in effect (brief S1-213, D6): not the `Arc` of the device
+/// parameters, of which every `gs` with a device key builds a new one.
+#[derive(Clone, Debug)]
+pub(crate) enum HalftoneKey {
+    /// No `/HT` set, or the name `/Default`.
+    Default,
+    /// An indirect halftone: its object.
+    Object(ObjId),
+    /// A direct halftone: compared by the address of its object; the value is held so the address
+    /// is not reused.
+    Direct(Value),
+}
+
+impl HalftoneKey {
+    pub(crate) fn of(halftone: Option<&Value>) -> HalftoneKey {
+        let Some(value) = halftone else {
+            return HalftoneKey::Default;
+        };
+        // The name first: an indirect `/Default` is the default too (diff review S1-213, DR2).
+        match (value.object(), value.id()) {
+            (Some(Object::Name(name)), _) if name.as_bytes() == b"Default" => HalftoneKey::Default,
+            (_, Some(id)) => HalftoneKey::Object(id),
+            _ => HalftoneKey::Direct(value.clone()),
+        }
+    }
+
+    fn rank(&self) -> (u8, u32, u16, usize) {
+        match self {
+            HalftoneKey::Default => (0, 0, 0, 0),
+            HalftoneKey::Object(id) => (1, id.num, id.r#gen, 0),
+            HalftoneKey::Direct(value) => (
+                2,
+                0,
+                0,
+                value
+                    .object()
+                    .map_or(0, |object| std::ptr::from_ref(object) as usize),
+            ),
+        }
+    }
+}
+
+impl PartialEq for HalftoneKey {
+    fn eq(&self, other: &HalftoneKey) -> bool {
+        self.rank() == other.rank()
+    }
+}
+
+impl Eq for HalftoneKey {}
+
+impl PartialOrd for HalftoneKey {
+    fn partial_cmp(&self, other: &HalftoneKey) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for HalftoneKey {
+    fn cmp(&self, other: &HalftoneKey) -> std::cmp::Ordering {
+        self.rank().cmp(&other.rank())
+    }
 }
 
 /// The colour space signature for the census key: the comparison is O(1), without a walk over names
@@ -883,7 +948,11 @@ impl<'i, 'd> Run<'i, 'd> {
             tiles: 0,
             // The gs mode: the `/Default*` of a form depends on the callers (the gs chain, brief
             // S1-34, R10; brief S1-49, part 2): a repeat is not skipped.
-            skip_repeats: repeats != Repeats::Run && !it.gs_mode,
+            // Under `CensusDetail::Placement` every event keeps its placement (brief S1-213, D6).
+            skip_repeats: repeats != Repeats::Run
+                && !it.gs_mode
+                && !(repeats == Repeats::Census
+                    && it.census_detail == crate::CensusDetail::Placement),
             force: if repeats == Repeats::Run {
                 it.force
             } else {
@@ -1653,6 +1722,8 @@ impl<'i, 'd> Run<'i, 'd> {
                         )
                     })
                     .collect(),
+                halftone: (self.it.census_detail != crate::CensusDetail::Base)
+                    .then(|| HalftoneKey::of(state.device.halftone.as_ref())),
             })
         })
     }

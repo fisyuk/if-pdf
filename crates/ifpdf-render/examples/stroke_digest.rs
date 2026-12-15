@@ -12,13 +12,13 @@
 //!
 //! `digest`: the input — the `pages.tsv` of the census (`examples/census.rs`), the lines with the
 //! tag `stroke`; the output — `<folder>/<sha256 of the file, 12>-p<N>.pdf`, the stand lists
-//! `list72.txt` (all) and `list300.txt` (with `/SA true` or with lines thin by §4.1 at 300 dpi), in
+//! `list72.txt` (all) and `list300.txt` (with `/SA true` or with lines thin by §4.1 at 300 ppi), in
 //! stderr — a summary. The label in the lists is the name of the digest (the file hash and the
 //! page).
 //!
 //! `gradient`: the input — the stderr of the census; on the ready pages with stroke and
 //! transparency in the resources (the lines `prozrachnost`; the marker word is Cyrillic,
-//! `census.rs` writes it as `\u{...}` escapes) — a render at 72 and 300 dpi and the counter
+//! `census.rs` writes it as `\u{...}` escapes) — a render at 72 and 300 ppi and the counter
 //! `Spent::gradient_after` (brief R8): the firings of the recognizer by the memory that the gs
 //! compositor would have erased.
 
@@ -352,7 +352,7 @@ fn digest(pages: &Path, dir: &Path) -> ExitCode {
                 num(f64::from(f32::from_bits(*flat)))
             );
             // Without `/SA` — an explicit `/SA false`: the initial value by ISO 32000-1 (Table 52),
-            // gs below 150 dpi turns on the fit by itself (the coordinator's answer S1-24
+            // gs below 150 ppi turns on the fit by itself (the coordinator's answer S1-24
             // 2026-11-29); so the digest is an equivalent gs input.
             let _ = write!(resources, " /SA {}", adjust.unwrap_or(false));
             resources.push_str(" >> ");
@@ -392,7 +392,7 @@ fn digest(pages: &Path, dir: &Path) -> ExitCode {
     }
     eprintln!(
         "pages with a stroke {}, digests {written}, failed {failed}; strokes {strokes}, \
-         skipped (CTM with ∞ or NaN) {skipped}; at 300 dpi — {}",
+         skipped (CTM with ∞ or NaN) {skipped}; at 300 ppi — {}",
         rows.len(),
         list300.lines().count()
     );
@@ -426,15 +426,15 @@ fn gradient(census: &Path) -> ExitCode {
             continue;
         };
         pages += 1;
-        for dpi in [72, 300] {
+        for ppi in [72, 300] {
             let (result, spent, _) =
-                ifpdf_render::render_measured(&doc, &p, &ifpdf_render::Options::new(dpi));
+                ifpdf_render::render_measured(&doc, &p, &ifpdf_render::Options::new(ppi));
             let state = match result {
                 Ok(_) => "Ok".to_string(),
                 Err(e) => e.code().to_string(),
             };
             fired += usize::from(spent.gradient_after > 0);
-            println!("{path}\t{number}\t{dpi}\t{state}\t{}", spent.gradient_after);
+            println!("{path}\t{number}\t{ppi}\t{state}\t{}", spent.gradient_after);
         }
     }
     eprintln!(

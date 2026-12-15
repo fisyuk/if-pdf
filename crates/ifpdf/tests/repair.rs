@@ -781,7 +781,7 @@ fn sz_base(p2: &str, kids: &str, extra: Vec<(u32, Vec<u8>)>) -> Vec<(u32, Vec<u8
     objs
 }
 
-/// `tiff32nc` at 36 dpi with the keys into the page files `out-%d.tif` of the folder `out`: code,
+/// `tiff32nc` at 36 ppi with the keys into the page files `out-%d.tif` of the folder `out`: code,
 /// stderr, the page files in order (none written: `None`).
 fn tiff(keys: &[&str], input: &Path, out: &Path) -> (Ran, Option<Vec<Vec<u8>>>) {
     let page = |n: usize| out.join(format!("out-{n}.tif"));

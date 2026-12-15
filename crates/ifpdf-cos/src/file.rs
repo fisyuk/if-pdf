@@ -1224,6 +1224,7 @@ impl File {
             &|id| self.get(id),
             adler32,
             self.externals(),
+            None,
         )?;
         self.record_adler32(object, &decoded.warnings);
         Ok(decoded)
@@ -1303,9 +1304,20 @@ impl File {
 /// Reading an object to dereference `/Filter` and `/DecodeParms`.
 pub(crate) type Getter<'a> = dyn Fn(ObjId) -> Result<Option<Arc<Parsed>>, Error> + 'a;
 
+/// The restart index a decode builds (S1-212 P1): the image's row bytes, the spacing of the
+/// points, and where the index goes.
+pub(crate) struct Indexing<'a> {
+    pub(crate) row_bytes: usize,
+    pub(crate) span: u64,
+    pub(crate) index: &'a mut Option<filter::FlateIndex>,
+}
+
 /// Decoding a stream (shared by [`File::decode`] and `Store::decode`): `get` dereferences the
 /// references, the place of errors is `object` and the start of the data. `adler32`: the repair
 /// kind of that name in the set of the file the data belongs to (off for data of no source file).
+/// With `indexing`, the data of an internal stream whose chain is one `/FlateDecode` with no
+/// predictor or one whose row is `row_bytes` is decoded by [`filter::decode_indexed`] (the same
+/// bytes, warnings and work); every other decode is the one without it.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn decode_with(
     stream: &Stream,
@@ -1316,6 +1328,7 @@ pub(crate) fn decode_with(
     get: &Getter<'_>,
     adler32: bool,
     externals: Externals<'_>,
+    indexing: Option<Indexing<'_>>,
 ) -> Result<Decoded, Error> {
     let at = stream.data.range().start;
     let place = |error: Error| error.at(object, at);
@@ -1355,20 +1368,45 @@ pub(crate) fn decode_with(
         }
     };
     let read = external.as_ref().map_or(0, |(_, bytes)| bytes.len());
-    let mut warnings: Vec<Warning> = filter::decode_predicted_with(
-        data,
-        &chain.filters,
-        &chain.params,
-        chain.predictor,
-        budget.saturating_sub(read),
-        work,
-        append,
-        adler32,
-    )
-    .map_err(place)?
-    .into_iter()
-    .map(|warning| warning.at(object, at))
-    .collect();
+    let indexing = indexing.filter(|indexing| {
+        external.is_none()
+            && chain.image.is_none()
+            && chain.filters == [Filter::Flate]
+            && chain
+                .predictor
+                .is_none_or(|p| p.row_bytes() == indexing.row_bytes as u64)
+    });
+    let decoded = match indexing {
+        Some(indexing) => filter::decode_indexed(
+            data,
+            chain.predictor,
+            budget,
+            work,
+            append,
+            adler32,
+            indexing.row_bytes,
+            indexing.span,
+        )
+        .map(|(warnings, index)| {
+            *indexing.index = index;
+            warnings
+        }),
+        None => filter::decode_predicted_with(
+            data,
+            &chain.filters,
+            &chain.params,
+            chain.predictor,
+            budget.saturating_sub(read),
+            work,
+            append,
+            adler32,
+        ),
+    };
+    let mut warnings: Vec<Warning> = decoded
+        .map_err(place)?
+        .into_iter()
+        .map(|warning| warning.at(object, at))
+        .collect();
     if chain.real_predictor {
         warnings.push(
             Warning::new("pdf.predictor_real", "/Predictor in fractional notation").at(object, at),

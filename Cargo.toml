@@ -22,7 +22,6 @@ ifpdf-conform = { path = "crates/ifpdf-conform", version = "=0.4.0" }
 ifpdf-content = { path = "crates/ifpdf-content", version = "=0.4.0" }
 ifpdf-cos = { path = "crates/ifpdf-cos", version = "=0.4.0" }
 ifpdf-downsample = { path = "crates/ifpdf-downsample", version = "=0.4.0" }
-ifpdf-draw = { path = "crates/ifpdf-draw", version = "=0.4.0" }
 ifpdf-flatten = { path = "crates/ifpdf-flatten", version = "=0.4.0" }
 ifpdf-font = { path = "crates/ifpdf-font", version = "=0.4.0" }
 ifpdf-freetype = { path = "crates/ifpdf-freetype", version = "=0.4.0" }
@@ -34,7 +33,6 @@ ifpdf-inks = { path = "crates/ifpdf-inks", version = "=0.4.0" }
 ifpdf-jpeg = { path = "crates/ifpdf-jpeg", version = "=0.4.0" }
 ifpdf-jpx = { path = "crates/ifpdf-jpx", version = "=0.4.0" }
 ifpdf-model = { path = "crates/ifpdf-model", version = "=0.4.0" }
-ifpdf-output-intent = { path = "crates/ifpdf-output-intent", version = "=0.4.0" }
 ifpdf-pdfa = { path = "crates/ifpdf-pdfa", version = "=0.4.0" }
 ifpdf-pdfx = { path = "crates/ifpdf-pdfx", version = "=0.4.0" }
 ifpdf-plates = { path = "crates/ifpdf-plates", version = "=0.4.0" }

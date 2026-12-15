@@ -117,7 +117,7 @@ pub use force::Force;
 pub use image::{Image, Masks};
 pub use inks::First;
 pub use matrix::Matrix;
-pub use own_text::{MARK_DPI, formatted_lines, marking_glyphs, own_number, own_text_content};
+pub use own_text::{MARK_PPI, formatted_lines, marking_glyphs, own_number, own_text_content};
 pub use run::{DEFAULT_RGB_BY_STANDARD, ScopeKey};
 pub use space::DefaultKey;
 pub use state::{
@@ -205,7 +205,7 @@ pub struct Options {
     pub limits: Limits,
     /// Run the printable annotations.
     pub annotations: bool,
-    /// The initial device matrix of the gs chain: 72 dpi without a flip, the identity.
+    /// The initial device matrix of the gs chain: 72 ppi without a flip, the identity.
     pub device: [f64; 6],
 }
 
@@ -413,6 +413,22 @@ impl std::fmt::Debug for PageWork<'_> {
     }
 }
 
+/// The detail of the census repeat key ([`Interpreter::set_census_detail`], brief S1-213, D6).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum CensusDetail {
+    /// The keys of [`Interpreter::census`] as they are: a region repeated with an equal key is
+    /// skipped.
+    #[default]
+    Base,
+    /// The key also holds the identity of the halftone in effect at the region's entry (the
+    /// object of an indirect `/HT`, the address of a direct one, or the default halftone for no
+    /// `/HT` and `/Default`): a region repeated under another halftone runs again.
+    Halftone,
+    /// No repeat is skipped: every form, glyph and pattern cell runs at each use, so each painting
+    /// event reaches the sink with its own placement. The page's work grows up to the render's.
+    Placement,
+}
+
 /// The document interpreter. Page runs are independent; `Send + Sync`.
 #[derive(Debug)]
 pub struct Interpreter<'d> {
@@ -444,6 +460,8 @@ pub struct Interpreter<'d> {
     pub(crate) cancel: ifpdf_host::Cancel,
     /// The tint check of the target ([`Interpreter::set_tint_check`]); `None`: never asked.
     pub(crate) tint_check: Option<TintCheck>,
+    /// The census repeat keys ([`Interpreter::set_census_detail`]).
+    pub(crate) census_detail: CensusDetail,
 }
 
 /// The tint check of a target (brief S1-184, D2): whether a Separation or DeviceN space of the
@@ -531,6 +549,7 @@ impl<'d> Interpreter<'d> {
             target_media: None,
             cancel: ifpdf_host::Cancel::new(),
             tint_check: None,
+            census_detail: CensusDetail::Base,
         }
     }
 
@@ -596,6 +615,13 @@ impl<'d> Interpreter<'d> {
     /// the flag, not by the text. An unset flag changes nothing.
     pub fn set_cancel(&mut self, cancel: ifpdf_host::Cancel) {
         self.cancel = cancel;
+    }
+
+    /// What a census repeat key knows beyond the default (brief S1-213, D6). Only
+    /// [`Interpreter::census`] and [`Interpreter::census_measured`] read it; the other runs keep
+    /// their keys.
+    pub fn set_census_detail(&mut self, detail: CensusDetail) {
+        self.census_detail = detail;
     }
 
     /// Flattening's view of the viewer appearances (brief S1-171, D1), off by default: with

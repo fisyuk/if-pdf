@@ -142,8 +142,8 @@ fn api_checks_options() {
         (error_code(&run), error_text(&run))
     };
     let code = |options: sep::Options| check(options, &one).0;
-    let at = |dpi: u32| sep::Options {
-        dpi,
+    let at = |ppi: u32| sep::Options {
+        ppi,
         ..Default::default()
     };
     let sep_code = Some("separate.ticket".to_string());
@@ -224,7 +224,7 @@ fn api_checks_options() {
     ] {
         assert_eq!(code(good.clone()), None, "{good:?}");
     }
-    // A 0 × 0 raster (10 pt at 1 dpi) — `separate.size` before the render, with a hint.
+    // A 0 × 0 raster (10 pt at 1 ppi) — `separate.size` before the render, with a hint.
     assert_eq!(
         check(at(1), &pdf(&[page("0 0 10 10", "")])),
         (
@@ -247,7 +247,7 @@ fn empty_ink_name_plate_file() {
         content,
     }]);
     let options = sep::Options {
-        dpi: 72,
+        ppi: 72,
         ..Default::default()
     };
     let prefix = options.prefix.clone();

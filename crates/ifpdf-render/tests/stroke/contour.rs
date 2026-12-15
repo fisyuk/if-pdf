@@ -7,7 +7,7 @@ use ifpdf_render::{Error, Options, Rendered};
 /// A render with a record, and the PDF of the contour: the own result and the contour of the pieces
 /// of its own stroke (`ifpdf_raster::stroke::record`) as fills `0 g … f`, one piece per fill, and
 /// the thin segments of zero thickness as strokes `0 w`, in device pixels: a page `W × H` pt at 72
-/// dpi has in gs the same grid as the case at its resolution; the numbers are integer `fixed` under
+/// ppi has in gs the same grid as the case at its resolution; the numbers are integer `fixed` under
 /// `cm` 1/256 (gs reads integers exactly, `research/21` §1.1). In gs the fill is 'any part of the
 /// pixel', as with the pieces (ISO 32000-1 §10.6.4). It is equivalent to the case if the case has
 /// only strokes in one colourant K without a clip and the tolerance `i`: the caller checks this by

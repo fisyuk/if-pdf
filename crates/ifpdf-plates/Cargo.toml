@@ -17,6 +17,7 @@ include = [
 ]
 
 [dependencies]
+ifpdf-host = { workspace = true }
 ifpdf-jpeg = { workspace = true }
 fdeflate = "0.3"
 png = "0.18"

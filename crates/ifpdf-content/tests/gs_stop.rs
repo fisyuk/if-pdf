@@ -2763,6 +2763,144 @@ fn held_attribute_name_gives_the_twin_inks() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// The outcome of [`Interpreter::inks`] of page 1 read as [`member_inks`] reads it, the
+/// interpreter's gs reading `gs`, and its record: the spot colourants, the dropped ones,
+/// `Feature::InkDrop`, then as `code colourant clause` the `pdf.gs_limit` notes, the notes naming
+/// §8.9.7 and the repairs, and the number of S1-198 notes of a held `/CS0` (brief S1-201, T1).
+fn inline_inks(pdf: &[u8], gs: bool) -> (Outcome, Vec<String>) {
+    const HELD: &str = "/CS0 inside the colour space names a /ColorSpace resource";
+    let doc =
+        Document::open_gs_reading(Bytes::from(pdf.to_vec()), &Limits::default(), Repair::off())
+            .expect("the file opens");
+    let mut interpreter = Interpreter::new(&doc, Options::default())
+        .expect("interpreter")
+        .value;
+    interpreter.set_gs_reading(gs);
+    let page = doc.page(1).expect("page 1").expect("page");
+    let outcome = interpreter.inks(&page).expect("inks");
+    let names = |list: &[ifpdf_model::Name]| {
+        list.iter()
+            .map(|name| String::from_utf8_lossy(name.as_bytes()).into_owned())
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let mut record = vec![
+        format!("spots [{}]", names(&outcome.inks.spots)),
+        format!("dropped [{}]", names(&outcome.inks.dropped)),
+        format!("ink drop {}", outcome.features.contains(&Feature::InkDrop)),
+    ];
+    for note in outcome.warnings.iter().chain(&outcome.repairs) {
+        let clause = note.text.contains("8.9.7");
+        if note.code == "pdf.gs_limit" || note.code == "pdf.gs_repair" || clause {
+            let colourant = note
+                .text
+                .split("spot colourant ")
+                .nth(1)
+                .and_then(|rest| rest.split(' ').next())
+                .unwrap_or("-");
+            let clause = if clause { "8.9.7" } else { "-" };
+            record.push(format!("{} {colourant} {clause}", note.code));
+        }
+    }
+    let held = outcome
+        .warnings
+        .iter()
+        .filter(|note| note.code == "pdf.gs_reading" && note.text.contains(HELD))
+        .count();
+    record.push(format!("held notes {held}"));
+    (outcome, record)
+}
+
+/// T1 of S1-201 (D1; measures `s1201` `inl_ix`, `inl_res_beyond`, `s1201_d` `inl_ixres_beyond`):
+/// under the gs reading a spot colourant registered beyond the page capacity by a colour space
+/// written in an inline image is dropped, as gs 10.08 leaves it off `tiffsep` and `psdcmyk`, with
+/// one `pdf.gs_reading` note naming §8.9.7 where the `pdf.gs_limit` note of the reading off is;
+/// without the gs reading, and for a `/CS` that names a resource, the colourant keeps its plate
+/// (S1-172 D8). Catches no drop, the feature or the note missing or of another code ((a) on),
+/// the drop outside the gs reading ((a) off), the drop keyed on any inline image ((b)), the drop
+/// before the capacity test ((b), whose `/Other` is written inline within it) and "written" keyed
+/// on no resource name inside the space ((d)).
+#[test]
+fn inline_written_spot_beyond_the_capacity_is_dropped_under_the_gs_reading() {
+    let other = SEP.replace("/Spot", "/Other");
+    let held = format!("/CS0 {SEP}");
+    let after = |second: &str| [member_inline(&other), member_inline(second)].join(&b' ');
+    let inl_ix = Page::new(&member_inline(&format!("[/I {SEP} 0 <ff>]")), b"<< >>").bytes();
+    let rows: [(&str, Vec<u8>, bool, [&str; 5]); 4] = [
+        (
+            "inl_ix on",
+            inl_ix.clone(),
+            true,
+            [
+                "spots []",
+                "dropped [Spot]",
+                "ink drop true",
+                "pdf.gs_reading Spot 8.9.7",
+                "held notes 0",
+            ],
+        ),
+        (
+            "inl_ix off",
+            inl_ix.clone(),
+            false,
+            [
+                "spots [Spot]",
+                "dropped []",
+                "ink drop false",
+                "pdf.gs_limit Spot -",
+                "held notes 0",
+            ],
+        ),
+        (
+            "inl_res_beyond on",
+            member_page(&after("/CS0"), &held, "", &[]),
+            true,
+            [
+                "spots [Other Spot]",
+                "dropped []",
+                "ink drop false",
+                "pdf.gs_limit Spot -",
+                "held notes 0",
+            ],
+        ),
+        (
+            "inl_ixres_beyond on",
+            member_page(&after("[/I /CS0 0 <ff>]"), &held, "", &[]),
+            true,
+            [
+                "spots [Other]",
+                "dropped [Spot]",
+                "ink drop true",
+                "pdf.gs_reading Spot 8.9.7",
+                "held notes 1",
+            ],
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (name, pdf, gs, want) in &rows {
+        let (_, got) = inline_inks(pdf, *gs);
+        if got != want {
+            wrong.push(format!("{name}: {got:?} against {want:?}"));
+        }
+    }
+    // The note of the drop is where the registration is placed: the place of the `pdf.gs_limit`
+    // note of the reading off.
+    let place = |gs: bool, code: &str, text: &str| {
+        let (outcome, _) = inline_inks(&inl_ix, gs);
+        outcome
+            .warnings
+            .iter()
+            .find(|note| note.code == code && note.text.contains(text))
+            .map(|note| (note.object, note.offset))
+    };
+    let on = place(true, "pdf.gs_reading", "8.9.7");
+    let off = place(false, "pdf.gs_limit", "Spot");
+    if on.is_none() || on != off {
+        wrong.push(format!("inl_ix place: {on:?} against {off:?}"));
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// `text` with each `@k` (k 0…9) replaced by the object number `base + k`.
 fn at_base(text: &str, base: u32) -> String {
     (0..10u32).rev().fold(text.to_string(), |text, k| {

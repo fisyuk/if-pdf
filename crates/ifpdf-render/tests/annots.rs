@@ -12,8 +12,8 @@
 //!
 //! Catches: a printed annotation raster ≠ gs (appearance choice, `/Rect`–`/BBox`–`/Matrix` fit,
 //! `/Rotate`, flags, appearance groups); axes: `normal`/`draft` — the draft path;
-//! `tiffsep`/`psdcmyk16` — 8- and 16-bit samples; 72 dpi, a case's own dpi only where a rule is not
-//! seen at 72 (`Case::at_dpi`) (S1-81-P6).
+//! `tiffsep`/`psdcmyk16` — 8- and 16-bit samples; 72 ppi, a case's own ppi only where a rule is not
+//! seen at 72 (`Case::at_ppi`) (S1-81-P6).
 
 mod common;
 #[path = "r11/harness.rs"]
@@ -34,7 +34,7 @@ const R11_PLUS: &str = "R11+ (S1-21)";
 const STAMP_CMYK_16: u16 = 2;
 /// The compositor in 16 bits is in the neighbour (S1-20).
 /// Part of the text of `pdf.by_standard` of the S1-24 stroke count (`/SA` by default is `false`,
-/// ISO 32000-2 table 51 and 10.7.5; gs adjusts it itself below 150 dpi; brief S1-151, D2).
+/// ISO 32000-2 table 51 and 10.7.5; gs adjusts it itself below 150 ppi; brief S1-151, D2).
 const STROKE_SA: &str = "table 51 and 10.7.5";
 const ILYA: &str = "Ilya";
 
@@ -573,7 +573,7 @@ fn z2_view_rows() -> Vec<Case> {
             }),
         ),
         // The scale rule (M2 of the part 2 diff review; `measurements.md`, 'The scale rule'): xx·sx
-        // in double stored to float32, not xx·f32(sx). At 600 dpi the left edge of the fill is
+        // in double stored to float32, not xx·f32(sx). At 600 ppi the left edge of the fill is
         // 680.25 px, by the second rule — 679.75: pixel 679 is empty in gs.
         case(
             "З2в-scale_rule",
@@ -584,7 +584,7 @@ fn z2_view_rows() -> Vec<Case> {
                 ..Page::default()
             }),
         )
-        .at_dpi(600),
+        .at_ppi(600),
         // Beyond the gs reading limit (an integer > 2³² − 1) — the value by the standard, without
         // float32: the `/Rect` width is 100, not 0 (f32(2³² + 1) = f32(2³² + 101) = 2³²), there is
         // no 'scale factor of zero' repair.
@@ -642,7 +642,7 @@ fn z2_view_rows() -> Vec<Case> {
         )
         .complaint(),
         // The appearance line is a stroke: ready since S1-24 (its brief, R12). Without `/SA` below
-        // 150 dpi gs adjusts it itself by the rule, the standard does not: the S1-24 count and
+        // 150 ppi gs adjusts it itself by the rule, the standard does not: the S1-24 count and
         // `pdf.by_standard`; the pixels matched gs meanwhile — 'matched' with the declared warning
         // (the S1-24 coordinator's decision by `stop.md` 410c38ba).
         case(
@@ -907,7 +907,7 @@ fn z3_rows() -> Vec<Case> {
     }
     v.push(case("З3-link_c_empty", plain("/Subtype /Link /C []")).warns("pdf.gs_reading"));
     // Brief S1-109 P2, E5: the border of a print `Link` without `/AP` is drawn (ISO 32000-2
-    // §12.5.4, Tables 166 and 168). gs adjusts the stroke below 150 dpi and the engine strokes
+    // §12.5.4, Tables 166 and 168). gs adjusts the stroke below 150 ppi and the engine strokes
     // by Table 52 (`/SA` false), so gs differs on the input and draws as the engine on the twin:
     // the same page without the annotation, the border as content after an ExtGState
     // `/SA false` (measure `s1109_p2_rows`; the twin of `method/s1109_p2_gen.py`).
@@ -948,7 +948,7 @@ fn z3_rows() -> Vec<Case> {
         );
     }
     // Brief S1-171, D2 (measure `s1171_twins`): gs draws its own appearance of a `Text` (the
-    // Note icon at the top-left corner of `/Rect`) as this content; at 72 dpi it adjusts its
+    // Note icon at the top-left corner of `/Rect`) as this content; at 72 ppi it adjusts its
     // strokes, so the twin is drawn with `/SA false`, as the border of a `Link` above. The
     // contour of a `Square /C` on whole points gives the same pixels either way.
     v.push(case("З3-text", plain("/Subtype /Text")).standard_as(

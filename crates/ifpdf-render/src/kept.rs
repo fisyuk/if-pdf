@@ -32,14 +32,24 @@ use crate::{ColorLimits, KeepBlack, Options, PageRecord, Profiles};
 ///   compares by pointer: a caller reuses one `Profiles` value across the renders of a store; a new
 ///   one is another configuration and builds its links again.
 /// - **Bound.** The store holds at most `limit` bytes (the links' transform memory, the image rows
-///   and their notes), the least recently used entries evicted first; an entry larger than the
-///   limit is not kept, `0` keeps nothing. The store's bytes are outside the render's `memory`
-///   limit. An image record is not reserved before its decode: it grows with the decoded rows
-///   and is dropped once it would pass the limit or [`crate::Limits::image_bytes`].
+///   and their notes, and the images being captured), the least recently used entries evicted
+///   first; an entry larger than the limit less the captures in progress is not kept, `0` keeps
+///   nothing. The store's bytes are outside the render's `memory` limit. An image record is not
+///   reserved before its decode, and an image larger than the limit or
+///   [`crate::Limits::image_bytes`] is not captured. A capture counts as it grows: in chunks of
+///   whole rows, each charged to the limit before it is allocated, evicting entries. A capture
+///   whose next chunk does not fit beside the other captures in progress is dropped and the image
+///   decoded as without it. A capture that ends early (a stopped or failed decode) may already
+///   have evicted entries. An entry evicted while a render still reads it (a record being served)
+///   is freed when that render drops it.
 /// - **Windows and levels.** A page record is kept per page and per options, the
 ///   [`Options::window`] aside: every window of one resolution (a zoom level of a viewer) shares
 ///   it, and a tile of a kept level replays only the rasterisation of the page's fill list. Records
 ///   of several resolutions live at once, evicted least recently used first with the other entries.
+///   A window samples an image only over its own area, so a record whose render cut an image
+///   serves only renders of the same window; another window of that level renders its own record.
+///   A record that cut no image serves every window that holds the visible parts of the page's
+///   images, and a page without images shares one record per level as before.
 /// - **Not served.** A record serves only a render whose fresh path is the fill list in one pass
 ///   ([`Options::threads`] above 1 or [`Options::band_rows`] set, and a page taller than one band,
 ///   or a window that leaves out page rows (or columns of a composed page)) and whose own planes'
@@ -49,6 +59,12 @@ use crate::{ColorLimits, KeepBlack, Options, PageRecord, Profiles};
 ///   [`KeptStats::pages`] counts the records, [`KeptStats::page_hits`] the renders served.
 /// - **Entries of other crates.** [`KeptDocument::entry`] keeps a value another crate builds for
 ///   this document (the preview's output link), counted and evicted with the rest.
+/// - **Flate restart indexes.** A decode of a large Flate image stream (at least 2 MiB decoded,
+///   its chain one `/FlateDecode`, a predictor's row the image row) also keeps the stream's restart
+///   points, a few MB, beside its record: while the store is too small for the page's image
+///   records, an image drawn again inflates only the rows its window samples, from the latest
+///   point before them, instead of the whole stream. The rows, notes and charge are the decode's.
+///   [`KeptStats::resumed`] counts the draws served so.
 /// - **External data.** An image stream with `/F` (its data in an external file, ISO 32000-2,
 ///   7.3.8.2) is not kept: it is decoded on every render, so a changed file is never served.
 /// - **Threads.** A clone shares the store. Renders of one store may run at once on several
@@ -65,11 +81,11 @@ use crate::{ColorLimits, KeepBlack, Options, PageRecord, Profiles};
 /// // One store per document, at most 256 MiB.
 /// let kept = KeptDocument::new(doc.clone(), 256 << 20);
 /// let page = doc.page(1).unwrap().unwrap();
-/// for dpi in [72, 150] {
-///     let mut options = Options::new(dpi);
+/// for ppi in [72, 150] {
+///     let mut options = Options::new(ppi);
 ///     options.kept = Some(kept.clone());
 ///     let rendered = render(&doc, &page, &options).unwrap();
-///     println!("{dpi} dpi: {} plates", rendered.plates.planes.len());
+///     println!("{ppi} ppi: {} plates", rendered.plates.planes.len());
 /// }
 /// println!("{:?}", kept.stats());
 /// ```
@@ -80,7 +96,8 @@ pub struct KeptDocument(Arc<Inner>);
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct KeptStats {
-    /// The bytes the entries hold now.
+    /// The bytes the entries hold now. The image captures in progress are not in it, though they
+    /// count against the limit.
     pub held: u64,
     /// The entries now.
     pub items: u64,
@@ -95,6 +112,10 @@ pub struct KeptStats {
     pub pages: u64,
     /// Renders served from a page record: phase A skipped.
     pub page_hits: u64,
+    /// Image draws served from a Flate restart index: the image's record was not held, and only
+    /// the rows the draw samples were inflated. Its lookups count in neither
+    /// [`KeptStats::hits`] nor [`KeptStats::misses`].
+    pub resumed: u64,
 }
 
 struct Inner {
@@ -107,6 +128,9 @@ struct Inner {
 struct Store {
     tick: u64,
     stats: KeptStats,
+    /// The bytes of the captures in progress, charged by their [`Charge`]s (brief S1-206, D2):
+    /// after every operation `held + pending ≤ limit`.
+    pending: u64,
     /// The colour configurations with their link entries, by id.
     confs: BTreeMap<u64, Conf>,
     next: u64,
@@ -116,6 +140,9 @@ struct Store {
     keys: BTreeMap<u64, Box<dyn Any + Send + Sync>>,
     /// The entries by their last use: the least recent first.
     order: BTreeMap<u64, EntryKey>,
+    /// The rows the wanted-rows scans of the draws served from an index examined (S1-212 P1, a
+    /// test hook: [`KeptDocument::scanned_rows`]).
+    scanned: u64,
 }
 
 struct Conf {
@@ -164,7 +191,7 @@ impl Config {
 ///   an image's are drawn (S1-165 D6);
 /// - `image_bytes`, `codec_memory` ([`crate::Limits`]): the decode reads them as budgets inside
 ///   the codecs (the Flate output budget, the DCT and JPX decoder caps), not only as a final
-///   check; they are not resolution limits ([`crate::Limits::for_dpi`] keeps them).
+///   check; they are not resolution limits ([`crate::Limits::for_ppi`] keeps them).
 ///
 /// The [`ifpdf_image::Layout`] of the opened image (the dictionary, the codec header, the colour
 /// space after `/Default*`) is held by the record and must be equal at a hit. `image_work` is not
@@ -184,6 +211,8 @@ pub(crate) struct ImageKey {
 enum EntryKey {
     Link(u64, LinkKey),
     Image(ImageKey),
+    /// The Flate restart index of the image of the same key (S1-212 P1).
+    Index(ImageKey),
     /// A key compared by equality only ([`Store::keys`]): a page record or a value of another
     /// crate (brief S1-178 P2, D12, D15).
     Keyed(u64),
@@ -196,6 +225,18 @@ enum Value {
     Other(Arc<dyn Any + Send + Sync>),
     /// A page record (P2, D9).
     Page(Arc<PageRecord>),
+    /// The Flate restart index of an image stream (S1-212 P1).
+    Index(ifpdf_image::Layout, Arc<Index>),
+}
+
+/// The Flate restart index of an image stream with what the decode that built it gave (S1-212 P1,
+/// design "The entry"), as an image record holds them: its notes and its `image_work` charge.
+pub(crate) struct Index {
+    pub(crate) index: ifpdf_image::FlateIndex,
+    pub(crate) notes: ifpdf_image::Notes,
+    pub(crate) work: u64,
+    /// The bytes in the store: the index's and the notes'.
+    pub(crate) bytes: u64,
 }
 
 struct Entry {
@@ -234,12 +275,23 @@ impl KeptDocument {
         }
     }
 
+    /// A test hook (S1-212 P1): the rows that the draws served from a Flate restart index looked
+    /// at to find the rows they want. Not a counter of [`KeptStats`]; it may change or go.
+    #[doc(hidden)]
+    pub fn scanned_rows(&self) -> u64 {
+        self.0
+            .store
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .scanned
+    }
+
     /// A value another crate keeps for this document (brief S1-178 P2, D15), looked up by the
     /// type and the equality of `key`. On a miss `build` gives the value and its bytes; the value
-    /// is put when the bytes fit the limit, and counted and evicted with the store's other
-    /// entries. A failed build puts nothing. Lookups count as [`KeptStats::hits`] and
-    /// [`KeptStats::misses`]. A value of one key type and another value type is not served: the
-    /// value is built again and replaces it.
+    /// is put when the bytes fit `limit − pending`, `pending` the bytes of the image captures in
+    /// progress, and counted and evicted with the store's other entries. A failed build puts
+    /// nothing. Lookups count as [`KeptStats::hits`] and [`KeptStats::misses`]. A value of one
+    /// key type and another value type is not served: the value is built again and replaces it.
     pub fn entry<K, T, E>(
         &self,
         key: K,
@@ -274,7 +326,8 @@ impl KeptDocument {
         Ok(value)
     }
 
-    /// Drop every entry; the counters of hits, misses and evictions stay.
+    /// Drop every entry; the counters of hits, misses and evictions stay, and the image captures in
+    /// progress stay charged to the limit.
     pub fn clear(&self) {
         let mut store = self.0.store.lock().unwrap_or_else(|e| e.into_inner());
         store.entries.clear();
@@ -327,21 +380,76 @@ impl KeptDocument {
             _ => None,
         };
         match found {
-            Some(_) => store.stats.hits += 1,
+            Some(_) => {
+                store.stats.hits += 1;
+                // A use of the stream: its index ages with it (S1-212 P1), uncounted.
+                if let EntryKey::Image(key) = key {
+                    let _ = store.get(&EntryKey::Index(key));
+                }
+            }
             None => store.stats.misses += 1,
         }
         found
     }
 
-    /// The page record of `key` (a hit, its place refreshed), else a miss (brief S1-178 P2, D12).
-    pub(crate) fn page(&self, key: &PageKey) -> Option<Arc<PageRecord>> {
+    /// The Flate restart index of `key` when its layout is `layout` (S1-212 P1), looked up after
+    /// the record missed: its place refreshed, counted in neither hits nor misses.
+    pub(crate) fn index(&self, key: &ImageKey, layout: &ifpdf_image::Layout) -> Option<Arc<Index>> {
         let mut store = self.lock()?;
-        let found = match store.keyed(key) {
+        match store.get(&EntryKey::Index(key.clone())) {
+            Some(Value::Index(held, index)) if held == layout => Some(index.clone()),
+            _ => None,
+        }
+    }
+
+    /// Put the Flate restart index of a decode (S1-212 P1), after its record: the younger entry.
+    pub(crate) fn put_index(&self, key: &ImageKey, layout: ifpdf_image::Layout, index: Index) {
+        if let Some(mut store) = self.lock() {
+            let bytes = index.bytes;
+            store.put(
+                self.0.limit,
+                EntryKey::Index(key.clone()),
+                Value::Index(layout, Arc::new(index)),
+                bytes,
+                None,
+            );
+        }
+    }
+
+    /// An image draw served from a Flate restart index (S1-212 P1).
+    pub(crate) fn resumed(&self) {
+        if let Some(mut store) = self.lock() {
+            store.stats.resumed += 1;
+        }
+    }
+
+    /// The rows a draw served from a Flate restart index looked at to find its wanted rows.
+    pub(crate) fn scanned(&self, rows: u64) {
+        if let Some(mut store) = self.lock() {
+            store.scanned = store.scanned.saturating_add(rows);
+        }
+    }
+
+    /// The page record of `key` (a hit, its place refreshed), else a miss (brief S1-178 P2, D12)
+    /// for a render with the window's held area `held` (brief S1-207 P1, D4): the record of no
+    /// cut when the area its eligible image draws sampled lies inside `held`, else the record cut
+    /// for `held`.
+    pub(crate) fn page(
+        &self,
+        key: &PageKey,
+        held: Option<ifpdf_raster::PixelRect>,
+    ) -> Option<Arc<PageRecord>> {
+        let mut store = self.lock()?;
+        let record = |store: &mut Store, key: &PageKey| match store.keyed(key) {
             Some(id) => match store.get(&EntryKey::Keyed(id)) {
                 Some(Value::Page(record)) => Some(record.clone()),
                 _ => None,
             },
             None => None,
+        };
+        let found = match record(&mut store, key).filter(|found| found.serves(held)) {
+            Some(found) => Some(found),
+            None => held.and_then(|held| record(&mut store, &key.cut(held))),
         };
         match found {
             Some(_) => store.stats.hits += 1,
@@ -369,10 +477,32 @@ impl KeptDocument {
         self.0.limit
     }
 
-    /// Put a whole image record of a decode.
-    pub(crate) fn put_image(&self, key: &ImageKey, layout: ifpdf_image::Layout, record: Arc<Kept>) {
+    /// The charge of a capture that starts (brief S1-206, D2): 0 bytes until it grows.
+    pub(crate) fn charge(&self) -> Charge {
+        Charge {
+            kept: self.clone(),
+            bytes: 0,
+        }
+    }
+
+    /// Put a whole image record of a decode. A capture's `charge` is emptied under the lock, its
+    /// bytes leaving `pending`; then the record is put as any entry, with all its bytes (its
+    /// chunks, charged already, and its notes). A pass record shared with the store has none.
+    pub(crate) fn put_image(
+        &self,
+        key: &ImageKey,
+        layout: ifpdf_image::Layout,
+        record: Arc<Kept>,
+        mut charge: Option<Charge>,
+    ) {
         let bytes = record.bytes();
         if let Some(mut store) = self.lock() {
+            if let Some(charge) = charge.as_mut()
+                && Arc::ptr_eq(&charge.kept.0, &self.0)
+            {
+                store.pending = store.pending.saturating_sub(charge.bytes);
+                charge.bytes = 0;
+            }
             store.put(
                 self.0.limit,
                 EntryKey::Image(key.clone()),
@@ -381,14 +511,61 @@ impl KeptDocument {
                 None,
             );
         }
+        // The emptied charge drops here, past the lock, and does not lock again; a charge not
+        // emptied (a poisoned lock) releases its bytes in its `Drop`.
+    }
+}
+
+/// The charge of a capture in progress to its store (brief S1-206, D2): the bytes of the chunks
+/// it was granted, in the store's `pending`. It lives beside the capture, never in an entry: an
+/// entry holding it would keep its store alive through itself. Dropped with bytes by any way (an
+/// early stop, a decode error, a refused growth, an unwinding panic), it releases them; emptied by
+/// [`KeptDocument::put_image`], it never locks again.
+pub(crate) struct Charge {
+    kept: KeptDocument,
+    bytes: u64,
+}
+
+impl Charge {
+    /// Grant a new chunk of `bytes` to the capture, under the store lock. Refused at once, evicting
+    /// and charging nothing, when `pending + bytes > limit` or the lock is poisoned; else the least
+    /// recently used entries leave while `held + pending + bytes > limit`, and `pending` grows by
+    /// `bytes`.
+    pub(crate) fn grow(&mut self, bytes: u64) -> bool {
+        let limit = self.kept.0.limit;
+        let Some(mut store) = self.kept.lock() else {
+            return false;
+        };
+        if store.pending.saturating_add(bytes) > limit {
+            return false;
+        }
+        store.evict(limit.saturating_sub(bytes));
+        store.pending = store.pending.saturating_add(bytes);
+        self.bytes = self.bytes.saturating_add(bytes);
+        true
+    }
+}
+
+impl Drop for Charge {
+    /// The capture ends without its put: its bytes leave `pending`. A charge of 0 bytes does not
+    /// lock, so the one `put_image` emptied under the lock drops anywhere.
+    fn drop(&mut self) {
+        if self.bytes == 0 {
+            return;
+        }
+        let mut store = self.kept.0.store.lock().unwrap_or_else(|e| e.into_inner());
+        store.pending = store.pending.saturating_sub(self.bytes);
+        self.bytes = 0;
     }
 }
 
 /// The key of a page record (brief S1-178 P2, D10): the page (its number and every field a render
 /// reads), the pass mode (in memory or streaming), and the whole [`Options`] except `window`,
 /// `cancel` and `kept`, compared by equality. The clone holds no store: a key holding `kept` would
-/// hold its own store in an `Arc` cycle, and no store or document would ever be freed.
-#[derive(PartialEq)]
+/// hold its own store in an `Arc` cycle, and no store or document would ever be freed. `cut` is
+/// the window's held area of a record whose phase A cut an image draw's sampling, `None` for a
+/// record that cut none (brief S1-207 P1, D4).
+#[derive(Clone, PartialEq)]
 pub(crate) struct PageKey {
     number: usize,
     id: Option<ObjId>,
@@ -398,6 +575,7 @@ pub(crate) struct PageKey {
     user_unit: f64,
     streaming: bool,
     options: Options,
+    cut: Option<ifpdf_raster::PixelRect>,
 }
 
 impl PageKey {
@@ -416,6 +594,15 @@ impl PageKey {
                 cancel: ifpdf_host::Cancel::default(),
                 ..options.clone()
             },
+            cut: None,
+        }
+    }
+
+    /// The key of the record cut for the held area `held`.
+    pub(crate) fn cut(&self, held: ifpdf_raster::PixelRect) -> PageKey {
+        PageKey {
+            cut: Some(held),
+            ..self.clone()
         }
     }
 }
@@ -468,7 +655,7 @@ impl Store {
         let key_of = EntryKey::Keyed(id);
         // The entry it replaces leaves first, with its key.
         let _replaced = self.remove(&key_of);
-        if bytes > limit {
+        if bytes > limit.saturating_sub(self.pending) {
             return;
         }
         self.keys.insert(id, Box::new(key));
@@ -496,8 +683,9 @@ impl Store {
     }
 
     /// Put an entry (brief S1-178, D6): it replaces an entry of the same key; an entry larger than
-    /// the limit is not kept; then the least recently used entries leave until `held ≤ limit`.
-    /// `config` is the configuration of a link, re-entered when it has left meanwhile.
+    /// `limit − pending` is not kept; then the least recently used entries leave until
+    /// `held + pending ≤ limit` (brief S1-206, D2). `config` is the configuration of a link,
+    /// re-entered when it has left meanwhile.
     fn put(
         &mut self,
         limit: u64,
@@ -508,7 +696,7 @@ impl Store {
     ) {
         // A second put of one key (two renders created it at once) replaces the first.
         let _replaced = self.remove(&key);
-        if bytes > limit {
+        if bytes > limit.saturating_sub(self.pending) {
             return;
         }
         if let (EntryKey::Link(id, _), Some(config)) = (&key, config) {
@@ -525,7 +713,12 @@ impl Store {
         self.order.insert(tick, key.clone());
         self.entries.insert(key, Entry { value, bytes, tick });
         self.stats.held = self.stats.held.saturating_add(bytes);
-        while self.stats.held > limit {
+        self.evict(limit);
+    }
+
+    /// The least recently used entries leave while `held + pending > limit`.
+    fn evict(&mut self, limit: u64) {
+        while self.stats.held.saturating_add(self.pending) > limit {
             let Some((_, oldest)) = self.order.pop_first() else {
                 break;
             };
@@ -604,3 +797,193 @@ const _: fn() = || {
     fn shared<T: Clone + Send + Sync>() {}
     shared::<KeptDocument>();
 };
+
+/// T2 of brief S1-206: the charge of the captures in progress.
+#[cfg(test)]
+mod charge_tests {
+    use std::sync::Arc;
+
+    use ifpdf_model::{Bytes, Document, Limits, ObjId};
+
+    use super::{ImageKey, KeptDocument};
+    use crate::image::Kept;
+
+    /// A one-page PDF of 72 × 72 pt drawing one DeviceGray 8-bit image of `side` × `side` samples
+    /// over the whole page.
+    fn gray_page(side: u32) -> Arc<Document> {
+        let stream = |dict: &str, data: &[u8]| {
+            [
+                format!("<< {dict} /Length {} >>\nstream\n", data.len()).as_bytes(),
+                data,
+                b"\nendstream",
+            ]
+            .concat()
+        };
+        let samples: Vec<u8> = (0..side * side)
+            .map(|i| (i as u8).wrapping_mul(37))
+            .collect();
+        let objects = [
+            b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 72 72] /Resources << /XObject \
+              << /Im 5 0 R >> >> /Contents 4 0 R >>"
+                .to_vec(),
+            stream("", b"q 72 0 0 72 0 0 cm /Im Do Q"),
+            stream(
+                &format!(
+                    "/Type /XObject /Subtype /Image /Width {side} /Height {side} /ColorSpace \
+                     /DeviceGray /BitsPerComponent 8"
+                ),
+                &samples,
+            ),
+        ];
+        let mut pdf = b"%PDF-1.7\n".to_vec();
+        let mut offsets = Vec::new();
+        for (k, body) in objects.iter().enumerate() {
+            offsets.push(pdf.len());
+            pdf.extend_from_slice(format!("{} 0 obj\n", k + 1).as_bytes());
+            pdf.extend_from_slice(body);
+            pdf.extend_from_slice(b"\nendobj\n");
+        }
+        let xref = pdf.len();
+        let size = objects.len() + 1;
+        pdf.extend_from_slice(format!("xref\n0 {size}\n0000000000 65535 f \n").as_bytes());
+        for offset in offsets {
+            pdf.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+        }
+        pdf.extend_from_slice(
+            format!("trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n")
+                .as_bytes(),
+        );
+        Arc::new(Document::open(Bytes::from(pdf), &Limits::default()).expect("the file opens"))
+    }
+
+    fn store(limit: u64) -> KeptDocument {
+        KeptDocument::new(gray_page(4), limit)
+    }
+
+    fn pending(kept: &KeptDocument) -> u64 {
+        kept.0.store.lock().expect("the store").pending
+    }
+
+    /// Put a value of another crate of `bytes` under `key`.
+    fn put(kept: &KeptDocument, key: u32, bytes: u64) {
+        kept.entry(key, || Ok::<_, ()>(((), bytes))).expect("built");
+    }
+
+    /// Whether the value of `key` is held (a hit; a miss builds nothing).
+    fn has(kept: &KeptDocument, key: u32) -> bool {
+        kept.entry(key, || Err::<((), u64), ()>(())).is_ok()
+    }
+
+    /// (a) A growth evicts the least recently used entries until `held + pending ≤ limit`.
+    #[test]
+    fn growth_evicts_least_recent() {
+        let kept = store(100);
+        for key in [1, 2, 3] {
+            put(&kept, key, 30);
+        }
+        assert!(has(&kept, 1));
+        let mut charge = kept.charge();
+        assert!(charge.grow(40));
+        let stats = kept.stats();
+        assert_eq!((stats.held, pending(&kept), stats.evicted), (60, 40, 1));
+        assert!(stats.held + pending(&kept) <= 100);
+        assert_eq!([1, 2, 3].map(|key| has(&kept, key)), [true, false, true]);
+    }
+
+    /// (b) A growth past `limit − pending` is refused before any eviction.
+    #[test]
+    fn refused_growth_evicts_nothing() {
+        let kept = store(100);
+        put(&kept, 1, 30);
+        let mut first = kept.charge();
+        assert!(first.grow(50));
+        let before = (kept.stats(), pending(&kept));
+        let mut second = kept.charge();
+        assert!(!second.grow(60));
+        assert_eq!(second.bytes, 0);
+        assert_eq!((kept.stats(), pending(&kept)), before);
+        assert_eq!((before.0.held, before.1, before.0.evicted), (30, 50, 0));
+        assert!(has(&kept, 1));
+    }
+
+    /// (c) A dropped charge releases its bytes: a record of the whole limit is kept after it.
+    #[test]
+    fn dropped_charge_releases() {
+        let kept = store(100);
+        let mut charge = kept.charge();
+        assert!(charge.grow(40));
+        drop(charge);
+        assert_eq!(pending(&kept), 0);
+        put(&kept, 1, 100);
+        assert!(has(&kept, 1));
+        assert_eq!(kept.stats().held, 100);
+    }
+
+    /// (d) A guarded put empties the charge and holds the record's bytes, its rows and its note;
+    /// the store keeps no reference to itself.
+    #[test]
+    fn guarded_put_holds_the_record() {
+        let kept = store(1 << 20);
+        let (row_bytes, height) = (8usize, 4u32);
+        let rows: Vec<Vec<u8>> = (0..height as usize)
+            .map(|y| (0..row_bytes).map(|x| (y * row_bytes + x) as u8).collect())
+            .collect();
+        let note = "a note of the decode";
+        let record = Kept::built(row_bytes, &rows, note);
+        let bytes = record.bytes();
+        let rows_bytes = (row_bytes * height as usize) as u64;
+        assert_eq!(bytes, rows_bytes + note.len() as u64);
+        let mut charge = kept.charge();
+        assert!(charge.grow(rows_bytes));
+        let key = ImageKey {
+            id: ObjId::new(5, 0),
+            row_bytes,
+            height,
+            mask: false,
+            image_bytes: 1 << 30,
+            codec_memory: 1 << 30,
+        };
+        let layout = ifpdf_image::Layout {
+            width: row_bytes as u32,
+            height,
+            components: 1,
+            bits: 8,
+            row_bytes,
+            stencil: false,
+            branch: ifpdf_image::Branch::Mono,
+            codec: ifpdf_image::Codec::None,
+            jpx: None,
+            codec_memory: 0,
+        };
+        kept.put_image(&key, layout, Arc::new(record), Some(charge));
+        let stats = kept.stats();
+        assert_eq!((stats.held, stats.items, pending(&kept)), (bytes, 1, 0));
+        assert_eq!(Arc::strong_count(&kept.0), 1);
+    }
+
+    /// (e) A render whose capture the store refuses keeps nothing and paints what a fresh render
+    /// paints; once the charge holding the whole limit drops, the same render keeps the image.
+    #[test]
+    fn refused_capture_draws_as_fresh() {
+        let side = 32u32;
+        let doc = gray_page(side);
+        let page = doc.page(1).expect("a page").expect("the page");
+        let limit = 4 * u64::from(side * side);
+        let kept = KeptDocument::new(doc.clone(), limit);
+        let mut options = crate::Options::new(72);
+        let fresh = crate::render(&doc, &page, &options);
+        assert!(fresh.is_ok(), "{fresh:?}");
+        let fresh = format!("{fresh:?}");
+        options.kept = Some(kept.clone());
+        let mut charge = kept.charge();
+        assert!(charge.grow(limit));
+        let refused = format!("{:?}", crate::render(&doc, &page, &options));
+        assert_eq!(refused, fresh, "the refused capture cut the image");
+        assert_eq!((kept.stats().items, pending(&kept)), (0, limit));
+        drop(charge);
+        crate::render(&doc, &page, &options).expect("renders");
+        assert_eq!((kept.stats().items, pending(&kept)), (1, 0));
+    }
+}

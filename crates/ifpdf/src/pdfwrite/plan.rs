@@ -447,8 +447,6 @@ pub fn colors(switches: &[Switch]) -> Result<Option<ColorTarget>, CliError> {
     target.overprint = Overprint::Gs;
     target.output_intent = Some(OutputIntentRule::Drop);
     target.image_encode = Some(ImageEncode::Flate);
-    // V2: annotation records are not touched, as in gs 10.08.0.
-    target.annotation_colors = false;
     // R10: recognized CLI claims are dropped before edits (`guard::converted`), unrecognized ones
     // are a `run` refusal.
     target.claims_guarded = true;
@@ -761,7 +759,7 @@ const SRGB: &[u8] = ifpdf_color::builtin_rgb_profile();
 
 /// The `flatten` of a part 1 target (C4): when the catalog has a `GTS_PDFA1` intent whose
 /// profile is CMYK (ICC header bytes 16–19), flattening to that profile at `-r` or 720
-/// dpi (ifpdf-flatten T3), the built-in sGrey and sRGB as sources; else `None`.
+/// ppi (ifpdf-flatten T3), the built-in sGrey and sRGB as sources; else `None`.
 pub fn pdfa_flatten(
     doc: &Document,
     plan: &Plan,
@@ -816,11 +814,11 @@ fn flatten_by(
     let Some(output) = found.or(fallback) else {
         return Ok(None);
     };
-    let dpi = plan.resolution.map_or(720, |[x, _]| {
+    let ppi = plan.resolution.map_or(720, |[x, _]| {
         x.round().clamp(1.0, f64::from(u32::MAX)) as u32
     });
     Ok(Some(ifpdf_flatten::Flatten {
-        dpi,
+        ppi,
         color: ifpdf_flatten::Color {
             gray: Arc::from(SGREY),
             rgb: Arc::from(SRGB),

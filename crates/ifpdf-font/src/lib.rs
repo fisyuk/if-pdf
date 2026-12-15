@@ -1334,7 +1334,7 @@ impl<'d, 'l> Fonts<'d, 'l> {
     }
 }
 
-/// The glyph matrix for widths (`metrics`): 100 pt at 72 dpi; the width does not depend on it
+/// The glyph matrix for widths (`metrics`): 100 pt at 72 ppi; the width does not depend on it
 /// (`linearHoriAdvance`, `LINEAR_DESIGN`, no hinting). Not 1000 pt: for Type 1 and CFF a face with
 /// an identity FontMatrix (upem 1) runs up to 512 px in the §4.3 decomposition, and the FreeType scale
 /// 32 768·65 536 = 2³¹ does not fit `FT_Long` on LLP64 — widths from the program would be refused

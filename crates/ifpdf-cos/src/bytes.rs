@@ -3,12 +3,33 @@ use std::fmt;
 use std::ops::{Deref, Range};
 use std::sync::Arc;
 
-/// Input bytes. Inside is an `Arc<dyn AsRef<[u8]> + Send + Sync>`, so a memory mapping of the file
-/// can later be supplied without changing the API.
+/// Input bytes. Inside is an `Arc<dyn AsRef<[u8]> + Send + Sync>`: a memory mapping of the file
+/// is supplied by [`Bytes::from_owner`].
 #[derive(Clone)]
 pub struct Bytes(Arc<dyn AsRef<[u8]> + Send + Sync>);
 
 impl Bytes {
+    /// Bytes over memory another owner holds, without a copy: a memory mapping of the file kept
+    /// by the caller, or a buffer shared with it. The engine reads `owner.as_ref()` whenever it
+    /// needs the bytes, so the owner must give the same bytes on every call while any `Bytes` or
+    /// [`Slice`] made from it lives; a mapping whose file is truncated or changed meanwhile is the
+    /// caller's risk.
+    ///
+    /// ```
+    /// use std::sync::Arc;
+    /// use ifpdf_cos::Bytes;
+    ///
+    /// let buffer = Arc::new(b"%PDF-1.7".to_vec());
+    /// let owner: Arc<dyn AsRef<[u8]> + Send + Sync> = buffer.clone();
+    /// let bytes = Bytes::from_owner(owner);
+    /// assert_eq!(&bytes[..5], b"%PDF-");
+    /// // No copy: the bytes are the owner's memory.
+    /// assert_eq!(bytes.as_ptr(), buffer.as_ptr());
+    /// ```
+    pub fn from_owner(owner: Arc<dyn AsRef<[u8]> + Send + Sync>) -> Bytes {
+        Self(owner)
+    }
+
     /// The range of these bytes without a copy; a range past the end is empty.
     pub fn slice(&self, range: Range<usize>) -> Slice {
         Slice {

@@ -318,7 +318,7 @@ fn window_page(
 #[ignore]
 fn bands_on_files() {
     let set: String = env("S136_SET", "prod".to_string());
-    let dpis: Vec<u32> = env("S136_DPI", "72".to_string())
+    let ppis: Vec<u32> = env("S136_DPI", "72".to_string())
         .split(',')
         .map(|d| d.parse().expect("S136_DPI"))
         .collect();
@@ -346,7 +346,7 @@ fn bands_on_files() {
     let all = std::thread::available_parallelism().map_or(1, |n| n.get());
     let files = files(&set);
     eprintln!(
-        "set {set}, files {}, dpi {dpis:?}, seed {seed}, A3 {a3}",
+        "set {set}, files {}, ppi {ppis:?}, seed {seed}, A3 {a3}",
         files.len()
     );
     let next = AtomicUsize::new(0);
@@ -382,12 +382,12 @@ fn bands_on_files() {
                         eprintln!("{label} p. {number}: the page does not open");
                         continue;
                     };
-                    for &dpi in &dpis {
-                        let name = format!("{label} стр. {number} {dpi} dpi");
-                        let mut o = Options::new(dpi);
+                    for &ppi in &ppis {
+                        let name = format!("{label} стр. {number} {ppi} ppi");
+                        let mut o = Options::new(ppi);
                         o.limits.memory = memory;
                         let started = std::time::Instant::now();
-                        let mut turn = seed ^ (k as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (number as u64) << 32 ^ u64::from(dpi);
+                        let mut turn = seed ^ (k as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (number as u64) << 32 ^ u64::from(ppi);
                         if window_mode {
                             let (line, divergence, refused) = window_page(&doc, &page, &o, turn, (k + number) % 2 == 1, all);
                             let mut c = counts.lock().unwrap();
@@ -482,7 +482,7 @@ fn bands_on_files() {
     let c = counts.into_inner().unwrap();
     let bad = bad.into_inner().unwrap();
     eprintln!(
-        "total: pages × dpi {}, variants {}, repeats with limits × 64 {}, baseline refusals {}, files missing on disk {}, divergences {}",
+        "total: pages × ppi {}, variants {}, repeats with limits × 64 {}, baseline refusals {}, files missing on disk {}, divergences {}",
         c[0],
         c[1],
         c[2],

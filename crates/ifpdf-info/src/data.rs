@@ -6,7 +6,7 @@ use schemars::JsonSchema;
 use serde::Serialize;
 
 /// The data schema number: it grows with any change to the schema (R13).
-pub const SCHEMA: u32 = 8;
+pub const SCHEMA: u32 = 10;
 
 /// A page group: pairs `[first, last]` in ascending order, numbers from 1.
 pub type Pages = Vec<[u32; 2]>;
@@ -47,6 +47,12 @@ pub struct Data {
     /// `/OCProperties` the core refuses is read as absent: empty, and the lists count all optional
     /// content visible; a note carries the refusal code.
     pub layers: Vec<LayerData>,
+    /// The layer configuration of `/OCProperties /D` (ISO 32000-2 §8.11.4.3, Table 99) for a
+    /// layer panel; `None` without `/OCProperties` (absent, null, a missing object, or read as
+    /// absent under the gs reading). A `/OCProperties` the core refuses gives `Some` with
+    /// `refused`. The engine applies neither the radio-button groups nor the locks when drawing:
+    /// they are rules of a viewer's user interface.
+    pub layer_config: Option<LayerConfig>,
     /// Pages: equal information is one entry with a group of numbers, taken from the first page.
     pub pages: Vec<PageData>,
     /// Inks: by kind (`spot`, `process`, `all`), then by the bytes of the name.
@@ -67,6 +73,13 @@ pub struct Data {
     pub fonts: Vec<FontData>,
     /// The drawn image XObjects and their masks: by object number.
     pub images: Vec<ImageData>,
+    /// The raw trees of the catalog, its XMP packet, the output intents and the page `/PieceInfo`
+    /// (`ifpdf_info::info_request` with `trees`); `null` otherwise.
+    pub trees: Option<TreesData>,
+    /// The halftones in effect at the painting operators, with the inks painted under each per
+    /// page (`ifpdf_info::info_request` with `screening`); `null` otherwise. The default halftone
+    /// first, then by first use (page, then event order).
+    pub screening: Option<Vec<ScreenData>>,
 }
 
 /// The kind of a dictionary value.
@@ -186,12 +199,61 @@ pub enum State {
 #[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LayerData {
+    /// The object number and generation of the OCG: the key of a caller's layer state in the
+    /// render.
+    pub id: [u32; 2],
     /// `/Name` as text.
     pub name: Option<String>,
     /// The default state: `/D` and the standard (§8.11.4.5), without `/AS`.
     pub default: State,
     /// The state when printing by the Ghostscript rule, with `/AS`.
     pub print: State,
+    /// The OCG is in `/Locked` of `/D`: a viewer does not let its user change the state.
+    pub locked: bool,
+    /// The state of the OCG affects visibility as the engine draws: false when its `/Intent` is
+    /// valid and lacks `View` while the `/Intent` of `/D` is absent or `View` (§8.11.2.3). Under
+    /// any other intent of `/D` every layer counts, as Ghostscript draws.
+    pub counts: bool,
+}
+
+/// The layer configuration `/D` of `/OCProperties` (ISO 32000-2 §8.11.4.3, Table 99). The elements
+/// of `/Order`, `/RBGroups` and `/Locked` that are not layers of `layers` are skipped with a
+/// `pdf.oc` note.
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LayerConfig {
+    /// `/Name` of `/D` as text.
+    pub name: Option<String>,
+    /// `/Order`, the tree listed in pre-order with levels: an entry's children are the entries
+    /// that follow it with level + 1, up to the next entry whose level is at most its own.
+    pub order: Vec<OrderEntry>,
+    /// `/RBGroups`: the radio-button groups in order, each a set of indices into `layers`. An
+    /// empty group, or one none of whose elements is a layer, is not listed.
+    pub rb_groups: Vec<Vec<usize>>,
+    /// The refusal of `/OCProperties` by the core: then `order` and `rb_groups` are empty.
+    pub refused: Option<RefusalData>,
+}
+
+/// An entry of `/Order`: exactly one of `layer` and `label` is set.
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OrderEntry {
+    /// The nesting level: 0 for the elements of `/Order` itself.
+    pub level: u32,
+    /// A layer: an index into `layers`.
+    pub layer: Option<usize>,
+    /// A label: the text string that opens a nested array of `/Order`, as text.
+    pub label: Option<String>,
+}
+
+/// A refusal by the core: its code and message.
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RefusalData {
+    /// The machine code, such as `pdf.malformed`.
+    pub code: String,
+    /// The message.
+    pub text: String,
 }
 
 /// The box name.
@@ -300,8 +362,9 @@ pub struct InkData {
     /// The pages with visible drawing in a space with this name: not under a switched-off layer,
     /// not in a soft mask group, not in a Type 3 glyph shown in `Tr 3`/`Tr 7`.
     pub painted: Option<Pages>,
-    /// The pages where a spot ink is dropped: a colourant of a DeviceN that names `All`, beyond
-    /// the Ghostscript plate capacity. Any other spot ink beyond that capacity gets a plate.
+    /// The pages where a spot ink is dropped: a colourant of a DeviceN that names `All`, or a
+    /// colourant of a colour space written in an inline image (ISO 32000-2 8.9.7), beyond the
+    /// Ghostscript plate capacity. Any other spot ink beyond that capacity gets a plate.
     pub dropped: Option<Pages>,
     /// The plate order of the document: `Cyan` 1, `Magenta` 2, `Yellow` 3,
     /// `Black` 4; spot inks from 5 by first registration, page by page (within a page, in
@@ -313,6 +376,216 @@ pub struct InkData {
     /// the first registration on each page. Equal ones are by value (references resolved, streams
     /// by decompressed data). Empty for `process` and `all`.
     pub definitions: Vec<InkDefData>,
+    /// The mixing hints that reach this ink (ISO 32000-2 §8.6.6.5, Tables 70 and 72; §14.11.5,
+    /// Table 401), from the `/MixingHints` of the output intents and of the DeviceN and NChannel
+    /// spaces installed on the pages, in a file of any version. Distinct entries by value: those
+    /// with an output intent first (by the lowest intent index), then the others by first page.
+    /// Empty for `all`.
+    pub mixing: Vec<MixingData>,
+}
+
+/// The mixing hints of one or more sources for one ink.
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MixingData {
+    /// The indices (from 0) into `output_intents` of the intents giving these hints; an output
+    /// intent's hints apply to every ink of the document.
+    pub intents: Vec<u32>,
+    /// The colorant names of the DeviceN spaces giving these hints, distinct, in first
+    /// registration order; such a space's hints reach the inks it names.
+    pub spaces: Vec<Vec<String>>,
+    /// The registration pages of those spaces (hidden content included, as `plates`).
+    pub pages: Pages,
+    /// `/Solidities`; `null` without `/Solidities` in the source, or for a malformed value.
+    pub solidity: Option<Solidity>,
+    /// The whole `/PrintingOrder` array as names (at most 256); `null` without it or when it is
+    /// not an array.
+    pub printing_order: Option<Vec<String>>,
+    /// The index from 0 of this ink in `printing_order`; `null` when it is not listed.
+    pub position: Option<u32>,
+    /// `/DotGain`; `null` without an entry reaching this ink.
+    pub dot_gain: Option<DotGain>,
+}
+
+/// A solidity (ISO 32000-2 Table 72): the value as in the file, not clamped.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Solidity {
+    pub value: f64,
+    pub from: HintFrom,
+}
+
+/// A dot gain function (ISO 32000-2 Table 72).
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DotGain {
+    pub from: HintFrom,
+    /// The 256 values of the function at i/255, i = 0…255, rounded to 4 decimals, not clamped;
+    /// `null` without the sampling hook in the call or when the hook gives none (not a 1 → 1
+    /// function, a parse error, the decompression budget).
+    pub samples: Option<Vec<f64>>,
+}
+
+/// Which entry of a hint dictionary gives the value.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum HintFrom {
+    /// The ink's own key.
+    Ink,
+    /// The `/Default` key.
+    Default,
+    /// No key: a `/Solidities` with neither the ink nor `/Default` gives 0.0 by Table 72, which
+    /// lets interactive processors use other values.
+    Unspecified,
+}
+
+/// The raw trees of the document (`ifpdf_info::info_request` with `trees`).
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TreesData {
+    /// The catalog. The values of the keys of ISO 32000-2 Table 29 (the document's structure,
+    /// `PieceInfo` excepted) are not followed through references.
+    pub catalog: crate::tree::Tree,
+    /// The decoded XMP packet of the catalog `/Metadata` (hex); `null` without it or when it is not
+    /// decoded.
+    #[schemars(with = "Option<String>")]
+    #[serde(serialize_with = "hex_option")]
+    pub xmp: Option<Vec<u8>>,
+    /// Each output intent dictionary, in the order and count of `output_intents`.
+    pub output_intents: Vec<crate::tree::Tree>,
+    /// The pages' own `/PieceInfo` (ISO 32000-2 §14.5), equal trees grouped, by first page.
+    pub piece_info: Vec<PieceInfoData>,
+}
+
+fn hex_option<S: serde::Serializer>(
+    bytes: &Option<Vec<u8>>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    match bytes {
+        Some(bytes) => serializer.serialize_str(&crate::text::hex(bytes)),
+        None => serializer.serialize_none(),
+    }
+}
+
+/// The pages that have one `/PieceInfo` tree.
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PieceInfoData {
+    pub pages: Pages,
+    pub tree: crate::tree::Tree,
+}
+
+/// One halftone in effect at painting operators (ISO 32000-2 §10.6.5).
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ScreenData {
+    pub halftone: HalftoneData,
+    /// The indirect objects (`"N G"`) holding this value.
+    pub objects: Vec<String>,
+    /// The halftone's raw tree; `null` for the default halftone.
+    pub tree: Option<crate::tree::Tree>,
+    /// The pages where something is painted under this halftone, by page.
+    pub pages: Vec<ScreenPage>,
+}
+
+/// The standard entries of a halftone (Tables 127, 128, 132), read without failing the page: a
+/// wrong type is `null` with a note.
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HalftoneData {
+    /// No `/HT` set, or `/HT /Default`: the device's halftone at the start of the page.
+    pub default: bool,
+    /// `/HalftoneType`.
+    pub halftone_type: Option<u32>,
+    /// Type 1 `/Frequency`.
+    pub frequency: Option<f64>,
+    /// Type 1 `/Angle`.
+    pub angle: Option<f64>,
+    /// Type 1 `/SpotFunction`.
+    pub spot_function: Option<SpotFunction>,
+    /// Type 1 `/TransferFunction`.
+    pub transfer: Option<Transfer>,
+    /// Type 5: one per colorant key, `Default` included, sorted by name bytes.
+    pub components: Vec<ComponentData>,
+}
+
+/// A colorant of a type 5 halftone.
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ComponentData {
+    pub colorant: String,
+    pub halftone: ComponentHalftone,
+}
+
+/// The halftone of a type 5 colorant: the fields of a type 1, or the type alone.
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ComponentHalftone {
+    pub halftone_type: Option<u32>,
+    pub frequency: Option<f64>,
+    pub angle: Option<f64>,
+    pub spot_function: Option<SpotFunction>,
+    pub transfer: Option<Transfer>,
+}
+
+/// A type 1 `/SpotFunction` by form.
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum SpotFunction {
+    /// A predefined spot function name.
+    Name(String),
+    /// An array of names (PDF 2.0): the first one known to the device is used.
+    Names(Vec<String>),
+    /// A function dictionary or stream.
+    Function,
+}
+
+/// A `/TransferFunction` by form.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum Transfer {
+    /// The name `Identity`.
+    Identity,
+    /// A function.
+    Function,
+}
+
+/// One page under a halftone.
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ScreenPage {
+    pub page: u32,
+    /// The inks painted under the halftone on this page, by name bytes: Separation and DeviceN
+    /// names, `Black` for a space whose final base is DeviceGray, the four process inks for any
+    /// other space.
+    pub inks: Vec<InkScreen>,
+    /// The placement of the painted objects (`Screening::Boxes`); `null` otherwise.
+    pub placed: Option<Placed>,
+}
+
+/// An ink painted under a halftone.
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct InkScreen {
+    pub name: String,
+    /// For a type 5 halftone, the key that screens the ink: its own name, else `Default`; `null`
+    /// when neither exists, and for the other types (one screen for all colorants).
+    pub component: Option<String>,
+}
+
+/// The painted objects of a page under a halftone, in the page's default user space (the space of
+/// `pages[].boxes`).
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Placed {
+    /// The painting events (a tiling-pattern operator is one).
+    pub count: u32,
+    /// The union of `boxes`; `null` when no box.
+    pub bounds: Option<[f64; 4]>,
+    /// The first 1024 boxes `[left, bottom, right, top]` in event order, each clipped and rounded
+    /// outward to 1/1000; a glyph box is the font's `/FontBBox`, else an estimate. An event
+    /// clipped away has no box. `count` greater than the length tells a cut.
+    pub boxes: Vec<[f64; 4]>,
 }
 
 /// Where the ink definition comes from.

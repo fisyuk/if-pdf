@@ -26,7 +26,7 @@ pub enum Expect {
 pub struct Case {
     pub name: String,
     pub pdf: Vec<u8>,
-    pub dpis: Vec<u32>,
+    pub ppis: Vec<u32>,
     pub page_box: BoxKind,
     pub expect: Expect,
     /// The cases of one group give the same planes (for gs and for us): the BBox of a form, `re W
@@ -35,23 +35,23 @@ pub struct Case {
 }
 
 /// Four resolutions only for pages of at most 100 × 100 pt (brief A3).
-const DPIS: [u32; 4] = [72, 150, 300, 600];
+const PPIS: [u32; 4] = [72, 150, 300, 600];
 
-fn dpis(own: u32, small: bool) -> Vec<u32> {
+fn ppis(own: u32, small: bool) -> Vec<u32> {
     let mut list = vec![own];
     if small {
-        list.extend(DPIS);
+        list.extend(PPIS);
     }
     list.sort_unstable();
     list.dedup();
     list
 }
 
-fn case(name: impl Into<String>, pdf: &Pdf, dpis: Vec<u32>, expect: Expect) -> Case {
+fn case(name: impl Into<String>, pdf: &Pdf, ppis: Vec<u32>, expect: Expect) -> Case {
     Case {
         name: name.into(),
         pdf: pdf.bytes(),
-        dpis,
+        ppis,
         page_box: BoxKind::Media,
         expect,
         group: None,
@@ -75,7 +75,7 @@ pub fn all() -> Vec<Case> {
 const CASES21: &str = include_str!("cases21.tsv");
 const CASES22: &str = include_str!("cases22.tsv");
 
-/// The own resolution of a case of the table §9.3 (`cases21.tsv`, column «dpi»).
+/// The own resolution of a case of the table §9.3 (`cases21.tsv`, column «ppi»).
 pub fn own21(name: &str) -> Option<u32> {
     CASES21
         .lines()
@@ -123,15 +123,15 @@ fn research21() -> Vec<Case> {
     let mut cases = Vec::new();
     for line in CASES21.lines().filter(|l| !l.starts_with('#')) {
         let cols: Vec<&str> = line.split('\t').collect();
-        let [name, media, dpi, extra, content, _] = cols[..] else {
+        let [name, media, ppi, extra, content, _] = cols[..] else {
             panic!("row of cases21: {line}")
         };
-        let own: u32 = dpi.parse().unwrap();
+        let own: u32 = ppi.parse().unwrap();
         let mut pdf = Pdf::new(media, &format!("0 0 0 1 k {content}"));
         keys21(extra, &mut pdf);
         let side: Vec<f64> = media.split(' ').map(|v| v.parse().unwrap()).collect();
         let small = (side[2] - side[0]).abs() <= 100.0 && (side[3] - side[1]).abs() <= 100.0;
-        let list = dpis(own, small);
+        let list = ppis(own, small);
         match name {
             "D13" => cases.push(case(name, &pdf, vec![own], Expect::NotReady("Ilya"))),
             // C04 (`1e20`) is read as a number under the gs reading (S1-102 K5) and drawn: gs
@@ -177,19 +177,19 @@ pub fn table21() -> Vec<(String, Vec<u8>, u32, String)> {
     let mut rows = Vec::new();
     for line in CASES21.lines().filter(|l| !l.starts_with('#')) {
         let cols: Vec<&str> = line.split('\t').collect();
-        let [name, media, dpi, extra, content, outcome] = cols[..] else {
+        let [name, media, ppi, extra, content, outcome] = cols[..] else {
             panic!("row of cases21: {line}")
         };
-        let dpi: u32 = dpi.parse().unwrap();
+        let ppi: u32 = ppi.parse().unwrap();
         if matches!(name, "C04" | "D13" | "H26")
             || (clipped21(name).is_some()
-                && max_coordinate(content) * f64::from(dpi) / 72.0 >= 8_388_608.0)
+                && max_coordinate(content) * f64::from(ppi) / 72.0 >= 8_388_608.0)
         {
             continue;
         }
         let mut pdf = Pdf::new(media, &format!("0 0 0 1 k {content}"));
         keys21(extra, &mut pdf);
-        rows.push((name.to_string(), pdf.bytes(), dpi, outcome.to_string()));
+        rows.push((name.to_string(), pdf.bytes(), ppi, outcome.to_string()));
     }
     rows
 }
@@ -200,7 +200,7 @@ pub const REPAIRS22: [&str; 6] = ["В14", "В15", "Г23", "Ж15", "Ж16", "Ж17"
 /// The §15 cases with a thin non-zero stroke at their own resolution: by ISO 32000-1 §10.6.4 every
 /// touched pixel, in gs a thin path (the coordinator's answer of S1-24, 2026-11-29). Here is the
 /// count `stroke_gs_differs`; the drawing is compared with gs on the contour of the pieces by a
-/// fill in `tests/stroke.rs` (S1-24: `S-<name>` at 72 and 300 dpi) and in `ifpdf-raster`
+/// fill in `tests/stroke.rs` (S1-24: `S-<name>` at 72 and 300 ppi) and in `ifpdf-raster`
 /// `tests/stroke_table.rs` (at their own resolution).
 const THIN22: [&str; 18] = [
     "А18", "А19", "А21", "А22", "А24", "А25", "А27", "А28", "А30", "А36", "З8", "И3", "И5", "И6",
@@ -252,9 +252,9 @@ const STANDARD22: [(&str, Option<(&str, &str)>); 7] = [
     // §8.4.3.6: the array in order; in gs after a gap a[0] at a vertex it is a[0] instead of a[1]
     // (research/22 §10.3 item 4). The input is the same array twice.
     ("Ж41", Some(("[2 1 3] 0 d", "[2 1 3 2 1 3] 0 d"))),
-    // §8.4.3.6: a dash finer than the gs threshold at 300 dpi gives strokes, the pixels are the
+    // §8.4.3.6: a dash finer than the gs threshold at 300 ppi gives strokes, the pixels are the
     // same as for the gs solid line (`ifpdf-raster` `stroke_table.rs` is 'matched' with gs; S1-24
-    // `stroke.rs` is the contour at 72 dpi): here the count.
+    // `stroke.rs` is the contour at 72 ppi): here the count.
     ("Ж31", None),
     // A fine dash on a rotation: the subpaths of the strokes do not lie exactly on the `fixed`
     // grid.
@@ -267,7 +267,7 @@ fn research22() -> Vec<Case> {
     let mut cases = Vec::new();
     for line in CASES22.lines().filter(|l| !l.starts_with('#')) {
         let cols: Vec<&str> = line.split('\t').collect();
-        let [name, media, dpi, gstate, content] = cols[..] else {
+        let [name, media, ppi, gstate, content] = cols[..] else {
             panic!("row of cases22: {line}")
         };
         let mut pdf = Pdf::new(media, content);
@@ -278,12 +278,12 @@ fn research22() -> Vec<Case> {
         // or of zeros: 'error executing PDF token', G): 'Ilya' without the 'draft' (decision of
         // 2026-11-27); in the 'draft' they are compared by `tests/stroke.rs`.
         let standard = STANDARD22.iter().find(|(n, _)| *n == name);
-        let dpi: u32 = dpi.parse().unwrap();
-        // The initial `/SA` is `false` (ISO 32000-1, table 52); gs below 150 dpi turns the
+        let ppi: u32 = ppi.parse().unwrap();
+        // The initial `/SA` is `false` (ISO 32000-1, table 52); gs below 150 ppi turns the
         // adjustment on itself (the coordinator's answer of S1-24, 2026-11-29): a case without
         // `/SA` is compared by a relation with the same stream after an explicit `/SA false`, and
         // that one with gs (`S-<name>-SA`).
-        if !REPAIRS22.contains(&name) && !gstate.contains("/SA") && dpi < 150 {
+        if !REPAIRS22.contains(&name) && !gstate.contains("/SA") && ppi < 150 {
             assert!(standard.is_none(), "{name}");
             let mut sa = pdf.clone();
             sa.resources = if gstate.is_empty() {
@@ -297,11 +297,11 @@ fn research22() -> Vec<Case> {
             } else {
                 Expect::Match
             };
-            cases.push(case(format!("S-{name}-SA"), &sa, vec![dpi], sa_expect));
+            cases.push(case(format!("S-{name}-SA"), &sa, vec![ppi], sa_expect));
             cases.push(case(
                 format!("S-{name}"),
                 &pdf,
-                vec![dpi],
+                vec![ppi],
                 Expect::Relation(sa.bytes()),
             ));
             continue;
@@ -317,7 +317,7 @@ fn research22() -> Vec<Case> {
                     cases.push(case(
                         format!("S-{name}-равн"),
                         &other,
-                        vec![dpi],
+                        vec![ppi],
                         Expect::Match,
                     ));
                     Expect::Relation(other.bytes())
@@ -329,7 +329,7 @@ fn research22() -> Vec<Case> {
         } else {
             Expect::Match
         };
-        cases.push(case(format!("S-{name}"), &pdf, vec![dpi], expect));
+        cases.push(case(format!("S-{name}"), &pdf, vec![ppi], expect));
     }
     cases
 }
@@ -544,7 +544,7 @@ fn geometry() -> Vec<Case> {
             pdf.page.push(' ');
             pdf.page.push_str(page);
         }
-        let mut c = case(format!("Г-{name}"), &pdf, dpis(72, true), Expect::Match);
+        let mut c = case(format!("Г-{name}"), &pdf, ppis(72, true), Expect::Match);
         c.page_box = b;
         cases.push(c);
     }
@@ -638,7 +638,7 @@ fn quantization() -> Vec<Case> {
         cases.push(case(
             format!("К-{name}"),
             &pdf,
-            dpis(72, true),
+            ppis(72, true),
             Expect::Match,
         ));
     }
@@ -682,12 +682,12 @@ fn quantization() -> Vec<Case> {
     let range = "-0.5 g 0 0 5 5 re f 1.5 g 5 0 5 5 re f \
                  -0.25 1.25 0.5 -1 k 0 5 5 5 re f 2 0 -3 0.999 k 5 5 5 5 re f";
     let pdf = Pdf::new("0 0 10 10", range);
-    cases.push(case("К-range", &pdf, dpis(72, true), Expect::Match));
+    cases.push(case("К-range", &pdf, ppis(72, true), Expect::Match));
     let long = "0.070588235 g 0 0 5 5 re f 0.261699855 g 5 0 5 5 re f \
                 0.0705882352941 0.123456789012 0.5000000001 0.99999999 k 0 5 5 5 re f \
                 0.261715114 0.257824063 0.257839322 0.0039215 k 5 5 5 5 re f";
     let pdf = Pdf::new("0 0 10 10", long);
-    cases.push(case("К-long", &pdf, dpis(72, true), Expect::Match));
+    cases.push(case("К-long", &pdf, ppis(72, true), Expect::Match));
     // A repeat of the author's measurement: bands of 1 × 4 pt, a row of `g` and a row of `0 0 0 (1
     // − g) k`, g = i/2000.
     let mut strips = String::new();
@@ -937,7 +937,7 @@ pub fn fills(seed: u64, family: &str) -> Vec<Case> {
                 other.content = format!("0 0 0 1 k {clipped}").into_bytes();
                 Expect::Relation(other.bytes())
             };
-            case(format!("{family}-{name}"), &pdf, dpis(72, true), expect)
+            case(format!("{family}-{name}"), &pdf, ppis(72, true), expect)
         })
         .collect()
 }
@@ -1017,7 +1017,7 @@ fn probes(count: usize) -> Vec<String> {
 /// Family Ch was added after the first comparison (`result.md`): the rollbacks of A2 '`re` by
 /// accumulation → four independent points' and 'concatenation §1.4 → `f32` at each multiplication'
 /// were not caught by the families G, K, Z, O. The pages are from the 3 000 search pages [`probes`]
-/// on which the rollback changes the planes of the own render at 72, 150 or 300 dpi; the reference
+/// on which the rollback changes the planes of the own render at 72, 150 or 300 ppi; the reference
 /// is gs.
 fn probe_cases() -> Vec<Case> {
     // Page numbers: `re` is 385, 538, 925, 1786, 2827, 2845; concatenation is 38, 82, 107, 301,
@@ -1028,7 +1028,7 @@ fn probe_cases() -> Vec<Case> {
         .iter()
         .map(|&k| {
             let pdf = Pdf::new("0 0 60 60", &pages[k]);
-            case(format!("Ч-{k}"), &pdf, dpis(72, true), Expect::Match)
+            case(format!("Ч-{k}"), &pdf, ppis(72, true), Expect::Match)
         })
         .collect()
 }
@@ -1041,7 +1041,7 @@ fn clips() -> Vec<Case> {
     let page = "0 0 60 60";
     let full = "0 0 60 60 re f";
     let push = |cases: &mut Vec<Case>, name: String, pdf: Pdf, group: Option<String>| {
-        let mut c = case(format!("О-{name}"), &pdf, dpis(72, true), Expect::Match);
+        let mut c = case(format!("О-{name}"), &pdf, ppis(72, true), Expect::Match);
         c.group = group;
         cases.push(c);
     };

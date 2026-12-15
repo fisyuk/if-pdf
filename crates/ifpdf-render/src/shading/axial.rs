@@ -695,7 +695,7 @@ mod tests {
     }
 
     /// R5: each division part of a far path is a piece in the count `shade_pieces`. At s = 10¹⁰ and
-    /// 72 dpi a patch about 4·10¹² pixels wide enters fixed (±2²³) no earlier than the 18th
+    /// 72 ppi a patch about 4·10¹² pixels wide enters fixed (±2²³) no earlier than the 18th
     /// division level: the depth-first walk passes at least 18 parts before the first drawn part,
     /// and at the limit 16 the render ends with `Error::Limit("shade_pieces")` without writing a
     /// single sample.

@@ -9,9 +9,13 @@ use std::collections::BTreeSet;
 
 use common::{build, objects, stream};
 use ifpdf_cos::Entry;
+use ifpdf_model::page_tree::{
+    Inheritable, PageTree, TreeEntry, check_range, dict_of, distinct, kids_of, null_kids_refusal,
+    page_labels_warning, page_of, rect_object,
+};
 use ifpdf_model::{
-    BoxKind, Bytes, Dict, Document, ErrorKind, Layout, Limits, ObjId, Object, PageSpec, Rect,
-    Repair, SaveOptions, Transfer, Version,
+    BoxKind, Bytes, Dict, Document, Error, ErrorKind, Layout, Limits, Name, ObjId, Object, Put,
+    Rect, Repair, SaveOptions, Transfer, Version, Warning,
 };
 
 fn open(bytes: &[u8]) -> Document {
@@ -204,191 +208,6 @@ fn kind(error: ifpdf_model::Error) -> ErrorKind {
     error.kind
 }
 
-// --- insert_pages ------------------------------------------------------------------------
-
-#[test]
-fn insert_at_start_middle_and_end() {
-    let source = flat(3);
-    for (at, expected) in [
-        (1, vec![0, 10, 11, 12]),
-        (2, vec![10, 0, 11, 12]),
-        (4, vec![10, 11, 12, 0]),
-    ] {
-        let mut doc = open(&source);
-        let ids = doc
-            .insert_pages(at, &[PageSpec::new(rect(0.0, 0.0, 300.0, 400.0))])
-            .unwrap();
-        assert_eq!(ids.len(), 1);
-        let new = ids[0].num;
-        let expected: Vec<u32> = expected
-            .into_iter()
-            .map(|n| if n == 0 { new } else { n })
-            .collect();
-        assert_eq!(pages(&doc), expected);
-        assert_eq!(changed(&doc), set(&[2, new]));
-        let page = doc.page(at).unwrap().unwrap();
-        assert_eq!(page.media_box(), rect(0.0, 0.0, 300.0, 400.0));
-        assert!(page.contents().unwrap().value.is_empty());
-        assert!(page.resources().dict().is_empty());
-        check_saved(&doc);
-    }
-}
-
-#[test]
-fn insert_into_a_single_page_document_and_several_at_once() {
-    let mut doc = open(&flat(1));
-    let specs = [
-        PageSpec::new(rect(0.0, 0.0, 10.0, 20.0)),
-        PageSpec::new(rect(0.0, 0.0, 30.0, 40.0)),
-    ];
-    let ids = doc.insert_pages(2, &specs).unwrap();
-    // The numbers of new objects — in the order of `specs`.
-    assert!(ids[0].num < ids[1].num);
-    assert_eq!(pages(&doc), vec![10, ids[0].num, ids[1].num]);
-    assert_eq!(
-        doc.page(3).unwrap().unwrap().media_box(),
-        rect(0.0, 0.0, 30.0, 40.0)
-    );
-    check_saved(&doc);
-}
-
-/// A node whose chain gives CropBox and `/Rotate`: a new page does not inherit them.
-#[test]
-fn inserted_page_inherits_nothing() {
-    let mut doc = open(&deep());
-    let ids = doc
-        .insert_pages(1, &[PageSpec::new(rect(0.0, 0.0, 50.0, 60.0))])
-        .unwrap();
-    let new = ids[0].num;
-    assert_eq!(pages(&doc), vec![new, 21, 22, 20, 23, 24, 25]);
-    // Node A, the root and a new page.
-    assert_eq!(changed(&doc), set(&[2, 3, new]));
-    let page = doc.page(1).unwrap().unwrap();
-    assert_eq!(page.media_box(), rect(0.0, 0.0, 50.0, 60.0));
-    assert_eq!(page.crop_box(), rect(0.0, 0.0, 50.0, 60.0));
-    assert_eq!(page.rotate(), 0);
-    assert!(page.resources().dict().is_empty());
-    let dict = page.dict();
-    assert!(dict.contains_key(b"CropBox"));
-    assert_eq!(dict.get(b"Rotate"), Some(&Object::Int(0)));
-    check_saved(&doc);
-    // A node without CropBox and `/Rotate` in the chain (the root of a flat tree) — without keys.
-    let mut doc = open(&flat(2));
-    doc.insert_pages(1, &[PageSpec::new(rect(0.0, 0.0, 50.0, 60.0))])
-        .unwrap();
-    let dict = doc.page(1).unwrap().unwrap().dict().clone();
-    assert!(!dict.contains_key(b"CropBox"));
-    assert!(!dict.contains_key(b"Rotate"));
-}
-
-#[test]
-fn page_spec_with_all_boxes() {
-    let mut doc = open(&build(
-        "1.2",
-        &[
-            (1, "<< /Type /Catalog /Pages 2 0 R >>".into()),
-            (2, "<< /Type /Pages /Count 1 /Kids [3 0 R] >>".into()),
-            (
-                3,
-                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] >>".into(),
-            ),
-        ],
-        "",
-        &[],
-    ));
-    let spec = PageSpec {
-        media: rect(0.0, 0.0, 200.0, 300.0),
-        crop: Some(rect(5.0, 5.0, 195.0, 295.0)),
-        bleed: Some(rect(6.0, 6.0, 194.0, 294.0)),
-        trim: Some(rect(9.5, 9.5, 190.5, 290.5)),
-        art: Some(rect(20.0, 20.0, 180.0, 280.0)),
-        rotate: -90,
-    };
-    doc.insert_pages(2, &[spec]).unwrap();
-    // BleedBox, TrimBox, ArtBox — PDF 1.3 (Table 30); the engine does not set `/UserUnit` (S1-63).
-    assert_eq!(doc.version(), Version { major: 1, minor: 3 });
-    let page = doc.page(2).unwrap().unwrap();
-    assert_eq!(page.rotate(), 270);
-    assert_eq!(
-        page.effective(BoxKind::Trim).unwrap().value,
-        rect(9.5, 9.5, 190.5, 290.5)
-    );
-    assert_eq!(page.dict().get(b"Rotate"), Some(&Object::Int(270)));
-    check_saved(&doc);
-    // Without boxes the version does not grow.
-    let mut doc = open(&flat(1));
-    doc.insert_pages(1, &[PageSpec::new(rect(0.0, 0.0, 1.0, 1.0))])
-        .unwrap();
-    assert_eq!(doc.version(), Version { major: 1, minor: 7 });
-}
-
-#[test]
-fn insert_arguments() {
-    let mut doc = open(&flat(2));
-    let spec = PageSpec::new(rect(0.0, 0.0, 10.0, 10.0));
-    assert_eq!(
-        kind(doc.insert_pages(0, &[spec]).unwrap_err()),
-        ErrorKind::Argument
-    );
-    assert_eq!(
-        kind(doc.insert_pages(4, &[spec]).unwrap_err()),
-        ErrorKind::Argument
-    );
-    let bad = [
-        PageSpec { rotate: 45, ..spec },
-        PageSpec::new(rect(0.0, 0.0, 0.0, 10.0)),
-        PageSpec::new(rect(0.0, 0.0, f64::NAN, 10.0)),
-        PageSpec {
-            trim: Some(rect(0.0, 0.0, f64::INFINITY, 1.0)),
-            ..spec
-        },
-    ];
-    for spec in bad {
-        let error = doc.insert_pages(1, &[spec]).unwrap_err();
-        assert_eq!(error.kind, ErrorKind::Argument, "{spec:?}");
-        assert_eq!(error.code(), "edit.argument");
-    }
-    assert!(changed(&doc).is_empty());
-    assert_eq!(doc.page_count(), 2);
-}
-
-/// Insertion into a document without pages (`Document::new`, S1-27, in `main` since part 1 of
-/// S1-27): new pages go into the root (R5: 'in an empty document — the root'), the root's `/Count`
-/// grows, the write opens with the same pages.
-#[test]
-fn insert_into_an_empty_document() {
-    let mut doc = Document::new(Version { major: 1, minor: 7 }, &Limits::default()).unwrap();
-    assert_eq!(doc.page_count(), 0);
-    let media = Rect {
-        left: 0.0,
-        bottom: 0.0,
-        right: 60.0,
-        top: 40.0,
-    };
-    let ids = doc.insert_pages(1, &vec![PageSpec::new(media); 2]).unwrap();
-    assert_eq!(doc.page_count(), 2);
-    let root = doc
-        .catalog()
-        .get(b"Pages")
-        .and_then(Object::as_ref_id)
-        .unwrap();
-    let count = |doc: &Document| match &doc.get(root).unwrap().unwrap().body {
-        ifpdf_model::Body::Object(Object::Dict(dict)) => dict.get(b"Count").cloned(),
-        other => panic!("{other:?}"),
-    };
-    assert_eq!(count(&doc), Some(Object::Int(2)));
-    for (k, id) in ids.iter().enumerate() {
-        let page = doc.page(k + 1).unwrap().unwrap();
-        assert_eq!(page.id(), Some(*id));
-        assert_eq!(page.dict().get(b"Parent"), Some(&Object::Ref(root)));
-        assert_eq!(page.media_box(), media);
-    }
-    let saved = doc.save(&SaveOptions::default()).unwrap();
-    let reopened = open(&saved.bytes);
-    assert_eq!(reopened.page_count(), 2);
-    assert_eq!(reopened.page(2).unwrap().unwrap().media_box(), media);
-}
-
 // --- remove_pages ------------------------------------------------------------------------
 
 #[test]
@@ -572,110 +391,9 @@ fn references_to_removed_pages() {
     let codes: Vec<&str> = removed.warnings.iter().map(|w| w.code).collect();
     assert_eq!(codes, ["edit.page_referenced", "edit.page_labels"]);
     assert!(removed.warnings[0].text.contains("are not checked"));
-    // A reorder with /PageLabels.
-    let mut doc = open(&source);
-    let edited = doc.reorder_pages(&[3, 2, 1]).unwrap();
-    let codes: Vec<&str> = edited.warnings.iter().map(|w| w.code).collect();
-    assert_eq!(codes, ["edit.page_labels"]);
 }
 
-// --- reorder_pages -----------------------------------------------------------------------
-
-#[test]
-fn reorder_flat() {
-    let mut doc = open(&flat(4));
-    doc.reorder_pages(&[4, 3, 2, 1]).unwrap();
-    assert_eq!(pages(&doc), vec![13, 12, 11, 10]);
-    assert_eq!(changed(&doc), set(&[2]));
-    check_saved(&doc);
-    let mut doc = open(&flat(4));
-    doc.reorder_pages(&[2, 3, 4, 1]).unwrap();
-    assert_eq!(pages(&doc), vec![11, 12, 13, 10]);
-    check_saved(&doc);
-    let mut doc = open(&flat(4));
-    let edited = doc.reorder_pages(&[1, 2, 3, 4]).unwrap();
-    assert!(edited.warnings.is_empty());
-    assert!(changed(&doc).is_empty());
-    doc.move_page(1, 3).unwrap();
-    assert_eq!(pages(&doc), vec![11, 12, 10, 13]);
-}
-
-#[test]
-fn reorder_arguments() {
-    let mut doc = open(&flat(3));
-    for order in [
-        &[1, 2][..],
-        &[1, 1, 2],
-        &[0, 1, 2],
-        &[1, 2, 4],
-        &[1, 2, 3, 4],
-    ] {
-        assert_eq!(
-            kind(doc.reorder_pages(order).unwrap_err()),
-            ErrorKind::Argument,
-            "{order:?}"
-        );
-    }
-    assert_eq!(kind(doc.move_page(0, 1).unwrap_err()), ErrorKind::Argument);
-    assert!(changed(&doc).is_empty());
-}
-
-/// A page that changed node keeps the effective MediaBox, CropBox, `/Rotate`, `/Resources` by the
-/// model's reading — including with `null` in the source and when the new node has another
-/// `/Rotate`.
-#[test]
-fn reorder_keeps_effective_attributes() {
-    let source = deep();
-    let before = seen(&open(&source));
-    let mut doc = open(&source);
-    doc.reorder_pages(&[6, 5, 4, 3, 2, 1]).unwrap();
-    assert_eq!(pages(&doc), vec![25, 24, 23, 20, 22, 21]);
-    let after = seen(&doc);
-    for item in &before {
-        let moved = after.iter().find(|other| other.id == item.id).unwrap();
-        assert_eq!(moved, item, "page {}", item.id);
-    }
-    // All pages changed node; nodes root, A, B, C.
-    assert_eq!(changed(&doc), set(&[2, 3, 4, 5, 20, 21, 22, 23, 24, 25]));
-    // Page 21 from A to B: resources — a copy of the direct dictionary, MediaBox — by reference,
-    // CropBox — an array, `/Rotate` — an integer.
-    let page = doc.get(ObjId::new(21, 0)).unwrap().unwrap();
-    let ifpdf_model::Body::Object(Object::Dict(dict)) = &page.body else {
-        panic!()
-    };
-    assert_eq!(dict.get(b"Parent"), Some(&Object::Ref(ObjId::new(4, 0))));
-    assert_eq!(dict.get(b"MediaBox"), Some(&Object::Ref(ObjId::new(51, 0))));
-    assert_eq!(dict.get(b"Rotate"), Some(&Object::Int(90)));
-    assert!(matches!(dict.get(b"Resources"), Some(Object::Dict(_))));
-    assert!(matches!(dict.get(b"CropBox"), Some(Object::Array(_))));
-    // Page 23 (C, `/Rotate null` is the absent key: B's 180, S1-103 P2) to the root with `/Rotate
-    // 90`: 180 is written.
-    let page = doc.page(3).unwrap().unwrap();
-    assert_eq!(page.id().unwrap().num, 23);
-    assert_eq!(page.dict().get(b"Rotate"), Some(&Object::Int(180)));
-    // `null` is not written (§7.3.7; diff review of part 1, item 2): 24 and 25 from B (`/CropBox
-    // null` — CropBox = MediaBox) to A with CropBox `[10 10 190 90]` get the MediaBox as an array;
-    // 23 (to the root, which gives no CropBox) has no key.
-    let full = Object::Array([0, 0, 200, 100].map(Object::Int).to_vec());
-    for (number, crop) in [(23, None), (24, Some(&full)), (25, Some(&full))] {
-        let page = doc.get(ObjId::new(number, 0)).unwrap().unwrap();
-        let ifpdf_model::Body::Object(Object::Dict(dict)) = &page.body else {
-            panic!()
-        };
-        assert_eq!(dict.get(b"CropBox"), crop, "page {number}");
-    }
-    for number in 20..=25 {
-        let page = doc.get(ObjId::new(number, 0)).unwrap().unwrap();
-        let ifpdf_model::Body::Object(Object::Dict(dict)) = &page.body else {
-            panic!()
-        };
-        assert!(
-            dict.iter().all(|(_, value)| *value != Object::Null),
-            "page {number}: null in the dictionary"
-        );
-    }
-    check_saved(&doc);
-}
+// --- Passed entries and old kids --------------------------------------------------------
 
 /// T4 (S1-103 P4): the root 2 holds MediaBox, `/Rotate`, CropBox and `/Resources`; node N 10 holds
 /// them null or missing (`/CropBox 9 0 R`, a free entry) over pages p1 31 (no keys) and p2 32 (its
@@ -717,38 +435,10 @@ fn passed_tree() -> Vec<u8> {
     build("1.7", &list, "", &[9])
 }
 
-#[test]
-fn reorder_past_passed_entries() {
-    // p1 to M, p3 to N; then p2 to M, p3 to N.
-    for (order, moved) in [([3, 2, 1], [31, 33]), ([1, 3, 2], [32, 33])] {
-        let source = passed_tree();
-        let before = seen(&open(&source));
-        let mut doc = open(&source);
-        doc.reorder_pages(&order).unwrap();
-        let after = seen(&doc);
-        for item in &before {
-            let now = after.iter().find(|other| other.id == item.id).unwrap();
-            assert_eq!(now, item, "{order:?}: page {}", item.id);
-        }
-        for number in moved {
-            let page = doc.get(ObjId::new(number, 0)).unwrap().unwrap();
-            let ifpdf_model::Body::Object(Object::Dict(dict)) = &page.body else {
-                panic!()
-            };
-            assert!(
-                dict.iter().all(|(_, value)| *value != Object::Null),
-                "{order:?}: page {number}: null in the dictionary"
-            );
-        }
-        check_saved(&doc);
-    }
-}
-
-/// Diff review of S1-103 P1, item 2: the chain of page p3 gives `/Rotate` and CropBox from X past
-/// the nulls of M (`Shape::gives`), so rotation 0 is written, a removed CropBox becomes the MediaBox
-/// and a page inserted under M inherits neither. Second diff review, finding 3: the chain of page 25
-/// of `deep` has `/CropBox null` (node B) and no entry that gives a crop box, so removing the
-/// CropBox writes none.
+/// Diff review of S1-103 P1, item 2: the chain of page p3 gives the CropBox from X past the nulls
+/// of M (`Shape::gives`), so a removed CropBox becomes the MediaBox. Second diff review, finding 3:
+/// the chain of page 25 of `deep` has `/CropBox null` (node B) and no entry that gives a crop box,
+/// so removing the CropBox writes none.
 #[test]
 fn edits_past_passed_entries() {
     let mut doc = open(&deep());
@@ -757,24 +447,9 @@ fn edits_past_passed_entries() {
     assert_eq!(page.dict().get(b"CropBox"), None);
 
     let mut doc = open(&passed_tree());
-    doc.set_rotate(&[3], 0).unwrap();
-    assert_eq!(doc.page(3).unwrap().unwrap().rotate(), 0);
-
-    let mut doc = open(&passed_tree());
     doc.set_box(&[3], BoxKind::Crop, None).unwrap();
     let page = doc.page(3).unwrap().unwrap();
     assert_eq!(page.crop_box(), page.media_box());
-
-    let mut doc = open(&passed_tree());
-    doc.insert_pages(3, &[PageSpec::new(rect(0.0, 0.0, 50.0, 60.0))])
-        .unwrap();
-    let page = doc.page(3).unwrap().unwrap();
-    assert_eq!(
-        page.dict().get(b"Parent"),
-        Some(&Object::Ref(ObjId::new(12, 0)))
-    );
-    assert_eq!(page.rotate(), 0);
-    assert_eq!(page.crop_box(), rect(0.0, 0.0, 50.0, 60.0));
 }
 
 /// The former indirect `/Kids` of a rewritten or departed node is not a reference to a removed page
@@ -857,14 +532,7 @@ fn repeated_and_direct_pages_are_unsupported() {
     for (source, is_repeated) in [(repeated, true), (direct, false)] {
         let mut tries: Vec<Box<Attempt>> = vec![
             Box::new(move |doc| doc.set_box(&[1], BoxKind::Trim, Some(r)).map(drop)),
-            Box::new(|doc| doc.set_rotate(&[1], 90).map(drop)),
-            Box::new(|doc| doc.rotate(&[1], 1).map(drop)),
             Box::new(|doc| doc.remove_user_units(&[1]).map(drop)),
-            Box::new(move |doc| doc.insert_pages(1, &[PageSpec::new(r)]).map(drop)),
-            Box::new(|doc| {
-                let order: Vec<usize> = (1..=doc.page_count()).rev().collect();
-                doc.reorder_pages(&order).map(drop)
-            }),
         ];
         if !is_repeated {
             tries.push(Box::new(|doc| doc.remove_pages(&[1]).map(drop)));
@@ -1058,69 +726,6 @@ fn box_arguments_warnings_and_versions() {
 
 // --- Rotation -----------------------------------------------------------------------------
 
-#[test]
-fn set_rotations_and_rotate() {
-    for (degrees, expected) in [
-        (0, 0),
-        (90, 90),
-        (180, 180),
-        (270, 270),
-        (-90, 270),
-        (450, 90),
-    ] {
-        let mut doc = open(&flat(2));
-        doc.set_rotations(&[(1, degrees)]).unwrap();
-        let page = doc.page(1).unwrap().unwrap();
-        assert_eq!(page.rotate(), expected, "{degrees}");
-        if expected == 0 {
-            assert!(!page.dict().contains_key(b"Rotate"));
-            assert!(changed(&doc).is_empty());
-        } else {
-            assert_eq!(
-                page.dict().get(b"Rotate"),
-                Some(&Object::Int(expected.into()))
-            );
-        }
-        check_saved(&doc);
-    }
-    let mut doc = open(&flat(2));
-    assert_eq!(
-        kind(doc.set_rotate(&[1], 45).unwrap_err()),
-        ErrorKind::Argument
-    );
-    assert_eq!(
-        kind(doc.set_rotations(&[(1, 90), (1, 180)]).unwrap_err()),
-        ErrorKind::Argument
-    );
-    assert_eq!(
-        kind(doc.rotate(&[2, 2], 1).unwrap_err()),
-        ErrorKind::Argument
-    );
-    // From the input `-90`, `45`, `91` and an inherited `/Rotate` — by the gs rule.
-    for (own, expected) in [("/Rotate -90", 0), ("/Rotate 45", 90), ("/Rotate 91", 180)] {
-        let mut doc = open(&flat_with(1, own, "", &[]));
-        doc.rotate(&[1], 1).unwrap();
-        assert_eq!(doc.page(1).unwrap().unwrap().rotate(), expected, "{own}");
-    }
-    let mut doc = open(&deep());
-    // Page 21 (number 1) inherits 90 from the root; 23 (number 4) — B's 180 past `null` at C
-    // (S1-103 P2).
-    doc.rotate(&[1, 4], 1).unwrap();
-    assert_eq!(doc.page(1).unwrap().unwrap().rotate(), 180);
-    assert_eq!(doc.page(4).unwrap().unwrap().rotate(), 270);
-    // 0 with an ancestor's `/Rotate` — 0 is written.
-    let mut doc = open(&deep());
-    doc.set_rotate(&[3], 0).unwrap();
-    let page = doc.page(3).unwrap().unwrap();
-    assert_eq!(page.rotate(), 0);
-    assert_eq!(page.dict().get(b"Rotate"), Some(&Object::Int(0)));
-    check_saved(&doc);
-    // A repeat with the same angle — without an edit.
-    let mut doc = open(&flat_with(1, "/Rotate 90", "", &[]));
-    doc.set_rotate(&[1], 90).unwrap();
-    assert!(changed(&doc).is_empty());
-}
-
 /// Removing `/UserUnit` (R7; `-dNoUserUnit` in gs). Setting it belongs to the product
 /// (`pdfe-assembly`, S1-63).
 #[test]
@@ -1155,23 +760,13 @@ fn user_units() {
 #[test]
 fn edits_are_deterministic() {
     type Edit = fn(&mut Document);
-    let edits: [Edit; 5] = [
-        |doc| {
-            doc.insert_pages(2, &[PageSpec::new(rect(0.0, 0.0, 7.5, 8.0))])
-                .unwrap();
-        },
+    let edits: [Edit; 2] = [
         |doc| {
             doc.remove_pages(&[2]).unwrap();
         },
         |doc| {
-            doc.reorder_pages(&[6, 5, 4, 3, 2, 1]).unwrap();
-        },
-        |doc| {
             doc.set_box(&[1, 2], BoxKind::Trim, Some(rect(1.0, 1.0, 9.0, 9.0)))
                 .unwrap();
-        },
-        |doc| {
-            doc.rotate(&[1, 3, 5], 3).unwrap();
         },
     ];
     let source = deep();
@@ -1192,16 +787,15 @@ fn edits_are_deterministic() {
     }
 }
 
-/// The ancestors' `/Count` after insertion and removal: the output opens with its own parse (it
-/// checks `/Count` against the number of leaves).
+/// The ancestors' `/Count` after removal: the output opens with its own parse (it checks `/Count`
+/// against the number of leaves). Page 1 of `deep` is 21 under node 3; the counts of `deep` less
+/// one on the path 3, 2; nodes 4 and 5 keep theirs.
 #[test]
 fn counts_of_ancestors_are_updated() {
     let mut doc = open(&deep());
-    doc.insert_pages(5, &[PageSpec::new(rect(0.0, 0.0, 1.0, 1.0))])
-        .unwrap();
     doc.remove_pages(&[1]).unwrap();
     let out = open(&doc.save(&classic()).unwrap().bytes);
-    assert_eq!(out.page_count(), 6);
+    assert_eq!(out.page_count(), 5);
     let count = |doc: &Document, number: u32| {
         let parsed = doc.get(ObjId::new(number, 0)).unwrap().unwrap();
         match &parsed.body {
@@ -1209,10 +803,10 @@ fn counts_of_ancestors_are_updated() {
             _ => None,
         }
     };
-    assert_eq!(count(&out, 2), Some(Object::Int(6)));
+    assert_eq!(count(&out, 2), Some(Object::Int(5)));
     assert_eq!(count(&out, 3), Some(Object::Int(1)));
-    assert_eq!(count(&out, 4), Some(Object::Int(4)));
-    assert_eq!(count(&out, 5), Some(Object::Int(3)));
+    assert_eq!(count(&out, 4), Some(Object::Int(3)));
+    assert_eq!(count(&out, 5), Some(Object::Int(2)));
 }
 
 // --- null /Kids items (S1-157 D1) ----------------------------------------------------------
@@ -1320,7 +914,7 @@ fn refuses_null_kids(doc: &Document, result: Result<(), ifpdf_model::Error>) {
 /// ancestors.
 #[test]
 fn null_kids_items_in_the_default_reading() {
-    let spec = [PageSpec::new(rect(0.0, 0.0, 30.0, 40.0))];
+    let media = rect(0.0, 0.0, 30.0, 40.0);
     let plain = open(&flat(1));
     for (name, bytes, nodes) in null_kids_shapes() {
         let mut doc = open(&bytes);
@@ -1331,7 +925,7 @@ fn null_kids_items_in_the_default_reading() {
         let held = doc.null_kids();
         assert!(!held.is_empty(), "{name}");
         let at = doc.page_count() + 1;
-        let insert = doc.insert_pages(at, &spec).map(drop);
+        let insert = insert_page(&mut doc, at, media).map(drop);
         refuses_null_kids(&doc, insert);
         let transfer = Transfer::new(&plain).pages(&mut doc, &[1], at).map(drop);
         refuses_null_kids(&doc, transfer);
@@ -1347,13 +941,9 @@ fn null_kids_items_in_the_default_reading() {
         assert!(reopened.null_kids().is_empty(), "{name}");
         let notes: Vec<&str> = reopened.warnings().iter().map(|w| w.code).collect();
         assert_eq!(notes, Vec::<&str>::new(), "{name}");
-        doc.insert_pages(at, &spec).unwrap();
+        insert_page(&mut doc, at, media).unwrap();
         assert_eq!(doc.page_count(), at, "{name}");
-        assert_eq!(
-            doc.page(at).unwrap().unwrap().media_box(),
-            spec[0].media,
-            "{name}"
-        );
+        assert_eq!(doc.page(at).unwrap().unwrap().media_box(), media, "{name}");
     }
 }
 
@@ -1365,8 +955,360 @@ fn an_edit_keeps_the_skipped_items_read_at_open() {
     for (name, bytes, _) in null_kids_shapes() {
         let mut doc = open(&bytes);
         let held = doc.null_kids();
-        doc.set_rotate(&[1], 90).unwrap();
-        assert_eq!(doc.page(1).unwrap().unwrap().rotate(), 90, "{name}");
+        let trim = rect(0.0, 0.0, 1.0, 1.0);
+        doc.set_box(&[1], BoxKind::Trim, Some(trim)).unwrap();
+        let page = doc.page(1).unwrap().unwrap();
+        assert_eq!(page.effective(BoxKind::Trim).unwrap().value, trim, "{name}");
         assert_eq!(doc.null_kids(), held, "{name}");
     }
+}
+
+// --- the page tree view and `insert_with` (S1-211) -------------------------------------------
+
+/// One new page with the MediaBox `media` inserted at `at` by `insert_with`, its `/Parent` the
+/// place's node.
+fn insert_page(
+    doc: &mut Document,
+    at: usize,
+    media: Rect,
+) -> Result<Vec<ObjId>, ifpdf_model::Error> {
+    doc.insert_with(at, |batch, place| {
+        let mut page = Dict::default();
+        page.insert(Name::new("Type"), Object::Name(Name::new("Page")));
+        page.insert(Name::new("Parent"), Object::Ref(place.node()));
+        page.insert(Name::new("MediaBox"), rect_object(&media)?);
+        Ok(vec![batch.add(Put::Object(Object::Dict(page)))?])
+    })
+}
+
+/// The leaves under `entry` in depth-first order, by `kids` and `is_node`.
+fn leaves_of(tree: &PageTree<'_>, entry: TreeEntry, out: &mut Vec<TreeEntry>) {
+    if tree.is_node(entry) {
+        for kid in tree.kids(entry) {
+            leaves_of(tree, kid, out);
+        }
+    } else {
+        out.push(entry);
+    }
+}
+
+/// A rectangle from a box array of numbers.
+fn rect_of(object: &Object) -> Rect {
+    let Object::Array(items) = object else {
+        panic!("{object:?}")
+    };
+    let n: Vec<f64> = items
+        .iter()
+        .map(|item| match item {
+            Object::Int(value) => *value as f64,
+            Object::Real(value) => value.value(),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    rect(n[0], n[1], n[2], n[3])
+}
+
+/// T1 (S1-211): the view against the open view. The root gives `/Rotate 90` and `/Resources`, the
+/// middle node 3 the MediaBox; leaf 10 has its own CropBox, leaf 11 `/Rotate null` (passed, S1-103),
+/// leaf 12 stands twice. For every leaf and attribute `holds` is the leaf's own non-null value; for
+/// the pages that stand once the leaf is `page`'s entry and the effective value by `value` and
+/// `source` is what `Page` reports. Catches a wrong attribute index, a `source` that starts at the
+/// wrong entry, and `kids` handing out wrong handles.
+#[test]
+fn page_tree_view_agrees_with_pages() {
+    let source = build(
+        "1.7",
+        &objects(&[
+            (1, "<< /Type /Catalog /Pages 2 0 R >>"),
+            (
+                2,
+                "<< /Type /Pages /Kids [3 0 R 12 0 R 12 0 R] /Count 4 /Rotate 90 \
+                 /Resources << /Font << >> >> >>",
+            ),
+            (
+                3,
+                "<< /Type /Pages /Parent 2 0 R /Kids [10 0 R 11 0 R] /Count 2 \
+                 /MediaBox [0 0 200 100] >>",
+            ),
+            (
+                10,
+                "<< /Type /Page /Parent 3 0 R /CropBox [10 10 190 90] >>",
+            ),
+            (11, "<< /Type /Page /Parent 3 0 R /Rotate null >>"),
+            (12, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 50 50] >>"),
+        ]),
+        "",
+        &[],
+    );
+    let doc = open(&source);
+    let tree = doc.page_tree();
+    let mut leaves = Vec::new();
+    leaves_of(&tree, tree.root(), &mut leaves);
+    let ids = [10u32, 11, 12, 12];
+    assert_eq!(leaves.len(), ids.len());
+    let keys = [
+        Inheritable::Resources,
+        Inheritable::MediaBox,
+        Inheritable::CropBox,
+        Inheritable::Rotate,
+    ];
+    for (index, (&leaf, &id)) in leaves.iter().zip(&ids).enumerate() {
+        let number = index + 1;
+        let own = match &doc.get(ObjId::new(id, 0)).unwrap().unwrap().body {
+            ifpdf_model::Body::Object(Object::Dict(dict)) => dict.clone(),
+            other => panic!("{other:?}"),
+        };
+        for key in keys {
+            let held = own
+                .get(key.name().as_bytes())
+                .is_some_and(|value| *value != Object::Null);
+            assert_eq!(tree.holds(leaf, key), held, "page {number} {}", key.name());
+        }
+        if id == 12 {
+            let error = tree.page(number).unwrap_err();
+            assert_eq!(error.kind, ErrorKind::Unsupported, "page {number}");
+            continue;
+        }
+        assert_eq!(tree.page(number).unwrap(), (leaf, ObjId::new(id, 0)));
+        let page = doc.page(number).unwrap().unwrap();
+        let effective = |key: Inheritable| -> Option<Object> {
+            let entry = if tree.holds(leaf, key) {
+                Some(leaf)
+            } else {
+                tree.source(tree.parent_of(leaf).unwrap(), key)
+            };
+            entry.map(|entry| tree.value(entry, key).unwrap().unwrap())
+        };
+        let rotate = match effective(Inheritable::Rotate) {
+            Some(Object::Int(value)) => value,
+            None => 0,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(rotate, i64::from(page.rotate()), "page {number}");
+        let media = effective(Inheritable::MediaBox).unwrap();
+        assert_eq!(rect_of(&media), page.media_box(), "page {number}");
+        if let Some(crop) = effective(Inheritable::CropBox) {
+            assert_eq!(rect_of(&crop), page.crop_box(), "page {number}");
+        }
+        assert_eq!(
+            effective(Inheritable::Resources).is_some(),
+            page.resources().holder().is_some(),
+            "page {number}"
+        );
+    }
+}
+
+/// T2 (S1-211): `insert_with` on a two-level tree of three pages. `at` 0 and 5 are `edit.argument`
+/// and change nothing; a page at 2 and then at 5 lands at the asked number, `page_count` grows by
+/// one each time and `/Count` of every node equals its leaves in the open view; a closure that
+/// returns no page changes nothing, in the saved bytes and in `Store::changed`. Catches an
+/// off-by-one in the bound and a node write for an empty list.
+#[test]
+fn insert_with_places_pages_and_counts() {
+    let source = build(
+        "1.7",
+        &objects(&[
+            (1, "<< /Type /Catalog /Pages 2 0 R >>"),
+            (
+                2,
+                "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 3 /MediaBox [0 0 100 100] >>",
+            ),
+            (
+                3,
+                "<< /Type /Pages /Parent 2 0 R /Kids [10 0 R 11 0 R] /Count 2 >>",
+            ),
+            (
+                4,
+                "<< /Type /Pages /Parent 2 0 R /Kids [12 0 R] /Count 1 >>",
+            ),
+            (10, "<< /Type /Page /Parent 3 0 R >>"),
+            (11, "<< /Type /Page /Parent 3 0 R >>"),
+            (12, "<< /Type /Page /Parent 4 0 R >>"),
+        ]),
+        "",
+        &[],
+    );
+    let saved = |doc: &Document| doc.save(&classic()).unwrap().bytes.to_vec();
+    let mut doc = open(&source);
+    let before = saved(&doc);
+    for at in [0, 5] {
+        let error = insert_page(&mut doc, at, rect(0.0, 0.0, 10.0, 10.0)).unwrap_err();
+        assert_eq!(error.code(), "edit.argument", "{at}");
+        assert_eq!(saved(&doc), before, "{at}");
+        assert!(changed(&doc).is_empty(), "{at}");
+    }
+    assert_eq!(
+        doc.insert_with(2, |_, _| Ok(Vec::new())).unwrap(),
+        Vec::new()
+    );
+    assert_eq!(saved(&doc), before);
+    assert!(changed(&doc).is_empty());
+    for (at, count) in [(2, 4), (5, 5)] {
+        let ids = insert_page(&mut doc, at, rect(0.0, 0.0, 10.0, 10.0)).unwrap();
+        assert_eq!(doc.page_count(), count, "{at}");
+        assert_eq!(doc.page(at).unwrap().unwrap().id(), Some(ids[0]), "{at}");
+        let out = open(&saved(&doc));
+        let tree = out.page_tree();
+        let mut nodes = vec![tree.root()];
+        while let Some(node) = nodes.pop() {
+            let mut leaves = Vec::new();
+            leaves_of(&tree, node, &mut leaves);
+            let id = tree.node_id(node).unwrap();
+            let counted = match &out.get(id).unwrap().unwrap().body {
+                ifpdf_model::Body::Object(Object::Dict(dict)) => dict.get(b"Count").cloned(),
+                other => panic!("{other:?}"),
+            };
+            assert_eq!(counted, Some(Object::Int(leaves.len() as i64)), "{at}");
+            nodes.extend(tree.kids(node).filter(|kid| tree.is_node(*kid)));
+        }
+    }
+}
+
+// --- the public page tree helpers (S1-214) ---------------------------------------------------
+
+/// A refusal as a whole value.
+fn refusal(kind: ErrorKind, message: &str, object: Option<ObjId>) -> Error {
+    Error {
+        kind,
+        message: message.to_string(),
+        object,
+        offset: None,
+    }
+}
+
+/// S1-214 T1: each public page tree helper gives its whole refusal (kind, text, object, offset),
+/// and the two rectangle predicates judge the rectangle as stored.
+#[test]
+fn page_tree_helpers_pin_their_refusals() {
+    let id = |number: u32| ObjId::new(number, 0);
+    // Loose objects: 30 an array, 33 -> 31 -> 32 -> 31 a loop.
+    let doc = open(&flat_with(
+        2,
+        "",
+        "",
+        &[
+            (30, "[10 0 R]"),
+            (31, "32 0 R"),
+            (32, "31 0 R"),
+            (33, "31 0 R"),
+        ],
+    ));
+    let root = dict_of(&doc, id(2)).unwrap();
+    assert_eq!(root.get(b"Count"), Some(&Object::Int(2)));
+    assert_eq!(
+        dict_of(&doc, id(30)),
+        Err(refusal(
+            ErrorKind::Malformed,
+            "object 30 0 is not a dictionary",
+            Some(id(30))
+        ))
+    );
+
+    // `kids_of` over a synthetic node; its `id` only names the error.
+    let node = id(40);
+    let with_kids = |kids: Option<Object>| {
+        Dict::from_pairs(
+            kids.map(|kids| (Name::new("Kids"), kids))
+                .into_iter()
+                .collect(),
+        )
+        .unwrap()
+    };
+    let items = vec![Object::Ref(id(10))];
+    let direct = with_kids(Some(Object::Array(items.clone())));
+    assert_eq!(kids_of(&doc, node, &direct), Ok(items.clone()));
+    let by_ref = with_kids(Some(Object::Ref(id(30))));
+    assert_eq!(kids_of(&doc, node, &by_ref), Ok(items));
+    // The chain from 33 meets 31 a second time (`Document::follow`); the error names the
+    // reference 33, the text the loop point 31.
+    let looping = with_kids(Some(Object::Ref(id(33))));
+    assert_eq!(
+        kids_of(&doc, node, &looping),
+        Err(refusal(
+            ErrorKind::Malformed,
+            "/Kids refers to a reference chain that loops at object 31 0",
+            Some(id(33))
+        ))
+    );
+    let number = with_kids(Some(Object::Int(5)));
+    assert_eq!(
+        kids_of(&doc, node, &number),
+        Err(refusal(
+            ErrorKind::Malformed,
+            "/Kids of the node is not an array",
+            Some(node)
+        ))
+    );
+    assert_eq!(kids_of(&doc, node, &with_kids(None)), Ok(Vec::new()));
+
+    // Page numbers against the document's 2 pages.
+    let count = doc.page_count();
+    let outside = |number: usize| {
+        refusal(
+            ErrorKind::Argument,
+            &format!("page number {number} is outside 1..={count}"),
+            None,
+        )
+    };
+    for number in [0, count + 1] {
+        assert_eq!(check_range(number, count), Err(outside(number)));
+        assert_eq!(page_of(&doc, number).err(), Some(outside(number)));
+    }
+    assert_eq!(check_range(1, count), Ok(()));
+    assert_eq!(page_of(&doc, 1).map(|page| page.number()).ok(), Some(1));
+    assert_eq!(
+        distinct(&[1, 1], count),
+        Err(refusal(
+            ErrorKind::Argument,
+            "page 1 is in the list twice",
+            None
+        ))
+    );
+    // The range is checked before the repeat.
+    assert_eq!(distinct(&[count + 1, 1], count), Err(outside(count + 1)));
+
+    // One direct `null` in the /Kids of root 2.
+    let (_, bytes, _) = null_kids_shapes()
+        .into_iter()
+        .find(|(name, _, _)| *name == "kids_n_mid")
+        .unwrap();
+    assert_eq!(
+        null_kids_refusal(&open(&bytes)),
+        Err(Error {
+            kind: ErrorKind::Unsupported,
+            message: "page tree: node 2 0 holds 1 null /Kids items: drop them first \
+                      (Document::drop_null_kids)"
+                .to_string(),
+            object: Some(id(2)),
+            offset: None,
+        })
+    );
+    assert_eq!(null_kids_refusal(&doc), Ok(()));
+
+    let labelled = open(&flat_with(
+        1,
+        "",
+        "/PageLabels << /Nums [0 << /S /D >>] >>",
+        &[],
+    ));
+    assert_eq!(
+        page_labels_warning(&labelled),
+        Some(Warning {
+            code: "edit.page_labels",
+            text: "/PageLabels sets labels by page numbers — after removal or reordering the \
+                   labels shifted"
+                .to_string(),
+            object: None,
+            offset: None,
+        })
+    );
+    assert_eq!(page_labels_warning(&doc), None);
+
+    assert!(rect(0.0, 0.0, 10.0, 10.0).is_finite());
+    assert!(!rect(0.0, 0.0, f64::NAN, 10.0).is_finite());
+    assert!(!rect(0.0, f64::INFINITY, 10.0, 10.0).is_finite());
+    assert!(rect(5.0, 0.0, 5.0, 10.0).is_zero_area());
+    assert!(rect(0.0, 5.0, 10.0, 5.0).is_zero_area());
+    // Inverted, with unequal sides: not of zero area.
+    assert!(!rect(10.0, 20.0, 0.0, 0.0).is_zero_area());
 }

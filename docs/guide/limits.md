@@ -13,7 +13,7 @@ holds it itself, for example by running the command under a timeout.
 
 The command line uses the defaults below, with two exceptions. The memory limit of page
 rendering is ¾ of physical memory, or of the cgroup memory limit on Linux when it is
-lower, unless `--memory=<size>` sets it (see [cli-help.txt](cli-help.txt)). Above 600 dpi, the render limits on the area and the
+lower, unless `--memory=<size>` sets it (see [cli-help.txt](cli-help.txt)). Above 600 ppi, the render limits on the area and the
 length of what is drawn grow with the resolution. On RGB and gray devices a page that needs
 several passes by the memory limit serves the later passes from the first pass's record when it fits; the
 pass budget `-dBufferSpace=N` or `-dBandBufferSpace=N` (which wins when both are given) splits a
@@ -36,7 +36,7 @@ let mut limits = ifpdf_render::Limits::default();
 limits.memory = 1 << 30;
 ```
 
-`ifpdf_flatten::Limits` has no `Default`: start from `Limits::for_dpi`, as its section says.
+`ifpdf_flatten::Limits` has no `Default`: start from `Limits::for_ppi`, as its section says.
 
 ## Types and defaults
 
@@ -92,29 +92,9 @@ Image downsampling and recompression of `pdfwrite`. A hit gives `transform.limit
 | `reachable` | 16777216 (2^24) | objects walked to find the reachable ones, per document |
 | `document` | 4294967296 (2^32) | bytes of new image data held before writing, per document |
 
-## `ifpdf_draw::DrawLimits`
-
-Drawing new content into a page: images, fonts, text and outlines. A hit gives a `.limit` code; the font library's own limit gives `draw.font_limit`.
-
-| Field | Default | Meaning |
-|---|---|---|
-| `image_samples` | 8589934592 (2^33) | width × height × components of one image, before decoding |
-| `image_dimension` | 2147483647 | pixels on one side of an image |
-| `decode_buffer_bytes` | 268435456 (2^28) | bytes of one decode buffer, a whole interlaced PNG frame |
-| `icc_bytes` | 16777216 (2^24) | bytes of one ICC profile |
-| `font_bytes` | 67108864 (2^26) | bytes of one font file |
-| `glyphs_per_font` | 65535 | glyphs of one font |
-| `composite_depth` | 16 | nesting depth of composite glyphs |
-| `composite_refs` | 65536 (2^16) | component references of composite glyphs in a subset |
-| `text_chars` | 1048576 (2^20) | characters of text per call |
-| `outline_segments` | 1048576 (2^20) | outline segments per call |
-| `drawing_bytes` | 1073741824 (2^30) | operator bytes of one drawing |
-| `layers` | 10000 | layers in the registry |
-| `inks` | 10000 | inks in the registry |
-
 ## `ifpdf_flatten::Limits`
 
-Transparency flattening of a document conversion. It has no `Default`: the values below are those for any resolution up to 600 dpi; above, `pixels` grows as the render limit does. A hit gives `flatten.limit`.
+Transparency flattening of a document conversion. It has no `Default`: the values below are those for any resolution up to 600 ppi; above, `pixels` grows as the render limit does. A hit gives `flatten.limit`.
 
 | Field | Default | Meaning |
 |---|---|---|
@@ -240,6 +220,14 @@ The file reader: every operation opens its input with it. A hit gives `pdf.limit
 | `open_items` | 16000000 | elements and pairs read to build the document view |
 | `header_window` | 1024 (2^10) | bytes from the file start within which `%PDF-` must begin |
 
+## `ifpdf_pdfx::output_intents::IntentLimits`
+
+The output intent writer of `-dPDFX` and `-dPDFA`. A hit gives `intents.profile`.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `icc_bytes` | 16777216 (2^24) | bytes of the new ICC profile |
+
 ## `ifpdf_raster::Limits`
 
 The rasteriser: one fill or one clip area. A hit gives the `.limit` code of the calling operation.
@@ -263,7 +251,7 @@ Stroking of one path into pieces for the rasteriser. A hit gives the `.limit` co
 
 ## `ifpdf_render::ColorLimits`
 
-Colour conversion inside page rendering. Above 600 dpi, `ifpdf_render::ColorLimits::for_dpi` raises `function_ops` as `pixels`: a type 1 shading calls its function once per pixel. A hit gives `render.limit`.
+Colour conversion inside page rendering. Above 600 ppi, `ifpdf_render::ColorLimits::for_ppi` raises `function_ops` as `pixels`: a type 1 shading calls its function once per pixel. A hit gives `render.limit`.
 
 | Field | Default | Meaning |
 |---|---|---|
@@ -297,7 +285,7 @@ Font loading inside page rendering. A hit gives `render.limit`.
 
 ## `ifpdf_render::Limits`
 
-Page rendering: every raster device, preview and separation. Above 600 dpi, `ifpdf_render::Limits::for_dpi` raises the area and length limits. A hit gives `render.limit`.
+Page rendering: every raster device, preview and separation. Above 600 ppi, `ifpdf_render::Limits::for_ppi` raises the area and length limits. A hit gives `render.limit`.
 
 | Field | Default | Meaning |
 |---|---|---|

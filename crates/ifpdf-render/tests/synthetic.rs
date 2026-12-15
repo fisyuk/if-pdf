@@ -1,5 +1,5 @@
 //! A3: synthetics with gs (brief S1-14). The hashes of the reference planes are in
-//! `tests/synthetic.tsv`: a row per case × device × resolution: name, device, dpi, sha256 of the
+//! `tests/synthetic.tsv`: a row per case × device × resolution: name, device, ppi, sha256 of the
 //! input, size, the hash of the plane set (sha256 of the `gsref::plane_hash` of the planes in the
 //! order C, M, Y, K, then the spot colourants in the `tiffsep` order) or an expectation
 //! (`not_ready`, `relation`).
@@ -15,7 +15,7 @@
 //!   without the file.
 //!
 //! Catches: a raster of the own render ≠ gs on the synthetic families (paint, colour, clip, far
-//! coordinates); axes: resolution 72–300 and each case's own dpi — scale and the 2²³ px limit
+//! coordinates); axes: resolution 72–300 and each case's own ppi — scale and the 2²³ px limit
 //! (C01–C05 at 72–300, C02 and C03 also at 600, S1-81-P7); `psdcmyk16` — 16-bit samples of colour families H, K, the `KIND_ROWS`
 //! cases and one case per other family (S1-81-P6).
 
@@ -72,16 +72,16 @@ impl Device {
 struct Job<'a> {
     case: &'a Case,
     device: Device,
-    dpi: u32,
+    ppi: u32,
 }
 
 impl Job<'_> {
     fn key(&self) -> (String, &'static str, u32) {
-        (self.case.name.clone(), self.device.name(), self.dpi)
+        (self.case.name.clone(), self.device.name(), self.ppi)
     }
 
     fn options(&self) -> Options {
-        let mut o = common::gs_options(self.dpi);
+        let mut o = common::gs_options(self.ppi);
         o.bits = self.device.bits();
         o.page_box = self.case.page_box;
         // The names (a) in the set are only a tool (`XG`, S1-50 Ts5a).
@@ -92,7 +92,7 @@ impl Job<'_> {
     /// The reference recipe with the profiles `crates/ifpdf-color/profiles/gsref.txt` (brief S1-15,
     /// R13): the hashes of the S1-14 synthetics are the same as with the gs profiles.
     fn recipe(&self) -> gsref::Recipe {
-        let mut r = gsref::Recipe::new(self.device.gsref(), self.dpi);
+        let mut r = gsref::Recipe::new(self.device.gsref(), self.ppi);
         r.profiles = Some(Set::Gsref.recipe());
         r.page_box = match self.case.page_box {
             BoxKind::Media => gsref::PageBox::Media,
@@ -117,28 +117,28 @@ fn family(name: &str) -> &str {
 /// Colour families: 16-bit rows matter only for colour conversion (audit A, S1-81-P5).
 const COLOUR_FAMILIES: [&str; 2] = ["H", "К"];
 
-/// The far-coordinate cases kept at 600 dpi (S1-81-P7, decision 1): under the guard-clip rollback
+/// The far-coordinate cases kept at 600 ppi (S1-81-P7, decision 1): under the guard-clip rollback
 /// of S1-81-P6 only `C02-far` and `C03-far` turned red; C01, C05 and their `-far` rows never did.
 const FAR_AT_600: [&str; 2] = ["C02", "C03"];
 
 /// Whether a job runs (S1-81-P6, audit A: a high resolution or 16 bits catch a defect only
 /// where the code reads the scale beyond the matrix, or converts colour; a job's cost is
-/// mostly fixed, so the cut drops whole jobs). 600 dpi: the case's own resolution (`own21`,
+/// mostly fixed, so the cut drops whole jobs). 600 ppi: the case's own resolution (`own21`,
 /// or its only one), the far-coordinate cases of [`FAR_AT_600`] (`far21`: they cross the 2²³ px
 /// limit by resolution) and the [`KIND_ROWS`] cases. `psdcmyk16`: the colour families
 /// ([`COLOUR_FAMILIES`]), the [`KIND_ROWS`] cases and the first case of every other family at
-/// 72 dpi (`first`).
-fn kept(case: &Case, device: Device, dpi: u32, first: bool) -> bool {
+/// 72 ppi (`first`).
+fn kept(case: &Case, device: Device, ppi: u32, first: bool) -> bool {
     let kind = KIND_ROWS.iter().any(|row| row.case == case.name);
-    let resolution = dpi != 600
-        || case.dpis == [600]
+    let resolution = ppi != 600
+        || case.ppis == [600]
         || cases::own21(&case.name) == Some(600)
         || (cases::far21(&case.name) && FAR_AT_600.contains(&case.name.trim_end_matches("-far")))
         || kind;
     let depth = device == Device::Tiffsep
         || COLOUR_FAMILIES.contains(&family(&case.name))
         || kind
-        || (first && dpi == 72);
+        || (first && ppi == 72);
     resolution && depth
 }
 
@@ -146,11 +146,11 @@ fn jobs(cases: &[Case]) -> Vec<Job<'_>> {
     let mut jobs = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
     for case in cases {
-        let first = case.dpis.contains(&72) && seen.insert(family(&case.name).to_string());
+        let first = case.ppis.contains(&72) && seen.insert(family(&case.name).to_string());
         for device in Device::ALL {
-            for &dpi in &case.dpis {
-                if kept(case, device, dpi, first) {
-                    jobs.push(Job { case, device, dpi });
+            for &ppi in &case.ppis {
+                if kept(case, device, ppi, first) {
+                    jobs.push(Job { case, device, ppi });
                 }
             }
         }
@@ -174,11 +174,11 @@ fn read_file() -> BTreeMap<(String, String, u32), Row> {
         .filter(|l| !l.starts_with('#') && !l.is_empty())
     {
         let cols: Vec<&str> = line.split('\t').collect();
-        let [name, device, dpi, sha256, size, hash] = cols[..] else {
+        let [name, device, ppi, sha256, size, hash] = cols[..] else {
             panic!("row of synthetic.tsv: {line}")
         };
         rows.insert(
-            (name.to_string(), device.to_string(), dpi.parse().unwrap()),
+            (name.to_string(), device.to_string(), ppi.parse().unwrap()),
             Row {
                 sha256: sha256.into(),
                 size: size.into(),
@@ -245,7 +245,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "H15",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -253,7 +253,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "H20",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -265,7 +265,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "К-icc-broken",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -273,7 +273,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "К-G08",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -281,7 +281,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "К-G09",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -289,7 +289,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "К-G10",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -297,7 +297,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "К-G10",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY8,
@@ -305,7 +305,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "К-G11",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -313,7 +313,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "К-G12",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -321,7 +321,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "К-G12",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY8,
@@ -329,7 +329,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "К-G13",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -337,7 +337,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "К-G14",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -345,7 +345,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "К-G15",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -353,7 +353,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "К-G15",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY8,
@@ -361,7 +361,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "К-G16",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -369,7 +369,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "К-G17",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -377,7 +377,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "К-G17",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY8,
@@ -385,7 +385,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "К-G18",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -393,7 +393,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "К-G18",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY8,
@@ -401,7 +401,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "К-G19",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -409,7 +409,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "К-G19",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY8,
@@ -417,7 +417,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "К-G20",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -425,7 +425,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "К-G22",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -433,7 +433,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "К-gray-RI-AbsoluteColorimetric",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -441,7 +441,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "К-gray-RI-AbsoluteColorimetric",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY8,
@@ -449,7 +449,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "К-gray-RI-Perceptual",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -457,7 +457,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "К-gray-RI-Perceptual",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY8,
@@ -465,7 +465,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "К-gray-RI-RelativeColorimetric",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -473,7 +473,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "К-gray-RI-RelativeColorimetric",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY8,
@@ -481,7 +481,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "К-gray-RI-Saturation",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -489,7 +489,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "К-gray-RI-Saturation",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY8,
@@ -497,7 +497,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "К-gray-cs",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -505,7 +505,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "К-gray-cs",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY8,
@@ -513,7 +513,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "К-gray-g",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -521,7 +521,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "К-gray-g",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY8,
@@ -529,7 +529,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "К-gray-ri-AbsoluteColorimetric",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -537,7 +537,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "К-gray-ri-AbsoluteColorimetric",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY8,
@@ -545,7 +545,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "К-gray-ri-Perceptual",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -553,7 +553,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "К-gray-ri-Perceptual",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY8,
@@ -561,7 +561,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "К-gray-ri-RelativeColorimetric",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -569,7 +569,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "К-gray-ri-RelativeColorimetric",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY8,
@@ -577,7 +577,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "К-gray-ri-Saturation",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -585,7 +585,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "К-gray-ri-Saturation",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY8,
@@ -593,7 +593,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "К-long",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -601,7 +601,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "К-strips",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY16,
@@ -609,7 +609,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "К-strips",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: WHY8,
@@ -623,7 +623,7 @@ const WHY16: &str = "DeviceGray (a sheet, the alternate of Separation, the base 
 
 /// The job row in [`KIND_ROWS`].
 fn kind_of(job: &Job<'_>) -> Option<&'static KindRow> {
-    kind_row(KIND_ROWS, &job.case.name, job.device.name(), job.dpi)
+    kind_row(KIND_ROWS, &job.case.name, job.device.name(), job.ppi)
 }
 
 /// The check of a variant row against the gs hash of the file.
@@ -685,12 +685,12 @@ fn groups_equal(jobs: &[Job<'_>], hashes: &[Option<String>], side: &str) -> Vec<
         let (Some(group), Some(hash)) = (&job.case.group, hash) else {
             continue;
         };
-        let key = (group.clone(), job.device.name(), job.dpi);
+        let key = (group.clone(), job.device.name(), job.ppi);
         match seen.get(&key) {
             Some((first, name)) if first != hash => errors.push(format!(
-                "{side}: group {group} {} {} dpi: {} ≠ {name}",
+                "{side}: group {group} {} {} ppi: {} ≠ {name}",
                 job.device.name(),
-                job.dpi,
+                job.ppi,
                 job.case.name
             )),
             Some(_) => {}
@@ -713,23 +713,23 @@ fn hashes() {
     let file = read_file();
     let results = parallel(&jobs, |job| {
         let sha = gsref::hex(&gsref::sha256(&job.case.pdf));
-        let (name, device, dpi) = job.key();
-        let Some(row) = file.get(&(name.clone(), device.to_string(), dpi)) else {
+        let (name, device, ppi) = job.key();
+        let Some(row) = file.get(&(name.clone(), device.to_string(), ppi)) else {
             return (
-                Err(format!("{name} {device} {dpi}: no row in the file; {HINT}")),
+                Err(format!("{name} {device} {ppi}: no row in the file; {HINT}")),
                 None,
             );
         };
         if row.sha256 != sha {
             return (
-                Err(format!("{name} {device} {dpi}: вход изменился; {HINT}")),
+                Err(format!("{name} {device} {ppi}: вход изменился; {HINT}")),
                 None,
             );
         }
         if let Some(kind) = kind_of(job) {
             return match kind_result(job, kind, &row.hash) {
                 Ok(()) => (Ok(()), Some(row.hash.clone())),
-                Err(e) => (Err(format!("{name} {device} {dpi}: {e}")), None),
+                Err(e) => (Err(format!("{name} {device} {ppi}: {e}")), None),
             };
         }
         match own_result(job) {
@@ -738,12 +738,12 @@ fn hashes() {
             }
             Ok((hash, size)) => (
                 Err(format!(
-                    "{name} {device} {dpi}: свой {hash} {size}, файл {} {}",
+                    "{name} {device} {ppi}: свой {hash} {size}, файл {} {}",
                     row.hash, row.size
                 )),
                 Some(hash),
             ),
-            Err(e) => (Err(format!("{name} {device} {dpi}: {e}")), None),
+            Err(e) => (Err(format!("{name} {device} {ppi}: {e}")), None),
         }
     });
     let hashes: Vec<Option<String>> = results.iter().map(|(_, h)| h.clone()).collect();
@@ -804,13 +804,13 @@ fn with_gs() {
     let base_names: std::collections::BTreeSet<String> =
         cases[..base].iter().map(|c| c.name.clone()).collect();
     let results = parallel(&jobs, |job| {
-        let (name, device, dpi) = job.key();
+        let (name, device, ppi) = job.key();
         let sha = gsref::hex(&gsref::sha256(&job.case.pdf));
         let in_file = base_names.contains(&name);
         if !matches!(job.case.expect, Expect::Match) {
             let line = in_file.then(|| match own_result(job) {
-                Ok((hash, size)) => format!("{name}\t{device}\t{dpi}\t{sha}\t{size}\t{hash}"),
-                Err(e) => format!("{name}\t{device}\t{dpi}\t{sha}\t-\tошибка: {e}"),
+                Ok((hash, size)) => format!("{name}\t{device}\t{ppi}\t{sha}\t{size}\t{hash}"),
+                Err(e) => format!("{name}\t{device}\t{ppi}\t{sha}\t-\tошибка: {e}"),
             });
             return Res {
                 line,
@@ -825,17 +825,17 @@ fn with_gs() {
             Err(e) => {
                 return Res {
                     line: None,
-                    error: Some(format!("{name} {device} {dpi}: нет эталона gs: {e:?}")),
+                    error: Some(format!("{name} {device} {ppi}: нет эталона gs: {e:?}")),
                     gs_hash: None,
                 };
             }
         };
         let gs_hash = plates_hash(&reference);
         let size = format!("{}x{}", reference.width, reference.height);
-        let line = in_file.then(|| format!("{name}\t{device}\t{dpi}\t{sha}\t{size}\t{gs_hash}"));
+        let line = in_file.then(|| format!("{name}\t{device}\t{ppi}\t{sha}\t{size}\t{gs_hash}"));
         let mut errors = Vec::new();
         if in_file && !regen {
-            match file.get(&(name.clone(), device.to_string(), dpi)) {
+            match file.get(&(name.clone(), device.to_string(), ppi)) {
                 Some(row) if row.sha256 == sha && row.hash == gs_hash => {}
                 Some(row) if row.sha256 != sha => errors.push(format!("вход изменился; {HINT}")),
                 Some(_) => errors.push(format!("reference changed; {HINT}")),
@@ -871,7 +871,7 @@ fn with_gs() {
                                 )
                             })
                             .collect();
-                        let stem = format!("{name}-{device}-{dpi}");
+                        let stem = format!("{name}-{device}-{ppi}");
                         dump(&out.0, &stem, &side, &reference);
                         errors.push(format!(
                             "own ≠ gs: {:?}, size {}x{} / {size}; {}",
@@ -890,7 +890,7 @@ fn with_gs() {
         Res {
             line,
             error: (!errors.is_empty())
-                .then(|| format!("{name} {device} {dpi}: {}", errors.join("; "))),
+                .then(|| format!("{name} {device} {ppi}: {}", errors.join("; "))),
             gs_hash: Some(gs_hash),
         }
     });
@@ -899,7 +899,7 @@ fn with_gs() {
     errors.extend(groups_equal(&jobs, &gs_hashes, "gs"));
     if regen {
         let mut text = String::from(
-            "# Синтетика S1-14 (бриф A3): имя\tустройство\tdpi\tsha256 входа\tразмер\t\
+            "# Синтетика S1-14 (бриф A3): имя\tустройство\tppi\tsha256 входа\tразмер\t\
              хеш пластин gs или ожидание. Пересчёт — только из эталонов gs.\n",
         );
         for line in results.iter().filter_map(|r| r.line.clone()) {
@@ -942,8 +942,8 @@ impl Plate {
     }
 }
 
-fn plates(pdf: &[u8], dpi: u32, bits: Bits) -> Vec<Plate> {
-    let mut options = common::gs_options(dpi);
+fn plates(pdf: &[u8], ppi: u32, bits: Bits) -> Vec<Plate> {
+    let mut options = common::gs_options(ppi);
     options.bits = bits;
     let r = ours(pdf, &options).expect("render");
     r.plates
@@ -996,8 +996,8 @@ fn region(text: &str) -> std::collections::BTreeSet<(usize, usize)> {
 }
 
 /// The check of one result; `Err` says how they differed.
-fn check_outcome(pdf: &[u8], dpi: u32, outcome: &str) -> Result<(), String> {
-    let eight = plates(pdf, dpi, Bits::Eight);
+fn check_outcome(pdf: &[u8], ppi: u32, outcome: &str) -> Result<(), String> {
+    let eight = plates(pdf, ppi, Bits::Eight);
     let index = |name: &str| match name {
         "C" => 0,
         "M" => 1,
@@ -1016,7 +1016,7 @@ fn check_outcome(pdf: &[u8], dpi: u32, outcome: &str) -> Result<(), String> {
                 return Err(format!("C ≠ {want}: {:?}", &eight[0].values[..1]));
             }
         } else if let Some(rest) = part.strip_prefix("C,M,Y,K (16 бит, краска) = ") {
-            let sixteen = plates(pdf, dpi, Bits::Sixteen);
+            let sixteen = plates(pdf, ppi, Bits::Sixteen);
             let want = rest.split(';').next().unwrap();
             for (k, v) in want.split(',').enumerate() {
                 let v: u32 = v.trim().parse().unwrap();
@@ -1090,9 +1090,9 @@ fn check_outcome(pdf: &[u8], dpi: u32, outcome: &str) -> Result<(), String> {
 fn research21_table() {
     let rows = cases::table21();
     let mut errors = Vec::new();
-    for (name, pdf, dpi, outcome) in &rows {
-        if let Err(e) = check_outcome(pdf, *dpi, outcome) {
-            errors.push(format!("{name} ({dpi} dpi, «{outcome}»): {e}"));
+    for (name, pdf, ppi, outcome) in &rows {
+        if let Err(e) = check_outcome(pdf, *ppi, outcome) {
+            errors.push(format!("{name} ({ppi} ppi, «{outcome}»): {e}"));
         }
     }
     assert!(

@@ -132,7 +132,7 @@ fn head(
     w: u32,
     h: u32,
     bits: Bits,
-    dpi: [f64; 2],
+    ppi: [f64; 2],
     spots: &[&PsdSpot],
     icc: Option<&[u8]>,
 ) -> Result<Vec<u8>, Error> {
@@ -145,10 +145,10 @@ fn head(
         if v >= 0.0 && v <= f64::from(u32::MAX) {
             Ok(v as u32)
         } else {
-            Err(Error::Usage(format!("dpi {r} does not fit in 16.16")))
+            Err(Error::Usage(format!("ppi {r} does not fit in 16.16")))
         }
     };
-    let fixed = [fixed(dpi[0])?, fixed(dpi[1])?];
+    let fixed = [fixed(ppi[0])?, fixed(ppi[1])?];
     let mut names = Vec::new();
     let mut display = Vec::new();
     for spot in spots {
@@ -220,14 +220,14 @@ impl<W: Write + Seek> PsdFile<W> {
         mut out: Out<W>,
         (w, h): (u32, u32),
         bits: Bits,
-        dpi: [f64; 2],
+        ppi: [f64; 2],
         channels: &PsdChannels,
         icc: Option<&[u8]>,
     ) -> Result<Self, Error> {
         let spots = channels.sorted_spots();
         let names: Vec<&[u8]> = spots.iter().map(|s| s.name.as_slice()).collect();
         psd_check(w, h, &names)?;
-        let head = head(w, h, bits, dpi, &spots, icc)?;
+        let head = head(w, h, bits, ppi, &spots, icc)?;
         out.write(&head)?;
         let plane_row = w as usize * usize::from(bits.bytes());
         Ok(PsdFile {

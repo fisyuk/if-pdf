@@ -170,10 +170,10 @@ fn out(d: &Path, case: &str, keys: &[&str]) -> Vec<u8> {
     read(d, "o.pdf")
 }
 
-/// The `ifpdf-render` plates of page 1 of the document, 72 dpi.
+/// The `ifpdf-render` plates of page 1 of the document, 72 ppi.
 fn plates_72(doc: &Document) -> ifpdf_render::Plates {
     let mut options = ifpdf_render::Options::default();
-    options.dpi = 72;
+    options.ppi = 72;
     let page = doc.page(1).expect("page").expect("readable");
     ifpdf_render::render(doc, &page, &options)
         .expect("render")

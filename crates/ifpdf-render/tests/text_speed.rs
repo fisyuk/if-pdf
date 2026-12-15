@@ -1,5 +1,5 @@
 //! A11 (brief S1-18): text speed against gs. Two A4 pages: 10 000 TrueType glyphs of different
-//! sizes; 5 000 Type 1 and CFF glyphs with rotations: at 300 and 600 dpi, release, the best of
+//! sizes; 5 000 Type 1 and CFF glyphs with rotations: at 300 and 600 ppi, release, the best of
 //! three. gs is the reference recipe (`tiffsep`, the profiles `gsref.txt`), one process each. Twice
 //! as slow as gs is a failure. Separately: the font load of a page (a page with one glyph of each
 //! font) and the share of the bytecode hook (the glyphs of a TrueType page through `Fonts::glyph`
@@ -144,7 +144,7 @@ impl Sink for Shown {
 
 /// The page glyphs through `Fonts::glyph` with the bytecode hook and without: the time of each
 /// pass.
-fn hook_share(bytes: &[u8], dpi: u32) -> (Duration, Duration) {
+fn hook_share(bytes: &[u8], ppi: u32) -> (Duration, Duration) {
     let doc = open(bytes);
     let page = doc.page(1).unwrap().unwrap();
     let interpreter = Interpreter::new(&doc, ifpdf_content::Options::default())
@@ -158,7 +158,7 @@ fn hook_share(bytes: &[u8], dpi: u32) -> (Duration, Duration) {
             let lib = ifpdf_font::Library::with_stepping(&limits.freetype, stepping).unwrap();
             let mut fonts = ifpdf_font::Fonts::new(&doc, &lib, &limits).unwrap();
             for (font, code, matrix) in &shown.0 {
-                let _ = fonts.glyph(font, *code, *matrix, dpi);
+                let _ = fonts.glyph(font, *code, *matrix, ppi);
             }
         })
     };
@@ -176,17 +176,17 @@ fn text_against_gs() {
     for (name, bytes) in [("truetype", truetype()), ("type1-cff", type1_cff())] {
         let path = dir.0.join(format!("{name}.pdf"));
         std::fs::write(&path, &bytes).unwrap();
-        for dpi in [300, 600] {
+        for ppi in [300, 600] {
             let mut glyphs = 0;
             let ours = best(|| {
                 let doc = open(&bytes);
                 let page = doc.page(1).unwrap().unwrap();
-                let r = render(&doc, &page, &Options::new(dpi)).unwrap();
+                let r = render(&doc, &page, &Options::new(ppi)).unwrap();
                 glyphs = r.spent.fonts.loads;
             });
-            let out = dir.0.join(format!("{name}-{dpi}"));
+            let out = dir.0.join(format!("{name}-{ppi}"));
             std::fs::create_dir_all(&out).unwrap();
-            let mut recipe = gsref::Recipe::new(gsref::Device::Tiffsep, dpi);
+            let mut recipe = gsref::Recipe::new(gsref::Device::Tiffsep, ppi);
             recipe.profiles = Some(Set::Gsref.recipe());
             let gs = best(|| {
                 let status = Command::new(GS)
@@ -200,12 +200,12 @@ fn text_against_gs() {
             });
             let ratio = ours.as_secs_f64() / gs.as_secs_f64();
             eprintln!(
-                "{name}, {dpi} dpi: own {:.3} s, gs {:.3} s, ratio {ratio:.2}, glyph requests {glyphs}",
+                "{name}, {ppi} ppi: own {:.3} s, gs {:.3} s, ratio {ratio:.2}, glyph requests {glyphs}",
                 ours.as_secs_f64(),
                 gs.as_secs_f64()
             );
             if ratio >= 2.0 {
-                slow.push(format!("{name} {dpi}"));
+                slow.push(format!("{name} {ppi}"));
             }
         }
     }
@@ -222,13 +222,13 @@ fn text_against_gs() {
         render(&doc, &page, &Options::new(300)).unwrap();
     });
     eprintln!(
-        "loading three fonts of a page (by a glyph of each, 300 dpi): {:.1} ms, an empty page {:.1} ms",
+        "loading three fonts of a page (by a glyph of each, 300 ppi): {:.1} ms, an empty page {:.1} ms",
         fonts.as_secs_f64() * 1e3,
         empty.as_secs_f64() * 1e3
     );
     let (with, without) = hook_share(&truetype(), 300);
     eprintln!(
-        "10 000 TrueType glyphs through Fonts::glyph, 300 dpi: with the hook {:.1} ms, without {:.1} ms, share of the hook {:.0} %",
+        "10 000 TrueType glyphs through Fonts::glyph, 300 ppi: with the hook {:.1} ms, without {:.1} ms, share of the hook {:.0} %",
         with.as_secs_f64() * 1e3,
         without.as_secs_f64() * 1e3,
         100.0 * (1.0 - without.as_secs_f64() / with.as_secs_f64())

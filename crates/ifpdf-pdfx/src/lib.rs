@@ -66,6 +66,7 @@ mod meta;
 mod names;
 mod oc;
 mod ops;
+pub mod output_intents;
 mod registry;
 mod rules;
 mod streams;

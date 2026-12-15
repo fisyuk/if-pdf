@@ -28,11 +28,6 @@ pub mod code {
     pub const LIMIT: &str = "pdf.limit";
     /// Warning: `overprint: Gs` under `OPM 1` with a zero (T5).
     pub const OPM_ZERO: &str = "transform.opm_zero";
-    /// Warning: `output_intent: Keep` with a profile ≠ P (T10).
-    pub const OUTPUT_INTENT: &str = "transform.output_intent";
-    /// Warning: `/IC` of Redact is left in DeviceRGB (Table 195) with `Gray` and
-    /// `Cmyk`, `annotation_colors: true` (S1-72 P2).
-    pub const REDACT_IC: &str = "transform.redact_ic";
     /// `output_intent: Drop` with a PDF/X or PDF/A claim: without `claims_guarded`, a refusal;
     /// with it, a warning with the claims that the guard removes (S1-72 P3).
     pub const CLAIM: &str = "transform.claim";

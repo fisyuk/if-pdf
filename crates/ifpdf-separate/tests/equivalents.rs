@@ -39,7 +39,7 @@ use ifpdf_plates::{Equivalent, Ink, TiffCompression, tiff_composite};
 use ifpdf_render::{ColorKind, Error, Rendered, Samples, render};
 use util::*;
 
-const DPI: u32 = 72;
+const PPI: u32 = 72;
 
 /// A type 4 with division by zero: the alternate function is not computed (as the case `EqT` of
 /// `ifpdf-color`; gs is silent and writes `0 0 0 0`, by brief S1-15 — a refusal).
@@ -58,7 +58,7 @@ fn render_page(pdf: &[u8], draft: bool) -> Result<Rendered, Error> {
 fn render_page_with(pdf: &[u8], draft: bool, kinds: &[ColorKind]) -> Result<Rendered, Error> {
     let doc = common::open(pdf);
     let page = doc.page(1).expect("page").expect("the page reads");
-    let mut options = common::gs_options(DPI);
+    let mut options = common::gs_options(PPI);
     options.draft = draft;
     // S1-50 Ts5a: the names (a) in the set are a means of the alternate path
     // (`common::NAMES_MEANS`).
@@ -170,7 +170,7 @@ fn check_refusal(pdf: &[u8], task: &str, kind: &str, painted: bool, text: &str) 
     let refused = run(
         &engine,
         sep::Options {
-            dpi: DPI,
+            ppi: PPI,
             bpc: true,
             ..Default::default()
         },
@@ -199,7 +199,7 @@ fn check_refusal(pdf: &[u8], task: &str, kind: &str, painted: bool, text: &str) 
     let draft = run(
         &engine,
         sep::Options {
-            dpi: DPI,
+            ppi: PPI,
             draft: true,
             bpc: true,
             ..Default::default()
@@ -227,7 +227,7 @@ fn check_refusal(pdf: &[u8], task: &str, kind: &str, painted: bool, text: &str) 
         })
         .collect();
     let (w, h) = (rendered.plates.width, rendered.plates.height);
-    let want = tiff_composite(w, h, &inks, DPI, TiffCompression::Lzw, u64::MAX).unwrap();
+    let want = tiff_composite(w, h, &inks, PPI, TiffCompression::Lzw, u64::MAX).unwrap();
     assert_eq!(output(&draft, "p1.tif").bytes, want);
     // The ink of `Bad` is on the plate (if it was painted), it did not enter the composite.
     let Samples::U8(bad) = &planes[5].samples else {
@@ -301,7 +301,7 @@ fn few_results_equivalent_draws_the_draft_composite() {
     let pdf = pdf.bytes();
     let engine = engine();
     let options = |draft| sep::Options {
-        dpi: DPI,
+        ppi: PPI,
         draft,
         ..Default::default()
     };
@@ -347,7 +347,7 @@ fn few_results_equivalent_writes_psd_black() {
     };
     let engine = engine();
     let options = sep::Options {
-        dpi: DPI,
+        ppi: PPI,
         format: sep::Format::Psd,
         composite: false,
         compression: sep::Compression::None,
@@ -756,7 +756,7 @@ fn differs_from_gs(
     let op = run(
         &engine(),
         sep::Options {
-            dpi: DPI,
+            ppi: PPI,
             bpc: true,
             unavailable: common::names_means(),
             ..Default::default()
@@ -774,7 +774,7 @@ fn differs_from_gs(
             ifpdf_color::BY_STANDARD
         ));
     }
-    let mut recipe = gsref::Recipe::new(gsref::Device::Tiffsep, DPI);
+    let mut recipe = gsref::Recipe::new(gsref::Device::Tiffsep, PPI);
     recipe.profiles = Some(Set::Gsref.recipe());
     let input = input(dir, &format!("{name}-gs"), pdf);
     let reference = {
@@ -820,7 +820,7 @@ fn against_gs(
     families: &mut BTreeSet<String>,
 ) -> Option<(Vec<String>, usize)> {
     let mut errors = Vec::new();
-    let mut recipe = gsref::Recipe::new(gsref::Device::Tiffsep, DPI);
+    let mut recipe = gsref::Recipe::new(gsref::Device::Tiffsep, PPI);
     recipe.profiles = Some(Set::Gsref.recipe());
     let input = input(dir, name, reference_pdf);
     let reference = {
@@ -892,7 +892,7 @@ fn against_gs(
         let op = run(
             &engine(),
             sep::Options {
-                dpi: DPI,
+                ppi: PPI,
                 bpc: true,
                 unavailable: common::names_means(),
                 ..Default::default()

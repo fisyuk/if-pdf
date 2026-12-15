@@ -33,7 +33,7 @@ pub struct Composed {
 }
 
 /// The vertical shift of the grids (R6): d = H_k − k·H subpixels. Output row i takes rows k·i + d …
-/// k·i + d + k − 1 of the k × dpi raster; there is no horizontal shift.
+/// k·i + d + k − 1 of the k × ppi raster; there is no horizontal shift.
 pub fn shift(h: u32, k: u8, out_h: u32) -> i64 {
     i64::from(h) - i64::from(k.max(1)) * i64::from(out_h)
 }
@@ -75,7 +75,7 @@ fn sample_sums(
     }
 }
 
-/// The row of the k × dpi raster that falls into row `i` of the output with the shift `j` (0…k −
+/// The row of the k × ppi raster that falls into row `i` of the output with the shift `j` (0…k −
 /// 1); outside the raster — `None` (paper).
 fn source_row(h: u32, k: usize, d: i64, i: usize, j: usize) -> Option<usize> {
     let r = i64::try_from(k * i + j).ok()? + d;
@@ -132,7 +132,7 @@ fn on_paper(sums: &[u32], k: usize, out: &mut [u8]) {
     }
 }
 
-/// A `w × h` plane of the k × dpi raster, averaged onto the `out_w × out_h` grid (R6): k × k blocks
+/// A `w × h` plane of the k × ppi raster, averaged onto the `out_w × out_h` grid (R6): k × k blocks
 /// on the aligned grid, v = ⌊(Σ + k²/2) / k²⌋. The shift is d = h − k·out_h ([`shift`]); rows and
 /// columns outside the raster are paper (0). With fewer than `w × h` samples the missing ones are
 /// 0. k = 0 counts as 1.
@@ -162,7 +162,7 @@ pub fn block_average(plane: &[u8], w: u32, h: u32, k: u8, out_w: u32, out_h: u32
     out
 }
 
-/// The composite of the plates `plates` (a k × dpi raster) on the `out_w × out_h` grid (a dpi
+/// The composite of the plates `plates` (a k × ppi raster) on the `out_w × out_h` grid (a ppi
 /// raster).
 ///
 /// - Planes with an equivalent are averaged (R6) and merged by `composite_row8` (R5 item 2); for k
@@ -250,14 +250,14 @@ impl Out for Whole {
     fn done(&mut self, _i: usize) {}
 }
 
-/// Streaming composite (brief S1-36, step 12): the rows of the k × dpi raster arrive by render
+/// Streaming composite (brief S1-36, step 12): the rows of the k × ppi raster arrive by render
 /// passes ([`Composer::feed`]), a preview row is combined as soon as all its raster rows have
 /// arrived — the same bytes as [`compose`] over the whole page. Only the tail of a pass is kept —
 /// the rows the next preview row needs. The rows go to `O` ([`Out`]).
 pub struct Composer<O: Out = Whole> {
     k: usize,
     w: u32,
-    /// The height of the k × dpi raster of the whole page.
+    /// The height of the k × ppi raster of the whole page.
     h: u32,
     d: i64,
     out_h: u32,
@@ -277,7 +277,7 @@ pub struct Composer<O: Out = Whole> {
 
 impl Composer {
     /// The page composer: `head` — the plates (names, equivalents; the samples are not needed), `h`
-    /// — the height of the k × dpi raster of the whole page.
+    /// — the height of the k × ppi raster of the whole page.
     pub fn new(head: &Plates, h: u32, k: u8, out_w: u32, out_h: u32, alpha: bool) -> Composer {
         let row = out_w as usize;
         let whole = Whole {

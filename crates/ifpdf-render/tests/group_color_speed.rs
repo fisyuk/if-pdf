@@ -1,5 +1,5 @@
 //! A8 of S1-29 (brief): the own render against gs (`tiffsep`, the whole process) on A4 pages at 300
-//! dpi — 10,000 Separation `/Black` fills and 1,000 `/All` fills in a page group `/CS /DeviceRGB`.
+//! ppi — 10,000 Separation `/Black` fills and 1,000 `/All` fills in a page group `/CS /DeviceRGB`.
 //! `#[ignore]`, release, one at a time; gs — one process each:
 //!
 //! ```sh
@@ -81,7 +81,7 @@ fn group_color_against_gs() {
         return;
     }
     let dir = Temp::new("group-color-speed");
-    let dpi = 300;
+    let ppi = 300;
     let mut slow = Vec::new();
     for (k, (name, bytes)) in pages().into_iter().enumerate() {
         let path = dir.0.join(format!("p{k}.pdf"));
@@ -90,7 +90,7 @@ fn group_color_against_gs() {
         let ours = best(|| {
             let doc = open(&bytes);
             let page = doc.page(1).unwrap().unwrap();
-            let r = render(&doc, &page, &Options::new(dpi)).unwrap();
+            let r = render(&doc, &page, &Options::new(ppi)).unwrap();
             work = r.spent.work;
         });
         let out = dir.0.join(format!("p{k}"));
@@ -103,7 +103,7 @@ fn group_color_against_gs() {
                     "-dBATCH",
                     "-dNOPAUSE",
                     "-dNONATIVEFONTMAP",
-                    &format!("-r{dpi}"),
+                    &format!("-r{ppi}"),
                     "-sDEVICE=tiffsep",
                     "-dTIFFDateTime=false",
                     "-dPrintSpotCMYK=true",
@@ -120,7 +120,7 @@ fn group_color_against_gs() {
         });
         let ratio = ours.as_secs_f64() / gs.as_secs_f64();
         eprintln!(
-            "{name}, {dpi} dpi: own {:.3} s, gs {:.3} s, ratio {ratio:.2}, work {work}",
+            "{name}, {ppi} ppi: own {:.3} s, gs {:.3} s, ratio {ratio:.2}, work {work}",
             ours.as_secs_f64(),
             gs.as_secs_f64()
         );

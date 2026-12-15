@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use common::{build, objects, stream};
 use ifpdf_model::{
     Body, Bytes, Category, Dict, Document, EditOptions, ErrorKind, Limits, Name, ObjId, Object,
-    Put, SaveOptions, StreamData,
+    Put, SaveOptions, StreamData, free_pdfe, largest_pdfe,
 };
 
 fn open(bytes: &[u8]) -> Document {
@@ -371,6 +371,25 @@ fn pdfe_names_follow_the_largest() {
         )
         .unwrap();
     assert_eq!(second, name("pdfe12"));
+}
+
+/// S1-214 T4: the published `pdfeN` helpers. `pdfe+11` is the one name of the list whose tail
+/// `u64::from_str` takes (an optional `+` sign,
+/// <https://doc.rust-lang.org/std/primitive.u64.html#method.from_str_radix>) but which is no ASCII
+/// digits; `avoid` counts like the keys; past the top of the counter the smallest free number is
+/// taken.
+#[test]
+fn pdfe_names_take_the_next_free_number() {
+    let names = [name("pdfe3"), name("pdfe10"), name("pdfe+11"), name("Foo")];
+    assert_eq!(largest_pdfe(names.iter()), 10);
+    let keys = pairs(&[("pdfe1", Object::Int(1)), ("pdfe2", Object::Int(2))]);
+    let avoid: BTreeSet<Name> = [name("pdfe3")].into();
+    assert_eq!(free_pdfe(&keys, &avoid), Some(name("pdfe4")));
+    let top = pairs(&[
+        ("pdfe1", Object::Int(1)),
+        ("pdfe18446744073709551615", Object::Int(2)),
+    ]);
+    assert_eq!(free_pdfe(&top, &BTreeSet::new()), Some(name("pdfe2")));
 }
 
 /// The top of the `pdfeN` counter (security review): the name `/pdfe18446744073709551615` in the

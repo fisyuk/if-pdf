@@ -94,8 +94,8 @@ fn call_errors_are_refused_before_detection() {
     flatten.force = vec![1];
     assert_eq!(refused(&objects, &flatten).code, error::INPUT);
     let mut flatten = params();
-    flatten.dpi = 0;
-    assert_eq!(refused(&objects, &flatten).code, error::DPI);
+    flatten.ppi = 0;
+    assert_eq!(refused(&objects, &flatten).code, error::PPI);
     let mut flatten = params();
     flatten.color.output = flatten.color.rgb.clone();
     assert_eq!(refused(&objects, &flatten).code, error::TARGET);

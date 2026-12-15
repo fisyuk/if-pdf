@@ -109,10 +109,9 @@ pub struct Derived {
     pub(crate) initial: Arc<[f64]>,
     /// The array of names has a repeat (class 2).
     pub(crate) repeated: bool,
-    /// Process plane (0…3 = C, M, Y, K) of each name of the array that is a component of a
-    /// CMYK `/Process` of an NChannel, by its place in `/Components` (ISO 32000-2 §8.6.6.5,
-    /// Table 71; S1-50 C5b): place wins over name.
-    pub(crate) places: Arc<[Option<u8>]>,
+    /// The facts of each name of the array ([`Slot`]): one slice for two, so that the held
+    /// `/Colorants` values add no size to [`ColorSpace`] (brief S1-200, D2).
+    pub(crate) slots: Arc<[Slot]>,
     /// NChannel with a CMYK `/Process` (`/DeviceCMYK` or ICCBased `/N 4`,
     /// [`cmyk_process_space`]).
     pub(crate) cmyk: bool,
@@ -127,9 +126,22 @@ pub struct Derived {
     /// several names `All` is a spot colourant, a lone one acts as Separation `All`. A name read
     /// from a cut to `All` is not it.
     pub(crate) all_name: bool,
-    /// Whether each name of the array was read from a name cut at byte 0 to `All` (brief S1-148,
-    /// D5): a spot colourant `All` whatever the count of names ([`ColorSpace::cut_name`]).
-    pub(crate) cut: Arc<[bool]>,
+    /// The `/Colorants` entries that are a name the parse looked up under the gs reading (brief
+    /// S1-198, D1): the dictionary key and the value the `/ColorSpace` resource holds for the
+    /// name, not parsed, in dictionary order (brief S1-200, D2; [`ColorSpace::held_colorant`]).
+    pub(crate) held: Arc<[(Name, Value)]>,
+}
+
+/// The facts of one name of a DeviceN array.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Slot {
+    /// Process plane (0…3 = C, M, Y, K) of a name that is a component of a CMYK `/Process` of an
+    /// NChannel, by its place in `/Components` (ISO 32000-2 §8.6.6.5, Table 71; S1-50 C5b): place
+    /// wins over name.
+    pub(crate) place: Option<u8>,
+    /// The name was read from a name cut at byte 0 to `All` (brief S1-148, D5): a spot colourant
+    /// `All` whatever the count of names ([`ColorSpace::cut_name`]).
+    pub(crate) cut: bool,
 }
 
 /// The spot colourant that setting the space registers, and where it comes from.
@@ -142,7 +154,8 @@ pub(crate) struct Plate {
 }
 
 impl Derived {
-    /// Data by the names of the array, the keys of `/Colorants` and the names of `/Process`.
+    /// Data by the names of the array, the keys of `/Colorants` and the names of `/Process`;
+    /// `held`: the held `/Colorants` values of the attributes parse (brief S1-200, D2).
     pub(crate) fn new(
         names: &[Name],
         cut: &[bool],
@@ -150,6 +163,7 @@ impl Derived {
         process: &[Name],
         nchannel: bool,
         cmyk: bool,
+        held: Vec<(Name, Value)>,
     ) -> Self {
         let cmyk = nchannel && cmyk;
         // A name at a `/Components` place of a CMYK `/Process` is a process component: no
@@ -210,7 +224,14 @@ impl Derived {
             spots: spots.into(),
             initial: vec![1.0; names.len()].into(),
             repeated,
-            places: places.into(),
+            slots: places
+                .iter()
+                .enumerate()
+                .map(|(index, &place)| Slot {
+                    place,
+                    cut: marked(index),
+                })
+                .collect(),
             cmyk,
             by_place,
             plates: plates.into(),
@@ -218,7 +239,7 @@ impl Derived {
                 .iter()
                 .enumerate()
                 .any(|(index, name)| name.as_bytes() == b"All" && !marked(index)),
-            cut: (0..names.len()).map(marked).collect(),
+            held: held.into(),
         }
     }
 }
@@ -388,7 +409,8 @@ impl ColorSpace {
                         + NAME * (names.len() + colorants.len() + process.len())
                         + NAME * (derived.spots.len() + derived.plates.len())
                         + 8 * derived.initial.len()
-                        + derived.places.len()
+                        + std::mem::size_of::<Slot>() * derived.slots.len()
+                        + (NAME + std::mem::size_of::<Value>()) * derived.held.len()
                 }
                 _ => 0,
             }
@@ -402,7 +424,9 @@ impl ColorSpace {
     pub fn cut_name(&self, index: usize) -> bool {
         match self {
             ColorSpace::Separation { cut, .. } => index == 0 && *cut,
-            ColorSpace::DeviceN { derived, .. } => derived.cut.get(index).copied().unwrap_or(false),
+            ColorSpace::DeviceN { derived, .. } => {
+                derived.slots.get(index).is_some_and(|slot| slot.cut)
+            }
             _ => false,
         }
     }
@@ -420,6 +444,23 @@ impl ColorSpace {
             ColorSpace::Indexed { base, .. } => base.is_all(),
             ColorSpace::Pattern { base: Some(base) } => base.is_all(),
             _ => false,
+        }
+    }
+
+    /// The value a `/ColorSpace` resource holds for the name written as the `/Colorants` entry
+    /// `key` of a DeviceN (`key` as the attributes dictionary writes it), dereferenced and not
+    /// parsed. The space parse looks such a name up only under the gs reading, at a site with the
+    /// member lookup (brief S1-198, D1); the composite reads the value as an entry written there
+    /// (brief S1-200, D2). `None` for any other space or key, an entry that is not a name, and
+    /// wherever no lookup was made.
+    pub fn held_colorant(&self, key: &Name) -> Option<&Value> {
+        match self {
+            ColorSpace::DeviceN { derived, .. } => derived
+                .held
+                .iter()
+                .find(|(held, _)| held == key)
+                .map(|(_, value)| value),
+            _ => None,
         }
     }
 
@@ -449,8 +490,10 @@ impl ColorSpace {
         };
         match self {
             ColorSpace::Separation { name, .. } if index == 0 => by_name(name),
-            ColorSpace::DeviceN { names, derived, .. } => match derived.places.get(index) {
-                Some(Some(plane)) => Some(*plane as usize),
+            ColorSpace::DeviceN { names, derived, .. } => match derived.slots.get(index) {
+                Some(Slot {
+                    place: Some(plane), ..
+                }) => Some(*plane as usize),
                 _ => names.get(index).and_then(by_name),
             },
             _ => None,
@@ -573,7 +616,11 @@ impl ColorSpace {
                 },
             ) => {
                 names == names2
-                    && derived.cut == derived2.cut
+                    && derived
+                        .slots
+                        .iter()
+                        .map(|slot| slot.cut)
+                        .eq(derived2.slots.iter().map(|slot| slot.cut))
                     && tint.same(tint2)
                     && alternate.same(alternate2)
                     && match (attributes, attributes2) {

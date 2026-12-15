@@ -16,9 +16,8 @@ use ifpdf_content::{ColorSpace, Operator, Pos, Sink, Span, Src, process};
 use ifpdf_model::filter::Work;
 use ifpdf_model::{Body, Category, Dict, Document, Name, ObjId, Object, ResourceCategory};
 
-use crate::pattern::{Pattern, split};
 use crate::walk::{Step, live};
-use crate::{Convert, Error, OverprintZero, Warning};
+use crate::{Error, OverprintZero, Warning};
 
 mod image;
 mod shading;
@@ -658,40 +657,6 @@ struct Inline {
     dict: Dict,
     tail: Vec<u8>,
     translated: Translated,
-}
-
-/// Inks of `convert` (R4): the `inks` patterns minus `except`; process, `All`, `None` explicitly —
-/// `inks.reserved`, through `*` — skipped.
-pub(crate) fn targets(
-    convert: &Convert,
-    case_sensitive: bool,
-    universe: &BTreeSet<Vec<u8>>,
-) -> Result<BTreeSet<Vec<u8>>, Error> {
-    let compile = |list: &[String]| -> Result<Vec<Pattern>, Error> {
-        let mut out = Vec::new();
-        for text in list {
-            let pieces = split(text).map_err(|message| Error::new("ticket.invalid", message))?;
-            let pattern = Pattern::new(pieces, case_sensitive);
-            if let Some(literal) = pattern.literal()
-                && (process(literal) || literal == b"All" || ifpdf_content::no_ink(literal))
-            {
-                return Err(Error::new(
-                    "inks.reserved",
-                    format!("ink {text} is not converted: process or reserved"),
-                ));
-            }
-            out.push(pattern);
-        }
-        Ok(out)
-    };
-    let inks = compile(&convert.inks)?;
-    let except = compile(&convert.except)?;
-    Ok(universe
-        .iter()
-        .filter(|name| inks.iter().any(|p| p.captures(name).is_some()))
-        .filter(|name| !except.iter().any(|p| p.captures(name).is_some()))
-        .cloned()
-        .collect())
 }
 
 fn malformed(error: impl std::fmt::Display) -> Error {

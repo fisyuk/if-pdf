@@ -36,7 +36,7 @@
 //! let bytes = std::fs::read("input.pdf")?;
 //! let doc = Document::open(Bytes::from(bytes), &Limits::default())?;
 //! let options = Options {
-//!     dpi: 150,
+//!     ppi: 150,
 //!     ..Options::default()
 //! };
 //! let sink = MemorySink::new();
@@ -478,7 +478,7 @@ struct Job<'a> {
 impl Job<'_> {
     fn options(&self) -> RenderOptions {
         let s = self.settings;
-        // Limits — from ⌈max(rx, ry)⌉ (brief S1-78 P2a, item 1); at `dpi` — the same as before.
+        // Limits — from ⌈max(rx, ry)⌉ (brief S1-78 P2a, item 1); at `ppi` — the same as before.
         let [rx, ry] = s.axes();
         let mut options = RenderOptions::new(rx.max(ry).ceil() as u32);
         options.resolution = s.resolution;

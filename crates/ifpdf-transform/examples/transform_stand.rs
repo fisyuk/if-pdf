@@ -8,7 +8,7 @@
 //! A page is a separate document: the other pages are removed by `Document::remove_pages`, `run`
 //! with a `Plan` — `ColorTarget::new(P, built-in)`, `output_intent: Some(Keep)`, `blend:
 //! Some(Keep)`, `image_encode: Some(Flate)`; written with `strip_unreachable`, the output opened
-//! anew. The source and the output are rendered at 8 bits, `DPI`, the profiles `sources` and P
+//! anew. The source and the output are rendered at 8 bits, `PPI`, the profiles `sources` and P
 //! ('Principle' (a): DeviceCMYK on P without a link).
 //!
 //! TSV columns: label, page (from 1), `class=`:
@@ -33,10 +33,9 @@
 //! the end), the plates of O are compared at 8 bits. `left=` — 'remained not <model>' (the output
 //! census of the same model, `design.md` (v)); an edit error — `error=group.…`.
 //!
-//! Groups (S1-52 P1v, brief 'Steps', 3): `--blend keep|replace|keep-content` — `Plan::blend`
-//! (`keep` by default). Columns after `left=` for the pages where `run` passed: `kept=`,
-//! `replaced=`, `kc=`, `kcp=`, `grpopm=`, `grpdev=` (`Report::groups`), `dn=` (wrappers and edited
-//! DeviceN settings); `grpleft=` — groups outside masks on the output with a space not DeviceCMYK
+//! Groups (S1-52 P1v, brief 'Steps', 3): `--blend keep|replace` — `Plan::blend` (`keep` by
+//! default). Columns after `left=` for the pages where `run` passed: `kept=`, `replaced=`,
+//! `grpopm=`, `grpdev=` (`Report::groups`), `dn=` (wrappers and edited DeviceN settings); `grpleft=` — groups outside masks on the output with a space not DeviceCMYK
 //! by name (the output census, `grp.*` without `dcmyk`, `dcmykd`; GWG R0030), `gwg=` — the output's
 //! mask groups against GWG 2015 §4.25 (`grpmaskgwg`). For `kept` or `replaced` > 0: `gbox=` — boxes
 //! of paintings in effective groups not DeviceCMYK by name (a page — at any `/I`, a form — with `/I
@@ -87,7 +86,7 @@ mod census;
 /// The stand resolution: the synthetic file of P1a (`tests/vector.rs`,
 /// `plates_equal_after_conversion`) is rendered at it; its narrowest object — a 2 pt stroke — gives
 /// 2 samples (`measurements.md`, 'Part P1a', the stand).
-const DPI: u32 = 72;
+const PPI: u32 = 72;
 
 /// Output census columns — the convertible spaces of P1a as the main space: paintings of the
 /// printing content and streams without calls (`review-Ch2.md`, decision 4 of the diff review); P1b
@@ -131,7 +130,7 @@ fn main() -> ExitCode {
     let blend = match blend_arg() {
         Ok(blend) => blend,
         Err(e) => {
-            eprintln!("transform_stand --blend keep|replace|keep-content: {e}");
+            eprintln!("transform_stand --blend keep|replace: {e}");
             return ExitCode::from(2);
         }
     };
@@ -245,7 +244,7 @@ fn keep_black_arg() -> Result<KeepBlack, String> {
     }
 }
 
-/// `--blend` (P1v): `keep` (default), `replace`, `keep-content`.
+/// `--blend` (P1v): `keep` (default), `replace`.
 fn blend_arg() -> Result<Blend, String> {
     let mut args = std::env::args().skip(1);
     let mut blend = Blend::Keep;
@@ -255,7 +254,6 @@ fn blend_arg() -> Result<Blend, String> {
             blend = match value.as_str() {
                 "keep" => Blend::Keep,
                 "replace" => Blend::Replace,
-                "keep-content" => Blend::KeepContent,
                 _ => return Err(value),
             };
         }
@@ -276,14 +274,14 @@ fn plan(model: census::Model, p: Option<Vec<u8>>, blend: Blend) -> Plan {
         census::Model::Gray => Model::Gray,
         census::Model::Rgb => Model::Rgb,
     };
-    target.output_intent = Some(OutputIntentRule::Keep);
+    target.output_intent = Some(OutputIntentRule::Drop);
     target.blend = Some(blend);
     target.image_encode = Some(ImageEncode::Flate);
     let mut plan = Plan::default();
     plan.colors = Some(target);
-    // P1g: `--inks <patterns>` of the census (`census::args`).
-    plan.inks = census::inks().map(|patterns| ifpdf_inks::Convert {
-        inks: patterns.to_vec(),
+    // P1g: `--inks <names>` of the census (`census::args`): ink names or `*`.
+    plan.inks = census::inks().map(|names| ifpdf_inks::Convert {
+        inks: names.to_vec(),
         ..Default::default()
     });
     plan
@@ -403,11 +401,9 @@ fn page(
     // P1v: the numbers of groups and DeviceN from `Report`; the composite of groups at `Keep`.
     let g = &report.groups;
     left = format!(
-        "{left}\tkept={}\treplaced={}\tkc={}\tkcp={}\tgrpopm={}\tgrpdev={}\tdn={}",
+        "{left}\tkept={}\treplaced={}\tgrpopm={}\tgrpdev={}\tdn={}",
         g.kept,
         g.replaced,
-        g.keep_content,
-        g.keep_content_paints,
         g.opm_places.len(),
         g.dev_places.len(),
         report.devicen + report.devicen_settings,
@@ -575,7 +571,6 @@ fn s143(
     with_group(&mut copy, plan)?;
     let ticket = ifpdf_inks::Ticket {
         convert: Some(convert.clone()),
-        ..ifpdf_inks::Ticket::default()
     };
     let inks = ifpdf_inks::plan_with(&copy, &ticket, &ifpdf_inks::Limits::default())
         .map_err(|e| format!("plan.{}", e.code))?;
@@ -615,7 +610,7 @@ fn plates_keep(
     keep_black: KeepBlack,
 ) -> Result<Planes, String> {
     let target = plan.colors.as_ref().ok_or("plan")?;
-    let mut options = ifpdf_render::Options::new(DPI);
+    let mut options = ifpdf_render::Options::new(PPI);
     options.bits = ifpdf_render::Bits::Eight;
     options.bpc = target.bpc;
     options.keep_black = keep_black;
@@ -1026,7 +1021,7 @@ fn dump(
         return "error.size".to_string();
     }
     let (w, h) = (f64::from(a.width), f64::from(a.height));
-    let k = f64::from(DPI) / 72.0;
+    let k = f64::from(PPI) / 72.0;
     let mut text = String::new();
     let mut boxes = Vec::new();
     for [x0, y0, x1, y1] in boxes_in {
@@ -1702,7 +1697,7 @@ mod black_run {
     }
 
     /// `PDFE_STAND_BLACK=compare transform_stand <list label\tours.pdf\tgs.pdf>` (a cross-check
-    /// with gs, step 4, report): both are rendered by `ifpdf-render` (72 dpi, 8 bits, P is the
+    /// with gs, step 4, report): both are rendered by `ifpdf-render` (72 ppi, 8 bits, P is the
     /// built-in CMYK); the line — label, `diff=` pixels with a difference > 2 on at least one
     /// plate, `max=`, `box=x0,y0,x1,y1` of the divergence (or `-`).
     pub(super) fn compare(text: &str) -> ExitCode {

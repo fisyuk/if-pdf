@@ -1,4 +1,4 @@
-//! A8 (brief S1-16): robustness in ordinary `cargo test` — pages of 10 × 10 pt, `dpi` ≤ 72.
+//! A8 (brief S1-16): robustness in ordinary `cargo test` — pages of 10 × 10 pt, `ppi` ≤ 72.
 //!
 //! - 2,000 byte replacements (the seed is in the test) in five synthetic PDFs through the API —
 //!   `Ok` or an error, no panic (an API panic fails the test).
@@ -70,24 +70,24 @@ fn byte_replacements_do_not_panic() {
     let engine = engine();
     let tickets = [
         sep::Options {
-            dpi: 72,
+            ppi: 72,
             ..Default::default()
         },
         sep::Options {
-            dpi: 36,
+            ppi: 36,
             format: sep::Format::Png,
             bits: sep::Bits::Sixteen,
             composite: false,
             ..Default::default()
         },
         sep::Options {
-            dpi: 72,
+            ppi: 72,
             format: sep::Format::Jpeg,
             draft: true,
             ..Default::default()
         },
         sep::Options {
-            dpi: 50,
+            ppi: 50,
             draft: true,
             page_box: ifpdf_model::BoxKind::Crop,
             ..Default::default()

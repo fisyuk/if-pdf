@@ -150,7 +150,7 @@ fn plates(r: &Run) -> String {
     plates_hash(&to_gsref(&r.result.as_ref().unwrap().plates))
 }
 
-/// Dash: an element a little above the §10.2 threshold (0.07 pt = 0.58 px at 600 dpi and `1 w`) and
+/// Dash: an element a little above the §10.2 threshold (0.07 pt = 0.58 px at 600 ppi and `1 w`) and
 /// a thousand zeros; a line of 10⁶ pt (8.3·10⁶ px, within the gs range).
 fn dash_with_zeros() -> String {
     let mut d = String::from("[0.07");
@@ -333,7 +333,7 @@ fn half_width_over_2_40_is_width_limit() {
 #[ignore]
 fn huge_miter_limit_thin_line_is_ok() {
     let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
-    // 1 px at 600 dpi; `M` is not part of R (R13): sharp and obtuse corners give `Ok`.
+    // 1 px at 600 ppi; `M` is not part of R (R13): sharp and obtuse corners give `Ok`.
     let r = run(
         &page(
             "0 G 0.12 w 0 j 10000000000000 M 10 10 m 90 12 l 10 14 l 90 50 l 20 90 l 21 10 l \
@@ -386,7 +386,7 @@ fn huge_half_width_joins() {
 #[ignore]
 fn thin_lines_hit_pixel_limit() {
     let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
-    // A0, 600 dpi (19 866 × 28 087): 60 thin horizontals across the whole width: 1.2·10⁶ pixels
+    // A0, 600 ppi (19 866 × 28 087): 60 thin horizontals across the whole width: 1.2·10⁶ pixels
     // against the limit of 10⁶. The horizontals touch only their own rows of the planes: the RSS
     // peak does not grow to the size of the planes (verticals would touch every memory page).
     let mut content = String::from("0 G 0 w ");
@@ -400,7 +400,7 @@ fn thin_lines_hit_pixel_limit() {
     assert_eq!(what, "pixels");
     assert!(need > limit);
     assert!(r.spent.pixels <= limit, "before drawing over the limit");
-    check_peak("A0, 600 dpi, 0 w", &r);
+    check_peak("A0, 600 ppi, 0 w", &r);
 }
 
 #[test]
@@ -441,7 +441,7 @@ fn review_six_single_stroke() {
 }
 
 /// A finding of A6 (`stroke_robust.rs`, page 89 of the first edition of the generator): one `B*` on
-/// 20 × 20 pt at 300 dpi: `8·10⁸ w`, `3 J 1 j`, a curve and points beyond 10⁸ pt. The time and the
+/// 20 × 20 pt at 300 ppi: `8·10⁸ w`, `3 J 1 j`, a curve and points beyond 10⁸ pt. The time and the
 /// result at defaults are in `measurements.md` (A5, A8).
 #[test]
 #[ignore]

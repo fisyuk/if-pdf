@@ -7,7 +7,7 @@ use ifpdf_cos::{
 };
 
 use super::annots::{self, Death, Members};
-use super::{Form, FormOptions, Report, Transfer, argument, unsupported, warning};
+use super::{Report, Transfer, argument, unsupported, warning};
 use crate::edit::Batch;
 
 /// The value of a synthetic object of the call (a form, a changed copy of an appearance, the
@@ -24,7 +24,12 @@ pub fn external(dict: &Dict) -> bool {
 /// A stream with data in an external file is not transferred (`Unsupported`): the copy would refer
 /// to a foreign file. A shared check of stream copies, modified appearance copies and form XObject
 /// content.
-pub(crate) fn refuse_external(dict: &Dict, id: ObjId, what: &str) -> Result<(), Error> {
+///
+/// A stream dictionary `dict` with `/F`, `/FFilter` or `/FDecodeParms` ([`external`]; ISO 32000-2
+/// §7.3.8.2) gives `Unsupported` with object `id`, offset `None`, and the text `{what} with /F,
+/// /FFilter or /FDecodeParms (data in an external file, §7.3.8.2) is not transferred`. Otherwise
+/// it is `Ok(())`.
+pub fn refuse_external(dict: &Dict, id: ObjId, what: &str) -> Result<(), Error> {
     if external(dict) {
         return Err(unsupported(
             Some(id),
@@ -37,11 +42,11 @@ pub(crate) fn refuse_external(dict: &Dict, id: ObjId, what: &str) -> Result<(), 
 }
 
 /// A form XObject without its own `/Resources` (a `Do` call, the `/G` of a soft mask — any role) is
-/// not transferred by the form transfer (`Transfer::forms`) (`Unsupported` with the form XObject
-/// number): by the standard it takes the page resources (ISO 32000-2 §7.8.3; decision 2026-12-05) —
-/// after the transfer that would be the carrier page, not the source page (part Ts6 of S1-50, T5).
-/// The page transfer (`Transfer::pages`) and the object transfer — without a refusal: the resources
-/// of the copy page are the same.
+/// refused in a walk that asks for it ([`Session::set_refuse_bare_forms`]; `Unsupported` with the
+/// form XObject number): by the standard it takes the page resources (ISO 32000-2 §7.8.3; decision
+/// 2026-12-05) — after a transfer of a page as a form that would be the carrier page, not the
+/// source page (part Ts6 of S1-50, T5). The page transfer (`Transfer::pages`) and the object
+/// transfer — without a refusal: the resources of the copy page are the same.
 pub(crate) fn refuse_bare_form(dict: &Dict, id: ObjId) -> Result<(), Error> {
     if dict.get(b"Subtype").and_then(Object::as_name) == Some(&b"Form"[..])
         && !dict.contains_key(b"Resources")
@@ -84,13 +89,7 @@ pub struct Session<'t, 's> {
     pub(crate) ocmds: Vec<ObjId>,
     /// Values in source terms that the caller rewrites after the write.
     extra: Vec<Extra<'t>>,
-    /// New changed copies of appearances: registry key → index.
-    pub(crate) changed: BTreeMap<(ObjId, u8), u32>,
-    /// New forms of the call.
-    pub(crate) forms: BTreeMap<(usize, FormOptions), Form>,
-    /// Headers of group profiles read in the call (R8).
-    pub(crate) headers: BTreeMap<ObjId, Vec<u8>>,
-    /// The `pages` mode (S1-35): the R4 set; `None` — `objects` and `forms`.
+    /// The `pages` mode (S1-35): the R4 set; `None` — `objects`.
     pub(crate) members: Option<&'t Members>,
     /// The plan of a `pages` call: what will have a copy (S1-35, R12).
     pub(crate) planned: Planned,
@@ -98,9 +97,8 @@ pub struct Session<'t, 's> {
     pub(crate) dead: BTreeSet<ObjId>,
     /// Copies of a `pages` call: pages, annotations, field nodes.
     pub(crate) copies: CallCopies,
-    /// A walk of the closure of the page resources and of flattened appearances of a `forms` call:
-    /// a form without its own `/Resources` is a refusal ([`refuse_bare_form`]; part Ts6 of S1-50,
-    /// T5).
+    /// A form without its own `/Resources` met in the walk is a refusal ([`refuse_bare_form`]; part
+    /// Ts6 of S1-50, T5): [`Session::set_refuse_bare_forms`].
     pub(crate) refuse_bare_forms: bool,
 }
 
@@ -135,9 +133,6 @@ pub(crate) struct CallCopies {
 /// The result of a call for the registry ([`Transfer::absorb`]).
 pub struct Done {
     pub(crate) map: BTreeMap<ObjId, ObjId>,
-    pub(crate) changed: BTreeMap<(ObjId, u8), ObjId>,
-    pub(crate) forms: BTreeMap<(usize, FormOptions), Form>,
-    pub(crate) headers: BTreeMap<ObjId, Vec<u8>>,
     pub(crate) report: Report,
     pub(crate) warnings: Vec<Warning>,
     /// The rewritten values of [`Session::extra`].
@@ -175,9 +170,6 @@ impl<'t, 's> Session<'t, 's> {
             ocgs: Vec::new(),
             ocmds: Vec::new(),
             extra: Vec::new(),
-            changed: BTreeMap::new(),
-            forms: BTreeMap::new(),
-            headers: BTreeMap::new(),
             members: None,
             planned: Planned::default(),
             dead: BTreeSet::new(),
@@ -216,6 +208,12 @@ impl<'t, 's> Session<'t, 's> {
     /// A warning of the call.
     pub fn warn(&mut self, warning: Warning) {
         self.warnings.push(warning);
+    }
+
+    /// A walk in which a form XObject without its own `/Resources` is a refusal
+    /// (`refuse_bare_form`; part Ts6 of S1-50, T5); off by default.
+    pub fn set_refuse_bare_forms(&mut self, on: bool) {
+        self.refuse_bare_forms = on;
     }
 
     /// An object of the R4 set: `Some(whether (id, k) will have a copy)`; otherwise `None`.
@@ -309,8 +307,15 @@ impl<'t, 's> Session<'t, 's> {
             .ok_or_else(|| argument(format!("object {} {} not copied", id.num, id.r#gen)))
     }
 
-    /// A registry copy is alive in the target (R2): a freed one — `edit.argument`.
-    pub(crate) fn alive(&self, batch: &Batch<'_>, copy: ObjId) -> Result<(), Error> {
+    /// A registry copy is alive in the target (R2).
+    ///
+    /// # Errors
+    ///
+    /// - A `copy` missing from the target `batch`: `Argument`, object and offset `None`, and the
+    ///   text `source object copy was freed in the target (object N G): the transfer registry is
+    ///   stale`, where `N G` is the [`Display`](std::fmt::Display) of `copy`.
+    /// - Read errors pass through.
+    pub fn alive(&self, batch: &Batch<'_>, copy: ObjId) -> Result<(), Error> {
         if batch.get(copy)?.is_none() {
             return Err(argument(format!(
                 "source object copy was freed in the target (object {} {}): the transfer registry is stale",
@@ -536,13 +541,6 @@ impl<'t, 's> Session<'t, 's> {
                 .iter()
                 .map(|(id, index)| (*id, to_id(*index)))
                 .collect(),
-            changed: self
-                .changed
-                .iter()
-                .map(|(key, index)| (*key, to_id(*index)))
-                .collect(),
-            forms: self.forms,
-            headers: self.headers,
             report,
             warnings,
             extra,
@@ -574,6 +572,13 @@ impl Done {
     /// The rewritten values of [`Session::extra`] by number.
     pub fn extra(&self) -> &[Object] {
         &self.extra
+    }
+
+    /// The registry copies the call referred to. [`Session::finish`] does not check that they are
+    /// alive in the target; [`PagesStep::finish`](super::steps::PagesStep::finish) and
+    /// [`Done::check_used`] do.
+    pub fn used(&self) -> &BTreeSet<ObjId> {
+        &self.used
     }
 }
 
@@ -902,10 +907,10 @@ impl Rewriter<'_> {
         })
     }
 
-    /// The dictionary of a stream copy (R4): [`Rewriter::stream_dict`]; for forms and images
+    /// The dictionary of a stream copy (R4): `Rewriter::stream_dict`; for forms and images
     /// `/StructParent` and `/StructParents` are removed. Common to copies and changed copies of
     /// appearances.
-    pub(crate) fn copy_dict(&mut self, dict: &Dict) -> Result<Dict, Error> {
+    pub fn copy_dict(&mut self, dict: &Dict) -> Result<Dict, Error> {
         let mut out = self.stream_dict(dict)?;
         if matches!(
             dict.get(b"Subtype").and_then(Object::as_name),

@@ -1607,7 +1607,7 @@ fn identity(name: &[u8]) -> Option<&'static [u8]> {
 
 /// D3 of brief S1-168 (measure `s1168_cmap`, `docs/tasks/S1-168/measurements.md`): the Type 0
 /// `/Encoding` names outside ISO 32000-2 Table 116 that gs 10.08 reads exactly as `Identity-H`,
-/// silently, at 72 and 300 dpi, on codes below 0x0100, at or above it and `<FFFF>`. Every other
+/// silently, at 72 and 300 ppi, on codes below 0x0100, at or above it and `<FFFF>`. Every other
 /// unknown name keeps its refusal (`Adobe-CNS1-8`, `Adobe-Identity-0`, `Identity` and the `-UCS2`
 /// names are drawn otherwise by gs).
 const READ_AS_IDENTITY_H: [&str; 24] = [

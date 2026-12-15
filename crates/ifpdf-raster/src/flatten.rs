@@ -249,7 +249,7 @@ mod tests {
             .map(|(x, y)| (i64::from(x), i64::from(y)))
     }
 
-    /// The curve E15–E22 at 72 dpi: device y = 100 − y.
+    /// The curve E15–E22 at 72 ppi: device y = 100 − y.
     fn e(x1: f64, h1: f64, x2: f64, h2: f64, x3: f64) -> [FPoint; 4] {
         fixed(&[(10.0, 70.0), (x1, 100.0 - h1), (x2, 100.0 - h2), (x3, 70.0)])
     }

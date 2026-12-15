@@ -259,13 +259,13 @@ pub(crate) fn miter_bound(miter: f32) -> f32 {
 mod tests {
     use super::*;
 
-    fn device(dpi: f64) -> [f32; 6] {
-        let r = (dpi / 72.0) as f32;
+    fn device(ppi: f64) -> [f32; 6] {
+        let r = (ppi / 72.0) as f32;
         [r, 0.0, 0.0, -r, 0.0, 100.0]
     }
 
-    /// The §4.1 thresholds: at 300 dpi `0.24 w` is thin (0.12 · 4.1666665 in f32 = 0.49999997),
-    /// `0.2400001 w` is not; at 72 dpi `1 w` is thick, `0.999 w` is thin.
+    /// The §4.1 thresholds: at 300 ppi `0.24 w` is thin (0.12 · 4.1666665 in f32 = 0.49999997),
+    /// `0.2400001 w` is not; at 72 ppi `1 w` is thick, `0.999 w` is thin.
     #[test]
     fn thin_thresholds_in_f32() {
         let m = Matrix::new(&device(300.0));
@@ -278,7 +278,7 @@ mod tests {
         assert!(!m.thin_everywhere(hw(1.0)));
     }
 
-    /// §4.1: for `0.96 0.28 -0.28 0.96 cm` at 72 dpi `Q` = 0.99999994 with fusing — `1 w` is thin
+    /// §4.1: for `0.96 0.28 -0.28 0.96 cm` at 72 ppi `Q` = 0.99999994 with fusing — `1 w` is thin
     /// (I16); with separate rounding of the squares `Q` = 1 — thick.
     #[test]
     fn thin_threshold_rotation_uses_fma() {

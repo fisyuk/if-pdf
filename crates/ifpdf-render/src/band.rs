@@ -922,6 +922,8 @@ fn gather<T: Copy + Default + Send + Sync>(
         }
     }
     let copy = |jobs: Vec<(&mut [T], Vec<T>)>| {
+        #[cfg(test)]
+        crate::worker_class::seen("gather");
         for (to, part) in jobs {
             let n = to.len().min(part.len());
             if let (Some(to), Some(from)) = (to.get_mut(..n), part.get(..n)) {
@@ -950,9 +952,14 @@ fn gather<T: Copy + Default + Send + Sync>(
     if !group.is_empty() {
         groups.push(group);
     }
+    // The workers take the calling thread's priority class (brief S1-220).
+    let class = ifpdf_host::ThreadClass::current();
     std::thread::scope(|scope| {
         for group in groups {
-            scope.spawn(move || copy(group));
+            scope.spawn(move || {
+                class.apply();
+                copy(group);
+            });
         }
     });
     Ok(all)

@@ -19,7 +19,7 @@ use crate::{Flatten, Limits};
 
 /// The share of the render's `limits.memory` for the raster of one pass (the coordinator's ruling
 /// on step 0 of P1b): the render's memory peak with one pass ≈ 2.4 × the pass raster (measurement
-/// of step 0 of P1b, `measurements.md`: b2-05, 22,485 × 12,519 × 9 at 300 dpi — raster 2.53 GB,
+/// of step 0 of P1b, `measurements.md`: b2-05, 22,485 × 12,519 × 9 at 300 ppi — raster 2.53 GB,
 /// peak 6.10 GB), so the pass raster is at most a quarter of the limit.
 const PASS_SHARE: u64 = 4;
 
@@ -50,7 +50,7 @@ pub(crate) struct Raster {
     pub(crate) equivalents: Vec<[u16; 4]>,
     /// A Flate stream with the PNG Up predictor.
     pub(crate) data: Vec<u8>,
-    /// The `cm` matrix of form `A` (T18): `W·72/(dpi·U) 0 0 H·72/(dpi·U) x0 y0`.
+    /// The `cm` matrix of form `A` (T18): `W·72/(ppi·U) 0 0 H·72/(ppi·U) x0 y0`.
     pub(crate) matrix: [f64; 6],
     /// The `unavailable` colourants that were on the page (by the census; P2, R5).
     pub(crate) unavailable: Vec<Name>,
@@ -197,7 +197,7 @@ fn render_in_passes(
     spent: u64,
 ) -> Result<Raster, Error> {
     let fail = |text: String| Error::new(RENDER, text).on_page(number);
-    let mut options = ifpdf_render::Options::new(flatten.dpi);
+    let mut options = ifpdf_render::Options::new(flatten.ppi);
     options.page_space = true;
     options.bits = Bits::Eight;
     // P2, R1: with `Render` drawn annotations are stamped in; the census — with them too.
@@ -328,7 +328,7 @@ fn render_in_passes(
     }
     let unit = page.user_unit();
     let media = page.media_box();
-    let scale = 72.0 / (f64::from(flatten.dpi) * unit);
+    let scale = 72.0 / (f64::from(flatten.ppi) * unit);
     Ok(Raster {
         page: number,
         width,
@@ -486,7 +486,7 @@ mod tests {
 
     fn params() -> Flatten {
         Flatten {
-            dpi: 72,
+            ppi: 72,
             color: Color {
                 gray: Arc::from(&include_bytes!("../../ifpdf-color/profiles/sGrey-v4.icc")[..]),
                 rgb: Arc::from(&include_bytes!("../../ifpdf-color/profiles/sRGB.icc")[..]),
@@ -559,16 +559,16 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "real file: S159_PAGE=<file>:<page from 1>:<dpi>"]
+    #[ignore = "real file: S159_PAGE=<file>:<page from 1>:<ppi>"]
     fn corpus_page_does_not_depend_on_passes() {
         let spec = std::env::var("S159_PAGE").expect("S159_PAGE");
         let parts: Vec<&str> = spec.rsplitn(3, ':').collect();
-        let (dpi, number, path) = (parts[0], parts[1], parts[2]);
+        let (ppi, number, path) = (parts[0], parts[1], parts[2]);
         let bytes = std::fs::read(path).expect("file");
         let doc =
             Document::open(Bytes::from(bytes), &ifpdf_model::Limits::default()).expect("opening");
         let mut flatten = params();
-        flatten.dpi = dpi.parse().expect("dpi");
+        flatten.ppi = ppi.parse().expect("ppi");
         flatten.max_channels = 32;
         let number: usize = number.parse().expect("page");
         let all = raster(&doc, number, &flatten, Some(u32::MAX));

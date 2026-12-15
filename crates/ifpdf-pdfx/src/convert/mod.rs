@@ -301,8 +301,8 @@ pub fn convert(
         }
     }
     // 2. Refusals before any edit: the census of the lowering (T303), the plan (T309, T310).
-    let dpi = target.flatten.as_ref().map_or(720, |flatten| flatten.dpi);
-    let version_limits = ifpdf_version::Limits::for_dpi(dpi);
+    let ppi = target.flatten.as_ref().map_or(720, |flatten| flatten.ppi);
+    let version_limits = ifpdf_version::Limits::for_ppi(ppi);
     let census = ifpdf_version::census(doc, goal, &version_limits).map_err(version_error)?;
     for found in &census.features {
         if found.class == ifpdf_version::Class::Refuse {

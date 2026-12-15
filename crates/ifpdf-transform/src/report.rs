@@ -18,33 +18,14 @@ pub struct Uncalled {
     pub hidden: usize,
 }
 
-/// Annotation entries: found and converted. `da`, `mk`, `c`, `ic` are the found entries of
-/// page annotations (item 9 of the brief S1-52 P1a); the others are the conversion of entries with
-/// `annotation_colors: true` (S1-72 P2, item 7): annotations, fields and the form together, only
-/// what is
-/// written and reachable after all steps; with `false`, 0.
+/// Annotation entries found on page annotations (item 9 of the brief S1-52 P1a); the
+/// conversion leaves them untouched.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AnnotationEntries {
     pub da: usize,
     pub mk: usize,
     pub c: usize,
     pub ic: usize,
-    /// Written `/DA` entries.
-    pub written_da: usize,
-    /// Written `/MK` dictionaries (`/BC` or `/BG`).
-    pub written_mk: usize,
-    /// Written `/C` entries.
-    pub written_c: usize,
-    /// Written `/IC` entries.
-    pub written_ic: usize,
-    /// `/IC` of Redact left in DeviceRGB with `Gray` and `Cmyk` (Table 195).
-    pub redact_ic: usize,
-    /// `/DS`, `/RC`, `/RV`: the styles are not converted.
-    pub rich: usize,
-    /// Elements that are not dictionaries, unresolvable references, arrays of length 2 or more than
-    /// 4 and not of
-    /// numbers, `/DA` operators with invalid operands.
-    pub malformed: usize,
 }
 
 /// Transparency groups outside masks (brief S1-52 P1v, item 5).
@@ -55,10 +36,6 @@ pub struct Groups {
     pub kept: usize,
     /// Groups with `/CS` written by `Replace`.
     pub replaced: usize,
-    /// `KeepContent` regions: effective groups ≠ the target.
-    pub keep_content: usize,
-    /// Paint operations in `KeepContent` regions with spaces that are converted outside the region.
-    pub keep_content_paints: usize,
     /// `grpopm`: DeviceCMYK under the overprint flag and `OPM 1` in a group that `Replace`
     /// makes DeviceCMYK (§11.7.4.3): the places that set a colour or paint.
     pub opm_places: Vec<String>,
@@ -93,7 +70,7 @@ pub struct Report {
     pub devicen_settings: usize,
     /// Resource dictionaries that got a DeviceN name (P1v, item 4).
     pub devicen_dicts: usize,
-    /// Copies for masks and `KeepContent` (T6, P1v).
+    /// Copies for masks (T6, P1v).
     pub copies: usize,
     /// `/Default*` entries removed (T2).
     pub defaults_removed: usize,
@@ -204,18 +181,8 @@ impl fmt::Display for Report {
         )?;
         writeln!(
             f,
-            "annotation_entries da={} mk={} c={} ic={} written_da={} written_mk={} written_c={} written_ic={} redact_ic={} rich={} malformed={}",
-            a.da,
-            a.mk,
-            a.c,
-            a.ic,
-            a.written_da,
-            a.written_mk,
-            a.written_c,
-            a.written_ic,
-            a.redact_ic,
-            a.rich,
-            a.malformed
+            "annotation_entries da={} mk={} c={} ic={}",
+            a.da, a.mk, a.c, a.ic
         )?;
         if self.indexed_spaces + self.pattern_spaces + self.separation_spaces + self.device_n_spaces
             > 0
@@ -241,11 +208,9 @@ impl fmt::Display for Report {
         if *g != Groups::default() {
             writeln!(
                 f,
-                "groups kept={} replaced={} keep_content={} keep_content_paints={} opm={} dev={}",
+                "groups kept={} replaced={} opm={} dev={}",
                 g.kept,
                 g.replaced,
-                g.keep_content,
-                g.keep_content_paints,
                 g.opm_places.len(),
                 g.dev_places.len()
             )?;

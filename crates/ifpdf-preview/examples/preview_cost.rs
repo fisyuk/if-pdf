@@ -1,12 +1,12 @@
 //! Measurement Z5 (brief S1-21): the time of one page preview at a given k; measurement M1 (brief
 //! S1-181 P1, step 3): where the live bytes of the print-proof preview go.
 //!
-//! `cargo run --release -p ifpdf-preview --example preview_cost -- <pdf> <page> <dpi> <k>` — k: 4,
+//! `cargo run --release -p ifpdf-preview --example preview_cost -- <pdf> <page> <ppi> <k>` — k: 4,
 //! 2 (the memory limit a little below the estimate of k = 4) or 1 (no antialiasing). Prints `k`,
 //! the size and the time of the preview, ms; the peak memory of the process is taken by
 //! `/usr/bin/time -l` from outside (`docs/tasks/S1-21/method/z5.py`).
 //!
-//! `… --example preview_cost -- mem <pdf> <page> <dpi> <k> <rgb|rgba|gray> <a|b|c|d|e> [threads]` —
+//! `… --example preview_cost -- mem <pdf> <page> <ppi> <k> <rgb|rgba|gray> <a|b|c|d|e> [threads]` —
 //! one mode of M1 with the command line's resources (`Resources::for_machine`; `threads`, when
 //! given, replaces their render threads): (a) `render_rows` into a sink
 //! that drops its rows, twice; (b) the same sink keeping what `compose` returns for its rows (the
@@ -144,16 +144,16 @@ fn main() -> ExitCode {
     if args.first().map(String::as_str) == Some("mem") {
         return memory(args.get(1..).unwrap_or_default());
     }
-    let [path, page, dpi, k] = args.as_slice() else {
+    let [path, page, ppi, k] = args.as_slice() else {
         eprintln!(
-            "required: <pdf> <page> <dpi> <k>, or mem <pdf> <page> <dpi> <k> <samples> <mode>"
+            "required: <pdf> <page> <ppi> <k>, or mem <pdf> <page> <ppi> <k> <samples> <mode>"
         );
         return ExitCode::from(2);
     };
-    let (Ok(number), Ok(dpi), Ok(k)) =
-        (page.parse::<usize>(), dpi.parse::<u32>(), k.parse::<u32>())
+    let (Ok(number), Ok(ppi), Ok(k)) =
+        (page.parse::<usize>(), ppi.parse::<u32>(), k.parse::<u32>())
     else {
-        eprintln!("page, dpi and k are numbers");
+        eprintln!("page, ppi and k are numbers");
         return ExitCode::from(2);
     };
     let Some(doc) = open(path) else {
@@ -163,17 +163,17 @@ fn main() -> ExitCode {
         eprintln!("there is no such page");
         return ExitCode::from(1);
     };
-    let mut render = Options::new(dpi);
+    let mut render = Options::new(ppi);
     let base = geometry(&page, &render).map(|g| g.value);
     let four = {
         let mut o = render.clone();
-        o.dpi = 4 * dpi;
+        o.ppi = 4 * ppi;
         geometry(&page, &o).map(|g| g.value)
     };
     if k == 2
         && let (Ok(base), Ok(four)) = (&base, &four)
     {
-        // A little below the estimate of k = 4: four planes at 4 × dpi and the preview memory.
+        // A little below the estimate of k = 4: four planes at 4 × ppi and the preview memory.
         render.limits.memory = 4 * u64::from(four.width) * u64::from(four.height)
             + own_memory(base.width, base.height, false)
             - 1;
@@ -218,11 +218,11 @@ fn open(path: &str) -> Option<Document> {
 
 /// M1: one mode on one page; prints one line of `key=value`.
 fn memory(args: &[String]) -> ExitCode {
-    let (path, page, dpi, k, samples, mode, rest) = match args {
-        [path, page, dpi, k, samples, mode, rest @ ..] => (path, page, dpi, k, samples, mode, rest),
+    let (path, page, ppi, k, samples, mode, rest) = match args {
+        [path, page, ppi, k, samples, mode, rest @ ..] => (path, page, ppi, k, samples, mode, rest),
         _ => {
             eprintln!(
-                "required: mem <pdf> <page> <dpi> <k> <rgb|rgba|gray> <a|b|c|d|e|f|g|h|r> \
+                "required: mem <pdf> <page> <ppi> <k> <rgb|rgba|gray> <a|b|c|d|e|f|g|h|r> \
                  [threads] [pass_bytes=N] [memory=N]"
             );
             return ExitCode::from(2);
@@ -251,9 +251,9 @@ fn memory(args: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let (Ok(number), Ok(dpi), Ok(k)) = (page.parse::<usize>(), dpi.parse::<u32>(), k.parse::<u8>())
+    let (Ok(number), Ok(ppi), Ok(k)) = (page.parse::<usize>(), ppi.parse::<u32>(), k.parse::<u8>())
     else {
-        eprintln!("page, dpi and k are numbers");
+        eprintln!("page, ppi and k are numbers");
         return ExitCode::from(2);
     };
     let samples = match samples.as_str() {
@@ -275,7 +275,7 @@ fn memory(args: &[String]) -> ExitCode {
     // The command line's resources (`crates/ifpdf/src/gs/raster.rs` `resources`).
     let cores = std::thread::available_parallelism().map_or(1, usize::from);
     let (resources, _) = ifpdf_host::Resources::for_machine(cores, ifpdf_host::physical_memory());
-    let mut render = Options::new(dpi);
+    let mut render = Options::new(ppi);
     render.bpc = true;
     render.limits.memory = resources.memory;
     render.threads = threads.unwrap_or(resources.threads);
@@ -360,10 +360,10 @@ fn rows_options(o: &PreviewOptions, k: u8, w: u32, h: u32) -> Options {
     options.bits = Bits::Eight;
     options.smooth_mask = false;
     if k > 1 {
-        options.dpi = o.render.dpi * u32::from(k);
+        options.ppi = o.render.ppi * u32::from(k);
         options.limits = ifpdf_render::Limits {
             memory: o.render.limits.memory,
-            ..ifpdf_render::Limits::for_dpi(options.dpi)
+            ..ifpdf_render::Limits::for_ppi(options.ppi)
         };
     }
     options.limits.memory = o
@@ -520,7 +520,7 @@ fn proof(
     drop(preview);
     meter.end("image", start);
     let start = meter.start();
-    let png = picture.png(o.render.dpi, None).map_err(|e| e.0)?;
+    let png = picture.png(o.render.ppi, None).map_err(|e| e.0)?;
     meter.end("encode", start);
     meter.note(format!("png={}", png.len()));
     Ok(meter.line.join(" "))
@@ -546,7 +546,7 @@ fn image(
         own_memory(proof.image.width, proof.image.height, o.transparent)
     ));
     let start = meter.start();
-    let png = proof.image.png(o.render.dpi, None).map_err(|e| e.0)?;
+    let png = proof.image.png(o.render.ppi, None).map_err(|e| e.0)?;
     meter.end("encode", start);
     meter.note(format!("png={}", png.len()));
     Ok(meter.line.join(" "))
@@ -564,7 +564,7 @@ fn rows_png(
     let size = geometry(page, &o.render).map_err(|e| e.to_string())?.value;
     let mut meter = Meter::new();
     let start = meter.start();
-    let mut png = PngRows::new(o.render.dpi, None);
+    let mut png = PngRows::new(o.render.ppi, None);
     let rows = proof_rows_max_k(doc, page, o, k, samples, &mut png).map_err(|e| e.to_string())?;
     let file = png.finish().map_err(|e| e.0)?;
     drop(png);

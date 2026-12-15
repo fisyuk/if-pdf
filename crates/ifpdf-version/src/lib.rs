@@ -22,7 +22,7 @@
 //!     version: ifpdf_version::V14,
 //!     flatten: None,
 //! };
-//! let lowered = ifpdf_version::lower(&mut doc, &change, &ifpdf_version::Limits::for_dpi(300))?;
+//! let lowered = ifpdf_version::lower(&mut doc, &change, &ifpdf_version::Limits::for_ppi(300))?;
 //! for warning in &lowered.warnings {
 //!     eprintln!("Warning: {}: {}", warning.code, warning.text);
 //! }
@@ -121,7 +121,7 @@ pub struct Lowered {
 ///     version: ifpdf_version::V14,
 ///     flatten: None,
 /// };
-/// let lowered = ifpdf_version::lower(&mut doc, &change, &ifpdf_version::Limits::for_dpi(300))?;
+/// let lowered = ifpdf_version::lower(&mut doc, &change, &ifpdf_version::Limits::for_ppi(300))?;
 /// for warning in &lowered.warnings {
 ///     eprintln!("Warning: {}: {}", warning.code, warning.text);
 /// }

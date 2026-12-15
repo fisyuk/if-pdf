@@ -12,7 +12,7 @@
 //!
 //! Catches: optional content printed ≠ gs (OCG states, OCMD × `/P`, `/OC` on forms, images,
 //! annotations, pattern cells, Type 3 and masks); axes: `normal`/`draft`; `tiffsep`/`psdcmyk16` at
-//! 72 dpi — visibility reads no scale (S1-81-P6).
+//! 72 ppi — visibility reads no scale (S1-81-P6).
 
 mod common;
 #[path = "r11/harness.rs"]
@@ -21,6 +21,7 @@ mod harness;
 mod model;
 
 use harness::{Case, Expect, case};
+use ifpdf_render::{LayerChoice, Options, Rendered};
 
 const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/layers.tsv");
 const HINT: &str =
@@ -1081,4 +1082,132 @@ fn family_is_complete() {
     let cases = all();
     let sl = cases.iter().filter(|c| c.name.starts_with("Сл-")).count();
     assert!(sl >= 20, "Sl: {sl}");
+}
+
+// ---------------------------------------------------------------- caller's layer states
+
+/// OCGs A 10, B 11, G 12 (`/Intent /Design`), E 13, F 14 and X 15 (outside `/OCGs`).
+const GROUPS: &str = "/OCGs [10 0 R 11 0 R 12 0 R 13 0 R 14 0 R]";
+
+/// The input of R1–R3 (brief S1-195): a 280 × 20 page with seven black squares, each at its own
+/// place: `/OC` A, an OCMD `/OCGs` A, `/OC` B, an OCMD `/OCGs [B]`, `/OC` G, an OCMD `/P /AllOff`
+/// over E, `/OC` F. A and F have `/PrintState /OFF`; `props` is the catalog's `/OCProperties`.
+fn states_file(props: Option<&str>) -> Vec<u8> {
+    let catalog = match props {
+        Some(props) => format!("<< /Type /Catalog /Pages 2 0 R /OCProperties {props} >>"),
+        None => "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+    };
+    let names = ["A", "MA", "B", "MB", "G", "ME", "F"];
+    let content = names
+        .iter()
+        .enumerate()
+        .map(|(index, name)| format!("/OC /{name} BDC 0 0 0 1 k {} 0 20 20 re f EMC", index * 40))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let group = |name: &str, keys: &str| format!("<< /Type /OCG /Name ({name}) {keys} >>");
+    build(&[
+        (1, catalog),
+        (2, "<< /Type /Pages /Count 1 /Kids [3 0 R] >>".to_string()),
+        (
+            3,
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 280 20] /Resources << /Properties << \
+             /A 10 0 R /MA 20 0 R /B 11 0 R /MB 21 0 R /G 12 0 R /ME 22 0 R /F 14 0 R >> >> \
+             /Contents 4 0 R >>"
+                .to_string(),
+        ),
+        (4, stream("", &content)),
+        (10, group("A", PRINT_OFF)),
+        (11, group("B", "")),
+        (12, group("G", "/Intent /Design")),
+        (13, group("E", "")),
+        (14, group("F", PRINT_OFF)),
+        (15, group("X", "")),
+        (20, ocmd("/OCGs 10 0 R")),
+        (21, ocmd("/OCGs [11 0 R]")),
+        (22, ocmd("/OCGs [13 0 R] /P /AllOff")),
+    ])
+}
+
+/// The original: B and E in `/D /OFF`; A and F in an `/AS` entry with `/Event /Print`.
+fn states_original() -> Vec<u8> {
+    states_file(Some(&format!(
+        "<< {GROUPS} /D << /OFF [11 0 R 13 0 R] /AS [<< /Event /Print /OCGs [10 0 R 14 0 R] \
+         /Category [/Print] >>] >> >>"
+    )))
+}
+
+fn render_with(pdf: &[u8], layers: LayerChoice) -> Result<Rendered, ifpdf_render::Error> {
+    let doc = common::open(pdf);
+    let page = doc.page(1).expect("page 1").expect("page");
+    let mut options = Options::new(72);
+    options.layers = layers;
+    ifpdf_render::render(&doc, &page, &options)
+}
+
+fn planes(pdf: &[u8], layers: LayerChoice) -> Vec<ifpdf_render::Plane> {
+    render_with(pdf, layers).expect("render").plates.planes
+}
+
+/// R1 (brief S1-195): a state set draws as a copy whose `/D` sets those states and that has no
+/// `/AS`. Catches `/PrintState` kept in the one-group OCMD branch, `/AS` over the state, a state
+/// read by `is_on` but not by `base`, a state set on a group that does not count, an unlisted group
+/// reset to `/BaseState` and the whole `/AS` dropped.
+#[test]
+fn layer_states_draw_as_d() {
+    let states = LayerChoice::States([([10, 0], true), ([11, 0], true), ([12, 0], false)].into());
+    let copy = states_file(Some(&format!(
+        "<< {GROUPS} /D << /OFF [12 0 R 13 0 R 14 0 R] >> >>"
+    )));
+    let drawn = planes(&states_original(), states);
+    assert!(
+        drawn == planes(&copy, LayerChoice::Document),
+        "the states draw unlike the copy"
+    );
+    assert!(
+        drawn != planes(&states_original(), LayerChoice::Document),
+        "the states draw as the file"
+    );
+}
+
+/// R2 (brief S1-195): `Absent` draws as a copy without `/OCProperties`, without the notes about
+/// the missing key, also where the key is refused. Catches `Absent` read as every group on, built
+/// from `layers_absent`, keeping the gs side of the absent reading, and reading `/OCProperties`.
+#[test]
+fn layers_absent_draws_as_no_properties() {
+    let copy = planes(&states_file(None), LayerChoice::Document);
+    let rendered = render_with(&states_original(), LayerChoice::Absent).expect("render");
+    assert!(
+        rendered.plates.planes == copy,
+        "Absent draws unlike the copy"
+    );
+    assert!(
+        copy != planes(&states_original(), LayerChoice::Document),
+        "the copy draws as the file"
+    );
+    let notes: Vec<_> = rendered
+        .warnings
+        .iter()
+        .filter(|warning| ["pdf.oc", "pdf.by_standard"].contains(&warning.code))
+        .collect();
+    assert!(notes.is_empty(), "{notes:?}");
+    let refused = states_file(Some("<< /OCGs 5 >>"));
+    assert!(common::open(&refused).layers().is_err());
+    assert!(planes(&refused, LayerChoice::Absent) == copy);
+}
+
+/// R3 (brief S1-195): an id that is not an OCG of the catalog `/OCGs` is `render.options`. Catches
+/// a missing check and a `gen` truncated to a listed id.
+#[test]
+fn layer_states_unknown_id() {
+    let original = states_original();
+    let no_properties = states_file(None);
+    for (pdf, id) in [
+        (&original, [15, 0]),
+        (&no_properties, [10, 0]),
+        (&original, [10, 65_536]),
+    ] {
+        let error =
+            render_with(pdf, LayerChoice::States([(id, true)].into())).expect_err("a refusal");
+        assert_eq!(error.code(), "render.options", "{id:?}: {error}");
+    }
 }

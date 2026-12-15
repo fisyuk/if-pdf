@@ -1122,7 +1122,7 @@ mod tests {
     }
 
     /// §8.2: a quarter arc — the start c + a·r, the controls c + a·r + b·r·κ and c + a·r·κ + b·r,
-    /// the end c + b·r; in `fixed` at 72 dpi — §1.1.
+    /// the end c + b·r; in `fixed` at 72 ppi — §1.1.
     #[test]
     fn quarter_arc_poles() {
         let c = Circle {

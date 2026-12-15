@@ -76,6 +76,9 @@ pub struct Facts {
     pub base_addresses: Seen,
     /// Some name has more bases than [`BASES_PER_NAME`]: the extra ones are not taken.
     pub bases_limited: bool,
+    /// The DeviceN and NChannel spaces with attributes installed on the page: the sources of the
+    /// mixing hints (brief S1-213, D2).
+    pub devicen: crate::mixing::PageSpaces,
 }
 
 /// Bases of one name per page — at most (security review S1-43).
@@ -94,6 +97,8 @@ pub struct Census<'d> {
     pub facts: Facts,
     seen: Seen,
     fonts: BTreeMap<usize, (Arc<Font>, FontKey)>,
+    /// The screening of the call, lent for the page (brief S1-213, D4–D7).
+    pub screen: Option<crate::screen::Screen>,
 }
 
 impl<'d> Census<'d> {
@@ -106,6 +111,7 @@ impl<'d> Census<'d> {
             facts: Facts::default(),
             seen: Seen::new(),
             fonts: BTreeMap::new(),
+            screen: None,
         }
     }
 
@@ -176,6 +182,7 @@ impl<'d> Census<'d> {
     /// Separation base of Indexed and Pattern and Separation of an inline image — in `bases`
     /// without repeats by content.
     fn track(&mut self, space: &ColorSpace, hold: Option<&Arc<ColorSpace>>, inline: bool) {
+        self.facts.devicen.track(space);
         let base = match space {
             ColorSpace::Indexed { base, .. } | ColorSpace::Pattern { base: Some(base) } => {
                 Some(&**base)
@@ -318,6 +325,11 @@ impl ifpdf_content::Sink for Census<'_> {
             Scope::SoftMask { .. } => self.masks += 1,
             Scope::Annotation { .. } => self.annotations += 1,
             Scope::Glyph { render: 3 | 7, .. } => self.hidden += 1,
+            Scope::Pattern { .. } => {
+                if let Some(screen) = self.screen.as_mut() {
+                    screen.enter_cell();
+                }
+            }
             _ => {}
         }
         Flow::Continue
@@ -328,6 +340,11 @@ impl ifpdf_content::Sink for Census<'_> {
             Scope::SoftMask { .. } => self.masks = self.masks.saturating_sub(1),
             Scope::Annotation { .. } => self.annotations = self.annotations.saturating_sub(1),
             Scope::Glyph { render: 3 | 7, .. } => self.hidden = self.hidden.saturating_sub(1),
+            Scope::Pattern { .. } => {
+                if let Some(screen) = self.screen.as_mut() {
+                    screen.leave_cell();
+                }
+            }
             _ => {}
         }
     }
@@ -351,6 +368,14 @@ impl ifpdf_content::Sink for Census<'_> {
         }
         if !paint.visible {
             return Flow::Continue;
+        }
+        // A counted event of the screening: not in a soft mask, not hidden glyph content (brief
+        // S1-213, D5).
+        if self.masks == 0
+            && self.hidden == 0
+            && let Some(screen) = self.screen.as_mut()
+        {
+            screen.paint(&mut self.reader, paint);
         }
         let context = self.context();
         let hidden = self.hidden > 0;

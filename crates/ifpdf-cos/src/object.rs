@@ -23,6 +23,15 @@ impl ObjId {
     }
 }
 
+/// The object naming of the engine's texts: `{num} {gen}`, e.g. `12 0`. It is not the reference
+/// syntax `12 0 R` of ISO 32000-2 §7.3.10. Refusal and warning texts that name an object use this
+/// form.
+impl std::fmt::Display for ObjId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} {}", self.num, self.r#gen)
+    }
+}
+
 /// A PDF value.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Object {

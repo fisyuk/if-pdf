@@ -21,8 +21,8 @@ pub const SEED_P: u64 = 0x5118_0050;
 /// Cases of P: 35 random and 5 at the rounding threshold of the start of §3.
 pub const COUNT_P: usize = 35;
 
-/// Families without 600 dpi (S1-81-P6, audit A): their code paths read no scale beyond the matrix
-/// above 300 dpi. 600 dpi stays for family T (the glyph-cache cut-off, `ifpdf-font/src/scale.rs`
+/// Families without 600 ppi (S1-81-P6, audit A): their code paths read no scale beyond the matrix
+/// above 300 ppi. 600 ppi stays for family T (the glyph-cache cut-off, `ifpdf-font/src/scale.rs`
 /// `would_cache`), §19 (Type 3 among them) and R.
 pub const NO_600: [&str; 7] = ["П", "К", "Н", "О", "Ш", "S1", "Сим"];
 
@@ -31,10 +31,10 @@ pub fn family(name: &str) -> &str {
     name.split('-').next().unwrap_or(name)
 }
 
-/// Whether `text.tsv` has rows of case `name` at `dpi` (S1-81-P6, audit A): no 600 dpi in the
-/// families of [`NO_600`]; 300 dpi stays everywhere (sub-pixel advance).
-pub fn at_resolution(name: &str, dpi: u32) -> bool {
-    !(dpi == 600 && NO_600.contains(&family(name)))
+/// Whether `text.tsv` has rows of case `name` at `ppi` (S1-81-P6, audit A): no 600 ppi in the
+/// families of [`NO_600`]; 300 ppi stays everywhere (sub-pixel advance).
+pub fn at_resolution(name: &str, ppi: u32) -> bool {
+    !(ppi == 600 && NO_600.contains(&family(name)))
 }
 
 /// All families.
@@ -241,7 +241,7 @@ fn p() -> Vec<Case> {
         );
         v.push(case(format!("П-{k}"), &page, &[], Expect::Match));
     }
-    // At the §3 rounding threshold at 72 dpi: half a pixel on a negative axis: (c + 128) >> 8 and
+    // At the §3 rounding threshold at 72 ppi: half a pixel on a negative axis: (c + 128) >> 8 and
     // rounding to the nearest (away from zero) differ.
     let edge: [(&str, &str); 5] = [
         ("p-edge-x", "BT /F0 24 Tf -3.5 50 Td (H) Tj ET"),
@@ -260,7 +260,7 @@ fn p() -> Vec<Case> {
     // Step 6 (the edge shift on the corpus): for a space with `Tc` and `Tw` the sum w + Tw/fs is in
     // `f64`, without rounding to `f32` (§10.2 items 2–3, the measurement `method/advance.py`).
     // Rounding the sum to `f32` shifts the start of 'l' by a pixel: the first is from the 13th
-    // glyph at 600 dpi and from the 15th at 300 (9 pt), from the 16th at 600 and from the 23rd at
+    // glyph at 600 ppi and from the 15th at 300 (9 pt), from the 16th at 600 and from the 23rd at
     // 300 (4 pt).
     let tw: [(&str, &str); 2] = [
         (
@@ -278,7 +278,7 @@ fn p() -> Vec<Case> {
     }
     // Step 6 (the corpus): for Type 1 and CFF the width `/Widths` is f32(W·k)·FontMatrix, k =
     // 0.001/|FontMatrix·(1, 0)| (§13, the measurement `method/advance.py`). W 594 at size 10 and
-    // 300 dpi: 594 × 0.001 × 10 × 300/72 × 256 = 6336 exactly; f32(W·0.001) gives 6335, and the
+    // 300 ppi: 594 × 0.001 × 10 × 300/72 × 256 = 6336 exactly; f32(W·0.001) gives 6335, and the
     // second glyph with the start fraction 192/256 (x = 21.3 pt) goes a pixel to the left.
     let keys = "/Encoding /WinAnsiEncoding /FirstChar 65 /LastChar 65 /Widths [594]";
     let programs = [
@@ -301,7 +301,7 @@ fn p() -> Vec<Case> {
     // Step 6 (`research/25` §25): the width `/W` of CIDFontType0 goes back through M⁻¹ (`f32`) and
     // forward by the symbol matrix M × S, M = f32(FD × top dictionary). Experiment e19: W 275 at
     // `Tf` 1 and Tm 6; the simple-font rule (W/1000 through S) differs from gs from the 17th glyph
-    // at 300 dpi; two rows of 50 glyphs. The FontMatrix variants are a rebuild (`cid_cff_fm`): top
+    // at 300 ppi; two rows of 50 glyphs. The FontMatrix variants are a rebuild (`cid_cff_fm`): top
     // / FD, as e19; in the last one two FDs with a different M (FDSelect).
     let codes = |cids: &[u16]| -> String {
         let one: String = cids.iter().map(|c| format!("{c:04X}")).collect();
@@ -320,8 +320,8 @@ fn p() -> Vec<Case> {
     let page = Page::new(100.0, 40.0, vec![fdarray], text(&[79]));
     v.push(case("П-cid-w-275", &page, &[], Expect::Match));
     // A fractional W (diff review of step 6, item 2): gs reads a real number as `f32`
-    // (`research/21` §1.1), W is as read. With Tm 6.25 and W 275.4 the glyph shift at 300 dpi is
-    // 1835/256 px, with W in `f64` it is 1836/256 (the same at 150 and 600 dpi).
+    // (`research/21` §1.1), W is as read. With Tm 6.25 and W 275.4 the glyph shift at 300 ppi is
+    // 1835/256 px, with W in `f64` it is 1836/256 (the same at 150 and 600 ppi).
     let fdarray = cid0(
         Program::file3("CIDFontType0C", fixture("cid-fdarray.cff")),
         "Identity-H",
@@ -398,16 +398,16 @@ fn p() -> Vec<Case> {
 
 // ---------- R: threshold ----------
 
-/// The first size on a 1/16 pt grid in (lo, hi] where the glyph `ch` is a contour at `dpi`.
-fn threshold(ch: &str, dpi: u32) -> Option<u32> {
+/// The first size on a 1/16 pt grid in (lo, hi] where the glyph `ch` is a contour at `ppi`.
+fn threshold(ch: &str, ppi: u32) -> Option<u32> {
     let page = |n: u32| line(ls_font(), ch, f64::from(n) / 16.0, 5.0, 20.0);
     let (mut lo, mut hi) = (16u32, 2000 * 16);
-    if !is_outline(&page(hi), dpi) || is_outline(&page(lo), dpi) {
+    if !is_outline(&page(hi), ppi) || is_outline(&page(lo), ppi) {
         return None;
     }
     while hi - lo > 1 {
         let mid = (lo + hi) / 2;
-        if is_outline(&page(mid), dpi) {
+        if is_outline(&page(mid), ppi) {
             hi = mid;
         } else {
             lo = mid;
@@ -430,32 +430,32 @@ fn r() -> Vec<Case> {
         ("m", 600),
         ("B", 150),
     ];
-    for (ch, dpi) in pairs {
-        let n = threshold(ch, dpi).unwrap_or_else(|| panic!("threshold '{ch}' at {dpi} dpi"));
+    for (ch, ppi) in pairs {
+        let n = threshold(ch, ppi).unwrap_or_else(|| panic!("threshold '{ch}' at {ppi} ppi"));
         for (tag, m) in [("bitmap", n - 1), ("outline", n)] {
             let size = f64::from(m) / 16.0;
             let page = line(ls_font(), ch, size, 5.0, 20.0);
             v.push(case(
-                format!("Р-{ch}-{dpi}-{tag}"),
+                format!("Р-{ch}-{ppi}-{tag}"),
                 &page,
-                &[dpi],
+                &[ppi],
                 Expect::Match,
             ));
         }
     }
     // The last 1/64 pt step before the jump of the box width through 64·j: gs already draws by
-    // contour: the resolution multiplier f32(1/f32(dpi/72)) (`research/25` §21.3; the measurement
+    // contour: the resolution multiplier f32(1/f32(ppi/72)) (`research/25` §21.3; the measurement
     // of `measurements.md`, 'The §6.2 threshold at a width multiple of 64').
-    for (ch, dpi, size) in [
+    for (ch, ppi, size) in [
         ("M", 150, 229.6875),
         ("d", 300, 136.203125),
         ("W", 150, 196.5625),
     ] {
         let page = line(ls_font(), ch, size, 5.0, 20.0);
         v.push(case(
-            format!("Р-шаг-{ch}-{dpi}"),
+            format!("Р-шаг-{ch}-{ppi}"),
             &page,
-            &[dpi],
+            &[ppi],
             Expect::Match,
         ));
     }
@@ -691,7 +691,7 @@ fn sh() -> Vec<Case> {
     }
     // CID 5000 beyond `numGlyphs` (brief S1-41, R2, landing 3; before it the refusal `GsOnly`):
     // `Identity-H` has no notdef record, so CID 0, glyph 0 (§9.7.6.3). gs draws glyph 0 not as its
-    // own CID 0 (an edge by a pixel at 72–300 dpi, the measurement of step 3.5): 'by the standard';
+    // own CID 0 (an edge by a pixel at 72–300 ppi, the measurement of step 3.5): 'by the standard';
     // the equivalent file is code 0.
     let past = |cid: u16| {
         show(
@@ -1204,7 +1204,7 @@ fn o() -> Vec<Case> {
 }
 
 /// The adjustment in the resources of the text stroke pages: `/S0 gs` is `/SA false`, `/S1 gs` is
-/// `/SA true` (below 150 dpi gs turns the adjustment on itself, by ISO 32000-1 there is none: an
+/// `/SA true` (below 150 ppi gs turns the adjustment on itself, by ISO 32000-1 there is none: an
 /// explicit value makes the case a direct comparison with gs).
 const SA: &str = "/ExtGState << /S0 << /SA false >> /S1 << /SA true >> >>";
 
@@ -1466,7 +1466,7 @@ fn t() -> Vec<Case> {
         .font()
     };
     let mut rows: Vec<(&str, Vec<FontDef>, String)> = Vec::new();
-    // A cache refusal (§9, §14): 100 pt: at 600 dpi the box is not in the cache, the clip by the
+    // A cache refusal (§9, §14): 100 pt: at 600 ppi the box is not in the cache, the clip by the
     // `d1` box at an unrounded origin; at 72 it is the cache box.
     for (name, x) in [
         ("refuse-3", "10.3"),
@@ -1492,8 +1492,8 @@ fn t() -> Vec<Case> {
         "BT /F0 60 Tf 10.3 5.4 Td (A) Tj ET".into(),
     ));
     // A stroke in a `d1` glyph beyond the box: cut by the cache box, as a fill (the measurement of
-    // step 5: gs at 72 dpi gives 95 pixels against 272 for a box over the whole glyph); 100 pt: at
-    // 600 dpi the box is not in the cache, the clip by the `d1` box.
+    // step 5: gs at 72 ppi gives 95 pixels against 272 for a box over the whole glyph); 100 pt: at
+    // 600 ppi the box is not in the cache, the clip by the `d1` box.
     let beyond = || {
         simple3(
             vec![(
@@ -1940,7 +1940,7 @@ fn afm_widths(afm: &str) -> String {
 /// without the MacRoman empty places (the own render takes the built-in encoding there for a name
 /// too, and that is not equivalent to a dictionary); for a prefix with flag 4, ASCII only
 /// (Liberation symbolic on 0x80–0xFF is S1-41). The `/Type1` ZapfDingbats case without
-/// `/Encoding` and `/Widths` also at 150 dpi (brief S1-168, D8, T3): the gs check of the glyph
+/// `/Encoding` and `/Widths` also at 150 ppi (brief S1-168, D8, T3): the gs check of the glyph
 /// origins the program-width arithmetic moves there.
 fn sym() -> Vec<Case> {
     let mut v = Vec::new();
@@ -2014,9 +2014,9 @@ fn sym() -> Vec<Case> {
                         keys: String,
                         eq: Option<(String, String)>,
                         flags,
-                        (skip, dpis): (fn(u8) -> bool, &[u32])| {
+                        (skip, ppis): (fn(u8) -> bool, &[u32])| {
                 let page = sym_page(font(keys, flags), skip);
-                let mut c = case(name, &page, dpis, Expect::Match).symbolic();
+                let mut c = case(name, &page, ppis, Expect::Match).symbolic();
                 if let Some((eq, widths)) = eq {
                     c = c
                         .standard(&sym_page(font(eq, flags), skip), T1_BUILTIN)
@@ -2026,7 +2026,7 @@ fn sym() -> Vec<Case> {
             };
             let all: fn(u8) -> bool = |_| false;
             let mac: fn(u8) -> bool = |c| MAC_ROMAN_EMPTY.contains(&c);
-            let dpis = |name: &str| -> &'static [u32] {
+            let ppis = |name: &str| -> &'static [u32] {
                 if name == "Сим-zapf-Type1-none-aw" {
                     &[72, 150, 300, 600]
                 } else {
@@ -2044,14 +2044,14 @@ fn sym() -> Vec<Case> {
                     let eq = eq
                         .as_ref()
                         .map(|eq| (format!("{eq}{extra}"), extra.to_string()));
-                    let narrow = (skip, dpis(&name));
+                    let narrow = (skip, ppis(&name));
                     push(&mut v, name, format!("{keys}{extra}"), eq, None, narrow);
                 }
             }
             for flags in [4u32, 32, 36] {
                 for (enc, keys, eq) in encodings.iter().take(2) {
                     let name = format!("Сим-{short}-{subtype}-{enc}-f{flags}");
-                    let narrow = (all, dpis(&name));
+                    let narrow = (all, ppis(&name));
                     let eq = eq.clone().map(|eq| (eq, String::new()));
                     push(&mut v, name, keys.clone(), eq, Some(flags), narrow);
                 }

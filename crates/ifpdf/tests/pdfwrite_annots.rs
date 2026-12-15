@@ -683,7 +683,7 @@ fn own_page(annot: &str) -> Vec<u8> {
     ])
 }
 
-/// `png16m` at 72 dpi of `{d}/name`.
+/// `png16m` at 72 ppi of `{d}/name`.
 fn png16m(d: &Path, name: &str) -> Vec<u8> {
     let dir = d.to_str().expect("UTF-8 path");
     let args: Vec<OsString> = [
@@ -710,7 +710,7 @@ fn png16m(d: &Path, name: &str) -> Vec<u8> {
 }
 
 /// T7 of brief S1-179 P2 (D10): `pdfwrite -dPreserveAnnots=false` writes an own appearance as the
-/// render draws it: the flattened file's `png16m` at 72 dpi equals the input's, tolerance 0 (the
+/// render draws it: the flattened file's `png16m` at 72 ppi equals the input's, tolerance 0 (the
 /// engine's PNG writer is deterministic, so equal pixels are equal bytes), for a `Highlight` (a
 /// group piece composited by Multiply over the page) and a `FreeText` with text (its font found,
 /// direct in `/DR`). Under `-dPDFSTOPONERROR` the `FreeText` with text exits 0, a `FreeText` with a

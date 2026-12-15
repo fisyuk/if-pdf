@@ -52,6 +52,7 @@ mod intents;
 mod layers;
 mod new;
 mod page;
+pub mod page_tree;
 mod read;
 mod resources;
 pub mod sign;
@@ -59,6 +60,7 @@ mod transfer;
 mod tree;
 mod value;
 
+pub use annots::geometry;
 pub use annots::{
     Annotation, Appearance, BorderNote, EntryStop, LINK_AP as ANNOT_LINK_AP,
     LINK_AP_BORDER_BAD as ANNOT_LINK_AP_BORDER_BAD,
@@ -91,9 +93,9 @@ pub use annots::{
     own_form,
 };
 pub use document::{Chain, Document};
-pub use edit::{Batch, EditOptions, Edited, PageEdit, PageSpec, Removed};
+pub use edit::{Batch, EditOptions, Edited, PageEdit, Removed, free_pdfe, largest_pdfe};
 pub use intents::OutputIntent;
-pub use layers::Layers;
+pub use layers::{LayerConfiguration, LayerItem, LayerOrder, Layers};
 pub use page::{BoxKind, Corners, GsBox, Page, PageDict, Rect};
 /// The tail of the drawn note of a fault where gs ends the page content under the stop variant
 /// (brief S1-139, D1).
@@ -102,9 +104,10 @@ pub use read::CUT as GS_CUT;
 /// ([`Document::open_gs_reading_stop`]): the model's and the content interpreter's (brief S1-121,
 /// D5).
 pub use read::STOP as GS_STOP;
+pub use read::loop_refusal;
 pub use resources::{Category, ResourceCategory, Resources};
 pub use transfer::steps as transfer_steps;
-pub use transfer::{Form, FormBoxes, FormGroup, FormOptions, Moved, Report, Stamp, Transfer};
+pub use transfer::{Moved, Report, Transfer};
 pub use value::Value;
 
 pub use ifpdf_cos::{

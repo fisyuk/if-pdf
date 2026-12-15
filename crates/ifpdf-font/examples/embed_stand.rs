@@ -7,7 +7,7 @@
 //!
 //! `… -- run <set> <file>…` — embedding of all non-embedded fonts (`Embed::new(vec![], Keep)`) per
 //! file: census by the `prepare` report (new features of step 0), `run`, bytes before and after,
-//! time; (a) — the engine render of all pages at 150 dpi (differing and distant pixels;
+//! time; (a) — the engine render of all pages at 150 ppi (differing and distant pixels;
 //! `S158_NO_RENDER` — without (a)); non-interference — the input objects, except the edited ones,
 //! are the same (service entries that disappeared — separately); a descriptor edited in place — all
 //! input objects that reference it are embedded targets with one program `FontFile2` (T7); for CID
@@ -30,14 +30,14 @@ fn open(path: &str) -> Result<Document, String> {
     Document::open(Bytes::from(bytes), &Limits::default()).map_err(|e| format!("{path}: {e}"))
 }
 
-/// Render of page `number` at `dpi`: the plates row by row, one byte per pixel and plate (16 bit —
+/// Render of page `number` at `ppi`: the plates row by row, one byte per pixel and plate (16 bit —
 /// the high byte).
-fn raster(doc: &Document, number: usize, dpi: u32) -> Result<(usize, usize, Vec<Vec<u8>>), String> {
+fn raster(doc: &Document, number: usize, ppi: u32) -> Result<(usize, usize, Vec<Vec<u8>>), String> {
     let page = doc
         .page(number)
         .ok_or("нет страницы")?
         .map_err(|e| e.to_string())?;
-    let plates = ifpdf_render::render(doc, &page, &Options::new(dpi))
+    let plates = ifpdf_render::render(doc, &page, &Options::new(ppi))
         .map(|r| r.plates)
         .map_err(|e| format!("{e:?}"))?;
     let planes = plates
@@ -59,10 +59,10 @@ pub fn differing(
     a: &Document,
     b: &Document,
     number: usize,
-    dpi: u32,
+    ppi: u32,
 ) -> Result<(u64, u64, u64), String> {
-    let (wa, ha, pa) = raster(a, number, dpi)?;
-    let (wb, hb, pb) = raster(b, number, dpi)?;
+    let (wa, ha, pa) = raster(a, number, ppi)?;
+    let (wb, hb, pb) = raster(b, number, ppi)?;
     if (wa, ha) != (wb, hb) || pa.len() != pb.len() {
         return Err("different sizes or plates".into());
     }
@@ -127,8 +127,8 @@ fn gs(args: &[String]) -> Result<(), String> {
     let [a, b, rest @ ..] = args else {
         return Err("gs <a.pdf> <b.pdf> [--dpi 150]".into());
     };
-    let dpi: u32 = match rest {
-        [flag, d] if flag == "--dpi" => d.parse().map_err(|_| format!("dpi: {d}"))?,
+    let ppi: u32 = match rest {
+        [flag, d] if flag == "--dpi" => d.parse().map_err(|_| format!("ppi: {d}"))?,
         _ => 150,
     };
     let dir = std::env::temp_dir().join(format!("pdfe-s158-stand-gs-{}", std::process::id()));
@@ -141,7 +141,7 @@ fn gs(args: &[String]) -> Result<(), String> {
                 .args(["-q", "-dNOPAUSE", "-dBATCH", "-dSAFER", "-dNONATIVEFONTMAP"])
                 .arg(format!("-sFONTMAP={}", map.display()))
                 .arg(format!("--permit-file-read={}/", dir.display()))
-                .args(["-sDEVICE=pgmraw", &format!("-r{dpi}"), "-o"])
+                .args(["-sDEVICE=pgmraw", &format!("-r{ppi}"), "-o"])
                 .arg(dir.join(format!("{side}-%d.pgm")))
                 .arg(pdf)
                 .stdout(std::process::Stdio::null())
@@ -185,21 +185,21 @@ fn compare(args: &[String]) -> Result<(), String> {
     let [a, b, rest @ ..] = args else {
         return Err("compare <a.pdf> <b.pdf> [--dpi 72,150,300,600]".into());
     };
-    let mut dpis = vec![72, 150, 300, 600];
+    let mut ppis = vec![72, 150, 300, 600];
     if let [flag, list] = rest
         && flag == "--dpi"
     {
-        dpis = list
+        ppis = list
             .split(',')
-            .map(|d| d.parse().map_err(|_| format!("dpi: {d}")))
+            .map(|d| d.parse().map_err(|_| format!("ppi: {d}")))
             .collect::<Result<_, _>>()?;
     }
     let (da, db) = (open(a)?, open(b)?);
     for number in 1..=da.page_count() {
-        for &dpi in &dpis {
-            let (n, far, ink) = differing(&da, &db, number, dpi)?;
+        for &ppi in &ppis {
+            let (n, far, ink) = differing(&da, &db, number, ppi)?;
             println!(
-                "page {number}, {dpi} dpi: differing pixels {n}, distant {far}, colourant {ink}"
+                "page {number}, {ppi} ppi: differing pixels {n}, distant {far}, colourant {ink}"
             );
         }
     }
@@ -725,7 +725,7 @@ fn stand(args: &[String]) -> Result<(), String> {
             )
         };
         println!(
-            "{label}: {classes:?} symbolic {symbolic} notdef {} empty {} acroform {} unreachable {} programs {} | descriptors in place {in_place}, copies {copies}, new {fresh}, in place with an error {bad_shared}, /Widths rewritten {rewidth} | bytes {before} → {} | {took} ms | (a) 150 dpi: pages {pages}, differing {differ}, with distant {far} | foreign objects changed {changed}, service objects dropped {dropped}{cid_line}",
+            "{label}: {classes:?} symbolic {symbolic} notdef {} empty {} acroform {} unreachable {} programs {} | descriptors in place {in_place}, copies {copies}, new {fresh}, in place with an error {bad_shared}, /Widths rewritten {rewidth} | bytes {before} → {} | {took} ms | (a) 150 ppi: pages {pages}, differing {differ}, with distant {far} | foreign objects changed {changed}, service objects dropped {dropped}{cid_line}",
             r.notdef.len(),
             r.empty.len(),
             r.acroform.len(),

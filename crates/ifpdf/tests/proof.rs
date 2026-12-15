@@ -104,17 +104,17 @@ fn ihdr(png: &[u8]) -> (u32, u32, u8) {
 
 /// The proof API PNG with the CLI parameters (brief P5a, R3): page 1, box `media`; profile in
 /// the file — built-in sRGB (brief S1-71 P2b, item 5).
-fn api(pdf: &[u8], dpi: u32, k: u8, transparent: bool, profiles: Profiles) -> Vec<u8> {
+fn api(pdf: &[u8], ppi: u32, k: u8, transparent: bool, profiles: Profiles) -> Vec<u8> {
     let rgb = profiles.bytes().rgb.to_vec();
-    api_preview(pdf, dpi, k, transparent, profiles)
+    api_preview(pdf, ppi, k, transparent, profiles)
         .image()
-        .png(dpi, Some(FileProfile::Srgb(&rgb)))
+        .png(ppi, Some(FileProfile::Srgb(&rgb)))
         .unwrap()
 }
 
 fn api_preview(
     pdf: &[u8],
-    dpi: u32,
+    ppi: u32,
     k: u8,
     transparent: bool,
     profiles: Profiles,
@@ -123,7 +123,7 @@ fn api_preview(
     let page = doc.page(1).unwrap().unwrap();
     let cores = std::thread::available_parallelism().map_or(1, usize::from);
     let (resources, _) = Resources::for_machine(cores, ifpdf_host::physical_memory());
-    let mut render = ifpdf_render::Options::new(dpi);
+    let mut render = ifpdf_render::Options::new(ppi);
     render.page_box = BoxKind::Media;
     render.bpc = true;
     render.profiles = profiles;

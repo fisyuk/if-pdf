@@ -1,6 +1,6 @@
 //! A3 'corpus spaces' (brief S1-15, the reviewer's R9): each distinct Separation, DeviceN and
 //! Indexed from the resources of the `stand_list.txt` pages (and the forms in them) — a synthetic
-//! page with a space ramp against gs at 72 dpi on `tiffsep` and `psdcmyk16`, the recipe
+//! page with a space ramp against gs at 72 ppi on `tiffsep` and `psdcmyk16`, the recipe
 //! `gsref.txt`. Separation — 256 tints and edges; DeviceN — each component 0…1 and 64 seeded sets;
 //! Indexed — all entries. The synthetic pages and `report.tsv` are written into `PDFE_SPACES_OUT`,
 //! else `<copy>/target/tmp/color_corpus/spaces` (`CARGO_TARGET_TMPDIR`, S1-82); the output path

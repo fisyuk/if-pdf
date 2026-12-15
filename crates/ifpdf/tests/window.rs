@@ -8,7 +8,7 @@ use std::path::Path;
 
 use common::{bin, call, dir, raw, stream_bytes};
 
-/// The T2 page of `ifpdf-preview` (60.6 × 50.45 pt: 61 × 50 at 72 dpi, H_k = 202 at k = 4): fills
+/// The T2 page of `ifpdf-preview` (60.6 × 50.45 pt: 61 × 50 at 72 ppi, H_k = 202 at k = 4): fills
 /// with fractional edges and one RGB image, the top-left pixel unpainted.
 fn t2_page() -> Vec<u8> {
     let content = "0.2 0.4 0.6 rg 3.3 4.7 20.2 30.1 re f 0.9 0.1 0.1 rg 25.5 10.25 34.9 38.35 re f \

@@ -30,15 +30,15 @@ fn preview_through_kept() {
     let doc = Arc::new(Document::open(Bytes::from(pdf.bytes()), &Limits::default()).unwrap());
     let page = doc.page(1).unwrap().unwrap();
     let kept = KeptDocument::new(doc.clone(), u64::MAX);
-    for (k, dpi) in [72, 150].into_iter().enumerate() {
+    for (k, ppi) in [72, 150].into_iter().enumerate() {
         let mut options = PreviewOptions {
-            render: Options::new(dpi),
+            render: Options::new(ppi),
             ..PreviewOptions::default()
         };
         let fresh = preview_max_k(&doc, &page, &options, 4);
         options.render.kept = Some(kept.clone());
         let served = preview_max_k(&doc, &page, &options, 4);
-        assert_eq!(format!("{served:?}"), format!("{fresh:?}"), "{dpi} dpi");
+        assert_eq!(format!("{served:?}"), format!("{fresh:?}"), "{ppi} ppi");
         assert!(fresh.is_ok());
         if k > 0 {
             assert!(kept.stats().hits > 0, "{:?}", kept.stats());
@@ -48,7 +48,7 @@ fn preview_through_kept() {
 
 /// K10 (brief S1-178 P2): the preview's output link is a store entry. The page has DeviceCMYK
 /// fills only, so the render keeps no link and no image record: the one entry is the preview's
-/// link, built at 72 dpi and served at 150.
+/// link, built at 72 ppi and served at 150.
 #[test]
 fn preview_link_kept() {
     let pdf = Pdf::new(
@@ -58,18 +58,18 @@ fn preview_link_kept() {
     let doc = Arc::new(Document::open(Bytes::from(pdf.bytes()), &Limits::default()).unwrap());
     let page = doc.page(1).unwrap().unwrap();
     let kept = KeptDocument::new(doc.clone(), u64::MAX);
-    for (k, dpi) in [72, 150].into_iter().enumerate() {
+    for (k, ppi) in [72, 150].into_iter().enumerate() {
         let mut options = PreviewOptions {
-            render: Options::new(dpi),
+            render: Options::new(ppi),
             ..PreviewOptions::default()
         };
         let fresh = preview_max_k(&doc, &page, &options, 4);
         options.render.kept = Some(kept.clone());
         let served = preview_max_k(&doc, &page, &options, 4);
-        assert_eq!(format!("{served:?}"), format!("{fresh:?}"), "{dpi} dpi");
+        assert_eq!(format!("{served:?}"), format!("{fresh:?}"), "{ppi} ppi");
         assert!(fresh.is_ok());
         let stats = kept.stats();
-        assert_eq!(stats.items - stats.pages, 1, "{dpi} dpi: {stats:?}");
+        assert_eq!(stats.items - stats.pages, 1, "{ppi} ppi: {stats:?}");
         if k > 0 {
             assert!(stats.hits >= 1, "{stats:?}");
         }

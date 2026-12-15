@@ -33,7 +33,7 @@ pub(super) struct Strokes {
     /// The count of the strokes of a page (R14): the limits — by the accumulated.
     work: StrokeWork,
     limits: StrokeLimits,
-    /// The gs stroke adjust if `/SA` is not set: a resolution below 150 dpi (`research/22` §1,
+    /// The gs stroke adjust if `/SA` is not set: a resolution below 150 ppi (`research/22` §1,
     /// `research/20` §3.1) — for the discrepancy count and the gs mode. Its own default is `false`
     /// (ISO 32000-1, Table 52; the coordinator's answer of 2026-11-29, `review.md`).
     gs_adjust: bool,
@@ -350,6 +350,13 @@ impl Device<'_> {
         pen: Option<&Pen>,
     ) -> Result<(Option<PixelRect>, Option<Runs>), Error> {
         let paint = matches!(pass, Pass::Paint);
+        // S1-215 P2: a path stroke (no glyph pen: its `painted` feeds the pen's counts) not
+        // painted by a pattern (`Pass::Shading`; a pattern stroke under the compositor by its
+        // colour) may build only the window's rows.
+        let eligible =
+            pen.is_none() && !matches!(pass, Pass::Shading) && self.path_cuttable(state, true);
+        let rows = self.image_cut.path_window(eligible);
+        let mut cut = ifpdf_raster::RowCut::default();
         // In a Type 3 glyph — also by the `d1` cache frame, as a fill (measurement of step 5 of
         // S1-18: T-d1-stroke-*).
         let area = self.area(&state.clip)?;
@@ -439,10 +446,12 @@ impl Device<'_> {
         let mut painted: Option<PixelRect> = None;
         let mut out = None;
         let result = if matches!(pass, Pass::Area | Pass::Shading) {
-            ifpdf_raster::stroke_area(raster, &s, gradient, work).map(|runs| {
-                painted = runs.bounds();
-                out = Some(runs);
-            })
+            ifpdf_raster::stroke_area_rows(raster, &s, gradient, work, (rows, &mut cut)).map(
+                |runs| {
+                    painted = runs.bounds();
+                    out = Some(runs);
+                },
+            )
         } else {
             // The painting is shared with fill and text ([`super::Painter`]): the pixel limit, the
             // planes, the dropping of the 'smooth colour' (S1-17).
@@ -453,7 +462,7 @@ impl Device<'_> {
                 pixels: &mut self.spent.pixels,
                 limit: self.limits.pixels,
             };
-            ifpdf_raster::stroke(raster, &s, gradient, work, &mut |runs| {
+            ifpdf_raster::stroke_rows(raster, &s, gradient, work, (rows, &mut cut), &mut |runs| {
                 if let Some(b) = runs.bounds() {
                     painted = Some(match painted {
                         Some(r) => PixelRect {
@@ -489,6 +498,7 @@ impl Device<'_> {
                 self.strokes.work.gs_differs = counted.saturating_add(1);
             }
         }
+        self.image_cut.path(eligible, cut);
         // The stroke count — into the page count, also on refusal.
         let work = self.strokes.work;
         self.double = if matches!(pass, Pass::Area) {
@@ -804,11 +814,11 @@ impl Device<'_> {
             })
         } else if let By::Tiling = fill_by {
             // A tiling part: the area a solid fill would paint (S1-49 rule 1).
-            let runs = self.fill_runs(path, rule, state)?;
+            let runs = self.fill_runs(path, rule, state, false)?;
             Some(pattern_part(runs, compose::Look::of(state)))
         } else if self.color(state)? {
             // The parts of `B` — outside R4 of S1-39: `fill_runs` yields no `twice` list.
-            let runs = self.fill_runs(path, rule, state)?;
+            let runs = self.fill_runs(path, rule, state, true)?;
             Some(compose::Part {
                 runs,
                 ink: self.ink.clone(),

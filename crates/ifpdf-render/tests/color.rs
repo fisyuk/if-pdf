@@ -1,6 +1,6 @@
 //! A3: colour synthetics against gs (brief S1-15). The plate hashes are in `tests/color.tsv`: one
 //! line per case × mode × device × resolution × profile set — name, mode (`normal`, `draft`),
-//! device, dpi, set (`gsref`, `foreign`), sha256 of the input, size, the hash of the plate set (as
+//! device, ppi, set (`gsref`, `foreign`), sha256 of the input, size, the hash of the plate set (as
 //! in `tests/synthetic.rs`; for `psdcmyk16` — with free slots, if a colourant is in the shared
 //! buffer) or an expectation (`not_ready`).
 //!
@@ -17,7 +17,7 @@
 //!
 //! Catches: a colour conversion of the own render ≠ gs (spaces of `research/23` §10, own families);
 //! axes: `tiffsep`/`psdcmyk16` — 8- and 16-bit conversion; `normal`/`draft` — the draft colour
-//! path; profile sets `gsref`/`foreign` — the profile choice; 72 dpi — colour reads no scale
+//! path; profile sets `gsref`/`foreign` — the profile choice; 72 ppi — colour reads no scale
 //! (S1-81-P6).
 
 #[path = "color/cases.rs"]
@@ -70,7 +70,7 @@ impl Device {
     }
 }
 
-const DPI: u32 = 72;
+const PPI: u32 = 72;
 
 /// Job: case × mode × device.
 struct Job<'a> {
@@ -82,7 +82,7 @@ struct Job<'a> {
 impl Job<'_> {
     fn key(&self) -> String {
         format!(
-            "{}\t{}\t{}\t{DPI}\t{}",
+            "{}\t{}\t{}\t{PPI}\t{}",
             self.case.name,
             if self.draft { "draft" } else { "normal" },
             self.device.name(),
@@ -91,7 +91,7 @@ impl Job<'_> {
     }
 
     fn options(&self) -> Options {
-        let mut o = common::gs_options(DPI);
+        let mut o = common::gs_options(PPI);
         o.bits = self.device.bits();
         o.draft = self.draft;
         o.profiles = self.case.set.render();
@@ -102,7 +102,7 @@ impl Job<'_> {
     }
 
     fn recipe(&self) -> gsref::Recipe {
-        let mut r = gsref::Recipe::new(self.device.gsref(), DPI);
+        let mut r = gsref::Recipe::new(self.device.gsref(), PPI);
         r.profiles = Some(self.case.set.recipe());
         r
     }
@@ -223,7 +223,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "§10-G",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[ColorKind::Cal],
         why: "§10, family G: DeviceGray — K = 1 − g without an intent, ICCBased sGrey — by its own profile (ISO 32000-2 §10.3.2 → §10.4.2.3, §8.6.5.5); gs — the K curve by the intent, sGrey as DeviceGray",
@@ -231,7 +231,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "§10-G",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[ColorKind::Cal],
         why: "§10, family G: DeviceGray — K = 1 − g without an intent, ICCBased sGrey — by its own profile (ISO 32000-2 §10.3.2 → §10.4.2.3, §8.6.5.5); gs — the K curve by the intent, sGrey as DeviceGray",
@@ -239,7 +239,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "§10-I",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: "§10, Indexed base DeviceGray — K = 1 − g; gs — the K curve (differs at 16 bits)",
@@ -247,7 +247,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "§10-G18",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: "unknown intent → R, tint 0.0625: K = 1 − g; gs — the K curve",
@@ -255,7 +255,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "§10-G18",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: "unknown intent → R, tint 0.0625: K = 1 − g; gs — the K curve",
@@ -263,7 +263,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "КП-CG-Perceptual",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: "Separation ramp with an alternate DeviceGray — K = 1 − g without an intent; gs — the K curve by the intent (the ramp tints differ at R too)",
@@ -271,7 +271,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "КП-CG-Perceptual",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: "Separation ramp with an alternate DeviceGray — K = 1 − g without an intent; gs — the K curve by the intent (the ramp tints differ at R too)",
@@ -279,7 +279,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "КП-CG-RelativeColorimetric",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: "Separation ramp with an alternate DeviceGray — K = 1 − g without an intent; gs — the K curve by the intent (the ramp tints differ at R too)",
@@ -287,7 +287,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "КП-CG-RelativeColorimetric",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: "Separation ramp with an alternate DeviceGray — K = 1 − g without an intent; gs — the K curve by the intent (the ramp tints differ at R too)",
@@ -295,7 +295,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "КП-CG-Saturation",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: "Separation ramp with an alternate DeviceGray — K = 1 − g without an intent; gs — the K curve by the intent (the ramp tints differ at R too)",
@@ -303,7 +303,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "КП-CG-Saturation",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: "Separation ramp with an alternate DeviceGray — K = 1 − g without an intent; gs — the K curve by the intent (the ramp tints differ at R too)",
@@ -311,7 +311,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "КП-CG-AbsoluteColorimetric",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: "Separation ramp with an alternate DeviceGray — K = 1 − g without an intent; gs — the K curve by the intent (the ramp tints differ at R too)",
@@ -319,7 +319,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "КП-CG-AbsoluteColorimetric",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: "Separation ramp with an alternate DeviceGray — K = 1 − g without an intent; gs — the K curve by the intent (the ramp tints differ at R too)",
@@ -327,7 +327,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "КП-indexed",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: "Indexed base DeviceGray — K = 1 − g; gs — the K curve (differs at 16 bits)",
@@ -335,7 +335,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "И-icc-gray",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: "ICCBased with sGrey bytes — by its own profile (ISO 32000-2 §8.6.5.5, §10.3.1); gs — as DeviceGray (the K curve)",
@@ -343,7 +343,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "И-icc-gray",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: "ICCBased with sGrey bytes — by its own profile (ISO 32000-2 §8.6.5.5, §10.3.1); gs — as DeviceGray (the K curve)",
@@ -351,7 +351,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "И-icc-gray-ramp-RelativeColorimetric",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: "ICCBased with sGrey bytes at R — by its own profile; gs — the K curve",
@@ -359,7 +359,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "И-icc-gray-ramp-RelativeColorimetric",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: "ICCBased with sGrey bytes at R — by its own profile; gs — the K curve",
@@ -367,7 +367,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "И-gray-icc-first",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: "the 'first event' of gray at an intent other than R: by the standard there is no order — DeviceGray K = 1 − g, ICCBased by its own profile; gs — the sGrey link or the curve by the first event",
@@ -375,7 +375,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "И-gray-icc-first",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: "the 'first event' of gray at an intent other than R: by the standard there is no order — DeviceGray K = 1 − g, ICCBased by its own profile; gs — the sGrey link or the curve by the first event",
@@ -383,7 +383,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "И-gray-dev-first",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: "the 'first event' of gray at an intent other than R: by the standard there is no order — DeviceGray K = 1 − g, ICCBased by its own profile; gs — the sGrey link or the curve by the first event",
@@ -391,7 +391,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "И-gray-dev-first",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: "the 'first event' of gray at an intent other than R: by the standard there is no order — DeviceGray K = 1 − g, ICCBased by its own profile; gs — the sGrey link or the curve by the first event",
@@ -399,7 +399,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "И-gray-alt-first",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: "the 'first event' of gray at an intent other than R: by the standard there is no order — DeviceGray K = 1 − g, ICCBased by its own profile; gs — the sGrey link or the curve by the first event",
@@ -407,7 +407,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "И-gray-alt-first",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: "the 'first event' of gray at an intent other than R: by the standard there is no order — DeviceGray K = 1 − g, ICCBased by its own profile; gs — the sGrey link or the curve by the first event",
@@ -415,7 +415,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "И-gray-idx-icc",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: "the 'first event' of gray at an intent other than R: by the standard there is no order — DeviceGray K = 1 − g, ICCBased by its own profile; gs — the sGrey link or the curve by the first event",
@@ -423,7 +423,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "И-gray-idx-icc",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: "the 'first event' of gray at an intent other than R: by the standard there is no order — DeviceGray K = 1 − g, ICCBased by its own profile; gs — the sGrey link or the curve by the first event",
@@ -431,7 +431,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "И-gray-icc-abs",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: "the 'first event' of gray at an intent other than R: by the standard there is no order — DeviceGray K = 1 − g, ICCBased by its own profile; gs — the sGrey link or the curve by the first event",
@@ -439,7 +439,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "И-gray-icc-abs",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: "the 'first event' of gray at an intent other than R: by the standard there is no order — DeviceGray K = 1 − g, ICCBased by its own profile; gs — the sGrey link or the curve by the first event",
@@ -447,7 +447,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "И-gray-cs",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: "registration of a spot colourant with an alternate DeviceGray at P: by the standard builds no link, DeviceGray — K = 1 − g; gs — the sGrey → output link",
@@ -455,7 +455,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "И-gray-cs",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: "registration of a spot colourant with an alternate DeviceGray at P: by the standard builds no link, DeviceGray — K = 1 − g; gs — the sGrey → output link",
@@ -463,7 +463,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "И-gray-cs-after",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: "registration of a spot colourant with an alternate DeviceGray at P: by the standard builds no link, DeviceGray — K = 1 − g; gs — the sGrey → output link",
@@ -471,7 +471,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "И-gray-cs-after",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: "registration of a spot colourant with an alternate DeviceGray at P: by the standard builds no link, DeviceGray — K = 1 − g; gs — the sGrey → output link",
@@ -479,7 +479,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "И-gray-cs-other",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: "registration of a spot colourant with an alternate DeviceGray at P: by the standard builds no link, DeviceGray — K = 1 − g; gs — the sGrey → output link",
@@ -487,7 +487,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "И-gray-cs-other",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: "registration of a spot colourant with an alternate DeviceGray at P: by the standard builds no link, DeviceGray — K = 1 − g; gs — the sGrey → output link",
@@ -495,7 +495,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "И-gray-cs-fill",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: "registration of a spot colourant with an alternate DeviceGray at P: by the standard builds no link, DeviceGray — K = 1 − g; gs — the sGrey → output link",
@@ -503,7 +503,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "И-gray-cs-fill",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: "registration of a spot colourant with an alternate DeviceGray at P: by the standard builds no link, DeviceGray — K = 1 − g; gs — the sGrey → output link",
@@ -511,7 +511,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "О-gray-OP0",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: "DeviceGray under overprint — K = 1 − g; gs — the K curve (differs at 16 bits)",
@@ -519,7 +519,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "О-gray-OP1",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: "DeviceGray under overprint — K = 1 − g; gs — the K curve (differs at 16 bits)",
@@ -527,7 +527,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "О-cache-intent",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: "gray at P — K = 1 − g without an intent; gs — the K curve by the intent",
@@ -535,7 +535,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "О-cache-intent",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Gray,
         also: &[],
         why: "gray at P — K = 1 − g without an intent; gs — the K curve by the intent",
@@ -543,7 +543,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "§10-R",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::LabWhite,
         also: &[],
         why: LAB_WHITE_WHY,
@@ -551,7 +551,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "§10-R",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::LabWhite,
         also: &[ColorKind::Cal],
         why: LAB_WHITE_WHY,
@@ -559,7 +559,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "И-calrgb-0",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Cal,
         also: &[],
         why: CAL_WHY,
@@ -567,7 +567,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "И-calrgb-0",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Cal,
         also: &[],
         why: CAL_WHY,
@@ -575,7 +575,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "И-calgray-0",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Cal,
         also: &[],
         why: CAL_WHY,
@@ -583,7 +583,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "И-calgray-0",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Cal,
         also: &[],
         why: CAL_WHY,
@@ -591,7 +591,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "И-calrgb-1",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Cal,
         also: &[],
         why: CAL_WHY,
@@ -599,7 +599,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "И-calrgb-1",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Cal,
         also: &[],
         why: CAL_WHY,
@@ -607,7 +607,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "И-calgray-1",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Cal,
         also: &[],
         why: CAL_WHY,
@@ -615,7 +615,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "И-calgray-1",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::Cal,
         also: &[],
         why: CAL_WHY,
@@ -623,7 +623,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "О-lab-OP0",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::LabWhite,
         also: &[],
         why: LAB_WHITE_WHY,
@@ -631,7 +631,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "О-lab-OP0",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::LabWhite,
         also: &[],
         why: LAB_WHITE_WHY,
@@ -639,7 +639,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "О-lab-OP1",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::LabWhite,
         also: &[],
         why: LAB_WHITE_WHY,
@@ -647,7 +647,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "О-lab-OP1",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::LabWhite,
         also: &[],
         why: LAB_WHITE_WHY,
@@ -655,7 +655,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "И-icc-pso-saturation",
         device: "tiffsep",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::BpcIso,
         also: &[],
         why: BPC_ISO_WHY,
@@ -663,7 +663,7 @@ const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "И-icc-pso-saturation",
         device: "psdcmyk16",
-        dpi: 0,
+        ppi: 0,
         kind: ColorKind::BpcIso,
         also: &[],
         why: BPC_ISO_WHY,
@@ -677,7 +677,7 @@ const BPC_ISO_WHY: &str = "C12: ISO 18619 black point compensation at Saturation
 /// The job's row in [`KIND_ROWS`].
 fn kind_of(job: &Job<'_>) -> Option<&'static KindRow> {
     (!job.draft)
-        .then(|| kind_row(KIND_ROWS, &job.case.name, job.device.name(), DPI))
+        .then(|| kind_row(KIND_ROWS, &job.case.name, job.device.name(), PPI))
         .flatten()
 }
 
@@ -789,11 +789,11 @@ fn read_file() -> BTreeMap<String, (String, String, String)> {
         .filter(|l| !l.starts_with('#') && !l.is_empty())
     {
         let cols: Vec<&str> = line.split('\t').collect();
-        let [name, mode, device, dpi, set, sha, size, value] = cols[..] else {
+        let [name, mode, device, ppi, set, sha, size, value] = cols[..] else {
             panic!("line of color.tsv: {line}")
         };
         rows.insert(
-            format!("{name}\t{mode}\t{device}\t{dpi}\t{set}"),
+            format!("{name}\t{mode}\t{device}\t{ppi}\t{set}"),
             (sha.to_string(), size.to_string(), value.to_string()),
         );
     }
@@ -1066,7 +1066,7 @@ fn with_gs() {
     });
     if regen {
         let mut text = String::from(
-            "# Синтетика цвета S1-15 (бриф A3): имя\tрежим\tустройство\tdpi\tнабор\tsha256 \
+            "# Синтетика цвета S1-15 (бриф A3): имя\tрежим\tустройство\tppi\tнабор\tsha256 \
              входа\tразмер\tхеш пластин или ожидание. Пересчёт — только из эталонов gs.\n",
         );
         for (line, _) in &results {
@@ -1164,7 +1164,7 @@ fn families_are_complete() {
 }
 
 /// R14 limits on the synthetics: the greatest colour count and spot colourant plane count among the
-/// 'matched' cases at 600 dpi (16 bit, the case's set) — a table in stderr. The margin (the
+/// 'matched' cases at 600 ppi (16 bit, the case's set) — a table in stderr. The margin (the
 /// coordinator's answer in `review.md` of S1-15): `function_ops` — at least 1000×; `decoded` and
 /// `cache` — at least 16× (one CMYK profile and its link set them); `links` and `spots` — only in
 /// the table. `#[ignore]`, release: `cargo test --release -p ifpdf-render --test color -- --ignored
@@ -1256,7 +1256,7 @@ fn byte_replacements() {
             let mut pdf = case.pdf.clone();
             let at = 15 + rng.below((body - 15) as u64) as usize;
             pdf[at] = REPLACEMENTS[rng.below(REPLACEMENTS.len() as u64) as usize];
-            let mut options = common::gs_options(DPI);
+            let mut options = common::gs_options(PPI);
             options.draft = (k + j) % 2 == 1;
             match ours(&pdf, &options, Device::Tiffsep) {
                 Ok(_) => ok += 1,

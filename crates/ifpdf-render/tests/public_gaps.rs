@@ -7,9 +7,9 @@
 //! Liberation Sans 2.1.5 of the engine's map.
 //!
 //! Catches: a raster ≠ gs on the gaps of the public sets (WinAnsi, Type 1/MM, d1, widgets, xref,
-//! `/DefaultRGB`, `/DefaultGray`/`/DefaultCMYK`); axes: 72 and 300 dpi on `tiffsep`; `psdcmyk16` —
-//! one case per family of wa, x, w, mm, d1, all cases of dr and dgc; dgc at 300 dpi only with an
-//! image or a shading — sampled paths (S1-81-P6); dr at 72 dpi only (S1-81-P7).
+//! `/DefaultRGB`, `/DefaultGray`/`/DefaultCMYK`); axes: 72 and 300 ppi on `tiffsep`; `psdcmyk16` —
+//! one case per family of wa, x, w, mm, d1, all cases of dr and dgc; dgc at 300 ppi only with an
+//! image or a shading — sampled paths (S1-81-P6); dr at 72 ppi only (S1-81-P7).
 
 mod common;
 #[path = "r11/harness.rs"]
@@ -29,7 +29,7 @@ const R7_PLUS: &str = "R7+ (S1-17)";
 /// The label of gs complaints ('Ilya'): an invalid `/DefaultRGB` (brief S1-34, R10, the four-case
 /// rule).
 const ILYA: &str = "Ilya";
-/// A part of the `pdf.by_standard` text of the S1-24 stroke count: at 72 dpi gs adjusts the stroke
+/// A part of the `pdf.by_standard` text of the S1-24 stroke count: at 72 ppi gs adjusts the stroke
 /// itself (`/SA` is `false` by default, ISO 32000-2 table 51 and 10.7.5; brief S1-151, D2), the
 /// pixels of these cases match.
 const STROKE_SA: &str = "table 51 and 10.7.5";
@@ -688,7 +688,7 @@ fn d1() -> Vec<Case> {
             }),
         ));
     }
-    // The stroke is drawn (except `Tr 3`) — at 72 dpi the S1-24 stroke count.
+    // The stroke is drawn (except `Tr 3`) — at 72 ppi the S1-24 stroke count.
     out.into_iter()
         .map(|c| {
             if c.name.ends_with("tr3") || c.counted.is_some() {
@@ -811,7 +811,7 @@ fn widgets() -> Vec<Case> {
             ),
         ));
         // Brief S1-171, D2 (e): the `/MK` border, drawn as gs draws it; the stroke of `/BC` on
-        // whole points gives the pixels of gs at 72 dpi with the stroke note.
+        // whole points gives the pixels of gs at 72 ppi with the stroke note.
         for (label, mk) in [
             ("bg", "/MK << /BG [1 0 0] >>"),
             ("bc", "/MK << /BC [0 0 1] >>"),
@@ -1147,7 +1147,7 @@ fn dr_place(d: &mut Doc, place: Place) -> (Vec<u8>, String) {
             format!("/DeviceRGB cs {DR_C} sc{DR_RECT}").into_bytes(),
             String::new(),
         ),
-        // An explicit `/SA false`: at 72 dpi gs otherwise adjusts the stroke itself (S1-24).
+        // An explicit `/SA false`: at 72 ppi gs otherwise adjusts the stroke itself (S1-24).
         Place::Stroke => (
             format!("/SA0 gs {DR_C} RG 8 w 10 10 50 50 re S").into_bytes(),
             "/ExtGState << /SA0 << /SA false >> >>".into(),
@@ -2080,8 +2080,8 @@ fn dg_paint(cmyk: bool, twin: bool, stroke: bool, c: &str) -> String {
 /// Places on a 200×100 page (step 0 of part 2): the top row — fill with black and mid-tone, stroke,
 /// an XObject image, an inline one; the bottom — Indexed with a Device* base, `sh`, a shading
 /// pattern, an Indexed image, an image in black. `twin` — the twin: without `/Default*`, the
-/// default space written explicitly everywhere. Stroke (`stroke`) — without gs only: at 72 dpi it
-/// has its own S1-24 entry (`STROKE_SA`), and at 300 dpi it has none.
+/// default space written explicitly everywhere. Stroke (`stroke`) — without gs only: at 72 ppi it
+/// has its own S1-24 entry (`STROKE_SA`), and at 300 ppi it has none.
 fn dgc_page(cmyk: bool, kind: Dg, twin: bool, stroke: bool) -> Vec<u8> {
     let mut d = Doc::default();
     let value = dg_value(&mut d, cmyk, kind);
@@ -3282,16 +3282,16 @@ fn gray_cmyk_by_standard_counts() {
 /// own hash.
 const MASK_CMYK_16: u16 = 2;
 
-/// Families on `tiffsep` at 72 and 300 dpi, `psdcmyk16` only for the first case of the family
-/// at 72 dpi (S1-81-P6, audit A rule).
+/// Families on `tiffsep` at 72 and 300 ppi, `psdcmyk16` only for the first case of the family
+/// at 72 ppi (S1-81-P6, audit A rule).
 const TIFFSEP_FAMILIES: [&str; 5] = ["wa", "x", "w", "mm", "d1"];
 
-/// Families at 72 dpi only, except the cases with an image or a shading ([`samples`]) — also
-/// at 300 dpi (S1-81-P6, audit A rule).
+/// Families at 72 ppi only, except the cases with an image or a shading ([`samples`]) — also
+/// at 300 ppi (S1-81-P6, audit A rule).
 const LOW_FAMILIES: [&str; 1] = ["dgc"];
 
-/// Families at 72 dpi only, the sampled cases too (S1-81-P7, decision 1): under the image and
-/// the shading rollbacks of S1-81-P6 no dr row turned red at 300 dpi, dgc 300 did.
+/// Families at 72 ppi only, the sampled cases too (S1-81-P7, decision 1): under the image and
+/// the shading rollbacks of S1-81-P6 no dr row turned red at 300 ppi, dgc 300 did.
 const LOW_ONLY_FAMILIES: [&str; 1] = ["dr"];
 
 /// Family of a case: its name up to the first `-` (`dr-page-rg` — dr).
@@ -3306,7 +3306,7 @@ fn samples(pdf: &[u8]) -> bool {
         .any(|m| pdf.windows(m.len()).any(|w| w == *m))
 }
 
-/// All cases at 72 dpi and the same ones at 300 dpi (A3), by the axis rules of [`TIFFSEP_FAMILIES`]
+/// All cases at 72 ppi and the same ones at 300 ppi (A3), by the axis rules of [`TIFFSEP_FAMILIES`]
 /// and [`LOW_FAMILIES`].
 fn all() -> Vec<Case> {
     let mut base: Vec<Case> = Vec::new();
@@ -3332,14 +3332,14 @@ fn all() -> Vec<Case> {
             out.push(c);
             continue;
         }
-        let mut hi = case(format!("{}@300", c.name), c.pdf.clone()).at_dpi(300);
+        let mut hi = case(format!("{}@300", c.name), c.pdf.clone()).at_ppi(300);
         hi.psd_job = !tiffsep_only;
         hi.expect = c.expect;
         hi.psd = c.psd;
         hi.codes = c.codes.clone();
         hi.complaint = c.complaint;
         hi.twin = c.twin.clone();
-        // The declared S1-34 entry — at 72 dpi only (stroke); for `dgc-*` — at both.
+        // The declared S1-34 entry — at 72 ppi only (stroke); for `dgc-*` — at both.
         if c.name.starts_with("dgc-") {
             hi.counted = c.counted;
         }
@@ -3381,7 +3381,7 @@ fn gs_differs_cases() -> Vec<Case> {
 fn own_gs_mode(c: &Case) -> (String, u64, usize) {
     let doc = common::open(&c.pdf);
     let page = doc.page(1).expect("page").expect("the page is readable");
-    let mut options = common::gs_options(c.dpi);
+    let mut options = common::gs_options(c.ppi);
     options.profiles = common::Set::Gsref.render();
     common::gs_rules(&mut options, true);
     let r = ifpdf_render::render(&doc, &page, &options).expect("render in the gs mode");
@@ -3398,7 +3398,7 @@ fn own_gs_mode(c: &Case) -> (String, u64, usize) {
 }
 
 /// The gs mode = gs (brief A3, `/DefaultRGB`): for the cases 'by the standard' the own render in
-/// the gs mode equals the gs reference `tiffsep` (72 and 300 dpi), without a count and without
+/// the gs mode equals the gs reference `tiffsep` (72 and 300 ppi), without a count and without
 /// `pdf.by_standard`.
 fn gs_mode_is_gs() {
     if !common::gs_ready(TITLE) {
@@ -3411,7 +3411,7 @@ fn gs_mode_is_gs() {
     let mut errors = Vec::new();
     for c in &cases {
         let input = common::input(&dir.0, &c.name, &c.pdf);
-        let mut recipe = gsref::Recipe::new(gsref::Device::Tiffsep, c.dpi);
+        let mut recipe = gsref::Recipe::new(gsref::Device::Tiffsep, c.ppi);
         recipe.profiles = Some(common::Set::Gsref.recipe());
         let reference = match gsref::reference_full(&cache, &input, 1, &recipe) {
             Ok((reference, _)) => reference,
@@ -3425,7 +3425,7 @@ fn gs_mode_is_gs() {
         if own != gs || differs != 0 || standard != 0 {
             errors.push(format!(
                 "{} @{}: режим gs {own} ≠ gs {gs} или счёт {differs}, pdf.by_standard {standard}",
-                c.name, c.dpi
+                c.name, c.ppi
             ));
         }
     }

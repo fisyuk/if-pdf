@@ -638,6 +638,98 @@ impl Placement {
         )
     }
 
+    /// The spans `[x0, x1)` of one device row of a `Portrait` placement inside the columns of
+    /// `visible` with the sample each takes, in x order (`along` from [`Self::axes`]): the spans
+    /// [`Self::row_spans`] paints on every device row of an image row. `span` returns whether to go
+    /// on.
+    fn portrait_spans(
+        &self,
+        along: &Dda,
+        visible: &PixelRect,
+        mut span: impl FnMut(i32, i32, u32) -> bool,
+    ) {
+        let (xa, xb) = clip_range(along.all(self.along), visible.x0, visible.x1);
+        let mut x = xa;
+        while x < xb {
+            let Some(i) = along.step_at(x, self.along) else {
+                break;
+            };
+            let end = along.cells(i, self.along).1.min(xb);
+            if end <= x || !span(x as i32, end as i32, i as u32) {
+                break;
+            }
+            x = end;
+        }
+    }
+
+    /// The distinct samples that [`Self::row_spans`] paints on every image row that paints in
+    /// `visible`, in the order of their first paint (brief S1-215 P1, the values pass): the samples
+    /// of one device row's spans for a `Portrait` placement (strictly monotone), the samples of the
+    /// device rows of `visible` for a `Landscape` one (monotone in y). Found without walking device
+    /// pixels. `None` for a `Skew` placement: its samples follow their parallelograms, row by row.
+    pub fn row_samples(&self, visible: &PixelRect) -> Option<Vec<u32>> {
+        let mut samples: Vec<u32> = Vec::new();
+        if self.empty() || visible.is_empty() {
+            return (self.orientation != Orientation::Skew).then_some(samples);
+        }
+        let (along, _) = self.axes();
+        match self.orientation {
+            Orientation::Portrait => self.portrait_spans(&along, visible, |_, _, i| {
+                samples.push(i);
+                true
+            }),
+            Orientation::Landscape => {
+                let (ya, yb) = self.landscape_rows(&along, visible);
+                for y in ya..yb {
+                    if let Some(i) = along.step_at(y, self.along).map(|i| i as u32)
+                        && samples.last() != Some(&i)
+                    {
+                        samples.push(i);
+                    }
+                }
+            }
+            Orientation::Skew => return None,
+        }
+        Some(samples)
+    }
+
+    /// Whether [`Self::row_spans`] of image row `j` in `visible` calls its `paint` at least once
+    /// (brief S1-215 P1, the values pass), without walking device pixels for a `Portrait` or
+    /// `Landscape` placement.
+    pub fn row_paints(&self, j: u32, visible: &PixelRect) -> bool {
+        if self.empty() || j >= self.height || visible.is_empty() {
+            return false;
+        }
+        let (along, across) = self.axes();
+        match self.orientation {
+            Orientation::Portrait => {
+                let (y0, y1) = clip_range(
+                    across.cells(i64::from(j), Edge::Low),
+                    visible.y0,
+                    visible.y1,
+                );
+                let mut any = false;
+                if y0 < y1 {
+                    self.portrait_spans(&along, visible, |_, _, _| {
+                        any = true;
+                        false
+                    });
+                }
+                any
+            }
+            Orientation::Landscape => {
+                let (x0, x1) = Self::landscape_columns(&across, j, visible);
+                let (ya, yb) = self.landscape_rows(&along, visible);
+                x0 < x1 && (ya..yb).any(|y| along.step_at(y, self.along).is_some())
+            }
+            Orientation::Skew => {
+                let mut any = false;
+                let _ = self.row_spans(j, visible, u64::MAX, |_, _, _, _| any = true);
+                any
+            }
+        }
+    }
+
     /// The plan of a `Landscape` placement in `visible` (S1-87 P3): for each device row y of the
     /// image cut to the rows of `visible`, the sample that [`Self::row_spans`] paints on it. `None`
     /// unless the placement is `Landscape`, the image is not empty and `visible` is not empty.
@@ -751,20 +843,11 @@ impl Placement {
                 }
                 // The spans of a device row depend only on x: computed for the first row, painted
                 // in the same order on every row, each paint charged as before.
-                let (xa, xb) = clip(along.all(self.along), visible.x0, visible.x1);
                 let mut spans = Vec::new();
-                let mut x = xa;
-                while x < xb {
-                    let Some(i) = along.step_at(x, self.along) else {
-                        break;
-                    };
-                    let end = along.cells(i, self.along).1.min(xb);
-                    if end <= x {
-                        break;
-                    }
-                    spans.push((x as i32, end as i32, i as u32));
-                    x = end;
-                }
+                self.portrait_spans(&along, visible, |x0, x1, i| {
+                    spans.push((x0, x1, i));
+                    true
+                });
                 for y in y0..y1 {
                     for &(x0, x1, i) in &spans {
                         charge(&mut work, 1)?;

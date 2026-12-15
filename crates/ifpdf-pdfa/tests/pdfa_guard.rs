@@ -11,9 +11,9 @@ use ifpdf_conform::{
     BROKEN, Date, Guard, Limits, OnBreak, Options, Part, Preserve, Preserved, RuleSet, Verdict,
 };
 use ifpdf_cos::Bytes;
-use ifpdf_draw::{Draw, DrawLimits, Info, IntentEdit};
-use ifpdf_model::{Dict, Document, EditOptions, Put, StreamData};
+use ifpdf_model::{Dict, Document, EditOptions, Object, Put, StreamData};
 use ifpdf_pdfa::{A1B, A2B, PdfaTarget, Policy};
+use ifpdf_pdfx::output_intents::{self, IntentEdit, IntentLimits};
 
 /// sRGB, ICC v2.3, class `mntr` (`ifpdf-color` profiles, README beside it).
 const SRGB: &[u8] = include_bytes!("../../ifpdf-color/profiles/sRGB.icc");
@@ -82,22 +82,17 @@ fn guarded(
     guard.save(&mut doc, &preserve, &options)
 }
 
-/// Output intents removed by the engine (`Draw::apply_intent_edit`).
+/// Output intents removed by the engine (`output_intents::edit`).
 fn remove_intents(doc: &mut Document) {
-    Draw::new(DrawLimits::default())
-        .apply_intent_edit(doc, &IntentEdit::Remove(None))
+    output_intents::edit(doc, &IntentEdit::Remove(None), &IntentLimits::default())
         .expect("intents removed");
 }
 
-/// A new `/Title` written to `/Info` and XMP by the engine (`Draw::set_info`).
-fn new_title(doc: &mut Document) {
-    let info = Info {
-        title: Some("Other".to_string()),
-        ..Info::default()
-    };
-    Draw::new(DrawLimits::default())
-        .set_info(doc, &info)
-        .expect("title set");
+/// A new dictionary that nothing references, added through `Document::batch`: an edit that
+/// breaks no rule.
+fn new_dictionary(doc: &mut Document) {
+    doc.batch(|batch| batch.add(Put::Object(Object::Dict(Dict::default()))))
+        .expect("dictionary added");
 }
 
 /// Claims of `bytes` by `set`.
@@ -163,13 +158,13 @@ fn breaking_edit_is_refused_or_dropped() {
     }
 }
 
-/// PDF/A-2b, a new `/Title` (part 2 has no `/Info` ↔ XMP rule; `Draw::set_info` writes
-/// both): the claim stays, nothing is dropped, veraPDF accepts the output.
+/// PDF/A-2b, an edit that breaks no rule (a new unreferenced dictionary): the claim stays, nothing
+/// is dropped, veraPDF accepts the output.
 #[test]
 fn edit_that_breaks_nothing_keeps_the_claim() {
     let input = rgb_2b();
     for on_break in [OnBreak::Refuse, OnBreak::Drop] {
-        let kept = guarded(&input, &[&ifpdf_pdfa::SET], on_break, new_title).expect("keeps");
+        let kept = guarded(&input, &[&ifpdf_pdfa::SET], on_break, new_dictionary).expect("keeps");
         assert!(kept.dropped.is_empty());
         let out = kept.saved.bytes.to_vec();
         assert_eq!(claims(&out, &ifpdf_pdfa::SET), [&A2B]);

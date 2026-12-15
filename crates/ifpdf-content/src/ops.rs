@@ -5652,6 +5652,7 @@ impl<'i, 'd> Run<'i, 'd> {
             .is_some_and(|found| matches!(found.object(), Some(Object::Bool(true))));
         Ok(Ok(Image {
             shared_space: true,
+            written_space: false,
             dict: Src::Value(value.clone()),
             space,
             width: checked.width,
@@ -5992,7 +5993,7 @@ impl<'i, 'd> Run<'i, 'd> {
         if visible && let Some(space) = &image.space {
             // A space parsed from the dictionary of an inline image at this `BI` is not remembered:
             // the memory would hold every one (re-check of the diff review, N2).
-            self.register_as(space, at.from, image.shared_space, true)?;
+            self.register_image(space, at.from, image.shared_space, image.written_space)?;
         }
         if image.skip == Skip::Paint {
             return Ok(());
@@ -8328,6 +8329,9 @@ pub(crate) fn inline_image(
     let mut refusal: Option<(String, bool)> = None;
     let mut reading = None;
     let mut shared_space = false;
+    // S1-201 D1, I1: the value parsed itself (an array), apart from `shared_space`, whose meaning is
+    // the memory identity.
+    let mut written_space = false;
     let mut space: Option<Arc<ColorSpace>> = match inline_get(&dict, b"CS", b"ColorSpace") {
         Some(_) if stencil => None,
         Some(Object::Name(name)) => match name.as_bytes() {
@@ -8371,6 +8375,7 @@ pub(crate) fn inline_image(
                 None
             }
             Ok((space, read)) => {
+                written_space = true;
                 reading = read;
                 Some(space)
             }
@@ -8592,6 +8597,7 @@ pub(crate) fn inline_image(
         ),
         data: Some(content.span(data_start, data_end)),
         shared_space,
+        written_space,
         inline_bytes: Some((content.bytes.clone(), data_start..data_end)),
         notes: checked.notes.into(),
         skip: checked.skip,

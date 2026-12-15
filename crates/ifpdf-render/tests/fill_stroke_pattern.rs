@@ -17,22 +17,22 @@ fn scene(name: &str) -> Vec<u8> {
     std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
 }
 
-/// Rendering options of a check: dpi, 16 bit, gs mode.
+/// Rendering options of a check: ppi, 16 bit, gs mode.
 #[derive(Clone, Copy, Debug)]
 struct How {
-    dpi: u32,
+    ppi: u32,
     sixteen: bool,
     gs_mode: bool,
 }
 
-/// 8 and 16 bit, 72 and 300 dpi, standard and gs mode (check 1).
+/// 8 and 16 bit, 72 and 300 ppi, standard and gs mode (check 1).
 fn every_how() -> Vec<How> {
     let mut out = Vec::new();
-    for dpi in [72, 300] {
+    for ppi in [72, 300] {
         for sixteen in [false, true] {
             for gs_mode in [false, true] {
                 out.push(How {
-                    dpi,
+                    ppi,
                     sixteen,
                     gs_mode,
                 });
@@ -43,7 +43,7 @@ fn every_how() -> Vec<How> {
 }
 
 fn options(how: How) -> ifpdf_render::Options {
-    let mut options = common::gs_options(how.dpi);
+    let mut options = common::gs_options(how.ppi);
     options.gs_mode = how.gs_mode;
     if how.sixteen {
         options.bits = Bits::Sixteen;
@@ -81,7 +81,7 @@ const SHADING_STATES: [&str; 8] = ["A", "U", "M", "S", "SU", "SM", "G1", "G2"];
 /// Check 1b: in a grouped `B` a shading part covers the pixels of the solid part (R1: the
 /// group is the solid colour's group; R2: the part is the single shading object on the
 /// part's area): the pixels with C > 0 and with K > 0 of hK, Ch and hh equal those of CK,
-/// at 8 and 16 bit, 72 and 300 dpi, in the standard and in gs mode.
+/// at 8 and 16 bit, 72 and 300 ppi, in the standard and in gs mode.
 #[test]
 fn shading_covers_like_solid() {
     for how in every_how() {
@@ -221,7 +221,7 @@ fn compatible_overprint_refused_as_solid() {
         pdf.bytes()
     };
     let how = How {
-        dpi: 72,
+        ppi: 72,
         sixteen: false,
         gs_mode: false,
     };
@@ -432,7 +432,7 @@ fn tiling_group_closes_once() {
     }
     // The tile limit in the fill cell: the limit error.
     let mut o = options(How {
-        dpi: 72,
+        ppi: 72,
         sixteen: false,
         gs_mode: false,
     });
@@ -473,7 +473,7 @@ fn tiling_text_memory_does_not_grow_with_shows() {
         pdf.bytes()
     };
     let how = How {
-        dpi: 72,
+        ppi: 72,
         sixteen: false,
         gs_mode: false,
     };

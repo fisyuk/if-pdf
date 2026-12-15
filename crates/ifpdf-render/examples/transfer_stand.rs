@@ -1,22 +1,23 @@
-//! The transfer stand (brief S1-33, A7, A9–A11): the kinds 'form', 'repeat', 'sheet' on the corpus
-//! and bombs. Only numbers leave the corpus; files go by keys: `gsref-inputs` — the hash name,
-//! `prod` — `prod-N`, `b2` and `web` — the number.
+//! The transfer stand (briefs S1-33, S1-35): the page transfer on the corpus and its bombs. Only
+//! numbers leave the corpus; files go by keys: `gsref-inputs` — the hash name, `prod` — `prod-N`,
+//! `b2` and `web` — the number. The kinds 'form', 'repeat', 'sheet' and their bombs drove the
+//! transfer of pages as forms, which moved to ifPDF Edit (S1-211).
 //!
-//! `transfer_stand <form|repeat|sheet> <gsref|web|prod>` (`prod` — the top level and `b2`) — lines
-//! in `<folder>/s133/<kind>.csv`, the first field is the SHA of the code. The finished files of the
-//! same SHA are skipped, a torn line is dropped, the lines of another SHA move the former CSV to
-//! `<kind>.<sha>.csv`. The lock `stand.lock` — the pid and the start time.
+//! Lines go to `<folder>/<s133|s135>/<kind>.csv`, the first field is the SHA of the code. The
+//! finished files of the same SHA are skipped, a torn line is dropped, the lines of another SHA move
+//! the former CSV to `<kind>.<sha>.csv`. The lock `stand.lock` — the pid and the start time.
 //! `transfer_stand <kind> <set> sample` — only the files of the gs sample (A10, the second run);
-//! the lines are written to `<kind>-sample.csv`. `transfer_stand bombs <1…14>` — the bomb A9.
+//! the lines are written to `<kind>-sample.csv`.
 //!
-//! `--out <folder>` is required (S1-82) except for `bombs`, `dump` and `why`; it may stand anywhere
-//! in the line. Without it or without its value — the usage line and exit code 2, nothing written.
+//! `--out <folder>` is required (S1-82) except for `bombs` and `why`; it may stand anywhere in the
+//! line. Without it or without its value — the usage line and exit code 2, nothing written.
 //! S1-33 kinds write into `<folder>/s133`, S1-35 kinds into `<folder>/s135`; `stand.lock` and the
 //! gs work folders lie inside them, as before. The corpus is `corpus-private` of the main checkout:
 //! run from inside a checkout of the repository. The former layout — `--out <main
 //! checkout>/corpus-private`.
 //!
-//! Part 2: `transfer_stand composes <set>` — the time of the `Composes` flag for page 1 (A11).
+//! S1-33 part 2: `transfer_stand composes <gsref|web|prod>` — the time of the `Composes` flag for
+//! page 1 (A11); `transfer_stand bombs 5` — the same flag on 1000 pages.
 //!
 //! S1-35 (A6): `transfer_stand <page|twice|merge> <gsref|web|pdf|prod>` — a transfer page by page;
 //! the lines in `<folder>/s135/<kind>.csv` (`prod` — the top level, `b2`, `b3`, `b4`; `pdf` —
@@ -24,8 +25,7 @@
 //!
 //! S1-63 (P-TM): merging the output intents of the inputs and the form fields when pages are
 //! transferred are product steps; their bombs (7, 10, 13, 16–19, 21, 22) are in the product's build
-//! stand, the kind 'sheet' without merging, for the kinds `page`, `twice`, `merge` the field
-//! columns are empty.
+//! stand; for the kinds `page`, `twice`, `merge` the field columns are empty.
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::hash::{DefaultHasher, Hasher};
@@ -35,16 +35,15 @@ use std::process::{Command, ExitCode};
 use std::sync::OnceLock;
 use std::time::Instant;
 
-use ifpdf_cos::testing::{flat, zlib};
+use ifpdf_cos::testing::flat;
 use ifpdf_model::{
-    Body, BoxKind, Bytes, Category, Dict, Document, ErrorKind, Form, FormGroup, FormOptions,
-    Limits, ObjId, Object, PageSpec, Put, Rect, Report, SaveOptions, StreamData, Transfer, Version,
+    Body, Bytes, Dict, Document, Limits, ObjId, Object, Report, SaveOptions, Transfer, Version,
     Warning,
 };
 use ifpdf_render::{Composes, Options, Plates, Samples};
 
-/// Usage line (S1-82: `--out` is required except for `bombs`, `dump`, `why`).
-const USAGE: &str = "usage: transfer_stand <form|repeat|sheet|page|twice|merge> \
+/// Usage line (S1-82: `--out` is required except for `bombs` and `why`).
+const USAGE: &str = "usage: transfer_stand <page|twice|merge|composes> \
      <gsref|web|pdf|prod> [sample] --out <folder> | bombs <1…22>";
 /// Output folder from `--out` (S1-82).
 static OUT_ROOT: OnceLock<PathBuf> = OnceLock::new();
@@ -70,9 +69,8 @@ fn out135() -> PathBuf {
     OUT_ROOT.get().expect("--out").join("s135")
 }
 const GS: &str = "/opt/homebrew/bin/gs";
-const DPI: u32 = 36;
+const PPI: u32 = 36;
 const V17: Version = Version { major: 1, minor: 7 };
-const EMPTY: &str = ",,,,,,,,,,,,,,,";
 
 fn main() -> ExitCode {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
@@ -92,9 +90,6 @@ fn main() -> ExitCode {
         // The third word `build` — only build the source: the base of the memory peak.
         BUILD_ONLY.with(|b| b.set(args.get(2).is_some_and(|a| a == "build")));
         return bomb(set);
-    }
-    if view == "dump" {
-        return dump(&args);
     }
     if view == "why" {
         // A breakdown of the refusals of the kind 'page' (A6): `transfer_stand why <set> <key>…` —
@@ -183,27 +178,6 @@ fn main() -> ExitCode {
         .expect("CSV");
     let started = Instant::now();
     match view.as_str() {
-        "form" | "repeat" => {
-            for (index, (key, file)) in files.iter().enumerate() {
-                let sampled = gs_sample(set, index);
-                if done.contains(key) || (sample_only && !sampled) {
-                    continue;
-                }
-                let bytes = std::fs::read(file).unwrap_or_default();
-                let rows = if view == "form" {
-                    form_view(&bytes, sampled)
-                } else {
-                    vec![repeat_view(&bytes)]
-                };
-                let mut text = String::new();
-                for row in rows {
-                    let _ = writeln!(text, "{sha},{view},{set},{key},{row}");
-                }
-                out.write_all(text.as_bytes()).expect("CSV");
-                out.flush().expect("CSV");
-            }
-        }
-        "sheet" => sheet_view(set, &files, &sha, &done, sample_only, &mut out),
         "page" | "twice" => {
             for (index, (key, file)) in files.iter().enumerate() {
                 let sampled = view == "page" && gs_sample(set, index);
@@ -257,76 +231,6 @@ fn main() -> ExitCode {
     }
     eprintln!("{view} {set}: {:.1} s", started.elapsed().as_secs_f64());
     ExitCode::SUCCESS
-}
-
-/// A breakdown (F5_gs): `transfer_stand dump <in.pdf> <page> <variant> <out.pdf>` — a sheet of the
-/// kind 'form' without render. The variant — the form group `isolate`, `drop`, `asis`; the manual
-/// variants `pagegroup` (the form `isolate`, the sheet has the page group of the source: a form
-/// group without `/I`) and `pagegroup_drop` (the same, the form has no group).
-fn dump(args: &[String]) -> ExitCode {
-    let (Some(input), Some(number), Some(choice), Some(output)) = (
-        args.get(1),
-        args.get(2).and_then(|n| n.parse::<usize>().ok()),
-        args.get(3),
-        args.get(4),
-    ) else {
-        eprintln!("transfer_stand dump <in.pdf> <page> <variant> <out.pdf>");
-        return ExitCode::from(2);
-    };
-    let (group, page_group, form_group) = match choice.as_str() {
-        "isolate" => (FormGroup::Isolate, false, true),
-        "drop" => (FormGroup::Drop, false, true),
-        "asis" => (FormGroup::AsIs, false, true),
-        "pagegroup" => (FormGroup::Isolate, true, true),
-        "pagegroup_drop" => (FormGroup::Isolate, true, false),
-        _ => return ExitCode::from(2),
-    };
-    let bytes = std::fs::read(input).unwrap_or_default();
-    let written = open(&bytes).and_then(|source| {
-        let mut target = Document::new(V17, &Limits::default())?;
-        let moved =
-            Transfer::new(&source).forms(&mut target, &[number], &FormOptions::new(group))?;
-        let form = &moved.value[0];
-        let sheet = sheet_doc(&[(form.id, 0.0, 0.0)], form.size, &mut target)?;
-        if !page_group {
-            return Ok(sheet);
-        }
-        let mut copied = None;
-        target.edit(form.id, |put| {
-            if let Put::Stream { dict, .. } = put {
-                copied = if form_group {
-                    dict.get(b"Group").cloned()
-                } else {
-                    dict.remove(b"Group")
-                };
-            }
-            Ok(())
-        })?;
-        let Some(Object::Dict(mut group)) = copied else {
-            return Ok(sheet);
-        };
-        group.remove(b"I");
-        let page = target
-            .page(1)
-            .and_then(Result::ok)
-            .and_then(|page| page.id())
-            .ok_or_else(|| ifpdf_model::Error::new(ErrorKind::Malformed, "sheet without a page"))?;
-        target.edit(page, |put| {
-            if let Put::Object(Object::Dict(dict)) = put {
-                dict.insert(ifpdf_model::Name::new("Group"), Object::Dict(group));
-            }
-            Ok(())
-        })?;
-        Ok(target.save(&SaveOptions::default())?.bytes.to_vec())
-    });
-    match written {
-        Ok(sheet) if std::fs::write(output, &sheet).is_ok() => ExitCode::SUCCESS,
-        Ok(_) => ExitCode::from(1),
-        Err(error) => {
-            eprintln!("{}", error.code());
-            ExitCode::from(1)
-        }
-    }
 }
 
 /// gs — `prod` and `b2` entirely, every 10th file of `gsref-inputs` and `web`.
@@ -506,26 +410,6 @@ fn own_raster(plates: &Plates) -> Raster {
     }
 }
 
-/// Own render of the page `page` at 36 dpi; an error — the code.
-fn own(doc: &Document, page: usize, kind: BoxKind) -> Result<(Raster, Vec<Warning>), String> {
-    let page = doc
-        .page(page)
-        .ok_or("нет страницы")?
-        .map_err(|e| e.code().to_string())?;
-    let mut options = Options::new(DPI);
-    // The comparison with gs is in the gs set-up (brief S1-50, part 1, 'Infrastructure' (b)).
-    options.bpc = true;
-    options.page_box = kind;
-    let rendered = ifpdf_render::render(doc, &page, &options).map_err(|e| e.code().to_string())?;
-    Ok((own_raster(&rendered.plates), rendered.warnings))
-}
-
-/// gs `tiffsep -r36 -dPrinted` of the page `page` (`crop` — `-dUseCropBox`), one process each; the
-/// folder — `s133/gs`.
-fn gs(bytes: &[u8], page: usize, crop: bool) -> Option<Raster> {
-    gs_with(&out133().join("gs"), bytes, page, crop, true)
-}
-
 /// gs `tiffsep -r36` in the folder `dir`: `printed` — `-dPrinted`, else `-dPrinted=false`.
 fn gs_with(dir: &Path, bytes: &[u8], page: usize, crop: bool, printed: bool) -> Option<Raster> {
     let dir = dir.to_path_buf();
@@ -550,7 +434,7 @@ fn gs_with(dir: &Path, bytes: &[u8], page: usize, crop: bool, printed: bool) -> 
         "-sDEVICE=tiffsep",
         "-sCompression=none",
     ]);
-    command.arg(format!("-r{DPI}"));
+    command.arg(format!("-r{PPI}"));
     command
         .arg(format!("-dFirstPage={page}"))
         .arg(format!("-dLastPage={page}"));
@@ -598,22 +482,6 @@ fn differ(a: &Raster, b: &Raster, dx: u32, dy: u32) -> (usize, u32, bool) {
     differ_in(a, b, dx, dy, &names)
 }
 
-/// A sheet cell: the difference in the colourants of the page (its plates) and separately — the
-/// samples in the colourants of the sheet only (the spot colourants of the neighbours; they are
-/// painted by the cell's `/All`).
-fn differ_cell(a: &Raster, b: &Raster, dx: u32, dy: u32) -> ((usize, u32, bool), usize) {
-    let own: BTreeSet<&Vec<u8>> = a.planes.keys().collect();
-    let others: BTreeSet<&Vec<u8>> = b
-        .planes
-        .keys()
-        .filter(|n| !a.planes.contains_key(*n))
-        .collect();
-    (
-        differ_in(a, b, dx, dy, &own),
-        differ_in(a, b, dx, dy, &others).0,
-    )
-}
-
 fn differ_in(
     a: &Raster,
     b: &Raster,
@@ -649,470 +517,6 @@ fn differ_in(
     (count, most, edge)
 }
 
-/// A sheet of forms: the cells are (form, x, y) in pt; the sheet size.
-fn sheet_doc(
-    cells: &[(ObjId, f64, f64)],
-    size: (f64, f64),
-    target: &mut Document,
-) -> Result<Vec<u8>, ifpdf_model::Error> {
-    target.insert_pages(
-        1,
-        &[PageSpec::new(Rect {
-            left: 0.0,
-            bottom: 0.0,
-            right: size.0,
-            top: size.1,
-        })],
-    )?;
-    target.edit_pages(|edit| {
-        let mut ops = String::new();
-        for (form, x, y) in cells {
-            let name = edit.add_resource(
-                1,
-                Category::XObject,
-                Object::Ref(*form),
-                None,
-                &BTreeSet::new(),
-            )?;
-            let _ = writeln!(
-                ops,
-                "q 1 0 0 1 {x} {y} cm /{} Do Q",
-                String::from_utf8_lossy(name.as_bytes())
-            );
-        }
-        let part = edit.batch().add(Put::Stream {
-            dict: Dict::default(),
-            data: StreamData::Plain(ops.into_bytes().into()),
-        })?;
-        edit.set_contents(1, &[part])
-    })?;
-    Ok(target.save(&SaveOptions::default())?.bytes.to_vec())
-}
-
-fn report_fields(r: &Report) -> String {
-    format!(
-        "{},{},{},{},{},{},{},{}",
-        r.copied,
-        r.groups_dropped,
-        r.appearance_groups_dropped,
-        r.appearance_subtypes_added,
-        r.page_data_left,
-        r.dropped.values().sum::<usize>(),
-        r.stamped.values().sum::<usize>(),
-        r.layers
-    )
-}
-
-/// F6 and F9 by the interpreter's warnings of a page on its own.
-fn tail_class(warnings: &[Warning]) -> &'static str {
-    let has = |text: &str| {
-        warnings
-            .iter()
-            .any(|w| w.code == "pdf.content" && w.text.contains(text))
-    };
-    if has("q without Q at the end of the page content")
-        || has("BT without ET at the end of the page content")
-    {
-        "F6"
-    } else if has("BMC/BDC without EMC at the end of the page content") {
-        "F9"
-    } else {
-        ""
-    }
-}
-
-/// A refusal of the source, as in the old transfer (F8), or a refusal of the transfer.
-fn refusal(error: &ifpdf_model::Error) -> &'static str {
-    let text = &error.message;
-    if error.kind == ErrorKind::Limit
-        || text.contains("/Collection")
-        || text.contains("NeedsRendering")
-        || text.contains("/F (")
-    {
-        "F8"
-    } else {
-        "refused"
-    }
-}
-
-/// The kind 'form': page i → a sheet T3[i] of the form's size. A line per page:
-/// `page,class,tail,report×8,codes,own_count,own_max,gs_count,gs_max,out_hash,ms,save_ms`.
-fn form_view(bytes: &[u8], sampled: bool) -> Vec<String> {
-    let t = Instant::now();
-    let source = match open(bytes) {
-        Ok(doc) => doc,
-        Err(error) => return vec![format!("0,open_{}{EMPTY}", error.code())],
-    };
-    let save_ms = match source.save(&SaveOptions::default()) {
-        Ok(_) => t.elapsed().as_millis().to_string(),
-        Err(error) => error.code().to_string(),
-    };
-    let composes = Composes::new(&source, true);
-    (1..=source.page_count())
-        .map(|number| {
-            let started = Instant::now();
-            let (row, ms) = form_page(&source, number, composes.as_ref().ok(), sampled, bytes);
-            let ms = ms.unwrap_or_else(|| started.elapsed().as_millis());
-            // The last field of a `form_page` line — the form group; the time — before it.
-            let (head, group) = row.rsplit_once(',').unwrap_or((row.as_str(), ""));
-            format!("{number},{head},{ms},{save_ms},{group}")
-        })
-        .collect()
-}
-
-/// A page line and the transfer time with the save (without render).
-fn form_page(
-    source: &Document,
-    number: usize,
-    composes: Option<&Composes<'_>>,
-    sampled: bool,
-    src_bytes: &[u8],
-) -> (String, Option<u128>) {
-    let fail = |class: String| (format!("{class},,,,,,,,,,,,,,,,"), None);
-    let Some(Ok(page)) = source.page(number) else {
-        return fail("page_error".into());
-    };
-    let started = Instant::now();
-    let group = match composes.map(|c| c.page(&page)) {
-        Some(Ok(true)) => FormGroup::Isolate,
-        Some(Ok(false)) => FormGroup::Drop,
-        _ => {
-            let class = match own(source, number, BoxKind::Crop) {
-                Err(_) => "F5_composes",
-                Ok(_) => "F5_composes_drawn",
-            };
-            return fail(class.into());
-        }
-    };
-    let mut target = Document::new(V17, &Limits::default()).expect("document");
-    let moved = match Transfer::new(source).forms(&mut target, &[number], &FormOptions::new(group))
-    {
-        Ok(moved) => moved,
-        Err(error) => return fail(format!("{}_{}", refusal(&error), error.code())),
-    };
-    let codes: BTreeSet<&str> = moved.warnings.iter().map(|w| w.code).collect();
-    let revived = codes.contains("transfer.oc_revived");
-    let codes = codes.into_iter().collect::<Vec<_>>().join("+");
-    let fields = report_fields(&moved.report);
-    let form = &moved.value[0];
-    let sheet = match sheet_doc(&[(form.id, 0.0, 0.0)], form.size, &mut target) {
-        Ok(bytes) => bytes,
-        Err(error) => return fail(format!("write_{}", error.code())),
-    };
-    let ms = started.elapsed().as_millis();
-    let hash = digest(&sheet);
-    let reopened = match open(&sheet) {
-        Ok(doc) => doc,
-        Err(error) => return fail(format!("reopen_{}", error.code())),
-    };
-    let src = own(source, number, BoxKind::Crop);
-    let out = own(&reopened, 1, BoxKind::Media);
-    let (mut oc, mut om) = (String::new(), String::new());
-    let tail = match &src {
-        Ok((_, warnings)) => tail_class(warnings),
-        Err(_) => "",
-    };
-    let dropped = moved.report.dropped.values().sum::<usize>() > 0;
-    let stamped = moved.report.stamped.values().sum::<usize>() > 0;
-    let class: String = match (&src, &out) {
-        (Ok((a, _)), Ok((b, _))) => {
-            if (a.width, a.height) != (b.width, b.height) {
-                "size".into()
-            } else {
-                let (count, most, edge) = differ(a, b, 0, 0);
-                oc = count.to_string();
-                om = most.to_string();
-                if count == 0 {
-                    "F0".into()
-                } else if dropped {
-                    "F3".into()
-                } else if revived {
-                    "F7".into()
-                } else if edge {
-                    "F4".into()
-                } else if group == FormGroup::Isolate && most <= 1 {
-                    "F1".into()
-                } else if group == FormGroup::Isolate {
-                    "F1_over".into()
-                } else if stamped {
-                    "F2_own".into()
-                } else {
-                    "other".into()
-                }
-            }
-        }
-        (Err(_), Err(_)) => "F5".into(),
-        (Ok(_), Err(_)) if tail == "F6" => "F6".into(),
-        (Ok(_), Err(code)) => format!("other_out_{code}"),
-        (Err(code), Ok(_)) => format!("other_in_{code}"),
-    };
-    // F3: a page with untransferable printable annotations is not compared (its input may not draw
-    // because of them).
-    let class = if dropped { "F3".to_string() } else { class };
-    let (mut gc, mut gm) = (String::new(), String::new());
-    if sampled && let (Some(a), Some(b)) = (gs(src_bytes, number, true), gs(&sheet, 1, false)) {
-        let (count, most) = if (a.width, a.height) == (b.width, b.height) {
-            let (count, most, _) = differ(&a, &b, 0, 0);
-            (count.to_string(), most.to_string())
-        } else {
-            ("size".into(), String::new())
-        };
-        gc = count;
-        gm = most;
-    }
-    // Its own 'equal' (or both do not draw), while gs differs — a separate class for analysis (S3
-    // of the diff review).
-    let class = if (class == "F0" || class == "F5") && !gc.is_empty() && gc != "0" {
-        format!("{class}_gs")
-    } else {
-        class
-    };
-    (
-        format!(
-            "{class},{tail},{fields},{codes},{oc},{om},{gc},{gm},{hash},{}",
-            if group == FormGroup::Isolate {
-                "isolate"
-            } else {
-                "drop"
-            }
-        ),
-        Some(ms),
-    )
-}
-
-/// The kind 'repeat': `forms` of all pages twice — the second call 0 new; the sheet size from 10
-/// placements of the first page and from one: `pages,second_copied,size1,size10,ms`.
-fn repeat_view(bytes: &[u8]) -> String {
-    let started = Instant::now();
-    let Ok(source) = open(bytes) else {
-        return "open_error,,,,".into();
-    };
-    let pages: Vec<usize> = (1..=source.page_count()).collect();
-    let mut target = Document::new(V17, &Limits::default()).expect("document");
-    let mut transfer = Transfer::new(&source);
-    let options = FormOptions::new(FormGroup::Drop);
-    if let Err(error) = transfer.forms(&mut target, &pages, &options) {
-        return format!("{},,,,", error.code());
-    }
-    let second = match transfer.forms(&mut target, &pages, &options) {
-        Ok(moved) => moved.report.copied.to_string(),
-        Err(error) => error.code().to_string(),
-    };
-    let size = |count: usize| -> Option<usize> {
-        let mut target = Document::new(V17, &Limits::default()).ok()?;
-        let form = Transfer::new(&source)
-            .forms(&mut target, &[1], &options)
-            .ok()?
-            .value
-            .remove(0);
-        let cells: Vec<_> = (0..count).map(|k| (form.id, k as f64 * 2.0, 0.0)).collect();
-        sheet_doc(&cells, (form.size.0 + 20.0, form.size.1), &mut target)
-            .ok()
-            .map(|b| b.len())
-    };
-    let (one, ten) = (size(1), size(10));
-    format!(
-        "{},{second},{},{},{}",
-        pages.len(),
-        one.map_or(String::new(), |v| v.to_string()),
-        ten.map_or(String::new(), |v| v.to_string()),
-        started.elapsed().as_millis()
-    )
-}
-
-/// The kind 'sheet': tens of neighbouring files whose first page in the kind 'form' is drawn by the
-/// own render (`form.csv` of this SHA: the class is not F5, F6, F9 and not a refusal). A line per
-/// cell: `cell,key,class,own_count,own_max,gs_count,gs_max,intents,out_hash,own_others,gs_others` —
-/// the differences in the colourants of the page and separately in the colourants of the sheet
-/// only; `intents` is empty: merging the output intents of the inputs is a product step (S1-63).
-fn sheet_view(
-    set: &str,
-    files: &[(String, PathBuf)],
-    sha: &str,
-    done: &BTreeSet<String>,
-    sample_only: bool,
-    out: &mut std::fs::File,
-) {
-    let form = std::fs::read_to_string(out133().join("form.csv")).unwrap_or_default();
-    let drawable: BTreeSet<String> = form
-        .lines()
-        .filter(|line| line.starts_with(sha))
-        .filter_map(|line| {
-            let f: Vec<&str> = line.split(',').collect();
-            let ok = f.get(2) == Some(&set)
-                && f.get(4) == Some(&"1")
-                && f.get(5).is_some_and(|c| {
-                    [
-                        "F0", "F1", "F1_over", "F2_own", "F3", "F4", "F7", "other", "size",
-                    ]
-                    .contains(c)
-                })
-                && f.get(6).is_some_and(|t| t.is_empty())
-                // The output is drawn by the own render (for F3 the input and the output may not
-                // draw).
-                && f.get(16).is_some_and(|count| !count.is_empty());
-            ok.then(|| f.get(3).map(|s| s.to_string())).flatten()
-        })
-        .collect();
-    let chosen: Vec<&(String, PathBuf)> = files
-        .iter()
-        .filter(|(key, _)| drawable.contains(key))
-        .collect();
-    for (number, ten) in chosen.chunks(10).enumerate() {
-        let sheet_key = format!("{set}-sheet{}", number + 1);
-        let sampled = set == "prod" || number.is_multiple_of(10);
-        if done.contains(&sheet_key) || (sample_only && !sampled) {
-            continue;
-        }
-        let rows = one_sheet(ten, sampled);
-        let mut text = String::new();
-        for row in rows {
-            let _ = writeln!(text, "{sha},sheet,{set},{sheet_key},{row}");
-        }
-        out.write_all(text.as_bytes()).expect("CSV");
-        out.flush().expect("CSV");
-    }
-}
-
-fn one_sheet(ten: &[&(String, PathBuf)], sampled: bool) -> Vec<String> {
-    let sources: Vec<(String, Vec<u8>)> = ten
-        .iter()
-        .map(|(key, file)| (key.clone(), std::fs::read(file).unwrap_or_default()))
-        .collect();
-    let mut docs = Vec::new();
-    for (key, bytes) in &sources {
-        match open(bytes) {
-            Ok(doc) => docs.push(doc),
-            Err(error) => return vec![format!("0,{key},open_{},,,,,,", error.code())],
-        }
-    }
-    let mut target = Document::new(V17, &Limits::default()).expect("document");
-    let mut transfers: Vec<Transfer<'_>> = docs.iter().map(Transfer::new).collect();
-    let mut cells: Vec<(Form, bool)> = Vec::new();
-    for ((doc, transfer), (key, _)) in docs.iter().zip(transfers.iter_mut()).zip(&sources) {
-        let Some(Ok(page)) = doc.page(1) else {
-            return vec![format!("0,{key},page_error,,,,,,")];
-        };
-        let isolate = matches!(
-            Composes::new(doc, true).and_then(|c| c.page(&page)),
-            Ok(true)
-        );
-        let group = if isolate {
-            FormGroup::Isolate
-        } else {
-            FormGroup::Drop
-        };
-        match transfer.forms(&mut target, &[1], &FormOptions::new(group)) {
-            Ok(mut moved) => cells.push((moved.value.remove(0), isolate)),
-            Err(error) => return vec![format!("0,{key},refused_{},,,,,,", error.code())],
-        }
-    }
-    // Merging the output intents of the inputs is a product step (S1-63): the `intents` column is
-    // empty.
-    let intents = "";
-    // A row from left to right, a gap of 10 pt, the starts are multiples of 2 pt; wider than 14 400
-    // pt — a new row.
-    let even = |v: f64| (v / 2.0).ceil() * 2.0;
-    let (mut x, mut row_top, mut row_height) = (0.0f64, 0.0f64, 0.0f64);
-    let mut placed = Vec::new();
-    for (form, _) in &cells {
-        let (w, h) = form.size;
-        if x > 0.0 && x + w > 14_400.0 {
-            row_top += even(row_height) + 10.0;
-            x = 0.0;
-            row_height = 0.0;
-        }
-        placed.push((x, row_top));
-        x += even(w) + 10.0;
-        row_height = row_height.max(h);
-    }
-    let width = placed
-        .iter()
-        .zip(&cells)
-        .map(|((x, _), (f, _))| x + f.size.0)
-        .fold(0.0, f64::max);
-    let height = row_top + even(row_height);
-    let at: Vec<(ObjId, f64, f64)> = placed
-        .iter()
-        .zip(&cells)
-        .map(|((x, top), (f, _))| (f.id, *x, height - top - even(f.size.1)))
-        .collect();
-    let sheet = match sheet_doc(&at, (width, height), &mut target) {
-        Ok(bytes) => bytes,
-        Err(error) => return vec![format!("0,,write_{},,,,,,", error.code())],
-    };
-    let hash = digest(&sheet);
-    let Ok(reopened) = open(&sheet) else {
-        return vec!["0,,reopen_error,,,,,,".into()];
-    };
-    let whole = own(&reopened, 1, BoxKind::Media);
-    let gs_whole = if sampled { gs(&sheet, 1, false) } else { None };
-    let any_isolated = cells.iter().any(|(_, isolated)| *isolated);
-    let mut rows = Vec::new();
-    for (k, (((key, bytes), (x, _)), doc)) in sources.iter().zip(&placed).zip(&docs).enumerate() {
-        // The raster is tied to the bottom of the page: the device matrix [s 0 0 −s 0 H], H is an
-        // integer number of pixels. The bottom of a cell is at an even point of the sheet, so the
-        // row r of the page on its own is the row r + H of the sheet − bottom/2 − H of the page.
-        let bottom = at.get(k).map_or(0.0, |(_, _, y)| *y);
-        let dx = (*x / 2.0) as u32;
-        let dy = |a: &Raster, b: &Raster| {
-            u32::try_from(i64::from(b.height) - (bottom / 2.0) as i64 - i64::from(a.height)).ok()
-        };
-        let (oc, om, edge, oo) = match (own(doc, 1, BoxKind::Crop), &whole) {
-            (Ok((a, _)), Ok((b, _))) => match dy(&a, b) {
-                Some(dy) => {
-                    let ((count, most, edge), others) = differ_cell(&a, b, dx, dy);
-                    (
-                        count.to_string(),
-                        most.to_string(),
-                        edge,
-                        others.to_string(),
-                    )
-                }
-                None => ("window".into(), String::new(), false, String::new()),
-            },
-            _ => ("error".into(), String::new(), false, String::new()),
-        };
-        let (mut gc, mut gm, mut go) = (String::new(), String::new(), String::new());
-        if let Some(b) = &gs_whole
-            && let Some(a) = gs(bytes, 1, true)
-            && let Some(dy) = dy(&a, b)
-        {
-            let ((count, most, _), others) = differ_cell(&a, b, dx, dy);
-            gc = count.to_string();
-            gm = most.to_string();
-            go = others.to_string();
-        }
-        let isolated = cells.get(k).is_some_and(|(_, i)| *i);
-        // S3 of the diff review: the sheet is not drawn by the own render — `not_drawn`; the own
-        // 'equal' while gs differs — `F0_gs` (`L1?` — a special case). The bound F1 — not more than
-        // the kind 'form' of the first page of the same file — is set by the summary
-        // (`method/stand_agg.py`): here there is no kind 'form'.
-        let class = if oc == "error" {
-            "not_drawn"
-        } else if oc == "0" {
-            if !gc.is_empty() && gc != "0" && !isolated && any_isolated {
-                "L1?"
-            } else if !gc.is_empty() && gc != "0" {
-                "F0_gs"
-            } else {
-                "F0"
-            }
-        } else if edge {
-            "F4"
-        } else if isolated {
-            "F1"
-        } else {
-            "other"
-        };
-        rows.push(format!(
-            "{},{key},{class},{oc},{om},{gc},{gm},{intents},{hash},{oo},{go}",
-            k + 1
-        ));
-    }
-    rows
-}
-
 thread_local! {
     static BUILD_ONLY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -1127,20 +531,15 @@ fn build_only() -> bool {
 fn bomb(which: &str) -> ExitCode {
     let started = Instant::now();
     let text = match which {
-        "1" => shared_million(),
-        "2" => chains(),
-        "3" => annotations(),
-        "4" => layers(),
         "5" => composes(),
-        "6" => many_pages(),
+        // The bombs 1–4, 6, 8, 9, 11, 12, 14 drove the transfer of pages as forms, which moved to
+        // ifPDF Edit (S1-211).
+        "1" | "2" | "3" | "4" | "6" | "8" | "9" | "11" | "12" | "14" => {
+            "moved to ifPDF Edit with the forms transfer (S1-211)".into()
+        }
         // The bombs 7, 10, 13 (merging the output intents of the inputs) — the product's build
         // stand (S1-63).
         "7" | "10" | "13" => "product build stand (S1-63)".into(),
-        "8" => contents_budget(),
-        "9" => same_named_layers(),
-        "11" => layers_by_calls(),
-        "12" => slow_group_profiles(),
-        "14" => interleaved_repeats(),
         "15" => page_annotations(),
         // The field bombs 16–19, 21, 22 — the product's build stand (S1-63).
         "16" | "17" | "18" | "19" | "21" | "22" => "product build stand (S1-63)".into(),
@@ -1186,121 +585,6 @@ fn page_doc(
     Document::open(Bytes::from(flat("1.7", &objects)), limits).expect("bomb opens")
 }
 
-fn shared_million() -> String {
-    let big = Limits {
-        entries: 2_000_000,
-        chain_entries: 4_000_000,
-        ..Limits::default()
-    };
-    let refs: String = (0..1_000_000).map(|k| format!("{} 0 R ", 10 + k)).collect();
-    let mut extra = vec![
-        (3, format!("[{refs}]").into_bytes()),
-        (4, b"<< /X << /A 3 0 R >> >>".to_vec()),
-    ];
-    extra.extend((0..1_000_000u32).map(|k| (10 + k, b"1".to_vec())));
-    let source = page_doc(1000, "/Resources 4 0 R", extra, &big);
-    if build_only() {
-        return String::new();
-    }
-    let pages: Vec<usize> = (1..=1000).collect();
-    let options = FormOptions::new(FormGroup::Drop);
-    let t = Instant::now();
-    let mut target = Document::new(V17, &big).expect("target");
-    let moved = Transfer::new(&source)
-        .forms(&mut target, &pages, &options)
-        .expect("transfer");
-    let ok = t.elapsed().as_secs_f64();
-    let t = Instant::now();
-    let mut small = Document::new(V17, &Limits::default()).expect("target");
-    let before = small.store().changed().count();
-    let refused = Transfer::new(&source)
-        .forms(&mut small, &pages, &options)
-        .map(|_| ())
-        .unwrap_err();
-    format!(
-        "10⁶ shared: {ok:.2} s, copies {}; target with default limits — {} in {:.2} s, \
-         changes before {before}, after {}",
-        moved.report.copied,
-        refused.code(),
-        t.elapsed().as_secs_f64(),
-        small.store().changed().count()
-    )
-}
-
-fn chains() -> String {
-    let limits = Limits {
-        entries: 300_000,
-        chain_entries: 600_000,
-        ..Limits::default()
-    };
-    let form = |next: u32| {
-        format!(
-            "<< /Type /XObject /Subtype /Form /BBox [0 0 1 1] /Resources << /XObject << /N \
-             {next} 0 R >> >> /Length 0 >>\nstream\n\nendstream"
-        )
-        .into_bytes()
-    };
-    let n = 100_000u32;
-    let mut extra: Vec<(u32, Vec<u8>)> = (0..n).map(|k| (10 + k, form(10 + (k + 1) % n))).collect();
-    extra.extend((0..n - 1).map(|k| (200_000 + k, form(200_000 + k + 1))));
-    extra.push((
-        200_000 + n - 1,
-        b"<< /Type /XObject /Subtype /Form /BBox [0 0 1 1] /Length 0 >>\nstream\n\nendstream"
-            .to_vec(),
-    ));
-    let source = page_doc(1, "", extra, &limits);
-    let mut out = String::new();
-    for (label, root) in [("цикл", 10u32), ("цепочка", 200_000)] {
-        let t = Instant::now();
-        let mut target = Document::new(V17, &limits).expect("target");
-        let moved = Transfer::new(&source)
-            .objects(&mut target, &[ObjId::new(root, 0)])
-            .expect("transfer");
-        let _ = write!(
-            out,
-            "{label} 10⁵: {} copies in {:.2} s; ",
-            moved.report.copied,
-            t.elapsed().as_secs_f64()
-        );
-    }
-    out
-}
-
-fn annotations() -> String {
-    let n = 10_000u32;
-    let annots: String = (0..n).map(|k| format!("{} 0 R ", 100 + k)).collect();
-    let mut extra: Vec<(u32, Vec<u8>)> = (0..n)
-        .map(|k| {
-            (
-                100 + k,
-                format!(
-                    "<< /Type /Annot /Subtype /Square /Rect [{0} 0 {1} 10] /F 4 /AP << /N 5 0 R \
-                     >> >>",
-                    k % 40,
-                    k % 40 + 5
-                )
-                .into_bytes(),
-            )
-        })
-        .collect();
-    extra.push((
-        5,
-        b"<< /Type /XObject /Subtype /Form /BBox [0 0 5 10] /Resources << >> /Length 17 >>\nstream\n0 g 0 0 5 10 re f\nendstream"
-            .to_vec(),
-    ));
-    let source = page_doc(1, &format!("/Annots [{annots}]"), extra, &Limits::default());
-    let t = Instant::now();
-    let mut target = Document::new(V17, &Limits::default()).expect("target");
-    let moved = Transfer::new(&source)
-        .forms(&mut target, &[1], &FormOptions::new(FormGroup::Drop))
-        .expect("transfer");
-    format!(
-        "10⁴ annotations: stamped {} in {:.2} s",
-        moved.report.stamped.values().sum::<usize>(),
-        t.elapsed().as_secs_f64()
-    )
-}
-
 /// A catalog with `n` OCGs (numbers from 100) and an `/Order` nested to the depth `depth`.
 fn layer_extra(n: u32, depth: usize) -> Vec<(u32, Vec<u8>)> {
     let ocgs: String = (0..n).map(|k| format!("{} 0 R ", 100 + k)).collect();
@@ -1319,43 +603,6 @@ fn layer_extra(n: u32, depth: usize) -> Vec<(u32, Vec<u8>)> {
         .collect();
     extra.push((1, catalog.into_bytes()));
     extra
-}
-
-fn layers() -> String {
-    let mut extra = layer_extra(100_000, 10_000);
-    extra.push((
-        5,
-        b"<< /Length 31 >>\nstream\n/OC /a BDC 0 g 0 0 1 1 re f EMC\nendstream".to_vec(),
-    ));
-    // An `/Order` nested to 10⁴ — deeper than the default `depth` limit (64).
-    let limits = Limits {
-        entries: 200_000,
-        depth: 20_000,
-        ..Limits::default()
-    };
-    let source = page_doc(
-        1,
-        "/Contents 5 0 R /Resources << /Properties << /a 100 0 R /b 101 0 R >> >>",
-        extra,
-        &limits,
-    );
-    if build_only() {
-        return String::new();
-    }
-    let t = Instant::now();
-    let read = source.layers().map(|l| l.declared());
-    let layers_s = t.elapsed().as_secs_f64();
-    let t = Instant::now();
-    let mut target = Document::new(V17, &limits).expect("target");
-    let moved = Transfer::new(&source)
-        .forms(&mut target, &[1], &FormOptions::new(FormGroup::Drop))
-        .expect("transfer");
-    format!(
-        "10⁵ OCG, /Order вложенностью 10⁴: слоёв {} за {:.2} с (отдельно Document::layers \
-         источника {layers_s:.2} с, {read:?})",
-        moved.report.layers,
-        t.elapsed().as_secs_f64()
-    )
 }
 
 fn composes() -> String {
@@ -1382,391 +629,6 @@ fn composes() -> String {
     format!(
         "Composes: one per document {one:.2} s, a new one for each page {:.2} s",
         t.elapsed().as_secs_f64()
-    )
-}
-
-fn many_pages() -> String {
-    let limits = Limits {
-        entries: 200_000,
-        chain_entries: 400_000,
-        ..Limits::default()
-    };
-    let source = page_doc(
-        10_000,
-        "/Contents 3 0 R",
-        vec![(
-            3,
-            b"<< /Length 17 >>\nstream\n0 g 0 0 5 5 re f\nendstream".to_vec(),
-        )],
-        &limits,
-    );
-    let pages: Vec<usize> = (1..=10_000).collect();
-    let options = FormOptions::new(FormGroup::Drop);
-    let t = Instant::now();
-    let mut target = Document::new(V17, &limits).expect("target");
-    let copied = Transfer::new(&source)
-        .forms(&mut target, &pages, &options)
-        .expect("transfer")
-        .report
-        .copied;
-    let list = t.elapsed().as_secs_f64();
-    let t = Instant::now();
-    let mut target = Document::new(V17, &limits).expect("target");
-    let mut transfer = Transfer::new(&source);
-    let mut single = 0;
-    for page in 1..=1000 {
-        single += transfer
-            .forms(&mut target, &[page], &options)
-            .expect("transfer")
-            .report
-            .copied;
-    }
-    format!(
-        "10 000 pages in one call {list:.3} s, copies {copied}; 1 000 calls of one page each \
-         {:.3} s, copies {single}",
-        t.elapsed().as_secs_f64()
-    )
-}
-
-/// `/Contents` of 10⁵ references to one uncompressed 1 MB part and of 300 different 1 MB parts.
-fn contents_budget() -> String {
-    const PART: usize = 1024 * 1024;
-    let part = || {
-        let mut out = format!("<< /Length {PART} >>\nstream\n").into_bytes();
-        out.extend(std::iter::repeat_n(b' ', PART));
-        out.extend_from_slice(b"\nendstream");
-        out
-    };
-    let limits = Limits {
-        file_bytes: 2 << 30,
-        entries: 200_000,
-        ..Limits::default()
-    };
-    let mut text = String::new();
-    for (label, refs, distinct) in [
-        ("10⁵ references to one part", 100_000u32, 1u32),
-        ("300 different parts", 300, 300),
-    ] {
-        let contents: String = (0..refs)
-            .map(|k| format!("{} 0 R ", 10 + k % distinct))
-            .collect();
-        let extra: Vec<(u32, Vec<u8>)> = (0..distinct).map(|k| (10 + k, part())).collect();
-        let source = page_doc(1, &format!("/Contents [{contents}]"), extra, &limits);
-        if build_only() {
-            continue;
-        }
-        let t = Instant::now();
-        let mut target = Document::new(V17, &Limits::default()).expect("target");
-        let result =
-            Transfer::new(&source).forms(&mut target, &[1], &FormOptions::new(FormGroup::Drop));
-        let _ = write!(
-            text,
-            "{label}: {} in {:.2} s; ",
-            match result {
-                Ok(_) => "успех".to_string(),
-                Err(error) => error.code().to_string(),
-            },
-            t.elapsed().as_secs_f64()
-        );
-    }
-    text
-}
-
-/// Same-named layers (S2 of the diff review): the target has 10⁴ OCGs 'X', all in `/OFF`; the
-/// source page calls 10⁴ of its own OCGs 'X', also switched off.
-fn same_named_layers() -> String {
-    const N: u32 = 10_000;
-    let named = |first: u32| -> (String, Vec<(u32, Vec<u8>)>) {
-        let refs: String = (0..N).map(|k| format!("{} 0 R ", first + k)).collect();
-        let bodies = (0..N)
-            .map(|k| (first + k, b"<< /Type /OCG /Name (X) >>".to_vec()))
-            .collect();
-        (refs, bodies)
-    };
-    let limits = Limits {
-        entries: 200_000,
-        ..Limits::default()
-    };
-    let (refs, mut extra) = named(100);
-    extra.push((
-        1,
-        format!(
-            "<< /Type /Catalog /Pages 2 0 R /OCProperties << /OCGs [{refs}] /D << /OFF \
-             [{refs}] >> >> >>"
-        )
-        .into_bytes(),
-    ));
-    let mut target = page_doc(1, "", extra, &limits);
-    let (refs, mut extra) = named(100);
-    extra.push((
-        1,
-        format!(
-            "<< /Type /Catalog /Pages 2 0 R /OCProperties << /OCGs [{refs}] /D << /OFF \
-             [{refs}] >> >> >>"
-        )
-        .into_bytes(),
-    ));
-    let props: String = (0..N).map(|k| format!("/o{k} {} 0 R ", 100 + k)).collect();
-    extra.push((
-        5,
-        b"<< /Length 32 >>\nstream\n/OC /o0 BDC 0 g 0 0 1 1 re f EMC\nendstream".to_vec(),
-    ));
-    let source = page_doc(
-        1,
-        &format!("/Contents 5 0 R /Resources << /Properties << {props}>> >>"),
-        extra,
-        &limits,
-    );
-    if build_only() {
-        return String::new();
-    }
-    let t = Instant::now();
-    let moved = Transfer::new(&source)
-        .forms(&mut target, &[1], &FormOptions::new(FormGroup::Drop))
-        .expect("transfer");
-    format!(
-        "10⁴ одноимённых OCG цели в /OFF, 10⁴ копий: слоёв {}, предупреждений {} за {:.2} с",
-        moved.report.layers,
-        moved.warnings.len(),
-        t.elapsed().as_secs_f64()
-    )
-}
-
-/// Layers by calls (Zh4 of the diff review): 10⁴ pages, each with its own OCG, all in `/Order` and
-/// every other in `/OFF`; one call per page — the contribution of the source is replaced every
-/// time.
-fn layers_by_calls() -> String {
-    const N: u32 = 10_000;
-    let first = 1_100_000u32;
-    let refs: String = (0..N).map(|k| format!("{} 0 R ", 100 + k)).collect();
-    let off: String = (0..N)
-        .step_by(2)
-        .map(|k| format!("{} 0 R ", 100 + k))
-        .collect();
-    let kids: String = (0..N).map(|k| format!("{} 0 R ", first + k)).collect();
-    let mut bodies: Vec<(u32, Vec<u8>)> = vec![
-        (
-            1,
-            format!(
-                "<< /Type /Catalog /Pages 2 0 R /OCProperties << /OCGs [{refs}] /D << /OFF \
-                 [{off}] /Order [{refs}] >> >> >>"
-            )
-            .into_bytes(),
-        ),
-        (
-            2,
-            format!("<< /Type /Pages /Kids [{kids}] /Count {N} >>").into_bytes(),
-        ),
-        (
-            5,
-            b"<< /Length 31 >>\nstream\n/OC /a BDC 0 g 0 0 1 1 re f EMC\nendstream".to_vec(),
-        ),
-    ];
-    for k in 0..N {
-        bodies.push((
-            100 + k,
-            format!("<< /Type /OCG /Name (L{k}) >>").into_bytes(),
-        ));
-        bodies.push((
-            first + k,
-            format!(
-                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 50 50] /Contents 5 0 R \
-                 /Resources << /Properties << /a {} 0 R >> >> >>",
-                100 + k
-            )
-            .into_bytes(),
-        ));
-    }
-    let objects: Vec<(u32, u16, &[u8])> =
-        bodies.iter().map(|(n, b)| (*n, 0, b.as_slice())).collect();
-    let limits = Limits {
-        entries: 200_000,
-        ..Limits::default()
-    };
-    let source = Document::open(Bytes::from(flat("1.7", &objects)), &limits).expect("bomb opens");
-    if build_only() {
-        return String::new();
-    }
-    let options = FormOptions::new(FormGroup::Drop);
-    let t = Instant::now();
-    let mut target = Document::new(V17, &limits).expect("target");
-    let pages: Vec<usize> = (1..=N as usize).collect();
-    Transfer::new(&source)
-        .forms(&mut target, &pages, &options)
-        .expect("transfer");
-    let one = t.elapsed().as_secs_f64();
-    let t = Instant::now();
-    let mut target = Document::new(V17, &limits).expect("target");
-    let mut transfer = Transfer::new(&source);
-    for page in 1..=N as usize {
-        transfer
-            .forms(&mut target, &[page], &options)
-            .expect("transfer");
-    }
-    format!(
-        "10⁴ pages with an OCG of their own: one call {one:.2} s, one call per page {:.2} s",
-        t.elapsed().as_secs_f64()
-    )
-}
-
-/// Group profiles that give no output for a long time (security review Zh1): 1 000 pages, each with
-/// its own profile — 45 000 empty stored Flate blocks (225 KB without output), then 300 KB;
-/// `file_bytes` by default (256 MiB). Fast header reads charge the input and the output against the
-/// call budget — the refusal `pdf.limit`, the time — one pass over the file.
-fn slow_group_profiles() -> String {
-    const PAGES: u32 = 1000;
-    let first = 1_100_000u32;
-    let mut data = vec![0u8; 300_000];
-    data[16..20].copy_from_slice(b"RGB ");
-    let kids: String = (0..PAGES).map(|k| format!("{} 0 R ", first + k)).collect();
-    let mut bodies: Vec<(u32, Vec<u8>)> = vec![
-        (1, b"<< /Type /Catalog /Pages 2 0 R >>".to_vec()),
-        (
-            2,
-            format!("<< /Type /Pages /Kids [{kids}] /Count {PAGES} >>").into_bytes(),
-        ),
-    ];
-    for k in 0..PAGES {
-        data[299_996..].copy_from_slice(&k.to_be_bytes());
-        let packed = zlib(&data);
-        let mut flate = packed[..2].to_vec();
-        for _ in 0..45_000 {
-            flate.extend_from_slice(&[0, 0, 0, 0xFF, 0xFF]);
-        }
-        flate.extend_from_slice(&packed[2..]);
-        let mut profile = format!(
-            "<< /N 3 /Filter /FlateDecode /Length {} >>\nstream\n",
-            flate.len()
-        )
-        .into_bytes();
-        profile.extend_from_slice(&flate);
-        profile.extend_from_slice(b"\nendstream");
-        bodies.push((100 + k, profile));
-        bodies.push((
-            first + k,
-            format!(
-                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Group << /S \
-                 /Transparency /CS [/ICCBased {} 0 R] >> >>",
-                100 + k
-            )
-            .into_bytes(),
-        ));
-    }
-    let objects: Vec<(u32, u16, &[u8])> =
-        bodies.iter().map(|(n, b)| (*n, 0, b.as_slice())).collect();
-    let file = flat("1.7", &objects);
-    let size = file.len();
-    let source = Document::open(Bytes::from(file), &Limits::default()).expect("bomb opens");
-    if build_only() {
-        return String::new();
-    }
-    let pages: Vec<usize> = (1..=PAGES as usize).collect();
-    let t = Instant::now();
-    let mut target = Document::new(V17, &Limits::default()).expect("target");
-    let result =
-        Transfer::new(&source).forms(&mut target, &pages, &FormOptions::new(FormGroup::Isolate));
-    format!(
-        "1 000 group profiles of 225 KB of empty blocks, file {size} B: {} in {:.2} s",
-        match result {
-            Ok(_) => "успех".to_string(),
-            Err(error) => format!("{} ({})", error.code(), error.message),
-        },
-        t.elapsed().as_secs_f64()
-    )
-}
-
-/// Repeats in the contribution of the layers, two sources interleaved (S-1 of the repeated review
-/// of the edits of part 1): each has 10 pages with its own OCG, in `/D` — `/Locked` of 10⁵ repeats
-/// of the first page's OCG and an `/Order` of the same 10⁵ repeats and all the OCGs. The calls by
-/// page: A1 B1 A2 B2 …, so that block A is not the last in the target's lists.
-fn interleaved_repeats() -> String {
-    const PAGES: u32 = 10;
-    const REPEATS: usize = 100_000;
-    let first = 1_100_000u32;
-    let limits = Limits::default();
-    let make = |tag: char| {
-        let ocgs: String = (0..PAGES).map(|k| format!("{} 0 R ", 100 + k)).collect();
-        let repeats = "100 0 R ".repeat(REPEATS);
-        let kids: String = (0..PAGES).map(|k| format!("{} 0 R ", first + k)).collect();
-        let mut bodies: Vec<(u32, Vec<u8>)> = vec![
-            (
-                1,
-                format!(
-                    "<< /Type /Catalog /Pages 2 0 R /OCProperties << /OCGs [{ocgs}] /D << \
-                     /Order [{repeats}{ocgs}] /Locked [{repeats}] >> >> >>"
-                )
-                .into_bytes(),
-            ),
-            (
-                2,
-                format!("<< /Type /Pages /Kids [{kids}] /Count {PAGES} >>").into_bytes(),
-            ),
-            (
-                5,
-                b"<< /Length 31 >>\nstream\n/OC /a BDC 0 g 0 0 1 1 re f EMC\nendstream".to_vec(),
-            ),
-        ];
-        for k in 0..PAGES {
-            bodies.push((
-                100 + k,
-                format!("<< /Type /OCG /Name ({tag}{k}) >>").into_bytes(),
-            ));
-            bodies.push((
-                first + k,
-                format!(
-                    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 50 50] /Contents 5 0 R \
-                     /Resources << /Properties << /a {} 0 R >> >> >>",
-                    100 + k
-                )
-                .into_bytes(),
-            ));
-        }
-        let objects: Vec<(u32, u16, &[u8])> =
-            bodies.iter().map(|(n, b)| (*n, 0, b.as_slice())).collect();
-        Document::open(Bytes::from(flat("1.7", &objects)), &limits).expect("bomb opens")
-    };
-    let (a, b) = (make('A'), make('B'));
-    if build_only() {
-        return String::new();
-    }
-    let options = FormOptions::new(FormGroup::Drop);
-    let t = Instant::now();
-    let mut target = Document::new(V17, &limits).expect("target");
-    let (mut first_input, mut second_input) = (Transfer::new(&a), Transfer::new(&b));
-    for page in 1..=PAGES as usize {
-        for transfer in [&mut first_input, &mut second_input] {
-            transfer
-                .forms(&mut target, &[page], &options)
-                .expect("transfer");
-        }
-    }
-    let elapsed = t.elapsed().as_secs_f64();
-    let deref = |object: Option<&Object>| -> Option<Object> {
-        match object? {
-            Object::Ref(id) => match &target.get(*id).ok()??.body {
-                Body::Object(object) => Some(object.clone()),
-                Body::Stream(_) => None,
-            },
-            other => Some(other.clone()),
-        }
-    };
-    let length = |key: &[u8]| {
-        let Some(Object::Dict(props)) = deref(target.catalog().get(b"OCProperties")) else {
-            return 0;
-        };
-        let Some(Object::Dict(d)) = deref(props.get(b"D")) else {
-            return 0;
-        };
-        match deref(d.get(key)) {
-            Some(Object::Array(items)) => items.len(),
-            _ => 0,
-        }
-    };
-    format!(
-        "2 источника по {PAGES} страниц, 10⁵ повторов в /Locked и /Order, вызовы вперемежку: \
-         /Locked {}, /Order {} за {elapsed:.2} с",
-        length(b"Locked"),
-        length(b"Order")
     )
 }
 
@@ -1797,14 +659,14 @@ fn list135(set: &str) -> Vec<(String, PathBuf)> {
     }
 }
 
-/// Own render of a page at 36 dpi, MediaBox, printable annotations; a refusal — the code, for
+/// Own render of a page at 36 ppi, MediaBox, printable annotations; a refusal — the code, for
 /// `render.not_ready` — with the list of the not-ready (the class 'the same refusal').
 fn own_detail(doc: &Document, number: usize) -> Result<Raster, String> {
     let page = doc
         .page(number)
         .ok_or("нет страницы")?
         .map_err(|e| e.code().to_string())?;
-    match ifpdf_render::render(doc, &page, &Options::new(DPI)) {
+    match ifpdf_render::render(doc, &page, &Options::new(PPI)) {
         Ok(rendered) => Ok(own_raster(&rendered.plates)),
         Err(ifpdf_render::Error::NotReady(missing)) => Err(format!("not_ready {missing:?}")),
         Err(error) => Err(error.code().to_string()),

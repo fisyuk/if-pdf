@@ -35,6 +35,99 @@ mod tests;
 #[cfg(test)]
 mod vendor_check;
 
+/// Brief S1-220: the band decode workers run at the calling thread's priority class. The worker
+/// body of `run_bands` notes its thread and class here while the test's child process arms the
+/// record; other tests leave it unarmed.
+#[cfg(test)]
+mod worker_class {
+    use std::sync::{Mutex, PoisonError};
+    use std::thread::ThreadId;
+
+    use ifpdf_host::ThreadClass;
+
+    /// `Some` — armed: (thread, class) of each entry into the worker body.
+    static SEEN: Mutex<Option<Vec<(ThreadId, ThreadClass)>>> = Mutex::new(None);
+
+    /// The entry of the current thread into the worker body, when the record is armed.
+    pub(crate) fn seen() {
+        let mut seen = SEEN.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(seen) = seen.as_mut() {
+            seen.push((std::thread::current().id(), ThreadClass::current()));
+        }
+    }
+
+    /// A baseline grey JPEG of 64 × 131 with a restart interval of one MCU row, decoded in bands
+    /// (floor of 1 byte, as `tests/bands.rs`) at 4 threads from a thread set to
+    /// `QOS_CLASS_UTILITY`: band workers run, each at the caller's class (a `std::thread` worker
+    /// starts at `QOS_CLASS_DEFAULT` otherwise, `docs/tasks/S1-220/measurements.md`). Run in a
+    /// child process of its own, so that no other test's band decode adds its workers to the
+    /// record. Rollback: drop `class.apply()` in `run_bands` — the test fails.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn workers_take_the_caller_class() {
+        const CHILD: &str = "IFPDF_JPEG_WORKER_CLASS_CHILD";
+        const DONE: &str = "worker classes checked";
+        if std::env::var_os(CHILD).is_none() {
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "worker_class::workers_take_the_caller_class",
+                    "--nocapture",
+                    "--test-threads",
+                    "1",
+                ])
+                .env(CHILD, "1")
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(out.status.success(), "{stdout}\n{stderr}");
+            assert!(stdout.contains(DONE), "the child checked nothing: {stdout}");
+            return;
+        }
+        let (width, height) = (64u32, 131u32);
+        let pixels: Vec<u8> = (0..height)
+            .flat_map(|y| (0..width).map(move |x| ((x * 3 + y * 2) % 256) as u8))
+            .collect();
+        let args = crate::ffi::EncodeArgs {
+            width,
+            height,
+            pixels: 0,
+            quality: 75,
+            subsampling: 0,
+            ycc: -1,
+            ppi: 0,
+            progressive: false,
+            lossless: false,
+            out_cap: 0,
+        };
+        // 8 MCUs per row of 64 grey columns (ITU-T T.81, A.2.2): one MCU row per interval.
+        let data = crate::ffi::encode_restart(&pixels, &args, 8)
+            .map_err(|r| r.message())
+            .unwrap();
+        *SEEN.lock().unwrap() = Some(Vec::new());
+        let utility = ThreadClass::utility();
+        let (caller, bands) = std::thread::spawn(move || {
+            utility.apply();
+            assert_eq!(ThreadClass::current(), utility, "the caller's class");
+            let limits = crate::Limits::default();
+            let (_, bands) = crate::decode_bands(&data, &limits, None, 4, 1, &mut || {}).unwrap();
+            (std::thread::current().id(), bands)
+        })
+        .join()
+        .unwrap();
+        assert!(bands > 1, "one band: the band path did not run");
+        let seen = SEEN.lock().unwrap().take().unwrap();
+        assert!(
+            seen.iter().any(|&(thread, _)| thread != caller),
+            "no worker thread ran: {seen:?}"
+        );
+        let off: Vec<_> = seen.iter().filter(|entry| entry.1 != utility).collect();
+        assert!(off.is_empty(), "not at the caller's class: {off:?}");
+        println!("{DONE}");
+    }
+}
+
 /// The name and version of the embedded library — from `vendor/UPSTREAM`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Library {
@@ -375,6 +468,483 @@ pub fn decode(data: &[u8], limits: &Limits, color: Option<JpegColor>) -> Result<
     })
 }
 
+/// The smallest output of one band of [`decode_threaded`], in bytes (brief S1-203, D3).
+const BAND_FLOOR: u64 = 4 << 20;
+
+/// [`decode`] on up to `threads` threads: the same `Ok` and `Err` as [`decode`] for every input,
+/// limits, colour and thread count, byte for byte (samples, size, colour, warnings, codes).
+///
+/// A baseline JPEG with restart markers decodes in bands of whole MCU rows, each on its own
+/// thread, when all of the following hold on the bytes before any decode; otherwise, and with
+/// `threads` below 2, it is [`decode`]:
+/// - SOF0 or SOF1 (Huffman, 8 bits) with a height above 0 (no DNL), every component with the
+///   vertical sampling factor 1, and exactly one SOS whose scan holds every frame component;
+/// - a DRI with Ri > 0 before the SOS, and between the SOS and the EOI only entropy-coded data and
+///   ⌈MCUs / Ri⌉ − 1 RST markers in the order 0, 1, …, 7, 0, …;
+/// - the image passes the size and limit checks of [`decode`];
+/// - at least two bands of at least 4 MiB of output each.
+///
+/// The ground is ITU-T T.81 | ISO/IEC 10918-1: a restart interval is processed as an independent
+/// sequence within a scan (3.1.109); decoding a restart interval resets the DC prediction (E.2.4);
+/// an entropy-coded segment is a whole number of bytes (B.1.1.5); RSTm count 0 to 7 from zero in
+/// each scan (B.2.1); X'FF' followed by a non-zero byte is a marker (F.1.2.3). The MCUs of a row
+/// are ⌈X / (8 · Hmax)⌉ in a scan of several components (A.2.3) and ⌈⌈X · H / Hmax⌉ / 8⌉ in a
+/// scan of one (A.1.1, A.2.2); with V = 1 an MCU row is 8 image rows. A band starts on an MCU row
+/// that starts a restart interval, so it is a JPEG of its own: the original markers from SOI to
+/// the end of the SOS (APP14 and DRI included) with the band's height in the SOF, its
+/// entropy-coded segments with the RST markers renumbered from RST0, and EOI. A band after the
+/// first also decodes the boundary step before it and drops its rows, so that the RST marker
+/// between them is read as in the whole image (leftover bytes before it warn). A band that fails
+/// or warns sends the whole image to [`decode`], so errors and warnings are those of [`decode`].
+///
+/// Limits: the band decoders running at once share `limits.coefficient_memory` (each gets its part,
+/// together at most the limit of one [`decode`]). The split changes nothing on today's band path:
+/// libjpeg reads that limit only to realize whole-image arrays (`realize_virt_arrays` of the
+/// vendored `jmemmgr.c`), which one baseline scan of every component does not ask for; it keeps the
+/// sum bounded for a band path of several scans. `fallback` is called once, before that second
+/// decode of the whole image after a band failed, so that the caller can charge its work; the
+/// work of a fallback is one more [`decode`] of the image.
+pub fn decode_threaded(
+    data: &[u8],
+    limits: &Limits,
+    color: Option<JpegColor>,
+    threads: usize,
+    fallback: &mut dyn FnMut(),
+) -> Result<Decoded, Error> {
+    decode_bands(data, limits, color, threads, BAND_FLOOR, fallback).map(|(decoded, _)| decoded)
+}
+
+/// [`decode_threaded`] with the smallest band output `floor` in bytes; also the number of bands
+/// whose result was kept: 1 when [`decode`] ran.
+pub(crate) fn decode_bands(
+    data: &[u8],
+    limits: &Limits,
+    color: Option<JpegColor>,
+    threads: usize,
+    floor: u64,
+    fallback: &mut dyn FnMut(),
+) -> Result<(Decoded, usize), Error> {
+    let mut tried = false;
+    match banded(data, limits, color, threads, floor, &mut tried) {
+        Some(found) => Ok(found),
+        None => {
+            if tried {
+                fallback();
+            }
+            decode(data, limits, color).map(|decoded| (decoded, 1))
+        }
+    }
+}
+
+/// The band decoders that run at once and the libjpeg memory limit of each: at most `workers`,
+/// each with `memory / decoders` (at least 1, as 0 is no limit in libjpeg), so that together they
+/// stay within `memory`, the limit of one [`decode`] (security review of brief S1-203).
+fn share(memory: c_long, workers: u64) -> Option<(u64, c_long)> {
+    let workers = workers.min(u64::try_from(memory).ok()?).max(1);
+    Some((workers, memory / c_long::try_from(workers).ok()?))
+}
+
+/// The marker segments of a band path candidate, read up to the end of its SOS (ITU-T T.81, B.2).
+struct Frame {
+    /// The offset of the SOF's height (Y).
+    height_at: usize,
+    width: u32,
+    height: u32,
+    /// (H, V) of every frame component, in frame order.
+    sampling: Vec<(u8, u8)>,
+    /// The restart interval Ri of the last DRI.
+    restart: u32,
+    /// The end of the SOS segment: the entropy-coded data start here.
+    scan: usize,
+}
+
+fn be16(data: &[u8], at: usize) -> Option<u16> {
+    Some(u16::from_be_bytes([*data.get(at)?, *data.get(at + 1)?]))
+}
+
+/// SOI, then marker segments without fill bytes up to the one SOS; `None` for anything outside the
+/// band path (D2 of brief S1-203).
+fn frame_of(data: &[u8]) -> Option<Frame> {
+    if data.get(..2)? != [0xFF, 0xD8] {
+        return None;
+    }
+    let mut pos = 2usize;
+    // The offset of the SOF's height, the width, the height, (id, H, V) of every component.
+    type Sof = (usize, u32, u32, Vec<(u8, u8, u8)>);
+    let mut sof: Option<Sof> = None;
+    let mut restart = 0u32;
+    loop {
+        if *data.get(pos)? != 0xFF {
+            return None;
+        }
+        let marker = *data.get(pos + 1)?;
+        let length = usize::from(be16(data, pos + 2)?);
+        if length < 2 {
+            return None;
+        }
+        let segment = data.get(pos + 4..pos + 2 + length)?;
+        match marker {
+            0xC0 | 0xC1 => {
+                let count = usize::from(*segment.get(5)?);
+                if sof.is_some() || *segment.first()? != 8 || length != 8 + 3 * count || count == 0
+                {
+                    return None;
+                }
+                let height = u32::from(be16(segment, 1)?);
+                let width = u32::from(be16(segment, 3)?);
+                let components = (0..count)
+                    .map(|c| {
+                        let id = *segment.get(6 + 3 * c)?;
+                        let hv = *segment.get(7 + 3 * c)?;
+                        Some((id, hv >> 4, hv & 0x0F))
+                    })
+                    .collect::<Option<Vec<_>>>()?;
+                if height == 0
+                    || width == 0
+                    || components
+                        .iter()
+                        .any(|&(_, h, v)| !(1..=4).contains(&h) || v != 1)
+                {
+                    return None;
+                }
+                sof = Some((pos + 5, width, height, components));
+            }
+            0xDD => {
+                if length != 4 {
+                    return None;
+                }
+                restart = u32::from(be16(segment, 0)?);
+            }
+            0xC4 | 0xDB | 0xE0..=0xEF | 0xFE => {}
+            0xDA => {
+                let (height_at, width, height, components) = sof?;
+                let count = usize::from(*segment.first()?);
+                if length != 6 + 2 * count || count != components.len() || restart == 0 {
+                    return None;
+                }
+                let mut ids: Vec<u8> = (0..count)
+                    .map(|c| segment.get(1 + 2 * c).copied())
+                    .collect::<Option<Vec<_>>>()?;
+                let mut frame_ids: Vec<u8> = components.iter().map(|c| c.0).collect();
+                ids.sort_unstable();
+                frame_ids.sort_unstable();
+                if ids != frame_ids || ids.windows(2).any(|w| w.first() == w.get(1)) {
+                    return None;
+                }
+                return Some(Frame {
+                    height_at,
+                    width,
+                    height,
+                    sampling: components.iter().map(|&(_, h, v)| (h, v)).collect(),
+                    restart,
+                    scan: pos + 2 + length,
+                });
+            }
+            _ => return None,
+        }
+        pos += 2 + length;
+    }
+}
+
+/// The MCU geometry of a frame (ITU-T T.81, A.1.1, A.2.2, A.2.3): MCUs per row, MCU rows, image
+/// rows per MCU row.
+fn mcus(frame: &Frame) -> Option<(u64, u64, u64)> {
+    let hmax = u64::from(frame.sampling.iter().map(|s| s.0).max()?);
+    let vmax = u64::from(frame.sampling.iter().map(|s| s.1).max()?);
+    let (width, height) = (u64::from(frame.width), u64::from(frame.height));
+    if let [(h, _)] = frame.sampling.as_slice() {
+        let columns = (width * u64::from(*h)).div_ceil(hmax);
+        Some((columns.div_ceil(8), height.div_ceil(8), 8))
+    } else {
+        let rows = 8 * vmax;
+        Some((width.div_ceil(8 * hmax), height.div_ceil(rows), rows))
+    }
+}
+
+/// The entropy-coded segments after the SOS: `count` of them, separated by RST0…RST7 in order and
+/// ended by EOI; `None` for any other marker or a missing one.
+fn segments(data: &[u8], start: usize, count: u64) -> Option<Vec<(usize, usize)>> {
+    let mut out = Vec::with_capacity(usize::try_from(count).ok()?);
+    let mut begin = start;
+    let mut pos = start;
+    loop {
+        pos += data.get(pos..)?.iter().position(|&b| b == 0xFF)?;
+        let marker = *data.get(pos + 1)?;
+        match marker {
+            0x00 => pos += 2,
+            0xD0..=0xD7 => {
+                if u64::from(marker - 0xD0) != out.len() as u64 % 8 || out.len() as u64 + 1 >= count
+                {
+                    return None;
+                }
+                out.push((begin, pos));
+                pos += 2;
+                begin = pos;
+            }
+            0xD9 => {
+                out.push((begin, pos));
+                return (out.len() as u64 == count).then_some(out);
+            }
+            _ => return None,
+        }
+    }
+}
+
+/// The band path of [`decode_bands`]; `None` sends the image to [`decode`]. `tried` is set when
+/// the bands start to decode.
+fn banded(
+    data: &[u8],
+    limits: &Limits,
+    color: Option<JpegColor>,
+    threads: usize,
+    floor: u64,
+    tried: &mut bool,
+) -> Option<(Decoded, usize)> {
+    if threads < 2 {
+        return None;
+    }
+    let frame = frame_of(data)?;
+    // The checks of `decode` on the whole image, before any band.
+    let (memory, scans) = limits.checked().ok()?;
+    data_len_check(data).ok()?;
+    if color.is_some_and(|c| c.components().is_none()) {
+        return None;
+    }
+    let mut decoder = ffi::Decoder::new(data)?;
+    let raw = decoder
+        .header(memory, scans, color.map_or(-1, JpegColor::code))
+        .ok()?;
+    drop(decoder);
+    if raw.precision != 8
+        || raw.progressive != 0
+        || raw.arithmetic != 0
+        || raw.lossless != 0
+        || (raw.width, raw.height) != (frame.width, frame.height)
+        || (raw.out_width, raw.out_height) != (frame.width, frame.height)
+        || usize::try_from(raw.components).ok()? != frame.sampling.len()
+    {
+        return None;
+    }
+    let components = u8::try_from(raw.out_components).ok().filter(|&c| c > 0)?;
+    let stride = u64::from(raw.out_width).checked_mul(u64::from(components))?;
+    let size = stride
+        .checked_mul(u64::from(raw.out_height))
+        .filter(|&n| n <= limits.max_output_bytes)?;
+    let size = usize::try_from(size).ok()?;
+    let stride = usize::try_from(stride).ok()?;
+
+    let (per_row, mcu_rows, rows_per) = mcus(&frame)?;
+    let restart = u64::from(frame.restart);
+    // Boundaries: the MCU rows r with r × per_row a multiple of Ri.
+    let step = restart / gcd(restart, per_row);
+    let steps = mcu_rows.div_ceil(step);
+    let threads = u64::try_from(threads).ok()?;
+    let bands = threads
+        .saturating_mul(4)
+        .min(steps)
+        .min(size as u64 / floor.max(1));
+    if bands < 2 {
+        return None;
+    }
+    let total = per_row.checked_mul(mcu_rows)?;
+    let segments = segments(data, frame.scan, total.div_ceil(restart))?;
+
+    // Band k: the steps ⌊k·P/B⌋ … ⌊(k+1)·P/B⌋ − 1. A band after the first also decodes the step
+    // before it (the lead-in, rows dropped): the whole image processes the RST marker between them
+    // with its leftover bits and bytes, which a band ending in EOI would not (T2).
+    let mut plan = Vec::new();
+    for k in 0..bands {
+        let first = k * steps / bands * step;
+        let last = ((k + 1) * steps / bands * step).min(mcu_rows);
+        let lead = if k == 0 { 0 } else { step };
+        let top = first * rows_per;
+        let bottom = if last == mcu_rows {
+            u64::from(frame.height)
+        } else {
+            last * rows_per
+        };
+        let from = usize::try_from((first - lead) * per_row / restart).ok()?;
+        let to = usize::try_from((last * per_row).div_ceil(restart)).ok()?;
+        plan.push(Band {
+            skip: u32::try_from(lead * rows_per).ok()?,
+            rows: u32::try_from(bottom.checked_sub(top)?).ok()?,
+            segments: segments.get(from..to)?,
+        });
+    }
+
+    let mut out = Vec::new();
+    out.try_reserve_exact(size).ok()?;
+    out.resize(size, 0);
+    let mut slices = Vec::with_capacity(plan.len());
+    let mut rest = out.as_mut_slice();
+    for band in &plan {
+        let (head, tail) = rest.split_at_mut_checked(stride.checked_mul(band.rows as usize)?)?;
+        slices.push(std::sync::Mutex::new(Some(head)));
+        rest = tail;
+    }
+    if !rest.is_empty() {
+        return None;
+    }
+    let (workers, memory) = share(memory, threads.min(bands))?;
+    let job = Job {
+        whole: data,
+        head: data.get(..frame.scan)?,
+        height_at: frame.height_at,
+        memory,
+        scans,
+        color: color.map_or(-1, JpegColor::code),
+        raw,
+    };
+    *tried = true;
+    if !run_bands(&job, &plan, &slices, workers) {
+        return None;
+    }
+    drop(slices);
+    let color = match raw.out_color {
+        ffi::COLOR_GRAY => OutColor::Gray,
+        ffi::COLOR_RGB => OutColor::Rgb,
+        ffi::COLOR_CMYK => OutColor::Cmyk,
+        _ => OutColor::Other { components },
+    };
+    Some((
+        Decoded {
+            width: raw.out_width,
+            height: raw.out_height,
+            color,
+            data: out,
+            warnings: Vec::new(),
+            warning_count: 0,
+            warning_codes: Vec::new(),
+        },
+        plan.len(),
+    ))
+}
+
+fn gcd(mut a: u64, mut b: u64) -> u64 {
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    a.max(1)
+}
+
+/// One band: the rows of its lead-in step, its image rows, and the entropy-coded segments of
+/// both.
+struct Band<'d> {
+    skip: u32,
+    rows: u32,
+    segments: &'d [(usize, usize)],
+}
+
+/// What every band decode shares.
+struct Job<'d> {
+    /// The image's bytes.
+    whole: &'d [u8],
+    /// The original bytes from SOI to the end of the SOS.
+    head: &'d [u8],
+    height_at: usize,
+    /// The libjpeg memory limit of one band decoder ([`share`]).
+    memory: c_long,
+    scans: c_uint,
+    color: i32,
+    /// The whole image's header and output, as libjpeg sees them.
+    raw: ffi::RawHeader,
+}
+
+type Slot<'o> = std::sync::Mutex<Option<&'o mut [u8]>>;
+
+/// Decodes the bands on `workers` threads, the calling one among them; each takes the next band
+/// from a counter. `false` when a band failed or warned, or a worker did not return.
+fn run_bands(job: &Job<'_>, plan: &[Band<'_>], slices: &[Slot<'_>], workers: u64) -> bool {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    let failed = AtomicBool::new(false);
+    let next = AtomicUsize::new(0);
+    let work = || {
+        #[cfg(test)]
+        crate::worker_class::seen();
+        while !failed.load(Ordering::Relaxed) {
+            let k = next.fetch_add(1, Ordering::Relaxed);
+            let (Some(band), Some(slot)) = (plan.get(k), slices.get(k)) else {
+                return;
+            };
+            let out = slot.lock().ok().and_then(|mut slot| slot.take());
+            if !out.is_some_and(|out| decode_band(job, band, out)) {
+                failed.store(true, Ordering::Relaxed);
+            }
+        }
+    };
+    // The workers take the calling thread's priority class (brief S1-220).
+    let class = ifpdf_host::ThreadClass::current();
+    let worker = || {
+        class.apply();
+        work();
+    };
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = (1..workers)
+            .filter_map(|_| std::thread::Builder::new().spawn_scoped(scope, worker).ok())
+            .collect();
+        work();
+        for handle in handles {
+            if handle.join().is_err() {
+                failed.store(true, Ordering::Relaxed);
+            }
+        }
+    });
+    !failed.load(Ordering::Relaxed)
+}
+
+/// One band as a JPEG of its own into `out`; `true` when it decoded without a warning to the
+/// whole image's width, colour and components.
+fn decode_band(job: &Job<'_>, band: &Band<'_>, out: &mut [u8]) -> bool {
+    let Some(bytes) = band_bytes(job, band) else {
+        return false;
+    };
+    let Some(mut decoder) = ffi::Decoder::new(&bytes) else {
+        return false;
+    };
+    let Ok(raw) = decoder.header(job.memory, job.scans, job.color) else {
+        return false;
+    };
+    if (
+        raw.out_width,
+        raw.out_height,
+        raw.out_components,
+        raw.out_color,
+    ) != (
+        job.raw.out_width,
+        band.skip.saturating_add(band.rows),
+        job.raw.out_components,
+        job.raw.out_color,
+    ) {
+        return false;
+    }
+    decoder.start().is_ok()
+        && decoder.read_after(band.skip, out).is_ok()
+        && decoder.report().warning_count() == 0
+}
+
+/// The band's JPEG: the head with the height of the band and its lead-in in the SOF, their segments
+/// with RST markers renumbered from RST0, EOI.
+fn band_bytes(job: &Job<'_>, band: &Band<'_>) -> Option<Vec<u8>> {
+    let length: usize = band.segments.iter().map(|&(a, b)| b - a + 2).sum();
+    let mut bytes = Vec::new();
+    bytes.try_reserve_exact(job.head.len() + length).ok()?;
+    bytes.extend_from_slice(job.head);
+    let height = u16::try_from(band.skip.checked_add(band.rows)?)
+        .ok()?
+        .to_be_bytes();
+    bytes
+        .get_mut(job.height_at..job.height_at + 2)?
+        .copy_from_slice(&height);
+    for (i, &(a, b)) in band.segments.iter().enumerate() {
+        if i > 0 {
+            bytes.extend_from_slice(&[0xFF, 0xD0 + ((i - 1) % 8) as u8]);
+        }
+        bytes.extend_from_slice(job.whole.get(a..b)?);
+    }
+    bytes.extend_from_slice(&[0xFF, 0xD9]);
+    Some(bytes)
+}
+
 /// Pixel layout for compression.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Pixels {
@@ -421,9 +991,10 @@ pub struct EncodeOptions {
     /// `None`: RGB gives YCbCr, CMYK stays as it is; `Some(true)` is YCbCr/YCCK,
     /// `Some(false)` is no conversion.
     pub ycc: Option<bool>,
-    /// JFIF density in dots per inch; `None` is 1:1 without units, as in `cjpeg`.
+    /// JFIF density (`Xdensity` = `Ydensity`) in pixels per inch, written with units 1, which
+    /// JFIF 1.02 calls 'dots per inch'; `None` is 1:1 without units, as in `cjpeg`.
     /// JFIF is written for gray and YCbCr only.
-    pub dpi: Option<u16>,
+    pub ppi: Option<u16>,
 }
 
 impl Default for EncodeOptions {
@@ -432,7 +1003,7 @@ impl Default for EncodeOptions {
             quality: 75,
             subsampling: Subsampling::S420,
             ycc: None,
-            dpi: None,
+            ppi: None,
         }
     }
 }
@@ -550,12 +1121,12 @@ fn encode_args(
         (Pixels::Rgb, None | Some(true)) => true,
         (Pixels::Rgb, Some(false)) | (Pixels::Cmyk, _) => false,
     };
-    if options.dpi == Some(0) {
-        return Err(usage("density is 0 dots per inch".to_string()));
+    if options.ppi == Some(0) {
+        return Err(usage("density is 0 pixels per inch".to_string()));
     }
-    if options.dpi.is_some() && !jfif {
+    if options.ppi.is_some() && !jfif {
         return Err(usage(
-            "dpi is written to JFIF, and JFIF exists only for gray and YCbCr".to_string(),
+            "ppi is written to JFIF, and JFIF exists only for gray and YCbCr".to_string(),
         ));
     }
     Ok(ffi::EncodeArgs {
@@ -577,7 +1148,7 @@ fn encode_args(
             Some(false) => 0,
             Some(true) => 1,
         },
-        dpi: options.dpi.map_or(0, u32::from),
+        ppi: options.ppi.map_or(0, u32::from),
         progressive: false,
         lossless: false,
         out_cap: 0,

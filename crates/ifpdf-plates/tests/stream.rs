@@ -313,7 +313,7 @@ fn cuts(h: u32, seed: u64) -> Vec<(String, Vec<u32>)> {
 fn page(
     w: u32,
     h: u32,
-    dpi: u32,
+    ppi: u32,
     specs: &[PlateSpec],
     plates: &[Ink<'_>],
     files: &[(FileContent, FileFormat)],
@@ -324,7 +324,7 @@ fn page(
         .iter()
         .map(|&(content, format)| FileSpec::new(content, format, Cursor::new(Vec::new())))
         .collect();
-    let mut writer = PageWriter::new(w, h, dpi, specs.to_vec(), outs, threads, u64::MAX)?;
+    let mut writer = PageWriter::new(w, h, ppi, specs.to_vec(), outs, threads, u64::MAX)?;
     let mut y0 = 0u32;
     for &n in parts {
         let band: Vec<Ink<'_>> = plates

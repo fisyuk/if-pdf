@@ -9,8 +9,8 @@
 //! `/BitsPerComponent`; other keys byte for byte.
 //!
 //! Inline images (step 1.2): the whole `BI … EI` span is one edit. Converted data: `/CS`
-//! the model's abbreviation (a resource name stays, the resource follows), `/F /Fl` or
-//! `/DCT`, `/DP` set or removed, `/D` removed, `/BPC` and `/L` (or `/Length`) new; an
+//! the model's abbreviation (a resource name stays, the resource follows), `/F /Fl`,
+//! `/DP` set or removed, `/D` removed, `/BPC` and `/L` (or `/Length`) new; an
 //! Indexed array over a translatable base: the new table, data kept. Other keys keep
 //! their order, names and values.
 
@@ -19,7 +19,7 @@ use std::sync::Arc;
 
 use ifpdf_color::Intent;
 use ifpdf_content::{ColorSpace, Flow, Image, Span, Src};
-use ifpdf_image::encode::{Encode, Encoded, Shape, Subsampling};
+use ifpdf_image::encode::{Encode, Encoded, Shape};
 use ifpdf_model::filter::Work;
 use ifpdf_model::{Bytes, Dict, Document, Name, ObjId, Object};
 
@@ -590,7 +590,6 @@ fn inline_bytes(
         .and_then(|e| e.filter.as_ref())
         .map(|f| match f.as_bytes() {
             b"FlateDecode" => b"/Fl".to_vec(),
-            b"DCTDecode" => b"/DCT".to_vec(),
             other => name_token(other).into_bytes(),
         });
     let parms = encoded.and_then(|e| e.parms.as_ref()).map(|p| {
@@ -699,14 +698,6 @@ fn object_bytes(out: &mut Vec<u8>, object: &Object) {
     }
 }
 
-/// IJG quality 1–100 → scale of the Annex K tables in percent (libjpeg
-/// `jpeg_quality_scaling`:
-/// <https://github.com/libjpeg-turbo/libjpeg-turbo/blob/main/src/jcparam.c>).
-fn dct_scale(quality: u8) -> u16 {
-    let q = u16::from(quality.clamp(1, 100));
-    if q < 50 { 5000 / q } else { 200 - 2 * q }
-}
-
 /// Decoded, converted and encoded data of `image` (an inline one with its data from the
 /// content stream) in `space` at `intent`. `Err`: a limit (`pdf.limit`, the run fails);
 /// `Ok(Err)`: a refusal of this image.
@@ -766,19 +757,6 @@ fn convert(
     }
     let encode = match encode {
         ImageEncode::Flate => Encode::Flate,
-        ImageEncode::Dct { quality } => {
-            if bits == 16 {
-                return Ok(Err((
-                    code::IMAGE_ENCODE,
-                    "16-bit image with Dct".to_string(),
-                )));
-            }
-            Encode::Dct(ifpdf_image::encode::Dct {
-                scale: dct_scale(quality),
-                sampling: Subsampling::S444,
-                transform: None,
-            })
-        }
     };
     let m = model.components();
     let shape = Shape {

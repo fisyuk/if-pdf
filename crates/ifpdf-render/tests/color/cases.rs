@@ -330,7 +330,7 @@ pub fn function_ref(n: usize) -> String {
 
 // ---------- KP — quantization ----------
 
-/// A ramp of 65,536 u on a 256 × 256 pt page (a cell is a pixel at 72 dpi): `op(u)` — the cell's
+/// A ramp of 65,536 u on a 256 × 256 pt page (a cell is a pixel at 72 ppi): `op(u)` — the cell's
 /// colour operation.
 pub fn ramp(op: impl Fn(u32) -> String) -> String {
     let mut content = String::with_capacity(65536 * 40);

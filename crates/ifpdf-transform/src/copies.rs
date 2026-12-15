@@ -1,10 +1,9 @@
 //! Copy on write along references (P1d, decision 3; design T6).
 //!
-//! An object the translatable region edits that a soft mask or a `KeepContent` region also
-//! reaches is copied, and the region's holders point at the copy. A shared holder is copied
-//! too, up to the first holder only the region reaches, which is edited in place. Masks and
-//! `KeepContent` regions keep the originals byte for byte. A shared region root (a page
-//! dictionary, a `/Contents` part) or a shared object without a holder in the region gives
+//! An object the translatable region edits that a soft mask also reaches is copied, and the
+//! region's holders point at the copy. A shared holder is copied too, up to the first holder
+//! only the region reaches, which is edited in place. Masks keep the originals byte for byte.
+//! A shared region root (a page dictionary, a `/Contents` part) or a shared object without a holder in the region gives
 //! `transform.context`. New numbers follow the source numbers in order (principle 5).
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -177,16 +176,13 @@ pub(crate) fn plan(
         next,
         ..Copies::default()
     };
-    // Objects reached by masks and `KeepContent` regions.
+    // Objects reached by masks.
     let mut masked: BTreeSet<ObjId> = BTreeSet::new();
     masked.extend(out.mask_streams.iter().copied());
-    masked.extend(out.keep_streams.iter().copied());
     masked.extend(out.mask_objs.iter().copied());
     masked.extend(out.mask_spaces.iter().copied());
-    masked.extend(out.keep_spaces.iter().copied());
     masked.extend(out.mask_images.iter().copied());
     let mut masked_dicts: BTreeSet<ResDict> = out.mask_dicts.clone();
-    masked_dicts.extend(out.keep_dicts.iter().copied());
     for at in &out.mask_shadings {
         match at {
             ShadingAt::Object(id) | ShadingAt::Pattern(id) => {

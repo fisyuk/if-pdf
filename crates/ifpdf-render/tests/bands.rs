@@ -511,7 +511,7 @@ fn pass_bomb_refuses_by_work() {
 }
 
 /// The pass plan without a render (the coordinator's decision of 2026-12-02, item 1): a 14,400 ×
-/// 14,400 pt page at 300 dpi (60,000² px, plates over 4 GiB) with `memory` of 4 GiB — passes, not a
+/// 14,400 pt page at 300 ppi (60,000² px, plates over 4 GiB) with `memory` of 4 GiB — passes, not a
 /// refusal; with memory for the whole page — one pass.
 #[test]
 fn plan_of_large_page_is_passes() {

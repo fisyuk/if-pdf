@@ -14,35 +14,8 @@ use super::Batch;
 use crate::document::Document;
 use crate::page::{BoxKind, Page, Rect};
 use crate::read::number;
-use crate::tree::{ATTRIBUTES, CROP, MEDIA, Pass, RESOURCES, ROTATE, Raw, Tree, pass};
+use crate::tree::{CROP, Pass, ROTATE, Raw, Tree, pass};
 use crate::value::{Target, navigate};
-
-/// A new empty page (R5): boxes, rotation. The engine does not set `/UserUnit` (S1-63: as in gs,
-/// setting it is a product step), it only removes it ([`Document::remove_user_units`]).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct PageSpec {
-    pub media: Rect,
-    pub crop: Option<Rect>,
-    pub bleed: Option<Rect>,
-    pub trim: Option<Rect>,
-    pub art: Option<Rect>,
-    /// A multiple of 90; written as `rem_euclid(360)`, 0 — without the key.
-    pub rotate: i64,
-}
-
-impl PageSpec {
-    /// A page with a single MediaBox.
-    pub fn new(media: Rect) -> PageSpec {
-        PageSpec {
-            media,
-            crop: None,
-            bleed: None,
-            trim: None,
-            art: None,
-            rotate: 0,
-        }
-    }
-}
 
 /// The result of removing pages or an annotation: `edit.*` warnings (R6, R13).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -96,7 +69,7 @@ pub(crate) fn edit_warning(code: &'static str, object: Option<ObjId>, text: Stri
 }
 
 /// A box number or `/UserUnit` (R17): an integer in `i32` — `Int`, otherwise the shortest `Real`.
-pub(crate) fn number_object(value: f64) -> Result<Object, Error> {
+pub fn number_object(value: f64) -> Result<Object, Error> {
     if value.fract() == 0.0 && value >= f64::from(i32::MIN) && value <= f64::from(i32::MAX) {
         Ok(Object::Int(value as i64))
     } else {
@@ -104,8 +77,8 @@ pub(crate) fn number_object(value: f64) -> Result<Object, Error> {
     }
 }
 
-/// A rectangle `[left bottom right top]`, normalized.
-pub(crate) fn rect_object(rect: &Rect) -> Result<Object, Error> {
+/// A rectangle `[left bottom right top]`, normalized, its numbers by [`number_object`].
+pub fn rect_object(rect: &Rect) -> Result<Object, Error> {
     let rect = normalized(rect);
     Ok(Object::Array(vec![
         number_object(rect.left)?,
@@ -122,16 +95,6 @@ fn normalized(rect: &Rect) -> Rect {
         right: rect.left.max(rect.right),
         top: rect.bottom.max(rect.top),
     }
-}
-
-fn finite(rect: &Rect) -> bool {
-    [rect.left, rect.bottom, rect.right, rect.top]
-        .iter()
-        .all(|value| value.is_finite())
-}
-
-fn empty_area(rect: &Rect) -> bool {
-    rect.left == rect.right || rect.bottom == rect.top
 }
 
 /// A box goes beyond the MediaBox (§14.11.2.1).
@@ -301,7 +264,7 @@ impl<'t> Shape<'t> {
 
     /// The object number of a node: a node that is a direct dictionary (the root in the catalog or
     /// a dictionary in `/Kids`) — `Unsupported`.
-    fn node_id(&self, node: usize) -> Result<ObjId, Error> {
+    pub(crate) fn node_id(&self, node: usize) -> Result<ObjId, Error> {
         let record = self
             .tree
             .records
@@ -344,12 +307,12 @@ impl<'t> Shape<'t> {
     }
 
     /// Whether the entry `record` holds the key `key` with a value that is not passed.
-    fn holds(&self, record: usize, key: usize, store: &Store) -> bool {
+    pub(crate) fn holds(&self, record: usize, key: usize, store: &Store) -> bool {
         self.raw(record, key)
             .is_some_and(|raw| pass(raw, &self.tree.derefs, store) == Pass::Holds)
     }
 
-    fn raw(&self, record: usize, key: usize) -> Option<&Raw> {
+    pub(crate) fn raw(&self, record: usize, key: usize) -> Option<&Raw> {
         self.tree.records.get(record)?.attrs.get(key)
     }
 
@@ -357,12 +320,17 @@ impl<'t> Shape<'t> {
         self.leaves.get(record).copied().unwrap_or(0)
     }
 
-    fn kids(&self, node: usize) -> &[usize] {
+    pub(crate) fn kids(&self, node: usize) -> &[usize] {
         self.tree
             .kids
             .get(node)
             .and_then(Option::as_deref)
             .unwrap_or(&[])
+    }
+
+    /// Whether the entry is a node (it has `/Kids`).
+    pub(crate) fn is_node(&self, record: usize) -> bool {
+        matches!(self.tree.kids.get(record), Some(Some(_)))
     }
 }
 
@@ -412,8 +380,15 @@ fn slots(tree: &Tree) -> Vec<Slot> {
     slots
 }
 
-/// The dictionary of object `id`.
-pub(super) fn dict_of(doc: &Document, id: ObjId) -> Result<Dict, Error> {
+/// The dictionary of object `id`, read with no chain walk.
+///
+/// # Errors
+///
+/// - An object that is not a dictionary (also an undefined one): `Malformed` with object `id`,
+///   offset `None`, and the text `object N G is not a dictionary`, where `N G` is the
+///   [`Display`](std::fmt::Display) of `id`.
+/// - Read errors pass through.
+pub fn dict_of(doc: &Document, id: ObjId) -> Result<Dict, Error> {
     match doc.store.get(id)?.as_deref().map(|parsed| &parsed.body) {
         Some(Body::Object(Object::Dict(dict))) => Ok(dict.clone()),
         _ => Err(malformed(
@@ -424,8 +399,14 @@ pub(super) fn dict_of(doc: &Document, id: ObjId) -> Result<Dict, Error> {
 }
 
 /// The refusal of a page tree edit that rewrites `/Kids` or `/Count` of a tree holding skipped
-/// `/Kids` items (S1-157 D1 (b)): the view's slots do not match the raw arrays there.
-pub(crate) fn null_kids_refusal(doc: &Document) -> Result<(), Error> {
+/// `/Kids` items (ISO 32000-2 §7.7.3.2; S1-157 D1 (b)): the view's slots do not match the raw
+/// arrays there.
+///
+/// If [`Document::null_kids`] is not empty, its first node gives `Unsupported` with that node as
+/// object, offset `None`, and the text `page tree: node N G holds {count} null /Kids items: drop
+/// them first (Document::drop_null_kids)`, where `N G` is the [`Display`](std::fmt::Display) of
+/// the node. Otherwise it is `Ok(())`.
+pub fn null_kids_refusal(doc: &Document) -> Result<(), Error> {
     match doc.null_kids().first() {
         Some(&(node, count)) => Err(unsupported(
             Some(node),
@@ -453,8 +434,19 @@ fn chain_end(doc: &Document, id: ObjId) -> Result<ObjId, Error> {
     }
 }
 
-/// The `/Kids` items of a node (a direct array or by reference).
-pub(super) fn kids_of(doc: &Document, id: ObjId, dict: &Dict) -> Result<Vec<Object>, Error> {
+/// The `/Kids` items of the node `dict` (ISO 32000-2 §7.7.3.2): a direct array, or an array at the
+/// end of a reference chain ([`Document::follow`]). A missing key gives an empty list. `id` only
+/// names the node in the errors.
+///
+/// # Errors
+///
+/// - A chain that loops: `Malformed` with object the `/Kids` reference, offset `None`, and the
+///   text `/Kids refers to a reference chain that loops at object N G`, where `N G` is the
+///   [`Display`](std::fmt::Display) of the object where the chain loops.
+/// - Anything other than an array: `Malformed` with object `id`, offset `None`, and the text
+///   `/Kids of the node is not an array`.
+/// - Errors of [`Document::follow`] and read errors pass through.
+pub fn kids_of(doc: &Document, id: ObjId, dict: &Dict) -> Result<Vec<Object>, Error> {
     match dict.get(b"Kids") {
         Some(Object::Array(items)) => Ok(items.clone()),
         // Past a reference chain (S1-131 D1).
@@ -491,7 +483,14 @@ pub(crate) fn record_value(
     Ok(dict.get(key).cloned())
 }
 
-fn page_of(doc: &Document, number: usize) -> Result<Page<'_>, Error> {
+/// Page `number` (from 1), as [`Document::page`].
+///
+/// # Errors
+///
+/// - A number outside the pages: `Argument`, object and offset `None`, and the text `page number
+///   {number} is outside 1..={page_count}`.
+/// - Errors of [`Document::page`] pass through.
+pub fn page_of(doc: &Document, number: usize) -> Result<Page<'_>, Error> {
     doc.page(number).ok_or_else(|| {
         argument(format!(
             "page number {number} is outside 1..={}",
@@ -500,7 +499,13 @@ fn page_of(doc: &Document, number: usize) -> Result<Page<'_>, Error> {
     })?
 }
 
-fn check_range(number: usize, count: usize) -> Result<(), Error> {
+/// A page number within `1..=count`.
+///
+/// # Errors
+///
+/// 0 or a number above `count`: `Argument`, object and offset `None`, and the text `page number
+/// {number} is outside 1..={count}`.
+pub fn check_range(number: usize, count: usize) -> Result<(), Error> {
     if number == 0 || number > count {
         return Err(argument(format!(
             "page number {number} is outside 1..={count}"
@@ -509,8 +514,15 @@ fn check_range(number: usize, count: usize) -> Result<(), Error> {
     Ok(())
 }
 
-/// Numbers without repeats and in range.
-fn distinct(numbers: &[usize], count: usize) -> Result<(), Error> {
+/// Page numbers in range and without repeats, checked in order: first [`check_range`], then a
+/// repeat.
+///
+/// # Errors
+///
+/// - The refusal of [`check_range`].
+/// - A repeat: `Argument`, object and offset `None`, and the text `page {number} is in the list
+///   twice`.
+pub fn distinct(numbers: &[usize], count: usize) -> Result<(), Error> {
     let mut seen = BTreeSet::new();
     for &number in numbers {
         check_range(number, count)?;
@@ -519,48 +531,6 @@ fn distinct(numbers: &[usize], count: usize) -> Result<(), Error> {
         }
     }
     Ok(())
-}
-
-/// The former effective value of the page attribute `key`, if along the chain `node` it is
-/// different (R5): the key and the value for the page dictionary.
-fn keep_attribute(
-    doc: &Document,
-    shape: &Shape<'_>,
-    page: &Page<'_>,
-    record: usize,
-    node: usize,
-    key: usize,
-) -> Result<Option<(Name, Object)>, Error> {
-    // The page's own entry holds the value only when it is not passed: over a passed one the
-    // inherited value is written (S1-103 P4).
-    let store = &doc.store;
-    if shape.holds(record, key, store) {
-        return Ok(None);
-    }
-    let old_node = shape.parent_of(record)?;
-    let old = shape.source(old_node, key, store);
-    let new = shape.source(node, key, store);
-    if old == new {
-        return Ok(None);
-    }
-    if let (Some(a), Some(b)) = (old, new)
-        && let (Some(Raw::Value(x)), Some(Raw::Value(y))) = (shape.raw(a, key), shape.raw(b, key))
-        && x == y
-    {
-        return Ok(None);
-    }
-    let name = ATTRIBUTES.get(key).copied().unwrap_or_default();
-    let value = match key {
-        ROTATE => Object::Int(i64::from(page.rotate())),
-        CROP if old.is_none() => rect_object(&page.media_box())?,
-        RESOURCES if old.is_none() => Object::Dict(Dict::default()),
-        _ => {
-            let source = old.ok_or_else(|| malformed(page.id(), format!("no /{name}")))?;
-            record_value(doc, source, name.as_bytes())?
-                .ok_or_else(|| malformed(page.id(), format!("no /{name} in the source")))?
-        }
-    };
-    Ok(Some((Name::new(name), value)))
 }
 
 /// Editing page dictionaries in one `batch`: (page, new dictionary); one equal to the former is not
@@ -600,13 +570,13 @@ impl Document {
                 )));
             }
             match value {
-                Some(rect) if !finite(rect) => {
+                Some(rect) if !rect.is_finite() => {
                     return Err(argument(format!(
                         "/{} of page {page}: the number is not finite",
                         kind.key()
                     )));
                 }
-                Some(rect) if *kind == BoxKind::Media && empty_area(rect) => {
+                Some(rect) if *kind == BoxKind::Media && rect.is_zero_area() => {
                     return Err(argument(format!("/MediaBox of page {page} has zero area")));
                 }
                 None if *kind == BoxKind::Media => {
@@ -640,7 +610,8 @@ impl Document {
                         if matches!(kind, BoxKind::Bleed | BoxKind::Trim | BoxKind::Art) {
                             version = Some(V13);
                         }
-                        if kind != BoxKind::Media && (outside(&rect, &media) || empty_area(&rect)) {
+                        if kind != BoxKind::Media && (outside(&rect, &media) || rect.is_zero_area())
+                        {
                             warnings.push(edit_warning(
                                 "edit.box_outside_media",
                                 Some(id),
@@ -700,118 +671,6 @@ impl Document {
         }
         put_dicts(self, dicts, &[])?;
         Ok(Edited::default())
-    }
-
-    /// The `/Rotate` of pages (R8): a multiple of 90, written as `rem_euclid(360)`; 0 with no
-    /// `/Rotate` in the ancestors — the key is removed, with an ancestor's `/Rotate` — 0 is
-    /// written. Only the flag is turned: content, boxes and annotations are not touched.
-    pub fn set_rotations(&mut self, edits: &[(usize, i64)]) -> Result<Edited, Error> {
-        let count = self.page_count();
-        let numbers: Vec<usize> = edits.iter().map(|(page, _)| *page).collect();
-        distinct(&numbers, count)?;
-        for (page, degrees) in edits {
-            if degrees % 90 != 0 {
-                return Err(argument(format!(
-                    "/Rotate of page {page}: {degrees} is not a multiple of 90"
-                )));
-            }
-        }
-        let shape = Shape::new(&self.tree);
-        let mut dicts = Vec::new();
-        for (number, degrees) in edits {
-            let (record, id) = shape.page(*number)?;
-            let degrees = degrees.rem_euclid(360);
-            let before = dict_of(self, id)?;
-            let mut dict = before.clone();
-            if degrees == 0 && !shape.gives(shape.parent_of(record)?, ROTATE, &self.store) {
-                dict.remove(b"Rotate");
-            } else {
-                dict.insert(Name::new("Rotate"), Object::Int(degrees));
-            }
-            if dict != before {
-                dicts.push((id, dict));
-            }
-        }
-        put_dicts(self, dicts, &[])?;
-        Ok(Edited::default())
-    }
-
-    /// One angle on a list of pages ([`Document::set_rotations`]).
-    pub fn set_rotate(&mut self, pages: &[usize], degrees: i64) -> Result<Edited, Error> {
-        let edits: Vec<_> = pages.iter().map(|page| (*page, degrees)).collect();
-        self.set_rotations(&edits)
-    }
-
-    /// Turn pages clockwise by `quarter_turns` quarters from the effective rotation
-    /// ([`Page::rotate`], the gs rule): the new `/Rotate` is the previous one plus 90° per quarter,
-    /// modulo 360 (R8; the basis is the product log).
-    pub fn rotate(&mut self, pages: &[usize], quarter_turns: i32) -> Result<Edited, Error> {
-        distinct(pages, self.page_count())?;
-        let mut edits = Vec::with_capacity(pages.len());
-        for &number in pages {
-            let current = page_of(self, number)?.rotate();
-            let degrees = (i64::from(current) + 90 * i64::from(quarter_turns)).rem_euclid(360);
-            edits.push((number, degrees));
-        }
-        self.set_rotations(&edits)
-    }
-
-    /// Insert empty pages with numbers `at…at+n−1` (R5): before page `at` into its node, with `at =
-    /// page_count()+1` — after the last one into its node. The numbers of the new objects are the
-    /// page dictionaries in the order of `specs`.
-    pub fn insert_pages(&mut self, at: usize, specs: &[PageSpec]) -> Result<Vec<ObjId>, Error> {
-        let count = self.page_count();
-        if at == 0 || at > count + 1 {
-            return Err(argument(format!(
-                "insertion place {at} is outside 1..={}",
-                count + 1
-            )));
-        }
-        let mut versions = Vec::new();
-        for (index, spec) in specs.iter().enumerate() {
-            let boxes = [Some(spec.media), spec.crop, spec.bleed, spec.trim, spec.art];
-            if boxes.iter().flatten().any(|rect| !finite(rect)) {
-                return Err(argument(format!(
-                    "new page {}: box number is not finite",
-                    index + 1
-                )));
-            }
-            if empty_area(&spec.media) {
-                return Err(argument(format!(
-                    "new page {}: MediaBox has zero area",
-                    index + 1
-                )));
-            }
-            if spec.rotate % 90 != 0 {
-                return Err(argument(format!(
-                    "new page {}: /Rotate {} is not a multiple of 90",
-                    index + 1,
-                    spec.rotate
-                )));
-            }
-            if spec.bleed.is_some() || spec.trim.is_some() || spec.art.is_some() {
-                versions.push(V13);
-            }
-        }
-        if specs.is_empty() {
-            return Ok(Vec::new());
-        }
-        let plan = plan_insert(self, at)?;
-        let mut pages = Vec::with_capacity(specs.len());
-        for spec in specs {
-            pages.push(new_page(spec, plan.node, plan.crop, plan.rotate)?);
-        }
-        self.batch(|batch| {
-            for version in &versions {
-                batch.require_version(*version);
-            }
-            let mut ids = Vec::with_capacity(pages.len());
-            for page in pages {
-                ids.push(batch.add(Put::Object(Object::Dict(page)))?);
-            }
-            write_nodes(batch, plan, &ids)?;
-            Ok(ids)
-        })
     }
 
     /// Delete pages (R5, R6): the page leaves the `/Kids` of its node, an emptied node leaves the
@@ -996,95 +855,8 @@ impl Document {
                 format!("widgets of removed page {number} stay /AcroForm fields"),
             ));
         }
-        warnings.extend(page_labels(self));
+        warnings.extend(page_labels_warning(self));
         Ok(Removed { warnings })
-    }
-
-    /// Reorder pages (R5): page `order[i]` becomes the `i+1`-th. The shape of the tree does not
-    /// change — the pages stand in the new order into the same slots in traversal order; a page
-    /// that changed node keeps its effective inheritable attributes.
-    pub fn reorder_pages(&mut self, order: &[usize]) -> Result<Edited, Error> {
-        let count = self.page_count();
-        if order.len() != count {
-            return Err(argument(format!(
-                "permutation of {} numbers, but {count} pages",
-                order.len()
-            )));
-        }
-        distinct(order, count)?;
-        if order
-            .iter()
-            .enumerate()
-            .all(|(index, page)| *page == index + 1)
-        {
-            return Ok(Edited::default());
-        }
-        null_kids_refusal(self)?;
-        let shape = Shape::new(&self.tree);
-        // Slots: (node, place in its `/Kids`) of the pages in walk order.
-        let mut slots: Vec<(usize, usize)> = Vec::with_capacity(count);
-        let mut stack = vec![(0usize, 0usize)];
-        while let Some((node, next)) = stack.pop() {
-            let kids = shape.kids(node);
-            let Some(kid) = kids.get(next).copied() else {
-                continue;
-            };
-            stack.push((node, next + 1));
-            match self.tree.kids.get(kid) {
-                Some(Some(_)) => stack.push((kid, 0)),
-                _ => slots.push((node, next)),
-            }
-        }
-        if slots.len() != count {
-            return Err(malformed(None, "page slots are not as many as pages"));
-        }
-        let mut kids_edits: BTreeMap<usize, Vec<(usize, ObjId)>> = BTreeMap::new();
-        let mut page_edits: Vec<(ObjId, Dict)> = Vec::new();
-        for (slot, &number) in order.iter().enumerate() {
-            if number == slot + 1 {
-                continue;
-            }
-            let Some(&(node, index)) = slots.get(slot) else {
-                continue;
-            };
-            shape.page(slot + 1)?;
-            let (record, id) = shape.page(number)?;
-            kids_edits.entry(node).or_default().push((index, id));
-            let old_node = shape.parent_of(record)?;
-            if old_node == node {
-                continue;
-            }
-            let node_id = shape.node_id(node)?;
-            let page = page_of(self, number)?;
-            let before = dict_of(self, id)?;
-            let mut dict = before.clone();
-            dict.insert(Name::new("Parent"), Object::Ref(node_id));
-            for key in [RESOURCES, MEDIA, CROP, ROTATE] {
-                if let Some((name, value)) = keep_attribute(self, &shape, &page, record, node, key)?
-                {
-                    dict.insert(name, value);
-                }
-            }
-            if dict != before {
-                page_edits.push((id, dict));
-            }
-        }
-        for (node, edits) in kids_edits {
-            let id = shape.node_id(node)?;
-            let mut dict = dict_of(self, id)?;
-            let mut items = kids_of(self, id, &dict)?;
-            for (index, page) in edits {
-                if let Some(slot) = items.get_mut(index) {
-                    *slot = Object::Ref(page);
-                }
-            }
-            dict.insert(Name::new("Kids"), Object::Array(items));
-            page_edits.push((id, dict));
-        }
-        put_dicts(self, page_edits, &[])?;
-        Ok(Edited {
-            warnings: page_labels(self).into_iter().collect(),
-        })
     }
 
     /// Drop the skipped `/Kids` items (S1-157 D1 (c)): in one transaction each node of
@@ -1164,17 +936,6 @@ impl Document {
         put_dicts(self, puts, &[])?;
         Ok(Edited { warnings })
     }
-
-    /// Move page `from` to the place `to` ([`Document::reorder_pages`]).
-    pub fn move_page(&mut self, from: usize, to: usize) -> Result<Edited, Error> {
-        let count = self.page_count();
-        check_range(from, count)?;
-        check_range(to, count)?;
-        let mut order: Vec<usize> = (1..=count).collect();
-        let page = order.remove(from - 1);
-        order.insert(to - 1, page);
-        self.reorder_pages(&order)
-    }
 }
 
 /// The insertion place plan (brief S1-35, R2): the node, the position in its `/Kids`, the chain of
@@ -1202,7 +963,7 @@ impl InsertPlan {
 }
 
 /// The insertion place plan before the page `at` (`at` in `1..=page_count()+1` is checked by the
-/// caller): step 1 of `insert_pages`.
+/// caller): step 1 of [`Document::insert_with`].
 pub(crate) fn plan_insert(doc: &Document, at: usize) -> Result<InsertPlan, Error> {
     null_kids_refusal(doc)?;
     let count = doc.page_count();
@@ -1237,7 +998,7 @@ pub(crate) fn plan_insert(doc: &Document, at: usize) -> Result<InsertPlan, Error
     })
 }
 
-/// The node write (step 2 of `insert_pages`): `/Kids` with the new pages `ids` in place, `/Count`
+/// The node write (step 2 of [`Document::insert_with`]): `/Kids` with the new pages `ids` in place, `/Count`
 /// along the chain.
 pub(crate) fn write_nodes(
     batch: &mut Batch<'_>,
@@ -1258,38 +1019,6 @@ pub(crate) fn write_nodes(
         batch.put(id, Put::Object(Object::Dict(dict)))?;
     }
     Ok(())
-}
-
-/// The dictionary of a new page (R5).
-fn new_page(spec: &PageSpec, parent: ObjId, crop: bool, rotate: bool) -> Result<Dict, Error> {
-    let mut dict = Dict::default();
-    dict.insert(Name::new("Type"), Object::Name(Name::new("Page")));
-    dict.insert(Name::new("Parent"), Object::Ref(parent));
-    dict.insert(Name::new("MediaBox"), rect_object(&spec.media)?);
-    dict.insert(Name::new("Resources"), Object::Dict(Dict::default()));
-    match spec.crop {
-        Some(rect) => {
-            dict.insert(Name::new("CropBox"), rect_object(&rect)?);
-        }
-        None if crop => {
-            dict.insert(Name::new("CropBox"), rect_object(&spec.media)?);
-        }
-        None => {}
-    }
-    for (key, value) in [
-        ("BleedBox", spec.bleed),
-        ("TrimBox", spec.trim),
-        ("ArtBox", spec.art),
-    ] {
-        if let Some(rect) = value {
-            dict.insert(Name::new(key), rect_object(&rect)?);
-        }
-    }
-    let degrees = spec.rotate.rem_euclid(360);
-    if degrees != 0 || rotate {
-        dict.insert(Name::new("Rotate"), Object::Int(degrees));
-    }
-    Ok(dict)
 }
 
 /// The page's annotations by the `/Annots` references; the numbers of the array and the annotations
@@ -1330,8 +1059,10 @@ fn is_widget(doc: &Document, id: ObjId) -> bool {
     )
 }
 
-/// `edit.page_labels`, if the catalog has `/PageLabels` (R6).
-fn page_labels(doc: &Document) -> Option<Warning> {
+/// The `edit.page_labels` warning of an edit that removes or reorders pages (S1-26 R6), if the
+/// catalog has `/PageLabels` (ISO 32000-2 §12.4.2): object and offset `None`, and the text
+/// `/PageLabels sets labels by page numbers — after removal or reordering the labels shifted`.
+pub fn page_labels_warning(doc: &Document) -> Option<Warning> {
     doc.catalog().contains_key(b"PageLabels").then(|| {
         edit_warning(
             "edit.page_labels",

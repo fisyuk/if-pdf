@@ -40,7 +40,7 @@ fn substituted(name: &str) -> bool {
             .any(|n| name == format!("§19-{n}"))
 }
 
-/// The gs `tiffsep` hashes from `text.tsv`: (name, dpi) → hash.
+/// The gs `tiffsep` hashes from `text.tsv`: (name, ppi) → hash.
 fn gs_hashes() -> BTreeMap<(String, u32), String> {
     FILE.lines()
         .filter(|l| !l.starts_with('#') && !l.is_empty())
@@ -70,26 +70,26 @@ fn rollback_fit() {
         .into_iter()
         .filter(|c| substituted(&c.name) && matches!(c.expect, Expect::Match))
     {
-        // The resolutions `text.tsv` keeps (S1-81-P6: no 600 dpi for S1-41).
-        for dpi in case
-            .dpis
+        // The resolutions `text.tsv` keeps (S1-81-P6: no 600 ppi for S1-41).
+        for ppi in case
+            .ppis
             .iter()
             .copied()
-            .filter(|&dpi| families::at_resolution(&case.name, dpi))
+            .filter(|&ppi| families::at_resolution(&case.name, ppi))
         {
-            let theirs = gs.get(&(case.name.clone(), dpi)).expect("row of text.tsv");
-            let mut o = common::gs_options(dpi);
+            let theirs = gs.get(&(case.name.clone(), ppi)).expect("row of text.tsv");
+            let mut o = common::gs_options(ppi);
             o.bits = Bits::Eight;
             assert_eq!(
                 &hash(&case.pdf, &o),
                 theirs,
-                "{} {dpi}: without the rollback",
+                "{} {ppi}: without the rollback",
                 case.name
             );
             o.fonts.no_fit = true;
             total += 1;
             if &hash(&case.pdf, &o) != theirs {
-                failed.push(format!("{} {dpi}", case.name));
+                failed.push(format!("{} {ppi}", case.name));
             }
         }
     }
@@ -120,7 +120,7 @@ impl Sink for Fonts {
 }
 
 /// The font substitutions of a page (information, `Font::substitute`) and the warnings of its
-/// render (72 dpi, draft) for the A4 cases and the non-embedded ones.
+/// render (72 ppi, draft) for the A4 cases and the non-embedded ones.
 fn observed() -> Vec<(String, Vec<Substitute>, Vec<Warning>)> {
     cases::all()
         .into_iter()

@@ -309,7 +309,7 @@ fn values(name: &str, when: switches::When) -> String {
         When::Integer => "an integer".to_owned(),
         When::Name(n) => text(n),
         When::Names(ns) => join(ns.iter().map(|n| text(n)).collect()),
-        When::Whole => "a whole dpi, the same for X and Y".to_owned(),
+        When::Whole => "a whole ppi, the same for X and Y".to_owned(),
         When::Res => "X and Y from 1 to 1000000".to_owned(),
         When::Levels(ns) => join(ns.iter().map(|n| milli(*n)).collect()),
         When::Range(lo, hi) => format!("{} to {}", milli(lo), milli(hi)),
@@ -348,7 +348,7 @@ pub fn help() -> String {
          Common switches:\n  \
          device       -sDEVICE=<name> (list below)\n  \
          output       -o <file> or -sOutputFile=<file>; %d in the name numbers pages, - is stdout\n  \
-         resolution   -r<dpi>\n  \
+         resolution   -r<ppi>\n  \
          pages        -dFirstPage=<n> -dLastPage=<n> or -sPageList=<list>\n  \
          quiet        -q: no banner, no progress lines\n  \
          arguments    @<file> takes more arguments from a file\n  \

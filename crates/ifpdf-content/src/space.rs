@@ -729,14 +729,14 @@ fn parse_in(
                     Err(refusal) => return Ok(Err(refusal)),
                 };
             let attributes = item(reads, 4)?;
-            let (colorants, nchannel, process, cmyk) = match &attributes {
+            let (colorants, nchannel, process, cmyk, held) = match &attributes {
                 Some(attributes) => match self::attributes(reads, attributes, reading)? {
                     Ok(found) => found,
                     Err(refusal) => return Ok(Err(refusal)),
                 },
-                None => (Vec::new(), false, Vec::new(), false),
+                None => (Vec::new(), false, Vec::new(), false, Vec::new()),
             };
-            let derived = Derived::new(&list, &cuts, &colorants, &process, nchannel, cmyk);
+            let derived = Derived::new(&list, &cuts, &colorants, &process, nchannel, cmyk, held);
             ColorSpace::DeviceN {
                 names: list,
                 alternate,
@@ -1102,16 +1102,17 @@ fn alternate_and_tint(
 
 /// The DeviceN attributes (Table 71): the `/Colorants` keys in dictionary order, whether it is
 /// NChannel, the names of `/Process /Components`, whether `/Process /ColorSpace` is CMYK
-/// ([`cmyk_process_space`]). Where the reader looks member names up (brief S1-198, D1, D3), a
-/// `/Colorants` entry or a `/Process /ColorSpace` that is a name is looked up: not held, the space
-/// refuses; a held `/Colorants` value is not parsed here, a held `/Process /ColorSpace` value is
-/// read as a direct one; a held name gives D1's note.
+/// ([`cmyk_process_space`]), the held `/Colorants` values. Where the reader looks member names up
+/// (brief S1-198, D1, D3), a `/Colorants` entry or a `/Process /ColorSpace` that is a name is
+/// looked up: not held, the space refuses; a held `/Colorants` value is not parsed here but kept
+/// with its dictionary key, in dictionary order (brief S1-200, D2); a held `/Process /ColorSpace`
+/// value is read as a direct one; a held name gives D1's note.
 #[allow(clippy::type_complexity)]
 fn attributes(
     reads: &mut dyn Reads,
     node: &Node,
     reading: &mut Option<Reading>,
-) -> Result<Result<(Vec<Name>, bool, Vec<Name>, bool), Refusal>, Error> {
+) -> Result<Result<(Vec<Name>, bool, Vec<Name>, bool, Vec<(Name, Value)>), Refusal>, Error> {
     let get = |reads: &mut dyn Reads, node: &Node, key: &[u8]| -> Result<Option<Node>, Error> {
         match node {
             Node::File(value) => match value.key(key) {
@@ -1128,18 +1129,22 @@ fn attributes(
     let nchannel = get(reads, node, b"Subtype")?
         .and_then(|subtype| subtype.name())
         .is_some_and(|name| name.as_bytes() == b"NChannel");
+    let mut held = Vec::new();
     let colorants = match get(reads, node, b"Colorants")? {
         Some(found) => match found.object() {
             Some(Object::Dict(dict)) => {
                 let keys: Vec<Name> = dict.iter().map(|(name, _)| name.clone()).collect();
                 // S1-198 D3 (measure `s1198` `nch_colfoo`): an entry name no resource holds
-                // refuses the space; a held one is not parsed here (D1).
+                // refuses the space; a held one is not parsed here (D1), its value is kept for the
+                // composite (S1-200 D2).
                 if reads.members() {
                     for key in &keys {
-                        if let Some(entry) = get(reads, &found, key.as_bytes())?
-                            && let Err(refusal) = attribute_name(reads, &entry, reading)?
-                        {
-                            return Ok(Err(refusal));
+                        if let Some(entry) = get(reads, &found, key.as_bytes())? {
+                            match attribute_name(reads, &entry, reading)? {
+                                Ok(Some(value)) => held.push((key.clone(), value)),
+                                Ok(None) => {}
+                                Err(refusal) => return Ok(Err(refusal)),
+                            }
                         }
                     }
                 }
@@ -1183,7 +1188,7 @@ fn attributes(
             }
         }
     }
-    Ok(Ok((colorants, nchannel, process, cmyk)))
+    Ok(Ok((colorants, nchannel, process, cmyk, held)))
 }
 
 /// The names of spot colourants that the capacity scan finds (E1, 'Output'): Separation, the

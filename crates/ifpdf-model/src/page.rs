@@ -8,7 +8,7 @@ use ifpdf_cos::{Body, Dict, Error, ObjId, Object, Store, Warning};
 use crate::Read;
 use crate::document::Document;
 use crate::read::{
-    ABSENT, GS_REPAIR, Got, NullItem, Nulls, Reach, Reader, STOP, Unusable, kind_of, looped,
+    ABSENT, GS_REPAIR, Got, NullItem, Nulls, Reach, Reader, STOP, Unusable, kind_of, loop_refusal,
     malformed, number, warning,
 };
 use crate::resources::Resources;
@@ -120,6 +120,20 @@ impl Rect {
 
     pub(crate) fn height(&self) -> f64 {
         self.top - self.bottom
+    }
+
+    /// All four numbers are finite (neither infinite nor NaN).
+    pub fn is_finite(&self) -> bool {
+        [self.left, self.bottom, self.right, self.top]
+            .iter()
+            .all(|value| value.is_finite())
+    }
+
+    /// The rectangle has zero area: `left == right` or `bottom == top`, compared as stored. An
+    /// inverted rectangle (`left > right` or `bottom > top`) is not of zero area, and a NaN never
+    /// compares equal.
+    pub fn is_zero_area(&self) -> bool {
+        self.left == self.right || self.bottom == self.top
     }
 }
 
@@ -516,7 +530,7 @@ fn item_num(
             met.looped = Some((index, at));
             return Ok(None);
         }
-        Target::Loop(at) => return Err(looped(file, place, &format!("/{key} item"), at)),
+        Target::Loop(at) => return Err(loop_refusal(file, place, &format!("/{key} item"), at)),
         Target::At(end, deref) => (end, deref),
     };
     if end != id && met.chain.is_none() {
@@ -1505,7 +1519,7 @@ impl<'d> Attributes<'_, 'd> {
             Resolved::Owned(object) => {
                 rect_nums(self.reader, Some(object), name, Some(place), derefs, met)
             }
-            Resolved::Loop(at) => Err(looped(file, Some(place), &format!("/{name}"), *at)),
+            Resolved::Loop(at) => Err(loop_refusal(file, Some(place), &format!("/{name}"), *at)),
             Resolved::Parsed(_, parsed) => match &parsed.body {
                 Body::Object(object) => {
                     rect_nums(self.reader, Some(object), name, Some(place), derefs, met)
@@ -2140,7 +2154,7 @@ impl<'d> Attributes<'_, 'd> {
             }
             Resolved::Object(object) => Err(refuse(kind_of(Some(object)))),
             Resolved::Owned(object) => Err(refuse(kind_of(Some(&object)))),
-            Resolved::Loop(at) => Err(looped(file, place, "/Resources", at)),
+            Resolved::Loop(at) => Err(loop_refusal(file, place, "/Resources", at)),
             Resolved::Stream => Err(refuse("stream")),
             Resolved::Bad { kind, .. } => Err(refuse(kind)),
         }

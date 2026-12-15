@@ -2825,7 +2825,7 @@ fn flatten_field_converts_part_one_transparency() {
         );
         let target = PdfaTarget {
             flatten: Some(ifpdf_flatten::Flatten {
-                dpi: 72,
+                ppi: 72,
                 color: ifpdf_flatten::Color {
                     gray: SGREY.into(),
                     rgb: SRGB.into(),
@@ -2894,7 +2894,7 @@ fn flatten_field_caps_part_one_channels() {
     };
     let target = PdfaTarget {
         flatten: Some(ifpdf_flatten::Flatten {
-            dpi: 72,
+            ppi: 72,
             color: ifpdf_flatten::Color {
                 gray: SGREY.into(),
                 rgb: SRGB.into(),
@@ -3581,7 +3581,7 @@ fn flatten_field_keeps_the_part_one_opacity_annotation() {
 
     let target = PdfaTarget {
         flatten: Some(ifpdf_flatten::Flatten {
-            dpi: 72,
+            ppi: 72,
             color: ifpdf_flatten::Color {
                 gray: SGREY.into(),
                 rgb: SRGB.into(),
@@ -3805,7 +3805,7 @@ fn flatten_is_refused_at_level_a() {
     let mut doc = open(&tagged_input(true));
     let target = PdfaTarget {
         flatten: Some(ifpdf_flatten::Flatten {
-            dpi: 72,
+            ppi: 72,
             color: ifpdf_flatten::Color {
                 gray: SGREY.into(),
                 rgb: SRGB.into(),

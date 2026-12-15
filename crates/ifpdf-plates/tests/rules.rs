@@ -886,9 +886,9 @@ fn png_decodes_to_the_same_samples_and_has_only_plain_chunks() {
 }
 
 #[test]
-fn png_phys_follows_dpi() {
-    for dpi in [72u32, 300, 2400] {
-        let file = png_gray(2, 2, Ink::Empty(Bits::Eight), dpi, u64::MAX).unwrap();
+fn png_phys_follows_ppi() {
+    for ppi in [72u32, 300, 2400] {
+        let file = png_gray(2, 2, Ink::Empty(Bits::Eight), ppi, u64::MAX).unwrap();
         let phys = chunks(&file)
             .into_iter()
             .find(|(k, _)| k == "pHYs")
@@ -898,11 +898,11 @@ fn png_phys_follows_dpi() {
         let y = u32::from_be_bytes([phys[4], phys[5], phys[6], phys[7]]);
         assert_eq!(phys[8], 1, "the unit is a metre");
         assert_eq!(x, y);
-        assert_eq!(u64::from(x), (u64::from(dpi) * 10_000 + 127) / 254);
-        // back to dpi — to within half a dot per metre
+        assert_eq!(u64::from(x), (u64::from(ppi) * 10_000 + 127) / 254);
+        // back to ppi — to within half a pixel per metre
         assert!(
-            (f64::from(x) * 0.0254 - f64::from(dpi)).abs() < 0.0254,
-            "{dpi}: {x}"
+            (f64::from(x) * 0.0254 - f64::from(ppi)).abs() < 0.0254,
+            "{ppi}: {x}"
         );
     }
 }
@@ -1028,7 +1028,7 @@ fn tiff_composite_is_composite_row8_by_rows() {
 
 // ---------------------------------------------------------------- JPEG
 
-fn facade(w: u32, h: u32, ink: &[u8], dpi: u16, quality: u8) -> Vec<u8> {
+fn facade(w: u32, h: u32, ink: &[u8], ppi: u16, quality: u8) -> Vec<u8> {
     let inverted: Vec<u8> = ink.iter().map(|v| 255 - v).collect();
     ifpdf_jpeg::encode(
         &ifpdf_jpeg::Image {
@@ -1041,7 +1041,7 @@ fn facade(w: u32, h: u32, ink: &[u8], dpi: u16, quality: u8) -> Vec<u8> {
             quality,
             subsampling: ifpdf_jpeg::Subsampling::S420,
             ycc: None,
-            dpi: Some(dpi),
+            ppi: Some(ppi),
         },
     )
     .unwrap()
@@ -1053,14 +1053,14 @@ fn jpeg_is_the_facade_call_on_the_inverted_plate() {
     for (w, h) in [(1u32, 1u32), (7, 9), (300, 41)] {
         let ink = rng.bytes((w * h) as usize);
         for quality in [1u8, 75, 90, 100] {
-            for dpi in [72u16, 300, 2400] {
-                let ours = jpeg_gray(w, h, Ink::U8(&ink), dpi, quality).unwrap();
+            for ppi in [72u16, 300, 2400] {
+                let ours = jpeg_gray(w, h, Ink::U8(&ink), ppi, quality).unwrap();
                 assert_eq!(
                     ours,
-                    facade(w, h, &ink, dpi, quality),
-                    "{w}×{h} q{quality} {dpi}"
+                    facade(w, h, &ink, ppi, quality),
+                    "{w}×{h} q{quality} {ppi}"
                 );
-                assert_eq!(ours, jpeg_gray(w, h, Ink::U8(&ink), dpi, quality).unwrap());
+                assert_eq!(ours, jpeg_gray(w, h, Ink::U8(&ink), ppi, quality).unwrap());
             }
         }
     }
@@ -1098,13 +1098,13 @@ fn markers(b: &[u8]) -> Vec<u8> {
 }
 
 #[test]
-fn jpeg_is_gray_baseline_with_density_equal_to_dpi() {
+fn jpeg_is_gray_baseline_with_density_equal_to_ppi() {
     let mut rng = Rng(5);
     let ink = rng.bytes(33 * 17);
-    for dpi in [72u16, 300, 2400] {
-        let file = jpeg_gray(33, 17, Ink::U8(&ink), dpi, 90).unwrap();
+    for ppi in [72u16, 300, 2400] {
+        let file = jpeg_gray(33, 17, Ink::U8(&ink), ppi, 90).unwrap();
         assert_eq!(&file[..2], [0xFF, 0xD8]);
-        assert_eq!(jfif_density(&file), Some((1, dpi, dpi)), "{dpi}");
+        assert_eq!(jfif_density(&file), Some((1, ppi, ppi)), "{ppi}");
         let found = markers(&file);
         assert!(found.contains(&0xC0), "baseline SOF0: {found:x?}");
         assert!(
@@ -1196,7 +1196,7 @@ fn jpeg_usage_errors() {
     );
     assert!(usage(jpeg_gray(2, 2, Ink::U8(&bytes), 300, 0)), "q 0");
     assert!(usage(jpeg_gray(2, 2, Ink::U8(&bytes), 300, 101)), "q 101");
-    assert!(usage(jpeg_gray(2, 2, Ink::U8(&bytes), 0, 90)), "dpi 0");
+    assert!(usage(jpeg_gray(2, 2, Ink::U8(&bytes), 0, 90)), "ppi 0");
     assert!(usage(jpeg_gray(2, 3, Ink::U8(&bytes), 300, 90)), "length");
     assert!(usage(jpeg_gray(0, 2, Ink::U8(&[]), 300, 90)), "width 0");
 }

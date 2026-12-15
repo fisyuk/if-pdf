@@ -1,6 +1,6 @@
 //! A11 of the S1-36 brief (R8 (d)): large coordinates without gs. One and the same synthetic —
 //! fill, clip, stroke, text, image, shading, group — at the page start and shifted by 2¹⁶ and 2²⁰
-//! px (an integer number of pixels; 9216 dpi — 128 px per pt, the page is shift + 16 pt wide).
+//! px (an integer number of pixels; 9216 ppi — 128 px per pt, the page is shift + 16 pt wide).
 //! Coordinates exact in f32 at the shifted place (multiples of 1/128 pt) — the windows are
 //! byte-for-byte equal; with fractions (`cm` with a fractional shift and scale) — 'edge shift by 1'
 //! (the value of a different pixel is in the 3 × 3 window of the other output, and vice versa — the
@@ -20,7 +20,7 @@ mod common;
 use common::*;
 use ifpdf_render::{Bits, Options, Samples, render};
 
-const DPI: u32 = 9216;
+const PPI: u32 = 9216;
 const PX: u32 = 128;
 /// The width and height of the synthetic, pt.
 const W: u32 = 16;
@@ -68,7 +68,7 @@ fn pdf(shift_pt: u32, prefix: &str) -> Vec<u8> {
 fn window(pdf: &[u8], x0: u32, bits: Bits, band_rows: u32) -> (u32, u32, Vec<Vec<u16>>) {
     let doc = open(pdf);
     let page = doc.page(1).unwrap().unwrap();
-    let mut o = Options::new(DPI);
+    let mut o = Options::new(PPI);
     o.bits = bits;
     o.band_rows = band_rows;
     o.threads = 4;
@@ -179,7 +179,7 @@ fn far_coordinates_draw_the_same() {
     }
 }
 
-/// The plates of a 200 × 200 pt page at 72 dpi: samples in u16.
+/// The plates of a 200 × 200 pt page at 72 ppi: samples in u16.
 fn plates_72(content: &str) -> Vec<Vec<u16>> {
     let doc = open(&Pdf::new("0 0 200 200", content).bytes());
     let page = doc.page(1).unwrap().unwrap();

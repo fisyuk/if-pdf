@@ -10,7 +10,7 @@ use super::geom::{Matrix, P, add, sub, trunc};
 use super::piece::{self, End, Outline, Seg, Shape, Start};
 use super::thin;
 use super::{Cap, Gradient, Join, Kind, Stroke, StrokeKinds, StrokeWork, charge};
-use crate::fill::{Coverage, Fill, Rule, Variant, fill};
+use crate::fill::{Coverage, Fill, Rule, Variant};
 use crate::limits::{Error, Limits};
 use crate::path::{Item, Path, Subpath};
 use crate::region::{PixelRect, Runs};
@@ -45,6 +45,10 @@ pub(crate) struct Ctx<'a> {
     /// subpaths and are filled once at the end of the stroke; with it — its memory in bytes (the
     /// `memory` limit of the fill). `None` — without transparency.
     pub(crate) combined: RefCell<Option<(Vec<Subpath>, u64)>>,
+    /// The row window of every painting fill (brief S1-215 P2, [`crate::fill_rows`]).
+    pub(crate) rows: crate::fill::Rows,
+    /// What the window left out of the stroke's fills, accumulated.
+    pub(crate) cut: Cell<crate::fill::RowCut>,
 }
 
 /// A subpath segment after flattening and the dash: the end, the 'not first' mark and, for a 'dash
@@ -394,7 +398,7 @@ impl<'w, 'a> Walker<'w, 'a> {
             self.gradient.memory = None;
         }
         if !seg.thin {
-            // The gs adjustment with `/SA` unset (below 150 dpi) — where it is applicable to the
+            // The gs adjustment with `/SA` unset (below 150 ppi) — where it is applicable to the
             // segment (§5.1: the transverse vector is axial): a divergence count.
             if ctx.s.adjust != ctx.s.gs_adjust && (seg.p.0 == 0 || seg.p.1 == 0) {
                 self.mark_differs(Kind::Adjust);
@@ -576,7 +580,7 @@ impl<'w, 'a> Walker<'w, 'a> {
             work: ctx.s.fill_limits.work.saturating_sub(used),
             ..*ctx.s.fill_limits
         };
-        let (runs, work) = fill(
+        let (runs, work, cut) = crate::fill::fill_rows(
             &path,
             &Fill {
                 rule: Rule::NonZero,
@@ -587,7 +591,11 @@ impl<'w, 'a> Walker<'w, 'a> {
                 frame: ctx.s.frame,
                 limits: &limits,
             },
+            ctx.rows,
         )?;
+        let mut all = ctx.cut.get();
+        all.add(cut);
+        ctx.cut.set(all);
         let total = &mut self.spent.fill;
         total.edges = total.edges.saturating_add(work.edges);
         total.records = total.records.saturating_add(work.records);
@@ -684,7 +692,7 @@ impl<'w, 'a> Walker<'w, 'a> {
             some: false,
         };
         let flat = ctx.s.cap == Cap::Butt;
-        // The gs adjustment with `/SA` unset (below 150 dpi) moves only a polygon with the flag
+        // The gs adjustment with `/SA` unset (below 150 ppi) moves only a polygon with the flag
         // (without it a thin line is not adjusted, §17.6) and only an axial one: §17.4 item 2 —
         // across, if the transverse coordinate of the ends is one; along — also for an axial one
         // (diff review of step 5v, item 1). There — a divergence count, as for a piece.

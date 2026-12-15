@@ -1,7 +1,7 @@
 //! Synthetics of P1 (brief S1-55, 'Checks'): (a) plates of the source and the translation, (b) the
 //! gs output, (v) structure, context, refusals, limits, determinism. Thresholds are from the first
 //! run of step 6 (`review.md`, the coordinator's decisions at the two stops of P1 at step 6): (a)
-//! is E(2) at 72 dpi and E(4) at 300 dpi (gs against itself gives 4: a glyph raster against an
+//! is E(2) at 72 ppi and E(4) at 300 ppi (gs against itself gives 4: a glyph raster against an
 //! outline fill), and for the cases (b) the relation E(source, ours) ≤ max(threshold, E(source, gs
 //! output)): the floor is set by the glyph raster of the source, gs against its own curves gives
 //! the same; (b) is E(1).
@@ -14,11 +14,11 @@ use support::{
     ops, reachable,
 };
 
-/// Threshold (a) at 72 dpi (S1-27 A7).
+/// Threshold (a) at 72 ppi (S1-27 A7).
 const E72: u32 = 2;
-/// Threshold (a) at 300 dpi (decision 1 of the coordinator at the first stop).
+/// Threshold (a) at 300 ppi (decision 1 of the coordinator at the first stop).
 const E300: u32 = 4;
-/// Threshold (b) is our output against the gs output, 300 dpi (R10).
+/// Threshold (b) is our output against the gs output, 300 ppi (R10).
 const EGS: u32 = 1;
 
 fn plan() -> TextPaths {
@@ -45,7 +45,7 @@ fn translate(name: &str) -> (Document, Document, Report) {
     (only("cases.pdf", name), out, report)
 }
 
-/// The largest E (72, 300 dpi) of two documents over all pages.
+/// The largest E (72, 300 ppi) of two documents over all pages.
 fn worst(a: &Document, b: &Document) -> (u32, u32) {
     let mut w = (0, 0);
     for p in 1..=a.page_count() {
@@ -82,7 +82,7 @@ const PLATES: [&str; 23] = [
     "annot-shared",
 ];
 
-/// Floor (a) of a case: the largest E (72, 300 dpi) of the source against the gs output, only for
+/// Floor (a) of a case: the largest E (72, 300 ppi) of the source against the gs output, only for
 /// the cases (b) where gs and the standard agree; for the rest (0, 0), and the threshold applies.
 fn floor(name: &str, src: &Document, gs: &Document) -> (u32, u32) {
     floor_in(&GS_PAIRS, name, src, gs)
@@ -1140,15 +1140,15 @@ const RENDER_FLOOR_P2: [(&str, &str); 3] = [
     ),
 ];
 
-/// (a) P2, stroke at 72 dpi: the floor is the 'source — gs output' proxy + 1, as (g) (decision 2 of
-/// the second stop of P2); at 300 dpi the threshold E300.
+/// (a) P2, stroke at 72 ppi: the floor is the 'source — gs output' proxy + 1, as (g) (decision 2 of
+/// the second stop of P2); at 300 ppi the threshold E300.
 const STROKE_72_P2: [&str; 3] = ["stroke-tz", "dash", "pattern-tr6"];
 
-/// The 'source — gs output' proxy of the case `name` at `dpi`: the largest over the pages.
-fn proxy(name: &str, src: &Document, gs: &Document, dpi: u32) -> u32 {
+/// The 'source — gs output' proxy of the case `name` at `ppi`: the largest over the pages.
+fn proxy(name: &str, src: &Document, gs: &Document, ppi: u32) -> u32 {
     let c = case(name);
     (1..=c.pages)
-        .map(|p| edge(src, p, gs, c.first + p - 1, dpi).0)
+        .map(|p| edge(src, p, gs, c.first + p - 1, ppi).0)
         .max()
         .unwrap_or(0)
 }
@@ -1187,7 +1187,7 @@ fn p2_plates_source_against_translation() {
     assert!(bad.is_empty(), "wider than the threshold: {bad:?}");
 }
 
-/// (b) P2: our output against the gs output, 300 dpi.
+/// (b) P2: our output against the gs output, 300 ppi.
 #[test]
 fn p2_plates_against_gs() {
     let gs = open(&std::fs::read(support::fixture("cases-gs.pdf")).unwrap());
@@ -1334,21 +1334,21 @@ fn p2_structure() {
 }
 
 /// By the standard, differently in gs: the stroke width is in user space (`stroke-tz`: the vertical
-/// width on a horizontal part of 'A' is 2 pt ± 1 pixel at 300 dpi), and fill and stroke go per
+/// width on a horizontal part of 'A' is 2 pt ± 1 pixel at 300 ppi), and fill and stroke go per
 /// glyph (`fillstroke`: in the overlap the fill of the second glyph, as in a show by single glyphs,
 /// not the stroke of the first, as in 'fill everything, then stroke').
 #[test]
 fn p2_by_standard() {
-    // Thickness is by 600 dpi in pixels of 300 dpi: by the 'any part of a pixel' rule (§10.7.4) a
-    // run of colourant is longer than the line by up to two raster pixels, at 600 dpi by up to one
-    // pixel of 300 dpi.
+    // Thickness is by 600 ppi in pixels of 300 ppi: by the 'any part of a pixel' rule (§10.7.4) a
+    // run of colourant is longer than the line by up to two raster pixels, at 600 ppi by up to one
+    // pixel of 300 ppi.
     let thickness = |doc: &Document| {
-        let dpi = 600;
-        let plates = support::plates(doc, 1, dpi);
+        let ppi = 600;
+        let plates = support::plates(doc, 1, ppi);
         let (w, h) = (plates[0].2, plates[0].3);
         let inked = |x: usize, y: usize| plates.iter().any(|p| p.1[y * w + x] != 0);
         // 'A' is up to 26 pt (the start of 'B' at 50 Tz); the middle of 'A' by colourant.
-        let split = 26 * dpi as usize / 72;
+        let split = 26 * ppi as usize / 72;
         let cols: Vec<usize> = (0..split)
             .filter(|&x| (0..h).any(|y| inked(x, y)))
             .collect();
@@ -1363,12 +1363,12 @@ fn p2_by_standard() {
             run += 1;
             y -= 1;
         }
-        run as f64 * 300.0 / dpi as f64
+        run as f64 * 300.0 / ppi as f64
     };
     let (src, out, _) = translate("stroke-tz");
     let (ours, theirs) = (thickness(&out), thickness(&src));
     println!(
-        "stroke-tz: the thickness of the output {ours:.2}, of the source {theirs:.2} (pixels of 300 dpi)"
+        "stroke-tz: the thickness of the output {ours:.2}, of the source {theirs:.2} (pixels of 300 ppi)"
     );
     let want = 2.0 * 300.0 / 72.0;
     assert!(
@@ -1795,7 +1795,7 @@ fn p3_plates_source_against_translation() {
     assert!(bad.is_empty(), "wider than the threshold: {bad:?}");
 }
 
-/// (b) P3: our output against the gs output, 300 dpi.
+/// (b) P3: our output against the gs output, 300 ppi.
 #[test]
 fn p3_plates_against_gs() {
     let gs = open(&std::fs::read(support::fixture("cases-gs.pdf")).unwrap());

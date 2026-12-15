@@ -381,6 +381,165 @@ pub(crate) struct Device<'d> {
     held: Option<Arc<std::sync::Mutex<crate::list::Capture>>>,
     /// The font counters of phase A, once its state is put.
     fonts: Option<crate::FontSpent>,
+    /// The window's cut of image sampling (brief S1-207 P1, D2–D4).
+    pub(crate) image_cut: ImageCut,
+}
+
+/// The cut of image sampling to a window's held area (brief S1-207 P1, D2–D4): a plain draw after
+/// its warm row, a valued draw with its values pass (brief S1-215 P1).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ImageCut {
+    /// H: the window's held columns and rows in page device pixels; the page without a window.
+    held: ifpdf_raster::PixelRect,
+    /// E: the bounding box of the uncut sampled areas of the eligible draws.
+    extent: Option<ifpdf_raster::PixelRect>,
+    /// An eligible draw's area was not inside H: its sampling was cut; or a window cut an
+    /// eligible path's fill ranges (brief S1-215 P2).
+    cut: bool,
+    /// The open page, form and soft mask groups with their own colour space (D3 (ii)).
+    pub(crate) spaced: u32,
+    /// A window is held ([`ImageCut::hold`]): without one no path is cut (brief S1-215 P2).
+    window: bool,
+    /// The page raster's rows ([`half`]).
+    height: i32,
+    /// The row extent (brief S1-215 P2, `design.md`, 'The store'): the rows of the uncut fill
+    /// ranges of the eligible paths the window did not cut; `None` when there were none.
+    rows: Option<(i32, i32)>,
+}
+
+/// Variant (B) of brief S1-215 P2 (`design.md`, 'The store'; chosen by step 6's pan pair): the
+/// held rows `held` inside the page raster of `height` rows are at least half of its rows. Where
+/// it holds no eligible path is cut, and a record whose row extent lies outside the held rows still
+/// serves. Read by the device and by [`crate::PageRecord::serves`], so the put and the serve
+/// cannot disagree.
+pub(crate) fn half(held: &ifpdf_raster::PixelRect, height: i32) -> bool {
+    let rows = i64::from(held.y1.min(height)) - i64::from(held.y0.max(0));
+    2 * rows.max(0) >= i64::from(height)
+}
+
+/// The row window W of the held area `held` in a page raster of `height` rows (brief S1-215 P2):
+/// its rows, unbounded on a side where they reach the raster's edge. A fill range reaches one row
+/// past the raster where a path meets its bottom edge (§4.2 item 3); a window holding the raster's
+/// last row builds it as the whole page does, so a window of every row cuts no path. Read by the
+/// device and by [`crate::PageRecord::serves`].
+pub(crate) fn window_rows(held: &ifpdf_raster::PixelRect, height: i32) -> (i32, i32) {
+    (
+        if held.y0 <= 0 { i32::MIN } else { held.y0 },
+        if held.y1 >= height { i32::MAX } else { held.y1 },
+    )
+}
+
+impl ImageCut {
+    fn new(width: u32, height: u32) -> ImageCut {
+        ImageCut {
+            held: ifpdf_raster::PixelRect {
+                x0: 0,
+                y0: 0,
+                x1: i32::try_from(width).unwrap_or(i32::MAX),
+                y1: i32::try_from(height).unwrap_or(i32::MAX),
+            },
+            extent: None,
+            cut: false,
+            spaced: 0,
+            window: false,
+            height: i32::try_from(height).unwrap_or(i32::MAX),
+            rows: None,
+        }
+    }
+
+    /// The window's held area H, page device pixels.
+    pub(crate) fn hold(&mut self, held: ifpdf_raster::PixelRect) {
+        self.held = held;
+        self.window = true;
+    }
+
+    /// The row window of a path (brief S1-215 P2): H's rows for an eligible one (`eligible`);
+    /// `None` without a window, for an excluded path, or where [`half`] keeps paths whole.
+    pub(crate) fn path_window(&self, eligible: bool) -> ifpdf_raster::Rows {
+        (eligible && self.window && !half(&self.held, self.height))
+            .then(|| window_rows(&self.held, self.height))
+    }
+
+    /// The facts of an eligible path's fills (`eligible`): a cut one cuts the record, an uncut
+    /// one adds its range rows to the row extent; an excluded path adds nothing.
+    pub(crate) fn path(&mut self, eligible: bool, cut: ifpdf_raster::RowCut) {
+        if !eligible {
+            return;
+        }
+        if cut.cut {
+            self.cut = true;
+        } else if let Some((a, z)) = cut.rows {
+            self.rows = Some(match self.rows {
+                Some((b, e)) => (a.min(b), z.max(e)),
+                None => (a, z),
+            });
+        }
+    }
+
+    /// The row extent of the eligible paths ([`ImageCut::path`]).
+    pub(crate) fn rows(&self) -> Option<(i32, i32)> {
+        self.rows
+    }
+
+    /// The page raster's rows.
+    pub(crate) fn height(&self) -> i32 {
+        self.height
+    }
+
+    /// The uncut sampled area `rect` of an eligible draw joins E; its sampling is `rect` ∩ H.
+    pub(crate) fn take(&mut self, rect: ifpdf_raster::PixelRect) -> ifpdf_raster::PixelRect {
+        if rect.is_empty() {
+            return rect;
+        }
+        self.extent = Some(match self.extent {
+            Some(e) => ifpdf_raster::PixelRect {
+                x0: e.x0.min(rect.x0),
+                y0: e.y0.min(rect.y0),
+                x1: e.x1.max(rect.x1),
+                y1: e.y1.max(rect.y1),
+            },
+            None => rect,
+        });
+        if !inside(&rect, &self.held) {
+            self.cut = true;
+        }
+        rect.intersect(&self.held)
+    }
+
+    /// An eligible draw's sampling was cut.
+    pub(crate) fn cut(&self) -> bool {
+        self.cut
+    }
+
+    /// E: `None` when no eligible draw sampled.
+    pub(crate) fn extent(&self) -> Option<ifpdf_raster::PixelRect> {
+        self.extent
+    }
+}
+
+/// `a` lies inside `b`.
+pub(crate) fn inside(a: &ifpdf_raster::PixelRect, b: &ifpdf_raster::PixelRect) -> bool {
+    a.x0 >= b.x0 && a.y0 >= b.y0 && a.x1 <= b.x1 && a.y1 <= b.y1
+}
+
+/// A page, form or soft mask group with its own colour space other than a Device one (brief
+/// S1-207 P1, D3 (ii); the coordinator's ruling of 2026-12-14). The space is the one the
+/// interpreter hands over after its `/Default*` selection (ISO 32000-2 §8.6.5.6): a Device `/CS`
+/// remapped through `/DefaultGray`, `/DefaultRGB` or `/DefaultCMYK` arrives as the default's
+/// space and still counts.
+fn spaced(scope: &Scope<'_>) -> bool {
+    let group = match scope {
+        Scope::Page { group } | Scope::Form { group, .. } | Scope::SoftMask { group, .. } => group,
+        _ => return false,
+    };
+    group.is_some_and(|g| {
+        [&g.space, &g.color_space].into_iter().flatten().any(|s| {
+            !matches!(
+                **s,
+                ColorSpace::DeviceGray | ColorSpace::DeviceRGB | ColorSpace::DeviceCMYK
+            )
+        })
+    })
 }
 
 /// What [`Device::new`] derives from the geometry, the options, the pass and the planes before it
@@ -762,6 +921,7 @@ impl<'d> Device<'d> {
             live: None,
             held: None,
             fonts: None,
+            image_cut: ImageCut::new(g.width, g.height),
         };
         if let Some(crop) = &layout.crop {
             let path = crop.path();
@@ -1166,6 +1326,12 @@ impl<'d> Device<'d> {
         self.far = true;
     }
 
+    /// The render's threads ([`crate::Options::threads`], at least 1): image decodes take them too
+    /// (brief S1-203, D3).
+    pub(crate) fn threads(&self) -> usize {
+        self.list.threads
+    }
+
     pub(crate) fn frame(&self) -> &Frame {
         &self.frame
     }
@@ -1333,7 +1499,7 @@ impl<'d> Device<'d> {
         rule: FillRule,
         state: &GState<'_>,
     ) -> Result<(), Error> {
-        let runs = self.fill_runs(path, rule, state)?;
+        let runs = self.fill_runs(path, rule, state, true)?;
         if runs.is_empty() {
             return Ok(());
         }
@@ -1346,12 +1512,30 @@ impl<'d> Device<'d> {
         self.put_runs(&runs)
     }
 
-    /// The fill set of a path under the clip of the drawing moment, with the work count.
+    /// S1-215 P2 (`design.md`, 'Sites and eligibility'): a path fill (`stroke` false) or stroke
+    /// in `state` may build only the window's rows: outside S1-207 D3 (i)'s contexts, not painted
+    /// by a pattern, and under the compositor only where no consumer of its runs reads more than
+    /// the painting inside them ([`Device::reads_whole_path`]).
+    pub(crate) fn path_cuttable(&self, state: &GState<'_>, stroke: bool) -> bool {
+        let color = if stroke { &state.stroke } else { &state.fill };
+        !matches!(&*color.space, ColorSpace::Pattern { .. })
+            && !self.in_tile()
+            && !self.tiling_collecting()
+            && !self.in_glyph()
+            && !self.glyph_collecting()
+            && self.offset() == (0, 0)
+            && !(self.composing() && self.reads_whole_path(state, stroke))
+    }
+
+    /// The fill set of a path under the clip of the drawing moment, with the work count;
+    /// `eligible` — the caller's site may build only the window's rows (brief S1-215 P2; a fill
+    /// painted by a pattern may not).
     fn fill_runs(
         &mut self,
         path: &ifpdf_content::Path,
         rule: FillRule,
         state: &GState<'_>,
+        eligible: bool,
     ) -> Result<Runs, Error> {
         self.twice = Vec::new();
         let area = self.area(&state.clip)?;
@@ -1387,14 +1571,17 @@ impl<'d> Device<'d> {
         // The gs mode (brief S1-39, R4): the pixels of double painting — as a list. The `B` parts
         // are outside R4 (the record [`compose::Part::double`]): they have no list.
         let listed = composed && self.gs_mode() && !self.rollback.gs_single_paint;
-        let (runs, work) = if listed && !self.in_fill_stroke {
-            let (runs, work, twice) =
-                ifpdf_raster::fill_twice(&raster, &fill).map_err(|e| self.raster_error(e))?;
+        let eligible = eligible && self.path_cuttable(state, false);
+        let rows = self.image_cut.path_window(eligible);
+        let (runs, work, cut) = if listed && !self.in_fill_stroke {
+            let (runs, work, twice, cut) = ifpdf_raster::fill_twice_rows(&raster, &fill, rows)
+                .map_err(|e| self.raster_error(e))?;
             self.twice = twice;
-            (runs, work)
+            (runs, work, cut)
         } else {
-            ifpdf_raster::fill(&raster, &fill).map_err(|e| self.raster_error(e))?
+            ifpdf_raster::fill_rows(&raster, &fill, rows).map_err(|e| self.raster_error(e))?
         };
+        self.image_cut.path(eligible, cut);
         self.account(&work)?;
         self.double = if composed { work.double } else { 0 };
         Ok(runs)
@@ -1739,7 +1926,7 @@ impl<'d> Device<'d> {
         state: &GState<'_>,
     ) -> Result<(), Error> {
         let id = fill_pattern(state);
-        let runs = self.fill_runs(path, rule, state)?;
+        let runs = self.fill_runs(path, rule, state, false)?;
         self.tiling_region(false, id, runs, state);
         Ok(())
     }
@@ -2074,6 +2261,9 @@ impl Device<'_> {
     }
 
     fn enter_event(&mut self, scope: &Scope<'_>) -> Flow {
+        if spaced(scope) {
+            self.image_cut.spaced += 1;
+        }
         // A pattern tile (brief S1-49, part 3): the base and the tile offset.
         if let Scope::Pattern { tile: Some(_), .. } = scope {
             self.tile_enter();
@@ -2119,6 +2309,9 @@ impl Device<'_> {
     }
 
     fn leave_event(&mut self, scope: &Scope<'_>) {
+        if spaced(scope) {
+            self.image_cut.spaced = self.image_cut.spaced.saturating_sub(1);
+        }
         if let Scope::Glyph { .. } = scope {
             self.strokes.leave_glyph();
             self.glyph_scopes = self.glyph_scopes.saturating_sub(1);
@@ -2636,7 +2829,7 @@ mod tests {
             // The box of `text` at `size` in points of the measuring space (10 pixels a point).
             let mut measure = |font: &Arc<ifpdf_content::Font>, text: &[u8], size: f64| {
                 let [x0, y0, x1, y1] = gauge(device, font, text, size).unwrap();
-                let scale = ifpdf_content::MARK_DPI / 72.0;
+                let scale = ifpdf_content::MARK_PPI / 72.0;
                 ((x1 - x0) / scale, (y1 - y0) / scale)
             };
             for (size, h) in [(9.0, 8.1), (12.0, 10.8), (20.0, 18.0)] {
@@ -2644,7 +2837,7 @@ mod tests {
                 assert!((got - h).abs() < 1e-6, "h at {size}: {got}");
             }
             // T2 of S1-179 P1 (step 4; measures `s1179_p1`, `s1179_p1b`, `h_` cases): the bitmap
-            // gauges at 45 and 50 (whole 720 dpi pixels) and every outline gauge (a whole number of
+            // gauges at 45 and 50 (whole 720 ppi pixels) and every outline gauge (a whole number of
             // pixels plus one half), to ± 0.0005 pt; 45 and 58 are the edges of the sizes drawn
             // (coordinator decision P1 (1)).
             let mut wrong = Vec::new();

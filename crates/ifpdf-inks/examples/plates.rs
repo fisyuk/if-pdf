@@ -1,5 +1,5 @@
 //! Plates of the own renderer for the corpus comparisons of S1-43 (B1, B2; brief R6): all pages of
-//! a file as `separate` (72 dpi, 8 bit, print annotations) in 'draft'; per plate — the SHA-256 of
+//! a file as `separate` (72 ppi, 8 bit, print annotations) in 'draft'; per plate — the SHA-256 of
 //! the samples. Names are given as the hexadecimal notation of bytes (there are no ink names in the
 //! output).
 //!

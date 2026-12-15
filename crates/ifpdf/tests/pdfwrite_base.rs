@@ -603,7 +603,7 @@ fn use_box() {
 }
 
 /// `-dNoUserUnit` (R8): `/UserUnit` is removed, the boxes as before; the render of the output at
-/// 144 dpi equals the render of the input with `/UserUnit 2` at 72 dpi.
+/// 144 ppi equals the render of the input with `/UserUnit 2` at 72 ppi.
 #[test]
 fn no_user_unit() {
     let d = dir("pw-uu");
@@ -616,9 +616,9 @@ fn no_user_unit() {
     let page = doc.page(1).expect("page").expect("readable");
     assert_eq!(page.user_unit(), 1.0);
     assert!(!has(&o, "/UserUnit"));
-    let at = |dpi| {
+    let at = |ppi| {
         let mut options = ifpdf_render::Options::default();
-        options.dpi = dpi;
+        options.ppi = ppi;
         options
     };
     assert!(plates(&o, 1, &at(144)) == plates(&input, 1, &at(72)));

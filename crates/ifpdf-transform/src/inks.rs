@@ -125,7 +125,6 @@ pub(crate) fn prepare(
 ) -> Result<Prepared, Error> {
     let ticket = Ticket {
         convert: Some(convert.clone()),
-        ..Ticket::default()
     };
     let limits = limits.cloned().unwrap_or_default();
     let filter = filter(scope, colors);

@@ -200,7 +200,7 @@ fn comb_clip_equals_whole() {
     for case in cases().into_iter().chain(nearest()) {
         let whole = draw(&case, "");
         for _ in 0..4 {
-            // Bands [a, b) over the whole height (integer points are pixel boundaries at 72 dpi),
+            // Bands [a, b) over the whole height (integer points are pixel boundaries at 72 ppi),
             // between them — gaps of at least 3.
             let mut bands = Vec::new();
             let mut x = rng.below(4) as u32;

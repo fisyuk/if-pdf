@@ -1,6 +1,6 @@
 //! The answer of the render device to [`ifpdf_content::Sink::marked`] (S1-171 P2,
 //! `docs/tasks/S1-171/design.md` "Text piece: model → run", step 2): the box that glyph images
-//! mark in the space of [`ifpdf_content::MARK_DPI`], drawn by the device's own glyph placement
+//! mark in the space of [`ifpdf_content::MARK_PPI`], drawn by the device's own glyph placement
 //! (`Fonts::glyph`, a bitmap at an integer origin or an outline).
 use std::sync::Arc;
 
@@ -53,7 +53,7 @@ impl<'d> Marks<'d> {
         let (Some(fonts), Some(gs)) = (self.fonts(), glyph.gs) else {
             return Ok((Mark::Unknown, Work::default()));
         };
-        let res = ifpdf_font::Resolution([ifpdf_content::MARK_DPI; 2]);
+        let res = ifpdf_font::Resolution([ifpdf_content::MARK_PPI; 2]);
         let Ok(image) = fonts.glyph(font, glyph.code, gs.matrix, res) else {
             return Ok((Mark::Unknown, Work::default()));
         };
@@ -85,12 +85,12 @@ enum Mark {
 }
 
 /// The largest side of the frame an outline glyph is filled in, in pixels of
-/// [`ifpdf_content::MARK_DPI`]: two ems at the largest size the run draws
+/// [`ifpdf_content::MARK_PPI`]: two ems at the largest size the run draws
 /// ([`ifpdf_model::OWN_TEXT_MAP_FONT_SIZES`], 97 pt; brief S1-179 P1, coordinator decision P1 (2)).
 /// The "Hy" of every map face measured lies within one em at that size (h 86.65 of Helvetica at
 /// 97, measure `s1179_p1`); a larger outline comes only from a broken font matrix, size or `Tz`.
 const FRAME_MAX: f64 =
-    2.0 * ifpdf_model::OWN_TEXT_MAP_FONT_SIZES[1] * ifpdf_content::MARK_DPI / 72.0;
+    2.0 * ifpdf_model::OWN_TEXT_MAP_FONT_SIZES[1] * ifpdf_content::MARK_PPI / 72.0;
 
 /// The box of an outline whose frame exceeds [`FRAME_MAX`] (coordinator decision P1 (2)): an
 /// unbounded box, which the run reads as a refused gauge (*not drawn here*).

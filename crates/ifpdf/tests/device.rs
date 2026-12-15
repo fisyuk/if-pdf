@@ -490,13 +490,13 @@ fn default_profiles_and_intent() {
     );
 }
 
-/// The device page of the API with the CLI parameters (`media`, 72 dpi, built-in profiles,
+/// The device page of the API with the CLI parameters (`media`, 72 ppi, built-in profiles,
 /// `pngalpha`), written as the CLI writes it.
 fn api_pngalpha(pdf: &[u8], k: u8) -> Vec<u8> {
     api_device(pdf, k, true, true)
 }
 
-/// The RGB device page of the API with the CLI parameters (`media`, 72 dpi, built-in
+/// The RGB device page of the API with the CLI parameters (`media`, 72 ppi, built-in
 /// profiles): `transparent` — `pngalpha`, else `png16m`; `bpc` — black point compensation.
 fn api_device(pdf: &[u8], k: u8, transparent: bool, bpc: bool) -> Vec<u8> {
     let doc = Document::open(Bytes::from(pdf.to_vec()), &Limits::default()).unwrap();

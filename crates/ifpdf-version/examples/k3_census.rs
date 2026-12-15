@@ -27,7 +27,7 @@ type Found = Result<Vec<(Vec<String>, usize)>, String>;
 fn run(bytes: Vec<u8>) -> Found {
     let doc = Document::open(Bytes::from(bytes), &ifpdf_model::Limits::default())
         .map_err(|e| e.code().to_owned())?;
-    let limits = Limits::for_dpi(720);
+    let limits = Limits::for_ppi(720);
     let mut out = Vec::new();
     for target in TARGETS {
         let census = census(&doc, target, &limits).map_err(|e| e.code.to_string())?;

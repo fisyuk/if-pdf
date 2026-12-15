@@ -1,5 +1,5 @@
 //! A3 by the corpus (brief S1-16): the composite of gs plates against `p1.tif` on every page of the
-//! list at 72 dpi, without our own renderer. The plates, the `%%SeparationColor` numbers and the
+//! list at 72 ppi, without our own renderer. The plates, the `%%SeparationColor` numbers and the
 //! composite — the reference `tiffsep` through `gsref`; the rule — `composite_row8`.
 //!
 //! Run (macOS only, gs 10.08.0 by the `gsref` manifest): `cargo run --release -p ifpdf-plates

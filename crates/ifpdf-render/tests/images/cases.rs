@@ -29,7 +29,7 @@ pub enum Expect {
 pub struct Case {
     pub name: String,
     pub pdf: Vec<u8>,
-    pub dpis: Vec<u32>,
+    pub ppis: Vec<u32>,
     pub expect: Expect,
     /// There is `/Interpolate`: the own raster is additionally compared by the 'smooth colour'
     /// class (R14).
@@ -51,7 +51,7 @@ pub struct Case {
 }
 
 /// Resolutions of pages up to 100 × 100 pt (brief A3).
-pub const DPIS: [u32; 4] = [72, 150, 300, 600];
+pub const PPIS: [u32; 4] = [72, 150, 300, 600];
 
 /// `Spot1` (`research/24` §9, 'How to read').
 pub const SPOT1: &str = "[/Separation /Spot1 /DeviceCMYK << /FunctionType 2 /Domain [0 1] \
@@ -278,15 +278,15 @@ impl Table {
     }
 
     fn push(&mut self, name: &str, page: Page, expect: Expect) -> &mut Case {
-        self.push_at(name, page, expect, &DPIS)
+        self.push_at(name, page, expect, &PPIS)
     }
 
-    fn push_at(&mut self, name: &str, page: Page, expect: Expect, dpis: &[u32]) -> &mut Case {
+    fn push_at(&mut self, name: &str, page: Page, expect: Expect, ppis: &[u32]) -> &mut Case {
         let smooth = page.dict.contains("/Interpolate true");
         self.0.push(Case {
             name: format!("§9-{name}"),
             pdf: page.pdf(),
-            dpis: dpis.to_vec(),
+            ppis: ppis.to_vec(),
             expect,
             smooth,
             close: false,
@@ -297,10 +297,10 @@ impl Table {
         self.0.last_mut().unwrap()
     }
 
-    /// A case at the resolutions `DPIS`, except `other`: at `other` — `NotReady` 'R7+' (for an
+    /// A case at the resolutions `PPIS`, except `other`: at `other` — `NotReady` 'R7+' (for an
     /// `ImageMask` with `/Interpolate` at 2 < s < 4 — a 4w × 4h mask reduction, R9).
     fn split(&mut self, name: &str, page: Page, other: u32) {
-        let rest: Vec<u32> = DPIS.iter().copied().filter(|&d| d != other).collect();
+        let rest: Vec<u32> = PPIS.iter().copied().filter(|&d| d != other).collect();
         self.push_at(name, page.clone(), Expect::Match, &rest);
         self.push_at(&format!("{name}@{other}"), page, R7, &[other]);
     }
@@ -987,7 +987,7 @@ pub fn table9() -> Vec<Case> {
         ),
     )
     .gs_pdf = Some(page("4×1", m4, &gray(4, 1, 16), &h("03FF 0400 0801 0802")).pdf());
-    // At 300 dpi the image pixel boundary is fractional: gs covers an explicit mask differently
+    // At 300 ppi the image pixel boundary is fractional: gs covers an explicit mask differently
     // than a key (measurement: column 12 — 0 / 127), — by the standard with no equivalent input.
     let m22 = page(
         "4×1",

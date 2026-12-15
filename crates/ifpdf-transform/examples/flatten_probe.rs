@@ -56,7 +56,7 @@ fn main() -> ExitCode {
         eprintln!("flatten_probe <input> <output.pdf> [--colors] [--flatten] [--dpi N]");
         return ExitCode::from(2);
     };
-    let mut dpi = 150;
+    let mut ppi = 150;
     let mut with_colors = false;
     let mut with_flatten = false;
     let mut rest = args.iter().skip(2);
@@ -65,7 +65,7 @@ fn main() -> ExitCode {
             "--colors" => with_colors = true,
             "--flatten" => with_flatten = true,
             "--dpi" => match rest.next().and_then(|value| value.parse().ok()) {
-                Some(value) => dpi = value,
+                Some(value) => ppi = value,
                 None => {
                     eprintln!("--dpi N");
                     return ExitCode::from(2);
@@ -87,14 +87,14 @@ fn main() -> ExitCode {
             Sources::new(gray.clone(), rgb.clone(), p.clone()),
         );
         target.bpc = true;
-        target.output_intent = Some(OutputIntentRule::Keep);
+        target.output_intent = Some(OutputIntentRule::Drop);
         target.blend = Some(Blend::Keep);
         target.image_encode = Some(ImageEncode::Flate);
         plan.colors = Some(target);
     }
     if with_flatten {
         plan.flatten = Some(Flatten {
-            dpi,
+            ppi,
             color: Color {
                 gray,
                 rgb,

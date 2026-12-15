@@ -5,7 +5,7 @@
 //! image cuts into its own rows (M2).
 
 use ifpdf_content::{ColorSpace, Flow, Image, Src};
-use ifpdf_cos::filter::{self, Filter, Params, Predictor, Work};
+use ifpdf_cos::filter::{self, Filter, FlateIndex, Params, Predictor, Work};
 use ifpdf_model::{Dict, Document, ErrorKind, Name, Object, RepairKind, Warning};
 
 use crate::ccitt;
@@ -78,7 +78,17 @@ pub struct Opened<'a> {
     /// A soft mask or a stencil `/Mask`: its data is decoded without the partial switch (brief
     /// S1-165, D6; not measured).
     mask: bool,
+    /// The threads of the codec's decode ([`Opened::with_threads`]).
+    threads: usize,
+    /// The next decode builds the Flate restart index ([`Opened::build_index`]).
+    build: bool,
+    /// The index the decode built and kept.
+    built: Option<FlateIndex>,
 }
+
+/// The least decoded size of an image whose data a decode indexes (S1-212 P1, design "The
+/// build"): below it a window's rows cost little to inflate whole.
+const INDEX_MIN: u64 = 2 << 20;
 
 impl Opened<'_> {
     /// The opened image marked as a mask: its decoding faults keep the refusing kinds of a mask
@@ -88,6 +98,59 @@ impl Opened<'_> {
     pub fn marked_mask(mut self) -> Self {
         self.mask = true;
         self
+    }
+
+    /// The opened image with `threads` threads for its decode (1 when not set): a baseline
+    /// `DCTDecode` image with restart markers decodes in bands on them
+    /// ([`ifpdf_jpeg::decode_threaded`]). The rows, notes and errors are those of one thread, byte
+    /// for byte (brief S1-203, D1). A band that fails decodes the image a second time, charged to
+    /// the page's `image_work` too; the bands run only when the work left covers that decode.
+    pub fn with_threads(mut self, threads: usize) -> Self {
+        self.threads = threads.max(1);
+        self
+    }
+
+    /// The next decode of [`Opened::rows`] also builds the Flate restart index of the image's
+    /// data (S1-212 P1): an image XObject of at least 2 MiB decoded whose data `Document`
+    /// indexes (its chain one `/FlateDecode`, a predictor's row the image row). The rows, notes,
+    /// errors and work are those of the decode without it. The index is kept when the decode
+    /// ended without an error or a fault and no incomplete predictor row was passed inside the
+    /// `/Height` rows; [`Opened::take_index`] gives it.
+    #[doc(hidden)]
+    pub fn build_index(&mut self) {
+        self.build = true;
+    }
+
+    /// The index the last decode built and kept ([`Opened::build_index`]).
+    #[doc(hidden)]
+    pub fn take_index(&mut self) -> Option<FlateIndex> {
+        self.built.take()
+    }
+
+    /// The image rows from row `from` on, inflated from `index` (built by a decode of this
+    /// image's data, [`Opened::build_index`]): whole rows of `layout().row_bytes`, numbered, up to
+    /// the `/Height` rows, until `row` answers `Flow::Stop`. The notes and the work are those of
+    /// the decode that built the index; this reading charges nothing.
+    #[doc(hidden)]
+    pub fn resumed_rows(
+        &self,
+        index: &FlateIndex,
+        from: u32,
+        mut row: impl FnMut(u32, &[u8]) -> Flow,
+    ) -> Result<(), Error> {
+        let stream = match self.src {
+            Src::Value(value) => value.stream(),
+            Src::Inline(_) => None,
+        }
+        .ok_or_else(|| not_ready("image XObject is not a stream"))?;
+        let (height, row_bytes) = (self.layout.height, self.layout.row_bytes);
+        self.doc
+            .resume(stream, index, u64::from(from), |y, data| {
+                u32::try_from(y).is_ok_and(|y| {
+                    y < height && data.len() == row_bytes && row(y, data) == Flow::Continue
+                })
+            })
+            .map_err(|error| from_model(error, "image_bytes", self.limits.image_bytes))
     }
 }
 
@@ -741,6 +804,9 @@ fn open_info<'a>(
     };
     Ok(Opened {
         mask: false,
+        threads: 1,
+        build: false,
+        built: None,
         doc,
         src: image.src,
         raw: names.is_empty(),
@@ -875,11 +941,23 @@ struct Cut<'f, F: FnMut(u32, &[u8]) -> Flow> {
 }
 
 impl<F: FnMut(u32, &[u8]) -> Flow> Cut<'_, F> {
+    /// A row the block holds whole goes to the callback straight from the block; the row buffer
+    /// takes only a row split across blocks (brief S1-203, D6).
     fn feed(&mut self, mut block: &[u8]) {
         while !block.is_empty() {
             if self.y >= self.height {
                 self.extra += block.len() as u64;
                 return;
+            }
+            if self.row.is_empty()
+                && let Some((whole, tail)) = block.split_at_checked(self.row_bytes)
+            {
+                if !self.stopped && (self.callback)(self.y, whole) == Flow::Stop {
+                    self.stopped = true;
+                }
+                self.y += 1;
+                block = tail;
+                continue;
             }
             let take = (self.row_bytes - self.row.len()).min(block.len());
             let (head, tail) = block.split_at(take);
@@ -1056,13 +1134,32 @@ impl Opened<'_> {
                         // the rows before a Flate data error or a PNG row tag of 5, `gsstop` 0):
                         // the bytes inflated before the fault are passed; not for a mask.
                         work.set_partial(!self.mask);
-                        let result = self.doc.decode(stream, budget, work, |b| {
+                        let mut append = |b: &[u8]| {
                             decoded += b.len() as u64;
                             cut.feed(b)
-                        });
+                        };
+                        // S1-212 P1: the build of the Flate restart index, the same decode.
+                        let need = self.layout.row_bytes as u64 * u64::from(self.layout.height);
+                        let mut index = None;
+                        let result = if self.build && !self.raw && need >= INDEX_MIN {
+                            let span = need.div_ceil(64).max(1 << 20);
+                            let row_bytes = self.layout.row_bytes;
+                            self.doc
+                                .decode_indexed(stream, budget, work, &mut append, row_bytes, span)
+                                .map(|(decoded, built)| {
+                                    index = built;
+                                    decoded
+                                })
+                        } else {
+                            self.doc.decode(stream, budget, work, &mut append)
+                        };
                         work.set_tail(false);
                         fault = work.fault().is_some();
                         work.set_partial(false);
+                        let height = u64::from(self.layout.height);
+                        self.built = index.filter(|index| {
+                            result.is_ok() && !fault && !(index.tail() && index.rows() < height)
+                        });
                         // Rule T (brief S1-96 P2): data without a filter shorter than W·H takes the
                         // measured end-of-line bytes before `endstream`, as gs does; never past
                         // the shortfall. Another gap is not measured: E1 stays G.
@@ -1172,6 +1269,7 @@ impl Opened<'_> {
                             work,
                             &mut notes,
                             self.inline.is_some(),
+                            self.threads,
                         )?;
                         if (w, h) != (self.layout.width, self.layout.height) {
                             notes.warn("DCT: size is not as in the dictionary: a byte stream (M2)");
@@ -1295,4 +1393,52 @@ fn default_pairs(
         _ => {}
     }
     Ok(pairs)
+}
+
+#[cfg(test)]
+mod tests {
+    use ifpdf_content::Flow;
+
+    use super::Cut;
+
+    /// The rows a [`Cut`] of 5-byte rows and 6 rows passes for `blocks`, with the callback asking
+    /// to stop at row 2; then its row count, extra bytes and stop.
+    fn cut(blocks: &[&[u8]]) -> (Vec<(u32, Vec<u8>)>, u32, u64, bool) {
+        let mut rows = Vec::new();
+        let mut callback = |y: u32, row: &[u8]| {
+            rows.push((y, row.to_vec()));
+            if y == 2 { Flow::Stop } else { Flow::Continue }
+        };
+        let mut cut = Cut {
+            row: Vec::new(),
+            row_bytes: 5,
+            y: 0,
+            height: 6,
+            extra: 0,
+            stopped: false,
+            callback: &mut callback,
+        };
+        for block in blocks {
+            cut.feed(block);
+        }
+        let (y, extra, stopped) = (cut.y, cut.extra, cut.stopped);
+        (rows, y, extra, stopped)
+    }
+
+    /// T4 (brief S1-203, D6): blocks with the tail of a row, whole rows and the head of the next,
+    /// a stop in the middle of a block, and bytes past the last row give the rows, row numbers,
+    /// extra bytes and stop of a byte-by-byte feed. Catches the direct path skipping a buffered
+    /// head or miscounting the extra bytes after the last row.
+    #[test]
+    fn cut_whole_and_split_rows() {
+        let data: Vec<u8> = (0..37).collect();
+        let bytes: Vec<&[u8]> = data.chunks(1).collect();
+        let expected = cut(&bytes);
+        assert_eq!(expected.0.len(), 3);
+        assert_eq!((expected.1, expected.2, expected.3), (6, 7, true));
+        // A row's head; its tail, rows 1 and 2 whole, the head of row 3; the tail of row 3, rows
+        // 4 and 5 whole, 7 bytes past the last row.
+        let blocks = [&data[..3], &data[3..16], &data[16..]];
+        assert_eq!(cut(&blocks), expected);
+    }
 }

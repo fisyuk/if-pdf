@@ -2,7 +2,7 @@
 //! table `ifpdf-icc/src/tests/kpreserve.tsv`: lcms 2.19.1 Homebrew through ctypes
 //! (`docs/tasks/S1-54/method/s154_lcms_kpreserve.py`), not `ifpdf-icc`; the group chain — the
 //! output of the same script and the gs numbers (`docs/tasks/S1-54/measurements.md`, 'Ch1a, step
-//! 0'). 72 dpi; C, M, Y, K — the first four plates; tolerance ±1 (8 bit — `cv >> 8` against the
+//! 0'). 72 ppi; C, M, Y, K — the first four plates; tolerance ±1 (8 bit — `cv >> 8` against the
 //! table rounding).
 //!
 //! Catches: a keep-black link (lcms K only, K plane) whose output ≠ the lcms table, or one that

@@ -250,17 +250,17 @@ fn tiff_diff(
     diff
 }
 
-/// K2 at 800 dpi, coordinator ruling (B): the 8-bit `tiffsep` plates equal gs's, yet the SpotA
+/// K2 at 800 ppi, coordinator ruling (B): the 8-bit `tiffsep` plates equal gs's, yet the SpotA
 /// plate of gs `tiffsep1` is not the 45° screen of its 8-bit plate (cause `TO MEASURE`, FACTS
 /// R43). Measured (`measurements.md`, P5b step 4): 25 of 80 000 pixels of `o(SpotA).tif` differ,
 /// all where the 8-bit plate has one of six levels. The bound is that measurement; the process
 /// plates of the same run stay exact.
 const SPOT_800_MAX: usize = 25;
-/// The ink levels of the 8-bit SpotA plate where the measured 800 dpi pixels differ: the file
+/// The ink levels of the 8-bit SpotA plate where the measured 800 ppi pixels differ: the file
 /// samples 135, 165, 190, 195, 225, 235 of the measurement (Photometric 1, ink = 255 − sample).
 const SPOT_800_LEVELS: [u8; 6] = [20, 30, 60, 65, 90, 120];
 
-/// K2 at 800 dpi: the process plates exact, the SpotA plate within the bound of ruling (B).
+/// K2 at 800 ppi: the process plates exact, the SpotA plate within the bound of ruling (B).
 fn spot_800_bound(diff: &BTreeMap<String, Vec<usize>>, plates8: &Rasters) {
     for (name, bad) in diff {
         if name != "o(SpotA).tif" {
@@ -294,8 +294,8 @@ fn gs_ready(test: &str) -> bool {
 }
 
 /// K2: `tiffsep1` against gs at 72 (dither on every plate), 300 (four angles and the transfer)
-/// and 800 dpi (45° on every plate, no transfer): for C, M, Y, K and SpotA the file names and
-/// bits equal gs's, except the SpotA plate at 800 dpi within the bound of ruling (B)
+/// and 800 ppi (45° on every plate, no transfer): for C, M, Y, K and SpotA the file names and
+/// bits equal gs's, except the SpotA plate at 800 ppi within the bound of ruling (B)
 /// (`spot_800_bound`); without `-sCompression` every plate is G4 (259 = 4) and no composite.
 #[test]
 fn k2_tiffsep1_equals_gs() {
@@ -775,7 +775,7 @@ fn ink(plates: &BTreeMap<String, (u32, u32, Vec<u8>)>, columns: u32) -> Vec<usiz
         .collect()
 }
 
-/// U1 of brief S1-166 P2 (D1), engine only, 72 dpi: paint inside a coloured tiling cell is
+/// U1 of brief S1-166 P2 (D1), engine only, 72 ppi: paint inside a coloured tiling cell is
 /// screened at the device-space phase (ISO 32000-2 10.6.1: "All halftones are defined in device
 /// space"; 10.6.4). `c_g10` of `docs/tasks/S1-166/method/s1166_p2_gen.py` (a 10 pt cell of
 /// `0.3 g`) on `pngmono` and `c_c8` (an 8 pt cell of `0.3 0.5 0.7 0.2 k`) on `tiffsep1` equal
@@ -841,11 +841,11 @@ fn ref_keys() -> Vec<String> {
 /// U2 of brief S1-166 P2 (D2, D3), engine only: `tiffsep1 -sCompression=none` with the reference
 /// profiles, one 1 × 1 image over a 16 × 16 pt page, ink pixels per plate C, M, Y, K. The counts
 /// are gs's (`docs/tasks/S1-166/method/s1166_p2u_summary.tsv`, cases `u2*`, engine equal).
-/// (a) 72 dpi, DeviceGray 127 (K byte 128): 129 by the 8-bit plate screen (`research/36` §3.1
-/// item 4: C − k(B(127)) with C = 256), where the fill rule gives 128. (b) 72 dpi, `Indexed`
+/// (a) 72 ppi, DeviceGray 127 (K byte 128): 129 by the 8-bit plate screen (`research/36` §3.1
+/// item 4: C − k(B(127)) with C = 256), where the fill rule gives 128. (b) 72 ppi, `Indexed`
 /// DeviceRGB of the entry (0, 255, 0): the palette bytes round(u′/257) (`cv >> 8` gives 140,
-/// 239). (c) 300 dpi, `Indexed` DeviceCMYK of the `i_c` entry (172, 4, 92, 180): Cyan byte 172,
-/// where the 8-bit plate screen and the fill rule differ on C. (d) 72 dpi, the image of (a)
+/// 239). (c) 300 ppi, `Indexed` DeviceCMYK of the `i_c` entry (172, 4, 92, 180): Cyan byte 172,
+/// where the 8-bit plate screen and the fill rule differ on C. (d) 72 ppi, the image of (a)
 /// with a colour-key `/Mask [0 0]`, and beside a 1 × 16 pt Separation fill (a spot plate on the
 /// page): both off the 8-bit path, K 128 in the image area. The other two gate conditions of
 /// brief D2 (engine only): (dt) the image of (a) under an ExtGState `/TR` function (the identity

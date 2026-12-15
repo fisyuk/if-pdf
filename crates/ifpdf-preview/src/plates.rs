@@ -90,15 +90,15 @@ const BY_RESOLUTION: [&str; 10] = [
     "function_ops",
 ];
 
-/// The render limits at `to` dpi from the limits `base` at `from` dpi (brief S1-36, R4): every
-/// limit that grows with the resolution — in the ratio [`Limits::for_dpi`]`(to)` to
-/// [`Limits::for_dpi`]`(from)`; the default limits give exactly `for_dpi(to)`, the caller's — the
+/// The render limits at `to` ppi from the limits `base` at `from` ppi (brief S1-36, R4): every
+/// limit that grows with the resolution — in the ratio [`Limits::for_ppi`]`(to)` to
+/// [`Limits::for_ppi`]`(from)`; the default limits give exactly `for_ppi(to)`, the caller's — the
 /// same factor. The others (memory too) — as in `base`. The colour limits `color` likewise: their
-/// `function_ops` in the ratio [`ColorLimits::for_dpi`]`(to)` to `for_dpi(from)` (brief S1-197,
+/// `function_ops` in the ratio [`ColorLimits::for_ppi`]`(to)` to `for_ppi(from)` (brief S1-197,
 /// D7), the rest as in `color`.
 fn limits_at(base: &Limits, color: &ColorLimits, from: u32, to: u32) -> (Limits, ColorLimits) {
-    let (a, b) = (Limits::for_dpi(from), Limits::for_dpi(to));
-    let (ca, cb) = (ColorLimits::for_dpi(from), ColorLimits::for_dpi(to));
+    let (a, b) = (Limits::for_ppi(from), Limits::for_ppi(to));
+    let (ca, cb) = (ColorLimits::for_ppi(from), ColorLimits::for_ppi(to));
     let scale = |v: u64, f: u64, t: u64| {
         if f == t || f == 0 {
             v
@@ -141,8 +141,8 @@ fn stop(k: u8, what: &str, need: u64, limit: u64) -> String {
 /// smaller k (2, then 1 with [`NO_AA`], the text naming the limits at which k = 4 and 2 stopped)
 /// happens only after a refusal by a limit that grows with the resolution (the size of the k-raster
 /// or the render's [`BY_RESOLUTION`] in the middle of a run). The k-raster is drawn at k × the
-/// render's resolution (rx, ry) ([`Options::axes`]: `render.resolution`, else `render.dpi` on both
-/// axes; brief S1-188, D2). The render limits at k are scaled as [`Limits::for_dpi`] of
+/// render's resolution (rx, ry) ([`Options::axes`]: `render.resolution`, else `render.ppi` on both
+/// axes; brief S1-188, D2). The render limits at k are scaled as [`Limits::for_ppi`] of
 /// ⌈max(k·rx, k·ry)⌉ to that of ⌈max(rx, ry)⌉ (`limits_at`), the memory is `limits.memory` less the
 /// preview memory. Memory is not a choice of k: a preview memory above `limits.memory` or a render
 /// memory refusal is an error at any k (with the preview memory). The k-raster is drawn in passes
@@ -563,8 +563,8 @@ pub fn device_rows_max_k(
 /// let mut options = PreviewOptions::default();
 /// options.render.process = Process::Gray;
 /// let page = screen_page(&doc, &page, &options)?;
-/// let dpi = f64::from(options.render.dpi);
-/// let screen = Screen::new(dpi, dpi, ScreenInk::Gray)?;
+/// let ppi = f64::from(options.render.ppi);
+/// let screen = Screen::new(ppi, ppi, ScreenInk::Gray)?;
 /// let one = page.halftone(&screen)?;
 /// println!("{} x {} pixels", one.width, one.height);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
@@ -706,7 +706,7 @@ fn by_k_tries<T>(
         let last = k == 1;
         let mut options = base.clone();
         match base.resolution {
-            // The render takes its resolution from `resolution` and ignores `dpi` (brief S1-188,
+            // The render takes its resolution from `resolution` and ignores `ppi` (brief S1-188,
             // D2): the k-attempt scales both axes by k, and its limits follow ⌈max(rx, ry)⌉.
             Some([rx, ry]) if k > 1 => {
                 let (kx, ky) = (rx * f64::from(k), ry * f64::from(k));
@@ -723,14 +723,14 @@ fn by_k_tries<T>(
             }
             Some(_) => {}
             None => {
-                let Some(dpi) = base.dpi.checked_mul(u32::from(k)) else {
-                    stops.push(format!("k = {k}: dpi × k exceeds 2³²"));
+                let Some(ppi) = base.ppi.checked_mul(u32::from(k)) else {
+                    stops.push(format!("k = {k}: ppi × k exceeds 2³²"));
                     continue;
                 };
-                options.dpi = dpi;
+                options.ppi = ppi;
                 if k > 1 {
                     (options.limits, options.color) =
-                        limits_at(&base.limits, &base.color, base.dpi, dpi);
+                        limits_at(&base.limits, &base.color, base.ppi, ppi);
                 }
             }
         }
@@ -832,7 +832,7 @@ fn no_aa(k: u8, max_k: u8, stops: &[String]) -> Option<Warning> {
     (max_k > 1 && k == 1).then(|| Warning {
         code: NO_AA,
         text: format!(
-            "smoothing is off: the k × dpi raster does not fit the limits ({})",
+            "smoothing is off: the k × ppi raster does not fit the limits ({})",
             stops.join("; ")
         ),
         object: None,
@@ -1288,7 +1288,7 @@ impl Out for PlateStore {
     }
 }
 
-/// The render at k × dpi as a stream into the averaged plates (brief S1-190, step 3): as
+/// The render at k × ppi as a stream into the averaged plates (brief S1-190, step 3): as
 /// [`streamed`], the rows of the passes go through the [`Composer`], here into a [`PlateStore`]
 /// made from the head of the first rows; its [`crate::NO_EQUIVALENT`] warnings are dropped.
 #[allow(clippy::too_many_arguments)]
@@ -1341,27 +1341,27 @@ mod tests {
     }
 
     /// N2: a repeat — only by limits that grow with the resolution; memory — no (brief S1-36, R3).
-    /// R4: the default limits at k × dpi — exactly `for_dpi(k × dpi)` (memory — its own); the given
-    /// ones — by the same factor; up to 600 dpi — as is. The colour `function_ops` likewise by
-    /// [`ColorLimits::for_dpi`] (brief S1-197, D7).
+    /// R4: the default limits at k × ppi — exactly `for_ppi(k × ppi)` (memory — its own); the given
+    /// ones — by the same factor; up to 600 ppi — as is. The colour `function_ops` likewise by
+    /// [`ColorLimits::for_ppi`] (brief S1-197, D7).
     #[test]
-    fn limits_follow_for_dpi() {
+    fn limits_follow_for_ppi() {
         let memory = 123 << 20;
-        for (dpi, k) in [(72u32, 4u32), (150, 4), (300, 4), (600, 2), (1200, 4)] {
+        for (ppi, k) in [(72u32, 4u32), (150, 4), (300, 4), (600, 2), (1200, 4)] {
             let base = Limits {
                 memory,
-                ..Limits::for_dpi(dpi)
+                ..Limits::for_ppi(ppi)
             };
             assert_eq!(
-                limits_at(&base, &ColorLimits::for_dpi(dpi), dpi, k * dpi),
+                limits_at(&base, &ColorLimits::for_ppi(ppi), ppi, k * ppi),
                 (
                     Limits {
                         memory,
-                        ..Limits::for_dpi(k * dpi)
+                        ..Limits::for_ppi(k * ppi)
                     },
-                    ColorLimits::for_dpi(k * dpi)
+                    ColorLimits::for_ppi(k * ppi)
                 ),
-                "{dpi} × {k}"
+                "{ppi} × {k}"
             );
         }
         let custom = Limits {

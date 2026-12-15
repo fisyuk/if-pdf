@@ -1724,20 +1724,32 @@ fn appearance(
     Ok(chosen(found))
 }
 
-/// Appearance place helpers (from the form transfer of S1-33; brief S1-57, P2 step 1): numbers —
-/// exact and as gs reads them into a `float`, boxes, matrices.
-pub(crate) mod geometry {
+/// Appearance-place helpers: an annotation value past a reference chain, the presence of a key, and
+/// the box of a rectangle after a matrix (ISO 32000-2 §12.5.5). The engine places appearances and
+/// transferred forms with them; a product that places its own uses the same rules
+/// (`ifpdf_model::geometry`).
+pub mod geometry {
     use ifpdf_cos::{Body, Error, ObjId, Object};
 
     use crate::document::{Chain, Document};
     use crate::page::Rect;
     use crate::transfer::malformed;
 
-    /// A value by reference (not a stream); a missing one and `null` — `None`.
-    pub(crate) fn resolve(
-        source: &Document,
-        object: Option<&Object>,
-    ) -> Result<Option<Object>, Error> {
+    /// A value, past references (not a stream).
+    ///
+    /// A missing value or `null` gives `Ok(None)`, a direct value its clone. A reference is
+    /// followed to its chain's end (ISO 32000-2 §7.3.10; [`Document::follow`]), and a `null` or
+    /// undefined end gives `Ok(None)`.
+    ///
+    /// # Errors
+    ///
+    /// - A chain that loops: `Malformed` with object the reference, offset `None`, and the text
+    ///   `a value refers to a reference chain that loops at object N G` (`N G` is the
+    ///   [`Display`](std::fmt::Display) of [`ObjId`], here of the object where the chain loops).
+    /// - A stream at the end: `Malformed` with object the reference, offset `None`, and the text
+    ///   `a non-stream was expected`.
+    /// - Read errors pass through.
+    pub fn resolve(source: &Document, object: Option<&Object>) -> Result<Option<Object>, Error> {
         match object {
             None | Some(Object::Null) => Ok(None),
             // Past a reference chain (S1-131 D1); one that loops refuses (D4).
@@ -1768,10 +1780,16 @@ pub(crate) mod geometry {
         }
     }
 
-    /// The key is there and is not `null` (§7.3.7: a `null` value means no key; a reference to a
-    /// missing object is `null`, §7.3.10). The object by reference is not read — the key counts as
-    /// present: the presence check does not make a broken object a page refusal.
-    pub(crate) fn present(source: &Document, value: Option<&Object>) -> bool {
+    /// The key is present: its value is neither missing nor `null` (ISO 32000-2 §7.3.7). A
+    /// reference counts as missing when its object is undefined or `null` (§7.3.10).
+    ///
+    /// The reference is read once and no chain is walked: a reference to an object whose value is
+    /// a reference to `null` counts as present. A read error counts as present, so a broken object
+    /// does not turn a presence check into a refusal.
+    ///
+    /// Unlike [`sign::present`](crate::sign::present), which walks reference chains and takes a
+    /// dictionary and a key, this one takes the value itself.
+    pub fn present(source: &Document, value: Option<&Object>) -> bool {
         match value {
             None | Some(Object::Null) => false,
             Some(Object::Ref(id)) => match source.get(*id) {
@@ -1838,8 +1856,10 @@ pub(crate) mod geometry {
         (a * x + c * y + e, b * x + d * y + f)
     }
 
-    /// The box of a rectangle after a matrix.
-    pub(crate) fn framed(rect: &Rect, m: &[f64; 6]) -> Rect {
+    /// The box of a rectangle after a matrix: the smallest upright rectangle around its four
+    /// corners mapped by `[a b c d e f]` as `(a·x + c·y + e, b·x + d·y + f)`. This is the
+    /// "transformed appearance box" of ISO 32000-2 §12.5.5, algorithm step 1.
+    pub fn framed(rect: &Rect, m: &[f64; 6]) -> Rect {
         let corners = [
             (rect.left, rect.bottom),
             (rect.right, rect.bottom),
@@ -1866,5 +1886,6 @@ pub(crate) mod geometry {
         w == 0.0 || h == 0.0 || !w.is_finite() || !h.is_finite()
     }
 
-    pub(crate) const IDENTITY: [f64; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+    /// `[1 0 0 1 0 0]`, the default `/Matrix` of a form XObject (ISO 32000-2 §8.10.2).
+    pub const IDENTITY: [f64; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
 }

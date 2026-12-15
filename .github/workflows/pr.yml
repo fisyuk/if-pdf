@@ -109,9 +109,6 @@ jobs:
       - name: golden
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' && hashFiles('crates/ifpdf-cos/tests/golden.rs') != '' }}
         run: cargo test -p ifpdf-cos --test golden
-      - name: golden-draw
-        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' && hashFiles('crates/ifpdf-draw/tests/golden.rs') != '' }}
-        run: cargo test -p ifpdf-draw --test golden
       - name: heavy
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
         run: cargo test --release -p ifpdf-separate --test files -- --include-ignored

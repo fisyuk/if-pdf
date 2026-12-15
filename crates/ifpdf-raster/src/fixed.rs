@@ -51,7 +51,7 @@ mod tests {
         assert!(in_range(-FIXED_LIMIT) && !in_range(FIXED_LIMIT));
     }
 
-    /// §1.5 item 1: B08 — 36 pt at 150 dpi in `f32` give exactly 75 pixels; a rotation (xx = yy =
+    /// §1.5 item 1: B08 — 36 pt at 150 ppi in `f32` give exactly 75 pixels; a rotation (xx = yy =
     /// 0) — X = tx + f32(y·yx) in `f64`.
     #[test]
     fn device_point_rounds_like_gs() {

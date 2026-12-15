@@ -616,7 +616,7 @@ fn part_stamp_keeps_order() {
     let (got, _) = rendered(&out, true);
     let (want, _) = rendered(&source, true);
     assert!(got != want, "the intersection must differ");
-    // The intersection of `/Rect` [30 30 50 50] in pixels at 72 dpi: rows from top to bottom.
+    // The intersection of `/Rect` [30 30 50 50] in pixels at 72 ppi: rows from top to bottom.
     let (w, h) = (got.width as usize, got.height as usize);
     let inside = |x: usize, y: usize| {
         let (px, py) = (x as f64 + 0.5, h as f64 - (y as f64 + 0.5));
@@ -714,7 +714,7 @@ fn own_without_marks_renders_as_input() {
 /// T3 (brief S1-156 P1, D6): `-dPreserveAnnots=false` on one page whose `/Annots` are a `Stamp`
 /// with `/AP`, a plain print `Link` without `/AP` with the `/OC` of a layer that is on and a
 /// `Stamp` with `/AP`, the three overlapping, then a `/BS 5` `Link` (D4) and a `/BS null` `Link`
-/// (D3) apart. The output render equals the input render at 72 dpi, tolerance 0 (the order does
+/// (D3) apart. The output render equals the input render at 72 ppi, tolerance 0 (the order does
 /// not change with resolution), `/Annots` is gone, the content holds the plain border's twin
 /// operators inside `/OC … BDC … EMC`, and the D3 note is in the report. Catches the `Link`
 /// removed with nothing written, the border written after the stamps, the D4 `Link` refused as

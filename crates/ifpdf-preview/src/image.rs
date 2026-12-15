@@ -4,7 +4,7 @@
 //! - PNG RGB and RGBA — as [`Preview::png`](crate::Preview::png);
 //! - PNG and JPEG grey — `ifpdf_plates::png_gray_with_icc`, `jpeg_gray_with_icc` of 255 − L (they
 //!   write 255 − v, that is L): PNG — type 0, JPEG — one component;
-//! - JPEG RGB — `ifpdf_jpeg::encode_with_icc`, `S420`, JFIF density — dpi;
+//! - JPEG RGB — `ifpdf_jpeg::encode_with_icc`, `S420`, JFIF density — ppi;
 //! - TIFF RGB and grey — `ifpdf_plates::tiff_image_at`: the samples as is, the profile — by tag
 //!   34675, the resolution per axis.
 //!
@@ -79,8 +79,8 @@ pub(crate) fn srgb_on_gray(format: &str) -> EncodeError {
     ))
 }
 
-/// JFIF without density, as RGB at dpi above 65,535 (brief S1-47, P7, item 2): in APP0 units 0 and
-/// density 1 × 1 (bytes 13–17; JFIF 1.02: units 0 — only the aspect ratio). gs writes dpi modulo
+/// JFIF without density, as RGB at ppi above 65,535 (brief S1-47, P7, item 2): in APP0 units 0 and
+/// density 1 × 1 (bytes 13–17; JFIF 1.02: units 0 — only the aspect ratio). gs writes ppi modulo
 /// 65,536 (measurement V, `docs/tasks/S1-47/measurements.md`), at 65,536 — zero density, and JFIF
 /// 1.02 requires non-zero ('should'). The file must begin with SOI and APP0 `JFIF\0`; otherwise —
 /// an error, the bytes are not touched.
@@ -124,9 +124,9 @@ impl Image {
         self.data.iter().map(|&l| 255 - l).collect()
     }
 
-    /// PNG 8 bits: gray is type 0, RGB is type 2, RGBA is type 6; `pHYs` follows `dpi`; colour
+    /// PNG 8 bits: gray is type 0, RGB is type 2, RGBA is type 6; `pHYs` follows `ppi`; colour
     /// chunks follow `profile` ([`FileProfile`]), `None` means none.
-    pub fn png(&self, dpi: u32, profile: Option<FileProfile<'_>>) -> Result<Vec<u8>, EncodeError> {
+    pub fn png(&self, ppi: u32, profile: Option<FileProfile<'_>>) -> Result<Vec<u8>, EncodeError> {
         self.check("PNG")?;
         // Every 8-bit PNG of the crate through one row writer (brief S1-181 P2, D6).
         crate::encode::png_rows(
@@ -134,18 +134,18 @@ impl Image {
             self.height,
             self.samples,
             &self.data,
-            dpi,
+            ppi,
             profile,
         )
     }
 
-    /// JPEG of quality `quality` (1…100), JFIF density `dpi`: gray has one component, RGB has
-    /// `S420`; a dpi above 65 535 means no density (units 0, density 1 × 1), for gray and for RGB
+    /// JPEG of quality `quality` (1…100), JFIF density `ppi`: gray has one component, RGB has
+    /// `S420`; a ppi above 65 535 means no density (units 0, density 1 × 1), for gray and for RGB
     /// alike (brief S1-47, P7, item 2). Alpha is a refusal. The profile `profile` goes into APP2
     /// `ICC_PROFILE` markers ([`FileProfile`]), `None` means none.
     pub fn jpeg(
         &self,
-        dpi: u32,
+        ppi: u32,
         quality: u8,
         profile: Option<FileProfile<'_>>,
     ) -> Result<Vec<u8>, EncodeError> {
@@ -156,7 +156,7 @@ impl Image {
                 if let Some(FileProfile::Srgb(_)) = profile {
                     return Err(srgb_on_gray("JPEG"));
                 }
-                let dense = u16::try_from(dpi).ok();
+                let dense = u16::try_from(ppi).ok();
                 let mut bytes = ifpdf_plates::jpeg_gray_with_icc(
                     self.width,
                     self.height,
@@ -171,7 +171,7 @@ impl Image {
                 }
                 Ok(bytes)
             }
-            Samples::Rgb => jpeg_rgb(self.width, self.height, &self.data, dpi, quality, icc),
+            Samples::Rgb => jpeg_rgb(self.width, self.height, &self.data, ppi, quality, icc),
             Samples::Rgba => Err(EncodeError(
                 "JPEG without alpha: a transparent background is PNG only".into(),
             )),
@@ -226,18 +226,18 @@ impl Image {
     }
 
     /// TIFF 8 bits, gray or RGB, compression `compression`, profile `icc` in tag 34675, file cap
-    /// `cap`. Alpha is a refusal. The same as [`Image::tiff_at`] with `dpi` on both axes.
+    /// `cap`. Alpha is a refusal. The same as [`Image::tiff_at`] with `ppi` on both axes.
     pub fn tiff(
         &self,
-        dpi: u32,
+        ppi: u32,
         compression: TiffCompression,
         icc: Option<&[u8]>,
         cap: u64,
     ) -> Result<Vec<u8>, EncodeError> {
-        self.tiff_at([f64::from(dpi); 2], compression, icc, cap)
+        self.tiff_at([f64::from(ppi); 2], compression, icc, cap)
     }
 
-    /// [`Image::tiff`] with a resolution per axis (rx, ry) in dpi (brief S1-78 P5a, decision 2):
+    /// [`Image::tiff`] with a resolution per axis (rx, ry) in ppi (brief S1-78 P5a, decision 2):
     /// tags 282 and 283 hold r to 1/1000, as the CMYK files; an integer r gives the bytes of
     /// [`Image::tiff`].
     pub fn tiff_at(

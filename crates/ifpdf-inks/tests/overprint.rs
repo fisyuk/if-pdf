@@ -23,10 +23,8 @@ fn convert() -> Ticket {
     Ticket {
         convert: Some(Convert {
             inks: vec!["X".into()],
-            except: Vec::new(),
             ..Default::default()
         }),
-        ..Ticket::default()
     }
 }
 
@@ -996,10 +994,8 @@ fn convert_xz() -> Ticket {
     Ticket {
         convert: Some(Convert {
             inks: vec!["X".into(), "Z".into()],
-            except: Vec::new(),
             ..Default::default()
         }),
-        ..Ticket::default()
     }
 }
 

@@ -1,6 +1,6 @@
 //! Step 0 of P1 (brief S1-55, R10): the tolerance proxy, the plates of the source against the gs
-//! output `-dNoOutputFonts` at 300 dpi by cases (b); P2 (item 5) by the cases (a) of P2 and the
-//! patterns at 72 and 300 dpi. A measurement, not a check: run `cargo test -p ifpdf-text-paths
+//! output `-dNoOutputFonts` at 300 ppi by cases (b); P2 (item 5) by the cases (a) of P2 and the
+//! patterns at 72 and 300 ppi. A measurement, not a check: run `cargo test -p ifpdf-text-paths
 //! --test proxy -- --ignored --nocapture`.
 mod support;
 
@@ -37,7 +37,7 @@ pub const PAIRS: [&str; 25] = [
 
 #[test]
 #[ignore]
-fn source_against_gs_at_300_dpi() {
+fn source_against_gs_at_300_ppi() {
     let src = open(&std::fs::read(support::fixture("cases.pdf")).unwrap());
     let gs = open(&std::fs::read(support::fixture("cases-gs.pdf")).unwrap());
     let mut worst = 0;
@@ -78,7 +78,7 @@ pub const P2: [&str; 16] = [
     "hidden-clip7",
 ];
 
-/// P2, item 5: the 'source — gs output' proxy over all pages of a case, 72 and 300 dpi.
+/// P2, item 5: the 'source — gs output' proxy over all pages of a case, 72 and 300 ppi.
 #[test]
 #[ignore]
 fn p2_source_against_gs() {
@@ -87,7 +87,7 @@ fn p2_source_against_gs() {
     for name in P2 {
         let c = case(name);
         for p in c.first..c.first + c.pages {
-            let at = |dpi| match try_edge(&src, p, &gs, p, dpi) {
+            let at = |ppi| match try_edge(&src, p, &gs, p, ppi) {
                 Ok((far, count)) => format!("{far}\t{count}"),
                 Err(e) => format!("рендер: {e}\t-"),
             };
@@ -113,10 +113,10 @@ pub const P3: [&str; 7] = [
     "t3-space",
 ];
 
-/// P3, step 0.5: the 'source — gs output' proxy over the new cases, 72 and 300 dpi; plates of
+/// P3, step 0.5: the 'source — gs output' proxy over the new cases, 72 and 300 ppi; plates of
 /// `ifpdf-render` of the source: the ink of the image of a non-mask `t3-d1image` outside `re f`
 /// (page x 26–42, y 108–124 pt) and the draws of `t3-d1out` beyond the `d1` box (x 54–90, y 60–140
-/// pt and y 104–140 pt): the sum of samples of all plates at 72 dpi.
+/// pt and y 104–140 pt): the sum of samples of all plates at 72 ppi.
 #[test]
 #[ignore]
 fn p3_source_against_gs() {
@@ -124,7 +124,7 @@ fn p3_source_against_gs() {
     let gs = open(&std::fs::read(support::fixture("cases-gs.pdf")).unwrap());
     for name in P3 {
         let p = case(name).first;
-        let at = |dpi| match try_edge(&src, p, &gs, p, dpi) {
+        let at = |ppi| match try_edge(&src, p, &gs, p, ppi) {
             Ok((far, count)) => format!("{far}\t{count}"),
             Err(e) => format!("рендер: {e}\t-"),
         };
@@ -136,7 +136,7 @@ fn p3_source_against_gs() {
         );
     }
     // Sum of the samples of the plates in a rectangle of the page (pt, origin at the bottom), 72
-    // dpi.
+    // ppi.
     let sum = |name: &str, x: [usize; 2], y: [usize; 2]| -> u64 {
         support::plates(&src, case(name).first, 72)
             .iter()

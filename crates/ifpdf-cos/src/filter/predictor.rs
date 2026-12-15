@@ -115,6 +115,22 @@ impl Unpredict {
         })
     }
 
+    /// A predictor that restarts at a row boundary (S1-212 P1, the Flate restart index): PNG with
+    /// `prior` as the row reconstructed before it (empty: zeros, the data start; RFC 2083 §6),
+    /// TIFF 2 with nothing (its differences restart at each row).
+    pub(super) fn resume(predictor: Predictor, prior: &[u8]) -> Result<Self, Error> {
+        let mut unpredict = Self::new(predictor, usize::MAX)?;
+        if let Some(previous) = unpredict.previous.get_mut(..prior.len()) {
+            previous.copy_from_slice(prior);
+        }
+        Ok(unpredict)
+    }
+
+    /// The last reconstructed row: at a row boundary, the row a PNG row after it reads.
+    pub(super) fn prior(&self) -> &[u8] {
+        &self.previous
+    }
+
     pub(super) fn push(&mut self, mut block: &[u8], append: &mut impl FnMut(&[u8])) {
         while !block.is_empty() && self.error.is_none() {
             let want = self.row.len() - self.filled;

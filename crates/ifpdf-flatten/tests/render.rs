@@ -18,10 +18,10 @@ fn render() -> Flatten {
     flatten
 }
 
-/// `Render` at a given resolution (brief, 'Checks': 72 and 150 dpi).
-fn render_at(dpi: u32) -> Flatten {
+/// `Render` at a given resolution (brief, 'Checks': 72 and 150 ppi).
+fn render_at(ppi: u32) -> Flatten {
     let mut flatten = render();
-    flatten.dpi = dpi;
+    flatten.ppi = ppi;
     flatten
 }
 
@@ -112,10 +112,10 @@ fn printed_annotation_is_rendered_and_dropped() {
             obj("<< /Type /Annot /Subtype /Link /Rect [60 60 90 90] /F 4 /Border [0 0 0] >>"),
         ],
     );
-    for dpi in [72, 150] {
-        let (report, output) = flattened(&objects, &render_at(dpi));
+    for ppi in [72, 150] {
+        let (report, output) = flattened(&objects, &render_at(ppi));
         let page = &report.pages[0];
-        assert_eq!(page.rendered_annotations, vec![at(0, Some(6))], "{dpi}");
+        assert_eq!(page.rendered_annotations, vec![at(0, Some(6))], "{ppi}");
         assert!(page.rendered_popups.is_empty() && report.dropped_annotations.is_empty());
         assert!(report.neutralized.is_empty());
         assert_eq!(annots(&output, 1), refs(&[8, 9, 10]));
@@ -160,15 +160,15 @@ fn closed_popup_goes_with_its_markup() {
             obj("<< /Type /Annot /Subtype /Popup /Rect [40 40 90 90] /Parent 6 0 R /Open false >>"),
         ],
     );
-    for dpi in [72, 150] {
-        let (report, output) = flattened(&objects, &render_at(dpi));
+    for ppi in [72, 150] {
+        let (report, output) = flattened(&objects, &render_at(ppi));
         assert_eq!(report.pages[0].rendered_annotations, vec![at(0, Some(6))]);
         assert_eq!(report.pages[0].rendered_popups, vec![at(1, Some(8))]);
         assert_eq!(annots(&output, 1), None, "empty /Annots is removed");
         for num in [6, 7, 8] {
             assert!(
                 output.get(id(num)).expect("reading").is_none(),
-                "object {num}, {dpi} dpi"
+                "object {num}, {ppi} ppi"
             );
         }
     }
@@ -754,12 +754,12 @@ fn layers_on_flattened_page_are_reported() {
         ),
         (PAINT.to_string(), 0),
     ] {
-        for dpi in [72, 150] {
-            let (report, _) = flattened(&layered(&content, "", Vec::new()), &render_at(dpi));
+        for ppi in [72, 150] {
+            let (report, _) = flattened(&layered(&content, "", Vec::new()), &render_at(ppi));
             assert_eq!(
                 codes(&report, error::LAYERS),
                 expected,
-                "{content}, {dpi} dpi"
+                "{content}, {ppi} ppi"
             );
         }
     }

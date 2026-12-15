@@ -18,12 +18,12 @@ fn window_refusals() {
         height: 10,
     });
     let downscale = sep::Options {
-        dpi: 72,
+        ppi: 72,
         downscale: 2,
         ..Default::default()
     };
     let plates = sep::Options {
-        dpi: 72,
+        ppi: 72,
         composite: false,
         onebit: Some(sep::OneBit::Plates {
             compression: sep::OneBitCompression::None,
@@ -32,7 +32,7 @@ fn window_refusals() {
         ..Default::default()
     };
     let composite = sep::Options {
-        dpi: 72,
+        ppi: 72,
         plates: false,
         onebit: Some(sep::OneBit::Composite {
             compression: sep::OneBitCompression::None,

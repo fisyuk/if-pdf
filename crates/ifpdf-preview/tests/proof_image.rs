@@ -69,7 +69,7 @@ fn pdf(media: &str, content: &str) -> Vec<u8> {
 }
 
 /// Process and spot fills, a stroke, paper left around them (the alpha); the page height in
-/// points is fractional, so the grids of k × dpi and dpi are shifted (d ≠ 0).
+/// points is fractional, so the grids of k × ppi and ppi are shifted (d ≠ 0).
 const CONTENT: &str = "0.2 0.5 0 0.1 k 3 3 30 20 re f \
     /S0 cs 0.8 scn 20 10 30 25 re f /S1 cs 0.5 scn 35 20 20 20 re f \
     1 0 0 0 k 10 30 m 40 45 l 5 40 l h f 0 0 0 1 K 1.3 w 2 2 m 58 44 l S";
@@ -219,10 +219,10 @@ impl ImageRows for Record {
 }
 
 /// Five and a half times the work of one pass of k = 4 of `render` on `page`: the render at
-/// 4 × dpi in the same passes, its work over its passes (the limits do not scale up to 600 dpi).
+/// 4 × ppi in the same passes, its work over its passes (the limits do not scale up to 600 ppi).
 fn work_limit(doc: &Document, page: &Page<'_>, render: &Options) -> u64 {
     let mut k4 = render.clone();
-    k4.dpi *= 4;
+    k4.ppi *= 4;
     let mut passes = 0u64;
     let (rendered, spent, _) = render_rows_measured(doc, page, &k4, &mut |_, _| {
         passes += 1;
@@ -299,10 +299,10 @@ fn rows_fall_back_by_k() {
     );
 }
 
-/// The base render options of the preview (8 bits, no 'smooth colour' mask) at `dpi`.
-fn base_at(o: &PreviewOptions, dpi: u32) -> Options {
+/// The base render options of the preview (8 bits, no 'smooth colour' mask) at `ppi`.
+fn base_at(o: &PreviewOptions, ppi: u32) -> Options {
     let mut render = o.render.clone();
-    render.dpi = dpi;
+    render.ppi = ppi;
     render.bits = Bits::Eight;
     render.smooth_mask = false;
     render
@@ -354,7 +354,7 @@ fn plates_compose(
 /// T1 of brief S1-190: View's rule at each code path, one pass. The averaged plates composed at
 /// k = 1 are `preview_max_k`'s composite, and one `SrgbLink` of the options' profiles, built once,
 /// converts every case's composite to its sRGB: (a) k = 4 with a plate without an equivalent in
-/// 'draft'; (b) the fall-back to k = 1 by the samples limit of the page at 72 dpi; (c) a window.
+/// 'draft'; (b) the fall-back to k = 1 by the samples limit of the page at 72 ppi; (c) a window.
 #[test]
 fn preview_plates_compose_to_preview() {
     let o = options(false, 0);
@@ -394,7 +394,7 @@ fn preview_plates_compose_to_preview() {
 }
 
 /// T2 of brief S1-190: the per-plane relation. The averaged plates are the planes and the shared
-/// buffer of the render at 4 × 72 dpi, each through `block_average` onto the 72 dpi grid, with the
+/// buffer of the render at 4 × 72 ppi, each through `block_average` onto the 72 ppi grid, with the
 /// render's names, equivalents, capacity and free places; in one pass and in passes of 7 rows.
 #[test]
 fn preview_plates_are_averaged_render_plates() {

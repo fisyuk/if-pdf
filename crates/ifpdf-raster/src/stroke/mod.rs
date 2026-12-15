@@ -22,6 +22,7 @@ mod source;
 mod thin;
 mod walk;
 
+use crate::fill::{RowCut, Rows};
 use crate::guard::Frame;
 use crate::limits::{Error, Limits, Work, check};
 use crate::path::Path;
@@ -97,7 +98,7 @@ pub struct Stroke<'a> {
     /// parameter is device independent). With the adjustment, a non-zero width that is thin for gs
     /// is a one-pixel line (§10.6.5), a gs thin path.
     pub adjust: bool,
-    /// The gs stroke adjust: when `/SA` is not set, gs turns the adjustment on below 150 dpi
+    /// The gs stroke adjust: when `/SA` is not set, gs turns the adjustment on below 150 ppi
     /// (`research/22` §1). Only for counting [`StrokeWork::gs_differs`]: where it differs from
     /// `adjust` and the adjustment is applicable to the segment (§5.1) — a known divergence.
     pub gs_adjust: bool,
@@ -157,7 +158,7 @@ impl Gradient {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct StrokeKinds {
     /// No stroke adjustment where `/SA` is not set (ISO 32000-2 table 51 and 10.7.5); gs adjusts
-    /// below 150 dpi ([`Stroke::gs_adjust`]).
+    /// below 150 ppi ([`Stroke::gs_adjust`]).
     pub adjust: bool,
     /// A non-zero width that is thin for gs marks every pixel it touches (ISO 32000-2 10.7.4); gs
     /// draws one pixel per row (§4.1, §4.2).
@@ -257,7 +258,21 @@ pub fn stroke(
     spent: &mut StrokeWork,
     out: &mut dyn FnMut(&Runs) -> Result<(), Error>,
 ) -> Result<(), Error> {
-    source::run(path, s, memory, spent, out)
+    stroke_rows(path, s, memory, spent, (None, &mut RowCut::default()), out)
+}
+
+/// [`stroke`] whose piece fills and union under transparency build only the rows of the window
+/// `rows` ([`crate::fill_rows`], brief S1-215 P2); `cut` accumulates what the window left out of
+/// them. Thin segments, the stroke's bounds and `reaches_clip` stay uncut.
+pub fn stroke_rows(
+    path: &Path,
+    s: &Stroke<'_>,
+    memory: &mut Gradient,
+    spent: &mut StrokeWork,
+    rows: (Rows, &mut RowCut),
+    out: &mut dyn FnMut(&Runs) -> Result<(), Error>,
+) -> Result<(), Error> {
+    source::run(path, s, memory, spent, rows, out)
 }
 
 /// The stroke region: the union of pieces and thin segments (brief R7) — for stroking with a
@@ -270,9 +285,20 @@ pub fn stroke_area(
     memory: &mut Gradient,
     spent: &mut StrokeWork,
 ) -> Result<Runs, Error> {
+    stroke_area_rows(path, s, memory, spent, (None, &mut RowCut::default()))
+}
+
+/// [`stroke_area`] of the window `rows` ([`stroke_rows`]).
+pub fn stroke_area_rows(
+    path: &Path,
+    s: &Stroke<'_>,
+    memory: &mut Gradient,
+    spent: &mut StrokeWork,
+    rows: (Rows, &mut RowCut),
+) -> Result<Runs, Error> {
     let mut union = Union::new(s.fill_limits.memory);
-    let got =
-        stroke(path, s, memory, spent, &mut |runs| union.add(runs)).and_then(|()| union.finish());
+    let got = stroke_rows(path, s, memory, spent, rows, &mut |runs| union.add(runs))
+        .and_then(|()| union.finish());
     spent.memory = spent.memory.max(union.peak);
     let area = got?;
     spent.memory = spent.memory.max(area.memory());

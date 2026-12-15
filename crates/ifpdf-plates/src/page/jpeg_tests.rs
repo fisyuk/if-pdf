@@ -83,7 +83,7 @@ fn encode_inverted(w: u32, h: u32, composite: &[u8], quality: u8, icc: Option<&[
         quality,
         subsampling: Subsampling::S420,
         ycc: Some(false),
-        dpi: None,
+        ppi: None,
     };
     ifpdf_jpeg::encode_with_icc(&image, &options, icc).unwrap()
 }

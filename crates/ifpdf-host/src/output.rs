@@ -205,9 +205,15 @@ pub fn commit_all<L: Send>(
     if workers <= 1 {
         work();
     } else {
+        // The helpers take the calling thread's priority class (brief S1-220).
+        let class = crate::ThreadClass::current();
+        let helper = || {
+            class.apply();
+            work();
+        };
         std::thread::scope(|scope| {
             let helpers: Vec<_> = (1..workers)
-                .filter_map(|_| std::thread::Builder::new().spawn_scoped(scope, work).ok())
+                .filter_map(|_| std::thread::Builder::new().spawn_scoped(scope, helper).ok())
                 .collect();
             work();
             for helper in helpers {
@@ -301,5 +307,75 @@ mod tests {
             assert_eq!(sink.take("2").as_deref(), Some(&b""[..]));
         }
         assert!(commit_all(Vec::<((), Box<dyn HostFile>)>::new(), 4).is_ok());
+    }
+
+    /// A file whose commit notes its thread and class, then waits until all 4 files of the batch
+    /// are in a commit: each of the 4 threads of [`commit_all`] takes one file.
+    #[cfg(target_os = "macos")]
+    struct Waiting {
+        barrier: Arc<std::sync::Barrier>,
+        seen: Arc<Mutex<Vec<(std::thread::ThreadId, crate::ThreadClass)>>>,
+    }
+
+    #[cfg(target_os = "macos")]
+    impl Write for Waiting {
+        fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+            Ok(data.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    impl Seek for Waiting {
+        fn seek(&mut self, _: SeekFrom) -> std::io::Result<u64> {
+            Ok(0)
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    impl HostFile for Waiting {
+        fn commit(self: Box<Self>) -> std::io::Result<()> {
+            let entry = (std::thread::current().id(), crate::ThreadClass::current());
+            self.seen.lock().unwrap().push(entry);
+            self.barrier.wait();
+            Ok(())
+        }
+    }
+
+    /// Brief S1-220 (diff review, finding 2): 4 files at 4 threads from a thread set to
+    /// `QOS_CLASS_UTILITY`; each thread commits one file (the barrier) at the caller's class.
+    /// Rollback: drop `class.apply()` of the helpers — 3 commits run at `QOS_CLASS_DEFAULT`, the
+    /// test fails.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn helpers_take_the_caller_class() {
+        use crate::ThreadClass;
+        let utility = ThreadClass::utility();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let shared = Arc::clone(&seen);
+        std::thread::spawn(move || {
+            utility.apply();
+            assert_eq!(ThreadClass::current(), utility, "the caller's class");
+            let barrier = Arc::new(std::sync::Barrier::new(4));
+            let files: Vec<(usize, Box<dyn HostFile>)> = (0..4)
+                .map(|k| {
+                    let file = Waiting {
+                        barrier: Arc::clone(&barrier),
+                        seen: Arc::clone(&shared),
+                    };
+                    (k, Box::new(file) as Box<dyn HostFile>)
+                })
+                .collect();
+            commit_all(files, 4).unwrap();
+        })
+        .join()
+        .unwrap();
+        let seen = seen.lock().unwrap();
+        let threads: std::collections::HashSet<_> = seen.iter().map(|entry| entry.0).collect();
+        assert_eq!(threads.len(), 4, "4 threads, one file each: {seen:?}");
+        let off: Vec<_> = seen.iter().filter(|entry| entry.1 != utility).collect();
+        assert!(off.is_empty(), "not at the caller's class: {off:?}");
     }
 }

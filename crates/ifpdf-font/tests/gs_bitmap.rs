@@ -24,7 +24,7 @@ use ifpdf_font::{Fonts, GlyphImage, Library, Limits};
 
 const GS: &str = "/opt/homebrew/bin/gs";
 const SIZES: [u32; 5] = [6, 9, 12, 24, 72];
-const DPIS: [u32; 3] = [72, 300, 600];
+const PPIS: [u32; 3] = [72, 300, 600];
 
 struct Case {
     path: String,
@@ -203,7 +203,7 @@ fn char_tm(matrix: [f64; 6], size: u32) -> [i32; 4] {
 fn ours(
     doc: &ifpdf_model::Document,
     placed: &[Placed],
-    dpi: u32,
+    ppi: u32,
     w: usize,
     h: usize,
     height_pt: u32,
@@ -215,10 +215,10 @@ fn ours(
     let mut out = vec![false; w * h];
     for p in placed {
         let m = char_tm(program.matrix, p.size);
-        let ox = (p.x * dpi / 72) as i64;
-        let oy = ((height_pt - p.y) * dpi / 72) as i64;
+        let ox = (p.x * ppi / 72) as i64;
+        let oy = ((height_pt - p.y) * ppi / 72) as i64;
         match fonts
-            .glyph_at(&font, p.code, m, dpi)
+            .glyph_at(&font, p.code, m, ppi)
             .map_err(|e| e.to_string())?
         {
             GlyphImage::Bitmap(b) => {
@@ -263,8 +263,8 @@ fn input(dir: &Path, name: &str, bytes: &[u8]) -> gsref::Input {
     }
 }
 
-/// Comparison of one program at 72, 300, 600 dpi: lines 'dpi, differing, painted, bitmaps, above
-/// the threshold, complaint' or 'dpi refusal: …'.
+/// Comparison of one program at 72, 300, 600 ppi: lines 'ppi, differing, painted, bitmaps, above
+/// the threshold, complaint' or 'ppi refusal: …'.
 fn compare(
     dir: &Path,
     cache: &Cache,
@@ -274,7 +274,7 @@ fn compare(
     cid: bool,
 ) -> Vec<String> {
     let mut lines = Vec::new();
-    for dpi in DPIS {
+    for ppi in PPIS {
         // Glyphs above the §6.2 threshold at this resolution are outside step 2.
         let (content, _, width_pt, height_pt) = layout(codes, cid, &|_, _| true);
         let probe = open(&pdf(spec, &content, width_pt, height_pt));
@@ -284,7 +284,7 @@ fn compare(
         let matrix = match fonts.program(&font) {
             Ok(p) => p.matrix,
             Err(e) => {
-                lines.push(format!("{dpi} refusal: {e}"));
+                lines.push(format!("{ppi} refusal: {e}"));
                 continue;
             }
         };
@@ -292,7 +292,7 @@ fn compare(
         let mut keep = std::collections::HashSet::new();
         for size in SIZES {
             for &code in codes {
-                match fonts.glyph_at(&font, code, char_tm(matrix, size), dpi) {
+                match fonts.glyph_at(&font, code, char_tm(matrix, size), ppi) {
                     Ok(GlyphImage::Outline(_)) => outlines += 1,
                     _ => {
                         keep.insert((size, code));
@@ -304,9 +304,9 @@ fn compare(
             layout(codes, cid, &|s, c| keep.contains(&(s, c)));
         let bytes = pdf(spec, &content, width_pt, height_pt);
         let doc = open(&bytes);
-        let input = input(dir, &format!("{name}-{dpi}"), &bytes);
+        let input = input(dir, &format!("{name}-{ppi}"), &bytes);
         let (rendered, complaint) =
-            reference(cache, &input, 1, &Recipe::new(Device::Tiffsep, dpi)).unwrap();
+            reference(cache, &input, 1, &Recipe::new(Device::Tiffsep, ppi)).unwrap();
         let (w, h) = (rendered.width as usize, rendered.height as usize);
         let black = rendered
             .plates
@@ -316,7 +316,7 @@ fn compare(
         let Samples::U8(gs) = &black.ink else {
             panic!("8 bits")
         };
-        lines.push(match ours(&doc, &placed, dpi, w, h, height_pt) {
+        lines.push(match ours(&doc, &placed, ppi, w, h, height_pt) {
             Ok(ours) => {
                 let diff = gs
                     .iter()
@@ -325,12 +325,12 @@ fn compare(
                     .count();
                 let inked = gs.iter().filter(|g| **g > 127).count();
                 format!(
-                    "{dpi}\t{diff}\t{inked}\t{} битмапов, {outlines} выше порога\t{}",
+                    "{ppi}\t{diff}\t{inked}\t{} битмапов, {outlines} выше порога\t{}",
                     placed.len(),
                     if complaint { "gs complaint" } else { "" }
                 )
             }
-            Err(e) => format!("{dpi} refusal: {e}"),
+            Err(e) => format!("{ppi} refusal: {e}"),
         });
     }
     lines
@@ -543,7 +543,7 @@ fn gs_bitmap_corpus() {
     let dir = fs::canonicalize(&dir).unwrap();
     let cache = Cache::open(&dir.join("cache"), Path::new(GS), Options::default()).unwrap();
     let mut report =
-        String::from("# путь\tsha256 программы\tdpi\tразных\tзакрашено\tглифы\tжалоба\n");
+        String::from("# путь\tsha256 программы\tppi\tразных\tзакрашено\tглифы\tжалоба\n");
     let mut failed = Vec::new();
     for (path, key, data) in &programs {
         let sum = hex(data);

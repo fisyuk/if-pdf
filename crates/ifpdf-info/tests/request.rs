@@ -1,0 +1,729 @@
+//! Brief S1-213: `info_request` — mixing hints per ink (T1), raw object trees (T2), screening per
+//! painted object (T3). The files are synthetic; the private keys are invented.
+mod common;
+
+use common::*;
+use ifpdf_info::{
+    Data, HintFrom, InkKind, MixingData, Request, ScreenData, Screening, SpotFunction, TREE_NODES,
+    Transfer, Tree, info_request, info_with, inks_with,
+};
+use ifpdf_model::{Document, Object};
+
+fn run(bytes: &[u8], request: &Request) -> ifpdf_info::Report {
+    let doc = open(bytes);
+    let report = info_request(&doc, request, &ifpdf_host::Cancel::new()).expect("no refusal");
+    schema::check(&report.data);
+    report
+}
+
+/// The test sampler: (i/255)^N, N read from the function it gets.
+fn hook(
+    _: &Document,
+    function: &ifpdf_model::Value,
+    _: &mut ifpdf_model::filter::Work,
+) -> Option<Vec<f32>> {
+    let n = match function.dict()?.get(b"N")? {
+        Object::Int(n) => *n as i32,
+        _ => return None,
+    };
+    Some((0..256).map(|i| (i as f32 / 255.0).powi(n)).collect())
+}
+
+fn mixing<'a>(data: &'a Data, kind: InkKind, name: &str) -> &'a [MixingData] {
+    &ink(data, kind, name).expect("the ink").mixing
+}
+
+fn names(list: &[&str]) -> Vec<String> {
+    list.iter().map(|name| name.to_string()).collect()
+}
+
+fn samples_are(entry: &MixingData, power: i32) {
+    let samples = entry
+        .dot_gain
+        .as_ref()
+        .and_then(|gain| gain.samples.as_ref())
+        .expect("samples");
+    assert_eq!(samples.len(), 256);
+    for (i, value) in samples.iter().enumerate() {
+        let expected = (i as f64 / 255.0).powi(power);
+        assert!((value - expected).abs() < 1e-4, "sample {i}: {value}");
+    }
+}
+
+/// A DeviceN space over `names` with the 2-in or 1-in tint `tint` and the attributes `attributes`.
+fn devicen(names: &str, tint: &str, attributes: &str) -> String {
+    format!("[/DeviceN [{names}] /DeviceCMYK {tint} {attributes}]")
+}
+
+fn t1_file() -> Vec<u8> {
+    let n2 = devicen("/Spot1 /Spot3", "104 0 R", "101 0 R");
+    let page1 = format!("<</ColorSpace <</N {n2}>>>>");
+    let page2 = format!(
+        "<</ColorSpace <</S2 {} /C {} /N {n2}>>>>",
+        sep("Spot2"),
+        sep("Cyan")
+    );
+    let page3 = format!(
+        "<</ColorSpace <</N {}>>>>",
+        devicen(
+            "/Spot4",
+            "105 0 R",
+            "<</MixingHints <</Solidities <</Spot4 (x)>> /PrintingOrder 5>>>>"
+        )
+    );
+    Doc::new(vec![
+        Page::new(b"/N cs 1 1 scn 0 0 10 10 re f", &page1),
+        Page::new(
+            b"/S2 cs 1 scn 0 0 10 10 re f /C cs 1 scn 0 0 5 5 re f /N cs 1 1 scn 0 0 3 3 re f",
+            &page2,
+        ),
+        Page::new(b"/N cs 1 scn 0 0 10 10 re f", &page3),
+    ])
+    .obj(100, b"<</Type /OutputIntent /S /GTS_PDFX /OutputConditionIdentifier (X) /MixingHints <</Solidities <</Spot1 1 /Spot2 0>> /PrintingOrder [/Cyan /Magenta /Yellow /Black /Spot1 /Spot2]>>>>")
+    .obj(101, b"<</MixingHints <</Solidities <</Spot1 0.5 /Default 1>> /PrintingOrder [/Spot3 /Spot1] /DotGain <</Spot1 102 0 R /Default 103 0 R>>>>>>")
+    .obj(102, b"<</FunctionType 2 /Domain [0 1] /C0 [0] /C1 [1] /N 2>>")
+    .obj(103, b"<</FunctionType 2 /Domain [0 1] /C0 [0] /C1 [1] /N 1>>")
+    .obj(104, &stream("/FunctionType 4 /Domain [0 1 0 1] /Range [0 1 0 1 0 1 0 1]", b"{pop pop 0 0 0 0}"))
+    .obj(105, b"<</FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [0 0 0 1] /N 1>>")
+    .catalog(" /OutputIntents [100 0 R]")
+    .header("1.6")
+    .bytes()
+}
+
+/// T1: the sources, the scope of `Default` and of the unspecified rule, the samples of the right
+/// function, merged places, a malformed entry as a note.
+#[test]
+fn mixing_hints() {
+    let bytes = t1_file();
+    let mut request = Request::default();
+    request.sample = Some(hook);
+    let report = run(&bytes, &request);
+    let data = &report.data;
+    let order = names(&["Cyan", "Magenta", "Yellow", "Black", "Spot1", "Spot2"]);
+
+    let spot1 = mixing(data, InkKind::Spot, "Spot1");
+    assert_eq!(spot1.len(), 2, "{spot1:?}");
+    let intent = &spot1[0];
+    assert_eq!(intent.intents, vec![0]);
+    assert_eq!(
+        intent.solidity.map(|s| (s.value, s.from)),
+        Some((1.0, HintFrom::Ink))
+    );
+    assert_eq!(intent.position, Some(4));
+    assert_eq!(intent.printing_order.as_ref(), Some(&order));
+    let space = &spot1[1];
+    assert!(space.intents.is_empty());
+    assert_eq!(
+        space.solidity.map(|s| (s.value, s.from)),
+        Some((0.5, HintFrom::Ink))
+    );
+    assert_eq!(space.position, Some(1));
+    assert_eq!(space.pages, vec![[1, 2]]);
+    assert_eq!(space.spaces, vec![names(&["Spot1", "Spot3"])]);
+    assert_eq!(space.dot_gain.as_ref().map(|g| g.from), Some(HintFrom::Ink));
+    samples_are(space, 2);
+
+    let spot3 = mixing(data, InkKind::Spot, "Spot3");
+    assert_eq!(spot3.len(), 2, "{spot3:?}");
+    assert_eq!(
+        spot3[0].solidity.map(|s| (s.value, s.from)),
+        Some((0.0, HintFrom::Unspecified))
+    );
+    assert_eq!(spot3[0].position, None);
+    assert_eq!(
+        spot3[1].solidity.map(|s| (s.value, s.from)),
+        Some((1.0, HintFrom::Default))
+    );
+    assert_eq!(spot3[1].position, Some(0));
+    assert_eq!(
+        spot3[1].dot_gain.as_ref().map(|g| g.from),
+        Some(HintFrom::Default)
+    );
+    samples_are(&spot3[1], 1);
+
+    let spot2 = mixing(data, InkKind::Spot, "Spot2");
+    assert_eq!(
+        spot2.len(),
+        1,
+        "the DeviceN's Default must not reach Spot2: {spot2:?}"
+    );
+    assert_eq!(
+        spot2[0].solidity.map(|s| (s.value, s.from)),
+        Some((0.0, HintFrom::Ink))
+    );
+    assert_eq!(spot2[0].position, Some(5));
+
+    let cyan = mixing(data, InkKind::Process, "Cyan");
+    assert_eq!(cyan.len(), 1, "{cyan:?}");
+    assert_eq!(cyan[0].position, Some(0));
+    assert_eq!(
+        cyan[0].solidity.map(|s| (s.value, s.from)),
+        Some((0.0, HintFrom::Unspecified))
+    );
+
+    assert!(data.pages.iter().all(|page| page.error.is_none()));
+    assert!(
+        report
+            .notes
+            .iter()
+            .any(|note| note.page == Some(3) && note.code == "info.value"),
+        "{:?}",
+        report.notes
+    );
+    let spot4 = mixing(data, InkKind::Spot, "Spot4");
+    let from_page = spot4
+        .iter()
+        .find(|entry| entry.pages == vec![[3, 3]])
+        .expect("the entry of page 3");
+    assert_eq!(from_page.solidity, None);
+    assert_eq!(from_page.printing_order, None);
+
+    // Without the sampler: the same entries, no samples.
+    let doc = open(&bytes);
+    let plain = info_with(&doc, &ifpdf_info::Limits::default(), None).expect("info");
+    for ink in &data.inks {
+        let mut expected = ink.mixing.clone();
+        for entry in &mut expected {
+            if let Some(gain) = entry.dot_gain.as_mut() {
+                gain.samples = None;
+            }
+        }
+        let found = &ink.name;
+        let other = plain
+            .data
+            .inks
+            .iter()
+            .find(|i| &i.name == found)
+            .expect("ink");
+        assert_eq!(other.mixing, expected, "{found}");
+    }
+    // `inks_with` reads no output intent.
+    let list = inks_with(&doc, &ifpdf_info::Limits::default(), None).expect("inks");
+    for ink in &list.inks {
+        assert!(
+            ink.mixing.iter().all(|entry| entry.intents.is_empty()),
+            "{}",
+            ink.name
+        );
+    }
+    let spot2 = list.inks.iter().find(|i| i.name == "Spot2").expect("Spot2");
+    assert!(spot2.mixing.is_empty());
+}
+
+/// The test sampler that draws on the call's hook budget: each function costs 100 MB of it; a
+/// function over the remainder spends it and gives none.
+fn spending(
+    doc: &Document,
+    function: &ifpdf_model::Value,
+    work: &mut ifpdf_model::filter::Work,
+) -> Option<Vec<f32>> {
+    let Some(left) = work.left().checked_sub(100 << 20) else {
+        *work = ifpdf_model::filter::Work::new(0);
+        return None;
+    };
+    *work = ifpdf_model::filter::Work::new(left);
+    hook(doc, function, work)
+}
+
+/// One DeviceN over `G0`…`G<count - 1>` with a direct `/DotGain` function per colorant (direct:
+/// not cached by object, each one a hook call).
+fn gain_file(count: usize) -> Vec<u8> {
+    let names: String = (0..count).map(|k| format!("/G{k} ")).collect();
+    let gains: String = (0..count)
+        .map(|k| {
+            format!(
+                "/G{k} <</FunctionType 2 /Domain [0 1] /C0 [0] /C1 [1] /N {}>> ",
+                k + 1
+            )
+        })
+        .collect();
+    let space = devicen(
+        &names,
+        "101 0 R",
+        &format!("<</MixingHints <</DotGain <<{gains}>>>>>>"),
+    );
+    let content = format!("/N cs {}scn 0 0 10 10 re f", "1 ".repeat(count));
+    Doc::new(vec![Page::new(
+        content.as_bytes(),
+        &format!("<</ColorSpace <</N {space}>>>>"),
+    )])
+    .obj(
+        101,
+        &stream(
+            &format!(
+                "/FunctionType 4 /Domain [{}] /Range [0 1 0 1 0 1 0 1]",
+                "0 1 ".repeat(count)
+            ),
+            format!("{{{}0 0 0 0}}", "pop ".repeat(count)).as_bytes(),
+        ),
+    )
+    .header("1.6")
+    .bytes()
+}
+
+/// The `/DotGain` samples of `G0`…`G<count - 1>`, in the order of the file.
+fn gains(data: &Data, count: usize) -> Vec<Option<Vec<f64>>> {
+    (0..count)
+        .map(|k| {
+            let entries = mixing(data, InkKind::Spot, &format!("G{k}"));
+            let gain = entries
+                .iter()
+                .find_map(|entry| entry.dot_gain.as_ref())
+                .expect("a /DotGain entry");
+            gain.samples.clone()
+        })
+        .collect()
+}
+
+/// Coordinator fix (DotGain hook budget): the samples share the call's hook budget; past it the
+/// call completes, the samples are `null` and the hook limit is the `info.limit` note of the
+/// equivalents; the samples before it are those of a call whose hook spends nothing.
+#[test]
+fn dot_gain_hook_budget() {
+    const COUNT: usize = 6;
+    let bytes = gain_file(COUNT);
+    let mut request = Request::default();
+    request.sample = Some(hook);
+    let free = run(&bytes, &request);
+    request.sample = Some(spending);
+    let limited = run(&bytes, &request);
+    let limit = |report: &ifpdf_info::Report| {
+        report
+            .notes
+            .iter()
+            .any(|note| note.code == "info.limit" && note.text.contains("ink equivalents"))
+    };
+    assert!(!limit(&free), "{:?}", free.notes);
+    assert!(limit(&limited), "{:?}", limited.notes);
+    assert!(limited.data.pages.iter().all(|page| page.error.is_none()));
+    let free = gains(&free.data, COUNT);
+    let limited = gains(&limited.data, COUNT);
+    let known: Vec<bool> = limited.iter().map(Option::is_some).collect();
+    assert!(free.iter().all(Option::is_some));
+    let sampled = known.iter().take_while(|known| **known).count();
+    assert!(0 < sampled && sampled < COUNT, "{known:?}");
+    assert!(known[sampled..].iter().all(|known| !*known), "{known:?}");
+    assert_eq!(limited[..sampled], free[..sampled]);
+}
+
+const XMP: &[u8] = b"<?xpacket begin=\"\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?><x:xmpmeta xmlns:x=\"adobe:ns:meta/\"></x:xmpmeta><?xpacket end=\"w\"?>";
+
+fn t2_file() -> Vec<u8> {
+    let mut doc = Doc::new(vec![
+        Page::new(b"0 0 1 1 re f", "<<>>").extra(" /MediaBox [0 0 200 200] /PieceInfo 110 0 R"),
+        Page::new(b"0 0 2 2 re f", "<<>>").extra(" /MediaBox [0 0 200 200] /PieceInfo 110 0 R"),
+        Page::new(b"0 0 3 3 re f", "<<>>").extra(" /MediaBox [0 0 200 200] /PieceInfo 111 0 R"),
+    ])
+    .obj(
+        100,
+        b"<</Self 100 0 R /Type 101 0 R /Miss 99 0 R /L [1 2.5 (s) /N true null]>>",
+    )
+    .obj(101, b"/XKind")
+    .obj(102, b"<</K 1>>")
+    .obj(
+        103,
+        &stream(
+            "/Type /Metadata /Subtype /XML /Filter /FlateDecode",
+            &ifpdf_cos::testing::zlib(XMP),
+        ),
+    )
+    .obj(
+        104,
+        b"<</Type /OutputIntent /S /GTS_PDFX /OutputConditionIdentifier (X) /XInt (abc)>>",
+    )
+    .obj(
+        110,
+        b"<</XApp <</LastModified (D:2026) /Private 112 0 R>>>>",
+    )
+    .obj(
+        111,
+        b"<</XApp <</LastModified (D:2026) /Private 200 0 R>>>>",
+    )
+    .obj(112, b"(shared)")
+    // Page 2's content: a Flate stream with a bad zlib header, which fails the page's census.
+    .obj(
+        Doc::page_object(1) + 1,
+        &stream("/Filter /FlateDecode", b"\x78\x02\xff\xff\xff\xff"),
+    );
+    // A 40-level chain: each object references the next twice.
+    for level in 0..40u32 {
+        let body = if level == 39 {
+            b"<</End true>>".to_vec()
+        } else {
+            format!("<</A {next} 0 R /B {next} 0 R>>", next = 201 + level).into_bytes()
+        };
+        doc = doc.obj(200 + level, &body);
+    }
+    doc.catalog(
+        " /XPriv 100 0 R /PieceInfo <</XApp <</Private 102 0 R>>>> /Metadata 103 0 R /OutputIntents [104 0 R]",
+    )
+    .bytes()
+}
+
+fn key<'a>(tree: &'a Tree, name: &str) -> &'a Tree {
+    match tree {
+        Tree::Dict(entries) | Tree::Stream(entries) => entries
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value)
+            .unwrap_or_else(|| panic!("no /{name} in {tree:?}")),
+        other => panic!("not a dictionary: {other:?}"),
+    }
+}
+
+fn nodes(tree: &Tree) -> usize {
+    1 + match tree {
+        Tree::Array(items) => items.iter().map(nodes).sum(),
+        Tree::Dict(entries) | Tree::Stream(entries) => {
+            entries.iter().map(|(_, value)| nodes(value)).sum()
+        }
+        _ => 0,
+    }
+}
+
+fn has_cut(tree: &Tree) -> bool {
+    match tree {
+        Tree::Cut => true,
+        Tree::Array(items) => items.iter().any(has_cut),
+        Tree::Dict(entries) | Tree::Stream(entries) => {
+            entries.iter().any(|(_, value)| has_cut(value))
+        }
+        _ => false,
+    }
+}
+
+/// T2: every leaf kind, cycles and missing objects, the structural keys not followed, the XMP
+/// bytes, grouping of `/PieceInfo` (a page whose census fails included), the bomb cut by the
+/// per-tree bound.
+#[test]
+fn raw_trees() {
+    let bytes = t2_file();
+    let mut request = Request::default();
+    request.trees = true;
+    let report = run(&bytes, &request);
+    let trees = report.data.trees.as_ref().expect("trees");
+    let private = key(&trees.catalog, "XPriv");
+    assert_eq!(key(private, "Self"), &Tree::Ref([100, 0]));
+    assert_eq!(key(private, "Type"), &Tree::Name("XKind".into()));
+    assert_eq!(key(private, "Miss"), &Tree::Null);
+    assert_eq!(
+        key(private, "L"),
+        &Tree::Array(vec![
+            Tree::Int(1),
+            Tree::Real(2.5),
+            Tree::String(b"s".to_vec()),
+            Tree::Name("N".into()),
+            Tree::Bool(true),
+            Tree::Null,
+        ])
+    );
+    assert_eq!(key(&trees.catalog, "Pages"), &Tree::Ref([2, 0]));
+    let piece = key(key(&trees.catalog, "PieceInfo"), "XApp");
+    assert_eq!(key(key(piece, "Private"), "K"), &Tree::Int(1));
+    assert_eq!(trees.xmp.as_deref(), Some(XMP));
+    assert_eq!(trees.output_intents.len(), 1);
+    assert_eq!(
+        key(&trees.output_intents[0], "XInt"),
+        &Tree::String(b"abc".to_vec())
+    );
+    let failed: Vec<_> = report
+        .data
+        .pages
+        .iter()
+        .filter(|page| page.error.is_some())
+        .map(|page| page.numbers.clone())
+        .collect();
+    assert_eq!(failed, [vec![[2, 2]]], "page 2's census fails");
+    let groups: Vec<_> = trees.piece_info.iter().map(|p| p.pages.clone()).collect();
+    assert_eq!(groups, vec![vec![[1, 2]], vec![[3, 3]]]);
+    let bomb = &trees.piece_info[1].tree;
+    assert!(nodes(bomb) <= TREE_NODES, "{}", nodes(bomb));
+    assert!(has_cut(bomb));
+    let limits = report
+        .notes
+        .iter()
+        .filter(|note| note.page == Some(3) && note.code == "info.limit")
+        .count();
+    assert_eq!(limits, 1, "{:?}", report.notes);
+
+    let plain = run(&bytes, &Request::default()).data;
+    assert!(plain.trees.is_none());
+    let mut rest = report.data.clone();
+    rest.trees = None;
+    assert_eq!(rest, plain);
+}
+
+/// The halftones of T3: H1 type 5 (Spot1 and Default), H2 with Spot1's angle 15 and `/N /Baz`, H3
+/// with `/N /Bar`.
+fn halftone(angle: u32, private: &str) -> Vec<u8> {
+    format!(
+        "<</Type /Halftone /HalftoneType 5 /Spot1 <</Type 130 0 R /HalftoneType 1 /Frequency 150 /Angle {angle} /SpotFunction /SimpleDot /TransferFunction /Identity /XPriv <</N /{private}>>>> /Default 131 0 R>>"
+    )
+    .into_bytes()
+}
+
+/// The T3 operands: the stroke, the glyph, the image, the `sh` clip, the pattern rects.
+const STROKE: [f64; 4] = [100.0, 100.0, 50.0, 50.0];
+const WIDTH: f64 = 4.0;
+const MITER: f64 = 10.0;
+const GLYPH: [f64; 3] = [10.0, 300.0, 300.0];
+const FONT_BBOX: [f64; 4] = [0.0, -200.0, 1000.0, 800.0];
+const IMAGE: [f64; 6] = [100.0, 0.0, 0.0, 50.0, 10.0, 20.0];
+const CLIP: [f64; 4] = [400.0, 400.0, 50.0, 50.0];
+const TILES: [[f64; 4]; 2] = [[500.0, 500.0, 20.0, 20.0], [500.0, 600.0, 20.0, 20.0]];
+const PLACES: [[f64; 2]; 2] = [[100.0, 100.0], [200.0, 200.0]];
+
+fn t3_file() -> Vec<u8> {
+    let resources = format!(
+        "<</ExtGState <</GS0 <</HT /Default>> /GS1 <</HT 120 0 R>> /GS2 <</HT 121 0 R>> /GS3 <</HT 122 0 R>> /GS4 <</HT 123 0 R>> /GS5 <</HT 150 0 R>>>> /ColorSpace <</N {} /S1 {}>> /XObject <</F 140 0 R /G 141 0 R /Im 142 0 R>> /Font <</F1 143 0 R>> /Shading <</Sh 145 0 R>> /Pattern <</P 146 0 R>>>>",
+        devicen("/Spot1 /Spot2", "147 0 R", ""),
+        sep("Spot1"),
+    );
+    let page1 = format!(
+        "0 0 1 0 k 0 0 10 10 re f /GS1 gs /N cs 1 1 scn 10 10 10 10 re f /GS0 gs 0 0 0 1 k 20 20 10 10 re f /GS1 gs /F Do /GS5 gs /F Do /GS2 gs q 1 0 0 1 {} {} cm /G Do Q q 1 0 0 1 {} {} cm /G Do Q",
+        PLACES[0][0], PLACES[0][1], PLACES[1][0], PLACES[1][1]
+    );
+    let page2 = "/GS3 gs /S1 cs 1 scn 0 0 10 10 re f /GS4 gs 0.5 g 0 0 10 10 re f";
+    let page3 = format!(
+        "/GS2 gs {w} w 0 j {m} M 0 0 1 0 K {} {} {} {} re S BT /F1 {} Tf 1 0 0 1 {} {} Tm (a) Tj ET q {} {} {} {} {} {} cm /Im Do Q q {} {} {} {} re W n /Sh sh Q /Pattern cs /P scn {} {} {} {} re f {} {} {} {} re f",
+        STROKE[0],
+        STROKE[1],
+        STROKE[2],
+        STROKE[3],
+        GLYPH[0],
+        GLYPH[1],
+        GLYPH[2],
+        IMAGE[0],
+        IMAGE[1],
+        IMAGE[2],
+        IMAGE[3],
+        IMAGE[4],
+        IMAGE[5],
+        CLIP[0],
+        CLIP[1],
+        CLIP[2],
+        CLIP[3],
+        TILES[0][0],
+        TILES[0][1],
+        TILES[0][2],
+        TILES[0][3],
+        TILES[1][0],
+        TILES[1][1],
+        TILES[1][2],
+        TILES[1][3],
+        w = WIDTH,
+        m = MITER,
+    );
+    let media = " /MediaBox [0 0 800 800]";
+    Doc::new(vec![
+        Page::new(page1.as_bytes(), &resources).extra(media),
+        Page::new(page2.as_bytes(), &resources).extra(media),
+        Page::new(page3.as_bytes(), &resources).extra(media),
+    ])
+    .obj(120, &halftone(45, "Foo"))
+    .obj(121, &halftone(15, "Baz"))
+    .obj(122, &halftone(45, "Bar"))
+    // H1's value in a second object, and an indirect `/Default`.
+    .obj(123, &halftone(45, "Foo"))
+    .obj(150, b"/Default")
+    .obj(130, b"/Halftone")
+    .obj(131, b"<</HalftoneType 1 /Frequency 60 /Angle 0 /SpotFunction 132 0 R /TransferFunction 133 0 R>>")
+    .obj(132, &stream("/FunctionType 4 /Domain [-1 1 -1 1] /Range [-1 1]", b"{ pop }"))
+    .obj(133, &stream("/FunctionType 4 /Domain [0 1] /Range [0 1]", b"{ }"))
+    .obj(140, &form(b"/S5 cs 1 scn 0 0 5 5 re f", &format!("<</ColorSpace <</S5 {}>>>>", sep("Spot5")), ""))
+    .obj(141, &form(b"/S6 cs 1 scn 0 0 10 10 re f", &format!("<</ColorSpace <</S6 {}>>>>", sep("Spot6")), ""))
+    .obj(142, &stream("/Type /XObject /Subtype /Image /Width 1 /Height 1 /BitsPerComponent 8 /ColorSpace /DeviceGray", &[0]))
+    .obj(143, b"<</Type /Font /Subtype /TrueType /BaseFont /XFont /FirstChar 97 /LastChar 97 /Widths [500] /FontDescriptor 144 0 R>>")
+    .obj(
+        144,
+        format!(
+            "<</Type /FontDescriptor /FontName /XFont /Flags 32 /FontBBox [{} {} {} {}] /ItalicAngle 0 /Ascent 800 /Descent -200 /CapHeight 700 /StemV 80>>",
+            FONT_BBOX[0], FONT_BBOX[1], FONT_BBOX[2], FONT_BBOX[3]
+        )
+        .as_bytes(),
+    )
+    .obj(145, b"<</ShadingType 2 /ColorSpace /DeviceCMYK /Coords [0 0 1 0] /Function <</FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [1 0 0 0] /N 1>>>>")
+    .obj(146, &stream(
+        &format!("/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 10 10] /XStep 10 /YStep 10 /Resources <</ColorSpace <</S7 {}>>>>", sep("Spot7")),
+        b"/S7 cs 1 scn 0 0 5 5 re f",
+    ))
+    .obj(147, &stream("/FunctionType 4 /Domain [0 1 0 1] /Range [0 1 0 1 0 1 0 1]", b"{pop pop 0 0 0 0}"))
+    .bytes()
+}
+
+fn screening(bytes: &[u8], level: Screening) -> (Data, Vec<ScreenData>) {
+    let mut request = Request::default();
+    request.screening = level;
+    let data = run(bytes, &request).data;
+    let screens = data.screening.clone().unwrap_or_default();
+    (data, screens)
+}
+
+fn page_of(screen: &ScreenData, page: u32) -> &ifpdf_info::ScreenPage {
+    screen
+        .pages
+        .iter()
+        .find(|p| p.page == page)
+        .unwrap_or_else(|| panic!("page {page} in {screen:?}"))
+}
+
+fn inks(screen: &ScreenData, page: u32) -> Vec<(String, Option<String>)> {
+    page_of(screen, page)
+        .inks
+        .iter()
+        .map(|ink| (ink.name.clone(), ink.component.clone()))
+        .collect()
+}
+
+fn private(screen: &ScreenData) -> &Tree {
+    key(
+        key(key(screen.tree.as_ref().expect("tree"), "Spot1"), "XPriv"),
+        "N",
+    )
+}
+
+/// A box of D7: rounded outward to 1/1000.
+fn same_box(found: &[f64; 4], expected: [f64; 4]) {
+    for (a, b) in found.iter().zip(expected) {
+        assert!((a - b).abs() <= 0.001 + 1e-9, "{found:?} vs {expected:?}");
+    }
+}
+
+fn rect(r: [f64; 4]) -> [f64; 4] {
+    [r[0], r[1], r[0] + r[2], r[1] + r[3]]
+}
+
+/// T3: the halftone in effect per event, `None` and `/Default` (direct or indirect) one value, the
+/// type 5 resolution, distinctness by value (equal values in two objects merged), repeats under
+/// other halftones, the cell's state, and the boxes of D7.
+#[test]
+fn screening_per_object() {
+    let bytes = t3_file();
+    let (boxed, screens) = screening(&bytes, Screening::Boxes);
+    let defaults: Vec<_> = screens.iter().filter(|s| s.halftone.default).collect();
+    assert_eq!(defaults.len(), 1, "{screens:?}");
+    let default = &screens[0];
+    assert!(default.halftone.default);
+    assert!(inks(default, 1).iter().any(|(name, _)| name == "Spot5"));
+
+    let by_private = |name: &str| {
+        screens
+            .iter()
+            .find(|s| !s.halftone.default && private(s) == &Tree::Name(name.into()))
+            .unwrap_or_else(|| panic!("halftone /{name}"))
+    };
+    let h1 = by_private("Foo");
+    let h2 = by_private("Baz");
+    let h3 = by_private("Bar");
+    assert_eq!(screens.len(), 4, "default, H1, H2, H3 distinct");
+    assert_eq!(h1.objects, ["120 0", "123 0"], "equal values merged");
+    assert_eq!(h1.halftone.halftone_type, Some(5));
+    let components: Vec<_> = h1
+        .halftone
+        .components
+        .iter()
+        .map(|c| c.colorant.as_str())
+        .collect();
+    assert_eq!(components, ["Default", "Spot1"]);
+    let default_part = &h1.halftone.components[0].halftone;
+    assert_eq!(default_part.spot_function, Some(SpotFunction::Function));
+    assert_eq!(default_part.transfer, Some(Transfer::Function));
+    let spot1 = &h1.halftone.components[1].halftone;
+    assert_eq!(
+        (
+            spot1.frequency,
+            spot1.angle,
+            spot1.spot_function.clone(),
+            spot1.transfer
+        ),
+        (
+            Some(150.0),
+            Some(45.0),
+            Some(SpotFunction::Name("SimpleDot".into())),
+            Some(Transfer::Identity)
+        )
+    );
+    assert_eq!(
+        inks(h1, 1),
+        vec![
+            ("Spot1".to_string(), Some("Spot1".to_string())),
+            ("Spot2".to_string(), Some("Default".to_string())),
+            ("Spot5".to_string(), Some("Default".to_string())),
+        ]
+    );
+    assert_eq!(
+        inks(h1, 2),
+        vec![("Black".to_string(), Some("Default".to_string()))]
+    );
+    let h1_pages: Vec<u32> = h1.pages.iter().map(|p| p.page).collect();
+    assert_eq!(h1_pages, [1, 2]);
+    assert!(h3.pages.iter().any(|p| p.page == 2));
+    assert_eq!(
+        key(key(h1.tree.as_ref().expect("tree"), "Spot1"), "Type"),
+        &Tree::Name("Halftone".into())
+    );
+
+    // H2 on page 1: one box per CTM of G.
+    let placed = page_of(h2, 1).placed.as_ref().expect("boxes");
+    assert_eq!(placed.boxes.len(), 2, "{placed:?}");
+    for (found, place) in placed.boxes.iter().zip(PLACES) {
+        same_box(
+            found,
+            [place[0], place[1], place[0] + 10.0, place[1] + 10.0],
+        );
+    }
+
+    // Page 3 under H2: the stroke, the glyph, the image, `sh`.
+    let placed = page_of(h2, 3).placed.as_ref().expect("boxes");
+    assert_eq!(placed.count, 4, "{placed:?}");
+    let grow = WIDTH / 2.0 * MITER.max(std::f64::consts::SQRT_2);
+    let stroke = rect(STROKE);
+    same_box(
+        &placed.boxes[0],
+        [
+            stroke[0] - grow,
+            stroke[1] - grow,
+            stroke[2] + grow,
+            stroke[3] + grow,
+        ],
+    );
+    let [size, x, y] = GLYPH;
+    same_box(
+        &placed.boxes[1],
+        [
+            x + size * FONT_BBOX[0] * 0.001,
+            y + size * FONT_BBOX[1] * 0.001,
+            x + size * FONT_BBOX[2] * 0.001,
+            y + size * FONT_BBOX[3] * 0.001,
+        ],
+    );
+    same_box(
+        &placed.boxes[2],
+        [IMAGE[4], IMAGE[5], IMAGE[4] + IMAGE[0], IMAGE[5] + IMAGE[3]],
+    );
+    same_box(&placed.boxes[3], rect(CLIP));
+    // The pattern rects: under the cell's halftone (the page's start state), each its own box.
+    assert!(inks(default, 3).iter().any(|(name, _)| name == "Spot7"));
+    let tiles = page_of(default, 3).placed.as_ref().expect("boxes");
+    assert_eq!(tiles.boxes.len(), 2, "{tiles:?}");
+    for (found, tile) in tiles.boxes.iter().zip(TILES) {
+        same_box(found, rect(tile));
+    }
+
+    // The levels: `Pages` lists the same halftones and inks without boxes; `Off` none; the rest
+    // of the data is equal.
+    let (paged, paged_screens) = screening(&bytes, Screening::Pages);
+    let mut expected = screens.clone();
+    for screen in &mut expected {
+        for page in &mut screen.pages {
+            page.placed = None;
+        }
+    }
+    assert_eq!(paged_screens, expected);
+    let (off, _) = screening(&bytes, Screening::Off);
+    assert!(off.screening.is_none());
+    for mut other in [boxed, paged] {
+        other.screening = None;
+        assert_eq!(other, off);
+    }
+}

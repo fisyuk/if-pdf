@@ -327,11 +327,11 @@ fn skew_samples_do_not_overlap() {
 // ---------------------------------------------------------------- cases of §9
 
 /// The CTM of one `cm` on the page base matrix (§2.1): [s 0 0 −s 0 Hpx] in float32, s =
-/// f32(dpi/72), Hpx = ⌊H·dpi/72 + 0.5⌋ (H in float32); CTM = (f32(a·s), f32(−b·s), f32(c·s),
+/// f32(ppi/72), Hpx = ⌊H·ppi/72 + 0.5⌋ (H in float32); CTM = (f32(a·s), f32(−b·s), f32(c·s),
 /// f32(−d·s), f32(e·s), f32(−f·s + Hpx)), a…f — float32.
-fn page_ctm(cm: [f64; 6], height: f64, dpi: f64) -> [f32; 6] {
-    let s = f64::from((dpi / 72.0) as f32);
-    let hpx = (f64::from(height as f32) * dpi / 72.0 + 0.5).floor();
+fn page_ctm(cm: [f64; 6], height: f64, ppi: f64) -> [f32; 6] {
+    let s = f64::from((ppi / 72.0) as f32);
+    let hpx = (f64::from(height as f32) * ppi / 72.0 + 0.5).floor();
     let [a, b, c, d, e, f] = cm.map(|v| f64::from(v as f32));
     [
         (a * s) as f32,
@@ -343,8 +343,8 @@ fn page_ctm(cm: [f64; 6], height: f64, dpi: f64) -> [f32; 6] {
     ]
 }
 
-fn pixels(side: f64, dpi: f64) -> i32 {
-    (f64::from(side as f32) * dpi / 72.0 + 0.5).floor() as i32
+fn pixels(side: f64, ppi: f64) -> i32 {
+    (f64::from(side as f32) * ppi / 72.0 + 0.5).floor() as i32
 }
 
 /// cm 'rotation α, scale s, shift (tx ty)' (§9, 'How to read').
@@ -362,7 +362,7 @@ struct MaskOf {
 }
 
 /// A §9 case: an image w × h, the plate value at each sample by rows (`plate`), the branch, the
-/// kind, cm, the page, dpi, the expected 'x… y…: rows'.
+/// kind, cm, the page, ppi, the expected 'x… y…: rows'.
 struct Case {
     id: &'static str,
     w: u32,
@@ -372,7 +372,7 @@ struct Case {
     kind: Kind,
     cm: [f64; 6],
     page: (f64, f64),
-    dpi: f64,
+    ppi: f64,
     mask: Option<MaskOf>,
     expect: &'static str,
 }
@@ -404,7 +404,7 @@ fn case(
         kind,
         cm,
         page,
-        dpi: 72.0,
+        ppi: 72.0,
         mask: None,
         expect,
     }
@@ -446,14 +446,14 @@ fn expected(text: &str, width: i32, height: i32) -> Vec<u8> {
 /// The plate of our placement: a pixel takes the value of its sample; for `/Mask` — if the mask
 /// sample at its centre opens it (§5.2).
 fn rendered(c: &Case, rules: &Rules) -> Vec<u8> {
-    let (width, height) = (pixels(c.page.0, c.dpi), pixels(c.page.1, c.dpi));
+    let (width, height) = (pixels(c.page.0, c.ppi), pixels(c.page.1, c.ppi));
     let page = PixelRect {
         x0: 0,
         y0: 0,
         x1: width,
         y1: height,
     };
-    let ctm = page_ctm(c.cm, c.page.1, c.dpi);
+    let ctm = page_ctm(c.cm, c.page.1, c.ppi);
     let mut open = vec![true; (width * height) as usize];
     if let Some(m) = &c.mask {
         open.fill(false);
@@ -729,7 +729,7 @@ fn cases() -> Vec<Case> {
             "x0–3 y0: 20 80 80 E0",
         ),
         Case {
-            dpi: 300.0,
+            ppi: 300.0,
             ..case(
                 "A29",
                 1,
@@ -1200,7 +1200,7 @@ fn cases() -> Vec<Case> {
 fn failures(rules: &Rules) -> Vec<String> {
     let mut out = Vec::new();
     for c in cases() {
-        let (width, height) = (pixels(c.page.0, c.dpi), pixels(c.page.1, c.dpi));
+        let (width, height) = (pixels(c.page.0, c.ppi), pixels(c.page.1, c.ppi));
         if rendered(&c, rules) != expected(c.expect, width, height) {
             out.push(c.id.to_string());
         }
@@ -1213,7 +1213,7 @@ fn failures(rules: &Rules) -> Vec<String> {
 fn section_9_geometry_cases_match_ghostscript() {
     let mut report = Vec::new();
     for c in cases() {
-        let (width, height) = (pixels(c.page.0, c.dpi), pixels(c.page.1, c.dpi));
+        let (width, height) = (pixels(c.page.0, c.ppi), pixels(c.page.1, c.ppi));
         let got = rendered(&c, &Rules::default());
         let want = expected(c.expect, width, height);
         if got != want {
@@ -1919,7 +1919,7 @@ fn grid_fit_by_context() {
 /// An image in a pattern (S1-49, part 3; measurement `docs/tasks/S1-49/method/s149_img.py`, gs
 /// 10.08.0 `tiffsep`): an orthogonal image is fitted on all sides — the samples are the same as for
 /// an image in a soft mask; an `ImageMask` in a pattern — as in a glyph. The basis of the
-/// measurement: 72 dpi, a black 2 × 2 under `cm` [15 0 0 15 2.3 2.3] — in the cell columns 2–17
+/// measurement: 72 ppi, a black 2 × 2 under `cm` [15 0 0 15 2.3 2.3] — in the cell columns 2–17
 /// (edges 2.3…17.3, 'any part'), on the page 2–16 (the pixel centre).
 #[test]
 fn pattern_image_fits_all_sides() {
@@ -2176,16 +2176,16 @@ fn soft_mask_fits_all_sides() {
             ".....00000000111111112222222333333334444444455555555",
         ),
     ];
-    let row = |comps: u8, dpi: u32, n: u32, sx: f64, tx: f64, kind: Kind, context: Context| {
-        let ctm = page_ctm([sx, 0.0, 0.0, 4.0, tx, 2.0], 8.0, f64::from(dpi));
+    let row = |comps: u8, ppi: u32, n: u32, sx: f64, tx: f64, kind: Kind, context: Context| {
+        let ctm = page_ctm([sx, 0.0, 0.0, 4.0, tx, 2.0], 8.0, f64::from(ppi));
         let branch = if comps == 4 {
             Branch::Color
         } else {
             Branch::Mono
         };
         let p = Placement::new(&ctm, n, 1, branch, kind, context, &Rules::default());
-        let width = (100 * dpi).div_ceil(72) as i32;
-        let height = (8.0 * f64::from(dpi) / 72.0 + 0.5).floor() as i32;
+        let width = (100 * ppi).div_ceil(72) as i32;
+        let height = (8.0 * f64::from(ppi) / 72.0 + 0.5).floor() as i32;
         let page = PixelRect {
             x0: 0,
             y0: 0,
@@ -2205,17 +2205,17 @@ fn soft_mask_fits_all_sides() {
         let text = String::from_utf8(line).unwrap();
         text.trim_end_matches('.').to_string()
     };
-    for (comps, dpi, n, sx, tx, gs) in rows {
-        let fitted = row(comps, dpi, n, sx, tx, Kind::Image, Context::SoftMask);
-        assert_eq!(fitted, gs, "{comps} {dpi} {n} {sx} {tx}");
-        let page = row(comps, dpi, n, sx, tx, Kind::Image, Context::Page);
-        assert_ne!(page, gs, "on a page: {comps} {dpi} {n} {sx} {tx}");
+    for (comps, ppi, n, sx, tx, gs) in rows {
+        let fitted = row(comps, ppi, n, sx, tx, Kind::Image, Context::SoftMask);
+        assert_eq!(fitted, gs, "{comps} {ppi} {n} {sx} {tx}");
+        let page = row(comps, ppi, n, sx, tx, Kind::Image, Context::Page);
+        assert_ne!(page, gs, "on a page: {comps} {ppi} {n} {sx} {tx}");
     }
     // An `ImageMask` in a soft mask — as on the page.
-    let (comps, dpi, n, sx, tx, _) = rows[0];
+    let (comps, ppi, n, sx, tx, _) = rows[0];
     assert_eq!(
-        row(comps, dpi, n, sx, tx, Kind::Stencil, Context::SoftMask),
-        row(comps, dpi, n, sx, tx, Kind::Stencil, Context::Page)
+        row(comps, ppi, n, sx, tx, Kind::Stencil, Context::SoftMask),
+        row(comps, ppi, n, sx, tx, Kind::Stencil, Context::Page)
     );
 }
 
@@ -2368,4 +2368,95 @@ fn portrait_rows_repeat_first_row() {
         }
     }
     assert!(checked > 1000, "{checked}");
+}
+
+/// T-geom of brief S1-215 P1: for Portrait and Landscape placements of either sign per axis, the
+/// edges of `Branch::Mono` and `Branch::Frac` (Low, and High in Portrait for Frac), an upscale (3
+/// samples over 20 pixels) and a downscale (20 samples over 7 pixels), and visible rectangles
+/// inside the image, crossing each of its edges by a fractional sample, or missing it: on every
+/// image row, [`Placement::row_paints`] says whether [`Placement::row_spans`] paints, and the
+/// distinct samples it paints, in the order of their first paint, are
+/// [`Placement::row_samples`]. A skew placement has no sample list.
+#[test]
+fn row_samples_follow_row_spans() {
+    let mut painted = 0;
+    for (n, extent) in [(3u32, 20.0f32), (20, 7.0)] {
+        for landscape in [false, true] {
+            for (sa, sb) in [(1.0f32, 1.0f32), (-1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)] {
+                for branch in [Branch::Mono, Branch::Frac] {
+                    // The image lies over device pixels 10.3 to 10.3 + extent on each axis.
+                    let (a, b) = (sa * extent, sb * extent);
+                    let (e, f) = (
+                        if a > 0.0 { 10.3 } else { 10.3 + extent },
+                        if b > 0.0 { 10.3 } else { 10.3 + extent },
+                    );
+                    let ctm = if landscape {
+                        [0.0, a, b, 0.0, f, e]
+                    } else {
+                        [a, 0.0, 0.0, b, e, f]
+                    };
+                    let p = Placement::new(
+                        &ctm,
+                        n,
+                        n,
+                        branch,
+                        Kind::Image,
+                        Context::Page,
+                        &Rules::default(),
+                    );
+                    let want = if landscape {
+                        Orientation::Landscape
+                    } else {
+                        Orientation::Portrait
+                    };
+                    assert_eq!(p.orientation, want, "{ctm:?}");
+                    let bounds = p.bounds();
+                    let rect = |x0: i32, y0: i32, x1: i32, y1: i32| PixelRect { x0, y0, x1, y1 };
+                    let (lo, hi) = (bounds.x0.min(bounds.y0) - 9, bounds.x1.max(bounds.y1) + 9);
+                    let visibles = [
+                        rect(bounds.x0 + 3, bounds.y0 + 3, bounds.x1 - 3, bounds.y1 - 3),
+                        rect(bounds.x0 + 3, lo, hi, hi),
+                        rect(lo, bounds.y0 + 3, hi, hi),
+                        rect(lo, lo, bounds.x1 - 3, hi),
+                        rect(lo, lo, hi, bounds.y1 - 3),
+                        rect(bounds.x1 + 2, lo, hi, hi),
+                    ];
+                    for visible in visibles {
+                        let label = format!("{ctm:?} {branch:?} {visible:?}");
+                        let samples = p.row_samples(&visible).expect(&label);
+                        for j in 0..p.height {
+                            let mut order: Vec<u32> = Vec::new();
+                            p.row_spans(j, &visible, u64::MAX, |_, _, _, i| {
+                                if !order.contains(&i) {
+                                    order.push(i);
+                                }
+                            })
+                            .expect(&label);
+                            assert_eq!(
+                                p.row_paints(j, &visible),
+                                !order.is_empty(),
+                                "{label} row {j}"
+                            );
+                            if !order.is_empty() {
+                                painted += 1;
+                                assert_eq!(samples, order, "{label} row {j}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(painted > 200, "{painted}");
+    let skew = Placement::new(
+        &[20.0, 5.0, -4.0, 18.0, 10.3, 10.3],
+        3,
+        3,
+        Branch::Mono,
+        Kind::Image,
+        Context::Page,
+        &Rules::default(),
+    );
+    assert_eq!(skew.orientation, Orientation::Skew);
+    assert_eq!(skew.row_samples(&skew.bounds()), None);
 }

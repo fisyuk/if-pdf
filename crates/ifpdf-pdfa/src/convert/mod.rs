@@ -225,7 +225,7 @@ fn flatten_field(
             }
         }
     }
-    let limits = ifpdf_flatten::Limits::for_dpi(order.dpi);
+    let limits = ifpdf_flatten::Limits::for_ppi(order.ppi);
     let report = ifpdf_flatten::flatten(doc, &order, &limits).map_err(|error| {
         Error::new(
             fields::FIELD,

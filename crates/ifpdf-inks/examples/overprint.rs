@@ -35,10 +35,8 @@ fn main() -> ExitCode {
     let ticket = Ticket {
         convert: Some(Convert {
             inks: vec!["*".into()],
-            except: Vec::new(),
             ..Default::default()
         }),
-        ..Ticket::default()
     };
     let census = Limits {
         overprint_census: true,
