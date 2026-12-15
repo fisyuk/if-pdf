@@ -174,6 +174,7 @@ pub(crate) fn run(
     gradient: &mut Gradient,
     spent: &mut StrokeWork,
     (rows, cut): (crate::fill::Rows, &mut crate::fill::RowCut),
+    search: Option<&Cell<bool>>,
     out: &mut dyn FnMut(&Runs) -> Result<(), Error>,
 ) -> Result<(), Error> {
     spent.thin_frame = None;
@@ -224,6 +225,7 @@ pub(crate) fn run(
         combined: RefCell::new((s.variant == Variant::Transparent).then(|| (Vec::new(), 0))),
         rows,
         cut: Cell::new(crate::fill::RowCut::default()),
+        search,
     };
     let flat = Flat::new(&matrix, hw, tolerance);
     let beyond = path.subpaths.iter().any(|sub| {
@@ -238,7 +240,7 @@ pub(crate) fn run(
     }
     // A stroke whose box does not reach the clip box is not drawn at all in gs: no pixels, no
     // recording and no erasing of the recognizer memory (§5.4; measurement Z7 `measurements.md`).
-    if !reaches_clip(path, s, &m, hw) {
+    if !reaches_clip(path, (s.cap, s.join, s.miter), &m, hw, s.clip.outer()) {
         return Ok(());
     }
     // The dash array is walked entirely on every stroke (the initial state §10.1, the largest
@@ -303,23 +305,32 @@ pub(crate) fn run(
         memory: s.fill_limits.memory.saturating_sub(bytes),
         ..*s.fill_limits
     };
-    let (runs, work, union_cut) = crate::fill::fill_rows(
-        &Path::device(all),
-        &crate::fill::Fill {
-            rule: crate::fill::Rule::NonZero,
-            coverage: if ctx.thin {
-                crate::fill::Coverage::Center
-            } else {
-                crate::fill::Coverage::AnyPart
-            },
-            variant: Variant::Transparent,
-            flatness: s.flatness,
-            clip: s.clip,
-            frame: s.frame,
-            limits: &limits,
+    let union = Path::device(all);
+    let fill = crate::fill::Fill {
+        rule: crate::fill::Rule::NonZero,
+        coverage: if ctx.thin {
+            crate::fill::Coverage::Center
+        } else {
+            crate::fill::Coverage::AnyPart
         },
-        rows,
-    )?;
+        variant: Variant::Transparent,
+        flatness: s.flatness,
+        clip: s.clip,
+        frame: s.frame,
+        limits: &limits,
+    };
+    if let Some(found) = search {
+        if !found.get() {
+            let (any, work) = crate::fill::fill_search(&union, &fill, rows)?;
+            found.set(any);
+            let total = &mut spent.fill;
+            total.edges = total.edges.saturating_add(work.edges);
+            total.records = total.records.saturating_add(work.records);
+            total.memory = total.memory.max(work.memory.saturating_add(bytes));
+        }
+        return Ok(());
+    }
+    let (runs, work, union_cut) = crate::fill::fill_rows(&union, &fill, rows)?;
     cut.add(union_cut);
     let total = &mut spent.fill;
     total.edges = total.edges.saturating_add(work.edges);
@@ -457,8 +468,13 @@ fn sanitize(p: DPoint) -> DPoint {
 /// `2.4 M` erases, at `1.5 M` — not; a path of one segment, a closed axial rectangle, `L` and `m l
 /// h` at `10 M` — as without a join; two segments in a line, two subpaths of one segment, an open
 /// rectangle, a closed triangle and rhombus, one curve — with `M`.
-fn reaches_clip(path: &Path, s: &Stroke<'_>, m: &[f32; 6], hw: f32) -> bool {
-    let clip = s.clip.outer();
+fn reaches_clip(
+    path: &Path,
+    (cap, join, miter): (super::Cap, Join, f32),
+    m: &[f32; 6],
+    hw: f32,
+    clip: crate::PixelRect,
+) -> bool {
     if clip.is_empty() {
         return false;
     }
@@ -496,14 +512,14 @@ fn reaches_clip(path: &Path, s: &Stroke<'_>, m: &[f32; 6], hw: f32) -> bool {
         return true;
     }
     let single = matches!(path.subpaths.as_slice(), [sub] if matches!(sub.items.as_slice(), [Item::Line(_)]) && !sub.closed);
-    let cap = if s.cap == super::Cap::Square {
+    let cap = if cap == super::Cap::Square {
         std::f64::consts::SQRT_2
     } else {
         1.0
     };
-    let join = match s.join {
+    let join = match join {
         _ if single || rectilinear => 1.0,
-        Join::Miter => f64::from(s.miter.max(1.0)),
+        Join::Miter => f64::from(miter.max(1.0)),
         Join::Triangle => 2.0,
         _ => 1.0,
     };
@@ -520,6 +536,24 @@ fn reaches_clip(path: &Path, s: &Stroke<'_>, m: &[f32; 6], hw: f32) -> bool {
         && x0 - ex < f64::from(clip.x1)
         && y1 + ey > f64::from(clip.y0)
         && y0 - ey < f64::from(clip.y1)
+}
+
+/// S1-215 P4 (B): whether a stroke of `path` with the width, cap, join and miter limit `pen`
+/// reaches a clip whose outer box lies in `clip` by the test of [`run`] (`reaches_clip`). Where it
+/// does not, the stroke under that clip is not drawn at all (§5.4, measurement Z7), whatever the
+/// area. A matrix with ∞ or NaN answers true (the stroke ends before the test).
+pub fn stroke_reaches(
+    path: &Path,
+    pen: (f32, super::Cap, Join, f32),
+    clip: crate::PixelRect,
+) -> bool {
+    let (width, cap, join, miter) = pen;
+    let m = path.matrix();
+    if m.iter().any(|v| !v.is_finite()) {
+        return true;
+    }
+    let hw = (f64::from(width.abs()) / 2.0) as f32;
+    reaches_clip(path, (cap, join, miter), &m, hw, clip)
 }
 
 /// A point in `fixed` without a clamp: ⌊256·v + 0.5⌋.

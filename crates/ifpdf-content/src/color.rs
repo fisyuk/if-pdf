@@ -737,8 +737,109 @@ pub(crate) struct SizeSkip {
     pub(crate) count: Option<usize>,
 }
 
+/// S1-215 P4 (C): the owned form of a [`PatternRef`] that the render store keeps (a prepared
+/// page), without its resources: the render
+/// reads none of them, and a replay binds the page's ([`PatternOwned::bind`]).
+#[doc(hidden)]
+#[derive(Clone, Debug)]
+pub struct PatternOwned {
+    pub pattern: Value,
+    pub base: Matrix,
+    pub tiling: bool,
+    pub uncolored: bool,
+    pub id: Option<ObjId>,
+    context: usize,
+    pub shading: Option<(Arc<ColorSpace>, u8)>,
+    pub start: Arc<crate::state::GStateOwned>,
+    depth: usize,
+}
+
+impl PatternRef<'_> {
+    /// S1-215 P4 (C): the owned form of the pattern ([`PatternOwned`]).
+    #[doc(hidden)]
+    pub fn owned(&self) -> PatternOwned {
+        PatternOwned {
+            pattern: self.pattern.clone(),
+            base: self.base,
+            tiling: self.tiling,
+            uncolored: self.uncolored,
+            id: self.id,
+            context: self.context,
+            shading: self.shading.clone(),
+            start: Arc::new(self.start.owned()),
+            depth: self.depth,
+        }
+    }
+}
+
+impl PatternOwned {
+    /// S1-215 P4 (C): the pattern with `resources` as its own (a replay binds the page's).
+    #[doc(hidden)]
+    pub fn bind<'d>(&self, resources: &Resources<'d>) -> PatternRef<'d> {
+        PatternRef {
+            pattern: self.pattern.clone(),
+            resources: resources.clone(),
+            base: self.base,
+            tiling: self.tiling,
+            uncolored: self.uncolored,
+            id: self.id,
+            context: self.context,
+            shading: self.shading.clone(),
+            start: Arc::new(self.start.bind(resources)),
+            depth: self.depth,
+        }
+    }
+}
+
+/// S1-215 P4 (C): the owned form of a [`Color`] that the render store keeps (a prepared
+/// page), its pattern a [`PatternOwned`].
+#[doc(hidden)]
+#[derive(Clone, Debug)]
+pub struct ColorOwned {
+    pub space: Arc<ColorSpace>,
+    pub components: Arc<[f64]>,
+    pub pattern: Option<Arc<PatternOwned>>,
+    pub set_by: Option<Span>,
+    gs_differs: bool,
+    short_table: bool,
+    size_skip: Option<SizeSkip>,
+}
+
+impl Color<'_> {
+    /// S1-215 P4 (C): the owned form of the colour ([`ColorOwned`]).
+    #[doc(hidden)]
+    pub fn owned(&self) -> ColorOwned {
+        ColorOwned {
+            space: Arc::clone(&self.space),
+            components: Arc::clone(&self.components),
+            pattern: self.pattern.as_ref().map(|p| Arc::new(p.owned())),
+            set_by: self.set_by,
+            gs_differs: self.gs_differs,
+            short_table: self.short_table,
+            size_skip: self.size_skip,
+        }
+    }
+}
+
+impl ColorOwned {
+    /// S1-215 P4 (C): the colour with its pattern bound to `resources`.
+    #[doc(hidden)]
+    pub fn bind<'d>(&self, resources: &Resources<'d>) -> Color<'d> {
+        Color {
+            space: Arc::clone(&self.space),
+            components: Arc::clone(&self.components),
+            pattern: self.pattern.as_ref().map(|p| Arc::new(p.bind(resources))),
+            set_by: self.set_by,
+            gs_differs: self.gs_differs,
+            short_table: self.short_table,
+            size_skip: self.size_skip,
+        }
+    }
+}
+
 impl<'d> Color<'d> {
     /// The initial colour of the space.
+    #[doc(hidden)]
     pub fn initial(space: Arc<ColorSpace>) -> Color<'d> {
         let components = space.initial_shared();
         Color {
@@ -756,6 +857,7 @@ impl<'d> Color<'d> {
     /// bytes (ISO 32000-2 §8.6.6.3) and the colour is drawn as Ghostscript draws it, the missing
     /// bytes read as 0: the space was set by `cs` or `CS` outside a soft mask and a `d1` glyph,
     /// with the note `pdf.gs_repair` (brief S1-148, D7). Elsewhere such a table is refused.
+    #[doc(hidden)]
     pub fn short_table(&self) -> bool {
         self.short_table
     }

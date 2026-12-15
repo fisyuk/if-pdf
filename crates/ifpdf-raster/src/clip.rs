@@ -13,7 +13,7 @@ use crate::fixed::to_fixed;
 use crate::flatten::FPoint;
 use crate::guard::Frame;
 use crate::limits::{Error, Limits, Work, check};
-use crate::outline::{Method, Outline, plan, wide, write};
+use crate::outline::{Method, Outline, Plan, plan, wide, write};
 use crate::path::Path;
 use crate::region::{Area, PixelRect, Runs};
 
@@ -30,6 +30,43 @@ pub fn clip(
     limits: &Limits,
 ) -> Result<Option<(Area, Work)>, Error> {
     clip_with(old, path, rule, Coverage::AnyPart, flatness, frame, limits)
+}
+
+/// S1-215 P4 (B): what [`clip`] of `path` (an 'any part' clip) reads beside its old area, without
+/// building it, and the work of its counting (the plan's points as edges, as the build counts
+/// them). `None` where the build is needed for an answer: a path without subpaths (the old area
+/// stays, or a point's empty rectangle), or a plan over the `edges` limit (the build refuses
+/// where its path touches the old area). Otherwise the pixels that the box of the source path
+/// touches (§4.2 item 1, with the control points of curves), rounded outward by 'any part of a
+/// pixel', a pixel touching the box at an edge included: the area the build makes lies in it.
+pub fn clip_bound(
+    path: &Path,
+    flatness: f64,
+    frame: &Frame,
+    limits: &Limits,
+) -> (Option<PixelRect>, Work) {
+    if path.is_empty() {
+        return (None, Work::default());
+    }
+    let plan = plan(path, Method::Exact, flatness, frame, limits);
+    let work = Work {
+        edges: usize::try_from(plan.points).unwrap_or(usize::MAX),
+        ..Work::default()
+    };
+    (plan_bound(&plan), work)
+}
+
+/// The box of [`clip_bound`] from the plan `plan`.
+fn plan_bound(plan: &Plan) -> Option<PixelRect> {
+    plan.check().ok()?;
+    let source = plan.source?;
+    let clamp = |v: i64| v.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+    Some(PixelRect {
+        x0: clamp(-(-source.x0).div_euclid(256) - 1),
+        y0: clamp(-(-source.y0).div_euclid(256) - 1),
+        x1: clamp(source.x1.div_euclid(256) + 1),
+        y1: clamp(source.y1.div_euclid(256) + 1),
+    })
 }
 
 /// As [`clip`], with the coverage rule `coverage`. [`Coverage::Center`] is the gs text clip (brief

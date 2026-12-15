@@ -66,6 +66,7 @@ mod image;
 mod kept;
 mod keys;
 mod list;
+mod prepared;
 mod shading;
 // The tiling pattern lattice (brief S1-49, part 3): the gs axis model; tiles on the device —
 // `device/tiles.rs`.
@@ -3365,6 +3366,36 @@ struct Tail {
     unpainted: Vec<u16>,
 }
 
+/// A prepared page (brief S1-215 P4 (C), `design.md`, 'The prepared page (C)'): what a fresh
+/// render of a window derives before its walk ([`Fresh`] without its interpreter), the walk's
+/// outcome and every call it made to the device, for the page key of one level. A window of that
+/// level that no page record serves replays the calls instead of walking the content.
+pub(crate) struct PreparedPage {
+    head: Head,
+    warnings: Vec<Warning>,
+    features: Features,
+    census_spent: ifpdf_content::Spent,
+    page_cs: bool,
+    text: bool,
+    ran: (
+        Result<ifpdf_content::Outcome, ifpdf_model::Error>,
+        ifpdf_content::Spent,
+    ),
+    calls: prepared::Calls,
+}
+
+impl PreparedPage {
+    /// The bytes the page holds: its calls, its warnings and the parts of a fixed size.
+    fn bytes(&self) -> u64 {
+        let warnings = (self.warnings.iter())
+            .map(|w| (std::mem::size_of::<Warning>() + w.code.len() + w.text.len()) as u64)
+            .sum::<u64>();
+        (std::mem::size_of::<PreparedPage>() as u64)
+            .saturating_add(warnings)
+            .saturating_add(self.calls.bytes)
+    }
+}
+
 /// A page record (brief S1-178 P2, D9, `design.md` I7): what a render derives from phase A alone,
 /// for one page and key; with the fill list's commands when it captured them for a store.
 pub(crate) struct PageRecord {
@@ -3381,24 +3412,45 @@ pub(crate) struct PageRecord {
     rows: Option<(i32, i32)>,
     /// The page raster's rows (variant (B)'s predicate, [`device::half`]).
     height: i32,
+    /// Whether phase A's counters hold the boxes of unbuilt clips, where an eligible path met one
+    /// ([`device::ImageCut::unbuilt`]; brief S1-215 P4 (B), the coordinator's decision 7 (d)):
+    /// whether its eligible paths took the window's rows. Such counters serve only a render that
+    /// does the same.
+    unbuilt: Option<bool>,
 }
 
 impl PageRecord {
     /// A record serves a render with the held area `held` (`None`: the whole page) when its
     /// eligible image draws sampled inside it (brief S1-207 P1, D4) and its eligible paths' range
     /// rows lie inside its rows (brief S1-215 P2): a fresh render there cuts none of them. A held
-    /// area of at least half the page's rows cuts no path ([`device::half`], variant (B)).
-    pub(crate) fn serves(&self, held: Option<ifpdf_raster::PixelRect>) -> bool {
+    /// area of at least half the page's rows cuts no path ([`device::half`], variant (B)). Its
+    /// phase A took its paths to the window's rows exactly where the render's does (brief S1-215
+    /// P4, the coordinator's decision 7 (d)) where the boxes of unbuilt clips went into its
+    /// counters. It serves only a render of `threads` its phase A's memory holds
+    /// ([`PageRecord::serves_threads`]).
+    pub(crate) fn serves(&self, held: Option<ifpdf_raster::PixelRect>, threads: usize) -> bool {
+        if !self.serves_threads(threads) {
+            return false;
+        }
         let Some(held) = held else {
-            return true;
+            return self.unbuilt != Some(true);
         };
         let images = self
             .extent
             .is_none_or(|extent| device::inside(&extent, &held));
         let (y0, y1) = device::window_rows(&held, self.height);
-        let paths =
-            device::half(&held, self.height) || self.rows.is_none_or(|(a, z)| a >= y0 && z <= y1);
-        images && paths
+        let half = device::half(&held, self.height);
+        let paths = half || self.rows.is_none_or(|(a, z)| a >= y0 && z <= y1);
+        images && paths && self.unbuilt.is_none_or(|cut| cut == !half)
+    }
+
+    /// Whether a render of [`Options::threads`] `threads` charges phase A's tile sample raster as
+    /// this record's phase A did (brief S1-215 P4, the coordinator's decision 8 (A)): the raster
+    /// is charged once per thread, at least one ([`device::StateA::tiles`]), so a record that
+    /// charged one serves only that count, a record cut for a held area included
+    /// ([`kept::KeptDocument::page`]); every other record serves any count.
+    pub(crate) fn serves_threads(&self, threads: usize) -> bool {
+        self.a.tiles().is_none_or(|tiles| tiles == threads.max(1))
     }
 }
 
@@ -3656,17 +3708,31 @@ fn run(
     };
     let mut found = match (&kept, &key, &budget_record) {
         (_, _, Some(record)) => Some(Arc::clone(record)),
-        (Some(kept), Some(key), None) if !budget_first => kept.page(key, held_area),
+        (Some(kept), Some(key), None) if !budget_first => {
+            kept.page(key, held_area, options.threads)
+        }
         _ => None,
     };
     let color = color_options(options);
-    let (head, mut fresh) = match &found {
-        Some(record) => {
+    // The prepared page of this level (brief S1-215 P4 (C)): a window render that no page record
+    // serves replays its calls instead of the walk; never a budget render.
+    let prepared = match (&kept, &key, options.window) {
+        (Some(kept), Some(key), Some(_)) if !budget_first && pass.budget.is_none() => {
+            kept.prepared(key)
+        }
+        _ => None,
+    };
+    let (head, mut fresh) = match (&found, &prepared) {
+        (Some(record), _) => {
             // A refusal of the window checks below returns the content counters as fresh.
             *content = record.head.content;
             (record.head.clone(), None)
         }
-        None => {
+        (None, Some(prepared)) => {
+            *content = prepared.head.content;
+            (prepared.head.clone(), None)
+        }
+        (None, None) => {
             let fresh = fresh_head(doc, page, options, device_planes, &color, content)?;
             (fresh.head.clone(), Some(fresh))
         }
@@ -3731,7 +3797,7 @@ fn run(
                 // Today's plan: the store as without a budget.
                 PlanKind::Today => {
                     found = match (&kept, &key) {
-                        (Some(kept), Some(key)) => kept.page(key, held_area),
+                        (Some(kept), Some(key)) => kept.page(key, held_area, options.threads),
                         _ => None,
                     };
                 }
@@ -3802,7 +3868,8 @@ fn run(
         });
     }
     // A page record serves only a render whose fresh path is the fill list in one pass, and whose
-    // planes' memory with the record's phase A need is within the limit (brief S1-178 P2, D11).
+    // planes' memory with the record's phase A need is within the limit (brief S1-178 P2, D11),
+    // under a limit that passes phase A's checks (brief S1-215 P4, the coordinator's decision 7).
     let one_pass = pass.rows.as_ref().is_none_or(|rows| *rows == held_rows);
     let shape = device::shape(&layout.geometry, options, planes, composing, pass);
     // A later pass of a served plan is served from its pass-local record (brief S1-181 P4, D4):
@@ -3824,9 +3891,12 @@ fn run(
             && record.cmds.is_some()
             && (budget_served
                 || one_pass
-                    && shape.memory.saturating_add(record.a.need()) <= options.limits.memory)
+                    && shape.memory.saturating_add(record.a.need()) <= options.limits.memory
+                    && record.a.within(shape.memory, options.limits.memory))
     });
-    if served.is_none() && fresh.is_none() {
+    // A prepared page serves a render in one pass that no page record serves.
+    let prepared = prepared.filter(|_| served.is_none() && one_pass && fresh.is_none());
+    if served.is_none() && fresh.is_none() && prepared.is_none() {
         fresh = Some(fresh_head(
             doc,
             page,
@@ -3839,7 +3909,9 @@ fn run(
     // 4. The run with the device receiver (`color` — before the census).
     // Fonts (brief S1-18, R14): the FreeType library is created by the page render if the census
     // gave text; it does not live between pages.
-    let library = match fresh.as_ref().is_some_and(|fresh| fresh.text) {
+    let text = (fresh.as_ref().map(|fresh| fresh.text))
+        .or(prepared.as_ref().map(|prepared| prepared.text));
+    let library = match text.unwrap_or(false) {
         true => Some(
             ifpdf_font::Library::new(&options.fonts.limits().freetype).map_err(|e| {
                 Error::Pdf(ifpdf_model::Error::new(
@@ -3887,10 +3959,24 @@ fn run(
     // record's commands through its own sinks instead of phase A (brief S1-178 P2, D9).
     let mut ran = None;
     let mut replayed = true;
+    // The recording of a prepared page (brief S1-215 P4 (C)): by a fresh window render that
+    // captures its fill list for the store, charged to the store as it grows.
+    let mut charge = match (&kept, &capture, options.window, &fresh) {
+        (Some(kept), Some(_), Some(_), Some(_)) if pass.budget.is_none() => Some(kept.charge()),
+        _ => None,
+    };
+    let mut calls = None;
+    let mut cancelled = false;
+    let resources = page.resources();
     let list_error = match device.pipe() {
         None => {
             if let Some(fresh) = fresh.as_mut() {
-                ran = Some(fresh.interpreter.run_measured(page, &mut device));
+                ran = Some(walk(fresh, page, &mut device, charge.take(), &mut calls));
+            } else if let Some(prepared) = &prepared {
+                cancelled =
+                    prepared::replay(&prepared.calls, &mut device, resources, &options.cancel)
+                        == prepared::Replayed::Cancelled;
+                ran = Some(prepared.ran.clone());
             }
             None
         }
@@ -3913,11 +3999,23 @@ fn run(
                         done
                     }
                     (None, Some(fresh)) => {
-                        ran = Some(fresh.interpreter.run_measured(page, &mut device));
+                        ran = Some(walk(fresh, page, &mut device, charge.take(), &mut calls));
                         device.seal();
                         true
                     }
-                    (None, None) => true,
+                    (None, None) => {
+                        if let Some(prepared) = &prepared {
+                            cancelled = prepared::replay(
+                                &prepared.calls,
+                                &mut device,
+                                resources,
+                                &options.cancel,
+                            ) == prepared::Replayed::Cancelled;
+                            ran = Some(prepared.ran.clone());
+                            device.seal();
+                        }
+                        true
+                    }
                 };
                 drop(close);
                 pipe.work();
@@ -3933,6 +4031,11 @@ fn run(
         if let (Some(fresh), Some((_, run_spent))) = (&fresh, &ran) {
             *content = max_content(fresh.census_spent, *run_spent);
         }
+        return Err(Error::Cancelled);
+    }
+    // A replay stopped by the cancel flag (brief S1-215 P4 (C)): as a cancelled walk, nothing kept.
+    if cancelled {
+        *spent = device.spent();
         return Err(Error::Cancelled);
     }
     let rows_held = pass.rows.clone().unwrap_or(0..layout.geometry.height);
@@ -3967,22 +4070,52 @@ fn run(
             spent,
         );
     }
-    let (
-        Some(Fresh {
-            warnings,
-            features,
-            census_spent,
-            page_cs,
-            ..
-        }),
-        Some((outcome, run_spent)),
-    ) = (fresh, ran)
+    if let (Some(kept), Some(_)) = (&kept, &prepared) {
+        kept.prepared_served();
+    }
+    let parts = match (fresh, &prepared) {
+        (
+            Some(Fresh {
+                warnings,
+                features,
+                census_spent,
+                page_cs,
+                text,
+                ..
+            }),
+            _,
+        ) => Some((warnings, features, census_spent, page_cs, text)),
+        (None, Some(prepared)) => Some((
+            prepared.warnings.clone(),
+            prepared.features.clone(),
+            prepared.census_spent,
+            prepared.page_cs,
+            prepared.text,
+        )),
+        (None, None) => None,
+    };
+    let (Some((warnings, features, census_spent, page_cs, text)), Some((outcome, run_spent))) =
+        (parts, ran)
     else {
         return Err(Error::Pdf(ifpdf_model::Error::new(
             ifpdf_model::ErrorKind::Unsupported,
             "page record: phase A did not run".to_string(),
         )));
     };
+    // What a prepared page keeps beside its calls, before the steps below consume it.
+    let calls = calls.map(|(calls, charge)| {
+        let page = PreparedPage {
+            head: head.clone(),
+            warnings: warnings.clone(),
+            features: features.clone(),
+            census_spent,
+            page_cs,
+            text,
+            ran: (outcome.clone(), run_spent),
+            calls,
+        };
+        (page, charge)
+    });
     let mut warnings = warnings;
     *content = max_content(census_spent, run_spent);
     *spent = device.spent();
@@ -4199,6 +4332,7 @@ fn run(
         extent: image_cut.extent(),
         rows: image_cut.rows(),
         height: image_cut.height(),
+        unbuilt: image_cut.unbuilt(),
     };
     device.put_a(&record.a, true);
     let result = assemble(
@@ -4229,6 +4363,12 @@ fn run(
         record.cmds.as_ref().and_then(list::Capture::bytes),
     ) && !options.cancel.is_cancelled()
     {
+        // The prepared page of the level beside the record (brief S1-215 P4 (C)), under the key
+        // without the cut.
+        if let Some((prepared, charge)) = calls {
+            let bytes = prepared.bytes();
+            kept.put_prepared(key.clone(), Arc::new(prepared), bytes, charge);
+        }
         let key = match held_area.filter(|_| image_cut.cut()) {
             Some(held) => key.cut(held),
             None => key,
@@ -4236,6 +4376,29 @@ fn run(
         kept.put_page(key, Arc::new(record), bytes);
     }
     result
+}
+
+/// The walk of a fresh render (brief S1-215 P4 (C)): with a `charge`, through a recorder that
+/// keeps the calls for a prepared page in `calls`.
+fn walk<'d>(
+    fresh: &mut Fresh<'d>,
+    page: &Page<'d>,
+    device: &mut device::Device<'_>,
+    charge: Option<kept::Charge>,
+    calls: &mut Option<(prepared::Calls, kept::Charge)>,
+) -> (
+    Result<ifpdf_content::Outcome, ifpdf_model::Error>,
+    ifpdf_content::Spent,
+) {
+    match charge {
+        Some(charge) => {
+            let mut recorder = prepared::Recorder::new(device, page.resources(), charge);
+            let ran = fresh.interpreter.run_measured(page, &mut recorder);
+            *calls = recorder.finish();
+            ran
+        }
+        None => fresh.interpreter.run_measured(page, device),
+    }
 }
 
 /// The `Rendered` of a page from its page record and phase B's outputs (brief S1-178 P2, D9): one

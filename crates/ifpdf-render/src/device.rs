@@ -16,7 +16,7 @@ mod tiles;
 pub(crate) use tiles::{TILING_INHERIT_ALPHA, TILING_OVERLAP_ALPHA, TILING_TT1_SPACING};
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use ifpdf_color::{Converter, Equivalent, Ink, Notes, Op, Painted, indexed_index};
 use ifpdf_content::{
@@ -52,6 +52,13 @@ const DEVICE_RGB: [&[u8]; 3] = [b"Red", b"Green", b"Blue"];
 /// The records of the clip cache and the budget of its bytes (R7): beyond it the long-unneeded ones
 /// are evicted; the removal of an ownerless record — before every insertion.
 const CACHE_ENTRIES: usize = 256;
+
+/// S1-215 P4 (B), the security review of step 3: the unbuilt clip nodes whose box one walk of
+/// [`Device::lazy_clip`] computes at most; past them it builds the area, charged as every build.
+const LAZY_WALK: usize = 64;
+
+/// One decision of [`Device::lazy_clip`] by clip node ([`Device::bounds`]).
+type Decision = (Weak<Clip>, Option<ifpdf_raster::PixelRect>);
 
 /// Bytes of one sample.
 fn sample_bytes(bits: Bits) -> u64 {
@@ -181,9 +188,29 @@ pub(crate) struct StateA {
     early: ColorSnap,
     late: ColorSnap,
     equivalents: Vec<Option<[u16; 4]>>,
+    /// The memory limit phase A passed under, and the planes' memory beside it (brief S1-215 P4,
+    /// the coordinator's decision 7 (b)): [`StateA::within`].
+    limit: u64,
+    planes: u64,
+    /// The thread count of the tile sample raster phase A charged, `None` where it charged none
+    /// (brief S1-215 P4, the coordinator's decision 8 (A)): the raster is charged once per thread
+    /// ([`Device::sample_memory`]), so phase A's memory holds the recorder's count.
+    tiles: Option<usize>,
 }
 
 impl StateA {
+    /// Whether a render of the planes' memory `planes` under the memory limit `limit` passes every
+    /// memory check that phase A passed (brief S1-215 P4, the coordinator's decision 7 (b)): under
+    /// the limit of phase A, as before (brief S1-178 P2, D11); under another, where neither the
+    /// limit nor its room beside the planes is below phase A's. The counters of phase A hold its
+    /// peaks, not the needs its checks compared (a fill's estimate before its allocation), so a
+    /// smaller room is not known to pass; such a render takes its own phase A.
+    pub(crate) fn within(&self, planes: u64, limit: u64) -> bool {
+        limit == self.limit
+            || (limit >= self.limit
+                && limit.saturating_sub(planes) >= self.limit.saturating_sub(self.planes))
+    }
+
     /// Phase A's largest memory need above the planes' memory (brief S1-178 P2, D11): the device's
     /// peak, and the compositor's, whose budget is the limit less the planes' memory.
     pub(crate) fn need(&self) -> u64 {
@@ -205,6 +232,11 @@ impl StateA {
     /// Phase A's `image_work`.
     pub(crate) fn image_work(&self) -> u64 {
         self.spent.image_work
+    }
+
+    /// The thread count of phase A's tile sample charge ([`StateA::tiles`]).
+    pub(crate) fn tiles(&self) -> Option<usize> {
+        self.tiles
     }
 }
 
@@ -232,6 +264,11 @@ pub(crate) struct Device<'d> {
     frame: Frame,
     base: Arc<Area>,
     cache: ClipCache<Clip>,
+    /// S1-215 P4 (B): the decisions of [`Device::lazy_clip`] by clip node, the newest last, at most
+    /// [`CACHE_ENTRIES`]: the node's own box where neither it nor an unbuilt ancestor up to a built
+    /// one must be built, `None` where one must. A weak key keeps the node's address, not its path;
+    /// the bytes count in [`Device::memory_now`].
+    bounds: Vec<Decision>,
     /// Where the pixels are written (brief S1-36, R1, R2): a band for the whole page — at once, or
     /// a fill list for the bands.
     pub(crate) target: Target,
@@ -383,6 +420,12 @@ pub(crate) struct Device<'d> {
     fonts: Option<crate::FontSpent>,
     /// The window's cut of image sampling (brief S1-207 P1, D2–D4).
     pub(crate) image_cut: ImageCut,
+    /// S1-215 P4 (A): the last cut composed path's cut runs are empty and its search found its
+    /// uncut runs nonempty, for [`Device::compose_look`] (taken there; reset by each path site).
+    pub(crate) uncut: bool,
+    /// S1-215 P4 (C): the path sites of the drawing in hand, kept for a prepared page or replayed
+    /// from one.
+    sites: Sites,
 }
 
 /// The cut of image sampling to a window's held area (brief S1-207 P1, D2–D4): a plain draw after
@@ -405,6 +448,95 @@ pub(crate) struct ImageCut {
     /// The row extent (brief S1-215 P2, `design.md`, 'The store'): the rows of the uncut fill
     /// ranges of the eligible paths the window did not cut; `None` when there were none.
     rows: Option<(i32, i32)>,
+    /// An eligible path of a window met its clip unbuilt where a window under half of the page's
+    /// rows reads it through [`Device::lazy_clip`], which counts the boxes of unbuilt clips (brief
+    /// S1-215 P4, the coordinator's decision 7 (d)): the counters of such a phase A differ between
+    /// windows of either side of [`half`].
+    unbuilt: bool,
+}
+
+/// S1-215 P4 (B): the clip of a cut window's path ([`Device::lazy_clip`]).
+pub(crate) enum LazyClip {
+    /// Built.
+    Area(Arc<Area>),
+    /// Unbuilt: its area lies in this box.
+    Bound(ifpdf_raster::PixelRect),
+}
+
+/// A fill walk's runs, work, double painting pixels and cut facts ([`Device::fill_walk`]).
+type FillWalk = (Runs, Work, Vec<(i32, i32)>, ifpdf_raster::RowCut);
+
+/// S1-215 P4 (C): one path site of a drawing (a call of [`Device::fill_runs`] or of the stroker
+/// pass) as the prepared page keeps it, in the order the drawing reaches its sites.
+#[derive(Clone)]
+pub(crate) struct Site {
+    stroke: bool,
+    /// Where the put took the miss path for it: its work outside the window.
+    outside: Option<Outside>,
+}
+
+/// S1-215 P4 (C): the work of a path site outside the window (brief S1-215 P4 (C), `design.md`,
+/// P4 audit (iii)), which a replayed window whose rows the drawing's box misses takes in place of
+/// the walker or the stroker.
+#[derive(Clone)]
+enum Outside {
+    Fill(FillOutside),
+    Stroke(Box<StrokeOutside>),
+}
+
+/// A fill's outside work: the walker's answer, which for a range that misses the window does not
+/// depend on the window (`ifpdf_raster::fill_rows`).
+#[derive(Clone)]
+struct FillOutside {
+    /// The rows outside which it paints nothing ([`ifpdf_raster::reach_rows`]).
+    rows: (i32, i32),
+    /// The clip it walked under: an unbuilt clip's box ([`LazyClip::Bound`]), or `None`: the
+    /// clip's area.
+    clip: Option<ifpdf_raster::PixelRect>,
+    /// The work and memory the walker's limits left it.
+    limits: (u64, u64),
+    work: Work,
+    cut: ifpdf_raster::RowCut,
+}
+
+/// A stroke's outside work: its own share of the page's stroke counters (sums as its share, maxima
+/// as its peaks, the thin frame it left) and the recognizer memory after it.
+#[derive(Clone)]
+struct StrokeOutside {
+    rows: (i32, i32),
+    /// It ran under the empty stand-in of an unbuilt clip it does not reach; otherwise under the
+    /// clip's area.
+    empty: bool,
+    /// The work and memory the fill limits of its pieces left it.
+    limits: (u64, u64),
+    own: ifpdf_raster::StrokeWork,
+    gradient: ifpdf_raster::Gradient,
+    cut: ifpdf_raster::RowCut,
+}
+
+/// Whether the rows `[y0, y1)` miss the window's rows.
+fn misses((y0, y1): (i32, i32), (w0, w1): (i32, i32)) -> bool {
+    y1 <= w0 || y0 >= w1
+}
+
+/// S1-215 P4 (C): the path sites of the drawing in hand.
+#[derive(Default)]
+struct Sites {
+    /// A put: the sites of the drawing so far.
+    log: Option<Vec<Site>>,
+    /// A replay: the drawing's sites and the next one's index.
+    plan: Option<(Arc<[Site]>, usize)>,
+}
+
+/// The bytes the prepared page holds for the sites `sites`.
+pub(crate) fn site_bytes(sites: &[Site]) -> u64 {
+    let boxed = sites
+        .iter()
+        .filter(|site| matches!(site.outside, Some(Outside::Stroke(_))))
+        .count();
+    (sites.len() as u64)
+        .saturating_mul(std::mem::size_of::<Site>() as u64)
+        .saturating_add((boxed as u64).saturating_mul(std::mem::size_of::<StrokeOutside>() as u64))
 }
 
 /// Variant (B) of brief S1-215 P2 (`design.md`, 'The store'; chosen by step 6's pan pair): the
@@ -444,6 +576,7 @@ impl ImageCut {
             window: false,
             height: i32::try_from(height).unwrap_or(i32::MAX),
             rows: None,
+            unbuilt: false,
         }
     }
 
@@ -456,8 +589,20 @@ impl ImageCut {
     /// The row window of a path (brief S1-215 P2): H's rows for an eligible one (`eligible`);
     /// `None` without a window, for an excluded path, or where [`half`] keeps paths whole.
     pub(crate) fn path_window(&self, eligible: bool) -> ifpdf_raster::Rows {
-        (eligible && self.window && !half(&self.held, self.height))
-            .then(|| window_rows(&self.held, self.height))
+        (eligible && self.rows_cut()).then(|| window_rows(&self.held, self.height))
+    }
+
+    /// Whether the render's eligible paths take the window's rows: a window under half of the
+    /// page's rows. Only such a render reads the clips of its eligible paths through
+    /// [`Device::lazy_clip`], whose boxes go into its work and memory (brief S1-215 P4 (B)).
+    pub(crate) fn rows_cut(&self) -> bool {
+        self.window && !half(&self.held, self.height)
+    }
+
+    /// The side of [`half`] whose counters phase A holds, where they depend on it
+    /// ([`ImageCut::unbuilt`]): whether its eligible paths took the window's rows.
+    pub(crate) fn unbuilt(&self) -> Option<bool> {
+        self.unbuilt.then(|| self.rows_cut())
     }
 
     /// The facts of an eligible path's fills (`eligible`): a cut one cuts the record, an uncut
@@ -847,6 +992,7 @@ impl<'d> Device<'d> {
             // only the window's rows and the output only its columns.
             base: Arc::new(Area::Rect(layout.clip)),
             cache: ClipCache::new(CACHE_ENTRIES, options.limits.clip_cache),
+            bounds: Vec::new(),
             target,
             list: ListEnd {
                 threads: options.threads.max(1),
@@ -922,6 +1068,8 @@ impl<'d> Device<'d> {
             held: None,
             fonts: None,
             image_cut: ImageCut::new(g.width, g.height),
+            uncut: false,
+            sites: Sites::default(),
         };
         if let Some(crop) = &layout.crop {
             let path = crop.path();
@@ -1054,6 +1202,9 @@ impl<'d> Device<'d> {
             early,
             late,
             equivalents: std::mem::take(&mut self.equivalents),
+            limit: self.limits.memory,
+            planes: self.planes_memory,
+            tiles: (self.sample_memory > 0).then_some(self.list.threads),
         }
     }
 
@@ -1354,9 +1505,13 @@ impl<'d> Device<'d> {
         let held = self.held.as_ref().map_or(0, |capture| {
             capture.lock().unwrap_or_else(|e| e.into_inner()).held()
         });
+        // S1-215 P4 (B): a weak key holds its node's allocation, not its contents.
+        let decision = size_of::<Decision>() + size_of::<Clip>() + 2 * size_of::<usize>();
+        let bounds = (self.bounds.capacity() as u64).saturating_mul(decision as u64);
         self.planes_memory
             .saturating_add(live)
             .saturating_add(held)
+            .saturating_add(bounds)
             .saturating_add(self.compose.as_ref().map_or(0, |c| c.work.memory))
     }
 
@@ -1394,6 +1549,54 @@ impl<'d> Device<'d> {
                 need,
                 limit: self.limits.records,
             },
+        }
+    }
+
+    /// S1-215 P4 (C), a put: keep the path sites of the next drawing.
+    pub(crate) fn log_sites(&mut self) {
+        self.sites.log = Some(Vec::new());
+    }
+
+    /// S1-215 P4 (C), a put: the path sites of the drawing that ended, `None` where it reached
+    /// none.
+    pub(crate) fn take_sites(&mut self) -> Option<Arc<[Site]>> {
+        self.sites
+            .log
+            .take()
+            .filter(|log| !log.is_empty())
+            .map(Arc::from)
+    }
+
+    /// S1-215 P4 (C), a replay: the path sites the next drawing reached in the put (`None` after
+    /// it).
+    pub(crate) fn plan_sites(&mut self, plan: Option<&Arc<[Site]>>) {
+        self.sites.plan = plan.map(|plan| (Arc::clone(plan), 0));
+    }
+
+    /// The start of a path site: its index in a put's log, and in a replay its outside work on
+    /// record. The sites are counted per drawing from the start of each site function, so a put
+    /// and a replay align; a site of another kind has no record.
+    fn site(&mut self, stroke: bool) -> (Option<usize>, Option<Outside>) {
+        let at = self.sites.log.as_mut().map(|log| {
+            log.push(Site {
+                stroke,
+                outside: None,
+            });
+            log.len() - 1
+        });
+        let planned = self.sites.plan.as_mut().and_then(|(plan, next)| {
+            let site = plan.get(*next);
+            *next += 1;
+            site.filter(|site| site.stroke == stroke)
+                .and_then(|site| site.outside.clone())
+        });
+        (at, planned)
+    }
+
+    /// A put: the outside work of the site at `at`.
+    fn keep_site(&mut self, at: usize, outside: Outside) {
+        if let Some(site) = self.sites.log.as_mut().and_then(|log| log.get_mut(at)) {
+            site.outside = Some(outside);
         }
     }
 
@@ -1500,7 +1703,7 @@ impl<'d> Device<'d> {
         state: &GState<'_>,
     ) -> Result<(), Error> {
         let runs = self.fill_runs(path, rule, state, true)?;
-        if runs.is_empty() {
+        if runs.is_empty() && !self.uncut {
             return Ok(());
         }
         if self.composing() {
@@ -1515,16 +1718,193 @@ impl<'d> Device<'d> {
     /// S1-215 P2 (`design.md`, 'Sites and eligibility'): a path fill (`stroke` false) or stroke
     /// in `state` may build only the window's rows: outside S1-207 D3 (i)'s contexts, not painted
     /// by a pattern, and under the compositor only where no consumer of its runs reads more than
-    /// the painting inside them ([`Device::reads_whole_path`]).
-    pub(crate) fn path_cuttable(&self, state: &GState<'_>, stroke: bool) -> bool {
+    /// the painting inside them ([`Device::whole_path_readers`]). P4 (A): or a path whose only
+    /// whole-path reader is overprint, in mode Normal and not a part of `B`, `b`, so that the
+    /// compositor makes no temporary group for it (`design.md`, 'P4 audit' (i)).
+    pub(crate) fn path_cut(&self, state: &GState<'_>, stroke: bool) -> bool {
         let color = if stroke { &state.stroke } else { &state.fill };
-        !matches!(&*color.space, ColorSpace::Pattern { .. })
-            && !self.in_tile()
-            && !self.tiling_collecting()
-            && !self.in_glyph()
-            && !self.glyph_collecting()
-            && self.offset() == (0, 0)
-            && !(self.composing() && self.reads_whole_path(state, stroke))
+        if matches!(&*color.space, ColorSpace::Pattern { .. })
+            || self.in_tile()
+            || self.tiling_collecting()
+            || self.in_glyph()
+            || self.glyph_collecting()
+            || self.offset() != (0, 0)
+        {
+            return false;
+        }
+        if !self.composing() {
+            return true;
+        }
+        let (other, overprint) = self.whole_path_readers(state, stroke);
+        !other
+            && (!overprint
+                || (compose::mode_of(&state.blend) == ifpdf_blend::Mode::Normal
+                    && !self.in_fill_stroke))
+    }
+
+    /// S1-215 P4 (A): the uncut nonemptiness of a cut composed fill of the device path `raster`
+    /// whose window `rows` built no span ([`ifpdf_raster::fill_search`]): its clip node read as
+    /// the uncut call reads it, the work into the page's count.
+    fn fill_search_uncut(
+        &mut self,
+        raster: &ifpdf_raster::Path,
+        state: &GState<'_>,
+        (rule, variant): (Rule, ifpdf_raster::Variant),
+        rows: (i32, i32),
+    ) -> Result<bool, Error> {
+        let area = self.area(&state.clip)?;
+        let area = self.glyph_cut(area);
+        if area.is_empty() {
+            return Ok(false);
+        }
+        let limits = self.raster_limits();
+        let fill = Fill {
+            rule,
+            coverage: Coverage::AnyPart,
+            variant,
+            flatness: state.flatness,
+            clip: &area,
+            frame: &self.frame,
+            limits: &limits,
+        };
+        let (any, work) = ifpdf_raster::fill_search(raster, &fill, Some(rows))
+            .map_err(|e| self.raster_error(e))?;
+        self.account(&work)?;
+        Ok(any)
+    }
+
+    /// S1-215 P4 (B): the clip of `node` for a path of a cut window (brief S1-215 P4, (B)): its
+    /// area where it is built (the page, the cache) or must be built for an exact answer;
+    /// otherwise, unbuilt, a box its area lies in ([`ifpdf_raster::clip::clip_bound`] of the
+    /// node's own path). Every unbuilt node of the chain keeps the outputs its build makes beside
+    /// the area: a path beyond the fixed range (its `far`), a text clip, a path without subpaths
+    /// and a plan over the `edges` limit (the build's refusal) are built as before.
+    ///
+    /// The security review of step 3: the walk stops at the first node built or decided before
+    /// ([`Device::bounds`]), computes the box of at most [`LAZY_WALK`] nodes and builds the area
+    /// past them; each box's counting goes into the page's work. A node's decision does not
+    /// change: the reasons to build are its own path's, and an ancestor once built made its
+    /// outputs.
+    pub(crate) fn lazy_clip(&mut self, node: &Arc<Clip>) -> Result<LazyClip, Error> {
+        // The unbuilt nodes the walk computed, innermost first, with their own boxes.
+        let mut walked: Vec<(Arc<Clip>, ifpdf_raster::PixelRect)> = Vec::new();
+        let mut first = None;
+        let mut current = Arc::clone(node);
+        let build = loop {
+            if let Clip::Page = *current {
+                break false;
+            }
+            if let Some(area) = self.cache.get(&current) {
+                if walked.is_empty() {
+                    return Ok(LazyClip::Area(area));
+                }
+                break false;
+            }
+            if let Some(decided) = self.decision(&current) {
+                first = first.or(decided);
+                break decided.is_none();
+            }
+            if walked.len() == LAZY_WALK {
+                break true;
+            }
+            let Clip::Path {
+                parent,
+                path,
+                ctm,
+                flatness,
+                ..
+            } = &*current
+            else {
+                break true;
+            };
+            let raster = raster_path(&path.segments, ctm.gs, self.offset);
+            let far = raster.beyond_fixed();
+            let (own, work) = if far {
+                (None, Work::default())
+            } else {
+                let limits = self.raster_limits();
+                ifpdf_raster::clip::clip_bound(&raster, *flatness, &self.frame, &limits)
+            };
+            self.account(&work)?;
+            let Some(own) = own else {
+                break true;
+            };
+            first = first.or(Some(own));
+            let parent = Arc::clone(parent);
+            walked.push((current, own));
+            current = parent;
+        };
+        // The outermost first, so that a full list drops them before the innermost.
+        for (key, own) in walked.into_iter().rev() {
+            self.decide(&key, (!build).then_some(own));
+        }
+        self.spent.memory = self.spent.memory.max(self.memory_now());
+        match first {
+            Some(bound) if !build => Ok(LazyClip::Bound(bound)),
+            _ => self.area(node).map(LazyClip::Area),
+        }
+    }
+
+    /// The coordinator's decision 7 (d) of S1-215 P4: an eligible path of a window (`lazy`: one
+    /// that a window under half of the page's rows reads through [`Device::lazy_clip`]) meets its
+    /// clip `node` unbuilt ([`ImageCut::unbuilt`]). The cache's access only precedes the one of
+    /// [`Device::lazy_clip`] or [`Device::area`] on the same node, so its order stays.
+    pub(crate) fn note_unbuilt(&mut self, lazy: bool, node: &Arc<Clip>) {
+        if lazy
+            && self.image_cut.window
+            && !self.image_cut.unbuilt
+            && !matches!(**node, Clip::Page)
+            && self.cache.get(node).is_none()
+        {
+            self.image_cut.unbuilt = true;
+        }
+    }
+
+    /// The decision of [`Device::lazy_clip`] on `node`, if one is held ([`Device::bounds`]).
+    fn decision(&self, node: &Arc<Clip>) -> Option<Option<ifpdf_raster::PixelRect>> {
+        self.bounds
+            .iter()
+            .find(|(key, _)| std::ptr::eq(key.as_ptr(), Arc::as_ptr(node)))
+            .map(|(_, own)| *own)
+    }
+
+    /// Holds the decision `own` on `node`: the decisions of dropped nodes go first, then, at
+    /// [`CACHE_ENTRIES`], the oldest.
+    fn decide(&mut self, node: &Arc<Clip>, own: Option<ifpdf_raster::PixelRect>) {
+        self.bounds.retain(|(key, _)| key.strong_count() > 0);
+        if self.bounds.len() >= CACHE_ENTRIES {
+            self.bounds.remove(0);
+        }
+        self.bounds.push((Arc::downgrade(node), own));
+    }
+
+    /// The fill walk of the device path `raster` under the clip area `area` in the window `rows`:
+    /// the runs, the work, the double painting pixels (the gs mode's list) and the cut facts.
+    fn fill_walk(
+        &self,
+        raster: &Path,
+        (rule, variant, listed): (Rule, ifpdf_raster::Variant, bool),
+        state: &GState<'_>,
+        area: &Area,
+        rows: ifpdf_raster::Rows,
+    ) -> Result<FillWalk, ifpdf_raster::Error> {
+        let limits = self.raster_limits();
+        let fill = Fill {
+            rule,
+            coverage: Coverage::AnyPart,
+            variant,
+            flatness: state.flatness,
+            clip: area,
+            frame: &self.frame,
+            limits: &limits,
+        };
+        if listed {
+            let (runs, work, twice, cut) = ifpdf_raster::fill_twice_rows(raster, &fill, rows)?;
+            Ok((runs, work, twice, cut))
+        } else {
+            let (runs, work, cut) = ifpdf_raster::fill_rows(raster, &fill, rows)?;
+            Ok((runs, work, Vec::new(), cut))
+        }
     }
 
     /// The fill set of a path under the clip of the drawing moment, with the work count;
@@ -1538,52 +1918,120 @@ impl<'d> Device<'d> {
         eligible: bool,
     ) -> Result<Runs, Error> {
         self.twice = Vec::new();
-        let area = self.area(&state.clip)?;
-        let area = self.glyph_cut(area);
-        if area.is_empty() {
-            return Ok(Runs::default());
-        }
+        self.uncut = false;
+        let eligible = eligible && self.path_cut(state, false);
+        let rows = self.image_cut.path_window(eligible);
         let raster = raster_path(&path.segments, state.ctm.gs, self.offset);
-        self.far |= raster.beyond_fixed();
-        let limits = self.raster_limits();
         // The fill variant — by the object's state in the compositor (a measurement of step 5v), by
         // the rule of the device and the page without transparency, as for a stroke (S1-71 P2a,
         // diff review); a Type 3 glyph with a cache is rasterized without transparency.
         let composed = self.composing() && !self.glyph_collecting();
-        let fill = Fill {
-            rule: raster_rule(rule),
-            coverage: Coverage::AnyPart,
-            variant: if composed {
-                let op = if self.in_fill_stroke {
-                    compose::Op::FillOfB
-                } else {
-                    compose::Op::Fill
-                };
-                self.paint_variant(state, op)
+        let variant = if composed {
+            let op = if self.in_fill_stroke {
+                compose::Op::FillOfB
             } else {
-                ifpdf_raster::Variant::Opaque
-            },
-            flatness: state.flatness,
-            clip: &area,
-            frame: &self.frame,
-            limits: &limits,
+                compose::Op::Fill
+            };
+            self.paint_variant(state, op)
+        } else {
+            ifpdf_raster::Variant::Opaque
         };
         // The gs mode (brief S1-39, R4): the pixels of double painting — as a list. The `B` parts
         // are outside R4 (the record [`compose::Part::double`]): they have no list.
         let listed = composed && self.gs_mode() && !self.rollback.gs_single_paint;
-        let eligible = eligible && self.path_cuttable(state, false);
-        let rows = self.image_cut.path_window(eligible);
-        let (runs, work, cut) = if listed && !self.in_fill_stroke {
-            let (runs, work, twice, cut) = ifpdf_raster::fill_twice_rows(&raster, &fill, rows)
-                .map_err(|e| self.raster_error(e))?;
-            self.twice = twice;
-            (runs, work, cut)
-        } else {
-            ifpdf_raster::fill_rows(&raster, &fill, rows).map_err(|e| self.raster_error(e))?
+        let how = (raster_rule(rule), variant, listed && !self.in_fill_stroke);
+        // S1-215 P4 (B), the miss path: a cut path (its own `far` unset) under an unbuilt clip
+        // walks under the clip's box; where it builds no row of the window, the clip's area would
+        // give none either and is not read. Its `edges` refusal is the clip's: where the walk
+        // under the box refuses, the clip is built and the walk runs as before.
+        let (mut walked, mut built) = (None, None);
+        // S1-215 P4 (C), the shortcut: a replayed fill whose box misses the window and whose walk
+        // the put kept takes the walker's answer on record, under the same clip (a box or the
+        // area) and limits no smaller than the put's (the walker's checks pass where they passed).
+        let (at, planned) = self.site(false);
+        let window = rows.filter(|_| !raster.beyond_fixed());
+        let shortcut = |clip: Option<ifpdf_raster::PixelRect>, limits: &ifpdf_raster::Limits| match (
+            &planned, window,
+        ) {
+            (Some(Outside::Fill(fill)), Some(window))
+                if fill.clip == clip
+                    && misses(fill.rows, window)
+                    && limits.work >= fill.limits.0
+                    && limits.memory >= fill.limits.1 =>
+            {
+                Some((Runs::default(), fill.work, Vec::new(), fill.cut))
+            }
+            _ => None,
         };
+        let mut put = None;
+        self.note_unbuilt(eligible && !raster.beyond_fixed(), &state.clip);
+        if window.is_some() {
+            match self.lazy_clip(&state.clip)? {
+                LazyClip::Bound(bound) => {
+                    let limits = self.raster_limits();
+                    walked = shortcut(Some(bound), &limits);
+                    if walked.is_none() {
+                        put = Some((Some(bound), limits));
+                        walked = self
+                            .fill_walk(&raster, how, state, &Area::Rect(bound), rows)
+                            .ok()
+                            .filter(|(runs, ..)| runs.is_empty());
+                    }
+                }
+                LazyClip::Area(area) => built = Some(area),
+            }
+        }
+        let (runs, work, twice, cut) = match walked {
+            Some(walked) => walked,
+            None => {
+                let area = match built {
+                    Some(area) => area,
+                    None => self.area(&state.clip)?,
+                };
+                let area = self.glyph_cut(area);
+                if area.is_empty() {
+                    return Ok(Runs::default());
+                }
+                self.far |= raster.beyond_fixed();
+                let limits = self.raster_limits();
+                match shortcut(None, &limits) {
+                    Some(answer) => answer,
+                    None => {
+                        put = Some((None, limits));
+                        self.fill_walk(&raster, how, state, &area, rows)
+                            .map_err(|e| self.raster_error(e))?
+                    }
+                }
+            }
+        };
+        // A put keeps the walker's answer for a fill whose box misses the window.
+        if let (Some(at), Some((clip, limits)), Some(window)) = (at, put, window)
+            && runs.is_empty()
+            && twice.is_empty()
+            && let Some(drawn) = ifpdf_raster::reach_rows(&raster, 0.0)
+            && misses(drawn, window)
+        {
+            let fill = FillOutside {
+                rows: drawn,
+                clip,
+                limits: (limits.work, limits.memory),
+                work,
+                cut,
+            };
+            self.keep_site(at, Outside::Fill(fill));
+        }
+        self.twice = twice;
         self.image_cut.path(eligible, cut);
         self.account(&work)?;
         self.double = if composed { work.double } else { 0 };
+        if composed
+            && !self.in_fill_stroke
+            && let Some(rows) = rows
+            && cut.nonempty(&runs).is_none()
+            && self.uncut_reads(&compose::Look::of(state))
+        {
+            self.uncut = self.fill_search_uncut(&raster, state, (how.0, how.1), rows)?;
+        }
         Ok(runs)
     }
 

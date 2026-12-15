@@ -22,6 +22,8 @@ mod source;
 mod thin;
 mod walk;
 
+pub use source::stroke_reaches;
+
 use crate::fill::{RowCut, Rows};
 use crate::guard::Frame;
 use crate::limits::{Error, Limits, Work, check};
@@ -272,7 +274,40 @@ pub fn stroke_rows(
     rows: (Rows, &mut RowCut),
     out: &mut dyn FnMut(&Runs) -> Result<(), Error>,
 ) -> Result<(), Error> {
-    source::run(path, s, memory, spent, rows, out)
+    source::run(path, s, memory, spent, rows, None, out)
+}
+
+/// S1-215 P4 (A): whether the uncut [`stroke_area`] of `path` holds a span, for a stroke whose
+/// call with the window `rows` ([`stroke_area_rows`]) built none. The stroker runs again on a copy
+/// of the recognizer memory `memory` as it stood before that call, with counts of its own (the
+/// call already charged the stroke to the page): each piece fill and the union under transparency
+/// are searched outside the window ([`crate::fill_search`]), a thin segment's pixels are read
+/// whole, and no search runs after the first span. The work: the searches' fill work.
+pub fn stroke_search(
+    path: &Path,
+    s: &Stroke<'_>,
+    memory: &Gradient,
+    rows: Rows,
+) -> Result<(bool, Work), Error> {
+    let mut memory = memory.clone();
+    let mut spent = StrokeWork::default();
+    let found = std::cell::Cell::new(false);
+    let mut cut = RowCut::default();
+    source::run(
+        path,
+        s,
+        &mut memory,
+        &mut spent,
+        (rows, &mut cut),
+        Some(&found),
+        &mut |runs| {
+            if !runs.is_empty() {
+                found.set(true);
+            }
+            Ok(())
+        },
+    )?;
+    Ok((found.get(), spent.fill))
 }
 
 /// The stroke region: the union of pieces and thin segments (brief R7) — for stroking with a

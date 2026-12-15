@@ -49,6 +49,9 @@ pub(crate) struct Ctx<'a> {
     pub(crate) rows: crate::fill::Rows,
     /// What the window left out of the stroke's fills, accumulated.
     pub(crate) cut: Cell<crate::fill::RowCut>,
+    /// S1-215 P4 (A), [`crate::stroke_search`]: the piece fills search outside the window
+    /// ([`crate::fill_search`]) instead of building rows, and set the flag at a span.
+    pub(crate) search: Option<&'a Cell<bool>>,
 }
 
 /// A subpath segment after flattening and the dash: the end, the 'not first' mark and, for a 'dash
@@ -580,19 +583,27 @@ impl<'w, 'a> Walker<'w, 'a> {
             work: ctx.s.fill_limits.work.saturating_sub(used),
             ..*ctx.s.fill_limits
         };
-        let (runs, work, cut) = crate::fill::fill_rows(
-            &path,
-            &Fill {
-                rule: Rule::NonZero,
-                coverage: Coverage::AnyPart,
-                variant: ctx.s.variant,
-                flatness: ctx.s.flatness,
-                clip: ctx.s.clip,
-                frame: ctx.s.frame,
-                limits: &limits,
-            },
-            ctx.rows,
-        )?;
+        let fill = Fill {
+            rule: Rule::NonZero,
+            coverage: Coverage::AnyPart,
+            variant: ctx.s.variant,
+            flatness: ctx.s.flatness,
+            clip: ctx.s.clip,
+            frame: ctx.s.frame,
+            limits: &limits,
+        };
+        if let Some(found) = ctx.search {
+            if !found.get() {
+                let (any, work) = crate::fill::fill_search(&path, &fill, ctx.rows)?;
+                found.set(any);
+                let total = &mut self.spent.fill;
+                total.edges = total.edges.saturating_add(work.edges);
+                total.records = total.records.saturating_add(work.records);
+                total.memory = total.memory.max(work.memory);
+            }
+            return Ok(());
+        }
+        let (runs, work, cut) = crate::fill::fill_rows(&path, &fill, ctx.rows)?;
         let mut all = ctx.cut.get();
         all.add(cut);
         ctx.cut.set(all);

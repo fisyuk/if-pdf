@@ -3705,18 +3705,25 @@ impl Device<'_> {
     /// looks can take; the [`DOUBLE_PAINT`] note, the gs mode's list), a soft mask or an open
     /// text object (the temporary group's drawn frame, `text_overlap`, the `TK` group's last
     /// drawn set and gs counts O10, O11), overprint (`op_seen`, the plain-spots note, the last
-    /// drawn set), all read on runs of every row or on their emptiness. Such a path is not cut.
-    pub(crate) fn reads_whole_path(&self, state: &GState<'_>, stroke: bool) -> bool {
+    /// drawn set), all read on runs of every row or on their emptiness. Such a path is not cut,
+    /// but where overprint alone reads it (brief S1-215 P4 (A), [`Device::path_cut`]): the
+    /// answer is per predicate, every other one and overprint.
+    pub(crate) fn whole_path_readers(&self, state: &GState<'_>, stroke: bool) -> (bool, bool) {
+        let Some(compose) = self.compose.as_ref() else {
+            return (false, false);
+        };
+        let overprint = state.overprint.fill || (stroke && state.overprint.stroke);
+        if state.soft_mask.is_some() || !compose.texts.is_empty() {
+            return (true, overprint);
+        }
+        (self.reads_repeat(state), overprint)
+    }
+
+    /// The repeat predicate of [`Device::whole_path_readers`].
+    fn reads_repeat(&self, state: &GState<'_>) -> bool {
         let Some(compose) = self.compose.as_ref() else {
             return false;
         };
-        if state.soft_mask.is_some()
-            || !compose.texts.is_empty()
-            || state.overprint.fill
-            || (stroke && state.overprint.stroke)
-        {
-            return true;
-        }
         let mode = mode_of(&state.blend);
         [state.alpha.fill, state.alpha.stroke, 1.0]
             .into_iter()
@@ -4436,6 +4443,44 @@ impl Device<'_> {
         self.compose_look_opm(runs, look, opm1)
     }
 
+    /// S1-215 P4 (A): whether the painting of `look` would change state that a later drawing or
+    /// the page's notes read, were its runs nonempty, read without changing state in the order of
+    /// [`Device::compose_look_opm`]: `op_seen` and the plain-spots note. The compositor's start,
+    /// `mask_state` and the last drawn set are not among them (`design.md`, 'P4 audit' (i),
+    /// variant (b)): such a painting's empty cut runs end it as P2's do.
+    pub(crate) fn uncut_reads(&self, look: &Look) -> bool {
+        let Some(compose) = self.compose.as_ref() else {
+            return false;
+        };
+        // The layout the compositor's start would make where it has not started.
+        let layout = compose.stack.as_ref().map_or(
+            Layout {
+                process: compose.output.channels() as u8,
+                spots: compose.spots,
+            },
+            Blend::top_layout,
+        );
+        let mut overprint_flag = look.overprint;
+        if look.stroke_ca.is_some()
+            && look.fill_op != look.overprint
+            && compose.in_text_group()
+            && compose.rules.gs_text_stroke_op
+        {
+            overprint_flag = look.fill_op;
+        }
+        let op = overprint_flag && !compose.overprint_off();
+        let op = op && !(self.rollback.process_no_overprint && !overprint_space(&look.space));
+        if !op {
+            return false;
+        }
+        if !compose.op_seen {
+            return true;
+        }
+        plain_mode(&look.space, look.mode)
+            && layout.spots > 0
+            && !compose.standard.iter().any(|t| t == PLAIN_SPOTS)
+    }
+
     /// The object `runs` with the kind `look` in the colour `ink` of the device; `opm1` — the OPM 1
     /// in effect for its conversion. The temporary group of the object (a mask; overprint in a mode
     /// other than Normal, §9.3) for a stroke with `ca` ≠ `CA` — the record [`STROKE_TEMP_CA`].
@@ -4449,10 +4494,13 @@ impl Device<'_> {
         let twice = std::mem::take(&mut self.twice);
         // A drawing operation of a Type 3 glyph procedure without a cache (`d0`; gs error O9).
         let glyph_d0 = self.in_glyph() && !self.glyph_collecting();
+        // S1-215 P4 (A): empty cut runs whose uncut runs a search found nonempty paint nothing
+        // but change the state the search was run for ([`Device::uncut_reads`]).
+        let uncut = std::mem::take(&mut self.uncut);
         let Some(compose) = self.compose.as_mut() else {
             return Ok(());
         };
-        if runs.is_empty() {
+        if runs.is_empty() && !uncut {
             return Ok(());
         }
         if compose.stack.is_none() {

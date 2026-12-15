@@ -132,6 +132,24 @@ impl Strokes {
     }
 }
 
+/// S1-215 P4 (A): the scalars of a cut composed stroke's [`Stroke`] for its search
+/// ([`Device::stroke_search_uncut`]); the dash array stays in [`Strokes`]' cache, `phase` is its
+/// phase where it is in effect.
+struct Scalars {
+    width: f32,
+    cap: Cap,
+    join: Join,
+    miter: f32,
+    phase: Option<f64>,
+    adjust: bool,
+    gs_adjust: bool,
+    gs: bool,
+    glyph: bool,
+    flatness: f64,
+    variant: ifpdf_raster::Variant,
+    reflected: bool,
+}
+
 /// The line cap code of the state (0…3; the interpreter lets no others through, R10).
 fn cap(code: u8) -> Cap {
     match code {
@@ -180,7 +198,112 @@ fn never_marks(space: &ColorSpace) -> bool {
     }
 }
 
+/// S1-215 P4 (C): how far a stroke's pixels reach from its path, in device pixels: half the line
+/// `width` times the largest stretch of the pen matrix `m` and the join's or cap's factor (a miter
+/// join up to its `miter` limit, the triangular join `4 j` 2 as the raster's stroker reaches,
+/// otherwise √2: a square cap's corner), at least one pixel (the thinnest line).
+fn stroke_reach((width, miter): (f32, f32), (_, join): (Cap, Join), m: [f32; 6]) -> f64 {
+    let [a, b, c, d] = [m[0], m[1], m[2], m[3]].map(f64::from);
+    let sum = a * a + b * b + c * c + d * d;
+    let root = ((a * a + b * b - c * c - d * d).powi(2) + 4.0 * (a * c + b * d).powi(2)).sqrt();
+    let stretch = ((sum + root) / 2.0).sqrt();
+    let factor = match join {
+        Join::Miter => f64::from(miter).max(std::f64::consts::SQRT_2),
+        Join::Triangle => 2.0,
+        _ => std::f64::consts::SQRT_2,
+    };
+    (f64::from(width) / 2.0 * stretch * factor).max(1.0)
+}
+
+/// S1-215 P4 (C): a stroke's own share of the page's stroke counters, from the counters before it
+/// (`start`) and after it (`ran`, whose peaks and flags it counted from zero).
+fn own_share(start: &StrokeWork, ran: &StrokeWork) -> StrokeWork {
+    let mut own = *ran;
+    own.segments = ran.segments.saturating_sub(start.segments);
+    own.edges = ran.edges.saturating_sub(start.edges);
+    own.pieces = ran.pieces.saturating_sub(start.pieces);
+    own.thin_pixels = ran.thin_pixels.saturating_sub(start.thin_pixels);
+    own.gradient_after = ran.gradient_after.saturating_sub(start.gradient_after);
+    own.gs_differs = ran.gs_differs.saturating_sub(start.gs_differs);
+    own.fill.edges = ran.fill.edges.saturating_sub(start.fill.edges);
+    own.fill.records = ran.fill.records.saturating_sub(start.fill.records);
+    own.fill.double = ran.fill.double.saturating_sub(start.fill.double);
+    own
+}
+
+/// S1-215 P4 (C): the page's stroke counters `work` after a stroke whose share is `own`: sums
+/// added, peaks as maxima, flags joined, the thin frame the stroke left.
+fn add_own(work: &mut StrokeWork, own: &StrokeWork) {
+    work.segments = work.segments.saturating_add(own.segments);
+    work.edges = work.edges.saturating_add(own.edges);
+    work.pieces = work.pieces.saturating_add(own.pieces);
+    work.thin_pixels = work.thin_pixels.saturating_add(own.thin_pixels);
+    work.gradient_after = work.gradient_after.saturating_add(own.gradient_after);
+    work.gs_differs = work.gs_differs.saturating_add(own.gs_differs);
+    work.fill.edges = work.fill.edges.saturating_add(own.fill.edges);
+    work.fill.records = work.fill.records.saturating_add(own.fill.records);
+    work.fill.double = work.fill.double.saturating_add(own.fill.double);
+    work.fill.memory = work.fill.memory.max(own.fill.memory);
+    work.memory = work.memory.max(own.memory);
+    work.thin_frame = own.thin_frame;
+    work.beyond_gs |= own.beyond_gs;
+    work.kinds = work.kinds.union(own.kinds);
+}
+
+/// Whether the page's stroke counters `work` stay under their `limits` with a stroke whose share
+/// is `own` (strictly: the stroker's charge refuses past the limit).
+fn fits(work: &StrokeWork, own: &StrokeWork, limits: &StrokeLimits) -> bool {
+    work.segments.saturating_add(own.segments) < limits.segments
+        && work.edges.saturating_add(own.edges) < limits.edges
+        && work.thin_pixels.saturating_add(own.thin_pixels) < limits.thin_pixels
+}
+
 impl Device<'_> {
+    /// S1-215 P4 (A): the uncut nonemptiness of a cut composed stroke of the device path `raster`
+    /// whose window `rows` built no span ([`ifpdf_raster::stroke_search`]), with the recognizer
+    /// memory `memory` as it stood before the stroke: its clip node read as the uncut call reads
+    /// it, the work into the page's count.
+    fn stroke_search_uncut(
+        &mut self,
+        raster: &ifpdf_raster::Path,
+        state: &GState<'_>,
+        (pen, memory): (&Scalars, &Gradient),
+        rows: (i32, i32),
+    ) -> Result<bool, Error> {
+        let area = self.area(&state.clip)?;
+        let area = self.glyph_cut(area);
+        let memory_now = self.memory_now();
+        let mut fill_limits = self.raster_limits();
+        fill_limits.memory = self.limits.memory.saturating_sub(memory_now);
+        let s = Stroke {
+            width: pen.width,
+            cap: pen.cap,
+            join: pen.join,
+            miter: pen.miter,
+            dash: self
+                .strokes
+                .dash
+                .as_ref()
+                .zip(pen.phase)
+                .map(|((_, _, array), phase)| Dash { array, phase }),
+            adjust: pen.adjust,
+            gs_adjust: pen.gs_adjust,
+            gs: pen.gs,
+            glyph: pen.glyph,
+            flatness: pen.flatness,
+            variant: pen.variant,
+            reflected: pen.reflected,
+            clip: &area,
+            frame: &self.frame,
+            fill_limits: &fill_limits,
+            limits: &self.strokes.limits,
+        };
+        let (any, work) = ifpdf_raster::stroke_search(raster, &s, memory, Some(rows))
+            .map_err(|e| self.raster_error(e))?;
+        self.account(&work)?;
+        Ok(any)
+    }
+
     /// Whether there is a stroke beyond the gs working range (R13): `pdf.gs_limit`.
     pub(crate) fn stroke_beyond_gs(&self) -> bool {
         self.strokes.work.beyond_gs
@@ -354,14 +477,46 @@ impl Device<'_> {
         // painted by a pattern (`Pass::Shading`; a pattern stroke under the compositor by its
         // colour) may build only the window's rows.
         let eligible =
-            pen.is_none() && !matches!(pass, Pass::Shading) && self.path_cuttable(state, true);
+            pen.is_none() && !matches!(pass, Pass::Shading) && self.path_cut(state, true);
         let rows = self.image_cut.path_window(eligible);
+        self.uncut = false;
         let mut cut = ifpdf_raster::RowCut::default();
+        let line = &state.line;
+        // S1-215 P4 (C): the site's outside work in a put, its record in a replay.
+        let (at, planned) = self.site(true);
+        let mut empty = false;
+        // S1-215 P4 (B), the miss path: a cut stroke under an unbuilt clip that does not reach the
+        // clip's box is not drawn at all, whatever the area (`reaches_clip`): it runs under an
+        // empty area, which the stroker reads only there. One that reaches the box reads the clip.
+        self.note_unbuilt(eligible, &state.clip);
+        let lazy = match rows {
+            Some(_) => Some(self.lazy_clip(&state.clip)?),
+            None => None,
+        };
         // In a Type 3 glyph — also by the `d1` cache frame, as a fill (measurement of step 5 of
         // S1-18: T-d1-stroke-*).
-        let area = self.area(&state.clip)?;
-        let area = self.glyph_cut(area);
-        let line = &state.line;
+        let area = match lazy {
+            Some(super::LazyClip::Bound(bound))
+                if !ifpdf_raster::stroke_reaches(
+                    raster,
+                    (
+                        line.width.abs() as f32,
+                        cap(line.cap),
+                        join(line.join),
+                        line.miter as f32,
+                    ),
+                    bound,
+                ) =>
+            {
+                empty = true;
+                Arc::new(ifpdf_raster::Area::Runs(Runs::default()))
+            }
+            Some(super::LazyClip::Area(area)) => self.glyph_cut(area),
+            _ => {
+                let area = self.area(&state.clip)?;
+                self.glyph_cut(area)
+            }
+        };
         let divisor = pen.map_or(1.0, |pen| pen.dash_divisor);
         let collecting = self.glyph_collecting();
         // The fill variant of the pieces and the thin line — by the state in the compositor
@@ -401,6 +556,15 @@ impl Device<'_> {
         let memory_now = self.memory_now().saturating_add(dash_memory);
         let mut fill_limits = self.raster_limits();
         fill_limits.memory = self.limits.memory.saturating_sub(memory_now);
+        // A put keeps the box of a stroke widened by its reach.
+        let drawn = rows.filter(|_| at.is_some()).and_then(|_| {
+            let reach = stroke_reach(
+                (line.width.abs() as f32, line.miter as f32),
+                (cap(line.cap), join(line.join)),
+                raster.matrix(),
+            );
+            ifpdf_raster::reach_rows(raster, reach)
+        });
         let Strokes {
             gradient,
             work,
@@ -412,6 +576,31 @@ impl Device<'_> {
             dash,
             ..
         } = &mut self.strokes;
+        // S1-215 P4 (C), the shortcut: a replayed stroke whose box misses the window and whose
+        // stroker pass the put kept takes its share on record, under the same clip (the empty
+        // stand-in or the area), with fill limits no smaller than the put's and the page's stroke
+        // counters inside their limits after it (the stroker's checks pass where they passed).
+        let short = match (&planned, rows) {
+            (Some(super::Outside::Stroke(o)), Some(window))
+                if o.empty == empty
+                    && super::misses(o.rows, window)
+                    && fill_limits.work >= o.limits.0
+                    && fill_limits.memory >= o.limits.1
+                    && fits(work, &o.own, limits) =>
+            {
+                Some(o)
+            }
+            _ => None,
+        };
+        // A put counts the stroke's own peaks and flags from zero, then joins them to the page's.
+        let start = *work;
+        let zeroed = drawn.is_some() && short.is_none();
+        if zeroed {
+            work.memory = 0;
+            work.fill.memory = 0;
+            work.kinds = ifpdf_raster::StrokeKinds::default();
+            work.beyond_gs = false;
+        }
         let dash = dash
             .as_ref()
             .map(|(_, _, array)| array.as_slice())
@@ -439,13 +628,41 @@ impl Device<'_> {
             fill_limits: &fill_limits,
             limits,
         };
+        // S1-215 P4 (A): a cut composed stroke keeps what its search needs, the recognizer memory
+        // (a few points) as it stands before the stroke among it.
+        let kept =
+            (matches!(pass, Pass::Area) && rows.is_some() && !self.in_fill_stroke).then(|| {
+                let pen = Scalars {
+                    width: s.width,
+                    cap: s.cap,
+                    join: s.join,
+                    miter: s.miter,
+                    phase: s.dash.as_ref().map(|d| d.phase),
+                    adjust: s.adjust,
+                    gs_adjust: s.gs_adjust,
+                    gs: s.gs,
+                    glyph: s.glyph,
+                    flatness: s.flatness,
+                    variant: s.variant,
+                    reflected: s.reflected,
+                };
+                (pen, gradient.clone())
+            });
         let before = work.fill.total();
         let double_before = work.fill.double;
         let mut pending: Option<Error> = None;
         let counted = work.gs_differs;
         let mut painted: Option<PixelRect> = None;
         let mut out = None;
-        let result = if matches!(pass, Pass::Area | Pass::Shading) {
+        let result = if let Some(o) = short {
+            add_own(work, &o.own);
+            *gradient = o.gradient.clone();
+            cut = o.cut;
+            if matches!(pass, Pass::Area | Pass::Shading) {
+                out = Some(Runs::default());
+            }
+            Ok(())
+        } else if matches!(pass, Pass::Area | Pass::Shading) {
             ifpdf_raster::stroke_area_rows(raster, &s, gradient, work, (rows, &mut cut)).map(
                 |runs| {
                     painted = runs.bounds();
@@ -498,6 +715,30 @@ impl Device<'_> {
                 self.strokes.work.gs_differs = counted.saturating_add(1);
             }
         }
+        if zeroed {
+            let ran = self.strokes.work;
+            let work = &mut self.strokes.work;
+            work.memory = start.memory.max(ran.memory);
+            work.fill.memory = start.fill.memory.max(ran.fill.memory);
+            work.kinds = start.kinds.union(ran.kinds);
+            work.beyond_gs = start.beyond_gs || ran.beyond_gs;
+            if let (Some(at), Some(window), Some(drawn)) = (at, rows, drawn)
+                && result.is_ok()
+                && pending.is_none()
+                && painted.is_none()
+                && super::misses(drawn, window)
+            {
+                let outside = super::StrokeOutside {
+                    rows: drawn,
+                    empty,
+                    limits: (fill_limits.work, fill_limits.memory),
+                    own: own_share(&start, &ran),
+                    gradient: self.strokes.gradient.clone(),
+                    cut,
+                };
+                self.keep_site(at, super::Outside::Stroke(Box::new(outside)));
+            }
+        }
         self.image_cut.path(eligible, cut);
         // The stroke count — into the page count, also on refusal.
         let work = self.strokes.work;
@@ -539,6 +780,12 @@ impl Device<'_> {
                 need: self.spent.work,
                 limit: self.limits.work,
             });
+        }
+        if let (Some((pen, memory)), Some(rows), Some(runs)) = (kept, rows, out.as_ref())
+            && cut.nonempty(runs).is_none()
+            && self.uncut_reads(&compose::Look::stroke(state))
+        {
+            self.uncut = self.stroke_search_uncut(raster, state, (&pen, &memory), rows)?;
         }
         Ok((painted, out))
     }

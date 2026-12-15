@@ -103,12 +103,13 @@ pub fn stops_after_cut(annotation: &Annotation) -> bool {
 
 pub use census::Feature;
 pub use color::{
-    Color, ColorSpace, Derived, PROCESS_NAMES, PatternRef, Src, cmyk_process_space, colorant_key,
-    ink_name, no_ink, none_prefix, process, process_place, spot,
+    Color, ColorOwned, ColorSpace, Derived, PROCESS_NAMES, PatternOwned, PatternRef, Src,
+    cmyk_process_space, colorant_key, ink_name, no_ink, none_prefix, process, process_place, spot,
 };
 pub use events::{
-    Caller, CellTransparency, Flow, Lookup, NoSink, Operator, Paint, PaintKind, Pos, Scope, Sink,
-    Span, StreamRef, Tile, TileAt, Tiling,
+    Caller, CellTransparency, Flow, Lookup, NoSink, Operator, OperatorOwned, Paint, PaintKind,
+    PaintKindOwned, PaintOwned, Pos, Scope, ScopeOwned, Sink, Span, StreamRef, Tile, TileAt,
+    Tiling, TilingOwned,
 };
 pub use font::{
     CMapKind, Font, FontKind, Glyph, GlyphGs, Type3, encoding_names, undrawn_font_filter,
@@ -121,8 +122,8 @@ pub use own_text::{MARK_PPI, formatted_lines, marking_glyphs, own_number, own_te
 pub use run::{DEFAULT_RGB_BY_STANDARD, ScopeKey};
 pub use space::DefaultKey;
 pub use state::{
-    Alpha, BlackPoint, Clip, Dash, DeviceParams, FillRule, GState, Group, Line, Overprint, Path,
-    Segment, SoftMask, TextGs, TextState,
+    Alpha, BlackPoint, Clip, Dash, DeviceParams, FillRule, GState, GStateOwned, Group, Line,
+    Overprint, Path, Segment, SoftMask, TextGs, TextState,
 };
 pub use substitute::Substitute;
 pub use text::{CLIP_NO_GLYPHS, CMAP_CODE_TEXT, cid_gx};

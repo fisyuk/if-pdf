@@ -10,7 +10,7 @@ use ifpdf_color::{LinkKey, LinkStore, LinkTable, SharedLink};
 use ifpdf_model::{Document, ObjId};
 
 use crate::image::Kept;
-use crate::{ColorLimits, KeepBlack, Options, PageRecord, Profiles};
+use crate::{ColorLimits, KeepBlack, Options, PageRecord, PreparedPage, Profiles};
 
 /// What a render decodes once and can serve again, kept for one document: the ICC links of the
 /// colour converter and the decoded image rows at any resolution, and per page and options the
@@ -42,14 +42,19 @@ use crate::{ColorLimits, KeepBlack, Options, PageRecord, Profiles};
 ///   decoded as without it. A capture that ends early (a stopped or failed decode) may already
 ///   have evicted entries. An entry evicted while a render still reads it (a record being served)
 ///   is freed when that render drops it.
-/// - **Windows and levels.** A page record is kept per page and per options, the
-///   [`Options::window`] aside: every window of one resolution (a zoom level of a viewer) shares
-///   it, and a tile of a kept level replays only the rasterisation of the page's fill list. Records
-///   of several resolutions live at once, evicted least recently used first with the other entries.
-///   A window samples an image only over its own area, so a record whose render cut an image
-///   serves only renders of the same window; another window of that level renders its own record.
-///   A record that cut no image serves every window that holds the visible parts of the page's
-///   images, and a page without images shares one record per level as before.
+/// - **Windows and levels.** A page record is kept per page and per options, [`Options::window`],
+///   [`Options::threads`] and [`crate::Limits::memory`] aside: every window of one resolution (a
+///   zoom level of a viewer) shares it at any thread count and memory limit, and a tile of a kept
+///   level replays only the rasterisation of the page's fill list. A record whose render charged a
+///   tiling pattern's tile sample raster (once per thread) serves only renders of its own thread
+///   count. Beside the records, one prepared page per page and level holds the calls of a window
+///   render's walk, which a later window of the level that no record serves replays without the
+///   walk; it is charged to the store's limit as the other entries ([`KeptStats::prepared_held`]).
+///   Records of several resolutions live at once, evicted least recently used first with the other
+///   entries. A window samples an image only over its own area, so a record whose render cut an
+///   image serves only renders of the same window; another window of that level renders its own
+///   record. A record that cut no image serves every window that holds the visible parts of the
+///   page's images, and a page without images shares one record per level as before.
 /// - **Not served.** A record serves only a render whose fresh path is the fill list in one pass
 ///   ([`Options::threads`] above 1 or [`Options::band_rows`] set, and a page taller than one band,
 ///   or a window that leaves out page rows (or columns of a composed page)) and whose own planes'
@@ -116,6 +121,14 @@ pub struct KeptStats {
     /// the rows the draw samples were inflated. Its lookups count in neither
     /// [`KeptStats::hits`] nor [`KeptStats::misses`].
     pub resumed: u64,
+    /// The prepared pages now (of [`KeptStats::items`], not of [`KeptStats::pages`]): one per
+    /// page and level, the calls of a window render's walk that a later window of the level
+    /// replays without the walk (brief S1-215 P4 (C)).
+    pub prepared: u64,
+    /// The bytes the prepared pages hold now (of [`KeptStats::held`]).
+    pub prepared_held: u64,
+    /// Renders served from a prepared page: the walk replayed.
+    pub prepared_hits: u64,
 }
 
 struct Inner {
@@ -225,6 +238,8 @@ enum Value {
     Other(Arc<dyn Any + Send + Sync>),
     /// A page record (P2, D9).
     Page(Arc<PageRecord>),
+    /// A prepared page (brief S1-215 P4 (C)).
+    Prepared(Arc<PreparedPage>),
     /// The Flate restart index of an image stream (S1-212 P1).
     Index(ifpdf_image::Layout, Arc<Index>),
 }
@@ -271,6 +286,17 @@ impl KeptDocument {
                 .values()
                 .filter(|entry| matches!(entry.value, Value::Page(_)))
                 .count() as u64,
+            prepared: store
+                .entries
+                .values()
+                .filter(|entry| matches!(entry.value, Value::Prepared(_)))
+                .count() as u64,
+            prepared_held: store
+                .entries
+                .values()
+                .filter(|entry| matches!(entry.value, Value::Prepared(_)))
+                .map(|entry| entry.bytes)
+                .sum(),
             ..store.stats
         }
     }
@@ -433,11 +459,13 @@ impl KeptDocument {
     /// The page record of `key` (a hit, its place refreshed), else a miss (brief S1-178 P2, D12)
     /// for a render with the window's held area `held` (brief S1-207 P1, D4): the record of no
     /// cut when the area its eligible image draws sampled lies inside `held`, else the record cut
-    /// for `held`.
+    /// for `held`; either only where it serves the render's thread count `threads` (brief S1-215
+    /// P4, the coordinator's decision 8 (A), [`PageRecord::serves_threads`]).
     pub(crate) fn page(
         &self,
         key: &PageKey,
         held: Option<ifpdf_raster::PixelRect>,
+        threads: usize,
     ) -> Option<Arc<PageRecord>> {
         let mut store = self.lock()?;
         let record = |store: &mut Store, key: &PageKey| match store.keyed(key) {
@@ -447,9 +475,11 @@ impl KeptDocument {
             },
             None => None,
         };
-        let found = match record(&mut store, key).filter(|found| found.serves(held)) {
+        let found = match record(&mut store, key).filter(|found| found.serves(held, threads)) {
             Some(found) => Some(found),
-            None => held.and_then(|held| record(&mut store, &key.cut(held))),
+            None => held
+                .and_then(|held| record(&mut store, &key.cut(held)))
+                .filter(|found| found.serves_threads(threads)),
         };
         match found {
             Some(_) => store.stats.hits += 1,
@@ -469,6 +499,43 @@ impl KeptDocument {
     pub(crate) fn put_page(&self, key: PageKey, record: Arc<PageRecord>, bytes: u64) {
         if let Some(mut store) = self.lock() {
             store.put_keyed(self.0.limit, key, Value::Page(record), bytes);
+        }
+    }
+
+    /// The prepared page of `key` (brief S1-215 P4 (C)), with an access; counted in neither
+    /// [`KeptStats::hits`] nor [`KeptStats::misses`].
+    pub(crate) fn prepared(&self, key: &PageKey) -> Option<Arc<PreparedPage>> {
+        let mut store = self.lock()?;
+        let id = store.keyed(&PreparedKey(key.clone()))?;
+        match store.get(&EntryKey::Keyed(id)) {
+            Some(Value::Prepared(page)) => Some(Arc::clone(page)),
+            _ => None,
+        }
+    }
+
+    /// A render served from a prepared page.
+    pub(crate) fn prepared_served(&self) {
+        if let Some(mut store) = self.lock() {
+            store.stats.prepared_hits += 1;
+        }
+    }
+
+    /// Put a prepared page of `bytes` (brief S1-215 P4 (C)): its recording's `charge` is emptied
+    /// under the lock, its bytes leaving `pending`, and the page is put as a keyed entry with all
+    /// its bytes; it replaces the prepared page of an equal key.
+    pub(crate) fn put_prepared(
+        &self,
+        key: PageKey,
+        page: Arc<PreparedPage>,
+        bytes: u64,
+        mut charge: Charge,
+    ) {
+        if let Some(mut store) = self.lock() {
+            if Arc::ptr_eq(&charge.kept.0, &self.0) {
+                store.pending = store.pending.saturating_sub(charge.bytes);
+                charge.bytes = 0;
+            }
+            store.put_keyed(self.0.limit, PreparedKey(key), Value::Prepared(page), bytes);
         }
     }
 
@@ -561,10 +628,23 @@ impl Drop for Charge {
 
 /// The key of a page record (brief S1-178 P2, D10): the page (its number and every field a render
 /// reads), the pass mode (in memory or streaming), and the whole [`Options`] except `window`,
-/// `cancel` and `kept`, compared by equality. The clone holds no store: a key holding `kept` would
-/// hold its own store in an `Arc` cycle, and no store or document would ever be freed. `cut` is
-/// the window's held area of a record whose phase A cut an image draw's sampling, `None` for a
-/// record that cut none (brief S1-207 P1, D4).
+/// `cancel`, `kept`, `limits.memory` and `threads`, compared by equality. The clone holds no store:
+/// a key holding `kept` would hold its own store in an `Arc` cycle, and no store or document would
+/// ever be freed. `cut` is the window's held area of a record whose phase A cut an image draw's
+/// sampling, `None` for a record that cut none (brief S1-207 P1, D4).
+///
+/// The memory limit is left out (brief S1-215 P4, the coordinator's decision 7; the audit in
+/// `docs/tasks/S1-215/design.md`): within one pass, no read of it changes what a page record or a
+/// prepared page holds (each read refuses, or chooses only for the render that makes it: its pass
+/// plan, its bands, the image pass cache of a plan of several passes), and a render served by
+/// either checks its own allocations against its own limit (a page record serves only within
+/// it, [`crate::render`]; a prepared page's calls go to a device of the render's own limits).
+///
+/// The thread count is left out (brief S1-215 P4, the coordinator's decision 8; the audit in
+/// `docs/tasks/S1-215/design.md`, (vi)): it chooses the bands of a render (whether a record
+/// serves it, 'Not served' above) and who runs them, not the commands a record holds. The one
+/// read that changes what a record holds, the tile sample raster charged per thread, bounds the
+/// renders a record serves instead ([`PageRecord::serves_threads`]).
 #[derive(Clone, PartialEq)]
 pub(crate) struct PageKey {
     number: usize,
@@ -592,6 +672,11 @@ impl PageKey {
                 kept: None,
                 window: None,
                 cancel: ifpdf_host::Cancel::default(),
+                limits: crate::Limits {
+                    memory: 0,
+                    ..options.limits
+                },
+                threads: 0,
                 ..options.clone()
             },
             cut: None,
@@ -606,6 +691,11 @@ impl PageKey {
         }
     }
 }
+
+/// The key of a prepared page (brief S1-215 P4 (C)): its page key, a type of its own among the
+/// keyed entries.
+#[derive(Clone, PartialEq)]
+struct PreparedKey(PageKey);
 
 /// The store a render uses: `options.kept` when `doc` is its document (brief S1-178, D1).
 pub(crate) fn of(doc: &Document, options: &Options) -> Option<KeptDocument> {

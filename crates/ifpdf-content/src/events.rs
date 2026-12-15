@@ -343,3 +343,349 @@ pub struct Caller {
     pub soft_mask: Option<Arc<SoftMask>>,
     pub overprint: Overprint,
 }
+
+/// S1-215 P4 (C): the owned form of an [`Operator`] that the render store keeps (a prepared
+/// page), without its state: the page holds
+/// the state beside it ([`crate::GStateOwned`]) and binds it at replay.
+#[doc(hidden)]
+#[derive(Clone, Debug)]
+pub struct OperatorOwned {
+    pub name: Vec<u8>,
+    pub operands: Vec<Object>,
+    pub span: Span,
+    pub visible: bool,
+    pub compat: bool,
+}
+
+impl Operator<'_> {
+    /// S1-215 P4 (C): the owned form of the operator, its state aside ([`OperatorOwned`]).
+    #[doc(hidden)]
+    pub fn owned(&self) -> OperatorOwned {
+        OperatorOwned {
+            name: self.name.to_vec(),
+            operands: self.operands.to_vec(),
+            span: self.span,
+            visible: self.visible,
+            compat: self.compat,
+        }
+    }
+}
+
+impl OperatorOwned {
+    /// S1-215 P4 (C): the operator in the state `state`.
+    #[doc(hidden)]
+    pub fn operator<'r>(&'r self, state: &'r GState<'r>) -> Operator<'r> {
+        Operator {
+            name: &self.name,
+            operands: &self.operands,
+            span: self.span,
+            state,
+            visible: self.visible,
+            compat: self.compat,
+        }
+    }
+}
+
+/// S1-215 P4 (C): the owned form of a [`PaintKind`] that the render store keeps (a prepared
+/// page).
+#[doc(hidden)]
+#[derive(Clone, Debug)]
+pub enum PaintKindOwned {
+    Path {
+        path: Path,
+        fill: Option<FillRule>,
+        stroke: bool,
+        clip: Option<FillRule>,
+    },
+    Text {
+        font: Arc<Font>,
+        glyphs: Vec<Glyph>,
+    },
+    Image(Box<Image>),
+    Shading {
+        shading: Value,
+        space: Box<ColorSpace>,
+    },
+}
+
+/// S1-215 P4 (C): the owned form of a [`Paint`] that the render store keeps (a prepared
+/// page), without its state and resources: the
+/// page holds the state beside it, and a replay binds the page's resources (the render reads
+/// none).
+#[doc(hidden)]
+#[derive(Clone, Debug)]
+pub struct PaintOwned {
+    pub kind: PaintKindOwned,
+    pub visible: bool,
+    pub spans: Vec<Span>,
+}
+
+impl Paint<'_> {
+    /// S1-215 P4 (C): the owned form of the drawing, its state and resources aside
+    /// ([`PaintOwned`]).
+    #[doc(hidden)]
+    pub fn owned(&self) -> PaintOwned {
+        let kind = match &self.kind {
+            PaintKind::Path {
+                path,
+                fill,
+                stroke,
+                clip,
+            } => PaintKindOwned::Path {
+                path: (*path).clone(),
+                fill: *fill,
+                stroke: *stroke,
+                clip: *clip,
+            },
+            PaintKind::Text { font, glyphs } => PaintKindOwned::Text {
+                font: Arc::clone(font),
+                glyphs: glyphs.to_vec(),
+            },
+            PaintKind::Image(image) => PaintKindOwned::Image(Box::new((*image).clone())),
+            PaintKind::Shading { shading, space } => PaintKindOwned::Shading {
+                shading: (*shading).clone(),
+                space: Box::new((*space).clone()),
+            },
+        };
+        PaintOwned {
+            kind,
+            visible: self.visible,
+            spans: self.spans.to_vec(),
+        }
+    }
+}
+
+impl PaintOwned {
+    /// S1-215 P4 (C): the drawing in the state `state` with the resources `resources`.
+    #[doc(hidden)]
+    pub fn paint<'r>(&'r self, state: &'r GState<'r>, resources: &'r Resources<'r>) -> Paint<'r> {
+        let kind = match &self.kind {
+            PaintKindOwned::Path {
+                path,
+                fill,
+                stroke,
+                clip,
+            } => PaintKind::Path {
+                path,
+                fill: *fill,
+                stroke: *stroke,
+                clip: *clip,
+            },
+            PaintKindOwned::Text { font, glyphs } => PaintKind::Text { font, glyphs },
+            PaintKindOwned::Image(image) => PaintKind::Image(image),
+            PaintKindOwned::Shading { shading, space } => PaintKind::Shading { shading, space },
+        };
+        Paint {
+            kind,
+            state,
+            visible: self.visible,
+            spans: &self.spans,
+            resources,
+        }
+    }
+}
+
+/// S1-215 P4 (C): the owned form of a [`Scope`] that the render store keeps (a prepared
+/// page).
+#[doc(hidden)]
+#[derive(Clone, Debug)]
+pub enum ScopeOwned {
+    Page {
+        group: Option<Group>,
+    },
+    Form {
+        form: Value,
+        matrix: Matrix,
+        bbox: Rect,
+        group: Option<Group>,
+        caller: Caller,
+    },
+    Pattern {
+        pattern: Value,
+        matrix: Matrix,
+        tile: Option<TileAt>,
+    },
+    Glyph {
+        font: Value,
+        code: u32,
+        render: u8,
+    },
+    SoftMask {
+        mask: Arc<SoftMask>,
+        matrix: Matrix,
+        bbox: Rect,
+        clip: Arc<Clip>,
+        group: Option<Group>,
+    },
+    Annotation {
+        annotation: Annotation,
+        matrix: Matrix,
+    },
+}
+
+impl Scope<'_> {
+    /// S1-215 P4 (C): the owned form of the region ([`ScopeOwned`]).
+    #[doc(hidden)]
+    pub fn owned(&self) -> ScopeOwned {
+        match self {
+            Scope::Page { group } => ScopeOwned::Page {
+                group: group.cloned(),
+            },
+            Scope::Form {
+                form,
+                matrix,
+                bbox,
+                group,
+                caller,
+            } => ScopeOwned::Form {
+                form: (*form).clone(),
+                matrix: *matrix,
+                bbox: *bbox,
+                group: group.cloned(),
+                caller: (*caller).clone(),
+            },
+            Scope::Pattern {
+                pattern,
+                matrix,
+                tile,
+            } => ScopeOwned::Pattern {
+                pattern: (*pattern).clone(),
+                matrix: *matrix,
+                tile: *tile,
+            },
+            Scope::Glyph { font, code, render } => ScopeOwned::Glyph {
+                font: (*font).clone(),
+                code: *code,
+                render: *render,
+            },
+            Scope::SoftMask {
+                mask,
+                matrix,
+                bbox,
+                clip,
+                group,
+            } => ScopeOwned::SoftMask {
+                mask: Arc::clone(mask),
+                matrix: *matrix,
+                bbox: *bbox,
+                clip: Arc::clone(clip),
+                group: group.cloned(),
+            },
+            Scope::Annotation { annotation, matrix } => ScopeOwned::Annotation {
+                annotation: (*annotation).clone(),
+                matrix: *matrix,
+            },
+        }
+    }
+}
+
+impl ScopeOwned {
+    /// S1-215 P4 (C): the region as the sink takes it.
+    #[doc(hidden)]
+    pub fn scope(&self) -> Scope<'_> {
+        match self {
+            ScopeOwned::Page { group } => Scope::Page {
+                group: group.as_ref(),
+            },
+            ScopeOwned::Form {
+                form,
+                matrix,
+                bbox,
+                group,
+                caller,
+            } => Scope::Form {
+                form,
+                matrix: *matrix,
+                bbox: *bbox,
+                group: group.as_ref(),
+                caller,
+            },
+            ScopeOwned::Pattern {
+                pattern,
+                matrix,
+                tile,
+            } => Scope::Pattern {
+                pattern,
+                matrix: *matrix,
+                tile: *tile,
+            },
+            ScopeOwned::Glyph { font, code, render } => Scope::Glyph {
+                font,
+                code: *code,
+                render: *render,
+            },
+            ScopeOwned::SoftMask {
+                mask,
+                matrix,
+                bbox,
+                clip,
+                group,
+            } => Scope::SoftMask {
+                mask,
+                matrix: *matrix,
+                bbox: *bbox,
+                clip,
+                group: group.as_ref(),
+            },
+            ScopeOwned::Annotation { annotation, matrix } => Scope::Annotation {
+                annotation,
+                matrix: *matrix,
+            },
+        }
+    }
+}
+
+/// S1-215 P4 (C): the owned form of a [`Tiling`] that the render store keeps (a prepared
+/// page).
+#[doc(hidden)]
+#[derive(Clone, Debug)]
+pub struct TilingOwned {
+    pub pattern: Value,
+    pub matrix: Matrix,
+    pub bbox: Rect,
+    pub xstep: f64,
+    pub ystep: f64,
+    pub tiling_type: u8,
+    pub uncolored: bool,
+    pub stroke: bool,
+    pub transparency: CellTransparency,
+    pub then_stroke: bool,
+}
+
+impl Tiling<'_> {
+    /// S1-215 P4 (C): the owned form of the tiling ([`TilingOwned`]).
+    #[doc(hidden)]
+    pub fn owned(&self) -> TilingOwned {
+        TilingOwned {
+            pattern: self.pattern.clone(),
+            matrix: self.matrix,
+            bbox: self.bbox,
+            xstep: self.xstep,
+            ystep: self.ystep,
+            tiling_type: self.tiling_type,
+            uncolored: self.uncolored,
+            stroke: self.stroke,
+            transparency: self.transparency,
+            then_stroke: self.then_stroke,
+        }
+    }
+}
+
+impl TilingOwned {
+    /// S1-215 P4 (C): the tiling as the sink takes it.
+    #[doc(hidden)]
+    pub fn tiling(&self) -> Tiling<'_> {
+        Tiling {
+            pattern: &self.pattern,
+            matrix: self.matrix,
+            bbox: self.bbox,
+            xstep: self.xstep,
+            ystep: self.ystep,
+            tiling_type: self.tiling_type,
+            uncolored: self.uncolored,
+            stroke: self.stroke,
+            transparency: self.transparency,
+            then_stroke: self.then_stroke,
+        }
+    }
+}

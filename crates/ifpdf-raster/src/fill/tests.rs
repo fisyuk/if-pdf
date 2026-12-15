@@ -1276,8 +1276,70 @@ fn windows((b, end): (i32, i32), step: usize) -> Vec<(i32, i32)> {
     all
 }
 
+/// The nonemptiness of a cut call (brief S1-215 P4 (A)): from its runs `got` and facts `cut`, by
+/// the search over the outline `o` where they do not tell.
+fn nonempty(o: &Outline, f: &Fill<'_>, paint: Paint, got: &Runs, cut: RowCut, w: Rows) -> bool {
+    cut.nonempty(got)
+        .unwrap_or_else(|| search_outline(o, None, f, paint, w).unwrap().0)
+}
+
+/// A rectangle inside the box of `all` that holds none of its pixels: a corner of the box, a
+/// quarter of its sides or less.
+fn missing(all: &Runs) -> Area {
+    let b = all.bounds().unwrap();
+    for d in [4, 8, 16, 32] {
+        let (w, h) = (((b.x1 - b.x0) / d).max(1), ((b.y1 - b.y0) / d).max(1));
+        for (x0, y0) in [
+            (b.x0, b.y0),
+            (b.x1 - w, b.y0),
+            (b.x0, b.y1 - h),
+            (b.x1 - w, b.y1 - h),
+        ] {
+            let r = PixelRect {
+                x0,
+                y0,
+                x1: x0 + w,
+                y1: y0 + h,
+            };
+            if all.clip_rect(&r).is_empty() {
+                return Area::Rect(r);
+            }
+        }
+    }
+    panic!("no corner of {b:?} misses the path");
+}
+
+/// A rectangle of one column over every row of the range [b, end) of `all`: the column whose
+/// pixels start latest, past the first two search rounds (64 and 128 rows), so only a late round
+/// finds them. The quadrilateral's latest column starts 15 rows before its end.
+fn late(all: &Runs, (b, end): (i32, i32)) -> Area {
+    let x = all.bounds().unwrap();
+    let (c, y0) = (x.x0..x.x1)
+        .filter_map(|c| {
+            let col = all.clip_rect(&PixelRect {
+                x0: c,
+                y0: i32::MIN,
+                x1: c + 1,
+                y1: i32::MAX,
+            });
+            col.bounds().map(|r| (c, r.y0))
+        })
+        .max_by_key(|&(_, y0)| y0)
+        .unwrap();
+    assert!(y0 >= b + 64 + 128, "{y0} in [{b}, {end})");
+    Area::Rect(PixelRect {
+        x0: c,
+        y0: b - 2,
+        x1: c + 1,
+        y1: end + 2,
+    })
+}
+
 /// T-cut (brief S1-215 P2): a fill built for a row window W = [a, z) equals the uncut fill's
-/// rows inside W, every column, and its cut fact is 'the range holds a row outside W'. Paths: a
+/// rows inside W, every column, and its cut fact is 'the range holds a row outside W'. P4 (A): its
+/// nonemptiness, from its runs or by the search, equals the uncut runs'; the clips gain a
+/// rectangle inside the path's box that misses it (empty uncut runs) and, on the 300-row path, one
+/// column crossing it only near its end (a late round). Paths: a
 /// slanted quadrilateral of 300 rows (one long chain whose trapezoid rows differ from its row
 /// spans), a self-crossing star, two subpaths whose spans merge, a subpath whose first edge is
 /// horizontal inside the range, a curve at flatness 0.5; each by both rules, both coverages, both
@@ -1345,7 +1407,25 @@ fn a_row_window_builds_the_uncut_rows() {
             set.row(r, &mut vec![(0, 100 + i64::from(r % 7) * 20), (150, 400)]);
         }
         let set = Area::Runs(set.finish());
-        for clip in [&page_clip, &cutting, &set] {
+        let all_page = {
+            let f = Fill {
+                rule: Rule::NonZero,
+                coverage: Coverage::AnyPart,
+                variant: crate::Variant::Opaque,
+                flatness,
+                clip: &page_clip,
+                frame: &frame,
+                limits: &limits,
+            };
+            pixels_keep(&o, &f, Paint::Rows, None, None).unwrap().0
+        };
+        let miss = missing(&all_page);
+        let late = content
+            .starts_with("50 50 m")
+            .then(|| late(&all_page, (b, end)));
+        let mut clips = vec![&page_clip, &cutting, &set, &miss];
+        clips.extend(late.as_ref());
+        for clip in clips {
             for rule in [Rule::NonZero, Rule::EvenOdd] {
                 for coverage in [Coverage::AnyPart, Coverage::Center] {
                     for paint in [Paint::Rows, Paint::Chains] {
@@ -1370,6 +1450,11 @@ fn a_row_window_builds_the_uncut_rows() {
                             assert_eq!(got, rows_of(&all, w), "{what:?}");
                             assert_eq!(cut.cut, b < w.0 || end > w.1, "{what:?}");
                             assert_eq!(cut.rows, Some((b, end)), "{what:?}");
+                            assert_eq!(
+                                nonempty(&o, &f, paint, &got, cut, Some(w)),
+                                !all.is_empty(),
+                                "{what:?}"
+                            );
                         }
                     }
                 }
@@ -1405,6 +1490,10 @@ fn a_row_window_builds_the_uncut_rows() {
                 calls += 1;
                 assert_eq!(got, rows_of(&all, w), "{content} {coverage:?} {w:?}");
                 assert_eq!(cut.cut, b < w.0 || end > w.1, "{content} {w:?}");
+                let any = cut
+                    .nonempty(&got)
+                    .unwrap_or_else(|| fill_search(&path, &f, Some(w)).unwrap().0);
+                assert!(any, "{content} {coverage:?} {w:?}");
             }
         }
     }

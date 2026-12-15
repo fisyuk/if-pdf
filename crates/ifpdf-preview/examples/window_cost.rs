@@ -15,12 +15,13 @@
 //! that a profiler attaches to that step.
 //!
 //! One TSV row per step on stdout: `name step ms cpu_ms k hash held items hits misses evicted
-//! pages page_hits image_work pixels memory notes resumed`. `hash` is the 64-bit FNV-1a of the
+//! pages page_hits image_work pixels memory notes resumed prepared_hits`. `hash` is the 64-bit FNV-1a of the
 //! preview's `rgb`, or of the plates' samples with `--render` or `--view`; the store's columns are
 //! its counters after the call (`-` without a store), then three of `Spent`'s (`-` without
 //! `--render`). `notes` (with `--view`, else `-`) is the 64-bit FNV-1a of the `{:?}` text of
 //! every warning, then every skipped kind, in order; `resumed` the store's draws served from a
-//! Flate restart index (S1-212 P1; `-` without a store).
+//! Flate restart index (S1-212 P1; `-` without a store); `prepared_hits` the renders the store
+//! served from a prepared page (S1-215 P4 (C); `-` without a store).
 
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -277,8 +278,12 @@ fn main() -> ExitCode {
         let resumed = kept
             .as_ref()
             .map_or_else(|| "-".to_string(), |kept| kept.stats().resumed.to_string());
+        let prepared = kept.as_ref().map_or_else(
+            || "-".to_string(),
+            |kept| kept.stats().prepared_hits.to_string(),
+        );
         println!(
-            "{}\t{}\t{ms:.0}\t{cpu}\t{k}\t{hash:016x}\t{store}\t{spent}\t{notes}\t{resumed}",
+            "{}\t{}\t{ms:.0}\t{cpu}\t{k}\t{hash:016x}\t{store}\t{spent}\t{notes}\t{resumed}\t{prepared}",
             args.name, step.text
         );
     }

@@ -688,7 +688,7 @@ fn check_family(name: &str) {
             options
         };
         let first = chosen.first().copied().copied();
-        for window in chosen {
+        for (k, window) in chosen.into_iter().enumerate() {
             let mut options = config.options.clone();
             options.window = Some(*window);
             let (fresh, got) = outcome(&doc, &options, config.rows);
@@ -696,8 +696,42 @@ fn check_family(name: &str) {
             if let Some(diff) = first_difference(&got, &want) {
                 panic!("{name} {} {window:?}: {diff}", config.name);
             }
+            let before = kept.stats();
             let (served, _) = outcome(&doc, &through(&options), config.rows);
             assert_eq!(served, fresh, "{name} {} {window:?}: kept", config.name);
+            // The T1 change (brief S1-215 P4 (C)): after the first window of the level, each window
+            // through the store is served by exactly one of the page record and the prepared page.
+            // C4 is outside: its windows of more than five rows take several passes, and `run`
+            // puts a page record and a prepared page only from a render in one pass on the fill
+            // list (`run`'s put, `Device::capture`).
+            if config.name != "C4" && k > 0 {
+                let after = kept.stats();
+                let gained = (after.page_hits - before.page_hits)
+                    + (after.prepared_hits - before.prepared_hits);
+                assert_eq!(gained, 1, "{name} {} {window:?}: {after:?}", config.name);
+            }
+        }
+        // A window at another level is not served by the prepared page of this one.
+        if config.name != "C4"
+            && let Some(window) = first
+        {
+            let mut options = config.options.clone();
+            options.ppi = 2 * PPI;
+            options.window = Some(window);
+            let before = kept.stats().prepared_hits;
+            let (served, _) = outcome(&doc, &through(&options), config.rows);
+            let (fresh, _) = outcome(&doc, &options, config.rows);
+            assert_eq!(
+                served, fresh,
+                "{name} {} {window:?}: other level",
+                config.name
+            );
+            let stats = kept.stats();
+            assert_eq!(
+                stats.prepared_hits, before,
+                "{name} {}: {stats:?}",
+                config.name
+            );
         }
         let (fresh, _) = outcome(&doc, &config.options, config.rows);
         let (served, _) = outcome(&doc, &through(&config.options), config.rows);
@@ -1533,4 +1567,455 @@ fn row_extent_serves() {
     h3.kept = Some(kept.clone());
     assert_eq!(outcome(&doc, &h3, false).0, fresh, "H3");
     assert_eq!(kept.stats().page_hits, 2, "{:?}", kept.stats());
+}
+
+/// T-op of brief S1-215 P4: on `options` (a CMYK device) the window's notes equal the page's and
+/// its plates the page's crop.
+fn check_crop(name: &str, pdf: &Pdf, window: Window, options: &Options) {
+    let doc = open(&pdf.bytes());
+    let page = doc.page(1).expect("page 1").expect("page");
+    let notes =
+        |r: &ifpdf_render::Rendered| format!("{:?}\n{:?}\n{:?}", r.warnings, r.repairs, r.skipped);
+    let whole =
+        ifpdf_render::render(&doc, &page, options).unwrap_or_else(|e| panic!("{name}: {e}"));
+    let mut windowed = options.clone();
+    windowed.window = Some(window);
+    let got = ifpdf_render::render(&doc, &page, &windowed)
+        .unwrap_or_else(|e| panic!("{name} window: {e}"));
+    assert_eq!(notes(&got), notes(&whole), "{name}: notes");
+    let want = crop(&whole.plates, &window, &unpainted_of(pdf, options));
+    if let Some(diff) = first_difference(&got.plates, &want) {
+        panic!("{name} {window:?}: {diff}");
+    }
+}
+
+/// The put window of T-op's and T-clip's served pair (brief S1-215 P4 (C)): rows 40 to 99, under
+/// half of the page's rows, missing the drawings outside [`ROWS_WINDOW`]. It holds more rows than
+/// the served [`ROWS_WINDOW`]: a culled drawing takes the shortcut only where the limits leave it
+/// no less room than in the put (its walker's checks pass where they passed), and a window's
+/// planes take room.
+const SERVED_WINDOW: Window = Window {
+    x: 0,
+    y: 40,
+    width: 200,
+    height: 60,
+};
+
+/// After (C) (brief S1-215 P4): [`SERVED_WINDOW`] through a store puts the prepared page; then
+/// [`ROWS_WINDOW`] through the store is served by it and equals its fresh render field by field.
+fn check_served(name: &str, pdf: &Pdf, options: &Options) {
+    check_served_pair(name, pdf, options, (SERVED_WINDOW, ROWS_WINDOW));
+}
+
+/// The window `put` through a store puts the prepared page; then `served` through the store is
+/// served by it and equals its fresh render field by field.
+fn check_served_pair(name: &str, pdf: &Pdf, options: &Options, (put, served): (Window, Window)) {
+    let doc = Arc::new(open(&pdf.bytes()));
+    let kept = KeptDocument::new(doc.clone(), u64::MAX);
+    let mut first = options.clone();
+    first.window = Some(put);
+    first.kept = Some(kept.clone());
+    outcome(&doc, &first, false);
+    let before = kept.stats().prepared_hits;
+    let mut second = options.clone();
+    second.window = Some(served);
+    let (fresh, _) = outcome(&doc, &second, false);
+    second.kept = Some(kept.clone());
+    let (served, _) = outcome(&doc, &second, false);
+    assert_eq!(served, fresh, "{name}: served");
+    let stats = kept.stats();
+    assert_eq!(stats.prepared_hits, before + 1, "{name}: {stats:?}");
+}
+
+/// The overprinted stroke of T-op, page rows 15 to 21, wholly outside [`ROWS_WINDOW`].
+/// Bevel joins: the prepared page's box of a stroke (brief S1-215 P4 (C)) widens a miter join's by
+/// its limit, so with the default limit of 10 the box would reach the windows' rows.
+const OP_STROKE: &str = "/O gs 1 0 0 0 K 4 w 2 j 10 95 m 130 95 l S";
+
+/// The fill of T-op inside [`ROWS_WINDOW`], in `/BM /CompatibleOverprint` without `op`: painted
+/// only once an object with `op` was drawn (measurement S1-20, rule 4).
+const CO_FILL: &str = "/C gs 0 1 0 0 k 20 45 40 20 re f";
+
+/// T-op of brief S1-215 P4 (A), C0: in a transparency group an overprinted stroke wholly outside
+/// the window's rows (cut by (A)), then the fill inside it that only `op_seen` paints. (1) The
+/// stroke is visible: the window paints the fill as the page does. (2) The stroke is clipped away
+/// by a triangle whose box holds the stroke's rows and whose area misses it: the uncut runs are
+/// empty, so neither paints the fill.
+#[test]
+fn overprint_cut() {
+    let resources = "/ExtGState << /O << /OP true /op true /OPM 1 >> \
+                     /C << /BM /CompatibleOverprint >> >>";
+    let pages = [
+        ("visible", format!("q {OP_STROKE} Q {CO_FILL}")),
+        (
+            "clipped",
+            format!("q 100 60 m 144 60 l 144 100 l h W n {OP_STROKE} Q {CO_FILL}"),
+        ),
+    ];
+    for (name, group) in &pages {
+        let pdf = group_page(MEDIA, "/G Do", group, resources);
+        check_crop(name, &pdf, ROWS_WINDOW, &Options::new(PPI));
+        check_served(name, &pdf, &Options::new(PPI));
+    }
+}
+
+/// The page of T-clip (brief S1-215 P4 (B)) in a transparency group: a star clip over the window
+/// with a fill inside the window's rows, a fill and an overprinted stroke outside them; a second
+/// clip of 23 points, with a vertex beyond the fixed range where `far`, whose two fills lie
+/// outside [`ROWS_WINDOW`] and outside both windows of the half pair.
+fn clip_page(far: bool) -> Pdf {
+    let star = "72 104 m 42.61 13.55 l 119.55 69.45 l 24.45 69.45 l 101.39 13.55 l h W n";
+    let zigzag: Vec<String> = (0..20)
+        .map(|i| format!("{} {:.1} l", 5 + (i % 2) * 5, 3.0 + f64::from(i) * 5.1))
+        .collect();
+    let spike = if far { "10000000 54 l" } else { "100 54 l" };
+    let second = format!("5 3 m {} 60 105 l {spike} 60 3 l h W n", zigzag.join(" "));
+    let group = format!(
+        "q {star} 0 0 1 0 k 50 45 40 20 re f 0 1 0 0 k 50 80 40 15 re f \
+         /O gs 1 0 0 0 K 4 w 50 15 m 100 15 l S Q \
+         q {second} 0 0 0 1 k 20 85 30 10 re f 20 5 30 10 re f Q"
+    );
+    group_page(
+        MEDIA,
+        "/G Do",
+        &group,
+        "/ExtGState << /O << /OP true /op true /OPM 1 >> >>",
+    )
+}
+
+/// T-clip of brief S1-215 P4 (B), C0: paths outside the window leave their clips unbuilt where
+/// no output reads them. The window equals the page's crop, the far vertex's `pdf.gs_limit`
+/// warning included; under an `edges` limit between the second clip's points and every other
+/// path's, the window is refused as the page is; a window of half the rows cuts nothing, so the
+/// second of a half pair is a page hit.
+#[test]
+fn clip_unbuilt() {
+    let options = Options::new(PPI);
+    check_crop("clip", &clip_page(true), ROWS_WINDOW, &options);
+    check_served("clip", &clip_page(true), &options);
+    // Without the vertex beyond the fixed range the second clip stays unbuilt: its fills take the
+    // shortcut under its box, and the served window builds it no more than its fresh render.
+    check_served("clip near", &clip_page(false), &options);
+    let doc = open(&clip_page(false).bytes());
+    let page = doc.page(1).expect("page 1").expect("page");
+    let mut limited = Options::new(PPI);
+    limited.limits.edges = 16;
+    let whole = ifpdf_render::render(&doc, &page, &limited).map(|_| ());
+    assert!(whole.is_err(), "the page under the edges limit");
+    limited.window = Some(ROWS_WINDOW);
+    let windowed = ifpdf_render::render(&doc, &page, &limited).map(|_| ());
+    assert_eq!(format!("{windowed:?}"), format!("{whole:?}"), "edges");
+    let doc = Arc::new(open(&clip_page(true).bytes()));
+    let kept = KeptDocument::new(doc.clone(), u64::MAX);
+    let half = |y: i32, height: u32| {
+        let mut options = Options::new(PPI);
+        options.window = Some(Window {
+            y,
+            height,
+            ..ROWS_WINDOW
+        });
+        options.kept = Some(kept.clone());
+        outcome(&doc, &options, false).0
+    };
+    half(40, 80);
+    let hits = kept.stats().page_hits;
+    half(35, 90);
+    assert_eq!(kept.stats().page_hits, hits + 1, "{:?}", kept.stats());
+}
+
+/// The exactness of (B) for strokes (coordinator's ruling 3, S1-215 P4), C0 at 72 ppi: under a
+/// triangle clip whose widest row ends at x = 60.5 (its area's box ends at column 61, the box of
+/// [`ifpdf_raster::clip::clip_bound`] too), two thin strokes outside the window's rows, both
+/// outside the clip's area: one whose box (half the width and half a pixel past its line) ends
+/// at 61.25, past the clip's box, is not drawn at all; one whose box reaches 60.75 is drawn, so
+/// it counts in the note of strokes by the standard (ISO 32000-2 10.7.4: a thin width marks
+/// every pixel it touches), as on the page.
+#[test]
+fn clip_box_reach() {
+    let content =
+        "q 10 98 m 60.5 98 l 10 68 l h W n 0.5 w 62 96 m 62 78 l S 61.5 96 m 61.5 78 l S Q";
+    let pdf = Pdf::new(MEDIA, content);
+    let options = Options::new(72);
+    let doc = open(&pdf.bytes());
+    let page = doc.page(1).expect("page 1").expect("page");
+    let whole = ifpdf_render::render(&doc, &page, &options).expect("page");
+    assert!(!whole.warnings.is_empty(), "the thin stroke's note");
+    let window = Window {
+        x: 0,
+        y: 50,
+        width: 144,
+        height: 50,
+    };
+    check_crop("reach", &pdf, window, &options);
+}
+
+/// T-box of brief S1-215 P4 (C), C0, on the tall page (600 rows at [`PPI`]): a horizontal stroke
+/// 10 device pixels wide with butt caps whose path lies on row 296, 4 pixels above window B's
+/// first row 300, paints that row (its box without the stroke's reach, the path ± 2, misses B by
+/// 2 rows); a fill on rows 120 to 179 lies inside window A's rows and outside B's. A through a
+/// store puts the prepared page with the stroke's outside work; B through the store is served by
+/// it and equals B fresh, and B fresh is the page's crop. The diff review of P4: a second page has
+/// a V stroke 40 pixels wide with the triangular join (`4 j`) whose vertex lies on row 265, 35
+/// rows above B's first row: its join reaches B within 2 × the half-width (the raster stroker's
+/// factor at `4 j`), but its box at √2 × the half-width and the pad misses B.
+#[test]
+fn stroke_box_reach() {
+    let strokes = [
+        ("box", "q 0 0 0 1 K 7.2 w 0 J 10 218.88 m 130 218.88 l S Q"),
+        (
+            "triangle",
+            "q 0 0 0 1 K 28.8 w 0 J 4 j 10 244.8 m 70 241.2 l 130 244.8 l S Q",
+        ),
+    ];
+    let options = Options::new(PPI);
+    let a = Window {
+        x: 0,
+        y: 100,
+        width: 200,
+        height: 100,
+    };
+    let b = Window {
+        x: 0,
+        y: 300,
+        width: 200,
+        height: 100,
+    };
+    for (label, stroke) in strokes {
+        let pdf = Pdf::new(TALL, &format!("{stroke} 0 1 0 0 k 20 302.4 100 43.2 re f"));
+        check_crop(label, &pdf, b, &options);
+        check_served_pair(label, &pdf, &options, (a, b));
+    }
+}
+
+/// The security review of S1-215 P4 step 3, C0: under a chain of `depth` equal triangle clips,
+/// `fills` fills outside [`ROWS_WINDOW`]'s rows leave the chain unbuilt; the window's work.
+fn chain_work(depth: usize, fills: usize) -> u64 {
+    let clips = "0 0 m 144 0 l 72 108 l h W n ".repeat(depth);
+    let drawn = "0 0 0 1 k 20 5 30 10 re f ".repeat(fills);
+    let pdf = Pdf::new(MEDIA, &format!("q {clips}{drawn}Q"));
+    let doc = open(&pdf.bytes());
+    let page = doc.page(1).expect("page 1").expect("page");
+    let mut options = Options::new(PPI);
+    options.window = Some(ROWS_WINDOW);
+    let (result, spent, _) = ifpdf_render::render_measured(&doc, &page, &options);
+    result.unwrap_or_else(|e| panic!("{depth} clips, {fills} fills: {e}"));
+    spent.work
+}
+
+/// The security review of S1-215 P4 step 3: the boxes of an unbuilt clip chain are computed once
+/// per node, not per drawing, and charged to the page's work. More drawings cost as much under 40
+/// clips as under one; the same drawings cost more under 40 clips than under one.
+#[test]
+fn clip_chain_linear() {
+    let more = |depth| chain_work(depth, 60) - chain_work(depth, 30);
+    assert_eq!(
+        more(40),
+        more(1),
+        "30 more drawings under 40 clips and under one"
+    );
+    assert!(
+        chain_work(40, 30) > chain_work(1, 30),
+        "the chain's boxes in the page's work"
+    );
+}
+
+/// The screen of the coordinator's decision 7 (brief S1-215 P4): page rows 20 to 109, a window
+/// of a fill list (a window of the whole page renders without one and puts nothing).
+const SCREEN: Window = Window {
+    x: 0,
+    y: 20,
+    width: 200,
+    height: 90,
+};
+
+/// The strip of the coordinator's decision 7 (brief S1-215 P4): page rows 50 to 69.
+const STRIP: Window = Window {
+    x: 0,
+    y: 50,
+    width: 200,
+    height: 20,
+};
+
+/// A fill of 1000 edges (its working memory above the strip's plates) inside [`STRIP`]'s rows
+/// (page rows 53 to 69); with `clip`, under a triangle clip that no other drawing reads; with
+/// `outside`, also a fill inside [`SCREEN`] and outside the strip (rows 82 to 98).
+fn strip_page(clip: bool, outside: bool) -> Pdf {
+    let zigzag: String = (0..1000)
+        .map(|i| format!("{:.1} {} l ", 20.0 + f64::from(i) * 0.1, 58 + (i % 2) * 12))
+        .collect();
+    let clip = if clip {
+        "30 58 m 72 70 l 114 58 l h W n "
+    } else {
+        ""
+    };
+    let mut content = format!("q {clip}0 1 0 0 k 20 58 m {zigzag}h f Q");
+    if outside {
+        content.push_str(" 0 0 1 0 k 10 37 60 12 re f");
+    }
+    Pdf::new(MEDIA, &content)
+}
+
+/// `options` with the window `window`, the memory limit `memory` and the store `kept`.
+fn strip_options(window: Window, memory: u64, kept: Option<&KeptDocument>) -> Options {
+    let mut options = Options::new(PPI);
+    options.window = Some(window);
+    options.limits.memory = memory;
+    options.kept = kept.cloned();
+    options
+}
+
+/// A render's result, `Spent` and content counters as text.
+fn measured(doc: &ifpdf_model::Document, options: &Options) -> String {
+    let page = doc.page(1).expect("page 1").expect("page");
+    format!("{:?}", ifpdf_render::render_measured(doc, &page, options))
+}
+
+/// The coordinator's decision 7 (brief S1-215 P4), (c): the page key holds no memory limit. After
+/// the screen through a store, the strip at the same level with a smaller `limits.memory` is
+/// served by the prepared page, and equals its fresh render field by field.
+#[test]
+fn smaller_memory_served() {
+    let doc = Arc::new(open(&strip_page(true, true).bytes()));
+    let kept = KeptDocument::new(doc.clone(), u64::MAX);
+    let memory = Options::new(PPI).limits.memory;
+    measured(&doc, &strip_options(SCREEN, memory, Some(&kept)));
+    let before = kept.stats();
+    let fresh = measured(&doc, &strip_options(STRIP, memory / 2, None));
+    let served = measured(&doc, &strip_options(STRIP, memory / 2, Some(&kept)));
+    assert_eq!(served, fresh, "the strip through the store");
+    let after = kept.stats();
+    assert_eq!(
+        after.page_hits + after.prepared_hits,
+        before.page_hits + before.prepared_hits + 1,
+        "{after:?}"
+    );
+}
+
+/// The coordinator's decision 7 (brief S1-215 P4), (d): a strip that a store would serve charges
+/// its own need to its own limit. `least` is the smallest memory limit at which the strip's fresh
+/// render succeeds (found by halving); after the screen through a store, the strip through it
+/// equals the fresh render at the screen's limit (first: a strip put through the store replaces
+/// the screen's page record), is refused below `least` exactly as the fresh call, and at `least`
+/// equals the fresh render. Three pages: the strip that the screen's page record serves under the
+/// screen's limit (its drawing inside the strip's rows); with the clip, that the record does not
+/// serve (a screen of half the page's rows or more leaves the clip's box uncounted, the strip
+/// counts it); with the fill outside the strip, that the prepared page serves.
+#[test]
+fn smaller_memory_refused() {
+    for (clip, outside) in [(false, false), (true, false), (true, true)] {
+        let doc = Arc::new(open(&strip_page(clip, outside).bytes()));
+        let page = doc.page(1).expect("page 1").expect("page");
+        let memory = Options::new(PPI).limits.memory;
+        let fits =
+            |limit| ifpdf_render::render(&doc, &page, &strip_options(STRIP, limit, None)).is_ok();
+        let (mut low, mut least) = (0u64, memory);
+        assert!(fits(least) && !fits(low), "{clip} {outside}: the bounds");
+        while least - low > 1 {
+            let mid = low + (least - low) / 2;
+            match fits(mid) {
+                true => least = mid,
+                false => low = mid,
+            }
+        }
+        let kept = KeptDocument::new(doc.clone(), u64::MAX);
+        measured(&doc, &strip_options(SCREEN, memory, Some(&kept)));
+        for limit in [memory, least - 1, least] {
+            let fresh = measured(&doc, &strip_options(STRIP, limit, None));
+            let served = measured(&doc, &strip_options(STRIP, limit, Some(&kept)));
+            assert_eq!(
+                served, fresh,
+                "{clip} {outside}: the strip at {limit} (least {least})"
+            );
+        }
+    }
+}
+
+/// [`strip_options`] at the default memory limit with `threads` threads.
+fn threaded(window: Window, threads: usize, kept: Option<&KeptDocument>) -> Options {
+    let mut options = strip_options(window, Options::new(PPI).limits.memory, kept);
+    options.threads = threads;
+    options
+}
+
+/// The coordinator's decision 8 (brief S1-215 P4), (b): the page key holds no thread count. The
+/// page's 150 rows are within one default band (`Options::band_rows` 0: about 4 MiB of band
+/// buffers), so one thread and 4 threads paint [`SCREEN`] in one band of the fill list. After the
+/// screen through a store with one thread, the screen with 4 threads is served by its page record,
+/// and [`STRIP`] at the same level with 2 threads by its prepared page (the record does not serve
+/// the strip: `smaller_memory_refused`'s third page); each equals its fresh render field by field.
+#[test]
+fn threads_served() {
+    let doc = Arc::new(open(&strip_page(true, true).bytes()));
+    let kept = KeptDocument::new(doc.clone(), u64::MAX);
+    measured(&doc, &threaded(SCREEN, 1, Some(&kept)));
+    for (window, threads, record) in [(SCREEN, 4, true), (STRIP, 2, false)] {
+        let before = kept.stats();
+        let fresh = measured(&doc, &threaded(window, threads, None));
+        let served = measured(&doc, &threaded(window, threads, Some(&kept)));
+        assert_eq!(served, fresh, "{window:?} at {threads} threads");
+        let after = kept.stats();
+        let hits = |s: &ifpdf_render::KeptStats| match record {
+            true => (s.page_hits, s.prepared_hits),
+            false => (s.prepared_hits, s.page_hits),
+        };
+        assert_eq!(
+            hits(&after),
+            (hits(&before).0 + 1, hits(&before).1),
+            "{window:?} at {threads} threads: {after:?}"
+        );
+    }
+}
+
+/// The coordinator's decision 8 (brief S1-215 P4), (A): the tile sample raster of a tiling
+/// pattern is charged once per thread (`device/tiles.rs`), so a page record whose phase A charged
+/// it serves only a render of its own thread count. After [`tiling`]'s [`SCREEN`] through a store
+/// with one thread, the screen with 4 threads takes no page record (the prepared page replays its
+/// calls on the render's own device, which charges its own threads); the record it puts serves the
+/// next screen with 4 threads. Each equals the fresh 4-thread render field by field,
+/// `Spent::memory` included.
+#[test]
+fn tiling_threads() {
+    let doc = Arc::new(open(&tiling().bytes()));
+    let kept = KeptDocument::new(doc.clone(), u64::MAX);
+    measured(&doc, &threaded(SCREEN, 1, Some(&kept)));
+    let fresh = measured(&doc, &threaded(SCREEN, 4, None));
+    for hits in [0, 1] {
+        let before = kept.stats();
+        let served = measured(&doc, &threaded(SCREEN, 4, Some(&kept)));
+        assert_eq!(served, fresh, "the screen at 4 threads, page hits +{hits}");
+        let after = kept.stats();
+        assert_eq!(after.page_hits, before.page_hits + hits, "{after:?}");
+    }
+}
+
+/// A page of one fill inside [`SCREEN`] after a path of 1000 line segments: with `clip`, the path
+/// ends in `W n` and clips the fill; without, in `n`. The operators and operands are the same.
+fn clip_copy_page(clip: bool) -> Pdf {
+    let zigzag: String = (0..1000)
+        .map(|i| format!("{:.1} {} l ", 20.0 + f64::from(i) * 0.1, 30 + (i % 2) * 60))
+        .collect();
+    let end = if clip { "W n" } else { "n" };
+    let content = format!("q 10 60 m {zigzag}h {end} 0 1 0 0 k 20 40 100 40 re f Q");
+    Pdf::new(MEDIA, &content)
+}
+
+/// The previous diff review of brief S1-215 P4, finding 2 (the coordinator's decision 5: the
+/// prepared page is charged to the store's limit): a clip copy in the prepared page charges its
+/// path's segments. [`SCREEN`] of the clipped and the unclipped [`clip_copy_page`], each through
+/// its own store: the same calls but for the clip, so the prepared pages' held bytes differ by at
+/// least the clip path's 1000 segments.
+#[test]
+fn clip_copy_charged() {
+    let held = |clip: bool| {
+        let doc = Arc::new(open(&clip_copy_page(clip).bytes()));
+        let kept = KeptDocument::new(doc.clone(), u64::MAX);
+        measured(&doc, &threaded(SCREEN, 1, Some(&kept)));
+        kept.stats()
+    };
+    let (clipped, plain) = (held(true), held(false));
+    let segments = 1000 * std::mem::size_of::<ifpdf_content::Segment>() as u64;
+    assert!(
+        clipped.prepared_held >= plain.prepared_held + segments,
+        "{segments}: {clipped:?} {plain:?}"
+    );
 }

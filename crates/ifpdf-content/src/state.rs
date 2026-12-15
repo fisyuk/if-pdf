@@ -2,7 +2,7 @@
 //! The values are as in the file; device parameters are not interpreted.
 use std::sync::{Arc, OnceLock};
 
-use ifpdf_model::{Name, Object, Value};
+use ifpdf_model::{Name, Object, Resources, Value};
 
 use crate::color::{Color, ColorSpace};
 use crate::font::{Font, Glyph};
@@ -352,6 +352,100 @@ pub struct GState<'d> {
     pub(crate) saved_bytes: usize,
 }
 
+/// S1-215 P4 (C): the owned form of a [`GState`] that the render store keeps (a prepared
+/// page), its patterns without their resources
+/// ([`crate::PatternOwned`]): the render reads none of them, and a replay binds the page's
+/// ([`GStateOwned::bind`]). Every `Arc` is the state's own, so a bound state shares its nodes,
+/// masks, fonts and spaces with the recorded one.
+#[doc(hidden)]
+#[derive(Clone, Debug)]
+pub struct GStateOwned {
+    pub ctm: Matrix,
+    pub base: Matrix,
+    pub clip: Arc<Clip>,
+    pub fill: crate::color::ColorOwned,
+    pub stroke: crate::color::ColorOwned,
+    pub line: Line,
+    pub intent: Name,
+    pub black_point: BlackPoint,
+    pub flatness: f64,
+    pub smoothness: Option<f64>,
+    pub stroke_adjust: Option<bool>,
+    pub overprint: Overprint,
+    pub blend: Arc<Object>,
+    pub alpha: Alpha,
+    pub soft_mask: Option<Arc<SoftMask>>,
+    pub text_knockout: bool,
+    pub device: Arc<DeviceParams>,
+    pub text: TextState,
+    clip_segments: usize,
+    clip_nodes: usize,
+    saved_dash: usize,
+    saved_bytes: usize,
+}
+
+impl GState<'_> {
+    /// S1-215 P4 (C): the owned form of the state ([`GStateOwned`]).
+    #[doc(hidden)]
+    pub fn owned(&self) -> GStateOwned {
+        GStateOwned {
+            ctm: self.ctm,
+            base: self.base,
+            clip: Arc::clone(&self.clip),
+            fill: self.fill.owned(),
+            stroke: self.stroke.owned(),
+            line: self.line.clone(),
+            intent: self.intent.clone(),
+            black_point: self.black_point,
+            flatness: self.flatness,
+            smoothness: self.smoothness,
+            stroke_adjust: self.stroke_adjust,
+            overprint: self.overprint,
+            blend: Arc::clone(&self.blend),
+            alpha: self.alpha,
+            soft_mask: self.soft_mask.clone(),
+            text_knockout: self.text_knockout,
+            device: Arc::clone(&self.device),
+            text: self.text.clone(),
+            clip_segments: self.clip_segments,
+            clip_nodes: self.clip_nodes,
+            saved_dash: self.saved_dash,
+            saved_bytes: self.saved_bytes,
+        }
+    }
+}
+
+impl GStateOwned {
+    /// S1-215 P4 (C): the state with its patterns bound to `resources` (a replay binds the page's).
+    #[doc(hidden)]
+    pub fn bind<'d>(&self, resources: &Resources<'d>) -> GState<'d> {
+        GState {
+            ctm: self.ctm,
+            base: self.base,
+            clip: Arc::clone(&self.clip),
+            fill: self.fill.bind(resources),
+            stroke: self.stroke.bind(resources),
+            line: self.line.clone(),
+            intent: self.intent.clone(),
+            black_point: self.black_point,
+            flatness: self.flatness,
+            smoothness: self.smoothness,
+            stroke_adjust: self.stroke_adjust,
+            overprint: self.overprint,
+            blend: Arc::clone(&self.blend),
+            alpha: self.alpha,
+            soft_mask: self.soft_mask.clone(),
+            text_knockout: self.text_knockout,
+            device: Arc::clone(&self.device),
+            text: self.text.clone(),
+            clip_segments: self.clip_segments,
+            clip_nodes: self.clip_nodes,
+            saved_dash: self.saved_dash,
+            saved_bytes: self.saved_bytes,
+        }
+    }
+}
+
 impl<'d> GState<'d> {
     pub(crate) fn new(ctm: Matrix) -> GState<'d> {
         GState {
@@ -381,6 +475,7 @@ impl<'d> GState<'d> {
     }
 
     /// The segments of the clip chain of this state.
+    #[doc(hidden)]
     pub fn clip_segments(&self) -> usize {
         self.clip_segments
     }

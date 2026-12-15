@@ -11,7 +11,7 @@ use crate::limits::{Error, Limits, Work, check, reserve};
 #[cfg(test)]
 use crate::outline::outline;
 use crate::outline::{FBox, Method, Outline, Stored, plan, wide, write};
-use crate::path::Path;
+use crate::path::{Item, Path};
 use crate::region::{Area, Builder, PixelRect, Runs};
 
 /// The fill rule (§4.5).
@@ -97,6 +97,19 @@ impl RowCut {
         };
     }
 
+    /// S1-215 P4 (A): the uncut runs' nonemptiness from the runs `runs` a row call built and its
+    /// facts: `Some(true)` where they hold a span, `Some(false)` where no range was cut (they are
+    /// the uncut runs), `None` where only a search tells ([`fill_search`]).
+    pub fn nonempty(&self, runs: &Runs) -> Option<bool> {
+        if !runs.is_empty() {
+            Some(true)
+        } else if self.cut {
+            None
+        } else {
+            Some(false)
+        }
+    }
+
     /// The uncut range [b, end) against the window `rows`.
     fn of(b: i64, end: i64, rows: Rows) -> RowCut {
         if end <= b {
@@ -116,6 +129,119 @@ impl RowCut {
 /// limits follow the built rows.
 pub fn fill_rows(path: &Path, fill: &Fill<'_>, rows: Rows) -> Result<(Runs, Work, RowCut), Error> {
     fill_keep(path, fill, None, rows)
+}
+
+/// S1-215 P4 (C): the device rows `[y0, y1)` outside which a drawing of `path` paints nothing
+/// (the prepared page's box of a drawing): the rows of its points (a curve lies in the hull of its
+/// control points) or of its lone point, widened on each side by `reach` pixels (a stroke's) and
+/// by 2 more for rounding, snapping and stroke adjustment. `None` for a path with no point or
+/// beyond the fixed range, or a `reach` not finite: such a drawing has no box.
+pub fn reach_rows(path: &Path, reach: f64) -> Option<(i32, i32)> {
+    if path.beyond_fixed() || !reach.is_finite() || reach < 0.0 {
+        return None;
+    }
+    let mut ys = path
+        .subpaths
+        .iter()
+        .flat_map(|sub| {
+            std::iter::once(sub.start.1).chain(sub.items.iter().flat_map(|item| match *item {
+                Item::Line(p) => [p.1, p.1, p.1],
+                Item::Curve(a, b, c) => [a.1, b.1, c.1],
+            }))
+        })
+        .chain(path.lone_point().map(|p| p.1));
+    let first = ys.next()?;
+    let (lo, hi) = ys.fold((first, first), |(lo, hi), y| (lo.min(y), hi.max(y)));
+    let pad = reach + 2.0;
+    let (y0, y1) = ((lo - pad).floor(), (hi + pad).floor() + 1.0);
+    (y0.is_finite() && y1.is_finite()).then_some((y0 as i32, y1 as i32))
+}
+
+/// S1-215 P4 (A): whether the uncut [`fill`] of `path` holds a span, for a fill whose row call
+/// with the window `rows` ([`fill_rows`]) built none. The range rows outside the window are
+/// searched from the range's top row down in rounds of 64 rows, doubled each round; each round is
+/// built as a window of its rows (each row equals the uncut fill's row, through the clip), and the
+/// search stops at the first round with a span. Its start does not depend on the window, so a
+/// window that misses the range gives the same rounds and work. The work: the rounds' records
+/// summed, edges and memory as maxima.
+pub fn fill_search(path: &Path, fill: &Fill<'_>, rows: Rows) -> Result<(bool, Work), Error> {
+    let method = if path.subpaths_len() <= 50 {
+        Method::Exact
+    } else {
+        Method::Bisect
+    };
+    let plan = plan(path, method, fill.flatness, fill.frame, fill.limits);
+    if !plan
+        .source
+        .is_some_and(|source| reaches(&source, fill.clip))
+    {
+        return Ok((false, Work::default()));
+    }
+    plan.check()?;
+    check("work", plan.points, fill.limits.work)?;
+    check(
+        "memory",
+        plan.memory(path.subpaths_len()),
+        fill.limits.memory,
+    )?;
+    let outline = write(path, &plan, method, fill.flatness, fill.frame)?;
+    let rect = if fill.variant == Variant::Transparent {
+        rectangle(&outline)
+    } else {
+        None
+    };
+    let paint = if fill.variant == Variant::Transparent
+        || (path.is_curved() && flatten::clamped(fill.flatness) < 1.0)
+    {
+        Paint::Rows
+    } else {
+        Paint::Chains
+    };
+    search_outline(&outline, rect.as_ref(), fill, paint, rows)
+}
+
+/// [`fill_search`] of the outline `o` (`rect`: its rectangle under transparency) painted by
+/// `paint`.
+pub(crate) fn search_outline(
+    o: &Outline,
+    rect: Option<&FBox>,
+    fill: &Fill<'_>,
+    paint: Paint,
+    rows: Rows,
+) -> Result<(bool, Work), Error> {
+    let round = |window: (i32, i32)| match rect {
+        Some(r) => rect_pixels(o, r, fill, Some(window)),
+        None => pixels_keep(o, fill, paint, None, Some(window)),
+    };
+    // An empty window builds no row and gives the range.
+    let (_, _, probe) = round((i32::MIN, i32::MIN))?;
+    let Some((b, end)) = probe.rows else {
+        return Ok((false, Work::default()));
+    };
+    let (b, end) = (i64::from(b), i64::from(end));
+    let (s0, s1) = rows.map_or((b, b), |(a, z)| {
+        (i64::from(a).max(b), i64::from(z).min(end))
+    });
+    let mut total = Work::default();
+    let (mut lo, mut m) = (b, 64i64);
+    while lo < end {
+        if s0 < s1 && (s0..s1).contains(&lo) {
+            lo = s1;
+            continue;
+        }
+        let stop = if s0 < s1 && lo < s0 { s0 } else { end };
+        let hi = lo.saturating_add(m).min(stop);
+        let (runs, work, _) = round((lo as i32, hi as i32))?;
+        total.edges = total.edges.max(work.edges);
+        total.records = total.records.saturating_add(work.records);
+        total.memory = total.memory.max(work.memory);
+        if !runs.is_empty() {
+            return Ok((true, total));
+        }
+        lo = hi;
+        m = m.saturating_mul(2);
+    }
+    Ok((false, total))
 }
 
 /// The pixels of double painting ([`fill_twice`]): `(row, column)`.
