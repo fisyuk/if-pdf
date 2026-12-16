@@ -2370,13 +2370,40 @@ fn portrait_rows_repeat_first_row() {
     assert!(checked > 1000, "{checked}");
 }
 
+/// T-plan of brief S1-215 P3: on every image row j of the `Portrait` placement `p`, the expansion of
+/// [`Placement::portrait_plan`] (its spans on each device row of [`Placement::portrait_rows`]) is
+/// the paints of [`Placement::row_spans`], and [`PortraitPlan::work`] its work.
+fn plan_follows_row_spans(p: &Placement, visible: &PixelRect, label: &str) {
+    let plan = p.portrait_plan(visible).expect(label);
+    for j in 0..p.height {
+        let mut want = Vec::new();
+        let work = p
+            .row_spans(j, visible, u64::MAX, |y, x0, x1, i| {
+                want.push((y, x0, x1, i))
+            })
+            .expect(label);
+        let rows = p.portrait_rows(j, visible);
+        let mut got = Vec::new();
+        for y in rows.map_or(0..0, |(y0, y1)| y0..y1) {
+            got.extend(plan.spans.iter().map(|&(x0, x1, i)| (y, x0, x1, i)));
+        }
+        assert_eq!(got, want, "{label} row {j}: the plan's paints");
+        assert_eq!(
+            rows.map_or(0, |rows| plan.work(rows)),
+            work,
+            "{label} row {j}: work"
+        );
+    }
+}
+
 /// T-geom of brief S1-215 P1: for Portrait and Landscape placements of either sign per axis, the
 /// edges of `Branch::Mono` and `Branch::Frac` (Low, and High in Portrait for Frac), an upscale (3
 /// samples over 20 pixels) and a downscale (20 samples over 7 pixels), and visible rectangles
 /// inside the image, crossing each of its edges by a fractional sample, or missing it: on every
 /// image row, [`Placement::row_paints`] says whether [`Placement::row_spans`] paints, and the
 /// distinct samples it paints, in the order of their first paint, are
-/// [`Placement::row_samples`]. A skew placement has no sample list.
+/// [`Placement::row_samples`]. A skew placement has no sample list. T-plan (S1-215 P3,
+/// [`plan_follows_row_spans`]) on each `Portrait` case.
 #[test]
 fn row_samples_follow_row_spans() {
     let mut painted = 0;
@@ -2424,6 +2451,9 @@ fn row_samples_follow_row_spans() {
                     for visible in visibles {
                         let label = format!("{ctm:?} {branch:?} {visible:?}");
                         let samples = p.row_samples(&visible).expect(&label);
+                        if !landscape {
+                            plan_follows_row_spans(&p, &visible, &label);
+                        }
                         for j in 0..p.height {
                             let mut order: Vec<u32> = Vec::new();
                             p.row_spans(j, &visible, u64::MAX, |_, _, _, i| {

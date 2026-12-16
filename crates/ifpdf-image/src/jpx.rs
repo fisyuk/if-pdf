@@ -346,15 +346,22 @@ fn fallback(
 }
 
 /// Decompression by the plan: codestream rows of ⌈W·n·bits/8⌉ bytes as one stream.
+///
+/// `room`: the room of the decode and W, OpenJPEG's working memory held with the output
+/// ([`crate::Layout::codec_memory`]); OpenJPEG's budget is then min(`codec_memory`, W + the room
+/// left), a stop by the room `memory` (S1-226, decision 4).
 pub(crate) fn decode(
     data: &[u8],
     plan: &Plan,
     limits: &Limits,
+    room: Option<(crate::data::Room, u64)>,
     notes: &mut Notes,
 ) -> Result<Vec<u8>, Error> {
+    let budget = room.map(|(room, w)| w.saturating_add(room.left()));
+    let by_room = budget.filter(|&budget| budget < limits.codec_memory);
     let jpx_limits = ifpdf_jpx::Limits {
         max_output_bytes: limits.image_bytes,
-        max_memory: limits.codec_memory,
+        max_memory: by_room.unwrap_or(limits.codec_memory).max(1),
         max_components: 32,
     };
     let options = ifpdf_jpx::Options {
@@ -363,6 +370,12 @@ pub(crate) fn decode(
     };
     let decoded =
         ifpdf_jpx::decode(data, &jpx_limits, &options).map_err(|error| match error.kind {
+            ifpdf_jpx::ErrorKind::Limit
+                if by_room.is_some() && error.message.contains("codec_memory") =>
+            {
+                let limit = room.map_or(u64::MAX, |(room, _)| room.limit);
+                crate::limit("memory", limit.saturating_add(1), limit)
+            }
             ifpdf_jpx::ErrorKind::Limit => {
                 let what = if error.message.contains("codec_memory") {
                     "codec_memory"

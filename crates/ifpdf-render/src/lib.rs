@@ -777,8 +777,9 @@ pub struct Options {
     pub band_rows: u32,
     /// The rows in a pass of the streaming render [`render_rows`] (brief S1-36, R2, R3): 0 means by
     /// the plan from `limits.memory` (S1-94, decision 1: a row is the plates twice — the bands and
-    /// their joined copy — and a row of the compositor page buffer, over the phase A ceilings;
-    /// below them the rows that `memory` holds). The output does not depend on the number of
+    /// their joined copy — and a row of the compositor page buffer, over the phase A reserve, with
+    /// a third of a row more for what the process holds beyond its counted bytes (S1-226); below
+    /// the phase A ceilings and two rows the rows that `memory` holds). The output does not depend on the number of
     /// passes (A2, A3); another number is for tests and measurements, and its passes keep the live
     /// budgets of the plan's (a pass over them is retried with R / 2). [`render`] (a page in
     /// memory) goes in one pass.
@@ -2526,11 +2527,29 @@ fn budget_applies(options: &Options, pass: &Pass) -> bool {
         && options.window.is_none()
 }
 
-/// The memory estimate of phase A (brief S1-36, R3, decision 8): the ceilings of the caches and
-/// buffers by the limits — the clip, glyphs, FreeType, the image colour cache, the colour cache,
-/// the image data and codec. The working memory of a fill is not in the estimate: its limit is live
-/// (a repeat of the pass with R / 2).
+/// The phase A reserve of the main rule (brief S1-226, decision 1; `docs/tasks/S1-226/design.md`,
+/// "The rule"): the ceilings of the phase A parts the live checks do not see — the glyph cache,
+/// FreeType, the colour caches — and `limits.image_bytes`, the room of image data (a draw's data
+/// and the decompression cache, which persists over passes). The clip cache, the image colour
+/// cache and codec memory are counted live and checked before each allocation, so a refusal is a
+/// memory refusal the R / 2 retry takes; they are not reserved. The working memory of a fill is
+/// not in it either: its limit is live.
 fn a_memory(options: &Options) -> u64 {
+    [
+        options.fonts.cache as u64,
+        options.fonts.memory as u64,
+        options.color.cache as u64,
+        options.limits.image_bytes,
+    ]
+    .iter()
+    .fold(0u64, |a, b| a.saturating_add(*b))
+}
+
+/// The phase A ceilings C (brief S1-36, R3, decision 8): the ceilings of the caches and buffers by
+/// the limits — the clip, glyphs, FreeType, the image colour cache, the colour cache, the image
+/// data and codec. The main rule of [`plan_rows`] applies from C and two rows (brief S1-226,
+/// decision 2).
+fn ceilings(options: &Options) -> u64 {
     let l = &options.limits;
     [
         l.clip_cache,
@@ -2545,14 +2564,22 @@ fn a_memory(options: &Options) -> u64 {
     .fold(0u64, |a, b| a.saturating_add(*b))
 }
 
+/// What the process holds for a pass row beyond the row's counted bytes: the row's bytes divided
+/// by this, a third (S1-226, the coordinator's ruling Q1: `limits.memory` binds the process's peak footprint;
+/// `docs/tasks/S1-226/design.md`, "The resident share"). The main rule of [`plan_rows`] divides
+/// by a row and this share of it; one pass and the fallbacks below C and two rows do not.
+const RESIDENT_SHARE: u64 = 3;
+
 /// Rows per pass by the plan (S1-36 R3; S1-75 P3, R3; S1-94, decision 1). One cost model: a row
 /// is the plates twice (the bands of the pass and their joined copy at the output) and a row of
 /// the compositor page buffer by [`device::compose::pixel_bytes`] (`compose` — its channels,
 /// [`compose_channels`]; `None` — no compositor), with [`Options::smooth_mask`] the mask's byte
-/// per pixel too (S1-75 P4c: the mask goes by passes); `a` is the phase A memory
-/// ([`a_memory`]). One pass when `a` and the rows of the page fit `memory`; else
-/// R = ⌊(memory − a) / row bytes⌋ rows when R ≥ 2. Fewer than two rows (memory below phase A
-/// and two rows, S1-75 P3: phase A is a sum of ceilings, not what the page holds; the live
+/// per pixel too (S1-75 P4c: the mask goes by passes); `a` is the phase A reserve
+/// ([`a_memory`]). One pass when `a` and the rows of the page fit `memory`; else, from the phase A
+/// ceilings and two rows (`memory` ≥ C + 2 · row bytes, C [`ceilings`]),
+/// R = ⌊(memory − a) / (row bytes + ⌊row bytes / [`RESIDENT_SHARE`]⌋)⌋ rows: a pass row also
+/// costs what the process holds beyond its counted bytes. Below C and two rows (S1-75 P3: phase A is a sum of
+/// ceilings, not what the page holds; the live
 /// checks of the device and the R / 2 retry hold the limit): R′ = ⌊memory / row bytes⌋ rows
 /// when R′ ≥ 2 (one pass when the rows of the page fit); R′ < 2 — one pass when the page
 /// buffers (plates, compositor and mask) fit `memory`, else a refusal before the pass, `need` —
@@ -2566,8 +2593,9 @@ fn plan_rows(
     plan_rows_main(options, geometry, planes, compose).map(|(rows, _)| rows)
 }
 
-/// [`plan_rows`], and whether its rows come from the main rule (one pass, or M ≥ a + R·row with
-/// R ≥ 2), not from the fallbacks below phase A (brief S1-181 P4, D2).
+/// [`plan_rows`], and whether its rows come from the main rule (one pass, or M ≥ C + 2 · row,
+/// C [`ceilings`]), not from the fallbacks below C and two rows (brief S1-181 P4, D2; S1-226,
+/// decision 2).
 fn plan_rows_main(
     options: &Options,
     geometry: &Geometry,
@@ -2587,11 +2615,13 @@ fn plan_rows_main(
     if a.saturating_add(u64::from(height).saturating_mul(row)) <= memory {
         return Ok((height, true));
     }
-    let rows = memory.saturating_sub(a) / row;
-    if rows >= 2 {
-        return Ok((rows_of(rows), true));
+    // The main rule from C and two rows (S1-226, decision 2); a pass row with its resident share
+    // (the coordinator's ruling Q1).
+    if memory >= ceilings(options).saturating_add(row.saturating_mul(2)) {
+        let resident = row.saturating_add(row / RESIDENT_SHARE);
+        return Ok((rows_of(memory.saturating_sub(a) / resident), true));
     }
-    // Below phase A and two rows: phase A's ceilings left out (they are ceilings, not what the
+    // Below C and two rows: phase A's ceilings left out (they are ceilings, not what the
     // page holds); the live checks and the R / 2 retry hold the limit.
     let rows = memory / row;
     if rows >= 2 {
@@ -3035,8 +3065,9 @@ fn page_group_channels(page: &Page<'_>) -> Option<usize> {
 /// the work before rendering ([`render_rows`]: phase A in each pass). The page census is
 /// the caller's (`Interpreter::inks` with the same limits and the device matrix); the number
 /// excludes the R / 2 retries after a memory refusal. The plan is the render's (S1-94,
-/// decision 1: rows of twice the plates and a compositor row over phase A, below phase A the
-/// fallback); a plan refusal is the same as the render's.
+/// decision 1: rows of twice the plates and a compositor row, and a third of a row the process
+/// holds beyond them (S1-226), over the phase A reserve, below the phase A ceilings and two rows
+/// the fallback); a plan refusal is the same as the render's.
 pub fn passes(
     doc: &Document,
     page: &Page<'_>,
@@ -3405,7 +3436,8 @@ pub(crate) struct PageRecord {
     content: ifpdf_content::Spent,
     cmds: Option<list::Capture>,
     /// E of brief S1-207 P1, D4: the bounding box of the areas the eligible image draws of phase A
-    /// sampled uncut; `None` when there were none.
+    /// sampled uncut and of the uncut drawing rectangles of its eligible shading draws (brief
+    /// S1-230 P1, D3); `None` when there were none.
     extent: Option<ifpdf_raster::PixelRect>,
     /// The row extent of brief S1-215 P2 (`design.md`, 'The store'): the uncut fill range rows of
     /// the eligible paths phase A did not cut; `None` when there were none.
@@ -3421,12 +3453,13 @@ pub(crate) struct PageRecord {
 
 impl PageRecord {
     /// A record serves a render with the held area `held` (`None`: the whole page) when its
-    /// eligible image draws sampled inside it (brief S1-207 P1, D4) and its eligible paths' range
-    /// rows lie inside its rows (brief S1-215 P2): a fresh render there cuts none of them. A held
-    /// area of at least half the page's rows cuts no path ([`device::half`], variant (B)). Its
-    /// phase A took its paths to the window's rows exactly where the render's does (brief S1-215
-    /// P4, the coordinator's decision 7 (d)) where the boxes of unbuilt clips went into its
-    /// counters. It serves only a render of `threads` its phase A's memory holds
+    /// eligible image draws sampled inside it (brief S1-207 P1, D4), its eligible shading draws'
+    /// uncut drawing rectangles lie inside it (brief S1-230 P1, D3), and its eligible paths'
+    /// range rows lie inside its rows (brief S1-215 P2): a fresh render there cuts none of them.
+    /// A held area of at least half the page's rows cuts no path ([`device::half`], variant
+    /// (B)). Its phase A took its paths to the window's rows exactly where the render's does
+    /// (brief S1-215 P4, the coordinator's decision 7 (d)) where the boxes of unbuilt clips went
+    /// into its counters. It serves only a render of `threads` its phase A's memory holds
     /// ([`PageRecord::serves_threads`]).
     pub(crate) fn serves(&self, held: Option<ifpdf_raster::PixelRect>, threads: usize) -> bool {
         if !self.serves_threads(threads) {
@@ -4355,7 +4388,7 @@ fn run(
     }
     // The put (brief S1-178 P2, D12): an `Ok` render in one pass on the list path, not cancelled,
     // whose capture stayed within the store limit; under the held area when phase A cut an image
-    // draw (brief S1-207 P1, D4).
+    // draw (brief S1-207 P1, D4) or a shading draw (brief S1-230 P1, D3).
     if let (Ok(_), Some(kept), Some(key), Some(bytes)) = (
         &result,
         &kept,
@@ -4637,6 +4670,102 @@ fn dedup(warnings: &mut Vec<Warning>) {
 
 /// The flags that the device met without a census (guard: the census did not give them).
 pub(crate) type Features = BTreeSet<Feature>;
+
+/// T1 of brief S1-226: the main rule's reserve and its threshold, at a geometry no limit below
+/// takes in one pass (a + H · `row` > M).
+#[cfg(test)]
+mod plan_reserve {
+    use super::*;
+
+    const RAISE: u64 = 64 << 20;
+    const PLANES: usize = 10;
+
+    fn geometry() -> Geometry {
+        let unit = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+        Geometry {
+            width: 25_000,
+            height: 8000,
+            default: unit,
+            device: unit,
+            beyond_gs: false,
+            gs_media: None,
+            media: None,
+        }
+    }
+
+    fn plan(options: &Options) -> (u32, bool) {
+        plan_rows_main(options, &geometry(), PLANES, None).unwrap()
+    }
+
+    fn row(options: &Options) -> (u64, u64) {
+        let geometry = geometry();
+        let (row, _) = row_cost(options, geometry.width, PLANES, None);
+        (row, u64::from(geometry.height))
+    }
+
+    type Raise = fn(&mut Options);
+
+    /// T1 (a): at M = C + 64 MiB + 2 · `row`, a ceiling raised by 64 MiB lowers the rows when its
+    /// part stays in the reserve (the audit: the glyph cache, FreeType, the colour caches, image
+    /// data) and leaves them when its part is counted live (the clip cache, the image colour cache,
+    /// codec memory); the main rule's flag holds at every raise.
+    #[test]
+    fn reserve_holds_the_parts_the_checks_do_not_see() {
+        let base = Options::default();
+        let (row, height) = row(&base);
+        assert!(row >= 500_000 && height >= 3000, "row {row}, H {height}");
+        let memory = ceilings(&base) + RAISE + 2 * row;
+        let at = |raise: Raise| {
+            let mut options = base.clone();
+            raise(&mut options);
+            options.limits.memory = memory;
+            assert!(a_memory(&options) + height * row > memory);
+            plan(&options)
+        };
+        let before = at(|_| {});
+        assert!(before.1);
+        let kept: [(&str, Raise); 4] = [
+            ("glyph cache", |o| o.fonts.cache += RAISE as usize),
+            ("FreeType", |o| o.fonts.memory += RAISE as usize),
+            ("colour caches", |o| o.color.cache += RAISE as usize),
+            ("image data", |o| o.limits.image_bytes += RAISE),
+        ];
+        for (name, raise) in kept {
+            let after = at(raise);
+            assert!(
+                after.1 && after.0 < before.0,
+                "{name}: {after:?}, before {before:?}"
+            );
+        }
+        let counted: [(&str, Raise); 3] = [
+            ("clip cache", |o| o.limits.clip_cache += RAISE),
+            ("image colour cache", |o| o.limits.image_cache += RAISE),
+            ("codec memory", |o| o.limits.codec_memory += RAISE),
+        ];
+        for (name, raise) in counted {
+            assert_eq!(at(raise), before, "{name}");
+        }
+    }
+
+    /// T1 (b): below C + 2 · `row` (at a + 2 · `row` too) today's fallback, ⌊M / `row`⌋ rows;
+    /// from C + 2 · `row` the main rule, ⌊(M − a) / (`row` + ⌊`row` / 3⌋)⌋ rows (the resident
+    /// share, the coordinator's ruling Q1).
+    #[test]
+    fn main_rule_starts_at_the_ceilings() {
+        let mut options = Options::default();
+        let (row, height) = row(&options);
+        let (a, c) = (a_memory(&options), ceilings(&options));
+        assert!(a < c && a + height * row > c + 2 * row);
+        for memory in [c + 2 * row - 1, a + 2 * row] {
+            options.limits.memory = memory;
+            let rows = u32::try_from((memory / row).min(height)).unwrap();
+            assert_eq!(plan(&options), (rows, false), "M {memory}");
+        }
+        options.limits.memory = c + 2 * row;
+        let rows = u32::try_from((c + 2 * row - a) / (row + row / 3)).unwrap();
+        assert_eq!(plan(&options), (rows, true));
+    }
+}
 
 /// The plans of a streaming render's passes and an overflow at its first paint (brief S1-181 P4,
 /// T7, T3 (f)).

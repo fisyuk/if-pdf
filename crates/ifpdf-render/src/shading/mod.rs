@@ -718,7 +718,8 @@ fn draw(
     }
     // `R` (§3.2): the outer frame of the region ∩ the page. In a tiling pattern cell the shading
     // layout — by the `R` of the cell raster (the cell clip frame ∩ the tile frame, without the
-    // page), the rows of the region are drawn — both in raster coordinates.
+    // page), the rows of the region are drawn — both in raster coordinates. `laid` is the layout
+    // rectangle, `r` the drawing rectangle before the window's cut (brief S1-230 P1, D1).
     let outer = t.layout.unwrap_or_else(|| region.outer());
     let page = PixelRect {
         x0: outer.x0.max(0),
@@ -884,6 +885,12 @@ fn draw(
             }
         }
     }
+    // D2 of S1-230 P1: a draw of types 2 to 7 (type 1 stops at a faulting pixel, so the window's
+    // pixels depend on those outside it) that paints page device pixels draws only inside the
+    // window's held area. A group that notes spans leaving its frame does not keep the draw uncut
+    // (brief S1-231 P1, D1): the cut draw's probe gives the note (`edge`).
+    let eligible = parsed.kind >= 2 && dev.cuttable();
+    let edge = composed && t.frame.is_some() && dev.compose_shading_edge();
     let offset = dev.offset();
     // The CTM already ends on the raster in the cell raster of an axis-aligned lattice (the tile
     // CTM is in raster pixels) and wherever the tile shift is non-zero (only inside such a cell,
@@ -926,10 +933,24 @@ fn draw(
     } else {
         (true, None)
     };
+    // D1, D3 of S1-230 P1: the drawing rectangle of an eligible draw is `page` ∩ H, and `page`
+    // joins the store's extent E; the layout rectangle `laid` stays.
+    let drawing = if eligible {
+        dev.image_cut.take(page)
+    } else {
+        r
+    };
+    // D1 of S1-231 P1: the frame of a cut draw's probe, which looks for the spans of the uncut draw
+    // leaving the frame of its group; none where the uncut drawing rectangle lies inside the frame
+    // (the spans lie in the region, the region in it).
+    let probe = t.frame.filter(|f| {
+        edge && drawing != r && !(r.x0 >= f.x0 && r.y0 >= f.y0 && r.x1 <= f.x1 && r.y1 <= f.y1)
+    });
     let canvas = Canvas {
         target: &mut dev.target,
         region: &region,
-        r,
+        r: drawing,
+        uncut: r,
         drawn,
         pixels: 0,
         left,
@@ -951,6 +972,7 @@ fn draw(
         shift,
         cancel: &dev.cancel,
         coverage: None,
+        probe: false,
     };
     // D1 of S1-197: the exact chain of type 1 to the raster of the geometry.
     let to_raster = func::chain(&t.full.exact, &device);
@@ -985,31 +1007,17 @@ fn draw(
     // The frame of the gs shading group for a pattern also clips the background (A3
     // `Sh-uzor-fon-ca`).
     filler.canvas.frame = t.frame;
-    // The pattern `Background` (§3.4): the whole region with the background colour before the
-    // shading.
-    if t.background
-        && let Some(background) = &background
-    {
-        let cv = {
-            let col = color::Col::direct(background.clone());
-            filler.colors.solid(&col)
-        };
-        if !filler.stopped() {
-            let r = filler.canvas.r;
-            for row in r.y0..r.y1 {
-                filler.canvas.solid_row(row, r.x0, r.x1, &cv);
-            }
-        }
-    }
-    let standard = false;
-    let mut broken = None;
-    match &parsed.geometry {
-        Geometry::Nothing => {}
-        Geometry::Functional(fs) => func::draw(&mut filler, fs, &t.full, &to_raster, rect_user),
-        Geometry::Axial(a) => axial::draw(&mut filler, a, &t.matrix, rect_user, standard),
-        Geometry::Radial(rd) => radial::draw(&mut filler, rd, &t.matrix, rect_user, standard),
-        Geometry::Mesh(m) => broken = mesh::draw(&mut filler, m, &t.matrix, palette.as_ref()),
-    }
+    // D1 of S1-231 P1: the converter's accounting before the draw's first piece, for its probe.
+    let start = probe.map(|_| filler.colors.conv.checkpoint());
+    let painting = Painting {
+        parsed: &parsed,
+        t,
+        background: background.as_deref(),
+        palette: palette.as_ref(),
+        to_raster: &to_raster,
+        rect_user,
+    };
+    let broken = painting.paint(&mut filler);
     let pixels = filler.canvas.pixels;
     let pieces = filler.pieces;
     let far = filler.far;
@@ -1020,9 +1028,101 @@ fn draw(
     let color_error = filler.colors.error.take();
     let fault = filler.colors.fault;
     let refused = filler.colors.painted;
-    let outside = filler.canvas.outside;
+    let mut outside = filler.canvas.outside;
     let limited = filler.colors.limited;
-    drop(filler);
+    // D1 of S1-231 P1: the probe of a cut draw that saw no error and no span leaving the frame. A
+    // draw stopped by a function fault or a conversion refusal (a repair, still `Ok`) is probed
+    // too: its probe stops where it stopped.
+    let mut probe_error = None;
+    match (probe, start) {
+        (Some(frame), Some(start))
+            if canvas_error.is_none() && error.is_none() && color_error.is_none() && !outside =>
+        {
+            let Filler {
+                canvas,
+                mut colors,
+                fl,
+                piece_limit,
+                pieces_before,
+                len_div,
+                overlap,
+                ..
+            } = filler;
+            let Canvas {
+                drawn,
+                source,
+                row,
+                spans,
+                ..
+            } = canvas;
+            colors.fault = None;
+            colors.painted = None;
+            // The probe spends from the remainder the draw had; the page's accounting is the
+            // draw's.
+            let end = colors.conv.checkpoint();
+            colors.conv.rewind(start);
+            let mut prober = Filler {
+                canvas: Canvas {
+                    target: &mut dev.target,
+                    region: &region,
+                    r,
+                    uncut: r,
+                    drawn,
+                    pixels: 0,
+                    left,
+                    smooth: false,
+                    source,
+                    error: None,
+                    limit: dev.limits.pixels,
+                    before: dev.spent.pixels,
+                    compose: None,
+                    row,
+                    spans,
+                    frame: Some(frame),
+                    outside: false,
+                    shift,
+                    cancel: &dev.cancel,
+                    coverage: None,
+                    probe: true,
+                },
+                colors,
+                r: [
+                    i64::from(laid.x0) * 256,
+                    i64::from(laid.y0) * 256,
+                    i64::from(laid.x1) * 256,
+                    i64::from(laid.y1) * 256,
+                ],
+                fl,
+                pieces: 0,
+                piece_limit,
+                pieces_before,
+                error: None,
+                far: false,
+                gs_reading: None,
+                by_standard: None,
+                lists: patch::Lists::default(),
+                nesting: Default::default(),
+                inside: false,
+                len_div,
+                overlap,
+            };
+            painting.paint(&mut prober);
+            // Kept: only `outside`; a cancel the probe sees is the draw's error. Any other probe
+            // error is dropped: a window is never refused where the page renders (D3). A limit
+            // can reach the probe only after the draw's device cache was cleared, when the probe
+            // misses keys the draw hit.
+            outside = prober.canvas.outside;
+            probe_error = prober
+                .canvas
+                .error
+                .take()
+                .or(prober.error.take())
+                .or(prober.colors.error.take())
+                .filter(|error| matches!(error, Error::Cancelled));
+            prober.colors.conv.rewind(end);
+        }
+        _ => drop(filler),
+    }
     if composed && outside {
         dev.compose_shading_cut();
     }
@@ -1042,7 +1142,7 @@ fn draw(
     if let Some(text) = limited {
         dev.shading.warn("pdf.gs_limit", text.into());
     }
-    if let Some(error) = canvas_error.or(error).or(color_error) {
+    if let Some(error) = canvas_error.or(error).or(color_error).or(probe_error) {
         return Err(error);
     }
     // The mesh stream is violated (R8): a gs complaint; what was drawn before the violation — as
@@ -1058,6 +1158,62 @@ fn draw(
         dev.unready.insert(crate::device::space_feature(&space));
     }
     Ok(())
+}
+
+/// What a draw paints once its canvas and colours are set; the probe of a cut draw (brief S1-231
+/// P1, D1) repeats it.
+struct Painting<'p, 's> {
+    parsed: &'p Parsed,
+    t: &'p Target<'s>,
+    background: Option<&'p [f32]>,
+    palette: Option<&'p mesh::Palette>,
+    to_raster: &'p [f64; 6],
+    rect_user: [f64; 4],
+}
+
+impl Painting<'_, '_> {
+    /// The pattern `Background` (§3.4) over the drawing rectangle, then the geometry; the kind of a
+    /// violated mesh stream.
+    fn paint(&self, filler: &mut Filler<'_, '_, '_>) -> Option<&'static str> {
+        let t = self.t;
+        // The pattern `Background` (§3.4): the whole region with the background colour before the
+        // shading.
+        if t.background
+            && let Some(background) = self.background
+        {
+            let cv = {
+                let col = color::Col::direct(background.to_vec());
+                filler.colors.solid(&col)
+            };
+            if !filler.stopped() {
+                let r = filler.canvas.r;
+                for row in r.y0..r.y1 {
+                    if filler.canvas.stopped() {
+                        break;
+                    }
+                    filler.canvas.solid_row(row, r.x0, r.x1, &cv);
+                }
+            }
+        }
+        let standard = false;
+        let rect_user = self.rect_user;
+        match &self.parsed.geometry {
+            Geometry::Nothing => None,
+            Geometry::Functional(fs) => {
+                func::draw(filler, fs, &t.full, self.to_raster, rect_user);
+                None
+            }
+            Geometry::Axial(a) => {
+                axial::draw(filler, a, &t.matrix, rect_user, standard);
+                None
+            }
+            Geometry::Radial(rd) => {
+                radial::draw(filler, rd, &t.matrix, rect_user, standard);
+                None
+            }
+            Geometry::Mesh(m) => mesh::draw(filler, m, &t.matrix, self.palette),
+        }
+    }
 }
 
 /// The end of a shading in the compositor: close its temporary group; the result — `result`, if the

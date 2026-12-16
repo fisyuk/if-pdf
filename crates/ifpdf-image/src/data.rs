@@ -80,10 +80,30 @@ pub struct Opened<'a> {
     mask: bool,
     /// The threads of the codec's decode ([`Opened::with_threads`]).
     threads: usize,
+    /// The room of the next decode ([`Opened::set_room`]).
+    room: Option<Room>,
+    /// The codec's working memory W of the last decode ([`Opened::working`]).
+    working: u64,
     /// The next decode builds the Flate restart index ([`Opened::build_index`]).
     build: bool,
     /// The index the decode built and kept.
     built: Option<FlateIndex>,
+}
+
+/// The room of a decode ([`Opened::set_room`]).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Room {
+    /// The caller's live bytes, this image's output held.
+    pub(crate) used: u64,
+    /// The caller's memory limit.
+    pub(crate) limit: u64,
+}
+
+impl Room {
+    /// The bytes left.
+    pub(crate) fn left(&self) -> u64 {
+        self.limit.saturating_sub(self.used)
+    }
 }
 
 /// The least decoded size of an image whose data a decode indexes (S1-212 P1, design "The
@@ -108,6 +128,22 @@ impl Opened<'_> {
     pub fn with_threads(mut self, threads: usize) -> Self {
         self.threads = threads.max(1);
         self
+    }
+
+    /// The room of the next decode (brief S1-226, decision 4): `used`, the caller's live bytes
+    /// with this image's output held, and `limit`, its memory limit. A DCT or JPX codec then takes
+    /// at most min(`codec_memory`, the room) of working memory, every allocation checked; DCT
+    /// checks its working memory W by the frame before it starts. A stop by the room is
+    /// `Limit memory` (`need` above `limit`, `limit`); a stop by `codec_memory` is as without a
+    /// room. Without a room the codecs keep their `Limits`.
+    pub fn set_room(&mut self, used: u64, limit: u64) {
+        self.room = Some(Room { used, limit });
+    }
+
+    /// The codec's working memory W of the last decode by its header: DCT's by the frame (0 before
+    /// a decode with a room), JPX's [`Layout::codec_memory`] part beyond the planes is in the layout.
+    pub fn working(&self) -> u64 {
+        self.working
     }
 
     /// The next decode of [`Opened::rows`] also builds the Flate restart index of the image's
@@ -566,22 +602,19 @@ fn open_info<'a>(
         let components = space.map_or(plan.keep.len(), ColorSpace::components);
         let color = plan.color.clone();
         let bits = plan.bits;
-        codec_memory = ifpdf_jpx::planes_memory(
-            &header,
-            &ifpdf_jpx::Options {
-                raw_palette: plan.raw_palette,
-                strict: true,
-            },
-        );
+        let options = ifpdf_jpx::Options {
+            raw_palette: plan.raw_palette,
+            strict: true,
+        };
+        let planes = ifpdf_jpx::planes_memory(&header, &options);
         // The facade limit — before decompression and before the page memory count (as for CCITT):
-        // a header bomb is `codec_memory`, not the general `memory`.
-        if codec_memory > limits.codec_memory {
-            return Err(limit_error(
-                "codec_memory",
-                codec_memory,
-                limits.codec_memory,
-            ));
+        // a header bomb is `codec_memory`, not the general `memory`. On the planes, as before
+        // S1-226: no image that decoded is refused at open.
+        if planes > limits.codec_memory {
+            return Err(limit_error("codec_memory", planes, limits.codec_memory));
         }
+        // OpenJPEG's working memory W (S1-226, decision 4): held with the output.
+        codec_memory = ifpdf_jpx::working_memory(&header, &options);
         input = Some(bytes);
         state = CodecState::Jpx(plan);
         (components, bits, color)
@@ -805,6 +838,8 @@ fn open_info<'a>(
     Ok(Opened {
         mask: false,
         threads: 1,
+        room: None,
+        working: 0,
         build: false,
         built: None,
         doc,
@@ -1233,7 +1268,13 @@ impl Opened<'_> {
                     CodecState::Dct(_) | CodecState::Jbig2 { .. } | CodecState::Ccitt(_)
                 );
                 let output = match codec {
-                    CodecState::Jpx(plan) => jpx::decode(&input, plan, &self.limits, &mut notes)?,
+                    CodecState::Jpx(plan) => jpx::decode(
+                        &input,
+                        plan,
+                        &self.limits,
+                        self.room.map(|room| (room, self.layout.codec_memory)),
+                        &mut notes,
+                    )?,
                     CodecState::Jbig2 { scan, globals } => {
                         if scan.page.is_some_and(|(w, h, _)| {
                             (w, h) != (self.layout.width, self.layout.height)
@@ -1270,6 +1311,8 @@ impl Opened<'_> {
                             &mut notes,
                             self.inline.is_some(),
                             self.threads,
+                            self.room,
+                            &mut self.working,
                         )?;
                         if (w, h) != (self.layout.width, self.layout.height) {
                             notes.warn("DCT: size is not as in the dictionary: a byte stream (M2)");

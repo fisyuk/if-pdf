@@ -1364,3 +1364,33 @@ impl Drop for Cleanup {
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }
+
+/// T4 of brief S1-226, JPX: the decode's counted peak within the layout's W
+/// (`Layout::codec_memory`): peak ≤ W ≤ 1.25 · peak + 256 KiB, on a CMYK fixture of under 1 MP.
+/// The peak is OpenJPEG's (`ifpdf_jpx::Decoded::peak_memory`, the options of the facade) and the
+/// planes the decode copies out of it while its image lives. Catches a W of the planes alone.
+#[test]
+fn jpx_codec_memory_bounds_the_counted_peak() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../ifpdf-jpx/tests/fixtures/cmyk8_97.jp2");
+    let data = std::fs::read(path).unwrap();
+    let header = ifpdf_jpx::read_header(&data, &Default::default()).unwrap();
+    assert!(u64::from(header.width) * u64::from(header.height) <= 1 << 20);
+    let dict = format!(
+        "/Width {} /Height {} /ColorSpace /DeviceCMYK /BitsPerComponent 8 /Filter /JPXDecode",
+        header.width, header.height
+    );
+    let got = xobject(dict.as_bytes(), &data).unwrap();
+    let options = ifpdf_jpx::Options {
+        raw_palette: false,
+        strict: true,
+    };
+    let decoded = ifpdf_jpx::decode(&data, &Default::default(), &options).unwrap();
+    let copied: u64 = decoded.planes.iter().map(|p| 4 * p.len() as u64).sum();
+    let peak = decoded.peak_memory + copied;
+    let w = got.layout.codec_memory;
+    assert!(
+        peak <= w && w <= peak + peak / 4 + (256 << 10),
+        "peak {peak}, W {w}"
+    );
+}

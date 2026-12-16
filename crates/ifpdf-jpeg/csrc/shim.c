@@ -4,7 +4,8 @@
  *
  * libjpeg errors: our own error_exit formats the message and does a longjmp to
  * the setjmp in the same shim function that called libjpeg. Between setjmp and
- * longjmp there are no Rust frames and no callbacks into Rust. After an error the
+ * longjmp there are no Rust frames; the only calls into Rust are the memory layer's
+ * allocation pair (csrc/jmemcount.c), which returns before libjpeg raises an error. After an error the
  * libjpeg object is destroyed (jpeg_destroy_*).
  *
  * Decompression goes in steps (brief, item 10): the header and the output dimensions, then
@@ -22,6 +23,7 @@
 
 #define JPEG_INTERNALS /* jpegint.h: cinfo->master->lossless */
 #include "jpeglib.h"
+#include "count.h"
 
 /* The layout of Report in src/ffi.rs is fixed by the number 200 (diff review, item 5).
    Checked by the preprocessor, not by _Static_assert: MSVC in C mode without /std:c11
@@ -212,11 +214,29 @@ typedef struct {
   pdfe_jpeg_progress progress;
   int alive;
   int started;
+  pdfe_jpeg_count count; /* the session's memory (csrc/count.h), behind cinfo.client_data */
 } pdfe_jpeg_decoder;
 
 pdfe_jpeg_decoder *pdfe_jpeg_decoder_new(void) {
   pdfe_jpeg_decoder *d = (pdfe_jpeg_decoder *)calloc(1, sizeof *d);
+  /* jpeg_create_decompress keeps client_data: the memory layer finds the count from the first
+     block on. */
+  if (d != NULL) d->cinfo.client_data = &d->count;
   return d;
+}
+
+/* The budget of the session's libjpeg memory before the header (0: none) and the limit it is. */
+void pdfe_jpeg_decoder_budget(pdfe_jpeg_decoder *d, uint64_t budget, int32_t bound) {
+  d->count.budget = budget;
+  d->count.bound = bound;
+}
+
+/* The session's memory: the peak, which limit stopped it and the refused bytes. */
+void pdfe_jpeg_decoder_count(const pdfe_jpeg_decoder *d, uint64_t *peak, int32_t *stop,
+                             uint64_t *refused) {
+  *peak = d->count.peak;
+  *stop = d->count.stop;
+  *refused = d->count.refused;
 }
 
 void pdfe_jpeg_decoder_free(pdfe_jpeg_decoder *d) {

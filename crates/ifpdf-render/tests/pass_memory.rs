@@ -144,16 +144,22 @@ fn budget_peak_group() {
     half_of_plan(&open(&pdf.bytes()), SIDE * (4 * 2 + 5));
 }
 
-/// Phase A's memory need by the plan: the sum of the caches' and codecs' ceilings.
-fn a_memory(o: &Options) -> u64 {
+/// The phase A reserve a of the plan (brief S1-226, decision 1; `design.md`, "The rule"): the
+/// glyph cache, FreeType, the colour caches and `image_bytes`, as `a_memory` of `ifpdf-render`. The
+/// main rule takes R = ⌊(memory − a) / (row + ⌊row / 3⌋)⌋ (a pass row and its resident share, the
+/// coordinator's ruling Q1) only from the ceilings C and two rows (decision 2), C adding the clip
+/// cache, the image colour cache and codec memory, 1.4 GB at the defaults. Those three are set to
+/// 256 bytes here (C − a = 768, below two rows of every page that calls this), so a memory of a and
+/// R such rows plans R rows as before.
+fn a_memory(o: &mut Options) -> u64 {
+    o.limits.clip_cache = 256;
+    o.limits.image_cache = 256;
+    o.limits.codec_memory = 256;
     [
-        o.limits.clip_cache,
         o.fonts.cache as u64,
         o.fonts.memory as u64,
-        o.limits.image_cache,
         o.color.cache as u64,
         o.limits.image_bytes,
-        o.limits.codec_memory,
     ]
     .iter()
     .fold(0u64, |a, b| a.saturating_add(*b))
@@ -167,7 +173,8 @@ fn memory_plan_peak() {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let mut options = Options::new(72);
     options.threads = 2;
-    options.limits.memory = a_memory(&options) + 375 * SIDE * 4 * 2;
+    let row = SIDE * 4 * 2;
+    options.limits.memory = a_memory(&mut options) + 375 * (row + row / 3);
     let (plan, passes) = peak(&doc, &options);
     options.pass_bytes = u64::MAX;
     let (served, calls) = peak(&doc, &options);
@@ -176,4 +183,250 @@ fn memory_plan_peak() {
         served as u64 <= plan as u64 * 105 / 100 + (1 << 20),
         "the served memory plan's peak {served} > today's {plan}"
     );
+}
+
+/// The ceilings of `mib_a` in `ifpdf-separate`'s `tests/bombs.rs`: every phase A ceiling 1 MiB.
+fn mib_a(options: &mut Options) {
+    options.limits.clip_cache = 1 << 20;
+    options.limits.image_cache = 1 << 20;
+    options.limits.image_bytes = 1 << 20;
+    options.limits.codec_memory = 1 << 20;
+    options.fonts.cache = 1 << 20;
+    options.fonts.memory = 1 << 20;
+    options.color.cache = 1 << 20;
+}
+
+/// The outcome of a one-pass render ([`ifpdf_render::render_measured`]: no plan, no retry) and
+/// its live peak above the live bytes before it.
+fn measured(
+    doc: &ifpdf_model::Document,
+    options: &Options,
+) -> (Result<ifpdf_render::Rendered, ifpdf_render::Error>, u64) {
+    let page = doc.page(1).expect("page 1").expect("page");
+    let base = CURRENT.load(Ordering::Relaxed);
+    PEAK.store(base, Ordering::Relaxed);
+    let (result, _, _) = ifpdf_render::render_measured(doc, &page, options);
+    let peak = PEAK.load(Ordering::Relaxed).saturating_sub(base);
+    (result, peak as u64)
+}
+
+/// The headers of a progressive gray `w × h` JPEG and of its first DC scan, without entropy data
+/// (`bare_jpeg` of `image_bombs.rs`): libjpeg makes the coefficient buffer of w · h / 64 blocks of
+/// 64 two-byte coefficients, then reaches the end of the data.
+fn bare_progressive(w: u16, h: u16) -> Vec<u8> {
+    let mut j = vec![0xFF, 0xD8, 0xFF, 0xDB, 0x00, 0x43, 0x00];
+    j.extend_from_slice(&[1u8; 64]);
+    j.extend_from_slice(&[0xFF, 0xC2, 0x00, 11, 8]);
+    j.extend_from_slice(&h.to_be_bytes());
+    j.extend_from_slice(&w.to_be_bytes());
+    j.extend_from_slice(&[1, 1, 0x11, 0x00]);
+    for class in [0x00u8, 0x10] {
+        j.extend_from_slice(&[0xFF, 0xC4, 0x00, 0x14, class, 1]);
+        j.extend_from_slice(&[0u8; 15]);
+        j.push(0);
+    }
+    j.extend_from_slice(&[0xFF, 0xDA, 0x00, 0x08, 1, 1, 0x00, 0, 0, 0, 0xFF, 0xD9]);
+    j
+}
+
+/// A 200 × 200 pt page (planes under 1 MiB at 72 ppi) with the image `dict`, `data` over it;
+/// `objects` follow the image as objects 6, 7, ….
+fn image_page(dict: &str, data: &[u8], objects: &[Vec<u8>]) -> ifpdf_model::Document {
+    let mut pdf = Pdf::new("0 0 200 200", "q 200 0 0 200 0 0 cm /Im Do Q");
+    pdf.resources = "/XObject << /Im 5 0 R >>".into();
+    pdf.objects.push(stream(
+        &format!("/Type /XObject /Subtype /Image {dict}"),
+        data,
+    ));
+    pdf.objects.extend_from_slice(objects);
+    open(&pdf.bytes())
+}
+
+/// T2 (brief S1-226): the limit holds near it, for one counted part of X bytes. At `memory` 4 GiB
+/// the render gives P = `Spent::memory` less `Spent::color.memory` (the colour caches, in the
+/// phase A reserve and outside the live checks, decision 5, are added to `Spent::memory` at the
+/// render's end); at P it is `Ok` with the same plates, at P − 1 it is
+/// `Limit memory`, and at both the counted peak is within `memory` and 1 MiB (the margin of
+/// `memory_plan_peak` for bytes outside the estimate). At 4 GiB the counted peak is at least
+/// P − X / 2. Catches a counted part allocated before its check or outside the counter (the peak
+/// passes the limit by the part) and a part counted twice (P passes the counted peak by X).
+fn limit_holds(name: &str, doc: &ifpdf_model::Document, x: u64) {
+    let mut options = Options::new(72);
+    options.threads = 1;
+    mib_a(&mut options);
+    options.limits.image_bytes = 256 << 20;
+    options.limits.image_cache = 256 << 20;
+    options.limits.codec_memory = 256 << 20;
+    options.limits.memory = 4 << 30;
+    let (full, top) = measured(doc, &options);
+    let full = full.unwrap_or_else(|e| panic!("{name} at 4 GiB: {e:?}"));
+    let p = full.spent.memory - full.spent.color.memory;
+    eprintln!(
+        "{name}: P {p}, counted peak {top}, P − counted peak {}",
+        p as i64 - top as i64
+    );
+    assert!(
+        top + x / 2 >= p,
+        "{name}: counted peak {top} below P {p} − X / 2, X {x}"
+    );
+    for memory in [p, p - 1] {
+        options.limits.memory = memory;
+        let (got, top) = measured(doc, &options);
+        if memory == p {
+            let got = got.unwrap_or_else(|e| panic!("{name} at P: {e:?}"));
+            assert!(got.plates == full.plates, "{name} at P: other plates");
+        } else {
+            assert!(
+                matches!(got, Err(ifpdf_render::Error::Limit { what: "memory", .. })),
+                "{name} at P − 1: {:?}",
+                got.map(|r| r.spent.memory)
+            );
+        }
+        assert!(
+            top <= memory + (1 << 20),
+            "{name} at {memory}: counted peak {top}"
+        );
+    }
+}
+
+/// T2 (a): a progressive DCT gray 4096 × 4096, X its coefficient buffer, 32 MiB.
+#[test]
+fn limit_holds_dct() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let doc = image_page(
+        "/Width 4096 /Height 4096 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /DCTDecode",
+        &bare_progressive(4096, 4096),
+        &[],
+    );
+    limit_holds("DCT", &doc, 32 << 20);
+}
+
+/// T2 (b): the JPX gray 8192 × 4096, X its planes of 4 bytes a sample, 128 MiB.
+#[test]
+fn limit_holds_jpx() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let doc = image_page(
+        "/Width 8192 /Height 4096 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /JPXDecode",
+        include_bytes!("fixtures/jpx_gray8_8192x4096.jp2"),
+        &[],
+    );
+    limit_holds("JPX", &doc, 128 << 20);
+}
+
+/// T2 (c): an 8-bit DeviceN image of 10 colourants, 1024 × 1024, whose spots become plates: X the
+/// image colour cache, 2^16 slots of 10 · 4 + 14 · 3 + 1 = 83 bytes.
+#[test]
+fn limit_holds_image_colour_cache() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let names: String = (1..=10).map(|i| format!("/S{i} ")).collect();
+    let data: Vec<u8> = (0..10 * 1024 * 1024u32)
+        .map(|i| (i.wrapping_mul(7) % 251) as u8)
+        .collect();
+    let domain = "0 1 ".repeat(10);
+    let doc = image_page(
+        &format!(
+            "/Width 1024 /Height 1024 /ColorSpace [/DeviceN [{names}] /DeviceCMYK 6 0 R] \
+             /BitsPerComponent 8"
+        ),
+        &data,
+        &[stream(
+            &format!("/FunctionType 4 /Domain [{domain}] /Range [0 1 0 1 0 1 0 1]"),
+            b"{ pop pop pop pop pop pop }",
+        )],
+    );
+    limit_holds("image colour cache", &doc, (1 << 16) * 83);
+}
+
+/// Whether `rows`, a pass from row `y0`, are those rows of `whole`.
+fn same_rows(whole: &ifpdf_render::Plates, y0: u32, rows: &ifpdf_render::Plates) -> bool {
+    let width = whole.width as usize;
+    let (from, to) = (y0 as usize * width, (y0 + rows.height) as usize * width);
+    whole.planes.len() == rows.planes.len()
+        && whole.planes.iter().zip(&rows.planes).all(|(w, r)| {
+            w.name == r.name
+                && match (&w.samples, &r.samples) {
+                    (ifpdf_render::Samples::U8(w), ifpdf_render::Samples::U8(r)) => {
+                        w[from..to] == r[..]
+                    }
+                    _ => false,
+                }
+        })
+}
+
+/// T3 (brief S1-226): the retry takes a codec refusal. A streaming render of an opaque 4096² px
+/// page with T2 (a)'s image over it, the `mib_a` ceilings with `image_bytes` 1 MiB above the
+/// image's output and `codec_memory` 256 MiB. `memory` M lies in the fallback band (below the
+/// ceilings and two rows), R = ⌊M / row⌋ rows, and room(R) < W ≤ room(⌊R / 2⌋), room(r) =
+/// M − r · L − out less the bytes before the pass, L the plates once a row: the first pass's
+/// decode is refused by W, the retry at R / 2 decodes. `Ok`, the plates of a one-pass render, more
+/// passes than planned, the counted peak within M and 1 MiB. Catches W's refusal raised with a
+/// kind the retry does not take.
+#[test]
+fn codec_refusal_is_retried() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let side = 4096u64;
+    let mut pdf = Pdf::new("0 0 4096 4096", "q 4096 0 0 4096 0 0 cm /Im Do Q");
+    pdf.resources = "/XObject << /Im 5 0 R >>".into();
+    pdf.objects.push(stream(
+        "/Type /XObject /Subtype /Image /Width 4096 /Height 4096 /ColorSpace /DeviceGray \
+         /BitsPerComponent 8 /Filter /DCTDecode",
+        &bare_progressive(4096, 4096),
+    ));
+    let doc = open(&pdf.bytes());
+    let page = doc.page(1).expect("page 1").expect("page");
+    let mut options = Options::new(72);
+    options.threads = 1;
+    let whole = ifpdf_render::render(&doc, &page, &options).expect("one pass");
+    assert_eq!((whole.plates.width, whole.plates.planes.len()), (4096, 4));
+    mib_a(&mut options);
+    // The output, gray 8-bit; W by `working_bytes` of `ifpdf-image`: the coefficient buffer, 32
+    // KiB and the main buffer of 8 rows; L the four plates once, a row the plates twice.
+    let out = side * side;
+    let w = (32 << 20) + (32 << 10) + 8 * side;
+    let (l, row) = (4 * side, 8 * side);
+    options.limits.image_bytes = out + (1 << 20);
+    options.limits.codec_memory = 256 << 20;
+    let m = 5 * (w + out) / 3;
+    options.limits.memory = m;
+    let r = m / row;
+    let ceilings = [
+        options.limits.clip_cache,
+        options.fonts.cache as u64,
+        options.fonts.memory as u64,
+        options.limits.image_cache,
+        options.color.cache as u64,
+        options.limits.image_bytes,
+        options.limits.codec_memory,
+    ]
+    .iter()
+    .sum::<u64>();
+    let room = |rows: u64| m - rows * l - out;
+    eprintln!("T3: L {l}, W {w}, out {out}, M {m}, R {r}");
+    assert!(
+        m < ceilings + 2 * row && side * row > m,
+        "the fallback band"
+    );
+    assert!(room(r) < w && w <= room(r / 2), "room(R) < W ≤ room(R / 2)");
+    let mut calls = 0u64;
+    let mut same = true;
+    let mut sink = |y0: u32, rows: ifpdf_render::Plates| {
+        calls += 1;
+        same &= same_rows(&whole.plates, y0, &rows);
+        Ok(())
+    };
+    let base = CURRENT.load(Ordering::Relaxed);
+    PEAK.store(base, Ordering::Relaxed);
+    let result = ifpdf_render::render_rows(&doc, &page, &options, &mut sink);
+    let top = PEAK.load(Ordering::Relaxed).saturating_sub(base) as u64;
+    result.expect("the retry takes the codec's refusal");
+    assert!(
+        same,
+        "the rows of the passes differ from the one-pass render"
+    );
+    assert!(
+        calls > side.div_ceil(r),
+        "passes {calls}, planned {}",
+        side.div_ceil(r)
+    );
+    assert!(top <= m + (1 << 20), "counted peak {top}, M {m}");
 }

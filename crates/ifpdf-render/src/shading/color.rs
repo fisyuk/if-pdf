@@ -682,10 +682,14 @@ impl<'a, 'd> Colors<'a, 'd> {
         }
         let device: Few<i64> = out.iter().map(|&v| i64::from(v) << 15).collect();
         self.out = out;
-        if self.cache.len() >= CACHE {
-            self.cache.clear();
+        // A stopped colour is not cached: the window probe rewinds the stop and must meet the
+        // refusal again at the same piece (brief S1-231, D1).
+        if !self.stopped() {
+            if self.cache.len() >= CACHE {
+                self.cache.clear();
+            }
+            self.cache.insert(key, device.to_vec());
         }
-        self.cache.insert(key, device.to_vec());
         device
     }
 

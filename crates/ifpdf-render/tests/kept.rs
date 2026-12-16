@@ -589,9 +589,13 @@ fn page_record_memory_and_passes() {
         format!("{result:?} {spent:?} {content:?}")
     };
     // Memory part: the limit is one byte below the least at which the fresh whole page renders
-    // (its `Spent::memory` holds peaks no check reads, `measurements.md`).
-    let mut options = banded(150);
-    options.limits.memory = least(&doc, &banded(150), |o, v| o.limits.memory = v) - 1;
+    // (its `Spent::memory` holds peaks no check reads, `measurements.md`). The image colour cache
+    // is held before it is made (S1-226, decision 3): at 64 KiB of `image_cache` it is under the
+    // page buffers, which set the least memory and which the tile does not need.
+    let mut base = banded(150);
+    base.limits.image_cache = 64 << 10;
+    let mut options = base.clone();
+    options.limits.memory = least(&doc, &base, |o, v| o.limits.memory = v) - 1;
     let kept = KeptDocument::new(doc.clone(), u64::MAX);
     let mut tile = options.clone();
     tile.window = window;

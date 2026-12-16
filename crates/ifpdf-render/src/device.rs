@@ -418,7 +418,8 @@ pub(crate) struct Device<'d> {
     held: Option<Arc<std::sync::Mutex<crate::list::Capture>>>,
     /// The font counters of phase A, once its state is put.
     fonts: Option<crate::FontSpent>,
-    /// The window's cut of image sampling (brief S1-207 P1, D2–D4).
+    /// The window's cut of image sampling and shading drawing (brief S1-207 P1, D2–D4; brief
+    /// S1-230 P1, D1–D3).
     pub(crate) image_cut: ImageCut,
     /// S1-215 P4 (A): the last cut composed path's cut runs are empty and its search found its
     /// uncut runs nonempty, for [`Device::compose_look`] (taken there; reset by each path site).
@@ -429,15 +430,18 @@ pub(crate) struct Device<'d> {
 }
 
 /// The cut of image sampling to a window's held area (brief S1-207 P1, D2–D4): a plain draw after
-/// its warm row, a valued draw with its values pass (brief S1-215 P1).
+/// its warm row, a valued draw with its values pass (brief S1-215 P1); and of a shading draw's
+/// drawing rectangle (brief S1-230 P1, D1–D3).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ImageCut {
     /// H: the window's held columns and rows in page device pixels; the page without a window.
     held: ifpdf_raster::PixelRect,
-    /// E: the bounding box of the uncut sampled areas of the eligible draws.
+    /// E: the bounding box of the uncut sampled areas of the eligible draws (image draws, and
+    /// shading draws by their uncut drawing rectangle).
     extent: Option<ifpdf_raster::PixelRect>,
-    /// An eligible draw's area was not inside H: its sampling was cut; or a window cut an
-    /// eligible path's fill ranges (brief S1-215 P2).
+    /// An eligible draw's area was not inside H: its sampling (an image) or its drawing
+    /// rectangle (a shading) was cut; or a window cut an eligible path's fill ranges (brief
+    /// S1-215 P2).
     cut: bool,
     /// The open page, form and soft mask groups with their own colour space (D3 (ii)).
     pub(crate) spaced: u32,
@@ -631,7 +635,8 @@ impl ImageCut {
         self.height
     }
 
-    /// The uncut sampled area `rect` of an eligible draw joins E; its sampling is `rect` ∩ H.
+    /// The uncut sampled area `rect` of an eligible draw joins E; its sampling is `rect` ∩ H (a
+    /// shading draw: its drawing rectangle, brief S1-230 P1, D1).
     pub(crate) fn take(&mut self, rect: ifpdf_raster::PixelRect) -> ifpdf_raster::PixelRect {
         if rect.is_empty() {
             return rect;
@@ -651,7 +656,7 @@ impl ImageCut {
         rect.intersect(&self.held)
     }
 
-    /// An eligible draw's sampling was cut.
+    /// An eligible draw's sampling or drawing rectangle was cut.
     pub(crate) fn cut(&self) -> bool {
         self.cut
     }
@@ -1515,13 +1520,17 @@ impl<'d> Device<'d> {
             .saturating_add(self.compose.as_ref().map_or(0, |c| c.work.memory))
     }
 
-    /// The limits of one fill or region: the remainder of the page's work and memory.
+    /// The limits of one fill or region: the remainder of the page's work and memory, the bytes an
+    /// image draw holds (`images.held`: its output, its colour cache; S1-226, step 1 (c)) counted.
     pub(crate) fn raster_limits(&self) -> ifpdf_raster::Limits {
         ifpdf_raster::Limits {
             edges: self.limits.edges,
             records: self.limits.records,
             work: self.limits.work.saturating_sub(self.spent.work),
-            memory: self.limits.memory.saturating_sub(self.memory_now()),
+            memory: self
+                .limits
+                .memory
+                .saturating_sub(self.memory_now().saturating_add(self.images.held)),
         }
     }
 
@@ -1843,6 +1852,16 @@ impl<'d> Device<'d> {
             Some(bound) if !build => Ok(LazyClip::Bound(bound)),
             _ => self.area(node).map(LazyClip::Area),
         }
+    }
+
+    /// D3 (i) of S1-207 P1, D2 (ii) of S1-230 P1: a draw paints in page device coordinates: not
+    /// into a tiling cell or its region, not inside a Type 3 glyph, without a tile shift.
+    pub(crate) fn cuttable(&self) -> bool {
+        !self.in_tile()
+            && !self.tiling_collecting()
+            && !self.in_glyph()
+            && !self.glyph_collecting()
+            && self.offset() == (0, 0)
     }
 
     /// The coordinator's decision 7 (d) of S1-215 P4: an eligible path of a window (`lazy`: one

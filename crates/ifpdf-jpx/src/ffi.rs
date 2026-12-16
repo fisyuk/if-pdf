@@ -93,6 +93,40 @@ pub(crate) struct Comp {
     pub alpha: u32,
 }
 
+/// The alignment of an OpenJPEG block (`csrc/alloc.c` aligns the user pointer to 16 or 32
+/// inside it).
+const BLOCK_ALIGN: usize = 16;
+
+fn block_layout(size: usize) -> Option<std::alloc::Layout> {
+    std::alloc::Layout::from_size_align(size.max(1), BLOCK_ALIGN).ok()
+}
+
+/// An OpenJPEG block from the Rust global allocator (`csrc/alloc.c`, brief S1-226, decision 4):
+/// so a counting global allocator sees OpenJPEG's memory. `zero` — zeroed. NULL — no memory.
+#[unsafe(no_mangle)]
+pub extern "C" fn ifpdf_jpx_raw_alloc(size: usize, zero: c_int) -> *mut c_void {
+    match block_layout(size) {
+        // SAFETY: the layout's size is at least 1.
+        Some(layout) if zero != 0 => unsafe { std::alloc::alloc_zeroed(layout) }.cast(),
+        // SAFETY: as above.
+        Some(layout) => unsafe { std::alloc::alloc(layout) }.cast(),
+        None => std::ptr::null_mut(),
+    }
+}
+
+/// Gives back a block of [`ifpdf_jpx_raw_alloc`].
+///
+/// # Safety
+///
+/// `raw` comes from [`ifpdf_jpx_raw_alloc`] with the same `size`, and is given back once.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ifpdf_jpx_raw_free(raw: *mut c_void, size: usize) {
+    if let (false, Some(layout)) = (raw.is_null(), block_layout(size)) {
+        // SAFETY: the caller's contract: the block and its layout are those of the allocation.
+        unsafe { std::alloc::dealloc(raw.cast(), layout) }
+    }
+}
+
 unsafe extern "C" {
     fn pdfe_jpx_read_header(
         data: *const u8,

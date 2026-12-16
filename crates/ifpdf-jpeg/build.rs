@@ -213,6 +213,7 @@ fn main() {
     build
         .files(sources)
         .file(root.join("csrc/shim.c"))
+        .file(root.join("csrc/jmemcount.c"))
         .include(&include)
         .include(&src)
         .define("NO_GETENV", None)
@@ -236,9 +237,10 @@ fn main() {
 
 /// Compiled files: `JPEG_SOURCES` of the `jpeg-static` target in the 3.2.1 `CMakeLists.txt` (the
 /// 8/12/16-bit wrappers from `src/wrapper/`) plus arithmetic coding (`jaricom.c`, `jcarith.c`,
-/// `jdarith.c`). The other `.c` files of the slice are included by these.
+/// `jdarith.c`), but `jmemnobs.c`: `csrc/jmemcount.c` takes its place (brief S1-226, decision 4).
+/// The other `.c` files of the slice are included by these.
 fn jpeg_sources(src: &Path) -> Vec<PathBuf> {
-    const TOP: [&str; 30] = [
+    const TOP: [&str; 29] = [
         "jcapimin.c",
         "jchuff.c",
         "jcicc.c",
@@ -264,7 +266,6 @@ fn jpeg_sources(src: &Path) -> Vec<PathBuf> {
         "jerror.c",
         "jfdctflt.c",
         "jmemmgr.c",
-        "jmemnobs.c",
         "jpeg_nbits.c",
         "jaricom.c",
         "jcarith.c",

@@ -84,6 +84,9 @@ pub(crate) struct Compose {
     /// cv → 8 bit of the top buffer: [`ifpdf_color::Converter::eight`] at the target of the top
     /// buffer (set by `Device::set_target`; brief S1-71, step 1 item 4).
     eight: fn(u16) -> u8,
+    /// The thresholds of `eight` ([`eight_thresholds`]) for the 8-bit linear rows built by runs
+    /// (brief S1-231 P1, D2): built by the first row that takes runs, cleared with `eight`.
+    thresholds: Option<Box<[u32; 257]>>,
     /// The end of phase A of the fill list is passed ([`Compose::seal`]).
     sealed: bool,
     /// The space of each level of the stack: `Some` — the process colourants of the buffer, `None`
@@ -918,6 +921,139 @@ fn ink_bytes(ink: &Paint<'_>) -> usize {
     }
 }
 
+/// The `Const` inks of an image row command's entries in one buffer at the stack's bit depth.
+enum EntryInk {
+    D8(Box<[u8]>),
+    D16(Box<[u16]>),
+}
+
+/// The objects of an image row command's palette entries (S1-215 P3 C2, `review.md`, the
+/// coordinator's ruling on C2's record): their inks in one buffer under one template per distinct
+/// drawn set, as a [`MarkRun`] keeps a run's.
+pub(crate) struct EntryInks {
+    /// The draw's templates when the row was built ([`OwnSource::template`]), shared by its rows.
+    templates: Box<[Arc<OwnSource>]>,
+    /// The template of each entry; empty while the draw has one.
+    of: Box<[u8]>,
+    /// The ink values of an entry.
+    width: usize,
+    ink: EntryInk,
+}
+
+impl EntryInks {
+    /// The object of entry `k`.
+    pub(crate) fn source(&self, k: u32) -> Option<Source<'_>> {
+        let k = k as usize;
+        let template = match self.of.is_empty() {
+            true => self.templates.first()?,
+            false => self.templates.get(usize::from(*self.of.get(k)?))?,
+        };
+        let at = k.checked_mul(self.width)?;
+        let end = at.checked_add(self.width)?;
+        let ink = match &self.ink {
+            EntryInk::D8(v) => Paint::Const8(v.get(at..end)?),
+            EntryInk::D16(v) => Paint::Const16(v.get(at..end)?),
+        };
+        Some(template.with(ink))
+    }
+
+    /// Its heap: the buffers and the template pointers (a template's own heap is counted once, by
+    /// the row that made it: [`EntryBuilder::take`]).
+    fn heap(&self) -> usize {
+        let ink = match &self.ink {
+            EntryInk::D8(v) => v.len(),
+            EntryInk::D16(v) => v.len() * 2,
+        };
+        ink + self.of.len() + self.templates.len() * std::mem::size_of::<usize>()
+    }
+}
+
+/// The builder of a draw's [`EntryInks`], row by row: the templates of the draw and the row being
+/// built.
+#[derive(Default)]
+pub(crate) struct EntryBuilder {
+    templates: Vec<Arc<OwnSource>>,
+    /// The template of the last entry (a row's entries mostly share one).
+    last: usize,
+    /// The heap of the templates made since the last row taken.
+    fresh: usize,
+    of: Vec<u8>,
+    ink8: Vec<u8>,
+    ink16: Vec<u16>,
+    /// The row's ink width and bit depth (`true`: 16), from its first entry.
+    width: Option<(usize, bool)>,
+    entries: u32,
+}
+
+impl EntryBuilder {
+    /// `src` as the row's next entry: its number; `None` — the row cannot keep it (another ink
+    /// width or depth than the row's first entry, or past 256 templates in the draw).
+    fn push(&mut self, src: &Source<'_>) -> Option<u32> {
+        let (sixteen, values) = match src.ink {
+            Paint::Const8(v) => (false, v.len()),
+            Paint::Const16(v) => (true, v.len()),
+            Paint::Row8(_) | Paint::Row16(_) => return None,
+        };
+        if *self.width.get_or_insert((values, sixteen)) != (values, sixteen) {
+            return None;
+        }
+        let t = match self.templates.get(self.last) {
+            Some(t) if t.fits(src) => self.last,
+            _ => match self.templates.iter().position(|t| t.fits(src)) {
+                Some(t) => t,
+                None if self.templates.len() < 256 => {
+                    let template = OwnSource::template(src);
+                    self.fresh += std::mem::size_of::<OwnSource>()
+                        + 2 * std::mem::size_of::<usize>()
+                        + template.heap();
+                    self.templates.push(Arc::new(template));
+                    self.templates.len() - 1
+                }
+                None => return None,
+            },
+        };
+        self.last = t;
+        if self.templates.len() > 1 {
+            self.of.resize(self.entries as usize, 0);
+            self.of.push(u8::try_from(t).ok()?);
+        }
+        match src.ink {
+            Paint::Const8(v) => self.ink8.extend_from_slice(v),
+            Paint::Const16(v) => self.ink16.extend_from_slice(v),
+            Paint::Row8(_) | Paint::Row16(_) => {}
+        }
+        self.entries += 1;
+        Some(self.entries - 1)
+    }
+
+    /// The row built, and its bytes: its buffers, its template pointers and the templates it made.
+    pub(crate) fn take(&mut self) -> (EntryInks, usize) {
+        let (width, sixteen) = self.width.unwrap_or((0, false));
+        let ink = match sixteen {
+            false => EntryInk::D8(std::mem::take(&mut self.ink8).into_boxed_slice()),
+            true => EntryInk::D16(std::mem::take(&mut self.ink16).into_boxed_slice()),
+        };
+        let inks = EntryInks {
+            templates: self.templates.clone().into_boxed_slice(),
+            of: std::mem::take(&mut self.of).into_boxed_slice(),
+            width,
+            ink,
+        };
+        let bytes = inks.heap() + std::mem::take(&mut self.fresh);
+        self.abandon();
+        (inks, bytes)
+    }
+
+    /// The row being built dropped (its templates stay with the draw).
+    pub(crate) fn abandon(&mut self) {
+        self.of.clear();
+        self.ink8.clear();
+        self.ink16.clear();
+        self.width = None;
+        self.entries = 0;
+    }
+}
+
 /// A run's part to a band: the part, its row, its span and its object (brief S1-181 P3, D3);
 /// `false` stops the run.
 pub(crate) type RunPart<'f> = dyn FnMut(usize, u32, (u32, u32), &Source<'_>) -> bool + 'f;
@@ -1204,6 +1340,8 @@ pub(crate) enum BlendCmd {
     /// Marks recorded as a run (brief S1-181 P3, D2): its parts are `Mark` calls.
     Marks(Box<MarkRun>),
     Rows(Box<MarkRows>),
+    /// An image row under the compositor (S1-215 P3 C2): its marks, by device row then x.
+    ImageRow(Box<crate::image::ImageRow>),
     /// The coverage of the top group's paintings on the whole page ([`Stack::set_cover`]).
     Cover(Rect),
     Finish {
@@ -1346,7 +1484,7 @@ impl BlendCmd {
         }
     }
 
-    /// The rows of a run, [first, end); `None` for any other command.
+    /// The rows of a run or of an image row, [first, end); `None` for any other command.
     pub(crate) fn rows(&self) -> Option<(i64, i64)> {
         match self {
             BlendCmd::Marks(run) => Some(match &run.strip {
@@ -1354,6 +1492,8 @@ impl BlendCmd {
                 MarkStrip::D16(strip) => strip.rows(),
             }),
             BlendCmd::Rows(run) => Some((i64::from(run.y), i64::from(run.y) + i64::from(run.rows))),
+            // Not a run: one part, routed by its device rows.
+            BlendCmd::ImageRow(row) => Some(row.rows()),
             _ => None,
         }
     }
@@ -1927,6 +2067,13 @@ impl Replay {
                     return Ok(());
                 }
                 stack.mark(*y, x.0, x.1, &src.source(), work)
+            }
+            BlendCmd::ImageRow(row) => {
+                return crate::image::image_row_marks(
+                    row,
+                    (self.rect.y0, self.rect.y1),
+                    |y, x, src| stack.mark(y, x.0, x.1, src, work).map_err(blend_error),
+                );
             }
             BlendCmd::PushGroup { frame, p, layout } => stack.push_group(*frame, *p, *layout, work),
             BlendCmd::PushGlyph { frame, alpha } => stack.push_glyph_group(*frame, *alpha, work),
@@ -2563,6 +2710,31 @@ fn unit(value: f64) -> f32 {
     (value.clamp(0.0, 1.0)) as f32
 }
 
+/// The thresholds of a non-decreasing `eight` (brief S1-231 P1, D2): `th[0]` = 0, `th[256]` =
+/// 65 536, and `th[v]` for v 1 to 255 the smallest c16 with `eight(c16) ≥ v` (65 536 where none),
+/// by binary search. So `eight(c16) ≥ v` iff `c16 ≥ th[v]`. The compositor's `eight` is
+/// [`ifpdf_color::quant::eight`] or [`ifpdf_color::quant::device_eight`], both non-decreasing.
+pub(crate) fn eight_thresholds(eight: fn(u16) -> u8) -> Box<[u32; 257]> {
+    let mut th = Box::new([0u32; 257]);
+    for (v, slot) in th.iter_mut().enumerate() {
+        let v = v as u32;
+        let (mut lo, mut hi) = (0u32, 65_536u32);
+        if v == 0 {
+            hi = 0;
+        }
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            if u32::from(eight(mid as u16)) >= v {
+                hi = mid;
+            } else {
+                lo = mid + 1;
+            }
+        }
+        *slot = lo;
+    }
+    th
+}
+
 /// The `/BBox` frame × the matrix in pixels: ⌊⌋/⌈⌉ and the intersection with the page (§2.3).
 pub(crate) fn device_rect(bbox: &ifpdf_model::Rect, m: &[f64; 6], width: u32, height: u32) -> Rect {
     let corners = [
@@ -2702,6 +2874,104 @@ fn const_paint<'a>(sixteen: bool, ink: &'a [u8], ink16: &'a [u16]) -> Paint<'a> 
     }
 }
 
+/// The ink of an object's planes `values` ([`SpanInk::Planes`]) in the top buffer's `process` and
+/// `spots` channels into the scratch `ink`, `ink16` ([`fill_ink`]); on the screen input the value
+/// the producer chose (S1-136 P1 D1). Shared by [`Compose::object_span`] and the entries of an image
+/// row command (S1-215 P3 C2).
+fn plane_ink(
+    depth: (bool, fn(u16) -> u8),
+    screen: Option<ScreenValue>,
+    (ink, ink16): (&mut Vec<u8>, &mut Vec<u16>),
+    values: &[u16],
+    (process, spots): (usize, usize),
+) {
+    let cv = values
+        .iter()
+        .take(process)
+        .copied()
+        .chain((0..spots).map(|i| values.get(4 + i).copied().unwrap_or(0)));
+    fill_ink(depth, ink, ink16, cv);
+    if let Some(screen) = screen {
+        let eight = depth.1;
+        for v in ink16.iter_mut() {
+            *v = screen.of(*v, eight);
+        }
+    }
+}
+
+/// The overprint drawn set (§9.2) of the object's drawn planes `drawn` in the top buffer's
+/// `process` and `spots` channels, into `out`: `false` — no channel is drawn (the object marks
+/// nothing). Shared by [`Compose::object_span`] and the image row command (S1-215 P3 C2).
+fn drawn_set(out: &mut Vec<bool>, process: usize, spots: usize, drawn: &[bool]) -> bool {
+    let is_drawn = |plane: usize| drawn.get(plane).copied().unwrap_or(false);
+    out.clear();
+    if process == 4 {
+        out.extend((0..4).map(is_drawn));
+    } else {
+        let any = (0..4).any(is_drawn);
+        out.extend((0..process).map(|_| any));
+    }
+    out.extend((0..spots).map(|i| is_drawn(4 + i)));
+    out.iter().any(|&d| d)
+}
+
+/// [`ImageOp::seen`] joined with the drawn planes `drawn` of a segment in the top buffer's
+/// `process` and `spots` channels (brief S1-40, R1). Shared by [`Compose::object_span`] and the
+/// image row command (S1-215 P3 C2).
+fn image_seen(seen: &mut Vec<bool>, process: usize, spots: usize, drawn: &[bool]) {
+    let is_drawn = |plane: usize| drawn.get(plane).copied().unwrap_or(false);
+    let n = process + spots;
+    if seen.len() != n {
+        seen.clear();
+        seen.resize(n, false);
+    }
+    let any = (0..4).any(is_drawn);
+    for (p, seen) in seen.iter_mut().enumerate() {
+        *seen |= if p >= process {
+            is_drawn(4 + p - process)
+        } else if process == 4 {
+            is_drawn(p)
+        } else {
+            any
+        };
+    }
+}
+
+/// The columns a segment of a started object keeps on its device row ([`Compose::object_span`]):
+/// the rows and columns of the compositor, in the gs mode the frame of the shading group (brief
+/// S1-39, R3: rows outside it are skipped, a segment is cut to it).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ObjectWindow {
+    width: i32,
+    height: i32,
+    cut: Option<PixelRect>,
+}
+
+impl ObjectWindow {
+    /// The columns `[lo, hi)` of device row `y`; `None` — the row is skipped.
+    pub(crate) fn of(&self, y: i32) -> Option<(i32, i32)> {
+        if y < 0 || y >= self.height {
+            return None;
+        }
+        match self.cut {
+            Some(f) if y < f.y0 || y >= f.y1 => None,
+            Some(f) => Some((f.x0.max(0), f.x1.min(self.width))),
+            None => Some((0, self.width)),
+        }
+    }
+}
+
+/// What an image row command needs of the compositor for a draw (S1-215 P3 C2): the started
+/// object's [`ObjectWindow`], the top level's frame of the recorder and whether the object
+/// collects [`ImageOp::seen`]. Constant during the draw: no group is pushed or popped between its
+/// segments.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct RowFrame {
+    pub(crate) window: ObjectWindow,
+    pub(crate) top: PixelRect,
+    pub(crate) image_op: bool,
+}
+
 /// The smallest rectangle covering both (an empty one does not count).
 fn cover(a: &Rect, b: &Rect) -> Rect {
     if a.is_empty() {
@@ -2801,6 +3071,7 @@ impl Compose {
             glyph_bitmap: false,
             screen: false,
             eight: ifpdf_color::quant::eight,
+            thresholds: None,
             sealed: false,
             spaces: Vec::new(),
             opens: Vec::new(),
@@ -2879,6 +3150,15 @@ impl Compose {
     /// target.
     pub(crate) fn set_eight(&mut self, eight: fn(u16) -> u8) {
         self.eight = eight;
+        self.thresholds = None;
+    }
+
+    /// The thresholds of [`Compose::eight`] ([`eight_thresholds`]), built on the first call after
+    /// the compositor's construction or [`Compose::set_eight`] (brief S1-231 P1, D2).
+    pub(crate) fn thresholds(&mut self) -> &[u32; 257] {
+        let eight = self.eight;
+        self.thresholds
+            .get_or_insert_with(|| eight_thresholds(eight))
     }
 
     /// The fill list: the unfinished window — to the bands.
@@ -3364,18 +3644,15 @@ impl Compose {
             marking.overprint,
             marking.cut,
         );
-        let (width, height) = (self.width as i32, self.height as i32);
-        if y < 0 || y >= height {
-            return Ok(());
-        }
-        // The gs mode (brief S1-39, R3): rows outside the frame of the shading group are skipped by
-        // gs, a segment — the intersection with it.
-        let (x0c, x1c) = match cut {
-            Some(f) if y < f.y0 || y >= f.y1 => return Ok(()),
-            Some(f) => (x0.max(f.x0), x1.min(f.x1)),
-            None => (x0, x1),
+        let window = ObjectWindow {
+            width: self.width as i32,
+            height: self.height as i32,
+            cut,
         };
-        let (a, b) = (x0c.clamp(0, width), x1c.clamp(0, width));
+        let Some((lo, hi)) = window.of(y) else {
+            return Ok(());
+        };
+        let (a, b) = (x0.max(lo), x1.min(hi));
         if a >= b {
             return Ok(());
         }
@@ -3385,26 +3662,11 @@ impl Compose {
         };
         let layout = stack.top_layout();
         let process = usize::from(layout.process);
-        let is_drawn = |plane: usize| drawn.get(plane).copied().unwrap_or(false);
         // The set of drawn channels of an image with `op` under a mask (brief S1-40, R1): the union
         // over the segments in the buffer channels (like the overprint set below), also when `op`
         // is dropped.
         if let Some(image) = self.object.as_mut().and_then(|m| m.image.as_mut()) {
-            let n = process + layout.spots;
-            if image.seen.len() != n {
-                image.seen.clear();
-                image.seen.resize(n, false);
-            }
-            let any = (0..4).any(is_drawn);
-            for (p, seen) in image.seen.iter_mut().enumerate() {
-                *seen |= if p >= process {
-                    is_drawn(4 + p - process)
-                } else if process == 4 {
-                    is_drawn(p)
-                } else {
-                    any
-                };
-            }
+            image_seen(&mut image.seen, process, layout.spots, drawn);
         }
         // A per-pixel segment starts at the x0 of the call: clipping on the left shifts the start.
         let n = process + if in_mask { 0 } else { layout.spots };
@@ -3416,24 +3678,13 @@ impl Compose {
         let paint = match ink {
             SpanInk::Planes(values) => {
                 let spots = if in_mask { 0 } else { layout.spots };
-                let cv = values
-                    .iter()
-                    .take(process)
-                    .copied()
-                    .chain((0..spots).map(|i| values.get(4 + i).copied().unwrap_or(0)));
-                fill_ink(
+                plane_ink(
                     (self.sixteen, self.eight),
-                    &mut self.ink,
-                    &mut self.ink16,
-                    cv,
+                    screen,
+                    (&mut self.ink, &mut self.ink16),
+                    values,
+                    (process, spots),
                 );
-                // S1-136 P1 D1: the screen input takes the value the producer chose.
-                if let Some(screen) = screen {
-                    let eight = self.eight;
-                    for v in &mut self.ink16 {
-                        *v = screen.of(*v, eight);
-                    }
-                }
                 const_paint(self.sixteen, &self.ink, &self.ink16)
             }
             SpanInk::Row(row) => Paint::Row8(row.get(skip..).unwrap_or_default()),
@@ -3441,16 +3692,7 @@ impl Compose {
         };
         let overprint = match overprint {
             Some(opm1) => {
-                self.drawn.clear();
-                if process == 4 {
-                    self.drawn.extend((0..4).map(is_drawn));
-                } else {
-                    let any = (0..4).any(is_drawn);
-                    self.drawn.extend((0..process).map(|_| any));
-                }
-                self.drawn
-                    .extend((0..layout.spots).map(|i| is_drawn(4 + i)));
-                if !self.drawn.iter().any(|&d| d) {
+                if !drawn_set(&mut self.drawn, process, layout.spots, drawn) {
                     return Ok(());
                 }
                 // The object [`Marking`] — a shading or an image (`flat` = false).
@@ -4797,6 +5039,15 @@ impl Device<'_> {
         }
     }
 
+    /// D2 (iii) of S1-230 P1: after [`Device::compose_shading_begin`], the running shading's group
+    /// would note [`SHADING_PATTERN_GROUP`] or [`PATTERN_MASK_CUT`] on a span leaving its frame
+    /// ([`Device::compose_shading_cut`]): a note read from spans outside the window.
+    pub(crate) fn compose_shading_edge(&self) -> bool {
+        self.compose
+            .as_ref()
+            .is_some_and(|compose| compose.pattern_group || compose.pattern_mask_cut)
+    }
+
     pub(crate) fn text_glyphs_differ(&mut self) {
         if let Some(compose) = self.compose.as_mut() {
             compose.standard_note(TEXT_GLYPHS);
@@ -5452,6 +5703,131 @@ impl Device<'_> {
             Some(compose) => compose.object_span(y, x0, x1, SpanInk::Planes(values), drawn),
             None => Ok(()),
         }
+    }
+
+    /// The image row commands of a draw (S1-215 P3 C2): `Some` when the fill list records the
+    /// compositor's stack and an object is started.
+    pub(crate) fn compose_row_frame(&self) -> Option<RowFrame> {
+        let compose = self.compose.as_ref()?;
+        let marking = compose.object.as_ref()?;
+        let Some(Blend::List(recorder)) = compose.stack.as_ref() else {
+            return None;
+        };
+        let frame = recorder.levels.last()?.frame;
+        let at = |v: u32| i32::try_from(v).unwrap_or(i32::MAX);
+        Some(RowFrame {
+            window: ObjectWindow {
+                width: compose.width as i32,
+                height: compose.height as i32,
+                cut: marking.cut,
+            },
+            top: PixelRect {
+                x0: at(frame.x0),
+                y0: at(frame.y0),
+                x1: at(frame.x1),
+                y1: at(frame.y1),
+            },
+            image_op: marking.image.is_some(),
+        })
+    }
+
+    /// The object a segment of the planes `values` with the drawn planes `drawn` marks, as
+    /// [`Compose::object_span`] builds it (S1-215 P3 C2: an entry of an image row's palette), into
+    /// the row `inks` builds: `Some(Some(k))` — its entry `k`; `Some(None)` where it returns before
+    /// marking (no object or stack, overprint with no channel drawn); `None` — `inks` cannot keep
+    /// it ([`EntryBuilder`]).
+    pub(crate) fn compose_entry(
+        &mut self,
+        values: &[u16],
+        drawn: &[bool],
+        inks: &mut EntryBuilder,
+    ) -> Option<Option<u32>> {
+        let Some(compose) = self.compose.as_mut() else {
+            return Some(None);
+        };
+        let Some(marking) = compose.object.as_ref() else {
+            return Some(None);
+        };
+        let (alpha, shape, mode, overprint) = (
+            marking.alpha,
+            marking.shape,
+            marking.mode,
+            marking.overprint,
+        );
+        let screen = compose.screen.then_some(marking.screen);
+        let in_mask = compose.in_mask();
+        let Some(stack) = compose.stack.as_ref() else {
+            return Some(None);
+        };
+        let layout = stack.top_layout();
+        let process = usize::from(layout.process);
+        if overprint.is_some() && !drawn_set(&mut compose.drawn, process, layout.spots, drawn) {
+            return Some(None);
+        }
+        let spots = if in_mask { 0 } else { layout.spots };
+        plane_ink(
+            (compose.sixteen, compose.eight),
+            screen,
+            (&mut compose.ink, &mut compose.ink16),
+            values,
+            (process, spots),
+        );
+        let src = Source {
+            ink: const_paint(compose.sixteen, &compose.ink, &compose.ink16),
+            alpha,
+            shape,
+            mode,
+            overprint: overprint.map(|opm1| Drawn {
+                channels: &compose.drawn,
+                opm1,
+                flat: false,
+            }),
+        };
+        inks.push(&src).map(Some)
+    }
+
+    /// An image row command into the fill list (S1-215 P3 C2, `design.md`, 'P3 audit'), with the
+    /// recorder's state its marks would leave: `drawn` joins [`ImageOp::seen`] (the drawn planes
+    /// its entries share), `inside` — the frame of its pieces inside the top level's frame — joins the
+    /// 16-bit `bbox` and decides the base level's first event; `bytes` — its data. Called only for
+    /// a row with a piece that marks.
+    pub(crate) fn compose_image_row(
+        &mut self,
+        row: crate::image::ImageRow,
+        inside: Option<PixelRect>,
+        drawn: Option<&[bool]>,
+        bytes: usize,
+    ) {
+        let Some(compose) = self.compose.as_mut() else {
+            return;
+        };
+        let Some(Blend::List(recorder)) = compose.stack.as_mut() else {
+            return;
+        };
+        let layout = recorder.levels.last().map(|l| l.layout);
+        if let (Some(drawn), Some(layout)) = (drawn, layout)
+            && let Some(image) = compose.object.as_mut().and_then(|m| m.image.as_mut())
+        {
+            image_seen(
+                &mut image.seen,
+                usize::from(layout.process),
+                layout.spots,
+                drawn,
+            );
+        }
+        if let Some(h) = inside {
+            let u = |v: i32| u32::try_from(v).unwrap_or(0);
+            let span = Rect::new(u(h.x0), u(h.y0), u(h.x1), u(h.y1));
+            if recorder.sixteen
+                && let Some(top) = recorder.levels.last_mut()
+            {
+                top.bbox = hull(top.bbox, span);
+            }
+            if recorder.levels.len() == 1 {
+                recorder.first_event(true);
+            }
+        }
+        recorder.record(BlendCmd::ImageRow(Box::new(row)), bytes);
     }
 
     /// Finish the image: close the temporary group or the group of its own mask.

@@ -889,14 +889,21 @@ fn unpainted_of(pdf: &Pdf, options: &Options) -> Vec<(Vec<u8>, u16)> {
 /// T1 of brief S1-207 P1: on C0 and C2 the window's warnings, repairs and skipped kinds equal the
 /// page's, and its plates the page's crop. `want`: a text the page's notes hold on C0.
 fn check_notes(name: &str, pdf: &Pdf, window: Window, want: &str) {
+    check_notes_in(name, pdf, window, want, false);
+}
+
+/// [`check_notes`] with the 'draft' `draft` on C0 and C2 (T3 (b) of brief S1-230 P1: outside the
+/// draft a shading's function fault refuses the render).
+fn check_notes_in(name: &str, pdf: &Pdf, window: Window, want: &str, draft: bool) {
     let doc = open(&pdf.bytes());
     let page = doc.page(1).expect("page 1").expect("page");
     let notes =
         |r: &ifpdf_render::Rendered| format!("{:?}\n{:?}\n{:?}", r.warnings, r.repairs, r.skipped);
-    for config in configs()
+    for mut config in configs()
         .into_iter()
         .filter(|c| matches!(c.name, "C0" | "C2"))
     {
+        config.options.draft = draft;
         let whole = ifpdf_render::render(&doc, &page, &config.options)
             .unwrap_or_else(|e| panic!("{name} {}: {e}", config.name));
         if config.name == "C0" {
@@ -1659,6 +1666,66 @@ fn overprint_cut() {
     }
 }
 
+/// The page of T-mem (brief S1-221 P1), 144 pt (200 pixels) wide and `height` pt tall: under
+/// `/G` (overprint on, `ca` 1, Normal) one stroke of 36 vertical lines of the page's height, then
+/// one fill of 36 rectangles 1 pt wide of the page's height. `/U` is never set: it makes the page
+/// composed (`research/27` §1: a sign counts whether used or not).
+fn overprint_page(height: u32) -> Pdf {
+    let lines: String = (0..36)
+        .map(|i| {
+            let x = 1.5 + 4.0 * f64::from(i);
+            format!("{x} 0 m {x} {height} l ")
+        })
+        .collect();
+    let rects: String = (0..36)
+        .map(|i| format!("{} 0 1 {height} re ", 3 + 4 * i))
+        .collect();
+    let content = format!("/G gs 0 0 0 1 K 1 w {lines}S 1 0 0 0 k {rects}f");
+    let mut pdf = Pdf::new(&format!("0 0 144 {height}"), &content);
+    pdf.resources = "/ExtGState << /G << /OP true /op true /OPM 1 >> /U << /ca 0.5 >> >>".into();
+    pdf
+}
+
+/// T-mem of brief S1-221 P1: S1-215 P4 (A) cuts an overprinted composed stroke and fill to the
+/// window's rows, so a window of the same 16 rows spends no more on a page of 2000 rows than on a
+/// page of 200 (at most 2 ×); built over the page's clip, their row records grow with the page's
+/// height. The tall page is composed (else `path_cut` cuts before reading overprint), and its
+/// window's plates and notes equal the page's crop (a window that drops the paths spends less).
+#[test]
+fn overprint_window_memory() {
+    let window = Window {
+        x: 0,
+        y: 0,
+        width: 200,
+        height: 16,
+    };
+    let (short, tall) = (overprint_page(144), overprint_page(1440));
+    let memory = |name: &str, pdf: &Pdf| {
+        let doc = open(&pdf.bytes());
+        let page = doc.page(1).expect("page 1").expect("page");
+        if name == "tall" {
+            let composed = ifpdf_render::compositor_enabled(
+                &doc,
+                &page,
+                true,
+                &std::collections::BTreeSet::new(),
+            );
+            assert!(composed.expect("compositor"), "{name}: not composed");
+        }
+        let mut options = Options::new(PPI);
+        options.window = Some(window);
+        let (result, spent, _) = ifpdf_render::render_measured(&doc, &page, &options);
+        result.unwrap_or_else(|e| panic!("{name}: {e}"));
+        spent.memory
+    };
+    let (low, high) = (memory("short", &short), memory("tall", &tall));
+    assert!(
+        high <= 2 * low,
+        "the tall page's window spends {high} bytes, the short page's {low}"
+    );
+    check_crop("overprint memory", &tall, window, &Options::new(PPI));
+}
+
 /// The page of T-clip (brief S1-215 P4 (B)) in a transparency group: a star clip over the window
 /// with a fill inside the window's rows, a fill and an overprinted stroke outside them; a second
 /// clip of 23 points, with a vertex beyond the fixed range where `far`, whose two fills lie
@@ -2018,4 +2085,298 @@ fn clip_copy_charged() {
         clipped.prepared_held >= plain.prepared_held + segments,
         "{segments}: {clipped:?} {plain:?}"
     );
+}
+
+/// The axial of T3 and T4 of brief S1-230 P1: along the page's width, extended both ways.
+const AXIAL: &str = "<< /ShadingType 2 /ColorSpace /DeviceCMYK /Coords [0 0 144 0] \
+    /Extend [true true] /Function << /FunctionType 2 /Domain [0 1] /C0 [1 0 0 0] \
+    /C1 [0 0.3 1 0] /N 2.2 >> >>";
+
+/// A page holding only `content`, its resources `resources`, objects from 5.
+fn shading_page(content: &str, resources: &str, objects: Vec<Vec<u8>>) -> Pdf {
+    let mut pdf = Pdf::new(MEDIA, content);
+    pdf.resources = resources.into();
+    pdf.objects = objects;
+    pdf
+}
+
+/// T3 (a) of brief S1-230 P1: an axial pattern fill under `/ca 0.5` covering the window, whose
+/// left edge (device x 20.7) puts its any-part column 20 outside its rounded point frame (from
+/// x 21); every other edge lies on a pixel boundary. The window keeps the page's note that gs trims
+/// that edge, which only spans outside the window give (D2 (iii)). T2 of brief S1-231 P1: the draw
+/// is cut, the note is its probe's (D1), and the probe charges the page's colour work nothing.
+#[test]
+fn shading_notes_edge() {
+    let pdf = shading_page(
+        "/G gs /Pattern cs /P0 scn 14.904 7.2 114.696 93.6 re f",
+        "/Pattern << /P0 << /PatternType 2 /Shading 5 0 R >> >> /ExtGState << /G << /ca 0.5 >> >>",
+        vec![AXIAL.as_bytes().to_vec()],
+    );
+    check_notes("edge", &pdf, NOTES_WINDOW, "trims the edge");
+    check_shading_work("edge", &pdf);
+}
+
+/// T2 of brief S1-231 P1, on C0: the window's `Spent::color` and `Spent::shade_pieces` are the
+/// page's, so a cut draw's probe (D1) neither charges the converter nor counts its pieces.
+fn check_shading_work(name: &str, pdf: &Pdf) {
+    let doc = open(&pdf.bytes());
+    let page = doc.page(1).expect("page 1").expect("page");
+    let spent = |window: Option<Window>| {
+        let mut options = Options::new(PPI);
+        options.window = window;
+        let (result, spent, _) = ifpdf_render::render_measured(&doc, &page, &options);
+        result.unwrap_or_else(|e| panic!("{name}: {e}"));
+        spent
+    };
+    let (got, whole) = (spent(Some(NOTES_WINDOW)), spent(None));
+    assert_eq!(
+        (got.color, got.shade_pieces),
+        (whole.color, whole.shade_pieces),
+        "{name}: the window's colour work and pieces, the page's"
+    );
+}
+
+/// T3 of brief S1-231 P1: the page of [`shading_notes_edge`] with a pattern whose axial starts at
+/// user x 60, unextended, and whose `/Background` paints the rest of the fill: only the background
+/// paints the edge column 20 outside the frame. The window keeps the page's note, which the probe
+/// gives from the background rows (D1).
+#[test]
+fn shading_notes_background() {
+    let pdf = shading_page(
+        "/G gs /Pattern cs /P0 scn 14.904 7.2 114.696 93.6 re f",
+        "/Pattern << /P0 << /PatternType 2 /Shading 5 0 R >> >> /ExtGState << /G << /ca 0.5 >> >>",
+        vec![
+            b"<< /ShadingType 2 /ColorSpace /DeviceCMYK /Coords [60 0 144 0] \
+               /Extend [false false] /Background [0 0.2 0.6 0] /Function << /FunctionType 2 \
+               /Domain [0 1] /C0 [1 0 0 0] /C1 [0 0.3 1 0] /N 2.2 >> >>"
+                .to_vec(),
+        ],
+    );
+    check_notes("background", &pdf, NOTES_WINDOW, "trims the edge");
+    // T2's assertion, as the brief's T3 names it. It guards nothing T2 does not: the probe stops
+    // at its first background row, before any piece or function call, and the background colour
+    // hits the device cache (R6 leaves it green).
+    check_shading_work("background", &pdf);
+}
+
+/// The diff review of brief S1-231 P1, finding 1 (D1, D3): the page of
+/// [`shading_notes_background`] with a `Separation` whose tint transform is valid at 0 (the first
+/// colour) and faults at the `/Background` tint 0.5; `Spot` is unavailable, so the conversion runs
+/// the tint transform and refuses the background (a draft draw stops there, painting nothing). The
+/// window's probe must stop at the same place: its notes are the page's, which hold no edge note.
+#[test]
+fn shading_notes_refused() {
+    let pdf = shading_page(
+        "/G gs /Pattern cs /P0 scn 14.904 7.2 114.696 93.6 re f",
+        "/Pattern << /P0 << /PatternType 2 /Shading 5 0 R >> >> /ExtGState << /G << /ca 0.5 >> >>",
+        vec![
+            b"<< /ShadingType 2 /ColorSpace [/Separation /Spot /DeviceCMYK 6 0 R] \
+               /Coords [60 0 144 0] /Extend [false false] /Background [0.5] /Function \
+               << /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [0.4] /N 1 >> >>"
+                .to_vec(),
+            stream(
+                "/FunctionType 4 /Domain [0 1] /Range [0 1 0 1 0 1 0 1]",
+                b"{ dup 0.4 gt { pop pop } { dup dup dup } ifelse }",
+            ),
+        ],
+    );
+    let doc = open(&pdf.bytes());
+    let page = doc.page(1).expect("page 1").expect("page");
+    let notes =
+        |r: &ifpdf_render::Rendered| format!("{:?}\n{:?}\n{:?}", r.warnings, r.repairs, r.skipped);
+    let mut options = configs()
+        .into_iter()
+        .find(|c| c.name == "C0")
+        .expect("C0")
+        .options;
+    options.draft = true;
+    options.unavailable = vec![b"Spot".to_vec()];
+    let whole = ifpdf_render::render(&doc, &page, &options).expect("the page");
+    options.window = Some(NOTES_WINDOW);
+    let got = ifpdf_render::render(&doc, &page, &options).expect("the window");
+    assert_eq!(notes(&got), notes(&whole), "the window's notes, the page's");
+}
+
+/// T3 (b) of brief S1-230 P1: a type 1 shading over the page whose type 4 function takes the
+/// square root of 0.8 − y: it faults for the parameters of the page's rows above device row 30
+/// (above the window) and paints elsewhere. The page stops at its first pixel; the window keeps
+/// its repair and paints nothing either (D2 (i)). In the draft: outside it the fault refuses.
+#[test]
+fn shading_notes_type1() {
+    let pdf = shading_page(
+        "/Sh0 sh",
+        "/Shading << /Sh0 5 0 R >>",
+        vec![
+            b"<< /ShadingType 1 /ColorSpace /DeviceCMYK /Domain [0 1 0 1] \
+               /Matrix [144 0 0 108 0 0] /Function 6 0 R >>"
+                .to_vec(),
+            stream(
+                "/FunctionType 4 /Domain [0 1 0 1] /Range [0 1 0 1 0 1 0 1]",
+                b"{ 0.8 exch sub sqrt pop dup 1 exch sub 0 0 }",
+            ),
+        ],
+    );
+    check_notes_in(
+        "type 1",
+        &pdf,
+        NOTES_WINDOW,
+        "function evaluation error",
+        true,
+    );
+}
+
+/// A Coons patch of T3 (c) in the 255 × 255 grid: its sides bent by `a`, its corner order turned by
+/// `turn` quarters, its corner grays `grays` (in the order of the unturned corners).
+fn coons_patch(a: i32, turn: usize, grays: [u8; 4]) -> Vec<u8> {
+    let points = [
+        (0, 0),
+        (-a / 2, 85),
+        (a, 170),
+        (0, 255),
+        (85, 255 - a / 2),
+        (170, 255 + a / 3),
+        (255, 255),
+        (255 - a, 170),
+        (255 + a / 2, 85),
+        (255, 0),
+        (170, a / 2),
+        (85, -a / 3),
+    ]
+    .map(|(x, y)| (20 + x * 215 / 255, 20 + y * 215 / 255));
+    let byte = |v: i32| v.clamp(0, 255) as u8;
+    let mut data = vec![0u8];
+    for k in 0..12 {
+        let (x, y) = points[(k + 3 * turn) % 12];
+        data.extend([byte(x), byte(y)]);
+    }
+    data.extend((0..4).map(|k| grays[(k + turn) % 4]));
+    data
+}
+
+/// T3 (c) of brief S1-230 P1: an `sh` of one Coons patch with curved sides and four distinct
+/// corner grays under a clip wholly left of the window. On the first page only the closing of a
+/// top-level piece's side u0 draws a wedge whose gs colour differs, on the second only a closing
+/// of a cut by v (`measurements.md`, 'T3 (c)'). The window keeps the page's note, which those
+/// closings' pixels outside the window give (D1, uncut operations).
+#[test]
+fn shading_notes_list() {
+    for (name, a, turn, grays) in [
+        ("u0", 20, 1, [0, 80, 160, 255]),
+        ("cut by v", 20, 0, [200, 40, 250, 90]),
+    ] {
+        let pdf = shading_page(
+            "q 5 5 70 95 re W n 1 0 0 1 5 5 cm /Sh0 sh Q",
+            "/Shading << /Sh0 5 0 R >>",
+            vec![stream(
+                "/ShadingType 6 /ColorSpace /DeviceGray /BitsPerCoordinate 8 \
+                 /BitsPerComponent 8 /BitsPerFlag 8 /Decode [0 70 0 95 0 1]",
+                &coons_patch(a, turn, grays),
+            )],
+        );
+        check_notes(name, &pdf, NOTES_WINDOW, "wedges at the joints");
+    }
+}
+
+/// T3 (d) of brief S1-230 P1: the axial of `shading_rules.rs`'s
+/// `huge_terms_under_clip_by_standard` (a CTM of 10⁶, its corners outside fixed) under a clip
+/// wholly left of the window whose box does not start at 0. The window keeps the page's note,
+/// which the fallback path's pixels outside the window give (D1, uncut operations).
+#[test]
+fn shading_notes_far() {
+    let pdf = shading_page(
+        "q 20 30 50 60 re W n 1000000 0 -1000000 1 0 0 cm /Sh0 sh Q",
+        "/Shading << /Sh0 5 0 R >>",
+        vec![
+            b"<< /ShadingType 2 /ColorSpace /DeviceCMYK /Coords [0 50 0 150] \
+               /Extend [false false] /Function << /FunctionType 2 /Domain [0 1] \
+               /C0 [.2 0 0 0] /C1 [.8 0 0 0] /N 1 >> >>"
+                .to_vec(),
+        ],
+    );
+    check_notes("far", &pdf, NOTES_WINDOW, "corners outside fixed");
+}
+
+/// T4 of brief S1-230 P1, on C0: `page` with the rectangle `50 10 90 90` (holding [`NOTES_WINDOW`],
+/// 4.3 times its area) and its reference with the window's own rectangle `79.2 36 43.2 43.2`.
+/// (a) At the window their `Spent::pixels` differ by less than one window area: an uncut draw
+/// counts its pixels outside the window, which the reference lacks. (b) The window's
+/// `Spent::shade_pieces` is the whole page's: no piece is culled by the window.
+fn check_shading_cut(name: &str, page: impl Fn(&str) -> Pdf) {
+    let spent = |pdf: &Pdf, window: Option<Window>| {
+        let doc = open(&pdf.bytes());
+        let page = doc.page(1).expect("page 1").expect("page");
+        let mut options = Options::new(PPI);
+        options.window = window;
+        let (result, spent, _) = ifpdf_render::render_measured(&doc, &page, &options);
+        result.unwrap_or_else(|e| panic!("{name}: {e}"));
+        spent
+    };
+    let pdf = page("50 10 90 90");
+    let got = spent(&pdf, Some(NOTES_WINDOW));
+    let reference = spent(&page("79.2 36 43.2 43.2"), Some(NOTES_WINDOW));
+    let area = u64::from(NOTES_WINDOW.width) * u64::from(NOTES_WINDOW.height);
+    assert!(
+        got.pixels.abs_diff(reference.pixels) < area,
+        "{name}: the window's pixels {}, the reference's {}",
+        got.pixels,
+        reference.pixels
+    );
+    let whole = spent(&pdf, None);
+    assert_eq!(
+        got.shade_pieces, whole.shade_pieces,
+        "{name}: the window's pieces, the page's"
+    );
+}
+
+/// T4 of brief S1-230 P1: an axial `sh` under the rectangle as a clip.
+#[test]
+fn shading_cut_sh() {
+    check_shading_cut("sh", |rect| {
+        shading_page(
+            &format!("q {rect} re W n /Sh0 sh Q"),
+            "/Shading << /Sh0 5 0 R >>",
+            vec![AXIAL.as_bytes().to_vec()],
+        )
+    });
+}
+
+/// The pattern fill page of T4: an axial pattern fill of `rect`.
+fn shading_fill_page(rect: &str) -> Pdf {
+    shading_page(
+        &format!("/Pattern cs /P0 scn {rect} re f"),
+        "/Pattern << /P0 << /PatternType 2 /Shading 5 0 R >> >>",
+        vec![AXIAL.as_bytes().to_vec()],
+    )
+}
+
+/// T4 of brief S1-230 P1: an axial pattern fill of the rectangle.
+#[test]
+fn shading_cut_fill() {
+    check_shading_cut("fill", shading_fill_page);
+}
+
+/// T4 of brief S1-230 P1: the pattern fill on a page with a CMYK transparency group at `ca` 1:
+/// composed on CMYK plates.
+#[test]
+fn shading_cut_group() {
+    check_shading_cut("group", |rect| {
+        let mut pdf = shading_fill_page(rect);
+        pdf.page
+            .push_str(" /Group << /S /Transparency /CS /DeviceCMYK >>");
+        pdf
+    });
+}
+
+/// T1 of brief S1-231 P1: the pattern fill under `/ca 0.5`, in a shading group whose note reads
+/// spans leaving its frame: the draw is cut all the same (D1).
+#[test]
+fn shading_cut_edge() {
+    check_shading_cut("edge", |rect| {
+        let mut pdf = shading_fill_page(rect);
+        let mut content = b"/G gs ".to_vec();
+        content.extend_from_slice(&pdf.content);
+        pdf.content = content;
+        pdf.resources.push_str(" /ExtGState << /G << /ca 0.5 >> >>");
+        pdf
+    });
 }

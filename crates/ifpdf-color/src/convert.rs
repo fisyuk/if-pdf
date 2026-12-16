@@ -111,6 +111,18 @@ pub enum Equivalent {
     Drawn,
 }
 
+/// The accounting of a [`Converter`] at one moment ([`Converter::checkpoint`],
+/// [`Converter::rewind`]).
+#[derive(Clone, Debug)]
+pub struct Checkpoint {
+    spent: Spent,
+    ops_left: u64,
+    work: Work,
+    gray_pending: u8,
+    names_pending: bool,
+    notes: Collector,
+}
+
 /// The work of the colour conversion of a page.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Spent {
@@ -2437,6 +2449,34 @@ impl<'d> Converter<'d> {
 
     pub fn finish(self) -> Notes {
         self.notes.finish()
+    }
+
+    /// The converter's accounting now, for [`Converter::rewind`]: the work counts
+    /// ([`Converter::spent`]), the remainders of the `function_ops` and `decoded` limits, the
+    /// pending marks of the current colour event, and the notes. The renderer's probe of a shading
+    /// draw (brief S1-231 P1, D1) repeats a draw's colour work between two checkpoints, so that it
+    /// spends from the remainder the draw had and leaves the page's accounting as the draw left it.
+    /// The caches, the monotonicity marks and the links are not part of it: a repeat of the same
+    /// work hits what the first pass made.
+    pub fn checkpoint(&self) -> Checkpoint {
+        Checkpoint {
+            spent: self.spent,
+            ops_left: self.ops_left,
+            work: self.work,
+            gray_pending: self.gray_pending,
+            names_pending: self.names_pending,
+            notes: self.notes.clone(),
+        }
+    }
+
+    /// Puts the accounting of `point` ([`Converter::checkpoint`]) back.
+    pub fn rewind(&mut self, point: Checkpoint) {
+        self.spent = point.spent;
+        self.ops_left = point.ops_left;
+        self.work = point.work;
+        self.gray_pending = point.gray_pending;
+        self.names_pending = point.names_pending;
+        self.notes = point.notes;
     }
 
     // ---- drawing ----

@@ -323,6 +323,25 @@ pub fn planes_memory(header: &Header, options: &Options) -> u64 {
     u64::try_from(estimate(header, options)).unwrap_or(u64::MAX)
 }
 
+/// The decode's working memory by the header (brief S1-226, decision 4): OpenJPEG's, the planes
+/// ([`planes_memory`]) plus 256 KiB plus an eighth of a byte per component sample, and the planes
+/// [`decode`] copies out while OpenJPEG's image lives, [`planes_memory`] again. Counted runs
+/// (`docs/tasks/S1-226/design.md`, step 1 (b)): OpenJPEG's peak beyond the planes is 90 to 130 KiB
+/// on the fixtures of at most 12 288 samples a component and 3.4 MiB on 8192 × 4096 (0.10 a
+/// sample), the counted peak of the whole decode twice the planes and that; an image of many tiles
+/// may pass it (`TO MEASURE`), where the budget refuses at the allocation.
+pub fn working_memory(header: &Header, options: &Options) -> u64 {
+    let samples: u64 = header
+        .components
+        .iter()
+        .map(|c| u64::from(c.width).saturating_mul(u64::from(c.height)))
+        .fold(0, u64::saturating_add);
+    planes_memory(header, options)
+        .saturating_mul(2)
+        .saturating_add(256 << 10)
+        .saturating_add(samples / 8)
+}
+
 fn estimate(header: &Header, options: &Options) -> u128 {
     let plane = |c: &Component| c.width as u128 * c.height as u128 * 4;
     match (&header.boxes.pclr, options.raw_palette) {

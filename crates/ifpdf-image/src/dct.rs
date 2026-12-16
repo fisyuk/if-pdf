@@ -3,6 +3,8 @@
 
 use ifpdf_jpeg::{ErrorKind, JpegColor};
 
+use crate::data::Room;
+
 use ifpdf_model::filter::Work;
 
 use crate::{DrawnNote, Error, Limits, Notes, drawn, limit, not_ready, repair};
@@ -49,6 +51,8 @@ struct Markers {
     frame: Option<Frame>,
     /// The number of components `Ns` of the first SOS (ITU-T T.81, B.2.3).
     first_scan: Option<u8>,
+    /// A DRI with Ri > 0 before the first SOS (ITU-T T.81, B.2.4.4).
+    restart: bool,
 }
 
 /// The width, the height and the sampling factors (H, V) of the components from the SOF.
@@ -123,6 +127,9 @@ fn markers(data: &[u8]) -> Markers {
                 sampling,
             });
         }
+        if marker == 0xDD && out.scans == 0 && segment.get(..2).is_some_and(|ri| ri != [0, 0]) {
+            out.restart = true;
+        }
         if marker == 0xDA {
             out.scans += 1;
             if out.first_scan.is_none() {
@@ -185,17 +192,85 @@ fn coefficient_bytes(frame: &Frame) -> u64 {
         .fold(0u64, u64::saturating_add)
 }
 
+/// A frame of several scans (progressive, or a first scan without every component): libjpeg
+/// decodes it through the coefficient buffer [`coefficient_bytes`].
+fn multi_scan(found: &Markers, frame: &Frame) -> bool {
+    let progressive = matches!(frame.marker, 0xC2 | 0xC6 | 0xCA | 0xCE);
+    progressive || found.first_scan.map(usize::from) < Some(frame.sampling.len())
+}
+
+/// libjpeg's working memory W by the frame (brief S1-226, decision 4; counted runs in
+/// `docs/tasks/S1-226/design.md`, step 1 (b)): per decoder 32 KiB, and per component of width
+/// wᵢ = 8·⌈X·Hᵢ/(8·Hmax)⌉ samples its main buffer of 8·Vᵢ rows (10·Vᵢ when a component is
+/// subsampled vertically: the context rows of fancy upsampling) and, when subsampled, an
+/// upsampling buffer of Vmax rows of the padded output width; with several scans (progressive, or
+/// a first scan without every component) also the coefficient buffer [`coefficient_bytes`]. The
+/// band path ([`ifpdf_jpeg::decode_threaded`]: a baseline frame without vertical subsampling, one
+/// scan and a DRI) runs up to `threads` decoders at once, each with its own working set.
+fn working_bytes(found: &Markers, threads: usize) -> u64 {
+    let Some(frame) = found.frame.as_ref() else {
+        return 0;
+    };
+    let hmax = frame
+        .sampling
+        .iter()
+        .map(|s| u64::from(s.0))
+        .max()
+        .unwrap_or(1)
+        .max(1);
+    let vmax = frame
+        .sampling
+        .iter()
+        .map(|s| u64::from(s.1))
+        .max()
+        .unwrap_or(1)
+        .max(1);
+    let x = u64::from(frame.width);
+    let context = frame.sampling.iter().any(|s| u64::from(s.1) < vmax);
+    let out_width = x.div_ceil(8 * hmax).saturating_mul(8 * hmax);
+    let set = frame
+        .sampling
+        .iter()
+        .map(|&(h, v)| {
+            let (h, v) = (u64::from(h).max(1), u64::from(v).max(1));
+            let width = x.saturating_mul(h).div_ceil(8 * hmax).saturating_mul(8);
+            let rows = if context { 10 * v } else { 8 * v };
+            let up = if (h, v) == (hmax, vmax) {
+                0
+            } else {
+                vmax.saturating_mul(out_width)
+            };
+            width.saturating_mul(rows).saturating_add(up)
+        })
+        .fold(32 << 10, u64::saturating_add);
+    if multi_scan(found, frame) {
+        return set.saturating_add(coefficient_bytes(frame));
+    }
+    let banded = matches!(frame.marker, 0xC0 | 0xC1)
+        && found.restart
+        && found.scans == 1
+        && frame.sampling.iter().all(|s| s.1 == 1);
+    let decoders = if banded { threads.max(1) as u64 } else { 1 };
+    set.saturating_mul(decoders)
+}
+
 /// A facade refusal. `output` — W·H·components by the header: the `need` of the `image_bytes`
 /// limit. The facade checks the output limit before decompression; scans — along the way
 /// (`max_scans`); the other limits are libjpeg memory (`codec_memory`), `need` — the coefficient
-/// buffer `coefficients`.
+/// buffer `coefficients`. A stop by the room (S1-226) is `memory`, `need` above the room's limit
+/// (the codec's count at the refusal is not kept).
 fn error_of(
     error: ifpdf_jpeg::Error,
     limits: &Limits,
     output: Option<u64>,
     coefficients: u64,
+    room: Option<Room>,
 ) -> Error {
     match error.kind {
+        ErrorKind::Limit if error.message.starts_with(ifpdf_jpeg::ROOM) => {
+            let limit_of = room.map_or(u64::MAX, |room| room.limit);
+            limit("memory", limit_of.saturating_add(1), limit_of)
+        }
         ErrorKind::Limit if error.message.contains("output") => limit(
             "image_bytes",
             output.unwrap_or(limits.image_bytes.saturating_add(1)),
@@ -225,6 +300,7 @@ fn error_of(
 /// [`ifpdf_jpeg::decode_threaded`], the same bytes as one; its bands run only when `work` also
 /// covers a second decode, which a band that fails costs and which is then charged too (security
 /// review of brief S1-203).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn decode(
     data: &[u8],
     transform: Option<u8>,
@@ -233,11 +309,15 @@ pub(crate) fn decode(
     notes: &mut Notes,
     inline: bool,
     threads: usize,
+    room: Option<Room>,
+    working: &mut u64,
 ) -> Result<(Vec<u8>, u32, u32), Error> {
     let lead = lead_before_soi(data);
     let data = data.get(lead..).unwrap_or(data);
-    let decoded = decode_jpeg(data, transform, limits, work, notes, inline, threads)
-        .map_err(|error| undrawn_data(data, inline, error))?;
+    let decoded = decode_jpeg(
+        data, transform, limits, work, notes, inline, threads, room, working,
+    )
+    .map_err(|error| undrawn_data(data, inline, error))?;
     if lead > 0 {
         notes.warn(format!(
             "DCT: {lead} bytes before SOI dropped, as gs does (ISO/IEC 10918-1 Annex B: the data \
@@ -293,6 +373,7 @@ fn undrawn_data(data: &[u8], inline: bool, error: Error) -> Error {
     Error::Repair(text)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn decode_jpeg(
     data: &[u8],
     transform: Option<u8>,
@@ -301,11 +382,13 @@ fn decode_jpeg(
     notes: &mut Notes,
     inline: bool,
     threads: usize,
+    room: Option<Room>,
+    working: &mut u64,
 ) -> Result<(Vec<u8>, u32, u32), Error> {
     let found = markers(data);
     let coefficients = found.frame.as_ref().map_or(0, coefficient_bytes);
     let header = ifpdf_jpeg::read_header(data, &limits_of(limits))
-        .map_err(|e| error_of(e, limits, None, coefficients))?;
+        .map_err(|e| error_of(e, limits, None, coefficients, room))?;
     let output = u64::from(header.width)
         .saturating_mul(u64::from(header.height))
         .saturating_mul(u64::from(header.components));
@@ -334,14 +417,50 @@ fn decode_jpeg(
         threads
     };
     let mut again = false;
-    let decoded =
-        ifpdf_jpeg::decode_threaded(data, &limits_of(limits), Some(color), threads, &mut || {
-            again = true
-        });
+    let mut fallback = || again = true;
+    let decoded = match room {
+        // S1-226, decision 4: W by the frame against the room before libjpeg starts, then the
+        // room as libjpeg's budget.
+        Some(room) => {
+            // The facade's output limit, which it checks before libjpeg starts, keeps its kind
+            // ahead of the room's.
+            if output > limits.image_bytes {
+                return Err(limit("image_bytes", output, limits.image_bytes));
+            }
+            // So does libjpeg's `codec_memory` refusal of the coefficient buffer, which B gave
+            // whatever the room (diff review P1, item 1).
+            let multi = found.frame.as_ref().is_some_and(|f| multi_scan(&found, f));
+            if multi && coefficients > limits.codec_memory {
+                return Err(limit("codec_memory", coefficients, limits.codec_memory));
+            }
+            let w = working_bytes(&found, threads);
+            *working = w;
+            if w > room.left() {
+                return Err(limit("memory", room.used.saturating_add(w), room.limit));
+            }
+            let jpeg = &limits_of(limits);
+            ifpdf_jpeg::decode_threaded_in(
+                data,
+                jpeg,
+                Some(color),
+                threads,
+                room.left(),
+                &mut fallback,
+            )
+            .map(|(decoded, _)| decoded)
+        }
+        None => ifpdf_jpeg::decode_threaded(
+            data,
+            &limits_of(limits),
+            Some(color),
+            threads,
+            &mut fallback,
+        ),
+    };
     if again {
         *work = Work::new(work.left().saturating_sub(need as usize));
     }
-    let decoded = decoded.map_err(|e| error_of(e, limits, Some(output), coefficients))?;
+    let decoded = decoded.map_err(|e| error_of(e, limits, Some(output), coefficients, room))?;
     let eof = ifpdf_jpeg::warning_code_eof();
     if decoded.warning_codes.contains(&eof) {
         notes.not_ready(TRUNCATED);
@@ -447,7 +566,12 @@ mod tests {
     /// a restart interval of one MCU row (ITU-T T.81, B.2.4.1–B.2.4.4, F.1.2). `short`: MCU row 200
     /// lacks its last 16 bytes, so libjpeg reaches the RST marker inside it and warns.
     fn restart_jpeg(short: bool) -> Vec<u8> {
-        let (width, height) = (4096u16, 2048u16);
+        restart_jpeg_of(2048, short)
+    }
+
+    /// [`restart_jpeg`] of `height` rows: 4096 gives four bands (T4 of brief S1-226).
+    fn restart_jpeg_of(height: u16, short: bool) -> Vec<u8> {
+        let width = 4096u16;
         let [w1, w0] = width.to_be_bytes();
         let [h1, h0] = height.to_be_bytes();
         let per_row = width / 8;
@@ -485,7 +609,9 @@ mod tests {
             let mut notes = Notes::default();
             let mut work = Work::new(budget);
             let limits = Limits::default();
-            let result = super::decode(data, None, &limits, &mut work, &mut notes, false, threads);
+            let result = super::decode(
+                data, None, &limits, &mut work, &mut notes, false, threads, None, &mut 0,
+            );
             (result, notes, budget - work.left())
         };
         // Compared without printing the 8 MiB of rows.
@@ -511,7 +637,9 @@ mod tests {
         let mut notes = Notes::default();
         let limits = Limits::default();
         let mut work = Work::new(usize::MAX);
-        let result = super::decode(data, None, &limits, &mut work, &mut notes, false, 1);
+        let result = super::decode(
+            data, None, &limits, &mut work, &mut notes, false, 1, None, &mut 0,
+        );
         (result, notes)
     }
 
@@ -552,5 +680,212 @@ mod tests {
                 "{lead:?}: {result:?}"
             );
         }
+    }
+
+    /// A `w × h` pattern of `n` components: ramps that differ per component, so no block is flat.
+    fn pattern(w: u32, h: u32, n: u32) -> Vec<u8> {
+        (0..w * h * n)
+            .map(|i| {
+                let (p, c) = (i / n, i % n);
+                ((p % w).wrapping_mul(3 + c) ^ (p / w).wrapping_mul(5)) as u8
+            })
+            .collect()
+    }
+
+    /// [`pattern`] encoded by `ifpdf_jpeg::encode` at its defaults: RGB as YCbCr 4:2:0, CMYK as
+    /// given at 1 × 1.
+    fn encoded(w: u32, h: u32, pixels: ifpdf_jpeg::Pixels) -> Vec<u8> {
+        let n = match pixels {
+            ifpdf_jpeg::Pixels::Gray => 1,
+            ifpdf_jpeg::Pixels::Rgb => 3,
+            ifpdf_jpeg::Pixels::Cmyk => 4,
+        };
+        let data = pattern(w, h, n);
+        let image = ifpdf_jpeg::Image {
+            width: w,
+            height: h,
+            pixels,
+            data: &data,
+        };
+        ifpdf_jpeg::encode(&image, &ifpdf_jpeg::EncodeOptions::default()).unwrap()
+    }
+
+    /// The headers of a progressive gray `w × h` JPEG and of its first DC scan, without entropy
+    /// data (as `image_bombs.rs` `bare_jpeg` of `ifpdf-render`): libjpeg makes the coefficient
+    /// buffer, then reaches the end of the data.
+    fn progressive_gray(w: u16, h: u16) -> Vec<u8> {
+        let mut j = vec![0xFF, 0xD8, 0xFF, 0xDB, 0x00, 0x43, 0x00];
+        j.extend_from_slice(&[1u8; 64]);
+        j.extend_from_slice(&[0xFF, 0xC2, 0x00, 11, 8]);
+        j.extend_from_slice(&h.to_be_bytes());
+        j.extend_from_slice(&w.to_be_bytes());
+        j.extend_from_slice(&[1, 1, 0x11, 0x00]);
+        for class in [0x00u8, 0x10] {
+            j.extend_from_slice(&[0xFF, 0xC4, 0x00, 0x14, class, 1]);
+            j.extend_from_slice(&[0u8; 15]);
+            j.push(0);
+        }
+        j.extend_from_slice(&[0xFF, 0xDA, 0x00, 0x08, 1, 1, 0x00, 0, 0, 0, 0xFF, 0xD9]);
+        j
+    }
+
+    /// libjpeg's counted peak of a decode on `threads` within `room`.
+    fn peak(
+        data: &[u8],
+        threads: usize,
+        limits: &Limits,
+        room: u64,
+    ) -> Result<u64, ifpdf_jpeg::Error> {
+        let jpeg = super::limits_of(limits);
+        ifpdf_jpeg::decode_threaded_in(data, &jpeg, None, threads, room, &mut || {})
+            .map(|(_, peak)| peak)
+    }
+
+    /// T4 (a) of brief S1-226: W ([`super::working_bytes`]) against libjpeg's counted peak, peak ≤
+    /// W ≤ 1.25 · peak + 256 KiB, on four shapes that each change libjpeg's allocation: the
+    /// upsampling buffers with subsampling, four components at 1 × 1, the coefficient buffer of a
+    /// multi-scan frame, one working set per band decoder. Catches W missing the working set
+    /// (a refusal inside the codec after partial work) and W counting coefficients for one scan.
+    #[test]
+    fn working_bytes_bound_the_counted_peak() {
+        let shapes = [
+            (
+                "baseline 4:2:0 YCbCr",
+                encoded(2048, 256, ifpdf_jpeg::Pixels::Rgb),
+                1,
+            ),
+            (
+                "baseline 4:4:4 CMYK",
+                encoded(1024, 256, ifpdf_jpeg::Pixels::Cmyk),
+                1,
+            ),
+            ("progressive gray", progressive_gray(2048, 2048), 1),
+            ("band path", restart_jpeg_of(4096, false), 4),
+        ];
+        for (name, data, threads) in shapes {
+            let peak = peak(&data, threads, &Limits::default(), u64::MAX).unwrap();
+            let w = super::working_bytes(&markers(&data), threads);
+            assert!(
+                peak <= w && w <= peak + peak / 4 + (256 << 10),
+                "{name}: peak {peak}, W {w}"
+            );
+        }
+    }
+
+    /// T4 (c) of brief S1-226: a budget of half the unbounded peak stops the decode by the limit
+    /// that set it: the room gives `memory`, `codec_memory` gives `codec_memory`, on the
+    /// progressive gray (its coefficient buffer: libjpeg asks the budget left, the shortfall stops
+    /// at the backing store) and the baseline 4:2:0 (a refused pool block). Half, not one byte
+    /// below: the baseline 4:2:0 decoded within a budget one byte below its unbounded peak, with a
+    /// lower peak (`measurements.md`, step 5). A room below W does not hide `codec_memory` of a
+    /// multi-scan frame (diff review P1, item 1).
+    #[test]
+    fn a_stop_keeps_its_limit() {
+        let limits = Limits::default();
+        let shapes = [
+            ("progressive gray", progressive_gray(2048, 2048)),
+            (
+                "baseline 4:2:0",
+                encoded(2048, 256, ifpdf_jpeg::Pixels::Rgb),
+            ),
+        ];
+        for (name, data) in shapes {
+            let full = peak(&data, 1, &limits, u64::MAX).unwrap();
+            let room = crate::data::Room {
+                used: 0,
+                limit: full / 2,
+            };
+            let error = peak(&data, 1, &limits, full / 2).unwrap_err();
+            let got = super::error_of(error, &limits, None, 0, Some(room));
+            assert!(
+                matches!(got, Error::Limit { what: "memory", .. }),
+                "{name}, room: {got:?}"
+            );
+            let tight = Limits {
+                codec_memory: full / 2,
+                ..limits
+            };
+            let error = peak(&data, 1, &tight, u64::MAX).unwrap_err();
+            let wide = crate::data::Room {
+                used: 0,
+                limit: u64::MAX,
+            };
+            let got = super::error_of(error, &tight, None, 0, Some(wide));
+            assert!(
+                matches!(
+                    got,
+                    Error::Limit {
+                        what: "codec_memory",
+                        ..
+                    }
+                ),
+                "{name}, codec_memory: {got:?}"
+            );
+        }
+        // A room below W on a multi-scan frame whose coefficient buffer is over `codec_memory`:
+        // `codec_memory`, the limit libjpeg refuses by whatever the room (diff review P1, item 1).
+        let data = progressive_gray(2048, 2048);
+        let found = markers(&data);
+        let coefficients = super::coefficient_bytes(found.frame.as_ref().expect("a frame"));
+        let tight = Limits {
+            codec_memory: coefficients / 2,
+            ..limits
+        };
+        let room = crate::data::Room {
+            used: 0,
+            limit: super::working_bytes(&found, 1) / 2,
+        };
+        let got = super::decode(
+            &data,
+            None,
+            &tight,
+            &mut Work::new(usize::MAX),
+            &mut Notes::default(),
+            false,
+            1,
+            Some(room),
+            &mut 0,
+        );
+        assert!(
+            matches!(
+                got,
+                Err(Error::Limit {
+                    what: "codec_memory",
+                    ..
+                })
+            ),
+            "room below W, codec_memory below the coefficients: {got:?}"
+        );
+    }
+
+    /// T4 (d) of brief S1-226: a decode refused by a room of 64 KiB leaves the thread's next
+    /// libjpeg sessions alone: `ifpdf_jpeg::encode` after it and an `Encoder` started before it and
+    /// finished after it give the bytes of the same calls without the decode. Catches a budget or
+    /// count kept per thread and not cleared.
+    #[test]
+    fn a_refused_decode_leaves_encoders_alone() {
+        use ifpdf_jpeg::{EncodeOptions, Encoder, Image, Pixels};
+        let data = encoded(2048, 256, Pixels::Rgb);
+        let rgb = pattern(512, 64, 3);
+        let image = Image {
+            width: 512,
+            height: 64,
+            pixels: Pixels::Rgb,
+            data: &rgb,
+        };
+        let options = EncodeOptions::default();
+        let calls = |decode: bool| {
+            let mut encoder = Encoder::new(512, 64, Pixels::Rgb, &options).unwrap();
+            encoder.write_rows(&rgb[..rgb.len() / 2]).unwrap();
+            if decode {
+                let error = peak(&data, 1, &Limits::default(), 64 << 10).unwrap_err();
+                assert!(error.message.starts_with(ifpdf_jpeg::ROOM), "{error:?}");
+            }
+            let whole = ifpdf_jpeg::encode(&image, &options).unwrap();
+            encoder.write_rows(&rgb[rgb.len() / 2..]).unwrap();
+            encoder.finish().unwrap();
+            (whole, encoder.output().to_vec())
+        };
+        assert!(calls(true) == calls(false), "the encoders' bytes differ");
     }
 }

@@ -534,9 +534,9 @@ fn plan_of_large_page_is_passes() {
         "{passes} passes of {rows} rows"
     );
     // One pass (S1-75 P3, R3; S1-94, decision 1) — when `memory` holds the plates twice (the
-    // bands and their joined copy) and the A memory: the caps of the caches and buffers of phase
-    // A by the limits (as `a_memory`); a byte less is passes.
-    options.limits.memory = 2 * plates + phase_a(&options);
+    // bands and their joined copy) and the phase A reserve a (as `a_memory`, brief S1-226); a byte
+    // less is passes.
+    options.limits.memory = 2 * plates + phase_a(&mut options);
     assert_eq!(
         ifpdf_render::passes(&doc, &page, &options, &outcome).expect("plan"),
         1
@@ -648,14 +648,15 @@ fn plan_below_a_draws_page_buffers() {
                 );
             }
         }
-        // Phase A and two plate rows fit, two rows with the compositor row do not (S1-75 P3,
-        // second diff review, 1): a plate row is 200 × 4 × 2 = 1 600 bytes (twofold margin),
-        // a compositor row 200 × 5 = 1 000, so A + 4 000 lies in [A + 3 200, A + 5 200).
+        // The ceilings C and two plate rows fit, two rows with the compositor row do not (S1-75
+        // P3, second diff review, 1): a plate row is 200 × 4 × 2 = 1 600 bytes (twofold margin),
+        // a compositor row 200 × 5 = 1 000, so a + 4 000 lies in [C + 3 200, C + 5 200) with
+        // C − a = 768 (`phase_a`).
         // Without the compositor the render plans R = 2 rows; with it no pass plan fits and
         // the buffers do — one pass. The plan counts the render's passes either way.
         // Rollback (the early one-pass check of `passes` with the compositor row only) —
         // the plan is one pass without the compositor.
-        options.limits.memory = phase_a(&options) + 4_000;
+        options.limits.memory = phase_a(&mut options) + 4_000;
         let outcome = census(&doc, &page, &options);
         let plan = ifpdf_render::passes(&doc, &page, &options, &outcome);
         let mut passes = 0u32;
@@ -675,20 +676,24 @@ fn plan_below_a_draws_page_buffers() {
     }
 }
 
-/// Phase A memory of the plan: the ceilings of the phase A caches and buffers by the limits,
-/// summed as `a_memory` of `ifpdf-render` does (S1-75 P3, R3).
-fn phase_a(options: &Options) -> u64 {
+/// The phase A reserve a of the plan (brief S1-226, decision 1; `design.md`, "The rule"): the
+/// glyph cache, FreeType, the colour caches and `image_bytes`, as `a_memory` of `ifpdf-render`. The
+/// main rule takes R = ⌊(memory − a) / row⌋ only from the ceilings C and two rows (decision 2), C
+/// adding the clip cache, the image colour cache and codec memory, 1.4 GB at the defaults. Those
+/// three are set to 256 bytes here (C − a = 768, below two rows of every page that calls this), so
+/// a memory of a and R rows plans R rows as before.
+fn phase_a(options: &mut Options) -> u64 {
+    options.limits.clip_cache = 256;
+    options.limits.image_cache = 256;
+    options.limits.codec_memory = 256;
     [
-        options.limits.clip_cache,
         options.fonts.cache as u64,
         options.fonts.memory as u64,
-        options.limits.image_cache,
         options.color.cache as u64,
         options.limits.image_bytes,
-        options.limits.codec_memory,
     ]
     .iter()
-    .sum()
+    .fold(0u64, |a, b| a.saturating_add(*b))
 }
 
 /// The page census for the pass plan — as in the caller [`ifpdf_render::passes`]
@@ -1261,9 +1266,9 @@ fn mask_by_passes_is_mask_of_render() {
 
 /// C15: with `pass_rows` 0 and `limits.memory` holding the page without the mask (the plates
 /// twice and phase A, S1-94) and not with it, the plan gives passes:
-/// R = ⌊(memory − phase A) / row bytes⌋, a row being the plates twice and the mask's byte per
-/// pixel. Without `smooth_mask` the
-/// same limit is one pass. Rollback R15 (mask bytes left out of the row bytes): R is larger
+/// R = ⌊(memory − phase A) / (row + ⌊row / 3⌋)⌋ (a pass row and its resident share, the
+/// coordinator's ruling Q1 of S1-226), a row being the plates twice and the mask's byte per
+/// pixel. Without `smooth_mask` the same limit is one pass. Rollback R15 (mask bytes left out of the row bytes): R is larger
 /// and the calls are fewer.
 #[test]
 fn plan_counts_mask_bytes() {
@@ -1275,13 +1280,14 @@ fn plan_counts_mask_bytes() {
     let (width, height) = (u64::from(whole.plates.width), whole.plates.height);
     let planes = whole.plates.planes.len() as u64;
     // The page without the mask fits exactly: the plates twice (S1-94, decision 1) and phase A.
-    options.limits.memory = width * u64::from(height) * 2 * planes + phase_a(&options);
+    options.limits.memory = width * u64::from(height) * 2 * planes + phase_a(&mut options);
     let (plain, calls) = masked(&doc, &page, &options);
     assert_eq!(calls, 1, "without the mask the page is one pass");
     assert!(plain.smooth.is_none() && plain.plates == whole.plates);
     options.smooth_mask = true;
     let (got, calls) = masked(&doc, &page, &options);
-    let rows = (options.limits.memory - phase_a(&options)) / (width * (planes * 2 + 1));
+    let row = width * (planes * 2 + 1);
+    let rows = (options.limits.memory - phase_a(&mut options)) / (row + row / 3);
     assert!(calls >= 2, "the mask does not fit: passes, got {calls}");
     assert_eq!(
         calls,
@@ -1359,6 +1365,28 @@ fn same_in_bands(
     options: &Options,
     name: &str,
 ) -> (bool, ifpdf_render::Spent) {
+    in_bands(doc, options, name, true)
+}
+
+/// [`same_in_bands`] for a refusal under the compositor (S1-36 P3's R4, S1-215 P3): `pixels` is
+/// not compared at a refusal. One band composes on the stack while the content runs and counts the
+/// pixels there; in bands phase A only records, and the pixels are counted in phase B, which a
+/// refusal in phase A never reaches.
+fn same_refusal_in_bands(
+    doc: &ifpdf_model::Document,
+    options: &Options,
+    name: &str,
+) -> (bool, ifpdf_render::Spent) {
+    in_bands(doc, options, name, false)
+}
+
+/// [`same_in_bands`], with the `pixels` of a refusal compared when `refusal_pixels`.
+fn in_bands(
+    doc: &ifpdf_model::Document,
+    options: &Options,
+    name: &str,
+    refusal_pixels: bool,
+) -> (bool, ifpdf_render::Spent) {
     let page = doc.page(1).expect("page 1").expect("page");
     let mut one = options.clone();
     (one.threads, one.band_rows) = (1, 0);
@@ -1376,63 +1404,207 @@ fn same_in_bands(
         ),
     }
     got_spent.memory = want_spent.memory;
+    if want.is_err() && !refusal_pixels {
+        got_spent.pixels = want_spent.pixels;
+    }
     assert_eq!(got_spent, want_spent, "{name}: spent");
     (want.is_err(), want_spent)
 }
 
-/// S1-87 P3 (C7): the `Landscape` image rows that phase B paints refuse and count as one band does.
+/// `/B` placed `Portrait` as [`WHOLE_A`] places `/A` (S1-215 P3): about 5 device rows per image
+/// row at 72 ppi.
+const PORTRAIT_B: &str = "q 200 0 0 300 0 0 cm /B Do Q ";
+
+/// S1-87 P3 (C7), S1-215 P3 (T-rows-portrait): the image rows that phase B paints refuse and count
+/// as one band does, for `/B` placed `Landscape` ([`WHOLE_B`]) and `Portrait` ([`PORTRAIT_B`]).
 /// The image `/B` under a clip rectangle (every clip row full) and under a pentagon (clip runs: full
 /// rows below 200 pt, partial ones above), each unlimited, under half the page `work` and under
 /// half its `pixels`; a `/Separation` image whose tint transform goes through the alternate, under
 /// half its `function_ops` (a colour error inside an image row); a colour-keyed `/B` unlimited under
 /// both clips. Catches a taken row that charges its total across a limit, pixels counted without
-/// the clip pieces or with the hidden samples, phase B painting without the clip, and a colour
-/// error returned without the paints before the failing sample.
+/// the clip pieces or with the hidden samples, phase B painting without the clip, a colour error
+/// returned without the paints before the failing sample, and the per-span path reusing a palette
+/// past its image row.
+///
+/// T-slots (S1-215 P3): the `Portrait` plain image under the rectangle, one band, with one colour
+/// slot (`limits.image_cache` 1: every new colour overwrites it) gives the plates, warnings,
+/// repairs and skips of the default cache (`Spent` differs by design: the repeats). Catches a row
+/// palette that keeps a slot index instead of the slot's values.
 #[test]
 fn image_rows_refuse_as_one_band() {
     let (a, b) = (flate_image(60, 8701), flate_image(60, 8702));
     let keyed = keyed_image(8704);
-    let rect = format!("20 30 150 240 re W n {WHOLE_B}");
-    let pentagon = format!("20 30 m 170 30 l 170 200 l 120 270 l 20 270 l h W n {WHOLE_B}");
-    for (name, content) in [("rectangle", &rect), ("pentagon", &pentagon)] {
-        let doc = image_doc(content, &a, &b);
-        let options = Options::new(72);
-        let (refused, full) = same_in_bands(&doc, &options, name);
-        assert!(!refused && full.work > 1 && full.pixels > 1, "{name}");
-        let (refused, hidden) = same_in_bands(
-            &image_doc(content, &a, &keyed),
-            &options,
-            &format!("{name}, colour key"),
-        );
+    for (placed, place) in [("landscape", WHOLE_B), ("portrait", PORTRAIT_B)] {
+        let rect = format!("20 30 150 240 re W n {place}");
+        let pentagon = format!("20 30 m 170 30 l 170 200 l 120 270 l 20 270 l h W n {place}");
+        for (clip, content) in [("rectangle", &rect), ("pentagon", &pentagon)] {
+            let name = format!("{placed}, {clip}");
+            let doc = image_doc(content, &a, &b);
+            let options = Options::new(72);
+            let (refused, full) = same_in_bands(&doc, &options, &name);
+            assert!(!refused && full.work > 1 && full.pixels > 1, "{name}");
+            let (refused, hidden) = same_in_bands(
+                &image_doc(content, &a, &keyed),
+                &options,
+                &format!("{name}, colour key"),
+            );
+            assert!(
+                !refused && hidden.pixels < full.pixels,
+                "{name}: the key hides"
+            );
+            let mut work = options.clone();
+            work.limits.work = full.work / 2;
+            let (refused, _) = same_in_bands(&doc, &work, &format!("{name}, work"));
+            assert!(refused, "{name}: half the work refuses");
+            let mut pixels = options.clone();
+            pixels.limits.pixels = full.pixels / 2;
+            let (refused, _) = same_in_bands(&doc, &pixels, &format!("{name}, pixels"));
+            assert!(refused, "{name}: half the pixels refuses");
+        }
+        let mut pdf = Pdf::new("0 0 200 300", &pentagon);
+        pdf.resources = "/XObject << /A 5 0 R /B 6 0 R >>".into();
+        pdf.objects = vec![
+            a.clone(),
+            separation_image(8703),
+            stream("/FunctionType 4 /Domain [0 1] /Range [0 1]", b"{ 0.5 mul }"),
+        ];
+        let doc = open(&pdf.bytes());
+        let mut options = Options::new(72);
+        options.unavailable = names_means();
+        let (refused, full) = same_in_bands(&doc, &options, &format!("{placed}, separation"));
+        let ops = full.color.function_ops;
         assert!(
-            !refused && hidden.pixels < full.pixels,
-            "{name}: the key hides"
+            !refused && ops > 0,
+            "{placed}: the tint transform runs: the setup"
         );
-        let mut work = options.clone();
-        work.limits.work = full.work / 2;
-        let (refused, _) = same_in_bands(&doc, &work, &format!("{name}, work"));
-        assert!(refused, "{name}: half the work refuses");
-        let mut pixels = options.clone();
-        pixels.limits.pixels = full.pixels / 2;
-        let (refused, _) = same_in_bands(&doc, &pixels, &format!("{name}, pixels"));
-        assert!(refused, "{name}: half the pixels refuses");
+        options.color.function_ops = ops / 2;
+        let (refused, _) = same_in_bands(&doc, &options, &format!("{placed}, function_ops"));
+        assert!(refused, "{placed}: half the function_ops refuses");
     }
-    let mut pdf = Pdf::new("0 0 200 300", &pentagon);
-    pdf.resources = "/XObject << /A 5 0 R /B 6 0 R >>".into();
-    pdf.objects = vec![
-        a.clone(),
-        separation_image(8703),
-        stream("/FunctionType 4 /Domain [0 1] /Range [0 1]", b"{ 0.5 mul }"),
-    ];
-    let doc = open(&pdf.bytes());
+    let doc = image_doc(&format!("20 30 150 240 re W n {PORTRAIT_B}"), &a, &b);
+    let page = doc.page(1).expect("page 1").expect("page");
     let mut options = Options::new(72);
-    options.unavailable = names_means();
-    let (refused, full) = same_in_bands(&doc, &options, "separation");
-    let ops = full.color.function_ops;
-    assert!(!refused && ops > 0, "the tint transform runs: the setup");
-    options.color.function_ops = ops / 2;
-    let (refused, _) = same_in_bands(&doc, &options, "separation, function_ops");
-    assert!(refused, "half the function_ops refuses");
+    (options.threads, options.band_rows) = (1, 0);
+    let want = ifpdf_render::render(&doc, &page, &options).expect("default cache");
+    options.limits.image_cache = 1;
+    let got = ifpdf_render::render(&doc, &page, &options).expect("one slot");
+    assert!(got.plates == want.plates, "one slot: plates");
+    assert_eq!(got.warnings, want.warnings, "one slot: warnings");
+    assert_eq!(got.repairs, want.repairs, "one slot: repairs");
+    assert_eq!(got.skipped, want.skipped, "one slot: skipped");
+}
+
+/// The page of [`image_rows_composed_as_one_band`]: a spot backdrop, the pentagon clip and the form
+/// `/F` with `/Group << /S /Transparency {group}>>` drawing `/B` by the matrix `cm` with the state
+/// `state` of its own `gs` right before `Do` (ISO 32000-2 §8.4.1, Table 51: a transparency group
+/// XObject resets the blend mode and the soft mask at its start).
+fn composed_doc(cm: &str, state: &str, group: &str, b: &[u8]) -> ifpdf_model::Document {
+    let mut pdf = Pdf::new(
+        "0 0 200 300",
+        "/Sp cs 1 scn 0 0 200 300 re f 20 30 m 170 30 l 170 200 l 120 270 l 20 270 l h W n /F Do",
+    );
+    pdf.resources =
+        "/ColorSpace << /Sp [/Separation /Spot /DeviceCMYK 8 0 R] >> /XObject << /F 5 0 R >>"
+            .into();
+    pdf.objects = vec![
+        stream(
+            &format!(
+                "/Type /XObject /Subtype /Form /BBox [0 0 200 300] /Group << /S /Transparency \
+                 {group}>> /Resources << /XObject << /B 6 0 R >> /ExtGState << /S << {state} >> >> \
+                 >>"
+            ),
+            format!("q {cm} cm /S gs /B Do Q").as_bytes(),
+        ),
+        b.to_vec(),
+        stream(
+            "/Type /XObject /Subtype /Form /BBox [0 0 200 300] /Group << /S /Transparency /CS \
+             /DeviceGray >>",
+            b"0.8 g 0 0 200 150 re f 0.3 g 0 150 200 150 re f",
+        ),
+        stream(
+            "/FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [0 1 0 0] /N 1",
+            b"",
+        ),
+    ];
+    open(&pdf.bytes())
+}
+
+/// S1-215 P3 (T-rows-composed): the image rows under the compositor's recorder refuse and count as
+/// one band does. `/B` placed `Portrait` under the pentagon clip inside a transparency group form;
+/// a base case (Normal, no soft mask, `op` false, 8-bit, no limit), then one axis at a time: the
+/// `Landscape` placement, `/BM /Multiply`, `/OP true` with a luminosity `/SMask` (the drawn set of an
+/// overprinted image under a mask), a 16-bit stack, half the base case's work (its refusal compared
+/// by [`same_refusal_in_bands`]). The 16-bit case draws `/B` under a luminosity soft mask in an
+/// isolated knockout form: the image group's coverage over the page acts there only (O7,
+/// `research/27` §21.4 items 1–2). And the first event of the page:
+/// [`first_event_is_decided_by_page`]'s pages (its `bits` × `masked` loop) with the top fill
+/// replaced by `/B` placed `Portrait` over the fill's rows at the base level. Catches a row command
+/// that replays other marks than the per-span path or leaves other recorder state.
+#[test]
+fn image_rows_composed_as_one_band() {
+    let b = flate_image(60, 8702);
+    let base = Options::new(72);
+    let group = "/A gs 0.2 0.7 0.1 0.05 k 0 0 100 60 re f /B gs 0.6 0.1 0.3 0.2 k 10 20 80 70 re f";
+    let mask = "0.8 g 0 0 100 50 re f 0.3 g 0 50 100 40 re f";
+    for bits in [ifpdf_render::Bits::Eight, ifpdf_render::Bits::Sixteen] {
+        for masked in [false, true] {
+            let mut pdf = Pdf::new(
+                "0 0 100 100",
+                &format!(
+                    "q 100 0 0 4 0 96 cm /B Do Q q /{x} gs /G Do Q 0.1 0.25 0.35 0.4 k 0 0 100 \
+                     90 re f q /{x} gs /G Do Q",
+                    x = if masked { "M" } else { "N" }
+                ),
+            );
+            pdf.resources = "/ExtGState << /N << /ca 0.6 >> /M << /ca 0.6 /SMask << /S \
+                             /Luminosity /G 7 0 R >> >> >> /XObject << /G 5 0 R /B 6 0 R >>"
+                .into();
+            pdf.objects = vec![
+                stream(
+                    "/Type /XObject /Subtype /Form /BBox [0 0 100 100] /Group << /S \
+                     /Transparency /I true >> /Resources << /ExtGState << /A << /ca 0.45 >> \
+                     /B << /ca 0.7 >> >> >>",
+                    group.as_bytes(),
+                ),
+                b.clone(),
+                stream(
+                    "/Type /XObject /Subtype /Form /BBox [0 0 100 100] /Group << /S \
+                     /Transparency /CS /DeviceGray >>",
+                    mask.as_bytes(),
+                ),
+            ];
+            let mut options = base.clone();
+            options.bits = bits;
+            let name = format!("first event {bits:?} masked {masked}");
+            let (refused, _) = same_in_bands(&open(&pdf.bytes()), &options, &name);
+            assert!(!refused, "{name}");
+        }
+    }
+    let (portrait, landscape) = ("200 0 0 300 0 0", "0 -300 200 0 0 300");
+    let (refused, full) = same_in_bands(&composed_doc(portrait, "", "", &b), &base, "base");
+    assert!(!refused && full.work > 1 && full.pixels > 1, "base");
+    let mut sixteen = base.clone();
+    sixteen.bits = ifpdf_render::Bits::Sixteen;
+    let mut work = base.clone();
+    work.limits.work = full.work / 2;
+    let masked = "/SMask << /S /Luminosity /G 7 0 R >>";
+    for (name, cm, state, group, options) in [
+        ("landscape", landscape, "", "", &base),
+        ("multiply", portrait, "/BM /Multiply", "", &base),
+        (
+            "op",
+            portrait,
+            "/OP true /SMask << /S /Luminosity /G 7 0 R >>",
+            "",
+            &base,
+        ),
+        ("sixteen", portrait, masked, "/I true /K true ", &sixteen),
+    ] {
+        let (refused, _) = same_in_bands(&composed_doc(cm, state, group, &b), options, name);
+        assert!(!refused, "{name}: refused");
+    }
+    let (refused, _) = same_refusal_in_bands(&composed_doc(portrait, "", "", &b), &work, "work");
+    assert!(refused, "work: half the base case's work refuses");
 }
 
 /// The sink calls of a streaming render: the rows of each.
@@ -1633,16 +1805,22 @@ fn budget_cancel_after_first_pass() {
     assert_eq!(calls, 1);
 }
 
-/// Phase A's memory need by the plan: the sum of the caches' and codecs' ceilings.
-fn a_memory(o: &Options) -> u64 {
+/// The phase A reserve a of the plan (brief S1-226, decision 1; `design.md`, "The rule"): the
+/// glyph cache, FreeType, the colour caches and `image_bytes`, as `a_memory` of `ifpdf-render`. The
+/// main rule takes R = ⌊(memory − a) / (row + ⌊row / 3⌋)⌋ (a pass row and its resident share, the
+/// coordinator's ruling Q1) only from the ceilings C and two rows (decision 2), C adding the clip
+/// cache, the image colour cache and codec memory, 1.4 GB at the defaults. Those three are set to
+/// 256 bytes here (C − a = 768, below two rows of every page that calls this), so a memory of a and
+/// R such rows plans R rows as before.
+fn a_memory(o: &mut Options) -> u64 {
+    o.limits.clip_cache = 256;
+    o.limits.image_cache = 256;
+    o.limits.codec_memory = 256;
     [
-        o.limits.clip_cache,
         o.fonts.cache as u64,
         o.fonts.memory as u64,
-        o.limits.image_cache,
         o.color.cache as u64,
         o.limits.image_bytes,
-        o.limits.codec_memory,
     ]
     .iter()
     .fold(0u64, |a, b| a.saturating_add(*b))
@@ -1658,7 +1836,7 @@ fn memory_plan_is_served() {
     let mut options = Options::new(72);
     options.threads = 2;
     let one = operators(&doc, &options);
-    options.limits.memory = a_memory(&options) + 299 * 3200;
+    options.limits.memory = a_memory(&mut options) + 299 * (3200 + 3200 / 3);
     let (with, without) = budget_same(&doc, &options, u64::MAX, false);
     assert!(with.len() >= 4, "{with:?}");
     assert_eq!(without.len(), 4, "{without:?}");

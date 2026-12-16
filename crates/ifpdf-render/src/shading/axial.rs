@@ -160,8 +160,12 @@ fn far_region(f: &mut Filler<'_, '_, '_>, m: &[f32; 6], user: [(f64, f64); 4], m
     if !trim(&mut c, &mut k, r, true) {
         return;
     }
+    // An uncut operation (brief S1-230 P1, D1): the `pixels` growth of the path and of each of its
+    // parts is the uncut draw's.
+    let drawing = f.canvas.uncut();
     let before = f.canvas.pixels;
     let parts_differ = far_parts(f, (c, k), r);
+    f.canvas.r = drawing;
     if f.canvas.pixels > before {
         if gs_drops {
             f.by_standard = Some(STANDARD_FAR);

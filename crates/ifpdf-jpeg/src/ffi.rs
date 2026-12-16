@@ -126,6 +126,13 @@ unsafe extern "C" {
         report: *mut Report,
     ) -> i32;
     fn pdfe_jpeg_decoder_start(d: *mut RawDecoder, report: *mut Report) -> i32;
+    fn pdfe_jpeg_decoder_budget(d: *mut RawDecoder, budget: u64, bound: i32);
+    fn pdfe_jpeg_decoder_count(
+        d: *const RawDecoder,
+        peak: *mut u64,
+        stop: *mut i32,
+        refused: *mut u64,
+    );
     fn pdfe_jpeg_decoder_read(
         d: *mut RawDecoder,
         out: *mut u8,
@@ -372,6 +379,45 @@ pub(crate) fn warning_eof() -> i32 {
     unsafe { pdfe_jpeg_warning_eof() }
 }
 
+/// No limit stopped the session (`csrc/count.h`).
+pub(crate) const STOP_NONE: i32 = 0;
+/// The room the caller handed over stopped the session.
+pub(crate) const STOP_ROOM: i32 = 1;
+/// The `codec_memory` part of the budget, or `max_memory_to_use`, stopped the session.
+pub(crate) const STOP_CODEC: i32 = 2;
+
+/// The alignment of a libjpeg block: that of `malloc` on 64-bit targets; libjpeg aligns inside its
+/// pools itself (`jmemmgr.c`).
+const BLOCK_ALIGN: usize = 16;
+
+fn block_layout(size: usize) -> Option<std::alloc::Layout> {
+    std::alloc::Layout::from_size_align(size.max(1), BLOCK_ALIGN).ok()
+}
+
+/// A libjpeg block from the Rust global allocator (`csrc/jmemcount.c`, brief S1-226, decision 4):
+/// so a counting global allocator sees libjpeg's memory. NULL — no memory.
+#[unsafe(no_mangle)]
+pub extern "C" fn ifpdf_jpeg_alloc(size: usize) -> *mut std::ffi::c_void {
+    match block_layout(size) {
+        // SAFETY: the layout's size is at least 1.
+        Some(layout) => unsafe { std::alloc::alloc(layout) }.cast(),
+        None => std::ptr::null_mut(),
+    }
+}
+
+/// Gives back a block of [`ifpdf_jpeg_alloc`]: libjpeg passes the size it asked for.
+///
+/// # Safety
+///
+/// `object` comes from [`ifpdf_jpeg_alloc`] with the same `size`, and is given back once.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ifpdf_jpeg_free(object: *mut std::ffi::c_void, size: usize) {
+    if let (false, Some(layout)) = (object.is_null(), block_layout(size)) {
+        // SAFETY: the caller's contract: the block and its layout are those of the allocation.
+        unsafe { std::alloc::dealloc(object.cast(), layout) }
+    }
+}
+
 /// Step-by-step decompression. Holds the `data` borrow: libjpeg reads it until the end of
 /// decompression.
 pub(crate) struct Decoder<'a> {
@@ -394,6 +440,22 @@ impl<'a> Decoder<'a> {
 
     pub(crate) fn report(&self) -> &Report {
         &self.report
+    }
+
+    /// The budget of libjpeg's memory in this session, before [`Decoder::header`]: every block
+    /// checked against it; `bound` — [`STOP_ROOM`] or [`STOP_CODEC`], the limit it is.
+    pub(crate) fn budget(&mut self, budget: u64, bound: i32) {
+        // SAFETY: `raw` is live; the shim only stores the two numbers.
+        unsafe { pdfe_jpeg_decoder_budget(self.raw.as_ptr(), budget, bound) }
+    }
+
+    /// The session's libjpeg memory: its peak, the limit that stopped it ([`STOP_NONE`] when none)
+    /// and the bytes refused.
+    pub(crate) fn count(&self) -> (u64, i32, u64) {
+        let (mut peak, mut stop, mut refused) = (0u64, STOP_NONE, 0u64);
+        // SAFETY: `raw` is live; the shim writes the three numbers.
+        unsafe { pdfe_jpeg_decoder_count(self.raw.as_ptr(), &mut peak, &mut stop, &mut refused) };
+        (peak, stop, refused)
     }
 
     /// The header and the output sizes; `color` is the `COLOR_*` number or −1.

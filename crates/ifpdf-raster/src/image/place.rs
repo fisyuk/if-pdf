@@ -303,6 +303,24 @@ pub struct RowPlan {
     pub samples: Vec<Option<u32>>,
 }
 
+/// The plan of a `Portrait` placement inside a visible rectangle (S1-215 P3): the spans of one
+/// device row, which [`Placement::row_spans`] paints in the same order on every device row of an
+/// image row ([`Placement::portrait_rows`]), so one plan serves every image row.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PortraitPlan {
+    /// The spans `[x0, x1)` of a device row inside the columns of the visible rectangle with the
+    /// sample each takes, in x order.
+    pub spans: Vec<(i32, i32, u32)>,
+}
+
+impl PortraitPlan {
+    /// The work [`Placement::row_spans`] charges for an image row over the device rows `[y0, y1)`:
+    /// one per span and device row.
+    pub fn work(&self, (y0, y1): (i32, i32)) -> u64 {
+        (self.spans.len() as u64).saturating_mul(u64::from(y1.saturating_sub(y0).max(0) as u32))
+    }
+}
+
 /// The range `(a, b)` cut to `[lo, hi)`.
 fn clip_range((a, b): (i64, i64), lo: i32, hi: i32) -> (i64, i64) {
     (a.max(i64::from(lo)), b.min(i64::from(hi)))
@@ -761,6 +779,41 @@ impl Placement {
         }
         let (x0, x1) = Self::landscape_columns(&across, j, visible);
         (x0 < x1).then_some((x0 as i32, x1 as i32))
+    }
+
+    /// The plan of a `Portrait` placement in `visible` (S1-215 P3): `None` unless the placement is
+    /// `Portrait`, the image is not empty and `visible` is not empty.
+    pub fn portrait_plan(&self, visible: &PixelRect) -> Option<PortraitPlan> {
+        if self.orientation != Orientation::Portrait || self.empty() || visible.is_empty() {
+            return None;
+        }
+        let (along, _) = self.axes();
+        let mut spans = Vec::new();
+        self.portrait_spans(&along, visible, |x0, x1, i| {
+            spans.push((x0, x1, i));
+            true
+        });
+        Some(PortraitPlan { spans })
+    }
+
+    /// The device rows `[y0, y1)` of image row `j` of a `Portrait` placement in `visible` (S1-215
+    /// P3): the rows on which [`Self::row_spans`] paints the spans of [`Self::portrait_plan`].
+    /// `None` when they are empty, when `j` is not a row of the image or when the plan is `None`.
+    pub fn portrait_rows(&self, j: u32, visible: &PixelRect) -> Option<(i32, i32)> {
+        if self.orientation != Orientation::Portrait
+            || self.empty()
+            || visible.is_empty()
+            || j >= self.height
+        {
+            return None;
+        }
+        let (_, across) = self.axes();
+        let (y0, y1) = clip_range(
+            across.cells(i64::from(j), Edge::Low),
+            visible.y0,
+            visible.y1,
+        );
+        (y0 < y1).then_some((y0 as i32, y1 as i32))
     }
 
     /// The pixels that the image may paint (before cropping).

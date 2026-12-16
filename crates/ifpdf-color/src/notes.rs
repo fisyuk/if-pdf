@@ -34,7 +34,7 @@ pub(crate) enum Bucket {
     Skipped,
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Collector {
     notes: Notes,
     /// Already recorded: the text literal is not copied until the record is new (no allocations on

@@ -237,8 +237,10 @@ impl Drop for Nest {
 }
 
 impl Filler<'_, '_, '_> {
+    /// The draw stops: an error, a function or conversion refusal, or a probe that found a segment
+    /// leaving the frame ([`super::fill::Canvas::stopped`]; brief S1-231 P1, D1).
     pub(crate) fn stopped(&self) -> bool {
-        self.error.is_some() || self.canvas.error.is_some() || self.colors.stopped()
+        self.error.is_some() || self.canvas.stopped() || self.colors.stopped()
     }
 
     /// A piece into the count `shade_pieces`.
@@ -514,10 +516,13 @@ impl Filler<'_, '_, '_> {
             self.close(sides.v0, c00, c01, stripe);
             self.close(sides.u1, c01, c11, stripe);
             self.close(sides.v1.rev(), c11, c10, stripe);
-            // §20.4 item 4: gs closes this side with the colours (C10, C01).
+            // §20.4 item 4: gs closes this side with the colours (C10, C01). An uncut operation
+            // (brief S1-230 P1, D1): its `pixels` growth is the uncut draw's.
+            let drawing = self.canvas.uncut();
             let before = self.canvas.pixels;
             self.close(sides.u0.rev(), c10, c00, stripe);
             self.list_colors_by_standard(before, c01, c00);
+            self.canvas.r = drawing;
             return;
         }
         let (l0, h0) = split(r0);
@@ -882,10 +887,13 @@ impl Filler<'_, '_, '_> {
         if sides.u0.second {
             self.close_side(sides.u0, c00, c10, fl);
         }
-        // §20.4 item 4: gs closes the cut by v with the colours permuted by its direction.
+        // §20.4 item 4: gs closes the cut by v with the colours permuted by its direction. An uncut
+        // operation (brief S1-230 P1, D1): its `pixels` growth is the uncut draw's.
+        let drawing = self.canvas.uncut();
         let before = self.canvas.pixels;
         self.close(cut, &c0, &c1, fl);
         self.list_colors_by_standard(before, &c0, &c1);
+        self.canvas.r = drawing;
         self.inside = saved;
     }
 

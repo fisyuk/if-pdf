@@ -247,6 +247,8 @@ fn png_predictor_streams() {
     assert!(used < 100 << 20, "peak {used}");
 }
 
+/// Data of 10 bytes for an unfiltered row of 2^31 bytes: no row, the E1 note, the row is not
+/// allocated. E1 without a codec is drawn as gs draws it, in `drawn` (brief S1-96 P2, decision R).
 #[test]
 #[ignore]
 fn short_data_of_huge_width_is_repair() {
@@ -259,7 +261,16 @@ fn short_data_of_huge_width_is_repair() {
         )
     });
     let got = got.unwrap();
-    assert!(got.rows.is_empty() && !got.notes.repairs.is_empty());
+    assert!(
+        got.rows.is_empty()
+            && got
+                .notes
+                .drawn
+                .iter()
+                .any(|note| note.text.contains("data is less than W·H")),
+        "{:?}",
+        got.notes
+    );
     assert!(used < 16 << 20, "peak {used}");
 }
 
@@ -439,7 +450,8 @@ fn jbig2_refusal(
 
 /// JBIG2 bypassing `codec_memory` (diff review of part 1, item 3): `hayro-jbig2` allocates the
 /// region raster by its sides and takes the page with the smallest segment number. Both bombs are
-/// R7+ by the segment scan, before `hayro-jbig2`. The peak and the time go to stderr.
+/// R7+ by the segment scan, before `hayro-jbig2`. The peak and the time go to stderr. The texts
+/// are English since S1-79 (part P3–P9: user-visible messages in English).
 #[test]
 #[ignore]
 fn jbig2_region_and_page_bombs_are_r7_plus() {
@@ -447,12 +459,12 @@ fn jbig2_region_and_page_bombs_are_r7_plus() {
     let cases = [
         // Page 1 × 1 and region 65 535².
         (
-            "регион больше страницы",
+            "region is larger than the page",
             [jbig2_page(0, 1, 1), jbig2_segment(1, 39, &region)].concat(),
         ),
         // Two pages: no. 5 1 × 1 first, no. 2 65 535² second; region 65 535².
         (
-            "больше одной",
+            "more than one",
             [
                 jbig2_page(5, 1, 1),
                 jbig2_page(2, 65_535, 65_535),

@@ -206,7 +206,8 @@ pub struct Limits {
     /// Largest output size `width × height × components` in bytes.
     pub max_output_bytes: u64,
     /// Coefficient buffer of multi-scan files (libjpeg virtual arrays,
-    /// `max_memory_to_use`); `1..=c_long::MAX`, 0 gives [`ErrorKind::Usage`].
+    /// `max_memory_to_use`); with [`decode_threaded_in`], the budget of every libjpeg block of the
+    /// session (the room permitting). `1..=c_long::MAX`, 0 gives [`ErrorKind::Usage`].
     pub coefficient_memory: u64,
     /// Largest number of scans; more gives [`ErrorKind::Limit`].
     pub max_scans: u32,
@@ -390,6 +391,60 @@ pub fn warning_code_eof() -> i32 {
 /// components, and `Some(Unknown)`, give [`ErrorKind::Usage`]. The gs rule for choosing the colour
 /// belongs to the caller (S1-17).
 pub fn decode(data: &[u8], limits: &Limits, color: Option<JpegColor>) -> Result<Decoded, Error> {
+    decode_in(data, limits, color, None).map(|(decoded, _)| decoded)
+}
+
+/// The budget of libjpeg's memory in one decode (brief S1-226, decision 4): every block of the
+/// session is checked against `bytes` before it is made, and the virtual arrays get at most what
+/// is left; `bound` is the limit it is (`ffi::STOP_ROOM` or `ffi::STOP_CODEC`).
+#[derive(Clone, Copy, Debug)]
+struct Budget {
+    bytes: u64,
+    bound: i32,
+}
+
+impl Budget {
+    /// The budget of a decode handed `room` bytes: min(`coefficient_memory`, `room`), the room
+    /// binding when it is the smaller.
+    fn of(limits: &Limits, room: u64) -> Budget {
+        if room < limits.coefficient_memory {
+            Budget {
+                bytes: room.max(1),
+                bound: ffi::STOP_ROOM,
+            }
+        } else {
+            Budget {
+                bytes: limits.coefficient_memory,
+                bound: ffi::STOP_CODEC,
+            }
+        }
+    }
+}
+
+/// The error of a failed step: a stop by the room ([`ErrorKind::Limit`], its message starting
+/// with [`ROOM`]), else the report's.
+fn failed(decoder: &ffi::Decoder<'_>) -> Error {
+    let (_, stop, refused) = decoder.count();
+    if stop == ffi::STOP_ROOM {
+        return Error::new(
+            ErrorKind::Limit,
+            format!("{ROOM}: libjpeg refused {refused} bytes beyond the room handed over"),
+        );
+    }
+    Error::from_report(decoder.report())
+}
+
+/// The start of the message of a stop by the room of [`decode_threaded_in`]: the caller's live
+/// bytes and libjpeg's would pass the caller's memory limit.
+pub const ROOM: &str = "memory room";
+
+/// [`decode`] within a budget: also gives the peak of libjpeg's memory in the session.
+fn decode_in(
+    data: &[u8],
+    limits: &Limits,
+    color: Option<JpegColor>,
+    budget: Option<Budget>,
+) -> Result<(Decoded, u64), Error> {
     let (memory, scans) = limits.checked()?;
     data_len_check(data)?;
     if let Some(c) = color
@@ -402,9 +457,12 @@ pub fn decode(data: &[u8], limits: &Limits, color: Option<JpegColor>) -> Result<
     }
     let mut decoder = ffi::Decoder::new(data)
         .ok_or_else(|| Error::new(ErrorKind::Limit, "no memory for the decoder"))?;
+    if let Some(budget) = budget {
+        decoder.budget(budget.bytes, budget.bound);
+    }
     let raw = decoder
         .header(memory, scans, color.map_or(-1, JpegColor::code))
-        .map_err(|()| Error::from_report(decoder.report()))?;
+        .map_err(|()| failed(&decoder))?;
 
     // An estimate before allocation (the lesson of S1-12).
     if raw.precision != 8 {
@@ -436,9 +494,7 @@ pub fn decode(data: &[u8], limits: &Limits, color: Option<JpegColor>) -> Result<
     let size = usize::try_from(size)
         .map_err(|_| Error::new(ErrorKind::Limit, "output does not fit in the address space"))?;
 
-    decoder
-        .start()
-        .map_err(|()| Error::from_report(decoder.report()))?;
+    decoder.start().map_err(|()| failed(&decoder))?;
     let mut data_out = Vec::new();
     data_out.try_reserve_exact(size).map_err(|_| {
         Error::new(
@@ -447,9 +503,7 @@ pub fn decode(data: &[u8], limits: &Limits, color: Option<JpegColor>) -> Result<
         )
     })?;
     data_out.resize(size, 0);
-    decoder
-        .read(&mut data_out)
-        .map_err(|()| Error::from_report(decoder.report()))?;
+    decoder.read(&mut data_out).map_err(|()| failed(&decoder))?;
 
     let color = match raw.out_color {
         ffi::COLOR_GRAY => OutColor::Gray,
@@ -457,15 +511,19 @@ pub fn decode(data: &[u8], limits: &Limits, color: Option<JpegColor>) -> Result<
         ffi::COLOR_CMYK => OutColor::Cmyk,
         _ => OutColor::Other { components },
     };
-    Ok(Decoded {
-        width: raw.out_width,
-        height: raw.out_height,
-        color,
-        data: data_out,
-        warnings: decoder.report().warnings(),
-        warning_count: decoder.report().warning_count(),
-        warning_codes: decoder.report().warning_codes(),
-    })
+    let (peak, _, _) = decoder.count();
+    Ok((
+        Decoded {
+            width: raw.out_width,
+            height: raw.out_height,
+            color,
+            data: data_out,
+            warnings: decoder.report().warnings(),
+            warning_count: decoder.report().warning_count(),
+            warning_codes: decoder.report().warning_codes(),
+        },
+        peak,
+    ))
 }
 
 /// The smallest output of one band of [`decode_threaded`], in bytes (brief S1-203, D3).
@@ -514,6 +572,33 @@ pub fn decode_threaded(
     decode_bands(data, limits, color, threads, BAND_FLOOR, fallback).map(|(decoded, _)| decoded)
 }
 
+/// [`decode_threaded`] handed `room`, the bytes the caller's live checks leave it (brief S1-226,
+/// decision 4): libjpeg's memory is bounded by min(`coefficient_memory`, `room`), every block
+/// checked before it is made (the band decoders running at once share it as
+/// `coefficient_memory`). A stop by the room is [`ErrorKind::Limit`] whose message starts with
+/// [`ROOM`]; a stop by `coefficient_memory` is the error [`decode`] gives. `Ok` also gives the
+/// peak of libjpeg's memory: one session's, or the sum of each band decoder's largest.
+pub fn decode_threaded_in(
+    data: &[u8],
+    limits: &Limits,
+    color: Option<JpegColor>,
+    threads: usize,
+    room: u64,
+    fallback: &mut dyn FnMut(),
+) -> Result<(Decoded, u64), Error> {
+    let budget = Budget::of(limits, room);
+    bands_in(
+        data,
+        limits,
+        color,
+        threads,
+        BAND_FLOOR,
+        Some(budget),
+        fallback,
+    )
+    .map(|(decoded, _, peak)| (decoded, peak))
+}
+
 /// [`decode_threaded`] with the smallest band output `floor` in bytes; also the number of bands
 /// whose result was kept: 1 when [`decode`] ran.
 pub(crate) fn decode_bands(
@@ -524,14 +609,28 @@ pub(crate) fn decode_bands(
     floor: u64,
     fallback: &mut dyn FnMut(),
 ) -> Result<(Decoded, usize), Error> {
+    bands_in(data, limits, color, threads, floor, None, fallback)
+        .map(|(decoded, bands, _)| (decoded, bands))
+}
+
+/// [`decode_bands`] within a budget; also gives libjpeg's peak.
+fn bands_in(
+    data: &[u8],
+    limits: &Limits,
+    color: Option<JpegColor>,
+    threads: usize,
+    floor: u64,
+    budget: Option<Budget>,
+    fallback: &mut dyn FnMut(),
+) -> Result<(Decoded, usize, u64), Error> {
     let mut tried = false;
-    match banded(data, limits, color, threads, floor, &mut tried) {
+    match banded(data, limits, color, threads, floor, budget, &mut tried) {
         Some(found) => Ok(found),
         None => {
             if tried {
                 fallback();
             }
-            decode(data, limits, color).map(|decoded| (decoded, 1))
+            decode_in(data, limits, color, budget).map(|(decoded, peak)| (decoded, 1, peak))
         }
     }
 }
@@ -698,8 +797,9 @@ fn banded(
     color: Option<JpegColor>,
     threads: usize,
     floor: u64,
+    budget: Option<Budget>,
     tried: &mut bool,
-) -> Option<(Decoded, usize)> {
+) -> Option<(Decoded, usize, u64)> {
     if threads < 2 {
         return None;
     }
@@ -786,7 +886,13 @@ fn banded(
         return None;
     }
     let (workers, memory) = share(memory, threads.min(bands))?;
+    // The budget split as the memory limit (brief S1-226, decision 4).
+    let budget = budget.map(|budget| Budget {
+        bytes: (budget.bytes / workers).max(1),
+        ..budget
+    });
     let job = Job {
+        budget,
         whole: data,
         head: data.get(..frame.scan)?,
         height_at: frame.height_at,
@@ -796,9 +902,7 @@ fn banded(
         raw,
     };
     *tried = true;
-    if !run_bands(&job, &plan, &slices, workers) {
-        return None;
-    }
+    let peak = run_bands(&job, &plan, &slices, workers)?;
     drop(slices);
     let color = match raw.out_color {
         ffi::COLOR_GRAY => OutColor::Gray,
@@ -817,6 +921,7 @@ fn banded(
             warning_codes: Vec::new(),
         },
         plan.len(),
+        peak,
     ))
 }
 
@@ -844,6 +949,8 @@ struct Job<'d> {
     height_at: usize,
     /// The libjpeg memory limit of one band decoder ([`share`]).
     memory: c_long,
+    /// The budget of one band decoder (brief S1-226): the caller's split as `memory`.
+    budget: Option<Budget>,
     scans: c_uint,
     color: i32,
     /// The whole image's header and output, as libjpeg sees them.
@@ -853,24 +960,29 @@ struct Job<'d> {
 type Slot<'o> = std::sync::Mutex<Option<&'o mut [u8]>>;
 
 /// Decodes the bands on `workers` threads, the calling one among them; each takes the next band
-/// from a counter. `false` when a band failed or warned, or a worker did not return.
-fn run_bands(job: &Job<'_>, plan: &[Band<'_>], slices: &[Slot<'_>], workers: u64) -> bool {
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+/// from a counter. `None` when a band failed or warned, or a worker did not return; else the sum
+/// over the workers of each one's largest libjpeg peak.
+fn run_bands(job: &Job<'_>, plan: &[Band<'_>], slices: &[Slot<'_>], workers: u64) -> Option<u64> {
+    use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
     let failed = AtomicBool::new(false);
     let next = AtomicUsize::new(0);
+    let peaks = AtomicU64::new(0);
     let work = || {
         #[cfg(test)]
         crate::worker_class::seen();
+        let mut largest = 0u64;
         while !failed.load(Ordering::Relaxed) {
             let k = next.fetch_add(1, Ordering::Relaxed);
             let (Some(band), Some(slot)) = (plan.get(k), slices.get(k)) else {
-                return;
+                break;
             };
             let out = slot.lock().ok().and_then(|mut slot| slot.take());
-            if !out.is_some_and(|out| decode_band(job, band, out)) {
-                failed.store(true, Ordering::Relaxed);
+            match out.and_then(|out| decode_band(job, band, out)) {
+                Some(peak) => largest = largest.max(peak),
+                None => failed.store(true, Ordering::Relaxed),
             }
         }
+        peaks.fetch_add(largest, Ordering::Relaxed);
     };
     // The workers take the calling thread's priority class (brief S1-220).
     let class = ifpdf_host::ThreadClass::current();
@@ -889,21 +1001,18 @@ fn run_bands(job: &Job<'_>, plan: &[Band<'_>], slices: &[Slot<'_>], workers: u64
             }
         }
     });
-    !failed.load(Ordering::Relaxed)
+    (!failed.load(Ordering::Relaxed)).then(|| peaks.load(Ordering::Relaxed))
 }
 
 /// One band as a JPEG of its own into `out`; `true` when it decoded without a warning to the
 /// whole image's width, colour and components.
-fn decode_band(job: &Job<'_>, band: &Band<'_>, out: &mut [u8]) -> bool {
-    let Some(bytes) = band_bytes(job, band) else {
-        return false;
-    };
-    let Some(mut decoder) = ffi::Decoder::new(&bytes) else {
-        return false;
-    };
-    let Ok(raw) = decoder.header(job.memory, job.scans, job.color) else {
-        return false;
-    };
+fn decode_band(job: &Job<'_>, band: &Band<'_>, out: &mut [u8]) -> Option<u64> {
+    let bytes = band_bytes(job, band)?;
+    let mut decoder = ffi::Decoder::new(&bytes)?;
+    if let Some(budget) = job.budget {
+        decoder.budget(budget.bytes, budget.bound);
+    }
+    let raw = decoder.header(job.memory, job.scans, job.color).ok()?;
     if (
         raw.out_width,
         raw.out_height,
@@ -915,11 +1024,12 @@ fn decode_band(job: &Job<'_>, band: &Band<'_>, out: &mut [u8]) -> bool {
         job.raw.out_components,
         job.raw.out_color,
     ) {
-        return false;
+        return None;
     }
-    decoder.start().is_ok()
+    (decoder.start().is_ok()
         && decoder.read_after(band.skip, out).is_ok()
-        && decoder.report().warning_count() == 0
+        && decoder.report().warning_count() == 0)
+        .then(|| decoder.count().0)
 }
 
 /// The band's JPEG: the head with the height of the band and its lead-in in the SOF, their segments

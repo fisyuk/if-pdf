@@ -57,11 +57,11 @@ pub use numbers::{Decode, DecodeKind, Rules, index};
 pub struct Limits {
     /// The data or the codec output of one image, in bytes.
     pub image_bytes: u64,
-    /// The codec memory: OpenJPEG, the libjpeg coefficient buffer, the JBIG2 raster, the CCITT
-    /// rows.
-    /// For JPX and CCITT the estimate from the header ([`Layout::codec_memory`]: the JPX i32
-    /// planes,
-    /// the CCITT rows) is checked against the limit at open, before the page memory is counted.
+    /// The codec memory: OpenJPEG, libjpeg (with a room every block, without one the coefficient
+    /// buffer of a multi-scan frame), the JBIG2 raster, the CCITT rows. With a room
+    /// ([`Opened::set_room`]) DCT's and JPX's budget is the smaller of this limit and the room.
+    /// For JPX and CCITT an estimate from the header (the JPX i32 planes, the CCITT rows) is
+    /// checked against the limit at open, before the page memory is counted.
     pub codec_memory: u64,
 }
 
@@ -310,9 +310,10 @@ pub struct Layout {
     /// The JPX space without `/ColorSpace`.
     pub jpx: Option<JpxColor>,
     /// The codec memory beyond the output `row_bytes · height`, in bytes, by the headers before
-    /// decompression: the JPX i32 samples, the `hayro-jbig2` rasters, the CCITT rows; 0 for DCT
-    /// (libjpeg
-    /// is outside the Rust heap; the `codec_memory` limit).
+    /// decompression: OpenJPEG's working memory W ([`ifpdf_jpx::working_memory`]: the i32 samples
+    /// and its own buffers; the open-time `codec_memory` check is on the samples), the
+    /// `hayro-jbig2` rasters, the CCITT rows; 0 for DCT, whose header is read at the decode (its W
+    /// is checked there against the room, [`Opened::set_room`]).
     pub codec_memory: u64,
 }
 

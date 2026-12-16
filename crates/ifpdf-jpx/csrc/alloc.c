@@ -1,8 +1,10 @@
 /*
  * A counting OpenJPEG allocator in place of opj_malloc.c (brief S1-17, R13).
  *
- * The nine functions of opj_malloc.h. Every block is malloc(size + 48): before
- * the user pointer lie the original malloc pointer and the size. An ordinary
+ * The nine functions of opj_malloc.h. Every block is size + 48 bytes of the Rust
+ * global allocator (ifpdf_jpx_raw_alloc in src/ffi.rs, brief S1-226, decision 4), so a
+ * counting global allocator sees OpenJPEG's memory: before the user pointer lie the
+ * block's pointer and the size. An ordinary
  * block is aligned to 16, 'aligned' — to 16, 'aligned_32' — to 32; the release
  * is the same for all, so mixing opj_free and opj_aligned_free is safe.
  *
@@ -23,6 +25,10 @@
 #else
 #define PDFE_TLS __thread
 #endif
+
+/* The Rust allocation pair: blocks aligned to 16, NULL — no memory. */
+extern void *ifpdf_jpx_raw_alloc(size_t size, int zero);
+extern void ifpdf_jpx_raw_free(void *raw, size_t size);
 
 #define PDFE_HEADER 16u
 #define PDFE_SLACK 48u
@@ -69,7 +75,7 @@ static void *pdfe_alloc(size_t size, size_t align, int zero)
         pdfe_over = 1;
         return NULL;
     }
-    raw = (unsigned char *)(zero ? calloc(1, size + PDFE_SLACK) : malloc(size + PDFE_SLACK));
+    raw = (unsigned char *)ifpdf_jpx_raw_alloc(size + PDFE_SLACK, zero);
     if (raw == NULL) {
         return NULL;
     }
@@ -95,7 +101,7 @@ static void pdfe_release(void *ptr)
     }
     /* A block of another session of this thread: the counter does not go below zero. */
     pdfe_used -= pdfe_used < (uint64_t)pdfe_size(ptr) ? pdfe_used : (uint64_t)pdfe_size(ptr);
-    free(((void **)ptr)[-2]);
+    ifpdf_jpx_raw_free(((void **)ptr)[-2], pdfe_size(ptr) + PDFE_SLACK);
 }
 
 static void *pdfe_realloc(void *ptr, size_t size, size_t align)

@@ -500,14 +500,18 @@ fn kept_check<C: std::fmt::Debug>(
         one.1.image_work
     );
     got.1.image_work = one.1.image_work;
+    // `Spent::memory` counts what the render holds: a served image is not decoded, so its codec
+    // memory is not in it (S1-226, the coordinator's ruling Q2); every other field is equal.
     let memory = |r: &Result<ifpdf_render::Rendered, ifpdf_render::Error>| {
         r.as_ref().ok().map(|r| r.spent.memory)
     };
-    assert_eq!(
-        memory(&got.0),
-        memory(&one.0),
-        "kept: Rendered::spent.memory"
-    );
+    match (memory(&got.0), memory(&one.0)) {
+        (Some(served), Some(fresh)) => assert!(
+            served <= fresh,
+            "kept: Rendered::spent.memory, served {served} > fresh {fresh}"
+        ),
+        (served, fresh) => assert_eq!(served, fresh, "kept: Rendered::spent.memory"),
+    }
     let (got, want) = (banded_view(&got), banded_view(one));
     assert!(
         got.0 == want.0 && got.1 == want.1,

@@ -5,6 +5,7 @@
 
 use ifpdf_raster::{Area, PixelRect};
 
+use super::color::Few;
 use super::num::{P, Ramp};
 use crate::Error;
 use crate::device::compose::{Compose, SpanInk};
@@ -14,8 +15,13 @@ use crate::list::Target;
 pub(crate) struct Canvas<'a> {
     pub(crate) target: &'a mut Target,
     pub(crate) region: &'a Area,
-    /// `R` in pixels (§3.2).
+    /// The drawing rectangle in pixels: `R` (§3.2), for an eligible draw of a window cut to the
+    /// window's held area H (brief S1-230 P1, D1, D2). Every writer clips its rows and columns to
+    /// it; the layout (the subdivision, the cuts and trims) keeps `R` (`Filler::r`).
     pub(crate) r: PixelRect,
+    /// The drawing rectangle uncut by the window: `R` (brief S1-230 P1, D1). The uncut operations
+    /// ([`Canvas::uncut`]) draw with it.
+    pub(crate) uncut: PixelRect,
     /// The plane is drawn (overprint at OPM 0, §10.3).
     pub(crate) drawn: Vec<bool>,
     /// Pixels written (one sample for all planes).
@@ -55,6 +61,11 @@ pub(crate) struct Canvas<'a> {
     /// The coverage mode of a type 1 shading (brief S1-197, D3): the writers record their
     /// region-clipped segments here instead of writing, and count no pixels.
     pub(crate) coverage: Option<Coverage>,
+    /// The probe mode of a cut shading draw (brief S1-231 P1, D1): the writers take the branch of
+    /// the coverage mode (no count, no write), and the first region-clipped segment that leaves
+    /// [`Canvas::frame`] (the test of [`Canvas::compose_span`]) sets [`Canvas::outside`] and stops
+    /// the probe without an error ([`Canvas::stopped`]).
+    pub(crate) probe: bool,
 }
 
 /// The pixels a type 1 shading covers (brief S1-197, D3): per device row, the union of the
@@ -122,6 +133,33 @@ fn ceil_div(n: i128, d: i128) -> i128 {
 }
 
 impl Canvas<'_> {
+    /// An uncut operation begins (brief S1-230 P1, D1): the drawing rectangle becomes the uncut
+    /// one, and the one it replaces is returned; the caller puts it back after the operation, so
+    /// its growth of `pixels`, which a `pdf.by_standard` test reads, is the uncut draw's. Nested
+    /// operations restore the outer state.
+    pub(crate) fn uncut(&mut self) -> PixelRect {
+        std::mem::replace(&mut self.r, self.uncut)
+    }
+
+    /// The drawing stops: an error, or a probe that found a segment leaving the frame (brief
+    /// S1-231 P1, D1). The row loops of the writers check it per row.
+    pub(crate) fn stopped(&self) -> bool {
+        self.error.is_some() || (self.probe && self.outside)
+    }
+
+    /// The writers record their segments instead of writing them: the coverage or the probe mode.
+    fn recording(&self) -> bool {
+        self.coverage.is_some() || self.probe
+    }
+
+    /// The device segment `[x0, x1)` of the device row `row` leaves the frame of the gs shading
+    /// group ([`Canvas::frame`]).
+    fn leaves_frame(&self, row: i32, x0: i32, x1: i32) -> bool {
+        self.frame
+            .as_ref()
+            .is_some_and(|f| x0 < x1 && (row < f.y0 || row >= f.y1 || x0 < f.x0 || x1 > f.x1))
+    }
+
     /// Charges `n` pixels of one segment: the error, the cancel poll and the `pixels` limit.
     pub(crate) fn count(&mut self, n: u64) -> bool {
         if self.error.is_some() {
@@ -191,14 +229,22 @@ impl Canvas<'_> {
     }
 
     /// Coverage mode: the device segment `[x0, x1)` of the device row `row` goes into the coverage
-    /// (one cancel poll per segment); `false` — stop.
+    /// (one cancel poll per segment); probe mode: a segment leaving the frame sets `outside`;
+    /// `false` — stop.
     fn record(&mut self, row: i32, x0: i32, x1: i32) -> bool {
-        if self.error.is_some() {
+        if self.stopped() {
             return false;
         }
         if self.cancel.is_cancelled() {
             self.error = Some(Error::Cancelled);
             return false;
+        }
+        if self.probe {
+            if self.leaves_frame(row, x0, x1) {
+                self.outside = true;
+                return false;
+            }
+            return true;
         }
         if let Some(coverage) = self.coverage.as_mut() {
             coverage.record(row, x0, x1);
@@ -220,15 +266,15 @@ impl Canvas<'_> {
 
     /// A segment into the compositor (if there is one): `true` — the segment went there.
     fn compose_span(&mut self, row: i32, x0: i32, x1: i32, ink: SpanInk<'_>) -> bool {
+        if self.compose.is_none() {
+            return false;
+        }
+        if self.leaves_frame(row, x0, x1) {
+            self.outside = true;
+        }
         let Some(compose) = self.compose.as_deref_mut() else {
             return false;
         };
-        if let Some(f) = &self.frame
-            && x0 < x1
-            && (row < f.y0 || row >= f.y1 || x0 < f.x0 || x1 > f.x1)
-        {
-            self.outside = true;
-        }
         if let Err(error) = compose.object_span(row, x0, x1, ink, &self.drawn)
             && self.error.is_none()
         {
@@ -243,7 +289,7 @@ impl Canvas<'_> {
         self.spans(row, a, b, &mut spans);
         let row = self.y(row);
         for &(x0, x1) in &spans {
-            if self.coverage.is_some() {
+            if self.recording() {
                 if !self.record(row, x0, x1) {
                     break;
                 }
@@ -271,7 +317,7 @@ impl Canvas<'_> {
             if !self.inside(col, row) {
                 continue;
             }
-            if self.coverage.is_some() {
+            if self.recording() {
                 if !self.record(row, col, col + 1) {
                     return;
                 }
@@ -308,7 +354,7 @@ impl Canvas<'_> {
         self.spans(row, a, b, &mut spans);
         let (row, il) = (self.y(row), self.x(il));
         for &(x0, x1) in &spans {
-            if self.coverage.is_some() {
+            if self.recording() {
                 if !self.record(row, x0, x1) {
                     break;
                 }
@@ -355,19 +401,26 @@ impl Canvas<'_> {
                     continue;
                 }
                 // 8 bit — `eight` of the top buffer (brief S1-71): cv ≫ 8 equals c >> 23, the
-                // buffer of an RGB or gray device — by rounding.
+                // buffer of an RGB or gray device — by rounding. By runs of equal pixels where
+                // they are worth it (brief S1-231 P1, D2): the same bytes.
                 let eight = compose.eight();
-                let channel = |value: i64| eight((value >> 15).clamp(0, 65535) as u16);
+                let lines: Few<Line> = (0..process)
+                    .chain((0..spots).map(|j| 4 + j))
+                    .map(|k| {
+                        let ca = c0.get(k).copied().unwrap_or(0);
+                        let cb = c1.get(k).copied().unwrap_or(ca);
+                        (ca, cb)
+                    })
+                    .collect();
                 let mut buf = std::mem::take(&mut self.row);
                 buf.clear();
                 buf.resize(pixels * width, 0);
-                for (slot, ramp) in ramps.enumerate() {
-                    for (px, value) in buf.chunks_exact_mut(width.max(1)).zip(ramp) {
-                        if let Some(sample) = px.get_mut(slot) {
-                            *sample = channel(value);
-                        }
-                    }
-                }
+                let compose = &mut self.compose;
+                let thresholds = move || {
+                    let compose = compose;
+                    compose.as_deref_mut().map(|c| c.thresholds())
+                };
+                eight_row(&mut buf, width, &lines, (off, den), eight, thresholds);
                 self.compose_span(row, x0, x1, SpanInk::Row(&buf));
                 self.row = buf;
                 continue;
@@ -430,6 +483,170 @@ impl Canvas<'_> {
             .target
             .pixels(row, (x0, x1), values, &self.drawn, smooth);
         self.wrote(result);
+    }
+}
+
+/// One channel of a linear row: the colour values `c0` at `il` and `c1` at `il + den` (§5 item 6).
+type Line = (i64, i64);
+
+/// The 8-bit sample of the compositor of a linear colour value: `eight` of c >> 15 clamped to 16
+/// bits.
+fn sample_eight(eight: fn(u16) -> u8, value: i64) -> u8 {
+    eight((value >> 15).clamp(0, 65535) as u16)
+}
+
+/// The compositor's 8-bit linear row (brief S1-231 P1, D2): `buf` holds `width` interleaved
+/// channels per pixel, its first pixel at `off = x0 − il`, `ramp = (off, den)`; channel k is
+/// `sample_eight` of c0 + ⌊(x − il)·(c1 − c0)/den⌋ of `lines[k]`. By runs ([`eight_runs`]) when
+/// [`runs_worth`] and `thresholds` gives the thresholds of `eight`, pixel by pixel otherwise
+/// ([`eight_pixels`]): the same bytes.
+fn eight_row<'t>(
+    buf: &mut [u8],
+    width: usize,
+    lines: &[Line],
+    ramp: (i64, i64),
+    eight: fn(u16) -> u8,
+    thresholds: impl FnOnce() -> Option<&'t [u32; 257]>,
+) {
+    let pixels = buf.len().checked_div(width).unwrap_or(0);
+    if runs_worth(pixels, ramp.1, lines)
+        && let Some(th) = thresholds()
+    {
+        eight_runs(buf, width, lines, ramp, eight, th);
+    } else {
+        eight_pixels(buf, width, lines, ramp, eight);
+    }
+}
+
+/// Runs are worth it (brief S1-231 P1, D2): a span of at least 16 pixels; no `c0`, `c1` of
+/// magnitude 2⁶² or more (checked first: below it no value of the span wraps, as [`Ramp`] may);
+/// every channel's 8-bit sample changing at most once per 4 pixels on average, 4·|c1 − c0| ≤
+/// den·2²³ (in `i128`: no overflow for any `den`).
+fn runs_worth(pixels: usize, den: i64, lines: &[Line]) -> bool {
+    const WRAP: u64 = 1 << 62;
+    pixels >= 16
+        && lines
+            .iter()
+            .all(|&(c0, c1)| c0.unsigned_abs() < WRAP && c1.unsigned_abs() < WRAP)
+        && lines.iter().all(|&(c0, c1)| {
+            4 * (i128::from(c1) - i128::from(c0)).abs() <= i128::from(den) * (1 << 23)
+        })
+}
+
+/// The 8-bit row pixel by pixel: a [`Ramp`] per channel, `eight` per sample.
+fn eight_pixels(
+    buf: &mut [u8],
+    width: usize,
+    lines: &[Line],
+    (off, den): (i64, i64),
+    eight: fn(u16) -> u8,
+) {
+    for (slot, &(ca, cb)) in lines.iter().enumerate() {
+        let ramp = Ramp::new(ca, cb, off, den);
+        for (px, value) in buf.chunks_exact_mut(width.max(1)).zip(ramp) {
+            if let Some(sample) = px.get_mut(slot) {
+                *sample = sample_eight(eight, value);
+            }
+        }
+    }
+}
+
+/// The state of one channel of [`eight_runs`].
+#[derive(Clone, Copy, Debug, Default)]
+struct Run {
+    c0: i128,
+    /// c1 − c0.
+    d: i128,
+    /// The sample at the current pixel.
+    sample: u8,
+    /// The first `t = x − il` after the current pixel where the sample changes.
+    end: i128,
+}
+
+impl Run {
+    /// The sample at `t = x − il` and the first t after it where it changes. With `eight`
+    /// non-decreasing, `eight(clamp(c >> 15)) ≥ v` iff c ≥ `th[v]`·2¹⁵ for `th[v]` in 1 to 65 535,
+    /// always for 0 and never for 65 536. A rising ramp (c1 > c0) leaves the sample s at the first
+    /// t with c(t) ≥ `th[s+1]`·2¹⁵: t ≥ ⌈(`th[s+1]`·2¹⁵ − c0)·den/(c1 − c0)⌉; a falling one at the
+    /// first t with c(t) < `th[s]`·2¹⁵: t ≥ ⌊(c0 − `th[s]`·2¹⁵)·den/(c0 − c1)⌋ + 1.
+    fn at(&mut self, t: i128, den: i128, eight: fn(u16) -> u8, th: &[u32; 257]) {
+        const NEVER: i128 = i128::MAX;
+        let c = self.c0 + (t * self.d).div_euclid(den);
+        self.sample = sample_eight(eight, c as i64);
+        let s = usize::from(self.sample);
+        let end = if self.d > 0 {
+            match th.get(s + 1) {
+                Some(&k) if k < 65_536 => ceil_div(((i128::from(k) << 15) - self.c0) * den, self.d),
+                _ => NEVER,
+            }
+        } else if self.d < 0 {
+            match th.get(s) {
+                Some(&k) if k > 0 => {
+                    ((self.c0 - (i128::from(k) << 15)) * den).div_euclid(-self.d) + 1
+                }
+                _ => NEVER,
+            }
+        } else {
+            NEVER
+        };
+        self.end = end.max(t + 1);
+    }
+}
+
+/// The 8-bit row by runs of equal pixels (brief S1-231 P1, D2): each channel's run end comes from
+/// one division ([`Run::at`]); a run ends at the nearest channel's end, and its pixel (all channels)
+/// is written over it. Equal to [`eight_pixels`] for the ramps [`runs_worth`] admits (T4).
+fn eight_runs(
+    buf: &mut [u8],
+    width: usize,
+    lines: &[Line],
+    (off, den): (i64, i64),
+    eight: fn(u16) -> u8,
+    th: &[u32; 257],
+) {
+    if width == 0 || den <= 0 {
+        return;
+    }
+    let den = i128::from(den);
+    let start = i128::from(off);
+    let stop = start + (buf.len() / width) as i128;
+    let mut runs: Few<Run> = lines
+        .iter()
+        .map(|&(c0, c1)| {
+            let mut run = Run {
+                c0: i128::from(c0),
+                d: i128::from(c1) - i128::from(c0),
+                ..Run::default()
+            };
+            run.at(start, den, eight, th);
+            run
+        })
+        .collect();
+    let mut pixel: Few<u8> = runs.iter().map(|run| run.sample).collect();
+    let mut chunks = buf.chunks_exact_mut(width);
+    let mut t = start;
+    while t < stop {
+        let end = runs
+            .iter()
+            .map(|run| run.end)
+            .min()
+            .unwrap_or(stop)
+            .min(stop);
+        for px in chunks.by_ref().take((end - t) as usize) {
+            for (sample, &value) in px.iter_mut().zip(pixel.iter()) {
+                *sample = value;
+            }
+        }
+        t = end;
+        if t >= stop {
+            break;
+        }
+        for (run, value) in runs.iter_mut().zip(pixel.iter_mut()) {
+            if run.end == t {
+                run.at(t, den, eight, th);
+                *value = run.sample;
+            }
+        }
     }
 }
 
@@ -509,7 +726,7 @@ pub(crate) fn trapezoid(
     let mut c0 = vec![0i64; n];
     let mut c1 = vec![0i64; n];
     for j in j0..j1 {
-        if canvas.error.is_some() {
+        if canvas.stopped() {
             return;
         }
         let yc = 256 * j + 128;
@@ -586,7 +803,7 @@ pub(crate) fn wedge(
     let n = c0.len();
     let mut cv = vec![0u16; n];
     for j in j0..j1 {
-        if canvas.error.is_some() {
+        if canvas.stopped() {
             return;
         }
         let yc = 256 * j + 128;
@@ -637,7 +854,7 @@ pub(crate) fn solid_trapezoid(
     }
     let (j0, j1) = rows(yb, yt);
     for j in j0..j1 {
-        if canvas.error.is_some() {
+        if canvas.stopped() {
             return;
         }
         let yc = 256 * j + 128;
@@ -672,7 +889,7 @@ pub(crate) fn solid_polygon(canvas: &mut Canvas<'_>, pts: &[P], cv: &[u16]) {
     let (j0, j1) = rows(yb, yt);
     let n = pts.len();
     for j in j0..j1 {
-        if canvas.error.is_some() {
+        if canvas.stopped() {
             return;
         }
         let yc = 256 * j + 128;
@@ -958,7 +1175,7 @@ fn framed_trapezoid(
     let (j0, j1) = rows(yb, yt);
     let within = |z: (i64, i64), yc: i64| z.0 <= yc && yc < z.1;
     for j in j0..j1 {
-        if canvas.error.is_some() {
+        if canvas.stopped() {
             return;
         }
         let yc = 256 * j + 128;
@@ -1073,6 +1290,7 @@ mod tests {
             target: &mut planes,
             region: &region,
             r,
+            uncut: r,
             drawn: vec![true],
             pixels: 0,
             left: u64::MAX,
@@ -1089,6 +1307,7 @@ mod tests {
             shift: (0, 0),
             cancel: &cancel,
             coverage: None,
+            probe: false,
         };
         if quad {
             solid_quadrangle(&mut canvas, q, &[65535], None);
@@ -1164,5 +1383,140 @@ mod tests {
         assert_eq!(along(0, 10, 1, 0, 3), 3);
         assert_eq!(along(10, 0, 1, 0, 3), 6);
         assert_eq!(along(0, -10, 1, 0, 3), -4);
+    }
+
+    /// A named `eight` function.
+    type Eight = (&'static str, fn(u16) -> u8);
+
+    /// The compositor's `eight` functions (D2 of brief S1-231 P1).
+    const EIGHTS: [Eight; 2] = [
+        ("eight", ifpdf_color::quant::eight),
+        ("device_eight", ifpdf_color::quant::device_eight),
+    ];
+
+    /// The colour value of the 16-bit level 65 535.
+    const FULL: i64 = 65_535 << 15;
+
+    /// T4 (a) of brief S1-231 P1: both `eight` functions are non-decreasing over all 65 536
+    /// inputs, as the binary search of the thresholds needs.
+    #[test]
+    fn eight_non_decreasing() {
+        for (name, eight) in EIGHTS {
+            for c in 1..=u16::MAX {
+                assert!(eight(c - 1) <= eight(c), "{name} at {c}");
+            }
+        }
+    }
+
+    /// The row of `pixels` pixels from `off` by the per-pixel reference and by `build`.
+    fn against_pixels(
+        (name, eight): Eight,
+        lines: &[Line],
+        (off, den): (i64, i64),
+        pixels: usize,
+        build: impl Fn(&mut [u8]),
+    ) {
+        let width = lines.len();
+        let mut want = vec![0u8; pixels * width];
+        eight_pixels(&mut want, width, lines, (off, den), eight);
+        let mut got = vec![0u8; pixels * width];
+        build(&mut got);
+        assert_eq!(
+            got, want,
+            "{name}: {lines:?}, off {off}, den {den}, {pixels} pixels"
+        );
+    }
+
+    /// T4 (b) of brief S1-231 P1: the run builder called directly (past the 16-pixel and slope
+    /// guards) equals the per-pixel reference.
+    #[test]
+    fn eight_runs_equal_pixels() {
+        for named in EIGHTS {
+            let (_, eight) = named;
+            let th = crate::device::compose::eight_thresholds(eight);
+            let check = |lines: &[Line], off: i64, den: i64, pixels: usize| {
+                against_pixels(named, lines, (off, den), pixels, |buf| {
+                    eight_runs(buf, lines.len(), lines, (off, den), eight, &th);
+                });
+            };
+            // Increasing, decreasing and flat; spans of 4 096 and 16 pixels.
+            check(&[(0, FULL)], 0, 4095, 4096);
+            check(&[(FULL, 0)], 0, 4095, 4096);
+            check(&[(FULL / 3, FULL / 3)], 0, 4095, 4096);
+            check(&[(FULL / 5, FULL)], 0, 15, 16);
+            check(&[(FULL, FULL / 5)], 0, 15, 16);
+            // Clamped below 0 and above 65 535 at either end.
+            check(&[(-FULL, 2 * FULL)], 0, 255, 256);
+            check(&[(2 * FULL, -FULL)], 0, 255, 256);
+            check(&[(-FULL / 2, FULL / 2)], 0, 255, 256);
+            check(&[(FULL / 2, 3 * FULL / 2)], 0, 255, 256);
+            // `den` 1.
+            check(&[(0, 1 << 20)], 0, 1, 16);
+            check(&[(FULL, FULL - (1 << 21))], 0, 1, 16);
+            // An offset x0 > il.
+            check(&[(0, FULL)], 1000, 4095, 2000);
+            check(&[(FULL, 0)], 333, 999, 600);
+            // 1, 4 and 5 channels: a run ends at the nearest channel's end.
+            let four = [
+                (0, FULL),
+                (FULL, 0),
+                (FULL / 2, FULL / 2 + (7 << 15)),
+                (-FULL, 2 * FULL),
+            ];
+            check(&four, 37, 999, 600);
+            let mut five = four.to_vec();
+            five.push((FULL / 3, FULL / 4));
+            check(&five, 5, 1499, 1400);
+            // 2 000 fixed-seed ramps; half of them with `c0`, `c1` on exact thresholds.
+            let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+            let mut next = move |n: u64| {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                (seed % n) as i64
+            };
+            for k in 0..2000 {
+                let channels = 1 + next(5) as usize;
+                let pixels = 1 + next(256) as usize;
+                let off = next(128);
+                let exact = k % 2 == 0;
+                let den = if exact { 1 + next(64) } else { 1 + next(4096) };
+                let mut value = || {
+                    if exact {
+                        let v = next(257) as usize;
+                        i64::from(th[v]) << 15
+                    } else {
+                        next(3 * FULL as u64) - FULL
+                    }
+                };
+                let lines: Vec<Line> = (0..channels).map(|_| (value(), value())).collect();
+                check(&lines, off, den, pixels);
+            }
+        }
+    }
+
+    /// T4 (c) of brief S1-231 P1: through the run decision, each case equals the per-pixel
+    /// reference without a panic. A 15-pixel span and a steep ramp take the reference itself, so
+    /// they check only that fallback and the absence of a panic (runs are exact at any slope). A
+    /// ramp that wraps in [`Ramp`] (`c0` = `i64::MAX` − 2²⁰, `den` 1: samples 255, 255, then 0 after
+    /// the wrap; runs would give 255 throughout) checks the wrap guard. The widest ramp the guard
+    /// admits, with `den` 1 and `den` at its type's maximum, checks the slope test's range.
+    #[test]
+    fn eight_row_decides() {
+        for named in EIGHTS {
+            let (_, eight) = named;
+            let th = crate::device::compose::eight_thresholds(eight);
+            let check = |lines: &[Line], den: i64, pixels: usize| {
+                against_pixels(named, lines, (0, den), pixels, |buf| {
+                    eight_row(buf, lines.len(), lines, (0, den), eight, || Some(&*th));
+                });
+            };
+            check(&[(0, FULL)], 14, 15);
+            check(&[(0, FULL)], 1, 64);
+            check(&[(i64::MAX - (1 << 20), i64::MAX)], 1, 16);
+            let wide = [(-((1 << 62) - 1), (1 << 62) - 1)];
+            check(&wide, 1, 16);
+            check(&wide, i64::MAX, 16);
+        }
     }
 }

@@ -8,9 +8,9 @@
 //!
 //! The heap peak — by a counting allocator per thread (as `ifpdf-image/tests/bombs.rs`): at most K
 //! × (`Spent::memory` + `content.memory` + `content.decoded`) + C; for a refusal, `Spent::memory`
-//! is what was occupied before it. The memory of the C codecs (OpenJPEG, libjpeg) bypasses the
-//! allocator: the RSS peak is measured outside, `/usr/bin/time -l <binary> --ignored --exact
-//! <test>`.
+//! is what was occupied before it. The C codecs (OpenJPEG, libjpeg) allocate through this allocator
+//! (S1-226, decision 4) within a budget of at most `codec_memory`; where a codec's bytes are
+//! outside the render's estimate (the JPX header bombs), the bound adds that budget.
 
 #![allow(unsafe_code)]
 
@@ -114,10 +114,16 @@ fn options(ppi: u32) -> Options {
 }
 
 fn check_peak(name: &str, run: &Run) {
+    check_peak_codec(name, run, 0);
+}
+
+/// [`check_peak`] with `codec` bytes more: the budget of a C codec that runs outside the render's
+/// estimate.
+fn check_peak_codec(name: &str, run: &Run, codec: u64) {
     let content = run.content.memory as u64 + run.content.decoded as u64;
     // `Spent::memory` is what was occupied on a refusal too (planes, filter, the codec output
     // before the refusal).
-    let bound = K * (run.spent.memory + content) + C;
+    let bound = K * (run.spent.memory + content) + C + codec;
     eprintln!(
         "{name}: {:?}, peak {} KiB, render estimate {} KiB, interpreter {} KiB, bound {} KiB, work {}, decoded {}",
         run.elapsed,
@@ -210,8 +216,9 @@ fn zeros_zlib(n: u64) -> Vec<u8> {
 const PAGE: &str = "0 0 10 10";
 const FULL: &str = "q 10 0 0 10 0 0 cm /Im0 Do Q";
 
-/// An XObject 2^31 × 1 without a filter, 10 bytes: G 'less data' (kind 'Ilya'), W·H is not
-/// allocated; the 'draft' — `Ok`, as gs.
+/// An XObject 2^31 × 1 without a filter, 10 bytes: E1 'less data', drawn as gs draws it (brief
+/// S1-96 P2, decision R: E1 without a codec goes to `drawn`, a `pdf.gs_repair` of the default
+/// run), W·H is not allocated; the 'draft' — `Ok`, as gs.
 #[test]
 #[ignore]
 fn short_data_of_huge_width_is_repair() {
@@ -222,8 +229,17 @@ fn short_data_of_huge_width_is_repair() {
         &[0; 10],
     );
     let r = run(&bytes, &options(72));
-    let kinds = not_ready("2^31 × 1", &r);
-    assert!(kinds.iter().any(|(task, _)| task == "Ilya"), "{kinds:?}");
+    let Ok(rendered) = &r.result else {
+        panic!("2^31 × 1: {:?}", r.result.err())
+    };
+    assert!(
+        rendered
+            .repairs
+            .iter()
+            .any(|w| w.code == "pdf.gs_repair" && w.text.contains("data is less than W·H")),
+        "{:?}",
+        rendered.repairs
+    );
     check_peak("2^31 × 1", &r);
     let mut draft = options(72);
     draft.draft = true;
@@ -388,7 +404,9 @@ fn jpx_header_bombs() {
             "{name}: {:?}",
             r.elapsed
         );
-        check_peak(name, &r);
+        // OpenJPEG's counted bytes are outside the estimate on these refusals, bounded by its
+        // budget, at most `codec_memory` (S1-226, decision 4).
+        check_peak_codec(name, &r, 256 * MIB);
     }
 }
 
@@ -589,8 +607,11 @@ fn interpolate_input_row_counts_in_memory() {
 /// The work of the codecs and of the mask enlargement (diff review of part 3, item 3). JBIG2 4096²
 /// (page and region) and CCITT G4 4096² white rows charge `image_work` with pixels, not output
 /// bytes, before unpacking: a limit one unit below the total — `Limit image_work` without
-/// unpacking. A mask enlargement 64² at s = 5 — 16·w·h in `work` before the rows. Printed — ns per
-/// unit for JBIG2, CCITT and Flate (calibration, `measurements.md`).
+/// unpacking. JBIG2: the refusal takes under 1/10 of the full run's time. CCITT, whose whole
+/// decode costs a few page set-ups, by memory instead of time (S1-228): the full run holds the
+/// codec output, w·h/8 bytes (1 bit per pixel), the refused run's heap peak stays below it. A
+/// mask enlargement 64² at s = 5 — 16·w·h in `work` before the rows. Printed — ns per unit for
+/// JBIG2, CCITT and Flate (calibration, `measurements.md`).
 #[test]
 #[ignore]
 fn codec_work_is_pixels() {
@@ -614,10 +635,12 @@ fn codec_work_is_pixels() {
         "/Width 8192 /Height 4096 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode",
         &zeros_zlib(8192 * 4096),
     );
-    for (name, bytes, pixels) in [
-        ("JBIG2 4096²", &jbig2, 4 * n * n),
-        ("CCITT 4096²", &ccitt, n * n),
-        ("Flate 8192 × 4096", &flate, 0),
+    // The guard of 'no unpacking' on refusal: `true` — the time, `false` — the codec output
+    // (`n*n/8`, the CCITT size). Flate: printed only, no refused run (`pixels == 0`).
+    for (name, bytes, pixels, timed) in [
+        ("JBIG2 4096²", &jbig2, 4 * n * n, true),
+        ("CCITT 4096²", &ccitt, n * n, false),
+        ("Flate 8192 × 4096", &flate, 0, false),
     ] {
         let ok = run(bytes, &options(72));
         assert!(ok.result.is_ok(), "{name}: {:?}", ok.result.err());
@@ -638,7 +661,17 @@ fn codec_work_is_pixels() {
         o.limits.image_work = ok.spent.image_work - 1;
         let r = run(bytes, &o);
         assert_eq!(limit(name, &r).0, "image_work");
-        assert!(r.elapsed * 10 < ok.elapsed, "{name}: {:?}", r.elapsed);
+        if timed {
+            assert!(r.elapsed * 10 < ok.elapsed, "{name}: {:?}", r.elapsed);
+        } else {
+            let output = n * n / 8;
+            assert!(
+                r.peak < output && output <= ok.peak,
+                "{name}: refused peak {}, output {output}, full peak {}",
+                r.peak,
+                ok.peak
+            );
+        }
         check_peak(name, &r);
     }
     let bytes = image_page(

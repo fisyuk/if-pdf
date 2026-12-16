@@ -4,11 +4,11 @@
 //! `KeptDocument::clear` frees is no more than 1.1 × `held` + 64 KiB, (3) the plates equal a
 //! one-band render without a list, (4) the record captured again and served to the window of
 //! rows 240–480, whose hand-overs fall inside runs (D4), paints what a fresh render of that window
-//! does (diff review P3, finding 1). On the image pages that window cuts the image (S1-207 D4):
-//! the whole page's record does not serve it, so its first render puts the window's own record
-//! and the second is served from it. T3 of brief S1-206: a capture in progress is charged to the
-//! store's limit. A counting global allocator gives the live heap and its peak; the cases run one
-//! at a time.
+//! does (diff review P3, finding 1). On the image pages that window cuts the image (S1-207 D4),
+//! on the shading page the shading's drawing rectangle (S1-230 D3): the whole page's record does
+//! not serve it, so its first render puts the window's own record and the second is served from
+//! it. T3 of brief S1-206: a capture in progress is charged to the store's limit. A counting
+//! global allocator gives the live heap and its peak; the cases run one at a time.
 #![allow(unsafe_code)]
 
 mod common;
@@ -143,7 +143,8 @@ fn rows() -> Arc<Document> {
 
 /// The render through a store, the checks (1) and (2), then (3) and (4). `bound`: twice the
 /// branch's `held` (`docs/tasks/S1-181/measurements.md`, "P3 step 5"). `cut`: the window cuts an
-/// image draw, so the whole page's record does not serve it (S1-207 D4).
+/// image draw (S1-207 D4) or a shading draw (S1-230 D3), so the whole page's record does not
+/// serve it.
 fn check(name: &str, doc: Arc<Document>, bound: u64, cut: bool) {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let page = doc.page(1).expect("a page").expect("the page");
@@ -222,7 +223,7 @@ fn image_marks_record() {
 
 #[test]
 fn shading_rows_record() {
-    check("rows", rows(), 320_960, false);
+    check("rows", rows(), 320_960, true);
 }
 
 /// T3 of brief S1-206: two `/FlateDecode` DeviceGray 8-bit images of 2048 × 3072 samples (6 MiB
