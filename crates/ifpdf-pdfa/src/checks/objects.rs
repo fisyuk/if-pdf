@@ -48,7 +48,7 @@ pub(super) fn run(cx: &mut Ctx<'_>) {
         .store()
         .file()
         .and_then(|file| file.trailer().get(b"Root"))
-        .and_then(Object::as_ref_id);
+        .and_then(|root| cx.end_of(root));
     let mut actions: Actions = Vec::new();
     catalog_rules(cx, &catalog, root, &mut actions);
     let output = intents(cx, &catalog);
@@ -159,7 +159,7 @@ fn layers(cx: &mut Ctx<'_>, ocp: &Object) {
             cx.exhausted(&RULES, "/OCGs");
             return;
         }
-        if let Some(id) = item.as_ref_id()
+        if let Some(id) = cx.end_of(item)
             && !is_null(cx, id)
         {
             ocgs.insert(id, ocg_name(cx, id));
@@ -180,7 +180,7 @@ fn layers(cx: &mut Ctx<'_>, ocp: &Object) {
             cx.exhausted(&RULES, "layer configurations");
             return;
         }
-        let id = entry.as_ref_id();
+        let id = cx.end_of(entry);
         let (slot, first) = match id.and_then(|id| slots.get(&id).copied()) {
             Some(slot) => (slot, false),
             None => {
@@ -279,9 +279,8 @@ fn layers(cx: &mut Ctx<'_>, ocp: &Object) {
         let Some(order) = config.get(b"Order") else {
             continue;
         };
-        let known = order
-            .as_ref_id()
-            .and_then(|order_id| orders.get(&order_id).cloned());
+        let order_id = cx.end_of(order);
+        let known = order_id.and_then(|order_id| orders.get(&order_id).cloned());
         let gap = match known {
             Some(gap) => gap,
             None => {
@@ -289,7 +288,7 @@ fn layers(cx: &mut Ctx<'_>, ocp: &Object) {
                     order_out = true;
                     continue;
                 };
-                if let Some(order_id) = order.as_ref_id() {
+                if let Some(order_id) = order_id {
                     orders.insert(order_id, gap.clone());
                 }
                 gap
@@ -365,11 +364,12 @@ fn ocg_name(cx: &Ctx<'_>, id: ObjId) -> Option<Vec<u8>> {
     let Body::Object(Object::Dict(dict)) = &parsed.body else {
         return None;
     };
-    if !matches!(dict.get(b"Type"), Some(Object::Name(name)) if name.as_bytes() == b"OCG") {
+    let end = |key: &[u8]| crate::chain::object(cx.doc, dict.get(key)?);
+    if end(b"Type")?.as_name() != Some(b"OCG") {
         return None;
     }
-    match dict.get(b"Name") {
-        Some(Object::Str(name)) => Some(name.get(..TEXT).unwrap_or(name).to_vec()),
+    match end(b"Name") {
+        Some(Object::Str(name)) => Some(name.get(..TEXT).unwrap_or(&name).to_vec()),
         _ => None,
     }
 }
@@ -391,11 +391,19 @@ fn order_members(cx: &mut Ctx<'_>, order: &Object) -> Option<BTreeSet<ObjId>> {
                 if !seen.insert(id) {
                     continue;
                 }
-                match cx.load(id, &["6.9-3"]) {
-                    Some(got) if got.array().is_some() => {
-                        stack.extend(got.array().unwrap_or_default().iter().cloned());
-                    }
-                    _ => {
+                match cx.reach(id, &["6.9-3"]) {
+                    Some((end, parsed)) => match &parsed.body {
+                        Body::Object(Object::Array(items)) => {
+                            if end == id || seen.insert(end) {
+                                stack.extend(items.iter().cloned());
+                            }
+                        }
+                        _ => {
+                            members.insert(end);
+                        }
+                    },
+                    // Not an OCG either: none of `/OCGs` is absent.
+                    None => {
                         members.insert(id);
                     }
                 }
@@ -429,7 +437,7 @@ fn permissions(cx: &mut Ctx<'_>, perms: &Object, root: Option<ObjId>, fields: &S
     };
     let mut extra: Signatures = Vec::new();
     for signature in [Some(docmdp), perms.get(b"UR3")].into_iter().flatten() {
-        let owner = signature.as_ref_id();
+        let owner = cx.end_of(signature);
         if owner.is_some() && fields.iter().chain(&extra).any(|(id, _)| *id == owner) {
             continue;
         }
@@ -514,8 +522,7 @@ fn intents_of(
             ));
             return output;
         }
-        let owner = item.as_ref_id();
-        let Some(intent) = cx.read(item, &rules) else {
+        let Some((owner, intent)) = cx.open(item, &rules) else {
             continue;
         };
         let Some(intent) = intent.dict() else {
@@ -533,10 +540,11 @@ fn intents_of(
         let Some(profile) = intent.get(b"DestOutputProfile") else {
             continue;
         };
-        profiles.insert(profile.as_ref_id());
+        let key = cx.end_of(profile);
+        profiles.insert(key);
         if subtype != Some(b"GTS_PDFA1") {
             // Part 1: `/N` of every intent profile (T130).
-            if one && channels.insert(profile.as_ref_id()) {
+            if one && channels.insert(key) {
                 let stream = cx
                     .read(profile, &["6.2.3.2-2"])
                     .is_some_and(|got| got.stream().is_some());
@@ -546,7 +554,6 @@ fn intents_of(
             }
             continue;
         }
-        let key = profile.as_ref_id();
         if key.is_some() && !headers.insert(key) {
             continue;
         }
@@ -567,7 +574,7 @@ fn intents_of(
         {
             cx.fail(
                 header_rule,
-                at_key(profile.as_ref_id(), "DestOutputProfile"),
+                at_key(key, "DestOutputProfile"),
                 format!(
                     "output intent profile: class '{}', colour space '{}', version {major}",
                     text(class),
@@ -575,7 +582,7 @@ fn intents_of(
                 ),
             );
         }
-        if one && channels.insert(profile.as_ref_id()) {
+        if one && channels.insert(key) {
             intent_channels(cx, profile, &header);
         }
         if output.is_none() {
@@ -606,7 +613,7 @@ fn intents_of(
 /// intent, whatever its `/S`.
 fn intent_channels(cx: &mut Ctx<'_>, profile: &Object, header: &[u8]) {
     const RULE: &str = "6.2.3.2-2";
-    let Some(got) = cx.read(profile, &[RULE]) else {
+    let Some((id, got)) = cx.open(profile, &[RULE]) else {
         return;
     };
     let Some(stream) = got.stream() else {
@@ -617,7 +624,7 @@ fn intent_channels(cx: &mut Ctx<'_>, profile: &Object, header: &[u8]) {
     if n.is_none() || n != channels {
         cx.fail(
             RULE,
-            at_key(profile.as_ref_id(), "N"),
+            at_key(id, "N"),
             format!(
                 "/N {} of the output intent profile, {} channels in its header",
                 n.map_or_else(|| "absent".to_owned(), |n| n.to_string()),
@@ -635,7 +642,7 @@ fn icc_header(cx: &mut Ctx<'_>, profile: &Object, rule: &str) -> Option<Vec<u8>>
     let Some(stream) = got.as_ref().and_then(Got::stream) else {
         cx.fail(
             rule,
-            at_key(profile.as_ref_id(), "DestOutputProfile"),
+            at_key(cx.end_of(profile), "DestOutputProfile"),
             "profile is not a stream",
         );
         return None;
@@ -689,7 +696,6 @@ fn forms(cx: &mut Ctx<'_>, catalog: &Dict, actions: &mut Actions) -> Signatures 
     let Some(form) = catalog.get(b"AcroForm") else {
         return Vec::new();
     };
-    let owner = form.as_ref_id();
     let need = if one { "6.9-1" } else { "6.4.1-3" };
     let field_aa = if one { "6.6.2-2" } else { "6.4.1-2" };
     // The field rules: their /AA, actions and signatures (6.4.3-1, 6.1.12-2 of parts 2/3).
@@ -703,7 +709,7 @@ fn forms(cx: &mut Ctx<'_>, catalog: &Dict, actions: &mut Actions) -> Signatures 
     if !one {
         form_rules.push("6.4.2-1");
     }
-    let Some(form) = cx.read(form, &form_rules) else {
+    let Some((owner, form)) = cx.open(form, &form_rules) else {
         return Vec::new();
     };
     let Some(form) = form.dict() else {
@@ -738,13 +744,7 @@ fn forms(cx: &mut Ctx<'_>, catalog: &Dict, actions: &mut Actions) -> Signatures 
             }
             break;
         }
-        let id = field.as_ref_id();
-        if let Some(id) = id
-            && !seen.insert(id)
-        {
-            continue;
-        }
-        let Some(got) = cx.read(&field, &field_rules) else {
+        let Some((id, got)) = cx.fresh(&field, &mut seen, &field_rules) else {
             continue;
         };
         let Some(dict) = got.dict() else {
@@ -762,13 +762,11 @@ fn forms(cx: &mut Ctx<'_>, catalog: &Dict, actions: &mut Actions) -> Signatures 
             && let Some(value) = dict.get(b"V")
             && (dict.contains_key(b"FT") || dict.contains_key(b"T"))
             && field_is(cx, dict, b"Sig", &["6.4.3-1", "6.1.12-2"])
-            && let Some(signature) = cx.read(value, &["6.4.3-1", "6.1.12-2"])
+            && let Some((key, signature)) = cx.open(value, &["6.4.3-1", "6.1.12-2"])
             && let Some(signature) = signature.dict()
+            && key.is_none_or(|key| signed.insert(key))
         {
-            let key = value.as_ref_id();
-            if key.is_none_or(|key| signed.insert(key)) {
-                signatures.push((key, signature.clone()));
-            }
+            signatures.push((key, signature.clone()));
         }
         if let Some(kids) = cx.value(dict, b"Kids", &field_rules)
             && let Some(items) = kids.array()
@@ -905,13 +903,8 @@ fn pages(cx: &mut Ctx<'_>, output: Option<[u8; 4]>, actions: &mut Actions) {
         let Some(list) = page.get(b"Annots") else {
             continue;
         };
-        if let Some(list_id) = list.as_ref_id()
-            && !arrays.insert(list_id)
-        {
-            continue;
-        }
-        let annots = cx.read(list, &rules);
-        let Some(items) = annots.as_ref().and_then(Got::array) else {
+        let annots = cx.fresh(list, &mut arrays, &rules);
+        let Some(items) = annots.as_ref().and_then(|(_, got)| got.array()) else {
             continue;
         };
         for annot in items {
@@ -919,13 +912,7 @@ fn pages(cx: &mut Ctx<'_>, output: Option<[u8; 4]>, actions: &mut Actions) {
                 cx.exhausted(&rules, "annotations");
                 return;
             }
-            let owner = annot.as_ref_id();
-            if let Some(owner) = owner
-                && !annotations.insert(owner)
-            {
-                continue;
-            }
-            if let Some(got) = cx.read(annot, &rules)
+            if let Some((owner, got)) = cx.fresh(annot, &mut annotations, &rules)
                 && let Some(dict) = got.dict()
             {
                 annotation(cx, owner, dict, output, actions);
@@ -1227,14 +1214,19 @@ fn outlines(cx: &mut Ctx<'_>, catalog: &Dict, actions: &mut Actions) {
             }
             break;
         }
-        let Some(item) = cx.load(id, &rules) else {
+        let Some((end, item)) = cx.reach(id, &rules) else {
             continue;
         };
+        // At the end of a chain: another reference to the item may have come first.
+        if end != id && !seen.insert(end) {
+            continue;
+        }
+        let item = Got::Held(item);
         let Some(item) = item.dict() else {
             continue;
         };
         if let Some(action) = item.get(b"A") {
-            actions.push((action.clone(), Some(id)));
+            actions.push((action.clone(), Some(end)));
         }
         for key in [&b"First"[..], b"Next"] {
             if let Some(next) = item.get(key).and_then(Object::as_ref_id) {
@@ -1299,15 +1291,10 @@ fn run_actions(cx: &mut Ctx<'_>, mut stack: Actions) {
             }
             break;
         }
-        let owner = action.as_ref_id().or(owner);
-        if let Some(id) = action.as_ref_id()
-            && !seen.insert(id)
-        {
-            continue;
-        }
-        let Some(got) = cx.read(&action, &rules) else {
+        let Some((id, got)) = cx.fresh(&action, &mut seen, &rules) else {
             continue;
         };
+        let owner = id.or(owner);
         let Some(dict) = got.dict() else {
             continue;
         };
@@ -1376,6 +1363,8 @@ fn reachable(cx: &mut Ctx<'_>) {
     refs(&Object::Dict(file.trailer().clone()), &mut queue);
     let mut seen = BTreeSet::new();
     let mut found = std::mem::take(&mut cx.found);
+    // The file has an object whose value is a reference.
+    let mut chained = false;
     while let Some(id) = queue.pop() {
         if !seen.insert(id) {
             continue;
@@ -1405,14 +1394,36 @@ fn reachable(cx: &mut Ctx<'_>) {
                 Object::Dict(stream.dict.clone())
             }
         };
+        chained |= matches!(root, Object::Ref(_));
         if !one {
             unicode_names(cx, id, &root);
         }
         scan(&root, id, &mut queue, &mut found);
     }
+    if chained {
+        ends(cx, &mut found);
+    }
     cx.found = found;
     associate(cx);
     placed(cx);
+}
+
+/// The numbers [`scan`] gathered, each at the end of its chain of references: the dictionary there is
+/// the metadata stream, the specification or the array, whatever reference names it.
+fn ends(cx: &Ctx<'_>, found: &mut Found) {
+    let end = |id: ObjId| cx.end_of(&Object::Ref(id));
+    for set in [
+        &mut found.metadata,
+        &mut found.associated,
+        &mut found.af_arrays,
+        &mut found.placed,
+    ] {
+        *set = std::mem::take(set).into_iter().filter_map(end).collect();
+    }
+    found.fs_by_ref = std::mem::take(&mut found.fs_by_ref)
+        .into_iter()
+        .filter_map(|(subtype, spec)| Some((subtype, end(spec)?)))
+        .collect();
 }
 
 /// The references of value `root` of object `id` and the findings for P2a: the `/Metadata` streams,
@@ -1545,8 +1556,8 @@ fn associate(cx: &mut Ctx<'_>) {
         };
         for element in got.array().unwrap_or_default() {
             match element {
-                Object::Ref(spec) => {
-                    cx.found.associated.insert(*spec);
+                Object::Ref(_) => {
+                    cx.found.associated.extend(cx.end_of(element));
                 }
                 Object::Dict(dict) => {
                     let Some(key) = keyed(cx, dict) else {
@@ -1683,7 +1694,7 @@ fn embedded_tree(cx: &mut Ctx<'_>, direct: &mut BTreeSet<(ObjId, String)>) -> bo
     let Some(file) = cx.doc.store().file() else {
         return true;
     };
-    let Some(root) = file.trailer().get(b"Root").and_then(Object::as_ref_id) else {
+    let Some(root) = file.trailer().get(b"Root").and_then(|root| cx.end_of(root)) else {
         return true;
     };
     let catalog = cx.doc.catalog().clone();
@@ -1692,10 +1703,10 @@ fn embedded_tree(cx: &mut Ctx<'_>, direct: &mut BTreeSet<(ObjId, String)>) -> bo
     };
     // The owner of a direct value is the indirect object where it lies.
     let (names, owner) = match names {
-        Object::Ref(id) => match cx.load(*id, &[]) {
-            Some(got) => match got.dict() {
-                Some(dict) => (dict.clone(), *id),
-                None => return true,
+        Object::Ref(id) => match cx.reach(*id, &[]) {
+            Some((end, parsed)) => match &parsed.body {
+                Body::Object(Object::Dict(dict)) => (dict.clone(), end),
+                _ => return true,
             },
             None => return true,
         },
@@ -1716,11 +1727,8 @@ fn embedded_tree(cx: &mut Ctx<'_>, direct: &mut BTreeSet<(ObjId, String)>) -> bo
             return false;
         }
         let (node, owner) = match node {
-            Object::Ref(id) => {
-                if !seen.insert(id) {
-                    continue;
-                }
-                let Some(got) = cx.load(id, &[]) else {
+            node @ Object::Ref(_) => {
+                let Some((Some(id), got)) = cx.fresh(&node, &mut seen, &[]) else {
                     continue;
                 };
                 if !cx.spend(got.weight()) {
@@ -1737,18 +1745,14 @@ fn embedded_tree(cx: &mut Ctx<'_>, direct: &mut BTreeSet<(ObjId, String)>) -> bo
         };
         for key in [b"Kids".as_slice(), b"Names"] {
             // The owner of the direct elements of an array by reference is the array itself.
-            let owner = match node.get(key) {
-                Some(Object::Ref(id)) => {
-                    if !seen.insert(*id) {
-                        continue;
-                    }
-                    *id
-                }
-                _ => owner,
-            };
-            let Some(got) = cx.value(&node, key, &[]) else {
+            let Some((id, got)) = node
+                .get(key)
+                .and_then(|value| cx.fresh(value, &mut seen, &[]))
+                .filter(|(_, got)| got.is_set())
+            else {
                 continue;
             };
+            let owner = id.unwrap_or(owner);
             if !cx.spend(got.weight()) {
                 over(cx);
                 return false;
@@ -1762,8 +1766,8 @@ fn embedded_tree(cx: &mut Ctx<'_>, direct: &mut BTreeSet<(ObjId, String)>) -> bo
             }
             for value in items.iter().skip(1).step_by(2) {
                 match value {
-                    Object::Ref(spec) => {
-                        cx.found.placed.insert(*spec);
+                    Object::Ref(_) => {
+                        cx.found.placed.extend(cx.end_of(value));
                     }
                     Object::Dict(dict) => {
                         let Some(key) = keyed(cx, dict) else {

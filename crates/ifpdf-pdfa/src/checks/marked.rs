@@ -19,6 +19,7 @@ use ifpdf_cos::{Dict, ObjId, Object};
 use ifpdf_model::{Category, Document, Resources, Value};
 
 use super::fonts::First;
+use crate::chain;
 
 /// Facts of the level A pass.
 #[derive(Debug, Default)]
@@ -84,18 +85,18 @@ impl Item<'_> {
     }
 }
 
-/// `object`, a reference followed once.
+/// `object` at the end of its references.
 fn held<'a>(doc: &Document, object: &'a Object) -> Option<Item<'a>> {
     match object {
-        Object::Ref(id) => doc.value(*id).ok().flatten().map(Item::There),
+        Object::Ref(id) => chain::value(doc, *id).map(Item::There),
         other => Some(Item::Here(other)),
     }
 }
 
-/// `value`, a reference followed once.
+/// `value` at the end of its references.
 fn follow<'a>(doc: &Document, value: Value) -> Option<Item<'a>> {
     match value.object() {
-        Some(Object::Ref(id)) => doc.value(*id).ok().flatten().map(Item::There),
+        Some(Object::Ref(id)) => chain::value(doc, *id).map(Item::There),
         _ => Some(Item::There(value)),
     }
 }
@@ -384,10 +385,13 @@ impl<'s> Stack<'s> {
             }
             // Reversed onto the stack: the first kid is read first, its keys win.
             for (index, kid) in items.iter().enumerate().rev() {
-                if let Object::Ref(id) = kid
-                    && !seen.insert(*id)
-                {
-                    continue;
+                if let Object::Ref(id) = kid {
+                    // Another name of a node seen: a chain to it.
+                    let first = seen.insert(*id)
+                        && chain::id(doc, kid).is_some_and(|end| end == *id || seen.insert(end));
+                    if !first {
+                        continue;
+                    }
                 }
                 if let Some(kid) = at(doc, &kids, index) {
                     nodes.push(kid);

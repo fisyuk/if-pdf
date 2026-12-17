@@ -61,6 +61,7 @@ fn judge_fonts(bytes: Vec<u8>, number: u8, budget: Option<u64>) -> Fonted {
         shape: Shape::default(),
         intent: None,
         nest: crate::checks::Nest::outer(&limits),
+        ends: crate::chain::Ends::default(),
     };
     let mut meter = Meter {
         budget: &mut cx.budget,

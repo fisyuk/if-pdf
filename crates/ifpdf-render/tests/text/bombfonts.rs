@@ -432,21 +432,59 @@ pub fn cid_cff(glyphs: u16, subrs: usize, beyond: bool) -> Vec<u8> {
     let charstrings: Vec<Vec<u8>> = (0..glyphs)
         .map(|g| if g == 0 { vec![14] } else { full.clone() })
         .collect();
-    cid_cff_of(&charstrings, subrs, beyond)
+    cid_cff_of(&charstrings, subrs, beyond, &[])
 }
 
-/// [`cid_cff`] of two squares, CIDs 1 and 2; with `random` the height is `random 0 mul 500 add`:
-/// the operator runs and the square stays the same.
+/// The glyphs of the `random` fonts: an empty one and two squares of the height `random 500 mul 100
+/// add`.
+fn random_squares() -> [Vec<u8>; 3] {
+    let full = square(&[12, 23, 248, 136, 12, 24, 239, 12, 10]);
+    [vec![14], full.clone(), full]
+}
+
+/// [`cid_cff`] of two squares, CIDs 1 and 2; with `random` those of [`random_squares`].
 pub fn random_cff(random: bool) -> Vec<u8> {
-    let full = match random {
-        true => square(&[12, 23, 139, 12, 24, 248, 136, 12, 10]),
-        false => square(&[248, 136]),
+    let full = square(&[248, 136]);
+    let glyphs = match random {
+        true => random_squares(),
+        false => [vec![14], full.clone(), full],
     };
-    cid_cff_of(&[vec![14], full.clone(), full], 0, false)
+    cid_cff_of(&glyphs, 0, false, &[])
 }
 
-/// The CID-keyed CFF of [`cid_cff`] with the glyphs `charstrings`.
-fn cid_cff_of(charstrings: &[Vec<u8>], subrs: usize, beyond: bool) -> Vec<u8> {
+/// [`random_cff`] with the `initialRandomSeed` `seed` in its Private DICT, 5 bytes long.
+pub fn seeded_cff(seed: i32) -> Vec<u8> {
+    let mut entry = Vec::new();
+    int5(&mut entry, seed);
+    entry.extend_from_slice(&[12, 19]);
+    cid_cff_of(&random_squares(), 0, false, &entry)
+}
+
+/// A CFF that is not CID-keyed (TN 5176), its glyphs [`random_squares`]; the charset and the encoding
+/// are the predefined ones. Its one generator is the top font's.
+pub fn random_plain_cff() -> Vec<u8> {
+    let name = index(&[b"PdfeTestPlain".to_vec()]);
+    let chars = index(&random_squares());
+    let private = [139, 20]; // defaultWidthX 0
+    // CharStrings, Private, with numbers of a constant length.
+    let dict = |chars_at: usize, private_at: usize| {
+        let mut out = Vec::new();
+        int5(&mut out, chars_at as i32);
+        out.push(17);
+        int5(&mut out, private.len() as i32);
+        int5(&mut out, private_at as i32);
+        out.push(18);
+        index(&[out])
+    };
+    // Header, Name, Top DICT, String and Global Subr INDEX (both empty), CharStrings, Private.
+    let at = 4 + name.len() + dict(0, 0).len() + 2 + 2;
+    let top = dict(at, at + chars.len());
+    [&[1, 0, 4, 4], &name[..], &top, &[0; 4], &chars, &private].concat()
+}
+
+/// The CID-keyed CFF of [`cid_cff`] with the glyphs `charstrings` and the entries `more` in its
+/// Private DICT.
+fn cid_cff_of(charstrings: &[Vec<u8>], subrs: usize, beyond: bool, more: &[u8]) -> Vec<u8> {
     let glyphs = charstrings.len() as u16;
     let subr: Vec<Vec<u8>> = (0..subrs).map(|_| vec![11]).collect(); // return
     let name = index(&[b"PdfeTestCid".to_vec()]);
@@ -470,8 +508,8 @@ fn cid_cff_of(charstrings: &[Vec<u8>], subrs: usize, beyond: bool) -> Vec<u8> {
     }
     let local = index(&subr);
     // Private: defaultWidthX 0; Subrs right after Private.
-    let private_len = 2 + 6;
-    let mut private = vec![139, 20];
+    let private_len = 2 + more.len() as i32 + 6;
+    let mut private = [&[139, 20], more].concat();
     int5(&mut private, private_len);
     private.push(19); // Subrs
     // Layout: header, Name, Top DICT INDEX, String, Global Subr, charset, FDSelect, CharStrings,
@@ -518,60 +556,91 @@ fn cid_cff_of(charstrings: &[Vec<u8>], subrs: usize, beyond: bool) -> Vec<u8> {
     out
 }
 
+/// Type 1 encryption (Adobe Type 1 Font Format, 7.1) with the key `r` and four leading bytes.
+fn encrypt(plain: &[u8], mut r: u16) -> Vec<u8> {
+    let step = |&p: &u8| {
+        let c = p ^ (r >> 8) as u8;
+        r = (u16::from(c).wrapping_add(r))
+            .wrapping_mul(52845)
+            .wrapping_add(22719);
+        c
+    };
+    [&[0; 4], plain].concat().iter().map(step).collect()
+}
+
+/// A number of a Type 1 charstring: always 5 bytes.
+fn num(v: i32) -> Vec<u8> {
+    [&[255], &v.to_be_bytes()[..]].concat()
+}
+
+/// The Type 1 charstring of a bar 200 units high: `start` runs before it, `higher` before its side
+/// is closed.
+fn bar(start: &[u8], higher: &[u8]) -> Vec<u8> {
+    [
+        &[num(0), num(600), vec![13]].concat(), // 0 600 hsbw
+        start,
+        &[num(100), num(0), vec![21], num(400), vec![6]].concat(), // rmoveto, hlineto
+        &[num(200), vec![7]].concat(),                             // vlineto
+        higher,
+        &[num(-400), vec![6, 9, 14]].concat(), // hlineto, closepath, endchar
+    ]
+    .concat()
+}
+
+/// [`bar`] higher by 500 times a random number: 0 28 callothersubr pop 500 2 22 callothersubr pop
+/// vlineto. Type 1 has no operator `random`; FreeType reads othersubr 28 as one (`ftdriver.h`,
+/// `random-seed`).
+fn random_bar() -> Vec<u8> {
+    let random = [num(0), num(28), vec![12, 16, 12, 17]];
+    let mul = [num(500), num(2), num(22), vec![12, 16, 12, 17, 7]];
+    bar(&[], &[random.concat(), mul.concat()].concat())
+}
+
+/// The empty glyph of a Type 1 program.
+fn notdef() -> Vec<u8> {
+    [num(0), num(600), vec![13, 14]].concat()
+}
+
 /// A Multiple Master Type 1 program (Adobe Type 1 Font Format; TN 5015) of two masters with a
 /// `BuildCharArray` of `elements` zeros, and its Length1 to Length3. The glyphs A and B are a bar 200
 /// units high and higher by the array's element 0; A where `sets` puts 500 there first (othersubr
 /// 24) and reads nothing. `/WeightVector` stands in the encrypted part: with one in the clear text
 /// the font engine refuses the program before FreeType opens it (brief S1-168, D9).
 pub fn array_type1(elements: usize, sets: bool) -> (Vec<u8>, [usize; 3]) {
-    let encrypt = |plain: &[u8], mut r: u16| -> Vec<u8> {
-        let step = |&p: &u8| {
-            let c = p ^ (r >> 8) as u8;
-            r = (u16::from(c).wrapping_add(r))
-                .wrapping_mul(52845)
-                .wrapping_add(22719);
-            c
-        };
-        [&[0; 4], plain].concat().iter().map(step).collect()
-    };
-    let num = |v: i32| [&[255], &v.to_be_bytes()[..]].concat();
-    let glyph = |start: &[u8], height: &[u8]| {
-        [
-            &[num(0), num(600), vec![13]].concat(), // 0 600 hsbw
-            start,
-            &[num(100), num(0), vec![21], num(400), vec![6]].concat(), // rmoveto, hlineto
-            &[num(200), vec![7]].concat(),                             // vlineto
-            height,
-            &[num(-400), vec![6, 9, 14]].concat(), // hlineto, closepath, endchar
-        ]
-        .concat()
-    };
     // 500 0 2 24 callothersubr; 0 1 25 callothersubr pop vlineto.
     let set = [num(500), num(0), num(2), num(24), vec![12, 16]].concat();
     let read = [num(0), num(1), num(25), vec![12, 16, 12, 17, 7]].concat();
-    let reader = glyph(&[], &read);
-    let a = if sets {
-        glyph(&set, &[])
-    } else {
-        reader.clone()
-    };
-    let clear = b"%!PS-AdobeFont-1.0: PdfeTestArray 001.000\n12 dict begin\n\
-        /FontInfo 3 dict dup begin\n/BlendDesignPositions [[0][1]] def\n\
-        /BlendDesignMap [[[0 0][1000 1]]] def\n/BlendAxisTypes [/Weight] def\nend readonly def\n\
-        /FontName /PdfeTestArray def\n/Encoding StandardEncoding def\n/PaintType 0 def\n\
-        /FontType 1 def\n/FontMatrix [0.001 0 0 0.001 0 0] readonly def\n\
-        /FontBBox {0 0 1000 1000} readonly def\n\
-        currentdict end\ncurrentfile eexec\n";
+    let reader = bar(&[], &read);
+    let a = if sets { bar(&set, &[]) } else { reader.clone() };
+    let info = "/FontInfo 3 dict dup begin\n/BlendDesignPositions [[0][1]] def\n\
+        /BlendDesignMap [[[0 0][1000 1]]] def\n/BlendAxisTypes [/Weight] def\nend readonly def\n";
+    let array = format!("/BuildCharArray [{}] def\n", "0 ".repeat(elements));
+    type1(info, "/WeightVector [0.5 0.5] def\n", &array, [a, reader])
+}
+
+/// A Type 1 program whose glyphs A and B are [`random_bar`], and its Length1 to Length3.
+pub fn random_type1() -> (Vec<u8>, [usize; 3]) {
+    type1("", "", "", [random_bar(), random_bar()])
+}
+
+/// A Type 1 program (Adobe Type 1 Font Format) with the glyphs A and B, and its Length1 to Length3:
+/// `info` stands in the clear text, `outer` in the encrypted part before `/Private`, `private` in it.
+fn type1(info: &str, outer: &str, private: &str, [a, b]: [Vec<u8>; 2]) -> (Vec<u8>, [usize; 3]) {
+    let clear = format!(
+        "%!PS-AdobeFont-1.0: PdfeTestArray 001.000\n12 dict begin\n{info}\
+         /FontName /PdfeTestArray def\n/Encoding StandardEncoding def\n/PaintType 0 def\n\
+         /FontType 1 def\n/FontMatrix [0.001 0 0 0.001 0 0] readonly def\n\
+         /FontBBox {{0 0 1000 1000}} readonly def\n\
+         currentdict end\ncurrentfile eexec\n"
+    );
     let mut private = format!(
-        "/WeightVector [0.5 0.5] def\ndup /Private 9 dict dup begin\n/RD{{string currentfile exch readstring pop}}executeonly def\n\
+        "{outer}dup /Private 9 dict dup begin\n/RD{{string currentfile exch readstring pop}}executeonly def\n\
          /ND{{noaccess def}}executeonly def\n/NP{{noaccess put}}executeonly def\n/BlueValues [] def\n\
-         /password 5839 def\n/lenIV 4 def\n/BuildCharArray [{}] def\n/Subrs 0 array ND\n\
-         2 index /CharStrings 3 dict dup begin\n",
-        "0 ".repeat(elements)
+         /password 5839 def\n/lenIV 4 def\n{private}/Subrs 0 array ND\n\
+         2 index /CharStrings 3 dict dup begin\n"
     )
     .into_bytes();
-    let notdef = [num(0), num(600), vec![13, 14]].concat();
-    for (name, program) in [(".notdef", notdef), ("A", a), ("B", reader)] {
+    for (name, program) in [(".notdef", notdef()), ("A", a), ("B", b)] {
         let body = encrypt(&program, 4330);
         private.extend_from_slice(format!("/{name} {} RD ", body.len()).as_bytes());
         private.extend_from_slice(&body);
@@ -584,7 +653,40 @@ pub fn array_type1(elements: usize, sets: bool) -> (Vec<u8>, [usize; 3]) {
     let body = encrypt(&private, 55665);
     let tail = [&[b'0'; 512][..], b"\ncleartomark\n"].concat();
     let lengths = [clear.len(), body.len(), tail.len()];
-    ([&clear[..], &body, &tail].concat(), lengths)
+    ([clear.as_bytes(), &body, &tail].concat(), lengths)
+}
+
+/// A CID-keyed Type 1 program (TN 5014) whose CIDs 1 and 2 are [`random_bar`].
+pub fn random_cid_type1() -> Vec<u8> {
+    let glyphs = [notdef(), random_bar(), random_bar()].map(|glyph| encrypt(&glyph, 4330));
+    // The CIDMap: a byte of the font dictionary and two of the charstring's offset for each CID,
+    // and one more entry for the end of the last.
+    let mut data = Vec::new();
+    let mut at = 3 * (glyphs.len() + 1);
+    for len in glyphs.iter().map(Vec::len).chain([0]) {
+        data.push(0);
+        data.extend_from_slice(&(at as u16).to_be_bytes());
+        at += len;
+    }
+    data.extend(glyphs.concat());
+    let mut out = format!(
+        "%!PS-Adobe-3.0 Resource-CIDFont\n/CIDInit /ProcSet findresource begin\n20 dict begin\n\
+         /CIDFontName /PdfeTestCidType1 def\n/CIDFontVersion 1 def\n/CIDFontType 0 def\n\
+         /CIDSystemInfo 3 dict dup begin\n/Registry (Adobe) def\n/Ordering (Identity) def\n\
+         /Supplement 0 def\nend def\n/FontBBox [0 0 1000 1000] def\n\
+         /CIDMapOffset 0 def\n/FDBytes 1 def\n/GDBytes 2 def\n/CIDCount {} def\n\
+         /FDArray 1 array\ndup 0\n%ADOBeginFontDict\n14 dict begin\n\
+         /FontName /PdfeTestCidType1-0 def\n/FontType 1 def\n/PaintType 0 def\n\
+         /FontMatrix [0.001 0 0 0.001 0 0] def\n%ADOBeginPrivateDict\n\
+         /Private 18 dict dup begin\n/BlueValues [] def\n/password 5839 def\n/lenIV 4 def\n\
+         end def\n%ADOEndPrivateDict\ncurrentdict end\n%ADOEndFontDict\nput\ndef\n\
+         (Binary) {} StartData ",
+        glyphs.len(),
+        data.len()
+    )
+    .into_bytes();
+    out.extend(data);
+    out
 }
 
 /// Top DICT CID-keyed CFF: ROS (Adobe-Identity-0), CIDCount, charset, FDSelect,

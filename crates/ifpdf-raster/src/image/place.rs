@@ -39,11 +39,14 @@ pub enum Context {
     /// S1-49, part 3: `docs/tasks/S1-49/method/s149_img.py`); on reduction — interpolation (§2.7,
     /// 'Where else there is a fit').
     Pattern,
-    /// A soft mask: an image and a `/Mask` stream — on all sides of an orthogonal placement, an
-    /// `ImageMask` — only sides of 1 sample, as on a page. Measurement S1-20, step 5a: an image in
-    /// portrait — `docs/tasks/S1-20/method/m_img.py` (30 of 30); `/Mask` in a fractional `cm` and
-    /// landscape, and an `ImageMask` — the A3 cases of an image under a soft mask in
-    /// `crates/ifpdf-render/tests/transparency.tsv` (the case names are in Russian).
+    /// The fit of gs under a soft mask: an image and a `/Mask` stream — on all sides of an orthogonal
+    /// placement, an `ImageMask` — only sides of 1 sample, as on a page. The engine takes it for an
+    /// image with its own `/SMask`, for that mask and, in some tiling pattern cells, under a mask
+    /// around the pattern; under a mask of the state it lays by [`Context::Page`] and
+    /// [`Context::Glyph`], the pixel centres of ISO 32000-2, 10.7.4 (S1-247). Measurement S1-20,
+    /// step 5a: an image in portrait — `docs/tasks/S1-20/method/m_img.py` (30 of 30); `/Mask` in a
+    /// fractional `cm` and landscape, and an `ImageMask` — the A3 cases of an image under a soft mask
+    /// in `crates/ifpdf-render/tests/transparency.tsv` (the case names are in Russian).
     SoftMask,
 }
 
@@ -711,6 +714,27 @@ impl Placement {
         Some(samples)
     }
 
+    /// The first sample of [`Self::row_samples`], found without the list (brief S1-238 P2, (F)).
+    pub fn first_sample(&self, visible: &PixelRect) -> Option<u32> {
+        if self.empty() || visible.is_empty() {
+            return None;
+        }
+        let (along, _) = self.axes();
+        match self.orientation {
+            // The sample of the first span of `portrait_spans`.
+            Orientation::Portrait => {
+                let (xa, xb) = clip_range(along.all(self.along), visible.x0, visible.x1);
+                let first = (xa < xb).then(|| along.step_at(xa, self.along)).flatten();
+                first.map(|i| i as u32)
+            }
+            Orientation::Landscape => {
+                let (ya, yb) = self.landscape_rows(&along, visible);
+                (ya..yb).find_map(|y| along.step_at(y, self.along).map(|i| i as u32))
+            }
+            Orientation::Skew => None,
+        }
+    }
+
     /// Whether [`Self::row_spans`] of image row `j` in `visible` calls its `paint` at least once
     /// (brief S1-215 P1, the values pass), without walking device pixels for a `Portrait` or
     /// `Landscape` placement.
@@ -746,6 +770,46 @@ impl Placement {
                 any
             }
         }
+    }
+
+    /// The image rows `[j0, j1)` outside which [`Self::row_spans`] paints nothing in `visible`
+    /// (brief S1-238 P2, (W)): for a `Portrait` or `Landscape` placement from the first to the last
+    /// row whose device cells meet those of `visible`, found by halving, since the rows' cells abut
+    /// in one direction; for a `Skew` one every row, whatever `visible` is: a draw whose window misses
+    /// it still samples its first painting row over the uncut area.
+    pub fn rows_meeting(&self, visible: &PixelRect) -> (u32, u32) {
+        if self.empty() {
+            return (0, 0);
+        }
+        let (lo, hi) = match self.orientation {
+            Orientation::Skew => return (0, self.height),
+            Orientation::Portrait => (visible.y0, visible.y1),
+            Orientation::Landscape => (visible.x0, visible.x1),
+        };
+        if visible.is_empty() {
+            return (0, 0);
+        }
+        let (_, across) = self.axes();
+        let (lo, hi) = (i64::from(lo), i64::from(hi));
+        // The number of leading rows for which `holds` does: those before `visible`, then those
+        // not past it.
+        let leading = |holds: &dyn Fn((i64, i64)) -> bool| {
+            let (mut from, mut to) = (0, self.height);
+            while from < to {
+                let j = from + (to - from) / 2;
+                match holds(across.cells(i64::from(j), Edge::Low)) {
+                    true => from = j + 1,
+                    false => to = j,
+                }
+            }
+            from
+        };
+        let (j0, j1) = if across.d < 0 {
+            (leading(&|(a, _)| a >= hi), leading(&|(_, b)| b > lo))
+        } else {
+            (leading(&|(_, b)| b <= lo), leading(&|(a, _)| a < hi))
+        };
+        (j0, j1.max(j0))
     }
 
     /// The plan of a `Landscape` placement in `visible` (S1-87 P3): for each device row y of the
@@ -814,6 +878,35 @@ impl Placement {
             visible.y1,
         );
         (y0 < y1).then_some((y0 as i32, y1 as i32))
+    }
+
+    /// Whether `other`, the same image placed by another rule, paints the same pixels of `visible`
+    /// with the same samples (S1-247). The axes are compared one by one: O(w + h) of the painted box.
+    pub fn paints_as(&self, other: &Placement, visible: &PixelRect) -> bool {
+        let cut = self.bounds().intersect(visible);
+        let theirs = other.bounds().intersect(visible);
+        if cut.is_empty() || theirs.is_empty() {
+            return cut.is_empty() == theirs.is_empty();
+        }
+        if cut != theirs || self.orientation != other.orientation {
+            return false;
+        }
+        let (x, y) = ((cut.x0, cut.x1), (cut.y0, cut.y1));
+        let (along, across) = match self.orientation {
+            Orientation::Portrait => (x, y),
+            Orientation::Landscape => (y, x),
+            // No rule fits it, so only the corners can tell.
+            Orientation::Skew => {
+                return (self.origin, self.row, self.column)
+                    == (other.origin, other.row, other.column);
+            }
+        };
+        let same = |a: &Dda, b: &Dda, (lo, hi): (i32, i32), edge: Edge| {
+            a == b
+                || (i64::from(lo)..i64::from(hi)).all(|c| a.step_at(c, edge) == b.step_at(c, edge))
+        };
+        let (ours, others) = (self.axes(), other.axes());
+        same(&ours.0, &others.0, along, self.along) && same(&ours.1, &others.1, across, Edge::Low)
     }
 
     /// The pixels that the image may paint (before cropping).

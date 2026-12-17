@@ -52,6 +52,59 @@ enum Absence {
     Ignored,
 }
 
+/// Which states of optional content a page is read by (brief S1-195, D8): the choice of a render
+/// and of the text list. [`Document::chosen_layers`] gives the layers of a choice.
+#[non_exhaustive]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum LayerChoice {
+    /// The file's reading ([`Document::layers`]) with its warnings.
+    #[default]
+    Document,
+    /// No optional content: the reading of a catalog without `/OCProperties` (ISO 32000-2
+    /// §8.11.4.2, [`Document::layers_ignored`]), every OCG on. `/OCProperties` is not read, so a
+    /// document whose `/OCProperties` is refused draws. The caller chose it, so there is neither
+    /// the `pdf.oc` note about the missing `/OCProperties` nor a `pdf.by_standard` note from it;
+    /// every other note and refusal of optional content stays.
+    Absent,
+    /// The file's reading with the caller's state per OCG, by `[num, gen]`
+    /// ([`Layers::with_states`]): each listed OCG takes its state over `/D` and `/AS`, the
+    /// unlisted ones keep the file's reading. The drawing equals that of a copy whose `/D` sets
+    /// those states and that has no `/AS`. An OCG whose intent makes it not affect visibility
+    /// (§8.11.2.3) is drawn as without a state. Each id must be an OCG of the catalog `/OCGs`:
+    /// another one, every id of a document without `/OCProperties` included, is an error of the
+    /// options before the page is read. The warnings of the file's reading stay.
+    States(BTreeMap<[u32; 2], bool>),
+}
+
+/// Why [`Document::chosen_layers`] gives no layers.
+#[non_exhaustive]
+#[derive(Clone, Debug)]
+pub enum LayerChoiceError {
+    /// The layer `[num, gen]` of [`LayerChoice::States`] is not in the catalog `/OCGs`.
+    Unknown([u32; 2]),
+    /// The document is refused at its optional content.
+    Pdf(Error),
+}
+
+impl std::fmt::Display for LayerChoiceError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            LayerChoiceError::Unknown([num, r#gen]) => {
+                write!(f, "layer {num} {gen} is not in the catalog /OCGs")
+            }
+            LayerChoiceError::Pdf(error) => error.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for LayerChoiceError {}
+
+impl From<Error> for LayerChoiceError {
+    fn from(error: Error) -> LayerChoiceError {
+        LayerChoiceError::Pdf(error)
+    }
+}
+
 /// Document layers for printing.
 #[derive(Clone, Debug)]
 pub struct Layers<'a> {
@@ -183,6 +236,34 @@ impl Document {
     /// of [`Layers::visible`] stays. No warnings of its own.
     pub fn layers_ignored(&self) -> Layers<'_> {
         self.absent(Absence::Ignored)
+    }
+
+    /// The layers of a [`LayerChoice`] with the warnings of their reading: the file's reading, the
+    /// reading without `/OCProperties`, or the file's reading with the caller's states.
+    pub fn chosen_layers(
+        &self,
+        choice: &LayerChoice,
+    ) -> Result<(Layers<'_>, Vec<Warning>), LayerChoiceError> {
+        let states = match choice {
+            LayerChoice::Absent => return Ok((self.layers_ignored(), Vec::new())),
+            LayerChoice::Document => None,
+            LayerChoice::States(states) => Some(states),
+        };
+        let mut layers = self.layers()?;
+        let warnings = layers.warnings().to_vec();
+        if let Some(states) = states {
+            let mut ids = BTreeMap::new();
+            for (&[num, r#gen], &on) in states {
+                let Ok(r#gen) = u16::try_from(r#gen) else {
+                    return Err(LayerChoiceError::Unknown([num, r#gen]));
+                };
+                ids.insert(ObjId { num, r#gen }, on);
+            }
+            layers = layers
+                .with_states(&ids)
+                .map_err(|id| LayerChoiceError::Unknown([id.num, u32::from(id.r#gen)]))?;
+        }
+        Ok((layers, warnings))
     }
 
     /// The reading of a catalog without `/OCProperties`; `absence` chooses the text of its absent

@@ -95,7 +95,9 @@ pub use annots::{
 pub use document::{Chain, Document};
 pub use edit::{Batch, EditOptions, Edited, PageEdit, Removed, free_pdfe, largest_pdfe};
 pub use intents::OutputIntent;
-pub use layers::{LayerConfiguration, LayerItem, LayerOrder, Layers};
+pub use layers::{
+    LayerChoice, LayerChoiceError, LayerConfiguration, LayerItem, LayerOrder, Layers,
+};
 pub use page::{BoxKind, Corners, GsBox, Page, PageDict, Rect};
 /// The tail of the drawn note of a fault where gs ends the page content under the stop variant
 /// (brief S1-139, D1).
@@ -108,7 +110,7 @@ pub use read::loop_refusal;
 pub use resources::{Category, ResourceCategory, Resources};
 pub use transfer::steps as transfer_steps;
 pub use transfer::{Moved, Report, Transfer};
-pub use value::Value;
+pub use value::{Step, Value};
 
 pub use ifpdf_cos::{
     Body, Bytes, Decoded, Dict, Error, ErrorKind, ExternalFiles, Layout, Limits, Name, ObjId,

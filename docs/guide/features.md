@@ -29,6 +29,12 @@ instead: the error or warning code it reports. Every code is described in
   catalog, XMP, output-intent and `/PieceInfo` trees, and the halftones in effect per page
   with the inks and boxes painted under them (library call `info_request`). Through the API,
   the gathering stops on the cancel flag with `info.cancelled`.
+- The text of a page as a list, without rendering (`ifpdf-text`, library call `page_text`):
+  for each text show its font and the substitute drawn instead, the effective size in points,
+  the angle, the rendering mode, the heights of a lower case letter and of a capital, the
+  place, outline box and Unicode of each glyph, and what it lies in (a form, a pattern cell, an
+  annotation). It is not a command of the command line; the `txtwrite` device writes text as
+  Ghostscript does.
 
 ## Rendering to plates
 

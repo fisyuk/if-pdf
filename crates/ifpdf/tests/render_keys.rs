@@ -1036,3 +1036,63 @@ fn nocache_refuses_cid_type0() {
     .unwrap();
     ok(&c2, false, "tiff32nc", &["-dNOCACHE"], "r");
 }
+
+/// T4 (S1-240 D7): under `-dNOINTERPOLATE` an image with `/Interpolate true` is drawn as without
+/// the key, and a stencil mask as its samples after gs's 4 × 4 smoothing, also without the key.
+/// `tiffsep` takes the filter through `ifpdf-separate`, `png16m` through the device path of the
+/// preview; `pngalpha` is k = 4 by default, and gs applies the switch there too (`s240_aa`).
+#[test]
+fn nointerpolate_draws_smoothed_masks_and_plain_images() {
+    /// The 8 × 8 mask of `docs/tasks/S1-240/method/s240_gen.py`.
+    const MASK: [u8; 8] = [0x38, 0xa7, 0x9c, 0x63, 0xc6, 0x39, 0xe5, 0x1c];
+    /// Its 32 × 32 samples after the smoothing, read from gs output (`SMOOTHED`, same place).
+    const SMOOTHED: [u32; 32] = [
+        0x00fffe00, 0x00fff800, 0x00ffe000, 0x00ff8000, 0xf0fe01ff, 0xf0f807ff, 0xf0e01fff,
+        0xf0c07fff, 0xf003ffe0, 0xe007ff80, 0xe007fe00, 0xc003f800, 0x81c0001f, 0x07e0007f,
+        0x0fe000ff, 0x1fc001ff, 0xff8003f8, 0xff0007f0, 0xfe0007e0, 0xf8000381, 0x001fc003,
+        0x007fe007, 0x01ffe007, 0x07ffc00f, 0xfffe030f, 0xfff8070f, 0xffe01f0f, 0xff807f0f,
+        0x0001ff00, 0x0007ff00, 0x001fff00, 0x007fff00,
+    ];
+    let page = |name: &str, key: &str, side: u32, mask: &[u8]| {
+        let d = dir(name);
+        let image = |dict: &str, data: &[u8]| {
+            stream_bytes(
+                &format!("/Type /XObject /Subtype /Image {dict} {key}"),
+                data,
+            )
+        };
+        let objs = vec![
+            b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 48 48] /Contents 4 0 R /Resources << \
+              /XObject << /Gray 5 0 R /Mask 6 0 R >> >> >>"
+                .to_vec(),
+            stream_bytes(
+                "",
+                b"q 40 0 0 40 3.3 3.3 cm /Gray Do Q 0 0 0 1 k q 40 0 0 40 3.3 3.3 cm /Mask Do Q",
+            ),
+            image(
+                "/Width 8 /Height 8 /ColorSpace /DeviceGray /BitsPerComponent 8",
+                &std::array::from_fn::<u8, 64, _>(|i| if i % 3 == 0 { 0xC0 } else { 0x40 }),
+            ),
+            image(
+                &format!("/ImageMask true /Width {side} /Height {side} /BitsPerComponent 1"),
+                mask,
+            ),
+        ];
+        std::fs::write(d.join("in.pdf"), raw(&objs)).unwrap();
+        d
+    };
+    let keyed = page("s240_t4_key", "/Interpolate true", 8, &MASK);
+    let smoothed: Vec<u8> = SMOOTHED.iter().flat_map(|row| row.to_be_bytes()).collect();
+    let twin = page("s240_t4_twin", "", 32, &smoothed);
+    for (device, end) in [("tiffsep", "tif"), ("png16m", "png"), ("pngalpha", "png")] {
+        let out = format!("{device}.{end}");
+        ours(&keyed, device, &["-dNOINTERPOLATE"], &out);
+        ours(&twin, device, &[], &out);
+        assert!(
+            files(&keyed, device) == files(&twin, device),
+            "{device}: -dNOINTERPOLATE is not the twin without the key"
+        );
+    }
+}

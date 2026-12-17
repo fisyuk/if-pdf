@@ -53,6 +53,7 @@ ifpdf-inks = { path = "../ifpdf-inks" }
 ifpdf-jpeg = { path = "../ifpdf-jpeg" }
 ifpdf-jpx = { path = "../ifpdf-jpx" }
 ifpdf-raster = { path = "../ifpdf-raster" }
+ifpdf-text = { path = "../ifpdf-text" }
 ifpdf-xmp = { path = "../ifpdf-xmp" }
 serde_json = "1"
 

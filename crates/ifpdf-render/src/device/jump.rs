@@ -185,8 +185,8 @@ impl Agg {
                     stroke: Some(k),
                     ..Agg::default()
                 },
-                // A page with a shading draw is open: its units are not jumped.
-                Outside::Shade(_) => return None,
+                // A page with a shading draw or an image is open: its units are not jumped.
+                Outside::Shade(_) | Outside::Image(_) => return None,
                 // S1-233 P3 (J): a text paint's loop joins as a fill's walk.
                 Outside::Show(s) => Agg {
                     work: s.work,

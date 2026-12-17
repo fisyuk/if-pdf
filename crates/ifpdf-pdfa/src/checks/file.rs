@@ -10,6 +10,7 @@ use ifpdf_cos::{Body, Dict, Entry, File, ObjId, Object, SectionKind};
 
 use super::lex::{self, Scan, Top};
 use super::{Ctx, at, at_key};
+use crate::chain;
 
 fn eol(byte: u8) -> bool {
     byte == b'\r' || byte == b'\n'
@@ -124,13 +125,13 @@ fn id_part(cx: &mut Ctx<'_>, object: &Object) -> Result<Object, ()> {
     let Object::Ref(id) = object else {
         return Ok(object.clone());
     };
-    match cx.doc.get(*id) {
-        Ok(Some(parsed)) => Ok(match &parsed.body {
+    match chain::get(cx.doc, *id) {
+        Ok(Some((_, parsed))) => Ok(match &parsed.body {
             Body::Object(object) => object.clone(),
             Body::Stream(_) => Object::Null,
         }),
         Ok(None) => Ok(Object::Null),
-        Err(error) => {
+        Err((id, error)) => {
             let reason = format!(
                 "object {} {}: {} ({error})",
                 id.num,
@@ -635,8 +636,8 @@ fn frame_stream(
         .map(|(_, value)| *value);
     let length = match declared {
         Some(Top::Int(value)) => Some(value),
-        Some(Top::Ref(target)) => match cx.doc.get(target) {
-            Ok(Some(parsed)) => match &parsed.body {
+        Some(Top::Ref(target)) => match chain::get(cx.doc, target) {
+            Ok(Some((_, parsed))) => match &parsed.body {
                 Body::Object(Object::Int(value)) => Some(*value),
                 _ => None,
             },

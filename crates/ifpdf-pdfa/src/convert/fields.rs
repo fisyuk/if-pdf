@@ -19,9 +19,11 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use ifpdf_conform::{Error, Limits, Place};
-use ifpdf_cos::{Body, Bytes, Dict, Name, ObjId, Object, Put, Store, StreamData};
+use ifpdf_cos::{Body, Bytes, Dict, Name, ObjId, Object, Put, StreamData};
 use ifpdf_model::{Batch, Document};
 use ifpdf_pdfx::output_intents;
+
+use crate::chain;
 
 /// A field value cannot serve the target part.
 pub const FIELD: &str = "pdfa.field";
@@ -233,10 +235,10 @@ pub(crate) fn check(target: &super::PdfaTarget, number: u8) -> Result<Fields, Er
     Ok(fields)
 }
 
-/// The value `object`, a reference resolved once through `store`.
-fn resolved(store: &Store, object: &Object) -> Option<Body> {
+/// The value `object` at the end of its references.
+fn resolved(doc: &Document, object: &Object) -> Option<Body> {
     match object {
-        Object::Ref(id) => Some(store.get(*id).ok()??.body.clone()),
+        Object::Ref(id) => Some(chain::get(doc, *id).ok()??.1.body.clone()),
         other => Some(Body::Object(other.clone())),
     }
 }
@@ -250,22 +252,22 @@ fn dict_of(body: Option<Body>) -> Option<Dict> {
 }
 
 /// The catalog intents: `(subtype is GTS_PDFA1, DestOutputProfile)`.
-fn intents(store: &Store, catalog: &Dict) -> Result<Vec<(bool, Option<Object>)>, String> {
-    let Some(list) = catalog.get(b"OutputIntents") else {
+fn intents(doc: &Document) -> Result<Vec<(bool, Option<Object>)>, String> {
+    let Some(list) = doc.catalog().get(b"OutputIntents") else {
         return Ok(Vec::new());
     };
-    let Some(Body::Object(Object::Array(items))) = resolved(store, list) else {
+    let Some(Body::Object(Object::Array(items))) = resolved(doc, list) else {
         return Err("/OutputIntents cannot be read".into());
     };
     let mut found = Vec::new();
     for item in &items {
-        let Some(intent) = dict_of(resolved(store, item)) else {
+        let Some(intent) = dict_of(resolved(doc, item)) else {
             return Err("an output intent is not a dictionary".into());
         };
         let pdfa = intent
             .get(b"S")
-            .and_then(Object::as_name)
-            .is_some_and(|name| name == b"GTS_PDFA1");
+            .and_then(|kind| chain::object(doc, kind))
+            .is_some_and(|kind| kind.as_name() == Some(b"GTS_PDFA1".as_slice()));
         found.push((pdfa, intent.get(b"DestOutputProfile").cloned()));
     }
     Ok(found)
@@ -273,18 +275,18 @@ fn intents(store: &Store, catalog: &Dict) -> Result<Vec<(bool, Option<Object>)>,
 
 /// The catalog has a `GTS_PDFA1` intent (an unreadable list counts as one).
 pub(crate) fn has_pdfa_intent(doc: &Document) -> bool {
-    intents(doc.store(), doc.catalog()).map_or(true, |list| list.iter().any(|(pdfa, _)| *pdfa))
+    intents(doc).map_or(true, |list| list.iter().any(|(pdfa, _)| *pdfa))
 }
 
 /// Every intent of another `/S` with a profile has one that decodes to `profile`.
 pub(crate) fn foreign_fit(doc: &Document, profile: &[u8], limits: &Limits) -> Result<(), String> {
     let store = doc.store();
     let mut work = super::lzw::work(limits);
-    for (pdfa, dest) in intents(store, doc.catalog())? {
+    for (pdfa, dest) in intents(doc)? {
         let Some(dest) = dest.filter(|_| !pdfa) else {
             continue;
         };
-        let Object::Ref(id) = dest else {
+        let Some(id) = chain::id(doc, &dest) else {
             return Err("a DestOutputProfile is not a reference".into());
         };
         if super::intents::bytes(store, id, limits, &mut work)? != profile {
@@ -311,29 +313,32 @@ pub(crate) enum Spot {
 const PARENTS: usize = 64;
 
 /// The spot of the resources `holder` names, walking `/Parent` for a page.
-fn spot_of(store: &Store, holder: ObjId) -> Option<Spot> {
-    let mut id = holder;
+fn spot_of(doc: &Document, holder: ObjId) -> Option<Spot> {
+    let mut next = holder;
     for _ in 0..PARENTS {
-        let dict = dict_of(store.get(id).ok()?.map(|parsed| parsed.body.clone()))?;
+        // The number of the object itself, not of a link: the step edits it.
+        let (id, held) = chain::get(doc, next).ok()??;
+        let dict = dict_of(Some(held.body.clone()))?;
         match dict.get(b"Resources") {
             Some(Object::Ref(resources)) => {
-                let inner = dict_of(store.get(*resources).ok()?.map(|p| p.body.clone()))?;
+                let (resources, held) = chain::get(doc, *resources).ok()??;
+                let inner = dict_of(Some(held.body.clone()))?;
                 return match inner.get(b"ColorSpace") {
                     Some(Object::Ref(spaces)) => {
-                        let spaces_dict = store.get(*spaces).ok()??;
-                        matches!(spaces_dict.body, Body::Object(Object::Dict(_)))
-                            .then_some(Spot::Spaces(*spaces))
+                        let (spaces, held) = chain::get(doc, *spaces).ok()??;
+                        matches!(held.body, Body::Object(Object::Dict(_)))
+                            .then_some(Spot::Spaces(spaces))
                     }
-                    None | Some(Object::Dict(_)) => Some(Spot::Resources(*resources)),
+                    None | Some(Object::Dict(_)) => Some(Spot::Resources(resources)),
                     Some(_) => None,
                 };
             }
             Some(Object::Dict(inner)) => {
                 return match inner.get(b"ColorSpace") {
                     Some(Object::Ref(spaces)) => {
-                        let spaces_dict = store.get(*spaces).ok()??;
-                        matches!(spaces_dict.body, Body::Object(Object::Dict(_)))
-                            .then_some(Spot::Spaces(*spaces))
+                        let (spaces, held) = chain::get(doc, *spaces).ok()??;
+                        matches!(held.body, Body::Object(Object::Dict(_)))
+                            .then_some(Spot::Spaces(spaces))
                     }
                     None | Some(Object::Dict(_)) => Some(Spot::Holder(id)),
                     Some(_) => None,
@@ -342,12 +347,11 @@ fn spot_of(store: &Store, holder: ObjId) -> Option<Spot> {
             Some(_) => return None,
             // Only a page tree node inherits; a stream without its own is left alone.
             None => {
-                let node = matches!(
-                    dict.get(b"Type").and_then(Object::as_name),
-                    Some(b"Page" | b"Pages")
-                );
+                let kind = dict.get(b"Type").and_then(|kind| chain::object(doc, kind));
+                let kind = kind.as_ref().and_then(Object::as_name);
+                let node = matches!(kind, Some(b"Page" | b"Pages"));
                 match dict.get(b"Parent") {
-                    Some(Object::Ref(parent)) if node => id = *parent,
+                    Some(Object::Ref(parent)) if node => next = *parent,
                     _ => return None,
                 }
             }
@@ -360,23 +364,26 @@ fn spot_of(store: &Store, holder: ObjId) -> Option<Spot> {
 /// the object is the page or one of its content streams, else the object itself.
 pub(crate) fn spot(doc: &Document, place: &Place) -> Option<Spot> {
     let object = place.object?;
-    let store = doc.store();
     if let Some(number) = place.page.filter(|number| *number > 0)
         && let Some(Ok(page)) = doc.page(number as usize)
     {
         let contents = match page.dict().get(b"Contents") {
-            Some(Object::Ref(id)) => match store.get(*id).ok().flatten().map(|p| p.body.clone()) {
-                Some(Body::Object(Object::Array(items))) => items,
-                _ => vec![Object::Ref(*id)],
+            Some(value @ Object::Ref(_)) => match chain::object(doc, value) {
+                Some(Object::Array(items)) => items,
+                _ => vec![value.clone()],
             },
             Some(Object::Array(items)) => items.clone(),
             _ => Vec::new(),
         };
-        if page.id() == Some(object) || contents.contains(&Object::Ref(object)) {
-            return spot_of(store, page.id()?);
+        if page.id() == Some(object)
+            || contents
+                .iter()
+                .any(|item| chain::id(doc, item) == Some(object))
+        {
+            return spot_of(doc, page.id()?);
         }
     }
-    spot_of(store, object)
+    spot_of(doc, object)
 }
 
 /// Replace the PDF/A intents by the field's; returns whether the catalog changed.

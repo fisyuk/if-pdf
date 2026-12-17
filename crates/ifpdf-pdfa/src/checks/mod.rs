@@ -24,6 +24,7 @@ use ifpdf_cos::filter::Work;
 use ifpdf_cos::{Body, Dict, ErrorKind, ObjId, Object, Parsed, Stream};
 use ifpdf_model::Document;
 
+use crate::chain::{self, Ends, Held};
 use crate::parts::Conformance;
 
 mod color;
@@ -91,6 +92,7 @@ fn run_at(
         shape: Shape::default(),
         intent: None,
         nest,
+        ends: Ends::default(),
     };
     if scopes.contains(&Scope::Bytes) || scopes.contains(&Scope::Objects) {
         file::run(&mut cx, limits);
@@ -237,6 +239,8 @@ pub(crate) struct Ctx<'a> {
     pub intent: Option<Intent>,
     /// Place among nested checks (6.8-5): depth, opened nested files, the outer limits.
     pub nest: Nest,
+    /// The ends of the references whose number alone is asked ([`Ctx::end_of`]).
+    pub ends: Ends,
 }
 
 /// The PDF/A OutputIntent (T62): an `/OutputIntents` entry with `/S /GTS_PDFA1` and
@@ -260,6 +264,11 @@ pub(crate) enum Got<'a> {
 }
 
 impl Got<'_> {
+    /// Not `null` (ISO 32000-1, 7.3.9: such a key is absent).
+    fn is_set(&self) -> bool {
+        !matches!(self.object(), Some(Object::Null))
+    }
+
     /// The value; for a stream — `None`.
     pub fn object(&self) -> Option<&Object> {
         match self {
@@ -381,21 +390,67 @@ impl Ctx<'_> {
         }
     }
 
-    /// Dereference `object` (not a reference — as is). No object — `None`; a broken object —
-    /// `unchecked` (`File`) for rules `rules` with the read code, the result `None`.
-    pub fn read<'o>(&mut self, object: &'o Object, rules: &[&str]) -> Option<Got<'o>> {
-        let Object::Ref(id) = object else {
-            return Some(Got::Direct(object));
-        };
-        self.load(*id, rules)
+    /// The number of the object `object` stands for, at the end of its references; a direct value and
+    /// a chain that loops have none. Each object is read for it once in a check.
+    pub fn end_of(&self, object: &Object) -> Option<ObjId> {
+        self.ends.id(self.doc.store(), object)
     }
 
-    /// The indirect object `id`; none — `None`, broken — `unchecked` for `rules`.
+    /// The object at the end of the references `object` starts (not a reference — as is; ISO
+    /// 32000-1, 7.3.10). No object or a chain that loops — `None`; a broken object — `unchecked`
+    /// (`File`) for rules `rules` with the read code, the result `None`.
+    pub fn read<'o>(&mut self, object: &'o Object, rules: &[&str]) -> Option<Got<'o>> {
+        self.open(object, rules).map(|(_, got)| got)
+    }
+
+    /// The name `object` stands for ([`Ctx::read`]); anything else — `None`.
+    pub fn name_of(&mut self, object: Option<&Object>, rules: &[&str]) -> Option<Vec<u8>> {
+        self.read(object?, rules)?.name().map(<[u8]>::to_vec)
+    }
+
+    /// [`Ctx::read`] with the number of the object at the end; a direct value has none.
+    pub fn open<'o>(
+        &mut self,
+        object: &'o Object,
+        rules: &[&str],
+    ) -> Option<(Option<ObjId>, Got<'o>)> {
+        match object {
+            Object::Ref(id) => self
+                .reach(*id, rules)
+                .map(|(end, parsed)| (Some(end), Got::Held(parsed))),
+            object => Some((None, Got::Direct(object))),
+        }
+    }
+
+    /// [`Ctx::open`] once per object, whatever references name it: `None` for one in `seen`.
+    pub fn fresh<'o>(
+        &mut self,
+        object: &'o Object,
+        seen: &mut BTreeSet<ObjId>,
+        rules: &[&str],
+    ) -> Option<(Option<ObjId>, Got<'o>)> {
+        let named = object.as_ref_id();
+        if named.is_some_and(|id| !seen.insert(id)) {
+            return None;
+        }
+        let (end, got) = self.open(object, rules)?;
+        // At the end of a chain: another name of the object may have come first.
+        if end != named && end.is_some_and(|id| !seen.insert(id)) {
+            return None;
+        }
+        Some((end, got))
+    }
+
+    /// The object the reference `id` leads to; none — `None`, broken — `unchecked` for `rules`.
     pub fn load<'o>(&mut self, id: ObjId, rules: &[&str]) -> Option<Got<'o>> {
-        match self.doc.get(id) {
-            Ok(Some(parsed)) => Some(Got::Held(parsed)),
-            Ok(None) => None,
-            Err(error) => {
+        self.reach(id, rules).map(|(_, parsed)| Got::Held(parsed))
+    }
+
+    /// [`Ctx::load`] with the number of the object at the end of the chain.
+    pub fn reach(&mut self, id: ObjId, rules: &[&str]) -> Option<Held> {
+        match chain::get(self.doc, id) {
+            Ok(held) => held,
+            Err((id, error)) => {
                 let reason = format!(
                     "object {} {}: {} ({error})",
                     id.num,
@@ -410,16 +465,12 @@ impl Ctx<'_> {
         }
     }
 
-    /// The value of key `key` dereferenced — the single path for reading scalars and short arrays:
-    /// `/F 5 0 R` is read as `/F 2`. No key, a reference to a missing object or `null` — `None`
+    /// The value of key `key` dereferenced ([`Ctx::read`]) — the single path for reading scalars and
+    /// short arrays: `/F 5 0 R` is read as `/F 2`. No key, a reference to a missing object or `null` — `None`
     /// (ISO 32000-1, 7.3.9: `null` equals the absence of the key; 7.3.10: a reference to a missing
     /// object is `null`). A broken object — `unchecked` for `rules`.
     pub fn value<'d>(&mut self, dict: &'d Dict, key: &[u8], rules: &[&str]) -> Option<Got<'d>> {
-        let got = self.read(dict.get(key)?, rules)?;
-        match got.object() {
-            Some(Object::Null) => None,
-            _ => Some(got),
-        }
+        self.read(dict.get(key)?, rules).filter(Got::is_set)
     }
 
     /// The numbers of the short array of key `key` (a box, `/Rect`, `/ByteRange`): the array and

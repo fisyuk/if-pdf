@@ -48,6 +48,7 @@
     )
 )]
 
+mod chain;
 mod checks;
 mod claim;
 mod convert;

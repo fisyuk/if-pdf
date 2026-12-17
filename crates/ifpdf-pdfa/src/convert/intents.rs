@@ -9,6 +9,8 @@ use ifpdf_cos::filter::Work;
 use ifpdf_cos::{Body, Dict, Name, ObjId, Object, Put, Store};
 use ifpdf_model::{Batch, Document};
 
+use crate::chain::{self, Ends};
+
 /// Rule of part `number` this step fixes.
 pub(crate) fn rule(number: u8) -> &'static str {
     if number == 1 { "6.2.2-2" } else { "6.2.3-2" }
@@ -29,7 +31,7 @@ pub(crate) fn channels_for(
     work: &mut Work,
 ) -> Result<i64, String> {
     let store = doc.store();
-    let intents = profiles(store, doc.catalog()).unwrap_or_default();
+    let intents = profiles(doc).unwrap_or_default();
     if !intents.contains(&id) {
         return Err("not the profile of an output intent".into());
     }
@@ -44,34 +46,25 @@ pub(crate) fn channels_for(
     }
 }
 
-/// The value `object`, a reference resolved once through `store`.
-fn resolved(store: &Store, object: &Object) -> Option<Object> {
-    match object {
-        Object::Ref(id) => match &store.get(*id).ok()??.body {
-            Body::Object(object) => Some(object.clone()),
-            Body::Stream(_) => None,
-        },
-        other => Some(other.clone()),
-    }
-}
-
 /// `DestOutputProfile` of every intent of the catalog, in order; an intent without one is
 /// skipped. `Err` — the list cannot be read or a profile is not a reference.
-fn profiles(store: &Store, catalog: &Dict) -> Result<Vec<ObjId>, String> {
-    let list = catalog
+fn profiles(doc: &Document) -> Result<Vec<ObjId>, String> {
+    let list = doc
+        .catalog()
         .get(b"OutputIntents")
-        .and_then(|list| resolved(store, list));
+        .and_then(|list| chain::object(doc, list));
     let Some(Object::Array(items)) = list else {
         return Err("/OutputIntents cannot be read".into());
     };
     let mut found = Vec::new();
     for item in &items {
-        let Some(Object::Dict(intent)) = resolved(store, item) else {
+        let Some(Object::Dict(intent)) = chain::object(doc, item) else {
             return Err("an output intent is not a dictionary".into());
         };
         match intent.get(b"DestOutputProfile") {
             None => {}
-            Some(Object::Ref(id)) => found.push(*id),
+            // One stream by two names is one profile; a chain that loops is read as none.
+            Some(profile @ Object::Ref(_)) => found.extend(chain::id(doc, profile)),
             Some(_) => return Err("a DestOutputProfile is not a reference".into()),
         }
     }
@@ -107,7 +100,7 @@ pub(crate) fn bytes(
 /// The profile every intent gets: the first one, when all decode to its bytes.
 pub(crate) fn shared(doc: &Document, limits: &Limits) -> Result<ObjId, String> {
     let store = doc.store();
-    let found = profiles(store, doc.catalog())?;
+    let found = profiles(doc)?;
     let Some(&first) = found.first() else {
         return Err("no intent has a DestOutputProfile".into());
     };
@@ -122,10 +115,10 @@ pub(crate) fn shared(doc: &Document, limits: &Limits) -> Result<ObjId, String> {
 }
 
 /// `DestOutputProfile` of `intent` set to `profile`; whether it changed.
-fn point(intent: &mut Dict, profile: ObjId) -> bool {
+fn point(store: &Store, ends: &Ends, intent: &mut Dict, profile: ObjId) -> bool {
     let target = Object::Ref(profile);
     match intent.get(b"DestOutputProfile") {
-        Some(value) if *value != target => {
+        Some(value) if ends.id(store, value) != Some(profile) => {
             intent.insert(Name::new("DestOutputProfile"), target);
             true
         }
@@ -142,11 +135,15 @@ pub(crate) fn run(batch: &mut Batch<'_>, profile: ObjId) -> Result<usize, Error>
         Some(Body::Object(Object::Dict(catalog))) => catalog,
         _ => return Ok(0),
     };
+    let ends = Ends::default();
     // The holder of the list: the array object, else the catalog.
     let (holder, mut items) = match catalog.get(b"OutputIntents") {
-        Some(Object::Ref(id)) => match batch.get(*id)?.map(|parsed| parsed.body.clone()) {
-            Some(Body::Object(Object::Array(items))) => (*id, items),
-            _ => return Ok(0),
+        Some(Object::Ref(id)) => match ends.get(batch.store(), *id)? {
+            Some((id, parsed)) => match &parsed.body {
+                Body::Object(Object::Array(items)) => (id, items.clone()),
+                _ => return Ok(0),
+            },
+            None => return Ok(0),
         },
         Some(Object::Array(items)) => (root, items.clone()),
         _ => return Ok(0),
@@ -156,17 +153,19 @@ pub(crate) fn run(batch: &mut Batch<'_>, profile: ObjId) -> Result<usize, Error>
     for item in &mut items {
         match item {
             Object::Ref(id) => {
-                let id = *id;
-                let mut intent = match batch.get(id)?.map(|parsed| parsed.body.clone()) {
-                    Some(Body::Object(Object::Dict(intent))) => intent,
-                    _ => continue,
+                let Some((id, held)) = ends.get(batch.store(), *id)? else {
+                    continue;
                 };
-                if point(&mut intent, profile) {
+                let Body::Object(Object::Dict(intent)) = &held.body else {
+                    continue;
+                };
+                let mut intent = intent.clone();
+                if point(batch.store(), &ends, &mut intent, profile) {
                     batch.put(id, Put::Object(Object::Dict(intent)))?;
                     changed += 1;
                 }
             }
-            Object::Dict(intent) => direct |= point(intent, profile),
+            Object::Dict(intent) => direct |= point(batch.store(), &ends, intent, profile),
             _ => {}
         }
     }

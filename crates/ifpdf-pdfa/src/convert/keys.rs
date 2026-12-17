@@ -29,6 +29,8 @@ use std::sync::Arc;
 use ifpdf_cos::{Body, Dict, ErrorKind, Name, ObjId, Object, Parsed, Put};
 use ifpdf_model::{Batch, Document};
 
+use crate::chain::{self, Ends};
+
 /// One edit of the step.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub(crate) enum Fix {
@@ -67,7 +69,7 @@ pub(crate) fn rules(number: u8) -> &'static [&'static str] {
 }
 
 fn body(doc: &Document, id: ObjId) -> Option<Body> {
-    Some(doc.get(id).ok()??.body.clone())
+    Some(chain::get(doc, id).ok()??.1.body.clone())
 }
 
 fn dict_of(doc: &Document, object: &Object) -> Option<Dict> {
@@ -82,7 +84,8 @@ fn dict_of(doc: &Document, object: &Object) -> Option<Dict> {
 }
 
 /// The font of the finding object `id` that holds the descriptor (the first descendant
-/// of a Type0 font, else the font itself) and its indirect font descriptor.
+/// of a Type0 font, else the font itself) and its indirect font descriptor, the object at the end
+/// of the references.
 pub(crate) fn descriptor(doc: &Document, id: ObjId) -> Option<(Dict, ObjId)> {
     let font = dict_of(doc, &Object::Ref(id))?;
     let holder = match font.get(b"DescendantFonts") {
@@ -99,10 +102,8 @@ pub(crate) fn descriptor(doc: &Document, id: ObjId) -> Option<(Dict, ObjId)> {
         }
         None => font,
     };
-    let Some(Object::Ref(descriptor)) = holder.get(b"FontDescriptor") else {
-        return None;
-    };
-    Some((holder.clone(), *descriptor))
+    let descriptor = chain::id(doc, holder.get(b"FontDescriptor")?)?;
+    Some((holder, descriptor))
 }
 
 /// Where an inherited `/Resources` comes from.
@@ -165,8 +166,10 @@ fn inherited(
     answer
 }
 
-fn bad_intent(value: Option<&Object>) -> bool {
-    value.is_some_and(|value| !value.as_name().is_some_and(|name| INTENTS.contains(&name)))
+fn bad_intent(doc: &Document, value: Option<&Object>) -> bool {
+    value
+        .and_then(|value| chain::object(doc, value))
+        .is_some_and(|value| !value.as_name().is_some_and(|name| INTENTS.contains(&name)))
 }
 
 /// The object to edit and its fix for rule `rule` of part `number` found on object `id`,
@@ -175,8 +178,8 @@ pub(crate) fn fix_for(doc: &Document, number: u8, rule: &str, id: ObjId) -> Opti
     match (number == 1, rule) {
         (true, "6.2.9-1") | (false, "6.2.6-1") => {
             let bad = match body(doc, id)? {
-                Body::Object(Object::Dict(dict)) => bad_intent(dict.get(b"RI")),
-                Body::Stream(stream) => bad_intent(stream.dict.get(b"Intent")),
+                Body::Object(Object::Dict(dict)) => bad_intent(doc, dict.get(b"RI")),
+                Body::Stream(stream) => bad_intent(doc, stream.dict.get(b"Intent")),
                 Body::Object(_) => false,
             };
             bad.then_some((id, Fix::Intent))
@@ -193,9 +196,10 @@ pub(crate) fn fix_for(doc: &Document, number: u8, rule: &str, id: ObjId) -> Opti
         }
         (false, "6.2.2-2") => {
             let page = dict_of(doc, &Object::Ref(id))?;
-            let own = page.get(b"Type").and_then(Object::as_name) == Some(b"Page".as_slice())
+            let kind = page.get(b"Type").and_then(|kind| chain::object(doc, kind));
+            let own = kind.is_some_and(|kind| kind.as_name() == Some(b"Page".as_slice()))
                 && page.get(b"Resources").is_none();
-            let get = |id: ObjId| doc.get(id).ok().flatten();
+            let get = |id: ObjId| Some(chain::get(doc, id).ok()??.1);
             (own && inherited(&get, &page, &mut BTreeMap::new()).is_some())
                 .then_some((id, Fix::Resources))
         }
@@ -213,13 +217,14 @@ pub(crate) fn run(
     batch: &mut Batch<'_>,
     fixes: &BTreeMap<ObjId, BTreeSet<Fix>>,
 ) -> Result<usize, Error> {
+    let ends = Ends::default();
     let mut memo = BTreeMap::new();
     // The indirect copy of a direct `/Resources`, by the ancestor that holds it.
     let mut copies: BTreeMap<ObjId, ObjId> = BTreeMap::new();
     for (&id, list) in fixes {
         let resources = if list.contains(&Fix::Resources) {
             let source = {
-                let get = |id: ObjId| batch.get(id).ok().flatten();
+                let get = |id: ObjId| Some(ends.get(batch.store(), id).ok()??.1);
                 match get(id).as_deref().map(|parsed| &parsed.body) {
                     Some(Body::Object(Object::Dict(page))) => inherited(&get, page, &mut memo),
                     _ => None,
@@ -230,7 +235,8 @@ pub(crate) fn run(
                 Some(Source::Direct(holder)) => match copies.get(&holder) {
                     Some(copy) => Some(Object::Ref(*copy)),
                     None => {
-                        let held = batch.get(holder).ok().flatten();
+                        let held = ends.get(batch.store(), holder).ok().flatten();
+                        let held = held.map(|(_, parsed)| parsed);
                         let direct = match held.as_deref().map(|parsed| &parsed.body) {
                             Some(Body::Object(Object::Dict(node))) => {
                                 node.get(b"Resources").cloned()

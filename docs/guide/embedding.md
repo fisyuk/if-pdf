@@ -51,6 +51,7 @@ and a report of its own; the rustdoc of the crate gives them.
 |---|---|---|
 | Open and save | `ifpdf-model` | `Document::open`, `Document::open_with` (with repair), `Document::open_gs_reading` (for drawing and reporting) and its `-dPDFSTOPONERROR` variant `Document::open_gs_reading_stop`, `Document::save`. A null or undefined item of `/Annots`, `/AS`, `/OutputIntents` or `/Contents` is read as Ghostscript reads it or, in `/Contents`, past it (`pdf.beyond_gs`) only in a document opened with `open_gs_reading`; `open` and `open_with` refuse it. Such an item of `/Kids` is skipped by `open` and `open_with` too (`open_gs_reading_stop` keeps its refusals), and `Document::null_kids` names the nodes that hold one; the page tree edits (`Document::insert_with`, `Document::remove_pages`, `Document::split_repeated_pages`, `Transfer::pages` into such a document) refuse such a tree until `Document::drop_null_kids` drops the items and sets `/Count` to the pages found, and the checks read the pages found and list the tree unchecked (`conform.page_tree`), so their verdict is never a pass. A document opened with `open_gs_reading` is never written: `Document::save` and a transfer from it refuse. It refuses edits too, unless `Document::edits_for_drawing` declares it a drawing copy that is edited in memory only to be drawn. Under that reading a page standing in the page tree more than once is read by the run that `Document::set_run` sets, a page with no `/MediaBox` as Ghostscript reads it takes the current page size along that run, whose start, canvas and device box `Document::set_page_sizes` sets, and `Document::skipped_by_gs` names a page Ghostscript does not draw (`docs/guide/codes.md`, "The kinds of `pdf.gs_repair`"). `Document::skipped_by_gs` names such a page in every reading but `Document::open_gs_reading_stop`, `open` and `open_with` included. |
 | File information | `ifpdf-info` | `info`, `info_cancellable` (with the cancel flag `ifpdf_host::Cancel`) |
+| Text of a page | `ifpdf-text` | `page_text`: fonts, effective sizes in points, glyph boxes, letter heights, Unicode; nothing is drawn |
 | Plates | `ifpdf-separate` | `Separate::run`, with `ifpdf_host::Resources` (threads, memory, the cancel flag `ifpdf_host::Cancel`) and an output sink (`ifpdf_host::MemorySink`) |
 | Plates | `ifpdf-render` | `Options::new`, `geometry` (page geometry by render options), `device_link` |
 | Preview | `ifpdf-preview` | `preview_max_k`, `device_max_k`, `screen_page`, `gray_from_composite` |
@@ -97,6 +98,40 @@ memory itself passes the mapping to `Bytes::from_owner` (an
 `Arc<dyn AsRef<[u8]> + Send + Sync>`): the engine reads the owner's memory without a copy. The
 owner must give the same bytes for as long as any `Bytes` made from it lives; a mapped file
 truncated or changed meanwhile is the host's risk.
+
+### The text of a page
+
+`ifpdf_text::page_text` lists the text shows of a page in drawing order without drawing
+them: form XObjects, tiling pattern cells (once each) and printed annotations included.
+A run is one show operator, so a word kerned by several of them is several runs. Sizes and
+heights are points on the page, every matrix and `/UserUnit` applied; origins and boxes are
+in the default user space, the space of `/MediaBox`, and `ifpdf_render::geometry` gives the
+matrix to the pixels of a render. Unicode is what the file states, and absent where it states
+nothing. A font that cannot be read spoils its own runs and gives a `text.font` warning.
+
+```rust,no_run
+use ifpdf_model::{Bytes, Document, Limits};
+use ifpdf_text::{Options, page_text};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let bytes = std::fs::read("input.pdf")?;
+    let doc = Document::open(Bytes::from(bytes), &Limits::default())?;
+    let page = doc.page(1).ok_or("no page 1")??;
+
+    let list = page_text(&doc, &page, &Options::default())?;
+    for run in &list.runs {
+        let font = &list.fonts[run.font];
+        println!("{}, {:.1} pt: {}", font.plain_name, run.size.height, run.text);
+    }
+    for warning in &list.warnings {
+        eprintln!("Warning: {}: {}", warning.code, warning.text);
+    }
+    Ok(())
+}
+```
+
+`Run::place` names a run whatever the options: ask again after a change of layers and the
+same show has the same place (the text of a pattern cell may move).
 
 ### Mixing hints, raw trees, screening
 
@@ -328,8 +363,17 @@ up to the next entry whose level is at most its own; an entry is a layer index o
 file's reading, the default), `LayerChoice::Absent` (no optional content; it also draws a
 document whose `/OCProperties` is refused), or `LayerChoice::States` (a state per layer
 `id`, the others as in the file). The page census follows the choice, so the inks of the
-page are those of the drawing. The engine applies neither radio groups nor locks: the panel
-keeps those rules and passes the states it wants drawn.
+page are those of the drawing. `ifpdf_text::Options::layers` takes the same choice for the text
+list. The engine applies neither radio groups nor locks: the panel keeps those rules and passes
+the states it wants drawn.
+
+## Image sample values
+
+An image with `/Interpolate true` is filtered, so its edges carry tints that no sample
+holds. A viewer whose tools read plate values sets `Options::image_filter` to
+`ifpdf_render::ImageFilter::Off` (for the previews, `PreviewOptions::render.image_filter`):
+each painted pixel of an image or a stencil mask then takes one sample. A preview with
+k > 1 still averages k × k pixels, so sample values come from `max_k` 1.
 
 ## Repeated renders
 
@@ -353,10 +397,26 @@ level and its neighbours), the least recently used leaving first with the other 
 
 Beside the records the store keeps one prepared page per page and resolution: the calls of the
 first window render's walk through the content, the clip areas it built and the answers of its
-draws by a shading. A later window that no record serves replays it instead of walking the content;
-a clip it needs is taken from there (`KeptStats::clip_areas`), and a draw by a shading of types 2 to
-7 that misses the window is answered without evaluating the shading (`KeptStats::shadings`).
+draws by a shading and of its passes over images. A later window that no record serves replays it
+instead of walking the content; a clip it needs is taken from there (`KeptStats::clip_areas`), a
+draw by a shading of types 2 to 7 that misses the window is answered without evaluating the shading
+(`KeptStats::shadings`), and an image that misses the window, or its `/SMask`, without decoding its
+stream or reading its rows (`KeptStats::images`).
 `KeptStats::prepared_held` is its part of the bytes held.
+
+Such an answer is kept for an image whose sides lie along the page's, in a Device or ICCBased colour
+space or an Indexed one over them, drawn onto CMYK plates (outside a group whose own colour space is
+not a Device one) or into a soft mask. A DCT or JPX image is still decoded where the store does not
+hold it. These keep none and are read for every window, also one they miss:
+
+- an image turned by another angle than a quarter, or skewed;
+- an image in a tiling cell or a Type 3 glyph;
+- an image with a colour key in effect, or smoothed by the `/Interpolate` filter;
+- a stencil mask and a `/Mask` stream (the image under the mask keeps its own answer);
+- an image whose clip is empty;
+- an image whose data lie in an external file, which may change;
+- a JPX image whose own `colr` 17 (gray) is its space, and a 16-bit gray image of more than 4,096
+  distinct values.
 
 Pass one store to every render of a document: a new store per call serves nothing. A store
 smaller than the page's decoded images serves none of them when they are read in content
@@ -368,8 +428,9 @@ of its compressed data: a few MB per page, put after the image's own record and 
 entry. While the images are drawn again, a window inflates only the rows it samples, from the
 latest point before them, instead of the whole stream: panning and zooming a page whose images
 outgrow the store no longer decodes them whole on every call. A gray or Indexed image drawn onto
-the plates, whose window notes follow every sample, still inflates whole. The first render of the
-page builds the points as it decodes, at no visible cost.
+the plates, whose window notes follow every sample, inflates whole for a window that meets it; for
+one that misses it, it inflates nothing where the prepared page keeps its answer (above). The first
+render of the page builds the points as it decodes, at no visible cost.
 
 - The output equals that of a render without the store, byte for byte: the same plates,
   warnings, counters and refusals. Only the actual work that the `*_measured` functions
@@ -452,6 +513,7 @@ second. A call returns that code whenever the flag is set when it returns, even 
 work was done. A deadline is the caller's own timer setting the flag: the engine reads no
 clock. The file information `ifpdf_info::info_cancellable` polls the same flag between
 pages, inside each page's census and between profile reads, and returns `info.cancelled`.
+`ifpdf_text::page_text` polls it while the page runs and returns `text.cancelled`.
 
 Once the flag is seen, nothing more is committed to the sink: the files of the page in
 progress are dropped, and the pages committed before stay in the sink, as after any other

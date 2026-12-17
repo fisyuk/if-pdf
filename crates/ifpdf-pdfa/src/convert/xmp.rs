@@ -9,6 +9,8 @@ use ifpdf_cos::{
 use ifpdf_model::{Batch, Document};
 use ifpdf_xmp::{Packet, Property, Value};
 
+use crate::chain::{self, Ends};
+
 /// Error code of an XMP step.
 const XMP: &str = "pdfa.xmp_rewrite";
 
@@ -99,17 +101,17 @@ pub(crate) fn state(doc: &Document) -> State {
             reason: "/Metadata of the catalog is not a reference".into(),
         };
     };
-    match doc.get(*id) {
-        Ok(Some(parsed)) => match &parsed.body {
-            Body::Stream(stream) => stream_state(doc.store(), *id, stream),
+    match chain::get(doc, *id) {
+        Ok(Some((id, parsed))) => match &parsed.body {
+            Body::Stream(stream) => stream_state(doc.store(), id, stream),
             Body::Object(_) => State::Broken {
-                id: Some(*id),
+                id: Some(id),
                 reason: "/Metadata of the catalog is not a stream".into(),
             },
         },
         Ok(None) => State::Missing,
-        Err(error) => State::Broken {
-            id: Some(*id),
+        Err((id, error)) => State::Broken {
+            id: Some(id),
             reason: format!("/Metadata cannot be read: {}", error.message),
         },
     }
@@ -131,13 +133,13 @@ pub(crate) fn other_state(doc: &Document, id: ObjId) -> State {
 }
 
 /// `/Info` as a dictionary and its number, when indirect.
-fn info(batch: &Batch<'_>) -> (Option<ObjId>, Option<Dict>) {
+fn info(batch: &Batch<'_>, ends: &Ends) -> (Option<ObjId>, Option<Dict>) {
     let store = batch.store();
     match store.trailer().get(b"Info") {
-        Some(Object::Ref(id)) => match batch.get(*id) {
-            Ok(Some(parsed)) => match &parsed.body {
-                Body::Object(Object::Dict(dict)) => (Some(*id), Some(dict.clone())),
-                _ => (Some(*id), None),
+        Some(Object::Ref(id)) => match ends.get(store, *id) {
+            Ok(Some((id, parsed))) => match &parsed.body {
+                Body::Object(Object::Dict(dict)) => (Some(id), Some(dict.clone())),
+                _ => (Some(id), None),
             },
             _ => (Some(*id), None),
         },
@@ -222,17 +224,16 @@ fn set(
 }
 
 /// One `/Info` key and its XMP property brought to one value: `xmp_first` — the XMP text wins where
-/// there is one (S1-60 T18). Dates are compared and written as dates.
+/// there is one (S1-60 T18); `raw` — the value of the key at the end of its references. Dates are
+/// compared and written as dates.
 fn bring_together(
     packet: &mut Packet,
     dict: &mut Dict,
-    key: &'static str,
-    uri: &str,
-    prefix: &str,
-    name: &str,
+    raw: Option<Object>,
+    (key, uri, prefix, name): (&'static str, &str, &str, &str),
     xmp_first: bool,
 ) -> Result<bool, Error> {
-    let Some(Object::Str(raw)) = dict.get(key.as_bytes()).cloned() else {
+    let Some(Object::Str(raw)) = raw else {
         return Ok(false);
     };
     let info = info_text(&raw);
@@ -356,16 +357,18 @@ pub(crate) fn rewrite_catalog(
     for (uri, name) in edits.drop {
         packet.remove_property(uri, name);
     }
-    let (info_id, info) = info(batch);
+    let ends = Ends::default();
+    let (info_id, info) = info(batch, &ends);
     let mut dict = info.clone().unwrap_or_default();
     let mut info_changed = false;
     // A new packet takes every key of /Info; part 1 brings the two together (T18): XMP first unless
     // /ModDate is later than xmp:MetadataDate.
     if fresh || (one && edits.reconcile) {
-        let xmp_first = !fresh && !info_later(&packet, &dict);
-        for (key, uri, prefix, name) in INFO {
-            info_changed |=
-                bring_together(&mut packet, &mut dict, key, uri, prefix, name, xmp_first)?;
+        let text = |dict: &Dict, key: &str| ends.object(batch.store(), dict.get(key.as_bytes())?);
+        let xmp_first = !fresh && !info_later(&packet, text(&dict, "ModDate"));
+        for entry in INFO {
+            let raw = text(&dict, entry.0);
+            info_changed |= bring_together(&mut packet, &mut dict, raw, entry, xmp_first)?;
         }
     }
     if let Some(date) = edits.date {
@@ -436,11 +439,11 @@ pub(crate) fn rewrite_catalog(
 }
 
 /// `/ModDate` of `/Info` later than `xmp:MetadataDate` (S1-60 T18): `/Info` is the source.
-fn info_later(packet: &Packet, info: &Dict) -> bool {
-    let Some(Object::Str(raw)) = info.get(b"ModDate") else {
+fn info_later(packet: &Packet, date: Option<Object>) -> bool {
+    let Some(Object::Str(raw)) = date else {
         return false;
     };
-    let Ok(modified) = Date::parse_pdf(info_text(raw).as_bytes()) else {
+    let Ok(modified) = Date::parse_pdf(info_text(&raw).as_bytes()) else {
         return false;
     };
     let Some(Property {

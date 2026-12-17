@@ -288,7 +288,8 @@ fn matte_of(
     dict: &Dict,
     memory: usize,
 ) -> Result<Result<Option<Matte>, Refusal>, Error> {
-    let Some(mask) = dict.get(b"SMask").and_then(Object::as_ref_id) else {
+    let mask = dict.get(b"SMask");
+    let Some(mask) = mask.and_then(|mask| crate::pass::end_of(doc, mask)) else {
         return Ok(Ok(None));
     };
     let Some(value) = doc.value(mask).ok().flatten() else {

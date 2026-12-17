@@ -28,6 +28,7 @@ use ifpdf_cos::{Body, Dict, ObjId, Object};
 use ifpdf_model::Document;
 
 use super::CANNOT_CONFORM;
+use crate::chain::{self, Ends};
 
 /// Indirect annotations by the pages (from 1) whose `/Annots` list them.
 pub(crate) type Listed = BTreeMap<ObjId, BTreeSet<usize>>;
@@ -46,21 +47,15 @@ pub(crate) const OPACITY: &str = "6.5.3-1";
 /// Part 1: a file specification with `/EF` (row 48).
 pub(crate) const FILE: &str = "6.1.11-1";
 
-/// Entries of the `/Annots` of page `number`: a direct array or a reference to one;
-/// anything else holds nothing.
+/// Entries of the `/Annots` of page `number`, an array at the end of its references; anything else
+/// holds nothing.
 fn items(doc: &Document, number: usize) -> Vec<Object> {
     let Some(Ok(page)) = doc.page(number) else {
         return Vec::new();
     };
-    match page.dict().get(b"Annots") {
-        Some(Object::Array(items)) => items.clone(),
-        Some(Object::Ref(id)) => match doc.get(*id) {
-            Ok(Some(parsed)) => match &parsed.body {
-                Body::Object(Object::Array(items)) => items.clone(),
-                _ => Vec::new(),
-            },
-            _ => Vec::new(),
-        },
+    let list = page.dict().get(b"Annots");
+    match list.and_then(|list| chain::object(doc, list)) {
+        Some(Object::Array(items)) => items,
         _ => Vec::new(),
     }
 }
@@ -68,8 +63,12 @@ fn items(doc: &Document, number: usize) -> Vec<Object> {
 /// The indirect annotations of every page.
 pub(crate) fn listed(doc: &Document) -> Listed {
     let mut out = Listed::new();
+    let ends = Ends::default();
     for number in 1..=doc.page_count() {
-        for id in items(doc, number).iter().filter_map(Object::as_ref_id) {
+        for item in &items(doc, number) {
+            let Some(id) = ends.id(doc.store(), item) else {
+                continue;
+            };
             out.entry(id).or_default().insert(number);
         }
     }
@@ -84,14 +83,16 @@ fn dict(doc: &Document, id: ObjId) -> Option<Dict> {
     }
 }
 
-/// Whether the direct `/Subtype` of `dict` is `name`.
-fn subtype_is(dict: &Dict, name: &[u8]) -> bool {
-    dict.get(b"Subtype").and_then(Object::as_name) == Some(name)
+/// Whether the `/Subtype` of `dict`, at the end of its references, is `name`.
+fn subtype_is(doc: &Document, dict: &Dict, name: &[u8]) -> bool {
+    dict.get(b"Subtype")
+        .and_then(|kind| chain::object(doc, kind))
+        .is_some_and(|kind| kind.as_name() == Some(name))
 }
 
 /// Whether object `id` is a `FileAttachment` annotation.
 pub(crate) fn is_attachment(doc: &Document, id: ObjId) -> bool {
-    dict(doc, id).is_some_and(|dict| subtype_is(&dict, b"FileAttachment"))
+    dict(doc, id).is_some_and(|dict| subtype_is(doc, &dict, b"FileAttachment"))
 }
 
 /// The annotations of `wanted` some page lists, each markup annotation with the listed
@@ -101,10 +102,12 @@ fn leaving(doc: &Document, listed: &Listed, wanted: &BTreeSet<ObjId>) -> BTreeSe
     for id in wanted.iter().filter(|id| listed.contains_key(id)) {
         out.insert(*id);
         if let Some(annotation) = dict(doc, *id)
-            && !subtype_is(&annotation, b"Popup")
-            && let Some(popup) = annotation.get(b"Popup").and_then(Object::as_ref_id)
+            && !subtype_is(doc, &annotation, b"Popup")
+            && let Some(popup) = annotation
+                .get(b"Popup")
+                .and_then(|popup| chain::id(doc, popup))
             && listed.contains_key(&popup)
-            && dict(doc, popup).is_some_and(|dict| subtype_is(&dict, b"Popup"))
+            && dict(doc, popup).is_some_and(|dict| subtype_is(doc, &dict, b"Popup"))
         {
             out.insert(popup);
         }
@@ -155,11 +158,15 @@ pub(crate) fn run(
     })?;
     let report = links.report().clone();
     let pages: BTreeSet<usize> = pairs.iter().map(|(page, _)| *page).collect();
+    let ends = Ends::default();
     let kept: Vec<(usize, Vec<Object>)> = pages
         .into_iter()
         .map(|page| {
             let mut left = items(doc, page);
-            left.retain(|item| item.as_ref_id().is_none_or(|id| !leaving.contains(&id)));
+            left.retain(|item| {
+                let id = ends.id(doc.store(), item);
+                id.is_none_or(|id| !leaving.contains(&id))
+            });
             (page, left)
         })
         .collect();

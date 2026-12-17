@@ -653,6 +653,23 @@ impl ToUnicode {
         })
     }
 
+    /// The first code, as its value and length, whose destination of [`ToUnicode::text`] is the one
+    /// scalar `c`: shorter codes first, then by value; a code inside a growing range counts.
+    pub fn find(&self, c: char) -> Option<(u64, usize)> {
+        self.text.pieces.iter().find_map(|&(first, last, index)| {
+            let (start, dest) = self.text.starts.get(index as usize)?;
+            let at = match dest {
+                Dest::Fixed(chars, replaced) => (!replaced && **chars == [c]).then_some(first),
+                Dest::Grow(bytes) => {
+                    let least = first - start;
+                    let offset = least + grown_offset(bytes, least, c)?;
+                    (offset <= last - start).then_some(start + offset)
+                }
+            }?;
+            Some((at as u64, (at >> 64) as usize))
+        })
+    }
+
     /// The `pdf.gs_reading` warnings of the load: one per kind of broken destination or range,
     /// without an object (the caller knows the stream).
     pub fn warnings(&self) -> &[Warning] {
@@ -711,6 +728,29 @@ fn units(bytes: &[u8]) -> Vec<u16> {
                 .map(|&p| u16::from_be_bytes(p)),
         )
         .collect()
+}
+
+/// How far past the offset `least` a growing destination of `bytes` first is the one scalar `c`:
+/// the offset's bytes are added at the low end, each modulo 256, so the answer repeats with the
+/// period of the destination's length. `None`: no offset gives it.
+fn grown_offset(bytes: &[u8], least: u128, c: char) -> Option<u128> {
+    let mut pair = [0; 2];
+    let mut wanted = Vec::with_capacity(4);
+    for unit in c.encode_utf16(&mut pair) {
+        wanted.extend_from_slice(&unit.to_be_bytes());
+    }
+    // One stored byte is a unit of its own ([`units`]).
+    if let ([_], [0, low]) = (bytes, wanted.as_slice()) {
+        wanted = vec![*low];
+    }
+    if wanted.len() != bytes.len() {
+        return None;
+    }
+    let offset = wanted.iter().zip(bytes).fold(0u128, |offset, (w, b)| {
+        offset << 8 | u128::from(w.wrapping_sub(*b))
+    });
+    let period = 1u128 << (8 * bytes.len());
+    Some((offset + period - least % period) % period)
 }
 
 /// Unicode scalars of UTF-16 units (§9.10.3): a surrogate pair is one scalar, a lone surrogate

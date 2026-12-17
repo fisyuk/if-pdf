@@ -853,6 +853,38 @@ fn uncalled_form_group_by_blend() {
     assert!(names(&doc, 5).contains(&b"k".to_vec()));
 }
 
+/// S1-246: the `/Group` of a form without a call, behind two references, is judged and written as
+/// behind one. Catches its `/CS` left in RGB.
+#[test]
+fn uncalled_form_group_behind_a_chain() {
+    let unused = |group: &str| {
+        let head = format!("/Type /XObject /Subtype /Form /BBox [0 0 100 100] /Group {group}");
+        one(
+            "/Resources << /XObject << /F 5 0 R >> >>",
+            b"",
+            vec![
+                stream(&head, RGB_FILL),
+                b"<< /S /Transparency /I true /CS /DeviceRGB >>".to_vec(),
+                b"6 0 R".to_vec(),
+            ],
+        )
+    };
+    for group in ["6 0 R", "7 0 R"] {
+        refused(
+            group,
+            unused(group),
+            &plan(Model::Cmyk, None),
+            code::GROUP_SPACE,
+            "group /CS",
+            "obj 5 0",
+        );
+        let mut doc = unused(group);
+        let replace = plan(Model::Cmyk, Some(Blend::Replace));
+        run(&mut doc, &replace, &Limits::default()).expect(group);
+        assert_eq!(body(&doc, 6), ("DeviceCMYK".to_string(), false), "{group}");
+    }
+}
+
 /// P1v, item 1 (Table 145): a DeviceRGB annotation appearance under an ICC CMYK page group ≠ P —
 /// `Keep` refuses (conversion under a CIE group ≠ the target), `Replace` converts.
 #[test]

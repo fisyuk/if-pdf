@@ -126,6 +126,10 @@ pub struct Stats {
     pub gs_time: Duration,
 }
 
+/// The number of the next temporary name: one counter for all caches of the process, because the
+/// names hold only its PID beside it (S1-244: two caches of one root took the same folder).
+static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
+
 /// Cache of the references of one gs build.
 #[derive(Debug)]
 pub struct Cache {
@@ -137,7 +141,6 @@ pub struct Cache {
     manifest: Manifest,
     warnings: Vec<String>,
     options: Options,
-    counter: AtomicU64,
     gs_runs: AtomicU64,
     hits: AtomicU64,
     gs_nanos: AtomicU64,
@@ -182,7 +185,6 @@ impl Cache {
             manifest,
             warnings: Vec::new(),
             options,
-            counter: AtomicU64::new(0),
             gs_runs: AtomicU64::new(0),
             hits: AtomicU64::new(0),
             gs_nanos: AtomicU64::new(0),
@@ -413,7 +415,7 @@ impl Cache {
 
     /// A new temporary directory in `<root>/tmp` (the same volume as the entries — for `rename`).
     fn scratch_in(&self, root: &Path) -> Result<PathBuf, Error> {
-        let n = self.counter.fetch_add(1, Ordering::Relaxed);
+        let n = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
         let tmp = root.join("tmp");
         fs::create_dir_all(&tmp).map_err(|e| io_error(&tmp, e))?;
         let dir = tmp.join(format!("{}-{n}", std::process::id()));
@@ -423,7 +425,7 @@ impl Cache {
 
     /// A file through a temporary one and `rename`.
     fn write_atomic(&self, path: &Path, bytes: &[u8]) -> Result<(), Error> {
-        let n = self.counter.fetch_add(1, Ordering::Relaxed);
+        let n = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
         let name = path
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
@@ -1483,7 +1485,6 @@ mod tests {
                 manifest,
                 warnings: Vec::new(),
                 options: Options::default(),
-                counter: AtomicU64::new(0),
                 gs_runs: AtomicU64::new(0),
                 hits: AtomicU64::new(0),
                 gs_nanos: AtomicU64::new(0),
@@ -1628,6 +1629,18 @@ mod tests {
             Err(RefError::Cache(e)) => e.code,
             other => panic!("{other:?}"),
         }
+    }
+
+    /// The tests of one binary open a cache each, over one root (S1-244).
+    #[test]
+    fn caches_of_one_root_share_no_scratch() {
+        let root = Root::new("scratch");
+        let (one, two) = (Cache::without_gs(&root.0), Cache::without_gs(&root.0));
+        let first = one.scratch().unwrap();
+        fs::write(first.join("p1.tif"), b"one").unwrap();
+        let second = two.scratch().unwrap();
+        assert_ne!(first, second);
+        assert_eq!(fs::read(first.join("p1.tif")).unwrap(), b"one");
     }
 
     #[test]

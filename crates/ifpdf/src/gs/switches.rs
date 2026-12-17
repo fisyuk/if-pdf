@@ -1570,12 +1570,38 @@ pub const ROWS: &[Row] = &[
         true,
         "pdfwrite switch: gs does not apply it on raster devices",
     ),
+    // Brief S1-240 D7: the first of the three names that is given decides (`keys::image_filter`).
+    all(
+        &["NOINTERPOLATE"],
+        When::Boolean,
+        Supported,
+        true,
+        "true: images are not filtered, each pixel takes one sample, but a stencil mask with /Interpolate true at more than 2 pixels per sample is smoothed, as in gs; false: images are filtered as the file asks, the default; decides before -dDOINTERPOLATE and -dInterpolateControl, whatever the order; with anti-aliasing too",
+    ),
+    all(
+        &["DOINTERPOLATE"],
+        When::Bool(false),
+        Supported,
+        true,
+        "images are filtered as the file asks, the default; decides after -dNOINTERPOLATE and before -dInterpolateControl, whatever the order",
+    ),
+    all(
+        &["InterpolateControl"],
+        When::IntIn(0, 1),
+        Supported,
+        true,
+        "0: as -dNOINTERPOLATE; 1: images are filtered as the file asks, the default; decides only without -dNOINTERPOLATE and -dDOINTERPOLATE; with anti-aliasing too",
+    ),
+    all(
+        &["NOINTERPOLATE", "DOINTERPOLATE", "InterpolateControl"],
+        When::Any,
+        Ignored,
+        true,
+        "any other value is not applied: images are filtered as the file asks",
+    ),
     all(
         &[
             "PrintSpotCMYK",
-            "NOINTERPOLATE",
-            "InterpolateControl",
-            "DOINTERPOLATE",
             "GridFitTT",
             "AlignToPixels",
             "ColorAccuracy",

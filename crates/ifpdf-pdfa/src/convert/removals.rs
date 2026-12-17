@@ -28,10 +28,13 @@
 //! the catalog (`/Names`, `/Perms`, `/AcroForm`) is reached through it. A key that is not where the
 //! finding says, or a direct dictionary elsewhere, is class `Cannot`.
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 use ifpdf_conform::{Error, Place};
 use ifpdf_cos::{Body, Dict, Name, ObjId, Object, Put, Store};
 use ifpdf_model::{Batch, Document};
+
+use crate::chain::{self, Ends};
 
 /// A key to remove: the direct keys walked down from the object, the key.
 pub(crate) type Cut = (Vec<Vec<u8>>, Vec<u8>);
@@ -91,8 +94,9 @@ pub(crate) fn is_halftone(number: u8, rule: &str) -> bool {
     number != 1 && HALFTONE.contains(&rule)
 }
 
-/// An `ExtGState` with `/HT`: the object, the path to the state, the `/HT` value.
-pub(crate) type Halftone = (ObjId, Vec<Vec<u8>>, Object);
+/// An `ExtGState` with `/HT`: the object, the path to the state, the halftone and its components (the
+/// objects at the end of the references), one set for all the states of a halftone.
+pub(crate) type Halftone = (ObjId, Vec<Vec<u8>>, Rc<BTreeSet<ObjId>>);
 
 /// Paths of the dictionaries of `dict` that may be an `ExtGState`: itself and the direct
 /// entries of its `/ExtGState` and of its direct `/Resources /ExtGState`.
@@ -116,7 +120,15 @@ fn states_in(dict: &Dict) -> Vec<Vec<Vec<u8>>> {
 }
 
 /// Every `ExtGState` `/HT` of the live objects.
-fn halftone_holders(store: &Store) -> Vec<Halftone> {
+fn halftone_holders(doc: &Document) -> Vec<Halftone> {
+    let store = doc.store();
+    let ends = Ends::default();
+    let components = |halftone: Option<ObjId>, dict: Option<Dict>| -> Rc<BTreeSet<ObjId>> {
+        let values = dict.iter().flat_map(Dict::iter);
+        let named = values.filter_map(|(_, component)| ends.id(store, component));
+        Rc::new(halftone.into_iter().chain(named).collect())
+    };
+    let mut known: BTreeMap<ObjId, Rc<BTreeSet<ObjId>>> = BTreeMap::new();
     let mut found = Vec::new();
     for number in 1..store.next_id().num {
         let Some(r#gen) = store.live_gen(number) else {
@@ -128,7 +140,14 @@ fn halftone_holders(store: &Store) -> Vec<Halftone> {
         };
         for path in states_in(&dict) {
             if let Some(value) = walk(&dict, &path).and_then(|state| state.get(b"HT").cloned()) {
-                found.push((id, path, value));
+                let reached = match ends.id(store, &value) {
+                    Some(id) => {
+                        let read = || components(Some(id), dict_of(store, id));
+                        Rc::clone(known.entry(id).or_insert_with(read))
+                    }
+                    None => components(None, value.as_dict().cloned()),
+                };
+                found.push((id, path, reached));
             }
         }
     }
@@ -137,10 +156,11 @@ fn halftone_holders(store: &Store) -> Vec<Halftone> {
 
 /// The `/HT` keys to remove for a halftone finding at `place`.
 fn halftone_cuts(
-    store: &Store,
+    doc: &Document,
     place: &Place,
     holders: &mut Option<Vec<Halftone>>,
 ) -> Result<Vec<(ObjId, Cut)>, String> {
+    let store = doc.store();
     let id = match (place.object, &place.span) {
         (Some(id), None) => id,
         _ => return Err("the halftone is not in an object the step can edit".into()),
@@ -165,22 +185,10 @@ fn halftone_cuts(
             )),
         };
     }
-    let target = Object::Ref(id);
-    let reaches = |value: &Object| {
-        if *value == target {
-            return true;
-        }
-        let dict = match value {
-            Object::Ref(other) => dict_of(store, *other),
-            Object::Dict(dict) => Some(dict.clone()),
-            _ => None,
-        };
-        dict.is_some_and(|dict| dict.iter().any(|(_, component)| *component == target))
-    };
     let cuts: Vec<_> = holders
-        .get_or_insert_with(|| halftone_holders(store))
+        .get_or_insert_with(|| halftone_holders(doc))
         .iter()
-        .filter(|(_, _, value)| reaches(value))
+        .filter(|(_, _, reached)| reached.contains(&id))
         .map(|(holder, path, _)| (*holder, (path.clone(), ht.clone())))
         .collect();
     if cuts.is_empty() {
@@ -233,10 +241,10 @@ fn walk(dict: &Dict, path: &[Vec<u8>]) -> Option<Dict> {
 }
 
 /// The object and the path of the dictionary the catalog holds at `key`.
-fn under_catalog(store: &Store, key: &[u8]) -> Option<(ObjId, Vec<Vec<u8>>)> {
-    let root = store.root()?;
-    match dict_of(store, root)?.get(key)? {
-        Object::Ref(id) => Some((*id, Vec::new())),
+fn under_catalog(doc: &Document, key: &[u8]) -> Option<(ObjId, Vec<Vec<u8>>)> {
+    let root = doc.store().root()?;
+    match dict_of(doc.store(), root)?.get(key)? {
+        value @ Object::Ref(_) => Some((chain::id(doc, value)?, Vec::new())),
         Object::Dict(_) => Some((root, vec![key.to_vec()])),
         _ => None,
     }
@@ -252,22 +260,22 @@ pub(crate) fn cuts_for(
 ) -> Result<Vec<(ObjId, Cut)>, String> {
     let store = doc.store();
     if is_halftone(number, rule) {
-        return halftone_cuts(store, place, halftones);
+        return halftone_cuts(doc, place, halftones);
     }
     let named = place.key.clone().unwrap_or_default().into_bytes();
     if let Some((_, keys)) = graphics(number).iter().find(|(id, _)| *id == rule) {
         let holder = graphics_holder(store, place);
         let keys = keys.iter().map(|key| key.as_bytes().to_vec()).collect();
-        return found(store, holder, keys);
+        return found(doc, holder, keys);
     }
     let (holder, keys): (Holder, Vec<Vec<u8>>) = match rule {
         "6.10-1" => (
-            under_catalog(store, b"Names"),
+            under_catalog(doc, b"Names"),
             vec![b"AlternatePresentations".to_vec()],
         ),
-        "6.1.12-1" => (under_catalog(store, b"Perms"), vec![named]),
+        "6.1.12-1" => (under_catalog(doc, b"Perms"), vec![named]),
         "6.1.11-2" => (
-            under_catalog(store, b"Names"),
+            under_catalog(doc, b"Names"),
             vec![b"EmbeddedFiles".to_vec()],
         ),
         "6.1.11-1" => (
@@ -281,33 +289,39 @@ pub(crate) fn cuts_for(
         "6.9-1" | "6.4.1-3" | "6.4.2-1" => (
             match place.object {
                 Some(id) => Some((id, Vec::new())),
-                None => under_catalog(store, b"AcroForm"),
+                None => under_catalog(doc, b"AcroForm"),
             },
             vec![named],
         ),
         _ => (place.object.map(|id| (id, Vec::new())), vec![named]),
     };
-    found(store, holder, keys)
+    found(doc, holder, keys)
 }
 
 /// The keys of `keys` present at `holder` (`/Subtype2` only with the value `/PS`, `/TR2`
 /// only with a value other than `/Default`, `/Interpolate` only with one other than
 /// `false`).
-fn found(store: &Store, holder: Holder, keys: Vec<Vec<u8>>) -> Result<Vec<(ObjId, Cut)>, String> {
+fn found(doc: &Document, holder: Holder, keys: Vec<Vec<u8>>) -> Result<Vec<(ObjId, Cut)>, String> {
     let Some((id, path)) = holder else {
         return Err("the dictionary of the key is not an object the step can edit".into());
     };
-    let dict = dict_of(store, id)
+    let dict = dict_of(doc.store(), id)
         .and_then(|dict| walk(&dict, &path))
         .ok_or_else(|| format!("object {} {} holds no dictionary there", id.num, id.r#gen))?;
     let found: Vec<_> = keys
         .into_iter()
-        .filter(|key| match (key.as_slice(), dict.get(key)) {
-            (_, None) => false,
-            (b"Subtype2", Some(value)) => value.as_name() == Some(b"PS".as_slice()),
-            (b"TR2", Some(value)) => value.as_name() != Some(b"Default".as_slice()),
-            (b"Interpolate", Some(value)) => *value != Object::Bool(false),
-            _ => !key.is_empty(),
+        .filter(|key| {
+            let Some(value) = dict.get(key) else {
+                return false;
+            };
+            let value = chain::object(doc, value);
+            let name = value.as_ref().and_then(Object::as_name);
+            match key.as_slice() {
+                b"Subtype2" => name == Some(b"PS".as_slice()),
+                b"TR2" => name != Some(b"Default".as_slice()),
+                b"Interpolate" => value != Some(Object::Bool(false)),
+                _ => !key.is_empty(),
+            }
         })
         .map(|key| (id, (path.clone(), key)))
         .collect();

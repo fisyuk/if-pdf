@@ -1,7 +1,8 @@
 //! Traversal of the objects reachable from a page or an annotation, and the ISO 15930-4 §6.16
 //! transparency keys in them (brief S1-59, P1a, step 3; T2): for `ExtGState` — `/CA`, `/ca` not 1,
 //! `/BM` neither `Normal` nor `Compatible`, `/SMask` not `/None`; for an image — `/SMask` not
-//! `/None`, `SMaskInData` not 0; for a form — `/Group` with `/S /Transparency`; for an annotation
+//! `/None`, `SMaskInData` not 0 of a JPX (the key has no meaning for another filter, ISO 32000-2
+//! Table 87); for a form — `/Group` with `/S /Transparency`; for an annotation
 //! dictionary — `/CA`, `/ca`, `/BM` (ISO 32000-2 Table 166).
 //!
 //! The traversal covers the resources (`/ExtGState`, `/XObject`, `/Pattern`, `/Font`) in depth:
@@ -11,6 +12,9 @@
 //! its key is removed. The same traversal judges 'by presence' the appearance streams that the
 //! renderer does not draw (T10): a stream is transparent if the traversal finds at least one edit
 //! in it.
+//!
+//! Every value is read at the end of its references ([`crate::read`], S1-246), and an edit stands in
+//! the dictionary that names it: the object a reference leads to is not touched, others may use it.
 //!
 //! An edit is a place (the holder — an indirect object, the path to a direct value in it), a key
 //! and a new value; the object is edited in place, the number stays. No recursion: a work queue,
@@ -25,6 +29,7 @@ use std::sync::Arc;
 use ifpdf_model::{Body, Dict, Document, Name, ObjId, Object, Parsed};
 
 use crate::error::{Error, LIMIT, NOT_READY};
+use crate::read::{Held, held, readable, set};
 
 /// A path step inside an indirect object: a dictionary key (for a stream — of its dictionary) or an
 /// array element number.
@@ -151,10 +156,19 @@ impl<'d> Walker<'d> {
         }
     }
 
-    /// Start of the traversal: the value of `role` at place `path` of object `holder`.
+    /// Start of the traversal: the value of `role` at place `path` of object `holder`; with an
+    /// empty path the object at the end of the references of `holder`.
     pub(crate) fn root(&mut self, role: Role, holder: ObjId, path: Vec<Step>) -> Result<(), Error> {
-        let Some(parsed) = self.doc.get(holder)? else {
-            return Ok(());
+        let (holder, parsed) = if path.is_empty() {
+            match held(self.doc, Some(&Object::Ref(holder)))? {
+                Some(Held::At(id, parsed)) => (id, parsed),
+                _ => return Ok(()),
+            }
+        } else {
+            match self.doc.get(holder)? {
+                Some(parsed) => (holder, parsed),
+                None => return Ok(()),
+            }
         };
         let place = (holder, path, role);
         if !self.known.contains(&place) && self.seen.insert(place.clone()) {
@@ -247,30 +261,37 @@ impl<'d> Walker<'d> {
     /// The `/Font [font size]` font of a state (Table 57; an array direct or by reference): the
     /// first element without copying the array (diff review of P1a, S1 (v)).
     fn font_of(&self, value: &Object) -> Result<Option<ObjId>, Error> {
-        let first = |items: &[Object]| items.first().and_then(Object::as_ref_id);
-        Ok(match value {
-            Object::Array(items) => first(items),
-            Object::Ref(id) => match self.doc.get(*id)?.as_deref().map(|parsed| &parsed.body) {
-                Some(Body::Object(Object::Array(items))) => first(items),
-                _ => None,
-            },
+        let font = held(self.doc, Some(value))?;
+        Ok(match font.as_ref().and_then(Held::object) {
+            Some(Object::Array(items)) => items.first().and_then(Object::as_ref_id),
             _ => None,
         })
     }
 
     /// The `/Group` of a form with `/S /Transparency` (a dictionary direct or by reference): only
     /// `/S`, without copying the dictionary (diff review of P1a, S1 (v)).
-    fn transparency_group(&self, value: &Object) -> Result<bool, Error> {
-        let of = |dict: &Dict| dict.get(b"S").and_then(Object::as_name) == Some(b"Transparency");
-        Ok(match value {
-            Object::Dict(dict) => of(dict),
-            Object::Ref(id) => match self.doc.get(*id)?.as_deref().map(|parsed| &parsed.body) {
-                Some(Body::Object(Object::Dict(dict))) => of(dict),
-                Some(Body::Stream(stream)) => of(&stream.dict),
-                _ => false,
-            },
-            _ => false,
-        })
+    fn transparency_group(&self, value: Option<&Object>) -> Result<bool, Error> {
+        let Some(group) = held(self.doc, value)? else {
+            return Ok(false);
+        };
+        let dict = group.dict().or(group.stream().map(|(_, dict)| dict));
+        self.is(dict.and_then(|dict| dict.get(b"S")), b"Transparency")
+    }
+
+    /// Whether a value is the name `name`; one that cannot be read is not.
+    fn is(&self, value: Option<&Object>, name: &[u8]) -> Result<bool, Error> {
+        let value = readable(held(self.doc, value))?;
+        Ok(value.as_ref().and_then(Held::name) == Some(name))
+    }
+
+    /// The last filter of an image is `JPXDecode`.
+    fn jpx(&self, dict: &Dict) -> Result<bool, Error> {
+        let filter = readable(held(self.doc, dict.get(b"Filter")))?;
+        let last = match filter.as_ref().and_then(Held::object) {
+            Some(Object::Array(items)) => items.last(),
+            filter => filter,
+        };
+        self.is(last, b"JPXDecode")
     }
 
     fn process(&mut self, item: &Item) -> Result<(), Error> {
@@ -297,10 +318,8 @@ impl<'d> Walker<'d> {
                 }
             }
             Role::ExtGState => {
-                self.alpha_blend(dict, item);
-                if let Some(mask) = dict.get(b"SMask")
-                    && !is_name(mask, b"None")
-                {
+                self.alpha_blend(dict, item)?;
+                if self.masked(dict)? {
                     self.change(item, b"SMask", Some(Object::Name(Name::new("None"))));
                 }
                 // `/Font [font size]` (Table 57): a Type 3 font carries resources.
@@ -310,46 +329,53 @@ impl<'d> Walker<'d> {
                     self.root(Role::Font, id, Vec::new())?;
                 }
             }
-            Role::XObject if stream => match dict.get(b"Subtype").and_then(Object::as_name) {
-                Some(b"Image") => {
-                    if let Some(mask) = dict.get(b"SMask")
-                        && !is_name(mask, b"None")
-                    {
-                        self.change(item, b"SMask", None);
+            Role::XObject if stream => {
+                let kind = readable(held(self.doc, dict.get(b"Subtype")))?;
+                match kind.as_ref().and_then(Held::name) {
+                    Some(b"Image") => {
+                        if self.masked(dict)? {
+                            self.change(item, b"SMask", None);
+                        }
+                        let zero = |flag: &Object| *flag == Object::Int(0);
+                        if set(self.doc, dict.get(b"SMaskInData"), zero)? && self.jpx(dict)? {
+                            self.change(item, b"SMaskInData", Some(Object::Int(0)));
+                        }
                     }
-                    if let Some(flag) = dict.get(b"SMaskInData")
-                        && *flag != Object::Int(0)
-                    {
-                        self.change(item, b"SMaskInData", Some(Object::Int(0)));
-                    }
+                    Some(b"Form") | None => self.form(dict, item)?,
+                    Some(_) => {}
                 }
-                Some(b"Form") | None => self.form(dict, item)?,
-                Some(_) => {}
-            },
+            }
             Role::Form if stream => self.form(dict, item)?,
             Role::XObject | Role::Form => {}
-            Role::Pattern => match dict.get(b"PatternType").and_then(Object::as_int) {
-                Some(1) if stream => {
-                    if let Some(resources) = dict.get(b"Resources") {
-                        self.push(Role::Resources, resources, item, key(b"Resources"))?;
+            Role::Pattern => {
+                let kind = readable(held(self.doc, dict.get(b"PatternType")))?;
+                match kind
+                    .as_ref()
+                    .and_then(Held::object)
+                    .and_then(Object::as_int)
+                {
+                    Some(1) if stream => {
+                        if let Some(resources) = dict.get(b"Resources") {
+                            self.push(Role::Resources, resources, item, key(b"Resources"))?;
+                        }
                     }
-                }
-                Some(2) => {
-                    if let Some(state) = dict.get(b"ExtGState") {
-                        self.push(Role::ExtGState, state, item, key(b"ExtGState"))?;
+                    Some(2) => {
+                        if let Some(state) = dict.get(b"ExtGState") {
+                            self.push(Role::ExtGState, state, item, key(b"ExtGState"))?;
+                        }
                     }
+                    _ => {}
                 }
-                _ => {}
-            },
+            }
             Role::Font => {
-                if dict.get(b"Subtype").and_then(Object::as_name) == Some(b"Type3")
+                if self.is(dict.get(b"Subtype"), b"Type3")?
                     && let Some(resources) = dict.get(b"Resources")
                 {
                     self.push(Role::Resources, resources, item, key(b"Resources"))?;
                 }
             }
             Role::Annotation => {
-                self.alpha_blend(dict, item);
+                self.alpha_blend(dict, item)?;
                 if let Some(ap) = dict.get(b"AP") {
                     let (streams, viewed) = appearance_streams(self.doc, ap)?;
                     self.spend(viewed)?;
@@ -363,28 +389,22 @@ impl<'d> Walker<'d> {
     }
 
     /// `/CA`, `/ca`, `/BM` of a dictionary (ExtGState, annotation).
-    fn alpha_blend(&mut self, dict: &Dict, item: &Item) {
-        const ALPHA: [&[u8]; 2] = [b"CA", b"ca"];
-        for name in ALPHA {
-            if let Some(value) = dict.get(name)
-                && !is_one(value)
-            {
-                self.change(item, name, Some(Object::Int(1)));
-            }
+    fn alpha_blend(&mut self, dict: &Dict, item: &Item) -> Result<(), Error> {
+        for (name, value) in alpha_blend(self.doc, dict)? {
+            self.change(item, name, Some(value));
         }
-        if let Some(blend) = dict.get(b"BM")
-            && !is_name(blend, b"Normal")
-            && !is_name(blend, b"Compatible")
-        {
-            self.change(item, b"BM", Some(Object::Name(Name::new("Normal"))));
-        }
+        Ok(())
+    }
+
+    /// `/SMask` of a dictionary (ExtGState, image) other than `/None`.
+    fn masked(&self, dict: &Dict) -> Result<bool, Error> {
+        let none = |mask: &Object| is_name(mask, b"None");
+        Ok(set(self.doc, dict.get(b"SMask"), none)?)
     }
 
     /// A form: `/Group /S /Transparency` is removed, `/Resources` goes into the traversal.
     fn form(&mut self, dict: &Dict, item: &Item) -> Result<(), Error> {
-        if let Some(group) = dict.get(b"Group")
-            && self.transparency_group(group)?
-        {
+        if self.transparency_group(dict.get(b"Group"))? {
             self.change(item, b"Group", None);
         }
         if let Some(resources) = dict.get(b"Resources") {
@@ -401,12 +421,9 @@ impl<'d> Walker<'d> {
         name: &[u8],
         role: Role,
     ) -> Result<(), Error> {
-        let (parsed, holder, path) = match value {
-            Object::Ref(id) => match self.doc.get(*id)? {
-                Some(parsed) => (parsed, *id, Vec::new()),
-                None => return Ok(()),
-            },
-            Object::Dict(_) => {
+        let (parsed, holder, path) = match held(self.doc, Some(value))? {
+            Some(Held::At(id, parsed)) => (parsed, id, Vec::new()),
+            Some(Held::Here(Object::Dict(_))) => {
                 let mut path = item.path.clone();
                 path.push(key(name));
                 (item.parsed.clone(), item.holder, path)
@@ -434,6 +451,26 @@ fn key(name: &[u8]) -> Step {
     Step::Key(name.to_vec())
 }
 
+/// The keys `/CA`, `/ca`, `/BM` of a dictionary (ExtGState, annotation) that hold transparency, each
+/// with its neutral value. A `/BM` array is one whatever its names are.
+pub(crate) fn alpha_blend(
+    doc: &Document,
+    dict: &Dict,
+) -> Result<Vec<(&'static [u8], Object)>, Error> {
+    const ALPHA: [&[u8]; 2] = [b"CA", b"ca"];
+    let mut out = Vec::new();
+    for name in ALPHA {
+        if set(doc, dict.get(name), is_one)? {
+            out.push((name, Object::Int(1)));
+        }
+    }
+    let normal = |blend: &Object| is_name(blend, b"Normal") || is_name(blend, b"Compatible");
+    if set(doc, dict.get(b"BM"), normal)? {
+        out.push((b"BM", Object::Name(Name::new("Normal"))));
+    }
+    Ok(out)
+}
+
 /// The `/AP` streams (`/N`, `/R`, `/D`; a stream or a state dictionary) in order, without repeats,
 /// and the number of elements viewed (the `/AP` dictionary — 1, a state dictionary — its pairs): it
 /// goes into the count of the caller's limit (diff review of P1a, S1 (b)). Dictionaries are not
@@ -444,60 +481,30 @@ pub(crate) fn appearance_streams(
 ) -> Result<(Vec<ObjId>, usize), Error> {
     let mut out: Vec<ObjId> = Vec::new();
     let mut known: BTreeSet<ObjId> = BTreeSet::new();
-    let mut viewed = 0usize;
-    with_dict(doc, ap, |dict| {
-        viewed = viewed.saturating_add(1);
-        for name in [&b"N"[..], b"R", b"D"] {
-            let Some(value) = dict.get(name) else {
-                continue;
-            };
-            if let Object::Ref(id) = value
-                && is_stream(doc, *id)?
-            {
-                if known.insert(*id) {
-                    out.push(*id);
+    let ap = held(doc, Some(ap))?;
+    let Some(dict) = ap.as_ref().and_then(Held::dict) else {
+        return Ok((out, 0));
+    };
+    let mut viewed = 1usize;
+    for name in [&b"N"[..], b"R", b"D"] {
+        let Some(value) = held(doc, dict.get(name))? else {
+            continue;
+        };
+        let mut push = |value: &Held<'_>| {
+            let stream = value.stream().map(|(id, _)| id);
+            out.extend(stream.filter(|id| known.insert(*id)));
+        };
+        push(&value);
+        if let Some(states) = value.dict() {
+            viewed = viewed.saturating_add(states.len());
+            for (_, state) in states.iter() {
+                if let Some(state) = held(doc, Some(state))? {
+                    push(&state);
                 }
-                continue;
             }
-            with_dict(doc, value, |states| {
-                viewed = viewed.saturating_add(states.len());
-                for (_, state) in states.iter() {
-                    if let Object::Ref(id) = state
-                        && is_stream(doc, *id)?
-                        && known.insert(*id)
-                    {
-                        out.push(*id);
-                    }
-                }
-                Ok(())
-            })?;
         }
-        Ok(())
-    })?;
-    Ok((out, viewed))
-}
-
-/// A dictionary — direct or by reference (not a stream) — without a copy: `f` gets it for the
-/// duration of the call; not a dictionary — `None`.
-fn with_dict<T>(
-    doc: &Document,
-    value: &Object,
-    f: impl FnOnce(&Dict) -> Result<T, Error>,
-) -> Result<Option<T>, Error> {
-    match value {
-        Object::Dict(dict) => f(dict).map(Some),
-        Object::Ref(id) => match doc.get(*id)?.as_deref().map(|parsed| &parsed.body) {
-            Some(Body::Object(Object::Dict(dict))) => f(dict).map(Some),
-            _ => Ok(None),
-        },
-        _ => Ok(None),
     }
-}
-
-fn is_stream(doc: &Document, id: ObjId) -> Result<bool, Error> {
-    Ok(doc
-        .get(id)?
-        .is_some_and(|parsed| matches!(parsed.body, Body::Stream(_))))
+    Ok((out, viewed))
 }
 
 /// The path to direct dictionary `target` inside object `holder` (a search by equality, the first

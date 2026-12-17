@@ -402,7 +402,9 @@ impl Drop for Cleanup {
 }
 
 /// An image with its data in an external file (`/F`, ISO 32000-2, 7.3.8.2; D8 of S1-159) is not
-/// kept: after the file changes, the kept render equals the fresh render of the new data.
+/// kept: after the file changes, the kept render equals the fresh render of the new data. Nor is
+/// the record of its reading (S1-238 P2 (M)): the prepared page of a window over the image, the file
+/// then replaced by a short one, serves a window that misses the image with the new note.
 #[test]
 fn external_image_data_not_kept() {
     let folder = std::env::temp_dir().join(format!("s178_external-{}", std::process::id()));
@@ -426,6 +428,37 @@ fn external_image_data_not_kept() {
     let second = same(&doc, &kept, &Options::new(72)).expect("renders");
     assert_ne!(first.plates, second.plates, "the file change shows");
     assert_eq!(kept.stats().items, 0, "{:?}", kept.stats());
+
+    pdf.page = "/MediaBox [0 0 144 432]".into();
+    pdf.content = b"q 72 0 0 72 20 350 cm /A Do Q 0 1 1 0 k 10 10 100 60 re f".to_vec();
+    let mut doc = Document::open(Bytes::from(pdf.bytes()), &Limits::default()).unwrap();
+    doc.set_external_files(ifpdf_model::ExternalFiles::InFolder(folder.clone()));
+    let doc = Arc::new(doc);
+    let kept = KeptDocument::new(doc.clone(), u64::MAX);
+    let window = |y, height| {
+        let mut options = banded(72);
+        options.window = Some(Window {
+            x: 0,
+            y,
+            width: 144,
+            height,
+        });
+        options
+    };
+    let bottom = window(350, 70);
+    let page = doc.page(1).unwrap().unwrap();
+    let whole = render(&doc, &page, &bottom).expect("renders");
+    same(&doc, &kept, &window(0, 120)).expect("renders");
+    std::fs::write(&file, samples(40, 200)).unwrap();
+    // Once: a second call would be answered by the page record of this one.
+    let short = same(&doc, &kept, &bottom).expect("renders");
+    assert_ne!(
+        format!("{:?}", short.repairs),
+        format!("{:?}", whole.repairs),
+        "the short data show"
+    );
+    let stats = kept.stats();
+    assert_eq!((stats.prepared_hits, stats.images), (1, 0), "{stats:?}");
 }
 
 /// A file of the objects 1, 2, … with a cross-reference table; object 1 is the catalog.
@@ -1090,7 +1123,9 @@ fn flate_index_serves_windows() {
     );
     check(&w2);
     let second = kept.stats();
-    assert_eq!(second.resumed, 3, "{second:?}");
+    // A and its `/SMask`. W2 misses B: the prepared page that W1's render put answers it from the
+    // record of its reading (S1-238 P2), and its stream is not asked for.
+    assert_eq!((second.resumed, second.images), (2, 1), "{second:?}");
     // W2's lookups (the page record, five image records, the links) equal those of W2 on a store
     // that holds every record, after W1: there no record misses, so no index is looked up. (W1's
     // own step makes the same index lookups as W2, each after a record miss, so it would not show

@@ -14,6 +14,8 @@ use ifpdf_cos::filter::Work;
 use ifpdf_cos::{Body, Bytes, Dict, ObjId, Object, Put, Store, Stream, StreamData};
 use ifpdf_model::{Batch, Document};
 
+use crate::chain;
+
 /// Codecs this step decodes (ISO 32000-1, 7.4, Table 6: the general, lossless ones).
 const GENERAL: [&[u8]; 5] = [
     b"ASCIIHexDecode",
@@ -28,7 +30,7 @@ pub(crate) fn rule(number: u8) -> &'static str {
     if number == 1 { "6.1.10-1" } else { "6.1.7.2-1" }
 }
 
-/// Names of the `/Filter` chain of `dict`, references resolved through `get`; a value
+/// Names of the filters of `dict`, references resolved through `get`; a value
 /// that is not a name or an array of names — `None`.
 fn chain(get: &dyn Fn(ObjId) -> Option<Object>, dict: &Dict) -> Option<Vec<Vec<u8>>> {
     let resolve = |value: &Object| match value {
@@ -48,11 +50,8 @@ fn chain(get: &dyn Fn(ObjId) -> Option<Object>, dict: &Dict) -> Option<Vec<Vec<u
 }
 
 /// Why the stream `id` cannot be decoded by this step; `None` — it can.
-fn refusal(store: &Store, stream: &Stream) -> Option<String> {
-    let get = |id: ObjId| match store.get(id).ok()??.body.clone() {
-        Body::Object(object) => Some(object),
-        Body::Stream(_) => None,
-    };
+fn refusal(doc: &Document, stream: &Stream) -> Option<String> {
+    let get = |id: ObjId| chain::object(doc, &Object::Ref(id));
     if stream.dict.get(b"F").is_some() {
         return Some("the stream data is in an external file (/F)".into());
     }
@@ -111,7 +110,7 @@ pub(crate) fn fix_for(
     let Body::Stream(stream) = &parsed.body else {
         return Err("the object is not a stream".into());
     };
-    if let Some(reason) = refusal(doc.store(), stream) {
+    if let Some(reason) = refusal(doc, stream) {
         return Err(reason);
     }
     decoded(doc.store(), stream, limits, work).map(|_| ())

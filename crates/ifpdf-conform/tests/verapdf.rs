@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use ifpdf_conform::testing::verapdf::{Flavour, Outcome, VeraPdf, report};
+use ifpdf_conform::testing::verapdf::{Answer, Flavour, Outcome, VeraPdf, answered, report};
 use ifpdf_cos::testing::{document, page, paint, stream_object};
 
 /// A one-page PDF; `stream` — the content stream dictionary (`/F` or empty).
@@ -129,4 +129,26 @@ fn input_without_job_panics() {
         <validationReport isCompliant="true"><details/></validationReport></job></jobs>
         <batchSummary encrypted="0"/></report>"#;
     report(xml, &["a.pdf".to_owned(), "b.pdf".to_owned()]);
+}
+
+fn answer(code: i32, stdout: &str) -> Answer {
+    Answer {
+        code: Some(code),
+        stdout: stdout.to_owned(),
+        stderr: String::new(),
+    }
+}
+
+/// Text in place of the report, with a code a report has: asked once more.
+#[test]
+fn no_report_is_asked_again() {
+    let mut answers = [answer(1, "# no memory"), answer(0, "<report/>")].into_iter();
+    let got = answered(|| answers.next().unwrap());
+    assert_eq!((got.code, got.stdout.as_str()), (Some(0), "<report/>"));
+}
+
+#[test]
+#[should_panic(expected = "exit code Some(1), stdout \"# no memory\"")]
+fn no_report_twice_panics_with_the_text() {
+    answered(|| answer(1, "# no memory"));
 }

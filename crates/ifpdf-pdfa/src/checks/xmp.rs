@@ -16,6 +16,7 @@ use ifpdf_xmp::{Fault, Packet, Shape, Value};
 use super::schemas::{self, Index};
 use super::{Ctx, Got, Stop, at, at_key};
 use super::{encoding, properties};
+use crate::chain;
 use crate::claim::PDFAID;
 use crate::parts::Conformance;
 
@@ -110,12 +111,12 @@ fn catalog(cx: &mut Ctx<'_>) -> Arc<Catalog> {
         return Arc::clone(catalog);
     }
     let found = match cx.doc.catalog().get(b"Metadata") {
-        Some(Object::Ref(id)) => match cx.doc.get(*id) {
-            Ok(Some(parsed)) => match &parsed.body {
+        Some(Object::Ref(id)) => match chain::get(cx.doc, *id) {
+            Ok(Some((id, parsed))) => match &parsed.body {
                 ifpdf_cos::Body::Stream(stream) => {
-                    let (state, bytes) = read(cx, *id, stream);
+                    let (state, bytes) = read(cx, id, stream);
                     Catalog {
-                        stream: Some((*id, stream.dict.clone())),
+                        stream: Some((id, stream.dict.clone())),
                         index: Index::of(Some(&state)),
                         state: Some(state),
                         bytes,
@@ -134,7 +135,7 @@ fn catalog(cx: &mut Ctx<'_>) -> Arc<Catalog> {
                 bytes: None,
                 index: Index::default(),
             },
-            Err(error) => {
+            Err((id, error)) => {
                 let state = State::Stopped(Stop {
                     reason: format!("object {} {}: {}", id.num, id.r#gen, error.kind.code()),
                     cause: Cause::File,
@@ -564,7 +565,7 @@ fn info(cx: &mut Ctx<'_>, packet: Option<&Packet>) {
         .store()
         .file()
         .and_then(|file| file.trailer().get(b"Info"))
-        .and_then(Object::as_ref_id);
+        .and_then(|info| cx.end_of(info));
     for (key, _, _, rule) in INFO {
         let rules: &[&str] = if one { &[rule] } else { &[] };
         let Some(value) = cx.value(&info, key.as_bytes(), rules) else {

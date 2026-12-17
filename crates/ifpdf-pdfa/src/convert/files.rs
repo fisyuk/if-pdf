@@ -9,6 +9,8 @@ use ifpdf_conform::Error;
 use ifpdf_cos::{Body, ErrorKind, Name, ObjId, Object, Put};
 use ifpdf_model::{Batch, Document};
 
+use crate::chain::{self, Ends};
+
 /// One edit of the step.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub(crate) enum Fix {
@@ -35,7 +37,8 @@ pub(crate) fn fix_for(doc: &Document, rule: &str, id: ObjId) -> Option<Fix> {
     match (&parsed.body, fix) {
         (Body::Stream(stream), Fix::Mime) => stream.dict.get(b"Subtype").is_none().then_some(fix),
         (Body::Object(Object::Dict(dict)), Fix::Unicode) => {
-            let file = matches!(dict.get(b"F"), Some(Object::Str(_)));
+            let file = dict.get(b"F").and_then(|file| chain::object(doc, file));
+            let file = matches!(file, Some(Object::Str(_)));
             (file && dict.get(b"UF").is_none() && dict.get(b"EF").is_some()).then_some(fix)
         }
         (Body::Object(Object::Dict(dict)), Fix::Relationship | Fix::Associate) => {
@@ -55,6 +58,7 @@ pub(crate) fn run(
     fixes: &BTreeMap<ObjId, Vec<Fix>>,
 ) -> Result<usize, Error> {
     let mut associate = Vec::new();
+    let ends = Ends::default();
     for (&id, list) in fixes {
         let mut own = list.clone();
         if own.contains(&Fix::Associate) {
@@ -64,6 +68,13 @@ pub(crate) fn run(
         if own.is_empty() {
             continue;
         }
+        // `/F` at the end of its references: `/UF` gets the string itself.
+        let file = match batch.get(id)?.as_deref().map(|parsed| &parsed.body) {
+            Some(Body::Object(Object::Dict(dict))) => dict
+                .get(b"F")
+                .and_then(|file| ends.object(batch.store(), file)),
+            _ => None,
+        };
         batch.edit(id, |put| {
             let dict = match put {
                 Put::Stream { dict, .. } => dict,
@@ -79,8 +90,8 @@ pub(crate) fn run(
                         );
                     }
                     Fix::Unicode => {
-                        if let Some(Object::Str(file)) = dict.get(b"F").cloned() {
-                            dict.insert(Name::new("UF"), Object::Str(file));
+                        if let Some(Object::Str(file)) = &file {
+                            dict.insert(Name::new("UF"), Object::Str(file.clone()));
                         }
                     }
                     Fix::Relationship => {
@@ -111,8 +122,10 @@ pub(crate) fn run(
         };
         let refs = associate.iter().map(|id| Object::Ref(*id));
         match catalog.get(b"AF") {
-            Some(Object::Ref(array)) => {
-                let array = *array;
+            Some(list @ Object::Ref(_)) => {
+                let array = ends.id(batch.store(), list).ok_or_else(|| {
+                    malformed("/AF of the catalog is a chain of references that loops")
+                })?;
                 batch.edit(array, |put| match put {
                     Put::Object(Object::Array(items)) => {
                         items.extend(refs);

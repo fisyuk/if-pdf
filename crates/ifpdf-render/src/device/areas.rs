@@ -4,7 +4,8 @@
 //! its room covers the build's need, and leaves what the build leaves: `far`, the work in the
 //! page's count, the same area for the clip cache.
 //!
-//! The records of the shading draws (S1-238 (G)) share the budget and the charge with the areas.
+//! The records of the shading draws (S1-238 (G)) and of the image readings (S1-238 P2 (M)) share
+//! the budget and the charge with the areas.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -12,10 +13,11 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use ifpdf_content::{Clip, GState};
-use ifpdf_raster::{Area, Work};
+use ifpdf_raster::{Area, PixelRect, Work};
 
 use super::{Device, Outside, compose};
 use crate::Error;
+use crate::image::KeptReading;
 use crate::shading::Kept as KeptShade;
 
 /// One kept build of a clip node over the page's base: the area itself (its memory counts at its
@@ -32,6 +34,8 @@ pub(crate) struct AreaRecord {
     list: Vec<(usize, KeptArea)>,
     /// The records of the shading draws, by the places their sites name ([`Outside::Shade`]).
     shades: Vec<Arc<KeptShade>>,
+    /// The records of the image readings, by the places their sites name ([`Outside::Image`]).
+    images: Vec<Arc<KeptReading>>,
     /// The bytes as the allocator's blocks.
     pub(crate) bytes: u64,
 }
@@ -76,11 +80,12 @@ pub(super) struct Areas {
 }
 
 enum Book {
-    /// A put: the areas and the shading records so far, their blocks without the lists', and the
-    /// bytes they may hold.
+    /// A put: the areas, the shading and the image records so far, their blocks without the
+    /// lists', and the bytes they may hold.
     Put {
         kept: HashMap<usize, KeptArea>,
         shades: Vec<Arc<KeptShade>>,
+        images: Vec<Arc<KeptReading>>,
         blocks: u64,
         budget: u64,
     },
@@ -97,36 +102,41 @@ impl Device<'_> {
             book: Book::Put {
                 kept: HashMap::new(),
                 shades: Vec::new(),
+                images: Vec::new(),
                 blocks: 0,
                 budget,
             },
         });
     }
 
-    /// A put: the areas and shading records kept, `None` where there is none; no more are kept.
+    /// A put: the areas and the records kept, `None` where there is none; no more are kept.
     pub(crate) fn take_areas(&mut self) -> Option<AreaRecord> {
         let Book::Put {
             kept,
             mut shades,
+            mut images,
             blocks,
             ..
         } = self.areas.take()?.book
         else {
             return None;
         };
-        if kept.is_empty() && shades.is_empty() {
+        if kept.is_empty() && shades.is_empty() && images.is_empty() {
             return None;
         }
         let mut list: Vec<(usize, KeptArea)> = kept.into_iter().collect();
         list.sort_unstable_by_key(|(copy, _)| *copy);
         crate::kept::fit(&mut list);
         crate::kept::fit(&mut shades);
+        crate::kept::fit(&mut images);
         let bytes = blocks
             .saturating_add(crate::kept::vec_block(&list))
-            .saturating_add(crate::kept::vec_block(&shades));
+            .saturating_add(crate::kept::vec_block(&shades))
+            .saturating_add(crate::kept::vec_block(&images));
         Some(AreaRecord {
             list,
             shades,
+            images,
             bytes,
         })
     }
@@ -191,6 +201,7 @@ impl Device<'_> {
                 Book::Put {
                     kept,
                     shades,
+                    images,
                     blocks,
                     budget,
                 },
@@ -205,7 +216,7 @@ impl Device<'_> {
             return;
         }
         let more = blocks.saturating_add(crate::image::area_blocks(area));
-        if more.saturating_add(lists(kept.len() + 1, shades.len())) > *budget {
+        if more.saturating_add(lists(kept.len() + 1, shades.len(), images.len())) > *budget {
             return;
         }
         *blocks = more;
@@ -234,7 +245,7 @@ impl Device<'_> {
             Some(Areas {
                 book: Book::Served { record, .. },
                 ..
-            }) if self.sites.shades => {
+            }) if self.sites.records => {
                 let kept = match planned {
                     Some(Outside::Shade(k)) => record.shades.get(k as usize).map(Arc::clone),
                     _ => None,
@@ -254,6 +265,7 @@ impl Device<'_> {
                 Book::Put {
                     kept,
                     shades,
+                    images,
                     blocks,
                     budget,
                 },
@@ -263,7 +275,7 @@ impl Device<'_> {
             return;
         };
         let more = blocks.saturating_add(shade.blocks());
-        if more.saturating_add(lists(kept.len(), shades.len() + 1)) > *budget {
+        if more.saturating_add(lists(kept.len(), shades.len() + 1, images.len())) > *budget {
             return;
         }
         let Ok(k) = u32::try_from(shades.len()) else {
@@ -274,9 +286,70 @@ impl Device<'_> {
         self.keep_site(at, Outside::Shade(k));
     }
 
-    /// S1-238 (G): the shading draws of this call take the records of the prepared page.
-    pub(crate) fn serve_shades(&mut self) {
-        self.sites.shades = true;
+    /// S1-238 P2 (M): the site of an image reading, the pass over one stream's rows: in a put its
+    /// place in the drawing's log, in a served call its record where the window misses `vis`, the
+    /// area the uncut reading samples. Neither where the reading is not `eligible`.
+    pub(crate) fn image_site(
+        &mut self,
+        eligible: bool,
+        vis: &PixelRect,
+    ) -> (Option<usize>, Option<Arc<KeptReading>>) {
+        let (at, planned) = self.site(false);
+        if !eligible {
+            return (None, None);
+        }
+        match &self.areas {
+            Some(Areas {
+                book: Book::Put { .. },
+                ..
+            }) => (at, None),
+            Some(Areas {
+                book: Book::Served { record, .. },
+                ..
+            }) if self.sites.records && self.image_cut.misses(vis) => {
+                let kept = match planned {
+                    Some(Outside::Image(k)) => record.images.get(k as usize).map(Arc::clone),
+                    _ => None,
+                };
+                (None, kept)
+            }
+            _ => (None, None),
+        }
+    }
+
+    /// A put keeps the record `image` of the image reading at the site `at`, where the budget it
+    /// shares with the clip areas holds it.
+    pub(crate) fn keep_image(&mut self, at: usize, image: KeptReading) {
+        let Some(Areas {
+            book:
+                Book::Put {
+                    kept,
+                    shades,
+                    images,
+                    blocks,
+                    budget,
+                },
+            ..
+        }) = &mut self.areas
+        else {
+            return;
+        };
+        let more = blocks.saturating_add(image.blocks());
+        if more.saturating_add(lists(kept.len(), shades.len(), images.len() + 1)) > *budget {
+            return;
+        }
+        let Ok(k) = u32::try_from(images.len()) else {
+            return;
+        };
+        *blocks = more;
+        images.push(Arc::new(image));
+        self.keep_site(at, Outside::Image(k));
+    }
+
+    /// S1-238: the shading draws and the image readings of this call take the records of the
+    /// prepared page.
+    pub(crate) fn serve_records(&mut self) {
+        self.sites.records = true;
     }
 
     /// A shading draw is answered from its record.
@@ -288,10 +361,21 @@ impl Device<'_> {
     pub(crate) fn shades_taken(&self) -> u64 {
         self.sites.shades_taken
     }
+
+    /// An image reading is answered from its record.
+    pub(crate) fn image_served(&mut self) {
+        self.sites.images_taken += 1;
+    }
+
+    /// The image readings answered from their records so far.
+    pub(crate) fn images_taken(&self) -> u64 {
+        self.sites.images_taken
+    }
 }
 
-/// The blocks of the lists of `areas` clip areas and `shades` shading records.
-fn lists(areas: usize, shades: usize) -> u64 {
+/// The blocks of the lists of `areas` clip areas, `shades` shading and `images` image records.
+fn lists(areas: usize, shades: usize, images: usize) -> u64 {
     crate::kept::block_of::<(usize, KeptArea)>(areas)
         .saturating_add(crate::kept::block_of::<Arc<KeptShade>>(shades))
+        .saturating_add(crate::kept::block_of::<Arc<KeptReading>>(images))
 }

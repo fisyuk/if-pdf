@@ -957,6 +957,7 @@ fn pages(
                 onebit: onebit.clone(),
                 // `PageOffset` (brief S1-177 P2, decision 5): the page translated on `media`.
                 translate: plan.translate,
+                image_filter: super::keys::image_filter(&plan.switches),
                 ..Options::default()
             };
             let separate = Separate::default();

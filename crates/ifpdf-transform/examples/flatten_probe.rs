@@ -28,7 +28,7 @@ use std::sync::Arc;
 
 use ifpdf_flatten::{Annotations, Color, Flatten};
 use ifpdf_model::filter::Work;
-use ifpdf_model::{Body, Bytes, Document, ObjId, Object, SaveOptions, Stream};
+use ifpdf_model::{Body, Bytes, Chain, Document, ObjId, Object, SaveOptions, Stream};
 use ifpdf_transform::{
     Blend, ColorTarget, ImageEncode, Limits, OutputIntentRule, Plan, Sources, run,
 };
@@ -341,30 +341,35 @@ fn residual(doc: &Document) -> Vec<String> {
             Object::Dict(dict) => {
                 let page = dict.get(b"Type").and_then(Object::as_name) == Some(b"Page");
                 for key in [&b"CA"[..], b"ca"] {
-                    if let Some(value) = dict.get(key)
-                        && number(value).is_some_and(|value| value != 1.0)
+                    if let Some(value) = held(doc, dict.get(key))
+                        && number(&value).is_some_and(|value| value != 1.0)
                     {
                         out.push(format!("{at}: /{}", String::from_utf8_lossy(key)));
                     }
                 }
-                if let Some(blend) = dict.get(b"BM")
+                if let Some(blend) = held(doc, dict.get(b"BM"))
                     && !matches!(blend.as_name(), Some(b"Normal" | b"Compatible"))
                 {
                     out.push(format!("{at}: /BM"));
                 }
-                if let Some(mask) = dict.get(b"SMask")
+                if let Some(mask) = held(doc, dict.get(b"SMask"))
                     && mask.as_name() != Some(b"None")
                 {
                     out.push(format!("{at}: /SMask"));
                 }
-                if let Some(flag) = dict.get(b"SMaskInData")
-                    && number(flag) != Some(0.0)
+                // A meaning for a JPX image alone (ISO 32000-2, Table 87).
+                if let Some(flag) = held(doc, dict.get(b"SMaskInData"))
+                    && number(&flag) != Some(0.0)
+                    && held(doc, dict.get(b"Filter")).is_some_and(|filter| jpx(doc, &filter))
                 {
                     out.push(format!("{at}: /SMaskInData"));
                 }
                 if !page
-                    && let Some(group) = dict.get(b"Group")
-                    && group_transparency(doc, group)
+                    && let Some(Object::Dict(group)) = held(doc, dict.get(b"Group"))
+                    && held(doc, group.get(b"S"))
+                        .as_ref()
+                        .and_then(Object::as_name)
+                        == Some(b"Transparency")
                 {
                     out.push(format!("{at}: /Group /S /Transparency"));
                 }
@@ -384,19 +389,31 @@ fn residual(doc: &Document) -> Vec<String> {
     out
 }
 
-fn group_transparency(doc: &Document, group: &Object) -> bool {
-    let dict = match group {
-        Object::Dict(dict) => dict.clone(),
-        Object::Ref(target) => match doc.get(*target).ok().flatten().as_deref() {
-            Some(parsed) => match &parsed.body {
-                Body::Object(Object::Dict(dict)) => dict.clone(),
-                _ => return false,
-            },
-            None => return false,
-        },
-        _ => return false,
+/// The value of a key at the end of its references, of a stream its dictionary; `None` — no key
+/// (a `null`, an undefined object, a ring of references) or an object that cannot be read.
+fn held(doc: &Document, value: Option<&Object>) -> Option<Object> {
+    let object = match value? {
+        Object::Ref(target) => {
+            let Ok(Chain::End(end)) = doc.follow(*target) else {
+                return None;
+            };
+            match &doc.get(end).ok()??.body {
+                Body::Object(object) => object.clone(),
+                Body::Stream(stream) => Object::Dict(stream.dict.clone()),
+            }
+        }
+        value => value.clone(),
     };
-    dict.get(b"S").and_then(Object::as_name) == Some(b"Transparency")
+    (object != Object::Null).then_some(object)
+}
+
+/// The last filter is `JPXDecode`.
+fn jpx(doc: &Document, filter: &Object) -> bool {
+    let last = match filter {
+        Object::Array(items) => held(doc, items.last()),
+        filter => Some(filter.clone()),
+    };
+    last.as_ref().and_then(Object::as_name) == Some(b"JPXDecode")
 }
 
 fn number(value: &Object) -> Option<f64> {

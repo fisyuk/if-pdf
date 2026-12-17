@@ -9,6 +9,14 @@
  * then interpreter-version 35. FT_Set_Default_Properties is not called
  * (research/25 §2).
  *
+ * Seeds of the charstring operator `random` (brief S1-239). FreeType makes its own of memory
+ * addresses and moves them on from load to load. pdfe_ft_load sets them before each load, so a glyph
+ * depends on its font alone: not on the process, nor on the loads before it (one of which is the box
+ * probe of a 32-bit FT_Long, `glyph.rs` of ifpdf-font).
+ * - CFF: the generators of the face start from `initialRandomSeed` (generators_start).
+ * - Type 1, CID-keyed Type 1: the face's seed, the only one FreeType reads for them (psobjs.c,
+ *   t1_make_subfont); 0 and no seed both mean an address there.
+ *
  * Memory: a 16-byte header with the size precedes a block; the sum of live bytes and
  * a single allocation are within the budget, otherwise NULL and the call limit flag.
  * The counters of live bytes and of the peak are atomic.
@@ -43,6 +51,7 @@
 #include FT_MODULE_H
 #include FT_DRIVER_H
 #include FT_OUTLINE_H
+#include FT_PARAMETER_TAGS_H
 #include FT_TRUETYPE_TABLES_H
 #include FT_FONT_FORMATS_H
 
@@ -59,6 +68,9 @@
 /* The most elements of a BuildCharArray read after a load. The font gives their number; every load of
  * a face with more counts in `remembered` unread. */
 #define ARRAY_CAP 256
+
+/* The seed of a Type 1 face: what FreeType takes for a CFF Private DICT without one (cffload.c). */
+#define RANDOM_SEED 987654321
 
 /* Call results; the same numbers in src/ffi.rs. */
 #define PDFE_FT_OK 0
@@ -669,11 +681,31 @@ void pdfe_ft_set_transform(pdfe_ft_face *face, const int64_t m[4]) {
   FT_Set_Transform(face->face, &matrix, NULL);
 }
 
-/* The generators of the CFF operator `random` (12 23), one a subfont, in one number. Each is seeded
- * when the face opens and advanced by each use (cf2_interpT2CharString). A load runs the charstrings
- * of one subfont, and cff_random (a xorshift of full period) does not come back to a state within a
- * load, so a difference around a load tells that one was used. CFF2 keeps the state 0, its own
- * successor. */
+/* The first state of a generator: `initialRandomSeed` of the Private DICT (Adobe TN 5176) as FreeType
+ * has read it, 987654321 for none or 0 (cffload.c, cff_load_private_dict); 0, which stays 0, without a
+ * Private DICT. FreeType takes the magnitude of a negative one, but with a 64-bit FT_Long it does not
+ * see the sign of a 5-byte integer (cffparse.c, cff_parse_integer): it is taken here, so every
+ * platform starts from the same number. */
+static FT_UInt32 first_state(const CFF_SubFontRec *font) {
+  FT_UInt32 seed = (FT_UInt32)font->private_dict.initial_random_seed;
+  return seed > 0x7FFFFFFFU ? 0U - seed : seed;
+}
+
+/* Sets the generators of a CFF face to their first states. CFF2 has no `random`; its generators stay
+ * 0, as FreeType leaves them. */
+static void generators_start(const pdfe_ft_face *face) {
+  FT_UInt i;
+
+  if (face->cff == NULL || face->cff->cff2) return;
+  face->cff->top_font.random = first_state(&face->cff->top_font);
+  for (i = 0; i < face->cff->num_subfonts; i++)
+    face->cff->subfonts[i]->random = first_state(face->cff->subfonts[i]);
+}
+
+/* The generators of the CFF operator `random` (12 23), one a subfont, in one number. Each is advanced
+ * by each use (cf2_interpT2CharString). A load runs the charstrings of one subfont, and cff_random (a
+ * xorshift of full period) does not come back to a state within a load, so a difference around a load
+ * tells that one was used. The state 0 is its own successor. */
 static FT_UInt32 generators(const pdfe_ft_face *face) {
   FT_UInt32 all;
   FT_UInt i;
@@ -687,7 +719,8 @@ static FT_UInt32 generators(const pdfe_ft_face *face) {
 
 /* Whether the charstrings of a load, the generators before it being `was`, left with the face what a
  * later load may read; what FreeType 2.15.0 keeps there is:
- * - the generators;
+ * - the generators. No later load reads them since pdfe_ft_load sets them back (brief S1-239); they are
+ *   counted as before;
  * - BuildCharArray of a Multiple Master Type 1 font, which othersubrs 19, 24 and 25 write and read:
  *   zero when the face opens (T1_Open_Face) and never set back by the engine compiled in. So a value
  *   other than 0 is one a glyph left. */
@@ -707,13 +740,20 @@ int pdfe_ft_load(pdfe_ft_face *face, uint32_t gid, int32_t flags,
   FT_Error error;
   FT_GlyphSlot slot = face->face->glyph;
   FT_BBox cbox;
-  FT_UInt32 was = generators(face);
+  FT_Int32 seed = RANDOM_SEED;
+  FT_Parameter random;
+  FT_UInt32 was;
   int status;
 
   memset(out, 0, sizeof *out);
   memset(err, 0, sizeof *err);
+  random.tag = FT_PARAM_TAG_RANDOM_SEED;
+  random.data = &seed;
+  generators_start(face);
+  was = generators(face);
   begin(&face->lib->st);
-  error = FT_Load_Glyph(face->face, gid, (FT_Int32)flags);
+  error = FT_Face_Properties(face->face, 1, &random);
+  if (!error) error = FT_Load_Glyph(face->face, gid, (FT_Int32)flags);
   if (charstrings_left(face, was)) face->lib->st.remembered++;
   status = finish(&face->lib->st, error, PDFE_FT_LOAD, err);
   if (status != PDFE_FT_OK) return status;

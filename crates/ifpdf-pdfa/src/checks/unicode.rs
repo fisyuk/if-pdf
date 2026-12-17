@@ -17,7 +17,7 @@ use ifpdf_cos::{Dict, Object};
 use super::content::Pass;
 use super::fonts::cmap::{Token, next};
 use super::fonts::{Shown, describe, readable, show_place};
-use super::{Ctx, Stop};
+use super::{Ctx, Got, Stop};
 use crate::parts::Conformance;
 
 /// The Adobe Glyph List (`data/SOURCES.md`).
@@ -483,12 +483,13 @@ fn name_value(name: &str) -> Option<Vec<u32>> {
 
 /// The `ToUnicode` CMap of `dict`: `Ok(None)` without one (or not a stream).
 fn to_unicode(cx: &mut Ctx<'_>, dict: &Dict, rules: &[&str]) -> Result<Option<ToUnicode>, Stop> {
-    let Some(Object::Ref(id)) = dict.get(b"ToUnicode").cloned() else {
+    let Some(Object::Ref(id)) = dict.get(b"ToUnicode") else {
         return Ok(None);
     };
-    let Some(got) = cx.load(id, rules) else {
+    let Some((id, parsed)) = cx.reach(*id, rules) else {
         return Ok(None);
     };
+    let got = Got::Held(parsed);
     let Some(stream) = got.stream().cloned() else {
         return Ok(None);
     };

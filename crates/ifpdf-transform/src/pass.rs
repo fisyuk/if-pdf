@@ -11,7 +11,7 @@ use ifpdf_content::{
     Sink, Span, Src, StreamRef,
 };
 use ifpdf_model::filter::Work;
-use ifpdf_model::{Body, Category, Document, Name, ObjId, Object, Resources, Value};
+use ifpdf_model::{Body, Category, Chain, Document, Name, ObjId, Object, Resources, Value};
 
 use crate::numbers;
 use crate::plan::{ColorTarget, Model};
@@ -193,6 +193,23 @@ pub(crate) struct Grp {
 /// A group: the holder of the `/Group` value and the flag 'the group dictionary is itself an
 /// indirect object' (otherwise the holder is a page or a form with a direct `/Group`).
 pub(crate) type GroupAt = (ObjId, bool);
+
+/// The object at the end of the references of a value (ISO 32000-2 §7.3.10; S1-246); `None`: the
+/// value is no reference, or its chain loops.
+pub(crate) fn end_of(doc: &Document, value: &Object) -> Option<ObjId> {
+    match doc.follow(value.as_ref_id()?) {
+        Ok(Chain::End(end)) => Some(end),
+        _ => None,
+    }
+}
+
+/// The value itself or at the end of its references ([`end_of`]); `None` for a stream too.
+pub(crate) fn last(doc: &Document, value: &Object) -> Option<Object> {
+    match value {
+        Object::Ref(_) => doc.value(end_of(doc, value)?).ok()??.object().cloned(),
+        value => Some(value.clone()),
+    }
+}
 
 /// The `/DefaultGray`, `/DefaultRGB`, `/DefaultCMYK` entries of the content resources: the
 /// dictionary and the values.
@@ -1702,8 +1719,7 @@ impl<'c, 'd> Pass<'c, 'd> {
             && let Some(parent) = value.id()
             && let Some(mask) = value
                 .dict()
-                .and_then(|d| d.get(b"SMask"))
-                .and_then(Object::as_ref_id)
+                .and_then(|d| end_of(self.colors.doc, d.get(b"SMask")?))
             && self
                 .colors
                 .doc
@@ -1759,10 +1775,14 @@ impl<'c, 'd> Pass<'c, 'd> {
             .and_then(Object::as_name)
             .map(Name::new);
         let intent = self.colors.intent(own.as_ref().unwrap_or(&state.intent));
+        // The key has a meaning for a JPX alone (ISO 32000-2 Table 87; S1-245).
+        let jpx = image.filters.last().map(Name::as_bytes) == Some(b"JPXDecode");
         if kind == Kind::Translate
+            && jpx
             && dict
                 .and_then(|d| d.get(b"SMaskInData"))
-                .and_then(Object::as_int)
+                .and_then(|value| last(self.colors.doc, value))
+                .and_then(|value| value.as_int())
                 .is_some_and(|v| v != 0)
         {
             self.out

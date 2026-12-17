@@ -238,7 +238,8 @@ impl Library {
     /// it would without them. Bytecode: a glyph program that changed the twilight zone (one over
     /// more than 256 points counts unread) or left another scan mode; a CVT program that defined
     /// functions or has its graphics state set back; a font program that ran more than
-    /// definitions. Loads of charstrings: one that used the CFF operator `random`; one after which
+    /// definitions. Loads of charstrings: one that used the CFF operator `random` (counted still,
+    /// though [`Face::load`] sets its numbers back, brief S1-239); one after which
     /// a Multiple Master Type 1 font's `BuildCharArray` is not zero (over 256 elements: every
     /// one). Never set back, so it covers every size of every face of the library.
     pub fn remembered(&self) -> u64 {
@@ -543,7 +544,8 @@ impl<'l> Face<'l> {
         self.handle.set_transform(matrix);
     }
 
-    /// `FT_Load_Glyph(gid, flags)`.
+    /// `FT_Load_Glyph(gid, flags)`. The charstring operator `random` starts each load anew: from the
+    /// `initialRandomSeed` of a CFF font, in Type 1 from a fixed number (brief S1-239).
     pub fn load(&mut self, gid: u32, flags: LoadFlags) -> Result<Loaded, Error> {
         self.slot = Slot::Empty;
         let flags = i32::try_from(flags.bits()).map_err(|_| Error::usage("load flags"))?;

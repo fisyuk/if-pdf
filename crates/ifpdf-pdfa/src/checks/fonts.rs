@@ -10,7 +10,7 @@ use std::sync::Arc;
 use ifpdf_conform::{Cause, Place};
 use ifpdf_content::{CMapKind, Font, FontKind, Glyph, Span};
 use ifpdf_cos::{Body, Dict, ObjId, Object, Stream};
-use ifpdf_model::{Category, Value};
+use ifpdf_model::Category;
 
 use super::content::{Key, Pass, Target};
 use super::{Ctx, Got, Stop};
@@ -241,47 +241,9 @@ pub(crate) struct FontFacts {
     pub keep_raw: bool,
     /// Keep [`Shown::bare`] (a level A part).
     pub keep_bare: bool,
-    /// Direct font dictionaries looked up by name: the address of the dictionary inside
-    /// its holder, the value (kept, so the address stays its own) and the key.
-    direct: HashMap<usize, (Value, Key)>,
-}
-
-/// Address of the object a value points to: the same for the value of a lookup and the
-/// value of the font the interpreter built from it.
-fn address(value: &Value) -> Option<usize> {
-    value
-        .object()
-        .map(|object| std::ptr::from_ref(object) as usize)
 }
 
 impl FontFacts {
-    /// A `Font` entry of resources looked up by `name`: direct dictionaries are remembered
-    /// so that a show of them finds its key.
-    pub(crate) fn looked_up(&mut self, value: &Value, key: &Key) {
-        if value.id().is_some() {
-            return;
-        }
-        if let Some(address) = address(value) {
-            self.direct
-                .entry(address)
-                .or_insert_with(|| (value.clone(), key.clone()));
-        }
-    }
-
-    /// Key of the font of a show: the object; a direct dictionary — the key of its lookup,
-    /// else its holder with no name.
-    fn key_of(&self, font: &Font) -> Key {
-        if let Some(id) = font.value.id() {
-            return Key::Object(id);
-        }
-        address(&font.value)
-            .and_then(|address| self.direct.get(&address))
-            .map_or_else(
-                || Key::Direct(font.value.holder(), Vec::new()),
-                |(_, key)| key.clone(),
-            )
-    }
-
     /// A batch of glyphs shown with `font` in render mode `render`; O(1) per glyph.
     /// `covered` — the text is inside a marked-content sequence with an `/ActualText`.
     pub(crate) fn show(
@@ -296,7 +258,7 @@ impl FontFacts {
         if glyphs.is_empty() || font.stands_in() {
             return;
         }
-        let key = self.key_of(font);
+        let key = Key::of(&font.value);
         let wide = font.kind == FontKind::Type0;
         let shown = self.shown.entry(key).or_insert_with(|| Shown {
             font: font.clone(),
@@ -514,11 +476,11 @@ fn referenced(
             page: u32::try_from(used.page).ok(),
             object: Some(match key {
                 Key::Object(id) => *id,
-                Key::Direct(holder, _) => *holder,
+                Key::Direct(holder, _, _) => *holder,
             }),
             key: match key {
                 Key::Object(_) => None,
-                Key::Direct(_, name) => Some(String::from_utf8_lossy(name).into_owned()),
+                Key::Direct(_, name, _) => Some(String::from_utf8_lossy(name).into_owned()),
             },
             span: None,
         };
@@ -530,24 +492,19 @@ fn referenced(
             .value(dict, b"DescendantFonts", &all)
             .and_then(|got| got.array().and_then(|items| items.first().cloned()));
         let mut child = None;
-        if let Some(object) = descendant {
-            let id = match &object {
-                Object::Ref(id) => Some(*id),
-                _ => None,
+        if let Some(object) = descendant
+            && let Some((id, got)) = cx.open(&object, &all)
+            && let Some(found) = got.dict()
+        {
+            let found = found.clone();
+            let place = Place {
+                object: id.or(place.object),
+                ..place.clone()
             };
-            if let Some(got) = cx.read(&object, &all)
-                && let Some(found) = got.dict()
-            {
-                let found = found.clone();
-                let place = Place {
-                    object: id.or(place.object),
-                    ..place.clone()
-                };
-                if dictionaries {
-                    dictionary(cx, &found, &place, &rules);
-                }
-                child = Some(found);
+            if dictionaries {
+                dictionary(cx, &found, &place, &rules);
             }
+            child = Some(found);
         }
         let type0 = cx
             .value(dict, b"Subtype", &all)
@@ -719,8 +676,8 @@ fn truetype(
                 cx.exhausted(&[rules.plain_encoding], "fonts: /Differences");
                 return;
             }
-            if let Some(name) = item.as_name() {
-                names_ok &= std::str::from_utf8(name).is_ok_and(|name| agl().contains(name));
+            if let Some(name) = cx.name_of(Some(item), &[rules.plain_encoding]) {
+                names_ok &= std::str::from_utf8(&name).is_ok_and(|name| agl().contains(name));
             }
         }
         standard(base.as_deref()) && (differences.is_empty() || (names_ok && unicode))
@@ -990,12 +947,9 @@ fn cid_set(
 /// Decoded bytes of the stream `object` under the call budget `cap`; failure —
 /// `unchecked` of `rule`.
 fn stream_bytes(cx: &mut Ctx<'_>, object: &Object, cap: usize, rule: &str) -> Option<Vec<u8>> {
-    let Object::Ref(id) = object else {
-        return None;
-    };
-    let got = cx.load(*id, &[rule])?;
+    let (id, got) = cx.open(object, &[rule])?;
     let stream = got.stream()?.clone();
-    match cx.unpack(*id, &stream, cap) {
+    match cx.unpack(id?, &stream, cap) {
         Ok(bytes) => Some(bytes),
         Err(stop) => {
             cx.unchecked(rule, stop.reason, stop.cause);
@@ -1119,10 +1073,11 @@ fn widths_judged(
         return true;
     }
     let cid = cx.load(*id, &[rule]).is_some_and(|got| {
-        got.stream()
-            .and_then(|stream| stream.dict.get(b"Subtype"))
-            .and_then(Object::as_name)
-            == Some(b"CIDFontType0C".as_slice())
+        cx.name_of(
+            got.stream().and_then(|stream| stream.dict.get(b"Subtype")),
+            &[rule],
+        )
+        .is_some_and(|kind| kind == b"CIDFontType0C")
     });
     if !cid {
         return true;
@@ -1185,9 +1140,12 @@ fn differences(
                 cx.exhausted(rules, "fonts: /Differences");
                 return None;
             }
-            if let Some(number) = item.as_int() {
+            let Some(item) = cx.read(item, rules) else {
+                continue;
+            };
+            if let Some(number) = item.int() {
                 at = u32::try_from(number).ok();
-            } else if let (Some(name), Some(code)) = (item.as_name(), at) {
+            } else if let (Some(name), Some(code)) = (item.name(), at) {
                 parsed.names.insert(code, name.into());
                 at = code.checked_add(1);
             }
@@ -1341,7 +1299,7 @@ fn composite(
         return;
     };
     // The CMap: a name (direct or behind a reference) or an embedded stream.
-    let got = cx.read(&encoding, &all);
+    let (id, got) = cx.open(&encoding, &all).unzip();
     let name = got.as_ref().and_then(|got| got.name().map(<[u8]>::to_vec));
     let stream = got.as_ref().and_then(|got| got.stream().cloned());
     let mut system = System::default();
@@ -1359,9 +1317,9 @@ fn composite(
         if let Some(facts) = cmap::predefined(name) {
             system = System::from_facts(&facts);
         }
-    } else if let (Some(stream), Object::Ref(id)) = (&stream, &encoding) {
+    } else if let (Some(stream), Some(id)) = (&stream, id.flatten()) {
         system = System::of(cx, &stream.dict, &all);
-        embedded_rules(cx, *id, stream, place, rules, cmaps);
+        embedded_rules(cx, id, stream, place, rules, cmaps);
     }
     let identity = name.as_deref().is_some_and(cmap::identity);
     if !identity {
@@ -1399,12 +1357,9 @@ fn embedded_rules(
         if let Some(name) = got.name() {
             used.push((name.to_vec(), false));
         } else if let Some(base) = got.stream() {
-            let name = base
-                .dict
-                .get(b"CMapName")
-                .and_then(Object::as_name)
-                .unwrap_or_default()
-                .to_vec();
+            let name = cx
+                .name_of(base.dict.get(b"CMapName"), &program)
+                .unwrap_or_default();
             used.push((name, true));
         }
     }
@@ -1538,14 +1493,19 @@ fn holder(cx: &mut Ctx<'_>, dict: &Dict, rules: &[&str]) -> Option<Dict> {
     cx.read(&first, rules).and_then(|got| got.dict().cloned())
 }
 
-/// Program key and value of a font dictionary's descriptor.
+/// Program key and value of a font dictionary's descriptor; a reference is the one to the object at
+/// the end of its chain, the key of [`Programs`].
 fn program_of(cx: &mut Ctx<'_>, font: &Dict, rules: &[&str]) -> Option<(&'static [u8], Object)> {
     let descriptor = cx
         .value(font, b"FontDescriptor", rules)
         .and_then(|got| got.dict().cloned())?;
     [b"FontFile".as_slice(), b"FontFile2", b"FontFile3"]
         .into_iter()
-        .find_map(|key| descriptor.get(key).map(|object| (key, object.clone())))
+        .find_map(|key| descriptor.get(key).map(|object| (key, object)))
+        .map(|(key, object)| {
+            let end = cx.end_of(object).map(Object::Ref);
+            (key, end.unwrap_or_else(|| object.clone()))
+        })
 }
 
 /// Facts of the sfnt program `object` (`FontFile2`, `FontFile3` `/OpenType`), read once.
@@ -1626,11 +1586,11 @@ fn shown(
         let what = describe(&Place {
             object: Some(match key {
                 Key::Object(id) => *id,
-                Key::Direct(holder, _) => *holder,
+                Key::Direct(holder, _, _) => *holder,
             }),
             key: match key {
                 Key::Object(_) => None,
-                Key::Direct(_, name) => Some(String::from_utf8_lossy(name).into_owned()),
+                Key::Direct(_, name, _) => Some(String::from_utf8_lossy(name).into_owned()),
             },
             ..Place::default()
         });
@@ -1660,9 +1620,8 @@ fn shown(
                                     got.stream()
                                         .and_then(|stream| stream.dict.get(b"Subtype").cloned())
                                 })
-                                .is_some_and(|kind| {
-                                    kind.as_name() == Some(b"OpenType".as_slice())
-                                }));
+                                .and_then(|kind| cx.name_of(Some(&kind), &all))
+                                .is_some_and(|kind| kind == b"OpenType"));
                     if sfnt
                         && let Some(facts) = sfnt_of(cx, object, programs, &[rules.legal])
                         && sfnt::restricted(&facts)
@@ -1725,10 +1684,11 @@ fn charset_of(
         return None;
     }
     let bare = cx.load(*id, &[rule]).is_some_and(|got| {
-        got.stream()
-            .and_then(|stream| stream.dict.get(b"Subtype"))
-            .and_then(Object::as_name)
-            == Some(b"CIDFontType0C".as_slice())
+        cx.name_of(
+            got.stream().and_then(|stream| stream.dict.get(b"Subtype")),
+            &[rule],
+        )
+        .is_some_and(|kind| kind == b"CIDFontType0C")
     });
     if !bare {
         return None;
@@ -2040,12 +2000,7 @@ fn dictionary(cx: &mut Ctx<'_>, dict: &Dict, place: &Place, rules: &[&'static st
         let kind = cx
             .read(object, rules)
             .and_then(|got| got.stream().map(|stream| stream.dict.clone()))
-            .and_then(|stream| {
-                stream
-                    .get(b"Subtype")
-                    .and_then(Object::as_name)
-                    .map(<[u8]>::to_vec)
-            });
+            .and_then(|stream| cx.name_of(stream.get(b"Subtype"), rules));
         let allowed: &[&[u8]] = if cx.number == 1 {
             &[b"Type1C", b"CIDFontType0C"]
         } else {

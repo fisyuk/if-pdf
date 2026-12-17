@@ -39,6 +39,11 @@ The engine keeps the hooks such code needs. A breaking change of the library API
 
 ### Added
 
+- The crate `ifpdf-text`: `page_text` lists the text of a page without drawing it: fonts and
+  substitutes, effective sizes in points, the box and Unicode of each glyph, letter heights.
+- `Options::image_filter` (`ImageFilter`) in `ifpdf-render` and `ifpdf-separate`: with
+  `ImageFilter::Off` images and stencil masks are drawn without the `/Interpolate` filter, each
+  pixel taking one sample.
 - `KeptStats::units_skipped` in `ifpdf-render`: the drawing units of a served render whose
   operators were given unbound and whose path sites the record served (a solid path paint on a
   page without the compositor whose box misses the window).
@@ -56,6 +61,9 @@ The engine keeps the hooks such code needs. A breaking change of the library API
   to 7) that miss the window and that window renders answered from the prepared page instead of
   evaluating them. Their records, 0.5 to 1.2 KiB each, share the limit of the clip areas
   (S1-238).
+- `KeptStats::images`: the passes over an image's samples, or over its `/SMask`'s, that window
+  renders answered from the prepared page: the window misses the image, and its stream is not
+  decoded. Their records share the limit of the clip areas (S1-238).
 - `Converter::shading_sum`, `shading_quirks` and `monotonic_marked` and
   `Function::monotonic_marked` in `ifpdf-color`: the calls such a record needs; `Reach` and `Held`
   in `ifpdf-raster`, with `RowCut::reach`: the pieces of a stroke that a window meets (S1-238).
@@ -86,9 +94,20 @@ The engine keeps the hooks such code needs. A breaking change of the library API
 - `ifpdf_host::ThreadClass`: the priority class of a thread (macOS: its QoS class), taken on
   the calling thread (`current`) and given to a worker (`apply`) when it is below the default
   class (macOS: `QOS_CLASS_UTILITY`, `QOS_CLASS_BACKGROUND`); nothing off macOS.
+- `Value::path`, `Resources::path` and `Step` of `ifpdf-model`: the way to a value written directly in
+  an object, inside that object (S1-250).
 
 ### Changed
 
+- The gs switches `-dNOINTERPOLATE`, `-dDOINTERPOLATE=false` and `-dInterpolateControl=0` or `1`
+  act on the raster devices and no longer warn `switch.ignored`. A command line with
+  `-dNOINTERPOLATE` or `-dInterpolateControl=0` now draws other pixels where an image has
+  `/Interpolate true` or is reduced in a tiling pattern cell, as Ghostscript does.
+- An image or a stencil mask under a soft mask of the graphics state, in a transparency group
+  painted under one or inside a soft mask group paints the pixels whose centres lie inside it (ISO
+  32000-2, 10.7.4) and is no longer grown to whole pixels as in Ghostscript: up to one pixel less
+  at each edge and other samples inside. The page says so in `pdf.by_standard` where an image
+  differs (S1-247).
 - A window under half of the page's rows builds only the pieces of a stroke that meet its rows and
   columns: the same plates and notes, smaller `Spent::work`, `edges`, `records` and `memory`. The
   page record of a window that left a piece out serves that window alone. The strokers of
@@ -139,6 +158,74 @@ The engine keeps the hooks such code needs. A breaking change of the library API
 - The repository is now `github.com/fisyuk/if-pdf-engine`; the former address
   `github.com/fisyuk/if-pdf` redirects. The command, the crates and the release archives
   keep their names.
+
+### Fixed
+
+- A transparency value given by a reference is read as the value itself: `/ca 5 0 R` in an ExtGState,
+  also `/CA`, `/BM` and the names in its array, `/SMask`, the `/Group` and `/Subtype` of a form,
+  `/SMaskInData` of an image, the same keys of an annotation. A page with no other transparency was
+  painted opaque, with no message. Where a page has its transparency only past three references or
+  more, which Ghostscript does not follow, the engine composes it by ISO 32000-2 and says so in a
+  warning `pdf.by_standard` (S1-245).
+- Writing PDF 1.3 (`-dCompatibilityLevel=1.3`, `-dPDFX`) reads a transparency value given by a
+  reference as the value itself too: `/ca`, `/CA`, `/BM` and the names in its array in the
+  `/ExtGState` of a shading pattern, and `/SMask`, `/SMaskInData` of an image or that `/ExtGState`
+  behind any number of references. The page was taken for opaque, with no message: the file kept
+  the keys of PDF 1.4, or lost the soft mask of an image. A value that is no transparency (a
+  reference to 1, `/Normal`, `/None` or 0, a null) and `/SMaskInData` of an image that is no JPX
+  stay as they are written, and the latter makes no raster of the page (S1-246).
+- The PDF/A check reads `/ca`, `/CA`, `/BM` and the names in its array, `/SMask` of an ExtGState and of an
+  XObject at the end of their references: a value behind two or more was a violation whatever it was.
+  So are read the `/Group` of a form and a page and the `/Subtype` of an XObject: a file that kept a
+  transparency group, or an image with a soft mask, got the claim of PDF/A-1b (S1-246).
+- The PDF/A check and the repairs of `-dPDFA` read every object and value at the end of its
+  references, also names that were read only where written directly (the family of a colour space,
+  the type of an action, `/Differences`). An annotation or a colour space behind references was
+  passed over: a file with such a reference may now be refused or repaired where it was claimed
+  before, and one refused for a value it did not break is claimed (S1-249). The kids of a structure
+  element in an array of its own are checked too.
+- The PDF/A check judges each of several values of one name written directly in one object. It judged
+  the first only: the `/ExtGState` of two shading patterns, the `/CS` of a page group and a colour space
+  named `CS`, the states and the `/Default*` spaces of two Type 3 fonts, or of such a font and the page.
+  A file with a fault in the second got the claim of `-dPDFA` (S1-250).
+- `-dPDFA` adds the layers an `/Order` array lacks to a copy of the array when `/OFF`, `/ON` or an
+  OCMD names it too: they were added for both, and a layer could vanish from the page (S1-249).
+- Converting colours (`-sColorConversionStrategy`) reads at the end of the references:
+  `/SMaskInData` of a JPX, which was converted without its alpha and is refused as with the value
+  itself; the `/SMask` of an image with `/Matte`, which was left in the old colour space, a file
+  the engine then did not draw; the `/Group` of a form that nothing calls. An image of another
+  filter with `/SMaskInData` is converted; it was refused as a JPX (S1-246).
+- `/SMaskInData` of an image that is no JPX has no effect, as ISO 32000-2 (Table 87) has it and as
+  Ghostscript draws it; the page was refused (`render.not_ready`) (S1-245).
+- A key of an ExtGState that is null or refers to an object the file does not define is an absent
+  key (ISO 32000-2 7.3.7, 7.3.10). The page was refused (`render.not_ready`), in the state of a
+  shading pattern too. Ghostscript drops the keys after it, or paints nothing with the pattern: a
+  warning `pdf.by_standard` says where (S1-245).
+- In a tiling pattern cell a form with a transparency group, an image with `/SMask` and what is
+  painted under a soft mask set in the cell are painted in every tile. So is a path filled and
+  stroked by one operator (`B`, `B*`, `b`, `b*`) at `/ca` or `/CA` below 1, or in a blend mode
+  other than Normal, in a file with neither a group nor a mask. They were painted in the first
+  tile only, and lost in the others with no message (S1-242).
+- Text filled with a tiling pattern and stroked (`Tr` 2 and 6) at `/ca 1` and `/CA` other than 1
+  is painted; the page was refused with the error "text group: the stack is not at its level"
+  (S1-243).
+- An image or a stencil mask in a tiling pattern cell whose resources name transparency, used or
+  not, is placed as on the page, as in Ghostscript, and by the rule of the cell in every other
+  cell. A soft mask around the pattern counts in two cases, as in Ghostscript: for an image that is
+  not reduced in a cell that names a blend mode, and for an image with a `/Mask` stream in a cell
+  without transparency. Under a soft mask set in the cell an image no longer takes one row and one
+  column too many on the CMYK devices (S1-243).
+- A glyph of a CFF or Type 1 font that uses the charstring operator `random` is drawn the same in
+  every run and on every platform, whatever is drawn before it. In a CFF font its numbers start
+  from the font's `initialRandomSeed`, or from a fixed value where the font gives none; in a
+  Type 1 font always from the fixed value.
+- A stencil mask reduced in a tiling pattern cell is painted on a page with transparency; without
+  `/Interpolate` it was lost there, with no message (S1-241).
+- A stencil mask in a tiling pattern cell, painted with a tiling pattern, or in a Type 3 glyph with
+  `d1` of a size the glyph cache of Ghostscript takes is not filtered by default, as in Ghostscript:
+  it was filtered without transparency, and with `/Interpolate true` refused (`render.not_ready`)
+  under transparency, between 2 and 4 pixels per sample, and wherever a tiling pattern painted it
+  (S1-241).
 
 ## [0.4.0] - 2026-12-13
 

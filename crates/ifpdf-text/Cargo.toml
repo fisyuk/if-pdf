@@ -1,0 +1,27 @@
+[package]
+name = "ifpdf-text"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = true
+license.workspace = true
+description = "The text of a PDF page as a list: fonts, effective sizes in points, glyph boxes, Unicode"
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+readme = false
+include = [
+    "/src/**/*.rs",
+    "/LICENSE",
+    "/NOTICE",
+]
+
+[dependencies]
+ifpdf-content = { workspace = true }
+ifpdf-font = { workspace = true }
+ifpdf-host = { workspace = true }
+ifpdf-model = { workspace = true }
+libm = "0.2.16"
+
+[dev-dependencies]
+ifpdf-render = { path = "../ifpdf-render" }

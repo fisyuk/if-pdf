@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use ifpdf_cos::lexer::{Lexer, TokenKind, whitespace};
 use ifpdf_model::{
-    Annotation, Appearance, BorderNote, Category, Chain, Error, ErrorKind, LinkBorder, LinkView,
-    Name, ObjId, Object, OwnAppearance, OwnDrawing, OwnKind, OwnPiece, Rect, Value,
+    Annotation, Appearance, BorderNote, Category, Chain, Dict, Error, ErrorKind, LinkBorder,
+    LinkView, Name, ObjId, Object, OwnAppearance, OwnDrawing, OwnKind, OwnPiece, Rect, Value,
 };
 
 use crate::census::Feature;
@@ -428,6 +428,60 @@ fn chain_text(what: &str, first: ObjId, end: ObjId, gs: &str) -> String {
     )
 }
 
+/// `read` with no value where the object is broken (a chain that loops, an object that cannot be
+/// read): what it is asked for does without. Any other error goes up.
+fn unless_broken<T>(read: Result<Option<T>, Error>) -> Result<Option<T>, Error> {
+    match read {
+        Err(error) if error.kind == ErrorKind::Malformed => Ok(None),
+        read => read,
+    }
+}
+
+/// What gs reads otherwise than the standard at a key of an ExtGState (S1-180 D2, S1-245).
+#[derive(Clone, Copy)]
+enum Departs {
+    /// The value is a reference chain: the object named and the chain's end.
+    Chain(ObjId, ObjId),
+    /// The value is a boolean that is an object of its own outside an object stream (S1-245
+    /// measure `s245_flags`): gs cannot read one.
+    Flag(ObjId),
+    /// The value is null: an absent key (S1-245 measure `s245_gone`).
+    Null,
+    /// The value refers to an undefined object: an absent key (the same measure).
+    Undefined(ObjId),
+    /// The value refers to a number above `/Size`, missing by ISO 32000-2 Table 15 (S1-133 D1).
+    AboveSize(ObjId),
+}
+
+impl Departs {
+    /// The `pdf.by_standard` text of `what`; `gs` — what gs does.
+    fn text(self, what: &str, gs: &str) -> String {
+        match self {
+            Departs::Chain(first, end) => chain_text(what, first, end, gs),
+            Departs::Flag(id) => format!(
+                "standard: {what} refers to object {} {}, a boolean: the value is that boolean \
+                 (§7.3.10); {gs}",
+                id.num, id.r#gen
+            ),
+            Departs::Null => format!("standard: {what} is null: an absent key (§7.3.7); {gs}"),
+            Departs::Undefined(id) => format!(
+                "standard: {what} refers to object {} {}, which is not defined: an absent key \
+                 (§7.3.7, §7.3.10); {gs}",
+                id.num, id.r#gen
+            ),
+            Departs::AboveSize(id) => format!(
+                "standard: {what} refers to object {} {} above /Size: missing (ISO 32000-2 \
+                 Table 15), an absent key; gs reads the object",
+                id.num, id.r#gen
+            ),
+        }
+    }
+}
+
+/// What gs does at an ExtGState key it stops at (S1-180 D2).
+const EXT_STOPS: &str = "gs stops reading the ExtGState at this key: it and the keys after it in \
+                         gs order are not applied";
+
 /// The `pdf.by_standard` note of `what`, read at the chain's end (S1-180 D2), from
 /// [`Run::chained`]'s finding; `None` without one.
 fn chain_note(
@@ -495,6 +549,12 @@ fn dash_valid(array: &[f64]) -> Result<(), &'static str> {
         return Err("is all zeros");
     }
     Ok(())
+}
+
+/// A value that makes its key absent (ISO 32000-2 §7.3.7, §7.3.10): null, or none at the end of a
+/// reference.
+fn absent(found: Option<&Value>) -> bool {
+    found.is_none_or(|found| matches!(found.object(), Some(Object::Null)))
 }
 
 /// The modes that gs accepts in `/BM` by name (Table 136 of ISO 32000-1; `Compatible` as Normal,
@@ -3441,7 +3501,10 @@ impl<'i, 'd> Run<'i, 'd> {
                     return other("shading pattern has no /Shading");
                 };
                 let found = self.chained(&value, &[b"Shading"]);
-                let chain = chain_note(found, "a shading pattern's", PATTERN_CHAIN);
+                let chain = match chain_note(found, "a shading pattern's", PATTERN_CHAIN) {
+                    None => unless_broken(self.pattern_absent(&value))?,
+                    chain => chain,
+                };
                 match self.shading_info(shading, nested, names)? {
                     Ok(info) => Ok(Ok(PatternInfo {
                         value,
@@ -3777,6 +3840,88 @@ impl<'i, 'd> Run<'i, 'd> {
         Ok(())
     }
 
+    /// Why the key `key` of the ExtGState `dict` is absent by the standard though it is written: its
+    /// value is null or refers to an undefined object (ISO 32000-2 §7.3.7, §7.3.10; S1-245);
+    /// `None` — it has a value, or it is not written.
+    fn ext_absent(&mut self, dict: &Dict, key: &[u8]) -> Result<Option<Departs>, Error> {
+        let raw = dict.get(key);
+        Ok(match (self.memo.null_of(raw)?, raw) {
+            (Some(Null::AboveSize(end)), _) => Some(Departs::AboveSize(end)),
+            (Some(Null::Undefined), Some(Object::Ref(id))) => Some(Departs::Undefined(*id)),
+            (Some(Null::Direct | Null::Undefined), _) => Some(Departs::Null),
+            (Some(Null::Other) | None, _) => None,
+        })
+    }
+
+    /// The `/BM` array `blend` with the names its `items` refer to in their place (ISO 32000-2
+    /// §7.3.10; S1-245): the state holds no references. An item that is no name, or cannot be read,
+    /// is null: none of them is a mode. With it the object named and the end of the chain the mode comes by, where
+    /// it does: gs follows one reference there and no more (measure `s245_keys`, `bi_*`).
+    fn blend_names(
+        &mut self,
+        blend: &Value,
+        items: &[Object],
+    ) -> Result<(Object, Option<(ObjId, ObjId)>), Error> {
+        let mut names = Vec::with_capacity(items.len());
+        let mut mode = None;
+        for (index, raw) in items.iter().enumerate() {
+            let item = match blend.item(index) {
+                Some(child) => unless_broken(resolve(&mut self.memo, child))?,
+                None => None,
+            };
+            let Some(Object::Name(name)) = item.as_ref().and_then(Value::object) else {
+                names.push(Object::Null);
+                continue;
+            };
+            if mode.is_none() && blend_known(name.as_bytes()) {
+                mode = Some(raw.as_ref_id());
+            }
+            names.push(Object::Name(name.clone()));
+        }
+        let chain = match mode.flatten() {
+            Some(named) => match self.memo.doc.follow(named)? {
+                Chain::End(end) if end != named => Some((named, end)),
+                _ => None,
+            },
+            None => None,
+        };
+        Ok((Object::Array(names), chain))
+    }
+
+    /// The note of a shading pattern whose `/ExtGState`, or a key in it, is null or refers to an
+    /// undefined object, absent by the standard (S1-245 measure `s245_later`, `pt_*`): gs does not
+    /// paint with the pattern where it stops at the key. `/SMask` is left out: gs paints there
+    /// when no compositor is on.
+    fn pattern_absent(&mut self, pattern: &Value) -> Result<Option<String>, Error> {
+        let Some(dict) = pattern
+            .dict()
+            .filter(|dict| dict.get(b"ExtGState").is_some())
+        else {
+            return Ok(None);
+        };
+        if let Some(departs) = self.ext_absent(dict, b"ExtGState")? {
+            return Ok(Some(
+                departs.text("a shading pattern's /ExtGState", PATTERN_CHAIN),
+            ));
+        }
+        let ext = self.key(pattern, b"ExtGState")?;
+        let Some(ext) = ext.as_ref().and_then(Value::dict) else {
+            return Ok(None);
+        };
+        for (key, _) in ext.iter() {
+            let key = key.as_bytes();
+            if gs_rank(key).is_some()
+                && key != b"SMask"
+                && let Some(departs) = self.ext_absent(ext, key)?
+                && self.memo.stops_at_absent(key, ext)
+            {
+                let what = format!("a shading pattern's ExtGState /{}", quoted(key));
+                return Ok(Some(departs.text(&what, PATTERN_CHAIN)));
+            }
+        }
+        Ok(None)
+    }
+
     /// ExtGState parse by place `place` without copying values (diff review of S1-12, item 3): only
     /// the dash (numbers) and `/BM` (one `Arc` per ExtGState) are copied.
     fn ext_info(&mut self, value: Value, place: &Place) -> Result<Result<ExtG, Refusal>, Error> {
@@ -3784,20 +3929,25 @@ impl<'i, 'd> Run<'i, 'd> {
             return Ok(Err("ExtGState is not a dictionary".into()));
         };
         let keys: Vec<Name> = dict.iter().map(|(name, _)| name.clone()).collect();
-        let present = |key: &[u8]| keys.iter().any(|name| name.as_bytes() == key);
-        let (has_bg2, has_ucr2) = (present(b"BG2"), present(b"UCR2"));
+        let has_bg2 = self.ext_absent(dict, b"BG2")?.is_none() && dict.get(b"BG2").is_some();
+        let has_ucr2 = self.ext_absent(dict, b"UCR2")?.is_none() && dict.get(b"UCR2").is_some();
         let mut ext = ExtG::default();
         let mut stop: Option<u8> = None;
-        // The first key in gs order whose value is a reference chain, of the class gs stops at
-        // and of the class gs reports: rank, key, the object named and the chain's end (S1-180 D2).
-        let mut stops_at: Option<(u8, &Name, ObjId, ObjId)> = None;
-        let mut reports_at: Option<(u8, &Name, ObjId, ObjId)> = None;
+        // The first key in gs order where gs departs from the standard (S1-180 D2, S1-245), of
+        // the class gs stops at and of the class gs reports or reads: rank, key and why.
+        let mut stops_at: Option<(u8, &Name, Departs)> = None;
+        let mut reports_at: Option<(u8, &Name, Departs)> = None;
+        // The last key in gs order that has a value.
+        let mut last: Option<u8> = None;
         // The `/Font` font is loaded after the pass, only if the gs parse reaches it (interim diff
         // review of S1-20, item 5).
         let mut pending_font = None;
         for key in &keys {
             if key.as_bytes() == b"UseBlackPtComp" {
                 let found = self.key(&value, key.as_bytes())?;
+                if absent(found.as_ref()) {
+                    continue;
+                }
                 let name = found.as_ref().and_then(|found| match found.object() {
                     Some(Object::Name(name)) => Some(name.as_bytes().to_vec()),
                     _ => None,
@@ -3858,30 +4008,38 @@ impl<'i, 'd> Run<'i, 'd> {
                     _ => {}
                 }
             }
-            let Some(found) = self.key(&value, key.as_bytes())? else {
-                // A reference to a missing object is a wrong type: a stop (§16.2).
-                stop = Some(stop.map_or(rank, |stop| stop.min(rank)));
-                ext.issues.push((
-                    rank,
-                    Issue::Repair(format!(
-                        "/{} ExtGState has an invalid type: gs stops parsing ExtGState at this key; it and the keys after it in gs order have no effect",
-                        quoted(key.as_bytes())
-                    )),
-                ));
-                continue;
-            };
-            if let Some(stops) = chain_stops(key.as_bytes())
-                && let Some(Object::Ref(first)) = dict.get(key.as_bytes())
-                && let Ok(Chain::End(end)) = self.memo.doc.follow(*first)
-                && end != *first
-            {
+            let found = self.key(&value, key.as_bytes())?;
+            let mut first = |departs: Departs, stops: bool| {
                 let slot = if stops {
                     &mut stops_at
                 } else {
                     &mut reports_at
                 };
                 if slot.is_none_or(|(held, ..)| rank < held) {
-                    *slot = Some((rank, key, *first, end));
+                    *slot = Some((rank, key, departs));
+                }
+            };
+            let Some(found) = found.filter(|found| !absent(Some(found))) else {
+                // ISO 32000-2 §7.3.7, §7.3.10: an absent key (S1-245). gs stops there (§16.2).
+                if let Some(departs) = self.ext_absent(dict, key.as_bytes())? {
+                    let above = matches!(departs, Departs::AboveSize(_));
+                    if above || self.memo.stops_at_absent(key.as_bytes(), dict) {
+                        first(departs, !above);
+                    }
+                }
+                continue;
+            };
+            last = last.max(Some(rank));
+            if let Some(stops) = chain_stops(key.as_bytes())
+                && let Some(Object::Ref(named)) = dict.get(key.as_bytes())
+                && let Ok(Chain::End(end)) = self.memo.doc.follow(*named)
+            {
+                if end != *named {
+                    first(Departs::Chain(*named, end), stops);
+                } else if matches!(found.object(), Some(Object::Bool(_))) && !self.memo.packed(end)
+                {
+                    // At `/AIS` too gs does not go on to `/TK` (measure `s245_later`, `tk_flag`).
+                    first(Departs::Flag(end), stops || key.as_bytes() == b"AIS");
                 }
             }
             let object = found.object();
@@ -4152,7 +4310,23 @@ impl<'i, 'd> Run<'i, 'd> {
                         Some(Object::Name(name)) if blend_known(name.as_bytes()) => {
                             ext.blend = Some(Arc::new(Object::Name(name.clone())))
                         }
-                        Some(blend @ Object::Array(_)) => ext.blend = Some(Arc::new(blend.clone())),
+                        Some(blend @ Object::Array(items)) => {
+                            let mut blend = blend.clone();
+                            if items.iter().any(|item| item.as_ref_id().is_some()) {
+                                let chain;
+                                (blend, chain) = self.blend_names(&found, items)?;
+                                if let Some((named, end)) = chain {
+                                    let text = chain_text(
+                                        "the mode of ExtGState /BM, an array item,",
+                                        named,
+                                        end,
+                                        "gs does not read it",
+                                    );
+                                    ext.issues.push((rank, Issue::Chain(text)));
+                                }
+                            }
+                            ext.blend = Some(Arc::new(blend));
+                        }
                         Some(Object::Name(name)) => {
                             unknown_blend = true;
                             break 'key Some(format!(
@@ -4277,13 +4451,19 @@ impl<'i, 'd> Run<'i, 'd> {
                 }
             }
         }
+        // gs stops at an absent key and drops the keys after it: where there is none, it draws the
+        // same. An absent `/op` beside `/OP`: gs sets the stroke alone (`research/22` §16.1).
+        let stops_at = stops_at.filter(|(rank, key, departs)| {
+            !matches!(departs, Departs::Null | Departs::Undefined(_))
+                || last > Some(*rank)
+                || (key.as_bytes() == b"op" && ext.stroke_overprint.is_some())
+        });
         // One note: the first key gs stops at, else the first it reports (S1-180 D2).
-        if let Some((rank, key, first, end)) = stops_at.or(reports_at) {
+        if let Some((rank, key, departs)) = stops_at.or(reports_at) {
             // S1-180 P2 D2 (measure `s1180_p2`, `ht`, `tk`): at `/HT` and `/TK` gs does not apply
             // the value; at `/AIS` no effect is measured.
             let gs = if stops_at.is_some() {
-                "gs stops reading the ExtGState at this key: it and the keys after it in gs order \
-                 are not applied"
+                EXT_STOPS
             } else if matches!(key.as_bytes(), b"HT" | b"TK") {
                 "gs reports an error at this key and does not apply it"
             } else {
@@ -4291,7 +4471,7 @@ impl<'i, 'd> Run<'i, 'd> {
             };
             let what = format!("ExtGState /{}", quoted(key.as_bytes()));
             ext.issues
-                .push((rank, Issue::Chain(chain_text(&what, first, end, gs))));
+                .push((rank, Issue::Chain(departs.text(&what, gs))));
         }
         if let Some(stop) = stop {
             ext.cut(stop);
@@ -5640,12 +5820,14 @@ impl<'i, 'd> Run<'i, 'd> {
                 Some(Object::Array(_))
             ),
             explicit: mask.as_ref().is_some_and(|mask| mask.stream().is_some()),
-            // `Force::opaque`: `/SMask` and `/SMaskInData` are not read.
+            // `Force::opaque`: `/SMask` and `/SMaskInData` are not read. `/SMaskInData` has a
+            // meaning for a JPX image only (ISO 32000-2, Table 87; S1-245).
             soft: !self.force.opaque
                 && (self.key(value, b"SMask")?.is_some()
-                    || self
-                        .int_key(value, b"SMaskInData")?
-                        .is_some_and(|flag| flag != 0)),
+                    || (jpx
+                        && self
+                            .int_key(value, b"SMaskInData")?
+                            .is_some_and(|flag| flag != 0))),
         };
         let interpolate = interpolate
             .as_ref()

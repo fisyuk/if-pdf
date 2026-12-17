@@ -6,8 +6,8 @@ use ifpdf_cos::{Body, Dict, ObjId, Object, Parsed, Stream};
 /// A path step inside an indirect object: a dictionary key (for a stream — its dictionary) or an
 /// array index. The key is an `Arc`: a clone of the value does not copy the key bytes, however many
 /// times it is handed out (diff review of S1-11, recheck).
-#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
-pub(crate) enum Step {
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
+pub enum Step {
     Key(Arc<[u8]>),
     Index(usize),
 }
@@ -123,7 +123,9 @@ impl Value {
         }
     }
 
-    pub(crate) fn path(&self) -> &[Step] {
+    /// The way to the value inside [`Value::holder`], empty for a whole object: two values of one
+    /// holder are one value only if their paths are equal (S1-250).
+    pub fn path(&self) -> &[Step] {
         &self.path
     }
 

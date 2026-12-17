@@ -929,6 +929,47 @@ fn kept_page_group_takes_the_correction_away() {
     }
 }
 
+/// S1-245: a transparency value by a reference makes the page a composed one here as in the render:
+/// the group of an annotation appearance then takes the correction away, as beside the direct value.
+/// Catches a sign read as a direct object only: the group was not honoured and its black went to K
+/// alone. The witness is the page with no sign, where the correction stays. The chain of three is
+/// composed by the standard (gs composes none; `docs/tasks/S1-245/measurements.md`).
+#[test]
+fn a_sign_by_a_reference_composes_the_page() {
+    let page = |state: &str| {
+        let objects = vec![
+            b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+            b"<< /Type /Pages /Count 1 /Kids [3 0 R] >>".to_vec(),
+            format!(
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 20 10] /Contents 4 0 R \
+                 /Annots [5 0 R] /Resources << /ExtGState << /G << {state} >> >> >> >>"
+            )
+            .into_bytes(),
+            stream("", b"/G gs"),
+            b"<< /Type /Annot /Subtype /Square /Rect [0 0 20 10] /F 4 /AP << /N 6 0 R >> >>"
+                .to_vec(),
+            stream(
+                &format!("/Type /XObject /Subtype /Form /BBox [0 0 20 10] {GROUP_RGB}"),
+                b"0 0 0 rg 0 0 10 10 re f",
+            ),
+            b"8 0 R".to_vec(),
+            b"9 0 R".to_vec(),
+            b"0.5".to_vec(),
+        ];
+        let bytes = ifpdf_cos::testing::document(&objects);
+        Document::open(Bytes::from(bytes), &OpenLimits::default()).expect("open")
+    };
+    let pure = keep(KeepCmyk::Off, KeepGray::Off, KeepRgb::Pure);
+    let corrected = |state: &str| {
+        let out = |mode| saved(&blended(page(state), mode, Blend::Keep));
+        out(pure) != out(KeepBlack::OFF)
+    };
+    assert!(corrected(""), "no sign");
+    for state in ["/ca 0.5", "/ca 9 0 R", "/ca 8 0 R", "/ca 7 0 R"] {
+        assert!(!corrected(state), "{state}");
+    }
+}
+
 /// Coordinator's ruling on D2-B: under an lcms mode the table of an Indexed space over a CMYK base,
 /// and the tint function of a spot over a CMYK alternate, are built through the black-preserving
 /// link, while the render in the mode converts into a kept non-CMYK group by the ordinary one.

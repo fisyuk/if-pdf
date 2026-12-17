@@ -3,6 +3,13 @@
 //! same calls the facade makes. The structure fields are read through own `#[repr(C)]` mirrors of
 //! `freetype.h`, `ftimage.h` 2.15.0; their layout is checked by the test against the bundled
 //! headers (the shim's `pdfe_ft_layout`).
+//!
+//! The charstring operator `random` (brief S1-239): Type 1 faces are seeded at each load as in the
+//! shim. The generators of a CFF face lie in FreeType's internal structures, which have no mirror
+//! here, so the shim's `generators_start` has no counterpart: they start as the shim's (the property
+//! `random-seed` 0) and run on from load to load. Of a CFF face the two sides are comparable only in
+//! the first load that uses `random`, and not at all where `initialRandomSeed` is negative in 5
+//! bytes (the shim's `first_state`).
 
 // `c_long` on macOS is `i64`; the casts are kept for the sake of the C types' meaning.
 #![allow(clippy::unnecessary_cast)]
@@ -190,6 +197,16 @@ pub(crate) struct Matrix {
     pub yy: c_long,
 }
 
+/// `FT_Parameter`.
+#[repr(C)]
+struct Parameter {
+    tag: c_ulong_t,
+    data: *mut c_void,
+}
+
+/// `FT_PARAM_TAG_RANDOM_SEED` (`ftparams.h`): `FT_MAKE_TAG('s', 'e', 'e', 'd')`.
+const RANDOM_SEED_TAG: c_ulong_t = 0x7365_6564;
+
 type MoveFn = unsafe extern "C" fn(*const Vector, *mut c_void) -> c_int;
 type ConicFn = unsafe extern "C" fn(*const Vector, *const Vector, *mut c_void) -> c_int;
 type CubicFn =
@@ -248,6 +265,7 @@ type NewMemoryFace =
 type DoneFace = unsafe extern "C" fn(*mut FaceRec) -> c_int;
 type SetCharSize = unsafe extern "C" fn(*mut FaceRec, c_long, c_long, c_uint, c_uint) -> c_int;
 type SetTransform = unsafe extern "C" fn(*mut FaceRec, *mut Matrix, *mut Vector);
+type FaceProperties = unsafe extern "C" fn(*mut FaceRec, c_uint, *mut Parameter) -> c_int;
 type LoadGlyph = unsafe extern "C" fn(*mut FaceRec, c_uint, i32) -> c_int;
 type OutlineGetCBox = unsafe extern "C" fn(*const Outline, *mut BBox);
 type OutlineDecompose =
@@ -273,6 +291,7 @@ pub(crate) struct FreeType {
     done_face: DoneFace,
     set_char_size: SetCharSize,
     set_transform: SetTransform,
+    face_properties: FaceProperties,
     load_glyph: LoadGlyph,
     outline_get_cbox: OutlineGetCBox,
     outline_decompose: OutlineDecompose,
@@ -347,6 +366,7 @@ impl FreeType {
             done_face: sym!(handle, c"FT_Done_Face", DoneFace),
             set_char_size: sym!(handle, c"FT_Set_Char_Size", SetCharSize),
             set_transform: sym!(handle, c"FT_Set_Transform", SetTransform),
+            face_properties: sym!(handle, c"FT_Face_Properties", FaceProperties),
             load_glyph: sym!(handle, c"FT_Load_Glyph", LoadGlyph),
             outline_get_cbox: sym!(handle, c"FT_Outline_Get_CBox", OutlineGetCBox),
             outline_decompose: sym!(handle, c"FT_Outline_Decompose", OutlineDecompose),
@@ -361,7 +381,8 @@ impl FreeType {
         }
     }
 
-    /// `FT_Init_FreeType` and `interpreter-version` 35.
+    /// `FT_Init_FreeType`, `interpreter-version` 35 and the CFF property `random-seed` 0: the
+    /// generators start from the font's `initialRandomSeed`.
     pub(crate) fn library(&self) -> HbLibrary<'_> {
         let mut lib = std::ptr::null_mut();
         // SAFETY: the output is an own pointer.
@@ -378,6 +399,17 @@ impl FreeType {
             )
         };
         assert_eq!(error, 0, "interpreter-version");
+        let font_seed: i32 = 0;
+        // SAFETY: a live library; the property value is `FT_Int32`.
+        let error = unsafe {
+            (self.property_set)(
+                lib,
+                c"cff".as_ptr(),
+                c"random-seed".as_ptr(),
+                (&font_seed as *const i32).cast(),
+            )
+        };
+        assert_eq!(error, 0, "random-seed");
         HbLibrary { ft: self, lib }
     }
 
@@ -616,8 +648,17 @@ impl HbFace<'_> {
         unsafe { (self.ft.set_transform)(self.face, &mut matrix, std::ptr::null_mut()) }
     }
 
-    /// `FT_Load_Glyph`; on success — the same fields as `pdfe_ft_loaded`.
+    /// `FT_Load_Glyph` with the shim's seed of the face (`RANDOM_SEED`); on success — the same fields
+    /// as `pdfe_ft_loaded`.
     pub(crate) fn load(&mut self, gid: u32, flags: u32) -> Result<crate::ffi::RawLoaded, i32> {
+        let mut seed: i32 = 987_654_321;
+        let mut random = Parameter {
+            tag: RANDOM_SEED_TAG,
+            data: (&mut seed as *mut i32).cast(),
+        };
+        // SAFETY: a live face; FreeType copies the `FT_Int32` value.
+        let error = unsafe { (self.ft.face_properties)(self.face, 1, &mut random) };
+        assert_eq!(error, 0, "FT_Face_Properties");
         // SAFETY: a live face.
         let error = unsafe { (self.ft.load_glyph)(self.face, gid, flags as i32) };
         if error != 0 {

@@ -219,7 +219,11 @@ fn classes_by_row() {
         ("-sColorConversionStrategy=/CMYK", Rgb, NoAction),
         ("-dCompatibilityLevel=1.4", Rgb, NoAction),
         ("-dTIFFDateTime=true", Cmyk, Ignored),
-        ("-dNOINTERPOLATE", Cmyk, Ignored),
+        // Brief S1-240 D7: the values that do not filter more than the file asks.
+        ("-dNOINTERPOLATE", Cmyk, Supported),
+        ("-dInterpolateControl=0", Cmyk, Supported),
+        ("-dInterpolateControl=-1", Cmyk, Ignored),
+        ("-dDOINTERPOLATE", Cmyk, Ignored),
         ("-dGridFitTT=2", Rgb, Ignored),
         ("-dAlignToPixels=0", Rgb, Ignored),
         ("-sPDFPassword=x", Cmyk, Ignored),

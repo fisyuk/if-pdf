@@ -8,6 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
@@ -146,27 +147,26 @@ impl VeraPdf {
     /// Check folder `dir` with profile `flavour`: one call `--format xml -r <dir>`.
     ///
     /// The folder holds only `*.pdf` files with names without spaces and `%^&|<>"`; encrypted ones
-    /// — in a folder of their own. An exit code other than 0, 1, 7, 8 — a panic. Prints `veraPDF:
+    /// — in a folder of their own. No report twice ([`answered`]) — a panic. Prints `veraPDF:
     /// compared <n> files`.
     pub fn validate(&self, dir: &Path, flavour: Flavour) -> Run {
         let names = inputs(dir);
-        let output = self
-            .spawn(dir, flavour)
-            .unwrap_or_else(|e| panic!("veraPDF: cannot start {}: {e}", self.script.display()));
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let Some(code) = output.status.code() else {
-            panic!("veraPDF: interrupted by a signal; stderr: {stderr}");
-        };
-        assert!(
-            matches!(code, 0 | 1 | 7 | 8),
-            "veraPDF: exit code {code} on {}; stderr: {stderr}",
-            dir.display()
-        );
-        let xml = String::from_utf8(output.stdout)
-            .unwrap_or_else(|e| panic!("veraPDF: the report is not UTF-8: {e}"));
-        let files = report(&xml, &names);
+        let answer = answered(|| {
+            let output = self
+                .spawn(dir, flavour)
+                .unwrap_or_else(|e| panic!("veraPDF: cannot start {}: {e}", self.script.display()));
+            Answer {
+                code: output.status.code(),
+                stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+                stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+            }
+        });
+        let files = report(&answer.stdout, &names);
         println!("veraPDF: compared {} files", files.len());
-        Run { code, files }
+        Run {
+            code: answer.code.unwrap_or_default(),
+            files,
+        }
     }
 
     /// One veraPDF run on `dir`; on Unix a spawn refused with [`ETXTBSY`] is retried
@@ -189,6 +189,56 @@ impl VeraPdf {
         }
         run()
     }
+}
+
+/// What one veraPDF process left.
+#[derive(Clone, Debug)]
+pub struct Answer {
+    /// Exit code; `None` — ended by a signal.
+    pub code: Option<i32>,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+impl Answer {
+    /// Whether it is a report: XML with the exit code 0, 1, 7 or 8.
+    fn is_report(&self) -> bool {
+        matches!(self.code, Some(0 | 1 | 7 | 8)) && roxmltree::Document::parse(&self.stdout).is_ok()
+    }
+
+    /// The exit code and the beginnings of both outputs, in one line.
+    fn told(&self) -> String {
+        let start = |text: &str| text.chars().take(600).collect::<String>();
+        let (stdout, stderr) = (start(&self.stdout), start(&self.stderr));
+        format!(
+            "exit code {:?}, stdout {stdout:?}, stderr {stderr:?}",
+            self.code
+        )
+    }
+}
+
+/// The answer of `ask` that is a report, asked twice at most; twice none — a panic with what both
+/// said. A loaded machine can refuse Java something (Linux CI, 2026-12-11 and 2026-12-17: text in
+/// place of the report, with an exit code of the report's). The first refusal goes to stderr past
+/// the capture of the test harness, so that the log of a green run holds it too.
+pub fn answered(mut ask: impl FnMut() -> Answer) -> Answer {
+    let first = ask();
+    if first.is_report() {
+        return first;
+    }
+    let _ = writeln!(
+        std::io::stderr(),
+        "veraPDF: no report, asked once more: {}",
+        first.told()
+    );
+    let second = ask();
+    assert!(
+        second.is_report(),
+        "veraPDF: no report twice: {}; then {}",
+        first.told(),
+        second.told()
+    );
+    second
 }
 
 /// Names of the files of the comparison folder: only `*.pdf` (`-r` takes only those), no

@@ -109,6 +109,13 @@ fn id(num: u32) -> ObjId {
     ObjId::new(num, 0)
 }
 
+/// The key of the direct value at the keys `way` of object `num`, named by the last of them.
+fn direct(num: u32, way: &[&str]) -> Key {
+    let name = way.last().expect("a way").as_bytes().into();
+    let way = way.iter().map(|key| Step::Key(key.as_bytes().into()));
+    Key::Direct(id(num), name, way.collect())
+}
+
 #[test]
 fn used_set_and_stream_list_with_owners() {
     let pass = run_pass(every_kind(), 2);
@@ -117,7 +124,7 @@ fn used_set_and_stream_list_with_owners() {
     assert_eq!(
         used,
         vec![
-            (Category::ExtGState, Key::Direct(id(5), b"GS1".to_vec())),
+            (Category::ExtGState, direct(5, &["ExtGState", "GS1"])),
             (Category::Pattern, Key::Object(id(11))),
             (Category::XObject, Key::Object(id(9))),
             (Category::Font, Key::Object(id(12))),
@@ -614,6 +621,7 @@ fn one_state_on_many_pages() {
         shape: Shape::default(),
         intent: None,
         nest: crate::checks::Nest::outer(&limits),
+        ends: crate::chain::Ends::default(),
     };
     let mut meter = Meter {
         budget: &mut cx.budget,
@@ -762,7 +770,7 @@ fn default_spaces_replace_device_color() {
     assert_eq!(device(&pass, PAGE), [0, 0, 0]);
     let key = (
         Category::ColorSpace,
-        Key::Direct(id(3), b"DefaultRGB".to_vec()),
+        direct(3, &["Resources", "ColorSpace", "DefaultRGB"]),
     );
     assert!(pass.used.contains_key(&key));
     assert_eq!(pass.colors.spread[&key].mask, 1 | 4);
@@ -1002,6 +1010,7 @@ fn judge_color(bytes: Vec<u8>, number: u8, budget: Option<u64>) -> Judged {
         shape: Shape::default(),
         intent: None,
         nest: crate::checks::Nest::outer(&limits),
+        ends: crate::chain::Ends::default(),
     };
     let mut meter = Meter {
         budget: &mut cx.budget,
@@ -1466,7 +1475,7 @@ fn font_facts_follow_the_shows() {
         codes(&Key::Object(id(6))),
         (Vec::new(), vec![u32::from(b'x')], 1)
     );
-    let direct = Key::Direct(id(3), b"F3".to_vec());
+    let direct = direct(3, &["Resources", "Font", "F3"]);
     assert_eq!(codes(&direct), (vec![u32::from(b'z')], Vec::new(), 2));
     assert!(facts.shown[&Key::Object(id(6))].first_drawn.is_none());
     let first = facts.shown[&Key::Object(id(5))].first;

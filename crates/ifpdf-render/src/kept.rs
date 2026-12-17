@@ -54,8 +54,10 @@ use crate::{ColorLimits, KeepBlack, Options, PageRecord, PreparedPage, Profiles}
 ///   512 MiB and an eighth of the limit, which the later windows take instead of building them
 ///   ([`KeptStats::clip_areas`]), and within the same budget the answers of the render's draws by a
 ///   shading of types 2 to 7, which a later window that such a draw misses takes instead of
-///   evaluating the shading ([`KeptStats::shadings`]). Both are charged to the store's limit when
-///   that render ends, so while it runs it may hold up to that budget beyond the store's limit and
+///   evaluating the shading ([`KeptStats::shadings`]), and the answers of its passes over the
+///   images that [`KeptStats::images`] names, which a later window that misses the image takes
+///   instead of reading it. All are charged to the store's limit when that render ends, so while
+///   it runs it may hold up to that budget beyond the store's limit and
 ///   [`crate::Limits::memory`].
 ///   Records of several resolutions live at once, evicted least recently used first with the other
 ///   entries. A window samples an image only over its own area, so a record whose render cut an
@@ -174,6 +176,21 @@ pub struct KeptStats {
     /// evaluation are the put's. The records share the budget of [`KeptStats::clip_areas`]. A
     /// render adds its count when it returns, a refused one included.
     pub shadings: u64,
+    /// Passes over an image's samples, or over its `/SMask`'s, those renders answered from the
+    /// prepared page (brief S1-238 P2, (M)): the window misses the image, and the stream is not
+    /// decoded nor its rows read. The records share the budget of [`KeptStats::clip_areas`].
+    ///
+    /// Kept for an image whose sides lie along the page's, in a Device or ICCBased space or an
+    /// Indexed one over them, drawn onto CMYK plates (outside a group whose own colour space is not a
+    /// Device one) or into a soft mask, its own `/SMask` included. A DCT or JPX image takes its record
+    /// only while the store holds its rows. None is kept, and the stream is read for every window, for
+    /// an image in a tiling cell or a Type 3 glyph, one with a colour key in effect or smoothed by the
+    /// `/Interpolate` filter, a stencil mask, a `/Mask` stream (the image under it keeps its own), an
+    /// image whose clip is empty, a JPX image whose own `colr` 17 (gray) is its space, one with data
+    /// in an external file, and a 16-bit gray one of more than 4,096 distinct values.
+    ///
+    /// A render adds its count when it returns, a refused one included.
+    pub images: u64,
 }
 
 struct Inner {
@@ -603,12 +620,14 @@ impl KeptDocument {
         }
     }
 
-    /// The shading draws a replay answered from their records (brief S1-238 P1 (G)).
-    pub(crate) fn shadings_taken(&self, count: u64) {
-        if count > 0
+    /// The shading draws (brief S1-238 P1 (G)) and the image readings (P2 (M)) a replay answered
+    /// from their records.
+    pub(crate) fn records_taken(&self, shadings: u64, images: u64) {
+        if shadings + images > 0
             && let Some(mut store) = self.lock()
         {
-            store.stats.shadings += count;
+            store.stats.shadings += shadings;
+            store.stats.images += images;
         }
     }
 
@@ -1129,8 +1148,9 @@ mod charge_tests {
 
     use ifpdf_model::{Bytes, Document, Limits, ObjId};
 
-    use super::{ImageKey, KeptDocument};
+    use super::{ImageKey, KeptDocument, PageKey};
     use crate::image::Kept;
+    use crate::{ImageFilter, Options};
 
     /// A one-page PDF of 72 × 72 pt drawing one DeviceGray 8-bit image of `side` × `side` samples
     /// over the whole page.
@@ -1198,6 +1218,20 @@ mod charge_tests {
     /// Whether the value of `key` is held (a hit; a miss builds nothing).
     fn has(kept: &KeptDocument, key: u32) -> bool {
         kept.entry(key, || Err::<((), u64), ()>(())).is_ok()
+    }
+
+    /// T3 of brief S1-240: two renders that differ in [`Options::image_filter`] share no page
+    /// record and no prepared page ([`super::PreparedKey`] holds the same key).
+    #[test]
+    fn image_filter_is_in_the_page_key() {
+        let doc = gray_page(4);
+        let page = doc.page(1).expect("the page").expect("the page reads");
+        let key = |filter| {
+            let mut options = Options::new(72);
+            options.image_filter = filter;
+            PageKey::of(&page, &options, false)
+        };
+        assert!(key(ImageFilter::Document) != key(ImageFilter::Off));
     }
 
     /// (a) A growth evicts the least recently used entries until `held + pending ≤ limit`.

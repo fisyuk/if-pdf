@@ -356,6 +356,76 @@ fn text_tiling_paints_like_solid() {
     }
 }
 
+/// S1-243: text of `Tr` 2, 6 at `ca` 1 and `CA` 0.4 (`/S`; `/N` the same with `TK` false), a tiling
+/// fill with a solid cell against the solid fill. The stroke alone asks for the `TK` group of the
+/// text; opened at the late stroke, inside the implicit group of the fill and the stroke, it was an
+/// error of the page.
+#[test]
+fn text_tiling_fill_under_transparent_stroke() {
+    let cells = [("PC", "1 0 0 0 k"), ("PK", "0 0 0 1 k")];
+    let page = |fill: &str, stroke: &str, text: &str, place: &str| {
+        let body = format!("{fill} {stroke} 4 w BT /F 44 Tf 8 12 Td {text} ET");
+        let mut pdf = common::Pdf::new("0 0 100 60", "");
+        pdf.objects = vec![b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec()];
+        for (_, paint) in cells {
+            let cell = format!("{paint} 0 0 5 5 re f");
+            pdf.objects.push(
+                format!(
+                    "<< /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 5 5] /XStep 5 /YStep 5 \
+                     /Resources << >> /Length {} >>\nstream\n{cell}\nendstream",
+                    cell.len()
+                )
+                .into_bytes(),
+            );
+        }
+        let names = "/Font << /F 5 0 R >> /Pattern << /PC 6 0 R /PK 7 0 R /In 8 0 R >> \
+                     /ExtGState << /S << /CA 0.4 >> /N << /CA 0.4 /TK false >> >>";
+        pdf.resources = format!("{names} /XObject << /In 8 0 R >>");
+        let head = match place {
+            "group" => {
+                "/Type /XObject /Subtype /Form /BBox [0 0 100 60] /Group << /S /Transparency >>"
+            }
+            _ => "/PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 48 60] /XStep 48 /YStep 60",
+        };
+        pdf.objects.push(
+            format!(
+                "<< {head} /Resources << {names} >> /Length {} >>\nstream\n{body}\nendstream",
+                body.len()
+            )
+            .into_bytes(),
+        );
+        pdf.content = match place {
+            "page" => body,
+            "group" => "/In Do".into(),
+            _ => "/Pattern cs /In scn 0 0 100 60 re f".into(),
+        }
+        .into_bytes();
+        pdf.bytes()
+    };
+    let scenes = [
+        ("/S gs 2 Tr (H) Tj", "page"),
+        ("/S gs -14 Tc (H) Tj 2 Tr (HE) Tj", "page"),
+        ("/S gs 6 Tr (H) Tj 0 4 Td (E) Tj", "group"),
+        ("/S gs 2 Tr (H) Tj", "cell"),
+        ("/N gs 2 Tr (H) Tj", "page"),
+    ];
+    for how in every_how() {
+        for (text, place) in scenes {
+            let drawn = |fill: &str, stroke: &str| {
+                let at = format!("{text}, {place}, {fill}, {stroke}, {how:?}");
+                let r = draw(&page(fill, stroke, text, place), how);
+                (r.unwrap_or_else(|e| panic!("{at}: {e}")), at)
+            };
+            let (solid, _) = drawn("1 0 0 0 k", "0 0 0 1 K");
+            let tol = if how.sixteen { QUANT16 } else { 0 };
+            for stroke in ["0 0 0 1 K", "/Pattern CS /PK SCN"] {
+                let (tiled, at) = drawn("/Pattern cs /PC scn", stroke);
+                assert_within(&tiled, &solid, tol, &at);
+            }
+        }
+    }
+}
+
 /// A page of check 1d: `body` with tiling patterns `/PC` (cyan cell), `/PK` (black cell),
 /// `/PE` (a cell of zero tiles: `BBox` outside the page's cells), `/T` (a cell painting
 /// `cell`), states `/H` (`ca` = `CA` = 0.5) and an opaque magenta `f` after `body`.

@@ -122,7 +122,8 @@ fn local(id: &str) -> &str {
 /// (T26).
 pub(crate) fn refusals(doc: &Document, limits: &Limits) -> Result<(), Error> {
     let header = doc.store().header();
-    let catalog = match doc.catalog().get(b"Version") {
+    let version = doc.catalog().get(b"Version");
+    let catalog = match version.and_then(|version| crate::chain::object(doc, version)) {
         Some(Object::Name(name)) => std::str::from_utf8(name.as_bytes())
             .ok()
             .and_then(|text| text.split_once('.'))

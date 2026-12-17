@@ -623,7 +623,7 @@ type DebugText = fn() -> String;
 /// The types of the page: path, source file, `Debug` of `Default`; sorted by path.
 /// `ifpdf_flatten::Limits` has no `Default`: its values are those of `for_ppi` at up to 600 ppi,
 /// where they do not depend on the resolution.
-const LIMITS: [(&str, &str, DebugText); 23] = [
+const LIMITS: [(&str, &str, DebugText); 24] = [
     (
         "ifpdf_color::Limits",
         "crates/ifpdf-color/src/lib.rs",
@@ -717,6 +717,9 @@ const LIMITS: [(&str, &str, DebugText); 23] = [
         "crates/ifpdf-separate/src/lib.rs",
         || format!("{:?}", ifpdf_separate::Limits::default()),
     ),
+    ("ifpdf_text::Limits", "crates/ifpdf-text/src/lib.rs", || {
+        format!("{:?}", ifpdf_text::Limits::default())
+    }),
     (
         "ifpdf_text_paths::Limits",
         "crates/ifpdf-text-paths/src/lib.rs",

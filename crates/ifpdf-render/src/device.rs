@@ -376,6 +376,9 @@ pub(crate) struct Device<'d> {
     /// outline fill of compositor rule T1 on every buffer, and a Type 3 `d1` glyph takes the
     /// branch of a refused cache.
     pub(crate) no_glyph_cache: bool,
+    /// [`crate::Options::image_filter`] (brief S1-240, D3): read by the painters of images and
+    /// stencil masks in `image.rs` only.
+    pub(crate) image_filter: crate::ImageFilter,
     /// The image sample rules of the options (brief S1-166 P1, D1–D4).
     pub(crate) samples: crate::image::SampleRules,
     /// The rollbacks of the transparency rules (tests A3).
@@ -402,6 +405,8 @@ pub(crate) struct Device<'d> {
     fs_seen: std::collections::VecDeque<text::Seen>,
     /// The patterns whose tiles are running: a stack (a pattern in a pattern cell).
     tilings: Vec<tiles::Active>,
+    /// The cells that place their images as the page does ([`Device::cell_as_page`]).
+    cell_signs: tiles::CellSigns,
     /// The offset of the current tile, whole pixels (rule 3): for all paths and images.
     offset: (i32, i32),
     /// The records 'by the standard, gs differently' of the tiling patterns (`pdf.by_standard`),
@@ -567,6 +572,9 @@ enum Outside {
     /// S1-238 (G): a draw by a shading, its place among the kept records
     /// ([`Device::keep_shade`]).
     Shade(u32),
+    /// S1-238 P2 (M): a reading of an image's stream, its place among the kept records
+    /// ([`Device::keep_image`]).
+    Image(u32),
 }
 
 /// A fill's outside work: the walker's answer, which for a range that misses the window does not
@@ -634,10 +642,12 @@ struct Sites {
     /// records, and one did.
     texts: bool,
     texts_taken: bool,
-    /// S1-238 (G), a served call: the shading draws take the put's records, and the number that
-    /// did ([`crate::KeptStats::shadings`]).
-    shades: bool,
+    /// S1-238, a served call: the shading draws (G) and the image readings (P2 (M)) take the put's
+    /// records, and the numbers that did ([`crate::KeptStats::shadings`],
+    /// [`crate::KeptStats::images`]).
+    records: bool,
     shades_taken: u64,
+    images_taken: u64,
 }
 
 /// A site of `sites` is a path's (a text paint's glyph strokes; S1-233 P3 (T2)).
@@ -1205,6 +1215,7 @@ impl<'d> Device<'d> {
             compose,
             // S1-123 D2, D3: `-dNOCACHE`, beside the compositor setup.
             no_glyph_cache: options.keys.no_glyph_cache,
+            image_filter: options.image_filter,
             samples: crate::image::SampleRules::new(options),
             rollback: options.rollback,
             shading: crate::shading::Page::new(layout.geometry.device),
@@ -1233,6 +1244,7 @@ impl<'d> Device<'d> {
             fs_next: None,
             fs_seen: std::collections::VecDeque::new(),
             tilings: Vec::new(),
+            cell_signs: tiles::CellSigns::new(options),
             offset: (0, 0),
             tiling_standard: Vec::new(),
             tiling_first: std::collections::HashMap::new(),
@@ -1919,7 +1931,7 @@ impl<'d> Device<'d> {
                 Outside::Fill(fill) => (fill.rows, fill.cols),
                 Outside::Stroke(stroke) => (stroke.rows, stroke.cols),
                 Outside::Show(show) => (show.rows, show.cols),
-                Outside::Shade(_) => return None,
+                Outside::Shade(_) | Outside::Image(_) => return None,
             };
             union = Some(match union {
                 None => (rows, cols),
@@ -3024,10 +3036,6 @@ pub(crate) const TILING_LATER: &str = "R9 tiling";
 /// A refusal kind (guard): a fill of text or stencil with a tiling pattern bypassing the region
 /// collection (`Tr` 2, 6 the interpreter divides into a fill and a stroke).
 const TILING_TEXT_MASK: &str = "fill of text or a stencil mask with a tiling pattern";
-/// A refusal kind: an `ImageMask` with `/Interpolate` with a tiling pattern (the coverage by the
-/// filter — fractions of a pixel; the gs rule is not measured).
-pub(crate) const TILING_STENCIL_INTERPOLATE: &str =
-    "ImageMask with /Interpolate painted with a tiling pattern";
 
 /// The colour is a tiling pattern.
 pub(crate) fn tiling_color(color: &Color<'_>) -> bool {
@@ -3251,12 +3259,7 @@ impl Device<'_> {
                         // R1, R3): the frame of the solid `B`; the mask's group holds the
                         // stroke too (the frame and a pixel's margin of the stroke edge).
                         if self.composing() && compose::fill_stroke_grouped(paint.state) {
-                            let frame = stroke::fill_stroke_frame(
-                                path,
-                                paint.state,
-                                self.width,
-                                self.height,
-                            );
+                            let frame = self.fill_stroke_frame(path, paint.state);
                             let drawn = compose::grown(&frame, 2, self.width, self.height);
                             self.fs_next = Some(compose::FsSpec::of(paint.state, frame, drawn));
                         }

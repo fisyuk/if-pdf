@@ -15,9 +15,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ifpdf_content::{Color, ColorSpace, GState, Group, Image, Paint, PaintKind, Span, StreamRef};
 use ifpdf_cos::{ObjId, Object};
-use ifpdf_model::{Category, Document, Resources, Value};
+use ifpdf_model::{Category, Document, Resources, Step, Value};
 
 use super::{Hit, Key, Target, Used};
+use crate::chain;
 
 /// A Device family.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
@@ -112,12 +113,16 @@ pub(crate) fn device_family(name: &[u8], inline: bool) -> Option<Family> {
     }
 }
 
-/// The key of a resource dictionary: the holder and the number (`Resources::holder`,
-/// `Resources::id`).
-pub(crate) type ResKey = (Option<ObjId>, Option<ObjId>);
+/// The key of a resource dictionary: the holder, the number and the way inside the holder
+/// (`Resources::holder`, `Resources::id`, `Resources::path`).
+pub(crate) type ResKey = (Option<ObjId>, Option<ObjId>, Vec<Step>);
 
-fn res_key(resources: &Resources<'_>) -> ResKey {
-    (resources.holder(), resources.id())
+pub(super) fn res_key(resources: &Resources<'_>) -> ResKey {
+    (
+        resources.holder(),
+        resources.id(),
+        resources.path().to_vec(),
+    )
 }
 
 /// The stream of the list by the place of an operator: the parts of `/Contents` — one stream of the
@@ -183,6 +188,15 @@ impl Colors {
         })
     }
 
+    /// The key of dictionary `resources`, its `/Default*` parsed.
+    fn parsed(&mut self, doc: &Document, number: u8, resources: &Resources<'_>) -> ResKey {
+        let key = res_key(resources);
+        if !self.defaults.contains_key(&key) {
+            self.defaults_of(doc, number, resources);
+        }
+        key
+    }
+
     /// The Device colour of family `family` in stream `target` with resources `resources` (T61):
     /// with an independent `/Default*` the entry is used, otherwise it is a fact of the stream.
     #[allow(clippy::too_many_arguments)]
@@ -197,8 +211,8 @@ impl Colors {
         family: Family,
         hit: Hit,
     ) {
-        self.defaults_of(doc, number, resources);
-        self.device_in(used, page, target, res_key(resources), family, hit);
+        let resources = self.parsed(doc, number, resources);
+        self.device_in(used, page, target, resources, family, hit);
     }
 
     /// A restored Device colour (brief P3a-2, 'How', item 2): the resource dictionary of the
@@ -293,15 +307,14 @@ pub(crate) fn one(span: Option<Span>) -> Hit {
 /// A dereferenced value.
 fn resolved(doc: &Document, value: Value) -> Option<Value> {
     match value.object() {
-        Some(Object::Ref(id)) => doc.value(*id).ok().flatten(),
+        Some(Object::Ref(id)) => chain::value(doc, *id),
         _ => Some(value),
     }
 }
 
 /// The family name of a space array (the first element).
-fn family_name(value: &Value) -> Option<Vec<u8>> {
-    value
-        .item(0)?
+fn family_name(doc: &Document, value: &Value) -> Option<Vec<u8>> {
+    resolved(doc, value.item(0)?)?
         .object()
         .and_then(Object::as_name)
         .map(<[u8]>::to_vec)
@@ -317,10 +330,7 @@ fn read_defaults(doc: &Document, number: u8, resources: &Resources<'_>) -> Defau
         let Some(value) = read.value.and_then(|value| resolved(doc, value)) else {
             continue;
         };
-        let key = match value.id() {
-            Some(id) => Key::Object(id),
-            None => Key::Direct(value.holder(), name.to_vec()),
-        };
+        let key = Key::of(&value);
         if independent(doc, number, &value, family) {
             out.independent |= family.bit();
         }
@@ -333,7 +343,7 @@ fn read_defaults(doc: &Document, number: u8, resources: &Resources<'_>) -> Defau
 /// components, CalGray instead of DeviceGray, CalRGB instead of DeviceRGB; parts 2/3 — DeviceN with
 /// 4 colourants instead of DeviceCMYK (NOTE 2 to 6.2.4.3). A broken value is not independent.
 fn independent(doc: &Document, number: u8, value: &Value, family: Family) -> bool {
-    let Some(name) = family_name(value) else {
+    let Some(name) = family_name(doc, value) else {
         return false;
     };
     let second = || value.item(1).and_then(|item| resolved(doc, item));
@@ -386,7 +396,7 @@ fn device_of(space: &ColorSpace) -> Option<Family> {
 /// Whether the node equals the `/Default*` entry `entry` (`Src::same` of the source): ICC — the
 /// profile, Cal*/Lab — the dictionary, Separation and DeviceN — the `tintTransform`; the family —
 /// the same.
-pub(crate) fn same_as(space: &ColorSpace, entry: &Value) -> bool {
+pub(crate) fn same_as(doc: &Document, space: &ColorSpace, entry: &Value) -> bool {
     let (name, index, src): (&[u8], usize, _) = match space {
         ColorSpace::IccBased { profile, .. } => (b"ICCBased", 1, profile),
         ColorSpace::CalGray(src) => (b"CalGray", 1, src),
@@ -397,14 +407,14 @@ pub(crate) fn same_as(space: &ColorSpace, entry: &Value) -> bool {
         ColorSpace::DeviceN { tint, .. } => (b"DeviceN", 3, tint),
         _ => return false,
     };
-    if family_name(entry).as_deref() != Some(name) {
+    if family_name(doc, entry).as_deref() != Some(name) {
         return false;
     }
     let (Some(element), Some(src)) = (entry.item(index), src.value()) else {
         return false;
     };
     match element.object() {
-        Some(Object::Ref(id)) => src.id() == Some(*id),
+        Some(element @ Object::Ref(_)) => src.id().is_some() && src.id() == chain::id(doc, element),
         Some(object) => {
             src.id().is_none() && src.holder() == element.holder() && src.object() == Some(object)
         }
@@ -522,8 +532,7 @@ impl Painter<'_> {
             // another stream unless the lexis of this stream has a Device operator of the family;
             // that is decided after the lexis, so no place is counted twice.
             if let Some(family) = device_of(&color.space) {
-                self.colors.defaults_of(doc, number, resources);
-                let key = (target, res_key(resources), family);
+                let key = (target, self.colors.parsed(doc, number, resources), family);
                 merge(self.unselected.entry(key).or_default(), one(Some(span)));
             }
             return;
@@ -547,10 +556,10 @@ impl Painter<'_> {
         let Some(family) = Family::of_components(node.components()) else {
             return;
         };
-        self.colors.defaults_of(doc, number, resources);
+        let resources = self.colors.parsed(doc, number, resources);
         self.pending.push(Pending {
             target,
-            resources: res_key(resources),
+            resources,
             chosen,
             family,
             space: std::sync::Arc::new(node.clone()),
@@ -594,11 +603,12 @@ impl Painter<'_> {
                 }
                 return;
             }
-            Some(Object::Ref(id)) => match doc.value(*id) {
-                Ok(Some(value)) => (Key::Object(*id), value),
-                _ => return,
+            Some(Object::Ref(id)) => match chain::value(doc, *id) {
+                // The number at the end of a chain: one object, one key.
+                Some(value) => (Key::Object(value.id().unwrap_or(*id)), value),
+                None => return,
             },
-            Some(Object::Array(_)) => (Key::Direct(space.holder(), b"CS".to_vec()), space),
+            Some(Object::Array(_)) => (Key::of(&space), space),
             _ => return,
         };
         let key = (Category::ColorSpace, key);
@@ -649,8 +659,8 @@ fn transparent(doc: &Document, state: &GState<'_>, kind: &PaintKind<'_>) -> bool
         Object::Name(name) => name.as_bytes() == b"Normal",
         Object::Array(items) => items
             .first()
-            .and_then(Object::as_name)
-            .is_none_or(|name| name == b"Normal"),
+            .and_then(|item| chain::object(doc, item))
+            .is_none_or(|item| item.as_name().is_none_or(|name| name == b"Normal")),
         _ => true,
     };
     state.soft_mask.is_some()

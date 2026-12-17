@@ -11,7 +11,8 @@
 //! its events (an empty form is not transparent); if not entered (a repeat of a form, which the
 //! census skips, a form with a zero `BBox`), the form is transparent (Q.2), so a repeat does not
 //! lose the inherited transparency. A form with `/Group /S /Transparency` that is executed is
-//! transparency (Q.3); an image with an `/SMask` stream or `SMaskInData` > 0 (Q.4); a pattern cell
+//! transparency (Q.3); an image with an `/SMask` stream or, of a JPX, `SMaskInData` > 0 (Q.4; the
+//! key has no meaning for another filter, ISO 32000-2 Table 87); a pattern cell
 //! and a Type 3 glyph — like forms: their drawing is judged by their own events (Q.2, Q.5). The
 //! content of a soft mask group is not a page element: it is not drawn, and drawing under a mask is
 //! already transparent. The page group is not a flag (Q does not name it).
@@ -20,15 +21,19 @@
 //! — by the presence of the keys of ISO 15930-4 §6.16 in the resources, in depth (traversal
 //! [`crate::walk`]). The keys `/CA`, `/ca`, `/BM` of the annotation dictionary are not a flag
 //! (§12.5.2).
+//!
+//! The state of the page is that of the interpreter; what is read here from a dictionary is read at
+//! the end of its references ([`crate::read`], S1-246).
 use std::collections::{BTreeMap, BTreeSet};
 
 use ifpdf_blend::Mode;
 use ifpdf_content::{
     Flow, GState, Interpreter, Operator, Options, Paint, PaintKind, Scope, Sink, Src,
 };
-use ifpdf_model::{Annotation, Body, Document, Layers, Name, ObjId, Object, Value};
+use ifpdf_model::{Annotation, Document, Layers, Name, ObjId, Object, Value};
 
 use crate::error::{Error, INPUT, LIMIT};
+use crate::read::{Held, held, readable};
 use crate::walk::{Place, Role, Walker, appearance_streams};
 use crate::{AnnotRef, Limits};
 
@@ -43,7 +48,7 @@ pub enum Reason {
     SoftMask { stream: Option<ObjId> },
     /// An executed form with `/Group /S /Transparency` (Q.3).
     Group { form: ObjId },
-    /// An image with an `/SMask` stream or `SMaskInData` > 0 (Q.4).
+    /// An image with an `/SMask` stream or, of a JPX, `SMaskInData` > 0 (Q.4).
     ImageMask { image: ObjId },
     /// Transparency keys of the `/ExtGState` of the shading pattern with which the element is drawn
     /// (T1).
@@ -144,7 +149,8 @@ pub(crate) struct Detector<'d> {
     interpreter: Interpreter<'d>,
     layers: Layers<'d>,
     /// Remainder of the limit `Limits::walk` of 'by presence' judgements per document: traversals
-    /// of appearance streams share one limit.
+    /// of appearance streams share one limit, and with them the items of the `/BM` arrays of shading
+    /// pattern states ([`Probe::array_transparent`]).
     left: usize,
     /// `Limits::walk` — for the refusal text.
     walk: usize,
@@ -208,6 +214,8 @@ impl<'d> Detector<'d> {
             idle: false,
             drawn: BTreeMap::new(),
             patterns: BTreeMap::new(),
+            left: &mut self.left,
+            walk: self.walk,
             layers: Touched::default(),
             structure: Touched::default(),
             error: None,
@@ -322,12 +330,15 @@ impl<'d> Detector<'d> {
 pub(crate) fn blend_transparent(blend: &Object) -> bool {
     let mode = match blend {
         Object::Name(name) => Mode::from_name(name.as_bytes()),
-        Object::Array(items) => items.iter().filter_map(Object::as_name).find_map(|name| {
-            Mode::from_name(name).filter(|mode| *mode != Mode::CompatibleOverprint)
-        }),
+        Object::Array(items) => items.iter().filter_map(Object::as_name).find_map(item_mode),
         _ => None,
     };
     mode.is_some_and(|mode| mode != Mode::Normal)
+}
+
+/// The mode by which the item `name` of a `/BM` array decides for the array; `None` — it does not.
+fn item_mode(name: &[u8]) -> Option<Mode> {
+    Mode::from_name(name).filter(|mode| *mode != Mode::CompatibleOverprint)
 }
 
 /// Reasons for the transparency of a state (Q.2).
@@ -343,14 +354,6 @@ fn state_reasons(state: &GState<'_>, stream: Option<ObjId>) -> Vec<Reason> {
         out.push(Reason::SoftMask { stream });
     }
     out
-}
-
-fn number(value: &Object) -> Option<f64> {
-    match value {
-        Object::Int(value) => Some(*value as f64),
-        Object::Real(real) => Some(real.value()),
-        _ => None,
-    }
 }
 
 /// Event sink of a page run.
@@ -377,6 +380,9 @@ struct Probe<'a, 'd> {
     drawn: BTreeMap<usize, Option<Reason>>,
     /// Whether the `/ExtGState` of a shading pattern is transparent, by pattern number.
     patterns: BTreeMap<ObjId, bool>,
+    /// `Detector::left`, `Detector::walk`.
+    left: &'a mut usize,
+    walk: usize,
     /// Layers and structure of what was executed (P2, R6, R7).
     layers: Touched,
     structure: Touched,
@@ -475,19 +481,11 @@ impl Probe<'_, '_> {
         }
         // The state dictionary is read in place, without a copy: a direct pattern has no number,
         // and memory by number does not hold it (diff review of P1a, beyond S1 (v)).
-        let transparent = match pattern
-            .pattern
-            .dict()
-            .and_then(|dict| dict.get(b"ExtGState"))
-        {
-            Some(Object::Ref(target)) => {
-                match self.doc.get(*target)?.as_deref().map(|parsed| &parsed.body) {
-                    Some(Body::Object(Object::Dict(dict))) => self.state_transparent(dict)?,
-                    _ => false,
-                }
-            }
-            Some(Object::Dict(dict)) => self.state_transparent(dict)?,
-            _ => false,
+        let pattern = pattern.pattern.dict();
+        let state = held(self.doc, pattern.and_then(|dict| dict.get(b"ExtGState")))?;
+        let transparent = match state.as_ref().and_then(Held::dict) {
+            Some(dict) => self.state_transparent(dict)?,
+            None => false,
         };
         if let Some(id) = id {
             self.patterns.insert(id, transparent);
@@ -496,26 +494,51 @@ impl Probe<'_, '_> {
     }
 
     /// Transparency keys of the `/ExtGState` dictionary of a shading pattern: `ca`/`CA` < 1, a mode
-    /// other than Normal, a soft mask that is a dictionary.
-    fn state_transparent(&self, dict: &ifpdf_model::Dict) -> Result<bool, Error> {
-        let alpha = [&b"CA"[..], b"ca"].iter().any(|key| {
-            dict.get(key)
-                .and_then(number)
-                .is_some_and(|value| value < 1.0)
-        });
-        let blend = dict.get(b"BM").is_some_and(blend_transparent);
-        let mask = match dict.get(b"SMask") {
-            Some(Object::Dict(_)) => true,
-            Some(Object::Ref(target)) => self
-                .doc
-                .get(*target)?
-                .is_some_and(|parsed| matches!(parsed.body, Body::Object(Object::Dict(_)))),
-            _ => false,
+    /// other than Normal, a soft mask that is a dictionary. An alpha or a mode that cannot be read
+    /// is none.
+    fn state_transparent(&mut self, dict: &ifpdf_model::Dict) -> Result<bool, Error> {
+        let doc = self.doc;
+        let mut alpha = false;
+        for key in [&b"CA"[..], b"ca"] {
+            let value = readable(held(doc, dict.get(key)))?;
+            alpha |= value
+                .as_ref()
+                .and_then(Held::number)
+                .is_some_and(|value| value < 1.0);
+        }
+        let blend = readable(held(doc, dict.get(b"BM")))?;
+        let blend = match blend.as_ref().and_then(Held::object) {
+            Some(Object::Array(items)) => self.array_transparent(items)?,
+            blend => blend.is_some_and(blend_transparent),
         };
-        Ok(alpha || blend || mask)
+        let mask = held(doc, dict.get(b"SMask"))?;
+        Ok(alpha || blend || mask.as_ref().and_then(Held::dict).is_some())
     }
 
-    /// An image with an `/SMask` stream or `SMaskInData` > 0 (Q.4).
+    /// [`blend_transparent`] of an array whose items may be references. Every item is counted, a
+    /// direct one too: the state of a direct pattern is read at every drawing with it, and a
+    /// reference to the array makes it cheap to write. An item that cannot be read is no name, as
+    /// in the interpreter.
+    fn array_transparent(&mut self, items: &[Object]) -> Result<bool, Error> {
+        for item in items {
+            *self.left = self.left.checked_sub(1).ok_or_else(|| {
+                Error::new(
+                    LIMIT,
+                    format!(
+                        "states of shading patterns: more than {} /BM array items per document (Limits::walk)",
+                        self.walk
+                    ),
+                )
+            })?;
+            let item = readable(held(self.doc, Some(item)))?;
+            if let Some(mode) = item.as_ref().and_then(Held::name).and_then(item_mode) {
+                return Ok(mode != Mode::Normal);
+            }
+        }
+        Ok(false)
+    }
+
+    /// An image with an `/SMask` stream or, of a JPX, `SMaskInData` > 0 (Q.4).
     fn image_mask(&self, image: &ifpdf_content::Image) -> Result<Option<ObjId>, Error> {
         let Src::Value(value) = &image.dict else {
             return Ok(None);
@@ -523,18 +546,18 @@ impl Probe<'_, '_> {
         let Some(dict) = value.dict() else {
             return Ok(None);
         };
-        let smask = match dict.get(b"SMask") {
-            Some(Object::Ref(target)) => self
-                .doc
-                .get(*target)?
-                .is_some_and(|parsed| matches!(parsed.body, Body::Stream(_))),
-            _ => false,
-        };
-        let in_data = dict
-            .get(b"SMaskInData")
-            .and_then(number)
-            .is_some_and(|flag| flag > 0.0);
-        Ok((smask || in_data).then(|| value.id().unwrap_or_else(|| value.holder())))
+        let mask = held(self.doc, dict.get(b"SMask"))?;
+        let mut masked = mask.as_ref().and_then(Held::stream).is_some();
+        // As the renderer (S1-245): the key has a meaning for a JPX alone (Table 87).
+        let filter = image.filters.last().map(Name::as_bytes);
+        if !masked && filter == Some(b"JPXDecode") {
+            let flag = held(self.doc, dict.get(b"SMaskInData"))?;
+            masked = flag
+                .as_ref()
+                .and_then(Held::number)
+                .is_some_and(|flag| flag > 0.0);
+        }
+        Ok(masked.then(|| value.id().unwrap_or_else(|| value.holder())))
     }
 
     fn paint_checked(&mut self, paint: &Paint<'_>) -> Result<(), Error> {

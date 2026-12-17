@@ -677,6 +677,19 @@ Raised by the command line for switches (`-d`, `-s` and others): unknown, ignore
 | `switch.unsupported` | Error: the switch is refused, or the switch is supported only for inputs of some kind and this input is not one, or the page box chosen with `-dUse*Box` has no area inside MediaBox or is less than one pixel wide or high at `-r`; the message gives the reason. |  |
 | `switch.value` | Error: a switch has a missing or invalid value, for example `-o` without a file name, or a `-s` value that starts with `/`. |  |
 
+## `text` — Text of a page
+
+Raised by `ifpdf_text::page_text`, a call of the library; the command line does not use it.
+
+| Code | Raised when | What to do |
+|---|---|---|
+| `text.annotation` | Warning: the text of some annotations is left out: the engine does not draw their appearance, or their place cannot be told from the page alone (a `Watermark` with `/FixedPrint`, `NoRotate` on a rotated page). | None needed. |
+| `text.cancelled` | Error: the caller set the cancel flag (`ifpdf_host::Cancel`; [using the engine as a library](embedding.md#cancelling-a-run)); there is no list. | Run again if needed. |
+| `text.content` | Warning: broken page content for which a render refuses the page; the operator or the annotation was skipped, so text may be missing, or stand under the font set before. | Repair the page content. |
+| `text.font` | Warning: a font cannot be read; its text is listed without boxes and measured heights. The message names the font and the reason. | Embed the font again. |
+| `text.limit` | Error: a limit of `ifpdf_text::Limits`, or of the fonts, was reached; there is no list. | Raise the limit, or treat the page as unreadable. |
+| `text.options` | Error: a layer of `LayerChoice::States` is not in the catalog `/OCGs`. | Pass the ids of the `info` report. |
+
 ## `ticket` — Job options
 
 Raised when the options of an ink job are not valid.

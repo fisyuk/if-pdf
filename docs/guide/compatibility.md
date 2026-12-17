@@ -159,6 +159,35 @@ same synthetic files, recorded in the repository:
   `nullpage` included (measures `s1198` `pg_unused`, `pg_null`, `pg_bad`, `pg_knock`,
   `s1198_dev`; `s1194_more` `nb_pgrpt_foo`). Without a sign Ghostscript does not read the
   page group, and the engine keeps it, silently (`nb_pgrp_foo`).
+- `-dNOINTERPOLATE`, `-dDOINTERPOLATE=false` and `-dInterpolateControl=0` or `1` on the raster
+  devices: the first of `-dNOINTERPOLATE`, `-dDOINTERPOLATE` and `-dInterpolateControl` that
+  is given decides, whatever their order, by its last value (measure `s240_keys`). Without
+  the filter (`-dNOINTERPOLATE`, `-dInterpolateControl=0`) each pixel of an image takes one
+  sample, also where a tiling pattern cell reduces the image, but a stencil mask with
+  `/Interpolate true` at more than 2 pixels per sample is still smoothed (measure
+  `s240_devices`: `tiffsep`, `tiff32nc`, `pnggray`, `png16m`, `tiffsep1` and `pngmono`), with
+  anti-aliasing too (measure `s240_aa`: `pngalpha`, and `png16m` with the alpha bits). ISO
+  32000-2, 8.9.5.3 calls the key a hint and leaves the filter to the processor. Not applied,
+  with a `switch.ignored` warning: `-dDOINTERPOLATE`, with which Ghostscript filters every
+  image, and the other values of `-dInterpolateControl`, with which it filters every image or
+  filters at a lower resolution; the images are then filtered as the file asks. With
+  anti-aliasing two departures stay: the k × k samples are averaged
+  ([Differs by decision](#differs-by-decision)), and the 2 pixels per sample of a stencil mask
+  count at k times the resolution, so a mask between 2/k and 2 pixels per sample is smoothed
+  where Ghostscript leaves it.
+- A stencil mask in a tiling pattern cell, painted with a tiling pattern, or in a Type 3 glyph
+  with `d1` that the glyph cache of Ghostscript takes (by its size, and not under `-dNOCACHE`),
+  a glyph it shows included, is drawn by default as with `-dNOINTERPOLATE`, with
+  `/Interpolate true` and without it, under transparency too (measures `s241_sites`:
+  `tiffsep`, `tiff32nc`, `pnggray`, `png16m`, `tiffsep1` and `pngmono`, and `s241_nocache`).
+  On the page itself, in a glyph with `d0` and in a larger one with `d1` the key filters the
+  mask; an image, unlike a mask, is filtered where a cell reduces it. With anti-aliasing the
+  size of the glyph counts at k times the resolution here, at the output resolution in
+  Ghostscript. Own drawing: Ghostscript filters a mask with `/Interpolate true` in a cell whose
+  raster is over 10,000,000 bytes (width × height × channels; for `tiff32nc` a square of 1,582
+  pixels) and in a cell whose resources name a blend mode other than `/Normal`, not on `tiffsep`;
+  here a mask in a cell is drawn the same way at every cell size, on every device and beside
+  every blend mode (measure `s241_borders`: the edge is hard instead of soft).
 
 A case in these tests where the engine follows the standard instead is marked as such.
 
@@ -237,6 +266,19 @@ what Ghostscript does.
     when `Tz` is not 100 or the matrix is skewed or scales its axes unequally. It lays
     the dash pattern out in text space, and in modes 2 and 6 fills a whole string before
     it strokes it.
+- Images under a soft mask of the graphics state, in a transparency group painted under one
+  or inside a soft mask group (ISO 32000-2, 10.7.4): an image, its `/Mask` stream or a
+  stencil mask paints the pixels whose centres lie inside it, each with the sample at its
+  centre, as the same image does on a page without a soft mask. Ghostscript grows every image
+  of the first object painted after the mask is set, and every image inside a soft mask
+  group, to whole pixels; a later object under the same mask it places as on a page without
+  one. Such an image is therefore up to one pixel larger at each edge in Ghostscript and
+  takes other samples inside. The page reports `pdf.by_standard` where the pixels of an image
+  differ; a stencil mask one sample wide or high, which Ghostscript grows when it is a later
+  object, has no message. Ghostscript's placement, grown to whole pixels, is kept for an image
+  with its own `/SMask`, for images in tiling pattern cells where Ghostscript grows them
+  (unless the cell itself sets the soft mask: there the pixel centres count, as on a page), and
+  for a stencil mask one sample wide or high away from a soft mask.
 - Text at font size 0 or with `Tz 0` (ISO 32000-2, table 103 and 9.4.4): no glyph is
   drawn or clips, and the text position moves by the character and word spacing as 9.4.4
   gives it (vertically also by the glyph's vertical displacement at `Tz 0`), for every
@@ -450,7 +492,12 @@ what Ghostscript does.
   not affect visibility (8.11.2.3). Ghostscript draws the groups of `/OFF` and the OCMD,
   and hides such a group when it is in `/OFF`. An OCMD whose `/OCGs` is such an entry is
   visible, since `/P` then has no effect (table 97); Ghostscript reads it by `/BaseState`
-  and hides it under `/BaseState /OFF`.
+  and hides it under `/BaseState /OFF`. A key of an ExtGState that is such an entry is
+  absent, with `pdf.by_standard` where the result differs: Ghostscript stops reading the
+  ExtGState there, so the keys after it in its order are not applied (under `/HT` only
+  where the reference names a number with no cross-reference entry, under `/SMask` only
+  where the number at its end has none), and paints nothing with a shading pattern whose
+  `/ExtGState`, or such a key in it, is one (measures `s245_gone`, `s245_later`).
 - An object numbered above `/Size` of a trailer or of a cross-reference stream is missing
   (ISO 32000-2, Table 15, Table 17), with and without `-dPDFSTOPONERROR`: a reference to it
   is read as one to an undefined object, with `pdf.size`, and never stops the reading, also
@@ -522,7 +569,14 @@ what Ghostscript does.
   applies the value (for optional content, the note of the reading of the layers)
   (measures `s1180_extg`, all 26 keys; `s1180_keys`, `key_ch_lw`: the stroke at width 8 in
   the engine, 1 in Ghostscript; `key_ch_dash`, `key_ch_fmat`, `key_ch_fbbox`; `s1180_p2`,
-  `nest_*`, `apk_*`, `smk_bbox`, `im_*`, `pt_*`, `sh_*`, `oc_*`). An item of `/Contents`
+  `nest_*`, `apk_*`, `smk_bbox`, `im_*`, `pt_*`, `sh_*`, `oc_*`). Whether a page has
+  transparency Ghostscript finds past two references at one place on the path to a value,
+  not past three, nor past two at two places (the ExtGState entry and its `/ca`): there it
+  paints the page opaque, and the engine composes it, with `pdf.by_standard` where every
+  transparency value of the page stands behind three or more at one place; a name in a `/BM`
+  array behind two it does not read (measures `s245_keys`, `s245_holders`, `s245_paths`). It does not read an ExtGState `/OP`, `/op`, `/SA`,
+  `/AIS` or `/TK` whose reference leads to a boolean outside an object stream; the engine
+  does, with the same code (measure `s245_flags`). An item of `/Contents`
   that refers to a chain that loops: Ghostscript draws no stream from it on, the engine
   skips it and draws the streams after it, with `pdf.beyond_gs` (measure `s1180_p2`,
   `cy_cont_item`). With `-dPDFSTOPONERROR` the engine reads a `/Kids` item

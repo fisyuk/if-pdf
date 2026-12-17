@@ -2,11 +2,33 @@
 //! resources lives in [`ifpdf_content::compositor`], shared with `ifpdf-transform` (S1-54 Ch3a,
 //! ruling on D2-A). Here: the limit of the walk as the render's error.
 
-use ifpdf_model::{Document, Page};
+use ifpdf_model::{Document, Page, Value};
 
 use crate::Error;
 
 pub(crate) use ifpdf_content::compositor::Walked;
+
+/// [`enabled`] and whether gs finds a sign too ([`ifpdf_content::compositor::signs_and_gs`];
+/// S1-245): `false` beside a found one, the page composes by the standard alone.
+pub(crate) fn enabled_and_gs(
+    doc: &Document,
+    page: &Page<'_>,
+    annotations: bool,
+    array_sign: bool,
+    opaque: bool,
+    limits: &ifpdf_content::Limits,
+) -> Result<(Walked, bool), Error> {
+    if opaque {
+        return Ok((Walked::default(), false));
+    }
+    ifpdf_content::compositor::signs_and_gs(doc, page, annotations, array_sign, limits).map_err(
+        |e| Error::Limit {
+            what: e.what,
+            need: e.need,
+            limit: e.limit,
+        },
+    )
+}
 
 /// The transparency sign in the resources of the page `page` (§1).
 pub(crate) fn enabled(
@@ -30,4 +52,16 @@ pub(crate) fn enabled(
             limit: e.limit,
         }
     })
+}
+
+/// Whether the resources of the tiling pattern cell `cell` hold a sign, with `blend` a blend mode
+/// among the signs (S1-243), and the elements read. A walk over a limit finds no sign: the cell is
+/// placed as an opaque one.
+pub(crate) fn cell(
+    doc: &Document,
+    cell: &Value,
+    blend: bool,
+    limits: &ifpdf_content::Limits,
+) -> (bool, usize) {
+    ifpdf_content::compositor::cell_sign(doc, cell, blend, limits)
 }

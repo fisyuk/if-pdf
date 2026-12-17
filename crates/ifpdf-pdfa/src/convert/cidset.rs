@@ -15,6 +15,7 @@ use ifpdf_cos::filter::Work;
 use ifpdf_cos::{Body, Bytes, Dict, Name, ObjId, Object, Put, StreamData};
 use ifpdf_model::{Batch, Document};
 
+use crate::chain;
 use crate::checks::fonts::PROGRAM_BUDGET;
 use crate::checks::fonts::sfnt;
 
@@ -27,7 +28,7 @@ const MAP_BUDGET: usize = 1 << 17;
 /// Highest CID of a `CIDSet` (CIDs are 16-bit in CFF and `CIDToGIDMap`).
 const MAX_CID: u32 = 0xFFFF;
 
-/// Decoded data of the stream `object`, a reference.
+/// Decoded data of the stream `object`, a reference, at the end of its chain.
 fn stream_data(
     doc: &Document,
     object: &Object,
@@ -37,9 +38,8 @@ fn stream_data(
     let Object::Ref(id) = object else {
         return Err("the stream is not a reference".into());
     };
-    let parsed = doc
-        .get(*id)
-        .map_err(|error| error.message.clone())?
+    let (id, parsed) = chain::get(doc, *id)
+        .map_err(|(_, error)| error.message.clone())?
         .ok_or_else(|| format!("object {} {} is absent", id.num, id.r#gen))?;
     let Body::Stream(stream) = &parsed.body else {
         return Err(format!("object {} {} is not a stream", id.num, id.r#gen));
@@ -64,12 +64,14 @@ fn truetype_cids(
     let glyphs = sfnt::read(data)
         .and_then(|facts| facts.glyphs)
         .ok_or_else(|| "the TrueType program has no maxp glyph count".to_owned())?;
-    match cidfont.get(b"CIDToGIDMap") {
+    let map = cidfont.get(b"CIDToGIDMap");
+    match map.map(|map| (map, chain::object(doc, map))) {
         None => Ok((0..u32::from(glyphs)).collect()),
-        Some(Object::Name(name)) if name.as_bytes() == b"Identity" => {
+        Some((_, Some(Object::Name(name)))) if name.as_bytes() == b"Identity" => {
             Ok((0..u32::from(glyphs)).collect())
         }
-        Some(map @ Object::Ref(_)) => {
+        // A stream.
+        Some((map @ Object::Ref(_), None)) => {
             let map = stream_data(doc, map, MAP_BUDGET, work)?;
             let (pairs, _) = map.as_chunks::<2>();
             Ok(pairs

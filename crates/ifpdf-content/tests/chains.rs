@@ -429,6 +429,125 @@ fn a_chained_ext_gstate_value_is_the_value_at_its_end() {
     assert_eq!(seen(&shared), [(Some(ObjId::new(43, 0)), lw)]);
 }
 
+/// S1-245 (ISO 32000-2 §7.3.7, §7.3.10; measure `s245_gone`): an ExtGState key whose value is null or
+/// refers to an undefined object is an absent key: the run is that of the ExtGState without it, for
+/// every key gs reads, with one `pdf.by_standard` note where gs, which stops there, drops a key
+/// after it. Catches the refusal of the page (`gs_repair`), an absent `/op` that holds `/OP` off the
+/// fill, an absent `/BG2` that hides `/BG`, and a note where gs draws the same.
+#[test]
+fn a_null_ext_gstate_key_is_an_absent_key() {
+    const KEYS: [&str; 26] = [
+        "LW", "LC", "LJ", "ML", "D", "RI", "OP", "op", "OPM", "Font", "BG", "BG2", "UCR", "UCR2",
+        "TR", "TR2", "HT", "FL", "SM", "SA", "BM", "SMask", "CA", "ca", "AIS", "TK",
+    ];
+    let content = String::from_utf8(stream(b"", b"/G0 gs 0 0 10 10 re B")).unwrap();
+    let of = |keys: &str| {
+        let res = format!("<< /ExtGState << /G0 << {keys} >> >> >>");
+        let bytes = two(
+            &res,
+            "30 0 R",
+            &[(20, "null"), (21, "90 0 R"), (30, &content)],
+        );
+        let states = Rc::new(RefCell::new(Vec::new()));
+        let into = states.clone();
+        let mut sink = Recorder {
+            check: Some(Box::new(move |paint| {
+                let state = &paint.state;
+                into.borrow_mut().push(format!(
+                    "{:?} {:?} {:?}",
+                    state.line, state.alpha, state.overprint
+                ));
+            })),
+            ..Recorder::default()
+        };
+        let outcome = run_into(&bytes, Reading::Default, &mut sink).expect("a run");
+        let notes = by_standard(&outcome)
+            .into_iter()
+            .map(|(_, text)| text.to_owned())
+            .collect::<Vec<_>>();
+        (states.take(), outcome.features, notes)
+    };
+    for key in KEYS {
+        // The witness: `/TK`, the last key in gs order; `/ca` for `/TK` itself, before it.
+        let witness = if key == "TK" { "/ca 0.5" } else { "/TK false" };
+        let (states, features, _) = of(witness);
+        for value in ["null", "20 0 R", "90 0 R", "21 0 R"] {
+            let (got, found, notes) = of(&format!("/{key} {value} {witness}"));
+            assert_eq!((&got, &found), (&states, &features), "/{key} {value}");
+            // gs goes on at `/SMask` null and at `/HT` but by a reference to a number the file does
+            // not list; nothing follows `/TK`.
+            let stops = match key {
+                "TK" => false,
+                "SMask" => value == "90 0 R" || value == "21 0 R",
+                "HT" => value == "90 0 R",
+                _ => true,
+            };
+            assert_eq!(notes.len(), usize::from(stops), "/{key} {value}: {notes:?}");
+            assert!(
+                notes
+                    .iter()
+                    .all(|text| text.contains(&format!("ExtGState /{key} "))
+                        && text.ends_with(STOPS)),
+                "/{key} {value}: {notes:?}"
+            );
+        }
+    }
+    // Two absent keys: the note is at the first in gs order. An absent `/op` beside `/OP`.
+    let (_, _, notes) = of("/SM null /LC null /TK false");
+    assert!(notes.len() == 1 && notes[0].contains("/LC"), "{notes:?}");
+    let (states, features, _) = of("/OP true");
+    let (got, found, notes) = of("/OP true /op null");
+    assert_eq!((got, found), (states, features));
+    assert!(notes.len() == 1 && notes[0].contains("/op"), "{notes:?}");
+    let (_, with_bg, _) = of("/BG /Default");
+    assert_eq!(of("/BG /Default /BG2 null").1, with_bg);
+}
+
+/// S1-245 (measure `s245_flags`): a boolean ExtGState key that refers to the boolean itself, an
+/// object of its own: the value is applied, with a note, for gs cannot read it. Catches the silent
+/// departure; a number (`/LW`) and a transparency value (`/ca`) by the same reference have none.
+#[test]
+fn a_boolean_by_a_reference_is_the_boolean() {
+    let content = String::from_utf8(stream(b"", b"/G0 gs 0 0 10 10 re B")).unwrap();
+    let notes = |keys: &str, value: &str| {
+        let res = format!("<< /ExtGState << /G0 << {keys} >> >> >>");
+        let bytes = two(&res, "30 0 R", &[(20, value), (30, &content)]);
+        let (outcome, _) = run(&bytes, Reading::Default).expect("a run");
+        let texts = by_standard(&outcome);
+        texts
+            .into_iter()
+            .map(|(_, text)| text.to_owned())
+            .collect::<Vec<_>>()
+    };
+    for (key, gs) in [
+        ("OP", STOPS),
+        ("op", STOPS),
+        ("SA", STOPS),
+        ("AIS", STOPS),
+        (
+            "TK",
+            "gs reports an error at this key and does not apply it",
+        ),
+    ] {
+        let text = format!(
+            "standard: ExtGState /{key} refers to object 20 0, a boolean: the value is that boolean \
+             (§7.3.10); {gs}"
+        );
+        assert_eq!(notes(&format!("/{key} 20 0 R /ca 0.5"), "true"), [text]);
+        assert_eq!(notes(&format!("/{key} true /ca 0.5"), "true"), [""; 0]);
+    }
+    assert_eq!(notes("/ca 20 0 R /LW 20 0 R", "0.5"), [""; 0]);
+    // gs reads the boolean of an object stream: no note.
+    let packed = two_os(
+        "true",
+        "<< /ExtGState << /G0 << /OP 10 0 R /ca 0.5 >> >> >>",
+        "30 0 R",
+        &[(30, &content)],
+    );
+    let (outcome, _) = run(&packed, Reading::Default).expect("a run");
+    assert_eq!(by_standard(&outcome), []);
+}
+
 /// D1 in the content run's own reads (`Reads::follow` of the run memory): a form's `/Matrix` by a
 /// chain of two links is the array at its end, by ISO 32000-2 §7.3.10: the form is drawn as its
 /// twin with that array written in place, in the default and the gs reading. Catches the run

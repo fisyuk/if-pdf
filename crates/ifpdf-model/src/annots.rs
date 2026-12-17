@@ -240,6 +240,8 @@ struct Context {
 pub struct Annotation {
     /// `None` — a direct dictionary in `/Annots`.
     pub id: Option<ObjId>,
+    /// The index of its item in `/Annots`, skipped items counted.
+    pub index: usize,
     pub subtype: Name,
     /// `/F`: the low 32 bits of the integer.
     pub flags: u32,
@@ -730,7 +732,7 @@ impl Page<'_> {
             {
                 copies.spend(file, place, seen.subtype.as_bytes().len(), "annotations")?;
                 let seen = seen.clone();
-                annotations.push(seen);
+                annotations.push(Annotation { index, ..seen });
                 continue;
             }
             // S1-180 D1 (`os_annot_item`, `cy_annot_item`): under the gs reading an item that refers
@@ -811,7 +813,7 @@ impl Page<'_> {
                     value,
                     context,
                     (kept, skip_nulls),
-                    doc.limits.depth,
+                    (index, doc.limits.depth),
                 )?;
                 copies.spend(file, place, parsed.subtype.as_bytes().len(), "annotations")?;
                 known.insert(id, annotations.len());
@@ -824,7 +826,7 @@ impl Page<'_> {
                 value,
                 context,
                 (kept, skip_nulls),
-                doc.limits.depth,
+                (index, doc.limits.depth),
             )?;
             // Each annotation has its own copy of the `/Subtype` name: by a reference to a shared
             // name it would repeat on every item (diff review of S1-11, recheck, item 1).
@@ -845,7 +847,7 @@ fn annotation(
     value: Value,
     context: Context,
     (kept, skip_nulls): (Kept<'_>, bool),
-    depth: usize,
+    (index, depth): (usize, usize),
 ) -> Result<Annotation, Error> {
     let file = reader.file();
     let place = Some(value.holder());
@@ -978,6 +980,7 @@ fn annotation(
         }
         return Ok(Annotation {
             id: value.id(),
+            index,
             subtype,
             flags,
             rect,
@@ -1073,6 +1076,7 @@ fn annotation(
     }
     Ok(Annotation {
         id: value.id(),
+        index,
         subtype,
         flags,
         rect,

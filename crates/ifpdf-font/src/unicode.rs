@@ -9,8 +9,9 @@ use std::sync::Arc;
 use ifpdf_content::{Font, FontKind, Glyph, cmap::ToUnicode};
 use ifpdf_model::{ObjId, Object, Value, Warning};
 
+use crate::encodings::{MAC_EXPERT, MAC_ROMAN, STANDARD, WIN_ANSI};
 use crate::info::{self, EncodingSpec};
-use crate::select::{Selector, Slot};
+use crate::select::{self, Selector, Slot};
 use crate::{Fonts, Refusal, agl, cidtable, key_of};
 
 /// Which step of the chain gave the Unicode of a glyph.
@@ -41,6 +42,8 @@ pub(crate) struct TextFont {
     tounicode: Option<Arc<ToUnicode>>,
     /// The D3 warning was given.
     replaced: bool,
+    /// [`Fonts::embeds_program`], once asked.
+    embeds: Option<bool>,
 }
 
 const D3: &str = "Unicode of a glyph: a lone surrogate (a ToUnicode destination or a character \
@@ -56,37 +59,9 @@ impl Fonts<'_, '_> {
         glyph: &Glyph,
         out: &mut Vec<char>,
     ) -> Result<Source, Refusal> {
-        let key = key_of(font);
-        if !self.text.contains_key(&key) {
-            let tounicode = self.text_tounicode(font)?;
-            self.text.insert(
-                key,
-                TextFont {
-                    _font: font.clone(),
-                    tounicode,
-                    replaced: false,
-                },
-            );
-        }
-        let map = self.text.get(&key).and_then(|t| t.tounicode.clone());
-        if let Some(map) = map
-            && let Some(replaced) = map.text(usize::from(glyph.len), glyph.raw, out)
-        {
-            if replaced {
-                self.replaced(font);
-            }
-            return Ok(Source::ToUnicode);
-        }
-        if font.kind == FontKind::Type0 {
-            if let Some(c) = self.collection(font, glyph.code) {
-                out.push(c);
-                return Ok(Source::Collection);
-            }
-        } else if let Some(name) = self.text_name(font, glyph.code)?
-            && let Some(values) = agl::text(&name)
-        {
-            out.extend(values);
-            return Ok(Source::Name);
+        let at = (glyph.code, glyph.raw, glyph.len);
+        if let Some(source) = self.chain(font, at, false, out)? {
+            return Ok(source);
         }
         match char::from_u32((glyph.raw & 0xFFFF) as u32) {
             Some(c) => out.push(c),
@@ -96,6 +71,122 @@ impl Fonts<'_, '_> {
             }
         }
         Ok(Source::Code)
+    }
+
+    /// The Unicode the file states for a code of `font`, appended to `out`, and the step that gave
+    /// it; `None`: the file states none (ISO 32000-2 §9.10.2; `docs/tasks/S1-248/design.md`,
+    /// "Unicode"). `code` is the byte of a simple font or the CID, `raw` and `len` the code as the
+    /// string holds it. The steps are those of [`Fonts::unicode`] without the last one, and the
+    /// name of a simple font's code is the file's word about the character, not the name a glyph
+    /// is picked by: `/Differences`, the encoding the file names, the built-in encoding of a
+    /// program that was read, StandardEncoding where the standard prescribes it.
+    pub fn unicode_stated(
+        &mut self,
+        font: &Arc<Font>,
+        code: u32,
+        (raw, len): (u64, u8),
+        out: &mut Vec<char>,
+    ) -> Result<Option<Source>, Refusal> {
+        self.chain(font, (code, raw, len), true, out)
+    }
+
+    /// The first code of `font` that `/ToUnicode` maps to the one scalar `c`, as its value and
+    /// length.
+    pub fn code_of(&mut self, font: &Arc<Font>, c: char) -> Result<Option<(u64, usize)>, Refusal> {
+        Ok(self.text_font(font)?.and_then(|map| map.find(c)))
+    }
+
+    /// The file embeds a program for `font`: its descriptor (Type 0: the descendant's) holds a
+    /// stream under `/FontFile`, `/FontFile2` or `/FontFile3`, whether it can be read or not.
+    /// Always for Type 3, whose program is the font itself.
+    pub fn embeds_program(&mut self, font: &Arc<Font>) -> bool {
+        if font.kind == FontKind::Type3 {
+            return true;
+        }
+        let key = key_of(font);
+        if let Some(known) = self.text.get(&key).and_then(|t| t.embeds) {
+            return known;
+        }
+        let found = self.descriptor_program(font);
+        if let Some(t) = self.text.get_mut(&key) {
+            t.embeds = Some(found);
+        }
+        found
+    }
+
+    fn descriptor_program(&self, font: &Font) -> bool {
+        let get = |value: &Value, key: &[u8]| info::get(self.doc, value, key).ok().flatten();
+        let holder = if font.kind == FontKind::Type0 {
+            get(&font.value, b"DescendantFonts")
+                .and_then(|array| array.item(0))
+                .and_then(|item| info::resolve(self.doc, item).ok().flatten())
+        } else {
+            Some(font.value.clone())
+        };
+        let Some(descriptor) = holder.and_then(|h| get(&h, b"FontDescriptor")) else {
+            return false;
+        };
+        let keys: [&[u8]; 3] = [b"FontFile", b"FontFile2", b"FontFile3"];
+        // An object that cannot be read is there all the same.
+        keys.iter()
+            .any(|key| match info::get(self.doc, &descriptor, key) {
+                Ok(found) => found.is_some_and(|value| value.stream().is_some()),
+                Err(_) => true,
+            })
+    }
+
+    /// The `/ToUnicode` of `font` for text, read once per font and page.
+    fn text_font(&mut self, font: &Arc<Font>) -> Result<Option<Arc<ToUnicode>>, Refusal> {
+        let key = key_of(font);
+        if !self.text.contains_key(&key) {
+            let tounicode = self.text_tounicode(font)?;
+            self.text.insert(
+                key,
+                TextFont {
+                    _font: font.clone(),
+                    tounicode,
+                    replaced: false,
+                    embeds: None,
+                },
+            );
+        }
+        Ok(self.text.get(&key).and_then(|t| t.tounicode.clone()))
+    }
+
+    /// The steps U1 to U3 for the code `(code, raw, len)`; `stated` chooses the names of a simple
+    /// font: the file's word ([`Fonts::stated_name`]) or the one glyph selection uses.
+    fn chain(
+        &mut self,
+        font: &Arc<Font>,
+        (code, raw, len): (u32, u64, u8),
+        stated: bool,
+        out: &mut Vec<char>,
+    ) -> Result<Option<Source>, Refusal> {
+        if let Some(map) = self.text_font(font)?
+            && let Some(replaced) = map.text(usize::from(len), raw, out)
+        {
+            if replaced {
+                self.replaced(font);
+            }
+            return Ok(Some(Source::ToUnicode));
+        }
+        if font.kind == FontKind::Type0 {
+            if let Some(c) = self.collection(font, code) {
+                out.push(c);
+                return Ok(Some(Source::Collection));
+            }
+            return Ok(None);
+        }
+        let name = if stated {
+            self.stated_name(font, code)?
+        } else {
+            self.text_name(font, code)?
+        };
+        if let Some(values) = name.and_then(|name| agl::text(&name)) {
+            out.extend(values);
+            return Ok(Some(Source::Name));
+        }
+        Ok(None)
     }
 
     /// The warnings of the Unicode chain since the last call: the `pdf.gs_reading` warnings of
@@ -234,6 +325,94 @@ impl Fonts<'_, '_> {
             Some(Selector::TrueType { names, .. }) => names.get(at).cloned().flatten(),
             _ => None,
         })
+    }
+
+    /// The name the file gives a code of a simple font (ISO 32000-2 §9.6.5), never
+    /// `Selector::TrueType.names`: those pick a glyph, so they drop `/Differences` of a symbolic
+    /// font and start from WinAnsi where the file names no encoding.
+    fn stated_name(&mut self, font: &Arc<Font>, code: u32) -> Result<Option<Vec<u8>>, Refusal> {
+        let at = usize::try_from(code).unwrap_or(usize::MAX);
+        if font.type3.is_some() {
+            let spec = info::encoding(self.doc, &font.value, &mut self.memo, &mut self.meter)?;
+            return Ok(match file_name(&spec, at) {
+                Stated::Name(name) => Some(name),
+                Stated::Nothing | Stated::Missing => None,
+            });
+        }
+        self.state(font);
+        let embedded = self.embeds_program(font);
+        let Some(state) = self.states.get(&key_of(font)) else {
+            return Ok(None);
+        };
+        // The built-in encoding counts where the program was read, or where the font is Symbol or
+        // ZapfDingbats and the file has no program: the slots hold it.
+        let replaced = state.outcome.as_ref().is_ok_and(|p| p.substitute.is_some());
+        if matches!(state.selector, Some(Selector::Simple { .. })) && !(replaced && embedded) {
+            return self.text_name(font, code);
+        }
+        let Some(info) = &state.info else {
+            return Ok(None);
+        };
+        let symbolic = info.flags & (4 | 32) == 4 || select::symbolic_name(info);
+        // Table 112 for a font that is not embedded; §9.6.5.4 for the dictionary of a TrueType
+        // font, whose undefined entries are filled over a known `/BaseEncoding` too.
+        let filled =
+            font.kind == FontKind::TrueType && matches!(info.encoding, EncodingSpec::Dict { .. });
+        let standard = !symbolic && (filled || info.type1 && !embedded);
+        Ok(match file_name(&info.encoding, at) {
+            Stated::Name(name) => Some(name),
+            Stated::Missing if standard => encoding_name(&STANDARD, at),
+            Stated::Nothing if standard && filled => encoding_name(&STANDARD, at),
+            Stated::Missing | Stated::Nothing => None,
+        })
+    }
+}
+
+/// What an `/Encoding` says about a code.
+enum Stated {
+    Name(Vec<u8>),
+    /// The known table the file names has no such code: the default base does not count, it is for
+    /// a dictionary without `/BaseEncoding` (Table 112).
+    Nothing,
+    /// No name, and no table that would exclude one.
+    Missing,
+}
+
+/// The name of a code by what the file writes: `/Differences` (a broken one is empty), then the
+/// predefined table that `/Encoding` or `/BaseEncoding` names (an unknown name is absent).
+fn file_name(spec: &EncodingSpec, at: usize) -> Stated {
+    let (table, differences) = match spec {
+        EncodingSpec::None => return Stated::Missing,
+        EncodingSpec::Name(name) => (Some(name.as_slice()), None),
+        EncodingSpec::Dict { base, differences } => (base.as_deref(), differences.as_ref()),
+    };
+    let listed = differences
+        .into_iter()
+        .flat_map(|d| d.iter())
+        .find(|(code, _)| usize::from(*code) == at);
+    if let Some((_, name)) = listed {
+        return Stated::Name(name.clone());
+    }
+    match table.and_then(predefined) {
+        Some(table) => encoding_name(table, at).map_or(Stated::Nothing, Stated::Name),
+        None => Stated::Missing,
+    }
+}
+
+/// The name of a code in a predefined encoding.
+fn encoding_name(table: &[&str; 256], at: usize) -> Option<Vec<u8>> {
+    let name = table.get(at).filter(|name| !name.is_empty())?;
+    Some(name.as_bytes().to_vec())
+}
+
+/// The predefined encoding `name` (Annex D); an unknown one is absent.
+fn predefined(name: &[u8]) -> Option<&'static [&'static str; 256]> {
+    match name {
+        b"WinAnsiEncoding" => Some(&WIN_ANSI),
+        b"MacRomanEncoding" => Some(&MAC_ROMAN),
+        b"MacExpertEncoding" => Some(&MAC_EXPERT),
+        b"StandardEncoding" => Some(&STANDARD),
+        _ => None,
     }
 }
 

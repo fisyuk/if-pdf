@@ -16,6 +16,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use ifpdf_cos::Entry;
 use ifpdf_model::filter::Work;
 use ifpdf_model::{
     Annotation, Category, Chain, Dict, Document, Error, ErrorKind, Layers, Name, ObjId, Object,
@@ -1010,6 +1011,30 @@ impl<'d> Memo<'d> {
             Ok(Chain::End(end)) if self.doc.above_size(end) => Some(end),
             _ => None,
         }
+    }
+
+    /// Whether the number of `id` is a compressed object of an object stream.
+    pub(crate) fn packed(&self, id: ObjId) -> bool {
+        let entry = self.doc.store().file().map(|file| file.index());
+        entry.is_some_and(|index| matches!(index.entries.get(&id.num), Some(Entry::Packed { .. })))
+    }
+
+    /// Whether gs stops reading the ExtGState `dict` at `key`, whose value is null or refers to an
+    /// undefined object (S1-245 measure `s245_gone`): at every key of its order, but at `/SMask`
+    /// only where the reference leads to a number the cross-reference table does not hold, and at
+    /// `/HT` only where the reference itself names one.
+    pub(crate) fn stops_at_absent(&self, key: &[u8], dict: &Dict) -> bool {
+        let named = dict.get(key).and_then(Object::as_ref_id);
+        let at = match key {
+            b"HT" => named,
+            b"SMask" => named.and_then(|id| match self.doc.follow(id) {
+                Ok(Chain::End(end)) => Some(end),
+                _ => None,
+            }),
+            _ => return true,
+        };
+        let file = self.doc.store().file();
+        at.is_some_and(|id| file.is_some_and(|file| !file.index().entries.contains_key(&id.num)))
     }
 
     /// The object at the end of the reference chain of `id` as a value (S1-131 D1); a loop

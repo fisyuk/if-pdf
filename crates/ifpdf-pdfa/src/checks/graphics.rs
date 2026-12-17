@@ -183,13 +183,14 @@ pub(crate) fn halftone_type_ok(object: Option<&Object>) -> bool {
     matches!(object.and_then(Object::as_int), Some(1 | 5))
 }
 
-/// `/Filter` (for an inline image — `/F`) names JPXDecode: a name or an array element (T52).
-pub(crate) fn names_jpx(object: &Object) -> bool {
-    match object {
-        Object::Array(items) => items
-            .iter()
-            .any(|item| item.as_name() == Some(b"JPXDecode".as_slice())),
-        object => object.as_name() == Some(b"JPXDecode".as_slice()),
+/// `/Filter` names JPXDecode: a name or an array element (T52).
+fn names_jpx(cx: &mut Ctx<'_>, filter: &Got<'_>, rules: &[&str]) -> bool {
+    match filter.array() {
+        Some(items) => items.iter().any(|item| {
+            cx.name_of(Some(item), rules)
+                .is_some_and(|name| name == b"JPXDecode")
+        }),
+        None => filter.name() == Some(b"JPXDecode".as_slice()),
     }
 }
 
@@ -251,7 +252,7 @@ impl Judge<'_> {
 fn at(key: &Key, page: usize) -> Place {
     let (object, key) = match key {
         Key::Object(id) => (Some(*id), None),
-        Key::Direct(holder, name) => (
+        Key::Direct(holder, name, _) => (
             Some(*holder),
             Some(String::from_utf8_lossy(name).into_owned()),
         ),
@@ -504,21 +505,24 @@ fn halftone(cx: &mut Ctx<'_>, judge: &mut Judge<'_>, object: &Object, owner: &Pl
         return;
     };
     let (place, got, id) = match object {
-        Object::Ref(id) => {
-            if !judge.top.insert(*id) || !judge.spend(cx, 1) {
+        Object::Ref(_) => {
+            let Some(id) = cx.end_of(object) else {
+                return;
+            };
+            if !judge.top.insert(id) || !judge.spend(cx, 1) {
                 return;
             }
-            let Some(got) = cx.load(*id, &rules) else {
+            let Some(got) = cx.load(id, &rules) else {
                 return;
             };
             (
                 Place {
-                    object: Some(*id),
+                    object: Some(id),
                     key: None,
                     ..owner.clone()
                 },
                 got,
-                Some(*id),
+                Some(id),
             )
         }
         Object::Null => return,
@@ -600,19 +604,23 @@ fn component_use(
     if !judge.spend(cx, 1) {
         return None;
     }
+    let id = cx.end_of(component);
     let (place, got, whole, transfer) = match component {
-        Object::Ref(id) => {
-            let whole = judge.seen.insert(*id);
-            let transfer = judge.transfer.insert((*id, required));
+        // A chain that loops: no component, as a null.
+        Object::Ref(_) if id.is_none() => return Some(false),
+        Object::Ref(_) => {
+            let id = id?;
+            let whole = judge.seen.insert(id);
+            let transfer = judge.transfer.insert((id, required));
             if !whole && !transfer {
-                return Some(judge.halftones.contains(id));
+                return Some(judge.halftones.contains(&id));
             }
-            let Some(got) = cx.load(*id, &rules) else {
+            let Some(got) = cx.load(id, &rules) else {
                 return Some(false);
             };
             (
                 Place {
-                    object: Some(*id),
+                    object: Some(id),
                     key: None,
                     ..owner.clone()
                 },
@@ -636,8 +644,8 @@ fn component_use(
         return Some(false);
     };
     let dict = dict.clone();
-    if let Object::Ref(id) = component {
-        judge.halftones.insert(*id);
+    if let Some(id) = id {
+        judge.halftones.insert(id);
     }
     one_halftone(
         cx,
@@ -719,8 +727,9 @@ fn xobject(
         return;
     };
     let place = at(key, page);
-    let subtype = dict.get(b"Subtype").and_then(Object::as_name);
-    match subtype {
+    let rules = image_rules(&judge.tails);
+    let subtype = cx.value(dict, b"Subtype", &rules);
+    match subtype.as_ref().and_then(Got::name) {
         Some(b"Image") => {
             let dict = dict.clone();
             // The image dictionary is judged once, the masks — at each painted one: it could have
@@ -731,15 +740,14 @@ fn xobject(
                 }
                 image(cx, judge, &dict, &place);
             }
-            let rules = image_rules(&judge.tails);
             for name in [b"SMask".as_slice(), b"Mask"] {
-                let Some(Object::Ref(id)) = dict.get(name) else {
+                let Some(id) = dict.get(name).and_then(|mask| cx.end_of(mask)) else {
                     continue;
                 };
-                if !judge.seen.insert(*id) || !judge.spend(cx, 1) {
+                if !judge.seen.insert(id) || !judge.spend(cx, 1) {
                     continue;
                 }
-                let Some(got) = cx.load(*id, &rules) else {
+                let Some(got) = cx.load(id, &rules) else {
                     continue;
                 };
                 let Some(stream) = got.stream() else {
@@ -751,7 +759,7 @@ fn xobject(
                     judge,
                     &inner,
                     &Place {
-                        object: Some(*id),
+                        object: Some(id),
                         key: None,
                         ..place.clone()
                     },
@@ -846,7 +854,7 @@ fn image(cx: &mut Ctx<'_>, judge: &Judge<'_>, dict: &Dict, place: &Place) {
     }
     if let Some(rule) = tails.jpx
         && let Some(got) = cx.value(dict, b"Filter", &[rule])
-        && got.object().is_some_and(names_jpx)
+        && names_jpx(cx, &got, &[rule])
     {
         cx.fail(rule, place.clone(), "image with JPXDecode");
     }

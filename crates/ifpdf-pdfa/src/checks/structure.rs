@@ -7,7 +7,7 @@
 //! references (integers, `/MCR` and `/OBJR` end a branch), with a visited set on object
 //! numbers. Each visited item and each role map step spends one step of the check budget;
 //! when the budget runs out the walk rules are `unchecked`, as the other passes.
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use ifpdf_cos::{Dict, ObjId, Object};
 
@@ -121,7 +121,7 @@ pub(super) fn run(cx: &mut Ctx<'_>) {
         .store()
         .file()
         .and_then(|file| file.trailer().get(b"Root"))
-        .and_then(Object::as_ref_id);
+        .and_then(|root| cx.end_of(root));
     let marked = cx
         .value(&catalog, b"MarkInfo", &[tails.marked])
         .and_then(|info| info.dict().cloned())
@@ -145,7 +145,9 @@ pub(super) fn run(cx: &mut Ctx<'_>) {
             format!("the catalog /Lang {bad} is not a language identifier"),
         );
     }
-    let tree_id = catalog.get(b"StructTreeRoot").and_then(Object::as_ref_id);
+    let tree_id = catalog
+        .get(b"StructTreeRoot")
+        .and_then(|tree| cx.end_of(tree));
     let tree = cx
         .value(&catalog, b"StructTreeRoot", &[tails.root])
         .and_then(|tree| tree.dict().cloned());
@@ -180,8 +182,9 @@ pub(super) fn run(cx: &mut Ctx<'_>) {
     for (name, place) in types {
         if standard(&name, cx.number) {
             // -3: a standard type that the role map sends to a non-standard type.
-            if let (Some(tail), Some(Object::Name(next))) = (tails.remap, role_map.get(&name))
-                && !standard(next.as_bytes(), cx.number)
+            if let Some(tail) = tails.remap
+                && let Some(next) = cx.name_of(role_map.get(&name), &[tail])
+                && !standard(&next, cx.number)
             {
                 cx.fail(
                     tail,
@@ -189,7 +192,7 @@ pub(super) fn run(cx: &mut Ctx<'_>) {
                     format!(
                         "the role map remaps the standard type /{} to /{}",
                         text(&name),
-                        text(next.as_bytes())
+                        text(&next)
                     ),
                 );
             }
@@ -246,7 +249,7 @@ struct Walked {
 fn walk(cx: &mut Ctx<'_>, tree: &Dict, tree_id: Option<ObjId>, rules: &[&str]) -> Option<Walked> {
     let mut types: BTreeMap<Vec<u8>, Option<ObjId>> = BTreeMap::new();
     let mut lang: Option<(Option<ObjId>, String, u64)> = None;
-    let mut seen: HashSet<ObjId> = tree_id.into_iter().collect();
+    let mut seen: BTreeSet<ObjId> = tree_id.into_iter().collect();
     let mut stack: Vec<(Object, Option<ObjId>)> = tree
         .get(b"K")
         .map(|kids| (kids.clone(), tree_id))
@@ -257,12 +260,17 @@ fn walk(cx: &mut Ctx<'_>, tree: &Dict, tree_id: Option<ObjId>, rules: &[&str]) -
             return None;
         }
         let (dict, place) = match item {
-            Object::Ref(id) => {
-                if !seen.insert(id) {
+            item @ Object::Ref(_) => {
+                let Some((id, got)) = cx.fresh(&item, &mut seen, rules) else {
+                    continue;
+                };
+                // The kids in an array of its own belong to the element that names the array.
+                if let Some(items) = got.array() {
+                    stack.extend(items.iter().rev().map(|item| (item.clone(), owner)));
                     continue;
                 }
-                match cx.load(id, rules).and_then(|got| got.dict().cloned()) {
-                    Some(dict) => (dict, Some(id)),
+                match got.dict() {
+                    Some(dict) => (dict.clone(), id),
                     None => continue,
                 }
             }
@@ -273,8 +281,8 @@ fn walk(cx: &mut Ctx<'_>, tree: &Dict, tree_id: Option<ObjId>, rules: &[&str]) -
             Object::Dict(dict) => (dict, owner),
             _ => continue,
         };
-        let kind = dict.get(b"Type").and_then(Object::as_name);
-        if matches!(kind, Some(b"MCR" | b"OBJR")) {
+        let kind = cx.name_of(dict.get(b"Type"), rules);
+        if matches!(kind.as_deref(), Some(b"MCR" | b"OBJR")) {
             continue;
         }
         if let Some(name) = cx
@@ -317,12 +325,10 @@ fn resolve(cx: &mut Ctx<'_>, name: &[u8], role_map: &Dict, rules: &[&str]) -> Op
         }
         if standard(&current, cx.number) {
             // Remapped to a non-standard type (the profile text of 6.7.3.4-3).
-            let remapped = match role_map.get(&current) {
-                Some(Object::Name(next)) if !standard(next.as_bytes(), cx.number) => {
-                    Some(current.clone())
-                }
-                _ => None,
-            };
+            let remapped = cx
+                .name_of(role_map.get(&current), rules)
+                .is_some_and(|next| !standard(&next, cx.number))
+                .then(|| current.clone());
             return Some(Mapping::Standard { remapped });
         }
         let Some(next) = cx

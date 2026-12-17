@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use ifpdf_color::{Intent, KeepCmyk, Kind, Overrides};
 use ifpdf_content::Force;
-use ifpdf_render::Keys;
+use ifpdf_render::{ImageFilter, Keys};
 
 use super::parse::{Switch, Value};
 use super::raster::last;
@@ -31,6 +31,26 @@ pub(super) fn keys(switches: &[Switch]) -> Keys {
         color: None,
         // S1-123 I1: any value turns it on, `=false` and `=0` too, as gs.
         no_glyph_cache: last(switches, "NOCACHE").is_some(),
+    }
+}
+
+/// The image filter of the command line (brief S1-240 D7, measure `s240_keys`): the first of
+/// `-dNOINTERPOLATE`, `-dDOINTERPOLATE` and `-dInterpolateControl` that is given decides,
+/// whatever the order, by its last value. A value that would filter more than the file asks
+/// is ignored with a warning (`switches.rs`): the filter is the file's.
+pub(super) fn image_filter(switches: &[Switch]) -> ImageFilter {
+    let given = |name: &str| last(switches, name).map(|s| &s.value);
+    let off = if let Some(value) = given("NOINTERPOLATE") {
+        *value == Value::Bool(true)
+    } else if given("DOINTERPOLATE").is_some() {
+        false
+    } else {
+        given("InterpolateControl") == Some(&Value::Int(0))
+    };
+    if off {
+        ImageFilter::OffMasksSmoothed
+    } else {
+        ImageFilter::Document
     }
 }
 
@@ -132,6 +152,68 @@ pub(super) fn device_link(switches: &[Switch]) -> Result<Option<Arc<[u8]>>, CliE
                 _ => "profile.not_icc",
             };
             Err(CliError::new(code, format!("{raw}: {error}")))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::parse::{Form, Switch, Value};
+    use super::{ImageFilter, image_filter};
+
+    /// T5 of brief S1-240: the value by the measured combinations (`s240_keys`). Catches the last
+    /// switch deciding whatever its name.
+    #[test]
+    fn image_filter_by_the_three_keys() {
+        const NO: &str = "NOINTERPOLATE";
+        const DO: &str = "DOINTERPOLATE";
+        const CONTROL: &str = "InterpolateControl";
+        let (yes, no, int) = (Value::Bool(true), Value::Bool(false), Value::Int);
+        let filter = |given: &[(&str, &Value)]| {
+            let switches: Vec<Switch> = given
+                .iter()
+                .map(|(name, value)| Switch {
+                    raw: format!("-d{name}"),
+                    name: (*name).into(),
+                    value: (*value).clone(),
+                    form: Form::D,
+                })
+                .collect();
+            image_filter(&switches)
+        };
+        let document: [&[(&str, &Value)]; 14] = [
+            &[],
+            &[(CONTROL, &int(1))],
+            &[(DO, &no)],
+            &[(NO, &no)],
+            &[(CONTROL, &int(0)), (CONTROL, &int(1))],
+            &[(NO, &yes), (NO, &no)],
+            &[(CONTROL, &int(0)), (NO, &no)],
+            &[(NO, &no), (CONTROL, &int(0))],
+            &[(CONTROL, &int(0)), (DO, &no)],
+            &[(DO, &no), (CONTROL, &int(0))],
+            &[(CONTROL, &int(-1)), (DO, &no)],
+            &[(DO, &yes), (NO, &no)],
+            &[(NO, &no), (DO, &yes)],
+            // gs filters every image here; the switch is ignored with a warning.
+            &[(DO, &yes), (CONTROL, &int(0))],
+        ];
+        for given in document {
+            assert_eq!(filter(given), ImageFilter::Document, "{given:?}");
+        }
+        let off: [&[(&str, &Value)]; 9] = [
+            &[(CONTROL, &int(0))],
+            &[(NO, &yes)],
+            &[(NO, &yes), (CONTROL, &int(1))],
+            &[(CONTROL, &int(1)), (NO, &yes)],
+            &[(NO, &yes), (CONTROL, &int(-1))],
+            &[(NO, &yes), (DO, &yes)],
+            &[(DO, &yes), (NO, &yes)],
+            &[(CONTROL, &int(1)), (CONTROL, &int(0))],
+            &[(NO, &no), (NO, &yes)],
+        ];
+        for given in off {
+            assert_eq!(filter(given), ImageFilter::OffMasksSmoothed, "{given:?}");
         }
     }
 }

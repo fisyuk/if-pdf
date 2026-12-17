@@ -1177,7 +1177,6 @@ impl<D: Depth> Stack<D> {
         let gn = g.channels();
         let pl = parent.layout;
         let set = blended(params.mode, pl.process, pl.spots, parent.knockout, rules);
-        let mut ctx = Ctx::<D>::new(*rules, pl.process, pl.spots);
         let g_shape = g.shape_plane();
         let g_ag = g.ag_plane();
         let (p_shape, p_ag) = (parent.shape_plane(), parent.ag_plane());
@@ -1213,9 +1212,18 @@ impl<D: Depth> Stack<D> {
             && !parent_knockout
             && params.mode == Mode::Normal
             && params.alpha == D::S::MAX;
-        let mut gc = vec![D::S::default(); n];
-        let mut pc = vec![D::S::default(); n];
-        let mut bdc = vec![D::S::default(); n];
+        // The fast path of `group_span` goes by planes: its pixel vectors are empty, without an
+        // allocation per group.
+        let (process, spots) = if group_span {
+            (0, 0)
+        } else {
+            (pl.process, pl.spots)
+        };
+        let mut ctx = Ctx::<D>::new(*rules, process, spots);
+        let px = usize::from(process) + spots;
+        let mut gc = vec![D::S::default(); px];
+        let mut pc = vec![D::S::default(); px];
+        let mut bdc = vec![D::S::default(); px];
         let mut conv_src = Vec::new();
         let mut conv_dst = Vec::new();
         for (yy, row) in rows.iter().enumerate() {
@@ -1935,7 +1943,12 @@ fn ensure_row<D: Depth>(
     work.spend(samples)?;
     top.bytes += bytes;
     let n = top.channels();
-    let mut strip = Strip::new(n + 1, w)?;
+    // The strip is filled in the buffer of the row itself: a small group (a pattern tile) is mostly
+    // the price of its allocations.
+    let mut data = Vec::new();
+    reserve(&mut data, w.saturating_mul(planes))?;
+    data.resize((n + 1) * w, D::S::default());
+    let mut strip = Strip { data, len: w };
     match top.init {
         Init::Zero => {}
         Init::Gray(_) => read_initial_of(&[], top, y, top.frame.x0, &mut strip),
@@ -1954,10 +1967,9 @@ fn ensure_row<D: Depth>(
             &mut strip,
         ),
     }
-    let mut data = zeros(w.saturating_mul(planes))?.into_boxed_slice();
-    if let Some(dst) = data.get_mut(..(n + 1) * w) {
-        dst.copy_from_slice(&strip.data);
-    }
+    let mut data = strip.data;
+    data.resize(w * planes, D::S::default());
+    let data = data.into_boxed_slice();
     let _ = rules;
     if let Store::Rows(rows) = &mut top.store
         && let Some(slot) = rows.get_mut(yy)

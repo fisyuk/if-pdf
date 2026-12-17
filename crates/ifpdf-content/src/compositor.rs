@@ -18,13 +18,21 @@
 //! where a dictionary is needed does not stop the walk (the same measurement). Work: the elements of the objects read count against `items`, the memory of the
 //! set of visited objects against `held` of the interpreter limits.
 //!
+//! A value by a reference is the value (ISO 32000-2 §7.3.10): every key is read at the end of its
+//! reference chain. gs passes two references at one place and not three, so the walk first reads
+//! each key past two; only where it met a longer chain and no sign does it run again to the end of
+//! every chain ([`signs_and_gs`]). That is gs with one chain on the path to the value (S1-245
+//! measures `s245_keys`, `s245_holders`, gs 10.08.0). With two chains of two on one path (category
+//! and entry, entry and `/ca`) gs finds no sign either, and it passes three at the `/Resources` of
+//! the page (measure `s245_paths`); the first walk does not know that.
+//!
 //! One implementation for the render (`ifpdf-render`, `gs_compositor::enabled`) and for the
 //! transform (`ifpdf-transform`: whether the render honours the page group; S1-54 Ch3a,
 //! ruling on D2-A).
 
 use std::collections::BTreeSet;
 
-use ifpdf_model::{Category, Document, Name, ObjId, Object, Page, Resources, Value};
+use ifpdf_model::{Category, Chain, Document, Name, ObjId, Object, Page, Resources, Value};
 
 use crate::Limits;
 
@@ -38,22 +46,64 @@ pub fn signs(
     array_sign: bool,
     limits: &Limits,
 ) -> Result<Walked, Exceeded> {
+    Ok(signs_and_gs(doc, page, annotations, array_sign, limits)?.0)
+}
+
+/// [`signs`] and whether gs finds a sign too: `false` beside a found one where each sign of the
+/// page lies past a reference chain longer than gs follows (S1-245). The page composes there by
+/// the standard, and gs paints it opaque.
+#[doc(hidden)]
+pub fn signs_and_gs(
+    doc: &Document,
+    page: &Page<'_>,
+    annotations: bool,
+    array_sign: bool,
+    limits: &Limits,
+) -> Result<(Walked, bool), Exceeded> {
     let mut walk = Walk {
         doc,
         seen: BTreeSet::new(),
         items: 0,
         limits,
         array_sign,
+        blend: None,
     };
-    let mut found = walk.resources(page.resources())?;
-    if !found && annotations {
-        found = walk.annotations(page)?;
-    }
-    Ok(Walked {
-        found,
+    let gs = walk.page(page, annotations)?;
+    let mut walked = Walked {
+        found: gs,
         items: walk.items,
         held: walk.held(),
-    })
+    };
+    if !gs && walk.seen.contains(&Seen::Far) {
+        // A walk of its own under the same limits: the work returned is the larger.
+        (walk.seen, walk.items) = (BTreeSet::from([Seen::Whole]), 0);
+        walked.found = walk.page(page, annotations)?;
+        walked.items = walked.items.max(walk.items);
+        walked.held = walked.held.max(walk.held());
+    }
+    Ok((walked, gs))
+}
+
+/// The transparency sign in the own resources of a tiling pattern cell, at any depth, used or
+/// not: by it gs places the images of the cell (S1-243, measure `s243_img`: the rule of the page,
+/// the place of a reference to an undefined object included). A cell without `/Resources` has
+/// none. With `blend`: whether gs meets a blend mode among the signs (measure `s243_mask`): it
+/// reads on past a sign, but after one in a sub-dictionary no ExtGState of it, a shading pattern's
+/// either. The items count from 0 for every cell, and a walk over a limit finds none: the answer
+/// depends on no other cell. Beside it, the elements the walk read, for the caller's own count.
+#[doc(hidden)]
+pub fn cell_sign(doc: &Document, cell: &Value, blend: bool, limits: &Limits) -> (bool, usize) {
+    let mut walk = Walk {
+        doc,
+        seen: BTreeSet::new(),
+        items: 0,
+        limits,
+        array_sign: false,
+        blend: blend.then_some(false),
+    };
+    let found = walk.own_resources(cell);
+    let found = found.is_ok_and(|found| walk.blend.unwrap_or(found));
+    (found, walk.items)
 }
 
 /// Outcome of the walk: the sign and the work (`items`, `held`).
@@ -80,12 +130,30 @@ pub struct Exceeded {
 
 struct Walk<'d, 'l> {
     doc: &'d Document,
-    seen: BTreeSet<ObjId>,
+    /// The objects visited and the marks of the reading.
+    seen: BTreeSet<Seen>,
     items: usize,
     limits: &'l Limits,
     /// Rollback A3 (V8): `/BM` as an array is a sign.
     array_sign: bool,
+    /// The walk reads on past a sign: whether it met a blend mode ([`cell_sign`]).
+    blend: Option<bool>,
 }
+
+/// What a walk has met.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+enum Seen {
+    /// A chain longer than [`GS_CHAIN`], not read: gs does not follow it.
+    Far,
+    /// Set before the walk: every chain is read to its end.
+    Whole,
+    /// An indirect object, visited.
+    Object(ObjId),
+}
+
+/// The references gs passes from a key to its value (S1-245 measures `s245_keys`,
+/// `s245_holders`): at a third one it reads no value.
+const GS_CHAIN: usize = 2;
 
 /// Bytes per entry of the set of visited objects (an estimate of a `BTreeSet` node).
 const SEEN_BYTES: usize = 32;
@@ -114,7 +182,7 @@ impl Walk<'_, '_> {
         let Some(id) = value.id() else {
             return Ok(true);
         };
-        if !self.seen.insert(id) {
+        if !self.seen.insert(Seen::Object(id)) {
             return Ok(false);
         }
         if self.held() > self.limits.held {
@@ -127,17 +195,77 @@ impl Walk<'_, '_> {
         Ok(true)
     }
 
-    /// The value behind a reference, or the value itself; a reference to a missing object —
-    /// `None`.
-    fn resolve(&self, value: Value) -> Option<Value> {
-        match value.object() {
-            Some(Object::Ref(id)) => self.doc.value(*id).ok().flatten(),
-            _ => Some(value),
+    /// The signs of the page: its resources, then its annotations.
+    fn page(&mut self, page: &Page<'_>, annotations: bool) -> Result<bool, Exceeded> {
+        Ok(self.resources(page.resources())? || (annotations && self.annotations(page)?))
+    }
+
+    /// Whether this walk reads what `raw` refers to: a chain longer than [`GS_CHAIN`] only under
+    /// [`Seen::Whole`], else it is noted as [`Seen::Far`].
+    fn follows(&mut self, raw: &Object) -> bool {
+        let mut next = raw.as_ref_id();
+        for _ in 0..GS_CHAIN {
+            let Some(id) = next else {
+                return true;
+            };
+            let value = self.doc.value(id).ok().flatten();
+            next = value.and_then(|value| value.object().and_then(Object::as_ref_id));
         }
+        if next.is_none() || self.seen.contains(&Seen::Whole) {
+            return true;
+        }
+        self.seen.insert(Seen::Far);
+        false
+    }
+
+    /// The object at the end of the reference chain of `id` (§7.3.10); a chain that loops, a
+    /// missing object — `None`.
+    fn end(&self, id: ObjId) -> Option<Value> {
+        match self.doc.follow(id) {
+            Ok(Chain::End(end)) => self.doc.value(end).ok().flatten(),
+            _ => None,
+        }
+    }
+
+    /// The value behind a reference, or the value itself; no value there, or one this walk does
+    /// not follow to ([`Walk::follows`]) — `None`.
+    fn resolve(&mut self, value: Value) -> Option<Value> {
+        let Some(raw @ Object::Ref(id)) = value.object() else {
+            return Some(value);
+        };
+        let first = self.doc.value(*id).ok().flatten()?;
+        if !matches!(first.object(), Some(Object::Ref(_))) {
+            return Some(first);
+        }
+        if self.follows(raw) {
+            self.end(*id)
+        } else {
+            None
+        }
+    }
+
+    /// The value of a key of `holder`, past a reference ([`Walk::resolve`]).
+    fn key(&mut self, holder: &Value, key: &[u8]) -> Option<Value> {
+        let value = holder.key(key)?;
+        self.resolve(value)
+    }
+
+    /// The number of a key of `holder`.
+    fn number(&mut self, holder: &Value, key: &[u8]) -> Option<f64> {
+        self.key(holder, key)?
+            .object()
+            .and_then(crate::read::number)
+    }
+
+    /// Whether the name of a key of `holder` is `name`.
+    fn is(&mut self, holder: &Value, key: &[u8], name: &[u8]) -> bool {
+        self.key(holder, key)
+            .is_some_and(|value| value.object().and_then(Object::as_name) == Some(name))
     }
 
     fn resources(&mut self, resources: &Resources<'_>) -> Result<bool, Exceeded> {
         self.count(resources.dict().len())?;
+        let mut any = false;
         for category in [
             Category::ExtGState,
             Category::XObject,
@@ -150,33 +278,33 @@ impl Walk<'_, '_> {
             self.count(entries.value.len())?;
             // The model skips an entry that refers to an undefined object (S1-95 P2, B3); gs
             // reads no entry after it.
-            let before = self.before_missing(resources, category);
+            let names = self.names(resources, category);
             let read = entries
                 .value
                 .into_iter()
-                .take_while(|(name, _)| before.as_ref().is_none_or(|names| names.contains(name)));
+                .filter(|(name, _)| names.as_ref().is_none_or(|names| names.contains(name)));
+            let mut signed = false;
             for (_, value) in read {
-                let found = match category {
-                    Category::ExtGState => self.ext_gstate(&value)?,
+                signed |= match category {
+                    Category::ExtGState => !signed && self.ext_gstate(&value)?,
                     Category::XObject => self.xobject(&value)?,
+                    Category::Pattern if signed && value.stream().is_none() => false,
                     Category::Pattern => self.pattern(&value)?,
                     _ => self.font(&value)?,
                 };
-                if found {
+                if signed && self.blend.is_none() {
                     return Ok(true);
                 }
             }
+            any |= signed;
         }
-        Ok(false)
+        Ok(any)
     }
 
-    /// The names of the `category` sub-dictionary before its first entry that refers to an
-    /// undefined object, in file order; `None` — no such entry (or no sub-dictionary).
-    fn before_missing(
-        &self,
-        resources: &Resources<'_>,
-        category: Category,
-    ) -> Option<BTreeSet<Name>> {
+    /// The names of the `category` sub-dictionary this walk reads: before its first entry that
+    /// refers to an undefined object, in file order, without those it does not follow
+    /// ([`Walk::follows`]); `None` — every name (or no sub-dictionary).
+    fn names(&mut self, resources: &Resources<'_>, category: Category) -> Option<BTreeSet<Name>> {
         let key: &[u8] = match category {
             Category::ExtGState => b"ExtGState",
             Category::XObject => b"XObject",
@@ -186,27 +314,44 @@ impl Walk<'_, '_> {
         };
         let held;
         let sub = match resources.dict().get(key)? {
-            Object::Ref(id) => {
-                held = self.doc.value(*id).ok().flatten()?;
+            raw @ Object::Ref(id) => {
+                if !self.follows(raw) {
+                    return Some(BTreeSet::new());
+                }
+                held = self.end(*id)?;
                 held.dict()?
             }
             Object::Dict(dict) => dict,
             _ => return None,
         };
-        let mut before = BTreeSet::new();
+        let mut names = BTreeSet::new();
+        let mut all = true;
         for (name, object) in sub.iter() {
-            if let Some(id) = object.as_ref_id()
-                && matches!(self.doc.value(id), Ok(None))
-            {
-                return Some(before);
+            let value = object.as_ref_id().map(|id| self.doc.value(id));
+            if matches!(value, Some(Ok(None))) {
+                return Some(names);
             }
-            before.insert(name.clone());
+            let chain = matches!(&value, Some(Ok(Some(value))) if matches!(value.object(), Some(Object::Ref(_))));
+            if chain && !self.follows(object) {
+                all = false;
+            } else {
+                names.insert(name.clone());
+            }
         }
-        None
+        (!all).then_some(names)
     }
 
     /// Own resources of a holder (form, pattern cell, Type 3 font).
     fn own_resources(&mut self, holder: &Value) -> Result<bool, Exceeded> {
+        let raw = holder.dict().and_then(|dict| dict.get(b"Resources"));
+        if raw.is_some_and(|raw| !self.follows(raw)) {
+            return Ok(false);
+        }
+        if let Some(own) = self.key(holder, b"Resources")
+            && !self.first(&own)?
+        {
+            return Ok(false);
+        }
         match Resources::of(self.doc, holder) {
             Ok(read) => match read.value {
                 Some(resources) => self.resources(&resources),
@@ -220,39 +365,34 @@ impl Walk<'_, '_> {
     /// dictionary or a name other than `/None`; `/CA`, `/ca` — a number other than 1
     /// (compared in `f64`).
     fn ext_gstate(&mut self, value: &Value) -> Result<bool, Exceeded> {
-        if !self.first(value)? {
+        if !self.first(value)? && self.blend.is_none() {
             return Ok(false);
         }
         let Some(dict) = value.dict() else {
             return Ok(false);
         };
         self.count(dict.len())?;
-        if let Some(Object::Name(name)) = dict.get(b"BM")
-            && !matches!(name.as_bytes(), b"Normal" | b"Compatible")
-        {
-            return Ok(true);
-        }
-        if self.array_sign && matches!(dict.get(b"BM"), Some(Object::Array(_))) {
-            return Ok(true);
-        }
-        if let Some(mask) = value.key(b"SMask").and_then(|v| self.resolve(v)) {
-            match mask.object() {
-                Some(Object::Name(name)) if name.as_bytes() != b"None" => return Ok(true),
-                Some(Object::Dict(_)) => return Ok(true),
-                _ => {}
-            }
-        }
-        for key in [&b"CA"[..], b"ca"] {
-            let number = match dict.get(key) {
-                Some(Object::Int(n)) => Some(*n as f64),
-                Some(Object::Real(r)) => Some(r.value()),
-                _ => None,
-            };
-            if number.is_some_and(|n| n != 1.0) {
+        match self.key(value, b"BM").as_ref().and_then(Value::object) {
+            Some(Object::Name(name)) if !matches!(name.as_bytes(), b"Normal" | b"Compatible") => {
+                self.blend = self.blend.map(|_| true);
                 return Ok(true);
             }
+            Some(Object::Array(_)) if self.array_sign => return Ok(true),
+            _ => {}
         }
-        Ok(false)
+        match self.key(value, b"SMask").as_ref().and_then(Value::object) {
+            Some(Object::Name(name)) if name.as_bytes() != b"None" => return Ok(true),
+            Some(Object::Dict(_)) => return Ok(true),
+            _ => {}
+        }
+        Ok(self.alpha(value))
+    }
+
+    /// `/CA` or `/ca` of `holder` is a number other than 1.
+    fn alpha(&mut self, holder: &Value) -> bool {
+        [&b"CA"[..], b"ca"]
+            .into_iter()
+            .any(|key| self.number(holder, key).is_some_and(|n| n != 1.0))
     }
 
     /// Form: the key `/Group` with a dictionary of any `/S`; otherwise its resources. Image:
@@ -265,24 +405,25 @@ impl Walk<'_, '_> {
             return Ok(false);
         };
         self.count(dict.len())?;
-        match dict.get(b"Subtype").and_then(Object::as_name) {
+        let kind = self.key(value, b"Subtype");
+        match kind
+            .as_ref()
+            .and_then(Value::object)
+            .and_then(Object::as_name)
+        {
             Some(b"Form") => {
-                let group = value.key(b"Group").and_then(|v| self.resolve(v));
-                if group.is_some_and(|g| matches!(g.object(), Some(Object::Dict(_)))) {
+                let group = self.key(value, b"Group");
+                let group = group.is_some_and(|g| matches!(g.object(), Some(Object::Dict(_))));
+                if group && self.blend.is_none() {
                     return Ok(true);
                 }
-                self.own_resources(value)
+                Ok(self.own_resources(value)? || group)
             }
             Some(b"Image") => {
                 if dict.get(b"SMask").is_some() {
                     return Ok(true);
                 }
-                let in_data = match dict.get(b"SMaskInData") {
-                    Some(Object::Int(n)) => *n != 0,
-                    Some(Object::Real(r)) => r.value() != 0.0,
-                    _ => false,
-                };
-                Ok(in_data)
+                Ok(self.number(value, b"SMaskInData").is_some_and(|n| n != 0.0))
             }
             _ => Ok(false),
         }
@@ -296,7 +437,7 @@ impl Walk<'_, '_> {
         if value.stream().is_some() {
             return self.own_resources(value);
         }
-        match value.key(b"ExtGState").and_then(|v| self.resolve(v)) {
+        match self.key(value, b"ExtGState") {
             Some(ext) => self.ext_gstate(&ext),
             None => Ok(false),
         }
@@ -307,10 +448,7 @@ impl Walk<'_, '_> {
         if !self.first(value)? {
             return Ok(false);
         }
-        let Some(dict) = value.dict() else {
-            return Ok(false);
-        };
-        if dict.get(b"Subtype").and_then(Object::as_name) != Some(b"Type3") {
+        if !self.is(value, b"Subtype", b"Type3") {
             return Ok(false);
         }
         self.own_resources(value)
@@ -324,35 +462,29 @@ impl Walk<'_, '_> {
             return Ok(false);
         };
         for annotation in read.value {
-            let dict = annotation.dict();
-            self.count(dict.len())?;
-            if annotation.subtype.as_bytes() == b"Highlight" {
-                return Ok(true);
-            }
-            if let Some(Object::Name(name)) = dict.get(b"BM")
-                && name.as_bytes() != b"Normal"
+            self.count(annotation.dict().len())?;
+            let value = &annotation.value;
+            if annotation.subtype.as_bytes() == b"Highlight"
+                && self.is(value, b"Subtype", b"Highlight")
             {
                 return Ok(true);
             }
-            for key in [&b"CA"[..], b"ca"] {
-                let number = match dict.get(key) {
-                    Some(Object::Int(n)) => Some(*n as f64),
-                    Some(Object::Real(r)) => Some(r.value()),
-                    _ => None,
-                };
-                if number.is_some_and(|n| n != 1.0) {
-                    return Ok(true);
-                }
+            let blend = self.key(value, b"BM");
+            if blend
+                .as_ref()
+                .and_then(Value::object)
+                .and_then(Object::as_name)
+                .is_some_and(|name| name != b"Normal")
+            {
+                return Ok(true);
+            }
+            if self.alpha(value) {
+                return Ok(true);
             }
             // Only the resources of `/AP /N`, and only of a stream: gs does not look at a
             // dictionary of states, at `/R`, `/D`, or at the `/Group` of the appearance itself
             // (`research/29` §1.9, §1.11; brief S1-21, R4; measurement `z2_view.py`, `group_only`).
-            let normal = annotation
-                .value
-                .key(b"AP")
-                .and_then(|ap| self.resolve(ap))
-                .and_then(|ap| ap.key(b"N"))
-                .and_then(|normal| self.resolve(normal));
+            let normal = self.key(value, b"AP").and_then(|ap| self.key(&ap, b"N"));
             if let Some(normal) = normal
                 && normal.stream().is_some()
                 && self.first(&normal)?

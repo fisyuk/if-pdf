@@ -18,7 +18,7 @@ use ifpdf_model::{Body, Dict, Document, Name, ObjId, Object};
 
 use crate::Limits;
 use crate::code;
-use crate::pass::{Collected, Colors, Kind, Place, place_of, rule, zero_tone};
+use crate::pass::{Collected, Colors, Kind, Place, end_of, last, place_of, rule, zero_tone};
 use crate::plan::{Model, Overprint};
 
 /// The space of the lexical account.
@@ -438,7 +438,7 @@ fn group(
     let Some(raw) = stream_dict(doc, id).and_then(|d| d.get(b"Group").cloned()) else {
         return chain;
     };
-    let Some(dict) = resolve_dict(doc, &raw).ok().flatten() else {
+    let Some(Object::Dict(dict)) = last(doc, &raw) else {
         return chain;
     };
     let key: &[u8] = if dict.get(b"CS").is_some() {
@@ -480,7 +480,7 @@ fn group(
         _ => None,
     };
     let place = format!("obj {} {}", id.num, id.r#gen);
-    let at = match raw.as_ref_id() {
+    let at = match end_of(doc, &raw) {
         Some(group) => (group, true),
         None => (id, false),
     };

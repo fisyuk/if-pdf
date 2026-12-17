@@ -508,6 +508,7 @@ impl Job<'_> {
         options.keys = s.keys.clone();
         options.window = s.window;
         options.translate = s.translate;
+        options.image_filter = s.image_filter;
         // S1-120 D1: without plate files the output is a CMYK composite device, and gs keeps the
         // glyph bitmap under the compositor there; with them it fills the glyph path (rule T1).
         options.glyph_bitmap_in_compositor = !s.plates;

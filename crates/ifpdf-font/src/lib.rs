@@ -677,7 +677,8 @@ impl<'d, 'l> Fonts<'d, 'l> {
     /// Whether an answer may depend on an earlier load beside the choice by a CID's first code
     /// ([`Fonts::cid_code`]; brief S1-233 P3 (T2)): a face lost its tricky mark on a load, or a
     /// program left something a later one may read ([`Library::remembered`]), as bytecode that
-    /// moved points of the twilight zone or a charstring that used `random`.
+    /// moved points of the twilight zone. A charstring that used the CFF operator `random` is
+    /// counted too, though a later load no longer depends on it (brief S1-239).
     pub fn loads_remembered(&self) -> bool {
         self.library.remembered() > 0 || self.states.values().any(|state| state.untricked)
     }

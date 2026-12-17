@@ -2,9 +2,11 @@
 //! part 1 — 6.7.11) — reading and removal (brief S1-60, the API section).
 use ifpdf_conform::{Carrier, Claim, Error};
 use ifpdf_cos::filter::Work;
-use ifpdf_cos::{Body, Bytes, Dict, ObjId, Object, Put, Store, Stream, StreamData};
+use ifpdf_cos::{Body, Bytes, ObjId, Object, Put, Store, Stream, StreamData};
 use ifpdf_model::{Batch, Document};
 use ifpdf_xmp::{Packet, Value};
+
+use crate::chain::{self, Ends};
 
 /// URI of the `pdfaid` namespace (ISO 19005-1, 6.7.11).
 pub const PDFAID: &str = "http://www.aiim.org/pdfa/ns/id/";
@@ -15,17 +17,15 @@ const PROPERTIES: [&str; 4] = ["part", "conformance", "amd", "corr"];
 /// A refusal to remove the claim.
 const XMP: &str = "pdfa.xmp";
 
-/// The catalog `/Metadata` stream: the number (if indirect) and the stream.
-pub(crate) fn metadata_stream(
-    catalog: &Dict,
-    get: impl Fn(ObjId) -> Option<Body>,
-) -> Option<(Option<ObjId>, Stream)> {
-    match catalog.get(b"Metadata")? {
-        Object::Ref(id) => match get(*id)? {
-            Body::Stream(stream) => Some((Some(*id), stream)),
-            Body::Object(_) => None,
-        },
-        _ => None,
+/// The catalog `/Metadata` stream at the end of its references: the number and the stream.
+pub(crate) fn metadata_stream(doc: &Document) -> Option<(ObjId, Stream)> {
+    stream_of(chain::get(doc, doc.catalog().get(b"Metadata")?.as_ref_id()?).ok()??)
+}
+
+fn stream_of((id, parsed): chain::Held) -> Option<(ObjId, Stream)> {
+    match &parsed.body {
+        Body::Stream(stream) => Some((id, stream.clone())),
+        Body::Object(_) => None,
     }
 }
 
@@ -53,8 +53,7 @@ fn text<'p>(packet: &'p Packet, name: &str) -> Option<&'p str> {
 /// a part of the set — there is no claim (the identification violations are sought by the 6.6.4
 /// rules).
 pub(crate) fn claims(doc: &Document) -> Vec<Claim> {
-    let get = |id| doc.get(id).ok().flatten().map(|parsed| parsed.body.clone());
-    let Some((_, stream)) = metadata_stream(doc.catalog(), get) else {
+    let Some((_, stream)) = metadata_stream(doc) else {
         return Vec::new();
     };
     let Some(bytes) = packet_bytes(doc.store(), &stream) else {
@@ -88,17 +87,13 @@ pub(crate) fn drop_pdfaid(batch: &mut Batch<'_>, _claim: &Claim) -> Result<(), E
         Some(Body::Object(Object::Dict(catalog))) => catalog.clone(),
         _ => return Err(Error::new(XMP, "catalog is not a dictionary").at(root)),
     };
-    let get = |id| {
-        batch
-            .get(id)
-            .ok()
-            .flatten()
-            .map(|parsed| parsed.body.clone())
-    };
-    let Some((id, stream)) = metadata_stream(&catalog, get) else {
+    let held = catalog
+        .get(b"Metadata")
+        .and_then(Object::as_ref_id)
+        .and_then(|id| Ends::default().get(store, id).ok().flatten());
+    let Some((id, stream)) = held.and_then(stream_of) else {
         return Err(Error::new(XMP, "no indirect /Metadata stream in the catalog").at(root));
     };
-    let id = id.ok_or_else(|| Error::new(XMP, "/Metadata is not a reference").at(root))?;
     let mut bytes = packet_bytes(batch.store(), &stream)
         .ok_or_else(|| Error::new(XMP, "/Metadata stream cannot be decompressed").at(id))?;
     let packet = ifpdf_xmp::parse(&bytes)

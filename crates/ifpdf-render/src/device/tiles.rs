@@ -6,10 +6,11 @@
 //! integer shift of paths and images ([`Device::offset`]); a nested pattern is the next stack
 //! level, its frame is the tile frame of the outer one.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use ifpdf_content::{CellTransparency, GState, Matrix, Tile, Tiling};
-use ifpdf_model::ObjId;
+use ifpdf_model::{ObjId, Object, Value};
 use ifpdf_raster::{Area, PixelRect, Runs};
 
 use super::Device;
@@ -42,6 +43,8 @@ pub(super) struct Pending {
     paint: Option<TilesPaint>,
     /// The region is a stencil (`ImageMask`; the record [`TILING_STENCIL16_ALPHA`]).
     stencil: bool,
+    /// The drawing state has a soft mask.
+    masked: bool,
     /// A fill under transparency: the implicit group it opens if a late stroke follows
     /// (`Tiling::then_stroke`; brief S1-85, R3), and the fill's area under a mask.
     fs: Option<Box<(FsSpec, Option<Runs>)>>,
@@ -83,6 +86,10 @@ pub(crate) struct FsOpen {
 
 /// The pattern whose tiles are executed (a stack: a pattern in a pattern cell).
 pub(super) struct Active {
+    pattern: Value,
+    /// What is open around the cell ([`Device::compose_open`]).
+    around: (usize, usize),
+    masks: Masks,
     region: Arc<Area>,
     grid: Grid,
     count: usize,
@@ -101,6 +108,8 @@ pub(super) struct Active {
     /// the gs cell raster (S3 of the diff review of part 3: a shading in a cell is built in it, not
     /// in the region).
     cell: Option<PixelRect>,
+    /// The frame on the device that holds all the current tile paints ([`Device::tile_bound`]).
+    bound: Option<PixelRect>,
     /// The group of rule 2 for the whole region (under the compositor).
     group: Option<TilesGroup>,
     /// The gs mode rule (record `tiling_overlap_alpha`, rollback `tiling_group_per_tile`): a group
@@ -113,6 +122,46 @@ pub(super) struct Active {
     probe: Option<Probe>,
     /// Tiles one by one after a sample that did not fit ([`Device::tiles_again`]).
     again: Option<usize>,
+}
+
+/// The soft masks around a pattern.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Masks {
+    /// Of the state that painted it.
+    pub(crate) state: bool,
+    /// Any: of the state, of a group it lies in, around the outer cell, or it paints into the mask.
+    pub(crate) any: bool,
+}
+
+/// What an element that the walk of a cell reads costs in units of [`crate::Limits::work`], so that
+/// the limit ends a page of endless walks in about the time it ends any other. Measured (S1-243,
+/// release build): an element takes 50 to 650 ns, the longer dictionaries the less (13 ns in one of
+/// 60 keys); a unit of fills, rectangles and image samples 15 to 90 ns.
+const WALK_WORK: u64 = 8;
+
+/// The transparency signs of the cells an image was drawn in ([`Device::cell_as_page`]).
+pub(super) struct CellSigns {
+    /// The limits of one walk; `None`: transparency is off (`Force::opaque`), no cell has a sign.
+    limits: Option<ifpdf_content::Limits>,
+    /// By what the walk starts from and whether it looks for a blend mode.
+    known: BTreeMap<(Holder, bool), bool>,
+}
+
+/// The object a walk of a cell starts from: its `/Resources`, which other patterns can share, or
+/// the pattern with them direct.
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+enum Holder {
+    Resources(ObjId),
+    Pattern(ObjId),
+}
+
+impl CellSigns {
+    pub(super) fn new(options: &crate::Options) -> CellSigns {
+        CellSigns {
+            limits: (!options.keys.force.opaque).then_some(options.content),
+            known: BTreeMap::new(),
+        }
+    }
 }
 
 /// The cell sample (brief S1-49, part 3, rule 7): the cell is executed once in the tile frame — [0,
@@ -270,6 +319,8 @@ enum Grid {
         walk: Walk,
         /// Pixels of the cell frame on the device (with a margin of a pixel).
         pixels: u64,
+        /// The cell frame on the device (x0, y0, x1, y1) from the origin of the tile.
+        frame: [f64; 4],
     },
 }
 
@@ -355,10 +406,56 @@ impl Device<'_> {
         !self.tilings.is_empty()
     }
 
+    /// What is open around the cell running, nothing outside a cell.
+    pub(super) fn tile_around(&self) -> (usize, usize) {
+        self.tilings.last().map_or((0, 0), |a| a.around)
+    }
+
+    /// The soft masks around the cell running; `None` outside a cell.
+    pub(crate) fn tile_masks(&self) -> Option<Masks> {
+        self.tilings.last().map(|a| a.masks)
+    }
+
+    /// The cell running (the innermost one) places its images as the page does: gs takes it for a
+    /// transparent one by the sign of the page ([`crate::gs_compositor`]) in its own resources
+    /// (S1-243, `s243_img`). Without a compositor (`-dNOTRANSPARENCY` too) no cell does. `blend`:
+    /// a blend mode is among its signs. What a walk read is work of the page ([`WALK_WORK`]).
+    pub(crate) fn cell_as_page(&mut self, blend: bool) -> Result<bool, Error> {
+        if !self.composing() {
+            return Ok(false);
+        }
+        let (Some(active), Some(limits)) = (self.tilings.last(), self.cell_signs.limits) else {
+            return Ok(false);
+        };
+        let pattern = &active.pattern;
+        let shared = pattern
+            .dict()
+            .and_then(|dict| dict.get(b"Resources"))
+            .and_then(Object::as_ref_id);
+        let holder = shared
+            .map(Holder::Resources)
+            .or_else(|| pattern.id().map(Holder::Pattern));
+        if let Some(found) = holder.and_then(|h| self.cell_signs.known.get(&(h, blend))) {
+            return Ok(*found);
+        }
+        let (found, items) = crate::gs_compositor::cell(self.doc, pattern, blend, &limits);
+        if let Some(holder) = holder {
+            self.cell_signs.known.insert((holder, blend), found);
+        }
+        crate::image::charge(self, (items as u64).saturating_mul(WALK_WORK))?;
+        Ok(found)
+    }
+
     /// The frame of the current tile of an axis-aligned lattice on the device (the cell raster: the
     /// origin — [`Device::offset`]); for a non-axis-aligned one and outside a cell — `None`.
     pub(crate) fn tile_cell(&self) -> Option<PixelRect> {
         self.tilings.last().and_then(|a| a.cell)
+    }
+
+    /// The frame on the device that holds all the current tile paints: the region ∩ the tile's
+    /// frame; outside a cell — `None`. A group opened in the cell needs no larger one.
+    pub(crate) fn tile_bound(&self) -> Option<PixelRect> {
+        self.tilings.last().and_then(|a| a.bound)
     }
 
     /// The 'by the standard, gs differently' record of tiling patterns — once per page.
@@ -419,6 +516,7 @@ impl Device<'_> {
             region: Arc::new(region),
             paint,
             stencil: false,
+            masked: state.soft_mask.is_some(),
             fs,
         });
     }
@@ -752,6 +850,10 @@ impl Device<'_> {
             && let Some(fs) = pending.fs.take()
         {
             let (spec, fill) = *fs;
+            if let Err(error) = self.compose_text_late(&spec) {
+                self.error.get_or_insert(error);
+                return Some(0);
+            }
             let knockout = self
                 .compose
                 .as_ref()
@@ -780,6 +882,11 @@ impl Device<'_> {
         if region.is_empty() {
             return Some(0);
         }
+        let outer = self.tile_masks().is_some_and(|masks| masks.any);
+        let masks = Masks {
+            state: pending.masked,
+            any: pending.masked || outer || self.compose_fits_images(true),
+        };
         let frame = self
             .tilings
             .last()
@@ -831,6 +938,9 @@ impl Device<'_> {
         if probe {
             self.spent.tiles = self.spent.tiles.saturating_add(1);
             self.tilings.push(Active {
+                pattern: tiling.pattern.clone(),
+                around: self.compose_open(),
+                masks,
                 region,
                 grid,
                 count: 1,
@@ -840,6 +950,7 @@ impl Device<'_> {
                 offset: self.offset,
                 current: None,
                 cell: None,
+                bound: None,
                 group: None,
                 per_tile: None,
                 tile_group: None,
@@ -923,6 +1034,9 @@ impl Device<'_> {
             }
         }
         self.tilings.push(Active {
+            pattern: tiling.pattern.clone(),
+            around: self.compose_open(),
+            masks,
             region,
             grid,
             count,
@@ -932,6 +1046,7 @@ impl Device<'_> {
             offset: self.offset,
             current: None,
             cell: None,
+            bound: None,
             group,
             per_tile,
             tile_group: None,
@@ -1059,6 +1174,7 @@ impl Device<'_> {
         let queue = active.queue;
         let per_tile = active.per_tile.clone();
         let current = active.current.clone();
+        let bound = active.bound;
         let probing = active.probe.is_some();
         if probing {
             let record = Target::Record(Record::new(self.target.planes(), self.target.bits()));
@@ -1071,9 +1187,8 @@ impl Device<'_> {
         }
         // The gs mode rule: a group per tile — in the tile frame (before its base).
         if let Some(paint) = per_tile
-            && let Some((base, _)) = &current
+            && let Some(frame) = bound
         {
-            let frame = base.outer();
             match self.tiles_group_open(&frame, &paint) {
                 Ok(open) => {
                     if let Some(active) = self.tilings.last_mut() {
@@ -1300,6 +1415,7 @@ impl Device<'_> {
         active.again = Some(n);
         active.current = None;
         active.cell = None;
+        active.bound = None;
         self.base = Arc::clone(&active.base);
         self.offset = active.offset;
         self.spent.tiles = self.spent.tiles.saturating_add(n as u64);
@@ -1362,6 +1478,7 @@ fn tile_of(active: &mut Active, index: usize) -> Option<Tile> {
         };
         active.current = Some((Arc::new(Area::Rect(rect)), (0, 0)));
         active.cell = Some(rect);
+        active.bound = Some(rect);
         return Some(tile);
     }
     let (tile, base) = match &mut active.grid {
@@ -1397,6 +1514,7 @@ fn tile_of(active: &mut Active, index: usize) -> Option<Tile> {
                 alpha: active.cell_alpha,
             };
             active.cell = Some(rect);
+            active.bound = Some(base.outer());
             (tile, Arc::new(base))
         }
         Grid::Free {
@@ -1405,6 +1523,7 @@ fn tile_of(active: &mut Active, index: usize) -> Option<Tile> {
             ystep,
             by_i,
             walk,
+            frame: cell,
             ..
         } => {
             let (outer, inner) = walk.at(index)?;
@@ -1422,6 +1541,18 @@ fn tile_of(active: &mut Active, index: usize) -> Option<Tile> {
                 alpha: active.cell_alpha,
             };
             active.cell = None;
+            // The `BBox` clip of the interpreter lies in the cell frame; a pixel of margin for the
+            // rounding of the origin.
+            let [.., e, f] = tile.ctm.gs.map(f64::from);
+            let [x0, y0, x1, y1] = *cell;
+            let low = |v: f64, by: i32| (v.floor() as i32).saturating_add(by).saturating_sub(1);
+            let high = |v: f64, by: i32| (v.ceil() as i32).saturating_add(by).saturating_add(1);
+            active.bound = Some(active.region.outer().intersect(&PixelRect {
+                x0: low(x0 + e, offset.0),
+                y0: low(y0 + f, offset.1),
+                x1: high(x1 + e, offset.0),
+                y1: high(y1 + f, offset.1),
+            }));
             (tile, Arc::clone(&active.region))
         }
     };
@@ -1471,6 +1602,7 @@ fn grid(
             by_i: true,
             walk: Walk::empty(),
             pixels: 0,
+            frame: [0.0; 4],
         }),
         0,
     );
@@ -1669,6 +1801,7 @@ fn free(tiling: &Tiling<'_>, bounds: &PixelRect, remaining: u64) -> Option<Count
             by_i,
             walk,
             pixels,
+            frame: [bx0 - e, by0 - f, bx1 - e, by1 - f],
         }),
         count,
     ))

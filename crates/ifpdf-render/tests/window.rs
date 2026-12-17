@@ -252,7 +252,34 @@ fn family(name: &str) -> Pdf {
         }
         "shadings" => shadings(),
         "tiling" => tiling(),
+        "tiling-groups" => tiling_groups(),
         "transparency" => transparency(),
+        // S1-245: every sign is behind three references (`/ca`, `/SMaskInData`), beside the other
+        // values with a note: a `/BM` array of a reference, a null key before `/OP`, a shading
+        // pattern with a null ExtGState.
+        "references" => {
+            let mut pdf = Pdf::new(
+                MEDIA,
+                "0 0.6 0.9 0 k 5.5 5.5 90.3 60.4 re f q /G gs 0.8 0 0.1 0 k 60.3 40.2 70.4 50.6 re f Q \
+                 q /B gs 0.4 0 0 0 k 12.6 30.3 40.5 50.7 re f Q q /N gs 0 0 0 0.5 k 30 8 60 20 re f Q \
+                 q 30 0 0 25 100.4 8.3 cm /X Do Q /Pattern cs /P scn 8.2 70.4 50.3 30.6 re f",
+            );
+            pdf.resources = "/ExtGState << /G << /ca 5 0 R >> /B << /BM [8 0 R] >> \
+                /N << /LW null /OP true /op true >> >> /XObject << /X 9 0 R >> \
+                /Pattern << /P << /PatternType 2 /ExtGState null /Shading << /ShadingType 2 \
+                /ColorSpace /DeviceCMYK /Coords [0 0 60 0] /Extend [true true] /Function << \
+                /FunctionType 2 /Domain [0 1] /C0 [0 1 0 0] /C1 [1 0 0 0] /N 1 >> >> >> >>"
+                .into();
+            pdf.objects = [&b"6 0 R"[..], b"7 0 R", b"0.5", b"/Multiply"]
+                .map(<[u8]>::to_vec)
+                .to_vec();
+            pdf.objects.push(stream(
+                "/Type /XObject /Subtype /Image /Width 2 /Height 2 /BitsPerComponent 8 \
+                 /ColorSpace /DeviceGray /SMaskInData 5 0 R",
+                &[0, 90, 140, 40],
+            ));
+            pdf
+        }
         "spot" => {
             let mut pdf = Pdf::new(
                 MEDIA,
@@ -410,6 +437,74 @@ fn tiling() -> Pdf {
             "/PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 5 5] /XStep 5 /YStep 5 \
              /Matrix [1.3 0.5 -0.6 1.1 2.2 1.7] /Resources << >>",
             b"0.5 0 0.8 0 k 0.5 0.5 3 2 re f",
+        ),
+    ];
+    pdf
+}
+
+/// S1-242: tiling patterns whose cells open groups of their own: a group form, a soft mask set in
+/// the cell, `B` at `ca` 0.5 with an image with `/SMask`, the group form on a turned lattice in a
+/// cell of another cell.
+fn tiling_groups() -> Pdf {
+    let mut pdf = Pdf::new(
+        MEDIA,
+        "/Pattern cs /T1 scn 3.3 4.1 66.2 48.7 re f /T2 scn 74.6 4.4 66.1 48.3 re f \
+         /T3 scn 3.7 56.2 66.4 48.9 re f /T4 scn 74.2 56.6 35.3 30.1 re f",
+    );
+    pdf.resources = "/Pattern << /T1 5 0 R /T2 6 0 R /T3 7 0 R /T4 8 0 R >> ".into();
+    let cell = |size: &str, rest: &str, content: &str| {
+        stream(
+            &format!(
+                "/PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 {size} {size}] \
+                 /XStep {size} /YStep {size} {rest}"
+            ),
+            content.as_bytes(),
+        )
+    };
+    pdf.objects = vec![
+        cell("9", "/Resources << /XObject << /F 9 0 R >> >>", "/F Do"),
+        cell(
+            "11",
+            "/Resources << /ExtGState << /M << /SMask << /S /Luminosity /G 10 0 R >> >> >> >>",
+            "/M gs 0 0 0 1 k 1 1 9 9 re f",
+        ),
+        cell(
+            "13",
+            "/Resources << /ExtGState << /H << /ca 0.5 /CA 0.5 >> >> /XObject << /I 11 0 R >> >>",
+            "q 5 0 0 5 1 7 cm /I Do Q /H gs 0 0.9 0.2 0 k 0 0 0 1 K 2 w 3 3 7 7 re B",
+        ),
+        cell(
+            "17",
+            "/Resources << /Pattern << /Q 13 0 R >> >>",
+            "/Pattern cs /Q scn 0 0 15 15 re f",
+        ),
+        // 9: the group form.
+        stream(
+            "/Type /XObject /Subtype /Form /BBox [0 0 9 9] /Group << /S /Transparency /I true >>",
+            b"0.9 0.2 0 0 k 1 1 5 6 re f 0 0.8 0.3 0 k 3 4 5 4 re f",
+        ),
+        // 10: the luminosity mask.
+        stream(
+            "/Type /XObject /Subtype /Form /BBox [0 0 11 11] \
+             /Group << /S /Transparency /CS /DeviceGray >>",
+            b"1 g 1 1 5 9 re f 0.4 g 6 1 4 9 re f",
+        ),
+        // 11, 12: the image and its mask.
+        stream(
+            "/Type /XObject /Subtype /Image /Width 2 /Height 2 /BitsPerComponent 8 \
+             /ColorSpace /DeviceGray /SMask 12 0 R",
+            &[0, 90, 140, 40],
+        ),
+        stream(
+            "/Type /XObject /Subtype /Image /Width 2 /Height 2 /BitsPerComponent 8 \
+             /ColorSpace /DeviceGray",
+            &[255, 90, 140, 255],
+        ),
+        // 13: the pattern of the cell of `/T4`.
+        cell(
+            "9",
+            "/Matrix [0.9 0.3 -0.3 0.9 1 0] /Resources << /XObject << /F 9 0 R >> >>",
+            "/F Do",
         ),
     ];
     pdf
@@ -921,8 +1016,20 @@ fn window_tiling() {
 }
 
 #[test]
+fn window_tiling_groups() {
+    check_family("tiling-groups");
+}
+
+#[test]
 fn window_transparency() {
     check_family("transparency");
+}
+
+/// S1-245: the plates, the notes and `Spent` of a page of values by references are the fresh
+/// render's in a served window, by the page record and by the prepared page.
+#[test]
+fn window_references() {
+    check_family_in("references", &["C0", "C3"]);
 }
 
 #[test]
@@ -1146,22 +1253,26 @@ fn check_cut(name: &str, pdf: &Pdf, window: Window) {
 
 /// T1 (b), the first evaluation: an `ICCBased` image whose profile is not read, wholly outside
 /// the window: its note comes from the space's preparation, which the window's cut draw makes
-/// on its first row.
+/// on its first row. So does one turned by 45 degrees, whose first painting row is sampled uncut
+/// (S1-238 P2, (W)).
 #[test]
 fn image_notes_first_evaluation() {
-    let pdf = notes_page(
-        "q 40 0 0 40 8 30 cm /Im Do Q",
-        "/XObject << /Im 5 0 R >>",
-        vec![
-            stream(
-                "/Type /XObject /Subtype /Image /Width 2 /Height 2 /ColorSpace [/ICCBased 6 0 R] \
-                 /BitsPerComponent 8",
-                &[10, 200, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120],
-            ),
-            stream("/N 3 /Alternate /DeviceRGB", b"not a profile"),
-        ],
-    );
-    check_notes("first evaluation", &pdf, NOTES_WINDOW, "pdf.");
+    for matrix in ["40 0 0 40 8 30", "28.28 28.28 -28.28 28.28 40 30"] {
+        let pdf = notes_page(
+            &format!("q {matrix} cm /Im Do Q"),
+            "/XObject << /Im 5 0 R >>",
+            vec![
+                stream(
+                    "/Type /XObject /Subtype /Image /Width 2 /Height 2 \
+                     /ColorSpace [/ICCBased 6 0 R] /BitsPerComponent 8",
+                    &[10, 200, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120],
+                ),
+                stream("/N 3 /Alternate /DeviceRGB", b"not a profile"),
+            ],
+        );
+        let name = format!("first evaluation, {matrix}");
+        check_notes(&name, &pdf, NOTES_WINDOW, "pdf.");
+    }
 }
 
 /// T1 (c): an image inside a tiling cell, an image mask alone inside another cell, and an image
@@ -1949,45 +2060,54 @@ fn bytecode_remembered() {
     }
 }
 
+/// A page's font `/F1`: the strings that show its two glyphs, its dictionary and the objects from 5.
+type ShownFont = ([&'static str; 2], &'static str, Vec<Vec<u8>>);
+
+/// The descriptor (object 6) of a font whose program, under the key `program`, is object 5.
+fn descriptor(name: &str, program: &str) -> Vec<u8> {
+    format!(
+        "<< /Type /FontDescriptor /FontName {name} /Flags 32 /FontBBox [0 0 1000 1000] \
+         /ItalicAngle 0 /Ascent 900 /Descent -200 /CapHeight 700 /StemV 80 {program} 5 0 R >>"
+    )
+    .into_bytes()
+}
+
+/// [`bombfonts::random_cff`] as a Type 0 font.
+fn cff_font(random: bool) -> ShownFont {
+    let font = "<< /Type /Font /Subtype /Type0 /BaseFont /PdfeTestCid /Encoding /Identity-H \
+                /DescendantFonts [7 0 R] >>";
+    let objects = vec![
+        stream("/Subtype /CIDFontType0C", &bombfonts::random_cff(random)),
+        descriptor("/PdfeTestCid", "/FontFile3"),
+        b"<< /Type /Font /Subtype /CIDFontType0 /BaseFont /PdfeTestCid \
+           /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> \
+           /FontDescriptor 6 0 R /DW 1000 >>"
+            .to_vec(),
+    ];
+    (["<0001>", "<0002>"], font, objects)
+}
+
+/// A Type 1 program of [`bombfonts`] with its Length1 to Length3 as a simple font.
+fn type1_font((program, [a, b, c]): (Vec<u8>, [usize; 3])) -> ShownFont {
+    let font = "<< /Type /Font /Subtype /Type1 /BaseFont /PdfeTestArray \
+                /Encoding /WinAnsiEncoding /FontDescriptor 6 0 R >>";
+    let objects = vec![
+        stream(&format!("/Length1 {a} /Length2 {b} /Length3 {c}"), &program),
+        descriptor("/PdfeTestArray", "/FontFile"),
+    ];
+    (["(A)", "(B)"], font, objects)
+}
+
 /// [`bytecode_remembered`] for what charstrings leave with a face: the generator of the CFF operator
 /// `random`, and the `BuildCharArray` of a Multiple Master Type 1 font. In `the array set` B's
-/// height depends on A having been loaded. In `random` no drawing does: FreeType seeds the
-/// generator from memory addresses, so one that did could differ between two fresh renders.
+/// height depends on A having been loaded. In `random` it no longer does (brief S1-239): the count
+/// alone keeps the page open.
 #[test]
 fn charstrings_remembered() {
-    let descriptor = |name: &str, program: &str| {
-        format!(
-            "<< /Type /FontDescriptor /FontName {name} /Flags 32 /FontBBox [0 0 1000 1000] \
-             /ItalicAngle 0 /Ascent 900 /Descent -200 /CapHeight 700 /StemV 80 {program} 5 0 R >>"
-        )
-        .into_bytes()
-    };
-    let cff = |random| {
-        let font = "<< /Type /Font /Subtype /Type0 /BaseFont /PdfeTestCid /Encoding /Identity-H \
-                    /DescendantFonts [7 0 R] >>";
-        let objects = vec![
-            stream("/Subtype /CIDFontType0C", &bombfonts::random_cff(random)),
-            descriptor("/PdfeTestCid", "/FontFile3"),
-            b"<< /Type /Font /Subtype /CIDFontType0 /BaseFont /PdfeTestCid \
-               /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> \
-               /FontDescriptor 6 0 R /DW 1000 >>"
-                .to_vec(),
-        ];
-        (["<0001>", "<0002>"], font, objects)
-    };
-    let array = |elements, sets| {
-        let font = "<< /Type /Font /Subtype /Type1 /BaseFont /PdfeTestArray \
-                    /Encoding /WinAnsiEncoding /FontDescriptor 6 0 R >>";
-        let (program, [a, b, c]) = bombfonts::array_type1(elements, sets);
-        let objects = vec![
-            stream(&format!("/Length1 {a} /Length2 {b} /Length3 {c}"), &program),
-            descriptor("/PdfeTestArray", "/FontFile"),
-        ];
-        (["(A)", "(B)"], font, objects)
-    };
+    let array = |elements, sets| type1_font(bombfonts::array_type1(elements, sets));
     let cases = [
-        ("no random", true, cff(false)),
-        ("random", false, cff(true)),
+        ("no random", true, cff_font(false)),
+        ("random", false, cff_font(true)),
         ("the array read", true, array(4, false)),
         ("the array set", false, array(4, true)),
         ("the array over the cap", false, array(300, false)),
@@ -2002,6 +2122,45 @@ fn charstrings_remembered() {
         let stats = check_served_pair(name, &pdf, &Options::new(PPI), (PUT_ROWS, ROWS_WINDOW));
         assert_eq!(stats.units_jumped > 0, closed, "{name}: {stats:?}");
     }
+}
+
+/// Brief S1-239: two processes draw a glyph whose height follows the charstring operator `random`
+/// the same (engine principle 5), in a CFF and in a Type 1 font. A second render in this process
+/// would not do: FreeType's own seeds are made of memory addresses, which a repeated call often
+/// meets again, and only another process has others. A CID-keyed Type 1 program is in no page (the
+/// engine's reader of `/FontFile` refuses one, it has no `eexec`): its test is in `ifpdf-freetype`.
+#[test]
+fn random_two_processes() {
+    const CHILD: &str = "S1239_RANDOM_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        let fonts = [
+            ("CFF", cff_font(true)),
+            ("Type 1", type1_font(bombfonts::random_type1())),
+        ];
+        for (name, ([a, b], font, objects)) in fonts {
+            let content = format!("0 0 0 1 k BT /F1 90 Tf 5 5 Td {a} Tj 45 0 Td {b} Tj ET");
+            let mut pdf = Pdf::new(MEDIA, &content);
+            pdf.resources = format!("/Font << /F1 {font} >>");
+            pdf.objects = objects;
+            let drawn = plates(&open(&pdf.bytes()), &Options::new(600), false);
+            println!("\nrandom: {name} {}", plates_hash(&to_gsref(&drawn)));
+        }
+        return;
+    }
+    let hashes = || -> Vec<String> {
+        let out = std::process::Command::new(std::env::current_exe().expect("test"))
+            .args(["--exact", "random_two_processes", "--nocapture"])
+            .env(CHILD, "1")
+            .output()
+            .expect("process");
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success(), "{text}");
+        let lines = text.lines().filter(|line| line.starts_with("random: "));
+        lines.map(str::to_owned).collect()
+    };
+    let first = hashes();
+    assert_eq!(first.len(), 2, "{first:?}");
+    assert_eq!(hashes(), first);
 }
 
 /// T-op of brief S1-215 P4: on `options` (a CMYK device) the window's notes equal the page's and
@@ -3304,6 +3463,73 @@ fn mask_outside() {
     assert_eq!(after.prepared_hits, before.prepared_hits + 1, "{after:?}");
 }
 
+/// S1-247: two images, each under a soft mask in its own `q … Q`: one outside the served window,
+/// the other inside on whole pixels, which has no note of the placement by the pixel centres. The
+/// one outside has it where its pixels by the centres are not those of the fit of gs, where only the
+/// pixels of its `/Mask` stream are not (the image of one sample in a group under the mask), and
+/// where only the `/Interpolate` filter sees the wider box (it runs past the page's edge); not where
+/// nothing differs. The served window equals its fresh render, the note included.
+#[test]
+fn images_under_a_mask_beside_the_window() {
+    let images = |outside: &str, group: &str| {
+        let content = format!("{outside} q /M gs 36 0 0 18 36 36 cm /Im Do Q");
+        let mut pdf = mask_page(&content, "0.4 g 0 0 144 108 re f", "0");
+        let names = "/XObject << /Im 6 0 R /Up 7 0 R /One 8 0 R /Cut 9 0 R /Z 11 0 R >>";
+        pdf.resources.push_str(names);
+        let image = |side: usize, keys: &str, data: &[u8]| {
+            let dict = "/Type /XObject /Subtype /Image";
+            stream(&format!("{dict} /Width {side} /Height {side} {keys}"), data)
+        };
+        let gray = "/ColorSpace /DeviceGray /BitsPerComponent 8";
+        let samples = [0, 90, 180, 210];
+        pdf.objects.extend([
+            image(2, gray, &samples),
+            image(2, &format!("{gray} /Interpolate true"), &samples),
+            image(1, gray, &[90]),
+            image(1, &format!("{gray} /Mask 10 0 R"), &[90]),
+            image(
+                7,
+                "/ImageMask true /BitsPerComponent 1",
+                &[0xaa, 0x54, 0xaa, 0x54, 0xaa, 0x54, 0xaa],
+            ),
+            stream(
+                &format!(
+                    "/Type /XObject /Subtype /Form /BBox [{MEDIA}] /Group << /S /Transparency >> \
+                     /Resources << {names} >>"
+                ),
+                group.as_bytes(),
+            ),
+        ]);
+        Arc::new(open(&pdf.bytes()))
+    };
+    // In pixels of the page: 20.3 to 59.8 by 10.3 to 29.8, and 20.4 to 211.1 by 10.2 to 29.9.
+    let small = "28.44 0 0 14.04 14.616 86.544 cm";
+    let wide = "q /M gs 137.304 0 0 14.184 14.688 86.472 cm";
+    let form = "q /M gs /Z Do Q";
+    for (what, outside, group, noted) in [
+        (
+            "the image",
+            "q /M gs 40 0 0 20 10.3 80.4 cm /Im Do Q",
+            "",
+            true,
+        ),
+        ("its /Mask", form, &*format!("{small} /Cut Do"), true),
+        ("no /Mask", form, &*format!("{small} /One Do"), false),
+        ("the filter", &*format!("{wide} /Up Do Q"), "", true),
+        ("no filter", &*format!("{wide} /Im Do Q"), "", false),
+    ] {
+        let doc = images(outside, group);
+        let (fresh, served, before, after) = put_then_serve(&doc, PUT_ROWS, ROWS_WINDOW, |_| {});
+        assert_eq!(served, fresh, "{what}");
+        assert_eq!(after.prepared_hits, before.prepared_hits + 1, "{after:?}");
+        // The reading of the image outside is answered from its record; a filtered one has none.
+        let read = u64::from(what != "the filter");
+        assert_eq!(after.images, before.images + read, "{what}: {after:?}");
+        const NOTE: &str = "pixels whose centres lie inside it";
+        assert_eq!(fresh.contains(NOTE), noted, "{what}: the note");
+    }
+}
+
 /// T-restore (brief S1-233 P2, step 4): a unit outside the served window sets `/Perceptual ri`,
 /// `1 j`, `10 w` and strokes a horizontal line under `/SA true`; a fill outside the window; then
 /// a stroke without its own `w`, `j`, whose first segment touches the first line along its length,
@@ -3640,7 +3866,8 @@ fn clip_area_need() {
 /// 1.5 MiB, in which their charge would fit. A store without a limit gives both areas. S1-238 (G): a
 /// fill by a shading below both windows shares the budget, first come, first served: its record is
 /// kept beside the area, or alone where the area is over the budget; (3) at the least store that
-/// holds the area of 33 bars the record is not kept, one byte below it the record alone is.
+/// holds the area of 33 bars the record is not kept, one byte below it the record alone is. S1-238
+/// P2 (M): so is the record of a small image below both windows, drawn last.
 #[test]
 fn clip_areas_small_store() {
     let page = |bars: i32| {
@@ -3652,6 +3879,7 @@ fn clip_areas_small_store() {
             .collect();
         let content = format!("q {path}W n Do Q /Pattern cs /P0 scn 20 20 60 60 re f");
         let mut pdf = clipped_images_pdf(TALL, &content);
+        pdf.content.extend(b" q 20 0 0 20 100 20 cm /Im Do Q");
         pdf.resources
             .push_str(" /Pattern << /P0 << /PatternType 2 /Shading 6 0 R >> >>");
         pdf.objects.push(AXIAL.as_bytes().to_vec());
@@ -3660,7 +3888,7 @@ fn clip_areas_small_store() {
     for (bars, store) in [(12, 1 << 20), (50, 3 << 19)] {
         let doc = page(bars);
         let small = (0, u64::from(bars == 50));
-        for (store, (areas, shadings)) in [(store, small), (u64::MAX, (1, 1))] {
+        for (store, (areas, records)) in [(store, small), (u64::MAX, (1, 1))] {
             let (fresh, served, before, after) = put_then_serve_in(&doc, store, |_| {});
             assert_eq!(served, fresh, "{bars} bars in {store}");
             assert_eq!(
@@ -3669,8 +3897,12 @@ fn clip_areas_small_store() {
                 "{bars} bars in {store}: {after:?}"
             );
             assert_eq!(
-                (after.clip_areas, after.shadings),
-                (before.clip_areas + areas, before.shadings + shadings),
+                (after.clip_areas, after.shadings, after.images),
+                (
+                    before.clip_areas + areas,
+                    before.shadings + records,
+                    before.images + records
+                ),
                 "{bars} bars in {store}: {after:?}"
             );
         }
@@ -3679,10 +3911,11 @@ fn clip_areas_small_store() {
     let kept = |store: u64| {
         let (fresh, served, _, after) = put_then_serve_in(&doc, store, |_| {});
         assert_eq!(served, fresh, "33 bars in {store}");
-        (after.clip_areas, after.shadings)
+        (after.clip_areas, after.shadings, after.images)
     };
     let least = least_fit(|store| kept(store).0 == 1);
-    assert_eq!((kept(least - 1), kept(least)), ((0, 1), (1, 0)), "{least}");
+    let (below, at) = (kept(least - 1), kept(least));
+    assert_eq!((below, at), ((0, 1, 1), (1, 0, 0)), "{least}");
 }
 
 /// A sampled function of one input and `outputs` outputs, five samples rising and falling, so that
@@ -3888,6 +4121,162 @@ fn shadings_served() {
             assert_eq!(
                 (after.shadings, after.redone),
                 (before.shadings + missed, 0),
+                "{name}: {window:?}: {after:?}"
+            );
+        }
+    }
+}
+
+/// An image XObject of `w` x `h` samples of `bits` bits in `space`, with the keys `extra`.
+fn image_object(w: u32, h: u32, space: &str, bits: u32, extra: &str, data: &[u8]) -> Vec<u8> {
+    stream(
+        &format!(
+            "/Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace {space} \
+             /BitsPerComponent {bits} {extra}"
+        ),
+        data,
+    )
+}
+
+/// A page of [`TALL`] with the objects `objects` and a solid fill at its bottom.
+fn images_page(content: &str, resources: &str, objects: Vec<Vec<u8>>) -> Pdf {
+    let mut pdf = Pdf::new(TALL, &format!("{content} 0 1 1 0 k 10 10 100 60 re f"));
+    pdf.resources = format!("/XObject << {resources} >>");
+    pdf.objects = objects;
+    pdf
+}
+
+/// Page (1) of T-image: at the page's top, /A, an Indexed image of 4 bits whose samples 0, 5, 10 and
+/// 15 give whole indexes and whose last one, 8, alone gives the note of the index, twice: cut by the
+/// columns of the put and whole inside it; /G, a gray image under `/Perceptual`, marked by its last
+/// sample alone; /C, a DeviceCMYK image and its `/SMask`, both short, by different rows; /I, an image
+/// in an ICCBased space of its own, whose first sample builds the link; /S, a DeviceCMYK image turned
+/// by 30 degrees.
+fn images_page_one() -> Pdf {
+    let cmyk: Vec<u8> = (1..=24).map(|v| v * 10).collect();
+    images_page(
+        "q 60 0 0 30 80 390 cm /A Do Q q 60 0 0 30 5 390 cm /A Do Q \
+         q 60 0 0 30 5 350 cm /G Do Q q 40 0 0 30 80 350 cm /C Do Q \
+         q 40 0 0 20 5 320 cm /I Do Q q 34.64 20 -20 34.64 100 300 cm /S Do Q",
+        "/A 5 0 R /G 6 0 R /C 7 0 R /I 9 0 R /S 11 0 R",
+        vec![
+            image_object(
+                5,
+                1,
+                "[/Indexed /DeviceRGB 3 <000000FF000000FF00FFFFFF>]",
+                4,
+                "/Decode [0 3]",
+                &[0x05, 0xAF, 0x80],
+            ),
+            image_object(
+                4,
+                1,
+                "/DeviceGray",
+                8,
+                "/Intent /Perceptual",
+                &[255, 255, 255, 128],
+            ),
+            image_object(2, 3, "/DeviceCMYK", 8, "/SMask 8 0 R", &cmyk[..20]),
+            image_object(2, 4, "/DeviceGray", 8, "", &[255, 128, 64]),
+            image_object(
+                2,
+                1,
+                "[/ICCBased 10 0 R]",
+                8,
+                "",
+                &[10, 200, 30, 40, 50, 60],
+            ),
+            stream(
+                "/N 3",
+                include_bytes!("../../ifpdf-color/profiles/sRGB.icc"),
+            ),
+            image_object(2, 2, "/DeviceCMYK", 8, "", &cmyk[..16]),
+        ],
+    )
+}
+
+/// T-image (brief S1-238 P2, (M)): after the put at the page's top, a window at its bottom that
+/// misses every image there, through one store, then on page (1) one that meets the second /A: each
+/// equals its fresh render in its plates, notes and every `Spent` field, [`KeptStats::images`]
+/// counts the readings it missed, and the work that ran (the second value) has no `image_work`.
+/// Page (1): [`images_page_one`], six readings that can be kept; /S, whose rows charge work, is
+/// none. Page (2): a gray image of 16 bits, all white, under `/Perceptual`, alone, since any gray
+/// value would hide a false mark. Page (3): a JPEG image of 2.25 MiB that its store has no room
+/// for, while it holds the prepared page (a chunk of 1 MiB) and its records: the decode reads the
+/// memory limit, so it runs.
+#[test]
+fn images_served() {
+    let window = |x, y, width, height| Window {
+        x,
+        y,
+        width,
+        height,
+    };
+    let (w, h) = (1024u32, 768u32);
+    let rgb: Vec<u8> = (0..w * h)
+        .flat_map(|k| [(k % w / 4) as u8, (k / w / 3) as u8, (k % 251) as u8])
+        .collect();
+    let jpeg = ifpdf_jpeg::encode(
+        &ifpdf_jpeg::Image {
+            width: w,
+            height: h,
+            pixels: ifpdf_jpeg::Pixels::Rgb,
+            data: &rgb,
+        },
+        &ifpdf_jpeg::EncodeOptions::default(),
+    )
+    .expect("the JPEG");
+    let alone =
+        |object: Vec<u8>| images_page("q 120 0 0 90 10 330 cm /Im Do Q", "/Im 5 0 R", vec![object]);
+    let white = image_object(2, 2, "/DeviceGray", 16, "/Intent /Perceptual", &[255; 8]);
+    let dct = image_object(w, h, "/DeviceRGB", 8, "/Filter /DCTDecode", &jpeg);
+    let bottom = window(0, 480, 200, 100);
+    for (name, pdf, store, served) in [
+        (
+            "images",
+            images_page_one(),
+            u64::MAX,
+            &[(bottom, 6), (window(0, 0, 70, 70), 5)][..],
+        ),
+        ("white", alone(white), u64::MAX, &[(bottom, 1)][..]),
+        ("jpeg", alone(dct), 2 << 20, &[(bottom, 0)][..]),
+    ] {
+        let doc = Arc::new(open(&pdf.bytes()));
+        let page = doc.page(1).expect("page 1").expect("page");
+        let kept = KeptDocument::new(doc.clone(), store);
+        let render = |window: Window, kept: Option<&KeptDocument>| {
+            let options = strip_options(window, Options::new(PPI).limits.memory, kept);
+            let mut plates: Vec<(u32, Plates)> = Vec::new();
+            let (result, ran, content) =
+                ifpdf_render::render_rows_measured(&doc, &page, &options, &mut |y, rows| {
+                    plates.push((y, rows));
+                    Ok(())
+                });
+            (plates, format!("{result:?} {content:?}"), ran)
+        };
+        render(window(0, 0, 150, 200), Some(&kept));
+        for &(window, missed) in served {
+            let before = kept.stats();
+            let (plates, told, mut ran) = render(window, None);
+            for note in ["K = 1", "Indexed index"] {
+                assert_eq!(
+                    told.contains(note),
+                    name == "images",
+                    "{name}: {note}: {told}"
+                );
+            }
+            let got = render(window, Some(&kept));
+            let after = kept.stats();
+            assert_eq!(got.1, told, "{name}: {window:?}");
+            assert!(got.0 == plates, "{name}: {window:?}: the plates");
+            assert_ne!(ran.image_work, 0, "{name}");
+            if missed > 0 {
+                ran.image_work = 0;
+            }
+            assert_eq!(got.2, ran, "{name}: {window:?}: the work that ran");
+            assert_eq!(
+                (after.prepared_hits, after.images, after.redone),
+                (before.prepared_hits + 1, before.images + missed, 0),
                 "{name}: {window:?}: {after:?}"
             );
         }

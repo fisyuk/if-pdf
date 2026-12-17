@@ -2399,11 +2399,14 @@ fn plan_follows_row_spans(p: &Placement, visible: &PixelRect, label: &str) {
 /// T-geom of brief S1-215 P1: for Portrait and Landscape placements of either sign per axis, the
 /// edges of `Branch::Mono` and `Branch::Frac` (Low, and High in Portrait for Frac), an upscale (3
 /// samples over 20 pixels) and a downscale (20 samples over 7 pixels), and visible rectangles
-/// inside the image, crossing each of its edges by a fractional sample, or missing it: on every
+/// inside the image, crossing each of its edges by a fractional sample, holding less than half of
+/// its rows, or missing it: on every
 /// image row, [`Placement::row_paints`] says whether [`Placement::row_spans`] paints, and the
 /// distinct samples it paints, in the order of their first paint, are
-/// [`Placement::row_samples`]. A skew placement has no sample list. T-plan (S1-215 P3,
-/// [`plan_follows_row_spans`]) on each `Portrait` case.
+/// [`Placement::row_samples`], the first of them [`Placement::first_sample`]; every row that paints
+/// is in [`Placement::rows_meeting`], which is empty where the rectangle misses the image's rows
+/// (S1-238 P2). A skew placement has no sample list and every row in the range, also where the
+/// rectangle is empty. T-plan (S1-215 P3, [`plan_follows_row_spans`]) on each `Portrait` case.
 #[test]
 fn row_samples_follow_row_spans() {
     let mut painted = 0;
@@ -2446,11 +2449,22 @@ fn row_samples_follow_row_spans() {
                         rect(lo, bounds.y0 + 3, hi, hi),
                         rect(lo, lo, bounds.x1 - 3, hi),
                         rect(lo, lo, hi, bounds.y1 - 3),
+                        rect(lo, lo, bounds.x0 + 3, hi),
+                        rect(lo, lo, hi, bounds.y0 + 3),
                         rect(bounds.x1 + 2, lo, hi, hi),
+                        rect(lo, bounds.y1 + 2, hi, hi),
                     ];
                     for visible in visibles {
                         let label = format!("{ctm:?} {branch:?} {visible:?}");
                         let samples = p.row_samples(&visible).expect(&label);
+                        let first = p.first_sample(&visible);
+                        assert_eq!(first, samples.first().copied(), "{label}");
+                        let (j0, j1) = p.rows_meeting(&visible);
+                        let missed = match landscape {
+                            true => visible.x0 >= bounds.x1,
+                            false => visible.y0 >= bounds.y1,
+                        };
+                        assert_eq!(j0 == j1, missed, "{label}: rows {j0} to {j1}");
                         if !landscape {
                             plan_follows_row_spans(&p, &visible, &label);
                         }
@@ -2469,6 +2483,7 @@ fn row_samples_follow_row_spans() {
                             );
                             if !order.is_empty() {
                                 painted += 1;
+                                assert!(j0 <= j && j < j1, "{label} row {j} of {j0} to {j1}");
                                 assert_eq!(samples, order, "{label} row {j}");
                             }
                         }
@@ -2489,4 +2504,11 @@ fn row_samples_follow_row_spans() {
     );
     assert_eq!(skew.orientation, Orientation::Skew);
     assert_eq!(skew.row_samples(&skew.bounds()), None);
+    assert_eq!(skew.first_sample(&skew.bounds()), None);
+    assert_eq!(skew.rows_meeting(&skew.bounds()), (0, 3));
+    let nothing = PixelRect {
+        x1: skew.bounds().x0,
+        ..skew.bounds()
+    };
+    assert_eq!(skew.rows_meeting(&nothing), (0, 3));
 }

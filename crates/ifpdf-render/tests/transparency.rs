@@ -248,8 +248,20 @@ impl Job<'_> {
         }
     }
 
+    /// Whether the row is in [`MASK_FIT_ROWS`].
+    fn mask_fit(&self) -> bool {
+        MASK_FIT_ROWS.iter().any(|(names, device, ppis)| {
+            self.device == *device
+                && ppis.contains(&self.ppi)
+                && names.contains(&self.case.name.as_str())
+        })
+    }
+
     /// The expectation of this job.
     fn expect(&self) -> Expect {
+        if self.mask_fit() && !matches!(self.case.expect, Expect::StandardRec(_)) {
+            return Expect::StandardRec("image_mask_fit");
+        }
         if self.device == Device::Tiffsep
             && let Some((.., most, why)) = TIFFSEP_WITHIN
                 .iter()
@@ -264,10 +276,11 @@ impl Job<'_> {
     }
 
     /// Whether to compare the gs mode with the reference of the page: the cases
-    /// [`Case::gs_mode_as_gs`], and on `psdcmyk16` also every 'matched' and [`Expect::StandardBy`]
+    /// [`Case::gs_mode_as_gs`], the rows of [`MASK_FIT_ROWS`], and on `psdcmyk16` also every 'matched' and [`Expect::StandardBy`]
     /// (brief S1-30: the gs mode differs from the job only by the gs errors O1–O11).
     fn gs_mode(&self) -> bool {
         self.case.gs_mode
+            || self.mask_fit()
             || (self.psd() && matches!(self.expect(), Expect::Match | Expect::StandardBy(..)))
     }
 
@@ -1488,9 +1501,14 @@ fn own_result(job: &Job<'_>) -> Result<(String, String), String> {
     }
 }
 
+/// The reason of the first two rows of [`BY_STANDARD_SAME`]: one at 150 and 600 ppi, the other at 150.
+const MASK_FIT_SAME: &str = "S1-247: an image in a group under a mask: the record image_mask_fit is by the placement, the fit of gs takes other samples, but on this input they are of the same value or under the mask, so the output by the standard matched gs";
+
 /// The 'matched' cases that still have a `pdf.by_standard` record, and why (diff review of steps 5a
 /// and 5b, item 6: the other 'matched' cases must have no record).
 const BY_STANDARD_SAME: &[(&str, &str)] = &[
+    ("Из-р-06", MASK_FIT_SAME),
+    ("Из-р-20", MASK_FIT_SAME),
     (
         "Из-р-22",
         "R3 S1-40: an image with op under a state mask with spot colourants: the record image_state_mask_op (gs loses op; the record is per object), but on this input the output by the standard matched gs",
@@ -2740,6 +2758,60 @@ const TIFFSEP_WITHIN: &[(&str, u32, u32, &str)] = &[
     ("Ш-в-маске-ca", 600, 1, MASK_CMYK),
     ("ШМ-8-плашка", 600, 1, MASK_CMYK),
     ("ШМ-8-плашка-только-в-маске", 600, 1, MASK_CMYK),
+];
+
+/// The rows of images under a soft mask that gs fits to whole pixels and the engine lays by the
+/// pixel centres (ISO 32000-2, 10.7.4; S1-247): names, device, ppi. They are
+/// [`Expect::StandardRec`]; the gs mode keeps the fit and equals gs. The other rows of these cases
+/// equal gs by the standard too.
+const MASK_FIT_ROWS: &[(&[&str], Device, &[u32])] = &[
+    (
+        &[
+            "Из-маска-состояния",
+            "Из-маска-состояния-ca-multiply",
+            "Из-16бит-в-маске",
+            "Из-р-08",
+        ],
+        Device::Tiffsep,
+        &[150, 300],
+    ),
+    (
+        &[
+            "Из-маска-состояния-ca",
+            "Из-в-маске",
+            "Из-в-маске-тонкое",
+            "Из-р-22",
+        ],
+        Device::Tiffsep,
+        &[150, 300, 600],
+    ),
+    (&MASK_FIT_GROUPS, Device::Tiffsep, &PPIS),
+    (&MASK_FIT_GROUPS, Device::Psd16, &[72]),
+    (
+        &["Из-р-09", "Из-р-19", "Из-р-20", "Из-р-36"],
+        Device::Tiffsep,
+        &[300, 600],
+    ),
+    (
+        &[
+            "Из-р-06",
+            "Из-р-14",
+            "16-М2-в-маске-gray8",
+            "16-М2-в-маске-gray16",
+            "16-М2-в-маске-indexed8",
+            "16-М2-в-маске-sep8",
+            "16-М2-в-маске-sep16",
+            "16-М2-в-маске-devicen8",
+        ],
+        Device::Tiffsep,
+        &[300],
+    ),
+];
+
+const MASK_FIT_GROUPS: [&str; 3] = [
+    "Из-форма-под-маской",
+    "Из-mask-в-группе-под-маской-дробь",
+    "Из-mask-в-группе-под-маской-поворот",
 ];
 
 /// The largest sample difference of the plates (`None` means a different set of plates).
@@ -4489,6 +4561,7 @@ fn gs_mode_gate_kinds() {
         ("image_smask_op_space", "Из-р-31"),
         ("image_smask_op_mode", "С1-main-own-A-op-mul"),
         ("image_state_mask_op", "Из-р-09"),
+        ("image_mask_fit", "Из-форма-под-маской"),
         ("pattern_group", "Б-op-normal-ca"),
         ("pattern_mask_cut", "Б-срез-маска-multiply"),
         ("double_paint", "Б-двойной-две"),

@@ -191,6 +191,19 @@ pub(crate) fn batch<T>(
     }
 }
 
+/// A page with a `/S /Transparency` group, read as the check reads it: at the end of the references
+/// (S1-246).
+fn grouped(doc: &Document, page: &ifpdf_cos::Dict) -> bool {
+    let end = |object| crate::chain::object(doc, object);
+    let Some(ifpdf_cos::Object::Dict(group)) = page.get(b"Group").and_then(end) else {
+        return false;
+    };
+    group
+        .get(b"S")
+        .and_then(end)
+        .is_some_and(|kind| kind.as_name() == Some(b"Transparency".as_slice()))
+}
+
 /// The `flatten` field (T109): the part limit on channels, part 1 pages with a
 /// transparency group forced; the number of pages flattened.
 fn flatten_field(
@@ -203,20 +216,7 @@ fn flatten_field(
     if number == 1 {
         for page in 1..=doc.page_count() {
             let grouped = match doc.page(page) {
-                Some(Ok(read)) => read.dict().get(b"Group").is_some_and(|group| {
-                    let group = match group {
-                        ifpdf_cos::Object::Ref(id) => match doc.get(*id) {
-                            Ok(Some(parsed)) => match &parsed.body {
-                                ifpdf_cos::Body::Object(object) => object.clone(),
-                                ifpdf_cos::Body::Stream(_) => ifpdf_cos::Object::Null,
-                            },
-                            _ => ifpdf_cos::Object::Null,
-                        },
-                        other => other.clone(),
-                    };
-                    matches!(&group, ifpdf_cos::Object::Dict(dict)
-                        if dict.get(b"S").and_then(|s| s.as_name()) == Some(b"Transparency".as_slice()))
-                }),
+                Some(Ok(read)) => grouped(doc, read.dict()),
                 _ => false,
             };
             let index = u32::try_from(page - 1).unwrap_or(u32::MAX);

@@ -2341,6 +2341,11 @@ const FILL_STROKE_COMPATIBLE: &str = "fill and stroke by one operator with /BM /
 const MASK_OVER_STATE: &str = "image: by the standard (ISO 32000-1 §11.6.4.3), gs differs: the /Mask of an image (a stream or a key) cancels the mask of the state; gs applies it";
 const SMASK_OVER_STATE: &str = "image: by the standard (ISO 32000-1, Table 89, SMask), gs differs: its own /SMask cancels the mask of the state only for the image; gs masks the next objects of the same state with the mask of the image";
 
+/// The 'by the standard' record of an image under a soft mask of the state, in a group under one or
+/// in the content of a mask, where the fit of gs paints other pixels or takes other samples
+/// (S1-247, kind `image_mask_fit`). Worded for a later object too, which gs does not fit.
+pub(crate) const IMAGE_MASK_FIT: &str = "image: by the standard (ISO 32000-2 §10.7.4), gs differs: under a soft mask of the state, and in the content of a mask, an image paints the pixels whose centres lie inside it; gs grows the images of the first object painted under the mask, and those in the content of a mask, to whole pixels";
+
 /// 'By the standard' records: text under a state mask (ISO 32000-1 §9.3.8, §11.6.4.3 NOTE). gs puts
 /// each show under a mask into its own group (`research/27` §7.2).
 const TK_MASK: &str = "text: by the standard (ISO 32000-1 §9.3.8), gs differs: at TK true and a soft mask each glyph is masked, a later one knocks out an earlier one; for overlapping shows gs masks the later show over the earlier one";
@@ -2795,8 +2800,27 @@ pub(crate) fn eight_thresholds(eight: fn(u16) -> u8) -> Box<[u32; 257]> {
     th
 }
 
-/// The `/BBox` frame × the matrix in pixels: ⌊⌋/⌈⌉ and the intersection with the page (§2.3).
-pub(crate) fn device_rect(bbox: &ifpdf_model::Rect, m: &[f64; 6], width: u32, height: u32) -> Rect {
+/// The `/BBox` frame × the matrix in pixels, moved by the whole pixels `shift`: ⌊⌋/⌈⌉ and the
+/// intersection with the page (§2.3).
+fn device_rect(
+    bbox: &ifpdf_model::Rect,
+    m: &[f64; 6],
+    shift: (i32, i32),
+    width: u32,
+    height: u32,
+) -> Rect {
+    device_rect_by(bbox, m, shift, width, height, |v| v)
+}
+
+/// [`device_rect`] with the edges of the frame passed through `edge` before ⌊⌋/⌈⌉.
+fn device_rect_by(
+    bbox: &ifpdf_model::Rect,
+    m: &[f64; 6],
+    shift: (i32, i32),
+    width: u32,
+    height: u32,
+    edge: impl Fn(f64) -> f64,
+) -> Rect {
     let corners = [
         (bbox.left, bbox.bottom),
         (bbox.right, bbox.bottom),
@@ -2814,12 +2838,12 @@ pub(crate) fn device_rect(bbox: &ifpdf_model::Rect, m: &[f64; 6], width: u32, he
         x1 = x1.max(dx);
         y1 = y1.max(dy);
     }
-    let clamp = |v: f64, hi: u32| v.clamp(0.0, f64::from(hi)) as u32;
+    let clamp = |v: f64, by: i32, hi: u32| (v + f64::from(by)).clamp(0.0, f64::from(hi)) as u32;
     Rect::new(
-        clamp(x0.floor(), width),
-        clamp(y0.floor(), height),
-        clamp(x1.ceil(), width),
-        clamp(y1.ceil(), height),
+        clamp(edge(x0).floor(), shift.0, width),
+        clamp(edge(y0).floor(), shift.1, height),
+        clamp(edge(x1).ceil(), shift.0, width),
+        clamp(edge(y1).ceil(), shift.1, height),
     )
 }
 
@@ -3369,6 +3393,15 @@ impl Compose {
             built.used = Some(depth);
         }
         Some(index)
+    }
+
+    /// Whether [`Self::take_mask`] would give the state mask `holder` to an object, without taking it.
+    fn holds_mask(&self, holder: &Arc<SoftMask>) -> bool {
+        let key = Arc::as_ptr(holder);
+        self.masks
+            .iter()
+            .rfind(|built| std::ptr::eq(built.holder.as_ptr(), key))
+            .is_some_and(|built| !built.lost && built.mask.is_some())
     }
 
     /// The `q` level dropped to `depth`: the masks taken deeper than the level of their `gs` are
@@ -4125,6 +4158,29 @@ impl Device<'_> {
             .map_or_else(GroupSpace::output, |c| c.output_space())
     }
 
+    /// The frame of a transparency group or a soft mask group with the box `bbox` under `matrix`:
+    /// in a pattern cell in its tile ([`Device::offset`]) and no larger than the tile.
+    fn placed_frame(&self, bbox: &ifpdf_model::Rect, matrix: &[f64; 6]) -> Rect {
+        self.tile_cut(device_rect(
+            bbox,
+            matrix,
+            self.offset(),
+            self.width,
+            self.height,
+        ))
+    }
+
+    /// The group frame `frame` cut to the current tile of a pattern cell: nothing of the cell
+    /// paints outside it, and a group of the page's size per tile would cost the page per tile.
+    /// Outside a cell — `frame` itself.
+    pub(crate) fn tile_cut(&self, frame: Rect) -> Rect {
+        let Some(tile) = self.tile_bound() else {
+            return frame;
+        };
+        let u = |v: i32| v.max(0) as u32;
+        frame.intersect(&Rect::new(u(tile.x0), u(tile.y0), u(tile.x1), u(tile.y1)))
+    }
+
     /// Entry into a region (the compositor is on).
     pub(crate) fn compose_enter(&mut self, scope: &Scope<'_>) -> Result<bool, Error> {
         // Ts4: the rendering intent on `Do` — only for the form called by this `Do`.
@@ -4183,7 +4239,7 @@ impl Device<'_> {
                     alpha: group_alpha(opacity, shape),
                     mode: mode_of(&caller.blend),
                 };
-                let frame = device_rect(bbox, &matrix.gs.map(f64::from), self.width, self.height);
+                let frame = self.placed_frame(bbox, &matrix.gs.map(f64::from));
                 // Ts4 (ISO 32000-2 §11.6.6): the group buffer — into the parent with the intent of
                 // the state on `Do`; without `Do` (an annotation appearance) — of the initial
                 // state, Relative.
@@ -4340,11 +4396,11 @@ impl Device<'_> {
     /// A drawing text showing inside `BT…ET` of its level (§10; ISO 32000-1 §9.3.8). The first such
     /// showing with `TK` true and a mode other than Normal (Compatible, CompatibleOverprint), `ca`
     /// ≠ 1 (`CA` for a stroke) or a taken state mask opens a non-isolated knockout group on the
-    /// frame of the parent with alpha 1 and Normal; it is closed at `ET`. The glyphs are objects in
-    /// it with their own `ca`, mode and mask (§9.3.8: 'Transparency parameters shall be applied to
-    /// the glyphs individually'); with `TK` false there is no group. Under a mask gs puts the
-    /// showing into its own group (`research/27` §7.2) — where the output differs, a
-    /// `pdf.by_standard` record (`text_overlap`). `render` — `Tr`.
+    /// frame of the parent (in a pattern cell, of the tile) with alpha 1 and Normal; it is closed at
+    /// `ET`. The glyphs are objects in it with their own `ca`, mode and mask (§9.3.8: 'Transparency
+    /// parameters shall be applied to the glyphs individually'); with `TK` false there is no group.
+    /// Under a mask gs puts the showing into its own group (`research/27` §7.2) — where the output
+    /// differs, a `pdf.by_standard` record (`text_overlap`). `render` — `Tr`.
     pub(crate) fn compose_text_show(
         &mut self,
         state: &GState<'_>,
@@ -4393,12 +4449,39 @@ impl Device<'_> {
         if !alpha && !masked && matches!(mode, Mode::Normal | Mode::CompatibleOverprint) {
             return Ok(());
         }
-        if self.glyph_collecting() {
-            self.unmodeled_kind(GLYPH_GROUP.into());
-        }
+        self.text_group_open(state.overprint.fill)
+    }
+
+    /// The late stroke of `spec`, text of `Tr` 2, 6 with a tiling fill: the interpreter sends the
+    /// show as a fill (`Tr` 0), its cell, then the stroke (`Tr` 1). A `TK` group that the stroke
+    /// alone asks for (`ca` = 1, `CA` ≠ 1) opens before the implicit group of both, which lies in
+    /// it (ISO 32000-2 §9.3.8, §11.7.4.4), as for a solid fill.
+    pub(crate) fn compose_text_late(&mut self, spec: &FsSpec) -> Result<(), Error> {
+        let Some(op) = spec.show else {
+            return Ok(());
+        };
+        let rollback = self.rollback;
         let Some(compose) = self.compose.as_mut() else {
             return Ok(());
         };
+        let level = compose.level;
+        if rollback.no_text_group || compose.text_at(level).is_none_or(|t| t.group.is_some()) {
+            return Ok(());
+        }
+        self.text_group_open(op)
+    }
+
+    /// Open the `TK` group of the current `BT…ET` ([`Device::compose_text_show`]); `op` — the fill
+    /// overprint flag of the show.
+    fn text_group_open(&mut self, op: bool) -> Result<(), Error> {
+        if self.glyph_collecting() {
+            self.unmodeled_kind(GLYPH_GROUP.into());
+        }
+        let page = self.tile_cut(Rect::new(0, 0, self.width, self.height));
+        let Some(compose) = self.compose.as_mut() else {
+            return Ok(());
+        };
+        let level = compose.level;
         let space = compose.top_space().cloned();
         let params = Params {
             isolated: false,
@@ -4407,14 +4490,14 @@ impl Device<'_> {
             mode: Mode::Normal,
         };
         let depth = compose.with_stack(|stack, work| {
-            let frame = stack.top_frame();
+            let frame = stack.top_frame().intersect(&page);
             stack.push_group(frame, params, None, work)?;
             Ok(stack.depth())
         })?;
         compose.spaces.push(space);
         // gs: with `op` on this showing the `TK` group is in `CompatibleOverprint` (O8,
         // `research/27` §21.2; the flag is the `op` of the fill at any `Tr`).
-        let co = state.overprint.fill && !compose.overprint_off();
+        let co = op && !compose.overprint_off();
         if let Some(text) = compose.text_at(level) {
             text.group = Some(depth);
             text.co = co;
@@ -4701,7 +4784,7 @@ impl Device<'_> {
         let area = self.clip_of(clip)?;
         let outer = area.outer();
         let (width, height) = (self.width, self.height);
-        let frame = device_rect(bbox, &matrix, width, height);
+        let frame = self.placed_frame(bbox, &matrix);
         let clip_rect = Rect::new(
             outer.x0.clamp(0, width as i32) as u32,
             outer.y0.clamp(0, height as i32) as u32,
@@ -5399,41 +5482,86 @@ impl Device<'_> {
         }
     }
 
-    /// The top buffer is the mask's gray (images there are fitted to the grid, `research/24` §2.7).
+    /// The top buffer is the mask's gray.
     pub(crate) fn compose_in_mask(&self) -> bool {
         self.compose.as_ref().is_some_and(Compose::in_mask)
     }
 
-    /// An image is drawn under a soft mask: its own, the state's, or of the group it lies in
-    /// (measurement of step 5: there gs fits images to the grid, `measurements.md`).
-    pub(crate) fn compose_masked(&self) -> bool {
+    /// An image is drawn into a soft mask or under one: its own, the state's, or of the group it
+    /// lies in, where gs fits images to the grid and the engine only some (`image::context`). In a
+    /// tiling pattern cell the masks and the groups the cell opened count, and `around` it those
+    /// outside too.
+    pub(crate) fn compose_fits_images(&self, around: bool) -> bool {
+        let (spaces, opens) = if around { (0, 0) } else { self.tile_around() };
         self.compose.as_ref().is_some_and(|c| {
             matches!(
                 c.object.as_ref().map(|o| &o.close),
                 Some(Close::Own(_) | Close::Group(Some(_)))
-            ) || c
-                .opens
-                .iter()
-                .any(|(_, o)| matches!(o, Open::Group { mask: Some(_), .. }))
+            ) || c.spaces.iter().skip(spaces).any(Option::is_none)
+                || c.opens
+                    .iter()
+                    .skip(opens)
+                    .any(|(_, o)| matches!(o, Open::Group { mask: Some(_), .. }))
         })
     }
 
+    /// Whether the next object painted with the state mask `holder` lies under it.
+    pub(crate) fn compose_holds_mask(&self, holder: &Arc<SoftMask>) -> bool {
+        self.compose.as_ref().is_some_and(|c| c.holds_mask(holder))
+    }
+
+    /// The record [`IMAGE_MASK_FIT`], where `differs`: it is asked once, while the page has none.
+    pub(crate) fn compose_mask_fit_note(&mut self, differs: impl FnOnce() -> bool) {
+        if let Some(compose) = self.compose.as_mut()
+            && !compose.standard.iter().any(|t| t == IMAGE_MASK_FIT)
+            && differs()
+        {
+            compose.standard_note(IMAGE_MASK_FIT);
+        }
+    }
+
+    /// The levels of the stack and the groups open now.
+    pub(super) fn compose_open(&self) -> (usize, usize) {
+        self.compose
+            .as_ref()
+            .map_or((0, 0), |c| (c.spaces.len(), c.opens.len()))
+    }
+
     /// The frame of an image: the unit square × CTM (⌊⌋/⌈⌉, with a margin of a pixel) ∩ the
-    /// visible.
-    pub(crate) fn image_frame(&self, ctm: &[f64; 6], visible: PixelRect) -> Rect {
+    /// visible. On a CMYK device gs bounds the group of an image under a soft mask of the state by
+    /// the corners rounded to 1/256 px (S1-243, `iin_c`). There is no such cut here: the pixel
+    /// centres, by which an image lies there, never paint past those corners, and one with its own
+    /// `/SMask` is not under that mask (ISO 32000-1, Table 89; S1-247). Only the gs mode, which fits
+    /// the image, cuts one `masked` by the state in a cell, where a whole point of the content lies
+    /// less than that before a whole pixel; on the page the cut needs an edge this close to a pixel
+    /// by itself, and there the frame stays wide.
+    pub(crate) fn image_frame(&self, ctm: &[f64; 6], visible: PixelRect, masked: bool) -> Rect {
         let unit = ifpdf_model::Rect {
             left: 0.0,
             bottom: 0.0,
             right: 1.0,
             top: 1.0,
         };
-        let r = device_rect(&unit, ctm, self.width, self.height);
-        let grow = Rect::new(
-            r.x0.saturating_sub(1),
-            r.y0.saturating_sub(1),
-            (r.x1 + 1).min(self.width),
-            (r.y1 + 1).min(self.height),
-        );
+        let cut = masked
+            && self.gs_mode()
+            && self.in_tile()
+            && self
+                .converter
+                .as_ref()
+                .is_some_and(|converter| !converter.device_additive());
+        let (shift, width, height) = (self.offset(), self.width, self.height);
+        let grow = if cut {
+            let round = |v: f64| (v * 256.0).round() / 256.0;
+            device_rect_by(&unit, ctm, shift, width, height, round)
+        } else {
+            let r = device_rect(&unit, ctm, shift, width, height);
+            Rect::new(
+                r.x0.saturating_sub(1),
+                r.y0.saturating_sub(1),
+                (r.x1 + 1).min(width),
+                (r.y1 + 1).min(height),
+            )
+        };
         let u = |v: i32, hi: u32| v.clamp(0, hi as i32) as u32;
         grow.intersect(&Rect::new(
             u(visible.x0, self.width),
@@ -6364,6 +6492,8 @@ pub(crate) struct FsSpec {
     is_shape: bool,
     frame: Rect,
     drawn: Rect,
+    /// Text whose stroke asks for the `TK` group ([`Device::compose_text_late`]): its `op`.
+    show: Option<bool>,
 }
 
 impl FsSpec {
@@ -6379,7 +6509,15 @@ impl FsSpec {
             is_shape: state.alpha.is_shape,
             frame,
             drawn,
+            show: None,
         }
+    }
+
+    /// The same for a text show in the state `state`.
+    pub(crate) fn of_show(state: &GState<'_>, frame: Rect) -> FsSpec {
+        let mut spec = FsSpec::of(state, frame, frame);
+        spec.show = (state.text_knockout && spec.sa != 1.0).then_some(state.overprint.fill);
+        spec
     }
 
     /// The frame of the mask's group also holds `rect`.

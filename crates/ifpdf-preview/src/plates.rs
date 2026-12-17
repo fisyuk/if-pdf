@@ -1160,6 +1160,9 @@ pub struct PreviewPlates {
 ///   earlier: [`PreviewPlates::k`] gives the k taken.
 /// - **Options.** `antialias` is not read, as with [`preview_max_k`]; nor is `transparent`, since
 ///   the plates do not depend on it. `render.kept` is honoured by the render.
+/// - **Sample values.** With [`ifpdf_render::ImageFilter::Off`] in `render.image_filter` a pixel
+///   of an image takes one sample only at `max_k` 1: above it the k × k average mixes two samples
+///   on a sample edge.
 ///
 /// # Examples
 ///

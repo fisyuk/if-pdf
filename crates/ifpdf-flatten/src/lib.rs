@@ -39,6 +39,7 @@ mod detect;
 pub mod error;
 mod neutralize;
 mod raster;
+mod read;
 mod walk;
 
 use std::sync::Arc;
@@ -95,8 +96,8 @@ pub struct Limits {
     /// Dictionary elements per document (pairs of resource dictionaries and `/AP` states, elements
     /// when searching for places of direct dictionaries). There are three counts, each against its
     /// own `walk` limit: the judgement
-    /// 'by presence' of the appearance streams (all together), the neutralization walk, the search
-    /// for places of direct
+    /// 'by presence' of the appearance streams (all together) with the items of the `/BM` arrays of
+    /// shading pattern states, the neutralization walk, the search for places of direct
     /// dictionaries. Bound: the work of the walks per document is at most 3 × `walk` elements
     /// (deviation 4 of P1a). In [`Limits::for_ppi`] it is 2²⁴.
     pub walk: usize,

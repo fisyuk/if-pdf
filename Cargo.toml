@@ -40,6 +40,7 @@ ifpdf-preview = { path = "crates/ifpdf-preview", version = "=0.4.0" }
 ifpdf-raster = { path = "crates/ifpdf-raster", version = "=0.4.0" }
 ifpdf-render = { path = "crates/ifpdf-render", version = "=0.4.0" }
 ifpdf-separate = { path = "crates/ifpdf-separate", version = "=0.4.0" }
+ifpdf-text = { path = "crates/ifpdf-text", version = "=0.4.0" }
 ifpdf-text-paths = { path = "crates/ifpdf-text-paths", version = "=0.4.0" }
 ifpdf-transform = { path = "crates/ifpdf-transform", version = "=0.4.0" }
 ifpdf-version = { path = "crates/ifpdf-version", version = "=0.4.0" }

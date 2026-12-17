@@ -800,7 +800,8 @@ impl Device<'_> {
                     let reach = pen_reach(paint.state, glyphs, self.gs_mode());
                     super::compose::grown(&rect, reach, self.width, self.height)
                 };
-                self.fs_next = Some(super::compose::FsSpec::of(paint.state, frame, frame));
+                let frame = self.tile_cut(frame);
+                self.fs_next = Some(super::compose::FsSpec::of_show(paint.state, frame));
             }
             self.tiling_region(false, pattern, region, paint.state);
             self.fs_next = None;
@@ -2356,6 +2357,14 @@ impl Device<'_> {
             .as_ref()
             .and_then(|text| text.frames.last())
             .is_some_and(|frame| frame.cached)
+    }
+
+    /// The drawing goes into the raster of the gs glyph cache: a `d1` glyph in the cache is open, not
+    /// necessarily the innermost one (a nested glyph is drawn into the cache of the outer).
+    pub(crate) fn draws_to_glyph_cache(&self) -> bool {
+        self.text
+            .as_ref()
+            .is_some_and(|text| text.frames.iter().any(|frame| frame.cached))
     }
 
     /// Inside a Type 3 glyph.

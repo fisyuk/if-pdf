@@ -441,6 +441,7 @@ dependencies = [
  "ifpdf-raster",
  "ifpdf-render",
  "ifpdf-separate",
+ "ifpdf-text",
  "ifpdf-text-paths",
  "ifpdf-transform",
  "ifpdf-version",
@@ -788,6 +789,18 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "ifpdf-text"
+version = "0.4.0"
+dependencies = [
+ "ifpdf-content",
+ "ifpdf-font",
+ "ifpdf-host",
+ "ifpdf-model",
+ "ifpdf-render",
+ "libm",
 ]
 
 [[package]]

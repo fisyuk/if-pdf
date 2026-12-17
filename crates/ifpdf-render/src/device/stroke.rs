@@ -536,7 +536,7 @@ impl Device<'_> {
     }
 
     /// The gs mode ([`Options::gs_mode`]).
-    pub(super) fn gs_mode(&self) -> bool {
+    pub(crate) fn gs_mode(&self) -> bool {
         self.strokes.gs
     }
 
@@ -1065,8 +1065,25 @@ impl Device<'_> {
             (Some(f), None) => (f, empty(compose::Look::stroke(state))),
             (None, Some(s)) => (empty(compose::Look::of(state)), s),
         };
-        let frame = fill_stroke_frame(path, state, self.width, self.height);
+        let frame = self.fill_stroke_frame(path, state);
         self.compose_fill_stroke(fill_part, stroke_part, state, frame)
+    }
+
+    /// The frame of the implicit group of `B` ([`fill_stroke_frame`]): in a pattern cell in its tile
+    /// ([`Device::offset`]) and no larger than the tile.
+    pub(super) fn fill_stroke_frame(
+        &self,
+        path: &ifpdf_content::Path,
+        state: &GState<'_>,
+    ) -> ifpdf_blend::Rect {
+        let shift = self.offset();
+        self.tile_cut(fill_stroke_frame(
+            path,
+            state,
+            shift,
+            self.width,
+            self.height,
+        ))
     }
 
     /// `B`, `b` with a pattern in the fill and/or the stroke under transparency (brief S1-85,
@@ -1101,7 +1118,7 @@ impl Device<'_> {
             (Some(f), None) => (f, empty(compose::Look::stroke(state))),
             (None, Some(s)) => (empty(compose::Look::of(state)), s),
         };
-        let frame = fill_stroke_frame(path, state, self.width, self.height);
+        let frame = self.fill_stroke_frame(path, state);
         if !tiled {
             let mut paint =
                 |dev: &mut Self, part: &mut compose::Part, look: &compose::Look, stroke: bool| {
@@ -1412,11 +1429,12 @@ enum Pass {
 /// the axis by `hw · k` — `k` as in rule Z7 of the S1-24 stroker (the end √2 for a square one, the
 /// join `M` for a sharp one, 2 for a triangular one, otherwise 1; a join does not extend a path of
 /// one segment and a path of closed subpaths with axis-aligned segments), — without the +0.5 px
-/// margin: ⌊⌋/⌈⌉ and the intersection with the page (§2.3). A pixel of the stroke 'ceiling' with an
-/// integer boundary it clips.
-pub(super) fn fill_stroke_frame(
+/// margin: ⌊⌋/⌈⌉, moved by the whole pixels `shift`, and the intersection with the page (§2.3). A
+/// pixel of the stroke 'ceiling' with an integer boundary it clips.
+fn fill_stroke_frame(
     path: &ifpdf_content::Path,
     state: &GState<'_>,
+    shift: (i32, i32),
     width: u32,
     height: u32,
 ) -> ifpdf_blend::Rect {
@@ -1553,12 +1571,12 @@ pub(super) fn fill_stroke_frame(
     if !(ex.is_finite() && ey.is_finite()) {
         return page;
     }
-    let clamp = |v: f64, hi: u32| v.clamp(0.0, f64::from(hi)) as u32;
+    let clamp = |v: f64, by: i32, hi: u32| (v + f64::from(by)).clamp(0.0, f64::from(hi)) as u32;
     ifpdf_blend::Rect::new(
-        clamp((x0 - ex).floor(), width),
-        clamp((y0 - ey).floor(), height),
-        clamp((x1 + ex).ceil(), width),
-        clamp((y1 + ey).ceil(), height),
+        clamp((x0 - ex).floor(), shift.0, width),
+        clamp((y0 - ey).floor(), shift.1, height),
+        clamp((x1 + ex).ceil(), shift.0, width),
+        clamp((y1 + ey).ceil(), shift.1, height),
     )
 }
 

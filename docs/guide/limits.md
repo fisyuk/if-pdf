@@ -321,6 +321,15 @@ Separation into plates (`tiffsep` and the other separation devices). A hit gives
 | `work.bytes` | 68719476736 (2^36) | bytes through the lexer, summed over the pages, per call |
 | `work.decoded` | 1073741824 (2^30) | decoded stream bytes, summed over the pages, per call |
 
+## `ifpdf_text::Limits`
+
+The text of a page. A hit of `glyphs`, or of a font limit, gives `text.limit` and no list; a hit of the content limits gives `pdf.limit`.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `content` | defaults of `ifpdf_content::Limits` | the interpreter run of the page |
+| `glyphs` | 4194304 (2^22) | glyphs of the list per page; a glyph with several characters of Unicode text counts once for each |
+
 ## `ifpdf_text_paths::Limits`
 
 Turning text into outlines. A hit gives `transform.limit`.

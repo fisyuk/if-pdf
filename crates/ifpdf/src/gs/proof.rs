@@ -578,6 +578,8 @@ fn pages(
         // S1-123 D4, I2: `-dNOCACHE` (any value) on the device path and the print proof alike,
         // only without anti-aliasing: gs text with it does not change there.
         render.keys.no_glyph_cache = k == 1 && last(&plan.switches, "NOCACHE").is_some();
+        // S1-240 D7: at every k, as gs applies these switches with anti-aliasing too.
+        render.image_filter = super::keys::image_filter(&plan.switches);
         if device_path {
             // Standard mode: `gs_mode` and `color_gs` stay off (brief S1-71 P2b, item 3).
             render.process = match samples {

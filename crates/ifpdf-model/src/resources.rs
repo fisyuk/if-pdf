@@ -106,6 +106,13 @@ impl<'a> Resources<'a> {
         self.dict.as_ref().and_then(Value::id)
     }
 
+    /// The way to the dictionary inside [`Resources::holder`] ([`Value::path`]): one object can hold
+    /// several, its own and those of the fonts written in it. Empty for an object and for empty
+    /// resources.
+    pub fn path(&self) -> &[Step] {
+        self.dict.as_ref().map_or(&[], Value::path)
+    }
+
     pub fn dict(&self) -> &Dict {
         self.dict
             .as_ref()

@@ -20,6 +20,7 @@ use crate::error::{
     NOT_READY, STRUCTURE, Warning,
 };
 use crate::raster::{self, Raster};
+use crate::read::{Held, held};
 use crate::walk::{self, Change, Role, Step, Target, Walker, locate, navigate};
 use crate::{AnnotRef, Annotations, Flatten, Limits, PageReport, Report};
 
@@ -271,7 +272,7 @@ fn page_roots(
         if let Some(found) = detection.annotations.get(index) {
             plan.report
                 .warnings
-                .extend(annotation_warnings(annotation, found));
+                .extend(annotation_warnings(doc, annotation, found)?);
         }
     }
     // Neutralized hidden content (P1a). On a flattened page the hidden content went into the raster
@@ -809,7 +810,11 @@ fn popup_of(annotation: &Annotation) -> Option<ObjId> {
 }
 
 /// Warnings of a kept annotation.
-fn annotation_warnings(annotation: &Annotation, found: &crate::AnnotDetection) -> Vec<Warning> {
+fn annotation_warnings(
+    doc: &Document,
+    annotation: &Annotation,
+    found: &crate::AnnotDetection,
+) -> Result<Vec<Warning>, Error> {
     let mut out = Vec::new();
     let page = Some(found.at.page);
     let index = found.at.index;
@@ -850,7 +855,7 @@ fn annotation_warnings(annotation: &Annotation, found: &crate::AnnotDetection) -
             object: annotation.id,
         });
     }
-    if annotation.appearance.is_none() && keys_set(annotation.dict()) {
+    if annotation.appearance.is_none() && !walk::alpha_blend(doc, annotation.dict())?.is_empty() {
         out.push(Warning {
             code: ANNOTATION_VIEW,
             text: format!(
@@ -860,23 +865,7 @@ fn annotation_warnings(annotation: &Annotation, found: &crate::AnnotDetection) -
             object: annotation.id,
         });
     }
-    out
-}
-
-/// The annotation dictionary has `/CA`, `/ca` not 1 or `/BM` neither Normal nor Compatible (the
-/// traversal rule, `walk`).
-fn keys_set(dict: &Dict) -> bool {
-    let one = |value: &Object| match value {
-        Object::Int(1) => true,
-        Object::Real(real) => real.value() == 1.0,
-        _ => false,
-    };
-    [&b"CA"[..], b"ca"]
-        .iter()
-        .any(|key| dict.get(key).is_some_and(|value| !one(value)))
-        || dict
-            .get(b"BM")
-            .is_some_and(|bm| !matches!(bm.as_name(), Some(b"Normal" | b"Compatible")))
+    Ok(out)
 }
 
 fn page_of(doc: &Document, number: u32) -> Result<Page<'_>, Error> {
@@ -1058,18 +1047,16 @@ fn acroform_root(doc: &Document, walker: &mut Walker<'_>) -> Result<(), Error> {
     let Some(catalog) = doc.store().root() else {
         return Ok(());
     };
-    let (holder, mut path, form) = match doc.catalog().get(b"AcroForm") {
-        Some(Object::Ref(id)) => match doc.get(*id)? {
-            Some(parsed) => match &parsed.body {
-                Body::Object(Object::Dict(dict)) => (*id, Vec::new(), dict.clone()),
-                _ => return Ok(()),
-            },
-            None => return Ok(()),
-        },
-        Some(Object::Dict(dict)) => (catalog, vec![Step::Key(b"AcroForm".to_vec())], dict.clone()),
-        _ => return Ok(()),
+    let form = held(doc, doc.catalog().get(b"AcroForm"))?;
+    let (holder, mut path) = match &form {
+        Some(Held::At(id, _)) => (*id, Vec::new()),
+        _ => (catalog, vec![Step::Key(b"AcroForm".to_vec())]),
     };
-    match form.get(b"DR") {
+    match form
+        .as_ref()
+        .and_then(Held::dict)
+        .and_then(|form| form.get(b"DR"))
+    {
         Some(Object::Ref(id)) => walker.root(Role::Resources, *id, Vec::new()),
         Some(Object::Dict(_)) => {
             path.push(Step::Key(b"DR".to_vec()));

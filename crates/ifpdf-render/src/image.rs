@@ -34,7 +34,7 @@ use crate::device::compose::{
 };
 use crate::device::{Device, space_feature};
 use crate::list::{Cmd, RowDraw, SourceRow};
-use crate::{Error, Features, Process, Smooth};
+use crate::{Error, Features, ImageFilter, Process, Smooth};
 
 pub(crate) mod sgray;
 
@@ -280,6 +280,8 @@ pub(crate) struct Reader<'a> {
     built: Option<crate::kept::Index>,
     /// The draw was served from `index`.
     resumed: bool,
+    /// The data come from an external file (`/F`): no record stands for the reading (S1-238 P2 (M)).
+    external: bool,
 }
 
 impl<'a> std::ops::Deref for Reader<'a> {
@@ -337,6 +339,7 @@ impl<'a> Reader<'a> {
             index: None,
             built: None,
             resumed: false,
+            external: false,
         };
         let layout = reader.opened.layout();
         let id = match src {
@@ -346,20 +349,20 @@ impl<'a> Reader<'a> {
         let Some(id) = id else {
             return reader;
         };
+        // A stream whose data come from an external file (`/F`, ISO 32000-2, 7.3.8.2; D8 of
+        // S1-159) is decoded on every render: the file may change while the store lives.
+        reader.external = match src {
+            Src::Value(value) => value.dict().is_some_and(|dict| dict.get(b"F").is_some()),
+            Src::Inline(_) => false,
+        };
         if layout.codec == ifpdf_image::Codec::None {
             reader.pass(dev, id, &layout);
             if reader.ready.is_some() {
                 return reader;
             }
         }
-        // The store, where the image would be decoded: after the pass record missed. A stream
-        // whose data come from an external file (`/F`, ISO 32000-2, 7.3.8.2; D8 of S1-159) is
-        // decoded on every render: the file may change while the store lives.
-        let external = match src {
-            Src::Value(value) => value.dict().is_some_and(|dict| dict.get(b"F").is_some()),
-            Src::Inline(_) => false,
-        };
-        if let Some(kept) = dev.kept.clone().filter(|_| !external) {
+        // The store, where the image would be decoded: after the pass record missed.
+        if let Some(kept) = dev.kept.clone().filter(|_| !reader.external) {
             let key = crate::kept::ImageKey {
                 id,
                 row_bytes: layout.row_bytes,
@@ -623,6 +626,22 @@ impl<'a> Reader<'a> {
             .replayed
             .saturating_add(entry.work.saturating_sub(inflated));
         result.map(|()| entry.notes.clone())
+    }
+
+    /// S1-238 P2 (M): the reading is answered from its record `kept`: the charge of the pass that
+    /// the put ran, none of it run here. False, nothing charged, where the pass runs as without the
+    /// record: the charge is over the work left, or a codec that reads the memory limit inside its
+    /// decode ([`Opened::set_room`]: DCT, JPX) would decode, the store not holding the image.
+    fn recorded(&mut self, work: &mut Data, kept: &KeptReading) -> bool {
+        let codec = self.opened.layout().codec;
+        let decodes = matches!(codec, ifpdf_image::Codec::Dct | ifpdf_image::Codec::Jpx)
+            && self.stored.is_none();
+        if decodes || kept.work > work.left() as u64 {
+            return false;
+        }
+        *work = Data::new(work.left().saturating_sub(kept.work as usize));
+        self.replayed = self.replayed.saturating_add(kept.work);
+        true
     }
 
     /// The rows of an image as [`Opened::rows_padded`]: all `/Height` rows, the incomplete last row
@@ -921,7 +940,10 @@ fn composed(
     visible: PixelRect,
     work: &mut Data,
 ) -> Result<(), Error> {
-    let frame = dev.image_frame(&state.ctm.gs.map(f64::from), visible);
+    // The mask of the state applies only to an image without a mask of its own.
+    let masks = &image.masks;
+    let masked = state.soft_mask.is_some() && !(masks.soft || masks.explicit || masks.color_key);
+    let frame = dev.image_frame(&state.ctm.gs.map(f64::from), visible, masked);
     // An image in a Type 3 glyph with a cache: the glyph is one object (the union of its drawing,
     // step 5b, T2). Without transparency the order does not matter; otherwise the union with the
     // glyph fills is not described — `R10+`.
@@ -1214,18 +1236,141 @@ fn matte_of(
     ))
 }
 
-/// The sampling place (`research/24` §2.7): in a soft mask all orthogonal ones are fitted; likewise
-/// — an image under a soft mask (its own, the state's, a group's; measurement of step 5). In a
-/// tiling pattern cell — the pattern accumulator (brief S1-49, part 3; measurement V3 —
-/// `docs/tasks/S1-49/measurements.md`, 'Part 3', 'Image in a cell').
-fn context(dev: &Device<'_>) -> Context {
-    if dev.compose_in_mask() || dev.compose_masked() {
-        Context::SoftMask
-    } else if dev.in_tile() {
-        Context::Pattern
-    } else {
-        Context::Page
+/// The sampling place (`research/24` §2.7). Under a soft mask of the state, in a group under one and
+/// in the content of a mask an image paints the pixels whose centres lie inside it (ISO 32000-2,
+/// 10.7.4; S1-247), and no side of a stencil mask is fitted, as in gs. gs grows the images there to
+/// whole pixels: all of them in the content of a mask, those of the first object under the mask of
+/// the state; the gs mode grows them all. `soft`: the image has its own `/SMask` in effect or is
+/// such a mask; it is fitted, as in gs. In a tiling pattern cell — the pattern accumulator (brief
+/// S1-49, part 3; measurement V3 — `docs/tasks/S1-49/measurements.md`, 'Part 3', 'Image in a
+/// cell'); in a cell whose resources have a transparency sign — as on the page (S1-243,
+/// [`Device::cell_as_page`]). A soft mask around the pattern counts in two cases only (S1-243,
+/// measure `s243_mask`), with `unreduced` ([`unreduced`]): a cell with a blend mode among its signs
+/// keeps the accumulator's placement, and an image with a `/Mask` stream and that mask are fitted in
+/// a cell without a sign.
+fn context(
+    dev: &mut Device<'_>,
+    placed: Placed,
+    unreduced: bool,
+    soft: bool,
+) -> Result<Context, Error> {
+    if dev.compose_fits_images(false) {
+        return Ok(match placed {
+            _ if soft => Context::SoftMask,
+            Placed::Stencil => Context::Glyph,
+            Placed::Image | Placed::Explicit if dev.gs_mode() => Context::SoftMask,
+            Placed::Image | Placed::Explicit => Context::Page,
+        });
     }
+    let Some(masks) = dev.tile_masks() else {
+        return Ok(Context::Page);
+    };
+    if !dev.cell_as_page(false)? {
+        return Ok(match placed {
+            // Reduced: drawn in a group under a mask and in the mask, refused under a mask of the
+            // state ([`Placement::interpolates`]), as before S1-243.
+            Placed::Explicit if unreduced && masks.state || dev.compose_fits_images(true) => {
+                Context::SoftMask
+            }
+            _ => Context::Pattern,
+        });
+    }
+    let pattern = match placed {
+        Placed::Image => true,
+        Placed::Explicit => false,
+        // gs places a stencil mask as on the page on the devices with plates.
+        Placed::Stencil => !dev.samples.plates(),
+    };
+    Ok(
+        if unreduced && masks.any && pattern && dev.cell_as_page(true)? {
+            Context::Pattern
+        } else {
+            Context::Page
+        },
+    )
+}
+
+/// The record of an image that [`context`] sent to the pixel centres under a soft mask, where the
+/// fit of gs gives other pixels: `lay` places the image (its `/Mask` stream) by a context, `filter`
+/// is the `/Interpolate` filter of a placement. `visible` is not cut to the window, so that a call
+/// for a window has the records of the whole page.
+fn note_mask_fit(
+    dev: &mut Device<'_>,
+    place: Context,
+    visible: &PixelRect,
+    lay: impl Fn(Context) -> Placement,
+    filter: impl Fn(&Placement) -> Option<Interpolation>,
+) {
+    if place != Context::Page || !dev.compose_fits_images(false) {
+        return;
+    }
+    dev.compose_mask_fit_note(|| {
+        let (centres, fitted) = (lay(place), lay(Context::SoftMask));
+        match (filter(&centres), filter(&fitted)) {
+            (None, None) => !centres.paints_as(&fitted, visible),
+            // The fitted box holds the other one.
+            (ours, theirs) => ours != theirs && !fitted.bounds().intersect(visible).is_empty(),
+        }
+    });
+}
+
+/// What [`context`] places.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Placed {
+    /// An image without a `/Mask` stream.
+    Image,
+    /// An image with a `/Mask` stream, and that mask.
+    Explicit,
+    /// A stencil mask.
+    Stencil,
+}
+
+/// An image of `width` × `height` samples with the matrix `ctm` has no axis on which a sample is
+/// smaller than a pixel, before any fit to the grid (S1-243, measure `s243_mask`). A turned image
+/// has no fit, so the answer changes nothing for it.
+fn unreduced(ctm: &[f32; 6], width: u32, height: u32) -> bool {
+    let [a, b, c, d, ..] = ctm.map(|v| f64::from(v.abs()));
+    a.max(b) >= f64::from(width) && c.max(d) >= f64::from(height)
+}
+
+// The readers of `Image::interpolate` (brief S1-240, D3): the three functions below and no other
+// place, so that [`crate::Options::image_filter`] holds for every image and stencil mask. `filter`
+// is the option for an image, [`stencil_filter`] for a stencil mask.
+
+/// The filter choice for a stencil mask where the device stands: in a tiling pattern cell, painted
+/// with a tiling pattern and in a Type 3 glyph that the glyph cache takes, gs draws it by default
+/// as with `-dNOINTERPOLATE`, with the key and without (S1-241 `s241_sites`); in another Type 3
+/// glyph as on the page. Own drawing: in a cell over 10,000,000 bytes, or with a blend mode in its
+/// resources, gs filters a mask with the key on some devices (`s241_borders`); here the cell's size
+/// and the device change nothing.
+fn stencil_filter(dev: &Device<'_>) -> ImageFilter {
+    let unfiltered = dev.tiling_collecting() || dev.in_tile() || dev.draws_to_glyph_cache();
+    match dev.image_filter {
+        ImageFilter::Document if unfiltered => ImageFilter::OffMasksSmoothed,
+        filter => filter,
+    }
+}
+
+/// The filter of a placement; `key` is a colour key in effect, which cancels `/Interpolate`.
+/// Without [`ImageFilter::Document`] there is none, the forced one of a reduction in a tiling
+/// pattern cell included.
+fn placement_filter(
+    filter: ImageFilter,
+    image: &Image,
+    placement: &Placement,
+    key: bool,
+) -> Option<Interpolation> {
+    match filter {
+        ImageFilter::Document => placement.interpolates(image.interpolate && !key),
+        ImageFilter::Off | ImageFilter::OffMasksSmoothed => None,
+    }
+}
+
+/// Whether a stencil mask goes through the smoothing enlargement into 4w × 4h samples (§4.3).
+fn mask_smoothed(filter: ImageFilter, image: &Image, layout: &Layout, ctm: &[f32; 6]) -> bool {
+    filter != ImageFilter::Off
+        && image.interpolate
+        && ifpdf_raster::image::mask_upscale_on(ctm, layout.width, layout.height)
 }
 
 /// The window cut of a draw by its colour space (S1-207 P1 D3 (ii); S1-215 P1, `design.md`,
@@ -1336,12 +1481,24 @@ fn draw_in_as(
         soft,
         opened,
     );
-    let result = draw_opened(dev, state, image, area, visible, work, masks, &mut opened);
+    // `masks` is off only for an image with its own `/SMask` in effect.
+    let soft = soft || !masks;
+    let result = draw_opened(
+        dev,
+        state,
+        image,
+        area,
+        visible,
+        work,
+        masks,
+        soft,
+        &mut opened,
+    );
     opened.keep(dev);
     result
 }
 
-/// [`draw_in`] of an opened image.
+/// [`draw_in`] of an opened image; `soft` as in [`context`].
 #[allow(clippy::too_many_arguments)]
 fn draw_opened(
     dev: &mut Device<'_>,
@@ -1351,6 +1508,7 @@ fn draw_opened(
     visible: PixelRect,
     work: &mut Data,
     masks: bool,
+    soft: bool,
     opened: &mut Reader<'_>,
 ) -> Result<(), Error> {
     let doc: &Document = dev.doc;
@@ -1361,7 +1519,7 @@ fn draw_opened(
     let ctm = state.ctm.gs;
     if layout.stencil {
         return stencil(
-            dev, state, image, opened, &layout, &ctm, area, visible, work,
+            dev, state, image, opened, &layout, &ctm, area, visible, work, soft,
         );
     }
     let intent = image_intent(doc, image, state);
@@ -1385,18 +1543,33 @@ fn draw_opened(
     } else {
         None
     };
-    let placement = Placement::new(
-        &ctm,
-        layout.width,
-        layout.height,
-        branch(&layout),
-        Kind::Image,
-        context(dev),
-        &Rules::default(),
-    )
-    .with_offset(dev.offset().0, dev.offset().1);
+    let placed = if mask_src.is_some() {
+        Placed::Explicit
+    } else {
+        Placed::Image
+    };
+    let whole = unreduced(&ctm, layout.width, layout.height);
+    let place = context(dev, placed, whole, soft)?;
+    let offset = dev.offset();
+    let lay = |place: Context| {
+        Placement::new(
+            &ctm,
+            layout.width,
+            layout.height,
+            branch(&layout),
+            Kind::Image,
+            place,
+            &Rules::default(),
+        )
+        .with_offset(offset.0, offset.1)
+    };
+    let placement = lay(place);
     let key = masks && opened.color_key().is_some();
-    let interp = placement.interpolates(image.interpolate && !key);
+    let filter = dev.image_filter;
+    let interp = placement_filter(filter, image, &placement, key);
+    note_mask_fit(dev, place, &visible, lay, |placement| {
+        placement_filter(filter, image, placement, key)
+    });
     // S1-166 P1 rule B: the sampled image reads each decoded number as the plain 8-bit sample
     // ⌊f·255⌋ (the `/Interpolate` filter keeps its input).
     let floors =
@@ -1431,17 +1604,19 @@ fn draw_opened(
     } else {
         ColourCut::No
     };
-    let samples = match cut {
-        ColourCut::Valued if layout.components == 1 => placement.row_samples(&vis),
-        ColourCut::Valued | ColourCut::Plain | ColourCut::No => None,
-    };
-    let held = if cut == ColourCut::Plain || samples.is_some() {
+    let plain = cut == ColourCut::Plain;
+    let upright = placement.orientation != Orientation::Skew;
+    let by_value = cut == ColourCut::Valued && layout.components == 1 && upright;
+    // S1-238 P2 (M): the site of the reading. A `Skew` placement keeps no record (its rows up to
+    // the warm one charge work), nor does a stream with external data.
+    let (at, kept) = dev.image_site((plain || by_value) && upright && !opened.external, &vis);
+    let held = if plain || by_value {
         dev.image_cut.take(vis)
     } else {
         vis
     };
     let open = match &mask_src {
-        Some(src) => match mask_raster(dev, src, &ctm, &layout, held, work)? {
+        Some(src) => match mask_raster(dev, src, &ctm, &layout, place, visible, held, work)? {
             Some(raster) => Some(raster),
             None => return Ok(()),
         },
@@ -1497,6 +1672,7 @@ fn draw_opened(
                 state.overprint.fill,
                 &layout,
                 base.components(),
+                false,
             )?;
             colors.screen = screen;
             return interpolated(
@@ -1519,6 +1695,7 @@ fn draw_opened(
             state.overprint.fill,
             &layout,
             usize::from(layout.components),
+            false,
         )?;
         colors.padded = image.short_table();
         colors.screen = screen;
@@ -1534,6 +1711,7 @@ fn draw_opened(
             work,
         );
     }
+    // S1-238 P2 (T): a plain draw that misses the window evaluates one sample (W below).
     let mut colors = Colors::new(
         dev,
         space,
@@ -1542,6 +1720,7 @@ fn draw_opened(
         state.overprint.fill,
         &layout,
         usize::from(layout.components),
+        plain && upright && held.is_empty(),
     )?;
     colors.padded = image.short_table();
     colors.screen = screen;
@@ -1614,7 +1793,21 @@ fn draw_opened(
         numbers: vec![0f32; comps],
         memo: None,
         differs: false,
+        log: at.map(|_| SampleLog::new(&layout, by_value)),
     };
+    // S1-238 P2 (M): the window misses the reading, which the put's record answers: the samples
+    // asked again in their order, the notes and the charge, and no row.
+    if let Some(kept) = kept.filter(|kept| opened.recorded(work, kept)) {
+        dev.image_served();
+        let failure = (0..kept.count)
+            .try_for_each(|i| {
+                sampler
+                    .outcome(dev, &mut colors, &kept.samples, i)
+                    .map(drop)
+            })
+            .err();
+        return read(dev, &sampler, Ok(kept.notes.clone()), failure);
+    }
     // The image rows painted in phase B (S1-87 P3): a `Landscape` placement written to the fill
     // list, outside the compositor and the tiling region collection, without a `/Mask` stream.
     let taken = matches!(dev.target, crate::list::Target::List(_))
@@ -1645,8 +1838,9 @@ fn draw_opened(
         None
     };
     // S1-215 P1: a cut valued draw runs the values pass over the uncut area.
-    let mut values = samples
-        .filter(|_| held != vis)
+    let mut values = (by_value && held != vis)
+        .then(|| placement.row_samples(&vis))
+        .flatten()
         .map(|samples| Values::new(vis, samples, layout.bits));
     // S1-207 P1 D2: a cut plain draw samples its rows uncut up to the first row that evaluates a
     // sample, so that the converter's first evaluation (the space's preparation) happens as in the
@@ -1654,16 +1848,15 @@ fn draw_opened(
     // values pass makes that evaluation (S1-215 P1, `design.md`, 'The values pass', 2).
     let warm = Cell::new(held == vis || values.is_some());
     // S1-215 P3 W (`design.md`, 'W: the warm evaluation'): for a `Portrait` or `Landscape`
-    // placement the warm row is one evaluation of the first sample of `row_samples` over the uncut
-    // area (the uncut draw's first evaluation) at the first image row that paints there; that row
-    // and the later ones go cut. A `Skew` placement keeps the warm row painted uncut.
+    // placement the warm row is one evaluation of the first sample of the uncut area (the uncut
+    // draw's first evaluation) at the first image row that paints there; that row and the later
+    // ones go cut. A `Skew` placement keeps the warm row painted uncut.
     let evaluates = !warm.get() && placement.orientation != Orientation::Skew;
-    let first = evaluates
-        .then(|| placement.row_samples(&vis))
-        .flatten()
-        .and_then(|samples| samples.first().copied());
+    let first = evaluates.then(|| placement.first_sample(&vis)).flatten();
     let planes = colors.planes;
     let mut failure: Option<Error> = None;
+    // S1-238 P2 (W): the rows that may paint over `held`; another one charges and leaves nothing.
+    let (j0, j1) = placement.rows_meeting(&held);
     // S1-212 P1: with a Flate restart index of the image in the store, the rows after the warm
     // row that act over `held` (design "Skipped rows"); computed only once one is found, over
     // the rows the data hold; `examined` counts the rows looked at, for the store's test hook. A
@@ -1679,6 +1872,7 @@ fn draw_opened(
         wanted_rows(&placement, held, rows, &examined)
     };
     opened.room(dev);
+    let before = work.left();
     let notes = opened.rows_wanted(work, &warm, wanted, |j, row| {
         let mut vis = if warm.get() { held } else { vis };
         if failure.is_some() || (vis.is_empty() && values.is_none()) {
@@ -1711,7 +1905,9 @@ fn draw_opened(
             warm.set(true);
             vis = held;
         }
-        if vis.is_empty() {
+        // Only a `Skew` placement is not warm yet: its warm row paints over the uncut `vis`, so its
+        // range holds every row, also where `held` is empty.
+        if vis.is_empty() || j < j0 || j >= j1 {
             return Flow::Continue;
         }
         let left = dev.limits.work.saturating_sub(dev.spent.work);
@@ -1807,10 +2003,154 @@ fn draw_opened(
     {
         kept.scanned(examined.get());
     }
+    // S1-238 P2 (M), a put: the record of a reading that came to its end.
+    if let (Some(at), Some(log), Ok(notes), None) = (at, sampler.log.take(), &notes, &failure)
+        && let Some((samples, count)) = log.packed()
+    {
+        let kept = KeptReading {
+            samples,
+            count,
+            notes: notes.clone(),
+            work: before.saturating_sub(work.left()) as u64,
+        };
+        dev.keep_image(at, kept);
+    }
+    read(dev, &sampler, notes, failure)
+}
+
+/// The end of an image reading in [`draw_opened`]: the note of the sampler, then [`finish`].
+fn read(
+    dev: &mut Device<'_>,
+    sampler: &Sampler<'_>,
+    notes: Result<ifpdf_image::Notes, ifpdf_image::Error>,
+    failure: Option<Error>,
+) -> Result<(), Error> {
     if sampler.differs {
         push(&mut dev.images.notes.standard, INDEX_NOTE.into());
     }
     finish(dev, notes, failure, 0)
+}
+
+/// S1-238 P2 (M) (`design.md`, 'The record of a reading that misses the window'): what a reading,
+/// the pass of [`draw_opened`] over the rows of one image stream, leaves in every window that its
+/// sampled area misses. A put keeps it in the prepared page ([`Device::keep_image`]).
+pub(crate) struct KeptReading {
+    /// The samples the reading evaluates, in order, as one row of the image's own depth and
+    /// components ([`SampleLog`]), and their number.
+    samples: Box<[u8]>,
+    count: u32,
+    /// The decode's notes and its `image_work`.
+    notes: ifpdf_image::Notes,
+    work: u64,
+}
+
+impl KeptReading {
+    /// The allocator's blocks of the record in an `Arc`.
+    pub(crate) fn blocks(&self) -> u64 {
+        use crate::kept::{arc_block, block, block_of, vec_block};
+        let notes = &self.notes;
+        let text = |text: &String| block(text.capacity() as u64);
+        let lists = [
+            &notes.warnings,
+            &notes.repairs,
+            &notes.not_ready,
+            &notes.standard,
+        ];
+        let texts = (lists.iter())
+            .map(|list| vec_block(list) + list.iter().map(text).sum::<u64>())
+            .sum::<u64>();
+        let drawn = (notes.drawn.iter())
+            .map(|note| text(&note.text) + note.was.as_ref().map_or(0, text))
+            .sum::<u64>();
+        arc_block::<KeptReading>()
+            + block_of::<u8>(self.samples.len())
+            + texts
+            + vec_block(&notes.drawn)
+            + drawn
+    }
+}
+
+/// The samples of a record at most (S1-238 P2 (M)): a smooth 16-bit image keeps none.
+const SAMPLES: u32 = 4096;
+
+/// S1-238 P2 (M), a put: the samples a reading evaluates in every window that its area misses,
+/// logged where it evaluates them ([`Sampler::outcome`]): the first one of a plain reading, each
+/// raw value of a valued one where it is first met. One packed row, which the code of a live row
+/// reads.
+struct SampleLog {
+    bits: u8,
+    comps: usize,
+    /// A valued reading: the values logged.
+    seen: Option<Seen>,
+    row: Vec<u8>,
+    count: u32,
+}
+
+impl SampleLog {
+    fn new(layout: &Layout, by_value: bool) -> SampleLog {
+        SampleLog {
+            bits: layout.bits,
+            comps: usize::from(layout.components),
+            seen: by_value.then(|| Seen::new(layout.bits)),
+            row: Vec::new(),
+            count: 0,
+        }
+    }
+
+    /// Sample `i` of `row` is evaluated.
+    fn sample(&mut self, decode: &Decode, row: &[u8], i: u32) {
+        let new = match &mut self.seen {
+            Some(seen) => seen.first(decode.sample(row, i, 0)),
+            None => self.count == 0,
+        };
+        if !new || self.count > SAMPLES {
+            return;
+        }
+        for c in 0..self.comps {
+            let value = decode.sample(row, i, c);
+            match self.bits {
+                16 => self.row.extend_from_slice(&(value as u16).to_be_bytes()),
+                8 => self.row.push(value as u8),
+                bits => {
+                    let bit = (self.count as usize * self.comps + c) * usize::from(bits) % 8;
+                    if bit == 0 {
+                        self.row.push(0);
+                    }
+                    if let Some(last) = self.row.last_mut() {
+                        *last |= (value as u8) << (8 - usize::from(bits) - bit);
+                    }
+                }
+            }
+        }
+        self.count += 1;
+    }
+
+    /// The packed row and the number of its samples; `None` over [`SAMPLES`].
+    fn packed(self) -> Option<(Box<[u8]>, u32)> {
+        (self.count <= SAMPLES).then(|| (crate::kept::boxed(self.row), self.count))
+    }
+}
+
+/// The raw values met so far, one bit each: a valued space has one component of at most 16 bits.
+struct Seen(Vec<u64>);
+
+impl Seen {
+    fn new(bits: u8) -> Seen {
+        Seen(vec![0; (1usize << bits.clamp(1, 16)).div_ceil(64)])
+    }
+
+    /// `value` is met for the first time.
+    fn first(&mut self, value: u32) -> bool {
+        let (word, bit) = (value as usize / 64, 1u64 << (value % 64));
+        match self.0.get_mut(word) {
+            Some(w) if *w & bit != 0 => false,
+            Some(w) => {
+                *w |= bit;
+                true
+            }
+            None => true,
+        }
+    }
 }
 
 /// The values pass of a cut valued draw (brief S1-215 P1, `design.md`, 'The values pass'): before
@@ -1823,18 +2163,16 @@ struct Values {
     vis: PixelRect,
     /// [`Placement::row_samples`] of `vis`.
     samples: Vec<u32>,
-    /// The raw values evaluated, one bit each: a valued space has one component of at most 16
-    /// bits.
-    seen: Vec<u64>,
+    /// The raw values evaluated.
+    seen: Seen,
 }
 
 impl Values {
     fn new(vis: PixelRect, samples: Vec<u32>, bits: u8) -> Values {
-        let values = 1usize << bits.clamp(1, 16);
         Values {
             vis,
             samples,
-            seen: vec![0; values.div_ceil(64)],
+            seen: Seen::new(bits),
         }
     }
 
@@ -1852,14 +2190,8 @@ impl Values {
             return Ok(());
         }
         for &i in &self.samples {
-            let value = sampler.decode.sample(row, i, 0) as usize;
-            let (word, bit) = (value / 64, 1u64 << (value % 64));
-            if self.seen.get(word).is_some_and(|w| w & bit != 0) {
-                continue;
-            }
-            sampler.outcome(dev, colors, row, i)?;
-            if let Some(w) = self.seen.get_mut(word) {
-                *w |= bit;
+            if self.seen.first(sampler.decode.sample(row, i, 0)) {
+                sampler.outcome(dev, colors, row, i)?;
             }
         }
         Ok(())
@@ -1944,6 +2276,8 @@ struct Sampler<'a> {
     memo: Option<(Vec<u8>, Outcome)>,
     /// An `Indexed` index by the standard differs from gs's.
     differs: bool,
+    /// S1-238 P2 (M), a put: the samples evaluated, for the reading's record.
+    log: Option<SampleLog>,
 }
 
 impl Sampler<'_> {
@@ -1964,6 +2298,9 @@ impl Sampler<'_> {
             && kept.as_slice() == bytes
         {
             return Ok((*outcome, true));
+        }
+        if let Some(log) = self.log.as_mut() {
+            log.sample(self.decode, row, i);
         }
         let outcome = if self.key.is_some_and(|k| k.hides(row, i)) {
             Outcome::Hidden
@@ -2805,7 +3142,7 @@ fn finish(
 }
 
 /// The sampling or filter work — into the page count.
-fn charge(dev: &mut Device<'_>, work: u64) -> Result<(), Error> {
+pub(crate) fn charge(dev: &mut Device<'_>, work: u64) -> Result<(), Error> {
     dev.spent.work = dev.spent.work.saturating_add(work);
     if dev.spent.work > dev.limits.work {
         return Err(Error::Limit {
@@ -3166,6 +3503,11 @@ pub(crate) struct SampleRules {
 }
 
 impl SampleRules {
+    /// The device gives plates, not a composite of them.
+    fn plates(&self) -> bool {
+        self.process == Process::Cmyk && !self.contone
+    }
+
     pub(crate) fn new(options: &crate::Options) -> SampleRules {
         let set = options.profiles.bytes();
         let own = match options.process {
@@ -3357,7 +3699,9 @@ fn colors_size(dev: &Device<'_>, layout: &Layout, comps: usize) -> (usize, u64) 
 
 impl Colors {
     /// The cache's bytes are held ([`hold`], in `images.held` to the draw's end) before it is
-    /// made (S1-226, decision 3).
+    /// made (S1-226, decision 3). `one`: the draw evaluates one sample, so one place is made
+    /// (S1-238 P2 (T)); the bytes held stay the full cache's.
+    #[allow(clippy::too_many_arguments)]
     fn new(
         dev: &mut Device<'_>,
         space: Arc<ColorSpace>,
@@ -3366,9 +3710,11 @@ impl Colors {
         flag: bool,
         layout: &Layout,
         comps: usize,
+        one: bool,
     ) -> Result<Colors, Error> {
         let (slots, bytes) = colors_size(dev, layout, comps);
         hold(dev, 0, bytes)?;
+        let slots = if one { 1 } else { slots };
         let comps = comps.max(1);
         let planes = dev.ink_planes();
         let ink = dev.ink.clone();
@@ -3726,7 +4072,9 @@ fn inside(area: &Area, y: i32, x: i32) -> bool {
 }
 
 /// Blending the `ImageMask` coverage at the pixel (x, y) (§4.4 item 7): for each drawn plane new =
-/// [`blend`](old, C, a) in 16-bit values.
+/// [`blend`](old, C, a) in 16-bit values. The planes are the page's own, also while the compositor
+/// or a tiling region takes the drawing, where the coverage would be lost: [`stencil`] comes here in
+/// neither (S1-241).
 fn coverage(
     dev: &mut Device<'_>,
     area: &Area,
@@ -3786,27 +4134,34 @@ impl MaskRaster {
 }
 
 /// The raster of the `/Mask` stream mask `src` of the image `layout` with the matrix `ctm`; `None`
-/// — the mask is not drawn (the kind is recorded).
+/// — the mask is not drawn (the kind is recorded). `place` — the place of the image, `visible` —
+/// what of the page is visible before the cut to the window, `rect` — the area of the raster.
+#[allow(clippy::too_many_arguments)]
 fn mask_raster(
     dev: &mut Device<'_>,
     src: &Src,
     ctm: &[f32; 6],
     layout: &Layout,
+    place: Context,
+    visible: PixelRect,
     rect: PixelRect,
     work: &mut Data,
 ) -> Result<Option<MaskRaster>, Error> {
     // The `/Mask` route: a drawn kind of `ifpdf-image` keeps its former kind (S1-96, R2).
     let own = std::mem::replace(&mut dev.images.own, false);
-    let raster = mask_raster_in(dev, src, ctm, layout, rect, work);
+    let raster = mask_raster_in(dev, src, ctm, layout, place, visible, rect, work);
     dev.images.own = own;
     raster
 }
 
+#[allow(clippy::too_many_arguments)]
 fn mask_raster_in(
     dev: &mut Device<'_>,
     src: &Src,
     ctm: &[f32; 6],
     layout: &Layout,
+    place: Context,
+    visible: PixelRect,
     rect: PixelRect,
     work: &mut Data,
 ) -> Result<Option<MaskRaster>, Error> {
@@ -3817,16 +4172,19 @@ fn mask_raster_in(
         Err(error) => return refused(dev, error).map(|()| None),
     };
     let mut opened = Reader::new(dev, src, false, true, opened);
-    let result = mask_rows(dev, ctm, layout, rect, work, &mut opened);
+    let result = mask_rows(dev, ctm, layout, place, visible, rect, work, &mut opened);
     opened.keep(dev);
     result
 }
 
 /// [`mask_raster`] of an opened mask.
+#[allow(clippy::too_many_arguments)]
 fn mask_rows(
     dev: &mut Device<'_>,
     ctm: &[f32; 6],
     layout: &Layout,
+    place: Context,
+    visible: PixelRect,
     rect: PixelRect,
     work: &mut Data,
     opened: &mut Reader<'_>,
@@ -3845,19 +4203,24 @@ fn mask_rows(
         width,
         bits: vec![0; (width * height).div_ceil(64)],
     };
-    let placement = Placement::new(
-        ctm,
-        mask.width,
-        mask.height,
-        Branch::Mono,
-        Kind::Mask {
-            width: layout.width,
-            height: layout.height,
-        },
-        context(dev),
-        &Rules::default(),
-    )
-    .with_offset(dev.offset().0, dev.offset().1);
+    let offset = dev.offset();
+    let lay = |place: Context| {
+        Placement::new(
+            ctm,
+            mask.width,
+            mask.height,
+            Branch::Mono,
+            Kind::Mask {
+                width: layout.width,
+                height: layout.height,
+            },
+            place,
+            &Rules::default(),
+        )
+        .with_offset(offset.0, offset.1)
+    };
+    let placement = lay(place);
+    note_mask_fit(dev, place, &visible, lay, |_| None);
     let decode = opened.decode().clone();
     let vis = rect.intersect(&placement.bounds());
     let mut failure: Option<Error> = None;
@@ -4070,6 +4433,7 @@ fn stencil(
     area: &Area,
     visible: PixelRect,
     work: &mut Data,
+    soft: bool,
 ) -> Result<(), Error> {
     // A tiling pattern: the samples are not painted but accumulate a region (`span`).
     let collecting = dev.tiling_collecting();
@@ -4086,53 +4450,17 @@ fn stencil(
         decode.numbers(row, i, &mut number);
         number[0] == 0.0
     };
-    // The stencil coverage by the filter (§4.4 item 7) under transparency has no description.
-    if dev.composing()
-        && image.interpolate
-        && (ifpdf_raster::image::mask_upscale_on(ctm, layout.width, layout.height)
-            || Placement::new(
-                ctm,
-                layout.width,
-                layout.height,
-                Branch::Mono,
-                Kind::Stencil,
-                context(dev),
-                &Rules::default(),
-            )
-            .with_offset(dev.offset().0, dev.offset().1)
-            .interpolates(true)
-            .is_some())
-    {
-        dev.compose_unmodeled(
-            "ImageMask with /Interpolate in the compositor (the coverage of §4.4 item 7 under transparency is not described)",
-        );
-        return Ok(());
-    }
-    // The filter coverage gives pixel fractions — a tiling pattern region has none (gs not
-    // measured).
+    let filter = stencil_filter(dev);
+    let smoothed = mask_smoothed(filter, image, layout, ctm);
+    let whole = unreduced(ctm, layout.width, layout.height);
+    let mut place = context(dev, Placed::Stencil, whole, soft)?;
+    // Collected for a pattern, it opens no object of the compositor: the mask of the state, under
+    // which the tiles are painted, is asked for here.
     if collecting
-        && image.interpolate
-        && (ifpdf_raster::image::mask_upscale_on(ctm, layout.width, layout.height)
-            || Placement::new(
-                ctm,
-                layout.width,
-                layout.height,
-                Branch::Mono,
-                Kind::Stencil,
-                context(dev),
-                &Rules::default(),
-            )
-            .with_offset(dev.offset().0, dev.offset().1)
-            .interpolates(true)
-            .is_some())
+        && let Some(holder) = &state.soft_mask
+        && dev.compose_holds_mask(holder)
     {
-        dev.refuse_tiling(crate::device::TILING_STENCIL_INTERPOLATE);
-        return Ok(());
-    }
-    if image.interpolate && ifpdf_raster::image::mask_upscale_on(ctm, layout.width, layout.height) {
-        return draw_upscaled_mask(
-            dev, opened, layout, ctm, &values, &mask, area, visible, work, &decode,
-        );
+        place = Context::Glyph;
     }
     let placement = Placement::new(
         ctm,
@@ -4140,11 +4468,26 @@ fn stencil(
         layout.height,
         Branch::Mono,
         Kind::Stencil,
-        context(dev),
+        place,
         &Rules::default(),
     )
     .with_offset(dev.offset().0, dev.offset().1);
-    if let Some(interp) = placement.interpolates(image.interpolate) {
+    let interp = placement_filter(filter, image, &placement, false);
+    // The stencil coverage by the filter (§4.4 item 7) under transparency has no description, and
+    // [`coverage`] writes past the compositor: the gate is the filter itself, not the key, so that no
+    // mask goes there without a note (S1-241).
+    if dev.composing() && filter == ImageFilter::Document && (smoothed || interp.is_some()) {
+        dev.compose_unmodeled(
+            "ImageMask with /Interpolate in the compositor (the coverage of §4.4 item 7 under transparency is not described)",
+        );
+        return Ok(());
+    }
+    if smoothed {
+        return draw_upscaled_mask(
+            dev, filter, opened, layout, ctm, place, &values, &mask, area, visible, work, &decode,
+        );
+    }
+    if let Some(interp) = interp {
         return mask_coverage(
             dev,
             opened,
@@ -4302,14 +4645,18 @@ fn mask_coverage(
 }
 
 /// An `ImageMask` with `/Interpolate` at s > 2 (§4.3): the whole mask, a smoothing enlargement into
-/// 4w × 4h, then by §2 — by the nearest neighbour (skew, the output exactly 4w × 4h, a zero output)
-/// or by the filter coverage; a reduction of the mask 4w × 4h (2 < s < 4) — R7+.
+/// 4w × 4h, then by §2 — by the nearest neighbour (skew, the output exactly 4w × 4h, a zero output;
+/// where `filter`, the choice of [`stencil_filter`], is `OffMasksSmoothed` every placement, a
+/// reduction included) or by the filter coverage; with the filter, a reduction of the mask 4w × 4h
+/// (2 < s < 4) — R7+.
 #[allow(clippy::too_many_arguments)]
 fn draw_upscaled_mask(
     dev: &mut Device<'_>,
+    filter: ImageFilter,
     opened: &mut Reader<'_>,
     layout: &Layout,
     ctm: &[f32; 6],
+    place: Context,
     values: &[u16],
     mask: &[bool],
     area: &Area,
@@ -4340,11 +4687,15 @@ fn draw_upscaled_mask(
         big_h as u32,
         Branch::Mono,
         Kind::Stencil,
-        context(dev),
+        place,
         &Rules::default(),
     )
     .with_offset(dev.offset().0, dev.offset().1);
-    let interp = big.interpolates(true);
+    // Without a filter (S1-240 D7) the 4w × 4h samples go to the nearest, at a reduction too, as gs.
+    let interp = match filter {
+        ImageFilter::Document => big.interpolates(true),
+        ImageFilter::Off | ImageFilter::OffMasksSmoothed => None,
+    };
     if interp.as_ref().is_some_and(Interpolation::shrinks) {
         dev.images.not_ready(
             "mask downscale 4w × 4h (ImageMask with /Interpolate at 2 < s < 4, §4.4 'Not checked')",

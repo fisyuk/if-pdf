@@ -17,6 +17,8 @@ use ifpdf_conform::Error;
 use ifpdf_cos::{Body, Dict, Name, ObjId, Object, Put};
 use ifpdf_model::Batch;
 
+use crate::chain::Ends;
+
 /// Action types of ISO 32000-1:2008, 12.6.4.1, Table 198
 /// (<https://opensource.adobe.com/dc-acrobat-sdk-docs/pdfstandards/PDF32000_2008.pdf>).
 const TYPES: [&[u8]; 18] = [
@@ -57,25 +59,21 @@ struct Walk<'b, 'a> {
     memo: BTreeMap<ObjId, Cleaned>,
     changed: BTreeSet<ObjId>,
     steps: usize,
+    ends: Ends,
     /// Part number whose banned actions are removed too (class `Remove`).
     banned: Option<u8>,
 }
 
-fn unknown(dict: &Dict) -> bool {
-    dict.get(b"S")
-        .and_then(Object::as_name)
-        .is_some_and(|kind| !TYPES.contains(&kind) && !BANNED.contains(&kind))
+fn unknown(kind: Option<&[u8]>) -> bool {
+    kind.is_some_and(|kind| !TYPES.contains(&kind) && !BANNED.contains(&kind))
 }
 
-/// An action ISO 19005 part `number` bans by type, or a named action outside its four.
-fn banned(dict: &Dict, number: u8) -> bool {
+/// An action ISO 19005 part `number` bans by type, or a named action (`name`) outside its four.
+fn banned(kind: Option<&[u8]>, name: Option<&[u8]>, number: u8) -> bool {
     use crate::checks::objects::{BANNED_1, BANNED_2, NAMED};
     let list: &[&[u8]] = if number == 1 { &BANNED_1 } else { &BANNED_2 };
-    match dict.get(b"S").and_then(Object::as_name) {
-        Some(b"Named") => dict
-            .get(b"N")
-            .and_then(Object::as_name)
-            .is_none_or(|name| !NAMED.contains(&name)),
+    match kind {
+        Some(b"Named") => name.is_none_or(|name| !NAMED.contains(&name)),
         Some(kind) => list.contains(&kind),
         None => false,
     }
@@ -88,10 +86,16 @@ impl Walk<'_, '_> {
     }
 
     fn get(&self, id: ObjId) -> Result<Option<Object>, Error> {
-        Ok(self.batch.get(id)?.and_then(|parsed| match &parsed.body {
+        let held = self.ends.get(self.batch.store(), id)?;
+        Ok(held.and_then(|(_, parsed)| match &parsed.body {
             Body::Object(object) => Some(object.clone()),
             Body::Stream(_) => None,
         }))
+    }
+
+    /// The number of the object `value` stands for: what an edit is put under.
+    fn id(&self, value: &Object) -> Option<ObjId> {
+        self.ends.id(self.batch.store(), value)
     }
 
     fn dict(&self, object: &Object) -> Result<Option<Dict>, Error> {
@@ -110,7 +114,7 @@ impl Walk<'_, '_> {
         if depth > DEPTH || !self.spend() {
             return Ok(None);
         }
-        let id = value.as_ref_id();
+        let id = self.id(value);
         if let Some(id) = id {
             if let Some(known) = self.memo.get(&id) {
                 return Ok(known.clone());
@@ -155,7 +159,12 @@ impl Walk<'_, '_> {
                 }
             }
         };
-        let outcome = if unknown(&dict) || self.banned.is_some_and(|number| banned(&dict, number)) {
+        let name = |key: &[u8]| self.ends.object(self.batch.store(), dict.get(key)?);
+        let (kind, named) = (name(b"S"), name(b"N"));
+        let kind = kind.as_ref().and_then(Object::as_name);
+        let named = named.as_ref().and_then(Object::as_name);
+        let is_banned = |number| banned(kind, named, number);
+        let outcome = if unknown(kind) || self.banned.is_some_and(is_banned) {
             Some(tail)
         } else if changed {
             match tail.len() {
@@ -223,8 +232,9 @@ impl Walk<'_, '_> {
                 }
                 Ok(changed)
             }
-            Some(Object::Ref(id)) => {
+            Some(value @ Object::Ref(_)) => {
                 if self.spend()
+                    && let Some(id) = self.id(&value)
                     && let Some(Object::Dict(mut aa)) = self.get(id)?
                     && self.every(&mut aa)?
                 {
@@ -294,6 +304,7 @@ pub(crate) fn run(
     };
     let mut walk = Walk {
         batch,
+        ends: Ends::default(),
         memo: BTreeMap::new(),
         changed: BTreeSet::new(),
         steps: 0,
@@ -312,7 +323,7 @@ pub(crate) fn run(
             _ => continue,
         };
         for annotation in annotations {
-            if let Object::Ref(id) = annotation {
+            if let Some(id) = walk.id(&annotation) {
                 walk.object(id, &["A"], true)?;
             }
         }
@@ -325,7 +336,7 @@ pub(crate) fn run(
     let mut stack: Vec<ObjId> = walk
         .items(form.as_ref().and_then(|form| form.get(b"Fields")))?
         .iter()
-        .filter_map(Object::as_ref_id)
+        .filter_map(|field| walk.id(field))
         .collect();
     let mut seen = BTreeSet::new();
     while let Some(id) = stack.pop() {
@@ -335,7 +346,7 @@ pub(crate) fn run(
         walk.object(id, &[], true)?;
         if let Some(Object::Dict(field)) = walk.get(id)? {
             let kids = walk.items(field.get(b"Kids"))?;
-            stack.extend(kids.iter().filter_map(Object::as_ref_id));
+            stack.extend(kids.iter().filter_map(|kid| walk.id(kid)));
         }
     }
     // Outline items.
@@ -344,7 +355,7 @@ pub(crate) fn run(
         None => None,
     };
     let mut stack: Vec<ObjId> = outlines
-        .and_then(|root| root.get(b"First").and_then(Object::as_ref_id))
+        .and_then(|root| root.get(b"First").and_then(|first| walk.id(first)))
         .into_iter()
         .collect();
     let mut seen = BTreeSet::new();
@@ -355,7 +366,7 @@ pub(crate) fn run(
         walk.object(id, &["A"], false)?;
         if let Some(Object::Dict(item)) = walk.get(id)? {
             for key in [&b"First"[..], b"Next"] {
-                if let Some(next) = item.get(key).and_then(Object::as_ref_id) {
+                if let Some(next) = item.get(key).and_then(|next| walk.id(next)) {
                     stack.push(next);
                 }
             }

@@ -148,7 +148,7 @@ impl At<'_> {
     fn place(&self) -> Place {
         let (object, key) = match self.key {
             Key::Object(id) => (Some(*id), None),
-            Key::Direct(holder, name) => (
+            Key::Direct(holder, name, _) => (
                 Some(*holder),
                 Some(String::from_utf8_lossy(name).into_owned()),
             ),
@@ -246,6 +246,13 @@ impl Judge {
         if let Some(mask) = self.masks.get(&id) {
             return *mask;
         }
+        // The space is the object at the end of the references; a chain that loops is none.
+        let Some(id) = cx.end_of(&Object::Ref(id)) else {
+            return 0;
+        };
+        if let Some(mask) = self.masks.get(&id) {
+            return *mask;
+        }
         if !self.path.insert(id) {
             return 0;
         }
@@ -264,13 +271,13 @@ impl Judge {
     }
 
     fn array(&mut self, cx: &mut Ctx<'_>, items: &[Object], at: &At<'_>) -> u8 {
-        let Some(family) = items.first().and_then(Object::as_name) else {
+        let Some(family) = cx.name_of(items.first(), self.rules) else {
             return 0;
         };
-        match family {
+        match family.as_slice() {
             b"ICCBased" => {
-                if let Some(Object::Ref(id)) = items.get(1) {
-                    self.profile(cx, *id, at);
+                if let Some(id) = items.get(1).and_then(|item| cx.end_of(item)) {
+                    self.profile(cx, id, at);
                 }
                 0
             }
@@ -378,15 +385,15 @@ impl Judge {
             return;
         };
         let (Some(name), Some(alternate), Some(tint)) = (
-            items.get(1).and_then(Object::as_name),
+            cx.name_of(items.get(1), &[rule]),
             items.get(2),
             items.get(3),
         ) else {
             return;
         };
-        let Some((first_alternate, first_tint)) = self.separations.get(name).cloned() else {
+        let Some((first_alternate, first_tint)) = self.separations.get(&name).cloned() else {
             self.separations
-                .insert(name.to_vec(), (alternate.clone(), tint.clone()));
+                .insert(name, (alternate.clone(), tint.clone()));
             return;
         };
         self.counts.compares += 1;
@@ -401,7 +408,7 @@ impl Judge {
                 at.place(),
                 format!(
                     "Separation /{}: alternate or tintTransform not as in the first",
-                    String::from_utf8_lossy(name)
+                    String::from_utf8_lossy(&name)
                 ),
             );
         }
@@ -431,12 +438,13 @@ impl Judge {
         }
         let rules: Vec<&str> = self.tails.same.into_iter().collect();
         if matches!(a, Object::Ref(_)) || matches!(b, Object::Ref(_)) {
-            let left = cx.read(a, &rules)?;
-            let right = cx.read(b, &rules)?;
+            let (a, left) = cx.open(a, &rules)?;
+            let (b, right) = cx.open(b, &rules)?;
+            if a.is_some() && a == b {
+                return Some(true);
+            }
             return match (left.stream(), right.stream()) {
-                (Some(x), Some(y)) => {
-                    self.streams_equal(cx, (a.as_ref_id(), x), (b.as_ref_id(), y), depth)
-                }
+                (Some(x), Some(y)) => self.streams_equal(cx, (a, x), (b, y), depth),
                 (None, None) => match (left.object(), right.object()) {
                     (Some(x), Some(y)) => self.equal(cx, x, y, depth + 1),
                     _ => Some(false),
@@ -548,9 +556,8 @@ impl Judge {
         let attrs_got = items.get(4).and_then(|attrs| cx.read(attrs, rules));
         let attrs = attrs_got.as_ref().and_then(Got::dict);
         let nchannel = attrs
-            .and_then(|attrs| attrs.get(b"Subtype"))
-            .and_then(Object::as_name)
-            == Some(b"NChannel".as_slice());
+            .and_then(|attrs| cx.name_of(attrs.get(b"Subtype"), rules))
+            .is_some_and(|kind| kind == b"NChannel");
         let colorants_got = attrs.and_then(|attrs| cx.value(attrs, b"Colorants", rules));
         let colorants = colorants_got.as_ref().and_then(Got::dict);
         let process_got = attrs.and_then(|attrs| cx.value(attrs, b"Process", rules));
@@ -561,22 +568,23 @@ impl Judge {
             .and_then(Got::array)
             .unwrap_or_default();
         if let Some(rule) = self.tails.colorants {
-            let mut missing: Option<&[u8]> = None;
+            let mut missing: Option<Vec<u8>> = None;
+            let process_names: Vec<_> = if nchannel {
+                let name = |item| cx.name_of(Some(item), rules);
+                components.iter().filter_map(name).collect()
+            } else {
+                PROCESS.iter().map(|name| name.to_vec()).collect()
+            };
             for name in names {
                 if !self.spend(cx, 1) {
                     return mask;
                 }
-                let Some(name) = name.as_name() else {
+                let Some(name) = cx.name_of(Some(name), rules) else {
                     continue;
                 };
-                let process_name = if nchannel {
-                    components.iter().any(|item| item.as_name() == Some(name))
-                } else {
-                    PROCESS.contains(&name)
-                };
                 if name == b"None"
-                    || process_name
-                    || colorants.is_some_and(|colorants| colorants.contains_key(name))
+                    || process_names.contains(&name)
+                    || colorants.is_some_and(|colorants| colorants.contains_key(&name))
                 {
                     continue;
                 }
@@ -589,7 +597,7 @@ impl Judge {
                     at.place(),
                     format!(
                         "DeviceN spot colourant /{} is not in /Colorants",
-                        String::from_utf8_lossy(name)
+                        String::from_utf8_lossy(&name)
                     ),
                 );
             }
@@ -625,7 +633,7 @@ impl Judge {
         if let Some(space) = space {
             mask = self.space(cx, space, at);
         }
-        if last_filter(dict) == Some(b"JPXDecode".as_slice()) {
+        if last_filter(cx, dict, self.rules).is_some_and(|name| name == b"JPXDecode") {
             mask |= self.jpx(cx, stream, id, space.is_some(), at);
         }
         mask
@@ -663,8 +671,9 @@ impl Judge {
             },
             Category::XObject => match used.value.stream() {
                 Some(stream)
-                    if stream.dict.get(b"Subtype").and_then(Object::as_name)
-                        == Some(b"Image".as_slice()) =>
+                    if cx
+                        .name_of(stream.dict.get(b"Subtype"), self.rules)
+                        .is_some_and(|kind| kind == b"Image") =>
                 {
                     self.image(cx, stream, id, &at)
                 }
@@ -983,10 +992,11 @@ fn raw(stream: &Stream) -> &[u8] {
 }
 
 /// The last filter of the stream.
-fn last_filter(dict: &Dict) -> Option<&[u8]> {
-    match dict.get(b"Filter")? {
-        Object::Array(items) => items.last().and_then(Object::as_name),
-        filter => filter.as_name(),
+fn last_filter(cx: &mut Ctx<'_>, dict: &Dict, rules: &[&str]) -> Option<Vec<u8>> {
+    let filter = cx.value(dict, b"Filter", rules)?;
+    match filter.array() {
+        Some(items) => cx.name_of(items.last(), rules),
+        None => filter.name().map(<[u8]>::to_vec),
     }
 }
 
@@ -1034,9 +1044,8 @@ fn icc_header(cx: &mut Ctx<'_>, id: ObjId, stream: &Stream) -> Result<Vec<u8>, S
 
 /// JPX data: the stream up to the `JPXDecode` filter (without other filters — the file bytes).
 fn jpx_data(cx: &mut Ctx<'_>, stream: &Stream, id: Option<ObjId>) -> Result<Vec<u8>, Stop> {
-    if matches!(stream.dict.get(b"Filter"), Some(Object::Name(_)))
-        || matches!(stream.dict.get(b"Filter"), Some(Object::Array(items)) if items.len() == 1)
-    {
+    let filter = cx.value(&stream.dict, b"Filter", &[]);
+    if filter.is_some_and(|got| got.name().is_some() || got.array().is_some_and(|x| x.len() == 1)) {
         return Ok(raw(stream).to_vec());
     }
     let mut bytes = Vec::new();
@@ -1195,7 +1204,7 @@ pub(crate) fn run(cx: &mut Ctx<'_>, pass: &Pass) -> Counts {
             let mut place = stream_place(cx, pass, target, None);
             place.key = Some(match key {
                 Key::Object(id) => format!("{} {} R", id.num, id.r#gen),
-                Key::Direct(holder, name) => format!(
+                Key::Direct(holder, name, _) => format!(
                     "{} {} R /{}",
                     holder.num,
                     holder.r#gen,

@@ -151,6 +151,9 @@ pub struct Options {
     /// ([`ifpdf_render::Options::translate`]; brief S1-177 P2, W7): the files keep the size of
     /// [`Options::media`]. `None` (the default) — the page in place.
     pub translate: Option<[f64; 2]>,
+    /// Which filter the images go through ([`ifpdf_render::Options::image_filter`]; brief S1-240):
+    /// passed to the render unchanged. The default — as the file asks.
+    pub image_filter: ifpdf_render::ImageFilter,
 }
 
 impl Default for Options {
@@ -183,6 +186,7 @@ impl Default for Options {
             onebit: None,
             window: None,
             translate: None,
+            image_filter: ifpdf_render::ImageFilter::default(),
         }
     }
 }

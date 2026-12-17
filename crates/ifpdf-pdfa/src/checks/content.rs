@@ -25,6 +25,7 @@
 //! The result is [`Pass`]: it is taken by the rules P3a-1a, P3a-1b and P3a-2.
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ops::Range;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ifpdf_conform::{Cause, Limits, Place};
@@ -34,23 +35,42 @@ use ifpdf_content::{
 };
 use ifpdf_cos::filter::Work;
 use ifpdf_cos::{Body, Dict, ErrorKind, ObjId, Object};
-use ifpdf_model::{Category, Document, Page, Resources, Value};
+use ifpdf_model::{Category, Document, Page, Resources, Step, Value};
 
 use super::fonts::{First, FontFacts};
 use super::marked::{Marked, Stack};
 use super::{Ctx, Found, Shape, Silent, Stop, lex, unpack};
+use crate::chain;
 use crate::parts::Conformance;
 
 mod facts;
 
 pub(crate) use facts::{Colors, DEFAULTS, Defaults, Family, Spread, device_family};
-use facts::{Families, Painter, Pending, ResKey, same_as, target_of};
+use facts::{Families, Painter, Pending, ResKey, res_key, same_as, target_of};
 
-/// The resource key of the used set: an indirect object; a direct value — the holder and the name.
+/// The resource key of the used set: an indirect object; a direct value — the holder, the name and
+/// the whole way inside the holder, the name its last step. One holder can have many values of one
+/// name (the `/ExtGState` of each shading pattern, the resources of each Type 3 font): the way tells
+/// them apart, and the name stands before it for the order of the findings (S1-250).
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub(crate) enum Key {
     Object(ObjId),
-    Direct(ObjId, Vec<u8>),
+    Direct(ObjId, Arc<[u8]>, Arc<[Step]>),
+}
+
+impl Key {
+    /// The key of `value`: nothing but the value itself decides it.
+    pub(crate) fn of(value: &Value) -> Key {
+        if let Some(id) = value.id() {
+            return Key::Object(id);
+        }
+        let way = value.path();
+        let name = match way.last() {
+            Some(Step::Key(name)) => name.clone(),
+            _ => Arc::default(),
+        };
+        Key::Direct(value.holder(), name, way.into())
+    }
 }
 
 /// The stream owner for T47: a page (number from 1); a form, cell or appearance stream; the Type 3
@@ -746,6 +766,7 @@ pub fn times(doc: &Document, part: &ifpdf_conform::Part) -> ContentTimes {
             shape: Shape::default(),
             intent: None,
             nest: crate::checks::Nest::outer(&limits),
+            ends: crate::chain::Ends::default(),
         };
         let mut meter = Meter {
             budget: &mut cx.budget,
@@ -870,7 +891,8 @@ fn timed(
         pass.marked.allowance = *meter.budget;
         pass.marked.steps = 0;
         let marks = pass.marked.on.then(|| {
-            let parents = page.dict().get(b"StructParents").and_then(Object::as_int);
+            let parents = page.dict().get(b"StructParents");
+            let parents = parents.and_then(|key| chain::object(doc, key)?.as_int());
             Stack::new(doc, number, page.resources(), parents, &mut pass.marked)
         });
         let mut sink = Collect {
@@ -1037,13 +1059,7 @@ impl Sink for Collect<'_> {
         if lookup.category == Category::ColorSpace && DEFAULTS.contains(&lookup.name) {
             return;
         }
-        let key = match value.id() {
-            Some(id) => Key::Object(id),
-            None => Key::Direct(value.holder(), lookup.name.to_vec()),
-        };
-        if lookup.category == Category::Font {
-            self.fonts.looked_up(value, &key);
-        }
+        let key = Key::of(value);
         if !self.used.contains_key(&(lookup.category, key.clone())) {
             self.used.insert(
                 (lookup.category, key.clone()),
@@ -1084,7 +1100,7 @@ impl Sink for Collect<'_> {
                 self.painter.mask_depth += 1;
                 if let Some(group) = mask.group.key(b"Group") {
                     let group = match group.object() {
-                        Some(Object::Ref(id)) => self.painter.doc.value(*id).ok().flatten(),
+                        Some(Object::Ref(id)) => chain::value(self.painter.doc, *id),
                         _ => Some(group),
                     };
                     if let Some(group) = group {
@@ -1155,14 +1171,10 @@ impl<'l> List<'l> {
         listed.kinds.insert(kind);
     }
 
-    /// The resource `value` of category `category` under the name `name` is found (the census —
-    /// through `Collect`, here — T53 and a shading pattern): the first time — into the set and the
-    /// list.
-    fn found(&mut self, category: Category, name: &[u8], value: Value) {
-        let key = match value.id() {
-            Some(id) => Key::Object(id),
-            None => Key::Direct(value.holder(), name.to_vec()),
-        };
+    /// The resource `value` of category `category` is found (the census — through `Collect`, here —
+    /// T53 and a shading pattern): the first time — into the set and the list.
+    fn found(&mut self, category: Category, value: Value) {
+        let key = Key::of(&value);
         if self.used.contains_key(&(category, key.clone())) {
             return;
         }
@@ -1220,7 +1232,7 @@ impl<'l> List<'l> {
                 None => None,
             };
             // The same resources of two owners — once.
-            if !done.insert(own_resources.as_ref().and_then(Resources::holder)) {
+            if !done.insert(own_resources.as_ref().map(res_key)) {
                 continue;
             }
             let resources = own_resources.as_ref().unwrap_or(page.resources());
@@ -1239,19 +1251,15 @@ impl<'l> List<'l> {
                                     | Category::XObject
                                     | Category::Pattern
                             ) {
-                                let key = match value.id() {
-                                    Some(id) => Key::Object(id),
-                                    None => Key::Direct(value.holder(), name.clone()),
-                                };
                                 self.colors.use_object(
                                     self.doc,
                                     self.number,
                                     resources,
-                                    (*category, key),
+                                    (*category, Key::of(&value)),
                                     target,
                                 );
                             }
-                            self.found(*category, name, value);
+                            self.found(*category, value);
                         }
                     }
                     Err(error) => {
@@ -1287,6 +1295,7 @@ impl<'l> List<'l> {
             return Vec::new();
         };
         let mut out: Vec<Resources<'l>> = Vec::new();
+        let mut seen = BTreeSet::new();
         for (owner, own) in &listed.owners {
             let holder = match (owner, *own) {
                 (Owner::Stream(id), true) => self.doc.value(*id).ok().flatten(),
@@ -1315,8 +1324,7 @@ impl<'l> List<'l> {
                 },
                 None => page.resources().clone(),
             };
-            let key = (resources.holder(), resources.id());
-            if !out.iter().any(|seen| (seen.holder(), seen.id()) == key) {
+            if seen.insert(res_key(&resources)) {
                 out.push(resources);
             }
         }
@@ -1366,7 +1374,7 @@ impl<'l> List<'l> {
             let entry_matches = |defaults: Option<&Defaults>| {
                 defaults
                     .and_then(|defaults| defaults.entries.get(item.family).as_ref())
-                    .is_some_and(|(_, entry)| same_as(&item.space, entry))
+                    .is_some_and(|(_, entry)| same_as(self.doc, &item.space, entry))
             };
             let mut equal = entry_matches(self.colors.defaults.get(&item.resources));
             if !equal {
@@ -1419,12 +1427,12 @@ impl<'l> List<'l> {
         let Some(Object::Ref(id)) = object else {
             return;
         };
-        let Ok(Some(parsed)) = self.doc.get(*id) else {
+        let Ok(Some((id, parsed))) = chain::get(self.doc, *id) else {
             return;
         };
         if let Body::Stream(stream) = &parsed.body {
             let own = has_resources(&stream.dict);
-            self.add(Target::Object(*id), Owner::Stream(*id), own, kind);
+            self.add(Target::Object(id), Owner::Stream(id), own, kind);
         }
     }
 
@@ -1441,14 +1449,14 @@ impl<'l> List<'l> {
             return;
         };
         let state = match state.object() {
-            Some(Object::Ref(id)) => match self.doc.value(*id) {
-                Ok(Some(state)) => state,
-                _ => return,
+            Some(Object::Ref(id)) => match chain::value(self.doc, *id) {
+                Some(state) => state,
+                None => return,
             },
             Some(Object::Null) | None => return,
             Some(_) => state,
         };
-        self.found(Category::ExtGState, b"ExtGState", state);
+        self.found(Category::ExtGState, state);
     }
 
     /// A resource from the set of used: a form, a pattern cell, Type 3 `/CharProcs`, the `/G` of an
@@ -1491,11 +1499,11 @@ impl<'l> List<'l> {
                     let Object::Ref(id) = glyph else {
                         continue;
                     };
-                    if let Ok(Some(parsed)) = self.doc.get(*id)
+                    if let Ok(Some((id, parsed))) = chain::get(self.doc, *id)
                         && matches!(parsed.body, Body::Stream(_))
                     {
                         self.add(
-                            Target::Object(*id),
+                            Target::Object(id),
                             Owner::Font(key.clone()),
                             own,
                             Kinds::GLYPH,
@@ -1537,13 +1545,7 @@ impl<'l> List<'l> {
 
     /// A dereferenced value (not a stream).
     fn resolve(&self, object: Option<&Object>) -> Option<Object> {
-        match object? {
-            Object::Ref(id) => match &self.doc.get(*id).ok()??.body {
-                Body::Object(object) => Some(object.clone()),
-                Body::Stream(_) => None,
-            },
-            object => Some(object.clone()),
-        }
+        chain::object(self.doc, object?)
     }
 
     fn name(&self, object: Option<&Object>) -> Option<Vec<u8>> {

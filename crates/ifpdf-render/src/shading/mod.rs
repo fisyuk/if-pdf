@@ -19,7 +19,7 @@ use std::sync::Arc;
 use ifpdf_color::function::Function;
 use ifpdf_color::{Painted, intent_of};
 use ifpdf_content::{ColorSpace, Feature, FillRule, GState, Paint, PatternRef, Segment, Src};
-use ifpdf_model::{Document, Object, Value};
+use ifpdf_model::{Chain, Document, Object, Value};
 use ifpdf_raster::clip::clip;
 use ifpdf_raster::{Area, Coverage, Fill, Path, PixelRect, Rule};
 
@@ -629,10 +629,17 @@ fn pattern_ext_keys(doc: &Document, ext: &Value) -> Result<(Vec<String>, bool), 
     };
     let mut bad = Vec::new();
     let mut tr_default = false;
-    for (key, _) in dict.iter() {
+    for (key, raw) in dict.iter() {
         let key = key.as_bytes();
-        let name = match resolve(doc, ext.key(key))?.as_ref().and_then(Value::object) {
+        let value = resolve(doc, ext.key(key))?;
+        let looped = raw
+            .as_ref_id()
+            .is_some_and(|id| !matches!(doc.follow(id), Ok(Chain::End(_))));
+        let name = match value.as_ref().and_then(Value::object) {
             Some(Object::Name(n)) => Some(n.as_bytes().to_vec()),
+            // Null or an undefined object: an absent key (ISO 32000-2 §7.3.7, §7.3.10; S1-245).
+            Some(Object::Null) => continue,
+            None if value.is_none() && !looped => continue,
             _ => None,
         };
         let allowed = match key {

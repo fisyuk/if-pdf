@@ -72,7 +72,7 @@ mod shading;
 // `device/tiles.rs`.
 mod tiling;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fmt;
 use std::sync::Arc;
 
@@ -903,30 +903,39 @@ pub struct Options {
     /// record ([`KeptDocument`]) is kept per choice. The render applies neither `/RBGroups` nor
     /// `/Locked`: those are rules of a viewer's user interface (ISO 32000-2 §8.11.4.3, Table 99).
     pub layers: LayerChoice,
+    /// Which filter the images go through ([`ImageFilter`]; brief S1-240): as the file asks by
+    /// default. Under [`ImageFilter::Off`] every image and stencil mask, an `/SMask` and an inline
+    /// image included, is drawn as in a file without `/Interpolate`, with the warnings, refusals
+    /// and [`Spent`] of that file, and a reduction in a tiling pattern cell is not filtered either.
+    /// No warning tells of the option: the key is a hint a processor may ignore (ISO 32000-2
+    /// §8.9.5.3). A key that is not a boolean is refused as without the option.
+    ///
+    /// A preview averages k × k raster pixels per output pixel, so above k = 1 an output pixel on
+    /// a sample edge mixes two samples under `Off` too: sample values come from `max_k` 1.
+    pub image_filter: ImageFilter,
+}
+
+/// Which filter the images of a render go through ([`Options::image_filter`]; brief S1-240).
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum ImageFilter {
+    /// As the file asks: `/Interpolate true`, and the reduction of an image in a tiling pattern
+    /// cell. A stencil mask is not filtered but drawn as under [`ImageFilter::OffMasksSmoothed`]
+    /// where gs does so (S1-241): in a tiling pattern cell, painted with a tiling pattern, and in a
+    /// Type 3 glyph with `d1` of a size the gs glyph cache takes (none under
+    /// [`Keys::no_glyph_cache`]). Own drawing: gs does filter a mask with the key in a cell whose
+    /// raster is over 10,000,000 bytes or whose resources name a blend mode, on some devices.
+    #[default]
+    Document,
+    /// No filter: each painted pixel of an image or stencil mask takes one sample.
+    Off,
+    /// `Off`, but a stencil mask with `/Interpolate true` at more than 2 pixels per sample is first
+    /// smoothed into 4 × 4 samples per sample, as gs `-dNOINTERPOLATE` leaves it.
+    OffMasksSmoothed,
 }
 
 /// Which states of optional content a render draws by ([`Options::layers`]; brief S1-195, D8).
-#[non_exhaustive]
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub enum LayerChoice {
-    /// The file's reading ([`Document::layers`]) with its warnings, as a render without the field.
-    #[default]
-    Document,
-    /// No optional content: the reading of a catalog without `/OCProperties` (ISO 32000-2
-    /// §8.11.4.2, [`Document::layers_ignored`]), every OCG on. `/OCProperties` is not read, so a
-    /// document whose `/OCProperties` is refused draws. The caller chose it, so there is neither
-    /// the `pdf.oc` note about the missing `/OCProperties` nor a `pdf.by_standard` note from it;
-    /// every other note and refusal of optional content stays.
-    Absent,
-    /// The file's reading with the caller's state per OCG, by `[num, gen]`
-    /// ([`ifpdf_model::Layers::with_states`]): each listed OCG takes its state over `/D` and
-    /// `/AS`, the unlisted ones keep the file's reading. The drawing equals that of a copy whose
-    /// `/D` sets those states and that has no `/AS`. An OCG whose intent makes it not affect
-    /// visibility (§8.11.2.3) is drawn as without a state. Each id must be an OCG of the catalog
-    /// `/OCGs`: another one, every id of a document without `/OCProperties` included, is
-    /// `render.options` before painting. The warnings of the file's reading stay.
-    States(BTreeMap<[u32; 2], bool>),
-}
+pub use ifpdf_model::LayerChoice;
 
 /// Rollbacks of the transparency rules (brief S1-20, A3 'Render rollbacks'): each flag changes one
 /// rule to the 'naive' one; a render with a rollback must give a different hash.
@@ -1129,6 +1138,10 @@ pub const GS_MODE_RECORDS: &[GsModeRecord] = &[
     GsModeRecord {
         code: "image_state_mask_op",
         text: device::compose::IMAGE_STATE_MASK_OP,
+    },
+    GsModeRecord {
+        code: "image_mask_fit",
+        text: device::compose::IMAGE_MASK_FIT,
     },
     GsModeRecord {
         code: "pattern_group",
@@ -1450,6 +1463,7 @@ impl Default for Options {
             kept: None,
             translate: None,
             layers: LayerChoice::Document,
+            image_filter: ImageFilter::Document,
         }
     }
 }
@@ -3559,39 +3573,16 @@ impl PageRecord {
     }
 }
 
-/// The layers of [`Options::layers`] and their warnings (brief S1-195, D8): the file's reading,
-/// the reading without `/OCProperties`, or the file's reading with the caller's states, whose ids
-/// must be OCGs of the catalog `/OCGs` (`render.options`).
+/// The layers of [`Options::layers`] and their warnings (brief S1-195, D8): an id of the caller's
+/// states that is not an OCG of the catalog `/OCGs` is `render.options`.
 fn page_layers<'d>(
     doc: &'d Document,
     choice: &LayerChoice,
 ) -> Result<(ifpdf_model::Layers<'d>, Vec<Warning>), Error> {
-    let unknown = |num: u32, r#gen: u32| {
-        Error::Options(format!("layer {num} {gen} is not in the catalog /OCGs"))
-    };
-    match choice {
-        LayerChoice::Document => {
-            let layers = doc.layers()?;
-            let warnings = layers.warnings().to_vec();
-            Ok((layers, warnings))
-        }
-        LayerChoice::Absent => Ok((doc.layers_ignored(), Vec::new())),
-        LayerChoice::States(states) => {
-            let layers = doc.layers()?;
-            let warnings = layers.warnings().to_vec();
-            let mut ids = BTreeMap::new();
-            for (&[num, r#gen], &on) in states {
-                let Ok(r#gen) = u16::try_from(r#gen) else {
-                    return Err(unknown(num, r#gen));
-                };
-                ids.insert(ifpdf_model::ObjId { num, r#gen }, on);
-            }
-            let layers = layers
-                .with_states(&ids)
-                .map_err(|id| unknown(id.num, u32::from(id.r#gen)))?;
-            Ok((layers, warnings))
-        }
-    }
+    doc.chosen_layers(choice).map_err(|error| match error {
+        ifpdf_model::LayerChoiceError::Pdf(error) => Error::Pdf(error),
+        unknown => Error::Options(unknown.to_string()),
+    })
 }
 
 fn fresh_head<'d>(
@@ -3674,7 +3665,7 @@ fn fresh_head<'d>(
     *content = census_spent;
     let mut census = census?;
     // The compositor (brief S1-20, R2): by the page resources, as gs (`research/27` §1).
-    let walked = gs_compositor::enabled(
+    let (walked, by_gs) = gs_compositor::enabled_and_gs(
         doc,
         page,
         options.annotations,
@@ -3682,6 +3673,8 @@ fn fresh_head<'d>(
         options.keys.force.opaque,
         &options.content,
     )?;
+    // S1-245: each sign of the page lies past a reference chain longer than gs follows.
+    let by_chain = walked.found && !by_gs;
     let walked = if options.rollback.by_drawn {
         gs_compositor::Walked {
             found: census.features.iter().any(|f| drawn_transparency(*f)),
@@ -3733,6 +3726,13 @@ fn fresh_head<'d>(
         warnings.push(warning(
             ifpdf_content::BY_STANDARD,
             "by the standard (ISO 32000-1 §11.3.5, §11.6.3), gs differs: /BM as an array blends, gs does not turn on the compositor for it"
+                .into(),
+        ));
+    }
+    if by_chain && composing {
+        warnings.push(warning(
+            ifpdf_content::BY_STANDARD,
+            "by the standard (ISO 32000-2 §7.3.10), gs differs: a transparency value at the end of a chain of three or more references composes, gs does not turn on the compositor for it"
                 .into(),
         ));
     }
@@ -4112,10 +4112,10 @@ fn run_attempt(
     if font_end.is_some() {
         device.serve_texts();
     }
-    // S1-238 (G): a served call answers the shading draws that miss its window from their records;
-    // its redo draws each.
+    // S1-238 (G), (M): a served call answers the shading draws and the image readings that miss its
+    // window from their records; its redo runs each.
     if prepared.is_some() && !pass.redo && fresh.is_none() && served.is_none() {
-        device.serve_shades();
+        device.serve_records();
     }
     let mut redo = false;
     let list_error = match device.pipe() {
@@ -4189,8 +4189,9 @@ fn run_attempt(
     // call: it is rendered again, as one whose run met a gate it cannot decide. A cancel is not
     // a refusal.
     // As is one that left a text paint out (P3 (T2)): the font engine was not asked for it; and one
-    // that answered a shading draw from its record (S1-238 (G)): it refuses in another order.
-    if (jumps || device.texts_taken() || device.shades_taken() > 0)
+    // that answered a shading draw or an image reading from its record (S1-238 (G), (M)): it
+    // refuses in another order.
+    if (jumps || device.texts_taken() || device.shades_taken() > 0 || device.images_taken() > 0)
         && !cancelled
         && (redo || list_error.is_some() || device.has_error())
     {
@@ -4207,7 +4208,7 @@ fn run_attempt(
     if let Some(kept) = &kept {
         kept.shortcuts_taken(device.take_shortcuts());
         kept.clip_areas_taken(device.take_areas_served());
-        kept.shadings_taken(device.shades_taken());
+        kept.records_taken(device.shades_taken(), device.images_taken());
     }
     // A pass-local capture past a limit stopped phase A (brief S1-181 P4, D3): the attempt ends
     // here with its work, and the caller starts the render again by the memory plan.

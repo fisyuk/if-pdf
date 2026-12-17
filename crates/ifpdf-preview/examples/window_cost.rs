@@ -16,7 +16,7 @@
 //!
 //! One TSV row per step on stdout: `name step ms cpu_ms k hash held items hits misses evicted
 //! pages page_hits image_work pixels memory notes resumed prepared_hits shortcuts units_skipped
-//! units_jumped redone clip_areas shadings`.
+//! units_jumped redone clip_areas shadings images`.
 //! `hash` is the
 //! 64-bit FNV-1a of the preview's `rgb`, or of the plates' samples with `--render` or `--view`; the
 //! store's columns are
@@ -29,8 +29,8 @@
 //! `units_skipped` the drawing units those renders skipped (S1-233; `-` without a store);
 //! `units_jumped` those of them jumped and `redone` the renders rendered again without jumps
 //! (S1-233 P2; `-` without a store); `clip_areas` the clip areas they took from the prepared page
-//! (S1-233 P3A; `-` without a store); `shadings` the shading draws they answered from it
-//! (S1-238; `-` without a store).
+//! (S1-233 P3A; `-` without a store); `shadings` the shading draws and `images` the passes over
+//! images they answered from it (S1-238; `-` without a store).
 //!
 //! `--mem` (brief S1-234 P1, step 0; macOS only, refused elsewhere) prints after each step's row
 //! `mem step fp in_use allocated blocks held`: the process's physical footprint
@@ -376,8 +376,11 @@ fn main() -> ExitCode {
         let shadings = kept
             .as_ref()
             .map_or_else(|| "-".to_string(), |kept| kept.stats().shadings.to_string());
+        let images = kept
+            .as_ref()
+            .map_or_else(|| "-".to_string(), |kept| kept.stats().images.to_string());
         println!(
-            "{}\t{}\t{ms:.2}\t{cpu}\t{k}\t{hash:016x}\t{store}\t{spent}\t{notes}\t{resumed}\t{prepared}\t{shortcuts}\t{units}\t{clip_areas}\t{shadings}",
+            "{}\t{}\t{ms:.2}\t{cpu}\t{k}\t{hash:016x}\t{store}\t{spent}\t{notes}\t{resumed}\t{prepared}\t{shortcuts}\t{units}\t{clip_areas}\t{shadings}\t{images}",
             args.name, step.text
         );
         if args.mem {

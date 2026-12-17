@@ -705,6 +705,81 @@ fn matte_converted() {
     assert_eq!(matte.len(), 4, "{matte:?}");
 }
 
+/// S1-246: a soft mask behind two references is the mask of the image: its `/Matte` is converted
+/// with the image, as behind one, and refused where an image that is not converted shares the mask.
+/// Catches a `/Matte` left in RGB beside a CMYK image, which the renderer refuses, and one
+/// converted under an image that still needs the old one.
+#[test]
+fn matte_behind_a_chain() {
+    let data = [180, 60, 60, 90, 180, 220];
+    let mask = "/Type /XObject /Subtype /Image /Width 2 /Height 1 /BitsPerComponent 8 \
+                /ColorSpace /DeviceGray /Matte [1 1 1]";
+    let of = |smask: &str| {
+        let keys =
+            format!("/Width 2 /Height 1 /BitsPerComponent 8 /ColorSpace /DeviceRGB /SMask {smask}");
+        let make = || {
+            let rest = vec![stream(mask, &[200, 128]), b"6 0 R".to_vec()];
+            one(&keys, &data, rest)
+        };
+        let (_, after) = converted(smask, &make, &plan());
+        (image(&after, 5).1, image(&after, 6))
+    };
+    let direct = of("6 0 R");
+    assert!(matches!(direct.1.0.get(b"Matte"), Some(Object::Array(m)) if m.len() == 4));
+    assert_eq!(of("7 0 R"), direct);
+
+    for smask in ["6 0 R", "7 0 R"] {
+        let sharing = |space: &str, data: &[u8]| {
+            let head = "/Type /XObject /Subtype /Image /Width 2 /Height 1 /BitsPerComponent 8";
+            stream(&format!("{head} /ColorSpace /{space} /SMask {smask}"), data)
+        };
+        let shared = doc(
+            "/XObject << /Im0 5 0 R /Im1 8 0 R >>",
+            b"/Im0 Do /Im1 Do",
+            vec![
+                sharing("DeviceRGB", &data),
+                stream(mask, &[200, 128]),
+                b"6 0 R".to_vec(),
+                sharing("DeviceCMYK", &[9; 8]),
+            ],
+        );
+        refused(smask, shared, &plan(), code::MATTE, "shared with an image");
+    }
+}
+
+/// S1-246: `/SMaskInData` by a reference is the direct one, and has a meaning for a JPX alone (ISO
+/// 32000-2, Table 87). Catches a JPX converted without its alpha and a word, and an image of
+/// another filter refused for a key that says nothing there.
+#[test]
+fn smask_in_data_by_a_reference_and_outside_jpx() {
+    let jpx = "/Width 96 /Height 64 /ColorSpace /DeviceRGB /Filter /JPXDecode /SMaskInData";
+    for (label, value) in [("direct", "1"), ("one", "6 0 R"), ("two", "7 0 R")] {
+        let rest = vec![b"1".to_vec(), b"6 0 R".to_vec()];
+        refused(
+            label,
+            one(&format!("{jpx} {value}"), JPX16, rest),
+            &plan(),
+            "transform.not_ready",
+            "JPX with SMaskInData",
+        );
+    }
+    let raw = "/Width 1 /Height 1 /BitsPerComponent 8 /ColorSpace /DeviceRGB";
+    let make = |key: &str| one(&format!("{raw} {key}"), &[200, 40, 40], vec![b"1".to_vec()]);
+    let (_, plain) = converted("no key", &|| make(""), &plan());
+    for (key, kept) in [
+        ("/SMaskInData 1", Object::Int(1)),
+        (
+            "/SMaskInData 6 0 R",
+            Object::Ref(ObjId { num: 6, r#gen: 0 }),
+        ),
+    ] {
+        let (_, after) = converted(key, &|| make(key), &plan());
+        let (dict, data) = image(&after, 5);
+        assert_eq!(dict.get(b"SMaskInData"), Some(&kept), "{key}");
+        assert_eq!(data, image(&plain, 5).1, "{key}");
+    }
+}
+
 /// [`doc`] with the header `%PDF-2.0` (same length, offsets kept).
 fn doc_v2(resources: &str, content: &[u8], rest: Vec<Vec<u8>>) -> Document {
     let mut bytes = saved(&doc(resources, content, rest));

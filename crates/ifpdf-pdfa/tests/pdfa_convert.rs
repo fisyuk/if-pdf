@@ -2173,15 +2173,16 @@ fn halftones_are_removed_from_their_states() {
     let input = common::content::page(
         &format!(
             "/ExtGState << /GS0 5 0 R /GS1 << /Type /ExtGState /LW 2 \
-             /HT << {screen} /HalftoneName (direct) >> >> /GS2 7 0 R >>"
+             /HT << {screen} /HalftoneName (direct) >> >> /GS2 7 0 R /GS3 10 0 R >>"
         ),
-        b"/GS0 gs /GS1 gs /GS2 gs 0 0 1 1 re n",
+        b"/GS0 gs /GS1 gs /GS2 gs /GS3 gs 0 0 1 1 re n",
         vec![
             b"<< /Type /ExtGState /HT 6 0 R /LW 1 >>".to_vec(),
             format!("<< {screen} /HalftoneName (object) >>").into_bytes(),
             b"<< /Type /ExtGState /HT 8 0 R /LW 3 >>".to_vec(),
             b"<< /Type /Halftone /HalftoneType 5 /Default 9 0 R >>".to_vec(),
             format!("<< {screen} /HalftoneName (component) >>").into_bytes(),
+            b"<< /Type /ExtGState /HT 8 0 R /LW 4 >>".to_vec(),
         ],
     );
     let halftone = |f: &ifpdf_conform::Finding| f.rule.starts_with("pdfa2:6.2.5-");
@@ -2208,10 +2209,10 @@ fn halftones_are_removed_from_their_states() {
         .iter()
         .filter(|w| w.code == ifpdf_pdfa::REMOVED)
         .collect();
-    assert_eq!(removed.len(), 3, "{removed:?}");
+    assert_eq!(removed.len(), 4, "{removed:?}");
     let written = ifpdf_pdfa::write(&mut doc, &converted, &Limits::default()).expect("writes");
     let out = open(&written.saved.bytes);
-    for (num, width) in [(5, 1), (7, 3)] {
+    for (num, width) in [(5, 1), (7, 3), (10, 4)] {
         let dict = dict_at(&out, num);
         assert!(!dict.contains_key(b"HT"), "{num}");
         assert_eq!(
@@ -2860,6 +2861,148 @@ fn flatten_field_converts_part_one_transparency() {
         let written = ifpdf_pdfa::write(&mut doc, &converted, &Limits::default()).expect("writes");
         let failed = verapdf_failed(&vera, &root.join(name), Flavour::A1b, &written.saved.bytes);
         assert!(failed.is_empty(), "{name}: {failed:?}");
+    }
+}
+
+/// Part 1 with the `flatten` field: 72 ppi, the built-in sources, ISO Coated as the output.
+fn flattening(policy: Policy) -> PdfaTarget {
+    PdfaTarget {
+        flatten: Some(ifpdf_flatten::Flatten {
+            ppi: 72,
+            color: ifpdf_flatten::Color {
+                gray: SGREY.into(),
+                rgb: SRGB.into(),
+                output: ISO_COATED.into(),
+            },
+            annotations: ifpdf_flatten::Annotations::Keep,
+            unavailable: Vec::new(),
+            force: Vec::new(),
+            max_channels: 32,
+        }),
+        ..target(&A1B, policy)
+    }
+}
+
+/// S1-246: a transparency key of a state or an image is judged at the end of its references, as
+/// `ifpdf-flatten` reads it: 1, `/Normal`, `/None`, a null behind two and a ring are no violation of
+/// part 1, and the claim holds. A transparent value behind two is one, and flattening removes it.
+/// Catches a claim lost for a neutral value that flattening leaves as it is written.
+#[test]
+fn transparency_keys_behind_two_references() {
+    let input = |alpha: &str| {
+        common::content::catalogued(
+            "/OutputIntents [<< /Type /OutputIntent /S /GTS_PDFA1 \
+             /OutputConditionIdentifier (Custom) /DestOutputProfile 5 0 R >>]",
+            "",
+            "/Resources << /ExtGState << /G << /ca 6 0 R /BM 8 0 R /SMask 10 0 R >> \
+             /Array << /BM [8 0 R ] >> >> /XObject << /I 14 0 R >> /Pattern << /Ring \
+             << /PatternType 2 /ExtGState << /ca 12 0 R /BM 12 0 R /SMask 12 0 R >> /Shading \
+             << /ShadingType 2 /ColorSpace /DeviceCMYK /Coords [0 0 9 0] /Function \
+             << /FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [0 1 0 0] /N 1 >> >> >> >> >>",
+            b"/Array gs /G gs 0 0 0 1 k 0 0 100 100 re f /I Do /Pattern cs /Ring scn 0 0 9 9 re f",
+            vec![
+                common::content::stream("/N 4", ISO_COATED),
+                b"7 0 R".to_vec(),
+                alpha.into(),
+                b"9 0 R".to_vec(),
+                b"/Normal".to_vec(),
+                b"11 0 R".to_vec(),
+                b"/None".to_vec(),
+                b"13 0 R".to_vec(),
+                b"12 0 R".to_vec(),
+                common::content::stream(
+                    "/Type /XObject /Subtype /Image /Width 1 /Height 1 /BitsPerComponent 8 \
+                     /ColorSpace /DeviceCMYK /SMask 15 0 R",
+                    &[0, 0, 0, 9],
+                ),
+                b"16 0 R".to_vec(),
+                b"null".to_vec(),
+            ],
+        )
+    };
+    let flattening = flattening(Policy::Remove);
+    let plain = target(&A1B, Policy::Remove);
+    for (alpha, target) in [("1", &plain), ("1", &flattening), ("0.5", &flattening)] {
+        let converted =
+            ifpdf_pdfa::convert(&mut open(&input(alpha)), target, &Limits::default()).expect(alpha);
+        assert!(converted.claimable, "{alpha}: {:?}", converted.kept);
+        let raster = converted.fixed.iter().any(|step| step.kind == "flatten");
+        assert_eq!(raster, alpha == "0.5", "{:?}", converted.fixed);
+    }
+    let refused = convert(&mut open(&input("0.5")), &A1B, Policy::Remove).expect_err("refused");
+    assert!(
+        refused.message.contains("pdfa1:6.4-6"),
+        "{}",
+        refused.message
+    );
+}
+
+/// S1-246: a `/Group` behind two references, its `/S` by a reference, is the group of a form and of a
+/// page: a violation of part 1, which flattening removes. Catches a claim written for a file that
+/// keeps the group, and a page with a group that is not flattened.
+#[test]
+fn a_group_behind_two_references() {
+    for (name, page, form) in [("form", "", "/Group 7 0 R"), ("page", "/Group 7 0 R", "")] {
+        let input = common::content::catalogued(
+            "/OutputIntents [<< /Type /OutputIntent /S /GTS_PDFA1 \
+             /OutputConditionIdentifier (Custom) /DestOutputProfile 5 0 R >>]",
+            "",
+            &format!("{page} /Resources << /XObject << /F 6 0 R >> >>"),
+            b"/F Do",
+            vec![
+                common::content::stream("/N 4", ISO_COATED),
+                common::content::form(form, b"0 0 0 1 k 0 0 1 1 re f"),
+                b"8 0 R".to_vec(),
+                b"<< /S 9 0 R /CS /DeviceCMYK >>".to_vec(),
+                b"/Transparency".to_vec(),
+            ],
+        );
+        let refused = convert(&mut open(&input), &A1B, Policy::Remove).expect_err(name);
+        assert!(
+            refused.message.contains("pdfa1:6.4-3"),
+            "{}",
+            refused.message
+        );
+        let target = flattening(Policy::Remove);
+        let mut doc = open(&input);
+        let converted = ifpdf_pdfa::convert(&mut doc, &target, &Limits::default()).expect(name);
+        assert!(converted.claimable, "{name}: {:?}", converted.kept);
+    }
+}
+
+/// S1-246: an XObject whose `/Subtype` is behind references is the form or the image it names: its
+/// `/Group` and its `/SMask` are violations of part 1, which flattening removes. Catches a claim
+/// written for a file whose XObject the check did not look at.
+#[test]
+fn a_subtype_by_references_names_the_xobject() {
+    let keys = "/Width 1 /Height 1 /BitsPerComponent 8 /ColorSpace";
+    let image = format!("/Subtype 9 0 R {keys} /DeviceCMYK /SMask 7 0 R");
+    let mask = format!("/Type /XObject /Subtype /Image {keys} /DeviceGray");
+    let form = "/Subtype 8 0 R /BBox [0 0 9 9] /Group << /S /Transparency >>";
+    for (rule, keys, data, kind) in [
+        ("pdfa1:6.4-2", image.as_str(), &[0, 9, 0, 0][..], "/Image"),
+        ("pdfa1:6.4-3", form, b"0 0 0 1 k 0 0 1 1 re f", "/Form"),
+    ] {
+        let input = common::content::catalogued(
+            "/OutputIntents [<< /Type /OutputIntent /S /GTS_PDFA1 \
+             /OutputConditionIdentifier (Custom) /DestOutputProfile 5 0 R >>]",
+            "",
+            "/Resources << /XObject << /X 6 0 R >> >>",
+            b"/X Do",
+            vec![
+                common::content::stream("/N 4", ISO_COATED),
+                common::content::stream(&format!("/Type /XObject {keys}"), data),
+                common::content::stream(&mask, b"\x80"),
+                b"9 0 R".to_vec(),
+                kind.into(),
+            ],
+        );
+        let refused = convert(&mut open(&input), &A1B, Policy::Remove).expect_err(rule);
+        assert!(refused.message.contains(rule), "{}", refused.message);
+        let target = flattening(Policy::Remove);
+        let mut doc = open(&input);
+        let converted = ifpdf_pdfa::convert(&mut doc, &target, &Limits::default()).expect(rule);
+        assert!(converted.claimable, "{rule}: {:?}", converted.kept);
     }
 }
 

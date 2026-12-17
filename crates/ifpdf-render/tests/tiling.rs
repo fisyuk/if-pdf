@@ -2722,7 +2722,9 @@ fn b5_group_at_limit() {
     let (r, took) = b5("group at the limit", &group_hatch("0.175", 2), 600, |_| {});
     let spent = r.expect("at the limit it is drawn");
     assert!(spent.tiles > 1 << 23, "tiles {}", spent.tiles);
-    assert!(took <= 60.0, "{took}");
+    // Since S1-242 the scene paints its group in each of the 16.4 million tiles; before, in the
+    // first one only, and 60 s was the limit. Measured up to 63.6 s on a quiet machine, and a third.
+    assert!(took <= 85.0, "{took}");
 }
 
 /// A bomb under the compositor (the coordinator's decision at step 8, item 1): a 0.01 pt cell with
@@ -2738,6 +2740,601 @@ fn b5_compose_limit() {
     let (r, took) = b5("compositor, 0.01 pt", &pdf, 600, |_| {});
     assert!(limit_of(&r, "tiles"), "{r:?}");
     assert!(took <= 1.0, "{took}");
+}
+
+// ---------------------------------------------------------------- groups of a cell (S1-242)
+
+/// The cells of S1-242, 20 × 20 pt: each opens a group or a mask with a frame of its own on the
+/// device. The pattern is the object 4, its objects follow from 5.
+fn group_cells() -> Vec<(&'static str, Pat, Vec<Vec<u8>>)> {
+    let group = |keys: &str, content: &str| {
+        common::stream(
+            &format!(
+                "/Type /XObject /Subtype /Form /BBox [0 0 20 20] \
+                 /Group << /S /Transparency {keys} >>"
+            ),
+            content.as_bytes(),
+        )
+    };
+    let image = |keys: &str, data: &[u8]| {
+        common::stream(
+            &format!(
+                "/Type /XObject /Subtype /Image /Width 2 /Height 2 /BitsPerComponent 8 \
+                 /ColorSpace /DeviceGray {keys}"
+            ),
+            data,
+        )
+    };
+    let gray = image("", &[40, 90, 140, 0]);
+    let mask = "/ExtGState << /G << /SMask << /S /Luminosity /G 5 0 R >> >> >>";
+    let luminosity = group("/CS /DeviceGray", "1 g 2 2 8 16 re f 0.4 g 10 2 8 16 re f");
+    let cell = |content: &str, res: &str| pat(content).res(res);
+    vec![
+        (
+            "a form with /Group",
+            cell("/Fm Do", "/XObject << /Fm 5 0 R >>"),
+            vec![group("", &format!("{K}3 2 12 15 re f"))],
+        ),
+        (
+            "a fill under a soft mask",
+            cell(&format!("/G gs {K}1 1 18 18 re f"), mask),
+            vec![luminosity.clone()],
+        ),
+        (
+            "an image under a soft mask",
+            cell(
+                "/G gs q 16 0 0 16 2 2 cm /I Do Q",
+                &format!("{mask} /XObject << /I 6 0 R >>"),
+            ),
+            vec![luminosity, gray.clone()],
+        ),
+        (
+            "an image with /SMask",
+            cell("q 16 0 0 16 2 2 cm /I Do Q", "/XObject << /I 5 0 R >>"),
+            vec![image("/SMask 6 0 R", &[0, 90, 140, 40]), gray],
+        ),
+    ]
+}
+
+/// The page 200 × 100 pt filled with the pattern `p`, the objects `objects` from 5; `nested` — by a
+/// cell of 20 × 20 pt that is filled with `p`.
+fn group_page(p: &Pat, objects: &[Vec<u8>], nested: bool) -> Vec<u8> {
+    let mut all = vec![p.object()];
+    all.extend(objects.iter().cloned());
+    let mut top = 4;
+    if nested {
+        top += all.len();
+        all.push(
+            pat("/Pattern cs /Q scn 0 0 20 20 re f")
+                .res("/Pattern << /Q 4 0 R >>")
+                .object(),
+        );
+    }
+    pdf(
+        "/Pattern cs /P scn 0 0 200 100 re f",
+        &format!("/Pattern << /P {top} 0 R >>"),
+        &all,
+        (200, 100),
+    )
+}
+
+/// At 72 ppi every tile of 20 px has the pixels of the first one, and they are not blank; the same
+/// in a cell of a cell.
+fn same_tiles(name: &str, p: &Pat, objects: &[Vec<u8>]) {
+    for nested in [false, true] {
+        let (r, _) = own(&group_page(p, objects, nested), 72, false, false);
+        let mut painted = 0;
+        for plate in &r.plates {
+            let gsref::Samples::U8(v) = &plate.ink else {
+                panic!("8 bits");
+            };
+            for (i, &ink) in v.iter().enumerate() {
+                let (x, y) = (i % 200, i / 200);
+                let first = (y % 20) * 200 + x % 20;
+                assert_eq!(ink, v[first], "{name}, nested {nested}: {x}, {y}");
+                painted += usize::from(ink > 0 && i == first);
+            }
+        }
+        assert!(painted > 100, "{name}, nested {nested}: {painted} px");
+    }
+}
+
+/// S1-242. Catches a group, a mask or an image group whose frame stays at the tile at the origin:
+/// the other tiles lose what they paint in it, without a message.
+#[test]
+fn groups_of_a_cell_in_every_tile() {
+    for (name, p, objects) in group_cells() {
+        same_tiles(name, &p, &objects);
+    }
+}
+
+/// S1-242: `B` at `ca` = `CA` = 0.5 in a cell, solid and filled with another pattern: a file with
+/// neither a group nor a mask. Catches the same loss in the implicit group of ISO 32000-2
+/// §11.7.4.4.
+#[test]
+fn fill_stroke_of_a_cell_in_every_tile() {
+    let half = "/ExtGState << /G << /ca 0.5 /CA 0.5 >> >>";
+    let draw = "0 1 0 0 K 4 w 4 4 12 12 re B";
+    same_tiles("solid", &pat(&format!("/G gs {C}{draw}")).res(half), &[]);
+    let dots = pat(&format!("{C}0 0 3 3 re f"))
+        .bbox("0 0 5 5")
+        .step("5", "5");
+    same_tiles(
+        "filled with a pattern",
+        &pat(&format!("/G gs /Pattern cs /Q scn {draw}"))
+            .res(&format!("{half} /Pattern << /Q 5 0 R >>")),
+        &[dots.object()],
+    );
+}
+
+/// S1-242: an opaque Normal group paints as the same form without `/Group`, on every lattice:
+/// negative steps, overlapping tiles, a fractional step, a turn, a skew, each also in a cell of a
+/// cell. Catches a group's frame without the tile's shift and one cut smaller than the tile.
+#[test]
+fn group_of_a_cell_paints_as_its_form() {
+    let cell = pat("/Fm Do").res("/XObject << /Fm 5 0 R >>");
+    let lattices = [
+        cell.clone().step("-26", "-24"),
+        cell.clone().step("13", "14"),
+        cell.clone().step("23.4", "22.7").tt(2),
+        cell.clone()
+            .step("26", "24")
+            .matrix("0.96 0.28 -0.28 0.96 3 1"),
+        cell.step("26", "24").matrix("0.5 0 0.2 0.4 1 2"),
+    ];
+    let form = |group: &str| {
+        common::stream(
+            &format!("/Type /XObject /Subtype /Form /BBox [-90 -90 90 90] {group}"),
+            format!("{K}-9 -9 90 90 re f {C}4 6 9 9 re f").as_bytes(),
+        )
+    };
+    for (k, p) in lattices.iter().enumerate() {
+        for nested in [false, true] {
+            let page = |group: &str| {
+                let (r, _) = own(&group_page(p, &[form(group)], nested), 72, false, false);
+                common::plates_hash(&r)
+            };
+            assert_eq!(
+                page("/Group << /S /Transparency >>"),
+                page(""),
+                "lattice {k}, nested {nested}"
+            );
+        }
+    }
+}
+
+/// A DeviceGray image of `side` x `side` samples, no two neighbours alike.
+fn gray_image(side: usize) -> Vec<u8> {
+    let data: Vec<u8> = (0..side * side)
+        .map(|i| (i % side * 37 + i / side * 91) as u8)
+        .collect();
+    common::stream(
+        &format!(
+            "/Type /XObject /Subtype /Image /Width {side} /Height {side} /ColorSpace /DeviceGray \
+             /BitsPerComponent 8"
+        ),
+        &data,
+    )
+}
+
+/// S1-243 (gs: measure `s243_img`): the images of a cell whose resources name transparency, used
+/// or not, also in a form of the cell, lie as the same content on the page; without a sign (a
+/// `/BM` array is none), or in an opaque cell of a transparent one, by the rule of the pattern
+/// accumulator. Catches a cell placed by what is drawn in it, by its own ExtGStates alone, by the
+/// outer cell, or by a soft mask around the pattern.
+#[test]
+fn images_of_a_transparent_cell_lie_as_on_the_page() {
+    const HALF: &str = "/ExtGState << /G << /ca 0.5 >> >>";
+    let draw = "q 12.6 0 0 12.6 3.3 3.3 cm /I Do Q";
+    let cell = |more: &str| pat(draw).res(&format!("/XObject << /I 5 0 R /Fm 6 0 R >> {more}"));
+    let hash = |page: &[u8]| common::plates_hash(&own(page, 72, false, false).0);
+    // Reduced, enlarged.
+    for side in [40, 3] {
+        let form = |res: &str| {
+            let dict = "/Type /XObject /Subtype /Form /BBox [0 0 9 9]";
+            common::stream(&format!("{dict} /Resources << {res} >>"), b"")
+        };
+        let page = |more: &str, inner: &str, nested: bool| {
+            hash(&group_page(
+                &cell(more),
+                &[gray_image(side), form(inner)],
+                nested,
+            ))
+        };
+        let tiles: String = (0..50)
+            .map(|i| format!("q 1 0 0 1 {} {} cm {draw} Q ", i % 10 * 20, i / 10 * 20))
+            .collect();
+        let names = format!("/XObject << /I 4 0 R >> {HALF}");
+        let flat = hash(&pdf(&tiles, &names, &[gray_image(side)], (200, 100)));
+        assert_eq!(page(HALF, "", false), flat, "{side}: an ExtGState");
+        assert_eq!(
+            page("", HALF, false),
+            flat,
+            "{side}: an ExtGState of a form"
+        );
+        assert_eq!(page(HALF, "", true), flat, "{side}: in an opaque cell");
+
+        let opaque = page("", "", false);
+        assert_ne!(opaque, flat, "{side}: an opaque cell");
+        let outer = pat("/Pattern cs /Q scn 0 0 20 20 re f")
+            .res(&format!("/Pattern << /Q 6 0 R >> {HALF}"));
+        let inner = pat(draw).res("/XObject << /I 5 0 R >>").object();
+        let outer = hash(&group_page(&outer, &[gray_image(side), inner], false));
+        assert_eq!(outer, opaque, "{side}: an opaque cell of a transparent one");
+
+        // The pattern in a group under a soft mask that hides nothing: the cell decides still.
+        let masked = |more: &str| {
+            let group = |keys: &str, res: &str, content: &str| {
+                let dict = "/Type /XObject /Subtype /Form /BBox [0 0 200 100]";
+                let group = format!("/Group << /S /Transparency {keys} >>");
+                let dict = format!("{dict} {group} /Resources << {res} >>");
+                common::stream(&dict, content.as_bytes())
+            };
+            let objects = [
+                cell(more).object(),
+                gray_image(side),
+                form(""),
+                group("/CS /DeviceGray", "", "1 g 0 0 200 100 re f"),
+                group(
+                    "",
+                    "/Pattern << /P 4 0 R >>",
+                    "/Pattern cs /P scn 0 0 200 100 re f",
+                ),
+            ];
+            let names = "/ExtGState << /M << /SMask << /S /Luminosity /G 7 0 R >> >> >> \
+                         /XObject << /Z 8 0 R >>";
+            hash(&pdf("/M gs /Z Do", names, &objects, (200, 100)))
+        };
+        assert_eq!(masked(HALF), flat, "{side}: under a mask outside");
+        assert_eq!(masked(""), opaque, "{side}: opaque, under a mask outside");
+        let array = "/ExtGState << /G << /BM [/Multiply] >> >>";
+        assert_eq!(masked(array), opaque, "{side}: a /BM array, under a mask");
+    }
+}
+
+/// S1-243, S1-247: an image of 14 x 14 pt at whole points of a cell, under a soft mask set in it,
+/// paints at 72 ppi those 14 x 14 px and no row or column beside them, on a CMYK device and on an RGB
+/// one, though the cell's scale puts the edges just before a whole pixel (ISO 32000-2, 10.7.4; gs
+/// fits the image and on RGB paints a row and a column more, measure `s243_img`, `usm_i`). So does the
+/// gs mode on a CMYK device, where gs cuts the fitted image to its box. Catches a fit left in a cell
+/// that sets the mask, and that cut lost.
+#[test]
+fn image_under_a_mask_of_a_cell_keeps_its_pixels() {
+    let mask = common::stream(
+        "/Type /XObject /Subtype /Form /BBox [0 0 20 20] /Group << /S /Transparency /CS /DeviceGray >>",
+        b"0.5 g 0 0 20 20 re f",
+    );
+    let cell = pat("/G gs q 14 0 0 14 3 3 cm /I Do Q").res(
+        "/XObject << /I 5 0 R >> /ExtGState << /G << /SMask << /S /Luminosity /G 6 0 R >> >> >>",
+    );
+    let page = group_page(&cell, &[gray_image(3), mask], false);
+    // The plate that shows the paint and its value without paint.
+    let rgb = common::robust::on_device(&options(), ifpdf_render::Process::Rgb);
+    let mut gs = options();
+    gs.gs_mode = true;
+    for (options, plate, blank) in [(options(), 3, 0), (rgb, 0, 255), (gs, 3, 0)] {
+        let r = on_options(&page, &options);
+        let gsref::Samples::U8(ink) = &r.plates[plate].ink else {
+            panic!("8 bits");
+        };
+        for (i, &ink) in ink.iter().enumerate() {
+            let (x, y) = (i % 200 % 20, i / 200 % 20);
+            let inside = (3..17).contains(&x) && (3..17).contains(&y);
+            let at = (plate, options.gs_mode, i % 200, i / 200);
+            assert_eq!(ink != blank, inside, "{at:?}");
+        }
+    }
+}
+
+/// S1-247: an image from 3.6 to 32.4 pt under a soft mask of the state, in a group form under it or
+/// in the content of a mask paints at 72 ppi the pixels whose centres lie inside it (ISO 32000-2,
+/// 10.7.4): columns and rows 4 to 31, not 3 to 32 as fitted to whole pixels. So does its `/Mask`
+/// stream, and a stencil mask of one sample, painted with a tiling pattern too. After the `Q` that
+/// loses the mask of the state (`mask_lost` in `window.rs`) the pattern-painted one is fitted, as on a
+/// page without a mask. Catches a fit left in one of these places, and one taken from an object under
+/// no mask.
+#[test]
+fn images_under_a_state_mask_lie_by_their_centres() {
+    let image = |keys: &str, side: usize, data: &[u8]| {
+        let dict = format!("/Type /XObject /Subtype /Image /Width {side} /Height {side} {keys}");
+        common::stream(&dict, data)
+    };
+    let gray = "/ColorSpace /DeviceGray /BitsPerComponent 8";
+    let stencil = "/ImageMask true /BitsPerComponent 1";
+    // Every sample paints, in the plate of black and in the content of a mask.
+    let samples = [40, 90, 140, 190, 60, 110, 160, 210, 80];
+    let names = "/XObject << /I 5 0 R /M 6 0 R /S 7 0 R /Z 10 0 R >> /Pattern << /P 4 0 R >>";
+    let page = |draw: &str, place: &str| {
+        let draw = format!("q 28.8 0 0 28.8 3.6 3.6 cm {draw} Do Q");
+        let group = |space: &str, res: &str, content: &str| {
+            let dict = "/Type /XObject /Subtype /Form /BBox [0 0 36 36] /Group << /S /Transparency";
+            let dict = format!("{dict} {space} >> /Resources << {res} >>");
+            common::stream(&dict, content.as_bytes())
+        };
+        let objects = [
+            pat("0 g 0 0 20 20 re f").object(),
+            image(gray, 3, &samples),
+            image(&format!("{gray} /Mask 8 0 R"), 3, &samples),
+            image(stencil, 1, &[0]),
+            image(stencil, 2, &[0, 0]),
+            group("/CS /DeviceGray", "", "1 g 0 0 36 36 re f"),
+            group("", names, &draw),
+            group("/CS /DeviceGray", names, &format!("1 g {draw}")),
+        ];
+        let content = match place {
+            "group" => "/G gs /Z Do".into(),
+            "mask" => "/C gs 0 g 0 0 36 36 re f".into(),
+            "lost" => format!("/G gs q 1 g 0 0 1 1 re f Q {draw}"),
+            _ => format!("/G gs {draw}"),
+        };
+        let mask = |group: u32| format!("<< /SMask << /S /Luminosity /G {group} 0 R >> >>");
+        let states = format!("/ExtGState << /G {} /C {} >>", mask(9), mask(11));
+        pdf(&content, &format!("{names} {states}"), &objects, (36, 36))
+    };
+    for (draw, place) in [
+        ("/I", "page"),
+        ("/I", "group"),
+        ("/I", "mask"),
+        ("/M", "group"),
+        ("/S", "page"),
+        ("/S", "group"),
+        ("/S", "mask"),
+        ("/Pattern cs /P scn /S", "page"),
+        ("/Pattern cs /P scn /S", "lost"),
+    ] {
+        let side = if place == "lost" { 3..33 } else { 4..32 };
+        let r = on_options(&page(draw, place), &options());
+        let gsref::Samples::U8(black) = &r.plates[3].ink else {
+            panic!("8 bits");
+        };
+        for (i, &ink) in black.iter().enumerate() {
+            let (x, y) = (i % 36, i / 36);
+            let inside = side.contains(&x) && side.contains(&y);
+            assert_eq!(ink != 0, inside, "{draw}, {place}: {x}, {y}");
+        }
+    }
+}
+
+/// The options of [`own`] at 72 ppi.
+fn options() -> ifpdf_render::Options {
+    let mut options = ifpdf_render::Options::new(72);
+    options.profiles = common::Set::Gsref.render();
+    options
+}
+
+fn on_options(pdf: &[u8], options: &ifpdf_render::Options) -> gsref::Rendered {
+    let doc = common::open(pdf);
+    let page = doc.page(1).expect("page").expect("the page can be read");
+    let r = ifpdf_render::render(&doc, &page, options).expect("own render");
+    common::to_gsref(&r.plates)
+}
+
+/// S1-243 (gs: measure `s243_mask`): a soft mask around the pattern, of the state or of a group it
+/// lies in, reaches the images of the cell in two cases. A cell with a blend mode among its signs
+/// keeps an image that is not reduced where an opaque cell has it, a stencil mask on a composite
+/// device only; a mode after another sign of the same sub-dictionary does not count. An opaque
+/// cell places an image with a `/Mask` stream as gs does on the page under that mask, reduced too in
+/// a group under it, but not under the mask of an outer cell. Catches a blend mode taken for any other
+/// sign, and the reverse; a mask left out for the `/Mask` image, which refused the reduced one.
+#[test]
+fn images_of_a_cell_under_a_mask_around_the_pattern() {
+    const BLEND: &str = "/G << /BM /Multiply >>";
+    const AFTER: &str = "/F << /ca 0.5 >> /G << /BM /Multiply >>";
+    // An image, a stencil mask of one sample: each where a fit to the grid changes its pixels.
+    let (wide, narrow) = ("q 12.6 0 0 12.6 3.3 3.3", "q 12.2 0 0 12.2 3.6 3.6");
+    let plates = options();
+    let mut composite = options();
+    composite.contone_samples = true;
+    // The cell with `signs`, or without them its content in tiles on the page: as it is, under a
+    // mask that hides nothing (`M`), in a group form under it (`Z`); in an outer cell as it is (`o`)
+    // and under the mask (`O`).
+    let page = |how: char, signs: Option<&str>, place: &str, image: &[u8], options: &_| {
+        let draw = format!("{place} cm /I Do Q");
+        let tiles: String = (0..50)
+            .map(|i| format!("q 1 0 0 1 {} {} cm {draw} Q ", i % 10 * 20, i / 10 * 20))
+            .collect();
+        let content = signs.map_or(&*tiles, |_| "/Pattern cs /P scn 0 0 200 100 re f");
+        let signs = signs.unwrap_or_default();
+        let group = |keys: &str, res: &str, content: &str| {
+            let dict = "/Type /XObject /Subtype /Form /BBox [0 0 200 100]";
+            let group = format!("/Group << /S /Transparency {keys} >>");
+            let dict = format!("{dict} {group} /Resources << {res} >>");
+            common::stream(&dict, content.as_bytes())
+        };
+        let cell = pat(&draw).res(&format!("/XObject << /I 5 0 R >> /ExtGState << {signs} >>"));
+        let names = "/Pattern << /P 4 0 R >> /XObject << /I 5 0 R >>";
+        let stream = "/Type /XObject /Subtype /Image /ImageMask true /Width 8 /Height 8 \
+                      /BitsPerComponent 1";
+        let objects = [
+            cell.object(),
+            image.to_vec(),
+            group("/CS /DeviceGray", "", "1 g 0 0 200 100 re f"),
+            group("", names, content),
+            common::stream(stream, &[0xB5, 0x6A, 0xD3, 0x2C, 0x97, 0x5E, 0x69, 0xF0]),
+            pat(content)
+                .bbox("0 0 200 100")
+                .step("200", "100")
+                .res(names)
+                .object(),
+        ];
+        let names = "/Pattern << /P 4 0 R /O 9 0 R >> /XObject << /I 5 0 R /Z 7 0 R >> /ExtGState \
+                     << /M << /SMask << /S /Luminosity /G 6 0 R >> >> >>";
+        let outer = "/Pattern cs /O scn 0 0 200 100 re f";
+        let content = match how {
+            'M' => format!("/M gs {content}"),
+            'Z' => "/M gs /Z Do".into(),
+            'o' => outer.into(),
+            'O' => format!("/M gs {outer}"),
+            _ => content.into(),
+        };
+        let page = pdf(&content, names, &objects, (200, 100));
+        common::plates_hash(&on_options(&page, options))
+    };
+    let stencil = common::stream(
+        "/Type /XObject /Subtype /Image /ImageMask true /Width 1 /Height 1 /BitsPerComponent 1",
+        &[0],
+    );
+    for (what, image, place, options, kept) in [
+        ("enlarged", &gray_image(3), wide, &plates, true),
+        ("reduced", &gray_image(40), wide, &plates, false),
+        ("stencil", &stencil, narrow, &plates, false),
+        ("stencil, composite", &stencil, narrow, &composite, true),
+    ] {
+        let page = |how: char, signs: Option<&str>| page(how, signs, place, image, options);
+        let (flat, opaque) = (page(' ', None), page(' ', Some("")));
+        assert_ne!(opaque, flat, "{what}");
+        for how in ['M', 'Z'] {
+            let placed = if kept { &opaque } else { &flat };
+            assert_eq!(&page(how, Some(BLEND)), placed, "{what}, {how}");
+            assert_eq!(page(how, Some(AFTER)), flat, "{what}, {how}: after");
+        }
+        assert_eq!(page(' ', Some(BLEND)), flat, "{what}: no mask");
+    }
+    for (side, hows) in [(3, "MZ"), (40, "Z")] {
+        let dict = format!(
+            "/Type /XObject /Subtype /Image /Width {side} /Height {side} /ColorSpace /DeviceGray \
+             /BitsPerComponent 8 /Mask 8 0 R"
+        );
+        let data: Vec<u8> = (0..side * side)
+            .map(|i| (i % side * 37 + i / side * 91) as u8)
+            .collect();
+        let image = common::stream(&dict, &data);
+        // On the page such an image is fitted in the gs mode only (S1-247).
+        let mut gs = options();
+        gs.gs_mode = true;
+        let fitted = page('Z', None, wide, &image, &gs);
+        let page = |how: char, signs: Option<&str>| page(how, signs, wide, &image, &plates);
+        for how in hows.chars() {
+            assert_eq!(page(how, Some("")), fitted, "{side}, {how}: a /Mask stream");
+        }
+        if side == 3 {
+            let outer = page('o', Some(""));
+            assert_eq!(page('O', Some("")), outer, "an outer cell");
+        }
+    }
+}
+
+/// S1-243: the sign of a cell is the answer of a walk of its own that counts from 0, and one over
+/// `Limits::items` finds none: not an error, and not an answer that depends on the cells drawn
+/// before. A `/Resources` dictionary is read once in a walk, through however many patterns. The
+/// page names a sign first, so its own walk ends at once. What the walks read, also past the limit,
+/// is work of the page: `Limits::work` ends a page of endless walks. Catches the limit summed over
+/// the cells, a refusal by it, the dictionary read anew for every pattern that shares it, and walks
+/// that no limit bounds.
+#[test]
+fn sign_of_a_cell_is_found_within_its_own_limit() {
+    let place = "q 12.6 0 0 12.6 3.3 3.3 cm /I Do Q";
+    // The patterns `/P` and `/Q` with a dictionary each, the same in all but its number: 100 images,
+    // 40 patterns, then a Type 3 font that names `/ca 0.5`. The 40 patterns name the dictionary
+    // (`shared`), or each the images: then a walk reads about 4,800 items, the run 2,000.
+    // With `few` the dictionary has the image and the font alone.
+    let render = |shared: bool, few: bool, items: usize, work: u64| {
+        let tile = |resources: &str| {
+            let dict = "/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 20 20]";
+            let dict = format!("{dict} /XStep 20 /YStep 20 /Resources {resources}");
+            common::stream(&dict, place.as_bytes())
+        };
+        let names = |what: &str, from: usize, count: usize| -> String {
+            (0..count)
+                .map(|i| format!("/{what}{i} {} 0 R ", from + i))
+                .collect()
+        };
+        let (xobjects, patterns) = if few { (0, 0) } else { (100, 40) };
+        let dictionary = format!(
+            "<< /XObject 10 0 R /Pattern << {} >> /Font << /T 9 0 R >> >>",
+            names("P", 11, patterns)
+        );
+        let mut objects = vec![
+            gray_image(3),
+            tile("7 0 R"),
+            tile("8 0 R"),
+            dictionary.clone().into_bytes(),
+            dictionary.into_bytes(),
+            b"<< /Type /Font /Subtype /Type3 /Resources << /ExtGState << /G << /ca 0.5 >> >> >> >>"
+                .to_vec(),
+            format!("<< /I 4 0 R {} >>", names("A", 51, xobjects)).into_bytes(),
+        ];
+        let more = if shared {
+            "7 0 R"
+        } else {
+            "<< /XObject 10 0 R >>"
+        };
+        objects.extend((0..40).map(|_| tile(more)));
+        objects.extend((0..100).map(|_| common::stream("/Subtype /Image", b"")));
+        let page = pdf(
+            "/Pattern cs /P scn 0 0 100 100 re f /Q scn 100 0 100 100 re f",
+            "/Pattern << /P 5 0 R /Q 6 0 R >> /ExtGState << /G << /ca 0.5 >> >>",
+            &objects,
+            (200, 100),
+        );
+        let mut options = options();
+        options.content.items = items;
+        options.limits.work = work;
+        let doc = common::open(&page);
+        let page = doc.page(1).expect("page").expect("the page can be read");
+        let (r, spent, _) = ifpdf_render::render_measured(&doc, &page, &options);
+        let hash = r.map(|r| common::plates_hash(&common::to_gsref(&r.plates)));
+        (hash, spent.work)
+    };
+    let (items, work) = (options().content.items, options().limits.work);
+    let page = |shared: bool, items: usize| render(shared, false, items, work).0.expect("drawn");
+    let placed = page(false, items);
+    assert_eq!(page(false, 6000), placed, "two cells within the limit");
+    assert_eq!(page(true, 3000), placed, "a dictionary that names itself");
+    let opaque = page(false, 3000);
+    assert_ne!(opaque, placed, "a walk over the limit finds no sign");
+
+    let (hash, spent) = render(false, true, items, work);
+    assert_eq!(hash.expect("drawn"), placed, "the same page, few names");
+    for items in [items, 3000] {
+        let (r, _) = render(false, false, items, spent + 1000);
+        let limited = matches!(r, Err(ifpdf_render::Error::Limit { what: "work", .. }));
+        assert!(limited, "{items}: the walks are work of the page");
+    }
+}
+
+/// The spent of a page whose pattern `p` (its objects from 5) is laid in 800 tiles of 5 px.
+fn spent_of_tiles(p: Pat, objects: &[Vec<u8>]) -> ifpdf_render::Spent {
+    let page = group_page(&p.matrix("0.25 0 0 0.25 0 0"), objects, false);
+    let doc = common::open(&page);
+    let page = doc.page(1).expect("page").expect("the page can be read");
+    let r = ifpdf_render::render(&doc, &page, &ifpdf_render::Options::new(72));
+    r.expect("own render").spent
+}
+
+/// S1-242: a group whose `/BBox` is far over the cell costs the page what the group of the cell's
+/// size costs, however many tiles there are. Catches a frame not cut to the tile: the compositor
+/// then walks the rows of the page for every tile.
+#[test]
+fn group_of_a_cell_costs_its_tile() {
+    let spent = |bbox: &str| {
+        let form = common::stream(
+            &format!("/Type /XObject /Subtype /Form /BBox [{bbox}] /Group << /S /Transparency >>"),
+            format!("{K}3 2 12 15 re f").as_bytes(),
+        );
+        let p = pat("/Fm Do").res("/XObject << /Fm 5 0 R >>");
+        spent_of_tiles(p, &[form])
+    };
+    assert_eq!(spent("-900 -900 900 900"), spent("0 0 20 20"));
+}
+
+/// S1-242: the knockout groups of the text of a cell (`TK` true at `ca` 0.5) add less work than the
+/// page takes without them (`TK` false opens none): each is a tile, all of them the painted area
+/// once. Catches a group on the frame of the page in every tile.
+#[test]
+fn text_group_of_a_cell_costs_its_tile() {
+    let pixels = |knockout: bool| {
+        let p = pat(&format!("/G gs {K}BT /F 20 Tf 2 3 Td (H) Tj ET")).res(&format!(
+            "/ExtGState << /G << /ca 0.5 /TK {knockout} >> >> \
+             /Font << /F << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >>"
+        ));
+        spent_of_tiles(p, &[]).pixels
+    };
+    let (with, without) = (pixels(true), pixels(false));
+    assert!(
+        without < with && with < 2 * without,
+        "{with} with the groups, {without} without"
+    );
 }
 
 // ---------------------------------------------------------------- A10, A11

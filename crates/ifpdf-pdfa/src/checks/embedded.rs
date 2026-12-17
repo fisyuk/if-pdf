@@ -91,12 +91,12 @@ pub(super) fn run(cx: &mut Ctx<'_>) {
                 );
             }
         }
-        if let Some(Object::Ref(id)) = spec.dict.get(b"EF")
-            && !ef_seen.insert(*id)
-        {
-            continue;
-        }
-        let Some(ef) = cx.value(&spec.dict, b"EF", rules(number)) else {
+        let Some((_, ef)) = spec
+            .dict
+            .get(b"EF")
+            .and_then(|ef| cx.fresh(ef, &mut ef_seen, rules(number)))
+            .filter(|(_, ef)| ef.is_set())
+        else {
             continue;
         };
         if !cx.charge(&ef, rules(number), "/EF dictionaries") {
@@ -106,22 +106,16 @@ pub(super) fn run(cx: &mut Ctx<'_>) {
             continue;
         };
         for (_, value) in ef.iter() {
-            let Object::Ref(id) = value else {
-                continue;
-            };
-            if !streams.insert(*id) {
-                continue;
-            }
-            let Some(got) = cx.load(*id, rules(number)) else {
+            let Some((Some(id), got)) = cx.fresh(value, &mut streams, rules(number)) else {
                 continue;
             };
             let Some(stream) = got.stream() else {
                 continue;
             };
             if number == 3 {
-                mime(cx, *id, stream, &spec.dict);
+                mime(cx, id, stream, &spec.dict);
             } else {
-                nested(cx, *id, stream);
+                nested(cx, id, stream);
             }
         }
     }
@@ -160,6 +154,7 @@ fn recognized(cx: &mut Ctx<'_>, spec: &super::Spec, kinds: &mut Kinds) -> Option
     if let Some(kind) = cx.value(&spec.dict, b"Type", rules(number)) {
         return Some(kind.name() == Some(b"Filespec".as_slice()));
     }
+    // By the reference as written: a verdict about its end, kept to read each once.
     let shared = spec.dict.get(b"EF").and_then(Object::as_ref_id);
     if let Some(id) = shared
         && let Some(known) = kinds.ef.get(&id)
@@ -321,13 +316,7 @@ fn nested(cx: &mut Ctx<'_>, id: ObjId, stream: &Stream) {
             return;
         }
     };
-    let get = |target| {
-        doc.get(target)
-            .ok()
-            .flatten()
-            .map(|parsed| parsed.body.clone())
-    };
-    let Some((_, metadata)) = metadata_stream(doc.catalog(), get) else {
+    let Some((_, metadata)) = metadata_stream(&doc) else {
         cx.fail(
             RULE,
             at(Some(id)),

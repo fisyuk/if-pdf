@@ -3,7 +3,7 @@
 
 use sha2::{Digest, Sha256};
 
-use super::{face, fixture, library};
+use super::{bombfonts, face, fixture, library};
 use crate::encodings::{MAC_EXPERT, MAC_ROMAN, STANDARD, SYMBOL, WIN_ANSI, ZAPF_DINGBATS};
 use crate::{agl, fontmap, scale, sfnt};
 
@@ -588,6 +588,35 @@ fn llp64_bound_is_sound() {
     };
     assert!(scale::llp64_size_overflow(&s, 16));
     assert!(!scale::llp64_size_overflow(&s, 2048));
+}
+
+/// The box probe of a 32-bit `FT_Long` (Windows) is one more load of the glyph: one whose height
+/// follows the charstring operator `random` stays the same after it (brief S1-239).
+#[test]
+fn random_after_box_probe() {
+    let fonts = [
+        (crate::Format::Cff, bombfonts::random_plain_cff()),
+        (crate::Format::Cff, bombfonts::random_cff(true)),
+        (crate::Format::Type1, bombfonts::random_type1().0),
+    ];
+    for (k, (format, program)) in fonts.into_iter().enumerate() {
+        let numbers = |bits| {
+            let lib = library();
+            let mut f = face(&lib, &program);
+            let upem = f.units_per_em();
+            let scaled = scale::decompose([24 << 16, 0, 0, 24 << 16], 600, upem);
+            f.set_size(scaled.size, scaled.size, scaled.xr, scaled.yr)
+                .unwrap();
+            f.set_transform(scaled.matrix);
+            let guard = crate::glyph::Llp64 { bits, scaled, upem };
+            let flags = crate::glyph::flags(format, false);
+            let loaded = crate::glyph::load(&mut f, 2, flags, &mut false, Some(&guard))
+                .unwrap()
+                .unwrap();
+            loaded_numbers(&loaded, &mut f)
+        };
+        assert_eq!(numbers(32), numbers(64), "font {k}, {format:?}");
+    }
 }
 
 /// The product of the §4.3 decomposition matrices (`scale::multiply`, review S1-18, N3) — in Rust,

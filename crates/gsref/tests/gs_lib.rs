@@ -560,7 +560,11 @@ fn stale_scratch_is_not_reused() {
     let temp = Temp::new("stale");
     let input = input_clean(&temp);
     let cache = cache(&temp, Options::default());
-    for n in 0..32 {
+    // The numbers are the process's: the next ones, with room for the tests beside this one.
+    let last = cache.scratch().unwrap();
+    let last = last.file_name().unwrap().to_str().unwrap();
+    let last: u32 = last.rsplit('-').next().unwrap().parse().unwrap();
+    for n in last + 1..last + 257 {
         let out = temp.path(&format!("cache/tmp/{}-{n}/out", std::process::id()));
         fs::create_dir_all(&out).unwrap();
         fs::write(out.join("p1(Stale).tif"), b"stale").unwrap();
