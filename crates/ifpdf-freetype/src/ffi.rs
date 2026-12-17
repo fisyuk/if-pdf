@@ -63,6 +63,7 @@ pub(crate) struct RawStats {
     pub runs: u64,
     pub call_opcodes: u64,
     pub call_runs: u64,
+    pub remembered: u64,
 }
 
 #[repr(C)]

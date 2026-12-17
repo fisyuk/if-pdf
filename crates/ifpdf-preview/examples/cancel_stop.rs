@@ -4,7 +4,8 @@
 //!
 //! ```text
 //! cancel_stop <pdf> --name <name> --page N (--dpi D --window x,y,w,h | --fit WxH) --max-k K
-//!     [--kept] [--kept-mib N] [--one-store] --runs N [--at f1,f2,…] [--load L] [--sample <file>]
+//!     [--kept] [--kept-mib N] [--one-store] [--view] [--put x,y,w,h] --runs N [--at f1,f2,…]
+//!     [--load L] [--sample <file>]
 //! ```
 //!
 //! The options are those of ifPDF View's request: `Options::new(ppi)` with the CropBox, the
@@ -23,6 +24,13 @@
 //! FNV-1a of `rgb` on control runs. With a store, one stderr line after each call:
 //! `<name>: kept held H items I hits H misses M evicted E`, the store's counters after the call.
 //!
+//! With `--view` (brief S1-232, step 4) the document is opened as ifPDF View opens it
+//! ([`Document::open_gs_reading`] with the default limits and no repair) and each call is a
+//! [`preview_plates_max_k`] call (View's interval is of that call; `hash` is then of the plates'
+//! samples). `--put x,y,w,h` (with `--kept` or `--kept-mib`, refused with `--one-store`) makes,
+//! before each call, an uncancelled, untimed call of that window through the call's fresh store,
+//! so the measured call is served by the prepared page, as View's pans are.
+//!
 //! `--load L` waits, before the first call, in 10 s sleeps until the one-minute load average is at
 //! most L. `--sample <file>` runs `/usr/bin/sample <own pid> 1 -file <file>` at the first set flag
 //! and waits for it before the next call and before the exit.
@@ -34,9 +42,9 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use ifpdf_model::{BoxKind, Bytes, Document, Limits};
-use ifpdf_preview::{PreviewOptions, preview_max_k};
-use ifpdf_render::{KeptDocument, Options, Window};
+use ifpdf_model::{BoxKind, Bytes, Document, Limits, Repair};
+use ifpdf_preview::{PreviewOptions, preview_max_k, preview_plates_max_k};
+use ifpdf_render::{KeptDocument, Options, Plates, Samples, Window};
 
 /// The store capacity of View's cold rows, MiB.
 const KEPT_MIB: u64 = 512;
@@ -55,6 +63,10 @@ struct Args {
     /// The store's limit, bytes; `None`: no store.
     kept: Option<u64>,
     one_store: bool,
+    /// `--view`: View's opening and its plates call.
+    view: bool,
+    /// `--put x,y,w,h`: the window put through the call's store before it.
+    put: Option<Window>,
     runs: usize,
     at: Vec<f64>,
     load: Option<f64>,
@@ -86,7 +98,11 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     }
     let doc = match std::fs::read(&args.pdf) {
-        Ok(data) => match Document::open(Bytes::from(data), &Limits::default()) {
+        Ok(data) => match if args.view {
+            Document::open_gs_reading(Bytes::from(data), &Limits::default(), Repair::off())
+        } else {
+            Document::open(Bytes::from(data), &Limits::default())
+        } {
             Ok(doc) => Arc::new(doc),
             Err(_) => {
                 eprintln!("{}: the file did not open", args.name);
@@ -175,15 +191,30 @@ fn one(
         eprintln!("{}: there is no page {}", args.name, args.page);
         return None;
     };
-    let mut render = Options::new(args.ppi);
-    render.page_box = BoxKind::Crop;
-    render.window = args.window;
-    render.threads = thread::available_parallelism().map_or(1, |n| n.get());
-    render.kept = kept.clone();
-    let o = PreviewOptions {
-        render,
-        ..PreviewOptions::default()
+    let options = |window: Option<Window>| {
+        let mut render = Options::new(args.ppi);
+        render.page_box = BoxKind::Crop;
+        render.window = window;
+        render.threads = thread::available_parallelism().map_or(1, |n| n.get());
+        render.kept = kept.clone();
+        PreviewOptions {
+            render,
+            ..PreviewOptions::default()
+        }
     };
+    // `--put`: the window that puts the prepared page, uncancelled and untimed.
+    if let Some(put) = args.put {
+        let o = options(Some(put));
+        let done = if args.view {
+            preview_plates_max_k(source, &page, &o, args.max_k).is_ok()
+        } else {
+            preview_max_k(source, &page, &o, args.max_k).is_ok()
+        };
+        if !done {
+            eprintln!("{}: the put call failed", args.name);
+        }
+    }
+    let o = options(args.window);
     let (done, wait) = mpsc::channel::<()>();
     let setter = delay.map(|delay| {
         let cancel = o.render.cancel.clone();
@@ -201,7 +232,12 @@ fn one(
     let load1 = load1();
     let cpu = cpu_time();
     let start = Instant::now();
-    let result = preview_max_k(source, &page, &o, args.max_k);
+    let result = if args.view {
+        preview_plates_max_k(source, &page, &o, args.max_k)
+            .map(|p| (p.k, p.warnings, Hashed::Plates(p.plates)))
+    } else {
+        preview_max_k(source, &page, &o, args.max_k).map(|p| (p.k, p.warnings, Hashed::Rgb(p.rgb)))
+    };
     let end = Instant::now();
     let cpu_ms = cpu_time()
         .zip(cpu)
@@ -216,14 +252,14 @@ fn one(
         let _ = child.wait();
     }
     let (code, k, codes, hash) = match &result {
-        Ok(p) => {
-            let mut codes: Vec<&str> = p.warnings.iter().map(|w| w.code).collect();
+        Ok((k, warnings, out)) => {
+            let mut codes: Vec<&str> = warnings.iter().map(|w| w.code).collect();
             codes.sort_unstable();
             (
                 "ok".to_string(),
-                Some(p.k),
+                Some(*k),
                 codes.join(","),
-                delay.is_none().then(|| fnv1a(&p.rgb)),
+                delay.is_none().then(|| out.hash()),
             )
         }
         Err(error) => (error.code().to_string(), None, String::new(), None),
@@ -272,10 +308,38 @@ fn row(args: &Args, run: usize, fraction: Option<f64>, call: &Call) {
 }
 
 /// The 64-bit FNV-1a hash.
-fn fnv1a(bytes: &[u8]) -> u64 {
-    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, &b| {
-        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+/// What a call's hash is of: the preview's `rgb`, or the plates' samples with `--view`.
+enum Hashed {
+    Rgb(Vec<u8>),
+    Plates(Plates),
+}
+
+impl Hashed {
+    /// The 64-bit FNV-1a of the `rgb`, or of the samples of every plane in order.
+    fn hash(&self) -> u64 {
+        match self {
+            Hashed::Rgb(rgb) => fnv1a(rgb),
+            Hashed::Plates(plates) => plates.planes.iter().fold(FNV_START, |h, plane| match &plane
+                .samples
+            {
+                Samples::U8(v) => fnv_more(h, v),
+                Samples::U16(v) => v.iter().fold(h, |h, s| fnv_more(h, &s.to_le_bytes())),
+            }),
+        }
+    }
+}
+
+const FNV_START: u64 = 0xcbf2_9ce4_8422_2325;
+
+/// The 64-bit FNV-1a of `bytes` continued from `hash`.
+fn fnv_more(hash: u64, bytes: &[u8]) -> u64 {
+    bytes.iter().fold(hash, |h, b| {
+        (h ^ u64::from(*b)).wrapping_mul(0x0000_0100_0000_01b3)
     })
+}
+
+fn fnv1a(bytes: &[u8]) -> u64 {
+    fnv_more(FNV_START, bytes)
 }
 
 fn spawn_sample(file: &str) -> Option<Child> {
@@ -335,13 +399,13 @@ fn cpu_time() -> Option<Duration> {
 
 fn parse(list: Vec<String>) -> Result<Args, String> {
     const USAGE: &str = "required: <pdf> --name <name> --page N (--dpi D --window x,y,w,h | \
-                         --fit WxH) --max-k K [--kept] [--kept-mib N] [--one-store] --runs N \
-                         [--at f1,f2,…] [--load L] [--sample <file>]";
+                         --fit WxH) --max-k K [--kept] [--kept-mib N] [--one-store] [--view] \
+                         [--put x,y,w,h] --runs N [--at f1,f2,…] [--load L] [--sample <file>]";
     let mut list = list.into_iter();
     let pdf = list.next().ok_or(USAGE)?;
     let (mut name, mut page, mut ppi, mut window, mut max_k) = (None, None, None, None, None);
     let (mut kept, mut runs, mut at, mut load, mut sample) = (None, None, None, None, None);
-    let (mut fit, mut one_store) = (None, false);
+    let (mut fit, mut one_store, mut view, mut put) = (None, false, false, None);
     while let Some(key) = list.next() {
         match key.as_str() {
             "--kept" => {
@@ -350,6 +414,10 @@ fn parse(list: Vec<String>) -> Result<Args, String> {
             }
             "--one-store" => {
                 one_store = true;
+                continue;
+            }
+            "--view" => {
+                view = true;
                 continue;
             }
             _ => {}
@@ -379,17 +447,21 @@ fn parse(list: Vec<String>) -> Result<Args, String> {
                 let list: Result<Vec<f64>, _> = value.split(',').map(str::parse::<f64>).collect();
                 at = Some(list.map_err(|_| bad())?);
             }
-            "--window" => {
+            "--window" | "--put" => {
                 let parts: Vec<&str> = value.split(',').collect();
                 let [x, y, w, h] = parts.as_slice() else {
                     return Err(bad());
                 };
-                window = Some(Window {
+                let at = Window {
                     x: x.parse().map_err(|_| bad())?,
                     y: y.parse().map_err(|_| bad())?,
                     width: w.parse().map_err(|_| bad())?,
                     height: h.parse().map_err(|_| bad())?,
-                });
+                };
+                match key.as_str() {
+                    "--window" => window = Some(at),
+                    _ => put = Some(at),
+                }
             }
             _ => return Err(format!("{key}: unknown; {USAGE}")),
         }
@@ -402,6 +474,12 @@ fn parse(list: Vec<String>) -> Result<Args, String> {
     };
     if one_store && kept.is_none() {
         return Err(format!("--one-store needs --kept or --kept-mib; {USAGE}"));
+    }
+    // With one store the repeated window would be a page hit, not a replay.
+    if put.is_some() && (kept.is_none() || one_store) {
+        return Err(format!(
+            "--put needs --kept or --kept-mib and no --one-store; {USAGE}"
+        ));
     }
     let kept = match kept {
         Some(mib) => Some(mib.checked_mul(1 << 20).ok_or(USAGE)?),
@@ -418,6 +496,8 @@ fn parse(list: Vec<String>) -> Result<Args, String> {
             max_k,
             kept,
             one_store,
+            view,
+            put,
             runs,
             at: at.unwrap_or_default(),
             load,

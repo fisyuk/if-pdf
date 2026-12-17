@@ -234,6 +234,17 @@ impl Library {
         self.handle.stats().peak
     }
 
+    /// Programs, over the life of the library, after which a later load may answer otherwise than
+    /// it would without them. Bytecode: a glyph program that changed the twilight zone (one over
+    /// more than 256 points counts unread) or left another scan mode; a CVT program that defined
+    /// functions or has its graphics state set back; a font program that ran more than
+    /// definitions. Loads of charstrings: one that used the CFF operator `random`; one after which
+    /// a Multiple Master Type 1 font's `BuildCharArray` is not zero (over 256 elements: every
+    /// one). Never set back, so it covers every size of every face of the library.
+    pub fn remembered(&self) -> u64 {
+        self.handle.stats().remembered
+    }
+
     /// `FT_Library_Version`.
     pub fn version(&self) -> [i32; 3] {
         self.handle.version()

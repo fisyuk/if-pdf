@@ -39,6 +39,34 @@ The engine keeps the hooks such code needs. A breaking change of the library API
 
 ### Added
 
+- `KeptStats::units_skipped` in `ifpdf-render`: the drawing units of a served render whose
+  operators were given unbound and whose path sites the record served (a solid path paint on a
+  page without the compositor whose box misses the window).
+- `KeptStats::units_jumped` in `ifpdf-render`: of the skipped units, the ones a served render did
+  not visit: on a page whose record reaches the colour conversion only by its path paints, the
+  units under the page clip whose box misses the window; their work, limit checks and colour come
+  from the record. Path art inside a form XObject is not jumped.
+- `KeptStats::redone`: served renders made again without jumps because a run of jumped units held a
+  limit check the record cannot decide, or the call refused; 0 where no limit is tight.
+- `KeptStats::clip_areas`: the clip areas that window renders took from the prepared page instead of
+  building them. The prepared page keeps the areas the first render built over the whole page,
+  within the smaller of 512 MiB and an eighth of the store's limit; they count in
+  `KeptStats::held` and `prepared_held`.
+- `KeptStats::shadings`: the draws by a shading (a fill with a shading pattern or `sh`, of types 2
+  to 7) that miss the window and that window renders answered from the prepared page instead of
+  evaluating them. Their records, 0.5 to 1.2 KiB each, share the limit of the clip areas
+  (S1-238).
+- `Converter::shading_sum`, `shading_quirks` and `monotonic_marked` and
+  `Function::monotonic_marked` in `ifpdf-color`: the calls such a record needs; `Reach` and `Held`
+  in `ifpdf-raster`, with `RowCut::reach`: the pieces of a stroke that a window meets (S1-238).
+- `Fonts::loads_remembered` in `ifpdf-font` and `Library::remembered` in `ifpdf-freetype`: whether a
+  later glyph may depend on an earlier one, and the count of font programs that left such a trace
+  (S1-233).
+- `Options::stream_bands`: band-by-band delivery of a pass's rows in `render_rows` and
+  `render_rows_measured`, off in `Options::new` (S1-234).
+- `ifpdf_raster::Need` (`#[non_exhaustive]`): the least room of work and memory at which a
+  walk's or a stroke's limit comparisons pass; `StrokeWork::need`, `ifpdf_raster::reach_cols`
+  beside `reach_rows`, and `KeptStats::shortcuts` in `ifpdf-render` and `ifpdf-preview` (S1-232).
 - `ifpdf_pdfx::output_intents`: the output intent writer of `-dPDFX` and `-dPDFA`
   (`edit`, `IntentEdit`, `OutputIntentSpec`, `IntentLimits`); its errors are `intents.spec`,
   `intents.profile` and `intents.internal`.
@@ -61,6 +89,36 @@ The engine keeps the hooks such code needs. A breaking change of the library API
 
 ### Changed
 
+- A window under half of the page's rows builds only the pieces of a stroke that meet its rows and
+  columns: the same plates and notes, smaller `Spent::work`, `edges`, `records` and `memory`. The
+  page record of a window that left a piece out serves that window alone. The strokers of
+  `ifpdf-raster` take the window's columns beside its rows (S1-238).
+- The prepared page keeps no graphics state for an operator that nothing reads the state of: on a
+  measured production page `KeptStats::held` falls by 337 MiB a resolution (S1-238).
+- `ifpdf_raster::clip::clip` and `clip_with` report `Work::need`, the least room of work and memory
+  at which the clip is built.
+- A window render of `ifpdf-render` builds a clip's area over the window where the clip's box
+  lies in it; its work fields (`Spent::work`, `edges`, `records`, `memory`) may be lower than
+  before; plates, notes and the other fields are unchanged.
+- A window under half of the page's rows cuts the text of `Tr` 0 and 4 with an em of 32 device rows
+  or more as it cuts paths: the same plates, smaller `Spent::work`, `edges`, `records` and
+  `memory`. On a page without the compositor text no longer keeps a served window from jumping the
+  units that miss it, where the font engine's answers do not depend on the window; such text
+  paints count in `KeptStats::shortcuts`, `units_skipped` and `units_jumped`. A composed page of
+  such text alone is replayed for a new window instead of served as a page hit; so is a page of it
+  on which a TrueType program left something a later glyph may read or a CFF glyph used `random`
+  (S1-233).
+- A render served through the store equals the fresh render of the same window in plates,
+  notes and every `Spent` field, the work fields included, so its refusals equal the fresh
+  render's for every limit.
+- `KeptStats::held` and the store limit count the system allocator's blocks (the macOS class
+  table; an estimate elsewhere): `held` grows about 9 to 10 %, and a store of the same limit
+  keeps fewer entries (S1-234).
+- `ifpdf_raster::Work` has a new public field `need`; code that builds `Work` field by field
+  no longer compiles (S1-232).
+- A path fill or clip area of many rows is built faster: its row records are put in order by
+  row, and only the records of one row are compared. The output and the work fields are the
+  same (S1-237).
 - The worker threads the engine spawns for a call (render fill list and band copy, JPEG band
   decode, plate strips, the batch commit of `ifpdf_host::commit_all`) take the calling
   thread's priority class when it is below the default (macOS: `QOS_CLASS_UTILITY`,
@@ -78,6 +136,9 @@ The engine keeps the hooks such code needs. A breaking change of the library API
   (`EncodeOptions::ppi`), `ifpdf_content` (`MARK_PPI`), and `ifpdf::gs` (`Device::ppi`,
   `Plan::ppi`, `FileParams::ppi`); the preview report key `dpi` is `ppi`; the code
   `flatten.dpi` is `flatten.ppi`; `ifpdf -h` shows `-r<ppi>`; no aliases.
+- The repository is now `github.com/fisyuk/if-pdf-engine`; the former address
+  `github.com/fisyuk/if-pdf` redirects. The command, the crates and the release archives
+  keep their names.
 
 ## [0.4.0] - 2026-12-13
 

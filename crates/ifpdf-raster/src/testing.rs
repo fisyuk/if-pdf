@@ -4,7 +4,7 @@
 use crate::clip::clip;
 use crate::fill::{Coverage, Fill, Rule, fill};
 use crate::guard::Frame;
-use crate::limits::Limits;
+use crate::limits::{Error, Limits, Need};
 use crate::path::Path;
 use crate::region::{Area, Builder, PixelRect, Runs};
 
@@ -192,3 +192,27 @@ pub(crate) fn count_and_box(runs: &Runs) -> Summary {
 
 pub(crate) const CIRCLE: &str = "50 10 m 72.09 10 90 27.91 90 50 c 90 72.09 72.09 90 50 90 c \
                       27.91 90 10 72.09 10 50 c 10 27.91 27.91 10 50 10 c";
+
+/// T-need-raster (brief S1-232, step 1): a walk `go` under the limits of work and memory it is
+/// given yields its answer and work, and its need. Run without limits it yields its need; under
+/// limits at the need it passes with the same answer and work; one less in a kind refuses in that
+/// kind. Returns the need.
+pub(crate) fn need_holds<T: std::fmt::Debug + PartialEq>(
+    go: impl Fn(u64, u64) -> Result<(T, Need), Error>,
+) -> Need {
+    let (free, need) = go(u64::MAX, u64::MAX).expect("the walk without limits");
+    assert!(need.work > 0 && need.memory > 0, "{need:?}");
+    let (at, again) = go(need.work, need.memory).expect("the walk at its need");
+    assert_eq!(at, free, "the walk at its need");
+    assert_eq!(again, need);
+    for (kind, work, memory) in [
+        ("work", need.work - 1, u64::MAX),
+        ("memory", u64::MAX, need.memory - 1),
+    ] {
+        match go(work, memory) {
+            Err(Error::Limit { what, .. }) => assert_eq!(what, kind, "{need:?}"),
+            Ok(_) => panic!("{kind} at need − 1 passed: {need:?}"),
+        }
+    }
+    need
+}

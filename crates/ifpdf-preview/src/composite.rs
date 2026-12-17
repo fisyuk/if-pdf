@@ -250,6 +250,90 @@ impl Out for Whole {
     fn done(&mut self, _i: usize) {}
 }
 
+/// Rows `from..to` of a raster `width` samples wide, copied from `parts` (each with its first
+/// row), which hold them in row order (brief S1-234 P1, D1 (c)): the planes, names and shared
+/// buffer of the first part.
+fn copy_rows(parts: &[(usize, &Plates)], from: usize, to: usize, width: u32) -> Plates {
+    let Some((_, head)) = parts.first() else {
+        return Plates {
+            width,
+            height: 0,
+            bits: ifpdf_render::Bits::Eight,
+            planes: Vec::new(),
+            capacity: 0,
+            free: 0,
+            shared: None,
+        };
+    };
+    let w = width as usize;
+    let n = to.saturating_sub(from);
+    let copy = |pick: &dyn Fn(&Plates) -> Option<&Samples>, like: &Samples| -> Samples {
+        fn take<T: Copy>(
+            parts: &[(usize, &Plates)],
+            pick: &dyn Fn(&Plates) -> Option<&[T]>,
+            (from, to, w, n): (usize, usize, usize, usize),
+        ) -> Vec<T> {
+            let mut all = Vec::with_capacity(n * w);
+            for (origin, plates) in parts {
+                let r0 = from.max(*origin);
+                let r1 = to.min(origin + plates.height as usize);
+                if r0 >= r1 {
+                    continue;
+                }
+                if let Some(rows) =
+                    pick(plates).and_then(|s| s.get((r0 - origin) * w..(r1 - origin) * w))
+                {
+                    all.extend_from_slice(rows);
+                }
+            }
+            all
+        }
+        let span = (from, to, w, n);
+        match like {
+            Samples::U8(_) => Samples::U8(take(
+                parts,
+                &|p| match pick(p) {
+                    Some(Samples::U8(v)) => Some(v.as_slice()),
+                    _ => None,
+                },
+                span,
+            )),
+            Samples::U16(_) => Samples::U16(take(
+                parts,
+                &|p| match pick(p) {
+                    Some(Samples::U16(v)) => Some(v.as_slice()),
+                    _ => None,
+                },
+                span,
+            )),
+        }
+    };
+    Plates {
+        width,
+        height: n as u32,
+        bits: head.bits,
+        planes: head
+            .planes
+            .iter()
+            .enumerate()
+            .map(|(k, plane)| ifpdf_render::Plane {
+                name: plane.name.clone(),
+                samples: copy(
+                    &|p| p.planes.get(k).map(|plane| &plane.samples),
+                    &plane.samples,
+                ),
+                equivalent: plane.equivalent,
+            })
+            .collect(),
+        capacity: head.capacity,
+        free: head.free,
+        shared: head
+            .shared
+            .as_ref()
+            .map(|like| copy(&|p| p.shared.as_ref(), like)),
+    }
+}
+
 /// Streaming composite (brief S1-36, step 12): the rows of the k × ppi raster arrive by render
 /// passes ([`Composer::feed`]), a preview row is combined as soon as all its raster rows have
 /// arrived — the same bytes as [`compose`] over the whole page. Only the tail of a pass is kept —
@@ -353,53 +437,42 @@ impl<O: Out> Composer<O> {
     }
 
     /// Raster rows from `y0` (in row order): all preview rows whose raster rows have arrived are
-    /// combined; the tail the next preview row needs is kept until the next call.
+    /// combined; the tail the next preview row needs is kept until the next call. A chunk is
+    /// never appended to the tail (brief S1-234 P1, D1 (c)): a preview row whose raster rows
+    /// straddle the tail and the chunk is combined from a copy of only those rows, the others from
+    /// the chunk itself, and the new tail is a copy of the rows the next preview row needs.
     pub fn feed(&mut self, y0: u32, rows: Plates) {
-        let (origin, plates) = match self.held.take() {
-            None => (y0 as usize, rows),
-            Some((origin, mut held)) => {
-                let append = |all: &mut Samples, part: &Samples| match (all, part) {
-                    (Samples::U8(all), Samples::U8(part)) => all.extend_from_slice(part),
-                    (Samples::U16(all), Samples::U16(part)) => all.extend_from_slice(part),
-                    _ => {}
-                };
-                for (plane, part) in held.planes.iter_mut().zip(&rows.planes) {
-                    append(&mut plane.samples, &part.samples);
-                }
-                if let (Some(all), Some(part)) = (&mut held.shared, &rows.shared) {
-                    append(all, part);
-                }
-                held.height += rows.height;
-                (origin, held)
-            }
-        };
-        self.rows(&plates, origin);
+        let at = y0 as usize;
+        let end = at + rows.height as usize;
+        let tail = self.held.take();
+        if let Some((origin, tail)) = &tail {
+            // The straddling preview rows read fewer than k rows of the chunk.
+            let reach = end.min(at + self.k.saturating_sub(1));
+            let joined = copy_rows(&[(*origin, tail), (at, &rows)], *origin, reach, self.w);
+            self.rows(&joined, *origin);
+        }
         if self.next >= self.out_h as usize {
             return;
         }
-        // The first raster row the next preview row needs.
-        let first = usize::try_from((self.k * self.next) as i64 + self.d).unwrap_or(0);
-        let drop = first.saturating_sub(origin).min(plates.height as usize);
-        let mut plates = plates;
-        let width = self.w as usize;
-        let cut = |samples: &mut Samples| match samples {
-            Samples::U8(v) => {
-                v.drain(..(drop * width).min(v.len()));
-                v.shrink_to_fit();
+        if tail.is_none() || self.first() >= at {
+            self.rows(&rows, at);
+            if self.next >= self.out_h as usize {
+                return;
             }
-            Samples::U16(v) => {
-                v.drain(..(drop * width).min(v.len()));
-                v.shrink_to_fit();
-            }
+        }
+        // The rows the next preview row needs, up to the chunk's end.
+        let first = self.first().min(end);
+        let parts: Vec<(usize, &Plates)> = match &tail {
+            Some((origin, tail)) => vec![(*origin, tail), (at, &rows)],
+            None => vec![(at, &rows)],
         };
-        for plane in &mut plates.planes {
-            cut(&mut plane.samples);
-        }
-        if let Some(shared) = &mut plates.shared {
-            cut(shared);
-        }
-        plates.height -= drop as u32;
-        self.held = Some((origin + drop, plates));
+        let from = first.max(parts.first().map_or(at, |(origin, _)| *origin));
+        self.held = Some((from, copy_rows(&parts, from, end, self.w)));
+    }
+
+    /// The first raster row the next preview row needs (0 above the raster).
+    fn first(&self) -> usize {
+        usize::try_from((self.k * self.next) as i64 + self.d).unwrap_or(0)
     }
 
     /// Preview rows from `self.next` whose raster rows are in `plates` with the first row `origin`

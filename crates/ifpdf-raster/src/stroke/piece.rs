@@ -93,6 +93,11 @@ impl Outline {
         })
     }
 
+    /// The number of subpaths.
+    pub(crate) fn subpaths_len(&self) -> usize {
+        self.subs.len()
+    }
+
     /// The box of the contour points (with the control points of curves) in `fixed`: `[x0, y0, x1,
     /// y1]`; an empty contour — `None`.
     pub(crate) fn bounds(&self) -> Option<[i64; 4]> {

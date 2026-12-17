@@ -20,8 +20,8 @@ to a release `tag` or to a `rev`:
 
 ```toml
 [dependencies]
-ifpdf-model = { git = "https://github.com/fisyuk/if-pdf", rev = "<commit>" }
-ifpdf-info = { git = "https://github.com/fisyuk/if-pdf", rev = "<commit>" }
+ifpdf-model = { git = "https://github.com/fisyuk/if-pdf-engine", rev = "<commit>" }
+ifpdf-info = { git = "https://github.com/fisyuk/if-pdf-engine", rev = "<commit>" }
 ```
 
 Every crate then comes from the same `tag` or `rev`; crates of two revisions do not mix. The
@@ -345,8 +345,18 @@ Every window of one resolution shares it, so a tile of a zoom level already draw
 only the rasterisation. A window samples an image only over its own area, so on a page whose
 images a window cuts, its record serves only that window again; a record that cut no image
 serves every window holding the visible parts of the page's images, and a page without images
-keeps one record per level. Records of several resolutions live at once (a viewer's current
+keeps one record per level. A window under half of the page's rows also cuts the text of
+`Tr` 0 and 4 whose em is 32 device rows or more, as it cuts paths, and builds only the pieces of a
+stroke that meet it: a record that left such text or a piece of a stroke out serves that window
+again and no other. Records of several resolutions live at once (a viewer's current
 level and its neighbours), the least recently used leaving first with the other entries.
+
+Beside the records the store keeps one prepared page per page and resolution: the calls of the
+first window render's walk through the content, the clip areas it built and the answers of its
+draws by a shading. A later window that no record serves replays it instead of walking the content;
+a clip it needs is taken from there (`KeptStats::clip_areas`), and a draw by a shading of types 2 to
+7 that misses the window is answered without evaluating the shading (`KeptStats::shadings`).
+`KeptStats::prepared_held` is its part of the bytes held.
 
 Pass one store to every render of a document: a new store per call serves nothing. A store
 smaller than the page's decoded images serves none of them when they are read in content

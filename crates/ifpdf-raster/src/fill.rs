@@ -7,10 +7,10 @@
 
 use crate::flatten::{self, FPoint};
 use crate::guard::Frame;
-use crate::limits::{Error, Limits, Work, check, reserve};
+use crate::limits::{Error, Limits, Need, Work, check, check_need, reserve};
 #[cfg(test)]
 use crate::outline::outline;
-use crate::outline::{FBox, Method, Outline, Stored, plan, wide, write};
+use crate::outline::{FBox, Method, Outline, Plan, Stored, plan, wide, write};
 use crate::path::{Item, Path};
 use crate::region::{Area, Builder, PixelRect, Runs};
 
@@ -70,21 +70,95 @@ pub struct Fill<'a> {
 /// the clamp is less than 1, or the object is under transparency ([`Variant::Transparent`]),
 /// otherwise chains with trapezoids (§4.1).
 pub fn fill(path: &Path, fill: &Fill<'_>) -> Result<(Runs, Work), Error> {
-    fill_keep(path, fill, None, None).map(|(runs, work, _)| (runs, work))
+    fill_keep(path, fill, None, None, None).map(|(runs, work, _)| (runs, work))
 }
 
 /// A row window: the device rows [a, z) whose pixels a fill builds; `None`: every row (brief
 /// S1-215 P2, `design.md`, 'The raster rule').
 pub type Rows = Option<(i32, i32)>;
 
+/// S1-238 (S): the window of a stroke: the device rows [y0, y1) and columns [x0, x1) it holds;
+/// `None`: the whole stroke. A fill takes its rows alone ([`Rows`]).
+pub type Held = Option<((i32, i32), (i32, i32))>;
+
 /// What a row window left out of a fill or a stroke's fills ([`fill_rows`], brief S1-215 P2,
-/// `design.md`, 'The raster rule', item 5).
+/// `design.md`, 'The raster rule', item 5), and what a window must reach to leave the same out of
+/// a stroke (S1-238 (S)).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct RowCut {
-    /// A fill range held a row outside the window: only the rows it needs were built.
+    /// A fill range held a row outside the window: only the rows it needs were built; or a piece
+    /// or a thin segment of a stroke was left out, or a thin segment's list cut.
     pub cut: bool,
-    /// The union of the uncut fill ranges [b, end), device rows; `None`: no fill had a range.
+    /// The union of the uncut fill ranges [b, end) and of the rows of a stroke's thin segments,
+    /// device rows; `None`: there was none.
     pub rows: Option<(i32, i32)>,
+    /// The reach of a stroke's pieces and thin segments; `None`: there was none.
+    pub reach: Option<Reach>,
+}
+
+/// S1-238 (S): the box of a stroke's piece or thin segment in device pixels, outside which it
+/// paints nothing, or what stands for several boxes: the greatest first side and the least end on
+/// each axis, so a window meets every one of them exactly where it meets this one.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Reach {
+    /// The first row and the end.
+    pub rows: (i32, i32),
+    /// The first column and the end.
+    pub cols: (i32, i32),
+}
+
+impl Reach {
+    /// The box of the `fixed` box `[x0, y0, x1, y1]`, widened as [`reach_rows`] and [`reach_cols`]
+    /// widen a path's.
+    pub(crate) fn of(f: [i64; 4]) -> Reach {
+        let clamp = |v: i64| v.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+        let pad = i64::from(WIDEN);
+        let side = |a: i64, z: i64| (clamp((a >> 8) - pad), clamp((z >> 8) + pad + 1));
+        let [x0, y0, x1, y1] = f;
+        Reach {
+            rows: side(y0, y1),
+            cols: side(x0, x1),
+        }
+    }
+
+    /// A window of the rows `rows` and the columns `cols` meets the box, or every one of those it
+    /// stands for.
+    pub fn met(&self, rows: (i32, i32), cols: (i32, i32)) -> bool {
+        let meets = |a: (i32, i32), w: (i32, i32)| a.0 < w.1 && a.1 > w.0;
+        meets(self.rows, rows) && meets(self.cols, cols)
+    }
+
+    /// What stands for the boxes of both.
+    fn and(self, other: Reach) -> Reach {
+        let both = |a: (i32, i32), b: (i32, i32)| (a.0.max(b.0), a.1.min(b.1));
+        Reach {
+            rows: both(self.rows, other.rows),
+            cols: both(self.cols, other.cols),
+        }
+    }
+}
+
+/// What the choices of a fill read of a whole stroke where its common path holds the pieces that
+/// meet the window alone (S1-238 (S)): each choice moves pixels of the pieces left.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Whole {
+    /// The subpaths of every piece.
+    pub(crate) subpaths: usize,
+    /// The rows of their points in `fixed`, `None` without a point.
+    pub(crate) rows: Option<(i64, i64)>,
+}
+
+impl Whole {
+    /// With a piece of `subpaths` subpaths over the rows `rows`.
+    pub(crate) fn add(&mut self, subpaths: usize, (y0, y1): (i64, i64)) {
+        self.subpaths = self.subpaths.saturating_add(subpaths);
+        self.rows = Some(self.rows.map_or((y0, y1), |(a, z)| (a.min(y0), z.max(y1))));
+    }
+
+    /// Every point lies on one row.
+    fn flat(&self) -> bool {
+        self.rows.is_none_or(|(a, z)| a == z)
+    }
 }
 
 impl RowCut {
@@ -93,6 +167,10 @@ impl RowCut {
         self.cut |= other.cut;
         self.rows = match (self.rows, other.rows) {
             (Some((a, z)), Some((b, e))) => Some((a.min(b), z.max(e))),
+            (a, b) => a.or(b),
+        };
+        self.reach = match (self.reach, other.reach) {
+            (Some(a), Some(b)) => Some(a.and(b)),
             (a, b) => a.or(b),
         };
     }
@@ -111,7 +189,7 @@ impl RowCut {
     }
 
     /// The uncut range [b, end) against the window `rows`.
-    fn of(b: i64, end: i64, rows: Rows) -> RowCut {
+    pub(crate) fn of(b: i64, end: i64, rows: Rows) -> RowCut {
         if end <= b {
             return RowCut::default();
         }
@@ -119,6 +197,7 @@ impl RowCut {
         RowCut {
             cut: rows.is_some_and(|(a, z)| b < i64::from(a) || end > i64::from(z)),
             rows: Some((clamp(b), clamp(end))),
+            reach: None,
         }
     }
 }
@@ -128,33 +207,60 @@ impl RowCut {
 /// the chains' trapezoids keep their uncut inputs (brief S1-215 P2). Records, memory and the
 /// limits follow the built rows.
 pub fn fill_rows(path: &Path, fill: &Fill<'_>, rows: Rows) -> Result<(Runs, Work, RowCut), Error> {
-    fill_keep(path, fill, None, rows)
+    fill_keep(path, fill, None, rows, None)
 }
+
+/// [`fill_rows`] of the common path of a stroke under transparency: `path` holds the pieces that
+/// meet the window, `whole` the facts of all of them.
+pub(crate) fn fill_common(
+    path: &Path,
+    fill: &Fill<'_>,
+    rows: Rows,
+    whole: Whole,
+) -> Result<(Runs, Work, RowCut), Error> {
+    fill_keep(path, fill, None, rows, Some(whole))
+}
+
+/// The pixels a drawing may touch beyond its points on each side: rounding, snapping and stroke
+/// adjustment ([`reach_rows`], [`Reach`]).
+const WIDEN: i32 = 2;
 
 /// S1-215 P4 (C): the device rows `[y0, y1)` outside which a drawing of `path` paints nothing
 /// (the prepared page's box of a drawing): the rows of its points (a curve lies in the hull of its
 /// control points) or of its lone point, widened on each side by `reach` pixels (a stroke's) and
-/// by 2 more for rounding, snapping and stroke adjustment. `None` for a path with no point or
+/// by [`WIDEN`] more for rounding, snapping and stroke adjustment. `None` for a path with no point or
 /// beyond the fixed range, or a `reach` not finite: such a drawing has no box.
 pub fn reach_rows(path: &Path, reach: f64) -> Option<(i32, i32)> {
+    reach_axis(path, reach, |p| p.1)
+}
+
+/// S1-232 (C): the device columns `[x0, x1)` outside which a drawing of `path` paints nothing:
+/// [`reach_rows`] on the column side (the columns of its points or of its lone point, widened on
+/// each side by `reach` and 2 pixels); `None` where [`reach_rows`] is.
+pub fn reach_cols(path: &Path, reach: f64) -> Option<(i32, i32)> {
+    reach_axis(path, reach, |p| p.0)
+}
+
+/// [`reach_rows`] and [`reach_cols`] on the axis `axis` of a point.
+fn reach_axis(path: &Path, reach: f64, axis: fn((f64, f64)) -> f64) -> Option<(i32, i32)> {
     if path.beyond_fixed() || !reach.is_finite() || reach < 0.0 {
         return None;
     }
-    let mut ys = path
+    let mut vs = path
         .subpaths
         .iter()
         .flat_map(|sub| {
-            std::iter::once(sub.start.1).chain(sub.items.iter().flat_map(|item| match *item {
-                Item::Line(p) => [p.1, p.1, p.1],
-                Item::Curve(a, b, c) => [a.1, b.1, c.1],
+            std::iter::once(axis(sub.start)).chain(sub.items.iter().flat_map(|item| match *item {
+                Item::Line(p) => [axis(p), axis(p), axis(p)],
+                Item::Curve(a, b, c) => [axis(a), axis(b), axis(c)],
             }))
         })
-        .chain(path.lone_point().map(|p| p.1));
-    let first = ys.next()?;
-    let (lo, hi) = ys.fold((first, first), |(lo, hi), y| (lo.min(y), hi.max(y)));
-    let pad = reach + 2.0;
-    let (y0, y1) = ((lo - pad).floor(), (hi + pad).floor() + 1.0);
-    (y0.is_finite() && y1.is_finite()).then_some((y0 as i32, y1 as i32))
+        .chain(path.lone_point().map(axis));
+    let first = vs.next()?;
+    let (lo, hi) = vs.fold((first, first), |(lo, hi), v| (lo.min(v), hi.max(v)));
+    let pad = reach + f64::from(WIDEN);
+    let (v0, v1) = ((lo - pad).floor(), (hi + pad).floor() + 1.0);
+    (v0.is_finite() && v1.is_finite()).then_some((v0 as i32, v1 as i32))
 }
 
 /// S1-215 P4 (A): whether the uncut [`fill`] of `path` holds a span, for a fill whose row call
@@ -177,13 +283,7 @@ pub fn fill_search(path: &Path, fill: &Fill<'_>, rows: Rows) -> Result<(bool, Wo
     {
         return Ok((false, Work::default()));
     }
-    plan.check()?;
-    check("work", plan.points, fill.limits.work)?;
-    check(
-        "memory",
-        plan.memory(path.subpaths_len()),
-        fill.limits.memory,
-    )?;
+    let need = plan_need(path, &plan, fill)?;
     let outline = write(path, &plan, method, fill.flatness, fill.frame)?;
     let rect = if fill.variant == Variant::Transparent {
         rectangle(&outline)
@@ -197,7 +297,26 @@ pub fn fill_search(path: &Path, fill: &Fill<'_>, rows: Rows) -> Result<(bool, Wo
     } else {
         Paint::Chains
     };
-    search_outline(&outline, rect.as_ref(), fill, paint, rows)
+    let (found, mut work) = search_outline(&outline, rect.as_ref(), fill, paint, rows)?;
+    // A search's need is unread today (no shortcut replays a search); kept so it never reads as
+    // 0, below the least room.
+    work.need = work.need.max(need);
+    Ok((found, work))
+}
+
+/// The plan's comparisons with the limits of `fill` (the edges of [`Plan::check`], the points as
+/// work, the plan's memory) and their need (brief S1-232, step 1).
+fn plan_need(path: &Path, plan: &Plan, fill: &Fill<'_>) -> Result<Need, Error> {
+    let mut need = Need::default();
+    plan.check()?;
+    check_need("work", plan.points, fill.limits.work, &mut need.work)?;
+    check_need(
+        "memory",
+        plan.memory(path.subpaths_len()),
+        fill.limits.memory,
+        &mut need.memory,
+    )?;
+    Ok(need)
 }
 
 /// [`fill_search`] of the outline `o` (`rect`: its rectangle under transparency) painted by
@@ -211,18 +330,22 @@ pub(crate) fn search_outline(
 ) -> Result<(bool, Work), Error> {
     let round = |window: (i32, i32)| match rect {
         Some(r) => rect_pixels(o, r, fill, Some(window)),
-        None => pixels_keep(o, fill, paint, None, Some(window)),
+        None => pixels_keep(o, fill, paint, None, Some(window), true),
     };
-    // An empty window builds no row and gives the range.
-    let (_, _, probe) = round((i32::MIN, i32::MIN))?;
+    // An empty window builds no row and gives the range; its work is not counted, its
+    // comparisons' need is.
+    let (_, probe_work, probe) = round((i32::MIN, i32::MIN))?;
+    let mut total = Work {
+        need: probe_work.need,
+        ..Work::default()
+    };
     let Some((b, end)) = probe.rows else {
-        return Ok((false, Work::default()));
+        return Ok((false, total));
     };
     let (b, end) = (i64::from(b), i64::from(end));
     let (s0, s1) = rows.map_or((b, b), |(a, z)| {
         (i64::from(a).max(b), i64::from(z).min(end))
     });
-    let mut total = Work::default();
     let (mut lo, mut m) = (b, 64i64);
     while lo < end {
         if s0 < s1 && (s0..s1).contains(&lo) {
@@ -235,6 +358,7 @@ pub(crate) fn search_outline(
         total.edges = total.edges.max(work.edges);
         total.records = total.records.saturating_add(work.records);
         total.memory = total.memory.max(work.memory);
+        total.need = total.need.max(work.need);
         if !runs.is_empty() {
             return Ok((true, total));
         }
@@ -264,19 +388,22 @@ pub fn fill_twice_rows(
     rows: Rows,
 ) -> Result<(Runs, Work, Twice, RowCut), Error> {
     let mut twice = Vec::new();
-    let (runs, work, cut) = fill_keep(path, fill, Some(&mut twice), rows)?;
+    let (runs, work, cut) = fill_keep(path, fill, Some(&mut twice), rows, None)?;
     Ok((runs, work, twice, cut))
 }
 
 /// [`fill`]; `keep` — where to hand the pixels of the double painting ([`fill_twice`]); `rows` —
-/// the window ([`fill_rows`]).
+/// the window ([`fill_rows`]); `whole` — the facts the choices read in place of the path's own
+/// ([`fill_common`]).
 fn fill_keep(
     path: &Path,
     fill: &Fill<'_>,
     keep: Option<&mut Vec<(i32, i32)>>,
     rows: Rows,
+    whole: Option<Whole>,
 ) -> Result<(Runs, Work, RowCut), Error> {
-    let method = if path.subpaths_len() <= 50 {
+    let subpaths = whole.map_or(path.subpaths_len(), |whole| whole.subpaths);
+    let method = if subpaths <= 50 {
         Method::Exact
     } else {
         Method::Bisect
@@ -290,18 +417,17 @@ fn fill_keep(
     {
         return Ok((Runs::default(), Work::default(), RowCut::default()));
     }
-    plan.check()?;
-    check("work", plan.points, fill.limits.work)?;
-    check(
-        "memory",
-        plan.memory(path.subpaths_len()),
-        fill.limits.memory,
-    )?;
+    let need = plan_need(path, &plan, fill)?;
     let outline = write(path, &plan, method, fill.flatness, fill.frame)?;
+    let with_plan = |(runs, mut work, cut): (Runs, Work, RowCut)| {
+        work.need = work.need.max(need);
+        (runs, work, cut)
+    };
     if fill.variant == Variant::Transparent
+        && whole.is_none_or(|whole| whole.subpaths == 1)
         && let Some(rect) = rectangle(&outline)
     {
-        return rect_pixels(&outline, &rect, fill, rows);
+        return rect_pixels(&outline, &rect, fill, rows).map(with_plan);
     }
     let paint = if fill.variant == Variant::Transparent
         || (path.is_curved() && flatten::clamped(fill.flatness) < 1.0)
@@ -310,7 +436,8 @@ fn fill_keep(
     } else {
         Paint::Chains
     };
-    pixels_keep(&outline, fill, paint, keep, rows)
+    let flat = whole.is_none_or(|whole| whole.flat());
+    pixels_keep(&outline, fill, paint, keep, rows, flat).map(with_plan)
 }
 
 /// A path under transparency is a rectangle (`research/27` §17.2 item 1): one subpath of four
@@ -393,6 +520,7 @@ fn rect_pixels(
         records: 0,
         memory: o.memory(),
         double: 0,
+        need: Need::default(),
     };
     if rect.is_empty() {
         return Ok((Runs::default(), work, RowCut::default()));
@@ -414,7 +542,7 @@ fn rect_pixels(
     let need = work
         .memory
         .saturating_add(rows.saturating_add(1).saturating_mul(12));
-    check("memory", need, fill.limits.memory)?;
+    check_need("memory", need, fill.limits.memory, &mut work.need.memory)?;
     let built = Runs::from_rect(&rect);
     let runs = fill.clip.cut(&built);
     work.memory = work
@@ -435,29 +563,31 @@ pub(crate) enum Paint {
 
 /// Pixels of the flattened path inside the clip `fill.clip`.
 pub(crate) fn pixels(o: &Outline, fill: &Fill<'_>, paint: Paint) -> Result<(Runs, Work), Error> {
-    pixels_keep(o, fill, paint, None, None).map(|(runs, work, _)| (runs, work))
+    pixels_keep(o, fill, paint, None, None, true).map(|(runs, work, _)| (runs, work))
 }
 
 /// [`pixels`]; `keep` — pixels of the double painting ([`fill_twice`]); `rows` — the window
-/// ([`fill_rows`]).
+/// ([`fill_rows`]); `flat` — a path of zero height is drawn as one ([`Whole`]).
 fn pixels_keep(
     o: &Outline,
     fill: &Fill<'_>,
     paint: Paint,
     keep: Option<&mut Vec<(i32, i32)>>,
     rows: Rows,
+    flat: bool,
 ) -> Result<(Runs, Work, RowCut), Error> {
     let mut work = Work {
         edges: o.edges(),
         records: 0,
         memory: o.memory(),
         double: 0,
+        need: Need::default(),
     };
     // An edge number is 32 bits; the limit lets through no more than 2³² − 1 edges.
     check("edges", o.edges() as u64, u64::from(u32::MAX))?;
     let mut cut = RowCut::default();
     let runs = match fill.coverage {
-        Coverage::AnyPart => any_part(o, fill, paint, &mut work, keep, (rows, &mut cut))?,
+        Coverage::AnyPart => any_part(o, fill, paint, &mut work, keep, (rows, &mut cut), flat)?,
         Coverage::Center => center(o, fill, paint, &mut work, (rows, &mut cut))?,
     };
     let runs = fill.clip.cut(&runs);
@@ -537,12 +667,13 @@ fn any_part(
     work: &mut Work,
     keep: Option<&mut Vec<(i32, i32)>>,
     (rows, cut): (Rows, &mut RowCut),
+    flat: bool,
 ) -> Result<Runs, Error> {
     let (Some(bounds), Some(source)) = (o.bounds(), o.source) else {
         return Ok(Runs::default());
     };
     let clip = fixed_box(&fill.clip.outer());
-    if bounds.y0 == bounds.y1 {
+    if flat && bounds.y0 == bounds.y1 {
         return zero_height(o, &bounds, &clip, work, (rows, cut));
     }
     // §4.2 item 2: the box of the source path inside the inner clip box — the clip does not affect
@@ -668,18 +799,19 @@ fn row_spans(
         total,
         fill.limits.records.min(u64::from(u32::MAX)),
     )?;
-    check("work", work.total(), fill.limits.work)?;
+    check_need("work", work.total(), fill.limits.work, &mut work.need.work)?;
     // Records, spans, chain rows and the result: the result has no more spans than records.
     let per_record = (size_of::<Rec>() + size_of::<Span>() + size_of::<&[Span]>()) as u64;
     let output = need
         .saturating_mul(8)
         .saturating_add(((hi - lo) as u64).saturating_mul(4));
-    check(
+    check_need(
         "memory",
         work.memory
             .saturating_add(need.saturating_mul(per_record))
             .saturating_add(output),
         fill.limits.memory,
+        &mut work.need.memory,
     )?;
     let mut records = Vec::new();
     reserve(&mut records, need as usize)?;
@@ -687,17 +819,127 @@ fn row_spans(
     reserve(&mut spans, need as usize)?;
     work.memory = work.memory.saturating_add(need.saturating_mul(per_record));
     walk(o, range, (lo, hi), &mut records);
-    records.sort_unstable_by_key(|r| {
-        (
-            r.row,
-            r.l,
-            r.r,
-            2 * u64::from(r.nl) + u64::from(r.dir < 0),
-            r.nr,
-        )
-    });
+    order(&mut records, &mut spans, (lo, hi))?;
     apply_rule(&records, fill.rule, &mut spans);
     Ok(spans)
+}
+
+/// Puts the records in the order the fill rule reads them (§4.5): by row, then L, R, the number of
+/// the edge of L with the direction, the number of the edge of R. The walk writes no record
+/// without a direction, so records equal in the whole key are equal in every field, and any way
+/// to the order gives one sequence.
+fn order(records: &mut [Rec], spans: &mut Vec<Span>, rows: (i64, i64)) -> Result<(), Error> {
+    if !by_rows(records, spans, rows)? {
+        records.sort_unstable_by_key(|r| {
+            (
+                r.row,
+                r.l,
+                r.r,
+                2 * u64::from(r.nl) + u64::from(r.dir < 0),
+                r.nr,
+            )
+        });
+    }
+    Ok(())
+}
+
+/// [`by_rows`] takes a list of at least so many records: a shorter one is sorted in the time the
+/// table of rows costs (the four thresholds are measured, `docs/tasks/S1-237/measurements.md`).
+const BY_ROWS_RECORDS: usize = 48;
+/// [`by_rows`] takes a list of at least so many rows: over two rows the distribution gains nothing.
+const BY_ROWS_ROWS: usize = 3;
+/// [`by_rows`] takes a list with at most so many rows a record: the table is read whole.
+const BY_ROWS_SPARSE: usize = 2;
+/// [`by_rows`] takes a list whose fullest row holds at most this part of the records: past it the
+/// comparing in that row is nearly all there was.
+const BY_ROWS_SHARE: usize = 2;
+
+/// [`order`] by distribution: the records are counted by row in [lo, hi) and moved to the places
+/// of their rows, so only the records of one row are compared. `false` — the list is untouched: by
+/// its shape it gains nothing.
+///
+/// Nothing is charged for it (R11). The table takes 4 bytes a row: they are in the `output` of
+/// [`row_spans`], and the result is not built yet. The records move through the room of `spans`,
+/// reserved for `need` spans, no fewer than the records, and empty until the fill rule.
+fn by_rows(
+    records: &mut [Rec],
+    spans: &mut Vec<Span>,
+    (lo, hi): (i64, i64),
+) -> Result<bool, Error> {
+    let n = records.len();
+    let rows = usize::try_from(hi - lo).unwrap_or(0);
+    if n < BY_ROWS_RECORDS || rows < BY_ROWS_ROWS || rows > n.saturating_mul(BY_ROWS_SPARSE) {
+        return Ok(false);
+    }
+    let at = |row: i32| (i64::from(row) - lo) as usize;
+    // First the count of each row, then the place of its next record: at most `n`, which the
+    // `records` limit keeps in 32 bits. Neighbours of one row are counted together, so that one
+    // row with nearly all the records costs little here before the whole sort.
+    let mut places: Vec<u32> = Vec::new();
+    reserve(&mut places, rows)?;
+    places.resize(rows, 0);
+    for run in records.chunk_by(|a, b| a.row == b.row) {
+        let Some(count) = run.first().and_then(|rec| places.get_mut(at(rec.row))) else {
+            return Ok(false);
+        };
+        *count += run.len() as u32;
+    }
+    let most = places.iter().max().map_or(0, |&m| m as usize);
+    if most > n / BY_ROWS_SHARE {
+        return Ok(false);
+    }
+    let mut start = 0;
+    for place in &mut places {
+        let count = *place;
+        *place = start;
+        start += count;
+    }
+    // The place tells the row, so `row` carries the direction.
+    let empty = Span {
+        row: 0,
+        l: 0,
+        r: 0,
+        nl: 0,
+        nr: 0,
+    };
+    spans.resize(n, empty);
+    for rec in records.iter() {
+        if let Some(place) = places.get_mut(at(rec.row)) {
+            if let Some(to) = spans.get_mut(*place as usize) {
+                *to = Span {
+                    row: i32::from(rec.dir),
+                    l: rec.l,
+                    r: rec.r,
+                    nl: rec.nl,
+                    nr: rec.nr,
+                };
+            }
+            *place += 1;
+        }
+    }
+    // Every place is now the end of its row's records.
+    let mut from = 0;
+    for (row, &end) in (lo..).zip(&places) {
+        let end = end as usize;
+        if let (Some(of_row), Some(moved)) = (records.get_mut(from..end), spans.get(from..end)) {
+            for (rec, s) in of_row.iter_mut().zip(moved) {
+                *rec = Rec {
+                    row: row as i32,
+                    l: s.l,
+                    r: s.r,
+                    nl: s.nl,
+                    nr: s.nr,
+                    dir: s.row as i8,
+                };
+            }
+            of_row.sort_unstable_by_key(|r| {
+                (r.l, r.r, 2 * u64::from(r.nl) + u64::from(r.dir < 0), r.nr)
+            });
+        }
+        from = end;
+    }
+    spans.clear();
+    Ok(true)
 }
 
 /// The spans of the row `row` in `spans` (sorted by rows).
@@ -1549,7 +1791,7 @@ fn center_rows(
         total,
         fill.limits.records.min(u64::from(u32::MAX)),
     )?;
-    check("work", work.total(), fill.limits.work)?;
+    check_need("work", work.total(), fill.limits.work, &mut work.need.work)?;
     type Hit = (i32, i64, u32, i8);
     let output = need
         .saturating_mul(8)
@@ -1576,12 +1818,13 @@ fn center_rows(
     let structures = need
         .saturating_mul(size_of::<Hit>() as u64)
         .saturating_add(layout);
-    check(
+    check_need(
         "memory",
         work.memory
             .saturating_add(structures)
             .saturating_add(output),
         fill.limits.memory,
+        &mut work.need.memory,
     )?;
     let mut hits: Vec<Hit> = Vec::new();
     reserve(&mut hits, need as usize)?;

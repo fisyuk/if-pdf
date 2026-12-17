@@ -10,8 +10,8 @@ use super::geom::{Matrix, P, add, sub, trunc};
 use super::piece::{self, End, Outline, Seg, Shape, Start};
 use super::thin;
 use super::{Cap, Gradient, Join, Kind, Stroke, StrokeKinds, StrokeWork, charge};
-use crate::fill::{Coverage, Fill, Rule, Variant};
-use crate::limits::{Error, Limits};
+use crate::fill::{Coverage, Fill, Reach, RowCut, Rule, Variant};
+use crate::limits::{Error, Limits, Need};
 use crate::path::{Item, Path, Subpath};
 use crate::region::{PixelRect, Runs};
 
@@ -45,13 +45,25 @@ pub(crate) struct Ctx<'a> {
     /// subpaths and are filled once at the end of the stroke; with it — its memory in bytes (the
     /// `memory` limit of the fill). `None` — without transparency.
     pub(crate) combined: RefCell<Option<(Vec<Subpath>, u64)>>,
-    /// The row window of every painting fill (brief S1-215 P2, [`crate::fill_rows`]).
-    pub(crate) rows: crate::fill::Rows,
+    /// The window: its rows are every painting fill's (brief S1-215 P2, [`crate::fill_rows`]); a
+    /// piece or a thin segment that misses its rows or its columns is left out (S1-238 (S)).
+    pub(crate) window: crate::fill::Held,
+    /// The facts of every piece, left out or not, for the fill of the common path.
+    pub(crate) whole: Cell<crate::fill::Whole>,
     /// What the window left out of the stroke's fills, accumulated.
     pub(crate) cut: Cell<crate::fill::RowCut>,
-    /// S1-215 P4 (A), [`crate::stroke_search`]: the piece fills search outside the window
+    /// S1-215 P4 (A), [`crate::stroke_search`]: the piece fills search outside the rows of `window`
     /// ([`crate::fill_search`]) instead of building rows, and set the flag at a span.
     pub(crate) search: Option<&'a Cell<bool>>,
+}
+
+impl Ctx<'_> {
+    /// The facts of one more fill, piece or thin segment.
+    fn cuts(&self, one: RowCut) {
+        let mut all = self.cut.get();
+        all.add(one);
+        self.cut.set(all);
+    }
 }
 
 /// A subpath segment after flattening and the dash: the end, the 'not first' mark and, for a 'dash
@@ -548,6 +560,12 @@ impl<'w, 'a> Walker<'w, 'a> {
         self.spent.pieces += 1;
         if let Some(f) = outline.bounds() {
             self.extend_contour(f);
+            let mut whole = ctx.whole.get();
+            whole.add(outline.subpaths_len(), (f[1], f[3]));
+            ctx.whole.set(whole);
+            if self.misses(&Reach::of(f)) {
+                return Ok(());
+            }
         }
         let subpaths = outline.subpaths();
         if let Some((all, bytes)) = ctx.combined.borrow_mut().as_mut() {
@@ -571,6 +589,8 @@ impl<'w, 'a> Walker<'w, 'a> {
                     limit,
                 });
             }
+            // Compared with the room itself: its need is the bytes (brief S1-232, step 1).
+            self.spent.need.memory = self.spent.need.memory.max(*bytes);
             self.spent.fill.memory = self.spent.fill.memory.max(*bytes);
             all.extend(subpaths);
             return Ok(());
@@ -592,10 +612,14 @@ impl<'w, 'a> Walker<'w, 'a> {
             frame: ctx.s.frame,
             limits: &limits,
         };
+        let rows = ctx.window.map(|(rows, _)| rows);
         if let Some(found) = ctx.search {
             if !found.get() {
-                let (any, work) = crate::fill::fill_search(&path, &fill, ctx.rows)?;
+                let (any, work) = crate::fill::fill_search(&path, &fill, rows)?;
                 found.set(any);
+                // Unread today (no shortcut replays a search); kept so it never reads as 0.
+                let need = Need::within(ctx.s.fill_limits, &limits, work.need);
+                self.spent.need = self.spent.need.max(need);
                 let total = &mut self.spent.fill;
                 total.edges = total.edges.saturating_add(work.edges);
                 total.records = total.records.saturating_add(work.records);
@@ -603,10 +627,11 @@ impl<'w, 'a> Walker<'w, 'a> {
             }
             return Ok(());
         }
-        let (runs, work, cut) = crate::fill::fill_rows(&path, &fill, ctx.rows)?;
-        let mut all = ctx.cut.get();
-        all.add(cut);
-        ctx.cut.set(all);
+        let (runs, work, cut) = crate::fill::fill_rows(&path, &fill, rows)?;
+        // The piece ran under the room less the earlier pieces' work (brief S1-232, step 1).
+        let need = Need::within(ctx.s.fill_limits, &limits, work.need);
+        self.spent.need = self.spent.need.max(need);
+        ctx.cuts(cut);
         let total = &mut self.spent.fill;
         total.edges = total.edges.saturating_add(work.edges);
         total.records = total.records.saturating_add(work.records);
@@ -616,6 +641,20 @@ impl<'w, 'a> Walker<'w, 'a> {
             return Ok(());
         }
         (self.out)(&runs)
+    }
+
+    /// S1-238 (S): a piece or a thin segment with the box `reach` misses the window and is left
+    /// out: a closed outline whose box misses a band gives its points winding number zero. A
+    /// search asks for the uncut runs and leaves nothing out.
+    fn misses(&self, reach: &Reach) -> bool {
+        let out = self.ctx.search.is_none()
+            && (self.ctx.window).is_some_and(|(rows, cols)| !reach.met(rows, cols));
+        self.ctx.cuts(RowCut {
+            cut: out,
+            rows: None,
+            reach: Some(*reach),
+        });
+        out
     }
 
     /// A thin segment `a → b`: the ends by `J` at the start (`cap_first`) and end (`cap_last`) of
@@ -646,7 +685,7 @@ impl<'w, 'a> Walker<'w, 'a> {
             self.frame(&seg, cap_first, cap_last);
         }
         super::record::thin(a, b);
-        let bounds = self.ctx.bounds;
+        let mut bounds = self.ctx.bounds;
         if bounds.is_empty() {
             return Ok(());
         }
@@ -657,6 +696,19 @@ impl<'w, 'a> Walker<'w, 'a> {
             thin::estimate(a, b, &bounds),
             self.ctx.s.limits.thin_pixels,
         )?;
+        // S1-238 (S): the pixel of a row or a column is computed for it alone, so the list over
+        // the window's rows is the whole list cut.
+        let reach = Reach::of([a.0.min(b.0), a.1.min(b.1), a.0.max(b.0), a.1.max(b.1)]);
+        if self.misses(&reach) {
+            return Ok(());
+        }
+        let rows = (self.ctx.window.map(|(rows, _)| rows)).filter(|_| self.ctx.search.is_none());
+        let (y0, y1) = (reach.rows.0.max(bounds.y0), reach.rows.1.min(bounds.y1));
+        (self.ctx).cuts(RowCut::of(i64::from(y0), i64::from(y1), rows));
+        if let Some((w0, w1)) = rows {
+            bounds.y0 = bounds.y0.max(w0);
+            bounds.y1 = bounds.y1.min(w1);
+        }
         self.pixels.clear();
         thin::pixels(a, b, &bounds, &mut self.pixels);
         if self.pixels.is_empty() {

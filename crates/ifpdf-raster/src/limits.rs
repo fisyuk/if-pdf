@@ -41,6 +41,46 @@ pub struct Work {
     /// Pixels inside the clip painted twice by the per-row variant (a narrow cut-out; measurement
     /// S1-20, step 5v): the result does not repeat them, but gs composes them twice.
     pub double: u64,
+    /// The need of the walk against the limits it was given ([`Need`]).
+    pub need: Need,
+}
+
+/// The need of a walk (brief S1-232, step 1): per kind, the least [`Limits::work`] and
+/// [`Limits::memory`] at which every comparison of the walk against a limit derived from them
+/// passes. Each comparison records its slack (its limit less its compared value) where it
+/// compares; the need is the limit given less the smallest slack. Under limits at least the need
+/// in each kind every such comparison passes with the same values, so the walk gives the same
+/// answer and work; under less in a kind, one of them refuses in that kind.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Need {
+    pub work: u64,
+    pub memory: u64,
+}
+
+impl Need {
+    /// The largest of each kind.
+    pub fn max(self, other: Need) -> Need {
+        Need {
+            work: self.work.max(other.work),
+            memory: self.memory.max(other.memory),
+        }
+    }
+
+    /// The need against the limits `room` of an inner walk that ran under `limits`, each kind
+    /// `room` less what was used before it, and needed `inner` of `limits`: per kind the room
+    /// less the inner walk's smallest slack (`limits − inner`). Where a kind of `limits` is the
+    /// room itself, that is `inner`; where it is the room less `used`, `inner + used`.
+    pub(crate) fn within(room: &Limits, limits: &Limits, inner: Need) -> Need {
+        Need {
+            work: room
+                .work
+                .saturating_sub(limits.work.saturating_sub(inner.work)),
+            memory: room
+                .memory
+                .saturating_sub(limits.memory.saturating_sub(inner.memory)),
+        }
+    }
 }
 
 impl Work {
@@ -56,6 +96,7 @@ impl Work {
             records: self.records.max(other.records),
             memory: self.memory.max(other.memory),
             double: self.double.max(other.double),
+            need: self.need.max(other.need),
         }
     }
 }
@@ -88,6 +129,20 @@ pub(crate) fn check(what: &'static str, need: u64, limit: u64) -> Result<(), Err
     } else {
         Ok(())
     }
+}
+
+/// [`check`] of `value` against `limit`, the walk's own [`Limits::work`] or [`Limits::memory`]
+/// (brief S1-232, step 1): a pass records the comparison's need in `need`, the limit less its slack
+/// `limit − value`, which is `value`.
+pub(crate) fn check_need(
+    what: &'static str,
+    value: u64,
+    limit: u64,
+    need: &mut u64,
+) -> Result<(), Error> {
+    check(what, value, limit)?;
+    *need = (*need).max(value);
+    Ok(())
 }
 
 /// Reserve memory for `count` elements; an OS refusal is the `memory` limit.

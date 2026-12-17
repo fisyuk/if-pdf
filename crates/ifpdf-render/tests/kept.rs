@@ -1208,3 +1208,30 @@ fn forged_height_served_by_data_rows() {
     assert_eq!(kept.stats().resumed, 1, "{:?}", kept.stats());
     assert_eq!(kept.scanned_rows() - before, data.len() as u64);
 }
+
+/// Brief S1-238 P1, (Q): an operator whose state the device does not read keeps none, and a run of
+/// them is one call of the prepared page: 2,000 `w`, `J`, `gs` and `cm` each between two fills
+/// hold what one of each does.
+#[test]
+fn quiet_operators_kept() {
+    let held = |count: usize| {
+        let quiet = "2 w 1 J /G gs 1 0 0 1 0 0 cm ".repeat(count);
+        let content = format!("0 1 0 0 k 0 0 9 9 re f {quiet}1 0 0 0 k 20 40 9 9 re f");
+        let mut pdf = Pdf::new("0 0 72 72", &content);
+        pdf.resources = "/ExtGState << /G << /LW 3 >> >>".into();
+        let doc = open(pdf.bytes());
+        let kept = KeptDocument::new(doc.clone(), u64::MAX);
+        let mut options = Options::new(72);
+        options.window = Some(ifpdf_render::Window {
+            x: 0,
+            y: 0,
+            width: 72,
+            height: 20,
+        });
+        same(&doc, &kept, &options).expect("the window renders");
+        kept.stats().prepared_held
+    };
+    let one = held(1);
+    assert!(one > 0);
+    assert_eq!(held(2000), one);
+}

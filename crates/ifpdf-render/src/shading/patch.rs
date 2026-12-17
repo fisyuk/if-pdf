@@ -522,7 +522,7 @@ impl Filler<'_, '_, '_> {
             let before = self.canvas.pixels;
             self.close(sides.u0.rev(), c10, c00, stripe);
             self.list_colors_by_standard(before, c01, c00);
-            self.canvas.r = drawing;
+            self.canvas.recut(drawing);
             return;
         }
         let (l0, h0) = split(r0);
@@ -893,7 +893,7 @@ impl Filler<'_, '_, '_> {
         let before = self.canvas.pixels;
         self.close(cut, &c0, &c1, fl);
         self.list_colors_by_standard(before, &c0, &c1);
-        self.canvas.r = drawing;
+        self.canvas.recut(drawing);
         self.inside = saved;
     }
 

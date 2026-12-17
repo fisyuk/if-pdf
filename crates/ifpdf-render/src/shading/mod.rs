@@ -11,6 +11,7 @@ mod mesh;
 mod num;
 mod patch;
 mod radial;
+mod record;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -31,6 +32,8 @@ use color::{Colors, Funcs};
 use fill::Canvas;
 pub(crate) use num::Ramp;
 use patch::Filler;
+pub(crate) use record::Kept;
+use record::{Facts, Left, Run};
 
 /// The shadings of the page: the `sh` spaces by address, refusals and warnings.
 pub(crate) struct Page {
@@ -52,6 +55,8 @@ pub(crate) struct Page {
     approx: BTreeMap<String, u64>,
     /// The decompressed meshes of the page (R13).
     meshes: Meshes,
+    /// S1-238 (G), a put: the draw in hand, whose record is kept.
+    put: Option<record::Put>,
 }
 
 impl Page {
@@ -66,6 +71,7 @@ impl Page {
             pieces: 0,
             approx: BTreeMap::new(),
             meshes: Meshes::default(),
+            put: None,
         }
     }
 }
@@ -160,7 +166,7 @@ impl Page {
 
 /// What is drawn and where.
 struct Target<'s> {
-    region: Arc<Area>,
+    region: Region,
     /// The shading space → the device (`f32`, the gs chain).
     matrix: [f32; 6],
     /// The same matrix as a whole: type 1 prepends its own `/Matrix` to it (§9 item 1).
@@ -190,6 +196,13 @@ struct Target<'s> {
     /// The pattern paints a stroke: under the compositor alpha `CA` and the flag `OP` (brief S1-73
     /// P2, T4).
     stroke: bool,
+}
+
+/// The area a shading draws in.
+enum Region {
+    Area(Arc<Area>),
+    /// S1-238 (G), a served call: the draw misses the window and is answered from its record.
+    Kept(Arc<Kept>),
 }
 
 /// The tiling pattern cell raster for `sh` (brief S1-49, part 3, rule 3; S3 of the diff review): gs
@@ -230,11 +243,16 @@ pub(crate) fn sh(
     space: &ColorSpace,
 ) -> Result<(), Error> {
     let state = paint.state;
-    let area = dev.area(&state.clip)?;
+    // S1-233 (K): a fact reader of the clip (its emptiness, the layout rectangle).
+    let area = dev.clip_of(&state.clip)?;
     let area = dev.glyph_cut(area);
     if area.is_empty() {
         return Ok(());
     }
+    let region = match record::begin(dev, state) {
+        Some(kept) => Region::Kept(kept),
+        None => Region::Area(area),
+    };
     let space = dev.shading.space(space);
     let cell = match dev.tile_cell() {
         Some(rect) => {
@@ -252,7 +270,7 @@ pub(crate) fn sh(
         shifted(&state.ctm, dev.offset())
     };
     let target = Target {
-        region: area,
+        region,
         matrix: full.gs,
         full,
         background: false,
@@ -267,7 +285,9 @@ pub(crate) fn sh(
         layout: None,
         stroke: false,
     };
-    draw(dev, &target, shading, space)
+    let drawn = draw(dev, &target, shading, space);
+    dev.shading.put = None;
+    drawn
 }
 
 /// A fill of a path with a type 2 pattern colour (§3.4): the region — the path (coverage as for a
@@ -282,10 +302,46 @@ pub(crate) fn pattern_fill(
     if pattern.shading.is_none() {
         return Ok(());
     }
-    match pattern_fill_area(dev, path, rule, state)? {
-        Some((runs, frame)) => pattern_framed(dev, runs, state, pattern, false, frame, None),
-        None => Ok(()),
+    let kept = record::begin(dev, state);
+    let filled = match kept {
+        Some(kept) => kept_fill(dev, state, kept),
+        None => pattern_fill_area(dev, path, rule, state).map(|filled| {
+            filled.map(|(runs, frame)| (Region::Area(Arc::new(Area::Runs(runs))), frame))
+        }),
+    };
+    let drawn = match filled {
+        Ok(Some((region, frame))) => {
+            pattern_framed(dev, region, state, pattern, false, frame, None)
+        }
+        Ok(None) => Ok(()),
+        Err(error) => Err(error),
+    };
+    dev.shading.put = None;
+    drawn
+}
+
+/// [`pattern_fill_area`] of a draw answered from its record `kept` (S1-238 (G)): the clip is read,
+/// the fill's answer is the put's.
+fn kept_fill(
+    dev: &mut Device<'_>,
+    state: &GState<'_>,
+    kept: Arc<Kept>,
+) -> Result<Option<(Region, Option<PixelRect>)>, Error> {
+    let area = dev.area(&state.clip)?;
+    if dev.glyph_cut(area).is_empty() {
+        return Ok(None);
     }
+    if let Some((work, far)) = &kept.fill {
+        if *far {
+            dev.mark_far();
+        }
+        record::charge(dev, work)?;
+    }
+    if matches!(kept.left, Left::Nothing) {
+        return Ok(None);
+    }
+    let frame = kept.frame;
+    Ok(Some((Region::Kept(kept), frame)))
 }
 
 /// Area of [`pattern_fill`]: the pixels of the path ∩ the clip and the gs shading group
@@ -303,7 +359,8 @@ pub(crate) fn pattern_fill_area(
         return Ok(None);
     }
     let raster = crate::device::raster_path(&path.segments, state.ctm.gs, dev.offset());
-    if raster.beyond_fixed() {
+    let far = raster.beyond_fixed();
+    if far {
         dev.mark_far();
     }
     let limits = dev.raster_limits();
@@ -321,12 +378,19 @@ pub(crate) fn pattern_fill_area(
     };
     let (runs, work) = ifpdf_raster::fill(&raster, &fill).map_err(|e| dev.raster_error(e))?;
     dev.account(&work)?;
+    if let Some(put) = &mut dev.shading.put {
+        put.fill = Some((work, far));
+    }
     if runs.is_empty() {
+        record::end(dev, Left::Nothing);
         return Ok(None);
     }
     // The frame of the gs shading group for a pattern fill (S1-20, step 5g) — by the path and the
     // clip.
     let frame = gs_frame(&path.segments, state.ctm.gs, dev.offset(), &area);
+    if let Some(put) = &mut dev.shading.put {
+        put.frame = frame;
+    }
     Ok(Some((runs, frame)))
 }
 
@@ -339,7 +403,7 @@ pub(crate) fn pattern_fill_on(
     pattern: &PatternRef<'_>,
     frame: Option<PixelRect>,
 ) -> Result<(), Error> {
-    pattern_framed(dev, runs, state, pattern, false, frame, None)
+    pattern_runs(dev, runs, state, pattern, false, (frame, None))
 }
 
 /// A shading pattern over the ready region `runs` (the pixels of a fill or stroke, already ∩ the
@@ -352,7 +416,7 @@ pub(crate) fn pattern_area(
     pattern: &PatternRef<'_>,
     stroke: bool,
 ) -> Result<(), Error> {
-    pattern_framed(dev, runs, state, pattern, stroke, None, None)
+    pattern_runs(dev, runs, state, pattern, stroke, (None, None))
 }
 
 /// [`pattern_area`] with the layout frame `layout` (`R`, §3.2) instead of the outer frame of
@@ -365,7 +429,23 @@ pub(crate) fn pattern_area_laid(
     stroke: bool,
     layout: PixelRect,
 ) -> Result<(), Error> {
-    pattern_framed(dev, runs, state, pattern, stroke, None, Some(layout))
+    pattern_runs(dev, runs, state, pattern, stroke, (None, Some(layout)))
+}
+
+/// [`pattern_framed`] over the pixels `runs`, with the frame and the layout frame.
+fn pattern_runs(
+    dev: &mut Device<'_>,
+    runs: ifpdf_raster::Runs,
+    state: &GState<'_>,
+    pattern: &PatternRef<'_>,
+    stroke: bool,
+    (frame, layout): (Option<PixelRect>, Option<PixelRect>),
+) -> Result<(), Error> {
+    if runs.is_empty() {
+        return Ok(());
+    }
+    let region = Region::Area(Arc::new(Area::Runs(runs)));
+    pattern_framed(dev, region, state, pattern, stroke, frame, layout)
 }
 
 /// [`pattern_area`] with the frame of the gs shading group `frame` for a fill with a pattern under
@@ -374,7 +454,7 @@ pub(crate) fn pattern_area_laid(
 /// paints a stroke: the flag `OP` instead of `op`, under the compositor alpha `CA`.
 fn pattern_framed(
     dev: &mut Device<'_>,
-    runs: ifpdf_raster::Runs,
+    region: Region,
     state: &GState<'_>,
     pattern: &PatternRef<'_>,
     stroke: bool,
@@ -390,9 +470,6 @@ fn pattern_framed(
         return Ok(());
     };
     let doc = dev.doc;
-    if runs.is_empty() {
-        return Ok(());
-    }
     let value = &pattern.pattern;
     let Some(shading) = resolve(doc, value.key(b"Shading"))? else {
         return Ok(());
@@ -460,7 +537,7 @@ fn pattern_framed(
     }
     .unwrap_or(base.flatness);
     let target = Target {
-        region: Arc::new(Area::Runs(runs)),
+        region,
         matrix: matrix.gs,
         full: matrix,
         background: true,
@@ -688,9 +765,24 @@ fn draw(
     // In a tiling pattern cell ([`Cell`]) the matrix is in the cell raster, the region — on the
     // device: the `BBox` path — with the raster shift (whole, exact in `fixed`).
     let shift = t.cell.as_ref().map_or((0, 0), |c| c.shift);
-    let mut region = Arc::clone(&t.region);
+    let (mut region, kept) = match &t.region {
+        Region::Area(area) => (Arc::clone(area), None),
+        // Read by nothing: its emptiness and its outer rectangle are the record's.
+        Region::Kept(kept) => {
+            let none = PixelRect {
+                x0: 0,
+                y0: 0,
+                x1: 0,
+                y1: 0,
+            };
+            (Arc::new(Area::Rect(none)), Some(&**kept))
+        }
+    };
     let mut cell = t.cell.as_ref().map(|c| Arc::clone(&c.area));
-    if let Some([x0, y0, x1, y1]) = parsed.bbox {
+    if let Some(work) = kept.and_then(|kept| kept.clip.as_ref()) {
+        record::charge(dev, work)?;
+    }
+    if let (Some([x0, y0, x1, y1]), None) = (parsed.bbox, kept) {
         let corners =
             [(x0, y0), (x1, y0), (x1, y1), (x0, y1)].map(|(x, y)| num::to_fixed(&t.matrix, x, y));
         if let [Some(a), Some(b), Some(c), Some(d)] = corners {
@@ -708,19 +800,31 @@ fn draw(
                     .map_err(|e| dev.raster_error(e))?;
                 if let Some((area, work)) = result {
                     dev.account(&work)?;
+                    if let Some(put) = &mut dev.shading.put {
+                        put.clip = Some(work);
+                    }
                     *slot = Arc::new(area);
                 }
             }
         }
     }
-    if region.is_empty() {
+    let run = match kept.map(|kept| &kept.left) {
+        Some(Left::Drawn(run)) => Some(run),
+        Some(Left::Nothing | Left::Clipped) => return Ok(()),
+        None => None,
+    };
+    if run.is_none() && region.is_empty() {
+        record::end(dev, Left::Clipped);
         return Ok(());
     }
     // `R` (§3.2): the outer frame of the region ∩ the page. In a tiling pattern cell the shading
     // layout — by the `R` of the cell raster (the cell clip frame ∩ the tile frame, without the
     // page), the rows of the region are drawn — both in raster coordinates. `laid` is the layout
     // rectangle, `r` the drawing rectangle before the window's cut (brief S1-230 P1, D1).
-    let outer = t.layout.unwrap_or_else(|| region.outer());
+    let outer = run.map_or_else(
+        || t.layout.unwrap_or_else(|| region.outer()),
+        |run| run.facts.page,
+    );
     let page = PixelRect {
         x0: outer.x0.max(0),
         y0: outer.y0.max(0),
@@ -728,6 +832,7 @@ fn draw(
         y1: outer.y1.min(dev.height as i32),
     };
     if page.is_empty() {
+        record::end(dev, Left::Clipped);
         return Ok(());
     }
     let back = |p: PixelRect| PixelRect {
@@ -885,6 +990,9 @@ fn draw(
             }
         }
     }
+    if let Some(run) = run {
+        return kept_run(dev, run, &parsed.funcs, &space, intent, composed);
+    }
     // D2 of S1-230 P1: a draw of types 2 to 7 (type 1 stops at a faulting pixel, so the window's
     // pixels depend on those outside it) that paints page device pixels draws only inside the
     // window's held area. A group that notes spans leaving its frame does not keep the draw uncut
@@ -915,7 +1023,7 @@ fn draw(
     // shift is set by the drawing itself (nested circles); for 1, 6, 7 — 0.
     let mono_shift = if parsed.kind == 2 { 1 } else { 0 };
     let funcs = parsed.funcs.clone();
-    let colors = Colors::new(
+    let mut colors = Colors::new(
         conv,
         Arc::clone(&space),
         shade,
@@ -927,6 +1035,10 @@ fn draw(
         mono_shift,
         full,
     );
+    // A draw by a cubic table (the draft) keeps no record: the function's first evaluation alone is
+    // charged the scan of its nodes, so a draw's sum depends on which draw evaluates it first.
+    let cubic = parsed.funcs.not_ready(parsed.kind, t.background).is_some();
+    colors.log = (eligible && !cubic && dev.shading.put.is_some()).then(record::Log::default);
     let left = dev.limits.pixels.saturating_sub(dev.spent.pixels);
     let (smooth, compose) = if composed {
         (false, dev.compose.as_mut())
@@ -951,6 +1063,8 @@ fn draw(
         region: &region,
         r: drawing,
         uncut: r,
+        whole: 0,
+        uncut_drew: false,
         drawn,
         pixels: 0,
         left,
@@ -1030,6 +1144,8 @@ fn draw(
     let refused = filler.colors.painted;
     let mut outside = filler.canvas.outside;
     let limited = filler.colors.limited;
+    let log = filler.colors.log.take();
+    let uncut_drew = filler.canvas.uncut_drew;
     // D1 of S1-231 P1: the probe of a cut draw that saw no error and no span leaving the frame. A
     // draw stopped by a function fault or a conversion refusal (a repair, still `Ok`) is probed
     // too: its probe stops where it stopped.
@@ -1067,6 +1183,8 @@ fn draw(
                     region: &region,
                     r,
                     uncut: r,
+                    whole: 0,
+                    uncut_drew: false,
                     drawn,
                     pixels: 0,
                     left,
@@ -1145,6 +1263,21 @@ fn draw(
     if let Some(error) = canvas_error.or(error).or(color_error).or(probe_error) {
         return Err(error);
     }
+    // S1-238 (G): a put keeps what the draw did beside its pixels.
+    if broken.is_none() && fault.is_none() && refused.is_none() && !uncut_drew {
+        let facts = Facts {
+            page,
+            far,
+            outside,
+            pieces,
+            gs_reading,
+            by_standard,
+            limited,
+        };
+        if let Some(run) = log.and_then(|log| log.run(facts)) {
+            record::end(dev, Left::Drawn(run));
+        }
+    }
     // The mesh stream is violated (R8): a gs complaint; what was drawn before the violation — as
     // gs.
     if let Some(kind) = broken {
@@ -1156,6 +1289,44 @@ fn draw(
     }
     if let Some(Painted::Unready) = refused {
         dev.unready.insert(crate::device::space_feature(&space));
+    }
+    Ok(())
+}
+
+/// The evaluation of a draw answered from its record (S1-238 (G)): the window holds none of its
+/// pixels, the rest is as [`draw`] leaves it. The function calls are charged already
+/// ([`record::begin`]).
+fn kept_run(
+    dev: &mut Device<'_>,
+    run: &Run,
+    funcs: &Funcs,
+    space: &Arc<ColorSpace>,
+    intent: ifpdf_color::Intent,
+    composed: bool,
+) -> Result<(), Error> {
+    let facts = &run.facts;
+    let planes = dev.ink_planes();
+    dev.image_cut.take(facts.page);
+    if let Some(conv) = dev.converter.as_mut() {
+        run.ask(conv, funcs, space, intent, planes)?;
+    }
+    if composed && facts.outside {
+        dev.compose_shading_cut();
+    }
+    close(dev, composed, Ok(()))?;
+    dev.shading.pieces = dev.shading.pieces.saturating_add(facts.pieces);
+    dev.spent.shade_pieces = dev.shading.pieces;
+    if facts.far {
+        dev.mark_far();
+    }
+    for (code, text) in [
+        ("pdf.gs_reading", facts.gs_reading),
+        (ifpdf_color::BY_STANDARD, facts.by_standard),
+        ("pdf.gs_limit", facts.limited),
+    ] {
+        if let Some(text) = text {
+            dev.shading.warn(code, text.into());
+        }
     }
     Ok(())
 }

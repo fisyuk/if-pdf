@@ -631,6 +631,7 @@ impl Sampled {
         a: &[f32],
         b: &[f32],
         budget: &mut usize,
+        decided: &mut bool,
     ) -> Result<super::Monotonic, super::Fault> {
         let m = self.size.len();
         let cells = self.windows(domain, a, b);
@@ -641,7 +642,7 @@ impl Sampled {
             // Several inputs — a 'lattice' (types 1, 4–7, part 3): 'unknown' for all.
             return Ok(if m >= 32 { u32::MAX } else { (1u32 << m) - 1 });
         };
-        let Some(marks) = self.marks(budget) else {
+        let Some(marks) = self.marks(budget, decided) else {
             return Ok(1);
         };
         Ok(u32::from(match marks {
@@ -822,8 +823,8 @@ impl Sampled {
     /// The markup — at the first request: the first pass counts the bytes (vectors with their
     /// headers), and if they are more than the remainder of `budget` — `None` forever; otherwise
     /// they are subtracted from the remainder, the second pass fills the vectors of the needed
-    /// capacity.
-    fn marks(&self, budget: &mut usize) -> Option<&Marks> {
+    /// capacity. `decided` is set by that first request, refused or not.
+    fn marks(&self, budget: &mut usize, decided: &mut bool) -> Option<&Marks> {
         let heads = (self.outputs + 2).saturating_mul(std::mem::size_of::<Vec<u32>>());
         let mut take = |bytes: usize| -> bool {
             let bytes = bytes.saturating_add(heads);
@@ -835,6 +836,7 @@ impl Sampled {
         };
         self.marks
             .get_or_init(|| {
+                *decided = true;
                 if self.lattice() {
                     let (unknown, blocks) = self.lattice_marks(None);
                     let bytes = unknown.saturating_mul(4).saturating_add(
@@ -1408,7 +1410,8 @@ mod tests {
             }
         }
         let mut budget = usize::MAX;
-        let mut ask = |x0: f32, x1: f32| f.monotonic(&[0.0, 1.0], &[x0], &[x1], &mut budget);
+        let mut ask =
+            |x0: f32, x1: f32| f.monotonic(&[0.0, 1.0], &[x0], &[x1], &mut budget, &mut false);
         // [0, 1]: cell 1 — the poles are not ordered (code 3).
         assert_eq!(ask(0.0, 1.0), Ok(1));
         // [0.3; 0.6] and [0.3; 0.7]: cell 1 on [0.2; 1] and cell 2 on [0; 0.4] or [0; 0.8] decrease
@@ -1441,7 +1444,8 @@ mod tests {
             let samples: Vec<u8> = (0..n * outputs).map(|_| (next() % 4) as u8).collect();
             let f = table(&samples, outputs, cubic);
             assert!(f.lattice());
-            let Some(super::Marks::Lattice { unknown, blocks }) = f.marks(&mut { usize::MAX })
+            let Some(super::Marks::Lattice { unknown, blocks }) =
+                f.marks(&mut { usize::MAX }, &mut false)
             else {
                 panic!("the 'lattice' markup");
             };

@@ -193,6 +193,31 @@ impl Converter<'_> {
         Ok(())
     }
 
+    /// The `function_ops` charge of the shading function calls of a whole draw at once, `ops` the
+    /// sum of their costs ([`Function::cost`]): beyond the limit the error of the one call that
+    /// would pass it, and nothing is charged (S1-238 P1, (G)).
+    pub fn shading_sum(&mut self, ops: u64) -> Result<(), Error> {
+        if ops > self.ops_left {
+            return Err(Error::Limit {
+                what: "function_ops",
+                need: self.spent.function_ops.saturating_add(ops),
+                limit: self.limits.function_ops,
+            });
+        }
+        self.ops_left -= ops;
+        self.spent.function_ops += ops;
+        Ok(())
+    }
+
+    /// The warnings of `times` shading function calls that met `quirks`, without the calls: past
+    /// the limit of notes each repeat counts ([`crate::Notes::dropped`]), so each is given
+    /// (S1-238 P1, (G)).
+    pub fn shading_quirks(&mut self, quirks: Quirks, times: u32) {
+        for _ in 0..times {
+            self.quirks(quirks);
+        }
+    }
+
     /// The shading space for the §6.9 checks; under a group with its own space, by the group
     /// profile (`research/27` §18.2).
     pub fn shade_space(&mut self, space: &ColorSpace) -> Result<ShadeSpace, Error> {
@@ -313,13 +338,26 @@ impl Converter<'_> {
         a: &[f32],
         b: &[f32],
     ) -> Result<crate::function::Monotonic, Fault> {
+        self.monotonic_marked(function, a, b, &mut false)
+    }
+
+    /// [`Converter::monotonic`]; `decided` is set where the question settled a table's marking
+    /// ([`Function::monotonic_marked`]): a caller that answers a draw from its record asks these
+    /// questions again (S1-238 P1, (G)).
+    pub fn monotonic_marked(
+        &mut self,
+        function: &Function,
+        a: &[f32],
+        b: &[f32],
+        decided: &mut bool,
+    ) -> Result<crate::function::Monotonic, Fault> {
         let left = self
             .limits
             .cache
             .saturating_sub(self.cache.total())
             .saturating_sub(self.marks);
         let mut budget = left;
-        let result = function.monotonic_within(a, b, &mut budget);
+        let result = function.monotonic_marked(a, b, &mut budget, decided);
         self.marks = self.marks.saturating_add(left - budget);
         result
     }

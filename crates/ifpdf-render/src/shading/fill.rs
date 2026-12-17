@@ -22,6 +22,11 @@ pub(crate) struct Canvas<'a> {
     /// The drawing rectangle uncut by the window: `R` (brief S1-230 P1, D1). The uncut operations
     /// ([`Canvas::uncut`]) draw with it.
     pub(crate) uncut: PixelRect,
+    /// The uncut operations begun and not ended ([`Canvas::uncut`]).
+    pub(crate) whole: u32,
+    /// An uncut operation wrote pixels: in a window that misses the draw its `pixels` are not 0,
+    /// and it keeps no record (S1-238 (G)).
+    pub(crate) uncut_drew: bool,
     /// The plane is drawn (overprint at OPM 0, §10.3).
     pub(crate) drawn: Vec<bool>,
     /// Pixels written (one sample for all planes).
@@ -134,11 +139,18 @@ fn ceil_div(n: i128, d: i128) -> i128 {
 
 impl Canvas<'_> {
     /// An uncut operation begins (brief S1-230 P1, D1): the drawing rectangle becomes the uncut
-    /// one, and the one it replaces is returned; the caller puts it back after the operation, so
-    /// its growth of `pixels`, which a `pdf.by_standard` test reads, is the uncut draw's. Nested
+    /// one, and the one it replaces is returned; the caller puts it back after the operation
+    /// ([`Canvas::recut`]), so its growth of `pixels`, which a `pdf.by_standard` test reads, is the uncut draw's. Nested
     /// operations restore the outer state.
     pub(crate) fn uncut(&mut self) -> PixelRect {
+        self.whole += 1;
         std::mem::replace(&mut self.r, self.uncut)
+    }
+
+    /// The uncut operation ends: the drawing rectangle is again the one it replaced.
+    pub(crate) fn recut(&mut self, drawing: PixelRect) {
+        self.whole = self.whole.saturating_sub(1);
+        self.r = drawing;
     }
 
     /// The drawing stops: an error, or a probe that found a segment leaving the frame (brief
@@ -180,6 +192,7 @@ impl Canvas<'_> {
         }
         self.left -= n;
         self.pixels += n;
+        self.uncut_drew |= self.whole > 0 && n > 0;
         true
     }
 
@@ -1291,6 +1304,8 @@ mod tests {
             region: &region,
             r,
             uncut: r,
+            whole: 0,
+            uncut_drew: false,
             drawn: vec![true],
             pixels: 0,
             left: u64::MAX,

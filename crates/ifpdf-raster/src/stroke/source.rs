@@ -11,7 +11,7 @@ use super::{Gradient, Join, Kind, STROKE_WIDTH, Stroke, StrokeKinds, StrokeWork}
 use crate::fill::Variant;
 use crate::fixed::{FIXED_LIMIT, to_fixed};
 use crate::flatten;
-use crate::limits::{Error, Limits};
+use crate::limits::{Error, Limits, Need};
 use crate::path::{DPoint, Item, Path};
 use crate::region::Runs;
 
@@ -166,18 +166,21 @@ impl Flat {
 }
 
 /// A path stroke: parameters, the limit R, subpaths.
-/// `rows` — the row window of the painting fills, `cut` — what it left out, accumulated (brief
-/// S1-215 P2, [`crate::fill_rows`]).
+/// `window` — the rows of the painting fills and, with its columns, the pieces and thin segments
+/// the stroke builds (S1-238 (S)), `cut` — what it left out, accumulated (brief S1-215 P2,
+/// [`crate::fill_rows`]).
 pub(crate) fn run(
     path: &Path,
     s: &Stroke<'_>,
     gradient: &mut Gradient,
     spent: &mut StrokeWork,
-    (rows, cut): (crate::fill::Rows, &mut crate::fill::RowCut),
+    (window, cut): (crate::fill::Held, &mut crate::fill::RowCut),
     search: Option<&Cell<bool>>,
     out: &mut dyn FnMut(&Runs) -> Result<(), Error>,
 ) -> Result<(), Error> {
     spent.thin_frame = None;
+    // The need is the stroke's own (brief S1-232, step 1): its comparisons start here.
+    spent.need = Need::default();
     let m = path.matrix();
     // R13, Z6: a CTM with ∞ or NaN — the stroke is not drawn.
     if m.iter().any(|v| !v.is_finite()) {
@@ -223,7 +226,8 @@ pub(crate) fn run(
         bounds: s.clip.outer(),
         tolerance,
         combined: RefCell::new((s.variant == Variant::Transparent).then(|| (Vec::new(), 0))),
-        rows,
+        window,
+        whole: Cell::new(crate::fill::Whole::default()),
         cut: Cell::new(crate::fill::RowCut::default()),
         search,
     };
@@ -305,6 +309,7 @@ pub(crate) fn run(
         memory: s.fill_limits.memory.saturating_sub(bytes),
         ..*s.fill_limits
     };
+    let rows = window.map(|(rows, _)| rows);
     let union = Path::device(all);
     let fill = crate::fill::Fill {
         rule: crate::fill::Rule::NonZero,
@@ -323,6 +328,10 @@ pub(crate) fn run(
         if !found.get() {
             let (any, work) = crate::fill::fill_search(&union, &fill, rows)?;
             found.set(any);
+            // Unread today (no shortcut replays a search); kept so it never reads as 0.
+            spent.need = spent
+                .need
+                .max(Need::within(s.fill_limits, &limits, work.need));
             let total = &mut spent.fill;
             total.edges = total.edges.saturating_add(work.edges);
             total.records = total.records.saturating_add(work.records);
@@ -330,7 +339,11 @@ pub(crate) fn run(
         }
         return Ok(());
     }
-    let (runs, work, union_cut) = crate::fill::fill_rows(&union, &fill, rows)?;
+    let whole = ctx.whole.get();
+    let (runs, work, union_cut) = crate::fill::fill_common(&union, &fill, rows, whole)?;
+    spent.need = spent
+        .need
+        .max(Need::within(s.fill_limits, &limits, work.need));
     cut.add(union_cut);
     let total = &mut spent.fill;
     total.edges = total.edges.saturating_add(work.edges);

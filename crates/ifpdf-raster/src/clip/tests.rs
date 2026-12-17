@@ -5,7 +5,7 @@
 use super::*;
 use crate::fill::fill;
 use crate::outline::outline;
-use crate::testing::{CIRCLE, Page, Summary, count_and_box, page, parse, rows};
+use crate::testing::{CIRCLE, Page, Summary, count_and_box, need_holds, page, parse, rows};
 
 /// Clip by a chain of paths, then a fill of the whole page.
 fn clipped(p: &Page, clips: &[&str]) -> Runs {
@@ -226,6 +226,50 @@ fn invisible_clip_is_not_flattened() {
     assert_eq!(work, Work::default());
     let (area, work) = run(10.0);
     assert!(!area.is_empty() && work.edges > 200);
+}
+
+/// T-need-raster, a clip (brief S1-233 P3A): the need of a clip build passes at itself with the
+/// same area and work, and refuses one less in each kind: a comb over a rectangle and over a set of
+/// runs, the two ways through [`clip_with`]. A comb just above the page reaches the old area only by
+/// the half-pixel margin: its walk ends before it compares anything, so its need is the plan's alone.
+#[test]
+fn clip_need_is_the_least_room() {
+    let p = page(72, 100.0);
+    let frame = p.frame();
+    let free = Limits::default();
+    let content: String = (0..12)
+        .map(|i| {
+            let y = 5 + 7 * i;
+            format!("5 {y} m 95 {} l 50 {} l h ", y + 3, y + 6)
+        })
+        .collect();
+    let (comb, rule) = parse(&p, &(content + "W n"));
+    let above: String = (0..12)
+        .map(|i| {
+            let x = 5 + 7 * i;
+            format!("{x} 100.2 m {} 100.4 l {} 100.2 l h ", x + 3, x + 6)
+        })
+        .collect();
+    let (above, _) = parse(&p, &(above + "W n"));
+    let (circle, _) = parse(&p, &format!("{CIRCLE} W n"));
+    let (runs, _) = clip(&p.clip(), &circle, rule, 1.0, &frame, &free)
+        .unwrap()
+        .unwrap();
+    assert!(matches!(runs, Area::Runs(_)));
+    for (path, old) in [(&comb, p.clip()), (&comb, runs), (&above, p.clip())] {
+        need_holds(|work, memory| {
+            let limits = Limits {
+                work,
+                memory,
+                ..free
+            };
+            clip(&old, path, rule, 1.0, &frame, &limits).map(|built| {
+                let (area, work) = built.unwrap();
+                let need = work.need;
+                ((area, work), need)
+            })
+        });
+    }
 }
 
 /// Relation: `W n` with a rectangle larger than the page is the same as no clip (A2).

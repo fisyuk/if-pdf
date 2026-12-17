@@ -10,6 +10,7 @@ use ifpdf_color::{Converter, Intent, Linearity, Painted, ShadeSpace};
 use ifpdf_content::ColorSpace;
 
 use super::Limits;
+use super::record::Log;
 use crate::Error;
 
 /// The shading function: one for all components or one per component; meshes 4–7 may have none —
@@ -23,6 +24,15 @@ pub(crate) enum Funcs {
 }
 
 impl Funcs {
+    /// The functions in the order of the dictionary.
+    pub(super) fn list(&self) -> &[Arc<Function>] {
+        match self {
+            Funcs::One(f) => std::slice::from_ref(f),
+            Funcs::Many(list) => list,
+            Funcs::None => &[],
+        }
+    }
+
     /// The lattice kind that is not ready (brief S1-28, R2): for shading types 2–7, any cubic
     /// tabular one (after the `/Size` < 4 rule) — their gs rule subdivides with the pole cache
     /// (`research/26` §22.1 item 8), which does not exist. The kind — in order: a non-default
@@ -33,12 +43,8 @@ impl Funcs {
         if kind == 1 {
             return None;
         }
-        let list: &[Arc<Function>] = match self {
-            Funcs::One(f) => std::slice::from_ref(f),
-            Funcs::Many(list) => list,
-            Funcs::None => &[],
-        };
-        let t = list
+        let t = self
+            .list()
             .iter()
             .fold(Tables::default(), |acc, f| acc.join(f.tables()));
         if !t.cubic {
@@ -273,6 +279,8 @@ pub(crate) struct Colors<'a, 'd> {
     /// The coverage pass of a type 1 shading (brief S1-197, D3): no colour conversion (a device
     /// colour of zeros) and no space linearity check.
     pub(crate) coverage: bool,
+    /// S1-238 (G), a put: what the draw asks of the converter.
+    pub(super) log: Option<Log>,
     cache: BTreeMap<Vec<u32>, Vec<i64>>,
     /// The function values by the bits of the arguments (D5): at most `CACHE`, cleared when full;
     /// `None` — every call evaluates.
@@ -329,6 +337,7 @@ impl<'a, 'd> Colors<'a, 'd> {
             error: None,
             args,
             coverage: false,
+            log: None,
             cache: BTreeMap::new(),
             memo: Some(HashMap::default()),
             out: vec![0; planes],
@@ -364,11 +373,7 @@ impl<'a, 'd> Colors<'a, 'd> {
             Args::Two => (u64::from(t.to_bits()) << 32) | u64::from(s.to_bits()),
             _ => u64::from(t.to_bits()),
         };
-        let list: &[Arc<Function>] = match &self.funcs {
-            Funcs::None => &[],
-            Funcs::One(f) => std::slice::from_ref(f),
-            Funcs::Many(list) => list,
-        };
+        let list = self.funcs.list();
         let many = matches!(self.funcs, Funcs::Many(_));
         let mut result = Ok(Ok(()));
         if let Some(kept) = self.memo.as_ref().and_then(|memo| memo.get(&key)) {
@@ -377,6 +382,9 @@ impl<'a, 'd> Colors<'a, 'd> {
                 if let Err(error) = self.conv.shading_replay(f, quirks) {
                     result = Err(error);
                     break;
+                }
+                if let Some(log) = &mut self.log {
+                    log.call(f.cost(), quirks);
                 }
                 if !many {
                     for (slot, &value) in c.iter_mut().zip(&kept.c) {
@@ -403,6 +411,9 @@ impl<'a, 'd> Colors<'a, 'd> {
                 };
                 match call {
                     Ok(Ok(met)) => {
+                        if let Some(log) = &mut self.log {
+                            log.call(f.cost(), met);
+                        }
                         if let Some(slot) = quirks.get_mut(k) {
                             *slot = met;
                         }
@@ -581,6 +592,9 @@ impl<'a, 'd> Colors<'a, 'd> {
         if self.coverage || self.shade.linearity() == Linearity::Always {
             return true;
         }
+        if let Some(log) = &mut self.log {
+            log.lose();
+        }
         let colors: Vec<&[f32]> = cols.iter().map(|c| &*c.c).collect();
         match self.conv.shade_linear(
             &mut self.shade,
@@ -626,18 +640,19 @@ impl<'a, 'd> Colors<'a, 'd> {
         // erroneous one (for functions with one input this is the same as the OR of the masks; for
         // type 1 — not).
         let conv = &mut *self.conv;
-        let list: &[Arc<Function>] = match &self.funcs {
-            Funcs::None => &[],
-            Funcs::One(f) => std::slice::from_ref(f),
-            Funcs::Many(list) => list,
-        };
         let mut mask = 0;
-        for f in list {
+        for (k, f) in self.funcs.list().iter().enumerate() {
             if let Err(error) = conv.monotonic_ops(f, lo, hi) {
                 self.error = Some(error.into());
                 return 3;
             }
-            mask = conv.monotonic(f, lo, hi).unwrap_or(3);
+            let mut decided = false;
+            mask = conv.monotonic_marked(f, lo, hi, &mut decided).unwrap_or(3);
+            if let (true, Some(log), Some(&lo), Some(&hi)) =
+                (decided, &mut self.log, lo.first(), hi.first())
+            {
+                log.question(k, lo, hi);
+            }
             if mask != 0 {
                 break;
             }
@@ -671,6 +686,9 @@ impl<'a, 'd> Colors<'a, 'd> {
         let mut out = std::mem::take(&mut self.out);
         out.iter_mut().for_each(|v| *v = 0);
         if !self.stopped() {
+            if let Some(log) = &mut self.log {
+                log.color(&col.c);
+            }
             match self
                 .conv
                 .convert_shade(&self.space, &col.c, self.intent, &mut out)

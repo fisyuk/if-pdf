@@ -25,7 +25,7 @@ use ifpdf_content::{Clip, ColorSpace, GState, Group, Scope, SoftMask};
 use ifpdf_model::Object;
 use ifpdf_raster::{PixelRect, Runs};
 
-use super::Device;
+use super::{Device, OpName};
 use crate::Error;
 
 /// The kinds without a model (R13).
@@ -911,6 +911,20 @@ impl OwnSource {
         };
         ink + self.overprint.as_ref().map_or(0, |o| o.channels.capacity())
     }
+
+    /// The allocator's blocks of its vectors at capacity (brief S1-234 P1, D3).
+    fn heap_blocks(&self) -> u64 {
+        let ink = match &self.ink {
+            OwnPaint::Const8(v) | OwnPaint::Row8(v) => crate::kept::vec_block(v),
+            OwnPaint::Const16(v) | OwnPaint::Row16(v) => crate::kept::vec_block(v),
+        };
+        ink + (self.overprint.as_ref()).map_or(0, |o| crate::kept::vec_block(&o.channels))
+    }
+
+    /// The allocator's blocks of a new shared object, its `Arc` included (brief S1-234 P1, D3).
+    fn blocks(&self) -> u64 {
+        crate::kept::arc_block::<OwnSource>() + self.heap_blocks()
+    }
 }
 
 /// The data bytes of a mark's ink, as [`OwnSource::bytes`] counts them.
@@ -966,6 +980,16 @@ impl EntryInks {
         };
         ink + self.of.len() + self.templates.len() * std::mem::size_of::<usize>()
     }
+
+    /// The allocator's blocks of its buffers and template pointers (brief S1-234 P1, D3).
+    pub(crate) fn blocks(&self) -> u64 {
+        let ink = match &self.ink {
+            EntryInk::D8(v) => crate::kept::block_of::<u8>(v.len()),
+            EntryInk::D16(v) => crate::kept::block_of::<u16>(v.len()),
+        };
+        ink + crate::kept::block_of::<u8>(self.of.len())
+            + crate::kept::block_of::<Arc<OwnSource>>(self.templates.len())
+    }
 }
 
 /// The builder of a draw's [`EntryInks`], row by row: the templates of the draw and the row being
@@ -977,6 +1001,8 @@ pub(crate) struct EntryBuilder {
     last: usize,
     /// The heap of the templates made since the last row taken.
     fresh: usize,
+    /// Their allocator's blocks (brief S1-234 P1, D3).
+    fresh_blocks: u64,
     of: Vec<u8>,
     ink8: Vec<u8>,
     ink16: Vec<u16>,
@@ -1006,6 +1032,7 @@ impl EntryBuilder {
                     self.fresh += std::mem::size_of::<OwnSource>()
                         + 2 * std::mem::size_of::<usize>()
                         + template.heap();
+                    self.fresh_blocks += template.blocks();
                     self.templates.push(Arc::new(template));
                     self.templates.len() - 1
                 }
@@ -1026,22 +1053,24 @@ impl EntryBuilder {
         Some(self.entries - 1)
     }
 
-    /// The row built, and its bytes: its buffers, its template pointers and the templates it made.
-    pub(crate) fn take(&mut self) -> (EntryInks, usize) {
+    /// The row built, and its bytes: its buffers, its template pointers and the templates it made;
+    /// and the allocator's blocks of the templates it made (brief S1-234 P1, D3).
+    pub(crate) fn take(&mut self) -> (EntryInks, usize, u64) {
         let (width, sixteen) = self.width.unwrap_or((0, false));
         let ink = match sixteen {
-            false => EntryInk::D8(std::mem::take(&mut self.ink8).into_boxed_slice()),
-            true => EntryInk::D16(std::mem::take(&mut self.ink16).into_boxed_slice()),
+            false => EntryInk::D8(crate::kept::boxed(std::mem::take(&mut self.ink8))),
+            true => EntryInk::D16(crate::kept::boxed(std::mem::take(&mut self.ink16))),
         };
         let inks = EntryInks {
             templates: self.templates.clone().into_boxed_slice(),
-            of: std::mem::take(&mut self.of).into_boxed_slice(),
+            of: crate::kept::boxed(std::mem::take(&mut self.of)),
             width,
             ink,
         };
         let bytes = inks.heap() + std::mem::take(&mut self.fresh);
+        let fresh = std::mem::take(&mut self.fresh_blocks);
         self.abandon();
-        (inks, bytes)
+        (inks, bytes, fresh)
     }
 
     /// The row being built dropped (its templates stay with the draw).
@@ -1449,7 +1478,7 @@ impl BlendCmd {
                 MarkStrip::D8(strip) => strip.shrink(),
                 MarkStrip::D16(strip) => strip.shrink(),
             },
-            BlendCmd::Rows(run) => run.data.shrink_to_fit(),
+            BlendCmd::Rows(run) => crate::kept::fit(&mut run.data),
             _ => {}
         }
     }
@@ -1468,6 +1497,35 @@ impl BlendCmd {
             BlendCmd::Rows(run) => {
                 std::mem::size_of::<MarkRows>() + run.template.heap() + run.data.capacity()
             }
+            _ => 0,
+        }
+    }
+
+    /// The allocator's blocks the command owns (brief S1-234 P1, D3), as [`crate::list::Cmd::blocks`].
+    pub(crate) fn blocks(&self) -> u64 {
+        use crate::kept::vec_block;
+        let drawn = |d: &OwnDrawn| vec_block(&d.channels);
+        match self {
+            BlendCmd::Runs { runs, .. } => crate::list::runs_blocks(runs),
+            BlendCmd::PopText { co } => co.as_ref().map_or(0, drawn),
+            BlendCmd::PopGlyph { drawn: d } => drawn(d),
+            BlendCmd::PopGroup { matte, .. } => matte.as_ref().map_or(0, vec_block),
+            BlendCmd::PopImage {
+                matte, drawn: d, ..
+            } => matte.as_ref().map_or(0, vec_block) + vec_block(d),
+            BlendCmd::Marks(run) => {
+                let strip = match &run.strip {
+                    MarkStrip::D8(strip) => strip.blocks(),
+                    MarkStrip::D16(strip) => strip.blocks(),
+                };
+                crate::kept::block(std::mem::size_of::<MarkRun>() as u64) + strip
+            }
+            BlendCmd::Rows(run) => {
+                crate::kept::block(std::mem::size_of::<MarkRows>() as u64)
+                    + vec_block(&run.data)
+                    + run.template.heap_blocks()
+            }
+            BlendCmd::ImageRow(row) => row.blocks(),
             _ => 0,
         }
     }
@@ -1697,6 +1755,8 @@ impl Recorder {
             return Arc::clone(last);
         }
         let own = Arc::new(OwnSource::of(src));
+        // A new shared object: its blocks charged once, here (brief S1-234 P1, D3).
+        self.sink.charge(0, own.blocks());
         self.last = Some(Arc::clone(&own));
         own
     }
@@ -1728,7 +1788,7 @@ impl Recorder {
             if fresh && matches!(src.ink, Paint::Const8(_) | Paint::Const16(_)) {
                 // A new shared object: its allocation joins the record's count.
                 let arc = 2 * std::mem::size_of::<usize>() + std::mem::size_of::<OwnSource>();
-                self.sink.charge(arc + shared.heap());
+                self.sink.charge(arc + shared.heap(), 0);
             }
             let Some(run) = BlendCmd::run(y, x, src, Arc::clone(&shared)) else {
                 let bytes = shared.bytes();
@@ -3724,7 +3784,12 @@ impl Compose {
     /// The start of a new glyph (Type 3 or FreeType): the fills until the next call are one glyph
     /// (accounting for overlaps under a mask).
     pub(crate) fn next_glyph(&mut self) {
-        self.glyph = self.glyph.wrapping_add(1);
+        self.next_glyphs(1);
+    }
+
+    /// The start of the last of `n` new glyphs (S1-233 P3 (T2): a text paint left out).
+    pub(crate) fn next_glyphs(&mut self, n: u64) {
+        self.glyph = self.glyph.wrapping_add(n);
     }
 
     /// Close the group of an image with `op` under a mask by R1 of brief S1-40
@@ -3959,6 +4024,23 @@ impl Device<'_> {
             return (true, overprint);
         }
         (self.reads_repeat(state), overprint)
+    }
+
+    /// S1-233 P3 (T1): a consumer of the compositor reads more of the glyphs of a fill than the
+    /// painting inside the window (`design.md`, 'P3 audit' (a)): a soft mask (the temporary group's
+    /// drawn frame, `text_overlap`), the repeat of a double pixel (the brief's rule; the centre rule
+    /// counts none, so no glyph fill has one), an open `TK` group with `co`
+    /// ([`Compose::close_text`] gives it the drawn set of its last painted show), overprint in a
+    /// mode other than Normal (a temporary group). Overprint in mode Normal alone is answered by
+    /// the uncut search ([`Device::uncut_reads`]).
+    pub(crate) fn whole_glyph_readers(&self, state: &GState<'_>) -> bool {
+        let Some(compose) = self.compose.as_ref() else {
+            return false;
+        };
+        state.soft_mask.is_some()
+            || self.reads_repeat(state)
+            || compose.texts.iter().any(|text| text.co)
+            || (state.overprint.fill && mode_of(&state.blend) != Mode::Normal)
     }
 
     /// The repeat predicate of [`Device::whole_path_readers`].
@@ -4207,18 +4289,18 @@ impl Device<'_> {
 
     /// The operators `q`, `Q` — the level for the mask rule; `BT`, `ET` and the showing operators —
     /// the text records of their level.
-    pub(crate) fn compose_operator(&mut self, name: &[u8]) -> Result<(), Error> {
+    pub(crate) fn compose_operator(&mut self, name: OpName) -> Result<(), Error> {
         let Some(compose) = self.compose.as_mut() else {
             return Ok(());
         };
         let level = compose.level;
         match name {
-            b"q" => compose.depth += 1,
-            b"Q" => {
+            OpName::Save => compose.depth += 1,
+            OpName::Restore => {
                 let depth = compose.depth.saturating_sub(1);
                 compose.lower(depth);
             }
-            b"BT" => {
+            OpName::BeginText => {
                 if compose.text_at(level).is_none() {
                     compose.texts.push(TextLevel {
                         level,
@@ -4233,7 +4315,7 @@ impl Device<'_> {
                     });
                 }
             }
-            b"ET" => {
+            OpName::EndText => {
                 if compose.text_at(level).is_some() {
                     compose.close_text()?;
                     // A nested `ET` (a Type 3 glyph, a form) does not drop the `TK` group of the
@@ -4244,14 +4326,13 @@ impl Device<'_> {
                     }
                 }
             }
-            b"Tj" | b"TJ" | b"'" | b"\"" => {
+            OpName::Show => {
                 if let Some(text) = compose.text_at(level) {
                     text.showing = false;
                     text.show = text.show.wrapping_add(1);
                     text.fresh = true;
                 }
             }
-            _ => {}
         }
         Ok(())
     }
@@ -4616,7 +4697,8 @@ impl Device<'_> {
         } else {
             self.backdrop(holder, space.map(|s| s.components()))
         };
-        let area = self.area(clip)?;
+        // S1-233 (K): a fact reader of the clip (the outer box gives the mask's frame).
+        let area = self.clip_of(clip)?;
         let outer = area.outer();
         let (width, height) = (self.width, self.height);
         let frame = device_rect(bbox, &matrix, width, height);
@@ -5797,6 +5879,7 @@ impl Device<'_> {
         inside: Option<PixelRect>,
         drawn: Option<&[bool]>,
         bytes: usize,
+        blocks: u64,
     ) {
         let Some(compose) = self.compose.as_mut() else {
             return;
@@ -5827,6 +5910,8 @@ impl Device<'_> {
                 recorder.first_event(true);
             }
         }
+        // The draw's own data and the templates the row made (brief S1-234 P1, D3).
+        recorder.sink.charge(0, blocks);
         recorder.record(BlendCmd::ImageRow(Box::new(row)), bytes);
     }
 

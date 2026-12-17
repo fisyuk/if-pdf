@@ -24,9 +24,9 @@ mod walk;
 
 pub use source::stroke_reaches;
 
-use crate::fill::{RowCut, Rows};
+use crate::fill::{Held, RowCut, Rows};
 use crate::guard::Frame;
-use crate::limits::{Error, Limits, Work, check};
+use crate::limits::{Error, Limits, Need, Work, check, check_need};
 use crate::path::Path;
 use crate::region::{Area, Builder, Runs};
 
@@ -236,6 +236,10 @@ pub struct StrokeWork {
     pub memory: u64,
     /// Recognizer triggers by the memory written before a fill, image or text (brief R8).
     pub gradient_after: u64,
+    /// The need of the last stroke run with these counters against its [`Stroke::fill_limits`]
+    /// (brief S1-232, step 1): its piece fills' under the room less the earlier pieces' work, the
+    /// combined path's bytes and its fill under the room less them, the union's memory.
+    pub need: Need,
     /// The stroke went beyond the gs working range: its own rule R13 (`pdf.gs_limit`).
     pub beyond_gs: bool,
     /// Strokes where the standard's rule replaced the gs rule — a known divergence from the
@@ -263,25 +267,30 @@ pub fn stroke(
     stroke_rows(path, s, memory, spent, (None, &mut RowCut::default()), out)
 }
 
-/// [`stroke`] whose piece fills and union under transparency build only the rows of the window
-/// `rows` ([`crate::fill_rows`], brief S1-215 P2); `cut` accumulates what the window left out of
-/// them. Thin segments, the stroke's bounds and `reaches_clip` stay uncut.
+/// [`stroke`] in the window `window`: its piece fills and union under transparency build only its
+/// rows ([`crate::fill_rows`], brief S1-215 P2), a piece or a thin segment whose box misses its
+/// rows or columns builds nothing, and a thin segment lists its pixels in its rows alone (S1-238
+/// (S)). The pixels inside the window are the whole stroke's. `cut` accumulates what the window
+/// left out and what another window has to reach to leave the same. The counts of segments, edges,
+/// pieces and thin pixels, the recognizer memory, the stroke's bounds and `reaches_clip` stay
+/// uncut.
 pub fn stroke_rows(
     path: &Path,
     s: &Stroke<'_>,
     memory: &mut Gradient,
     spent: &mut StrokeWork,
-    rows: (Rows, &mut RowCut),
+    window: (Held, &mut RowCut),
     out: &mut dyn FnMut(&Runs) -> Result<(), Error>,
 ) -> Result<(), Error> {
-    source::run(path, s, memory, spent, rows, None, out)
+    source::run(path, s, memory, spent, window, None, out)
 }
 
-/// S1-215 P4 (A): whether the uncut [`stroke_area`] of `path` holds a span, for a stroke whose
-/// call with the window `rows` ([`stroke_area_rows`]) built none. The stroker runs again on a copy
+/// S1-215 P4 (A): whether the uncut [`stroke_area`] of `path` holds a span, for a stroke known to
+/// hold none in `rows`: a call with a window ([`stroke_area_rows`]) that built none tells it of the
+/// window's rows only where no piece was left out by columns. The stroker runs again on a copy
 /// of the recognizer memory `memory` as it stood before that call, with counts of its own (the
 /// call already charged the stroke to the page): each piece fill and the union under transparency
-/// are searched outside the window ([`crate::fill_search`]), a thin segment's pixels are read
+/// are searched outside `rows` ([`crate::fill_search`]), a thin segment's pixels are read
 /// whole, and no search runs after the first span. The work: the searches' fill work.
 pub fn stroke_search(
     path: &Path,
@@ -298,7 +307,7 @@ pub fn stroke_search(
         s,
         &mut memory,
         &mut spent,
-        (rows, &mut cut),
+        (rows.map(|rows| (rows, (i32::MIN, i32::MAX))), &mut cut),
         Some(&found),
         &mut |runs| {
             if !runs.is_empty() {
@@ -323,18 +332,19 @@ pub fn stroke_area(
     stroke_area_rows(path, s, memory, spent, (None, &mut RowCut::default()))
 }
 
-/// [`stroke_area`] of the window `rows` ([`stroke_rows`]).
+/// [`stroke_area`] in the window `window` ([`stroke_rows`]).
 pub fn stroke_area_rows(
     path: &Path,
     s: &Stroke<'_>,
     memory: &mut Gradient,
     spent: &mut StrokeWork,
-    rows: (Rows, &mut RowCut),
+    window: (Held, &mut RowCut),
 ) -> Result<Runs, Error> {
     let mut union = Union::new(s.fill_limits.memory);
-    let got = stroke_rows(path, s, memory, spent, rows, &mut |runs| union.add(runs))
+    let got = stroke_rows(path, s, memory, spent, window, &mut |runs| union.add(runs))
         .and_then(|()| union.finish());
     spent.memory = spent.memory.max(union.peak);
+    spent.need.memory = spent.need.memory.max(union.need);
     let area = got?;
     spent.memory = spent.memory.max(area.memory());
     Ok(area)
@@ -350,6 +360,8 @@ struct Union {
     /// Spans after the last merge.
     merged: usize,
     peak: u64,
+    /// The need of its comparisons with `limit` (brief S1-232, step 1).
+    need: u64,
     /// The `memory` limit of the fill — the remainder of the page memory (brief R14; interim diff
     /// review, item 5).
     limit: u64,
@@ -361,13 +373,14 @@ impl Union {
             spans: Vec::new(),
             merged: 0,
             peak: 0,
+            need: 0,
             limit,
         }
     }
 
     /// The `bytes` memory — before allocation: the limit, then the largest.
     fn charge(&mut self, bytes: u64) -> Result<(), Error> {
-        check("memory", bytes, self.limit)?;
+        check_need("memory", bytes, self.limit, &mut self.need)?;
         self.peak = self.peak.max(bytes);
         Ok(())
     }
@@ -617,6 +630,54 @@ mod tests {
         // The end by `J` is really visible: a square one is longer than a flat one.
         let t = crate::Variant::Transparent;
         assert_ne!(go(&line, Cap::Square, t).0, go(&line, Cap::Butt, t).0);
+    }
+
+    /// T-need-raster, strokes (brief S1-232, step 1): the need of a dashed opaque polyline, whose
+    /// pieces each run under the room less the earlier pieces' work (its work need is decided by a
+    /// late piece), and of the same stroke under transparency, whose pieces go to the combined
+    /// path (its bytes against the room, then its fill under the room less them), passes at itself
+    /// and refuses one less in each kind.
+    #[test]
+    fn stroke_need_is_the_least_room() {
+        let limits = StrokeLimits::default();
+        let clip = Area::Rect(PAGE);
+        let frame = Frame::new(100, 100).unwrap();
+        let array = [6.0f32, 3.0];
+        let path = device(&[(5.0, 10.0), (90.0, 20.0), (15.0, 50.0), (85.0, 90.0)]);
+        for variant in [crate::Variant::Opaque, crate::Variant::Transparent] {
+            let need = crate::testing::need_holds(|work, memory| {
+                let fill_limits = Limits {
+                    work,
+                    memory,
+                    ..Limits::default()
+                };
+                let s = Stroke {
+                    width: 3.0,
+                    cap: Cap::Butt,
+                    join: Join::Miter,
+                    miter: 10.0,
+                    dash: Some(Dash {
+                        array: &array,
+                        phase: 0.0,
+                    }),
+                    adjust: false,
+                    gs_adjust: false,
+                    gs: false,
+                    glyph: false,
+                    flatness: 1.0,
+                    variant,
+                    reflected: true,
+                    clip: &clip,
+                    frame: &frame,
+                    fill_limits: &fill_limits,
+                    limits: &limits,
+                };
+                let mut spent = StrokeWork::default();
+                let runs = stroke_area(&path, &s, &mut Gradient::default(), &mut spent)?;
+                Ok(((format!("{runs:?}"), spent.fill, spent.memory), spent.need))
+            });
+            assert!(need.work > 0, "{variant:?}");
+        }
     }
 
     /// The common stroke path under transparency (`research/27` §17.3) lives while its fill goes on
@@ -1229,5 +1290,187 @@ mod tests {
             "{got:?}"
         );
         assert!(go(total).0.is_ok());
+    }
+
+    /// A stroke for [`strokes_by_window`] and [`frame_by_window`]: flatness 1, no adjustment.
+    fn plain<'a>(width: f32, clip: &'a Area, frame: &'a Frame) -> Stroke<'a> {
+        static FILL: std::sync::LazyLock<Limits> = std::sync::LazyLock::new(Limits::default);
+        static LIMITS: std::sync::LazyLock<StrokeLimits> =
+            std::sync::LazyLock::new(StrokeLimits::default);
+        Stroke {
+            width,
+            cap: Cap::Round,
+            join: Join::Round,
+            miter: 10.0,
+            dash: None,
+            adjust: false,
+            gs_adjust: false,
+            gs: false,
+            glyph: false,
+            flatness: 1.0,
+            variant: crate::Variant::Opaque,
+            reflected: true,
+            clip,
+            frame,
+            fill_limits: &FILL,
+            limits: &LIMITS,
+        }
+    }
+
+    /// The window `w` of a raster of `side` rows and columns, unbounded at its edges.
+    fn held(w: &PixelRect, side: i32) -> Held {
+        let open = |a: i32, z: i32| {
+            let a = if a == 0 { i32::MIN } else { a };
+            (a, if z == side { i32::MAX } else { z })
+        };
+        Some((open(w.y0, w.y1), open(w.x0, w.x1)))
+    }
+
+    /// S1-238 (S): a stroke in a window against the whole stroke, for every window of one row, of
+    /// one column and of 16 x 16 pixels: the runs inside the window are the whole's, runs that
+    /// differ outside it are marked, and what does not depend on the window is the whole's. Over
+    /// 50 pieces with curves, one rectangle and zero height are the three facts the fill of the
+    /// common path takes of the whole stroke.
+    #[test]
+    fn strokes_by_window() {
+        const SIDE: i32 = 48;
+        let zigzag: Vec<(f64, f64)> = (0..=60)
+            .map(f64::from)
+            .map(|i| (3.3 + 0.7 * i, 24.0 + 19.0 * (i * 2.399).sin()))
+            .collect();
+        let mut curve = device(&[(4.2, 40.1)]);
+        curve.curve_to(10.0, -12.0, 40.0, 60.0, 44.3, 6.7);
+        let mut ring = device(&[(8.0, 8.0), (40.0, 8.0), (40.0, 39.0), (8.0, 39.0)]);
+        ring.close();
+        let dash = Dash {
+            array: &[5.0, 3.0],
+            phase: 1.5,
+        };
+        let (clip, frame) = (
+            Area::Rect(PixelRect {
+                x0: 0,
+                y0: 0,
+                x1: SIDE,
+                y1: SIDE,
+            }),
+            Frame::new(SIDE as u32, SIDE as u32).unwrap(),
+        );
+        let of = |width: f32| plain(width, &clip, &frame);
+        let miter = Stroke {
+            cap: Cap::Butt,
+            join: Join::Miter,
+            ..of(4.0)
+        };
+        let tip = device(&[(6.0, 10.0), (36.0, 15.0), (7.0, 21.0)]);
+        let steep = device(&[(16.2, 2.7), (19.1, 45.3)]);
+        let cases = [
+            ("zigzag", device(&zigzag), of(3.0)),
+            ("tip", tip, miter),
+            (
+                "dashed curve",
+                curve,
+                Stroke {
+                    dash: Some(dash),
+                    ..of(2.0)
+                },
+            ),
+            ("steep hairline", steep, of(0.0)),
+            (
+                "frame of zero width",
+                ring.clone(),
+                Stroke {
+                    width: 0.0,
+                    ..miter
+                },
+            ),
+            (
+                "frame 0.001 wide",
+                ring,
+                Stroke {
+                    width: 0.001,
+                    ..miter
+                },
+            ),
+        ];
+        let rect = |x0, y0, x1, y1| PixelRect { x0, y0, x1, y1 };
+        let mut windows = Vec::new();
+        for k in 0..SIDE {
+            windows.push(rect(0, k, SIDE, k + 1));
+            windows.push(rect(k, 0, k + 1, SIDE));
+        }
+        for k in 0..9 {
+            let (x, y) = (k % 3 * 16, k / 3 * 16);
+            windows.push(rect(x, y, x + 16, y + 16));
+        }
+        for (name, path, s) in &cases {
+            for variant in [crate::Variant::Opaque, crate::Variant::Transparent] {
+                let s = Stroke { variant, ..*s };
+                let go = |window: Held| {
+                    let (mut gradient, mut work) = (Gradient::default(), StrokeWork::default());
+                    let mut cut = RowCut::default();
+                    let runs =
+                        stroke_area_rows(path, &s, &mut gradient, &mut work, (window, &mut cut))
+                            .unwrap();
+                    let uncut = (
+                        (work.segments, work.edges, work.pieces, work.thin_pixels),
+                        (work.kinds, work.beyond_gs, work.gs_differs),
+                        (work.gradient_after, work.thin_frame),
+                        format!("{gradient:?}"),
+                    );
+                    (runs, cut.cut, uncut)
+                };
+                let (whole, _, facts) = go(None);
+                for w in &windows {
+                    let (runs, cut, got) = go(held(w, SIDE));
+                    let inside = Area::Rect(*w);
+                    let why = format!("{name}, {variant:?}, {w:?}");
+                    assert_eq!(inside.cut(&runs), inside.cut(&whole), "{why}: the pixels");
+                    assert!(cut || runs == whole, "{why}: the mark");
+                    assert_eq!(got, facts, "{why}: the uncut fields");
+                }
+            }
+        }
+    }
+
+    /// S1-238 (S): a frame round a raster of 4,000 pixels builds in a window the records of the
+    /// sides that meet it at most: no piece is walked that misses the window's rows or columns.
+    #[test]
+    fn frame_by_window() {
+        const SIDE: i32 = 4_000;
+        let end = f64::from(SIDE) - 5.0;
+        let mut path = device(&[(5.0, 5.0), (end, 5.0), (end, end), (5.0, end)]);
+        path.close();
+        let clip = Area::Rect(PixelRect {
+            x0: 0,
+            y0: 0,
+            x1: SIDE,
+            y1: SIDE,
+        });
+        let frame = Frame::new(SIDE as u32, SIDE as u32).unwrap();
+        let records = |x: i32, y: i32| {
+            let w = PixelRect {
+                x0: x,
+                y0: y,
+                x1: x + 64,
+                y1: y + 64,
+            };
+            let mut work = StrokeWork::default();
+            let window = (held(&w, SIDE), &mut RowCut::default());
+            let s = Stroke {
+                join: Join::Miter,
+                ..plain(6.0, &clip, &frame)
+            };
+            stroke_area_rows(&path, &s, &mut Gradient::default(), &mut work, window).unwrap();
+            work.fill.records
+        };
+        assert_eq!(records(2_000, 2_000), 0, "a window no side meets");
+        // The left side alone, its chain over every row of the side: two edges a row and the rows
+        // of its two corners. The top side: its 6 rows, the pixels of two corners beyond them.
+        let (left, top) = (records(0, 2_000), records(2_000, 0));
+        assert!(
+            (1..=2 * 4_000 + 64).contains(&left),
+            "the left side: {left}"
+        );
+        assert!((1..=64).contains(&top), "the top side: {top}");
     }
 }

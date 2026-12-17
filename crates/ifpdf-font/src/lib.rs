@@ -674,6 +674,14 @@ impl<'d, 'l> Fonts<'d, 'l> {
         self.faces.get(&key)?.face.glyph_name(gid).ok().flatten()
     }
 
+    /// Whether an answer may depend on an earlier load beside the choice by a CID's first code
+    /// ([`Fonts::cid_code`]; brief S1-233 P3 (T2)): a face lost its tricky mark on a load, or a
+    /// program left something a later one may read ([`Library::remembered`]), as bytecode that
+    /// moved points of the twilight zone or a charstring that used `random`.
+    pub fn loads_remembered(&self) -> bool {
+        self.library.remembered() > 0 || self.states.values().any(|state| state.untricked)
+    }
+
     /// The page count.
     pub fn spent(&self) -> Spent {
         let ft = self.library.spent();

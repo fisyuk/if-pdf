@@ -1,7 +1,7 @@
 <p align="center">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/fisyuk/if-pdf/main/docs/brand/lockup/lockup-dark.svg">
-  <img src="https://raw.githubusercontent.com/fisyuk/if-pdf/main/docs/brand/lockup/lockup.svg" alt="ifPDF" width="222" height="74">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/fisyuk/if-pdf-engine/main/docs/brand/lockup/lockup-dark.svg">
+  <img src="https://raw.githubusercontent.com/fisyuk/if-pdf-engine/main/docs/brand/lockup/lockup.svg" alt="ifPDF" width="222" height="74">
 </picture>
 </p>
 
@@ -28,7 +28,7 @@ cargo install --locked ifpdf
 
 The build uses the dependency versions recorded in the package; with `--locked` cargo stops
 instead of changing them. Ready-made archives for
-macOS, Linux and Windows are on the [Releases](https://github.com/fisyuk/if-pdf/releases) page.
+macOS, Linux and Windows are on the [Releases](https://github.com/fisyuk/if-pdf-engine/releases) page.
 
 ## First commands
 
@@ -45,12 +45,12 @@ ifpdf -q -sDEVICE=tiffsep -r72 -o plates%d.tif input.pdf
 
 ## Documentation
 
-The [repository README](https://github.com/fisyuk/if-pdf/blob/main/README.md) and the
-[guide](https://github.com/fisyuk/if-pdf/tree/main/docs/guide): the
-[command line](https://github.com/fisyuk/if-pdf/blob/main/docs/guide/cli.md),
-[Ghostscript compatibility](https://github.com/fisyuk/if-pdf/blob/main/docs/guide/compatibility.md),
-[limits and protection](https://github.com/fisyuk/if-pdf/blob/main/docs/guide/limits.md) and
-[using the engine as a library](https://github.com/fisyuk/if-pdf/blob/main/docs/guide/embedding.md).
+The [repository README](https://github.com/fisyuk/if-pdf-engine/blob/main/README.md) and the
+[guide](https://github.com/fisyuk/if-pdf-engine/tree/main/docs/guide): the
+[command line](https://github.com/fisyuk/if-pdf-engine/blob/main/docs/guide/cli.md),
+[Ghostscript compatibility](https://github.com/fisyuk/if-pdf-engine/blob/main/docs/guide/compatibility.md),
+[limits and protection](https://github.com/fisyuk/if-pdf-engine/blob/main/docs/guide/limits.md) and
+[using the engine as a library](https://github.com/fisyuk/if-pdf-engine/blob/main/docs/guide/embedding.md).
 
 Ghostscript is a trademark of Artifex Software, Inc.; ifPDF Engine is not affiliated with Artifex.
 
@@ -58,4 +58,4 @@ Ghostscript is a trademark of Artifex Software, Inc.; ifPDF Engine is not affili
 
 Apache License 2.0; see `LICENSE` and `NOTICE`. Bundled third-party code and data (C libraries,
 fonts, ICC profiles) keep their own licenses: see
-[THIRD-PARTY-LICENSES.md](https://github.com/fisyuk/if-pdf/blob/main/THIRD-PARTY-LICENSES.md).
+[THIRD-PARTY-LICENSES.md](https://github.com/fisyuk/if-pdf-engine/blob/main/THIRD-PARTY-LICENSES.md).

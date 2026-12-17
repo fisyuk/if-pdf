@@ -165,7 +165,7 @@ fn far_region(f: &mut Filler<'_, '_, '_>, m: &[f32; 6], user: [(f64, f64); 4], m
     let drawing = f.canvas.uncut();
     let before = f.canvas.pixels;
     let parts_differ = far_parts(f, (c, k), r);
-    f.canvas.r = drawing;
+    f.canvas.recut(drawing);
     if f.canvas.pixels > before {
         if gs_drops {
             f.by_standard = Some(STANDARD_FAR);

@@ -614,7 +614,8 @@ fn held(range: &std::ops::Range<u32>, page: u32) -> std::ops::Range<u32> {
 
 /// The window rows `out` (from its top) of `plates`, which hold page columns `cols` and page rows
 /// `rows`: a window pixel the plates do not hold is `unpainted` of its plate (the shared buffer
-/// 0; brief S1-177 P1, W1).
+/// 0; brief S1-177 P1, W1). A plane that holds exactly the window's columns and its `out` rows is
+/// moved, not copied (brief S1-234 P1, D1 (a)).
 fn window_plates(
     plates: Plates,
     cols: std::ops::Range<u32>,
@@ -623,7 +624,16 @@ fn window_plates(
     out: std::ops::Range<u32>,
     unpainted: &[u16],
 ) -> Plates {
-    let cut = |samples: &Samples, fill: u16| -> Samples {
+    let (wx, wy) = (i64::from(window.x), i64::from(window.y));
+    let exact = i64::from(cols.start) == wx
+        && i64::from(cols.end) == wx + i64::from(window.width)
+        && i64::from(rows.start) == wy + i64::from(out.start)
+        && i64::from(rows.end) == wy + i64::from(out.end);
+    let area = window.width as usize * out.len();
+    let cut = |samples: Samples, fill: u16| -> Samples {
+        if exact && samples.len() == area {
+            return samples;
+        }
         let held = cols.len();
         let width = window.width as usize;
         let x = i64::from(window.x);
@@ -659,7 +669,7 @@ fn window_plates(
             }
             dst
         }
-        match samples {
+        match &samples {
             Samples::U8(src) => Samples::U8(fill_rows(src, fill as u8, width, out.clone(), &place)),
             Samples::U16(src) => Samples::U16(fill_rows(src, fill, width, out.clone(), &place)),
         }
@@ -670,17 +680,17 @@ fn window_plates(
         bits: plates.bits,
         planes: plates
             .planes
-            .iter()
+            .into_iter()
             .enumerate()
             .map(|(k, plane)| Plane {
-                name: plane.name.clone(),
-                samples: cut(&plane.samples, unpainted.get(k).copied().unwrap_or(0)),
+                name: plane.name,
+                samples: cut(plane.samples, unpainted.get(k).copied().unwrap_or(0)),
                 equivalent: plane.equivalent,
             })
             .collect(),
         capacity: plates.capacity,
         free: plates.free,
-        shared: plates.shared.as_ref().map(|samples| cut(samples, 0)),
+        shared: plates.shared.map(|samples| cut(samples, 0)),
     }
 }
 
@@ -810,6 +820,11 @@ pub struct Options {
     /// as it depends on the passes. Its served passes neither read nor fill [`Options::kept`]; a
     /// render started again by the memory plan uses it as with 0.
     pub pass_bytes: u64,
+    /// Band chunks (brief S1-234 P1, D1 (b)): with it, [`render_rows`] and
+    /// [`render_rows_measured`] hand a pass painted in bands to `sink` band by band, in row
+    /// order; the rows, their order and the result are as without it. Without it (the default)
+    /// a pass is one call. [`render`] and [`render_rows_masked`] do not read it.
+    pub stream_bands: bool,
     /// The interpreter limits.
     pub content: ifpdf_content::Limits,
     /// The colour conversion profiles: the built-in ones.
@@ -1414,6 +1429,7 @@ impl Default for Options {
             band_rows: 0,
             pass_rows: 0,
             pass_bytes: 0,
+            stream_bands: false,
             content: ifpdf_content::Limits::default(),
             profiles: Profiles::default(),
             color: ColorLimits::default(),
@@ -2359,6 +2375,9 @@ pub(crate) struct Pass {
     pub(crate) cols: Option<std::ops::Range<u32>>,
     /// A streaming render: passes by the memory plan.
     pub(crate) streaming: bool,
+    /// S1-233 P2 (R): the render is a closed page's served call rendered again: no page record
+    /// is looked up (the first attempt found none) and no unit is jumped.
+    pub(crate) redo: bool,
     /// The band work of the past passes.
     pub(crate) carry: BandWork,
     /// The result: the first and the end page row of the render and the rows in a pass by the
@@ -2374,6 +2393,11 @@ pub(crate) struct Pass {
     pub(crate) budget: Option<Budget>,
     /// The served plans are off for this render: it starts again after an overflow (D3).
     pub(crate) memory_plan: bool,
+    /// A pass painted in bands goes to the sink band by band ([`Options::stream_bands`]).
+    pub(crate) stream_bands: bool,
+    /// The result with `stream_bands`: the window rows of the pass's bands in row order; empty —
+    /// the pass is one call.
+    chunks: Vec<Plates>,
 }
 
 /// α of the budget plan's capture limit (brief S1-181 P4, D2, D7): the share of the live bytes
@@ -2739,7 +2763,14 @@ pub fn render_rows_measured(
     options: &Options,
     sink: &mut dyn FnMut(u32, Plates) -> Result<(), Error>,
 ) -> (Result<Rendered, Error>, Spent, ifpdf_content::Spent) {
-    render_rows_masked_measured(doc, page, options, &mut |y0, rows, _mask| sink(y0, rows))
+    let (result, spent, content) = rows_masked_measured(
+        doc,
+        page,
+        options,
+        &mut |y0, rows, _mask| sink(y0, rows),
+        options.stream_bands,
+    );
+    (Error::cancel_wins(&options.cancel, result), spent, content)
 }
 
 /// [`render_rows`] with the mask of "smooth colour" by passes (S1-75 P4c, E2):
@@ -2764,16 +2795,18 @@ pub fn render_rows_masked_measured(
     options: &Options,
     sink: &mut dyn FnMut(u32, Plates, Option<SmoothMask>) -> Result<(), Error>,
 ) -> (Result<Rendered, Error>, Spent, ifpdf_content::Spent) {
-    let (result, spent, content) = rows_masked_measured(doc, page, options, sink);
+    let (result, spent, content) = rows_masked_measured(doc, page, options, sink, false);
     (Error::cancel_wins(&options.cancel, result), spent, content)
 }
 
-/// The body of [`render_rows_masked_measured`], without the rule "cancel wins".
+/// The body of [`render_rows_masked_measured`], without the rule "cancel wins"; `bands`: a pass
+/// painted in bands goes to `sink` band by band, without a mask ([`Options::stream_bands`]).
 fn rows_masked_measured(
     doc: &Document,
     page: &Page<'_>,
     options: &Options,
     sink: &mut dyn FnMut(u32, Plates, Option<SmoothMask>) -> Result<(), Error>,
+    bands: bool,
 ) -> (Result<Rendered, Error>, Spent, ifpdf_content::Spent) {
     let mut total = Spent::default();
     let mut total_content = ifpdf_content::Spent::default();
@@ -2781,6 +2814,7 @@ fn rows_masked_measured(
     let mut each: Option<(Spent, ifpdf_content::Spent)> = None;
     let mut pass = Pass {
         streaming: true,
+        stream_bands: bands,
         ..Pass::default()
     };
     // The first and the end page row and the rows in a pass — after the first pass (the plan).
@@ -2835,6 +2869,7 @@ fn rows_masked_measured(
         let mut spent = Spent::default();
         let mut content = ifpdf_content::Spent::default();
         let result = run(doc, page, options, &mut spent, &mut content, &mut pass);
+        let chunks = std::mem::take(&mut pass.chunks);
         let read = std::mem::take(&mut pass.cache.replayed);
         // The first pass of a served plan stopped by its capture (brief S1-181 P4, D3): the
         // attempt is charged, and the render starts again by the memory plan from its totals,
@@ -2851,6 +2886,7 @@ fn rows_masked_measured(
             pass = Pass {
                 streaming: true,
                 memory_plan: true,
+                stream_bands: bands,
                 ..Pass::default()
             };
             continue;
@@ -2924,14 +2960,39 @@ fn rows_masked_measured(
                 total_content,
             );
         }
-        if (window.is_none() || rows > 0)
-            && let Err(error) = sink(
-                if window.is_some() { out } else { y0 },
-                head,
-                rendered.smooth.take(),
-            )
-        {
-            return (Err(error), actual(&total, replayed), total_content);
+        if chunks.is_empty() {
+            if (window.is_none() || rows > 0)
+                && let Err(error) = sink(
+                    if window.is_some() { out } else { y0 },
+                    head,
+                    rendered.smooth.take(),
+                )
+            {
+                return (Err(error), actual(&total, replayed), total_content);
+            }
+        } else {
+            // The pass's bands, in row order, as passes are (brief S1-234 P1, D1 (b)): a poll
+            // before each, a sink error ends the render. The mask goes nowhere, as in
+            // `render_rows`.
+            rendered.smooth = None;
+            let mut at = if window.is_some() { out } else { y0 };
+            for chunk in chunks {
+                if options.cancel.is_cancelled() {
+                    return (
+                        Err(Error::Cancelled),
+                        actual(&total, replayed),
+                        total_content,
+                    );
+                }
+                let n = chunk.height;
+                if n == 0 {
+                    continue;
+                }
+                if let Err(error) = sink(at, chunk, None) {
+                    return (Err(error), actual(&total, replayed), total_content);
+                }
+                at = at.saturating_add(n);
+            }
         }
         out = out.saturating_add(rows);
         y0 = held.end;
@@ -3421,7 +3482,9 @@ impl PreparedPage {
         let warnings = (self.warnings.iter())
             .map(|w| (std::mem::size_of::<Warning>() + w.code.len() + w.text.len()) as u64)
             .sum::<u64>();
-        (std::mem::size_of::<PreparedPage>() as u64)
+        // The page's `Arc` and its warning list as the allocator's blocks (brief S1-234 P1, D3).
+        (kept::arc_block::<PreparedPage>())
+            .saturating_add(kept::vec_block(&self.warnings))
             .saturating_add(warnings)
             .saturating_add(self.calls.bytes)
     }
@@ -3439,11 +3502,8 @@ pub(crate) struct PageRecord {
     /// sampled uncut and of the uncut drawing rectangles of its eligible shading draws (brief
     /// S1-230 P1, D3); `None` when there were none.
     extent: Option<ifpdf_raster::PixelRect>,
-    /// The row extent of brief S1-215 P2 (`design.md`, 'The store'): the uncut fill range rows of
-    /// the eligible paths phase A did not cut; `None` when there were none.
-    rows: Option<(i32, i32)>,
-    /// The page raster's rows (variant (B)'s predicate, [`device::half`]).
-    height: i32,
+    /// What the eligible paths phase A did not cut ask of a window ([`device::PathExtent`]).
+    paths: device::PathExtent,
     /// Whether phase A's counters hold the boxes of unbuilt clips, where an eligible path met one
     /// ([`device::ImageCut::unbuilt`]; brief S1-215 P4 (B), the coordinator's decision 7 (d)):
     /// whether its eligible paths took the window's rows. Such counters serve only a render that
@@ -3452,10 +3512,24 @@ pub(crate) struct PageRecord {
 }
 
 impl PageRecord {
+    /// The allocator's blocks of the record beyond its captured commands (brief S1-234 P1, D3):
+    /// its `Arc`, the tail's tables and phase A's.
+    fn tables(&self) -> u64 {
+        let tail = &self.tail;
+        kept::arc_block::<PageRecord>()
+            + kept::vec_block(&tail.warnings)
+            + kept::vec_block(&tail.shade_warnings)
+            + kept::vec_block(&tail.repairs)
+            + kept::vec_block(&tail.skipped)
+            + kept::vec_block(&tail.unpainted)
+            + self.a.tables()
+    }
+
     /// A record serves a render with the held area `held` (`None`: the whole page) when its
     /// eligible image draws sampled inside it (brief S1-207 P1, D4), its eligible shading draws'
     /// uncut drawing rectangles lie inside it (brief S1-230 P1, D3), and its eligible paths'
-    /// range rows lie inside its rows (brief S1-215 P2): a fresh render there cuts none of them.
+    /// range rows lie inside its rows (brief S1-215 P2) and every piece of its strokes meets it
+    /// (S1-238 (S)): a fresh render there cuts none of them.
     /// A held area of at least half the page's rows cuts no path ([`device::half`], variant
     /// (B)). Its phase A took its paths to the window's rows exactly where the render's does
     /// (brief S1-215 P4, the coordinator's decision 7 (d)) where the boxes of unbuilt clips went
@@ -3471,10 +3545,8 @@ impl PageRecord {
         let images = self
             .extent
             .is_none_or(|extent| device::inside(&extent, &held));
-        let (y0, y1) = device::window_rows(&held, self.height);
-        let half = device::half(&held, self.height);
-        let paths = half || self.rows.is_none_or(|(a, z)| a >= y0 && z <= y1);
-        images && paths && self.unbuilt.is_none_or(|cut| cut == !half)
+        let half = self.paths.half(&held);
+        images && self.paths.inside(&held) && self.unbuilt.is_none_or(|cut| cut == !half)
     }
 
     /// Whether a render of [`Options::threads`] `threads` charges phase A's tile sample raster as
@@ -3714,6 +3786,26 @@ fn run(
     content: &mut ifpdf_content::Spent,
     pass: &mut Pass,
 ) -> Result<Rendered, Error> {
+    let result = run_attempt(doc, page, options, spent, content, pass);
+    if !pass.redo {
+        return result;
+    }
+    // S1-233 P2 (R): a closed page's served call that met a gate it cannot decide or a refusal
+    // is rendered again in P1's mode, and that outcome is returned.
+    let result = run_attempt(doc, page, options, spent, content, pass);
+    pass.redo = false;
+    result
+}
+
+/// One attempt of [`run`].
+fn run_attempt(
+    doc: &Document,
+    page: &Page<'_>,
+    options: &Options,
+    spent: &mut Spent,
+    content: &mut ifpdf_content::Spent,
+    pass: &mut Pass,
+) -> Result<Rendered, Error> {
     check_options(options)?;
     // An RGB or gray device (brief S1-71, step 3): the device planes.
     let device_planes = device_planes(options);
@@ -3741,7 +3833,7 @@ fn run(
     };
     let mut found = match (&kept, &key, &budget_record) {
         (_, _, Some(record)) => Some(Arc::clone(record)),
-        (Some(kept), Some(key), None) if !budget_first => {
+        (Some(kept), Some(key), None) if !budget_first && !pass.redo => {
             kept.page(key, held_area, options.threads)
         }
         _ => None,
@@ -4001,14 +4093,46 @@ fn run(
     let mut calls = None;
     let mut cancelled = false;
     let resources = page.resources();
+    // S1-233 (I): the test switch that replays every call.
+    let whole = kept.as_ref().is_some_and(KeptDocument::whole);
+    // S1-233 P2 (C): a closed page's served call takes the converter off and its colour from the
+    // put; its redo, or the test switch, keeps the converter.
+    let closed_end = (prepared.as_ref())
+        .filter(|_| !whole && !pass.redo && fresh.is_none() && served.is_none())
+        .and_then(|prepared| prepared.calls.end());
+    let jumps = closed_end.is_some();
+    if let Some(end) = closed_end {
+        device.color_start(end);
+    }
+    // S1-233 P3 (T2): a font-closed page's served call leaves text paints out and takes the font
+    // engine's final values from the put; its redo asks everything.
+    let font_end = (prepared.as_ref())
+        .filter(|_| !pass.redo && fresh.is_none() && served.is_none())
+        .and_then(|prepared| prepared.calls.font_end());
+    if font_end.is_some() {
+        device.serve_texts();
+    }
+    // S1-238 (G): a served call answers the shading draws that miss its window from their records;
+    // its redo draws each.
+    if prepared.is_some() && !pass.redo && fresh.is_none() && served.is_none() {
+        device.serve_shades();
+    }
+    let mut redo = false;
     let list_error = match device.pipe() {
         None => {
             if let Some(fresh) = fresh.as_mut() {
                 ran = Some(walk(fresh, page, &mut device, charge.take(), &mut calls));
             } else if let Some(prepared) = &prepared {
-                cancelled =
-                    prepared::replay(&prepared.calls, &mut device, resources, &options.cancel)
-                        == prepared::Replayed::Cancelled;
+                let replayed = prepared::replay(
+                    &prepared.calls,
+                    &mut device,
+                    resources,
+                    &options.cancel,
+                    whole,
+                    jumps,
+                );
+                cancelled = replayed == prepared::Replayed::Cancelled;
+                redo = replayed == prepared::Replayed::Redo;
                 ran = Some(prepared.ran.clone());
             }
             None
@@ -4038,12 +4162,16 @@ fn run(
                     }
                     (None, None) => {
                         if let Some(prepared) = &prepared {
-                            cancelled = prepared::replay(
+                            let replayed = prepared::replay(
                                 &prepared.calls,
                                 &mut device,
                                 resources,
                                 &options.cancel,
-                            ) == prepared::Replayed::Cancelled;
+                                whole,
+                                jumps,
+                            );
+                            cancelled = replayed == prepared::Replayed::Cancelled;
+                            redo = replayed == prepared::Replayed::Redo;
                             ran = Some(prepared.ran.clone());
                             device.seal();
                         }
@@ -4057,6 +4185,30 @@ fn run(
             device.collect(&pipe)
         }
     };
+    // S1-233 P2 (R): a closed page's served call that refused holds the converter's state of no
+    // call: it is rendered again, as one whose run met a gate it cannot decide. A cancel is not
+    // a refusal.
+    // As is one that left a text paint out (P3 (T2)): the font engine was not asked for it; and one
+    // that answered a shading draw from its record (S1-238 (G)): it refuses in another order.
+    if (jumps || device.texts_taken() || device.shades_taken() > 0)
+        && !cancelled
+        && (redo || list_error.is_some() || device.has_error())
+    {
+        if let Some(kept) = &kept {
+            kept.redone();
+        }
+        pass.redo = true;
+        return Err(Error::Cancelled);
+    }
+    if let Some(end) = font_end {
+        device.font_finish(end);
+    }
+    // The replay's sites served by the shortcut (brief S1-232, step 1), a refused call's included.
+    if let Some(kept) = &kept {
+        kept.shortcuts_taken(device.take_shortcuts());
+        kept.clip_areas_taken(device.take_areas_served());
+        kept.shadings_taken(device.shades_taken());
+    }
     // A pass-local capture past a limit stopped phase A (brief S1-181 P4, D3): the attempt ends
     // here with its work, and the caller starts the render again by the memory plan.
     if pass.budget.as_ref().is_some_and(Budget::over) {
@@ -4073,7 +4225,11 @@ fn run(
     }
     let rows_held = pass.rows.clone().unwrap_or(0..layout.geometry.height);
     let window = (cut.as_ref(), held_cols.clone());
-    let out = (&mut pass.bands, &mut pass.unpainted);
+    let out = (
+        &mut pass.bands,
+        &mut pass.unpainted,
+        pass.stream_bands.then_some(&mut pass.chunks),
+    );
     if let Some(record) = served {
         // A served render (brief S1-178 P2, D9, D13): phase A's counters and memory from the
         // record, nothing decoded.
@@ -4182,23 +4338,55 @@ fn run(
         Some(_) => Ok(()),
         None => device.equivalents(planes),
     };
+    // S1-233 P2 (C): a closed page's served call takes the put's final colour values.
+    if let Some(end) = closed_end {
+        device.color_finish(end);
+    }
     *spent = device.spent();
+    let late = device.color_snap();
     equivalents?;
     // The `/Default*` note of the file (brief S1-49, part 2) — before taking off the converter: the
     // CMYK profile is compared with the output one.
     let applied = default_applied(&mut device, &outcome.default_applied)?;
     // 6. The gs complaints and not-ready kinds of the colour conversion — a refusal after the pass,
     //    the planes are discarded (brief S1-15, R11; 'draft' — as gs).
-    let color_notes = device.take_notes();
+    let color_notes = match closed_end {
+        Some(end) => {
+            device.take_notes();
+            end.notes.clone()
+        }
+        None => device.take_notes(),
+    };
     let unready = device.unready();
+    // S1-233 P2 (C): a put of a closed page keeps the converter's final values once; a page whose
+    // end steps read the converter beyond them (a `/Default*` space applied) or whose device
+    // composes is open.
+    let mut calls = calls;
+    if let Some((prepared, _)) = calls.as_mut() {
+        if outcome.default_applied.is_empty() && device.plain_operators() {
+            prepared.calls.set_end(device::ColorEnd {
+                early,
+                late,
+                equivalents: device.equivalents_now().to_vec(),
+                kinds: device.equivalent_kinds.clone(),
+                unready: unready.clone(),
+                notes: color_notes.clone(),
+            });
+        } else {
+            prepared.calls.open();
+        }
+    }
     let unexpected = device.unexpected();
     let refused = device.refused();
     // The embedded programs read as not embedded, as gs does (brief S1-168, D1): drawn kinds,
     // never a refusal; into `repairs` below.
-    let (text_repairs, text_warnings): (Vec<Warning>, Vec<Warning>) = device
-        .take_text_warnings()
-        .into_iter()
-        .partition(|w| w.code == GS_REPAIR);
+    let text_notes = device.take_text_warnings();
+    // S1-233 P3 (T2): a put of a font-closed page keeps the font engine's final values.
+    if let Some((prepared, _)) = calls.as_mut() {
+        prepared.calls.set_fonts(device.font_end(&text_notes));
+    }
+    let (text_repairs, text_warnings): (Vec<Warning>, Vec<Warning>) =
+        (text_notes.into_iter()).partition(|w| w.code == GS_REPAIR);
     let mut unready_kinds = kinds(&color_notes.skipped);
     let mut repair_kinds = kinds(&color_notes.repairs);
     // Colourants without an equivalent — after the cause (diff review of step 4 of S1-16, item 1).
@@ -4363,8 +4551,7 @@ fn run(
         content: *content,
         cmds,
         extent: image_cut.extent(),
-        rows: image_cut.rows(),
-        height: image_cut.height(),
+        paths: image_cut.paths(),
         unbuilt: image_cut.unbuilt(),
     };
     device.put_a(&record.a, true);
@@ -4406,6 +4593,7 @@ fn run(
             Some(held) => key.cut(held),
             None => key,
         };
+        let bytes = bytes.saturating_add(record.tables());
         kept.put_page(key, Arc::new(record), bytes);
     }
     result
@@ -4443,7 +4631,7 @@ fn assemble(
     (cut, held_cols): (Option<&Cut>, std::ops::Range<u32>),
     rows_held: std::ops::Range<u32>,
     streaming: bool,
-    (bands, unpainted_out): (&mut BandWork, &mut Vec<u16>),
+    (bands, unpainted_out, chunks): (&mut BandWork, &mut Vec<u16>, Option<&mut Vec<Plates>>),
     spent: &mut Spent,
 ) -> Result<Rendered, Error> {
     let tail = &record.tail;
@@ -4451,10 +4639,33 @@ fn assemble(
     // 7. Plates.
     *bands = device.bands();
     let unpainted = tail.unpainted.clone();
-    let mut plates = device.finish()?;
-    // A window (brief S1-177 P1, W1): its columns and rows, unpainted past the page raster; a page
-    // in memory gets all its rows, a pass the rows it holds (the stream pads the others).
-    if let Some(cut) = cut {
+    let stream = streaming && chunks.is_some();
+    let (head, done, list) = device.finish(stream)?;
+    let mut plates = (head, done);
+    if !list.is_empty() {
+        // A pass by bands to the sink band by band (brief S1-234 P1, D1 (b)): each band cut to
+        // its window rows; the plates keep the planes without samples.
+        let mut cut_list = Vec::with_capacity(list.len());
+        for (rows, band) in list {
+            cut_list.push(match cut {
+                Some(cut) => {
+                    let out = cut.window_rows(&rows);
+                    window_plates(band, held_cols.clone(), rows, &cut.window, out, &unpainted)
+                }
+                None => band,
+            });
+        }
+        if let Some(cut) = cut {
+            let out = cut.window_rows(&rows_held);
+            plates.0.width = cut.window.width;
+            plates.0.height = out.end - out.start;
+        }
+        if let Some(chunks) = chunks {
+            *chunks = cut_list;
+        }
+    } else if let Some(cut) = cut {
+        // A window (brief S1-177 P1, W1): its columns and rows, unpainted past the page raster; a
+        // page in memory gets all its rows, a pass the rows it holds (the stream pads the others).
         let out = if streaming {
             cut.window_rows(&rows_held)
         } else {

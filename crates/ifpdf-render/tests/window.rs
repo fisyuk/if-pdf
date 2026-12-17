@@ -2,13 +2,20 @@
 //! whole-page render of the same options; both are computed here, and a pixel outside the page
 //! raster is compared with the unpainted value of the same render.
 
+#[path = "../../ifpdf-cos/tests/cpu_time/mod.rs"]
+mod cpu_time;
+
 mod common;
+
+#[path = "text/bombfonts.rs"]
+mod bombfonts;
 
 use std::sync::Arc;
 
 use common::*;
 use ifpdf_render::{
-    Bits, KeptDocument, Media, Options, Plane, Plates, Process, Profiles, Samples, Window,
+    Bits, KeptDocument, KeptStats, Media, Options, Plane, Plates, Process, Profiles, Samples,
+    Window,
 };
 
 /// W1: the refusals of a window — out of range, and with `page_space`, a fixed or fitted canvas,
@@ -151,6 +158,11 @@ fn font_objects(first: usize) -> (String, Vec<Vec<u8>>) {
     let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../ifpdf-font/tests/fixtures/f1-nobytecode.ttf");
     let font = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    program_objects(first, &font)
+}
+
+/// [`font_objects`] of the TrueType program `font`.
+fn program_objects(first: usize, font: &[u8]) -> (String, Vec<Vec<u8>>) {
     (
         format!(
             "/Font << /F1 << /Type /Font /Subtype /TrueType /BaseFont /PdfeTestSans \
@@ -158,7 +170,7 @@ fn font_objects(first: usize) -> (String, Vec<Vec<u8>>) {
             first + 1
         ),
         vec![
-            stream(&format!("/Length1 {}", font.len()), &font),
+            stream(&format!("/Length1 {}", font.len()), font),
             format!(
                 "<< /Type /FontDescriptor /FontName /PdfeTestSans /Flags 32 \
                  /FontBBox [-200 -300 1200 1000] /ItalicAngle 0 /Ascent 900 /Descent -200 \
@@ -184,6 +196,52 @@ fn family(name: &str) -> Pdf {
             let (resources, objects) = font_objects(5);
             pdf.resources = resources;
             pdf.objects = objects;
+            pdf
+        }
+        // S1-233 P3: `fills`' page with text between its paths, a closed page.
+        "text-closed" => {
+            let show = |font: &str, at: &str| format!("BT /F1 24 Tf {font} {at} Td (Window) Tj ET");
+            let content = format!(
+                "{} {FILLS} {} 0.2 0.4 0 0 k 20.4 60.2 30.5 25.3 re f {} \
+                 0 0.5 0.5 0 k 90.1 20.4 33.3 12.6 re f {}",
+                show("0 0.9 0.3 0 k", "8.2 80.4"),
+                show("0.7 0 0 0.2 k", "12.6 44.7"),
+                show("1 Tr 0.8 w 0 0.2 1 0 K", "6.3 25.1"),
+                show("0 Tr 0 0 0 0.8 k", "14.9 7.5"),
+            );
+            let mut pdf = Pdf::new(MEDIA, &content);
+            (pdf.resources, pdf.objects) = font_objects(5);
+            pdf
+        }
+        // S1-233 P3 (T1): text under the compositor: an opaque show over a transparent fill, one
+        // `BT … ET` with a transparent and an opaque show, a show under a soft mask. The zigzag's
+        // walk sets the peak of `Spent::memory` in every window: the compositor's end adds the
+        // decisions on clips (`Device::bounds`) twice in a fresh render and once in a page hit.
+        "text-composed" => {
+            let zigzag: String = (0..3000)
+                .map(|i| format!("{:.2} {} l ", 2.0 + f64::from(i) * 0.002, 2 + (i % 2) * 5))
+                .collect();
+            let mut pdf = Pdf::new(
+                MEDIA,
+                &format!(
+                    "0 0 0 0.3 k 2 2 m {zigzag}h f q /A gs 0 0.6 0.9 0 k 5.5 5.5 133.3 97.4 re f Q \
+                 0.9 0.1 0 0 k BT /F1 24 Tf 10.4 80.6 Td (Window) Tj ET \
+                 q 0 0 0 1 k BT /F1 24 Tf /A gs 8.5 45.3 Td (Win) Tj \
+                 /B gs 60.2 0 Td (Tile) Tj ET Q \
+                 q /S gs 0 0.8 0.4 0 k BT /F1 24 Tf 20.3 10.2 Td (Mask) Tj ET Q"
+                ),
+            );
+            let (fonts, objects) = font_objects(6);
+            pdf.resources = format!(
+                "/ExtGState << /A << /ca 0.5 >> /B << /ca 1 >> \
+                 /S << /SMask << /S /Luminosity /G 5 0 R /BC [0.4] >> >> >> {fonts}"
+            );
+            pdf.objects = vec![stream(
+                "/Type /XObject /Subtype /Form /BBox [0 0 144 108] \
+                 /Group << /S /Transparency /CS /DeviceGray >>",
+                b"0.9 g 15.2 5.5 40.3 50.4 re f",
+            )];
+            pdf.objects.extend(objects);
             pdf
         }
         "images" => {
@@ -405,7 +463,8 @@ struct Config {
     rows: bool,
 }
 
-/// C0–C4 of T1.
+/// C0–C4 of T1; C5 streams a pass's bands to the receiver band by band, in one pass (brief
+/// S1-234 P1, D1 (b)).
 fn configs() -> Vec<Config> {
     let base = Options::new(PPI);
     let mut c1 = base.clone();
@@ -424,6 +483,10 @@ fn configs() -> Vec<Config> {
     c3.band_rows = 7;
     let mut c4 = base.clone();
     c4.pass_rows = 5;
+    let mut c5 = base.clone();
+    c5.threads = 4;
+    c5.band_rows = 2;
+    c5.stream_bands = true;
     vec![
         Config {
             name: "C0",
@@ -450,6 +513,11 @@ fn configs() -> Vec<Config> {
             options: c4,
             rows: true,
         },
+        Config {
+            name: "C5",
+            options: c5,
+            rows: true,
+        },
     ]
 }
 
@@ -470,20 +538,28 @@ fn outcome(doc: &ifpdf_model::Document, options: &Options, rows: bool) -> (Strin
     }
     let mut joined: Option<Plates> = None;
     let mut next = 0u32;
+    let mut calls = 0u32;
     let rendered = ifpdf_render::render_rows(doc, &page, options, &mut |y0, part| {
         assert_eq!(y0, next, "the receiver's rows follow on");
         next += part.height;
+        calls += 1;
+        let append = |a: &mut Samples, b: Samples| match (a, b) {
+            (Samples::U8(a), Samples::U8(b)) => a.extend(b),
+            (Samples::U16(a), Samples::U16(b)) => a.extend(b),
+            _ => panic!("bit depths of the passes differ"),
+        };
         match joined.as_mut() {
             None => joined = Some(part),
             Some(all) => {
                 all.height += part.height;
                 for (plane, more) in all.planes.iter_mut().zip(part.planes) {
                     assert_eq!(plane.name, more.name);
-                    match (&mut plane.samples, more.samples) {
-                        (Samples::U8(a), Samples::U8(b)) => a.extend(b),
-                        (Samples::U16(a), Samples::U16(b)) => a.extend(b),
-                        _ => panic!("bit depths of the passes differ"),
-                    }
+                    append(&mut plane.samples, more.samples);
+                }
+                match (&mut all.shared, part.shared) {
+                    (Some(a), Some(b)) => append(a, b),
+                    (None, None) => {}
+                    _ => panic!("the shared buffer of the passes differs"),
                 }
             }
         }
@@ -495,6 +571,22 @@ fn outcome(doc: &ifpdf_model::Document, options: &Options, rows: bool) -> (Strin
         next, rendered.plates.height,
         "all rows reached the receiver"
     );
+    // C5 (brief S1-234 P1): a fresh window of more than two rows comes in more calls than its
+    // passes, band by band.
+    if options.stream_bands
+        && options.kept.is_none()
+        && let Some(window) = options.window
+        && window.height > 2
+    {
+        let passes = match options.pass_rows {
+            0 => 1,
+            rows => window.height.div_ceil(rows),
+        };
+        assert!(
+            calls > passes,
+            "{window:?}: {calls} calls for {passes} passes"
+        );
+    }
     joined.height = next;
     (format!("{rendered:?}"), joined)
 }
@@ -649,6 +741,11 @@ fn windows(width: u32, height: u32) -> Vec<Window> {
 
 /// T1 for one family: every configuration, each window equal to the crop of its whole page.
 fn check_family(name: &str) {
+    check_family_in(name, &["C0", "C1", "C2", "C3", "C4", "C5"]);
+}
+
+/// [`check_family`] in the configurations `names` of [`configs`].
+fn check_family_in(name: &str, names: &[&str]) {
     let pdf = family(name);
     let doc = Arc::new(open(&pdf.bytes()));
     let blank = open(
@@ -658,7 +755,7 @@ fn check_family(name: &str) {
         }
         .bytes(),
     );
-    for config in configs() {
+    for config in configs().into_iter().filter(|c| names.contains(&c.name)) {
         let whole = plates(&doc, &config.options, config.rows);
         let empty = plates(&blank, &config.options, config.rows);
         let unpainted: Vec<(Vec<u8>, u16)> = empty
@@ -711,6 +808,28 @@ fn check_family(name: &str) {
                 assert_eq!(gained, 1, "{name} {} {window:?}: {after:?}", config.name);
             }
         }
+        // Skips happen (brief S1-233 P1, step 2): the families whose page holds a skippable unit
+        // (`design.md`, table (i): a solid path paint without the compositor) skip one in a served
+        // window that misses its box, in every configuration that puts a prepared page and serves
+        // a site of it by the record (`fills` in C1 serves none); no other family skips.
+        let stats = kept.stats();
+        if ["fills", "spot", "text-closed"].contains(&name)
+            && config.name != "C2"
+            && stats.shortcuts > 0
+        {
+            assert!(stats.units_skipped > 0, "{name} {}: {stats:?}", config.name);
+            // Jumps happen (brief S1-233 P2, step 4; P3 (J)): the pages are closed (path and text
+            // paints and their colour operators only), and no limit is tight.
+            assert!(stats.units_jumped > 0, "{name} {}: {stats:?}", config.name);
+            assert_eq!(stats.redone, 0, "{name} {}: {stats:?}", config.name);
+        } else {
+            assert_eq!(stats.units_skipped, 0, "{name} {}: {stats:?}", config.name);
+        }
+        assert!(
+            name != "spot" || config.name == "C2" || stats.units_skipped > 0,
+            "{name} {}: {stats:?}",
+            config.name
+        );
         // A window at another level is not served by the prepared page of this one.
         if config.name != "C4"
             && let Some(window) = first
@@ -772,6 +891,18 @@ fn window_fills() {
 #[test]
 fn window_text() {
     check_family("text");
+}
+
+/// S1-233 P3 (J): text on a closed page (no compositor: C0 alone).
+#[test]
+fn window_text_closed() {
+    check_family_in("text-closed", &["C0"]);
+}
+
+/// S1-233 P3 (T1): text under the compositor, outlines (C0, the 16-bit stack C1) and bitmaps (C2).
+#[test]
+fn window_text_composed() {
+    check_family_in("text-composed", &["C0", "C1", "C2"]);
 }
 
 #[test]
@@ -1574,6 +1705,303 @@ fn row_extent_serves() {
     h3.kept = Some(kept.clone());
     assert_eq!(outcome(&doc, &h3, false).0, fresh, "H3");
     assert_eq!(kept.stats().page_hits, 2, "{:?}", kept.stats());
+    // A store per case; each window (x, y, width, height) through it equals its fresh render.
+    let serve = |name: &str, pdf: &Pdf, windows: &[(i32, i32, u32, u32)]| {
+        let doc = Arc::new(open(&pdf.bytes()));
+        let kept = KeptDocument::new(doc.clone(), u64::MAX);
+        for &(x, y, width, height) in windows {
+            let mut options = Options::new(PPI);
+            options.window = Some(Window {
+                x,
+                y,
+                width,
+                height,
+            });
+            let fresh = outcome(&doc, &options, false).0;
+            options.kept = Some(kept.clone());
+            let served = outcome(&doc, &options, false).0;
+            assert_eq!(served, fresh, "{name}: rows {y}, columns {x}");
+        }
+        kept.stats()
+    };
+    // S1-233 P3 (T1), (T2): a page of one show of `size` pt (bitmaps; at 24 pt page rows about 63 to
+    // 87).
+    let case = |name: &str, size: u32, windows: &[(i32, i32, u32, u32)]| {
+        let content = format!("BT /F1 {size} Tf 0 0 0 1 k 10.37 45 Td (Window) Tj ET");
+        let mut pdf = Pdf::new(MEDIA, &content);
+        (pdf.resources, pdf.objects) = font_objects(5);
+        serve(name, &pdf, windows)
+    };
+    // (1) The left columns' record holds no glyph of the columns right of them.
+    let stats = case("columns", 24, &[(0, 55, 50, 50), (50, 55, 50, 50)]);
+    assert_eq!(stats.page_hits, 0, "{stats:?}");
+    // (2) A half window paints the show whole, yet its rows are on record: no hit across them.
+    let stats = case("half", 24, &[(0, 0, 200, 80), (0, 80, 200, 50)]);
+    assert_eq!(stats.page_hits, 0, "{stats:?}");
+    // (3) The put's record, uncut, stays beside the one of a window that jumps the show.
+    let stats = case(
+        "jumped",
+        24,
+        &[(0, 50, 200, 50), (0, 100, 200, 50), (0, 55, 200, 50)],
+    );
+    assert!(stats.units_jumped > 0, "{stats:?}");
+    assert_eq!(stats.page_hits, 1, "{stats:?}");
+    // (4) The em rule: a show under 32 rows is painted whole and cuts no record, so the window right
+    // of one that crosses it (page rows about 76 to 88) is a page hit.
+    let stats = case("small", 12, &[(0, 80, 50, 50), (50, 80, 50, 50)]);
+    assert_eq!(stats.page_hits, 1, "{stats:?}");
+    // S1-238 (S): a page of one stroke. (5) A vertical hairline, page rows 59 to 95: the first window
+    // cuts its list of pixels, the second holds it whole. (6) The first holds it whole, the second
+    // does not. (7) Two segments, page rows about 79 to 83: the first window holds both, the second,
+    // of the same rows, misses the right one.
+    let line = "0 0 0 1 K 0 w 72 40 m 72 65 l S";
+    let bent = "0 0 0 1 K 2 w 10 50 m 60 50 l 130 50 l S";
+    for (name, content, windows) in [
+        ("cut hairline", line, [(0, 80, 200, 50), (0, 50, 200, 50)]),
+        ("whole hairline", line, [(0, 50, 200, 50), (0, 80, 200, 50)]),
+        ("two segments", bent, [(0, 60, 200, 50), (0, 60, 50, 50)]),
+    ] {
+        let stats = serve(name, &Pdf::new(MEDIA, content), &windows);
+        assert_eq!(stats.page_hits, 0, "{name}: {stats:?}");
+    }
+}
+
+/// S1-233 P3 (T1): in the gs mode a `TK` group opened with `op` closes with the drawn set of its
+/// last painted show ([`check_crop`]): here that show lies above the window, and is not cut.
+#[test]
+fn text_co_cut() {
+    let mut pdf = Pdf::new(
+        MEDIA,
+        "0 0 0.3 0 k 0 0 144 108 re f BT /F1 24 Tf /A gs 1 0 0 0 k 10 45 Td (Window) Tj \
+         /B gs 0 0 0 1 k 0 40 Td (Window) Tj ET",
+    );
+    let (fonts, objects) = font_objects(5);
+    pdf.resources = format!(
+        "/ExtGState << /A << /ca 0.5 /OP true /op true /OPM 1 >> \
+         /B << /ca 1 /OP true /op true /OPM 1 >> >> {fonts}"
+    );
+    pdf.objects = objects;
+    let mut options = Options::new(PPI);
+    options.gs_mode = true;
+    check_crop("co", &pdf, ROWS_WINDOW, &options);
+}
+
+/// S1-233 P3 (T1): two overlapping shows under a soft mask, wholly above the window, then a fill
+/// inside it under the same mask ([`check_crop`]): a masked show is not cut.
+#[test]
+fn text_mask_cut() {
+    let mut pdf = Pdf::new(
+        MEDIA,
+        "/S gs 0 0 0 1 k BT /F1 24 Tf 1 0 0 1 10 82 Tm (Window) Tj 1 0 0 1 14 84 Tm (Window) Tj ET \
+         0 1 0 0 k 10 30 60 20 re f",
+    );
+    let (fonts, objects) = font_objects(6);
+    pdf.resources =
+        format!("/ExtGState << /S << /SMask << /S /Luminosity /G 5 0 R /BC [0.4] >> >> >> {fonts}");
+    pdf.objects = vec![stream(
+        "/Type /XObject /Subtype /Form /BBox [0 0 144 108] \
+         /Group << /S /Transparency /CS /DeviceGray >>",
+        b"0.9 g 15.2 5.5 40.3 50.4 re f",
+    )];
+    pdf.objects.extend(objects);
+    check_crop("mask", &pdf, ROWS_WINDOW, &Options::new(PPI));
+}
+
+/// S1-233 P3 (T2): a CID of a font that is not embedded keeps the glyph of the first code that
+/// shows it (`first_code_holds_cid` of `ifpdf-font`): two codes of CID 34 with another
+/// `/ToUnicode` each, the first shown in the put's rows alone, the second in the served window.
+#[test]
+fn first_code_served() {
+    let mut pdf = Pdf::new(
+        MEDIA,
+        "BT /F1 24 Tf 0 0 0 1 k 10 87 Td <0001> Tj 0 -45 Td <0002> Tj ET",
+    );
+    pdf.resources = "/Font << /F1 5 0 R >>".into();
+    let cmap = "/CIDInit /ProcSet findresource begin 12 dict begin begincmap\n\
+        1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n";
+    pdf.objects = vec![
+        b"<< /Type /Font /Subtype /Type0 /BaseFont /KozMinPr6N-Regular /Encoding 8 0 R \
+          /DescendantFonts [6 0 R] /ToUnicode 9 0 R >>"
+            .to_vec(),
+        b"<< /Type /Font /Subtype /CIDFontType2 /BaseFont /KozMinPr6N-Regular \
+          /CIDSystemInfo << /Registry (Adobe) /Ordering (Japan1) /Supplement 0 >> \
+          /FontDescriptor 7 0 R /DW 1000 >>"
+            .to_vec(),
+        b"<< /Type /FontDescriptor /FontName /KozMinPr6N-Regular /Flags 4 \
+          /FontBBox [0 0 1000 1000] /ItalicAngle 0 /Ascent 880 /Descent -120 /CapHeight 700 \
+          /StemV 80 >>"
+            .to_vec(),
+        stream(
+            "",
+            format!("{cmap}2 begincidchar\n<0001> 34\n<0002> 34\nendcidchar\nendcmap\n").as_bytes(),
+        ),
+        stream(
+            "",
+            format!("{cmap}2 beginbfchar\n<0001> <0042>\n<0002> <0043>\nendbfchar\nendcmap\n")
+                .as_bytes(),
+        ),
+    ];
+    check_served_pair(
+        "first code",
+        &pdf,
+        &Options::new(PPI),
+        (PUT_ROWS, ROWS_WINDOW),
+    );
+}
+
+/// S1-233 P3 (T2): TrueType bytecode leaves the page font-closed only where no program leaves
+/// anything for a later load (`Library::remembered` of `ifpdf-freetype`). Glyph A is shown in the
+/// put's rows alone, B in the served window, so on a closed page the served call jumps A. In each open
+/// case but `over the cap` B's drawing depends on A having been loaded: jumped, the plates differ.
+#[test]
+fn bytecode_remembered() {
+    // Glyph programs, along y: the four points of the wide bar up by the twilight point 1 (`READ`)
+    // or by 4 px (`SHIFT`); the twilight point 1 up by 4 px (`MOVE`).
+    const READ: &[u8] = &[
+        0x00, 0xB3, 0, 1, 2, 3, // SVTCA[y], the points
+        0xB0, 0, 0x15, 0xB0, 1, 0x46, // SZP2 twilight, GC[0] of its point 1
+        0xB0, 1, 0x15, 0xB0, 4, 0x17, 0x38, // SZP2 glyph, SLOOP 4, SHPIX
+    ];
+    const SHIFT: &[u8] = &[0x00, 0xB4, 0, 1, 2, 3, 255, 0xB0, 4, 0x17, 0x38];
+    const MOVE: &[u8] = &[0x00, 0xB1, 1, 255, 0xB0, 0, 0x15, 0x38];
+    // As `MOVE`, then a POP of the empty stack: an error.
+    const MOVE_FAIL: &[u8] = &[0x00, 0xB1, 1, 255, 0xB0, 0, 0x15, 0x38, 0x21];
+    const PLAIN: &[u8] = &[0xB0, 0, 0x21]; // PUSHB 0, POP
+    // SCANCTRL always on: a glyph without a program after it keeps the bars under a pixel.
+    const SCAN: &[u8] = &[0xB8, 1, 255, 0x85];
+    // INSTCTRL: no glyph programs (selector 1), the default graphics state for them (selector 2).
+    const CONTROL: &[u8] = &[0xB1, 1, 1, 0x8E, 0xB1, 2, 2, 0x8E];
+    // Function 0 is `SHIFT`, defined under 38 ppem alone: A's size (33), not B's (41).
+    let define: Vec<u8> = [
+        &[0x4B, 0xB0, 38, 0x50, 0x58, 0xB0, 0, 0x2C],
+        SHIFT,
+        &[0x2D, 0x59],
+    ]
+    .concat();
+    const CALL: &[u8] = &[0xB0, 0, 0x2B];
+    let programs = bombfonts::Programs {
+        twilight: 16,
+        ..Default::default()
+    };
+    let glyphs = |a, b| bombfonts::Programs {
+        glyphs: [a, b],
+        ..programs
+    };
+    let cases = [
+        ("the zone read", true, 24, glyphs(READ, READ)),
+        ("the zone moved", false, 24, glyphs(MOVE, READ)),
+        (
+            "the zone moved, then an error",
+            false,
+            24,
+            glyphs(MOVE_FAIL, READ),
+        ),
+        // FreeType cuts the zone to twice the points and the CVT entries.
+        (
+            "over the cap",
+            false,
+            24,
+            bombfonts::Programs {
+                entries: 200,
+                twilight: 300,
+                ..glyphs(READ, READ)
+            },
+        ),
+        ("the scan mode", false, 24, glyphs(SCAN, &[])),
+        (
+            "the graphics state",
+            false,
+            24,
+            bombfonts::Programs {
+                cvt: CONTROL,
+                ..glyphs(PLAIN, SHIFT)
+            },
+        ),
+        (
+            "a function of the CVT program",
+            false,
+            30,
+            bombfonts::Programs {
+                cvt: &define,
+                ..glyphs(PLAIN, CALL)
+            },
+        ),
+        (
+            "a function of the font program",
+            false,
+            30,
+            bombfonts::Programs {
+                font: &define,
+                ..glyphs(PLAIN, CALL)
+            },
+        ),
+    ];
+    for (name, closed, size, programs) in cases {
+        let mut pdf = Pdf::new(
+            MEDIA,
+            &format!(
+                "0 0 0 1 k BT /F1 24 Tf 10 87 Td (A) Tj ET BT /F1 {size} Tf 10 42 Td (B) Tj ET"
+            ),
+        );
+        (pdf.resources, pdf.objects) = program_objects(5, &bombfonts::programmed(programs));
+        let stats = check_served_pair(name, &pdf, &Options::new(PPI), (PUT_ROWS, ROWS_WINDOW));
+        assert_eq!(stats.units_jumped > 0, closed, "{name}: {stats:?}");
+    }
+}
+
+/// [`bytecode_remembered`] for what charstrings leave with a face: the generator of the CFF operator
+/// `random`, and the `BuildCharArray` of a Multiple Master Type 1 font. In `the array set` B's
+/// height depends on A having been loaded. In `random` no drawing does: FreeType seeds the
+/// generator from memory addresses, so one that did could differ between two fresh renders.
+#[test]
+fn charstrings_remembered() {
+    let descriptor = |name: &str, program: &str| {
+        format!(
+            "<< /Type /FontDescriptor /FontName {name} /Flags 32 /FontBBox [0 0 1000 1000] \
+             /ItalicAngle 0 /Ascent 900 /Descent -200 /CapHeight 700 /StemV 80 {program} 5 0 R >>"
+        )
+        .into_bytes()
+    };
+    let cff = |random| {
+        let font = "<< /Type /Font /Subtype /Type0 /BaseFont /PdfeTestCid /Encoding /Identity-H \
+                    /DescendantFonts [7 0 R] >>";
+        let objects = vec![
+            stream("/Subtype /CIDFontType0C", &bombfonts::random_cff(random)),
+            descriptor("/PdfeTestCid", "/FontFile3"),
+            b"<< /Type /Font /Subtype /CIDFontType0 /BaseFont /PdfeTestCid \
+               /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> \
+               /FontDescriptor 6 0 R /DW 1000 >>"
+                .to_vec(),
+        ];
+        (["<0001>", "<0002>"], font, objects)
+    };
+    let array = |elements, sets| {
+        let font = "<< /Type /Font /Subtype /Type1 /BaseFont /PdfeTestArray \
+                    /Encoding /WinAnsiEncoding /FontDescriptor 6 0 R >>";
+        let (program, [a, b, c]) = bombfonts::array_type1(elements, sets);
+        let objects = vec![
+            stream(&format!("/Length1 {a} /Length2 {b} /Length3 {c}"), &program),
+            descriptor("/PdfeTestArray", "/FontFile"),
+        ];
+        (["(A)", "(B)"], font, objects)
+    };
+    let cases = [
+        ("no random", true, cff(false)),
+        ("random", false, cff(true)),
+        ("the array read", true, array(4, false)),
+        ("the array set", false, array(4, true)),
+        ("the array over the cap", false, array(300, false)),
+    ];
+    for (name, closed, ([a, b], font, objects)) in cases {
+        let mut pdf = Pdf::new(
+            MEDIA,
+            &format!("0 0 0 1 k BT /F1 24 Tf 10 87 Td {a} Tj ET BT /F1 24 Tf 10 42 Td {b} Tj ET"),
+        );
+        pdf.resources = format!("/Font << /F1 {font} >>");
+        pdf.objects = objects;
+        let stats = check_served_pair(name, &pdf, &Options::new(PPI), (PUT_ROWS, ROWS_WINDOW));
+        assert_eq!(stats.units_jumped > 0, closed, "{name}: {stats:?}");
+    }
 }
 
 /// T-op of brief S1-215 P4: on `options` (a CMYK device) the window's notes equal the page's and
@@ -1615,8 +2043,13 @@ fn check_served(name: &str, pdf: &Pdf, options: &Options) {
 }
 
 /// The window `put` through a store puts the prepared page; then `served` through the store is
-/// served by it and equals its fresh render field by field.
-fn check_served_pair(name: &str, pdf: &Pdf, options: &Options, (put, served): (Window, Window)) {
+/// served by it and equals its fresh render field by field. Returns the store's counts.
+fn check_served_pair(
+    name: &str,
+    pdf: &Pdf,
+    options: &Options,
+    (put, served): (Window, Window),
+) -> KeptStats {
     let doc = Arc::new(open(&pdf.bytes()));
     let kept = KeptDocument::new(doc.clone(), u64::MAX);
     let mut first = options.clone();
@@ -1632,6 +2065,7 @@ fn check_served_pair(name: &str, pdf: &Pdf, options: &Options, (put, served): (W
     assert_eq!(served, fresh, "{name}: served");
     let stats = kept.stats();
     assert_eq!(stats.prepared_hits, before + 1, "{name}: {stats:?}");
+    stats
 }
 
 /// The overprinted stroke of T-op, page rows 15 to 21, wholly outside [`ROWS_WINDOW`].
@@ -1647,7 +2081,8 @@ const CO_FILL: &str = "/C gs 0 1 0 0 k 20 45 40 20 re f";
 /// the window's rows (cut by (A)), then the fill inside it that only `op_seen` paints. (1) The
 /// stroke is visible: the window paints the fill as the page does. (2) The stroke is clipped away
 /// by a triangle whose box holds the stroke's rows and whose area misses it: the uncut runs are
-/// empty, so neither paints the fill.
+/// empty, so neither paints the fill. (3) S1-238 (S): the stroke's two pieces lie in a window's
+/// rows, one on each side of its columns: it builds neither and paints the fill as the page does.
 #[test]
 fn overprint_cut() {
     let resources = "/ExtGState << /O << /OP true /op true /OPM 1 >> \
@@ -1663,6 +2098,30 @@ fn overprint_cut() {
         let pdf = group_page(MEDIA, "/G Do", group, resources);
         check_crop(name, &pdf, ROWS_WINDOW, &Options::new(PPI));
         check_served(name, &pdf, &Options::new(PPI));
+    }
+    let beside = "q /O gs 1 0 0 0 K 4 w 10 50 m 20 50 l 120 50 m 130 50 l S Q \
+                  /C gs 0 1 0 0 k 50 45 20 20 re f";
+    let window = Window {
+        x: 60,
+        y: 50,
+        width: 60,
+        height: 50,
+    };
+    let pdf = group_page(MEDIA, "/G Do", beside, resources);
+    check_crop("beside", &pdf, window, &Options::new(PPI));
+    // S1-233 P3 (T1): an overprinted show (page rows 13 to 36) in place of the stroke.
+    let show = "/O gs 1 0 0 0 k BT /F1 24 Tf 10 82 Td (Window) Tj ET";
+    let (fonts, objects) = font_objects(6);
+    let resources = format!("{resources} {fonts}");
+    let mut pdf = group_page(MEDIA, "/G Do", &format!("q {show} Q {CO_FILL}"), &resources);
+    pdf.objects.extend(objects);
+    // Outlines, then bitmaps.
+    for bitmaps in [false, true] {
+        let mut options = Options::new(PPI);
+        options.glyph_bitmap_in_compositor = bitmaps;
+        let name = format!("text, bitmaps {bitmaps}");
+        check_crop(&name, &pdf, ROWS_WINDOW, &options);
+        check_served(&name, &pdf, &options);
     }
 }
 
@@ -1790,6 +2249,45 @@ fn clip_unbuilt() {
     assert_eq!(kept.stats().page_hits, hits + 1, "{:?}", kept.stats());
 }
 
+/// Diff review P1 of S1-233, finding 1 (decision 7 (d) of S1-215 P4): an image under a triangle
+/// clip, whose draw reads the clip through `Device::clip_of` (S1-233 (K)). The page record put by
+/// a window of half the rows, which builds the clip whole, serves a window under half of the rows,
+/// whose fresh render reads it lazily, only if their results are equal field by field: here they
+/// are not (the fresh render holds the lazy decision), so the window is served by the prepared
+/// page and equals its fresh render.
+#[test]
+fn clip_of_unbuilt() {
+    let mut pdf = Pdf::new(
+        MEDIA,
+        "q 20 20 m 124 20 l 72 90 l h W n q 30 0 0 20 57 30 cm /Im Do Q Q",
+    );
+    pdf.resources = "/XObject << /Im 5 0 R >>".into();
+    pdf.objects = vec![stream(
+        "/Type /XObject /Subtype /Image /Width 2 /Height 2 /ColorSpace /DeviceGray \
+         /BitsPerComponent 8",
+        &[0, 90, 180, 255],
+    )];
+    let doc = Arc::new(open(&pdf.bytes()));
+    let half = Window {
+        y: 40,
+        height: 80,
+        ..ROWS_WINDOW
+    };
+    let under = Window {
+        y: 70,
+        ..ROWS_WINDOW
+    };
+    let (fresh, served, before, after) = put_then_serve(&doc, half, under, |_| {});
+    assert_eq!(served, fresh);
+    // The half window met the clip unbuilt: its record serves only its side of half(H), the
+    // prepared page serves the window.
+    assert_eq!(
+        (after.page_hits, after.prepared_hits),
+        (before.page_hits, before.prepared_hits + 1),
+        "{after:?}"
+    );
+}
+
 /// The exactness of (B) for strokes (coordinator's ruling 3, S1-215 P4), C0 at 72 ppi: under a
 /// triangle clip whose widest row ends at x = 60.5 (its area's box ends at column 61, the box of
 /// [`ifpdf_raster::clip::clip_bound`] too), two thin strokes outside the window's rows, both
@@ -1851,6 +2349,93 @@ fn stroke_box_reach() {
         let pdf = Pdf::new(TALL, &format!("{stroke} 0 1 0 0 k 20 302.4 100 43.2 re f"));
         check_crop(label, &pdf, b, &options);
         check_served_pair(label, &pdf, &options, (a, b));
+    }
+    // T-box columns (brief S1-232, step 2): a V stroke 4 pt wide with a miter join whose points
+    // end at column 46, left of [`COLS_WINDOW`]'s first column 50: its miter tip (about 4.7 × the
+    // half-width past the vertex) reaches columns 50 to 58; its box without the reach misses them.
+    let pdf = Pdf::new(MEDIA, "q 0 0 0 1 K 4 w 0 j 10 60 m 33 65 l 10 70 l S Q");
+    check_crop("columns", &pdf, COLS_WINDOW, &options);
+}
+
+/// The window of T-cols and T-box columns (brief S1-232, step 2): columns 50 to 109, rows 50 to
+/// 99 of [`MEDIA`]'s 200 × 150 pixels.
+const COLS_WINDOW: Window = Window {
+    x: 50,
+    y: 50,
+    width: 60,
+    height: 50,
+};
+
+/// T-cols (brief S1-232, step 2): a fill and a stroke at rows 62 to 88, inside
+/// [`COLS_WINDOW`]'s rows, and at columns 152 to 190, outside its columns, build no row: the
+/// window's plates equal the page's crop, and its `Spent::pixels` (samples written, the spans of a
+/// row cut across the page's width included) equals that of the window without them.
+#[test]
+fn column_miss_cut() {
+    let inside = "0 0 1 0 k 40 40 20 20 re f";
+    let outside = "0 1 0 0 k 115 45 20 18 re f 0 0 0 1 K 3 w 1 j 112 50 m 135 60 l S";
+    let options = Options::new(PPI);
+    let pixels = |content: &str| {
+        let pdf = Pdf::new(MEDIA, content);
+        check_crop(content, &pdf, COLS_WINDOW, &options);
+        let doc = open(&pdf.bytes());
+        let page = doc.page(1).expect("page 1").expect("page");
+        let mut windowed = options.clone();
+        windowed.window = Some(COLS_WINDOW);
+        let (result, spent, _) = ifpdf_render::render_measured(&doc, &page, &windowed);
+        result.unwrap_or_else(|e| panic!("{content}: {e}"));
+        spent.pixels
+    };
+    assert_eq!(pixels(&format!("{inside} {outside}")), pixels(inside));
+}
+
+/// T-cols served (brief S1-232, step 2), on the tall page (600 rows at [`PPI`]): the put `P`
+/// (rows 100 to 199, columns 0 to 59), the served `S` (the same rows, columns 70 to 129) and `S2`
+/// (rows 300 to 399, columns 0 to 59). Drawings, each a fill and a stroke: `A` in `P`, `B` in `S`,
+/// `C` at columns 150 to 190 of `P`'s rows; on a second page also `D` at `C`'s columns and rows
+/// 350 to 440, meeting `S2`'s rows and reaching past their end, away from `P`'s. Page one: `P`
+/// then `S` through one store, `S` takes the shortcut at `C`'s two sites (columns in both) and at
+/// `A`'s two, which `P` painted and keeps the outside record of by its second walk (brief S1-233
+/// P2 (O)); page two: `P` then `S2`, which takes it at eight (`B`, `C`: columns in `P`, rows in
+/// `S2`; `D`: rows in `P`, columns in `S2`; `A`: painted by `P`, rows in `S2`). Each served window equals its fresh render field by field. `D`'s reach
+/// past `S2`'s rows makes a walk cut to them shorter than `P`'s record of a row miss.
+#[test]
+fn column_miss_served() {
+    let window = |x: i32, y: i32| Window {
+        x,
+        y,
+        width: 60,
+        height: 100,
+    };
+    let (put, served, below) = (window(0, 100), window(70, 100), window(0, 300));
+    let drawing = |x: f64| format!("{x} 316.8 28.8 21.6 re f {x} 306 m {} 302.4 l S ", x + 28.8);
+    let abc = format!(
+        "0 1 0 0 k 0 0 0 1 K 2 w 1 j {}{}{}",
+        drawing(7.2),
+        drawing(57.6),
+        drawing(108.0)
+    );
+    let d = "108 115.2 28.8 64.8 re f 110 172.8 m 135 115.2 l S";
+    for (pdf, second, count) in [
+        (Pdf::new(TALL, &abc), served, 4),
+        (Pdf::new(TALL, &format!("{abc}{d}")), below, 8),
+    ] {
+        let doc = Arc::new(open(&pdf.bytes()));
+        let kept = KeptDocument::new(doc.clone(), u64::MAX);
+        // Every call replayed, as S1-232's shortcut tests ran (brief S1-233 P1, step 2).
+        kept.replay_whole(true);
+        let memory = Options::new(PPI).limits.memory;
+        measured(&doc, &strip_options(put, memory, Some(&kept)));
+        let before = kept.stats();
+        let fresh = measured(&doc, &strip_options(second, memory, None));
+        let got = measured(&doc, &strip_options(second, memory, Some(&kept)));
+        assert_eq!(got, fresh, "{second:?}");
+        let after = kept.stats();
+        assert_eq!(
+            (after.prepared_hits, after.shortcuts),
+            (before.prepared_hits + 1, before.shortcuts + count),
+            "{second:?}: {after:?}"
+        );
     }
 }
 
@@ -1993,6 +2578,138 @@ fn smaller_memory_refused() {
                 served, fresh,
                 "{clip} {outside}: the strip at {limit} (least {least})"
             );
+        }
+    }
+}
+
+/// The put window of T-room and T-need (brief S1-232, step 1): page rows 0 to 39, apart from
+/// [`ROWS_WINDOW`]'s.
+const PUT_ROWS: Window = Window {
+    x: 0,
+    y: 0,
+    width: 200,
+    height: 40,
+};
+
+/// The smallest memory limit at which `window`'s fresh render of `doc` succeeds, by halving (as
+/// `smaller_memory_refused`).
+fn least_memory(doc: &ifpdf_model::Document, window: Window) -> u64 {
+    least_limit(doc, window, |options, memory| {
+        options.limits.memory = memory
+    })
+}
+
+/// The smallest value of the limit `set` gives at which `window`'s fresh render of `doc` succeeds,
+/// by halving from the default memory limit.
+fn least_limit(
+    doc: &ifpdf_model::Document,
+    window: Window,
+    set: impl Fn(&mut Options, u64),
+) -> u64 {
+    let page = doc.page(1).expect("page 1").expect("page");
+    least_fit(|limit| {
+        let mut options = Options::new(PPI);
+        options.window = Some(window);
+        set(&mut options, limit);
+        ifpdf_render::render(doc, &page, &options).is_ok()
+    })
+}
+
+/// The least limit that `fits`, up to the default memory limit.
+fn least_fit(fits: impl Fn(u64) -> bool) -> u64 {
+    let (mut low, mut least) = (0u64, Options::new(PPI).limits.memory);
+    assert!(fits(least) && !fits(low), "the bounds");
+    while least - low > 1 {
+        let mid = low + (least - low) / 2;
+        match fits(mid) {
+            true => least = mid,
+            false => low = mid,
+        }
+    }
+    least
+}
+
+/// T-room (brief S1-232, step 1): the shortcut serves on a culled site's need, not on the room the
+/// put had. [`PUT_ROWS`] paints one fill; [`ROWS_WINDOW`] paints a fill of 1000 edges (rows 53 to
+/// 69) the put culled, so it has spent more work than the put before a run of three fills and two
+/// strokes at rows 110 to 145 that both windows cull. After the put through a store, the served
+/// window takes the shortcut at each of the five sites, and at the fill the put painted and kept
+/// the outside record of by its second walk (brief S1-233 P2 (O)), and equals its fresh render
+/// field by field.
+#[test]
+fn shortcut_on_need() {
+    let zigzag: String = (0..1000)
+        .map(|i| format!("{:.1} {} l ", 20.0 + f64::from(i) * 0.1, 58 + (i % 2) * 12))
+        .collect();
+    let content = format!(
+        "0 1 0 0 k 20 58 m {zigzag}h f 0 0 1 0 k 10 90 60 10 re f \
+         1 0 0 0 k 20 5 30 10 re f 60 5 30 10 re f 100 5 30 10 re f \
+         0 0 0 1 K 3 w 1 j 10 20 m 130 22 l S 10 15 m 130 13 l S"
+    );
+    let doc = Arc::new(open(&Pdf::new(MEDIA, &content).bytes()));
+    let kept = KeptDocument::new(doc.clone(), u64::MAX);
+    // Every call replayed, as S1-232's shortcut tests ran (brief S1-233 P1, step 2).
+    kept.replay_whole(true);
+    let memory = Options::new(PPI).limits.memory;
+    measured(&doc, &strip_options(PUT_ROWS, memory, Some(&kept)));
+    let before = kept.stats();
+    let fresh = measured(&doc, &strip_options(ROWS_WINDOW, memory, None));
+    let served = measured(&doc, &strip_options(ROWS_WINDOW, memory, Some(&kept)));
+    assert_eq!(served, fresh, "the served window");
+    let after = kept.stats();
+    assert_eq!(
+        (after.prepared_hits, after.shortcuts),
+        (before.prepared_hits + 1, before.shortcuts + 6),
+        "{after:?}"
+    );
+}
+
+/// T-need (brief S1-232, step 1), the memory side: a fill of one path of 20,000 segments in a
+/// transparency group, culled by [`PUT_ROWS`] and [`ROWS_WINDOW`] (rows 113 to 145; S1-238: a
+/// culled stroke builds no common path, so none sets a limit),
+/// sets the served window's least memory limit `L`: the page without it has a lower one. After the
+/// put through a store at the default limit (memory is not in the page key), the served window at
+/// `L − 1` is refused as its fresh render is, and at `L` equals its fresh render, the fill served
+/// by the shortcut.
+#[test]
+fn shortcut_memory_need() {
+    let zigzag: String = (0..20_000)
+        .map(|i| {
+            let x = if i % 2 == 0 { 130 } else { 10 };
+            format!("{x} {} l ", 6 + i % 20)
+        })
+        .collect();
+    let fill = format!("0 0 0 1 k 10 5 m {zigzag}f");
+    let page = |fill: &str| {
+        let group = format!("/O gs 0 1 0 0 k 20 50 40 10 re f {fill}");
+        let resources = "/ExtGState << /O << /OP true /op true /OPM 1 >> >>";
+        Arc::new(open(&group_page(MEDIA, "/G Do", &group, resources).bytes()))
+    };
+    let least = least_memory(&page(&fill), ROWS_WINDOW);
+    let without = least_memory(&page(""), ROWS_WINDOW);
+    assert!(
+        without < least,
+        "the fill sets the least: {without} {least}"
+    );
+    let doc = page(&fill);
+    let kept = KeptDocument::new(doc.clone(), u64::MAX);
+    // Every call replayed, as S1-232's shortcut tests ran (brief S1-233 P1, step 2).
+    kept.replay_whole(true);
+    let memory = Options::new(PPI).limits.memory;
+    measured(&doc, &strip_options(PUT_ROWS, memory, Some(&kept)));
+    for limit in [least - 1, least] {
+        let before = kept.stats();
+        let fresh = measured(&doc, &strip_options(ROWS_WINDOW, limit, None));
+        let served = measured(&doc, &strip_options(ROWS_WINDOW, limit, Some(&kept)));
+        assert_eq!(
+            served, fresh,
+            "the served window at {limit} (least {least})"
+        );
+        let after = kept.stats();
+        if limit < least {
+            assert!(fresh.contains("what: \"memory\""), "{fresh}");
+        } else {
+            assert_eq!(after.shortcuts, before.shortcuts + 1, "{after:?}");
         }
     }
 }
@@ -2379,4 +3096,856 @@ fn shading_cut_edge() {
         pdf.resources.push_str(" /ExtGState << /G << /ca 0.5 >> >>");
         pdf
     });
+}
+
+/// Brief S1-233 P1, step 2: `doc` put through a store by the window of `put` at the default
+/// limits, then `served`'s window rendered fresh and through the store under `limits`: the two
+/// results as text (`render_measured`) and the store's counters before and after the served
+/// render.
+fn put_then_serve(
+    doc: &Arc<ifpdf_model::Document>,
+    put: Window,
+    served: Window,
+    limits: impl Fn(&mut Options),
+) -> (String, String, KeptStats, KeptStats) {
+    put_under_then_serve(doc, (put, |_: &mut Options| {}), served, limits)
+}
+
+/// [`put_then_serve`] with the put under limits of its own: a limit of the page key (the work)
+/// must be the served call's.
+fn put_under_then_serve(
+    doc: &Arc<ifpdf_model::Document>,
+    (put, put_limits): (Window, impl Fn(&mut Options)),
+    served: Window,
+    limits: impl Fn(&mut Options),
+) -> (String, String, KeptStats, KeptStats) {
+    let kept = KeptDocument::new(doc.clone(), u64::MAX);
+    let mut options = Options::new(PPI);
+    options.window = Some(put);
+    put_limits(&mut options);
+    options.kept = Some(kept.clone());
+    measured(doc, &options);
+    let mut options = Options::new(PPI);
+    options.window = Some(served);
+    limits(&mut options);
+    let fresh = measured(doc, &options);
+    options.kept = Some(kept.clone());
+    let before = kept.stats();
+    let got = measured(doc, &options);
+    (fresh, got, before, kept.stats())
+}
+
+/// The put window of the T-need pages: page rows 0 to 39, columns 150 to 199.
+const NEED_PUT: Window = Window {
+    x: 150,
+    y: 0,
+    width: 50,
+    height: 40,
+};
+
+/// T-need-skip (brief S1-233 P1, D1′ (N1)): a fill of 8000 edges on a page without the
+/// compositor (as [`strip_page`]'s), outside both windows (page rows 117 to 144), sets the served
+/// window's least memory limit `L`.
+/// After the put at the default limit (memory is not in the page key), the served window at
+/// `L − 1` is refused as its fresh render is, and at `L` both pass, equal, the fill's unit
+/// skipped.
+#[test]
+fn need_skip() {
+    let zigzag: String = (0..8000)
+        .map(|i| {
+            format!(
+                "{:.3} {} l ",
+                20.0 + f64::from(i) * 0.0125,
+                4 + (i % 2) * 20
+            )
+        })
+        .collect();
+    let fill = format!("0 0 0 1 k 20 4 m {zigzag}h f");
+    let page = |fill: &str| {
+        let content = format!("0 1 0 0 k 20 50 40 10 re f {fill}");
+        Arc::new(open(&Pdf::new(MEDIA, &content).bytes()))
+    };
+    let least = least_memory(&page(&fill), ROWS_WINDOW);
+    let without = least_memory(&page(""), ROWS_WINDOW);
+    assert!(
+        without < least,
+        "the fill sets the least: {without} {least}"
+    );
+    let doc = page(&fill);
+    for limit in [least - 1, least] {
+        let (fresh, served, before, after) = put_then_serve(&doc, PUT_ROWS, ROWS_WINDOW, |o| {
+            o.limits.memory = limit;
+        });
+        assert_eq!(served, fresh, "at {limit} (least {least})");
+        assert_eq!(after.prepared_hits, before.prepared_hits + 1, "{after:?}");
+        if limit < least {
+            assert!(fresh.contains("what: \"memory\""), "{fresh}");
+            // S1-233 P2 (R): the run's gate failed, and the redo refused as fresh.
+            assert_eq!(after.redone, before.redone + 1, "{after:?}");
+        } else {
+            assert_eq!(after.units_skipped, before.units_skipped + 1, "{after:?}");
+            assert!(after.units_jumped > before.units_jumped, "{after:?}");
+            assert_eq!(after.redone, before.redone, "{after:?}");
+        }
+    }
+}
+
+/// S1-233 P3 (T2), (J): as [`need_skip`], a show of outlines (`Keys::no_glyph_cache`) outside both
+/// windows (page rows 121 to 145) whose first glyph needs the most memory and whose last the least:
+/// the paint's need on record is the first one's. The served window is small: its planes take less
+/// room than a glyph's walk. At `L − 1` the served window is refused as its
+/// fresh render is, and at `L` they are equal, the show's unit jumped.
+#[test]
+fn text_need_skip() {
+    let served_at = Window {
+        x: 30,
+        y: 60,
+        width: 10,
+        height: 20,
+    };
+    let page = |show: &str| {
+        let content = format!("0 1 0 0 k 20 52 40 1 re f {show}");
+        let mut pdf = Pdf::new(MEDIA, &content);
+        (pdf.resources, pdf.objects) = font_objects(5);
+        Arc::new(open(&pdf.bytes()))
+    };
+    let options = |window: Window, memory: Option<u64>| {
+        let mut options = Options::new(PPI);
+        options.keys.no_glyph_cache = true;
+        options.window = Some(window);
+        options.limits.memory = memory.unwrap_or(options.limits.memory);
+        options
+    };
+    let least = |doc: &Arc<ifpdf_model::Document>| {
+        least_fit(|limit| {
+            let page = doc.page(1).expect("page 1").expect("page");
+            ifpdf_render::render(doc, &page, &options(served_at, Some(limit))).is_ok()
+        })
+    };
+    let shown = |text: &str| page(&format!("BT /F1 24 Tf 0 0 0 1 k 10 4 Td ({text}) Tj ET"));
+    let doc = shown("@i");
+    let (limit, last, without) = (least(&doc), least(&shown("i")), least(&page("")));
+    assert!(without <= last && last < limit, "{without} {last} {limit}");
+    let kept = KeptDocument::new(doc.clone(), u64::MAX);
+    let through = |mut options: Options| {
+        options.kept = Some(kept.clone());
+        measured(&doc, &options)
+    };
+    through(options(NEED_PUT, None));
+    for memory in [limit - 1, limit] {
+        let fresh = measured(&doc, &options(served_at, Some(memory)));
+        let before = kept.stats();
+        let served = through(options(served_at, Some(memory)));
+        let after = kept.stats();
+        assert_eq!(served, fresh, "at {memory} (least {limit})");
+        if memory < limit {
+            assert!(fresh.contains("what: \"memory\""), "{fresh}");
+            assert_eq!(after.redone, before.redone + 1, "{after:?}");
+        } else {
+            assert_eq!(after.units_jumped, before.units_jumped + 1, "{after:?}");
+            assert_eq!(after.redone, before.redone, "{after:?}");
+        }
+    }
+}
+
+/// A page of [`MEDIA`] whose ExtGState `/M` sets a luminosity soft mask of the group form 5 with
+/// content `mask` and backdrop `bc`.
+fn mask_page(content: &str, mask: &str, bc: &str) -> Pdf {
+    let mut pdf = Pdf::new(MEDIA, content);
+    pdf.resources = format!(
+        "/ExtGState << /M << /SMask << /Type /Mask /S /Luminosity /G 5 0 R /BC [{bc}] >> >> >>"
+    );
+    pdf.objects = vec![stream(
+        &format!(
+            "/Type /XObject /Subtype /Form /BBox [{MEDIA}] \
+             /Group << /S /Transparency /CS /DeviceGray >>"
+        ),
+        mask.as_bytes(),
+    )];
+    pdf
+}
+
+/// T-lost (brief S1-233 P1, step 2): a soft mask set by `gs`; `q`, a fill outside the served
+/// window under it, `Q`; a fill inside the window under the same state. Put by a window holding
+/// both fills; the served window equals its fresh render. Composed units are replayed in this part
+/// (`design.md`, the coordinator's ruling 1): an equality test.
+#[test]
+fn mask_lost() {
+    let pdf = mask_page(
+        "/M gs q 0 0 1 0 k 10 80 40 20 re f Q 0.5 0.5 0 0 k 20 30 60 20 re f",
+        "0.4 g 0 0 144 108 re f",
+        "0",
+    );
+    let doc = Arc::new(open(&pdf.bytes()));
+    let put = Window {
+        x: 0,
+        y: 0,
+        width: 120,
+        height: 120,
+    };
+    let (fresh, served, before, after) = put_then_serve(&doc, put, ROWS_WINDOW, |_| {});
+    assert_eq!(served, fresh);
+    assert_eq!(after.prepared_hits, before.prepared_hits + 1, "{after:?}");
+}
+
+/// T-mask (brief S1-233 P1, step 2): a luminosity soft mask with `/BC` whose content lies outside
+/// the served window, set on a fill inside it: the served render equals the fresh one (an
+/// equality test, as T-lost).
+#[test]
+fn mask_outside() {
+    let pdf = mask_page(
+        "/M gs 0 0.6 0.2 0 k 15 25 80 25 re f",
+        "0.2 g 110 95 30 10 re f",
+        "0.7",
+    );
+    let doc = Arc::new(open(&pdf.bytes()));
+    let (fresh, served, before, after) = put_then_serve(&doc, NEED_PUT, ROWS_WINDOW, |_| {});
+    assert_eq!(served, fresh);
+    assert_eq!(after.prepared_hits, before.prepared_hits + 1, "{after:?}");
+}
+
+/// T-restore (brief S1-233 P2, step 4): a unit outside the served window sets `/Perceptual ri`,
+/// `1 j`, `10 w` and strokes a horizontal line under `/SA true`; a fill outside the window; then
+/// a stroke without its own `w`, `j`, whose first segment touches the first line along its length,
+/// and a fill follow inside the window. The stroke recognizer's memory of the first line, marked
+/// by the fill, moves that segment (`Spent::gradient_after`). The served window, the first two
+/// units jumped, equals its fresh render: the state after a jumped run is the fresh one.
+#[test]
+fn jumped_state_restore() {
+    let mut pdf = Pdf::new(
+        MEDIA,
+        "/G gs /Perceptual ri 1 j 10 w 0 0 1 0 K 20 81.432 m 100 81.432 l S \
+         0 0.5 0 0 k 20 96 60 8 re f \
+         0.5 0 0 0 K 20 71.532 m 100 71.532 l 60 45 l S 0 0.5 0.5 0 k 30 40 60 15 re f",
+    );
+    pdf.resources = "/ExtGState << /G << /SA true >> >>".into();
+    let doc = Arc::new(open(&pdf.bytes()));
+    let (fresh, served, before, after) = put_then_serve(&doc, NEED_PUT, ROWS_WINDOW, |_| {});
+    assert_eq!(served, fresh);
+    assert_eq!(after.units_jumped, before.units_jumped + 2, "{after:?}");
+}
+
+/// The squares of T-cells: the top-left corners in pixels at 1000 ppi. The first four are 4 pt
+/// (56 pixels) wide: the first and fourth cross a 256 line into the only cell of the second
+/// and fourth served windows they meet; the others are 3 to 5 pt, on and across the lines.
+const SQUARES: [(f64, f64); 20] = [
+    (236.0, 236.0),
+    (620.0, 870.0),
+    (1300.0, 700.0),
+    (1010.0, 500.0),
+    (490.0, 1010.0),
+    (760.0, 240.0),
+    (1530.0, 1270.0),
+    (1780.0, 490.0),
+    (240.0, 1260.0),
+    (1270.0, 1010.0),
+    (1530.0, 250.0),
+    (750.0, 760.0),
+    (1010.0, 1250.0),
+    (1780.0, 1010.0),
+    (490.0, 490.0),
+    (100.0, 760.0),
+    (1270.0, 100.0),
+    (1900.0, 1270.0),
+    (760.0, 1400.0),
+    (1540.0, 760.0),
+];
+
+/// T-cells (brief S1-233 P2, step 4): `fills`' page at 1000 ppi (2000 × 1500 pixels: 8 × 6 cells
+/// of 256) with [`SQUARES`] at its end; its 12 w stroke (pixels 336 to 1624 × 304 to 1163) and
+/// its other path units go to coarser levels. Put by a window of 256 at (0, 0); served and
+/// compared with fresh: a 256 on the grid (it meets the first square only outside the square's
+/// top-left cell), a 256 across 2 × 2 cells, a 512, and a 256 that meets the 12 w stroke and the
+/// fourth square only outside their top-left cells.
+#[test]
+fn cells_serve() {
+    let squares: String = (SQUARES.iter().enumerate())
+        .map(|(i, &(x, y))| {
+            let size = if i < 4 { 4.0 } else { 3.0 + (i % 3) as f64 };
+            // 72 / 1000 pt per pixel.
+            let (x, y) = (x * 0.072, 108.0 - y * 0.072 - size);
+            format!(
+                "0.{} 0.3 0 0.1 k {x:.3} {y:.3} {size} {size} re f ",
+                i % 9 + 1
+            )
+        })
+        .collect();
+    let pdf = Pdf::new(MEDIA, &format!("{FILLS} {squares}"));
+    let doc = Arc::new(open(&pdf.bytes()));
+    let kept = KeptDocument::new(doc.clone(), u64::MAX);
+    let square = |x, y, side| Window {
+        x,
+        y,
+        width: side,
+        height: side,
+    };
+    let mut options = Options::new(1000);
+    options.window = Some(square(0, 0, 256));
+    options.kept = Some(kept.clone());
+    measured(&doc, &options);
+    for window in [
+        square(256, 256, 256),
+        square(384, 640, 256),
+        square(900, 300, 512),
+        square(1024, 512, 256),
+    ] {
+        let mut options = Options::new(1000);
+        options.window = Some(window);
+        let fresh = measured(&doc, &options);
+        options.kept = Some(kept.clone());
+        let before = kept.stats();
+        let served = measured(&doc, &options);
+        let after = kept.stats();
+        assert_eq!(served, fresh, "{window:?}");
+        assert_eq!(after.prepared_hits, before.prepared_hits + 1, "{after:?}");
+        assert!(after.units_jumped > before.units_jumped, "{after:?}");
+        assert_eq!(after.redone, 0, "{after:?}");
+    }
+}
+
+/// The diff review of S1-233 P2, finding 2: a run of 250 jumped units (fills, strokes of 2 and
+/// 4 pt and `B`) between two units of a served window of 8 × 8 pixels, units 1 to 250 of the page:
+/// its effect is read from the tree of `prepared::Closed`, blocks 1 to 6 of 32 units, two nodes
+/// from either end. The run's last stroke (unit 200, in its last whole block) touches the next
+/// stroke of the window along its length under `/SA true` and only fills follow it, so the
+/// recognizer's memory after the run is that stroke's (as T-restore). The served window equals its
+/// fresh render field by field; so it does at its least work limit `L` and at `L − 1`, the put
+/// under the same limit (the work is in the page key): there the gate of the last run, the fills
+/// after the window's stroke, fails, and the call is rendered again.
+#[test]
+fn jumped_blocks() {
+    let grid: String = (1..=250)
+        .map(|i| {
+            let (x, y) = (4.0 + 5.4 * f64::from(i % 25), 4.0 + 5.4 * f64::from(i / 25));
+            let shape = match i % 3 {
+                _ if i == 200 => "1 j 10 w 20 81.432 m 100 81.432 l S".into(),
+                1 if i < 200 => format!(
+                    "{} w {x:.2} {y:.2} m {:.2} {:.2} l S",
+                    2 + i % 2 * 2,
+                    x + 4.0,
+                    y + 2.0
+                ),
+                2 if i < 200 => format!(
+                    "2 w {x:.2} {y:.2} m {:.2} {y:.2} l {x:.2} {:.2} l h B",
+                    x + 3.0,
+                    y + 3.0
+                ),
+                _ => format!("{x:.2} {y:.2} {} 3 re f", 2 + i % 4),
+            };
+            let (c, m) = (i % 9 + 1, i % 7 + 1);
+            format!("0.{c} 0 0.{m} 0 k 0 0.{m} 0 0.{c} K {shape} ")
+        })
+        .collect();
+    let mut pdf = Pdf::new(
+        MEDIA,
+        &format!(
+            "/G gs 0 0 0.5 0 k 66 70 12 3 re f {grid}\
+             0.5 0 0 0 K 10 w 20 71.532 m 100 71.532 l 60 60 l S \
+             0 0.5 0 0 k 10 4 8 3 re f 30 4 8 3 re f"
+        ),
+    );
+    pdf.resources = "/ExtGState << /G << /SA true >> >>".into();
+    let doc = Arc::new(open(&pdf.bytes()));
+    let window = Window {
+        x: 96,
+        y: 49,
+        width: 8,
+        height: 8,
+    };
+    let (fresh, served, before, after) = put_then_serve(&doc, NEED_PUT, window, |_| {});
+    assert_eq!(served, fresh);
+    assert_eq!(after.units_jumped, before.units_jumped + 252, "{after:?}");
+    assert_eq!(after.redone, before.redone, "{after:?}");
+    let least = least_limit(&doc, window, |options, work| options.limits.work = work);
+    for limit in [least - 1, least] {
+        let work = |options: &mut Options| options.limits.work = limit;
+        let (fresh, served, before, after) =
+            put_under_then_serve(&doc, (NEED_PUT, work), window, work);
+        assert_eq!(served, fresh, "at {limit} (least {least})");
+        assert_eq!(after.prepared_hits, before.prepared_hits + 1, "{after:?}");
+        let redone = u64::from(limit < least);
+        assert_eq!(
+            after.redone,
+            before.redone + redone,
+            "at {limit}: {after:?}"
+        );
+    }
+}
+
+/// The diff review of S1-233 P2, finding 1: a closed page with a fill of 5 × 5 pt 1,000,000 pt left
+/// of and above the page, at 576 ppi. A window at the page's top-left corner is unbounded to the
+/// left and above and reaches the far fill's box over 31,250 × 31,250 cells of 256 pixels. It
+/// equals its fresh render, and the served call does not walk those cells: the least CPU time of
+/// its samples, each from a store of its own (a served window leaves a page record), is under
+/// 100 ms (measured: 1.9 ms, with that walk 1.42 s).
+#[test]
+fn far_unit_served() {
+    let pdf = Pdf::new(
+        MEDIA,
+        "0.5 0 0 0 k 2 90 10 10 re f 0 0 0.5 0 k -1000000 1000000 5 5 re f \
+         0 0.5 0 0 k 100 60 10 10 re f",
+    );
+    let doc = Arc::new(open(&pdf.bytes()));
+    let options = |at: i32, kept: Option<&KeptDocument>| {
+        let mut options = Options::new(576);
+        options.window = Some(Window {
+            x: at,
+            y: at,
+            width: 256,
+            height: 256,
+        });
+        options.kept = kept.cloned();
+        options
+    };
+    let fresh = measured(&doc, &options(0, None));
+    let [least] = cpu_time::least(cpu_time::ROUNDS, |_| {
+        let kept = KeptDocument::new(doc.clone(), u64::MAX);
+        measured(&doc, &options(512, Some(&kept)));
+        let before = kept.stats();
+        let (spent, served) = cpu_time::spent(|| measured(&doc, &options(0, Some(&kept))));
+        let after = kept.stats();
+        assert_eq!(served, fresh);
+        assert!(after.units_jumped > before.units_jumped, "{after:?}");
+        spent
+    });
+    assert!(least.as_secs_f64() < 0.1, "{least:?}");
+}
+
+/// R-I4's test (brief S1-233 P1, step 2): an image drawn by `Do` outside the served window
+/// (its operator sets the device's intent at `Do`, class (1) of S), then a fill outside the window
+/// whose unit opens with the `Q` that clears it, then a fill inside. The skipped unit's operators
+/// give the device their effects on S: the debug check after the unit compares them with the
+/// put's, and the served window equals its fresh render.
+#[test]
+fn skipped_operators_restore() {
+    let mut pdf = Pdf::new(
+        MEDIA,
+        "q 30 0 0 20 10 80 cm /Im Do Q 0 0 1 0 k 50 80 m 100 100 l 70 75 l h f \
+         0.5 0 0 0 k 20 30 60 20 re f",
+    );
+    pdf.resources = "/XObject << /Im 5 0 R >>".into();
+    pdf.objects = vec![stream(
+        "/Type /XObject /Subtype /Image /Width 2 /Height 2 /ColorSpace /DeviceGray \
+         /BitsPerComponent 8",
+        &[0, 90, 180, 255],
+    )];
+    let doc = Arc::new(open(&pdf.bytes()));
+    let (fresh, served, before, after) = put_then_serve(&doc, NEED_PUT, ROWS_WINDOW, |_| {});
+    assert_eq!(served, fresh);
+    assert_eq!(after.units_skipped, before.units_skipped + 1, "{after:?}");
+}
+
+/// Brief S1-233 P3A: a page of `media`, its content `content` with the image `/Im` drawn over the
+/// page at each `Do`.
+fn clipped_images(media: &str, content: &str) -> Arc<ifpdf_model::Document> {
+    Arc::new(open(&clipped_images_pdf(media, content).bytes()))
+}
+
+/// The file of [`clipped_images`], the image object 5.
+fn clipped_images_pdf(media: &str, content: &str) -> Pdf {
+    let height = media.rsplit(' ').next().expect("a media box");
+    let draw = format!("q 144 0 0 {height} 0 0 cm /Im Do Q");
+    let mut pdf = Pdf::new(media, &content.replace("Do", &draw));
+    pdf.resources = "/XObject << /Im 5 0 R >>".into();
+    pdf.objects = vec![stream(
+        "/Type /XObject /Subtype /Image /Width 2 /Height 2 /ColorSpace /DeviceGray \
+         /BitsPerComponent 8",
+        &[0, 90, 180, 255],
+    )];
+    pdf
+}
+
+/// [`put_then_serve`] of [`PUT_ROWS`] and [`ROWS_WINDOW`] with `limits` in the put too, through a
+/// store of `store` bytes.
+fn put_then_serve_in(
+    doc: &Arc<ifpdf_model::Document>,
+    store: u64,
+    limits: impl Fn(&mut Options),
+) -> (String, String, KeptStats, KeptStats) {
+    let kept = KeptDocument::new(doc.clone(), store);
+    let options = |window, kept: Option<&KeptDocument>| {
+        let mut options = Options::new(PPI);
+        options.window = Some(window);
+        options.kept = kept.cloned();
+        limits(&mut options);
+        options
+    };
+    measured(doc, &options(PUT_ROWS, Some(&kept)));
+    let before = kept.stats();
+    let fresh = measured(doc, &options(ROWS_WINDOW, None));
+    let served = measured(doc, &options(ROWS_WINDOW, Some(&kept)));
+    (fresh, served, before, kept.stats())
+}
+
+/// T-area-need (brief S1-233 P3A (A)): an image over the page under a clip of 8000 edges, a set of
+/// runs (its top edge rises), whose box crosses both windows, so each builds it whole. (1) The served window takes the put's area and
+/// equals its fresh render, the work fields included. (2) The clip sets the served window's least
+/// memory limit `L` (the page without it has a lower one): at `L` the area still comes from the
+/// record, at `L − 1` the window is refused as its fresh render is. (3) Two such clips nested
+/// under a clip cache of one entry: the inner one evicts the living outer one, which the third
+/// draw builds again, so four builds of three nodes come from the record. (4) The put's window holds
+/// the inner of two nested clips, so it builds the outer one over the window's rows first: the
+/// record holds only the whole area, which the served window takes.
+#[test]
+fn clip_area_need() {
+    let clip = |x: f64| {
+        let zigzag: String = (0..8000)
+            .map(|i| {
+                let (dx, y) = (f64::from(i) * 0.0125, 56.0 + f64::from(i) * 0.0035);
+                format!("{:.3} {:.3} l ", x + dx, y + f64::from(i % 2) * 4.0)
+            })
+            .collect();
+        format!("{x} 6 m {zigzag}{:.3} 6 l h W n", x + 100.0)
+    };
+    let doc = clipped_images(MEDIA, &format!("q {} Do Q", clip(20.0)));
+    let least = least_memory(&doc, ROWS_WINDOW);
+    let without = least_memory(&clipped_images(MEDIA, "Do"), ROWS_WINDOW);
+    assert!(
+        without < least,
+        "the clip sets the least: {without} {least}"
+    );
+    let default = Options::new(PPI).limits.memory;
+    for limit in [default, least, least - 1] {
+        let (fresh, served, before, after) = put_then_serve(&doc, PUT_ROWS, ROWS_WINDOW, |o| {
+            o.limits.memory = limit;
+        });
+        assert_eq!(served, fresh, "at {limit} (least {least})");
+        assert_eq!(after.prepared_hits, before.prepared_hits + 1, "{after:?}");
+        let refused = limit < least;
+        assert_eq!(fresh.contains("what: \"memory\""), refused, "{fresh}");
+        assert_eq!(
+            after.clip_areas,
+            before.clip_areas + u64::from(!refused),
+            "{after:?}"
+        );
+    }
+    let (a, b) = (clip(20.0), clip(30.0));
+    let doc = clipped_images(MEDIA, &format!("q {a} Do q {b} Do Q Do q {b} Do Q Q"));
+    let (fresh, served, before, after) =
+        put_then_serve_in(&doc, u64::MAX, |o| o.limits.clip_cache = 1);
+    assert_eq!(served, fresh, "a cache of one entry");
+    assert_eq!(after.clip_areas, before.clip_areas + 4, "{after:?}");
+    let (outer, inner) = ("10 6 m 72 107 l 134 6 l h", "50 88 m 72 100 l 94 88 l h");
+    let content = format!("q {outer} W n q {inner} W n Do Q Do Q");
+    let doc = clipped_images(MEDIA, &content);
+    let (fresh, served, before, after) = put_then_serve_in(&doc, u64::MAX, |_| {});
+    assert_eq!(served, fresh, "the outer clip cut in the put");
+    assert_eq!(after.clip_areas, before.clip_areas + 1, "{after:?}");
+}
+
+/// T-area-store (brief S1-233 P3A (A)): an image on a page of [`TALL`] under a clip of bars of its
+/// height, a short path with a large area. A store that cannot hold the area still serves the
+/// calls, and the window builds its clip: (1) 12 bars, under the budget of an eighth of 1 MiB,
+/// but the calls' first chunk takes the store whole; (2) 50 bars, over the budget of an eighth of
+/// 1.5 MiB, in which their charge would fit. A store without a limit gives both areas. S1-238 (G): a
+/// fill by a shading below both windows shares the budget, first come, first served: its record is
+/// kept beside the area, or alone where the area is over the budget; (3) at the least store that
+/// holds the area of 33 bars the record is not kept, one byte below it the record alone is.
+#[test]
+fn clip_areas_small_store() {
+    let page = |bars: i32| {
+        let path: String = (0..bars)
+            .map(|i| {
+                let step = 144.0 / f64::from(bars);
+                format!("{:.2} 0 {:.2} 432 re ", f64::from(i) * step, step / 2.0)
+            })
+            .collect();
+        let content = format!("q {path}W n Do Q /Pattern cs /P0 scn 20 20 60 60 re f");
+        let mut pdf = clipped_images_pdf(TALL, &content);
+        pdf.resources
+            .push_str(" /Pattern << /P0 << /PatternType 2 /Shading 6 0 R >> >>");
+        pdf.objects.push(AXIAL.as_bytes().to_vec());
+        Arc::new(open(&pdf.bytes()))
+    };
+    for (bars, store) in [(12, 1 << 20), (50, 3 << 19)] {
+        let doc = page(bars);
+        let small = (0, u64::from(bars == 50));
+        for (store, (areas, shadings)) in [(store, small), (u64::MAX, (1, 1))] {
+            let (fresh, served, before, after) = put_then_serve_in(&doc, store, |_| {});
+            assert_eq!(served, fresh, "{bars} bars in {store}");
+            assert_eq!(
+                after.prepared_hits,
+                before.prepared_hits + 1,
+                "{bars} bars in {store}: {after:?}"
+            );
+            assert_eq!(
+                (after.clip_areas, after.shadings),
+                (before.clip_areas + areas, before.shadings + shadings),
+                "{bars} bars in {store}: {after:?}"
+            );
+        }
+    }
+    let doc = page(33);
+    let kept = |store: u64| {
+        let (fresh, served, _, after) = put_then_serve_in(&doc, store, |_| {});
+        assert_eq!(served, fresh, "33 bars in {store}");
+        (after.clip_areas, after.shadings)
+    };
+    let least = least_fit(|store| kept(store).0 == 1);
+    assert_eq!((kept(least - 1), kept(least)), ((0, 1), (1, 0)), "{least}");
+}
+
+/// A sampled function of one input and `outputs` outputs, five samples rising and falling, so that
+/// its monotonicity is decided by its table's marks.
+fn sampled(outputs: usize) -> Vec<u8> {
+    let samples: Vec<u8> = (0..5)
+        .flat_map(|i| (0..outputs).map(move |k| [10u8, 200, 90, 250, 40][(i + k) % 5]))
+        .collect();
+    stream(
+        &format!(
+            "/FunctionType 0 /Domain [0 1] /Range [{}] /Size [5] /BitsPerSample 8",
+            "0 1 ".repeat(outputs)
+        ),
+        &samples,
+    )
+}
+
+/// Page (1) of T-shade: ten draws by a shading at the page's top, in cells of 22 x 20 pt, and at its
+/// bottom a solid fill in their DeviceN space and a shading fill by their bare sampled function.
+/// `before` is drawn first.
+fn shades_page(before: &str) -> Pdf {
+    let dn = "/ColorSpace [/DeviceN [/A /B] /DeviceCMYK 5 0 R]";
+    let axial = |extra: &str, function: &str| {
+        format!(
+            "<< /ShadingType 2 {dn} /Coords [0 0 144 0] /Extend [true true] {extra} \
+             /Function {function} >>"
+        )
+        .into_bytes()
+    };
+    let wide = include_bytes!("../../ifpdf-color/src/group/WideGamutCompat-v4.icc");
+    let objects = vec![
+        // 5: the tint transform; 6: the bare sampled function.
+        stream(
+            "/FunctionType 4 /Domain [0 1 0 1] /Range [0 1 0 1 0 1 0 1]",
+            b"{ 0 0 }",
+        ),
+        sampled(2),
+        // 7: axial; 8: free-form triangles over the second cell.
+        axial("", "6 0 R"),
+        stream(
+            &format!(
+                "/ShadingType 4 {dn} /BitsPerCoordinate 8 /BitsPerComponent 8 /BitsPerFlag 8 \
+                 /Decode [32 54 82 102 0 1] /Function 6 0 R"
+            ),
+            &[0, 0, 0, 0, 0, 255, 0, 120, 0, 120, 255, 255],
+        ),
+        // 9: cut by its `/BBox`.
+        axial("/BBox [90 84 104 97]", "6 0 R"),
+        // 10: a type 4 function whose first output leaves its `/Range`.
+        axial("", "11 0 R"),
+        stream(
+            "/FunctionType 4 /Domain [0 1] /Range [0 1 0 1]",
+            b"{ dup 4 mul exch }",
+        ),
+        // 12: two sampled parts.
+        axial(
+            "",
+            "<< /FunctionType 3 /Domain [0 1] /Bounds [0.5] /Encode [0 1 0 1] \
+             /Functions [13 0 R 14 0 R] >>",
+        ),
+        sampled(2),
+        sampled(2),
+        // 15, 16: the soft mask's group and its shading.
+        stream(
+            "/Type /XObject /Subtype /Form /BBox [0 0 144 108] \
+             /Group << /S /Transparency /CS /DeviceGray >> \
+             /Resources << /Shading << /Sh 16 0 R >> >>",
+            b"q 116 82 22 20 re W n /Sh sh Q",
+        ),
+        b"<< /ShadingType 2 /ColorSpace /DeviceGray /Coords [116 0 138 0] \
+           /Function << /FunctionType 2 /Domain [0 1] /C0 [0.2] /C1 [1] /N 1 >> >>"
+            .to_vec(),
+        // 17 to 19: a group in its own ICC space, a shading of that space whose function leaves
+        // [0, 1] within the space's `/Range`.
+        stream(
+            "/Type /XObject /Subtype /Form /BBox [0 0 144 108] \
+             /Group << /S /Transparency /I true /CS [/ICCBased 18 0 R] >> \
+             /Resources << /Pattern << /P << /PatternType 2 /Shading 19 0 R >> >> >>",
+            b"/Pattern cs /P scn 88 58 22 20 re f",
+        ),
+        stream("/N 3 /Range [-1 2 -1 2 -1 2]", wide),
+        b"<< /ShadingType 2 /ColorSpace [/ICCBased 18 0 R] /Coords [0 0 144 0] \
+           /Function << /FunctionType 2 /Domain [0 1] /C0 [0.1 0.2 0.3] /C1 [1.8 0.5 0.4] \
+           /N 1 >> >>"
+            .to_vec(),
+        // 20: an axis left of its cell, which its `/Background` paints: a CalGray other than black is
+        // a count of the page (`cal`), which the draw's question of black does not give.
+        b"<< /ShadingType 2 /Coords [0 0 10 0] /Background [0.43] \
+           /ColorSpace [/CalGray << /WhitePoint [0.9505 1 1.089] /Gamma 2.2 >>] \
+           /Function << /FunctionType 2 /Domain [0 1] /C0 [0.2] /C1 [0.43] /N 1 >> >>"
+            .to_vec(),
+    ];
+    let content = format!(
+        "{before} /Pattern cs /P7 scn 4 82 22 20 re f /P8 scn 32 82 22 20 re f \
+         q 0 0 1 1 re W n /P7 scn 60 82 22 20 re f Q /P9 scn 88 82 22 20 re f \
+         q /M gs 0 1 0 0 k 116 82 22 20 re f Q \
+         /PW scn 4 58 22 20 re f /P10 scn 32 58 22 20 re f /P12 scn 60 58 22 20 re f \
+         /P20 scn 116 58 22 20 re f /Fm Do \
+         /DN cs 0.3 0.6 scn 4 4 40 20 re f /Pattern cs /P7 scn 60 4 40 20 re f"
+    );
+    let patterns: String = [7, 8, 9, 10, 12, 20]
+        .map(|k| format!("/P{k} << /PatternType 2 /Shading {k} 0 R >> "))
+        .concat();
+    let resources = format!(
+        "/ColorSpace << /DN [/DeviceN [/A /B] /DeviceCMYK 5 0 R] >> /XObject << /Fm 17 0 R >> \
+         /Pattern << {patterns}/PW << /PatternType 2 /Shading 7 0 R \
+         /ExtGState << /TR /Default >> >> >> \
+         /ExtGState << /M << /SMask << /S /Luminosity /G 15 0 R >> >> >>"
+    );
+    shading_page(&content, &resources, objects)
+}
+
+/// The bottom of the page of T-shade: page rows 105 to 149.
+const SHADES_BOTTOM: Window = Window {
+    x: 0,
+    y: 105,
+    width: 200,
+    height: 45,
+};
+
+/// T-shade (brief S1-238 P1, (G)): after the put at the page's top, a window at its bottom that
+/// misses every shading there, then one that meets the first alone, through one store: each equals
+/// its fresh render in every `Spent` field, and [`KeptStats::shadings`] counts the draws it missed.
+/// Page (1): [`shades_page`]. Page (2): a radial `sh` without transparency, alone, so that the record
+/// of the window that misses it would serve the one that meets it, were its extent forgotten. Page
+/// (3), in the draft: a fill by a cubic table keeps no record, since the table's first evaluation
+/// alone is charged the scan of its nodes.
+#[test]
+fn shadings_served() {
+    let window = |x, y, width, height| Window {
+        x,
+        y,
+        width,
+        height,
+    };
+    let top = window(0, 0, 200, 72);
+    let radial = shading_page(
+        "q 10 60 60 40 re W n /Sh0 sh Q",
+        "/Shading << /Sh0 5 0 R >>",
+        vec![
+            b"<< /ShadingType 3 /ColorSpace /DeviceCMYK /Coords [30 80 3 45 85 12] \
+               /Extend [true true] /Function 6 0 R >>"
+                .to_vec(),
+            sampled(4),
+        ],
+    );
+    let cubic = shading_page(
+        "0 1 0 0 k 4 4 20 10 re f /Pattern cs /P0 scn 10 60 60 40 re f",
+        "/Pattern << /P0 << /PatternType 2 /Shading 5 0 R >> >>",
+        vec![
+            b"<< /ShadingType 2 /ColorSpace /DeviceCMYK /Coords [0 0 144 0] /Function 6 0 R >>"
+                .to_vec(),
+            stream(
+                "/FunctionType 0 /Domain [0 1] /Range [0 1 0 1 0 1 0 1] /Size [5] /Order 3 \
+                 /Decode [-0.5 1.5 0 1 0 1 0 1] /BitsPerSample 8",
+                &[
+                    [10, 200, 90, 250],
+                    [200, 90, 250, 40],
+                    [90, 250, 40, 10],
+                    [250, 40, 10, 200],
+                    [40, 10, 200, 90],
+                ]
+                .concat(),
+            ),
+        ],
+    );
+    for (name, pdf, served) in [
+        (
+            "shadings",
+            shades_page(""),
+            &[(SHADES_BOTTOM, 10), (window(0, 5, 38, 33), 10)][..],
+        ),
+        (
+            "sh",
+            radial,
+            &[(SHADES_BOTTOM, 1), (window(0, 5, 100, 40), 0)][..],
+        ),
+        ("draft", cubic, &[(SHADES_BOTTOM, 0)][..]),
+    ] {
+        let doc = Arc::new(open(&pdf.bytes()));
+        let kept = KeptDocument::new(doc.clone(), u64::MAX);
+        let render = |window: Window, kept: Option<&KeptDocument>| {
+            let mut options = strip_options(window, Options::new(PPI).limits.memory, kept);
+            options.draft = name == "draft";
+            measured(&doc, &options)
+        };
+        let put = render(top, Some(&kept));
+        assert_eq!(put, render(top, None), "{name}: the put");
+        for &(window, missed) in served {
+            let before = kept.stats();
+            let fresh = render(window, None);
+            // The page draws what its notes tell: a value out of the space's reach, the pattern's
+            // `/TR`, a type 4 function beyond its `/Range`.
+            for note in ["pdf.gs_limit", "/TR /Default", "outside its /Range"] {
+                assert_eq!(
+                    fresh.contains(note),
+                    name == "shadings",
+                    "{name}: {note}: {fresh}"
+                );
+            }
+            assert_eq!(render(window, Some(&kept)), fresh, "{name}: {window:?}");
+            let after = kept.stats();
+            assert_eq!(
+                (after.shadings, after.redone),
+                (before.shadings + missed, 0),
+                "{name}: {window:?}: {after:?}"
+            );
+        }
+    }
+}
+
+/// T-shade-need (brief S1-238 P1, (G)): the served window of T-shade under a limit one below its
+/// least, then at it: refused as its fresh render is, then served from the records. The function
+/// calls and the pieces are the same in every window and their limits are in the page key, so one
+/// below them the put is refused too and nothing is kept. The memory is not in the key: a shading
+/// fill of 500 edges at the page's top sets the least.
+#[test]
+fn shading_need() {
+    let zigzag: String = (0..500)
+        .map(|i| format!("{:.3} {} l ", 4.0 + f64::from(i) * 0.01, 84 + (i % 2) * 18))
+        .collect();
+    let doc = |before: &str| Arc::new(open(&shades_page(before).bytes()));
+    let (plain, edges) = (
+        doc(""),
+        doc(&format!("/Pattern cs /P7 scn 4 84 m {zigzag}h f")),
+    );
+    let page = plain.page(1).expect("page 1").expect("page");
+    let bottom = strip_options(SHADES_BOTTOM, Options::new(PPI).limits.memory, None);
+    let count = ifpdf_render::render_measured(&plain, &page, &bottom).1;
+    let least = least_memory(&edges, SHADES_BOTTOM);
+    let under = strip_options(SHADES_BOTTOM, least - 1, None);
+    let without = ifpdf_render::render(&plain, &page, &under);
+    assert!(without.is_ok(), "the edges set the least");
+    type Set = fn(&mut Options, u64);
+    let ops: Set = |o, limit| o.color.function_ops = limit;
+    let pieces: Set = |o, limit| o.limits.shade_pieces = limit;
+    let memory: Set = |o, limit| o.limits.memory = limit;
+    for (what, doc, least, set, put_set) in [
+        ("function_ops", &plain, count.color.function_ops, ops, ops),
+        ("shade_pieces", &plain, count.shade_pieces, pieces, pieces),
+        ("memory", &edges, least, memory, |_, _| {}),
+    ] {
+        for limit in [least - 1, least] {
+            let (fresh, served, before, after) = put_under_then_serve(
+                doc,
+                (PUT_ROWS, |o: &mut Options| put_set(o, limit)),
+                SHADES_BOTTOM,
+                |o| set(o, limit),
+            );
+            assert_eq!(served, fresh, "{what}: {limit} of {least}");
+            let refused = fresh.contains(&format!("what: \"{what}\""));
+            assert_eq!(refused, limit < least, "{what}: {limit} of {least}");
+            let put = u64::from(!refused || what == "memory");
+            assert_eq!(
+                after.prepared_hits,
+                before.prepared_hits + put,
+                "{what}: {after:?}"
+            );
+            assert_eq!(
+                after.shadings > before.shadings,
+                !refused,
+                "{what}: {after:?}"
+            );
+        }
+    }
 }

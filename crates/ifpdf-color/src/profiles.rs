@@ -324,9 +324,15 @@ impl Profiles {
 
     /// A source with the bytes `bytes` reaches the output without a link: byte-equal to
     /// the output profile and, under a proof profile, to the proof as well (brief
-    /// S1-78-P3, item 6: S equal to D is no skip, S equal to R is).
+    /// S1-78-P3, item 6: S equal to D is no skip, S equal to R is). The set's own default CMYK
+    /// profile was compared when the set was made ([`Profiles::cmyk_identity`]; S1-238 (D)).
     pub(crate) fn direct(&self, bytes: &[u8]) -> bool {
-        *bytes == self.output[..] && !self.proofs(Some(bytes))
+        let same = if std::ptr::eq(bytes, self.cmyk()) {
+            self.cmyk_identity
+        } else {
+            *bytes == self.output[..]
+        };
+        same && !self.proofs(Some(bytes))
     }
 
     /// [`Profiles::proofs`] for the default space `kind` (the bytes its link in

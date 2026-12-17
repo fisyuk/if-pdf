@@ -12,7 +12,7 @@ use crate::fill::{Coverage, Fill, Paint, Rule, Variant, pixels, reaches};
 use crate::fixed::to_fixed;
 use crate::flatten::FPoint;
 use crate::guard::Frame;
-use crate::limits::{Error, Limits, Work, check};
+use crate::limits::{Error, Limits, Need, Work, check_need};
 use crate::outline::{Method, Outline, Plan, plan, wide, write};
 use crate::path::Path;
 use crate::region::{Area, PixelRect, Runs};
@@ -21,6 +21,9 @@ use crate::region::{Area, PixelRect, Runs};
 ///
 /// `None` — neither a path nor a current point: the clip does not change (G10). A path of a single
 /// `m` is an empty rectangle at the current point (G09).
+///
+/// The work's [`Work::need`] covers every comparison of the build (brief S1-233 P3A): under limits
+/// of work and memory at least the need the build gives the same area and work.
 pub fn clip(
     old: &Area,
     path: &Path,
@@ -108,8 +111,10 @@ pub fn clip_with(
         return Ok(Some((Area::Runs(Runs::default()), Work::default())));
     }
     plan.check()?;
-    check("work", plan.points, limits.work)?;
-    check("memory", plan.memory(path.subpaths_len()), limits.memory)?;
+    let mut need = Need::default();
+    check_need("work", plan.points, limits.work, &mut need.work)?;
+    let points = plan.memory(path.subpaths_len());
+    check_need("memory", points, limits.memory, &mut need.memory)?;
     let outline = write(path, &plan, Method::Exact, flatness, frame)?;
     if any_part
         && let Area::Rect(old_rect) = old
@@ -118,13 +123,14 @@ pub fn clip_with(
     {
         let work = Work {
             edges: outline.edges(),
-            records: 0,
             memory: outline.memory(),
-            double: 0,
+            need,
+            ..Work::default()
         };
         return Ok(Some((Area::Rect(rect.intersect(old_rect)), work)));
     }
-    let (runs, work) = general(&outline, old, rule, coverage, flatness, frame, limits)?;
+    let (runs, mut work) = general(&outline, old, rule, coverage, flatness, frame, limits)?;
+    work.need = work.need.max(need);
     Ok(Some((normalize(runs), work)))
 }
 

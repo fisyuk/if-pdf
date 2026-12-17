@@ -50,6 +50,13 @@ use crate::{ColorLimits, KeepBlack, Options, PageRecord, PreparedPage, Profiles}
 ///   count. Beside the records, one prepared page per page and level holds the calls of a window
 ///   render's walk, which a later window of the level that no record serves replays without the
 ///   walk; it is charged to the store's limit as the other entries ([`KeptStats::prepared_held`]).
+///   It also holds the clip areas the render built over the whole page, within the smaller of
+///   512 MiB and an eighth of the limit, which the later windows take instead of building them
+///   ([`KeptStats::clip_areas`]), and within the same budget the answers of the render's draws by a
+///   shading of types 2 to 7, which a later window that such a draw misses takes instead of
+///   evaluating the shading ([`KeptStats::shadings`]). Both are charged to the store's limit when
+///   that render ends, so while it runs it may hold up to that budget beyond the store's limit and
+///   [`crate::Limits::memory`].
 ///   Records of several resolutions live at once, evicted least recently used first with the other
 ///   entries. A window samples an image only over its own area, so a record whose render cut an
 ///   image serves only renders of the same window; another window of that level renders its own
@@ -102,7 +109,11 @@ pub struct KeptDocument(Arc<Inner>);
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct KeptStats {
     /// The bytes the entries hold now. The image captures in progress are not in it, though they
-    /// count against the limit.
+    /// count against the limit. Entries are counted as the system allocator's blocks (the macOS
+    /// class table; an estimate elsewhere), not as data lengths. A clip area the prepared page
+    /// keeps ([`KeptStats::clip_areas`]) and shares with image draws of page records counts in the
+    /// prepared page and in each of those records, so on such a page `held` is over the real heap
+    /// and entries leave earlier than they must.
     pub held: u64,
     /// The entries now.
     pub items: u64,
@@ -129,12 +140,48 @@ pub struct KeptStats {
     pub prepared_held: u64,
     /// Renders served from a prepared page: the walk replayed.
     pub prepared_hits: u64,
+    /// Path sites of those renders served by the outside work on record (brief S1-232, step 1):
+    /// a fill or stroke whose box misses the window, under room no smaller than its need, took the
+    /// put's answer without the walker or the stroker; and text paints likewise (brief S1-233 P3
+    /// (T2)): a text show of `Tr` 0 or 4 with an em of 32 device rows or more, on a page where the
+    /// font engine's answers do not depend on the window, took it in place of its glyphs. A render
+    /// adds its count when it returns, a refused one included.
+    pub shortcuts: u64,
+    /// Drawing units those renders skipped (brief S1-233 (I)): a solid path paint, or a text
+    /// paint of [`KeptStats::shortcuts`] with the font queries before it (P3 (J)), on a page
+    /// without the compositor whose box misses the window, every site of it served by the outside
+    /// work on record, its operators given to the device as their effects on its state alone. A
+    /// render adds its count when it returns, a refused one included.
+    pub units_skipped: u64,
+    /// Of those units, the ones jumped (brief S1-233 P2): on a page whose record holds no call
+    /// that reaches the colour conversion but the colour parts of path and text paints, a unit
+    /// under the page clip whose box misses the window is not visited; its work and limit checks
+    /// are taken by the run of such units, its colour part from the put. A render adds its count
+    /// when it returns.
+    pub units_jumped: u64,
+    /// Renders from a prepared page rendered again without jumps (brief S1-233 P2 (R)): a run of
+    /// jumped units held a limit check that the fresh render would fail or decide by the walk, or
+    /// the call refused. 0 where no limit is tight.
+    pub redone: u64,
+    /// Clip areas those renders took from the prepared page instead of building them (brief
+    /// S1-233 P3A): the put keeps the areas it built over the whole page, rectangles too, within
+    /// the smaller of 512 MiB and an eighth of the store's limit. A render adds its count when it
+    /// returns, a refused one included.
+    pub clip_areas: u64,
+    /// Draws by a shading those renders answered from the prepared page (brief S1-238 P1, (G)): a
+    /// fill with a shading pattern or `sh`, of types 2 to 7, that misses the window, or whose area
+    /// is empty, under room no smaller than its need: the fill, the `/BBox` clip and the
+    /// evaluation are the put's. The records share the budget of [`KeptStats::clip_areas`]. A
+    /// render adds its count when it returns, a refused one included.
+    pub shadings: u64,
 }
 
 struct Inner {
     doc: Arc<Document>,
     limit: u64,
     store: Mutex<Store>,
+    /// [`KeptDocument::replay_whole`].
+    whole: std::sync::atomic::AtomicBool,
 }
 
 #[derive(Default)]
@@ -261,13 +308,28 @@ struct Entry {
 }
 
 impl KeptDocument {
-    /// A store for `doc` holding at most `limit` bytes; `0` keeps nothing.
+    /// A store for `doc` holding at most `limit` bytes; `0` keeps nothing. Entries are counted as
+    /// the system allocator's blocks (the macOS class table; an estimate elsewhere), not as data
+    /// lengths.
     pub fn new(doc: Arc<Document>, limit: u64) -> KeptDocument {
         KeptDocument(Arc::new(Inner {
             doc,
             limit,
             store: Mutex::new(Store::default()),
+            whole: std::sync::atomic::AtomicBool::new(false),
         }))
+    }
+
+    /// While `on`, a prepared page replays every call, as before brief S1-233: no unit is
+    /// skipped or jumped. For tests only.
+    #[doc(hidden)]
+    pub fn replay_whole(&self, on: bool) {
+        self.0.whole.store(on, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// [`KeptDocument::replay_whole`].
+    pub(crate) fn whole(&self) -> bool {
+        self.0.whole.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// The kept document: a render uses the store only for it.
@@ -520,6 +582,43 @@ impl KeptDocument {
         }
     }
 
+    /// The path sites a replay served by the shortcut (brief S1-232, step 1) and the units it
+    /// skipped (S1-233 (I)).
+    pub(crate) fn shortcuts_taken(&self, (count, units, jumped): (u64, u64, u64)) {
+        if (count > 0 || units > 0)
+            && let Some(mut store) = self.lock()
+        {
+            store.stats.shortcuts += count;
+            store.stats.units_skipped += units;
+            store.stats.units_jumped += jumped;
+        }
+    }
+
+    /// The clip areas a replay took from the record (brief S1-233 P3A (A)).
+    pub(crate) fn clip_areas_taken(&self, count: u64) {
+        if count > 0
+            && let Some(mut store) = self.lock()
+        {
+            store.stats.clip_areas += count;
+        }
+    }
+
+    /// The shading draws a replay answered from their records (brief S1-238 P1 (G)).
+    pub(crate) fn shadings_taken(&self, count: u64) {
+        if count > 0
+            && let Some(mut store) = self.lock()
+        {
+            store.stats.shadings += count;
+        }
+    }
+
+    /// A render from a prepared page rendered again without jumps (brief S1-233 P2 (R)).
+    pub(crate) fn redone(&self) {
+        if let Some(mut store) = self.lock() {
+            store.stats.redone += 1;
+        }
+    }
+
     /// Put a prepared page of `bytes` (brief S1-215 P4 (C)): its recording's `charge` is emptied
     /// under the lock, its bytes leaving `pending`, and the page is put as a keyed entry with all
     /// its bytes; it replaces the prepared page of an equal key.
@@ -562,7 +661,7 @@ impl KeptDocument {
         record: Arc<Kept>,
         mut charge: Option<Charge>,
     ) {
-        let bytes = record.bytes();
+        let bytes = record.held();
         if let Some(mut store) = self.lock() {
             if let Some(charge) = charge.as_mut()
                 && Arc::ptr_eq(&charge.kept.0, &self.0)
@@ -593,7 +692,15 @@ pub(crate) struct Charge {
     bytes: u64,
 }
 
+/// The bytes of whole clip areas a prepared page keeps at most (brief S1-233 P3A (A)).
+const AREAS: u64 = 512 << 20;
+
 impl Charge {
+    /// The bytes of whole clip areas a prepared page recorded under this charge keeps at most.
+    pub(crate) fn areas_budget(&self) -> u64 {
+        AREAS.min(self.kept.0.limit / 8)
+    }
+
     /// Grant a new chunk of `bytes` to the capture, under the store lock. Refused at once, evicting
     /// and charging nothing, when `pending + bytes > limit` or the lock is poisoned; else the least
     /// recently used entries leave while `held + pending + bytes > limit`, and `pending` grows by
@@ -887,6 +994,133 @@ const _: fn() = || {
     fn shared<T: Clone + Send + Sync>() {}
     shared::<KeptDocument>();
 };
+
+/// The largest request of the allocator's quarter classes (brief S1-234 P1, D3); above it a
+/// block is rounded up to [`BLOCK_PAGE`].
+const BLOCK_MEDIUM: u64 = 32 * 1024;
+
+/// The quantum of a block above [`BLOCK_MEDIUM`].
+const BLOCK_PAGE: u64 = 16 * 1024;
+
+/// The block the system allocator gives a request of `n` bytes (brief S1-234 P1, D3; the class
+/// table of the task's `measurements.md`, checked by `block_tests`): 0 for an empty buffer; up to
+/// 128 bytes `n` rounded up to 16; up to 32 KiB the least of 1.25, 1.5, 1.75 and 2 × 2^m at or
+/// above `n` (2^m < `n` ≤ 2^(m+1)); above, `n` rounded up to 16 KiB. The same function serves every
+/// target, so the charge does not depend on the platform (elsewhere it is an estimate).
+pub(crate) fn block(n: u64) -> u64 {
+    match n {
+        0 => 0,
+        1..=128 => n.div_ceil(16) * 16,
+        129..=BLOCK_MEDIUM => {
+            let quarter = 1u64 << (61 - (n - 1).leading_zeros());
+            n.div_ceil(quarter) * quarter
+        }
+        _ => n.div_ceil(BLOCK_PAGE).saturating_mul(BLOCK_PAGE),
+    }
+}
+
+/// [`block`] of `n` elements of `T`.
+pub(crate) fn block_of<T>(n: usize) -> u64 {
+    block((n as u64).saturating_mul(std::mem::size_of::<T>() as u64))
+}
+
+/// [`block`] of a vector at its capacity.
+pub(crate) fn vec_block<T>(v: &Vec<T>) -> u64 {
+    block_of::<T>(v.capacity())
+}
+
+/// [`block`] of an `Arc<T>`: the value and the two counts.
+pub(crate) fn arc_block<T>() -> u64 {
+    block(std::mem::size_of::<T>() as u64 + 16)
+}
+
+/// [`block`] of an `Arc<[T]>` of `n` elements: the two counts and the elements.
+pub(crate) fn arc_slice_block<T>(n: usize) -> u64 {
+    block((n as u64).saturating_mul(std::mem::size_of::<T>() as u64) + 16)
+}
+
+/// `v` in a block of its length, for a store path (brief S1-234 P1, D3): it replaces
+/// `shrink_to_fit` and `into_boxed_slice` of a `Vec` whose capacity exceeds its length. Up to a
+/// capacity of 32 KiB the elements move to a block of exactly their size (a shrink of such a block
+/// to more than half its size keeps the old block); above it `v` shrinks in place, and the
+/// allocator trims the block to [`block`] of its length.
+pub(crate) fn fit<T>(v: &mut Vec<T>) {
+    if v.capacity() == v.len() {
+        return;
+    }
+    let bytes = (v.capacity() as u64).saturating_mul(std::mem::size_of::<T>() as u64);
+    if bytes > BLOCK_MEDIUM {
+        v.shrink_to_fit();
+        return;
+    }
+    let mut exact = Vec::with_capacity(v.len());
+    exact.append(v);
+    *v = exact;
+}
+
+/// `v` as a boxed slice in a block of its length ([`fit`]).
+pub(crate) fn boxed<T>(mut v: Vec<T>) -> Box<[T]> {
+    fit(&mut v);
+    v.into_boxed_slice()
+}
+
+/// T-block (brief S1-234 P1): [`block`] and [`fit`] against the system allocator.
+#[cfg(all(test, target_os = "macos"))]
+#[allow(unsafe_code)]
+mod block_tests {
+    use super::{block, fit};
+
+    /// The allocator's block of a fresh request of `n` bytes.
+    fn malloc_block(n: usize) -> u64 {
+        // SAFETY: `malloc` of `n` > 0 bytes, its size read and the block freed at once.
+        unsafe {
+            let p = libc::malloc(n);
+            assert!(!p.is_null(), "malloc({n})");
+            let size = libc::malloc_size(p);
+            libc::free(p);
+            size as u64
+        }
+    }
+
+    /// 2^m - 1, 2^m and 2^m + 1 up to 2^`top`.
+    fn edges(top: u32) -> impl Iterator<Item = usize> {
+        (1..=top).flat_map(|m| [(1usize << m) - 1, 1 << m, (1 << m) + 1])
+    }
+
+    /// Exact up to 2 MiB. Above it the allocator may serve a large request from a larger block
+    /// freed earlier in the process (measured, the task's `measurements.md`: 2^21 + 1 bytes get
+    /// 2,113,536 in a fresh process and 2,408,448 inside this test binary), so [`block`], the
+    /// fresh process's block, is a lower bound there.
+    #[test]
+    fn block_is_the_allocators() {
+        for n in (1..=40_000).chain(edges(24)) {
+            let real = malloc_block(n);
+            if n <= 1 << 21 {
+                assert_eq!(block(n as u64), real, "a request of {n} bytes");
+            } else {
+                assert!(real >= block(n as u64), "a request of {n} bytes: {real}");
+            }
+        }
+    }
+
+    #[test]
+    fn fit_leaves_the_block_of_its_length() {
+        for n in (1..=40_000).step_by(7).chain(edges(20)) {
+            let mut v: Vec<u8> = Vec::new();
+            for k in 0..n {
+                v.push(k as u8);
+            }
+            fit(&mut v);
+            // SAFETY: the pointer of a live allocation of `v` (n > 0), read only.
+            let size = unsafe { libc::malloc_size(v.as_ptr().cast()) } as u64;
+            assert_eq!(size, block(n as u64), "{n} bytes after fit");
+            assert!(
+                v.iter().enumerate().all(|(k, &b)| b == k as u8),
+                "{n}: the bytes"
+            );
+        }
+    }
+}
 
 /// T2 of brief S1-206: the charge of the captures in progress.
 #[cfg(test)]

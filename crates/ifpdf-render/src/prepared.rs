@@ -9,14 +9,18 @@ use std::mem::size_of;
 use std::sync::{Arc, Weak};
 
 use ifpdf_content::{
-    Clip, Color, ColorOwned, Flow, Font, GState, GStateOwned, Glyph, Lookup, Operator,
+    Clip, Color, ColorOwned, ColorSpace, Flow, Font, GState, GStateOwned, Glyph, Lookup, Operator,
     OperatorOwned, Paint, PaintKindOwned, PaintOwned, Scope, ScopeOwned, Sink, SoftMask, Tile,
     Tiling, TilingOwned,
 };
 use ifpdf_model::{Object, Resources};
 
-use crate::device::{Device, Site, site_bytes};
+use crate::device::{
+    Agg, AreaRecord, ColorEnd, ColorOut, Device, FontEnd, Nodes, OpKind, OpName, Site, UnitBox,
+    site_bytes, stroke_gradient,
+};
 use crate::kept::Charge;
+use crate::kept::{arc_block, block, block_of, vec_block as block_vec};
 
 /// The bytes a recording asks its store for at a time.
 const CHUNK: u64 = 1 << 20;
@@ -27,17 +31,24 @@ const CANCEL_POLL: usize = 1024;
 
 /// One call of the walk with its answer.
 pub(crate) enum Call {
+    /// An operator whose operands or state the device reads ([`OpKind::State`]).
     Operator {
         op: OperatorOwned,
         state: Arc<GStateOwned>,
         flow: Flow,
     },
+    /// S1-238 (Q): an operator the device reads the name of.
+    Named(OpName),
+    /// S1-238 (Q): an operator the device reads nothing of, and the quiet ones right after it.
+    Quiet,
     Paint {
         paint: Box<PaintOwned>,
         state: Arc<GStateOwned>,
         flow: Flow,
         /// The drawing's path sites with their outside work (brief S1-215 P4 (C), the shortcut).
         sites: Option<Arc<[Site]>>,
+        /// The outcomes of its colour calls (brief S1-233 P2 (C)), equal consecutive ones shared.
+        colors: Option<Arc<[ColorOut]>>,
     },
     Enter {
         scope: Box<ScopeOwned>,
@@ -83,6 +94,27 @@ pub(crate) enum Call {
     },
 }
 
+/// S1-233 (I): a skippable drawing unit of the record: the calls `start..=end` and its box at the
+/// level (rows, columns; [`Device::unit_box`]). A unit is a paint with the calls since the
+/// previous unit, scope entry or exit, and the operator call that follows the paint (the
+/// interpreter gives a painting operator, `Do` included, after its paint); units that are not
+/// skippable are not listed (they are always replayed).
+#[derive(Clone, Copy)]
+pub(crate) struct Unit {
+    start: usize,
+    end: usize,
+    rows: (i32, i32),
+    cols: (i32, i32),
+    /// S1-233 P2 (J): the paint is under the page clip, sets no clip and strokes without a dash.
+    jump: bool,
+    /// S1-233 P3 (J): a text paint's unit, with the font queries before it: listed on a font-closed
+    /// page alone.
+    text: bool,
+    /// The debug check: class (1) of S after the unit in the put.
+    #[cfg(debug_assertions)]
+    after: crate::device::ClassOne,
+}
+
 /// A shared node whose life the device watches, by the address of the record's copy.
 #[derive(Clone, Copy)]
 enum Dead {
@@ -100,7 +132,52 @@ enum Dead {
 pub(crate) struct Calls {
     pub(crate) calls: Vec<Call>,
     deaths: Vec<(usize, Dead)>,
+    /// The skippable units in order (brief S1-233 (I)).
+    units: Vec<Unit>,
+    /// S1-233 P2: what a closed page's served call jumps by; `None` for an open page.
+    closed: Option<Box<Closed>>,
+    /// S1-233 P3A (A): the whole areas of the record's clip nodes.
+    areas: Option<Arc<AreaRecord>>,
+    /// S1-233 P3 (T2): the page is font-closed, and the put's final font values.
+    fonts: bool,
+    font_end: Option<Arc<FontEnd>>,
     pub(crate) bytes: u64,
+}
+
+impl Calls {
+    /// S1-233 P2 (C): the put's final colour values of a closed page; its bytes join the record's.
+    pub(crate) fn set_end(&mut self, end: ColorEnd) {
+        if let Some(closed) = self.closed.as_mut() {
+            self.bytes = self.bytes.saturating_add(end.bytes());
+            closed.end = Some(end);
+        }
+    }
+
+    /// S1-233 P2: the page is open after all (the end of the put reached the converter).
+    pub(crate) fn open(&mut self) {
+        if let Some(closed) = self.closed.take() {
+            self.bytes = self.bytes.saturating_sub(closed.bytes);
+        }
+    }
+
+    /// S1-233 P3 (T2): the put's final font values of a font-closed page; their bytes join the
+    /// record's.
+    pub(crate) fn set_fonts(&mut self, end: Option<FontEnd>) {
+        if let Some(end) = end.filter(|_| self.fonts) {
+            self.bytes = self.bytes.saturating_add(end.bytes());
+            self.font_end = Some(Arc::new(end));
+        }
+    }
+
+    /// The final font values of a font-closed page: its served calls may leave text paints out.
+    pub(crate) fn font_end(&self) -> Option<&Arc<FontEnd>> {
+        self.font_end.as_ref()
+    }
+
+    /// The final colour values of a closed page.
+    pub(crate) fn end(&self) -> Option<&ColorEnd> {
+        self.closed.as_ref()?.end.as_ref()
+    }
 }
 
 /// A sink between the interpreter and the device that forwards every call and keeps its owned
@@ -126,6 +203,23 @@ pub(crate) struct Recorder<'a, 'r, 'd> {
     clips: HashMap<usize, (Weak<Clip>, Arc<Clip>)>,
     masks: HashMap<usize, (Weak<SoftMask>, Arc<SoftMask>)>,
     deaths: Vec<(usize, Dead)>,
+    /// S1-233 (I): the skippable units so far, the first call of the unit in hand, whether its
+    /// calls so far allow a skip (no query, no `d1`, no `Do`) and, after a paint, its box until
+    /// the paint's operator ends the unit.
+    units: Vec<Unit>,
+    start: usize,
+    clean: bool,
+    open: Option<(Option<UnitBox>, bool)>,
+    /// S1-233 P2 (J): no call so far reaches the converter but a path paint's colour part.
+    closed: bool,
+    /// The last paint's colour outcomes kept, shared by an equal next one.
+    colors: Option<Arc<[ColorOut]>>,
+    /// S1-233 P3 (T2): no call so far makes the font engine's questions depend on the window: no
+    /// text clip. No region does: a soft mask's is passed over by facts of the page alone.
+    fonts: bool,
+    /// The unit in hand holds a font query, and the paint open is a text one.
+    asked: bool,
+    text: bool,
 }
 
 /// The bytes a watched node costs the record beside its copy: its map entry and its death.
@@ -141,10 +235,13 @@ impl<'a, 'r, 'd> Recorder<'a, 'r, 'd> {
         resources: &'a Resources<'r>,
         charge: Charge,
     ) -> Recorder<'a, 'r, 'd> {
+        let (local, nodes) = Local::paired();
+        device.keep_areas(nodes, charge.areas_budget());
+        device.watch_codes();
         Recorder {
             device,
             resources,
-            local: Local::default(),
+            local,
             bound: None,
             calls: Vec::new(),
             heap: 0,
@@ -154,12 +251,23 @@ impl<'a, 'r, 'd> Recorder<'a, 'r, 'd> {
             clips: HashMap::new(),
             masks: HashMap::new(),
             deaths: Vec::new(),
+            units: Vec::new(),
+            start: 0,
+            clean: true,
+            open: None,
+            closed: true,
+            colors: None,
+            fonts: true,
+            asked: false,
+            text: false,
         }
     }
 
     /// The calls kept with their charge, `None` when a chunk was refused.
     pub(crate) fn finish(mut self) -> Option<(Calls, Charge)> {
-        let charge = self.charge.take()?;
+        self.close();
+        let areas = self.device.take_areas();
+        let mut charge = self.charge.take()?;
         // The nodes alive at the end die with the walk.
         let end = self.calls.len();
         for (_, (_, copy)) in self.clips.drain() {
@@ -168,17 +276,55 @@ impl<'a, 'r, 'd> Recorder<'a, 'r, 'd> {
         for (_, (_, copy)) in self.masks.drain() {
             self.deaths.push((end, Dead::Mask(address(&copy))));
         }
-        self.calls.shrink_to_fit();
-        self.deaths.shrink_to_fit();
-        let bytes = self.held();
+        let fonts = self.fonts && self.device.fonts_closed();
+        if !fonts {
+            self.drop_texts();
+        }
+        crate::kept::fit(&mut self.calls);
+        crate::kept::fit(&mut self.deaths);
+        crate::kept::fit(&mut self.units);
+        let closed = self
+            .closed
+            .then(|| Box::new(Closed::new(&self.calls, &self.units)));
+        let bytes = (self.held()).saturating_add(closed.as_ref().map_or(0, |c| c.bytes));
+        // S1-233 P3A (A): the areas take one charge of their own; refused, they are left out and
+        // the calls stay.
+        let areas = areas.filter(|areas| charge.grow(areas.bytes)).map(Arc::new);
+        let bytes = bytes.saturating_add(areas.as_ref().map_or(0, |areas| areas.bytes));
         Some((
             Calls {
                 calls: self.calls,
                 deaths: self.deaths,
+                units: self.units,
+                closed,
+                areas,
+                fonts,
+                font_end: None,
                 bytes,
             },
             charge,
         ))
+    }
+
+    /// S1-233 P3 (T2): a page that is not font-closed keeps no text paint's outside record and
+    /// lists no text unit: its text runs live in every call.
+    fn drop_texts(&mut self) {
+        self.units.retain(|unit| !unit.text);
+        for call in &mut self.calls {
+            if let Call::Paint { paint, sites, .. } = call
+                && text_of(&paint.kind)
+                && let Some(gone) = sites.take_if(|sites| !crate::device::path_sites(sites))
+            {
+                self.heap = self.heap.saturating_sub(site_bytes(&gone));
+            }
+        }
+    }
+
+    /// A font query of the walk: it belongs to the text paint after it.
+    fn asks(&mut self) {
+        self.sweep();
+        self.close();
+        self.asked = true;
     }
 
     /// The nodes of the walk dropped since the last call die before the next one.
@@ -244,14 +390,23 @@ impl<'a, 'r, 'd> Recorder<'a, 'r, 'd> {
         };
         while let Some(original) = chain.pop() {
             let copy = Arc::new(copy_clip(&original, top.take()));
+            // The allocator's blocks (brief S1-234 P1, D3): the node's `Arc`, its path's `Arc` and
+            // segments, or its glyphs' `Arc<[_]>`.
             let held = match &*original {
                 Clip::Page => 0,
-                Clip::Path { path, .. } => std::mem::size_of_val(path.segments.as_slice()),
-                Clip::Text { glyphs, .. } => std::mem::size_of_val(&**glyphs),
+                Clip::Path { path, .. } => {
+                    block(std::mem::size_of_val(&**path) as u64 + 16) + block_vec(&path.segments)
+                }
+                Clip::Text { glyphs, .. } => {
+                    // Its build asks the font engine, and which clips a call builds depends on the
+                    // window (S1-233 P3 (T2)).
+                    self.fonts = false;
+                    block(std::mem::size_of_val(&**glyphs) as u64 + 16)
+                }
             };
             self.heap = self
                 .heap
-                .saturating_add(size_of::<Clip>() as u64 + WATCHED + held as u64);
+                .saturating_add(arc_block::<Clip>() + WATCHED + held);
             let entry = (Arc::downgrade(&original), Arc::clone(&copy));
             self.clips.insert(address(&original), entry);
             top = Some(copy);
@@ -265,9 +420,7 @@ impl<'a, 'r, 'd> Recorder<'a, 'r, 'd> {
             return Arc::clone(copy);
         }
         let copy = Arc::new((**mask).clone());
-        self.heap = self
-            .heap
-            .saturating_add(size_of::<SoftMask>() as u64 + WATCHED);
+        self.heap = self.heap.saturating_add(arc_block::<SoftMask>() + WATCHED);
         let entry = (Arc::downgrade(mask), Arc::clone(&copy));
         self.masks.insert(address(mask), entry);
         copy
@@ -316,9 +469,42 @@ impl<'a, 'r, 'd> Recorder<'a, 'r, 'd> {
         owned
     }
 
+    /// The heap charged so far and the call, death and unit lists' blocks at capacity (brief
+    /// S1-234 P1, D3; S1-233 (I)).
     fn held(&self) -> u64 {
-        let list = (self.calls.capacity() as u64).saturating_mul(size_of::<Call>() as u64);
-        self.heap.saturating_add(list)
+        let lists = block_vec(&self.calls)
+            .saturating_add(block_vec(&self.deaths))
+            .saturating_add(block_vec(&self.units));
+        self.heap.saturating_add(lists)
+    }
+
+    /// S1-233 (I): a paint's unit still open ends before the call in hand.
+    fn close(&mut self) {
+        if let Some((unit, jump)) = self.open.take() {
+            self.unit_ends(unit, jump);
+        }
+    }
+
+    /// S1-233 (I): the call just kept ends a unit; a paint's unit with a box is skippable.
+    fn unit_ends(&mut self, unit: Option<UnitBox>, jump: bool) {
+        let end = self.calls.len();
+        let clean = self.clean && (self.text || !self.asked);
+        if let (Some((rows, cols)), true, Some(end)) = (unit, clean, end.checked_sub(1)) {
+            self.units.push(Unit {
+                start: self.start,
+                end,
+                rows,
+                cols,
+                jump,
+                text: self.text,
+                #[cfg(debug_assertions)]
+                after: self.device.class_one(),
+            });
+        }
+        self.start = end;
+        self.clean = true;
+        self.asked = false;
+        self.text = false;
     }
 
     fn keeping(&self) -> bool {
@@ -341,8 +527,10 @@ impl<'a, 'r, 'd> Recorder<'a, 'r, 'd> {
                 // The store cannot hold the page: nothing is kept; the charge drops with its bytes.
                 self.charge = None;
                 self.calls = Vec::new();
+                self.units = Vec::new();
                 self.last = None;
                 self.heap = 0;
+                self.device.take_areas();
                 return;
             }
             self.charged = self.charged.saturating_add(CHUNK);
@@ -368,9 +556,39 @@ impl<'a, 'r, 'd> Recorder<'a, 'r, 'd> {
         let mut owned = state.owned();
         self.copies(&mut owned, state);
         let owned = Arc::new(owned);
-        let heap = state_bytes(&owned);
+        let heap = state_bytes(&owned) + colour_blocks(&owned, self.last.as_deref());
         self.last = Some(Arc::clone(&owned));
         (owned, heap)
+    }
+
+    /// An operator whose operands or state the device reads, kept with both.
+    fn operator_state(&mut self, op: &Operator<'_>) -> Flow {
+        let (state, heap) = self.state(op.state);
+        let owned = op.owned();
+        let bound = self.bind(&state);
+        let flow = self.device.operator(&owned.operator(&bound));
+        drop(bound);
+        if matches!(owned.name.as_slice(), b"d1" | b"Do") {
+            self.clean = false;
+            self.closed = false;
+        }
+        let ends = self.open.take();
+        let heap = heap
+            + block_vec(&owned.name)
+            + block_vec(&owned.operands)
+            + owned.operands.iter().map(object_bytes).sum::<u64>();
+        self.keep(
+            Call::Operator {
+                op: owned,
+                state,
+                flow,
+            },
+            heap,
+        );
+        if let Some((unit, jump)) = ends {
+            self.unit_ends(unit, jump);
+        }
+        flow
     }
 }
 
@@ -416,37 +634,74 @@ fn copy_clip(node: &Clip, parent: Option<Arc<Clip>>) -> Clip {
 impl<'r> Sink for Recorder<'_, 'r, '_> {
     fn operator(&mut self, op: &Operator<'_>) -> Flow {
         self.sweep();
-        let (state, heap) = self.state(op.state);
-        let owned = op.owned();
-        let bound = self.bind(&state);
-        let flow = self.device.operator(&owned.operator(&bound));
-        drop(bound);
-        let heap =
-            heap + owned.name.len() as u64 + owned.operands.iter().map(object_bytes).sum::<u64>();
-        self.keep(
-            Call::Operator {
-                op: owned,
-                state,
-                flow,
-            },
-            heap,
-        );
+        let name = match OpKind::of(op.name) {
+            OpKind::State => return self.operator_state(op),
+            OpKind::Name(name) => Some(name),
+            OpKind::Quiet => None,
+        };
+        // S1-238 (Q): a quiet operator right after another of its unit adds no call, unless a
+        // group was open before the device took it (the operator itself closes the group).
+        let joins = name.is_none()
+            && self.open.is_none()
+            && self.calls.len() > self.start
+            && matches!(self.calls.last(), Some(Call::Quiet))
+            && self.device.no_group_open();
+        let flow = self.device.operator_stateless(name);
+        if joins {
+            return flow;
+        }
+        let ends = self.open.take();
+        self.keep(name.map_or(Call::Quiet, Call::Named), 0);
+        if let Some((unit, jump)) = ends {
+            self.unit_ends(unit, jump);
+        }
         flow
     }
 
     fn paint(&mut self, paint: &Paint<'_>) -> Flow {
         self.sweep();
+        self.close();
         let (state, heap) = self.state(paint.state);
         let owned = paint.owned();
         let bound = self.bind(&state);
         if self.keeping() {
             self.device.log_sites();
         }
-        let flow = self.device.paint(&owned.paint(&bound, self.resources));
+        let drawn = owned.paint(&bound, self.resources);
+        let flow = self.device.paint(&drawn);
         let sites = self.device.take_sites();
+        let unit = self.device.unit_box(&drawn, sites.as_deref());
+        // S1-233 P2 (J): a page with another paint is open; a unit is jumpable under the page
+        // clip, setting no clip, its stroke without a dash (the stroke's memory room is then the
+        // fill's: `dash_memory` 0).
+        let pattern = |color: &Color<'_>| matches!(&*color.space, ColorSpace::Pattern { .. });
+        // S1-233 P3 (J): a text paint of a font that is not Type 3 keeps it closed: its colour
+        // calls run in every window, before any box is read.
+        self.text = text_of(&owned.kind);
+        if !(self.text || matches!(owned.kind, PaintKindOwned::Path { .. }))
+            || pattern(&paint.state.fill)
+            || pattern(&paint.state.stroke)
+            || !self.device.plain_operators()
+        {
+            self.closed = false;
+        }
+        let jump = matches!(*paint.state.clip, Clip::Page)
+            && (self.text
+                || matches!(&owned.kind, PaintKindOwned::Path { clip: None, stroke, .. }
+                if !*stroke || paint.state.line.dash.array.is_empty()));
         drop(bound);
+        let colors = match self.device.take_colors() {
+            Some(outs) if self.colors.as_deref() == Some(outs.as_slice()) => self.colors.clone(),
+            Some(outs) => {
+                let outs: Arc<[ColorOut]> = Arc::from(outs);
+                self.heap = self.heap.saturating_add(ColorOut::bytes(&outs));
+                self.colors = Some(Arc::clone(&outs));
+                Some(outs)
+            }
+            None => None,
+        };
         let heap = heap
-            + size_of::<PaintOwned>() as u64
+            + block(size_of::<PaintOwned>() as u64)
             + paint_bytes(&owned)
             + sites.as_deref().map_or(0, site_bytes);
         self.keep(
@@ -455,15 +710,26 @@ impl<'r> Sink for Recorder<'_, 'r, '_> {
                 state,
                 flow,
                 sites,
+                colors,
             },
             heap,
         );
+        self.open = Some((unit, jump));
         flow
     }
 
     fn enter(&mut self, scope: &Scope<'_>) -> Flow {
         self.sweep();
+        self.close();
         let scope = self.scope(scope);
+        // The page's own region and a form's, without a group (P2 audit (a); the page's region
+        // was not in its list).
+        if !matches!(
+            scope,
+            ScopeOwned::Page { group: None } | ScopeOwned::Form { group: None, .. }
+        ) {
+            self.closed = false;
+        }
         let device = &mut *self.device;
         let flow = self.local.with_scope(&scope, |scope| device.enter(scope));
         let heap = size_of::<ScopeOwned>() as u64;
@@ -474,17 +740,20 @@ impl<'r> Sink for Recorder<'_, 'r, '_> {
             },
             heap,
         );
+        self.unit_ends(None, false);
         flow
     }
 
     fn leave(&mut self, scope: &Scope<'_>) {
         self.sweep();
+        self.close();
         let scope = self.scope(scope);
         let device = &mut *self.device;
         self.local.with_scope(&scope, |scope| device.leave(scope));
         let heap = size_of::<ScopeOwned>() as u64;
         let scope = Box::new(scope);
         self.keep(Call::Leave { scope }, heap);
+        self.unit_ends(None, false);
     }
 
     /// The device keeps the default: nothing to replay.
@@ -493,7 +762,7 @@ impl<'r> Sink for Recorder<'_, 'r, '_> {
     }
 
     fn width(&mut self, font: &Arc<Font>, code: u32, hidden: bool) -> Option<f64> {
-        self.sweep();
+        self.asks();
         let answer = self.device.width(font, code, hidden);
         let call = Call::Width {
             font: Arc::clone(font),
@@ -506,7 +775,7 @@ impl<'r> Sink for Recorder<'_, 'r, '_> {
     }
 
     fn font_matrix(&mut self, font: &Arc<Font>) -> Option<[f32; 2]> {
-        self.sweep();
+        self.asks();
         let answer = self.device.font_matrix(font);
         let call = Call::FontMatrix {
             font: Arc::clone(font),
@@ -517,7 +786,7 @@ impl<'r> Sink for Recorder<'_, 'r, '_> {
     }
 
     fn substitute_type1(&mut self, font: &Arc<Font>) -> Option<[f32; 2]> {
-        self.sweep();
+        self.asks();
         let answer = self.device.substitute_type1(font);
         let call = Call::SubstituteType1 {
             font: Arc::clone(font),
@@ -528,7 +797,7 @@ impl<'r> Sink for Recorder<'_, 'r, '_> {
     }
 
     fn cid_matrix(&mut self, font: &Arc<Font>, code: u32) -> Option<[f32; 4]> {
-        self.sweep();
+        self.asks();
         let answer = self.device.cid_matrix(font, code);
         let call = Call::CidMatrix {
             font: Arc::clone(font),
@@ -541,6 +810,9 @@ impl<'r> Sink for Recorder<'_, 'r, '_> {
 
     fn tiles(&mut self, tiling: &Tiling<'_>) -> Option<usize> {
         self.sweep();
+        self.close();
+        self.clean = false;
+        self.closed = false;
         let answer = self.device.tiles(tiling);
         if self.keeping() {
             let tiling = Box::new(tiling.owned());
@@ -554,6 +826,9 @@ impl<'r> Sink for Recorder<'_, 'r, '_> {
 
     fn tile(&mut self, index: usize) -> Option<Tile> {
         self.sweep();
+        self.close();
+        self.clean = false;
+        self.closed = false;
         let answer = self.device.tile(index);
         self.keep(Call::Tile { index, answer }, 0);
         answer
@@ -561,6 +836,9 @@ impl<'r> Sink for Recorder<'_, 'r, '_> {
 
     fn tiles_again(&mut self) -> Option<usize> {
         self.sweep();
+        self.close();
+        self.clean = false;
+        self.closed = false;
         let answer = self.device.tiles_again();
         self.keep(Call::TilesAgain { answer }, 0);
         answer
@@ -568,6 +846,9 @@ impl<'r> Sink for Recorder<'_, 'r, '_> {
 
     fn marked(&mut self, font: &Arc<Font>, glyphs: &[Glyph]) -> Option<[f64; 4]> {
         self.sweep();
+        self.close();
+        self.clean = false;
+        self.closed = false;
         let answer = self.device.marked(font, glyphs);
         if self.keeping() {
             let heap = std::mem::size_of_val(glyphs) as u64;
@@ -589,31 +870,102 @@ pub(crate) enum Replayed {
     Done,
     /// The cancel flag was set.
     Cancelled,
+    /// S1-233 P2 (R): a closed page's served call met a gate it cannot decide, or a refusal: the
+    /// call is rendered again without jumps and with the converter.
+    Redo,
 }
 
 /// Replay `calls` to `device` in order, each state and drawing bound to the page's `resources`
 /// (the device reads none of an event's resources: `design.md`, P4 audit (iv)). The answers of
 /// the queries are compared with the recorded ones in debug builds; the walk took the recorded
 /// ones, and the replay follows the walk.
+///
+/// S1-233 (I): a skippable unit whose box misses the window is skipped (`whole` false): its
+/// operators and its paint reach the device as recorded, the paint's path sites served by the
+/// put's outside records (the shortcut, without the device path).
+///
+/// S1-238 (Q): the device takes a state bound once for the calls that share it; an operator whose
+/// state it does not read comes without one ([`Device::operator_stateless`]).
+///
+/// S1-233 P2: on a closed page with `jumps` (the caller took the converter off), every paint takes
+/// its colour outcomes from the record, and the jumpable units whose box misses the window are
+/// not visited: between two visited calls their run enters the device as one effect
+/// ([`Device::jump`]).
 pub(crate) fn replay<'r>(
     calls: &'r Calls,
     device: &mut Device<'_>,
     resources: &Resources<'r>,
     cancel: &ifpdf_host::Cancel,
+    whole: bool,
+    jumps: bool,
 ) -> Replayed {
     let mut local = Local::default();
+    // S1-233 P3A (A): the whole clip areas of the put.
+    if let Some(areas) = calls.areas.as_ref().filter(|_| !whole) {
+        let (paired, nodes) = Local::paired();
+        local = paired;
+        device.serve_areas(nodes, Arc::clone(areas));
+    }
     // The bound state of the last kept state, shared by the calls that share it; dropped with a
     // death, as it holds the replay's nodes.
-    let mut bound: Option<(*const GStateOwned, GState<'r>)> = None;
+    let mut bound: Bound<'r> = None;
     let mut deaths = calls.deaths.iter().peekable();
     let mut skip = 0usize;
     let mut ended = Replayed::Done;
-    for (at, call) in calls.calls.iter().enumerate() {
-        if at % CANCEL_POLL == CANCEL_POLL - 1 && cancel.is_cancelled() {
+    // S1-233 (I): the window units are skipped outside, the next unit, the skipped unit in hand
+    // (its last call) and the shortcuts before its paint.
+    let window = if whole { None } else { device.skip_window() };
+    let closed = (calls.closed.as_deref()).filter(|closed| jumps && closed.end.is_some());
+    let parts = match (closed, window) {
+        (Some(closed), Some((rows, cols))) => Some(closed.parts(&calls.units, rows, cols)),
+        _ => None,
+    };
+    let (mut part, mut next) = (0usize, 0u32);
+    let mut units = calls.units.iter().peekable();
+    let mut skipping: Option<&Unit> = None;
+    let mut visited = 0usize;
+    let mut at = 0usize;
+    while at < calls.calls.len() {
+        if let (Some(parts), Some(closed)) = (&parts, closed) {
+            while parts.get(part).is_some_and(|p| p.end <= at) {
+                part += 1;
+            }
+            let Some(here) = parts.get(part) else {
+                break;
+            };
+            if at <= here.start {
+                let moved = at < here.start;
+                at = here.start;
+                if skip > 0 {
+                    next = next.max(here.first);
+                } else if here.first > next {
+                    let dying = (&mut deaths, &mut local, &mut bound);
+                    if !closed.jump(calls, device, (next, here.first), at, dying) {
+                        return Replayed::Redo;
+                    }
+                    next = here.first;
+                }
+                if let Some(k) = here.unit {
+                    next = k + 1;
+                }
+                if moved {
+                    let from = calls.units.partition_point(|unit| unit.end < at);
+                    units = calls.units.get(from..).unwrap_or(&[]).iter().peekable();
+                    skipping = None;
+                }
+            }
+        }
+        let here = at;
+        at += 1;
+        let Some(call) = calls.calls.get(here) else {
+            break;
+        };
+        visited += 1;
+        if visited.is_multiple_of(CANCEL_POLL) && cancel.is_cancelled() {
             ended = Replayed::Cancelled;
             break;
         }
-        while let Some((_, dead)) = deaths.next_if(|(when, _)| *when <= at) {
+        while let Some((_, dead)) = deaths.next_if(|(when, _)| *when <= here) {
             bound = None;
             local.drop_node(*dead);
         }
@@ -626,27 +978,37 @@ pub(crate) fn replay<'r>(
                     skip -= 1;
                     if skip == 0 {
                         local.with_scope(scope, |scope| device.leave(scope));
+                        // The jumpable units inside the region are passed without their sums.
+                        if let Some(parts) = &parts
+                            && let Some(here) = parts.get(part)
+                        {
+                            next = next.max(here.first);
+                        }
                     }
                 }
                 _ => {}
             }
             continue;
         }
-        let mut bind = |owned: &'r Arc<GStateOwned>, local: &mut Local| -> GState<'r> {
-            match &bound {
-                Some((at, state)) if std::ptr::eq(*at, Arc::as_ptr(owned)) => state.clone(),
-                _ => {
-                    let mut state = owned.bind(resources);
-                    local.state(&mut state, owned);
-                    bound = Some((Arc::as_ptr(owned), state.clone()));
-                    state
-                }
+        if let Some((rows, cols)) = window {
+            if skipping.is_some_and(|unit| unit.end < here) {
+                skipping = None;
             }
-        };
+            while units.next_if(|unit| unit.end < here).is_some() {}
+            if skipping.is_none()
+                && let Some(unit) = units.peek()
+                && unit.start == here
+                && crate::device::box_misses((unit.rows, unit.cols), rows, cols)
+            {
+                skipping = Some(unit);
+            }
+        }
         let flow = match call {
+            Call::Quiet => device.operator_stateless(None),
+            Call::Named(name) => device.operator_stateless(Some(*name)),
             Call::Operator { op, state, flow } => {
-                let state = bind(state, &mut local);
-                let answer = device.operator(&op.operator(&state));
+                let state = lend(&mut bound, state, resources, &mut local);
+                let answer = device.operator(&op.operator(state));
                 debug_assert!(
                     answer == *flow || answer == Flow::Stop,
                     "operator {answer:?}"
@@ -658,12 +1020,27 @@ pub(crate) fn replay<'r>(
                 state,
                 flow,
                 sites,
+                colors,
             } => {
-                let state = bind(state, &mut local);
+                let state = lend(&mut bound, state, resources, &mut local);
                 device.plan_sites(sites.as_ref());
-                let answer = device.paint(&paint.paint(&state, resources));
+                if closed.is_some() {
+                    device.plan_colors(colors.as_ref());
+                }
+                let before = device.shortcuts_now();
+                let answer = device.paint(&paint.paint(state, resources));
                 device.plan_sites(None);
+                device.plan_colors(None);
                 debug_assert!(answer == *flow || answer == Flow::Stop, "paint {answer:?}");
+                // Skipped where every site took the put's answer.
+                let served = device.shortcuts_now() - before;
+                if skipping.is_some()
+                    && sites
+                        .as_ref()
+                        .is_some_and(|sites| served == sites.len() as u64)
+                {
+                    device.unit_skipped();
+                }
                 answer
             }
             Call::Enter { scope, flow } => {
@@ -728,9 +1105,29 @@ pub(crate) fn replay<'r>(
                 Flow::Continue
             }
         };
-        // The device stopped the run (an error): the walk would have ended here.
+        // The device stopped the run (an error): the walk would have ended here. A closed page's
+        // served call holds the converter's state of no call: it is rendered again.
         if flow == Flow::Stop {
+            if closed.is_some() {
+                return Replayed::Redo;
+            }
             break;
+        }
+        // The debug check of S1-233 (I): class (1) of S after a skipped unit is the put's.
+        #[cfg(debug_assertions)]
+        if let Some(unit) = skipping.filter(|unit| unit.end == here) {
+            debug_assert_eq!(device.class_one(), unit.after, "class (1) of S");
+        }
+    }
+    // The run of jumped units after the last visited call.
+    if let (Some(closed), Some(_), Replayed::Done) = (closed, &parts, ended)
+        && skip == 0
+    {
+        let last = closed.jumps.len() as u32;
+        let until = calls.calls.len().saturating_sub(1);
+        let dying = (&mut deaths, &mut local, &mut bound);
+        if next < last && !closed.jump(calls, device, (next, last), until, dying) {
+            return Replayed::Redo;
         }
     }
     // The nodes alive at the end die with the replay, as the walk's die with the walk.
@@ -739,18 +1136,440 @@ pub(crate) fn replay<'r>(
     ended
 }
 
+/// S1-233 P2 (R): the jumpable units' effects are joined per block of this many units in the
+/// tree of [`Closed`].
+const BLOCK: u32 = 32;
+
+/// S1-233 P2 (X): the coarsest cell level: a cell of 256 · 2^23 pixels holds every box.
+const LEVELS: u32 = 24;
+
+/// What a closed page's served call jumps by (brief S1-233 P2 (J), (R), (X)): its jumpable units,
+/// the calls outside them, the tree of the units' effects and the cells.
+pub(crate) struct Closed {
+    /// The jumpable units, indices of [`Calls::units`] in order.
+    jumps: Vec<u32>,
+    /// The calls outside jumpable units: `start..end` and the jumpable units before them.
+    fixed: Vec<(u32, u32, u32)>,
+    /// The effects of the blocks of [`BLOCK`] units: a tree of `2 · size` nodes, node `i` the join
+    /// of nodes `2i` and `2i + 1`, the blocks from `size`.
+    tree: Vec<Agg>,
+    size: usize,
+    /// The cells: the levels that hold units, the cells' keys in order with the start of each
+    /// one's units in `members` (one more start at the end).
+    /// Each level with the rows and columns its units' boxes span: a window's cells there are
+    /// taken inside them.
+    levels: Vec<(u32, UnitBox)>,
+    keys: Vec<u64>,
+    starts: Vec<u32>,
+    members: Vec<u32>,
+    /// The put's final colour values (brief S1-233 P2 (C)); a page without them is served as open.
+    end: Option<ColorEnd>,
+    bytes: u64,
+}
+
+/// One part of a closed page's served call: the calls `start..end`, the jumpable units before
+/// them, and the unit's index where the part is a jumpable unit meeting the window.
+struct Part {
+    start: usize,
+    end: usize,
+    first: u32,
+    unit: Option<u32>,
+}
+
+/// The key of a cell: its level, row and column.
+fn cell_key(level: u32, row: i64, col: i64) -> u64 {
+    let at = |v: i64| (v + (1 << 24)).clamp(0, (1 << 25) - 1) as u64;
+    (u64::from(level) << 50) | (at(row) << 25) | at(col)
+}
+
+/// The row and column of a cell's key.
+fn cell_of(key: u64) -> (i64, i64) {
+    let at = |v: u64| (v & ((1 << 25) - 1)) as i64 - (1 << 24);
+    (at(key >> 25), at(key))
+}
+
+/// The cells of a span `(a, z)` at a cell size `size`.
+fn cells(span: (i32, i32), size: i64) -> std::ops::RangeInclusive<i64> {
+    i64::from(span.0).div_euclid(size)..=i64::from(span.1.max(span.0)).div_euclid(size)
+}
+
+/// The number of cells of a span at a cell size.
+fn cell_count(span: (i32, i32), size: i64) -> i64 {
+    let cells = cells(span, size);
+    cells.end() - cells.start() + 1
+}
+
+/// The span `a` inside `b`, `None` where they do not meet.
+fn inside(a: (i32, i32), b: (i32, i32)) -> Option<(i32, i32)> {
+    let span = (a.0.max(b.0), a.1.min(b.1));
+    (span.0 <= span.1).then_some(span)
+}
+
+/// A text paint of a font that is not Type 3 (S1-233 P3 (J)).
+fn text_of(kind: &PaintKindOwned) -> bool {
+    matches!(kind, PaintKindOwned::Text { font, .. }
+        if font.type3.is_none() && font.kind != ifpdf_content::FontKind::Type3)
+}
+
+/// The record's paint call of `unit`, with its sites and whether it fills.
+fn paint_of<'c>(calls: &'c [Call], unit: &Unit) -> Option<(usize, &'c [Site], bool)> {
+    (unit.start..=unit.end)
+        .rev()
+        .find_map(|at| match calls.get(at)? {
+            Call::Paint { paint, sites, .. } => Some((
+                at,
+                sites.as_deref().unwrap_or(&[]),
+                // A fill and a text paint are recognizer events.
+                matches!(
+                    paint.kind,
+                    PaintKindOwned::Path { fill: Some(_), .. } | PaintKindOwned::Text { .. }
+                ),
+            )),
+            _ => None,
+        })
+}
+
+impl Closed {
+    fn new(calls: &[Call], units: &[Unit]) -> Closed {
+        let mut jumps = Vec::new();
+        // The units' effects joined per block ([`BLOCK`]).
+        let mut joined: Vec<Agg> = Vec::new();
+        for (i, unit) in units.iter().enumerate() {
+            let k = jumps.len() as u32;
+            if let (true, Some((_, sites, fill))) = (unit.jump, paint_of(calls, unit))
+                && let Some(agg) = Agg::unit(sites, fill, k)
+            {
+                jumps.push(i as u32);
+                match joined.last_mut() {
+                    Some(run) if !k.is_multiple_of(BLOCK) => run.add(&agg),
+                    _ => joined.push(agg),
+                }
+            }
+        }
+        let mut fixed = Vec::new();
+        let mut from = 0usize;
+        for (k, unit) in Closed::units_of(&jumps, units).enumerate() {
+            if unit.start > from {
+                fixed.push((from as u32, unit.start as u32, k as u32));
+            }
+            from = unit.end + 1;
+        }
+        if from < calls.len() {
+            fixed.push((from as u32, calls.len() as u32, jumps.len() as u32));
+        }
+        let size = joined.len().next_power_of_two();
+        let mut tree = vec![Agg::default(); 2 * size];
+        for (slot, run) in (tree.iter_mut().skip(size)).zip(joined) {
+            *slot = run;
+        }
+        for i in (1..size).rev() {
+            let join = match (tree.get(2 * i), tree.get(2 * i + 1)) {
+                (Some(a), Some(b)) => a.then(b),
+                _ => Agg::default(),
+            };
+            if let Some(slot) = tree.get_mut(i) {
+                *slot = join;
+            }
+        }
+        // (X): each unit in the cells its box touches at the least level where they are at
+        // most 2 × 2.
+        let mut pairs = Vec::with_capacity(2 * jumps.len());
+        let mut spans: Vec<Option<UnitBox>> = vec![None; LEVELS as usize];
+        for (k, unit) in Closed::units_of(&jumps, units).enumerate() {
+            let level = (0..LEVELS)
+                .find(|&level| {
+                    let size = 256i64 << level;
+                    cell_count(unit.rows, size) <= 2 && cell_count(unit.cols, size) <= 2
+                })
+                .unwrap_or(LEVELS - 1);
+            if let Some(span) = spans.get_mut(level as usize) {
+                *span = Some(match *span {
+                    None => (unit.rows, unit.cols),
+                    Some((r, c)) => (
+                        (r.0.min(unit.rows.0), r.1.max(unit.rows.1)),
+                        (c.0.min(unit.cols.0), c.1.max(unit.cols.1)),
+                    ),
+                });
+            }
+            let size = 256i64 << level;
+            for row in cells(unit.rows, size) {
+                for col in cells(unit.cols, size) {
+                    pairs.push((cell_key(level, row, col), k as u32));
+                }
+            }
+        }
+        pairs.sort_unstable();
+        let levels: Vec<(u32, UnitBox)> = (spans.into_iter().enumerate())
+            .filter_map(|(level, span)| Some((level as u32, span?)))
+            .collect();
+        let (mut keys, mut starts, mut members) = (Vec::new(), Vec::new(), Vec::new());
+        for (key, k) in pairs {
+            if keys.last() != Some(&key) {
+                keys.push(key);
+                starts.push(members.len() as u32);
+            }
+            members.push(k);
+        }
+        starts.push(members.len() as u32);
+        let bytes = block_vec(&jumps)
+            .saturating_add(block_vec(&fixed))
+            .saturating_add(block_vec(&tree))
+            .saturating_add(block_vec(&levels))
+            .saturating_add(block_vec(&keys))
+            .saturating_add(block_vec(&starts))
+            .saturating_add(block_vec(&members))
+            .saturating_add(block(size_of::<Closed>() as u64));
+        Closed {
+            jumps,
+            fixed,
+            tree,
+            size,
+            levels,
+            keys,
+            starts,
+            members,
+            end: None,
+            bytes,
+        }
+    }
+
+    /// The parts a served call visits for the window's `rows` and `cols`: the calls outside
+    /// jumpable units and the jumpable units of the cells touching the window whose box meets it,
+    /// in recorded order (brief S1-233 P2 (X), 'The served replay of a closed page').
+    fn parts(&self, units: &[Unit], rows: (i32, i32), cols: (i32, i32)) -> Vec<Part> {
+        let mut meet = Vec::new();
+        for &(level, (spans_rows, spans_cols)) in &self.levels {
+            let Some((rows, cols)) = inside(rows, spans_rows).zip(inside(cols, spans_cols)) else {
+                continue;
+            };
+            let size = 256i64 << level;
+            let mut take = |at: usize| {
+                if let (Some(&a), Some(&z)) = (self.starts.get(at), self.starts.get(at + 1)) {
+                    let members = self.members.get(a as usize..z as usize);
+                    meet.extend_from_slice(members.unwrap_or(&[]));
+                }
+            };
+            let first = (self.keys).partition_point(|&key| key >> 50 < u64::from(level));
+            let last = (self.keys).partition_point(|&key| key >> 50 <= u64::from(level));
+            let count = cell_count(rows, size) * cell_count(cols, size);
+            let (rows, cols) = (cells(rows, size), cells(cols, size));
+            // A window at the page's edge is unbounded on that side and reaches the level's
+            // farthest box: beyond the number of the level's keys its cells are found among them.
+            if count > (last - first) as i64 {
+                for (at, &key) in (self.keys.iter().enumerate()).take(last).skip(first) {
+                    let (row, col) = cell_of(key);
+                    if rows.contains(&row) && cols.contains(&col) {
+                        take(at);
+                    }
+                }
+                continue;
+            }
+            for row in rows {
+                for col in cols.clone() {
+                    if let Ok(at) = self.keys.binary_search(&cell_key(level, row, col)) {
+                        take(at);
+                    }
+                }
+            }
+        }
+        meet.sort_unstable();
+        meet.dedup();
+        meet.retain(|&k| {
+            self.unit(units, k)
+                .is_some_and(|unit| !crate::device::box_misses((unit.rows, unit.cols), rows, cols))
+        });
+        let mut parts = Vec::with_capacity(self.fixed.len() + meet.len());
+        let mut meet = meet.into_iter().peekable();
+        for &(start, end, first) in &self.fixed {
+            while let Some(k) = meet.next_if(|&k| k < first) {
+                let Some(unit) = self.unit(units, k) else {
+                    continue;
+                };
+                parts.push(Part {
+                    start: unit.start,
+                    end: unit.end + 1,
+                    first: k,
+                    unit: Some(k),
+                });
+            }
+            parts.push(Part {
+                start: start as usize,
+                end: end as usize,
+                first,
+                unit: None,
+            });
+        }
+        for k in meet {
+            let Some(unit) = self.unit(units, k) else {
+                continue;
+            };
+            parts.push(Part {
+                start: unit.start,
+                end: unit.end + 1,
+                first: k,
+                unit: Some(k),
+            });
+        }
+        parts
+    }
+
+    /// The units of `units` the indices `jumps` name, in order.
+    fn units_of<'u>(jumps: &'u [u32], units: &'u [Unit]) -> impl Iterator<Item = &'u Unit> {
+        jumps.iter().filter_map(|&i| units.get(i as usize))
+    }
+
+    /// Jumpable unit `k`.
+    fn unit<'u>(&self, units: &'u [Unit], k: u32) -> Option<&'u Unit> {
+        units.get(*self.jumps.get(k as usize)? as usize)
+    }
+
+    /// The effect of jumpable unit `k`.
+    fn agg(&self, calls: &Calls, k: u32) -> Agg {
+        self.unit(&calls.units, k)
+            .and_then(|unit| paint_of(&calls.calls, unit))
+            .and_then(|(_, sites, fill)| Agg::unit(sites, fill, k))
+            .unwrap_or_default()
+    }
+
+    /// The joined effect of the jumpable units `a..b`: the blocks inside from the tree, the
+    /// units at the edges one by one.
+    fn fold(&self, calls: &Calls, a: u32, b: u32) -> Agg {
+        let units = |range: std::ops::Range<u32>| {
+            range.fold(Agg::default(), |run, k| run.then(&self.agg(calls, k)))
+        };
+        let (first, last) = (a.div_ceil(BLOCK), b / BLOCK);
+        if first >= last {
+            return units(a..b);
+        }
+        let (mut l, mut r) = (first as usize + self.size, last as usize + self.size);
+        let (mut left, mut right) = (Agg::default(), Agg::default());
+        while l < r {
+            if l & 1 == 1 {
+                left = left.then(self.tree.get(l).unwrap_or(&Agg::default()));
+                l += 1;
+            }
+            if r & 1 == 1 {
+                r -= 1;
+                right = (self.tree.get(r).copied().unwrap_or_default()).then(&right);
+            }
+            l >>= 1;
+            r >>= 1;
+        }
+        units(a..first * BLOCK)
+            .then(&left.then(&right))
+            .then(&units(last * BLOCK..b))
+    }
+
+    /// The jumpable units `a..b` into the device, split where a death of the record before
+    /// `until` falls between their paints (a node's life is read by the device's memory).
+    fn jump<'r>(
+        &self,
+        calls: &Calls,
+        device: &mut Device<'_>,
+        (mut a, b): (u32, u32),
+        until: usize,
+        dying: (&mut DeathIter<'_>, &mut Local, &mut Bound<'r>),
+    ) -> bool {
+        let (deaths, local, bound) = dying;
+        let paint = |k: u32| {
+            self.unit(&calls.units, k).map_or(usize::MAX, |unit| {
+                paint_of(&calls.calls, unit).map_or(unit.end, |(at, ..)| at)
+            })
+        };
+        while let Some(&&(when, dead)) = deaths.peek()
+            && when <= until
+        {
+            // The paints grow with the units: the first unit whose paint is at or after the
+            // death, by bisection.
+            let (mut split, mut hi) = (a, b);
+            while split < hi {
+                let mid = split + (hi - split) / 2;
+                if paint(mid) < when {
+                    split = mid + 1;
+                } else {
+                    hi = mid;
+                }
+            }
+            if split > a && !self.run(calls, device, a, split) {
+                return false;
+            }
+            a = split;
+            deaths.next();
+            *bound = None;
+            local.drop_node(dead);
+        }
+        b <= a || self.run(calls, device, a, b)
+    }
+
+    /// One run without deaths.
+    fn run(&self, calls: &Calls, device: &mut Device<'_>, a: u32, b: u32) -> bool {
+        let run = self.fold(calls, a, b);
+        let gradient = run.last_stroke().and_then(|k| {
+            let unit = self.unit(&calls.units, k)?;
+            paint_of(&calls.calls, unit).and_then(|(_, sites, _)| stroke_gradient(sites))
+        });
+        device.jump(&run, gradient, u64::from(b - a))
+    }
+}
+
+type DeathIter<'a> = std::iter::Peekable<std::slice::Iter<'a, (usize, Dead)>>;
+type Bound<'r> = Option<(*const GStateOwned, GState<'r>)>;
+
+/// The state the device takes for the kept state `owned`, with the replay's nodes: the last one
+/// bound where the call before shared it.
+fn lend<'b, 'r>(
+    bound: &'b mut Bound<'r>,
+    owned: &'r Arc<GStateOwned>,
+    resources: &Resources<'r>,
+    local: &mut Local,
+) -> &'b GState<'r> {
+    let at = Arc::as_ptr(owned);
+    if !matches!(bound, Some((last, _)) if std::ptr::eq(*last, at)) {
+        *bound = None;
+    }
+    let (_, state) = bound.get_or_insert_with(|| {
+        let mut state = owned.bind(resources);
+        local.state(&mut state, owned);
+        (at, state)
+    });
+    state
+}
+
 /// The replay's own clip nodes and soft masks, by the address of the record's copy: one holder
 /// each until its death, as the walk's states held the walk's.
 #[derive(Default)]
 struct Local {
     clips: HashMap<usize, Arc<Clip>>,
     masks: HashMap<usize, Arc<SoftMask>>,
+    /// S1-233 P3A (A): the clip nodes of `clips` with their record copies, for the device.
+    nodes: Option<Nodes>,
+}
+
+impl Drop for Local {
+    fn drop(&mut self) {
+        if let Some(nodes) = &self.nodes {
+            nodes.clear();
+        }
+    }
 }
 
 impl Local {
+    /// Nodes of its own that the device can pair with the record's.
+    fn paired() -> (Local, Nodes) {
+        let nodes = Nodes::default();
+        let mut local = Local::default();
+        local.nodes = Some(nodes.clone());
+        (local, nodes)
+    }
+
     fn drop_node(&mut self, dead: Dead) {
         match dead {
-            Dead::Clip(at) => drop(self.clips.remove(&at)),
+            Dead::Clip(at) => {
+                let node = self.clips.remove(&at);
+                if let (Some(nodes), Some(node)) = (&self.nodes, &node) {
+                    nodes.forget(node);
+                }
+            }
             Dead::Mask(at) => drop(self.masks.remove(&at)),
         }
     }
@@ -772,6 +1591,9 @@ impl Local {
         };
         while let Some(copy) = chain.pop() {
             let node = Arc::new(copy_clip(copy, top.take()));
+            if let Some(nodes) = &self.nodes {
+                nodes.pair(&node, copy);
+            }
             self.clips.insert(address(copy), Arc::clone(&node));
             top = Some(node);
         }
@@ -912,45 +1734,69 @@ fn same_text(a: &ifpdf_content::TextState, b: &ifpdf_content::TextState) -> bool
         && a.gs == b.gs
 }
 
-/// The heap bytes of a kept state beyond its shared `Arc`s: the state itself and its patterns'
-/// owned forms with their start states.
+/// The allocator's blocks of a kept state beyond its shared `Arc`s (brief S1-234 P1, D3): the
+/// state's `Arc` and its patterns' owned forms with their start states.
 fn state_bytes(state: &GStateOwned) -> u64 {
     let pattern = |color: &ColorOwned| {
         color.pattern.as_ref().map_or(0, |pattern| {
-            size_of::<ifpdf_content::PatternOwned>() as u64 + state_bytes(&pattern.start)
+            arc_block::<ifpdf_content::PatternOwned>() + state_bytes(&pattern.start)
         })
     };
-    size_of::<GStateOwned>() as u64 + pattern(&state.fill) + pattern(&state.stroke)
+    arc_block::<GStateOwned>() + pattern(&state.fill) + pattern(&state.stroke)
 }
 
-/// The heap bytes of an owned operand.
-fn object_bytes(object: &Object) -> u64 {
-    let inner = match object {
-        Object::Str(bytes) => bytes.len() as u64,
-        Object::Array(items) => items.iter().map(object_bytes).sum(),
-        Object::Dict(dict) => dict
-            .iter()
-            .map(|(_, value)| size_of::<ifpdf_model::Name>() as u64 + 4 + object_bytes(value))
-            .sum(),
-        _ => 0,
+/// The allocator's blocks of a kept state's colours (brief S1-234 P1, D3): each colour's space
+/// and components, unless the previous kept state `last` holds the same ones.
+fn colour_blocks(state: &GStateOwned, last: Option<&GStateOwned>) -> u64 {
+    let colour = |c: &ColorOwned, l: Option<&ColorOwned>| {
+        let space = match l {
+            Some(l) if Arc::ptr_eq(&l.space, &c.space) => 0,
+            _ => arc_block::<ifpdf_content::ColorSpace>(),
+        };
+        let components = match l {
+            Some(l) if Arc::ptr_eq(&l.components, &c.components) => 0,
+            _ => crate::kept::arc_slice_block::<f64>(c.components.len()),
+        };
+        space + components
     };
-    size_of::<Object>() as u64 + inner
+    colour(&state.fill, last.map(|l| &l.fill)) + colour(&state.stroke, last.map(|l| &l.stroke))
 }
 
-/// The heap bytes of an owned drawing beyond its shared `Arc`s.
+/// The allocator's blocks an owned operand owns beyond its own slot (brief S1-234 P1, D3).
+fn object_bytes(object: &Object) -> u64 {
+    match object {
+        Object::Str(bytes) => block(bytes.len() as u64),
+        Object::Array(items) => {
+            block_of::<Object>(items.len()) + items.iter().map(object_bytes).sum::<u64>()
+        }
+        Object::Dict(dict) => {
+            let entry = size_of::<ifpdf_model::Name>() as u64 + 4 + size_of::<Object>() as u64;
+            block(entry.saturating_mul(dict.iter().count() as u64))
+                + dict
+                    .iter()
+                    .map(|(_, value)| object_bytes(value))
+                    .sum::<u64>()
+        }
+        _ => 0,
+    }
+}
+
+/// The allocator's blocks of an owned drawing beyond its shared `Arc`s (brief S1-234 P1, D3).
 fn paint_bytes(paint: &PaintOwned) -> u64 {
-    let spans = std::mem::size_of_val(paint.spans.as_slice()) as u64;
+    let spans = block_vec(&paint.spans);
     let kind = match &paint.kind {
-        PaintKindOwned::Path { path, .. } => std::mem::size_of_val(path.segments.as_slice()) as u64,
-        PaintKindOwned::Text { glyphs, .. } => std::mem::size_of_val(glyphs.as_slice()) as u64,
+        PaintKindOwned::Path { path, .. } => block_vec(&path.segments),
+        PaintKindOwned::Text { glyphs, .. } => block_vec(glyphs),
         PaintKindOwned::Image(image) => {
             let inline = match &image.dict {
-                ifpdf_content::Src::Inline(object) => object_bytes(object),
+                ifpdf_content::Src::Inline(object) => {
+                    block(size_of::<Object>() as u64) + object_bytes(object)
+                }
                 ifpdf_content::Src::Value(_) => 0,
             };
-            size_of::<ifpdf_content::Image>() as u64 + inline
+            block(size_of::<ifpdf_content::Image>() as u64) + inline
         }
-        PaintKindOwned::Shading { .. } => size_of::<ifpdf_content::ColorSpace>() as u64,
+        PaintKindOwned::Shading { .. } => block(size_of::<ifpdf_content::ColorSpace>() as u64),
     };
     spans + kind
 }

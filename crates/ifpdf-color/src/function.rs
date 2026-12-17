@@ -1099,6 +1099,20 @@ impl Function {
         b: &[f32],
         budget: &mut usize,
     ) -> Result<Monotonic, Fault> {
+        self.monotonic_marked(a, b, budget, &mut false)
+    }
+
+    /// [`Function::monotonic_within`]; `decided` is set where this question settled a table's
+    /// marking, built or refused for good. That is not a function's first question: equal ends and
+    /// a question across a bound of a stitching function reach no table, and each sampled part is
+    /// settled at a question of its own (S1-238 P1, (G)).
+    pub fn monotonic_marked(
+        &self,
+        a: &[f32],
+        b: &[f32],
+        budget: &mut usize,
+        decided: &mut bool,
+    ) -> Result<Monotonic, Fault> {
         if a == b && !matches!(self.kind, Kind::Calculator(_)) {
             return Ok(0);
         }
@@ -1115,20 +1129,22 @@ impl Function {
                 functions,
                 bounds,
                 encode,
-            } => self.stitching_monotonic(functions, bounds, encode, first(a), first(b), budget),
-            Kind::Sampled(sampled) => sampled.monotonic(&self.domain, a, b, budget),
+            } => {
+                let parts = (&functions[..], &bounds[..], &encode[..]);
+                self.stitching_monotonic(parts, first(a), first(b), budget, decided)
+            }
+            Kind::Sampled(sampled) => sampled.monotonic(&self.domain, a, b, budget, decided),
         }
     }
 
     /// Type 3 (§6.8): the subintervals in order with a tolerance of 1e-6 of their width.
     fn stitching_monotonic(
         &self,
-        functions: &[Arc<Function>],
-        bounds: &[f32],
-        encode: &[f32],
+        (functions, bounds, encode): (&[Arc<Function>], &[f32], &[f32]),
         a: f32,
         b: f32,
         budget: &mut usize,
+        decided: &mut bool,
     ) -> Result<Monotonic, Fault> {
         let (mut a, mut b) = if a <= b { (a, b) } else { (b, a) };
         if a == b {
@@ -1194,7 +1210,7 @@ impl Function {
             let Some(function) = functions.get(i) else {
                 return Ok(1);
             };
-            return function.monotonic_within(&[w0.min(w1)], &[w0.max(w1)], budget);
+            return function.monotonic_marked(&[w0.min(w1)], &[w0.max(w1)], budget, decided);
         }
         Ok(0)
     }

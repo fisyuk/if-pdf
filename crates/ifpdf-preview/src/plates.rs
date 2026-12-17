@@ -1312,7 +1312,10 @@ fn streamed_plates(
             .feed(y0, rows);
         Ok(())
     };
-    let rendered = render_rows(doc, page, options, &mut sink)?;
+    // The bands of a pass go to the composer one by one, never joined (brief S1-234 P1, D1 (b)).
+    let mut banded = options.clone();
+    banded.stream_bands = true;
+    let rendered = render_rows(doc, page, &banded, &mut sink)?;
     let composer = match composer {
         Some(composer) => composer,
         None => {

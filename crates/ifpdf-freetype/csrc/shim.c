@@ -22,6 +22,12 @@
  * the instruction, as TT_RunIns does. The hook counts runs and instructions per call and per
  * library; budget exhausted — the limit flag and the error Execution_Too_Long.
  *
+ * Memory between loads (brief S1-233 P3): the hook counts in `remembered` the programs after which a
+ * later load may answer otherwise than it would without them, pdfe_ft_load the charstrings that do
+ * (charstrings_left). A size's bytecode state lives in the size object, a size in its face, a face in
+ * its library; the count lives in the library structure and is never set back, so it outlives every
+ * state it speaks of.
+ *
  * Call result: if the limit flag (memory or opcodes) was raised even once — LIMIT, whatever
  * FreeType returned.
  */
@@ -40,7 +46,19 @@
 #include FT_TRUETYPE_TABLES_H
 #include FT_FONT_FORMATS_H
 
+#include <freetype/internal/cfftypes.h>
+#include <freetype/internal/t1types.h>
+#include <freetype/internal/tttypes.h>
+
 #include "ttinterp.h"
+
+/* The most twilight points compared around a glyph program. maxp gives up to 65,535 of them; a
+ * program over more counts in `remembered` without a comparison. */
+#define ZONE_CAP 256
+
+/* The most elements of a BuildCharArray read after a load. The font gives their number; every load of
+ * a face with more counts in `remembered` unread. */
+#define ARRAY_CAP 256
 
 /* Call results; the same numbers in src/ffi.rs. */
 #define PDFE_FT_OK 0
@@ -105,6 +123,14 @@ static void atomic_sub_size(volatile size_t *p, size_t v) {
 
 /* ---- library state ---------------------------------------------- */
 
+/* A copy of a twilight zone. */
+typedef struct {
+  FT_Vector org[ZONE_CAP];
+  FT_Vector cur[ZONE_CAP];
+  FT_Vector orus[ZONE_CAP];
+  FT_Byte tags[ZONE_CAP];
+} pdfe_ft_zone;
+
 typedef struct {
   size_t budget;
   volatile size_t live;
@@ -118,6 +144,9 @@ typedef struct {
   uint64_t call_runs;
   uint64_t opcodes;
   uint64_t runs;
+  uint64_t remembered;          /* programs a later load may depend on, see pdfe_ft_hook and
+                                   charstrings_left */
+  pdfe_ft_zone zone;            /* the zone before the current glyph program */
 } pdfe_ft_state;
 
 typedef struct {
@@ -129,6 +158,8 @@ typedef struct {
 typedef struct {
   FT_Face face;
   pdfe_ft_library *lib;
+  CFF_Font cff;                 /* a face of the CFF driver */
+  T1_Face type1;                /* a face of the Type 1 driver */
 } pdfe_ft_face;
 
 typedef struct {
@@ -143,6 +174,7 @@ typedef struct {
   uint64_t runs;
   uint64_t call_opcodes;
   uint64_t call_runs;
+  uint64_t remembered;
 } pdfe_ft_stats;
 
 typedef struct {
@@ -260,14 +292,24 @@ static void *mem_realloc(FT_Memory memory, long cur_size, long new_size,
 
 /* ---- bytecode hook --------------------------------------------------------- */
 
-static FT_Error pdfe_ft_hook(void *arg) {
-  TT_ExecContext exc = (TT_ExecContext)arg;
-  pdfe_ft_state *st = (pdfe_ft_state *)exc->memory->user;
+/* Whether the opcode may make a size's functions and instructions depend on the sizes loaded before
+ * it: FDEF and IDEF in a CVT program, as it may define at some sizes only; in the font program, run
+ * once at the first size, anything but pushes and definitions (it may ask for the size). */
+static int defines_by_size(FT_Int range, FT_Byte opcode) {
+  int definition = opcode == 0x2C || opcode == 0x89;
+  if (range == tt_coderange_cvt) return definition;
+  return range == tt_coderange_font && !definition && opcode != 0x40 &&
+         opcode != 0x41 && (opcode & 0xF0) != 0xB0;
+}
+
+/* Runs the program; *defines — defines_by_size of any opcode (a whole run does not tell: 1). */
+static FT_Error run(TT_ExecContext exc, pdfe_ft_state *st, int *defines) {
   unsigned long count = 0;
   FT_Error error;
 
   st->call_runs++;
   st->runs++;
+  *defines = !st->stepping;
   if (!st->stepping) return TT_RunIns(exc);
 
   exc->instruction_trap = TRUE;
@@ -285,11 +327,61 @@ static FT_Error pdfe_ft_hook(void *arg) {
     }
     st->call_opcodes++;
     st->opcodes++;
+    /* The byte TT_RunIns reads first. */
+    *defines |= defines_by_size(exc->iniRange, exc->code[exc->IP]);
     error = TT_RunIns(exc);
     if (error) return error;
     /* After the last instruction of the program TT_RunIns would return success. */
     if (exc->IP >= exc->codeSize) return FT_Err_Ok;
   }
+}
+
+static void zone_copy(pdfe_ft_zone *to, const TT_GlyphZoneRec *zone, size_t n) {
+  memcpy(to->org, zone->org, n * sizeof to->org[0]);
+  memcpy(to->cur, zone->cur, n * sizeof to->cur[0]);
+  memcpy(to->orus, zone->orus, n * sizeof to->orus[0]);
+  memcpy(to->tags, zone->tags, n * sizeof to->tags[0]);
+}
+
+static int zone_differs(const pdfe_ft_zone *was, const TT_GlyphZoneRec *zone, size_t n) {
+  return memcmp(was->org, zone->org, n * sizeof was->org[0]) != 0 ||
+         memcmp(was->cur, zone->cur, n * sizeof was->cur[0]) != 0 ||
+         memcmp(was->orus, zone->orus, n * sizeof was->orus[0]) != 0 ||
+         memcmp(was->tags, zone->tags, n * sizeof was->tags[0]) != 0;
+}
+
+/* The hook: the run, and whether a later load may read what it leaves. CVT and storage are copied
+ * for a glyph program (Modify_CVT_Check, Ins_WS); what FreeType 2.15.0 keeps with the size is:
+ * - the twilight zone, set to zero only before the CVT program (tt_size_run_prep): a glyph program
+ *   that changed it, one that ended with an error or at a limit too. All its arrays are compared,
+ *   over the points the program could reach (n_points as TT_Run_Context left it);
+ * - the scan mode of the last program, which a glyph without instructions takes (TT_Load_Glyph): a
+ *   program that left another one than the size holds;
+ * - the functions and instructions, kept over a change of the size: defines_by_size;
+ * - the graphics state of the CVT program, set back to the default by the first load where the
+ *   program asked so (INSTCTRL, selector 2; tt_loader_init): that load alone sees its selector 1. */
+static FT_Error pdfe_ft_hook(void *arg) {
+  TT_ExecContext exc = (TT_ExecContext)arg;
+  pdfe_ft_state *st = (pdfe_ft_state *)exc->memory->user;
+  size_t points = exc->twilight.n_points;
+  int glyph = exc->iniRange == tt_coderange_glyph;
+  int compared = glyph && points <= ZONE_CAP;
+  int defines, kept;
+  FT_Error error;
+
+  if (compared) zone_copy(&st->zone, &exc->twilight, points);
+  error = run(exc, st, &defines);
+  if (exc->iniRange == tt_coderange_cvt)
+    kept = (exc->GS.instruct_control & 2) != 0;
+  else
+    kept = exc->GS.scan_control != exc->size->GS.scan_control ||
+           exc->GS.scan_type != exc->size->GS.scan_type;
+  if (glyph)
+    kept |= !compared || zone_differs(&st->zone, &exc->twilight, points);
+  else
+    kept |= defines;
+  if (kept) st->remembered++;
+  return error;
 }
 
 /* ---- errors --------------------------------------------------------------- */
@@ -397,6 +489,7 @@ void pdfe_ft_library_stats(const pdfe_ft_library *lib, pdfe_ft_stats *out) {
   out->runs = lib->st.runs;
   out->call_opcodes = lib->st.call_opcodes;
   out->call_runs = lib->st.call_runs;
+  out->remembered = lib->st.remembered;
 }
 
 void pdfe_ft_library_version(const pdfe_ft_library *lib, int32_t out[3]) {
@@ -412,6 +505,7 @@ void pdfe_ft_library_version(const pdfe_ft_library *lib, int32_t out[3]) {
 int pdfe_ft_face_new(pdfe_ft_library *lib, const uint8_t *bytes, size_t len,
                      pdfe_ft_face **out, pdfe_ft_error *err) {
   pdfe_ft_face *face;
+  const char *format;
   FT_Error error;
   int status;
 
@@ -436,6 +530,11 @@ int pdfe_ft_face_new(pdfe_ft_library *lib, const uint8_t *bytes, size_t len,
     free(face);
     return status;
   }
+  format = FT_Get_Font_Format(face->face);
+  if (format != NULL && strcmp(format, "CFF") == 0)
+    face->cff = (CFF_Font)((TT_Face)face->face)->extra.data;
+  else if (format != NULL && strcmp(format, "Type 1") == 0)
+    face->type1 = (T1_Face)face->face;
   *out = face;
   return PDFE_FT_OK;
 }
@@ -570,17 +669,52 @@ void pdfe_ft_set_transform(pdfe_ft_face *face, const int64_t m[4]) {
   FT_Set_Transform(face->face, &matrix, NULL);
 }
 
+/* The generators of the CFF operator `random` (12 23), one a subfont, in one number. Each is seeded
+ * when the face opens and advanced by each use (cf2_interpT2CharString). A load runs the charstrings
+ * of one subfont, and cff_random (a xorshift of full period) does not come back to a state within a
+ * load, so a difference around a load tells that one was used. CFF2 keeps the state 0, its own
+ * successor. */
+static FT_UInt32 generators(const pdfe_ft_face *face) {
+  FT_UInt32 all;
+  FT_UInt i;
+
+  if (face->cff == NULL) return 0;
+  all = face->cff->top_font.random;
+  for (i = 0; i < face->cff->num_subfonts; i++)
+    all ^= face->cff->subfonts[i]->random;
+  return all;
+}
+
+/* Whether the charstrings of a load, the generators before it being `was`, left with the face what a
+ * later load may read; what FreeType 2.15.0 keeps there is:
+ * - the generators;
+ * - BuildCharArray of a Multiple Master Type 1 font, which othersubrs 19, 24 and 25 write and read:
+ *   zero when the face opens (T1_Open_Face) and never set back by the engine compiled in. So a value
+ *   other than 0 is one a glyph left. */
+static int charstrings_left(const pdfe_ft_face *face, FT_UInt32 was) {
+  FT_UInt i;
+
+  if (generators(face) != was) return 1;
+  if (face->type1 == NULL) return 0;
+  if (face->type1->len_buildchar > ARRAY_CAP) return 1;
+  for (i = 0; i < face->type1->len_buildchar; i++)
+    if (face->type1->buildchar[i] != 0) return 1;
+  return 0;
+}
+
 int pdfe_ft_load(pdfe_ft_face *face, uint32_t gid, int32_t flags,
                  pdfe_ft_loaded *out, pdfe_ft_error *err) {
   FT_Error error;
   FT_GlyphSlot slot = face->face->glyph;
   FT_BBox cbox;
+  FT_UInt32 was = generators(face);
   int status;
 
   memset(out, 0, sizeof *out);
   memset(err, 0, sizeof *err);
   begin(&face->lib->st);
   error = FT_Load_Glyph(face->face, gid, (FT_Int32)flags);
+  if (charstrings_left(face, was)) face->lib->st.remembered++;
   status = finish(&face->lib->st, error, PDFE_FT_LOAD, err);
   if (status != PDFE_FT_OK) return status;
 

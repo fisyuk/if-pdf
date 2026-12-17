@@ -1356,3 +1356,92 @@ fn window_preview_k4() {
         );
     }
 }
+
+/// T-feed-chunks (brief S1-234 P1, D1 (c)): one raster fed to a [`crate::composite::Composer`] in
+/// chunks of heights 1, k − 1, k and k + 1 (in turn), and in one chunk, gives the same rows. `h` is
+/// not k × `out_h`, so the first preview row's offset `d` is not 0; the planes, their alpha and the
+/// shared buffer are all read.
+#[test]
+fn feed_chunks() {
+    use ifpdf_render::{Bits, Plane, Plates, Samples};
+    let raster = |w: u32, h: u32| -> Plates {
+        let plane = |p: u32| -> Samples {
+            Samples::U8(
+                (0..w * h)
+                    .map(|i| {
+                        let v = (i * 37 + p * 101 + (i / w) * 53).wrapping_mul(2_654_435_761);
+                        if (v >> 7).is_multiple_of(5) {
+                            0
+                        } else {
+                            (v >> 24) as u8
+                        }
+                    })
+                    .collect(),
+            )
+        };
+        Plates {
+            width: w,
+            height: h,
+            bits: Bits::Eight,
+            planes: [("Cyan", [32760, 0, 0, 0]), ("Spot", [0, 9000, 30000, 2000])]
+                .into_iter()
+                .enumerate()
+                .map(|(p, (name, equivalent))| Plane {
+                    name: ifpdf_model::Name::new(name),
+                    samples: plane(p as u32),
+                    equivalent: Some(equivalent),
+                })
+                .collect(),
+            capacity: 2,
+            free: 1,
+            shared: Some(plane(7)),
+        }
+    };
+    let rows = |all: &Plates, from: u32, to: u32| -> Plates {
+        let w = all.width as usize;
+        let cut = |s: &Samples| match s {
+            Samples::U8(v) => Samples::U8(v[from as usize * w..to as usize * w].to_vec()),
+            Samples::U16(v) => Samples::U16(v[from as usize * w..to as usize * w].to_vec()),
+        };
+        Plates {
+            height: to - from,
+            planes: all
+                .planes
+                .iter()
+                .map(|plane| Plane {
+                    samples: cut(&plane.samples),
+                    ..plane.clone()
+                })
+                .collect(),
+            shared: all.shared.as_ref().map(cut),
+            ..all.clone()
+        }
+    };
+    for k in 2u8..=4 {
+        let ku = u32::from(k);
+        let (out_w, out_h) = (5u32, 9u32);
+        let (w, h) = (out_w * ku - 1, out_h * ku - 1);
+        assert_ne!(crate::composite::shift(h, k, out_h), 0);
+        let all = raster(w, h);
+        let feed = |heights: &[u32]| {
+            let mut composer = crate::composite::Composer::new(&all, h, k, out_w, out_h, true);
+            let mut y0 = 0;
+            for n in heights.iter().cycle() {
+                if y0 >= h {
+                    break;
+                }
+                let to = (y0 + n).min(h);
+                composer.feed(y0, rows(&all, y0, to));
+                y0 = to;
+            }
+            let composed = composer.finish();
+            (composed.cmyk, composed.ink, composed.alpha)
+        };
+        let whole = feed(&[h]);
+        assert_eq!(
+            feed(&[1, ku - 1, ku, ku + 1]),
+            whole,
+            "k {k}: chunks of 1, k - 1, k, k + 1"
+        );
+    }
+}

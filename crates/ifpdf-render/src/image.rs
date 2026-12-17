@@ -177,6 +177,14 @@ impl Kept {
         let rows: usize = self.chunks.iter().map(Vec::capacity).sum();
         (rows + texts + drawn) as u64
     }
+
+    /// The bytes the store charges for the record (brief S1-234 P1, D3): its row chunks as the
+    /// allocator's blocks, its notes as [`Kept::bytes`] counts them.
+    pub(crate) fn held(&self) -> u64 {
+        let rows: usize = self.chunks.iter().map(Vec::capacity).sum();
+        let chunks = self.chunks.iter().map(crate::kept::vec_block).sum::<u64>();
+        self.bytes() - rows as u64 + chunks
+    }
 }
 
 /// The image decompression cache of the page between the passes of `render_rows_measured` (S1-75
@@ -810,7 +818,8 @@ pub(crate) fn draw(dev: &mut Device<'_>, paint: &Paint<'_>, image: &Image) -> Re
     }
     // Inside a Type 3 glyph — also the frame of its cache, as for a fill (consolidation with S1-18,
     // N3).
-    let area = dev.area(&paint.state.clip)?;
+    // S1-233 (K): a fact reader of the clip (`visible`, the `consume` branch).
+    let area = dev.clip_of(&paint.state.clip)?;
     let area = dev.glyph_cut(area);
     dev.images.own = image.inline_data().is_none() && !image.masks.stencil;
     let page = PixelRect {
@@ -2277,19 +2286,30 @@ impl Palette {
             (false, Area::Runs(runs)) => runs.memory() as usize + draw.place.len() * 4,
             (false, Area::Rect(_)) => draw.place.len() * 4,
         };
-        let (inks, kept) = composed.inks.take();
+        let (inks, kept, fresh) = composed.inks.take();
         let bytes = (std::mem::size_of::<ImageRow>() + index.len() * 4)
             .saturating_add(kept)
             .saturating_add(first);
+        // The allocator's blocks of the draw's own data with its first command, and of the
+        // templates the row made (brief S1-234 P1, D3).
+        let blocks = fresh
+            + match composed.sent {
+                true => 0,
+                false => {
+                    crate::kept::arc_block::<ImageDraw>()
+                        + crate::kept::block_of::<u32>(draw.place.len())
+                        + area_blocks(&draw.area)
+                }
+            };
         let row = ImageRow {
             draw,
             j,
             rows,
-            index: index.into_boxed_slice(),
+            index: crate::kept::boxed(index),
             inks,
         };
         let shared = composed.frame.image_op.then(|| drawn(0));
-        dev.compose_image_row(row, inside, shared, bytes);
+        dev.compose_image_row(row, inside, shared, bytes, blocks);
         composed.sent = true;
         Some(Ok(()))
     }
@@ -2409,7 +2429,7 @@ impl Composed {
                 vis,
                 area: Arc::clone(area),
                 window: frame.window,
-                place: place.into_boxed_slice(),
+                place: crate::kept::boxed(place),
                 order: order.len(),
             }),
             plan,
@@ -2438,6 +2458,24 @@ pub(crate) struct ImageDraw {
 /// the per-span path's marks on its rows ([`image_row_marks`]).
 ///
 /// [`BlendCmd`]: crate::device::compose::BlendCmd
+/// The allocator's blocks of a draw's clip area, its `Arc` included (brief S1-234 P1, D3).
+pub(crate) fn area_blocks(area: &Area) -> u64 {
+    crate::kept::arc_block::<Area>()
+        + match area {
+            Area::Runs(runs) => crate::list::runs_blocks(runs),
+            Area::Rect(_) => 0,
+        }
+}
+
+impl ImageRow {
+    /// The allocator's blocks the row owns, its box included (brief S1-234 P1, D3).
+    pub(crate) fn blocks(&self) -> u64 {
+        crate::kept::block(std::mem::size_of::<ImageRow>() as u64)
+            + crate::kept::block_of::<u32>(self.index.len())
+            + self.inks.blocks()
+    }
+}
+
 pub(crate) struct ImageRow {
     draw: Arc<ImageDraw>,
     /// The image row.
@@ -2670,13 +2708,20 @@ impl Rows {
             _ => 0,
         };
         let bytes = (index.len() * 4 + values.len() * 2 + mask.len()).saturating_add(runs);
+        if let (false, crate::list::Target::List(sink)) = (self.sent, &mut dev.target) {
+            // The draw's own blocks with its first command (brief S1-234 P1, D3).
+            sink.charge(
+                0,
+                crate::kept::arc_block::<RowDraw>() + area_blocks(&self.draw.area),
+            );
+        }
         let cmd = Cmd::SourceRow(Box::new(SourceRow {
             draw: Arc::clone(&self.draw),
             j,
             y: self.y,
-            index: index.into_boxed_slice(),
-            values: values.into_boxed_slice(),
-            mask: mask.into_boxed_slice(),
+            index: crate::kept::boxed(index),
+            values: crate::kept::boxed(values),
+            mask: crate::kept::boxed(mask),
         }));
         if let crate::list::Target::List(sink) = &mut dev.target {
             sink.push(cmd, bytes);

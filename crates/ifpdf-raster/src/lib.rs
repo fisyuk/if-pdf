@@ -41,12 +41,12 @@ pub mod stroke;
 mod testing;
 
 pub use fill::{
-    Coverage, Fill, RowCut, Rows, Rule, Twice, Variant, fill, fill_rows, fill_search, fill_twice,
-    fill_twice_rows, reach_rows,
+    Coverage, Fill, Held, Reach, RowCut, Rows, Rule, Twice, Variant, fill, fill_rows, fill_search,
+    fill_twice, fill_twice_rows, reach_cols, reach_rows,
 };
 pub use fixed::{FIXED_LIMIT, device_point, to_fixed};
 pub use guard::{FRAME_MARGIN, Frame, MAX_SIDE};
-pub use limits::{Error, Limits, Work};
+pub use limits::{Error, Limits, Need, Work};
 pub use path::Path;
 pub use region::{Area, PixelRect, Runs};
 /// The flattening tolerance in `fixed` by §3.1 (clamp 0.2…100) — one implementation for the

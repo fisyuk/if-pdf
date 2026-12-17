@@ -51,6 +51,15 @@ pub(crate) struct Ink {
     mask: Vec<bool>,
 }
 
+impl Ink {
+    /// The allocator's blocks of an `Arc<Ink>` (brief S1-234 P1, D3).
+    fn blocks(&self) -> u64 {
+        crate::kept::arc_block::<Ink>()
+            + crate::kept::vec_block(&self.values)
+            + crate::kept::vec_block(&self.mask)
+    }
+}
+
 /// A pixel-writing command.
 pub(crate) enum Cmd {
     /// Fill, stroke, text ([`Band::put`]).
@@ -213,14 +222,19 @@ impl<V: Copy + PartialEq> Strip<V> {
     }
 
     pub(crate) fn shrink(&mut self) {
-        self.ends.shrink_to_fit();
-        self.values.shrink_to_fit();
+        crate::kept::fit(&mut self.ends);
+        crate::kept::fit(&mut self.values);
     }
 
     /// The heap of its vectors at capacity.
     pub(crate) fn heap(&self) -> usize {
         self.ends.capacity() * std::mem::size_of::<u32>()
             + self.values.capacity() * std::mem::size_of::<V>()
+    }
+
+    /// The allocator's blocks of its vectors at capacity (brief S1-234 P1, D3).
+    pub(crate) fn blocks(&self) -> u64 {
+        crate::kept::vec_block(&self.ends) + crate::kept::vec_block(&self.values)
     }
 
     /// `f(part, y, x, values)` for the parts in `parts` on the rows `rows`, in order, while it
@@ -256,6 +270,18 @@ impl<V: Copy + PartialEq> Strip<V> {
             }
         }
     }
+}
+
+/// The allocator's blocks of a run set's two vectors (brief S1-234 P1, D3). `Runs` shows only
+/// their sum at capacity, so the offsets are taken at one per row and one more, the rest as the
+/// spans.
+pub(crate) fn runs_blocks(runs: &Runs) -> u64 {
+    let total = runs.memory();
+    if total == 0 {
+        return 0;
+    }
+    let offsets = ((runs.rows().count() as u64 + 1) * 4).min(total);
+    crate::kept::block(offsets) + crate::kept::block(total - offsets)
 }
 
 /// A run of image spans of one source and mask (brief S1-181 P3, D2).
@@ -296,6 +322,43 @@ impl Cmd {
             Cmd::Spans(run) => std::mem::size_of::<SpanRun>() + run.strip.heap() + run.mask.len(),
             Cmd::Blend(cmd) => cmd.heap(),
             _ => 0,
+        }
+    }
+
+    /// The allocator's blocks the command owns (brief S1-234 P1, D3), its box included, charged
+    /// to a capture's store bytes beside the data bytes it counts. An allocation it shares (an
+    /// ink, a shading pair, a source object, a draw) is charged once where it is created.
+    pub(crate) fn blocks(&self) -> u64 {
+        use crate::kept::{block, block_of};
+        match self {
+            Cmd::Put { runs, .. } => runs_blocks(runs),
+            Cmd::Spans(run) => {
+                block(std::mem::size_of::<SpanRun>() as u64)
+                    + run.strip.blocks()
+                    + block_of::<bool>(run.mask.len())
+            }
+            Cmd::Span { .. } | Cmd::Cover { .. } | Cmd::Solid { .. } => 0,
+            Cmd::Linear { c, .. } => block_of::<i64>(c.len()),
+            Cmd::Pixels { values, .. } => block_of::<u16>(values.len()),
+            Cmd::Periodic(periodic) => {
+                let cells = (periodic.cells.iter())
+                    .map(|(runs, ink)| runs_blocks(runs) + ink.blocks())
+                    .sum::<u64>();
+                crate::kept::arc_block::<Periodic>()
+                    + crate::kept::vec_block(&periodic.cells)
+                    + cells
+                    + block(periodic.starts.0.bytes())
+                    + block(periodic.starts.1.bytes())
+            }
+            Cmd::Blend(cmd) => cmd.blocks(),
+            Cmd::SourceRow(row) => {
+                block(std::mem::size_of::<SourceRow>() as u64)
+                    + block_of::<u32>(row.index.len())
+                    + block_of::<u16>(row.values.len())
+                    + block_of::<bool>(row.mask.len())
+            }
+            #[cfg(test)]
+            Cmd::Panic => 0,
         }
     }
 
@@ -770,6 +833,9 @@ pub(crate) struct Capture {
     steps: Vec<Step>,
     /// The heap bytes (brief S1-178 P2, D12): the command vectors' capacity and the command data.
     bytes: u64,
+    /// The same heap as the allocator's blocks (brief S1-234 P1, D3): the bytes a store charges
+    /// for the record. `bytes` stays the count of the render's memory and of the limits.
+    blocks: u64,
     /// The store limit: past it the capture is dropped.
     limit: u64,
     dropped: bool,
@@ -817,9 +883,10 @@ impl Capture {
         }
     }
 
-    /// The heap bytes of the capture; `None` once it was dropped.
+    /// The bytes a store charges for the capture, its allocator's blocks (brief S1-234 P1, D3);
+    /// `None` once it was dropped.
     pub(crate) fn bytes(&self) -> Option<u64> {
-        (!self.dropped).then_some(self.bytes)
+        (!self.dropped).then_some(self.blocks)
     }
 
     /// The heap bytes charged so far, also past the limit: the memory the capture holds or held.
@@ -838,8 +905,9 @@ impl Capture {
         self.handed
     }
 
-    fn charge(&mut self, bytes: usize) {
+    fn charge(&mut self, bytes: usize, blocks: u64) {
         self.bytes = self.bytes.saturating_add(bytes as u64);
+        self.blocks = self.blocks.saturating_add(blocks);
         if self.bytes > self.limit {
             self.drop_all();
         }
@@ -862,7 +930,9 @@ impl Capture {
         }
     }
 
-    fn step(&mut self, step: Step, bytes: usize) {
+    /// The step `step`, charging `bytes` and the step list's growth, and the same as the
+    /// allocator's blocks `blocks` (brief S1-234 P1, D3).
+    fn step(&mut self, step: Step, bytes: usize, blocks: u64) {
         if self.dropped {
             return;
         }
@@ -871,11 +941,13 @@ impl Capture {
         } else {
             0
         };
+        let before = crate::kept::vec_block(&self.steps);
         self.steps.push(step);
+        let grown = crate::kept::vec_block(&self.steps).saturating_sub(before);
         if matches!(step, Step::Push(..)) {
             self.walk();
         }
-        self.charge(bytes + grow);
+        self.charge(bytes + grow, blocks.saturating_add(grown));
     }
 
     /// A part of a sink's run: the last step's parts grow if it holds that sink's parts.
@@ -890,33 +962,41 @@ impl Capture {
             *count += 1;
             return;
         }
-        self.step(Step::Parts(id, 1), 0);
+        self.step(Step::Parts(id, 1), 0, 0);
     }
 
     /// A closed run's heap (brief S1-181 P3, D5).
-    fn heap(&mut self, bytes: usize) {
+    fn heap(&mut self, bytes: usize, blocks: u64) {
         if !self.dropped {
-            self.charge(bytes);
+            self.charge(bytes, blocks);
         }
     }
 
     /// A closed run: its heap, and one more run in the walk (brief S1-181 P4, D4).
-    fn run(&mut self, bytes: usize) {
+    fn run(&mut self, bytes: usize, blocks: u64) {
         if !self.dropped {
             self.walk();
-            self.heap(bytes);
+            self.heap(bytes, blocks);
         }
     }
 
     /// The step list and the chunk lists shrunk to their length (brief S1-181 P3, D5): the
     /// capacity freed leaves the count.
     pub(crate) fn shrink(&mut self) {
+        let lists = |capture: &Capture| {
+            crate::kept::vec_block(&capture.steps)
+                + (capture.chunks.iter())
+                    .map(crate::kept::vec_block)
+                    .sum::<u64>()
+        };
         let free = self.steps.capacity() - self.steps.len();
-        self.steps.shrink_to_fit();
+        let before = lists(self);
+        crate::kept::fit(&mut self.steps);
         for chunks in &mut self.chunks {
-            chunks.shrink_to_fit();
+            crate::kept::fit(chunks);
         }
         self.bytes = (self.bytes).saturating_sub((free * std::mem::size_of::<Step>()) as u64);
+        self.blocks = (self.blocks).saturating_sub(before.saturating_sub(lists(self)));
     }
 
     /// The commands of a sink's window, handed over: kept as a chunk the window shares.
@@ -928,10 +1008,16 @@ impl Capture {
         if self.dropped {
             return;
         }
+        let mut grow = 0;
         if let Some(chunks) = self.chunks.get_mut(usize::from(sink)) {
+            let before = crate::kept::vec_block(chunks);
             chunks.push(Arc::clone(chunk));
+            grow = crate::kept::vec_block(chunks).saturating_sub(before);
         }
-        self.charge(chunk.capacity() * std::mem::size_of::<Cmd>());
+        self.charge(
+            chunk.capacity() * std::mem::size_of::<Cmd>(),
+            grow + crate::kept::arc_block::<Vec<Cmd>>() + crate::kept::vec_block(chunk.as_ref()),
+        );
     }
 
     /// The capture pushed again through `sinks` (the device's and the compositor's), whose
@@ -1264,8 +1350,10 @@ impl Sink {
     }
 
     /// Heap a run shares with others (a mark run's object), charged to the capture once.
-    pub(crate) fn charge(&mut self, bytes: usize) {
-        self.captured(|capture, _| capture.heap(bytes));
+    /// `bytes` as the capture's data bytes, `blocks` as its allocator's blocks (brief S1-234 P1,
+    /// D3).
+    pub(crate) fn charge(&mut self, bytes: usize, blocks: u64) {
+        self.captured(|capture, _| capture.heap(bytes, blocks));
     }
 
     /// A closed run into the window and its layout; the capture charges its heap.
@@ -1278,9 +1366,9 @@ impl Sink {
         }
         let index = u32::try_from(self.window.cmds.len()).unwrap_or(u32::MAX);
         self.route(&cmd, index);
-        let heap = cmd.heap();
+        let (heap, blocks) = (cmd.heap(), cmd.blocks());
         self.window.cmds.push(cmd);
-        self.captured(|capture, _| capture.run(heap));
+        self.captured(|capture, _| capture.run(heap, blocks));
     }
 
     /// The command `index` of the window into its layout by bands: the routing index bytes.
@@ -1319,8 +1407,9 @@ impl Sink {
         }
         let index = u32::try_from(self.window.cmds.len()).unwrap_or(u32::MAX);
         let routed = self.route(&cmd, index);
+        let blocks = cmd.blocks();
         self.window.cmds.push(cmd);
-        self.captured(|capture, id| capture.step(Step::Push(id, bytes), bytes));
+        self.captured(|capture, id| capture.step(Step::Push(id, bytes), bytes, blocks));
         if self.cancelled {
             return;
         }
@@ -1333,7 +1422,7 @@ impl Sink {
     /// The window — to the bands, forced (a page record repeats it, brief S1-178 P2, D9).
     pub(crate) fn flush(&mut self) {
         self.close();
-        self.captured(|capture, id| capture.step(Step::Flush(id), 0));
+        self.captured(|capture, id| capture.step(Step::Flush(id), 0, 0));
         self.hand_over();
     }
 
@@ -1357,7 +1446,7 @@ impl Sink {
             let mut capture = capture.lock().unwrap_or_else(|e| e.into_inner());
             if !capture.dropped && !window.cmds.is_empty() {
                 let mut cmds = std::mem::take(&mut window.cmds);
-                cmds.shrink_to_fit();
+                crate::kept::fit(&mut cmds);
                 let chunk = Arc::new(cmds);
                 capture.chunk(*id, &chunk);
                 let count = chunk.len();
@@ -1391,6 +1480,9 @@ impl Sink {
             values: values.to_vec(),
             mask: mask.to_vec(),
         });
+        // A new shared ink: charged once, here (brief S1-234 P1, D3).
+        let blocks = ink.blocks();
+        self.captured(|capture, _| capture.heap(0, blocks));
         self.last = Some(Arc::clone(&ink));
         ink
     }
@@ -1404,6 +1496,10 @@ impl Sink {
             return (Arc::clone(c), Arc::clone(d));
         }
         let pair: (Arc<[u16]>, Arc<[bool]>) = (cv.into(), drawn.into());
+        // A new shared pair: charged once, here (brief S1-234 P1, D3).
+        let blocks = crate::kept::arc_slice_block::<u16>(cv.len())
+            + crate::kept::arc_slice_block::<bool>(drawn.len());
+        self.captured(|capture, _| capture.heap(0, blocks));
         self.shade = Some((Arc::clone(&pair.0), Arc::clone(&pair.1)));
         pair
     }

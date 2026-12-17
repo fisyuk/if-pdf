@@ -12,10 +12,10 @@ Apache License 2.0 · macOS, Linux and Windows
 </p>
 
 <p align="center">
-<a href="https://github.com/fisyuk/if-pdf/releases/latest"><img src="https://img.shields.io/badge/macOS-Apple%20silicon-5E7A1B?style=for-the-badge&labelColor=372557" alt="Download for macOS, Apple silicon"></a>
-<a href="https://github.com/fisyuk/if-pdf/releases/latest"><img src="https://img.shields.io/badge/macOS-Intel-5E7A1B?style=for-the-badge&labelColor=372557" alt="Download for macOS, Intel"></a>
-<a href="https://github.com/fisyuk/if-pdf/releases/latest"><img src="https://img.shields.io/badge/Linux-x86__64-5E7A1B?style=for-the-badge&labelColor=372557" alt="Download for Linux, x86_64"></a>
-<a href="https://github.com/fisyuk/if-pdf/releases/latest"><img src="https://img.shields.io/badge/Windows-x86__64-5E7A1B?style=for-the-badge&labelColor=372557" alt="Download for Windows, x86_64"></a>
+<a href="https://github.com/fisyuk/if-pdf-engine/releases/latest"><img src="https://img.shields.io/badge/macOS-Apple%20silicon-5E7A1B?style=for-the-badge&labelColor=372557" alt="Download for macOS, Apple silicon"></a>
+<a href="https://github.com/fisyuk/if-pdf-engine/releases/latest"><img src="https://img.shields.io/badge/macOS-Intel-5E7A1B?style=for-the-badge&labelColor=372557" alt="Download for macOS, Intel"></a>
+<a href="https://github.com/fisyuk/if-pdf-engine/releases/latest"><img src="https://img.shields.io/badge/Linux-x86__64-5E7A1B?style=for-the-badge&labelColor=372557" alt="Download for Linux, x86_64"></a>
+<a href="https://github.com/fisyuk/if-pdf-engine/releases/latest"><img src="https://img.shields.io/badge/Windows-x86__64-5E7A1B?style=for-the-badge&labelColor=372557" alt="Download for Windows, x86_64"></a>
 </p>
 
 <p align="center">
@@ -27,7 +27,7 @@ Apache License 2.0 · macOS, Linux and Windows
 </p>
 
 <p align="center">
-<a href="https://github.com/fisyuk/if-pdf/releases/latest"><img src="https://img.shields.io/github/v/release/fisyuk/if-pdf?label=release&color=372557" alt="Latest release"></a>
+<a href="https://github.com/fisyuk/if-pdf-engine/releases/latest"><img src="https://img.shields.io/github/v/release/fisyuk/if-pdf-engine?label=release&color=372557" alt="Latest release"></a>
 <a href="LICENSE"><img src="https://img.shields.io/badge/licence-Apache--2.0-372557" alt="Licence: Apache-2.0"></a>
 <a href="https://crates.io/crates/ifpdf"><img src="https://img.shields.io/crates/v/ifpdf?color=372557" alt="ifpdf on crates.io"></a>
 <a href="https://docs.rs/ifpdf"><img src="https://img.shields.io/docsrs/ifpdf" alt="Documentation on docs.rs"></a>
@@ -83,7 +83,7 @@ ifpdf -h
 
 ### Download
 
-Pick the archive for your system on the [Releases](https://github.com/fisyuk/if-pdf/releases) page:
+Pick the archive for your system on the [Releases](https://github.com/fisyuk/if-pdf-engine/releases) page:
 
 | System | Archive |
 |---|---|
@@ -139,8 +139,8 @@ stops instead of changing them. The program goes to `~/.cargo/bin`, which must b
 The same tools:
 
 ```sh
-git clone https://github.com/fisyuk/if-pdf.git
-cd if-pdf
+git clone https://github.com/fisyuk/if-pdf-engine.git
+cd if-pdf-engine
 cargo install --locked --path crates/ifpdf
 ```
 

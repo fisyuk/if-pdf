@@ -2,7 +2,7 @@
 //! process, one optional store for all of them.
 //!
 //! `cargo run --release -p ifpdf-preview --example window_cost -- <pdf> --name N --page P
-//! [--kept-mib M] [--render | --view] [--pause-before I] step…`
+//! [--kept-mib M] [--render | --view] [--pause-before I] [--mem [--hold-end S]] step…`
 //!
 //! A step is `ppi:k:page` (the whole page) or `ppi:k:x,y,w,h` (a window in page raster pixels).
 //! Each step is a `preview_max_k` call with View's options: `Options::new(ppi)`, the CropBox,
@@ -15,13 +15,31 @@
 //! that a profiler attaches to that step.
 //!
 //! One TSV row per step on stdout: `name step ms cpu_ms k hash held items hits misses evicted
-//! pages page_hits image_work pixels memory notes resumed prepared_hits`. `hash` is the 64-bit FNV-1a of the
-//! preview's `rgb`, or of the plates' samples with `--render` or `--view`; the store's columns are
+//! pages page_hits image_work pixels memory notes resumed prepared_hits shortcuts units_skipped
+//! units_jumped redone clip_areas shadings`.
+//! `hash` is the
+//! 64-bit FNV-1a of the preview's `rgb`, or of the plates' samples with `--render` or `--view`; the
+//! store's columns are
 //! its counters after the call (`-` without a store), then three of `Spent`'s (`-` without
 //! `--render`). `notes` (with `--view`, else `-`) is the 64-bit FNV-1a of the `{:?}` text of
 //! every warning, then every skipped kind, in order; `resumed` the store's draws served from a
 //! Flate restart index (S1-212 P1; `-` without a store); `prepared_hits` the renders the store
-//! served from a prepared page (S1-215 P4 (C); `-` without a store).
+//! served from a prepared page (S1-215 P4 (C); `-` without a store); `shortcuts` the path sites
+//! those renders served by the outside work on record (S1-232; `-` without a store);
+//! `units_skipped` the drawing units those renders skipped (S1-233; `-` without a store);
+//! `units_jumped` those of them jumped and `redone` the renders rendered again without jumps
+//! (S1-233 P2; `-` without a store); `clip_areas` the clip areas they took from the prepared page
+//! (S1-233 P3A; `-` without a store); `shadings` the shading draws they answered from it
+//! (S1-238; `-` without a store).
+//!
+//! `--mem` (brief S1-234 P1, step 0; macOS only, refused elsewhere) prints after each step's row
+//! `mem step fp in_use allocated blocks held`: the process's physical footprint
+//! (`ri_phys_footprint` of `proc_pid_rusage`), the bytes in use and allocated and the blocks in
+//! use of all malloc zones (`malloc_zone_statistics`), and the store's `held` (0 without a store),
+//! in MiB with one decimal, `blocks` a count. After the last step it drops the store between two
+//! readings and prints `drop held in_use_before in_use_after blocks_before blocks_after fp_before
+//! fp_after`. `--hold-end S` prints `hold <pid>` to stderr and sleeps S seconds before that drop,
+//! so that a tool attaches to the process.
 
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -89,6 +107,54 @@ fn plates_hash(plates: &Plates) -> u64 {
     hash
 }
 
+/// One memory reading of the process (`--mem`).
+#[derive(Clone, Copy)]
+struct Mem {
+    /// The physical footprint, bytes.
+    fp: u64,
+    /// Bytes in use in all malloc zones.
+    in_use: u64,
+    /// Bytes allocated by all malloc zones.
+    allocated: u64,
+    /// Blocks in use in all malloc zones.
+    blocks: u64,
+}
+
+/// The process's memory now (`--mem`).
+#[cfg(target_os = "macos")]
+fn mem_now() -> Option<Mem> {
+    // SAFETY: `rusage_info_v2` is plain data; `proc_pid_rusage` fills it.
+    let mut info: libc::rusage_info_v2 = unsafe { std::mem::zeroed() };
+    let pid = libc::c_int::try_from(std::process::id()).ok()?;
+    let buffer = std::ptr::from_mut(&mut info).cast::<libc::rusage_info_t>();
+    // SAFETY: a valid pointer to a `rusage_info_v2`, the struct of flavor `RUSAGE_INFO_V2`.
+    if unsafe { libc::proc_pid_rusage(pid, libc::RUSAGE_INFO_V2, buffer) } != 0 {
+        return None;
+    }
+    // SAFETY: `malloc_statistics_t` is plain data.
+    let mut stats: libc::malloc_statistics_t = unsafe { std::mem::zeroed() };
+    // SAFETY: a null zone sums all zones (`malloc/malloc.h`); a valid pointer to the struct.
+    unsafe { libc::malloc_zone_statistics(std::ptr::null_mut(), &mut stats) };
+    Some(Mem {
+        fp: info.ri_phys_footprint,
+        in_use: u64::try_from(stats.size_in_use).ok()?,
+        allocated: u64::try_from(stats.size_allocated).ok()?,
+        blocks: u64::from(stats.blocks_in_use),
+    })
+}
+
+#[cfg(not(target_os = "macos"))]
+fn mem_now() -> Option<Mem> {
+    None
+}
+
+/// Bytes as MiB with one decimal.
+fn mib(bytes: u64) -> String {
+    #[allow(clippy::cast_precision_loss)]
+    let m = bytes as f64 / f64::from(1u32 << 20);
+    format!("{m:.1}")
+}
+
 /// The user + system CPU time of the process.
 #[cfg(unix)]
 fn cpu_time() -> Option<Duration> {
@@ -118,6 +184,8 @@ struct Args {
     render: bool,
     view: bool,
     pause_before: Option<usize>,
+    mem: bool,
+    hold_end: Option<u64>,
     steps: Vec<Step>,
 }
 
@@ -126,6 +194,7 @@ fn parse_args() -> Result<Args, String> {
     let pdf = it.next().ok_or("no pdf")?;
     let (mut name, mut page, mut kept_mib, mut render, mut view, mut pause_before) =
         (String::from("-"), 1, 0, false, false, None);
+    let (mut mem, mut hold_end) = (false, None);
     let mut steps = Vec::new();
     while let Some(a) = it.next() {
         let mut value = || it.next().ok_or(format!("{a}: no value"));
@@ -136,6 +205,11 @@ fn parse_args() -> Result<Args, String> {
             "--pause-before" => {
                 pause_before = Some(value()?.parse().map_err(|_| "--pause-before: a number")?);
             }
+            "--hold-end" => {
+                hold_end = Some(value()?.parse().map_err(|_| "--hold-end: a number")?);
+            }
+            "--mem" if cfg!(target_os = "macos") => mem = true,
+            "--mem" => return Err("--mem: macOS only".to_string()),
             "--render" => render = true,
             "--view" => view = true,
             step => steps.push(parse_step(step).ok_or(format!("a bad step: {step}"))?),
@@ -149,6 +223,8 @@ fn parse_args() -> Result<Args, String> {
         render,
         view,
         pause_before,
+        mem,
+        hold_end,
         steps,
     })
 }
@@ -262,7 +338,7 @@ fn main() -> ExitCode {
         };
         let ms = t0.elapsed().as_secs_f64() * 1000.0;
         let cpu = match (cpu0, cpu_time()) {
-            (Some(a), Some(b)) => format!("{:.0}", b.saturating_sub(a).as_secs_f64() * 1000.0),
+            (Some(a), Some(b)) => format!("{:.2}", b.saturating_sub(a).as_secs_f64() * 1000.0),
             _ => "-".to_string(),
         };
         let store = kept.as_ref().map_or_else(
@@ -282,9 +358,66 @@ fn main() -> ExitCode {
             || "-".to_string(),
             |kept| kept.stats().prepared_hits.to_string(),
         );
+        let shortcuts = kept.as_ref().map_or_else(
+            || "-".to_string(),
+            |kept| kept.stats().shortcuts.to_string(),
+        );
+        let units = kept.as_ref().map_or_else(
+            || "-\t-\t-".to_string(),
+            |kept| {
+                let s = kept.stats();
+                format!("{}\t{}\t{}", s.units_skipped, s.units_jumped, s.redone)
+            },
+        );
+        let clip_areas = kept.as_ref().map_or_else(
+            || "-".to_string(),
+            |kept| kept.stats().clip_areas.to_string(),
+        );
+        let shadings = kept
+            .as_ref()
+            .map_or_else(|| "-".to_string(), |kept| kept.stats().shadings.to_string());
         println!(
-            "{}\t{}\t{ms:.0}\t{cpu}\t{k}\t{hash:016x}\t{store}\t{spent}\t{notes}\t{resumed}\t{prepared}",
+            "{}\t{}\t{ms:.2}\t{cpu}\t{k}\t{hash:016x}\t{store}\t{spent}\t{notes}\t{resumed}\t{prepared}\t{shortcuts}\t{units}\t{clip_areas}\t{shadings}",
             args.name, step.text
+        );
+        if args.mem {
+            let Some(m) = mem_now() else {
+                eprintln!("window_cost: no memory reading");
+                return ExitCode::FAILURE;
+            };
+            let held = kept.as_ref().map_or(0, |kept| kept.stats().held);
+            println!(
+                "mem\t{}\t{}\t{}\t{}\t{}\t{}",
+                step.text,
+                mib(m.fp),
+                mib(m.in_use),
+                mib(m.allocated),
+                m.blocks,
+                mib(held)
+            );
+        }
+    }
+    if args.mem {
+        if let Some(s) = args.hold_end {
+            eprintln!("hold {}", std::process::id());
+            std::thread::sleep(Duration::from_secs(s));
+        }
+        let held = kept.as_ref().map_or(0, |kept| kept.stats().held);
+        let before = mem_now();
+        drop(kept);
+        let (Some(a), Some(b)) = (before, mem_now()) else {
+            eprintln!("window_cost: no memory reading");
+            return ExitCode::FAILURE;
+        };
+        println!(
+            "drop\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            mib(held),
+            mib(a.in_use),
+            mib(b.in_use),
+            a.blocks,
+            b.blocks,
+            mib(a.fp),
+            mib(b.fp)
         );
     }
     ExitCode::SUCCESS

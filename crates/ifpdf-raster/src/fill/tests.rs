@@ -6,7 +6,9 @@
 use super::*;
 use crate::guard::Frame;
 use crate::outline::Method;
-use crate::testing::{CIRCLE, Page, Summary, count_and_box, gs_rows, page, parse, render, rows};
+use crate::testing::{
+    CIRCLE, Page, Summary, count_and_box, gs_rows, need_holds, page, parse, render, rows,
+};
 
 fn paint(page: &Page, content: &str, flatness: f64) -> Runs {
     let (path, rule) = parse(page, content);
@@ -1388,7 +1390,7 @@ fn a_row_window_builds_the_uncut_rows() {
                 frame: &frame,
                 limits: &limits,
             };
-            pixels_keep(&o, &f, Paint::Rows, None, None)
+            pixels_keep(&o, &f, Paint::Rows, None, None, true)
                 .unwrap()
                 .2
                 .rows
@@ -1417,7 +1419,9 @@ fn a_row_window_builds_the_uncut_rows() {
                 frame: &frame,
                 limits: &limits,
             };
-            pixels_keep(&o, &f, Paint::Rows, None, None).unwrap().0
+            pixels_keep(&o, &f, Paint::Rows, None, None, true)
+                .unwrap()
+                .0
         };
         let miss = missing(&all_page);
         let late = content
@@ -1438,13 +1442,15 @@ fn a_row_window_builds_the_uncut_rows() {
                             frame: &frame,
                             limits: &limits,
                         };
-                        let (all, _, whole_cut) = pixels_keep(&o, &f, paint, None, None).unwrap();
+                        let (all, _, whole_cut) =
+                            pixels_keep(&o, &f, paint, None, None, true).unwrap();
                         let Some((b, end)) = whole_cut.rows else {
                             continue;
                         };
                         assert!(!whole_cut.cut);
                         for w in windows((b, end), step) {
-                            let (got, _, cut) = pixels_keep(&o, &f, paint, None, Some(w)).unwrap();
+                            let (got, _, cut) =
+                                pixels_keep(&o, &f, paint, None, Some(w), true).unwrap();
                             calls += 1;
                             let what = (content, clip, rule, coverage, paint, w);
                             assert_eq!(got, rows_of(&all, w), "{what:?}");
@@ -1498,4 +1504,362 @@ fn a_row_window_builds_the_uncut_rows() {
         }
     }
     assert!(calls > 20_000, "{calls}");
+}
+
+/// T-need-raster, a fill (brief S1-232, step 1): its need passes at itself and refuses one less in
+/// each kind; the plan's points and the walk's records both compare with the work limit. The
+/// transparent rectangle paints without a work comparison (`rect_pixels`), so its work need is the
+/// plan's points alone (diff review P1, finding 3).
+#[test]
+fn fill_need_is_the_least_room() {
+    let page = page(72, 100.0);
+    let content: String = (0..12)
+        .map(|i| {
+            let y = 5 + 7 * i;
+            format!("5 {y} m 95 {} l 50 {} l h ", y + 3, y + 6)
+        })
+        .collect();
+    let (comb, _) = parse(&page, &(content + "f"));
+    let (rect, _) = parse(&page, "10 10 m 90 10 l 90 90 l 10 90 l h f");
+    let frame = Frame::new(page.width, page.height).unwrap();
+    let clip = page.clip();
+    // The centre rule's checks are a walk of their own (S1-233 P3: a glyph's outline).
+    for (path, variant, coverage) in [
+        (&comb, Variant::Opaque, Coverage::AnyPart),
+        (&rect, Variant::Transparent, Coverage::AnyPart),
+        (&comb, Variant::Opaque, Coverage::Center),
+    ] {
+        for rows in [None, Some((20, 60))] {
+            need_holds(|work, memory| {
+                let limits = Limits {
+                    work,
+                    memory,
+                    ..Limits::default()
+                };
+                let fill = Fill {
+                    rule: Rule::NonZero,
+                    coverage,
+                    variant,
+                    flatness: 1.0,
+                    clip: &clip,
+                    frame: &frame,
+                    limits: &limits,
+                };
+                fill_rows(path, &fill, rows)
+                    .map(|(runs, work, cut)| ((format!("{runs:?}"), work, cut), work.need))
+            });
+        }
+    }
+}
+
+/// What a fill charges does not depend on how its records are put in order: [`Work`] of five
+/// outlines as the code before S1-237 counted it, by one comparison sort of all the records
+/// (`docs/tasks/S1-237/measurements.md`, "The charges"); each fill passes at its least room and
+/// refuses one less in each kind. The outlines: a curve, few rows with many records, many rows
+/// with few, all records in one row, few records at the two ends of 2000 rows.
+#[test]
+fn the_order_of_records_is_not_charged() {
+    let teeth = |n: usize, y0: f64, y1: f64| -> String {
+        let edges = (0..n).map(|i| format!("{} {y0} l {} {y1} l ", 2 * i + 5, 2 * i + 6));
+        format!("5 {y1} m {}h ", edges.collect::<String>())
+    };
+    let small = |y: usize| -> String {
+        (0..12)
+            .map(|i| {
+                let x = 9 * i;
+                format!("{x} {y} m {} {y} l {x} {} l h ", x + 8, y + 3)
+            })
+            .collect()
+    };
+    // The content, the page side; edges, records, memory, the least work and memory.
+    let outlines = [
+        (format!("{CIRCLE} f"), 100.0, [41, 203, 13_480, 244, 14_464]),
+        (
+            teeth(300, 100.2, 107.9) + "f",
+            700.0,
+            [602, 4804, 293_164, 5406, 331_528],
+        ),
+        (
+            teeth(3, 20.0, 1900.5) + "f*",
+            2000.0,
+            [8, 11_296, 700_372, 11_304, 775_728],
+        ),
+        (
+            teeth(200, 50.2, 50.8) + "f*",
+            500.0,
+            [402, 404, 27_480, 806, 30_700],
+        ),
+        (
+            small(4) + &small(1990) + "f",
+            2000.0,
+            [96, 288, 26_776, 384, 28_504],
+        ),
+    ];
+    for (content, side, [edges, records, memory, least_work, least_memory]) in outlines {
+        let page = page(72, side);
+        let (path, rule) = parse(&page, &content);
+        let (frame, clip) = (page.frame(), page.clip());
+        let go = |work: u64, memory: u64| {
+            let limits = Limits {
+                work,
+                memory,
+                ..Limits::default()
+            };
+            let f = Fill {
+                rule,
+                coverage: Coverage::AnyPart,
+                variant: Variant::Opaque,
+                flatness: 1.0,
+                clip: &clip,
+                frame: &frame,
+                limits: &limits,
+            };
+            fill(&path, &f)
+        };
+        let need = need_holds(|work, memory| go(work, memory).map(|(_, w)| (w, w.need)));
+        let expect = Work {
+            edges,
+            records: records as u64,
+            memory: memory as u64,
+            double: 0,
+            need: Need {
+                work: least_work as u64,
+                memory: least_memory as u64,
+            },
+        };
+        assert_eq!(go(u64::MAX, u64::MAX).unwrap().1, expect);
+        assert_eq!(need, expect.need);
+    }
+}
+
+/// The order of the row records before S1-237, one comparison sort of the whole key: the oracle of
+/// [`order`].
+fn whole_sort(records: &[Rec]) -> Vec<Rec> {
+    let mut sorted = records.to_vec();
+    sorted.sort_unstable_by_key(|r| {
+        (
+            r.row,
+            r.l,
+            r.r,
+            2 * u64::from(r.nl) + u64::from(r.dir < 0),
+            r.nr,
+        )
+    });
+    sorted
+}
+
+/// [`order`] of `records` in the rows [lo, hi) gives the sequence of [`whole_sort`] and leaves the
+/// room of the spans empty and as large. Returns whether [`by_rows`] takes the list: then it gives
+/// the same sequence, else it leaves the list as it was.
+fn ordered(name: &str, records: &[Rec], rows: (i64, i64)) -> bool {
+    let expect = whole_sort(records);
+    let run = |go: &dyn Fn(&mut [Rec], &mut Vec<Span>) -> bool| {
+        let (mut got, mut spans) = (records.to_vec(), Vec::new());
+        reserve(&mut spans, records.len()).unwrap();
+        let room = spans.capacity();
+        let took = go(&mut got, &mut spans);
+        assert!(spans.is_empty() && spans.capacity() == room, "{name}");
+        (got, took)
+    };
+    let (got, _) = run(&|r, s| order(r, s, rows).is_ok());
+    assert!(got == expect, "{name}: the order");
+    let (got, took) = run(&|r, s| by_rows(r, s, rows).unwrap());
+    let same = if took { &expect[..] } else { records };
+    assert!(got == same, "{name}: by rows, {took}");
+    took
+}
+
+/// A list for [`order`]: the name, the number of records, the rows [lo, hi), the row of a record by
+/// its index and a random number, whether [`by_rows`] takes the list.
+type List = (&'static str, usize, (i64, i64), fn(u64, u64) -> i64, bool);
+
+/// Relation (S1-237): the distribution by row and the comparison sort of the whole list give one
+/// sequence, over lists whose L, R and edge numbers repeat; each threshold of [`by_rows`] holds at
+/// itself and not one past it.
+#[test]
+fn the_order_by_rows_is_the_whole_sort() {
+    const N: usize = BY_ROWS_RECORDS;
+    const WIDE: i64 = (4 * N * BY_ROWS_SPARSE) as i64;
+    const HALF: u64 = 1000 / BY_ROWS_SHARE as u64;
+    const LEAST: i64 = (N * BY_ROWS_SPARSE) as i64;
+    const FEW: i64 = BY_ROWS_ROWS as i64;
+    let lists: [List; 19] = [
+        ("many rows", 4000, (0, 1500), |_, g| (g % 1500) as i64, true),
+        ("few rows", 4000, (0, 9), |_, g| (g % 9) as i64, true),
+        ("one row", 1000, (7, 8), |_, _| 7, false),
+        (
+            "nearly one row",
+            1000,
+            (0, 100),
+            |i, g| if i % 100 == 0 { (g % 100) as i64 } else { 50 },
+            false,
+        ),
+        (
+            "gaps",
+            900,
+            (0, 1800),
+            |_, g| (g % 300) as i64 * 6 + 5,
+            true,
+        ),
+        (
+            "lo",
+            700,
+            (12_345, 12_645),
+            |_, g| 12_345 + (g % 300) as i64,
+            true,
+        ),
+        (
+            "negative",
+            700,
+            (-260, 40),
+            |_, g| (g % 300) as i64 - 260,
+            true,
+        ),
+        (
+            "the first rows of fixed",
+            700,
+            (-(1 << 23), 300 - (1 << 23)),
+            |_, g| (g % 300) as i64 - (1 << 23),
+            true,
+        ),
+        (
+            "the last rows of fixed",
+            700,
+            ((1 << 23) - 300, 1 << 23),
+            |_, g| (1 << 23) - 1 - (g % 300) as i64,
+            true,
+        ),
+        ("records - 1", N - 1, (0, 20), |i, _| (i % 20) as i64, false),
+        ("records", N, (0, 20), |i, _| (i % 20) as i64, true),
+        ("records + 1", N + 1, (0, 20), |i, _| (i % 20) as i64, true),
+        (
+            "rows",
+            4 * N,
+            (0, WIDE),
+            |i, g| {
+                if i == 0 {
+                    WIDE - 1
+                } else {
+                    (g % 1000) as i64 % WIDE
+                }
+            },
+            true,
+        ),
+        (
+            "rows + 1",
+            4 * N,
+            (0, WIDE + 1),
+            |i, g| {
+                if i == 0 {
+                    WIDE
+                } else {
+                    (g % 1000) as i64 % WIDE
+                }
+            },
+            false,
+        ),
+        (
+            "share",
+            1000,
+            (0, 60),
+            |i, _| {
+                if i < HALF { 9 } else { 10 + (i % 50) as i64 }
+            },
+            true,
+        ),
+        (
+            "share + 1",
+            1000,
+            (0, 60),
+            |i, _| {
+                if i <= HALF { 9 } else { 10 + (i % 50) as i64 }
+            },
+            false,
+        ),
+        (
+            "least rows - 1",
+            1000,
+            (3, 2 + FEW),
+            |i, _| 3 + i as i64 % (FEW - 1),
+            false,
+        ),
+        (
+            "least rows",
+            1000,
+            (3, 3 + FEW),
+            |i, _| 3 + i as i64 % FEW,
+            true,
+        ),
+        (
+            "least records, most rows",
+            N,
+            (0, LEAST),
+            |_, g| g as i64 % LEAST,
+            true,
+        ),
+    ];
+    let mut g = Lcg(237);
+    for (name, n, rows, row, took) in lists {
+        let records: Vec<Rec> = (0..n as u64)
+            .map(|i| {
+                let l = (g.next() % 12) as i32 * 100 - 600;
+                Rec {
+                    row: row(i, g.next()) as i32,
+                    l,
+                    r: l + (g.next() % 3) as i32 * 90,
+                    nl: (g.next() % 5) as u32,
+                    nr: (g.next() % 5) as u32,
+                    dir: if g.next().is_multiple_of(2) { 1 } else { -1 },
+                }
+            })
+            .collect();
+        assert_eq!(ordered(name, &records, rows), took, "{name}");
+    }
+}
+
+/// Relation (S1-237) over the records the walk writes: generated outlines on a coarse grid, so that
+/// records meet, in the whole range and in windows of it. The order is the whole sort's; no
+/// record is without a direction, so records equal in the key are equal; no more records than
+/// counted, so they fit into the room reserved for the spans.
+#[test]
+fn the_order_of_walked_outlines_is_the_whole_sort() {
+    let mut g = Lcg(1237);
+    let mut took = [0usize; 2];
+    for i in 0..100 {
+        // Rows up to 1, 4, 30 and 900, around 0; a step of a quarter pixel.
+        let tall = [2, 16, 120, 3600][i % 4];
+        let mut o = Outline::default();
+        for _ in 0..1 + g.next() % 12 {
+            for _ in 0..1 + g.next() % 14 {
+                let x = (g.next() % 400) as i32 - 200;
+                let y = (g.next() % tall) as i32 - tall as i32 / 3;
+                o.points.push((x * 64, y * 64 + 32));
+            }
+            o.ends.push(o.points.len());
+        }
+        let box_ = o.bounds().unwrap();
+        let (b, end) = (box_.y0.div_euclid(256), box_.y1.div_euclid(256) + 1);
+        let h = end - b;
+        let cut = (b + h / 5, end - h / 4);
+        for (range, (lo, hi)) in [
+            ((b, end), (b, end)),
+            ((b, end), cut),
+            (cut, cut),
+            ((b - 1, end + 1), (b + h / 2, b + h / 2 + 1)),
+        ] {
+            if lo >= hi {
+                continue;
+            }
+            let range = Range {
+                b: range.0,
+                end: range.1,
+            };
+            let mut records = Vec::new();
+            walk(&o, &range, (lo, hi), &mut records);
+            assert!(records.iter().all(|r| r.dir != 0), "{i}");
+            assert!(records.len() as u64 <= count_records(&o, (lo, hi)), "{i}");
+            took[usize::from(ordered("an outline", &records, (lo, hi)))] += 1;
+        }
+    }
+    assert!(took[0] > 25 && took[1] > 25, "{took:?}");
 }

@@ -1805,6 +1805,32 @@ fn budget_cancel_after_first_pass() {
     assert_eq!(calls, 1);
 }
 
+/// T-cancel-band (brief S1-234 P1, D1 (b)): [`budget_cancel_after_first_pass`] with the bands of a
+/// pass streamed, its first pass painted in at least two bands: a cancel set by the sink on its
+/// first call (the first band) gives `render.cancelled` and no second call.
+#[test]
+fn budget_cancel_after_first_band() {
+    let doc = open(&served_page().bytes());
+    let page = doc.page(1).expect("page 1").expect("page");
+    let mut options = Options::new(72);
+    options.threads = 2;
+    options.pass_bytes = SERVED_B;
+    options.band_rows = 16;
+    options.stream_bands = true;
+    let cancel = options.cancel.clone();
+    let mut calls = 0u32;
+    let mut first = 0u32;
+    let mut sink = |_: u32, rows: ifpdf_render::Plates| {
+        calls += 1;
+        first = rows.height;
+        cancel.cancel();
+        Ok(())
+    };
+    let result = ifpdf_render::render_rows(&doc, &page, &options, &mut sink);
+    assert!(matches!(result, Err(Error::Cancelled)), "{result:?}");
+    assert_eq!((calls, first), (1, options.band_rows), "one band, one call");
+}
+
 /// The phase A reserve a of the plan (brief S1-226, decision 1; `design.md`, "The rule"): the
 /// glyph cache, FreeType, the colour caches and `image_bytes`, as `a_memory` of `ifpdf-render`. The
 /// main rule takes R = ⌊(memory − a) / (row + ⌊row / 3⌋)⌋ (a pass row and its resident share, the

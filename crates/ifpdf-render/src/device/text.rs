@@ -192,6 +192,9 @@ const NEGATIVE_FIT: &str = "width fitting of a substitute with a negative factor
 /// The code of a reading where gs departs silently from the standard (brief S1-168, D9).
 const GS_READING: &str = "pdf.gs_reading";
 
+/// Per font (the `Arc` address) and CID the code that asked for it first ([`Text::cids`]).
+type FirstCodes = std::collections::HashMap<(usize, u32), Option<(u64, u8)>>;
+
 /// The text of the page: the render fonts of the page, the resolution, the refusals and warnings.
 pub(crate) struct Text<'d> {
     fonts: Fonts<'d, 'd>,
@@ -222,6 +225,12 @@ pub(crate) struct Text<'d> {
     /// the compositor, by the standard): in [`Device::memory_now`] (diff review of step 5g, item
     /// 1).
     watched: u64,
+    /// S1-233 P3 (T2), a put: per CID of a Type 0 font (the `Arc` address) the code that asked for
+    /// it first, its bytes and length, `None` for a width query: the engine keeps its glyph by
+    /// that one ([`Fonts::cid_code`]).
+    cids: Option<FirstCodes>,
+    /// A CID was asked for by another code than its first.
+    two_codes: bool,
 }
 
 impl<'d> Text<'d> {
@@ -240,7 +249,32 @@ impl<'d> Text<'d> {
             frames: Vec::new(),
             held: 0,
             watched: 0,
+            cids: None,
+            two_codes: false,
         }
+    }
+
+    /// S1-233 P3 (T2), a put: keep the first code of each CID from here on.
+    pub(super) fn watch_codes(&mut self) {
+        self.cids = Some(FirstCodes::new());
+    }
+
+    /// The CID `cid` of `font` is asked for by `code`.
+    fn code_seen(&mut self, font: &Arc<Font>, cid: u32, code: Option<(u64, u8)>) {
+        if font.kind != FontKind::Type0 {
+            return;
+        }
+        if let Some(cids) = self.cids.as_mut() {
+            let key = (Arc::as_ptr(font) as *const () as usize, cid);
+            self.two_codes |= *cids.entry(key).or_insert(code) != code;
+        }
+    }
+
+    /// S1-233 P3 (T2), a put: no answer of the font engine depended on an earlier question, so a
+    /// later render may leave questions out (`design.md`, 'P3 audit' (b)): no CID asked for by two
+    /// codes, no font state changed by a load.
+    pub(super) fn closed(&self) -> bool {
+        !self.two_codes && !self.fonts.loads_remembered()
     }
 
     /// The bytes of the showing path being rasterized now and of the overlap-check glyphs.
@@ -320,6 +354,7 @@ impl<'d> Text<'d> {
     /// The width of a code from the program (`Sink::width`, R7): a font refusal — no answer, a
     /// limit — a device error.
     pub(crate) fn width(&mut self, font: &Arc<Font>, code: u32) -> Result<Option<f64>, Error> {
+        self.code_seen(font, code, None);
         match self.fonts.metrics(font, code) {
             Ok(m) => Ok(Some(m.advance)),
             Err(Refusal::Limit { what, limit }) => Err(self.limit(what, limit)),
@@ -420,6 +455,7 @@ impl<'d> Text<'d> {
         }
         let mut blank = 0u64;
         for glyph in glyphs {
+            self.code_seen(font, glyph.code, Some((glyph.raw, glyph.len)));
             match self.fonts.cid_code(font, glyph.code, glyph.raw, glyph.len) {
                 Ok(true) => blank += 1,
                 Ok(false) => {}
@@ -788,6 +824,11 @@ impl Device<'_> {
         if area.is_empty() {
             return Ok(());
         }
+        // S1-233 P3: the window's cut (T1), a served call's record of the paint (T2).
+        let mut show = self.show_cut(paint.state, glyphs);
+        if self.show_served(paint.state, &show) {
+            return Ok(());
+        }
         for glyph in glyphs {
             let Some(gs) = glyph.gs else {
                 // The position is unknown (no width): the glyph is not placed (R7).
@@ -797,7 +838,7 @@ impl Device<'_> {
                 }
                 continue;
             };
-            let outcome = self.fill_glyph(font, glyph.code, gs, paint.state, &area);
+            let outcome = self.fill_glyph(font, glyph.code, gs, paint.state, (&area, &mut show));
             match outcome {
                 Ok(()) => {}
                 Err(Fail::Refusal(refusal)) => {
@@ -808,6 +849,7 @@ impl Device<'_> {
                 Err(Fail::Error(error)) => return Err(error),
             }
         }
+        self.show_kept(show);
         Ok(())
     }
 
@@ -819,9 +861,10 @@ impl Device<'_> {
         code: u32,
         gs: ifpdf_content::GlyphGs,
         state: &GState<'_>,
-        area: &Area,
+        (area, show): (&Area, &mut super::shows::ShowCut),
     ) -> Result<(), Fail> {
         let gs = shifted(gs, self.offset());
+        show.glyph_at(integral(gs.origin));
         let Some(text) = self.text.as_mut() else {
             return Ok(());
         };
@@ -850,7 +893,7 @@ impl Device<'_> {
             device_path(&segments, [0, 0], &mut path);
             let flatness = char_flatness(gs.matrix, state.flatness);
             return self
-                .fill_device(&path, Coverage::Center, flatness, area, state)
+                .show_outline(&path, flatness, area, state, show)
                 .map_err(Fail::Error);
         }
         let image = text.fonts.glyph(font, code, gs.matrix, text.res)?;
@@ -865,16 +908,23 @@ impl Device<'_> {
                 let (Ok(left), Ok(top)) = (i32::try_from(left), i32::try_from(top)) else {
                     return Ok(());
                 };
-                let runs = Runs::from_bitmap(left, top, b.width, b.rows, b.pitch, &b.bits);
-                let runs = area.cut(&runs);
-                self.put_text_runs(&runs, state).map_err(Fail::Error)
+                if b.width == 0 || b.rows == 0 {
+                    return Ok(());
+                }
+                let drawn = (
+                    (top, top.saturating_add_unsigned(b.rows)),
+                    (left, left.saturating_add_unsigned(b.width)),
+                );
+                let runs = || Runs::from_bitmap(left, top, b.width, b.rows, b.pitch, &b.bits);
+                self.show_bitmap(drawn, runs, area, state, show)
+                    .map_err(Fail::Error)
             }
             GlyphImage::Outline(segments) => {
                 let shift = [i64::from(ox) * 256, i64::from(oy) * 256];
                 let mut path = Path::new(DEVICE);
                 device_path(&segments, shift, &mut path);
                 let flatness = char_flatness(gs.matrix, state.flatness);
-                self.fill_device(&path, Coverage::Center, flatness, area, state)
+                self.show_outline(&path, flatness, area, state, show)
                     .map_err(Fail::Error)
             }
         }
@@ -2033,45 +2083,11 @@ impl Device<'_> {
         self.stroke_raster(&raster, state, ink.2, Some(pen))
     }
 
-    /// The fill of a device path by the non-zero winding rule inside `area`.
-    fn fill_device(
-        &mut self,
-        path: &Path,
-        coverage: Coverage,
-        flatness: f64,
-        area: &Area,
-        state: &GState<'_>,
-    ) -> Result<(), Error> {
-        if path.is_empty() {
-            return Ok(());
-        }
-        self.far |= path.beyond_fixed();
-        let limits = self.raster_limits();
-        let composed = self.composing() && !self.glyph_collecting();
-        let fill = Fill {
-            rule: Rule::NonZero,
-            coverage,
-            variant: if composed {
-                self.glyph_variant(state, super::compose::Op::Fill)
-            } else {
-                ifpdf_raster::Variant::Opaque
-            },
-            flatness,
-            clip: area,
-            frame: &self.frame,
-            limits: &limits,
-        };
-        let (runs, work) = ifpdf_raster::fill(path, &fill).map_err(|e| self.raster_error(e))?;
-        self.account(&work)?;
-        self.double = if composed { work.double } else { 0 };
-        self.put_text_runs(&runs, state)
-    }
-
     /// The painting of a set of glyphs. In the compositor a glyph is an object, as a fill (brief
     /// S1-20, step 5; `research/27` §10); otherwise — the common [`super::Painter`] of the device:
     /// the pixel limit, the planes, the dropping of the 'smooth colour' (brief S1-17, R14;
     /// consolidation S1-24).
-    fn put_text_runs(&mut self, runs: &Runs, state: &GState<'_>) -> Result<(), Error> {
+    pub(super) fn put_text_runs(&mut self, runs: &Runs, state: &GState<'_>) -> Result<(), Error> {
         // A fill of text with a tiling pattern (brief S1-49, part 3): the region — into the
         // collection.
         if self.tiling_collecting() {

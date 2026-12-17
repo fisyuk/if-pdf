@@ -1,0 +1,160 @@
+//! T-held-real of brief S1-234 P1 (D3): the store's `held` is its real heap. A synthetic page with
+//! every entry kind (an image decoded and kept, composed runs with per-row inks, an indexed image
+//! composed by its palette entries, a shading's mark rows and a prepared page of many operators)
+//! is rendered by windows through a store until `held` passes 20 MiB; dropping the store lowers
+//! malloc's in-use bytes of all zones by 0.97 to 1.03 × `held`. One test, so that the binary's
+//! process holds nothing else. It catches a counter that skips `block` or a heap block, or a
+//! shrink that skips `fit`.
+#![cfg(target_os = "macos")]
+#![allow(unsafe_code)]
+
+mod common;
+
+use std::sync::Arc;
+
+use common::{Pdf, stream};
+use ifpdf_model::{Bytes, Document, Limits};
+use ifpdf_render::{KeptDocument, Options, Window, render};
+
+/// The in-use bytes of all malloc zones.
+fn in_use() -> u64 {
+    // SAFETY: `malloc_statistics_t` is plain data, filled for all zones by a null zone.
+    unsafe {
+        let mut stats: libc::malloc_statistics_t = std::mem::zeroed();
+        libc::malloc_zone_statistics(std::ptr::null_mut(), &mut stats);
+        stats.size_in_use as u64
+    }
+}
+
+/// `data` as a zlib stream of stored blocks.
+fn zlib(data: &[u8]) -> Vec<u8> {
+    let mut out = vec![0x78, 0x01];
+    let chunks: Vec<&[u8]> = data.chunks(65_535).collect();
+    for (k, chunk) in chunks.iter().enumerate() {
+        out.push(u8::from(k + 1 == chunks.len()));
+        let len = chunk.len() as u16;
+        out.extend_from_slice(&len.to_le_bytes());
+        out.extend_from_slice(&(!len).to_le_bytes());
+        out.extend_from_slice(chunk);
+    }
+    let (mut a, mut b) = (1u32, 0u32);
+    for &byte in data {
+        a = (a + u32::from(byte)) % 65_521;
+        b = (b + a) % 65_521;
+    }
+    out.extend_from_slice(&((b << 16) | a).to_be_bytes());
+    out
+}
+
+/// `n` bytes of a fixed pseudo-random sequence.
+fn noise(n: usize, seed: u64) -> Vec<u8> {
+    let mut state = 0x9e37_79b9_7f4a_7c15u64 ^ seed;
+    (0..n)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 24) as u8
+        })
+        .collect()
+}
+
+/// The page, pt.
+const PAGE: (u32, u32) = (720, 480);
+
+/// The page: a Flate DeviceCMYK image opaque and under `/ca 0.5`, an indexed image of 16 entries
+/// under `/ca 0.5`, a clipped axial shading under `/ca 0.5` and 1,600 small fills of their own
+/// colours.
+fn page() -> Arc<Document> {
+    let (w, h) = (240usize, 160usize);
+    let cmyk = stream(
+        &format!(
+            "/Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceCMYK \
+             /BitsPerComponent 8 /Filter /FlateDecode"
+        ),
+        &zlib(&noise(w * h * 4, 1)),
+    );
+    let palette: String = noise(16 * 4, 2)
+        .iter()
+        .map(|b| format!("{b:02X}"))
+        .collect();
+    let indexed = stream(
+        &format!(
+            "/Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace [/Indexed \
+             /DeviceCMYK 15 <{palette}>] /BitsPerComponent 8"
+        ),
+        &noise(w * h, 3).iter().map(|b| b % 16).collect::<Vec<u8>>(),
+    );
+    let mut content = String::from(
+        "q 240 0 0 160 0 320 cm /Im1 Do Q \
+         q /G1 gs 240 0 0 160 240 320 cm /Im1 Do Q \
+         q /G1 gs 240 0 0 160 480 320 cm /Im2 Do Q \
+         q /G1 gs 0 160 360 160 re W n /Sh1 sh Q ",
+    );
+    for k in 0..1600u32 {
+        let (x, y) = (360 + (k % 40) * 9, 160 + (k / 40) * 4 % 160);
+        let c = |m: u32| f64::from((k * m) % 100) / 100.0;
+        content.push_str(&format!(
+            "{} {} {} {} k {x} {y} 7 3 re f ",
+            c(7),
+            c(13),
+            c(29),
+            c(3)
+        ));
+    }
+    content.push_str("0 0 1 0 k 0 0 360 160 re f");
+    let mut pdf = Pdf::new(&format!("0 0 {} {}", PAGE.0, PAGE.1), &content);
+    pdf.resources = "/XObject << /Im1 5 0 R /Im2 6 0 R >> /ExtGState << /G1 << /ca 0.5 >> >> \
+                     /Shading << /Sh1 << /ShadingType 2 /ColorSpace /DeviceCMYK /Coords \
+                     [0 0 360 0] /Function << /FunctionType 2 /Domain [0 1] /C0 [0.9 0.1 0 0.2] \
+                     /C1 [0 0.7 0.8 0] /N 1 >> >> >>"
+        .into();
+    pdf.objects = vec![cmyk, indexed];
+    Arc::new(Document::open(Bytes::from(pdf.bytes()), &Limits::default()).expect("the file opens"))
+}
+
+#[test]
+fn held_is_the_store_heap() {
+    let doc = page();
+    let page = doc.page(1).expect("a page").expect("the page");
+    let kept = KeptDocument::new(Arc::clone(&doc), u64::MAX);
+    let mut options = Options::new(1200);
+    options.threads = 2;
+    options.band_rows = 16;
+    options.kept = Some(kept.clone());
+    let (width, height) = (PAGE.0 * 1200 / 72, PAGE.1 * 1200 / 72);
+    let side = 500u32;
+    'windows: for y in (0..height).step_by(side as usize) {
+        for x in (0..width).step_by(side as usize) {
+            options.window = Some(Window {
+                x: x as i32,
+                y: y as i32,
+                width: side,
+                height: side,
+            });
+            render(&doc, &page, &options).expect("the window renders");
+            if kept.stats().held >= 20 << 20 {
+                break 'windows;
+            }
+        }
+    }
+    let stats = kept.stats();
+    eprintln!("{stats:?}");
+    options.kept = None;
+    let before = in_use();
+    drop(kept);
+    let freed = before.saturating_sub(in_use());
+    let ratio = freed as f64 / stats.held as f64;
+    eprintln!("held {}, freed {freed}, ratio {ratio:.4}", stats.held);
+    assert!(
+        (0.97..=1.03).contains(&ratio),
+        "freed {freed}, held {}, ratio {ratio:.4}",
+        stats.held
+    );
+    assert!(stats.held >= 20 << 20, "{stats:?}");
+    assert!(stats.pages >= 1 && stats.prepared >= 1, "{stats:?}");
+    assert!(
+        stats.items > stats.pages + stats.prepared,
+        "an image record: {stats:?}"
+    );
+}
