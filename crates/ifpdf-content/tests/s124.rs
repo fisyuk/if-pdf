@@ -27,6 +27,7 @@ struct Line {
 struct Lines(Vec<Line>);
 
 impl Sink for Lines {
+    fn omitted(&mut self, _: ifpdf_content::Omitted) {}
     fn paint(&mut self, paint: &Paint<'_>) -> Flow {
         if let PaintKind::Path { .. } = &paint.kind {
             let s = paint.state;
@@ -123,7 +124,7 @@ fn gs_cap_and_join_codes() {
     for (content, cap, join) in [(&b"3 J"[..], 3, 0), (b"3 j", 0, 3), (b"4 j", 0, 4)] {
         let (outcome, l) = line(&cat(&[content, PATH]));
         assert_eq!((l.cap, l.join), (cap, join));
-        assert!(has(&outcome, "pdf.content", "gs extension"));
+        assert!(has(&outcome, "pdf.content", "an extension (class 2)"));
         assert!(outcome.repairs.is_empty());
     }
     for (g0, cap, join) in [
@@ -133,7 +134,10 @@ fn gs_cap_and_join_codes() {
     ] {
         let (outcome, l) = with_ext(&cat(&[b"/G0 gs", PATH]), g0);
         assert_eq!((l.cap, l.join), (cap, join), "{g0}");
-        assert!(has(&outcome, "pdf.content", "gs extension"), "{g0}");
+        assert!(
+            has(&outcome, "pdf.content", "an extension (class 2)"),
+            "{g0}"
+        );
         assert!(outcome.repairs.is_empty(), "{g0}");
     }
     // Outside the range, fractional: the operator is skipped (the previous value).
@@ -238,7 +242,7 @@ fn ext_state_stops_at_first_invalid_in_gs_order() {
             let (outcome, got) = with_ext(&content, &dict(&order));
             assert_eq!(got, expected, "{}", dict(&order));
             assert!(
-                has_repair(&outcome, "stops parsing ExtGState"),
+                has_repair(&outcome, "ExtGState parsing stops"),
                 "{}",
                 dict(&order)
             );
@@ -269,10 +273,10 @@ fn ext_state_key_links() {
     let (outcome, l) = with_ext(&content, "<</OP true /op 5 /FL 5>>");
     assert_eq!((l.overprint.0, l.overprint.1), (true, false));
     assert_eq!(l.flatness, 1.0);
-    assert!(has_repair(&outcome, "stops parsing ExtGState"));
+    assert!(has_repair(&outcome, "ExtGState parsing stops"));
     let (outcome, l) = with_ext(&content, "<</BG 5 /BG2 /Default /FL 5>>");
     assert_eq!(l.flatness, 5.0);
-    assert!(!has_repair(&outcome, "stops parsing ExtGState"));
+    assert!(!has_repair(&outcome, "ExtGState parsing stops"));
 }
 
 /// The coordinator's note of 2026-11-28 (the measurement of the S1-20 reviewer): `/LC 3`, `/LJ 4`
@@ -288,11 +292,11 @@ fn line_keys_against_transparency_keys() {
     );
     assert_eq!(l.stroke_alpha, 0.5);
     assert!(outcome.repairs.is_empty());
-    assert!(has(&outcome, "pdf.content", "gs extension"));
+    assert!(has(&outcome, "pdf.content", "an extension (class 2)"));
     for stop in ["/ML 0.5", "/D [[0 0] 0]"] {
         let (outcome, l) = with_ext(&content, &format!("<<{stop} /CA 0.5>>"));
         assert_eq!(l.stroke_alpha, 1.0, "{stop}");
-        assert!(has_repair(&outcome, "stops parsing ExtGState"));
+        assert!(has_repair(&outcome, "ExtGState parsing stops"));
     }
 }
 

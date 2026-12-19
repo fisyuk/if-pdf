@@ -1061,6 +1061,7 @@ const SPAN_FIELDS: usize = 17;
 fn operator_starts(doc: &Document, number: usize) -> Option<Vec<ifpdf_content::Pos>> {
     struct Starts(BTreeSet<ifpdf_content::Pos>);
     impl ifpdf_content::Sink for Starts {
+        fn omitted(&mut self, _: ifpdf_content::Omitted) {}
         fn operator(&mut self, op: &ifpdf_content::Operator<'_>) -> ifpdf_content::Flow {
             if !op.operands.is_empty() {
                 self.0.insert(op.span.from);

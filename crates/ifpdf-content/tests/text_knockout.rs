@@ -21,6 +21,7 @@ struct Shows {
 }
 
 impl Sink for Shows {
+    fn omitted(&mut self, _: ifpdf_content::Omitted) {}
     fn paint(&mut self, paint: &Paint<'_>) -> Flow {
         let state = paint.state;
         let shot = (state.text_knockout, state.alpha.fill);

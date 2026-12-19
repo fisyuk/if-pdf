@@ -5,7 +5,8 @@ use super::num::{Inverse, P, mid, to_fixed};
 use super::patch::{Filler, Patch, coons, thirds};
 
 /// The text `pdf.gs_reading`: a zero axis.
-const GS_ZERO_AXIS: &str = "axial shading: a zero-length axis draws nothing, as gs does (the standard does not define the result)";
+const GS_ZERO_AXIS: &str =
+    "axial shading: a zero-length axis draws nothing (the standard does not define the result)";
 
 /// A type 2 dictionary by the gs reading.
 #[derive(Clone, Debug)]
@@ -111,10 +112,11 @@ fn region(
 const GS_FAR_DEPTH: u32 = 32;
 
 /// The text `pdf.by_standard`: a huge CTM, trimming of the parts of the fallback path (§20.6).
-const STANDARD_FAR_TRIM: &str = "axial shading with corners outside fixed: the colour by ISO 32000-1 §8.7.4.5.3; when trimming the parts of the fallback path gs assigns t to the corners not by their place (the 'quarter' step is ¼ of the path, t is ¾), and the colour differs from the exact one";
+const STANDARD_FAR_TRIM: &str = "axial shading with corners outside fixed: the trimmed parts of the fallback path are coloured by their place, by ISO 32000-1 §8.7.4.5.3";
 
 /// The text `pdf.by_standard`: a huge CTM, a gs units error (§19.7 item 2).
-const STANDARD_FAR: &str = "axial shading with corners outside fixed: drawn by ISO 32000-1 §8.7.4.5.3; gs compares the box in fixed with the corners in pixels and drops the part whole";
+const STANDARD_FAR: &str =
+    "axial shading with corners outside fixed: every part drawn by ISO 32000-1 §8.7.4.5.3";
 
 /// A device point in `f64` (§7.6).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

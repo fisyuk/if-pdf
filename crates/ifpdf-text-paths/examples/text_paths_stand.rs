@@ -83,6 +83,7 @@ struct Flags<'d, 'l> {
 }
 
 impl Sink for Flags<'_, '_> {
+    fn omitted(&mut self, _: ifpdf_content::Omitted) {}
     fn paint(&mut self, paint: &Paint<'_>) -> Flow {
         let PaintKind::Text { font, glyphs } = &paint.kind else {
             return Flow::Continue;

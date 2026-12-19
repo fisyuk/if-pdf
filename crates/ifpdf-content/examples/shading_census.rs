@@ -167,6 +167,7 @@ impl Collector<'_> {
 }
 
 impl Sink for Collector<'_> {
+    fn omitted(&mut self, _: ifpdf_content::Omitted) {}
     fn paint(&mut self, paint: &Paint<'_>) -> Flow {
         if !paint.visible {
             return Flow::Continue;

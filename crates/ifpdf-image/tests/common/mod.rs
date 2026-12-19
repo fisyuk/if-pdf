@@ -66,6 +66,7 @@ pub fn pdf(content: &[u8], resources: &[u8], objects: &[(u32, Vec<u8>)]) -> Vec<
 struct Grab(Vec<Image>);
 
 impl Sink for Grab {
+    fn omitted(&mut self, _: ifpdf_content::Omitted) {}
     fn paint(&mut self, paint: &Paint<'_>) -> Flow {
         if let PaintKind::Image(image) = paint.kind {
             self.0.push(image.clone());

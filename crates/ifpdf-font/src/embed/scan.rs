@@ -39,6 +39,7 @@ struct Collect<'a> {
 }
 
 impl Sink for Collect<'_> {
+    fn omitted(&mut self, _: ifpdf_content::Omitted) {}
     fn paint(&mut self, paint: &Paint<'_>) -> Flow {
         // Text events come also with `visible = false` (T8).
         // The font of a `Tf` whose name is not found is no font of the document (S1-118 D1).

@@ -834,7 +834,7 @@ pub const ROWS: &[Row] = &[
         When::Any,
         Supported,
         true,
-        "fixed canvas: the page at the lower left, not scaled; any value, false too, as gs",
+        "fixed canvas: the page at the lower left, not scaled; any value, false too",
     ),
     split(
         all(
@@ -842,7 +842,7 @@ pub const ROWS: &[Row] = &[
             When::Any,
             Supported,
             true,
-            "the page fitted to the canvas: a quarter turn by orientation, scaled and centred; any value, false too, as gs; RGB and gray devices, with or without the print proof, take the page size",
+            "the page fitted to the canvas: a quarter turn by orientation, scaled and centred; any value, false too; RGB and gray devices, with or without the print proof, take the page size",
         ),
         Supported,
         Refused,
@@ -870,7 +870,7 @@ pub const ROWS: &[Row] = &[
             When::IntIn(2, ifpdf_separate::DOWNSCALE_MAX as i64),
             Refused,
             true,
-            "a factor above 1 is not supported on jpegcmyk: gs output there is not the JPEG of the tiffscaled32 raster",
+            "a factor above 1 is not supported on jpegcmyk",
         ),
         &["jpegcmyk"],
     ),
@@ -892,7 +892,7 @@ pub const ROWS: &[Row] = &[
             When::Any,
             Refused,
             false,
-            "txtwrite formats are 0 to 4; gs writes no page for another value",
+            "txtwrite formats are 0 to 4",
         ),
         &["txtwrite"],
     ),
@@ -915,7 +915,7 @@ pub const ROWS: &[Row] = &[
             When::Any,
             NoAction,
             true,
-            "no effect on pbmraw, pngmono and tiffsep1: gs writes them full size",
+            "no effect on pbmraw, pngmono and tiffsep1: written full size",
         ),
         ONEBIT_SCREENED,
     ),
@@ -948,7 +948,7 @@ pub const ROWS: &[Row] = &[
             When::Any,
             Supported,
             true,
-            "N x N pixel blocks averaged into one on tiffsep, tiffscaled32, psdcmyk and psdcmyk16, a whole number 1 to 8, -r at least N; jpegcmyk takes 1 only; tiffscaled4 sums them before the error diffusion; no effect on the other CMYK devices, as gs; of the RGB and gray devices only tiffscaled8, tiffscaled24, tiffscaled and pngmonod take it (no effect on pbmraw and pngmono), device geometry on the others is not supported",
+            "N x N pixel blocks averaged into one on tiffsep, tiffscaled32, psdcmyk and psdcmyk16, a whole number 1 to 8, -r at least N; jpegcmyk takes 1 only; tiffscaled4 sums them before the error diffusion; no effect on the other CMYK devices; of the RGB and gray devices only tiffscaled8, tiffscaled24, tiffscaled and pngmonod take it (no effect on pbmraw and pngmono), device geometry on the others is not supported",
         ),
         Supported,
         Refused,
@@ -1096,7 +1096,7 @@ pub const ROWS: &[Row] = &[
                 When::Any,
                 Supported,
                 true,
-                "output (print) profile; default is ours: ISO Coated v2; the print proof always ends in its own sRGB, and gs on RGB devices takes this profile as the device profile, so the colour would differ",
+                "output (print) profile; default is ours: ISO Coated v2; the print proof always ends in its own sRGB",
             ),
             Supported,
             Refused,
@@ -1108,14 +1108,14 @@ pub const ROWS: &[Row] = &[
         &["UsePDFX3Profile"],
         When::Any,
         Cond::OutputIntent,
-        "output profile and DeviceCMYK source, also of the print proof: the output intent profile (=0 or no number: the first intent, =N: intent N+1); refused unless CMYK or with -sOutputICCProfile; on RGB and gray devices without the print proof refused when the file has the intent (gs proofs with it: use -difPDFProof -dUsePDFX3Profile)",
+        "output profile and DeviceCMYK source, also of the print proof: the output intent profile (=0 or no number: the first intent, =N: intent N+1); refused unless CMYK or with -sOutputICCProfile; on RGB and gray devices without the print proof refused when the file has the intent (use -difPDFProof -dUsePDFX3Profile)",
     ),
     all(
         &["UseOutputIntent"],
         When::Any,
         NoAction,
         true,
-        "gs 10.08.0 output does not change with it, alone or with -dUsePDFX3Profile",
+        "no effect, alone or with -dUsePDFX3Profile",
     ),
     device(
         split(
@@ -1124,7 +1124,7 @@ pub const ROWS: &[Row] = &[
                 When::Int(1),
                 Supported,
                 true,
-                "black point compensation with the output profile, passed to the renderer explicitly; without the switch: on (the gs rule at the default relative colorimetric intent); the print proof always uses it",
+                "black point compensation with the output profile, passed to the renderer explicitly; without the switch: on at the default relative colorimetric intent; the print proof always uses it",
             ),
             Supported,
             NoAction,
@@ -1158,7 +1158,7 @@ pub const ROWS: &[Row] = &[
             When::Ints(&[1, 2, 4]),
             NoAction,
             true,
-            "no effect on pbmraw and pngmono: gs screens them without anti-aliasing",
+            "no effect on pbmraw and pngmono: screened without anti-aliasing",
         ),
         &["pbmraw", "pngmono"],
     ),
@@ -1168,7 +1168,7 @@ pub const ROWS: &[Row] = &[
             When::Int(1),
             NoAction,
             true,
-            "no anti-aliasing; gs default 1, on pngalpha 4",
+            "no anti-aliasing; default 1, on pngalpha 4",
         ),
         NoAction,
         Supported,
@@ -1256,7 +1256,7 @@ pub const ROWS: &[Row] = &[
             When::Bool(false),
             NoAction,
             true,
-            "as without the switch (gs default false)",
+            "as without the switch (default false)",
         ),
         NoAction,
         Refused,
@@ -1281,7 +1281,7 @@ pub const ROWS: &[Row] = &[
             When::Bool(false),
             NoAction,
             true,
-            "as without the switch (gs default false)",
+            "as without the switch (default false)",
         ),
         NoAction,
         Refused,
@@ -1293,7 +1293,7 @@ pub const ROWS: &[Row] = &[
             When::Any,
             Supported,
             true,
-            "any number, as in gs (default 90 and 3); acts only with -dBlackText or -dBlackVector; CMYK devices only",
+            "any number (default 90 and 3); acts only with -dBlackText or -dBlackVector; CMYK devices only",
         ),
         Supported,
         Refused,
@@ -1446,7 +1446,7 @@ pub const ROWS: &[Row] = &[
         When::Any,
         Supported,
         false,
-        "any value: inputs after it are repaired only where gs repairs them with this switch",
+        "any value: inputs after it are repaired only by the repair kinds this switch keeps",
     ),
     all(
         &["DeviceGrayToK"],
@@ -1544,7 +1544,7 @@ pub const ROWS: &[Row] = &[
         When::Any,
         Ignored,
         true,
-        "unknown paper size: Letter, as gs; names are case-sensitive",
+        "unknown paper size: Letter; names are case-sensitive",
     ),
     rgb_hint(
         all(
@@ -1568,7 +1568,7 @@ pub const ROWS: &[Row] = &[
         When::Any,
         NoAction,
         true,
-        "pdfwrite switch: gs does not apply it on raster devices",
+        "pdfwrite switch: not applied on raster devices",
     ),
     // Brief S1-240 D7: the first of the three names that is given decides (`keys::image_filter`).
     all(
@@ -1576,7 +1576,7 @@ pub const ROWS: &[Row] = &[
         When::Boolean,
         Supported,
         true,
-        "true: images are not filtered, each pixel takes one sample, but a stencil mask with /Interpolate true at more than 2 pixels per sample is smoothed, as in gs; false: images are filtered as the file asks, the default; decides before -dDOINTERPOLATE and -dInterpolateControl, whatever the order; with anti-aliasing too",
+        "true: images are not filtered, each pixel takes one sample, but a stencil mask with /Interpolate true at more than 2 pixels per sample is smoothed; false: images are filtered as the file asks, the default; decides before -dDOINTERPOLATE and -dInterpolateControl, whatever the order; with anti-aliasing too",
     ),
     all(
         &["DOINTERPOLATE"],
@@ -1638,7 +1638,7 @@ pub const ROWS: &[Row] = &[
             When::Any,
             Supported,
             true,
-            "glyphs as gs draws them without its glyph cache: Tr 0 and the fill of Tr 4 are the pixel-centre fill of the glyph outline at the whole-pixel origin, a Type 3 glyph with d1 is cut and stroked as when the cache refuses; any value, false too, as gs; no effect with anti-aliasing (-dTextAlphaBits or -dGraphicsAlphaBits above 1, pngalpha); refused if a selected page has a CIDFontType0 font, with anti-aliasing too",
+            "glyphs as drawn without a glyph cache: Tr 0 and the fill of Tr 4 are the pixel-centre fill of the glyph outline at the whole-pixel origin, a Type 3 glyph with d1 is cut and stroked as when the cache refuses; any value, false too; no effect with anti-aliasing (-dTextAlphaBits or -dGraphicsAlphaBits above 1, pngalpha); refused if a selected page has a CIDFontType0 font, with anti-aliasing too",
         )
     },
     all(
@@ -1698,7 +1698,7 @@ pub const ROWS: &[Row] = &[
             When::Any,
             Supported,
             true,
-            "output profile of the objects of the kind (a CMYK profile of class prtr); the kind is the painting operator, not the order of objects as in gs; pages with transparency are not converted once more; the embedded profile stays the output profile; CMYK devices only",
+            "output profile of the objects of the kind (a CMYK profile of class prtr); the kind is the painting operator, not the order of objects; pages with transparency are not converted once more; the embedded profile stays the output profile; CMYK devices only",
         ),
         Supported,
         Refused,
@@ -1721,7 +1721,7 @@ pub const ROWS: &[Row] = &[
             When::Any,
             Supported,
             true,
-            "device link profile (class link, CMYK to CMYK): the process plates of the rendered page go through it pixel by pixel, after -sProofProfile and before -dDownScaleFactor; spot plates unchanged; a pixel without process ink stays without ink; DeviceCMYK is not converted on the way as in gs; CMYK devices only",
+            "device link profile (class link, CMYK to CMYK): the process plates of the rendered page go through it pixel by pixel, after -sProofProfile and before -dDownScaleFactor; spot plates unchanged; a pixel without process ink stays without ink; DeviceCMYK is not converted on the way; CMYK devices only",
         ),
         Supported,
         Refused,
@@ -1736,7 +1736,7 @@ pub const ROWS: &[Row] = &[
             When::Ints(&[1, 2]),
             Supported,
             true,
-            "black preservation for CMYK → CMYK object colour: 1 — lcms K only, 2 — lcms K plane, by the object's rendering intent (not Absolute); group buffers and soft masks unchanged; CMYK devices only",
+            "black preservation for CMYK → CMYK object colour: 1 — black-preserving K only, 2 — black-preserving K plane, by the object's rendering intent (not Absolute); group buffers and soft masks unchanged; CMYK devices only",
         ),
         Supported,
         Refused,
@@ -1787,7 +1787,7 @@ pub const ROWS: &[Row] = &[
         When::Any,
         NoAction,
         false,
-        "gs debugging: none here",
+        "a debugging switch: no effect",
     ),
 ];
 
@@ -1814,16 +1814,24 @@ pub const OWN_ROWS: &[Row] = &[
             When::Bool(true),
             Supported,
             true,
-            "print proof on png16m, pngalpha, png16malpha, jpeg, tiff24nc, tiffscaled24: plates through the print profile (ISO Coated v2, or the CMYK output intent with -dUsePDFX3Profile; -sOutputICCProfile is refused) to sRGB; on pnggray, jpeggray, tiffgray, tiffscaled8: the composite through the print profile to sGrey, so DeviceGray goes through print too; spot colours by their equivalents, overprint simulated; not the output of gs devices",
+            "print proof on png16m, pngalpha, png16malpha, jpeg, tiff24nc, tiffscaled24: plates through the print profile (ISO Coated v2, or the CMYK output intent with -dUsePDFX3Profile; -sOutputICCProfile is refused) to sRGB; on pnggray, jpeggray, tiffgray, tiffscaled8: the composite through the print profile to sGrey, so DeviceGray goes through print too; spot colours by their equivalents, overprint simulated",
         ),
         Ignored,
         Supported,
     ),
 ];
 
+/// Own `-s` keys: `-s<PREFIX>Omitted=<file>` (the name is after [`PREFIX`]).
+pub const OWN_S_ROWS: &[Row] = &[all(
+    &["Omitted"],
+    When::Any,
+    Supported,
+    false,
+    "records of what each drawn page leaves out: one JSON line per page appended to <file>; raster devices only",
+)];
+
 /// The meaning of `--repair` (S1-61 P4): the help and the class.
-pub const REPAIR_HINT: &str = "also repair the kinds where gs picks one of several candidates, \
-     unreadable bodies at a correct entry and object streams with an unknown filter or broken Flate data that loses an object (gs mode and info)";
+pub const REPAIR_HINT: &str = "also repair the kinds with several candidates (bodies, trailers, catalogs), unreadable bodies at a correct entry and object streams with an unknown filter or broken Flate data that loses an object (every device and info)";
 
 /// The meaning of `--memory=<size>` (S1-75 P3, R1): the help and the class.
 pub const MEMORY_HINT: &str = "memory limit of page rendering (4GiB, 512MiB); \
@@ -1865,6 +1873,7 @@ pub fn classify(switch: &Switch, kind: Kind, device: &str) -> Decision {
     }
     let (rows, name) = match switch.name.strip_prefix(PREFIX) {
         Some(own) if switch.form == Form::D => (OWN_ROWS, own),
+        Some(own) if switch.form == Form::S => (OWN_S_ROWS, own),
         _ if kind == Kind::Pdfwrite => match crate::pdfwrite::keys::classify(switch) {
             Some(decision) => return decision,
             None => (&[][..], switch.name.as_str()),
@@ -1928,6 +1937,6 @@ pub fn classify(switch: &Switch, kind: Kind, device: &str) -> Decision {
     if documented {
         decide(Refused, "not classified yet")
     } else {
-        decide(Ignored, "not a documented gs switch")
+        decide(Ignored, "an undocumented switch")
     }
 }

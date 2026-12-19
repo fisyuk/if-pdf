@@ -72,7 +72,7 @@ pub use convert::{
     VERSION, convert,
 };
 pub use parts::{A1A, A1B, A2A, A2B, A2U, A3A, A3B, A3U, A4, A4E, A4F};
-pub use rules::{Class, Entry, Field, entry};
+pub use rules::{Class, Entry, Field, NOT_CHECKED_LINKS, entry};
 pub use set::{Pdfa, SET};
 pub use table::RULES;
 pub use write::{write, write_with};

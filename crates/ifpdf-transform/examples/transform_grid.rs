@@ -53,6 +53,7 @@ impl Found {
 }
 
 impl Sink for Found {
+    fn omitted(&mut self, _: ifpdf_content::Omitted) {}
     fn paint(&mut self, paint: &Paint<'_>) -> Flow {
         match &paint.kind {
             PaintKind::Shading { shading, space } => {

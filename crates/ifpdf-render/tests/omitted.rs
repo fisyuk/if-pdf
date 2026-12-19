@@ -1,0 +1,905 @@
+//! The records of the objects a page leaves out (brief S1-254, "Tests"): kinds, masks, small
+//! pages, the contract and its exceptions.
+
+use std::sync::Arc;
+
+use ifpdf_model::{Bytes, Document, Limits, ObjId, Painted, Repair};
+use ifpdf_render::{
+    KeptDocument, Omissions, Omitted, Options, REASONS, Rendered, Samples, Window, render,
+    render_rows,
+};
+
+#[path = "common/omitted.rs"]
+mod pages;
+
+use pages::{KINDS, dict, kinds_pdf, pdf, stream};
+
+fn rendered(bytes: Vec<u8>, options: &Options) -> Rendered {
+    let doc = Document::open(Bytes::from(bytes), &Limits::default()).expect("open");
+    let page = doc.page(1).expect("page 1").expect("page");
+    render(&doc, &page, options).expect("render")
+}
+
+/// The record's note is among the page's warnings or repairs, code and text.
+fn noted(rendered: &Rendered, record: &Omitted) -> bool {
+    rendered
+        .warnings
+        .iter()
+        .chain(&rendered.repairs)
+        .any(|w| w.code == record.code && w.text == record.text)
+}
+
+/// The byte position of the `n`-th (from 0) occurrence of the instruction `operator` (its
+/// operands, then the operator) in `content`.
+fn at(content: &str, operator: &str, n: usize) -> usize {
+    content
+        .match_indices(operator)
+        .nth(n)
+        .map(|(i, _)| i)
+        .expect("the operator")
+}
+
+/// Whether `text` holds an internal key, which no record text may hold: a census task
+/// key (`R5+`, `R9 tiling`, `R10+ (S1-20)`, `Ilya`) or a census feature key (`gs_repair`,
+/// `gs_compositor`).
+fn holds_key(text: &str) -> bool {
+    let task = |word: &str| {
+        word.strip_prefix('R').is_some_and(|rest| {
+            let digits = rest.trim_end_matches('+');
+            !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+        })
+    };
+    text.contains("Ilya")
+        || text.contains("gs_")
+        || text.contains("S1-")
+        || text
+            .split(|c: char| !(c.is_ascii_alphanumeric() || c == '+'))
+            .any(task)
+}
+
+/// Whether a plate of `rendered` (at `ppi`) holds ink inside `[left, bottom, right, top]` of the
+/// page's default user space.
+fn marks(rendered: &Rendered, [left, bottom, right, top]: [f64; 4], ppi: f64) -> bool {
+    let plates = &rendered.plates;
+    let s = ppi / 72.0;
+    let height = f64::from(plates.height);
+    let (x0, x1) = ((left * s).ceil() as u32, (right * s).floor() as u32);
+    let (y0, y1) = (
+        (height - top * s).ceil() as u32,
+        (height - bottom * s).floor() as u32,
+    );
+    let at = |x: u32, y: u32| (y * plates.width + x) as usize;
+    plates.planes.iter().any(|plane| {
+        (y0..y1).any(|y| {
+            (x0..x1).any(|x| match &plane.samples {
+                Samples::U8(v) => v[at(x, y)] != 0,
+                Samples::U16(v) => v[at(x, y)] != 0,
+            })
+        })
+    })
+}
+
+/// One record the kinds page must hold.
+struct Want {
+    kind: Painted,
+    reason: &'static str,
+    clause: Option<&'static str>,
+    bounds: Option<[f64; 4]>,
+    object: Option<u32>,
+    stream: Option<u32>,
+    offset: Option<usize>,
+    whole: bool,
+}
+
+fn id(num: u32) -> ObjId {
+    ObjId::new(num, 0)
+}
+
+/// The kinds and masks of the kinds page (brief, "Kinds", "Masks"): each record by hand from
+/// the page's numbers, its note among the page's notes, no internal key in its text.
+#[test]
+fn kinds() {
+    let rendered = rendered(kinds_pdf(), &Options::new(72));
+    let set = &rendered.omitted;
+    let k = |instruction: &str| Some(at(KINDS, instruction, 0));
+    let table = "ISO 32000-2 Table 63";
+    let wants = [
+        // The second `/Contents` part: its file does not exist (the reader's skip).
+        Want {
+            kind: Painted::Stream,
+            reason: "external_file",
+            clause: None,
+            bounds: None,
+            object: Some(5),
+            stream: Some(3),
+            offset: None,
+            whole: true,
+        },
+        Want {
+            kind: Painted::Fill,
+            reason: "colour",
+            clause: Some(table),
+            bounds: Some([10.0, 10.0, 30.0, 30.0]),
+            object: None,
+            stream: Some(4),
+            offset: k("f Q"),
+            whole: true,
+        },
+        // `4 w`: widened by 2.
+        Want {
+            kind: Painted::Stroke,
+            reason: "colour",
+            clause: Some(table),
+            bounds: Some([38.0, 8.0, 62.0, 32.0]),
+            object: None,
+            stream: Some(4),
+            offset: k("S Q"),
+            whole: true,
+        },
+        // `2 w`: widened by 1; the fill is drawn.
+        Want {
+            kind: Painted::FillStroke,
+            reason: "colour",
+            clause: Some(table),
+            bounds: Some([69.0, 9.0, 91.0, 31.0]),
+            object: None,
+            stream: Some(4),
+            offset: k("B Q"),
+            whole: false,
+        },
+        // The second glyph's procedure draws an image of DCT data that holds no image: the
+        // show's record, its bounds unknown inside a Type 3 glyph (`result.md`, For QUEUE).
+        Want {
+            kind: Painted::Text,
+            reason: "image_data",
+            clause: None,
+            bounds: None,
+            object: Some(9),
+            stream: Some(4),
+            offset: k("(ab) Tj"),
+            whole: false,
+        },
+        // The unit square through `20 0 0 10 30 40 cm`.
+        Want {
+            kind: Painted::Image,
+            reason: "image_data",
+            clause: None,
+            bounds: Some([30.0, 40.0, 50.0, 50.0]),
+            object: Some(6),
+            stream: Some(4),
+            offset: k("/Im Do"),
+            whole: true,
+        },
+        Want {
+            kind: Painted::InlineImage,
+            reason: "image_dict",
+            clause: Some("ISO 32000-2 Table 87"),
+            bounds: Some([60.0, 40.0, 70.0, 50.0]),
+            object: None,
+            stream: Some(4),
+            offset: k("BI"),
+            whole: true,
+        },
+        // The inner `Do` of the form, at offset 0 of its content; its `/BBox` on the page.
+        Want {
+            kind: Painted::Form,
+            reason: "form_loop",
+            clause: None,
+            bounds: Some([0.0, 0.0, 200.0, 200.0]),
+            object: Some(7),
+            stream: Some(7),
+            offset: Some(0),
+            whole: true,
+        },
+        // The clip `100 180 0 0 re`, which holds no pixel: the shading's checks run before the
+        // empty-area return (a refused shading's `/BBox` is not read).
+        Want {
+            kind: Painted::Shading,
+            reason: "shading",
+            clause: Some("ISO 32000-2 8.7.4.4"),
+            bounds: Some([100.0, 180.0, 100.0, 180.0]),
+            object: Some(8),
+            stream: Some(4),
+            offset: k("/Sh sh"),
+            whole: true,
+        },
+        Want {
+            kind: Painted::XObject,
+            reason: "resource_missing",
+            clause: None,
+            bounds: None,
+            object: None,
+            stream: Some(4),
+            offset: k("/Missing Do"),
+            whole: true,
+        },
+        // `gs q f Q f`: one record of the ExtGState, at its `gs`, for both paints.
+        Want {
+            kind: Painted::Form,
+            reason: "mask_dropped",
+            clause: None,
+            bounds: None,
+            object: Some(11),
+            stream: Some(4),
+            offset: k("/GN gs"),
+            whole: false,
+        },
+        // `/BBox [0 0 10 10]` through `/Matrix [1 0 0 1 2 3]` and the `cm` of the `gs` (100,
+        // 100), not of the paint (105, 105); the second `gs` of `/GM` paints nothing.
+        Want {
+            kind: Painted::Form,
+            reason: "mask_dropped",
+            clause: None,
+            bounds: Some([102.0, 103.0, 112.0, 113.0]),
+            object: Some(13),
+            stream: Some(4),
+            offset: k("/GM gs"),
+            whole: false,
+        },
+        // Drawn without its `/Mask`.
+        Want {
+            kind: Painted::Image,
+            reason: "mask_dropped",
+            clause: Some("ISO 32000-2 8.9.6.4"),
+            bounds: Some([160.0, 40.0, 190.0, 70.0]),
+            object: Some(15),
+            stream: Some(4),
+            offset: k("/Mi Do"),
+            whole: false,
+        },
+        // The appearance of a `Link` whose `/Border` is a number: its `/Rect`.
+        Want {
+            kind: Painted::Annotation,
+            reason: "annotation_appearance",
+            clause: Some("ISO 32000-2 Table 166"),
+            bounds: Some([150.0, 150.0, 190.0, 190.0]),
+            object: Some(14),
+            stream: None,
+            offset: None,
+            whole: true,
+        },
+    ];
+    assert!(set.more.is_empty(), "{set:#?}");
+    assert_eq!(set.list.len(), wants.len(), "{set:#?}");
+    for want in &wants {
+        let found: Vec<&Omitted> = set
+            .list
+            .iter()
+            .filter(|r| r.kind == want.kind && r.reason == want.reason)
+            .filter(|r| r.object == want.object.map(id))
+            .collect();
+        let [record] = found[..] else {
+            panic!("{:?} {}: {found:#?}", want.kind, want.reason);
+        };
+        assert!(REASONS.iter().any(|(r, _)| *r == record.reason));
+        assert!(noted(&rendered, record), "{record:#?}");
+        assert!(!holds_key(&record.text), "{record:#?}");
+        assert_eq!(record.clause, want.clause, "{record:#?}");
+        let bounds = record.bounds.map(|b| [b.left, b.bottom, b.right, b.top]);
+        assert_eq!(bounds, want.bounds, "{record:#?}");
+        assert_eq!(record.stream, want.stream.map(id), "{record:#?}");
+        assert_eq!(record.offset, want.offset, "{record:#?}");
+        assert_eq!(record.whole, want.whole, "{record:#?}");
+    }
+    // `whole` of the `B`: the page shows its fill.
+    assert!(marks(&rendered, [71.0, 11.0, 89.0, 29.0], 72.0));
+}
+
+/// The broken image of the small pages: DCT data that holds no image (SOI, then EOI).
+fn broken_image() -> (String, Option<Vec<u8>>) {
+    stream(
+        "/Type /XObject /Subtype /Image /Width 2 /Height 2 /ColorSpace /DeviceGray \
+         /BitsPerComponent 8 /Filter /DCTDecode",
+        b"\xff\xd8\xff\xd9",
+    )
+}
+
+/// A one-page PDF of 200 × 200 pt: object 4 the content `content`, `resources` the page's,
+/// `catalog` more keys of the catalog, `more` the objects from 5 on.
+fn page_pdf(
+    content: &str,
+    resources: &str,
+    catalog: &str,
+    more: Vec<(String, Option<Vec<u8>>)>,
+) -> Vec<u8> {
+    let mut objects = vec![
+        dict(&format!("<< /Type /Catalog /Pages 2 0 R {catalog} >>")),
+        dict("<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
+        dict(&format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R \
+             /Resources << {resources} >> >>"
+        )),
+        stream("", content.as_bytes()),
+    ];
+    objects.extend(more);
+    pdf(&objects)
+}
+
+/// The tiling page of the contract: a cell of 10 × 10 drawing the broken image, a fill of the
+/// whole page (400 tiles).
+fn tiling_pdf() -> Vec<u8> {
+    page_pdf(
+        "/Pattern cs /P scn 0 0 200 200 re f",
+        "/Pattern << /P 5 0 R >>",
+        "",
+        vec![
+            stream(
+                "/PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 10 10] /XStep 10 \
+                 /YStep 10 /Resources << /XObject << /Ig 6 0 R >> >>",
+                b"q 10 0 0 10 0 0 cm /Ig Do Q",
+            ),
+            broken_image(),
+        ],
+    )
+}
+
+/// The Type 3 page of the contract: a `d0` glyph drawing the broken image, shown twice in one
+/// string.
+fn type3_pdf() -> Vec<u8> {
+    page_pdf(
+        "BT /T3 50 Tf 20 50 Td (aa) Tj ET",
+        "/Font << /T3 5 0 R >>",
+        "",
+        vec![
+            dict(
+                "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] \
+                 /FontMatrix [0.001 0 0 0.001 0 0] /CharProcs << /a 6 0 R >> \
+                 /Encoding << /Type /Encoding /Differences [97 /a] >> \
+                 /FirstChar 97 /LastChar 97 /Widths [1000] \
+                 /Resources << /XObject << /Ig 7 0 R >> >> >>",
+            ),
+            stream("", b"1000 0 d0 q 1000 0 0 1000 0 0 cm /Ig Do Q"),
+            broken_image(),
+        ],
+    )
+}
+
+/// The small pages (brief, "Small pages"): a path part and an empty path, a form drawn twice,
+/// the broken image in hidden content, a `/Contents` part the reader skips.
+#[test]
+fn small_pages() {
+    // A `re` with a string operand refuses the page without the draft (a gs repair kind not
+    // drawn); under the draft it gives its own reason (`result.md`, "Deviations").
+    let mut draft = Options::new(72);
+    draft.draft = true;
+    for (content, bounds, whole) in [
+        // The fill takes the first `re` and leaves the second out.
+        (
+            "0 g 10 10 20 20 re 30 (x) 20 20 re f",
+            Some([10.0, 10.0, 30.0, 30.0]),
+            false,
+        ),
+        // Only that `re`: the paint has no path left.
+        ("0 g 30 (x) 20 20 re f", None, true),
+    ] {
+        let rendered = rendered(page_pdf(content, "", "", vec![]), &draft);
+        let [record] = &rendered.omitted.list[..] else {
+            panic!("{content}: {:#?}", rendered.omitted);
+        };
+        assert!(noted(&rendered, record), "{record:#?}");
+        assert_eq!(
+            (record.kind, record.reason, record.whole),
+            (Painted::Fill, "operands", whole),
+            "{content}"
+        );
+        assert_eq!(record.offset, Some(at(content, "30 (x)", 0)), "{content}");
+        let got = record.bounds.map(|b| [b.left, b.bottom, b.right, b.top]);
+        assert_eq!(got, bounds, "{content}");
+    }
+    // A form drawn twice, its broken image at the form's `20 0 0 20 0 0 cm`: two records, each
+    // occurrence's bounds.
+    let content = "q 20 0 0 20 0 0 cm /Ig Do Q";
+    let twice = rendered(
+        page_pdf(
+            "q 1 0 0 1 10 10 cm /Fm Do Q q 1 0 0 1 100 100 cm /Fm Do Q",
+            "/XObject << /Fm 5 0 R >>",
+            "",
+            vec![
+                stream(
+                    "/Type /XObject /Subtype /Form /BBox [0 0 50 50] \
+                     /Resources << /XObject << /Ig 6 0 R >> >>",
+                    content.as_bytes(),
+                ),
+                broken_image(),
+            ],
+        ),
+        &Options::new(72),
+    );
+    let bounds: Vec<_> = twice
+        .omitted
+        .list
+        .iter()
+        .map(|r| {
+            assert_eq!(
+                (r.kind, r.reason, r.object, r.stream, r.offset, r.whole),
+                (
+                    Painted::Image,
+                    "image_data",
+                    Some(id(6)),
+                    Some(id(5)),
+                    Some(at(content, "/Ig Do", 0)),
+                    true
+                ),
+                "{r:#?}"
+            );
+            r.bounds.map(|b| [b.left, b.bottom, b.right, b.top])
+        })
+        .collect();
+    assert_eq!(
+        bounds,
+        [
+            Some([10.0, 10.0, 30.0, 30.0]),
+            Some([100.0, 100.0, 120.0, 120.0])
+        ]
+    );
+    // The inline image of the kinds page in an optional content group that is off: hidden
+    // content is not an omission.
+    let hidden = rendered(
+        page_pdf(
+            "/OC /L BDC q 10 0 0 10 60 40 cm \
+             BI /W 2 /H 2 /IM true /BPC 8 ID \x00\x00\x00\x00 EI Q EMC",
+            "/Properties << /L 5 0 R >>",
+            "/OCProperties << /OCGs [5 0 R] /D << /OFF [5 0 R] >> >>",
+            vec![dict("<< /Type /OCG /Name (L) >>")],
+        ),
+        &Options::new(72),
+    );
+    assert!(hidden.omitted.list.is_empty(), "{:#?}", hidden.omitted);
+    assert!(hidden.omitted.more.is_empty());
+    // A second `/Contents` part of a filter the engine cannot read: under the gs reading the
+    // reader skips it (one Stream record of that part).
+    let bytes = pdf(&[
+        dict("<< /Type /Catalog /Pages 2 0 R >>"),
+        dict("<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
+        dict("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents [4 0 R 5 0 R] >>"),
+        stream("", b"0 g 0 0 10 10 re f"),
+        stream("/Filter /Foo", b"0 g 20 20 10 10 re f"),
+    ]);
+    let doc = Document::open_gs_reading(Bytes::from(bytes), &Limits::default(), Repair::off())
+        .expect("open");
+    let page = doc.page(1).expect("page 1").expect("page");
+    let skipped = render(&doc, &page, &Options::new(72)).expect("render");
+    let [record] = &skipped.omitted.list[..] else {
+        panic!("{:#?}", skipped.omitted);
+    };
+    assert!(noted(&skipped, record), "{record:#?}");
+    assert_eq!(
+        (record.kind, record.object, record.whole),
+        (Painted::Stream, Some(id(5)), true)
+    );
+    // A `TJ` whose second element is a name: nothing of it is shown, a whole record.
+    let content = "BT /F1 12 Tf 10 10 Td [(A) /X (B)] TJ ET";
+    let tj = rendered(
+        page_pdf(
+            content,
+            "/Font << /F1 5 0 R >>",
+            "",
+            vec![dict(
+                "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+            )],
+        ),
+        &Options::new(72),
+    );
+    let [record] = &tj.omitted.list[..] else {
+        panic!("{:#?}", tj.omitted);
+    };
+    assert!(noted(&tj, record), "{record:#?}");
+    assert_eq!(
+        (record.kind, record.reason, record.offset, record.whole),
+        (
+            Painted::Text,
+            "operands",
+            Some(at(content, "[(A) /X (B)] TJ", 0)),
+            true
+        )
+    );
+    // An appearance whose `/Matrix` scales by 10^-50: flat in float32, not in the exact chain;
+    // left out whole, bounds its `/Rect`.
+    let tiny = format!("0.{}1", "0".repeat(49));
+    let flat = rendered(
+        pdf(&[
+            dict("<< /Type /Catalog /Pages 2 0 R >>"),
+            dict("<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
+            dict(
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R \
+                 /Annots [5 0 R] >>",
+            ),
+            stream("", b"0 g 0 0 10 10 re f"),
+            dict("<< /Type /Annot /Subtype /Square /F 4 /Rect [10 10 50 50] /AP << /N 6 0 R >> >>"),
+            stream(
+                &format!(
+                    "/Type /XObject /Subtype /Form /BBox [0 0 10 10] /Matrix [{tiny} 0 0 {tiny} 0 0]"
+                ),
+                b"0 g 0 0 10 10 re f",
+            ),
+        ]),
+        &Options::new(72),
+    );
+    let [record] = &flat.omitted.list[..] else {
+        panic!("{:#?}", flat.omitted);
+    };
+    assert!(noted(&flat, record), "{record:#?}");
+    assert_eq!(
+        (record.kind, record.reason, record.object, record.whole),
+        (
+            Painted::Annotation,
+            "annotation_appearance",
+            Some(id(5)),
+            true
+        )
+    );
+    assert_eq!(
+        record.bounds.map(|r| [r.left, r.bottom, r.right, r.top]),
+        Some([10.0, 10.0, 50.0, 50.0])
+    );
+    // Under the gs reading, an annotation with an appearance and no `/Subtype`, and a widget
+    // with no field: each left out whole, as gs skips it (`resource_kind`, bounds its `/Rect`).
+    // The same widget without `/AP` has nothing to draw: no record.
+    let bytes = pdf(&[
+        dict("<< /Type /Catalog /Pages 2 0 R >>"),
+        dict("<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
+        dict(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R \
+             /Annots [5 0 R 6 0 R 7 0 R] >>",
+        ),
+        stream("", b"0 g 0 0 10 10 re f"),
+        dict("<< /Type /Annot /F 4 /Rect [10 10 50 50] /AP << /N 8 0 R >> >>"),
+        dict("<< /Type /Annot /Subtype /Widget /F 4 /Rect [60 10 100 50] /AP << /N 8 0 R >> >>"),
+        dict("<< /Type /Annot /Subtype /Widget /F 4 /Rect [110 10 150 50] >>"),
+        stream(
+            "/Type /XObject /Subtype /Form /BBox [0 0 10 10]",
+            b"0 g 0 0 10 10 re f",
+        ),
+    ]);
+    let doc = Document::open_gs_reading(Bytes::from(bytes), &Limits::default(), Repair::off())
+        .expect("open");
+    let page = doc.page(1).expect("page 1").expect("page");
+    let skipped = render(&doc, &page, &Options::new(72)).expect("render");
+    let found: Vec<_> = skipped
+        .omitted
+        .list
+        .iter()
+        .map(|record| {
+            assert!(noted(&skipped, record), "{record:#?}");
+            (
+                record.kind,
+                record.reason,
+                record.object,
+                record.bounds.map(|r| [r.left, r.bottom, r.right, r.top]),
+                record.whole,
+            )
+        })
+        .collect();
+    assert_eq!(
+        found,
+        [
+            (
+                Painted::Annotation,
+                "resource_kind",
+                Some(id(5)),
+                Some([10.0, 10.0, 50.0, 50.0]),
+                true
+            ),
+            (
+                Painted::Annotation,
+                "resource_kind",
+                Some(id(6)),
+                Some([60.0, 10.0, 100.0, 50.0]),
+                true
+            ),
+        ]
+    );
+    // Three annotations whose `/AP` the gs reading leaves out (a reference loop): printed
+    // (`/F 4`), hidden (`/F 6`), not printed (no `/F`): a record of the printed one only.
+    let bytes = pdf(&[
+        dict("<< /Type /Catalog /Pages 2 0 R >>"),
+        dict("<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
+        dict(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R \
+             /Annots [5 0 R 6 0 R 7 0 R] >>",
+        ),
+        stream("", b"0 g 0 0 10 10 re f"),
+        dict("<< /Type /Annot /Subtype /Square /F 4 /Rect [10 10 50 50] /AP 8 0 R >>"),
+        dict("<< /Type /Annot /Subtype /Square /F 6 /Rect [60 10 90 50] /AP 8 0 R >>"),
+        dict("<< /Type /Annot /Subtype /Square /Rect [100 10 140 50] /AP 8 0 R >>"),
+        dict("9 0 R"),
+        dict("8 0 R"),
+    ]);
+    let doc = Document::open_gs_reading(Bytes::from(bytes), &Limits::default(), Repair::off())
+        .expect("open");
+    let page = doc.page(1).expect("page 1").expect("page");
+    let annots = render(&doc, &page, &Options::new(72)).expect("render");
+    let [record] = &annots.omitted.list[..] else {
+        panic!("{:#?}", annots.omitted);
+    };
+    assert!(noted(&annots, record), "{record:#?}");
+    assert_eq!(
+        (record.kind, record.object, record.reason),
+        (Painted::Annotation, Some(id(5)), "annotation_appearance")
+    );
+}
+
+/// The set of `bytes` along the axes of the contract, each `==` the render's
+/// at 72 ppi: resolution, a window off the page and one of its left half,
+/// threads 1 and 4 with bands of 16 rows, two passes by the memory plan and by a served plan,
+/// a kept store put at one window and served at another (`stored`: the store keeps the page),
+/// and its whole replay.
+fn contract(bytes: Vec<u8>, stored: bool) {
+    let doc = Arc::new(Document::open(Bytes::from(bytes), &Limits::default()).expect("open"));
+    let page = doc.page(1).expect("page 1").expect("page");
+    let at = |options: &Options| render(&doc, &page, options).expect("render").omitted;
+    let first = at(&Options::new(72));
+    let check = |axis: &str, set: Omissions| assert_eq!(set, first, "{axis}");
+    for ppi in [36, 300] {
+        check(&format!("{ppi} ppi"), at(&Options::new(ppi)));
+    }
+    // 72 ppi: the page raster is 200 × 200.
+    let off = Window {
+        x: -50,
+        y: -50,
+        width: 10,
+        height: 10,
+    };
+    let left = Window {
+        x: 0,
+        y: 0,
+        width: 100,
+        height: 200,
+    };
+    let right = Window { x: 100, ..left };
+    for (axis, window) in [("window off the page", off), ("left half", left)] {
+        let mut options = Options::new(72);
+        options.window = Some(window);
+        check(axis, at(&options));
+    }
+    let rows = |options: &Options| {
+        let mut calls = 0u32;
+        let rendered = render_rows(&doc, &page, options, &mut |_, _| {
+            calls += 1;
+            Ok(())
+        })
+        .expect("rows");
+        (rendered.omitted, calls)
+    };
+    for threads in [1, 4] {
+        let mut options = Options::new(72);
+        options.threads = threads;
+        options.band_rows = 16;
+        check(&format!("threads {threads}"), rows(&options).0);
+    }
+    // Two passes of 100 rows by the memory plan (phase A in each); a budget of 100 rows of the
+    // four plates twice (4 · 200 · 2 bytes a row) serves the passes from one phase A.
+    let mut memory = Options::new(72);
+    memory.pass_rows = 100;
+    let mut served = Options::new(72);
+    served.pass_bytes = 100 * 4 * 200 * 2;
+    for (axis, options) in [("memory plan", memory), ("served plan", served)] {
+        let (set, calls) = rows(&options);
+        assert!(calls >= 2, "{axis}: {calls} passes");
+        check(axis, set);
+    }
+    let kept = KeptDocument::new(Arc::clone(&doc), u64::MAX);
+    let mut options = Options::new(72);
+    options.kept = Some(kept.clone());
+    options.window = Some(left);
+    check("put at the left half", at(&options));
+    options.window = Some(right);
+    let hits = kept.stats().prepared_hits;
+    check("served at the right half", at(&options));
+    // The store keeps no page with a tiling cell or a Type 3 glyph (its stats hold no item).
+    if stored {
+        assert!(kept.stats().prepared_hits > hits, "not served");
+    }
+    kept.replay_whole(true);
+    check("whole replay", at(&options));
+}
+
+/// The record a tiling or Type 3 case asserts before its axes: one record, `kind` the outer
+/// paint's, its bounds, `whole` false.
+fn one_record(set: &Omissions, kind: Painted, bounds: Option<[f64; 4]>, object: u32) {
+    let [record] = &set.list[..] else {
+        panic!("{set:#?}");
+    };
+    assert!(set.more.is_empty(), "{set:#?}");
+    assert_eq!(
+        (record.kind, record.reason, record.object, record.whole),
+        (kind, "image_data", Some(id(object)), false),
+        "{record:#?}"
+    );
+    let got = record.bounds.map(|b| [b.left, b.bottom, b.right, b.top]);
+    assert_eq!(got, bounds, "{record:#?}");
+}
+
+/// The contract (brief, "Contract"): the kinds page with its masks, the tiling
+/// page (400 tiles, one record of the fill) and the Type 3 page (the glyph shown twice, one
+/// record of the show; its bounds unknown inside a glyph, `result.md`).
+#[test]
+fn contract_holds() {
+    contract(kinds_pdf(), true);
+    let tiling = tiling_pdf();
+    one_record(
+        &rendered(tiling.clone(), &Options::new(72)).omitted,
+        Painted::Fill,
+        Some([0.0, 0.0, 200.0, 200.0]),
+        5,
+    );
+    contract(tiling, false);
+    let type3 = type3_pdf();
+    one_record(
+        &rendered(type3.clone(), &Options::new(72)).omitted,
+        Painted::Text,
+        None,
+        5,
+    );
+    contract(type3, false);
+}
+
+/// The exceptions and the records run (brief, "Exceptions and the records run"): a cell no tile
+/// runs at 36 ppi, the `matrix` record and a page-level draft record.
+#[test]
+fn exceptions() {
+    // A glyph clip of a 4 pt period at (100, 100): about 0.4 pt square, no pixel centre at 36
+    // ppi (centres every 2 pt, on odd coordinates), several at 300; the tiling page's cell under it.
+    let clipped = page_pdf(
+        "BT /F 4 Tf 7 Tr 100 100 Td (.) Tj ET /Pattern cs /P scn 0 0 200 200 re f",
+        "/Pattern << /P 5 0 R >> /Font << /F 7 0 R >>",
+        "",
+        vec![
+            stream(
+                "/PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 10 10] /XStep 10 \
+                 /YStep 10 /Resources << /XObject << /Ig 6 0 R >> >>",
+                b"0 g 0 0 10 10 re f q 10 0 0 10 0 0 cm /Ig Do Q",
+            ),
+            broken_image(),
+            dict("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+        ],
+    );
+    let page = [0.0, 0.0, 200.0, 200.0];
+    let low = rendered(clipped.clone(), &Options::new(36));
+    let high = rendered(clipped, &Options::new(300));
+    assert!(!marks(&low, page, 36.0), "marks at 36 ppi");
+    assert!(marks(&high, page, 300.0), "no marks at 300 ppi");
+    one_record(&low.omitted, Painted::Fill, Some(page), 5);
+    assert_eq!(low.omitted, high.omitted);
+    // The same clip over a cell that strokes and shows text with a shading pattern the device
+    // refuses (an Indexed space with a `/Function`, 8.7.4.4): the records run checks the stroke
+    // and the show as the drawn cell does.
+    let shaded = page_pdf(
+        "BT /F 4 Tf 7 Tr 100 100 Td (.) Tj ET /Pattern cs /P scn 0 0 200 200 re f",
+        "/Pattern << /P 5 0 R >> /Font << /F 7 0 R >>",
+        "",
+        vec![
+            stream(
+                "/PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 10 10] /XStep 10 \
+                 /YStep 10 /Resources << /Pattern << /S 6 0 R >> /Font << /F 7 0 R >> >>",
+                b"/Pattern CS /S SCN 1 w 0 0 m 10 10 l S \
+                  /Pattern cs /S scn BT /F 8 Tf 1 1 Td (x) Tj ET",
+            ),
+            dict(
+                "<< /PatternType 2 /Shading << /ShadingType 2 \
+                 /ColorSpace [/Indexed /DeviceRGB 1 <ff000000ff00>] /Coords [0 0 10 0] \
+                 /Function << /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [1] /N 1 >> >> >>",
+            ),
+            dict("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+        ],
+    );
+    let low = rendered(shaded.clone(), &Options::new(36));
+    let high = rendered(shaded, &Options::new(300));
+    assert!(!marks(&low, page, 36.0), "marks at 36 ppi");
+    let kinds: Vec<_> = low
+        .omitted
+        .list
+        .iter()
+        .map(|record| (record.kind, record.reason, record.whole))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            (Painted::Fill, "shading", false),
+            (Painted::Fill, "shading", false)
+        ],
+        "{:#?}",
+        low.omitted
+    );
+    assert_eq!(low.omitted, high.omitted);
+    // `matrix`: the gs chain of `1e38 0 0 1e38 0 0 cm` is finite at 36 ppi (0.5 · 10³⁸) and not
+    // at 300 (4.2 · 10³⁸ past the largest `f32`); a thin line of 100 pt.
+    let huge = page_pdf(
+        "q 1e38 0 0 1e38 0 0 cm 0 w 0 0 m 1e-36 1e-36 l S Q",
+        "",
+        "",
+        vec![],
+    );
+    let low = rendered(huge.clone(), &Options::new(36));
+    assert!(low.omitted.list.is_empty(), "{:#?}", low.omitted);
+    let high = rendered(huge, &Options::new(300));
+    let [record] = &high.omitted.list[..] else {
+        panic!("{:#?}", high.omitted);
+    };
+    assert_eq!((record.kind, record.reason), (Painted::Stroke, "matrix"));
+    assert_eq!(record.code, "pdf.gs_limit");
+    assert!(noted(&high, record), "{record:#?}");
+    // Under the draft, an image whose own `/SMask` holds `/Matte`, drawn in a soft mask's
+    // content: a page-level draft record, equal at 36 and 300 ppi, in user words.
+    let matte = page_pdf(
+        "q /M gs 0 g 0 0 200 200 re f Q",
+        "/ExtGState << /M << /SMask << /Type /Mask /S /Luminosity /G 5 0 R >> >> >>",
+        "",
+        vec![
+            stream(
+                "/Type /XObject /Subtype /Form /BBox [0 0 200 200] \
+                 /Group << /S /Transparency /CS /DeviceGray >> \
+                 /Resources << /XObject << /Im 6 0 R >> >>",
+                b"q 100 0 0 100 50 50 cm /Im Do Q",
+            ),
+            stream(
+                "/Type /XObject /Subtype /Image /Width 2 /Height 2 /ColorSpace /DeviceGray \
+                 /BitsPerComponent 8 /SMask 7 0 R",
+                b"\x00\x40\x80\xff",
+            ),
+            stream(
+                "/Type /XObject /Subtype /Image /Width 2 /Height 2 /ColorSpace /DeviceGray \
+                 /BitsPerComponent 8 /Matte [0.5]",
+                b"\xff\x80\x40\x00",
+            ),
+        ],
+    );
+    let mut draft = Options::new(36);
+    draft.draft = true;
+    let low = rendered(matte.clone(), &draft);
+    draft.ppi = 300;
+    let high = rendered(matte, &draft);
+    let [record] = &low.omitted.list[..] else {
+        panic!("{:#?}", low.omitted);
+    };
+    assert_eq!(
+        (record.kind, record.reason, record.object),
+        (Painted::Image, "draft", Some(id(6)))
+    );
+    let bounds = record.bounds.map(|b| [b.left, b.bottom, b.right, b.top]);
+    assert_eq!(bounds, Some([50.0, 50.0, 150.0, 150.0]));
+    // No note at the site: the draft's code and the user words of the kind.
+    assert_eq!(record.code, "render.draft");
+    assert!(!holds_key(&record.text), "{record:#?}");
+    assert_eq!(low.omitted, high.omitted);
+    // A `B` under `/BM /CompatibleOverprint`, a kind the compositor does not model: without the
+    // draft the page is refused (no set); under the draft the fill and the stroke are left out,
+    // one draft record of the paint, the same at 36 and 300 ppi and with a window off the page.
+    let content = "/C gs 0 g 2 w 10 10 50 50 re B";
+    let compatible = page_pdf(
+        content,
+        "/ExtGState << /C << /BM /CompatibleOverprint >> >>",
+        "",
+        vec![],
+    );
+    let doc = Document::open(Bytes::from(compatible.clone()), &Limits::default()).expect("open");
+    let page = doc.page(1).expect("page 1").expect("page");
+    let refused = render(&doc, &page, &Options::new(36));
+    assert!(
+        matches!(&refused, Err(ifpdf_render::Error::NotReady(_))),
+        "{:?}",
+        refused.map(|r| r.omitted)
+    );
+    let mut draft = Options::new(36);
+    draft.draft = true;
+    let low = rendered(compatible.clone(), &draft);
+    let [record] = &low.omitted.list[..] else {
+        panic!("{:#?}", low.omitted);
+    };
+    assert_eq!(
+        (record.kind, record.reason, record.whole, record.code),
+        (Painted::FillStroke, "draft", true, "render.draft")
+    );
+    // The paint's place: its operator `B`.
+    assert_eq!(record.offset, content.rfind('B'));
+    assert!(!holds_key(&record.text), "{record:#?}");
+    draft.ppi = 300;
+    assert_eq!(rendered(compatible.clone(), &draft).omitted, low.omitted);
+    draft.window = Some(Window {
+        x: -50,
+        y: -50,
+        width: 10,
+        height: 10,
+    });
+    assert_eq!(rendered(compatible, &draft).omitted, low.omitted);
+}

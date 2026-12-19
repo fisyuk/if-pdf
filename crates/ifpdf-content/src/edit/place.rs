@@ -103,7 +103,7 @@ fn plan(scan: &Scan, page: usize, id: ObjId) -> Result<Plan, Error> {
         return Err(unsupported(
             Some(id),
             format!(
-                "the content of page {page} has an extra Q (class G): the repair is Ilya's decision (decision 2026-11-27)"
+                "the content of page {page} has an extra Q (class G): its repair is not supported yet"
             ),
         ));
     }

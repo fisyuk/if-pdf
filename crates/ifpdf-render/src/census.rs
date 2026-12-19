@@ -7,10 +7,10 @@ use std::collections::BTreeSet;
 
 use ifpdf_content::Feature;
 
-/// The unfinished work of one task: the label, the page features and the kinds.
+/// The unfinished work of one task: the internal grouping key, the page features and the kinds.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Missing {
-    /// 'R5+', 'R6 (S1-16)', …, 'Ilya'.
+    /// 'R5+', 'R6', …, 'Ilya', [`FONT`]: an internal key, never printed ([`words`]).
     pub task: &'static str,
     pub features: Vec<Feature>,
     /// The kinds after the pass (brief S1-15, R11): the unfinished colour conversion kinds of
@@ -21,28 +21,125 @@ pub struct Missing {
     pub kinds: Vec<String>,
 }
 
-/// The task label and its place in the list: `R5+` (the R5 kinds not measured by step 0 of S1-15),
-/// R6…R11 and `R11+` (the numbers S — `research/19` §7 and the board), then 'Ilya', then the tasks
-/// that are not here: their label is the task line (the executor of the task will add its own
-/// label). `None` — the flag is ready (R4 with stroke S1-24, R5, R7, R8; R11 — layers from part 1
-/// of S1-21, the annotations kind — from part 2).
-fn label(task: &'static str) -> Option<(u8, &'static str)> {
+/// The key of the font refusals the engine does not draw, and its words (brief S1-255, I10).
+pub(crate) const FONT: &str = "font not drawn";
+/// The words of every work key.
+const NOT_SUPPORTED: &str = "not supported yet";
+/// The words of the 'Ilya' group: the repairs that fail the page.
+const NOT_REPAIRED: &str = "not repaired";
+/// The words of the work keys that name a subject: what is not drawn stays named (the
+/// coordinator's ruling after run 2 of S1-255). In this order after [`NOT_SUPPORTED`].
+const SUBJECTS: [(&str, &str); 3] = [
+    (
+        crate::shading::PATTERN_EXT,
+        "not supported yet: ExtGState of a pattern",
+    ),
+    (
+        crate::device::TILING_LATER,
+        "not supported yet: tiling pattern",
+    ),
+    (
+        crate::device::stroke::TEXT_STROKE_SHADING,
+        "not supported yet: shading pattern",
+    ),
+];
+/// The end of every `render.not_ready` text (brief S1-255, I9): in draft mode the not-ready
+/// features are skipped and the 'Ilya' group is drawn repaired. Never in `render.draft`.
+pub const DRAFT_HINT: &str = "; draft mode draws the page (-difPDFDraft on the command line)";
+
+/// The place of a task key in the list: `R5+` (the R5 kinds not measured by step 0 of S1-15),
+/// R6…R11 and `R11+` (the numbers S — `research/19` §7 and the board), then 'Ilya', then the keys
+/// that are not here, by the key. `None` — the flag is ready (R4 with stroke S1-24, R5, R7, R8;
+/// R11 — layers from part 1 of S1-21, the annotations kind — from part 2).
+fn rank(task: &str) -> Option<u8> {
     Some(match task {
         "R4" | "R5" | "R7" | "R8" | "R11" | "R11 layers" => return None,
-        "R5+" => (5, "R5+"),
-        "R6" => (6, "R6 (S1-16)"),
-        "R7+" => (7, "R7+ (S1-17)"),
-        "R9" => (9, "R9 (S1-19)"),
+        "R5+" => 5,
+        "R6" => 6,
+        "R7+" => 7,
         // R10 is ready (brief S1-20, step 4; 16 bit — S1-30); the kinds without a model and step 5
-        // — their own labels.
-        "R9 approximate" => (9, "R9 approximate"),
-        "R9 tiling" => (9, "R9 tiling"),
+        // — their own keys.
+        "R9" | "R9 approximate" | "R9 tiling" => 9,
         "R10" => return None,
-        "R10+" => (10, "R10+ (S1-20)"),
-        "R11+" => (12, "R11+ (S1-21)"),
-        "Ilya" => (20, "Ilya"),
-        other => (25, other),
+        "R10+" => 10,
+        "R11+" => 12,
+        "Ilya" => 20,
+        _ => 25,
     })
+}
+
+/// The user words of a task key (brief S1-255, I10): "not repaired" for the 'Ilya' group, "font
+/// not drawn" for the font refusals, "not supported yet" for every other key, with its subject
+/// where the key names one ([`SUBJECTS`]). The only source of the printed group names.
+pub fn words(task: &str) -> &'static str {
+    match task {
+        "Ilya" => NOT_REPAIRED,
+        FONT => FONT,
+        _ => SUBJECTS
+            .iter()
+            .find(|(key, _)| *key == task)
+            .map_or(NOT_SUPPORTED, |(_, words)| words),
+    }
+}
+
+/// One printed entry: the groups with the same [`words`], joined.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Entry {
+    pub words: &'static str,
+    /// The features of the groups in their order, each once.
+    pub features: Vec<Feature>,
+    /// The kinds of the groups in their order, each once; the `<n> more` counts of the groups
+    /// summed into one at the end, `up to <n> more` where several groups are joined.
+    pub kinds: Vec<String>,
+}
+
+/// The groups `missing` joined by their [`words`], in the order "not supported yet" (the
+/// [`SUBJECTS`] after it), "not repaired", "font not drawn"; the features and kinds of each entry
+/// keep the order of the groups, and their `<n> more` counts are summed into one kind at the end
+/// of the entry (diff review B4): `up to <n> more` where the entry joins several groups, whose
+/// hidden kinds may repeat each other or a kind shown (re-review F6).
+pub fn entries(missing: &[Missing]) -> Vec<Entry> {
+    let mut out: Vec<Entry> = Vec::new();
+    let order = std::iter::once(NOT_SUPPORTED)
+        .chain(SUBJECTS.iter().map(|(_, words)| *words))
+        .chain([NOT_REPAIRED, FONT]);
+    for words in order {
+        let mut entry = Entry {
+            words,
+            features: Vec::new(),
+            kinds: Vec::new(),
+        };
+        let mut more = 0usize;
+        let mut groups = 0usize;
+        for m in missing.iter().filter(|m| self::words(m.task) == words) {
+            groups += 1;
+            for feature in &m.features {
+                if !entry.features.contains(feature) {
+                    entry.features.push(*feature);
+                }
+            }
+            for kind in &m.kinds {
+                if let Some(n) = more_count(kind) {
+                    more += n;
+                } else if !entry.kinds.contains(kind) {
+                    entry.kinds.push(kind.clone());
+                }
+            }
+        }
+        if more > 0 {
+            let up_to = if groups > 1 { "up to " } else { "" };
+            entry.kinds.push(format!("{up_to}{more} more"));
+        }
+        if !entry.features.is_empty() || !entry.kinds.is_empty() {
+            out.push(entry);
+        }
+    }
+    out
+}
+
+/// The count of a `<n> more` kind: the kinds of a group beyond [`KINDS`].
+fn more_count(kind: &str) -> Option<usize> {
+    kind.strip_suffix(" more")?.parse().ok()
 }
 
 /// The R9 flags that are ready after part 3 of S1-19 (brief S1-19, R9): the shadings of all seven
@@ -145,7 +242,7 @@ fn group(items: impl IntoIterator<Item = (&'static str, Feature)>) -> Vec<Missin
         if feature == Feature::InkDrop {
             continue;
         }
-        let Some((rank, task)) = label(task) else {
+        let Some(rank) = rank(task) else {
             continue;
         };
         match groups.iter_mut().find(|(_, group)| group.task == task) {
@@ -165,8 +262,8 @@ fn group(items: impl IntoIterator<Item = (&'static str, Feature)>) -> Vec<Missin
     groups.into_iter().map(|(_, group)| group).collect()
 }
 
-/// A drawing refusal (brief S1-18, R11): the task label ('Ilya', 'R8+', 'gs draws, we do not'), the
-/// flag and the kind without file lines. The drawing is skipped, the pass runs to the end.
+/// A drawing refusal (brief S1-18, R11): the task key ('Ilya', 'R8+', [`FONT`]), the flag and the
+/// kind without file lines. The drawing is skipped, the pass runs to the end.
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub(crate) struct Refused {
     pub(crate) task: &'static str,
@@ -210,13 +307,10 @@ pub(crate) fn after_pass(
         let (kinds, content): (&[String], &[String]) = match m.task {
             "R5+" => (unready_kinds, &[]),
             "Ilya" => (repairs, content),
-            "R7+ (S1-17)" => (images, &[]),
+            "R7+" => (images, &[]),
             _ => (&[], &[]),
         };
-        let own = refused
-            .iter()
-            .filter(|r| label(r.task).is_some_and(|(_, task)| task == m.task))
-            .map(|r| &r.kind);
+        let own = refused.iter().filter(|r| r.task == m.task).map(|r| &r.kind);
         let mut seen = BTreeSet::new();
         let mut more = 0usize;
         for kind in kinds.iter().chain(content).chain(own) {
@@ -236,18 +330,40 @@ pub(crate) fn after_pass(
     missing
 }
 
-/// The list as a line: `R5+: icc (kind); R10 (S1-20): page_group; Ilya: gs_repair`.
-pub(crate) fn list(missing: &[Missing]) -> String {
-    missing
+/// The text of one kind of the page's `Missing` list (`task`, `feature`, `kind`) in user words
+/// ([`words`]): the text of a draft record born where no note is. No record text carries an
+/// internal key; a feature whose name starts with `gs_` is not printed.
+pub(crate) fn kind_text(task: &'static str, feature: Feature, kind: Option<&str>) -> String {
+    let words = words(task);
+    let name = Some(feature.name()).filter(|name| !name.starts_with("gs_"));
+    match (name, kind) {
+        (None, None) => words.to_string(),
+        (Some(name), None) => format!("{words}: {name}"),
+        (None, Some(kind)) => format!("{words}: ({kind})"),
+        (Some(name), Some(kind)) => format!("{words}: {name} ({kind})"),
+    }
+}
+
+/// The list as a line, by [`entries`]: `not supported yet: icc, page_group (kind); not repaired:
+/// (kind)`. A feature name starting `gs_` is not printed (brief S1-255, I10). The source of
+/// `render.not_ready` (with [`DRAFT_HINT`] after it) and of `render.draft` (without).
+pub fn list(missing: &[Missing]) -> String {
+    entries(missing)
         .iter()
-        .map(|m| {
-            let names: Vec<&str> = m.features.iter().map(|f| f.name()).collect();
-            if m.kinds.is_empty() {
-                format!("{}: {}", m.task, names.join(", "))
-            } else if names.is_empty() {
-                format!("{}: ({})", m.task, m.kinds.join("; "))
-            } else {
-                format!("{}: {} ({})", m.task, names.join(", "), m.kinds.join("; "))
+        .map(|e| {
+            let names: Vec<&str> = e
+                .features
+                .iter()
+                .map(|f| f.name())
+                .filter(|name| !name.starts_with("gs_"))
+                .collect();
+            match (names.is_empty(), e.kinds.is_empty()) {
+                (true, true) => e.words.to_string(),
+                (false, true) => format!("{}: {}", e.words, names.join(", ")),
+                (true, false) => format!("{}: ({})", e.words, e.kinds.join("; ")),
+                (false, false) => {
+                    format!("{}: {} ({})", e.words, names.join(", "), e.kinds.join("; "))
+                }
             }
         })
         .collect::<Vec<_>>()
@@ -276,7 +392,7 @@ mod tests {
         ]
         .into();
         let missing = missing(&features);
-        assert_eq!(list(&missing), "Ilya: gs_repair");
+        assert_eq!(list(&missing), "not repaired");
         let ready: BTreeSet<Feature> = [
             Feature::Path,
             Feature::ClipPath,
@@ -370,11 +486,11 @@ mod tests {
         };
         assert_eq!(
             list(&[item(Vec::new())]),
-            "S1-78: (proof profile with transparency)"
+            "not supported yet: (proof profile with transparency)"
         );
         assert_eq!(
             list(&[item(vec![Feature::GsRepair])]),
-            "S1-78: gs_repair (proof profile with transparency)"
+            "not supported yet: (proof profile with transparency)"
         );
     }
 
@@ -396,7 +512,7 @@ mod tests {
         );
         assert_eq!(
             list(&missing),
-            "R5+: icc (ICCBased: профиль не Gray, RGB, CMYK, Lab); Ilya: gs_repair \
+            "not supported yet: icc (ICCBased: профиль не Gray, RGB, CMYK, Lab); not repaired: \
              (ошибка вычисления функции оттенка: деление на 0)"
         );
         assert!(after_pass(&BTreeSet::new(), &BTreeSet::new(), &[], &[], &[], &[], &[]).is_empty());
@@ -412,10 +528,10 @@ mod tests {
             kind: kind.into(),
         };
         let all = [
-            refused("Ilya", Feature::TextUnembedded, "шрифт вне карты /FooBar"),
+            refused(FONT, Feature::TextUnembedded, "шрифт вне карты /FooBar"),
             refused("R8+", Feature::TextTrueType, "CFF2"),
-            refused("gs draws, we do not", Feature::TextTrueType, "нет hmtx"),
-            refused("Ilya", Feature::TextTrueType, "битая программа шрифта (x)"),
+            refused(FONT, Feature::TextTrueType, "нет hmtx"),
+            refused(FONT, Feature::TextTrueType, "битая программа шрифта (x)"),
         ];
         let missing = after_pass(
             &BTreeSet::new(),
@@ -428,9 +544,9 @@ mod tests {
         );
         assert_eq!(
             list(&missing),
-            "Ilya: gs_repair, text_unembedded, text_truetype (жалоба; шрифт вне карты \
-             /FooBar; битая программа шрифта (x)); R8+: text_truetype (CFF2); gs draws, \
-             we do not: text_truetype (нет hmtx)"
+            "not supported yet: text_truetype (CFF2); not repaired: (жалоба); font not drawn: \
+             text_unembedded, text_truetype (шрифт вне карты /FooBar; нет hmtx; битая программа \
+             шрифта (x))"
         );
     }
 
@@ -499,15 +615,32 @@ mod tests {
         assert_eq!(kinds[KINDS], format!("{} more", n - KINDS));
     }
 
+    /// B4 of the S1-255 diff review: groups joined into one entry sum their `<n> more` counts,
+    /// equal ones included, into one kind at the end of the entry, an upper bound there (their
+    /// hidden kinds may repeat each other, re-review F6); one group keeps its exact count.
+    #[test]
+    fn joined_more_counts_are_summed() {
+        let m = |task, kind: &str| Missing {
+            task,
+            features: Vec::new(),
+            kinds: vec![kind.to_string(), "2 more".to_string()],
+        };
+        let joined = entries(&[m("R6", "a"), m("R9+", "b")]);
+        assert_eq!(joined.len(), 1, "{joined:?}");
+        assert_eq!(joined[0].kinds, ["a", "b", "up to 4 more"], "{joined:?}");
+        let one = entries(&[m("R6", "a")]);
+        assert_eq!(one[0].kinds, ["a", "2 more"], "{one:?}");
+    }
+
     /// A task that is not in the label list (a neighbour's flag, for example `"R9+"`): the label is
     /// the task line, the place — after 'Ilya'; two such tasks — two groups (diff review of steps
     /// 4–5 S1-14, item 2; `R5+` of S1-15 and `R7+` of S1-17 are now known — the example was changed
     /// by A1 of the briefs S1-15 and S1-17).
     #[test]
     fn unknown_task_keeps_its_name() {
-        assert_eq!(label("R9+"), Some((25, "R9+")));
-        assert_eq!(label("R5+"), Some((5, "R5+")));
-        assert_eq!(label("R7+"), Some((7, "R7+ (S1-17)")));
+        assert_eq!(rank("R9+"), Some(25));
+        assert_eq!(rank("R5+"), Some(5));
+        assert_eq!(rank("R7+"), Some(7));
         let missing = group([
             ("R8+", Feature::TextTrueType),
             ("R9+", Feature::Overprint),
@@ -517,8 +650,80 @@ mod tests {
         ]);
         assert_eq!(
             list(&missing),
-            "R6 (S1-16): device_rgb; Ilya: gs_repair; R8+: text_truetype; \
-             R9+: overprint, device_n"
+            "not supported yet: device_rgb, text_truetype, overprint, device_n; not repaired"
         );
+    }
+
+    /// T3b of S1-255: the printed words hold no task key, no label and no `gs_` name; equal
+    /// words join into one entry; the image kinds and every refusal kind are printed, the font
+    /// refusals (`Unmapped` and `Broken` among them) under "font not drawn"; `render.not_ready`
+    /// ends with the draft words, the `render.draft` source holds none of them.
+    #[test]
+    fn printed_words_hide_keys() {
+        use ifpdf_font::Refusal;
+        let feature = Feature::TextTrueType;
+        let font = |refusal| crate::device::refused_font(refusal, feature).expect("an entry");
+        let unmapped = font(Refusal::Unmapped(ifpdf_model::Name::new(*b"FooBar")));
+        let broken = font(Refusal::Broken("no glyf"));
+        let only = font(Refusal::GsOnly("no hmtx"));
+        let cmap = font(Refusal::CMap("CMap /X".into()));
+        let later = font(Refusal::Later("CFF2".into()));
+        let unmodeled = Refused {
+            task: crate::device::compose::UNMODELED,
+            feature: Feature::GsCompositor,
+            kind: "blend X".into(),
+        };
+        let refused = [unmapped, broken, only, cmap, later, unmodeled];
+        let all: BTreeSet<Feature> = Feature::ALL.iter().copied().collect();
+        let missing = after_pass(
+            &all,
+            &[Feature::IccBased].into(),
+            &["icc kind".into()],
+            &["repair kind".into()],
+            &["image kind".into()],
+            &refused,
+            &[],
+        );
+        let text = list(&missing);
+        let label = |w: &str| {
+            w.starts_with('R') && w[1..].starts_with(|c: char| c.is_ascii_digit())
+                || w.starts_with("S1-")
+                || w == "Ilya"
+        };
+        let words: Vec<&str> = text
+            .split(|c: char| c.is_whitespace() || ",;:()".contains(c))
+            .collect();
+        assert!(
+            !words
+                .iter()
+                .any(|w| *w == "gs" || w.starts_with("gs_") || label(w)),
+            "{text}"
+        );
+        let entries = entries(&missing);
+        let names: Vec<&str> = entries.iter().map(|e| e.words).collect();
+        assert_eq!(names, [NOT_SUPPORTED, NOT_REPAIRED, FONT], "{text}");
+        for kind in [
+            "icc kind",
+            "repair kind",
+            "image kind",
+            "CFF2",
+            "blend X",
+            "no hmtx",
+        ] {
+            assert!(text.contains(kind), "{kind}: {text}");
+        }
+        let fonts = &entries[2].kinds;
+        for kind in [
+            "font outside the map /FooBar",
+            "broken font program (no glyf)",
+            "CMap /X",
+        ] {
+            assert!(fonts.iter().any(|k| k == kind), "{kind}: {fonts:?}");
+        }
+        assert!(entries[2].features.contains(&Feature::TextType0CMapRefused));
+        let not_ready = crate::Error::NotReady(missing.clone()).to_string();
+        assert!(not_ready.ends_with(DRAFT_HINT), "{not_ready}");
+        assert_eq!(not_ready.matches(DRAFT_HINT).count(), 1, "{not_ready}");
+        assert!(!text.contains("draft"), "{text}");
     }
 }

@@ -866,6 +866,65 @@
         "null"
       ]
     },
+    "layer_inks": {
+      "description": "The inks painted under each set of layers, by page (`Request::layer_inks`); `null` when\nnot asked.",
+      "items": {
+        "additionalProperties": false,
+        "description": "The inks painted under one set of layers.",
+        "properties": {
+          "inks": {
+            "description": "The inks, by name bytes, each with the pages where it is painted under this set.",
+            "items": {
+              "additionalProperties": false,
+              "description": "One ink painted under a set of layers.",
+              "properties": {
+                "name": {
+                  "description": "In the spelling of the other names of the data.",
+                  "type": "string"
+                },
+                "pages": {
+                  "items": {
+                    "items": {
+                      "format": "uint32",
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "maxItems": 2,
+                    "minItems": 2,
+                    "type": "array"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "name",
+                "pages"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "layers": {
+            "description": "The layers in effect at these paintings: indexes into `layers`, ascending; empty: none of\nthem.",
+            "items": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "layers",
+          "inks"
+        ],
+        "type": "object"
+      },
+      "type": [
+        "array",
+        "null"
+      ]
+    },
     "layers": {
       "description": "The layers (`/OCProperties /OCGs`) in order; no `/OCProperties` means empty. A\n`/OCProperties` the core refuses is read as absent: empty, and the lists count all optional\ncontent visible; a note carries the refusal code.",
       "items": {
@@ -913,6 +972,31 @@
               "off"
             ],
             "type": "string"
+          },
+          "processing_step": {
+            "additionalProperties": false,
+            "description": "The processing step of the layer (ISO 19593-1:2018 §6.2, Tables 1 and 2): `/GTS_Metadata`\nof the OCG as the file writes it; `null` without it or when it is broken (a note).",
+            "properties": {
+              "group": {
+                "description": "`/GTS_ProcStepsGroup`, a name in the spelling of the other names of the data.",
+                "type": "string"
+              },
+              "type": {
+                "description": "`/GTS_ProcStepsType`, the same spelling; `null` without it or when it is not a name.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "group",
+              "type"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
           }
         },
         "required": [
@@ -921,7 +1005,8 @@
           "default",
           "print",
           "locked",
-          "counts"
+          "counts",
+          "processing_step"
         ],
         "type": "object"
       },
@@ -2517,7 +2602,8 @@
     "fonts",
     "images",
     "trees",
-    "screening"
+    "screening",
+    "layer_inks"
   ],
   "title": "Data",
   "type": "object"

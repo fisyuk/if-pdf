@@ -288,6 +288,7 @@ struct Collect {
 }
 
 impl Sink for Collect {
+    fn omitted(&mut self, _: ifpdf_content::Omitted) {}
     fn paint(&mut self, paint: &Paint<'_>) -> Flow {
         if let PaintKind::Text { font, .. } = &paint.kind
             && !self.fonts.iter().any(|f| Arc::ptr_eq(f, font))

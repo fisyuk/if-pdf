@@ -698,13 +698,13 @@ impl<'a, F: Fn(usize) -> usize> Values<'a, F> {
         let (object, text) = if rest.is_empty() {
             (Object::Null, format!("{head}{}", lexer::NUMBER_DROPPED))
         } else if let Ok(value) = lexer::integer(rest) {
-            let text = format!("{head} characters dropped, the rest read as {value}, as gs does");
+            let text = format!("{head} characters dropped, the rest read as {value}");
             (Object::Int(value), text)
         } else {
             // At most 255 digits: finite.
             let value = lexer::real(rest).unwrap_or(0.0);
             self.gs_once(lexer::INTEGER_AS_REAL, lexer::INTEGER_AS_REAL.into(), at);
-            let text = format!("{head} characters dropped, the rest read as {value:e}, as gs does");
+            let text = format!("{head} characters dropped, the rest read as {value:e}");
             let real = Real {
                 lexeme: Lexeme::new(rest),
                 value,

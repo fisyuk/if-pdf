@@ -387,7 +387,7 @@ fn headers(facts: &Facts<'_>, out: &mut Collector, rule: &'static str) -> Vec<(P
     if *facts.part == X4p {
         out.unchecked(
             rule,
-            "set: the X-4p profile is an external file, the engine does not open it (T18)",
+            "set: the X-4p profile is an external file, the engine does not open it",
             Cause::File,
         );
         return Vec::new();
@@ -441,7 +441,7 @@ pub(crate) fn profile_version(facts: &Facts<'_>, out: &mut Collector) {
                 place,
                 match version {
                     Some((major, minor)) if old => {
-                        format!("profile version {major}.{minor}: the part needs 2.x (T6 a)")
+                        format!("profile version {major}.{minor}: the part needs 2.x")
                     }
                     Some((major, minor)) => {
                         format!("profile version {major}.{minor}: 2.x or 4.0–4.2 is needed")
@@ -467,7 +467,7 @@ pub(crate) fn channels(facts: &Facts<'_>, out: &mut Collector) {
                 Level::Error,
                 place,
                 format!(
-                    "profile colour space {:?}: the part needs CMYK (T21)",
+                    "profile colour space {:?}: the part needs CMYK",
                     space.map(String::from_utf8_lossy)
                 ),
             );
@@ -546,7 +546,7 @@ pub(crate) fn info(facts: &Facts<'_>, out: &mut Collector) {
 pub(crate) fn x4p_set(_facts: &Facts<'_>, out: &mut Collector) {
     out.unchecked(
         "pdfx.x4p.set",
-        "set: the engine does not open an external profile by URLs (T18)",
+        "set: the engine does not open an external profile by URLs",
         Cause::File,
     );
 }

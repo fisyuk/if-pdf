@@ -41,6 +41,7 @@ struct Probe {
 }
 
 impl Sink for Probe {
+    fn omitted(&mut self, _: ifpdf_content::Omitted) {}
     fn paint(&mut self, paint: &Paint<'_>) -> Flow {
         match &paint.kind {
             PaintKind::Text { glyphs, .. } if paint.visible => {

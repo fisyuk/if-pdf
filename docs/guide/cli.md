@@ -71,6 +71,23 @@ Ghostscript does not document are ignored with a warning.
 Warnings start with `Warning: <code>:`. Every code is listed, with what to do about
 it, in [Diagnostic codes](codes.md).
 
+## Objects a page leaves out
+
+A raster device reports every object a drawn page leaves out, wholly or in part. A
+page with such objects prints one line with their total:
+`Warning: render.omitted: <input>: page <n>: <total> objects left out`. The own switch
+`-sifPDFOmitted=<file>` writes the records themselves as JSON Lines: the file is
+created empty at the start of the run, whatever the device and before any input is
+read, and the line of each drawn page is appended and flushed when the page is drawn,
+so a run that stops later keeps the lines written before, and a file left by an
+earlier run never reads as this run's. A line reads `{"input":1,"page":3,"omitted":[…],"more":{…}}`: `input` is the
+input file's number on the command line, `page` the page number in the document.
+What a record holds, the reasons and the limit of 1024 records per page are in
+[Objects a page leaves out](omitted.md); [omitted-schema.json](omitted-schema.json) is
+the JSON Schema of a line. `pdfwrite`, `txtwrite` and `nullpage` draw no pages: the
+file stays empty, and one line says so:
+`Warning: render.omitted: -sifPDFOmitted writes nothing for <device>: it draws no page`.
+
 ## Full reference
 
 [cli-help.txt](cli-help.txt) is the exact text of `ifpdf -h`: every device,

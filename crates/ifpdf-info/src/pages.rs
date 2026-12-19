@@ -105,6 +105,8 @@ pub struct Lists {
     pub piece_info: Option<Vec<crate::data::PieceInfoData>>,
     /// The halftones in effect (brief S1-213, D4), with screening.
     pub screening: Option<Vec<crate::data::ScreenData>>,
+    /// The inks painted under each set of layers (brief S1-259 P2), with `layer_inks`.
+    pub layer_inks: Option<Vec<crate::data::LayerInks>>,
 }
 
 /// What a collection asks beyond the lists (brief S1-213, D1).
@@ -121,6 +123,16 @@ pub struct Ask<'a> {
     pub trees: bool,
     /// The screening level.
     pub screening: crate::Screening,
+    /// The layer inks (brief S1-259 P2), with `Request::layer_inks`.
+    pub layer_inks: Option<LayerAsk<'a>>,
+}
+
+/// What the layer inks need of the call (brief S1-259 P2, D5, D6).
+pub struct LayerAsk<'a> {
+    /// The interpreter of the run with every optional content shown.
+    pub second: &'a Interpreter<'a>,
+    /// The groups of `layers`, in order.
+    pub groups: &'a [ObjId],
 }
 
 /// The state a page read borrows from the call: the tree budget, the screening, the `/PieceInfo`
@@ -129,6 +141,7 @@ pub struct Carry {
     pub budget: crate::tree::Budget,
     screen: Option<crate::screen::Screen>,
     pieces: Option<Pieces>,
+    layered: Option<crate::layered::Layered>,
 }
 
 /// The `/PieceInfo` trees grouped by their record digest.
@@ -343,6 +356,7 @@ impl Book {
             images,
             piece_info: None,
             screening: None,
+            layer_inks: None,
         }
     }
 }
@@ -882,6 +896,7 @@ fn boxes(
 fn read(
     doc: &Document,
     interpreter: &Interpreter<'_>,
+    second: Option<&Interpreter<'_>>,
     number: usize,
     notes: &mut Vec<(&'static str, String)>,
     spent: &mut Work,
@@ -984,6 +999,10 @@ fn read(
         screen.budget = std::mem::take(&mut carry.budget);
         census.screen = Some(screen);
     }
+    if let Some(mut layered) = carry.layered.take() {
+        layered.start_page(page_number);
+        census.layered = Some(layered);
+    }
     let (result, work) = interpreter.census_measured(&page, &mut census);
     *spent = spent.plus(Work::of(&work));
     if let Some(mut screen) = census.screen.take() {
@@ -993,6 +1012,44 @@ fn read(
         }
         carry.budget = std::mem::take(&mut screen.budget);
         carry.screen = Some(screen);
+    }
+    let mut layer_note = None;
+    if let Some(mut layered) = census.layered.take() {
+        let hidden = matches!(&result, Ok(outcome) if outcome.hidden_oc);
+        match (&result, second) {
+            // Optional content hid something: the layer inks of the page come from the run with
+            // every optional content shown, and nothing else of that run is kept (D6).
+            (Ok(_), Some(second)) if hidden => {
+                layered.drop_page();
+                let mut all = Census::new(Reader::new(doc));
+                all.layered = Some(layered);
+                let (shown, work) = second.census_measured(&page, &mut all);
+                *spent = spent.plus(Work::of(&work));
+                if let Some(mut back) = all.layered.take() {
+                    match &shown {
+                        Ok(_) => back.end_page(),
+                        Err(error) => {
+                            back.drop_page();
+                            layer_note = Some((
+                                error.code(),
+                                format!(
+                                    "layer inks of the page not recorded: the run with every optional content shown failed: {error}"
+                                ),
+                            ));
+                        }
+                    }
+                    carry.layered = Some(back);
+                }
+            }
+            (Ok(_), _) => {
+                layered.end_page();
+                carry.layered = Some(layered);
+            }
+            (Err(_), _) => {
+                layered.drop_page();
+                carry.layered = Some(layered);
+            }
+        }
     }
     notes.append(&mut census.reader.notes);
     let outcome = match result {
@@ -1005,6 +1062,7 @@ fn read(
     for warning in outcome.warnings.iter().chain(&outcome.repairs) {
         notes.push((warning.code, warning.text.clone()));
     }
+    notes.extend(layer_note);
     let features = &outcome.features;
     data.transparency = Some(TRANSPARENCY.iter().any(|f| features.contains(f)));
     data.overprint = Some(features.contains(&Feature::Overprint));
@@ -1034,7 +1092,12 @@ pub fn collect(
         screen: (ask.screening != crate::Screening::Off)
             .then(|| crate::screen::Screen::new(ask.screening == crate::Screening::Boxes)),
         pieces: ask.trees.then(Pieces::default),
+        layered: ask
+            .layer_inks
+            .as_ref()
+            .map(|layer| crate::layered::Layered::new(layer.groups)),
     };
+    let second = ask.layer_inks.as_ref().map(|layer| layer.second);
     let mut mixing = crate::mixing::Mixing::default();
     let mut book = Book::default();
     let mut read_profiles = Read::new();
@@ -1075,7 +1138,15 @@ pub fn collect(
             continue;
         }
         let mut raw = Vec::new();
-        let (data, read) = read(doc, interpreter, index, &mut raw, &mut spent, &mut carry);
+        let (data, read) = read(
+            doc,
+            interpreter,
+            second,
+            index,
+            &mut raw,
+            &mut spent,
+            &mut carry,
+        );
         for (code, text) in raw {
             notes.add(Some(number), code, &text);
         }
@@ -1156,10 +1227,14 @@ pub fn collect(
             ),
         );
     }
+    if let Some(text) = carry.layered.as_ref().and_then(|layered| layered.note()) {
+        notes.add(None, LIMIT, &text);
+    }
     let mut lists = book.finish(unread);
     mixing.apply(&mut lists.inks);
     lists.piece_info = carry.pieces.map(|pieces| pieces.list);
     lists.screening = carry.screen.map(|screen| screen.finish());
+    lists.layer_inks = carry.layered.map(|layered| layered.finish());
     lists
 }
 
@@ -1266,8 +1341,17 @@ mod tests {
             budget: crate::tree::Budget::default(),
             screen: None,
             pieces: None,
+            layered: None,
         };
-        let (data, read) = read(&doc, &interpreter, 1, &mut notes, &mut spent, &mut carry);
+        let (data, read) = read(
+            &doc,
+            &interpreter,
+            None,
+            1,
+            &mut notes,
+            &mut spent,
+            &mut carry,
+        );
         assert!(data.error.is_none(), "{:?}", data.error);
         let (_, facts) = read.expect("census");
         assert_eq!(facts.set.len(), 1);
@@ -1481,6 +1565,7 @@ mod tests {
                     intents: &[],
                     trees: false,
                     screening: crate::Screening::Off,
+                    layer_inks: None,
                 },
                 cancel,
                 crate::tree::Budget::default(),

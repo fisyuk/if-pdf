@@ -558,7 +558,7 @@ pub fn all() -> Vec<Case> {
         &sycc,
         vec![72],
     );
-    c.expect = Expect::NotReady("R7+ (S1-17)");
+    c.expect = Expect::NotReady("R7+");
     out.push(c);
     // CCITT: the fixtures of §9 K12–K21 and M6 (`ifpdf-image/tests/fixtures/ccitt.tsv`).
     let tsv = String::from_utf8(fixture("../ifpdf-image/tests/fixtures", "ccitt.tsv")).unwrap();
@@ -777,7 +777,7 @@ pub fn all() -> Vec<Case> {
         if REPAIR.iter().any(|p| c.name.starts_with(p)) {
             c.expect = Expect::Repair;
         } else if NOT_READY.iter().any(|p| c.name.starts_with(p)) {
-            c.expect = Expect::NotReady("R7+ (S1-17)");
+            c.expect = Expect::NotReady("R7+");
         } else if STANDARD.contains(&c.name.as_str()) {
             assert!(
                 c.gs_pdf.is_some(),

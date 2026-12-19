@@ -17,7 +17,7 @@ use crate::indirect::{self, HeadKind, Length};
 use crate::lexer::whitespace;
 use crate::object::{Dict, Name, ObjId, Object};
 use crate::objstm::Container;
-use crate::repair::{Repair, RepairKind};
+use crate::repair::{Repair, RepairKind, hint};
 use crate::scan::{self, Header, Scan};
 use crate::xref::{Raw, direct_name, optional_int, root_of};
 
@@ -100,8 +100,9 @@ impl Opener {
             Ok(())
         } else {
             Err(malformed(format!(
-                "xref rebuild needs kind {}: {what}",
-                kind.name()
+                "xref rebuild needs kind {}: {what}{}",
+                kind.name(),
+                hint(kind)
             )))
         }
     }
@@ -394,7 +395,7 @@ impl Opener {
                     "pdf.by_standard",
                     format!(
                         "{} objects freed by a later section are read as null (ISO 32000-2, \
-                         7.5.6); Ghostscript reads their earlier bodies",
+                         7.5.6)",
                         freed.len()
                     ),
                 )

@@ -76,6 +76,111 @@ pub struct Screen {
 /// The four process inks, by name bytes.
 const CMYK: [&[u8]; 4] = [b"Black", b"Cyan", b"Magenta", b"Yellow"];
 
+/// The spaces a counted paint paints (D5), shared by the screening and the layer inks (brief
+/// S1-259 P2, D5), with whether a colour is a tiling pattern, whose cells' paints give its inks.
+pub(crate) struct Painted<'p> {
+    /// Each space with the `Arc` that holds it, if any.
+    pub spaces: Vec<(&'p ColorSpace, Option<&'p Arc<ColorSpace>>)>,
+    pub tiling: bool,
+}
+
+/// The spaces of `paint` (D5): a path by its fill and stroke, a show by its `Tr` (a Type 3 font's
+/// glyphs paint for themselves), an image by its space or an image mask by the fill colour, a
+/// shading by its space; a shading pattern by its space, a tiling pattern by its cells. `None`: the
+/// paint counts nowhere.
+pub(crate) fn painted<'p>(paint: &'p Paint<'_>) -> Option<Painted<'p>> {
+    let state = paint.state;
+    let mut colors: Vec<&Color<'_>> = Vec::new();
+    let mut spaces: Vec<(&ColorSpace, Option<&Arc<ColorSpace>>)> = Vec::new();
+    match &paint.kind {
+        PaintKind::Path { fill, stroke, .. } => {
+            if fill.is_some() {
+                colors.push(&state.fill);
+            }
+            if *stroke {
+                colors.push(&state.stroke);
+            }
+        }
+        PaintKind::Text { font, .. } => {
+            if font.type3.is_some() {
+                return None;
+            }
+            let render = state.text.render;
+            if matches!(render, 0 | 2 | 4 | 6) {
+                colors.push(&state.fill);
+            }
+            if matches!(render, 1 | 2 | 5 | 6) {
+                colors.push(&state.stroke);
+            }
+        }
+        PaintKind::Image(image) => {
+            if image.masks.stencil {
+                colors.push(&state.fill);
+            } else if let Some(space) = &image.space {
+                spaces.push((space, Some(space)));
+            }
+        }
+        PaintKind::Shading { space, .. } => spaces.push((space, None)),
+    }
+    if colors.is_empty() && spaces.is_empty() && !matches!(paint.kind, PaintKind::Image(_)) {
+        return None;
+    }
+    let mut tiling = false;
+    for color in &colors {
+        match &color.pattern {
+            Some(pattern) => match &pattern.shading {
+                Some((space, _)) => spaces.push((space, Some(space))),
+                None => tiling = true,
+            },
+            None => spaces.push((&color.space, Some(&color.space))),
+        }
+    }
+    Some(Painted { spaces, tiling })
+}
+
+/// What inks a space paints (D5), by its leaf past the Indexed and Pattern bases.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Leaf {
+    /// Separation or DeviceN: the names of the space.
+    Named,
+    /// DeviceGray: `Black`.
+    Gray,
+    /// A tiling pattern without a base: none.
+    Nothing,
+    /// Any other space: the four process inks.
+    Process,
+}
+
+/// The leaf kind of `space` (D5).
+pub(crate) fn leaf(space: &ColorSpace) -> Leaf {
+    let mut leaf = space;
+    while let ColorSpace::Indexed { base, .. } | ColorSpace::Pattern { base: Some(base) } = leaf {
+        leaf = base;
+    }
+    match leaf {
+        ColorSpace::Separation { .. } | ColorSpace::DeviceN { .. } => Leaf::Named,
+        ColorSpace::DeviceGray => Leaf::Gray,
+        ColorSpace::Pattern { base: None } => Leaf::Nothing,
+        _ => Leaf::Process,
+    }
+}
+
+/// The ink names `space`, of leaf kind `leaf`, paints (D5), into `out`.
+pub(crate) fn names(space: &ColorSpace, leaf: Leaf, out: &mut BTreeSet<Vec<u8>>) {
+    match leaf {
+        Leaf::Named => {
+            let mut names = BTreeSet::new();
+            crate::sink::inks(space, &mut names);
+            out.extend(names.into_iter().map(|(_, name)| name));
+        }
+        Leaf::Gray => {
+            out.insert(b"Black".to_vec());
+        }
+        Leaf::Nothing => {}
+        Leaf::Process => out.extend(CMYK.iter().map(|name| name.to_vec())),
+    }
+}
+
 impl Screen {
     pub fn new(boxes: bool) -> Screen {
         Screen {
@@ -171,51 +276,9 @@ impl Screen {
     /// A counted painting event (visible, not in a soft mask, not hidden glyph content).
     pub fn paint(&mut self, reader: &mut Reader<'_>, paint: &Paint<'_>) {
         let state = paint.state;
-        let mut colors: Vec<&Color<'_>> = Vec::new();
-        let mut spaces: Vec<(&ColorSpace, Option<&Arc<ColorSpace>>)> = Vec::new();
-        match &paint.kind {
-            PaintKind::Path { fill, stroke, .. } => {
-                if fill.is_some() {
-                    colors.push(&state.fill);
-                }
-                if *stroke {
-                    colors.push(&state.stroke);
-                }
-            }
-            PaintKind::Text { font, .. } => {
-                if font.type3.is_some() {
-                    return;
-                }
-                let render = state.text.render;
-                if matches!(render, 0 | 2 | 4 | 6) {
-                    colors.push(&state.fill);
-                }
-                if matches!(render, 1 | 2 | 5 | 6) {
-                    colors.push(&state.stroke);
-                }
-            }
-            PaintKind::Image(image) => {
-                if image.masks.stencil {
-                    colors.push(&state.fill);
-                } else if let Some(space) = &image.space {
-                    spaces.push((space, Some(space)));
-                }
-            }
-            PaintKind::Shading { space, .. } => spaces.push((space, None)),
-        }
-        if colors.is_empty() && spaces.is_empty() && !matches!(paint.kind, PaintKind::Image(_)) {
+        let Some(Painted { spaces, tiling }) = painted(paint) else {
             return;
-        }
-        let mut tiling = false;
-        for color in &colors {
-            match &color.pattern {
-                Some(pattern) => match &pattern.shading {
-                    Some((space, _)) => spaces.push((space, Some(space))),
-                    None => tiling = true,
-                },
-                None => spaces.push((&color.space, Some(&color.space))),
-            }
-        }
+        };
         if self.cells == 0 {
             self.flush();
         }
@@ -259,31 +322,18 @@ impl Screen {
 
     /// The inks of a space under halftone `index` (D5).
     fn inks(&mut self, index: usize, space: &ColorSpace, hold: Option<&Arc<ColorSpace>>) {
-        let mut leaf = space;
-        while let ColorSpace::Indexed { base, .. } | ColorSpace::Pattern { base: Some(base) } = leaf
-        {
-            leaf = base;
-        }
+        let leaf = leaf(space);
         let acc = self.accs.entry(index).or_default();
-        match leaf {
-            ColorSpace::Separation { .. } | ColorSpace::DeviceN { .. } => {
-                if let Some(hold) = hold {
-                    let address = Arc::as_ptr(hold) as usize;
-                    if self.seen.contains_key(&(index, address)) {
-                        return;
-                    }
-                    self.seen.insert((index, address), hold.clone());
-                }
-                let mut names = BTreeSet::new();
-                crate::sink::inks(space, &mut names);
-                acc.inks.extend(names.into_iter().map(|(_, name)| name));
+        if leaf == Leaf::Named
+            && let Some(hold) = hold
+        {
+            let address = Arc::as_ptr(hold) as usize;
+            if self.seen.contains_key(&(index, address)) {
+                return;
             }
-            ColorSpace::DeviceGray => {
-                acc.inks.insert(b"Black".to_vec());
-            }
-            ColorSpace::Pattern { base: None } => {}
-            _ => acc.inks.extend(CMYK.iter().map(|name| name.to_vec())),
+            self.seen.insert((index, address), hold.clone());
         }
+        names(space, leaf, &mut acc.inks);
     }
 
     /// The entry of the halftone in effect; `None` past [`HALFTONES`].

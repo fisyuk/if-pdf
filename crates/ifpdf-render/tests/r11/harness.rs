@@ -7,8 +7,10 @@
 //! - `with_gs` — on macOS: the gs reference (the `gsref` recipe with the profiles of `gsref.txt`,
 //!   the cache of the main copy or `PDFE_GSREF_CACHE`) against the file and the own render; the
 //!   complaint flag — as for the case. 'By the standard' — own ≠ gs, own = gs of the twin. 'As
-//!   the twin' — gs on the input has no reference (a refusal line), own = gs of the twin. Outside
-//!   macOS — skipped.
+//!   the twin' — gs on the input has no reference (a refusal line), own = gs of the twin.
+//!   'Allowed' — own ≠ gs in some job of the case, the difference reported; own = gs of the twin
+//!   if there is one.
+//!   Outside macOS — skipped.
 //! - Regeneration of the file — only from the gs references: `PDFE_RENDER_REGEN=1`.
 //! - Preview composite (brief S1-21, A4): for `tiffsep` works where the plates matched gs, the
 //!   `ifpdf-preview` composite (the module `composite.rs` as is) equals the `tiffsep` composite.
@@ -36,6 +38,13 @@ pub enum Expect {
     /// By the standard, where gs contradicts it (R1, R2): its own hash and `pdf.by_standard`; gs on
     /// the input — differently, gs on the twin — as its own. The line — an item of the standard.
     StandardAs(&'static str),
+    /// Allowed by the standard and drawn by it, where gs draws otherwise (brief S1-252, R5: the
+    /// difference is written down, not followed): its own hash, neither `pdf.gs_*` nor
+    /// `pdf.by_standard`. `with_gs` reports the difference from gs per plate and does not fail on
+    /// it; the case is stale only when every job of it equals gs. With a twin ([`Case::allowed`])
+    /// gs on the twin equals its own ([`Case::twin_tiffsep_only`]: on `tiffsep`). The line — an
+    /// item of the standard.
+    Allowed(&'static str),
     /// Outside the reference (gs fails): its own hash and `pdf.gs_limit`.
     Own,
     /// Read by the standard where gs draws the same picture but prints a refusal line, so `gsref`
@@ -71,6 +80,9 @@ pub struct Case {
     /// The `gsref` complaint flag of the reference: `tiffsep`, `psdcmyk16`.
     pub complaint: [bool; 2],
     pub twin: Option<Vec<u8>>,
+    /// gs on the twin is checked on `psdcmyk16` too ([`Case::twin_tiffsep_only`]: on `tiffsep`
+    /// only).
+    pub twin_psd: bool,
     /// Warning codes that the own render must give (the normal mode or, if there is none, the
     /// 'draft').
     pub codes: Vec<&'static str>,
@@ -98,6 +110,7 @@ pub fn case(name: impl Into<String>, pdf: Vec<u8>) -> Case {
         draft: Draft::No,
         complaint: [false; 2],
         twin: None,
+        twin_psd: true,
         codes: Vec::new(),
         forbid: Vec::new(),
         psd: None,
@@ -124,6 +137,20 @@ impl Case {
     pub fn standard_as(mut self, clause: &'static str, twin: Vec<u8>) -> Case {
         self.expect = Expect::StandardAs(clause);
         self.twin = Some(twin);
+        self
+    }
+
+    /// [`Expect::Allowed`] by `clause`, with the optional twin that gs draws as its own.
+    pub fn allowed(mut self, clause: &'static str, twin: Option<Vec<u8>>) -> Case {
+        self.expect = Expect::Allowed(clause);
+        self.twin = twin;
+        self
+    }
+
+    /// The twin of [`Expect::Allowed`] on `tiffsep` only: on `psdcmyk16` gs draws it otherwise,
+    /// while the engine draws it as the input (a per-device expectation).
+    pub fn twin_tiffsep_only(mut self) -> Case {
+        self.twin_psd = false;
         self
     }
 
@@ -742,6 +769,18 @@ fn own_result(job: &Job<'_>) -> Result<(String, String), String> {
             standard_warnings(job.case.counted, &texts)?;
             Ok((r.hash.clone(), format!("{}x{}", r.width, r.height)))
         }
+        // `Allowed`: no note speaks of gs or sets the standard against it (brief S1-252, R5).
+        (false, Expect::Allowed(_), Ok((r, codes, _))) => {
+            let gs: Vec<&str> = codes
+                .into_iter()
+                .filter(|c| c.starts_with("pdf.gs_") || *c == "pdf.by_standard")
+                .collect();
+            if gs.is_empty() {
+                Ok((r.hash.clone(), format!("{}x{}", r.width, r.height)))
+            } else {
+                Err(format!("allowed with {gs:?}"))
+            }
+        }
         (_, _, Ok((r, ..))) => Ok((r.hash.clone(), format!("{}x{}", r.width, r.height))),
         (_, _, Err(e)) => Err(format!("рендер: {e}")),
     }
@@ -882,6 +921,14 @@ pub fn with_gs(cases: &[Case], path: &str, title: &str, hint: &str) {
     }
     unique(cases);
     let suite = format!("{title} with_gs");
+    // The `Allowed` jobs of each case before sampling: such a case is stale only when all of them
+    // ran and every one equals gs (as `group_color.rs`).
+    let mut allowed_jobs: BTreeMap<&str, usize> = BTreeMap::new();
+    for job in jobs(cases) {
+        if !job.draft && matches!(job.expect(), Expect::Allowed(_)) {
+            *allowed_jobs.entry(job.case.name.as_str()).or_default() += 1;
+        }
+    }
     let (jobs, _) = crate::common::shared::sample(&suite, jobs(cases), false);
     let cache = cache();
     let inputs = Temp::new("r11-inputs");
@@ -893,19 +940,21 @@ pub fn with_gs(cases: &[Case], path: &str, title: &str, hint: &str) {
         crate::common::shared::reference_full(&cache, &input, &job.recipe(), &GS)
     };
     // gs on the twin: the hash of its plates (for `psdcmyk16` — in the order of the own ones).
-    let twin_hash = |job: &Job<'_>, twin: &[u8]| -> Result<String, String> {
+    let twin_reference = |job: &Job<'_>, twin: &[u8]| -> Result<gsref::Rendered, String> {
         let psd = job.device == Device::Psd16;
         let (reference, _) = reference_of(job, &format!("{}-двойник", job.case.name), twin)
             .map_err(|e| format!("нет эталона gs двойника: {e:?}"))?;
-        let reference = if psd {
+        Ok(if psd {
             in_order_of(&reference, &own_names(&job.case.pdf, &job.options(), psd))
         } else {
             reference
-        };
-        Ok(plates_hash(&reference))
+        })
+    };
+    let twin_hash = |job: &Job<'_>, twin: &[u8]| -> Result<String, String> {
+        twin_reference(job, twin).map(|reference| plates_hash(&reference))
     };
     let composites = AtomicUsize::new(0);
-    let results = parallel(&jobs, |job| -> (String, Option<String>) {
+    let results = parallel(&jobs, |job| -> (String, Option<String>, Option<bool>) {
         let key = job.key();
         let sha = gsref::hex(&gsref::sha256(&job.case.pdf));
         // A variant line (brief S1-50): the render with the kind in the set is checked against gs.
@@ -920,6 +969,8 @@ pub fn with_gs(cases: &[Case], path: &str, title: &str, hint: &str) {
         };
         let psd = job.device == Device::Psd16;
         let mut errors = Vec::new();
+        // `Allowed`: whether this job equals gs; the difference reported, not followed (R5).
+        let mut allowed_same = None;
         let gs = if matches!(job.expect(), Expect::Own | Expect::Error) {
             None
         } else if job.expect() == Expect::AsTwin {
@@ -988,6 +1039,47 @@ pub fn with_gs(cases: &[Case], path: &str, title: &str, hint: &str) {
                 None => errors.push("as the twin without a twin".into()),
             }
         }
+        if let (false, Expect::Allowed(clause), Some((reference, hash)), Ok((own_hash, _))) =
+            (job.draft, job.expect(), &gs, &own)
+        {
+            allowed_same = Some(own_hash == hash);
+            // One render for the report and the difference from the twin: the shared render of
+            // `own_seen` keeps only its hash.
+            let rendered = std::cell::OnceCell::new();
+            let side = || {
+                rendered.get_or_init(|| {
+                    ours(&job.case.pdf, &options, psd)
+                        .map(|(side, _)| side)
+                        .map_err(|e| format!("рендер: {e}"))
+                })
+            };
+            if own_hash != hash {
+                // The difference is written down, not followed (brief S1-252, R5).
+                match side() {
+                    Ok(side) => eprintln!(
+                        "{key}: allowed ({clause}), own ≠ gs: {}",
+                        per_plate(side, reference, &thresholds)
+                    ),
+                    Err(e) => errors.push(e.clone()),
+                }
+            }
+            match job
+                .case
+                .twin
+                .as_deref()
+                .filter(|_| !psd || job.case.twin_psd)
+                .map(|twin| twin_reference(job, twin))
+            {
+                Some(Ok(theirs)) if *own_hash != plates_hash(&theirs) => {
+                    let diff = side()
+                        .as_ref()
+                        .map_or(String::new(), |side| per_plate(side, &theirs, &thresholds));
+                    errors.push(format!("allowed ({clause}): own ≠ gs of the twin: {diff}"));
+                }
+                Some(Ok(_)) | None => {}
+                Some(Err(e)) => errors.push(e),
+            }
+        }
         if let (false, Expect::Quant16(tolerance), Some((reference, hash)), Ok((own_hash, _))) =
             (job.draft, job.expect(), &gs, &own)
         {
@@ -1044,27 +1136,7 @@ pub fn with_gs(cases: &[Case], path: &str, title: &str, hint: &str) {
                         Ok(_) => {
                             let side = ours(&job.case.pdf, &options, psd).ok();
                             let diff = side.map_or(String::new(), |(side, _)| {
-                                let results = gsref::compare(&side, reference, &thresholds);
-                                let units: Vec<String> = results
-                                    .units
-                                    .iter()
-                                    .filter(|u| u.diff > 0)
-                                    .map(|u| {
-                                        format!(
-                                            "{} diff {} real {}",
-                                            String::from_utf8_lossy(&u.name),
-                                            u.diff,
-                                            u.real
-                                        )
-                                    })
-                                    .collect();
-                                format!(
-                                    "{:?}; planes {} / {}; {}",
-                                    results.verdict(),
-                                    side.plates.len(),
-                                    reference.plates.len(),
-                                    units.join(", ")
-                                )
+                                per_plate(&side, reference, &thresholds)
                             });
                             errors.push(format!("own ≠ gs: {diff}"));
                         }
@@ -1100,21 +1172,37 @@ pub fn with_gs(cases: &[Case], path: &str, title: &str, hint: &str) {
             }
         }
         let error = (!errors.is_empty()).then(|| format!("{key}: {}", errors.join("; ")));
-        (line, error)
+        (line, error, allowed_same)
     });
     if regen {
         let mut text = format!(
             "# {title} (бриф S1-21): имя\tрежим\tустройство\tppi\tsha256 входа\tразмер\tхеш \
              пластин или ожидание. Пересчёт — только из эталонов gs.\n"
         );
-        for (line, _) in &results {
+        for (line, ..) in &results {
             text.push_str(line);
             text.push('\n');
         }
         fs::write(path, text).unwrap();
         eprintln!("{path} regenerated");
     }
-    let errors: Vec<String> = results.into_iter().filter_map(|(_, e)| e).collect();
+    // `Allowed`: the case is stale when every one of its jobs ran and equals gs.
+    let mut same: BTreeMap<&str, (usize, bool)> = BTreeMap::new();
+    for (job, (.., allowed)) in jobs.iter().zip(&results) {
+        if let Some(equal) = allowed {
+            let entry = same.entry(job.case.name.as_str()).or_insert((0, true));
+            entry.0 += 1;
+            entry.1 &= *equal;
+        }
+    }
+    let mut errors: Vec<String> = results.into_iter().filter_map(|(_, e, _)| e).collect();
+    for (name, (ran, equal)) in same {
+        if equal && allowed_jobs.get(name) == Some(&ran) {
+            errors.push(format!(
+                "{name}: allowed, but every job equals gs: the case is stale"
+            ));
+        }
+    }
     let total = jobs.len();
     let kept = if errors.is_empty() {
         String::new()
@@ -1131,6 +1219,36 @@ pub fn with_gs(cases: &[Case], path: &str, title: &str, hint: &str) {
         "{title} with gs: {total} of {total}; the preview composite = tiffsep: {}",
         composites.into_inner()
     );
+}
+
+/// The own raster against the reference by `gsref::compare`: the verdict, the plane counts and the
+/// differing samples (`diff`, `real`) of each plate.
+fn per_plate(
+    side: &gsref::Rendered,
+    reference: &gsref::Rendered,
+    thresholds: &gsref::Thresholds,
+) -> String {
+    let results = gsref::compare(side, reference, thresholds);
+    let units: Vec<String> = results
+        .units
+        .iter()
+        .filter(|u| u.diff > 0)
+        .map(|u| {
+            format!(
+                "{} diff {} real {}",
+                String::from_utf8_lossy(&u.name),
+                u.diff,
+                u.real
+            )
+        })
+        .collect();
+    format!(
+        "{:?}; planes {} / {}; {}",
+        results.verdict(),
+        side.plates.len(),
+        reference.plates.len(),
+        units.join(", ")
+    )
 }
 
 /// The own raster against the reference with a tolerance of `tolerance` samples per plate at every

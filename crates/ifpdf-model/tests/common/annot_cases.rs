@@ -720,7 +720,7 @@ pub fn printing() -> Vec<Case> {
                 annotated("", "[5 0 R]", &[(5, &note(keys))], &[]),
                 Expect::Refuse(
                     S::Annots,
-                    "widget has no /FT or /T along the /Parent chain: Ghostscript does not draw it",
+                    "widget has no /FT or /T along the /Parent chain: not drawn",
                     Some(5),
                 ),
                 gs,
@@ -743,7 +743,7 @@ pub fn printing() -> Vec<Case> {
             ),
             Expect::Refuse(
                 S::Annots,
-                "widget has no /FT or /T along the /Parent chain: Ghostscript does not draw it",
+                "widget has no /FT or /T along the /Parent chain: not drawn",
                 Some(5),
             ),
             "A Widget annotation dictionary lacks either the FT or T key",

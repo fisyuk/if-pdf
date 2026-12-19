@@ -1114,17 +1114,11 @@ fn long_number_tokens() {
     };
     let (object, warnings) = read(&digits(b"1", 400, b""), Object::operand_gs).unwrap();
     assert_eq!(object, Object::Int(0));
-    assert!(
-        beyond(&warnings, "the rest read as 0, as gs does"),
-        "{warnings:?}"
-    );
+    assert!(beyond(&warnings, "the rest read as 0"), "{warnings:?}");
     let nines = [vec![b'9'; 256], digits(b"", 100, b"5")].concat();
     let (object, warnings) = read(&nines, Object::operand_gs).unwrap();
     assert_eq!(object, Object::Int(5));
-    assert!(
-        beyond(&warnings, "the rest read as 5, as gs does"),
-        "{warnings:?}"
-    );
+    assert!(beyond(&warnings, "the rest read as 5"), "{warnings:?}");
     let (object, warnings) = read(&digits(b"1", 511, b""), Object::operand_gs).unwrap();
     assert_eq!(object, Object::Null);
     assert!(

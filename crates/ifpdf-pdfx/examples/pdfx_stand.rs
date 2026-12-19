@@ -378,7 +378,9 @@ fn verapdf(root: &Path) -> ExitCode {
 /// Receiver that takes nothing: the cost of the census itself.
 struct Empty;
 
-impl ifpdf_content::Sink for Empty {}
+impl ifpdf_content::Sink for Empty {
+    fn omitted(&mut self, _: ifpdf_content::Omitted) {}
+}
 
 fn census_time(root: &Path, specs: &[String]) -> ExitCode {
     let (mut all_check, mut all_census) = (0u128, 0u128);

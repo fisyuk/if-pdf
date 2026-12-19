@@ -170,7 +170,7 @@ impl Side {
 }
 
 /// The `pdf.by_standard` text: the colours of the wedges at the ends of the lists (§20.4 item 4).
-const STANDARD_LIST_COLORS: &str = "shading: wedges at the joints of pieces use the colour of the shading at the point per ISO 32000-1 §8.7.4.5; gs closes the cut by v and the side u = 0 of a top-level piece with the colours of the neighbouring corner";
+const STANDARD_LIST_COLORS: &str = "shading: wedges at the joints of pieces use the colour of the shading at the point per ISO 32000-1 §8.7.4.5";
 
 /// The piece flags (§6.6 items 2–3, §6.8): 'monotonic' and 'linear' — set on the piece, apply to
 /// its parts and to the wedges it draws when closing the lists (§20.3 item 2, §20.4 item 3); for a

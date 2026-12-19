@@ -150,16 +150,14 @@ pub(crate) fn plan(header: &Header, space: Option<usize>, indexed: bool) -> Resu
         // differently (M4, step 7): 8 × 4 — K FF everywhere and 'invalid JPX header',
         // `gray8_raw.j2k` 37 × 23 — like the same stream in JP2, only 'unspec CS'; no rule found.
         return Err(match space {
-            None => repair("JPX: raw J2K codestream, not drawn (M4, 'invalid JPX header')"),
-            Some(_) => {
-                not_ready("JPX: raw J2K codestream with /ColorSpace (M4, gs rule not found)")
-            }
+            None => repair("JPX: raw J2K codestream, not drawn"),
+            Some(_) => not_ready("JPX: raw J2K codestream with /ColorSpace"),
         });
     }
     if let Some(ihdr) = header.boxes.ihdr
         && (ihdr.width != header.width || ihdr.height != header.height)
     {
-        return Err(repair("JPX: ihdr size is not equal to the codestream (M2)"));
+        return Err(repair("JPX: ihdr size is not equal to the codestream"));
     }
     let raw_palette = indexed && space.is_some();
     // OpenJPEG output components: (precision, sign, dx, dy).
@@ -216,7 +214,7 @@ pub(crate) fn plan(header: &Header, space: Option<usize>, indexed: bool) -> Resu
                 .collect();
             let (color, need) = match header.boxes.colr.get(passed.len()) {
                 None if passed.is_empty() => {
-                    return Err(repair("JPX without colr, not drawn (M4)"));
+                    return Err(repair("JPX without colr, not drawn"));
                 }
                 None => fallback(&mut notes, &passed, channels.len())?,
                 Some(Colr::Enumerated(12)) => (JpxColor::Cmyk, 4),
@@ -231,7 +229,7 @@ pub(crate) fn plan(header: &Header, space: Option<usize>, indexed: bool) -> Resu
                     return Err(not_ready(format!("JPX colr {e}")));
                 }
                 Some(Colr::Enumerated(e)) => {
-                    return Err(repair(format!("JPX: enumerated colr {e}, not drawn (M4)")));
+                    return Err(repair(format!("JPX: enumerated colr {e}, not drawn")));
                 }
                 Some(Colr::Icc(profile)) => match icc_components(profile) {
                     Some(n) => (JpxColor::Icc(profile.clone()), n),
@@ -243,11 +241,11 @@ pub(crate) fn plan(header: &Header, space: Option<usize>, indexed: bool) -> Resu
             };
             if channels.len() < need {
                 return Err(repair(
-                    "JPX: fewer components than the colr space, not drawn (M4)",
+                    "JPX: fewer components than the colr space, not drawn",
                 ));
             }
             if channels.len() > need {
-                notes.repair("JPX: extra components without cdef: the first ones are taken (M4)");
+                notes.repair("JPX: extra components without cdef: the first ones are taken");
             }
             (Some(color), channels.into_iter().take(need).collect())
         }
@@ -258,7 +256,7 @@ pub(crate) fn plan(header: &Header, space: Option<usize>, indexed: bool) -> Resu
             return Err(not_ready("JPX: component outside the header"));
         };
         if signed {
-            return Err(repair("JPX: signed components, not drawn (M4)"));
+            return Err(repair("JPX: signed components, not drawn"));
         }
         if dx != 1 || dy != 1 {
             return Err(not_ready("JPX: component subsampling"));
@@ -291,7 +289,7 @@ pub(crate) fn plan(header: &Header, space: Option<usize>, indexed: bool) -> Resu
     };
     if !gs_draws {
         notes.by_standard(format!(
-            "JPX: precision {precisions:?} is by the standard (ISO 32000-1 §7.4.9), gs does not draw it (a known discrepancy)"
+            "JPX: precision {precisions:?} is by the standard (ISO 32000-1 §7.4.9)"
         ));
     }
     Ok(Plan {
@@ -339,7 +337,7 @@ fn fallback(
         }
     }
     notes.by_standard(format!(
-        "JPX colour space ({}) is not one PDF supports: read as {device} by its channel count (ISO 32000-2 7.4.9); gs draws nothing",
+        "JPX colour space ({}) is not one PDF supports: read as {device} by its channel count (ISO 32000-2 7.4.9)",
         kinds.join(", ")
     ));
     Ok((color, channels))
@@ -390,7 +388,7 @@ pub(crate) fn decode(
                 crate::limit(what, limit.saturating_add(1), limit)
             }
             ifpdf_jpx::ErrorKind::Malformed => repair(format!(
-                "JPX: stream did not decompress, not drawn (M4): {}",
+                "JPX: stream did not decompress, not drawn: {}",
                 error.message
             )),
             ifpdf_jpx::ErrorKind::Unsupported | ifpdf_jpx::ErrorKind::Usage => {
@@ -401,7 +399,7 @@ pub(crate) fn decode(
     // diff review of part 1, item 2). G for JPX — only the M4 kinds from `plan`.
     if decoded.warning_count > 0 {
         let first = decoded.warnings.first().cloned().unwrap_or_default();
-        notes.warn(format!("JPX: OpenJPEG warning: {first}"));
+        notes.warn(format!("JPX: JPEG 2000 decoder warning: {first}"));
     }
     let (w, h) = (
         decoded.header.width as usize,

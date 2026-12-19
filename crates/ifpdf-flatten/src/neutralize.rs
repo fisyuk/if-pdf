@@ -76,7 +76,7 @@ pub(crate) fn prepare(doc: &Document, flatten: &Flatten, limits: &Limits) -> Res
     if !drawn.is_empty() && flatten.annotations == Annotations::Keep {
         let mut error = Error::new(
             ANNOTATION,
-            "Annotations::Keep: drawn transparent annotation on a flattenable page (T10)",
+            "Annotations::Keep: drawn transparent annotation on a flattenable page",
         );
         error.pages = drawn;
         return Err(error);
@@ -316,7 +316,7 @@ fn flat_warnings(
     if detection.layers.rastered(render) {
         report.warnings.push(Warning {
             code: LAYERS,
-            text: "flattened page touches optional content: hidden content did not reach the raster, visible content lost its layer; /OCProperties not touched (T15)"
+            text: "flattened page touches optional content: hidden content did not reach the raster, visible content lost its layer; /OCProperties not touched"
                 .to_string(),
             page: Some(number),
             object: None,
@@ -328,7 +328,7 @@ fn flat_warnings(
     {
         report.warnings.push(Warning {
             code: STRUCTURE,
-            text: "flattened page carries structure: marked content went into the raster, the structure tree and /StructParents not touched (T15)"
+            text: "flattened page carries structure: marked content went into the raster, the structure tree and /StructParents not touched"
                 .to_string(),
             page: Some(number),
             object: None,

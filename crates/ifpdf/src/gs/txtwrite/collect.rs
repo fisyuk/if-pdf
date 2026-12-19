@@ -507,6 +507,7 @@ fn resolve(doc: &Document, mut value: Value) -> Option<Value> {
 }
 
 impl Sink for Collect<'_, '_> {
+    fn omitted(&mut self, _: ifpdf_content::Omitted) {}
     fn operator(&mut self, op: &Operator<'_>) -> Flow {
         if !matches!(op.name, b"Tj" | b"TJ" | b"'" | b"\"") {
             return Flow::Continue;

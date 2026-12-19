@@ -171,9 +171,9 @@ pub(crate) fn cpu_check() -> Result<(), Error> {
             return Err(Error::new(
                 ErrorKind::Unsupported,
                 if avx2 {
-                    "processor without FMA3, AVX or AVX2: the OpenJPEG build requires them (brief S1-17, R15)"
+                    "processor without FMA3, AVX or AVX2: the JPEG 2000 decoder build requires them"
                 } else {
-                    "processor without FMA3 or AVX: the OpenJPEG build requires them (brief S1-17, R15)"
+                    "processor without FMA3 or AVX: the JPEG 2000 decoder build requires them"
                 },
             ));
         }

@@ -286,6 +286,7 @@ fn slots(
     use std::sync::Arc;
     struct Collect(std::collections::BTreeMap<ifpdf_model::ObjId, Arc<Font>>);
     impl Sink for Collect {
+        fn omitted(&mut self, _: ifpdf_content::Omitted) {}
         fn paint(&mut self, paint: &Paint<'_>) -> Flow {
             if let PaintKind::Text { font, .. } = &paint.kind
                 && let Some(id) = font.value.id()
@@ -413,6 +414,7 @@ fn shows(doc: &Document, number: usize) -> Shows {
     use ifpdf_content::{Flow, Interpreter, Paint, PaintKind, Sink};
     struct Collect(Shows);
     impl Sink for Collect {
+        fn omitted(&mut self, _: ifpdf_content::Omitted) {}
         fn paint(&mut self, paint: &Paint<'_>) -> Flow {
             if let PaintKind::Text { font, glyphs } = &paint.kind {
                 let num = font.value.id().map_or(0, |id| id.num);
@@ -818,6 +820,7 @@ fn census_cid(args: &[String]) -> Result<(), String> {
         page: BTreeSet<(usize, u32)>,
     }
     impl Sink for Collect {
+        fn omitted(&mut self, _: ifpdf_content::Omitted) {}
         fn paint(&mut self, paint: &Paint<'_>) -> Flow {
             if let PaintKind::Text { font, glyphs } = &paint.kind
                 && !font.single_byte()

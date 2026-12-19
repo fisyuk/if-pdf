@@ -160,7 +160,7 @@ pub(crate) fn read(doc: &Document, all: bool) -> Content {
                         content.unrun.push((
                             page_no,
                             format!(
-                                "/{} without the Print flag is not run (T2)",
+                                "/{} without the Print flag is not run",
                                 String::from_utf8_lossy(subtype)
                             ),
                             Cause::Engine,
@@ -379,6 +379,7 @@ impl Receiver<'_> {
 }
 
 impl Sink for Receiver<'_> {
+    fn omitted(&mut self, _: ifpdf_content::Omitted) {}
     fn enter(&mut self, scope: &Scope<'_>) -> ifpdf_content::Flow {
         let printing = match scope {
             Scope::Annotation { annotation, .. } => {

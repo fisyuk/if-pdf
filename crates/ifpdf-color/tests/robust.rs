@@ -109,6 +109,7 @@ struct Meter<'c, 'd> {
 }
 
 impl Sink for Meter<'_, '_> {
+    fn omitted(&mut self, _: ifpdf_content::Omitted) {}
     fn operator(&mut self, op: &ifpdf_content::Operator<'_>) -> Flow {
         let space = match op.name {
             b"cs" => &op.state.fill.space,

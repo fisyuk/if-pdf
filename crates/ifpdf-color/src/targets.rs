@@ -337,13 +337,15 @@ impl BufferConvert {
 /// in effect isolated and its colour space "shall therefore be honoured").
 /// `space` is the page group colour space ([`ifpdf_content::Outcome::page_cs`]),
 /// `options` the colour options of the output it is compared with. It composes when it is not
-/// the output: DeviceGray, DeviceRGB, an ICCBased Gray, RGB or CMYK space whose group space
-/// ([`crate::Converter::group_space`]) is not the output, DeviceCMYK only with `/DefaultCMYK`
-/// in the page resources (Table 145, §8.6.5.6). Spaces outside Table 145 or without a group
-/// model (CalRGB, CalGray, Lab, Indexed, Separation, DeviceN, Pattern, an ICCBased Lab profile)
-/// and no space do not. A converter that cannot be built decides `false`, as the census check
-/// of ICCBased spaces does. The one decision of the render (`ifpdf-render`) and of the
-/// `Blend::Keep` keep-black correction of `ifpdf-transform`.
+/// the output: DeviceGray, DeviceRGB, CalGray, CalRGB (brief S1-252, P3f), an ICCBased Gray,
+/// RGB or CMYK space whose group space ([`crate::Converter::group_space`]) is not the output,
+/// DeviceCMYK only with `/DefaultCMYK` in the page resources (Table 145, §8.6.5.6). Spaces
+/// outside Table 145 or without a group model (Lab, Indexed, Separation, DeviceN, Pattern, an
+/// ICCBased Lab profile) and no space do not. Nor does CalCMYK, a group space read as DeviceCMYK
+/// (P3f): the `/DefaultCMYK` check of DeviceCMYK is not applied to it (unmeasured). A converter
+/// that cannot be built decides `false`, as the census check of ICCBased spaces does. The one
+/// decision of the render (`ifpdf-render`) and of the `Blend::Keep` keep-black correction of
+/// `ifpdf-transform`.
 pub fn page_group_composes(
     doc: &ifpdf_model::Document,
     page: &ifpdf_model::Page<'_>,
@@ -362,7 +364,11 @@ pub fn page_group_composes(
                 .map_err(crate::Error::Pdf)?;
             Ok(found.value.is_some())
         }
-        ColorSpace::DeviceGray | ColorSpace::DeviceRGB | ColorSpace::IccBased { .. } => {
+        ColorSpace::DeviceGray
+        | ColorSpace::DeviceRGB
+        | ColorSpace::IccBased { .. }
+        | ColorSpace::CalGray(_)
+        | ColorSpace::CalRGB(_) => {
             let no_planes = crate::Planes::default();
             let Ok(mut converter) = crate::Converter::new(doc, &no_planes, options) else {
                 return Ok(false);

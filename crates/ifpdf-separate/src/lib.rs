@@ -306,6 +306,11 @@ pub struct PageData {
     pub composite: Option<String>,
     /// What 'draft' skipped, by task.
     pub skipped: Vec<Skipped>,
+    /// The records of what the page's render left out ([`ifpdf_render::Rendered::omitted`]): for
+    /// callers of the library; the JSON report does not carry them.
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub omitted: ifpdf_render::Omissions,
 }
 
 /// A report plate.
@@ -327,11 +332,13 @@ pub enum PlateKind {
     Spot,
 }
 
-/// What one task skipped.
+/// What the page skipped, one entry per phrase.
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Skipped {
-    /// The task label: 'R8 (S1-18)' and the like.
+    /// What was skipped, as a user phrase: "not supported yet", "not supported yet: <what>" (the
+    /// subject named, for example "not supported yet: tiling pattern"), "not repaired" or "font
+    /// not drawn"; groups with the same phrase are one entry.
     pub task: String,
     /// The census features.
     pub features: Vec<String>,
@@ -893,12 +900,12 @@ impl Job<'_> {
             for warning in rendered.warnings.iter().chain(&rendered.repairs) {
                 notes.add(Some(number), warning);
             }
-            let skipped = rendered
-                .skipped
+            let omitted = rendered.omitted;
+            let skipped = ifpdf_render::entries(&rendered.skipped)
                 .iter()
-                .map(|m| Skipped {
-                    task: m.task.to_string(),
-                    features: m.features.iter().map(|f| f.name().to_string()).collect(),
+                .map(|e| Skipped {
+                    task: e.words.to_string(),
+                    features: e.features.iter().map(|f| f.name().to_string()).collect(),
                 })
                 .collect();
             let mut page_data = match (one, open) {
@@ -923,6 +930,7 @@ impl Job<'_> {
                 }
             };
             page_data.skipped = skipped;
+            page_data.omitted = omitted;
             notes.next_page();
             data.pages.push(page_data);
         }
@@ -1105,12 +1113,13 @@ impl Job<'_> {
                 Samples::U16(_) => ifpdf_plates::Bits::Sixteen,
             };
             let equivalent = if s.composite {
-                // Without an equivalent the render gives a plate in 'draft' (a function refusal
-                // or a not-ready kind of the alternate; without 'draft' the render refuses that
-                // page earlier, R10, R11) and, with or without 'draft', for a tint function that
-                // leaves fewer results than outputs (S1-172 D3). The ink does not enter the
-                // composite, which is what gs draws there (S1-172 `measurements.md`: `gssep` =
-                // `draftsep`); in 'draft' with a warning.
+                // Without an equivalent the render gives a plate in 'draft' (a function refusal;
+                // without 'draft' the render refuses that page earlier, R10, R11) and, with or
+                // without 'draft', for a tint function that leaves fewer results than outputs
+                // (S1-172 D3) and for an alternate of a kind that is not ready (brief S1-252,
+                // part 2). The ink does not enter the composite, which is what gs draws there
+                // for D3 (S1-172 `measurements.md`: `gssep` = `draftsep`); in 'draft' with a
+                // warning.
                 match plane.equivalent {
                     Some(equivalent) => {
                         // The 16-bit composite (`tiff64nc`) — from 16-bit process plates: the check
@@ -1124,8 +1133,9 @@ impl Job<'_> {
                         Some(Equivalent(equivalent))
                     }
                     None => {
-                        // Without 'draft' only D3 reaches here, and the render's drawn
-                        // `pdf.gs_repair` note already names the input: no warning of its own.
+                        // Without 'draft' only D3 and a not-ready alternate reach here, and the
+                        // render's note (`pdf.gs_repair` drawn, `pdf.content`) already names the
+                        // input: no warning of its own.
                         if s.draft {
                             let ink = names::ink(plane.name.as_bytes());
                             draft(Warning {
@@ -1184,10 +1194,12 @@ impl Job<'_> {
                         });
                         [0; 4]
                     }
-                    // Without 'draft' only S1-172 D3 reaches here (a tint function that leaves
-                    // fewer results than outputs), and the render's drawn `pdf.gs_repair` note
-                    // already names it: gs writes the CMYK equivalent 0 0 0 1 in 1007 whatever
-                    // the alternate (brief S1-189, D4; measure `s1189_psd`).
+                    // Without 'draft' S1-172 D3 reaches here (a tint function that leaves fewer
+                    // results than outputs), and the render's drawn `pdf.gs_repair` note already
+                    // names it: gs writes the CMYK equivalent 0 0 0 1 in 1007 whatever the
+                    // alternate (brief S1-189, D4; measure `s1189_psd`). So does a plate whose
+                    // alternate is of a kind that is not ready (brief S1-252, part 2), named by
+                    // the render's `pdf.content` note; its display colour is not decided (QUEUE).
                     None => [0, 0, 0, ifpdf_plates::FULL],
                 };
                 spots.push(PsdSpot {
@@ -1413,6 +1425,7 @@ impl Job<'_> {
             plates: page.out,
             composite: page.composite,
             skipped: Vec::new(),
+            omitted: ifpdf_render::Omissions::default(),
         })
     }
 }
@@ -1436,34 +1449,18 @@ fn blank(samples: &Samples) -> bool {
     }
 }
 
-/// What is not ready by the tasks, with kinds after the pass, as in the render: `R8 (S1-18):
-/// text_truetype; Ilya: gs_repair (kind; ink X: the CMYK equivalent is not computed)`.
-fn missing_list(missing: &[Missing]) -> String {
-    missing
-        .iter()
-        .map(|m| {
-            let names: Vec<&str> = m.features.iter().map(|f| f.name()).collect();
-            if m.kinds.is_empty() {
-                format!("{}: {}", m.task, names.join(", "))
-            } else {
-                format!("{}: {} ({})", m.task, names.join(", "), m.kinds.join("; "))
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("; ")
-}
-
-/// What is not ready by pages in ascending order, at most 100 pages, then 'and N more' (R11).
+/// What is not ready by pages in ascending order, at most 100 pages, then 'and N more' (R11), as
+/// in the render (`ifpdf_render::missing_list`), then the draft words (brief S1-255, I9).
 fn not_ready_list(pages: &[(u32, &[Missing])]) -> String {
     let mut parts: Vec<String> = pages
         .iter()
         .take(NOT_READY_PAGES_MAX)
-        .map(|(number, missing)| format!("page {number}: {}", missing_list(missing)))
+        .map(|(number, missing)| format!("page {number}: {}", ifpdf_render::missing_list(missing)))
         .collect();
     if pages.len() > NOT_READY_PAGES_MAX {
         parts.push(format!("and {} more", pages.len() - NOT_READY_PAGES_MAX));
     }
-    parts.join("; ")
+    format!("{}{}", parts.join("; "), ifpdf_render::DRAFT_HINT)
 }
 
 /// A model or interpreter error — the code as is, the text with the page.
@@ -1500,7 +1497,11 @@ fn render_error(number: u32, error: &ifpdf_render::Error) -> Error {
     match error {
         ifpdf_render::Error::NotReady(missing) => Error::new(
             "render.not_ready",
-            format!("page {number}: {}", missing_list(missing)),
+            format!(
+                "page {number}: {}{}",
+                ifpdf_render::missing_list(missing),
+                ifpdf_render::DRAFT_HINT
+            ),
         ),
         ifpdf_render::Error::Limit { what, need, limit } => Error::new(
             "render.limit",

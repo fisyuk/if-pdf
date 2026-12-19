@@ -87,6 +87,9 @@ pub struct Plan {
     /// S1-177 P2, decision 5): [x, −y] pt for [`ifpdf_render::Options::translate`], on the canvas
     /// of `media`.
     pub translate: Option<[f64; 2]>,
+    /// `-s<PREFIX>Omitted=<file>`: the file of the records of what each drawn page leaves out
+    /// (JSON Lines, one line per page).
+    pub omitted: Option<String>,
 }
 
 /// The devices whose output is 1 bit (brief S1-177 P1, W5): `PageOffset` is refused there.
@@ -154,6 +157,17 @@ pub fn plan(items: &[Item], gs_device: Option<&str>) -> Result<Plan, CliError> {
         warnings: Vec::new(),
         switches: Vec::new(),
         translate: None,
+        omitted: items.iter().rev().find_map(|i| match i {
+            Item::Switch(s)
+                if s.form == Form::S && s.name.strip_prefix(PREFIX) == Some("Omitted") =>
+            {
+                match &s.value {
+                    Value::Str(v) | Value::Name(v) => Some(v.clone()),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }),
     };
     let mut keys = InputKeys {
         repair: items
@@ -233,7 +247,7 @@ pub fn plan(items: &[Item], gs_device: Option<&str>) -> Result<Plan, CliError> {
                     return Err(CliError::new(
                         "switch.ignored",
                         format!(
-                            "{}: not applied after the first input, as in gs (-d{PREFIX}Strict)",
+                            "{}: not applied after the first input (-d{PREFIX}Strict)",
                             switch.raw
                         ),
                     ));
@@ -531,7 +545,7 @@ fn output_of(raw: &str, device: &Device, kind: Kind, safer: bool) -> Result<Outp
         return Err(CliError::new(
             "output.name",
             format!(
-                "{raw}: two * in a row after the page number is replaced by *; gs refuses such a name with -dSAFER"
+                "{raw}: refused with -dSAFER: two * in a row once the page number is replaced by *"
             ),
         ));
     }

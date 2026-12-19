@@ -183,7 +183,7 @@ impl Error {
         };
         let text = report.message();
         let message = if text.is_empty() {
-            "libjpeg refused without a message".to_string()
+            "the JPEG decoder refused without a message".to_string()
         } else {
             text
         };
@@ -232,7 +232,7 @@ impl Limits {
                 Error::new(
                     ErrorKind::Usage,
                     format!(
-                        "coefficient_memory {} is outside 1..={} (0 means no limit in libjpeg)",
+                        "coefficient_memory {} is outside 1..={} (0 means no limit in the JPEG decoder)",
                         self.coefficient_memory,
                         c_long::MAX
                     ),
@@ -428,7 +428,7 @@ fn failed(decoder: &ffi::Decoder<'_>) -> Error {
     if stop == ffi::STOP_ROOM {
         return Error::new(
             ErrorKind::Limit,
-            format!("{ROOM}: libjpeg refused {refused} bytes beyond the room handed over"),
+            format!("{ROOM}: the JPEG decoder refused {refused} bytes beyond the room handed over"),
         );
     }
     Error::from_report(decoder.report())

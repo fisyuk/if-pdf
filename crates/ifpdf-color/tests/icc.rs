@@ -277,7 +277,7 @@ fn lab_white_point_by_standard_and_gs_rule() {
     );
 }
 
-/// Lab: a and b are clamped by `/Range` (§4.3); a range wider than the lcms encoding [−128, 127] —
+/// Lab: a and b are clamped by `/Range` (§4.3); a range wider than the encoding [−128, 127] of the colour transform —
 /// clamp into it and `pdf.gs_limit` (outside the reference).
 #[test]
 fn lab_range_clamps() {

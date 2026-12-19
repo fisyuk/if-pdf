@@ -5,7 +5,7 @@
 //! A non-zero width thinner than a pixel by ISO 32000-1 §10.6.4 paints every touched pixel, gs
 //! draws it as a thin path (`research/22` §4.2). The same picture in gs — a fill of the stroke
 //! contour: each piece with its own 'any part of the pixel' fill, the result a union (§12). While
-//! recording is on in this thread ([`recorded`]), the stroker puts here the contour of each piece
+//! recording is on in this thread (`recorded`), the stroker puts here the contour of each piece
 //! and the ends of each thin zero-width segment (§4.2: in gs it depends only on the ends in
 //! `fixed`), and draws as usual. Outside recording — one check.
 
@@ -41,7 +41,8 @@ thread_local! {
 }
 
 /// `f` with recording: the result of `f` and the records in drawing order. A nested recording is a
-/// call error.
+/// call error. Test machinery, not a working API.
+#[doc(hidden)]
 pub fn recorded<T>(f: impl FnOnce() -> T) -> (T, Vec<Mark>) {
     PIECES.with(|p| {
         let mut p = p.borrow_mut();

@@ -542,9 +542,8 @@ fn fd_matrix_alone_leaves_widths_unchecked() {
         let judged = judge_fonts(cid_cff(&corpus), number, None);
         let unchecked = judged.engine_unchecked();
         assert!(
-            unchecked
-                .iter()
-                .any(|(id, reason)| id.ends_with(rule) && reason.contains("T125")),
+            unchecked.iter().any(|(id, reason)| id.ends_with(rule)
+                && reason.contains("CID-keyed CFF without a Top DICT FontMatrix")),
             "{unchecked:?}"
         );
         assert_eq!(judged.found(rule), 0);

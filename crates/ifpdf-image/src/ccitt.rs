@@ -112,7 +112,7 @@ pub(crate) fn decode(
     let eol = starts_with_eol(data);
     if params.end_of_line && !eol {
         // K16: with /EndOfLine true an EOL is mandatory before each row, and gs draws nothing.
-        notes.repair("CCITT: /EndOfLine true without EOL before row 0: nothing (K16)");
+        notes.repair("CCITT: /EndOfLine true without EOL before row 0: nothing");
         return Ok(Vec::new());
     }
     if params.byte_align && !params.end_of_line && params.k >= 0 && eol {
@@ -149,11 +149,9 @@ pub(crate) fn decode(
     let mut context = DecoderContext::new(settings);
     if let Err(error) = hayro_ccitt::decode(data, &mut sink, &mut context) {
         if params.damaged_rows > 0 && params.end_of_line && params.k >= 0 {
-            notes.not_ready("CCITT: damaged row with /DamagedRowsBeforeError (M6)");
+            notes.not_ready("CCITT: damaged row with /DamagedRowsBeforeError");
         } else {
-            notes.repair(format!(
-                "CCITT: code error ({error:?}), the rows before it (K20)"
-            ));
+            notes.repair(format!("CCITT: code error ({error:?}), the rows before it"));
         }
     }
     Ok(sink.out)

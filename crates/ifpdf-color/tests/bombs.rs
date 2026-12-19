@@ -186,6 +186,7 @@ struct Painter<'c, 'd> {
 }
 
 impl Sink for Painter<'_, '_> {
+    fn omitted(&mut self, _: ifpdf_content::Omitted) {}
     fn operator(&mut self, op: &ifpdf_content::Operator<'_>) -> Flow {
         if op.name != b"cs" {
             return Flow::Continue;

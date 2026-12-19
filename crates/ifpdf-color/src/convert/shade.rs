@@ -46,7 +46,7 @@ impl ShadeSpace {
     /// The link input is a profile on Lab (`research/26` §22.2 item 1: the component ranges are [0,
     /// 100], [−128, 127], [−128, 127], the dictionary `Range` does not apply).
     pub fn lab_profile(&self) -> bool {
-        matches!(&self.prepared, Prepared::Leaf(leaf) if matches!(leaf.input, Input::LabProfile))
+        matches!(&self.prepared, Prepared::Leaf(leaf) if matches!(leaf.input, Input::LabProfile(_)))
     }
 }
 
@@ -118,7 +118,8 @@ fn prepared_linearity(prepared: &Prepared) -> Linearity {
         | Prepared::Dropped
         | Prepared::Direct(_)
         | Prepared::Refused { .. }
-        | Prepared::Unready(_) => Linearity::Always,
+        | Prepared::Unready(_)
+        | Prepared::Broken(_) => Linearity::Always,
     }
 }
 

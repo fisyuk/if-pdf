@@ -14,6 +14,9 @@
   and what to do.
 - [The `info` schema](info-schema.json): the JSON Schema 2020-12 of the output of
   `info`, generated from the code.
+- [Objects left out](omitted.md): the record of every object a drawn page leaves out,
+  its reasons, its limit and what stays the same across options; its
+  [schema](omitted-schema.json) for `-sifPDFOmitted`.
 - [Limits and protection](limits.md): what each operation may count, decode and hold,
   the default of every limit, and what happens when one is hit.
 - [Using the engine as a library](embedding.md): depending on the crates, the entry

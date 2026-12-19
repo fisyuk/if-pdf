@@ -24,7 +24,7 @@ pub(super) enum Tail {
 pub(super) const UNREADABLE: &str = "unreadable FlateDecode";
 const TRUNCATED: &str = "incomplete FlateDecode";
 const WRONG_SUM: &str =
-    "FlateDecode: adler32 checksum differs from the data; the data is read whole, as gs does";
+    "FlateDecode: adler32 checksum differs from the data; the data is read whole";
 
 pub(super) fn inflate(
     data: &[u8],

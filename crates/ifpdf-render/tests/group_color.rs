@@ -40,13 +40,25 @@ const HINT: &str =
 enum Expect {
     /// 'Matched' with gs.
     Match,
-    /// `NotReady`, the task label in the list.
+    /// `NotReady`, the task label in the list. No case is not ready since S1-252 P3g (the Cal
+    /// colour in a mask is drawn); kept for the next one.
+    #[allow(dead_code)]
     NotReady(&'static str),
     /// By the standard where gs contradicts it (the decision of 2026-11-29): the own hash and
     /// `pdf.by_standard`; the gs reference of the page differs, the gs reference of the twin
     /// matches.
     StandardAs(&'static str),
+    /// Allowed by the standard and drawn by it, where gs draws otherwise (brief S1-252, R5: the
+    /// difference is written down, not followed; no note speaks of gs): the own hash, no note
+    /// asserted, no twin. `with_gs` reports the difference per plate and does not fail on it; the
+    /// case is stale only when every job of it equals gs (a note of the kind, as `pdf.by_standard`
+    /// of an image, belongs to no resolution).
+    Allowed(&'static str),
 }
+
+/// A Cal colour painted into a soft mask group: converted into the group's space by colour
+/// management (ISO 32000-2 §11.6.5.1, §10.3; brief S1-252, D4).
+const CAL_IN_MASK: &str = "§11.6.5.1, §10.3";
 
 struct Case {
     name: String,
@@ -1048,6 +1060,12 @@ fn with_gs() {
             }
         }
     }
+    // The jobs of each case before sampling: an `Allowed` case is stale only when all of them ran
+    // and every one equals gs.
+    let mut per_case: BTreeMap<String, usize> = BTreeMap::new();
+    for job in jobs(&cases) {
+        *per_case.entry(job.case.name.clone()).or_default() += 1;
+    }
     let (jobs, _) = common::shared::sample("group_color with_gs", jobs(&cases), only.is_some());
     let cache = cache();
     let inputs = Temp::new("group-color-inputs");
@@ -1064,10 +1082,12 @@ fn with_gs() {
             .unwrap_or_default();
         reference.map(|(r, complaint)| (in_order_of(&r, &own), complaint))
     };
-    let results = parallel(&jobs, |job| -> (String, Option<String>) {
+    let results = parallel(&jobs, |job| -> (String, Option<String>, Option<bool>) {
         let key = job.key();
         let sha = gsref::hex(&gsref::sha256(&job.case.pdf));
         let own = own_result(job);
+        // `Allowed`: whether this job equals gs; the difference reported, not followed (R5).
+        let mut allowed_same = None;
         let mut errors = Vec::new();
         let gs = match reference(&job.case.name, &job.case.pdf, job) {
             Ok((r, complaint)) => {
@@ -1111,6 +1131,20 @@ fn with_gs() {
                     Err(e) => errors.push(format!("нет эталона gs двойника: {e:?}")),
                 },
                 None => errors.push(format!("по стандарту ({clause}) без двойника")),
+            }
+        }
+        if let (Expect::Allowed(clause), Some((reference, hash)), Ok((own_hash, _))) =
+            (job.case.expect, &gs, &own)
+        {
+            allowed_same = Some(own_hash == hash);
+            if own_hash != hash {
+                match ours(&job.case.pdf, &job.options()) {
+                    Ok((side, _)) => eprintln!(
+                        "{key}: allowed ({clause}), own ≠ gs: {}",
+                        units(&gsref::compare(&side, reference, &thresholds))
+                    ),
+                    Err(e) => errors.push(format!("рендер: {e}")),
+                }
             }
         }
         // A variant row (brief S1-50): the render with the kind in the set is compared with gs,
@@ -1183,21 +1217,37 @@ fn with_gs() {
             }
         }
         let error = (!errors.is_empty()).then(|| format!("{key}: {}", errors.join("; ")));
-        (line, error)
+        (line, error, allowed_same)
     });
     if regen {
         let mut text = String::from(
             "# Синтетика S1-29 (бриф A3): имя\tустройство\tppi\tsha256 входа\tразмер\tхеш \
              пластин или ожидание. Пересчёт — только из эталонов gs.\n",
         );
-        for (line, _) in &results {
+        for (line, ..) in &results {
             text.push_str(line);
             text.push('\n');
         }
         fs::write(FILE, text).unwrap();
         eprintln!("group_color.tsv regenerated");
     }
-    let errors: Vec<String> = results.into_iter().filter_map(|(_, e)| e).collect();
+    // `Allowed`: the case is stale when every one of its jobs ran and equals gs.
+    let mut same: BTreeMap<&str, (usize, bool)> = BTreeMap::new();
+    for (job, (.., allowed)) in jobs.iter().zip(&results) {
+        if let Some(equal) = allowed {
+            let entry = same.entry(job.case.name.as_str()).or_insert((0, true));
+            entry.0 += 1;
+            entry.1 &= *equal;
+        }
+    }
+    let mut errors: Vec<String> = results.into_iter().filter_map(|(_, e, _)| e).collect();
+    for (name, (ran, equal)) in same {
+        if equal && per_case.get(name) == Some(&ran) {
+            errors.push(format!(
+                "{name}: allowed, but every job equals gs: the case is stale"
+            ));
+        }
+    }
     let total = jobs.len();
     let kept = if errors.is_empty() {
         String::new()
@@ -1253,19 +1303,9 @@ pub fn census_missing(pdf: &[u8]) -> Vec<ifpdf_render::Missing> {
 /// bit, 72 ppi) is not `NotReady`. No gs.
 #[test]
 fn census_matches_render() {
-    // Not-ready after a pass that the census does not see — kind S1-20, not S1-29: the alternate
-    // CMYK in a nested mask group with a service RGB (`mask_prepared_described`; brief R2,
-    // sub-case; queue line).
-    const KNOWN: &[(&str, &str)] = &[
-        (
-            "МА-вложенная-AllM-RGB",
-            "kind S1-20, not S1-29: the CMYK colour in a nested mask group with a service RGB (`mask_prepared_described`, R5+) — a refusal after the pass, the census does not see it, as for `ShM-5-rgb-cmyk` in `transparency.rs`; a queue line",
-        ),
-        (
-            "МА-вложенная-AllKi-RGB",
-            "the same as for MA-vlozhennaya-AllM-RGB",
-        ),
-    ];
+    // Not-ready after a pass that the census does not see: (case, why). None now: `/All` in a
+    // nested mask group with a service RGB is painted without its CMYK alternate (S1-252, R1).
+    const KNOWN: &[(&str, &str)] = &[];
     let cases = all();
     for (name, _) in KNOWN {
         assert!(
@@ -2069,13 +2109,7 @@ fn all_nested_mask() -> Vec<Case> {
                 format!("МА-вложенная-{space}-{name}"),
                 mask_page(doc, &mask, &format!("/{inner} Do"), width(3), 40),
             );
-            // The alternate CMYK (`AllM`, `AllKi`) in a nested group with a service RGB:
-            // `mask_prepared_described` of S1-20 (brief A3, 'A in a nested mask group').
-            cases.push(if name == "RGB" && space != "AllG" {
-                c.expect(Expect::NotReady("R5+"))
-            } else {
-                c
-            });
+            cases.push(c);
         }
     }
     cases
@@ -2123,8 +2157,9 @@ fn mask_cie() -> Vec<Case> {
 }
 
 /// Cal in a mask: CalRGB, CalGray — as a fill, as an Indexed base, as a Separation alternate, as a
-/// Separation `/All` alternate, as an image — in a `/CS /DeviceGray` mask (`R5+`) and outside a
-/// mask in an RGB group ('matched').
+/// Separation `/All` alternate, as an image — in a `/CS /DeviceGray` mask (converted into the mask
+/// group by colour management since S1-252 P3g, D4: [`Expect::Allowed`], gs differs; `AllCal`
+/// 'matched') and outside a mask in an RGB group ('matched').
 fn cal_mask() -> Vec<Case> {
     let mut cases = Vec::new();
     for kind in ["CalRGB", "CalGray", "IdxCal", "SepCal", "AllCal", "image"] {
@@ -2161,13 +2196,86 @@ fn cal_mask() -> Vec<Case> {
             } else {
                 in_context(doc, "fRGB", &body, 70, 30)
             };
+            // `AllCal`: `/All` paints the tint without its Cal alternate (R1), as gs.
             let c = case(name, pdf);
-            cases.push(if inside {
-                c.expect(Expect::NotReady("R5+"))
+            cases.push(if inside && kind != "AllCal" {
+                c.expect(Expect::Allowed(CAL_IN_MASK))
             } else {
                 c
             });
         }
     }
     cases
+}
+
+/// The warnings (code and text) and the plate hash of the own render of `pdf` at 72 ppi.
+fn notes_and_hash(pdf: &[u8]) -> (Vec<(&'static str, String)>, String) {
+    let doc = open(pdf);
+    let page = doc.page(1).expect("page 1").expect("page 1");
+    let r = render(&doc, &page, &gs_options(72)).expect("render");
+    let warnings = r
+        .warnings
+        .iter()
+        .map(|w| (w.code, w.text.clone()))
+        .collect();
+    (warnings, plates_hash(&to_gsref(&r.plates)))
+}
+
+/// A Lab space: excluded from group spaces by ISO 32000-2 §11.6.6.
+const GROUP_LAB: &str = "[/Lab << /WhitePoint [0.9642 1 0.8249] >>]";
+
+/// The warnings of `code` whose text starts with `start`.
+fn count(warnings: &[(&'static str, String)], code: &str, start: &str) -> usize {
+    warnings
+        .iter()
+        .filter(|(c, t)| *c == code && t.starts_with(start))
+        .count()
+}
+
+/// A page group whose space §11.6.6 excludes (brief S1-252, D6; diff review of P3f-P3g, finding
+/// 2): only the key that gives the space is checked (`/CS`, else `/ColorSpace`), and an excluded
+/// one clears both.
+#[test]
+fn page_group_forbidden_effective_key() {
+    let page = |group: &str| {
+        let mut pdf = Pdf::new(
+            "0 0 40 20",
+            "/H gs 1 0 0 0 k 2 2 24 14 re f 0 0 1 0 k 14 4 24 14 re f",
+        );
+        pdf.resources = "/ExtGState << /H << /ca 0.5 >> >>".into();
+        pdf.page.push_str(&format!(" /Group {group}"));
+        pdf.bytes()
+    };
+    let note = |w: &[(&'static str, String)]| count(w, "pdf.content", "page group:");
+    let (_, none) = notes_and_hash(&page("<< /S /Transparency /I true >>"));
+    let (_, gray) = notes_and_hash(&page("<< /S /Transparency /I true /CS /DeviceGray >>"));
+    let (_, gray_key) = notes_and_hash(&page(
+        "<< /S /Transparency /I true /ColorSpace /DeviceGray >>",
+    ));
+    assert_ne!(none, gray, "the page group space is honoured");
+    assert_eq!(gray_key, gray, "/ColorSpace gives the space without /CS");
+    let (w, both) = notes_and_hash(&page(&format!(
+        "<< /S /Transparency /I true /CS {GROUP_LAB} /ColorSpace /DeviceGray >>"
+    )));
+    assert_eq!(note(&w), 1, "an excluded /CS: one note: {w:?}");
+    assert_eq!(both, none, "an excluded /CS clears /ColorSpace too");
+    let (w, cs) = notes_and_hash(&page(&format!(
+        "<< /S /Transparency /I true /CS /DeviceGray /ColorSpace {GROUP_LAB} >>"
+    )));
+    assert_eq!(
+        note(&w),
+        0,
+        "an excluded /ColorSpace under /CS: no note: {w:?}"
+    );
+    assert_eq!(cs, gray, "drawn by /CS");
+    // The render composes any `/Group` dictionary as the page group (the gs rule of
+    // `page_group`), so a group that is not a transparency group is checked too: its excluded
+    // `/CS` is ignored with the note, not refused.
+    let (_, other) = notes_and_hash(&page("<< /S /Other >>"));
+    let (w, other_lab) = notes_and_hash(&page(&format!("<< /S /Other /CS {GROUP_LAB} >>")));
+    assert_eq!(note(&w), 1, "not a transparency group: one note: {w:?}");
+    assert_eq!(
+        other_lab, other,
+        "not a transparency group: drawn as without /CS"
+    );
 }

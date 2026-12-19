@@ -20,8 +20,7 @@ const HELV: &[u8] =
 const COUR: &[u8] = b"<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>";
 
 /// The drawn D1 note of `/Nope`.
-const D1_NOTE: &str =
-    "Tf: resource /Font /Nope not found: Helvetica with WinAnsiEncoding, as gs does";
+const D1_NOTE: &str = "Tf: resource /Font /Nope not found: Helvetica with WinAnsiEncoding";
 
 /// The glyph events of a run and the font dictionary of each text paint.
 fn shown(bytes: &[u8]) -> (Outcome, Vec<GlyphShot>, Vec<Option<Object>>) {

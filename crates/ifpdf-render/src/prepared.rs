@@ -184,6 +184,9 @@ impl Calls {
 /// form. The recording is charged to the store in chunks; once a chunk is refused it drops what it
 /// kept and only forwards.
 pub(crate) struct Recorder<'a, 'r, 'd> {
+    /// The depth of a records run: its events go to the device, which
+    /// births records and draws nothing, and are not kept (replays never push).
+    records: u32,
     device: &'a mut Device<'d>,
     /// The page's resources: the device reads none of an event's (`design.md`, P4 audit (iv)),
     /// and the recording render binds its calls as a replay does.
@@ -239,6 +242,7 @@ impl<'a, 'r, 'd> Recorder<'a, 'r, 'd> {
         device.keep_areas(nodes, charge.areas_budget());
         device.watch_codes();
         Recorder {
+            records: 0,
             device,
             resources,
             local,
@@ -632,7 +636,18 @@ fn copy_clip(node: &Clip, parent: Option<Arc<Clip>>) -> Clip {
 }
 
 impl<'r> Sink for Recorder<'_, 'r, '_> {
+    fn omitted(&mut self, record: ifpdf_model::Omitted) {
+        self.device.omitted(record)
+    }
+
+    fn takes_records(&self) -> bool {
+        self.device.takes_records()
+    }
+
     fn operator(&mut self, op: &Operator<'_>) -> Flow {
+        if self.records > 0 {
+            return self.device.operator(op);
+        }
         self.sweep();
         let name = match OpKind::of(op.name) {
             OpKind::State => return self.operator_state(op),
@@ -659,6 +674,9 @@ impl<'r> Sink for Recorder<'_, 'r, '_> {
     }
 
     fn paint(&mut self, paint: &Paint<'_>) -> Flow {
+        if self.records > 0 {
+            return self.device.paint(paint);
+        }
         self.sweep();
         self.close();
         let (state, heap) = self.state(paint.state);
@@ -719,6 +737,18 @@ impl<'r> Sink for Recorder<'_, 'r, '_> {
     }
 
     fn enter(&mut self, scope: &Scope<'_>) -> Flow {
+        if self.records > 0
+            || matches!(
+                scope,
+                Scope::Pattern {
+                    records_only: true,
+                    ..
+                }
+            )
+        {
+            self.records += 1;
+            return self.device.enter(scope);
+        }
         self.sweep();
         self.close();
         let scope = self.scope(scope);
@@ -745,6 +775,10 @@ impl<'r> Sink for Recorder<'_, 'r, '_> {
     }
 
     fn leave(&mut self, scope: &Scope<'_>) {
+        if self.records > 0 {
+            self.records -= 1;
+            return self.device.leave(scope);
+        }
         self.sweep();
         self.close();
         let scope = self.scope(scope);
@@ -762,6 +796,9 @@ impl<'r> Sink for Recorder<'_, 'r, '_> {
     }
 
     fn width(&mut self, font: &Arc<Font>, code: u32, hidden: bool) -> Option<f64> {
+        if self.records > 0 {
+            return self.device.width(font, code, hidden);
+        }
         self.asks();
         let answer = self.device.width(font, code, hidden);
         let call = Call::Width {
@@ -775,6 +812,9 @@ impl<'r> Sink for Recorder<'_, 'r, '_> {
     }
 
     fn font_matrix(&mut self, font: &Arc<Font>) -> Option<[f32; 2]> {
+        if self.records > 0 {
+            return self.device.font_matrix(font);
+        }
         self.asks();
         let answer = self.device.font_matrix(font);
         let call = Call::FontMatrix {
@@ -786,6 +826,9 @@ impl<'r> Sink for Recorder<'_, 'r, '_> {
     }
 
     fn substitute_type1(&mut self, font: &Arc<Font>) -> Option<[f32; 2]> {
+        if self.records > 0 {
+            return self.device.substitute_type1(font);
+        }
         self.asks();
         let answer = self.device.substitute_type1(font);
         let call = Call::SubstituteType1 {
@@ -797,6 +840,9 @@ impl<'r> Sink for Recorder<'_, 'r, '_> {
     }
 
     fn cid_matrix(&mut self, font: &Arc<Font>, code: u32) -> Option<[f32; 4]> {
+        if self.records > 0 {
+            return self.device.cid_matrix(font, code);
+        }
         self.asks();
         let answer = self.device.cid_matrix(font, code);
         let call = Call::CidMatrix {
@@ -809,6 +855,9 @@ impl<'r> Sink for Recorder<'_, 'r, '_> {
     }
 
     fn tiles(&mut self, tiling: &Tiling<'_>) -> Option<usize> {
+        if self.records > 0 {
+            return self.device.tiles(tiling);
+        }
         self.sweep();
         self.close();
         self.clean = false;
@@ -825,6 +874,9 @@ impl<'r> Sink for Recorder<'_, 'r, '_> {
     }
 
     fn tile(&mut self, index: usize) -> Option<Tile> {
+        if self.records > 0 {
+            return self.device.tile(index);
+        }
         self.sweep();
         self.close();
         self.clean = false;
@@ -835,6 +887,9 @@ impl<'r> Sink for Recorder<'_, 'r, '_> {
     }
 
     fn tiles_again(&mut self) -> Option<usize> {
+        if self.records > 0 {
+            return self.device.tiles_again();
+        }
         self.sweep();
         self.close();
         self.clean = false;
@@ -845,6 +900,9 @@ impl<'r> Sink for Recorder<'_, 'r, '_> {
     }
 
     fn marked(&mut self, font: &Arc<Font>, glyphs: &[Glyph]) -> Option<[f64; 4]> {
+        if self.records > 0 {
+            return self.device.marked(font, glyphs);
+        }
         self.sweep();
         self.close();
         self.clean = false;

@@ -602,19 +602,19 @@ pub const DICT_UNPAIRED: &str = "dictionary whose items do not pair";
 /// as an array of the items read since its `<<`, as gs does. Once per operand, at the first such
 /// `]`.
 pub const DICT_CLOSED_BY_ARRAY_CLOSE: &str =
-    "dictionary closed by ]: read as an array of its items, as gs does";
+    "dictionary closed by ]: read as an array of its items";
 
 /// The warning `pdf.gs_repair` of an inline image dictionary read with the gs reading (brief
 /// S1-149, D2 (c); measure `s1149_a`, `s_bi`): a `]` at the dictionary's own level is no item and
 /// the reading goes on. Once per dictionary, at the first such `]`.
 pub const STRAY_ARRAY_CLOSE: &str =
-    "closing delimiter ] in an inline image dictionary without an opening one: ignored, as gs does";
+    "closing delimiter ] in an inline image dictionary without an opening one: ignored";
 
 /// The warning `pdf.gs_repair` of a content operand read by [`crate::Object::operand_gs`] (brief
 /// S1-160, D2; measures `s1160_main`, `l_*`, `s1160_words`, `w_17`): an integer token beyond 64 bits
 /// at the operand's own level is the real of its decimal value, as gs reads it (§7.3.3: "a signed
 /// decimal integer"; the range is an implementation limit, Annex C). Once per operand.
-pub const INTEGER_AS_REAL: &str = "integer out of i64 range: read as a real, as gs does";
+pub const INTEGER_AS_REAL: &str = "integer out of i64 range: read as a real";
 
 /// The length from which gs 10.08 drops the first characters of a content number token, by
 /// blocks of this length (brief S1-165, D2; measures `s1165_main`, `kq_*`, `ki_*`, `pl_*`;
@@ -625,8 +625,8 @@ pub const LONG_NUMBER_LEN: usize = 256;
 /// number token of [`LONG_NUMBER_LEN`] characters or more whose value is finite keeps that value
 /// (§7.3.3), where gs reads what follows its first 256 characters. The warning starts with
 /// `number token of N characters: `; once per operand.
-pub const LONG_NUMBER: &str = "Ghostscript reads only what follows its first 256 characters; the \
-                               value is taken by the standard";
+pub const LONG_NUMBER: &str = "the whole token is read, its value taken by the standard (ISO 32000-2, \
+                               7.3.3)";
 
 /// The middle of the warning `pdf.gs_repair` of a content operand read by
 /// [`crate::Object::operand_gs`] (brief S1-165, D2 (b)): an unsigned integer token of N
@@ -638,7 +638,7 @@ pub const BEYOND_F64: &str = "characters beyond the f64 range: the first ";
 
 /// The end of the warning of [`BEYOND_F64`] when nothing is left after the dropped characters:
 /// the operand is null and the run pushes no operand.
-pub const NUMBER_DROPPED: &str = " characters dropped: no operand, as gs does";
+pub const NUMBER_DROPPED: &str = " characters dropped: no operand";
 
 /// The end of the warning `pdf.gs_repair` of a content operand read by
 /// [`crate::Object::operand_gs`] (brief S1-160, D3; measures `s1160_main`, `s1160_more`, `r_*`): a
@@ -646,13 +646,13 @@ pub const NUMBER_DROPPED: &str = " characters dropped: no operand, as gs does";
 /// array operand, is null; the run drops the operand with the operands before it. The warning
 /// starts with `reference N G R `; once per operand, at the first such reference.
 pub const REFERENCE_BEYOND: &str =
-    "beyond 4294967299 in content: the operand dropped with the operands before it, as gs does";
+    "beyond 4294967299 in content: the operand dropped with the operands before it";
 
 /// The warning `pdf.gs_repair` of a content operand read with the gs reading (brief S1-127, D1): a
 /// hexadecimal string with an invalid character inside an array or a dictionary is no item and the
 /// reading goes on after its bad pair. Once per operand.
 pub const HEX_ITEM: &str = "hexadecimal string with an invalid character inside an array or a \
-                            dictionary: no item, read on after its bad pair, as gs does";
+                            dictionary: no item, read on after its bad pair";
 
 /// The error of a value that reaches the end of the lexer slice inside an array or a dictionary.
 pub const UNCLOSED: &str = "unclosed array or dictionary";
@@ -661,7 +661,7 @@ pub const UNCLOSED: &str = "unclosed array or dictionary";
 /// that holds a dictionary of [`DICT_UNPAIRED`] inside an array or a dictionary: that dictionary
 /// is no item. Once per operand, at the first such `<<`.
 pub const DICT_UNPAIRED_ITEM: &str =
-    "dictionary whose items do not pair inside an array or a dictionary: no item, as gs does";
+    "dictionary whose items do not pair inside an array or a dictionary: no item";
 
 /// Bytes of a hexadecimal string (§7.3.4.3); `raw` is without `<` and `>`. White-space is skipped,
 /// an odd last digit is padded with 0, any other character is an error.

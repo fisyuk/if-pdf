@@ -10,6 +10,7 @@ use ifpdf_content::{Feature, Flow, Interpreter, Options, Paint, PaintKind, Sink}
 struct Grab(Vec<Option<Vec<u8>>>);
 
 impl Sink for Grab {
+    fn omitted(&mut self, _: ifpdf_content::Omitted) {}
     fn paint(&mut self, paint: &Paint<'_>) -> Flow {
         if let PaintKind::Image(image) = paint.kind {
             self.0.push(image.inline_data().map(<[u8]>::to_vec));

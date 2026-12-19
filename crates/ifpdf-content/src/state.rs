@@ -339,6 +339,18 @@ pub struct GState<'d> {
     pub blend: Arc<Object>,
     pub alpha: Alpha,
     pub soft_mask: Option<Arc<SoftMask>>,
+    /// A soft mask occurrence the run does not apply: the first
+    /// paint drawn under it births its record. `q`, `Q` and forms carry it with the rest of the
+    /// state; a `gs` that sets the soft mask ends it.
+    pub(crate) mask_omit: Option<Arc<crate::run::MaskOmit>>,
+    /// The fill (0) and stroke (1) colour left without its pattern by a `scn`/`SCN` whose
+    /// pattern is missing or unusable: a paint with that colour paints nothing, and births its
+    /// record with that note. A colour set on that side ends it.
+    pub(crate) pattern_gone: [Option<Arc<crate::run::PatternGone>>; 2],
+    /// The fill (0) and stroke (1) colour space a `cs`/`CS` set with a fault that makes it paint
+    /// nothing ([`crate::space::Reading::nothing`]): a paint whose colour is still in that space
+    /// births its record with that note: a colour that paints nothing leaves its paint out.
+    pub(crate) space_fault: [Option<Arc<crate::run::SpaceFault>>; 2],
     pub text_knockout: bool,
     pub device: Arc<DeviceParams>,
     pub text: TextState,
@@ -435,6 +447,9 @@ impl GStateOwned {
             blend: Arc::clone(&self.blend),
             alpha: self.alpha,
             soft_mask: self.soft_mask.clone(),
+            mask_omit: None,
+            pattern_gone: [None, None],
+            space_fault: [None, None],
             text_knockout: self.text_knockout,
             device: Arc::clone(&self.device),
             text: self.text.clone(),
@@ -464,6 +479,9 @@ impl<'d> GState<'d> {
             blend: Arc::new(Object::Name(Name::new(&b"Normal"[..]))),
             alpha: Alpha::default(),
             soft_mask: None,
+            mask_omit: None,
+            pattern_gone: [None, None],
+            space_fault: [None, None],
             text_knockout: true,
             device: Arc::new(DeviceParams::default()),
             text: TextState::default(),

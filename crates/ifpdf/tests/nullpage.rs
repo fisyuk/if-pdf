@@ -682,7 +682,7 @@ fn pdfwrite_leaves_out_pages_gs_does_not_draw() {
         let err = String::from_utf8_lossy(&o.stderr).into_owned();
         let notes: Vec<String> = err
             .lines()
-            .filter(|line| line.contains("the page is not drawn, as gs does"))
+            .filter(|line| line.contains("the page is not drawn"))
             .map(str::to_owned)
             .collect();
         (o.status.code(), boxes, notes, err)

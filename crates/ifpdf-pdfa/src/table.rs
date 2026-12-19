@@ -2976,7 +2976,7 @@ pub static RULES: [Entry; 453] = [
             strength: Strength::Shall,
             scope: Scope::Objects,
             status: Status::NotChecked {
-                reason: "DER parsing of the signature: queue line 3 (T16)",
+                reason: "the DER encoding of the signature is not parsed yet",
             },
         },
         class: Class::Cannot,
@@ -2991,7 +2991,7 @@ pub static RULES: [Entry; 453] = [
             strength: Strength::Shall,
             scope: Scope::Objects,
             status: Status::NotChecked {
-                reason: "DER parsing of the signature: queue line 3 (T16)",
+                reason: "the DER encoding of the signature is not parsed yet",
             },
         },
         class: Class::Cannot,
@@ -4972,7 +4972,7 @@ pub static RULES: [Entry; 453] = [
             strength: Strength::Shall,
             scope: Scope::Objects,
             status: Status::NotChecked {
-                reason: "DER parsing of the signature: queue line 3 (T16)",
+                reason: "the DER encoding of the signature is not parsed yet",
             },
         },
         class: Class::Cannot,
@@ -4987,7 +4987,7 @@ pub static RULES: [Entry; 453] = [
             strength: Strength::Shall,
             scope: Scope::Objects,
             status: Status::NotChecked {
-                reason: "DER parsing of the signature: queue line 3 (T16)",
+                reason: "the DER encoding of the signature is not parsed yet",
             },
         },
         class: Class::Cannot,
@@ -6082,7 +6082,7 @@ pub static RULES: [Entry; 453] = [
             strength: Strength::Shall,
             scope: Scope::Document,
             status: Status::NotChecked {
-                reason: "Tagged PDF semantics (content order by appearance) are not decidable from the file (S1-86 T138)",
+                reason: "Tagged PDF semantics (content order by appearance) are not decidable from the file",
             },
         },
         class: Class::Cannot,
@@ -6097,7 +6097,7 @@ pub static RULES: [Entry; 453] = [
             strength: Strength::Shall,
             scope: Scope::Document,
             status: Status::NotChecked {
-                reason: "explicit word boundaries are not decidable from the file (S1-86 T139)",
+                reason: "explicit word boundaries are not decidable from the file",
             },
         },
         class: Class::Cannot,
@@ -6112,7 +6112,7 @@ pub static RULES: [Entry; 453] = [
             strength: Strength::Shall,
             scope: Scope::Document,
             status: Status::NotChecked {
-                reason: "Tagged PDF semantics (content order by appearance) are not decidable from the file (S1-86 T138)",
+                reason: "Tagged PDF semantics (content order by appearance) are not decidable from the file",
             },
         },
         class: Class::Cannot,
@@ -6127,7 +6127,7 @@ pub static RULES: [Entry; 453] = [
             strength: Strength::Shall,
             scope: Scope::Document,
             status: Status::NotChecked {
-                reason: "explicit word boundaries are not decidable from the file (S1-86 T139)",
+                reason: "explicit word boundaries are not decidable from the file",
             },
         },
         class: Class::Cannot,
@@ -6142,7 +6142,7 @@ pub static RULES: [Entry; 453] = [
             strength: Strength::Shall,
             scope: Scope::Document,
             status: Status::NotChecked {
-                reason: "Tagged PDF semantics (content order by appearance) are not decidable from the file (S1-86 T138)",
+                reason: "Tagged PDF semantics (content order by appearance) are not decidable from the file",
             },
         },
         class: Class::Cannot,
@@ -6157,7 +6157,7 @@ pub static RULES: [Entry; 453] = [
             strength: Strength::Shall,
             scope: Scope::Document,
             status: Status::NotChecked {
-                reason: "explicit word boundaries are not decidable from the file (S1-86 T139)",
+                reason: "explicit word boundaries are not decidable from the file",
             },
         },
         class: Class::Cannot,

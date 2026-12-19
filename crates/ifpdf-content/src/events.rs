@@ -1,7 +1,7 @@
 //! The run events: the sink, the operators, drawing, regions and spans.
 use std::sync::Arc;
 
-use ifpdf_model::{Annotation, Category, ObjId, Object, Rect, Resources, Value};
+use ifpdf_model::{Annotation, Category, ObjId, Object, Omitted, Painted, Rect, Resources, Value};
 
 use crate::color::ColorSpace;
 use crate::font::{Font, Glyph};
@@ -144,6 +144,20 @@ pub trait Sink {
         let _ = (font, glyphs);
         None
     }
+
+    /// An object the run leaves out: once per occurrence, at the branch where the
+    /// object is not drawn, after its note. No default body: a sink that drops records says so
+    /// with `{}`, a sink that wraps another forwards.
+    fn omitted(&mut self, record: Omitted);
+
+    /// Whether the sink takes the records of a cell no tile ran: `true` gives the paint whose
+    /// tiling cell the sink ran for no tile one more entry of the cell, `tile: None` and
+    /// `records_only: true`, where nothing is drawn and only the records of its content are born
+    /// (the set of a paint stays the same whether its tiles ran or not). `false`, the default:
+    /// the cell is not entered.
+    fn takes_records(&self) -> bool {
+        false
+    }
 }
 
 /// A tiling pattern after drawing: what the sink needs for the grid (ISO 32000-1 §8.7.3.1, Table
@@ -210,7 +224,9 @@ pub struct TileAt {
 /// A sink that does nothing.
 pub struct NoSink;
 
-impl Sink for NoSink {}
+impl Sink for NoSink {
+    fn omitted(&mut self, _: Omitted) {}
+}
 
 /// An executed operator: the operands, the span and the state after it.
 #[derive(Debug)]
@@ -257,6 +273,131 @@ pub struct Paint<'r> {
     /// rest, one.
     pub spans: &'r [Span],
     pub resources: &'r Resources<'r>,
+    /// The layers in effect, under [`crate::Interpreter::set_census_layers`] (brief S1-259 P2,
+    /// D3); `None` without it.
+    pub layers: Option<PaintLayers<'r>>,
+}
+
+/// The optional content in effect at a paint (brief S1-259 P2, D3, D4): the groups of every `BDC
+/// /OC` open on the run's marked content stack whose property the run evaluated, of every form
+/// frame being run, of an image XObject's own `/OC` for its paint, and of an annotation and its
+/// appearance stream; pattern cells, Type 3 glyphs and soft mask groups add none.
+#[derive(Clone, Copy, Debug)]
+pub struct PaintLayers<'r> {
+    /// The groups an OCG or an OCMD of those entries names (`ifpdf_model::Layers::members`),
+    /// sorted by object, without repeats, possibly empty: one shared `Arc` per distinct set of the
+    /// run, so a sink may cache its own mapping by the address.
+    pub groups: &'r Arc<[ObjId]>,
+    /// Not in a region whose paints are off: the paint is visible when it is drawn and no
+    /// optional content hides it ([`Paint::visible`]).
+    pub drawn: bool,
+}
+
+impl Paint<'_> {
+    /// The record of this paint left out wholly, with the note (`code`,
+    /// `text`) born with it: the kind by the paint, the bounds from `ctm.exact` only (a `sh`
+    /// the box of its clip within `media`, the page's media box; a show the union of its font's
+    /// `/FontBBox` through each placed glyph's exact `Trm`, else None), the painting
+    /// operator's place, an image XObject's object.
+    pub fn omitted(
+        &self,
+        media: Rect,
+        reason: &'static str,
+        code: &'static str,
+        text: String,
+    ) -> Omitted {
+        use crate::run::{UNIT, apply, box_of, clip_box, corners, path_points, widened};
+        let ctm = &self.state.ctm.exact;
+        let (kind, bounds, object) = match &self.kind {
+            PaintKind::Path {
+                path, fill, stroke, ..
+            } => {
+                let kind = match (fill.is_some(), *stroke) {
+                    (true, true) => Painted::FillStroke,
+                    (false, true) => Painted::Stroke,
+                    _ => Painted::Fill,
+                };
+                let inner = box_of(path_points(path).map(|(x, y)| apply(ctm, x, y)));
+                let bounds = match kind {
+                    Painted::Fill => inner,
+                    _ => inner.and_then(|inner| widened(inner, self.state.line.width, ctm)),
+                };
+                (kind, bounds, None)
+            }
+            PaintKind::Text { font, glyphs } => (Painted::Text, text_bounds(font, glyphs), None),
+            PaintKind::Image(image) => {
+                let bounds = box_of(corners(&UNIT).iter().map(|&(x, y)| apply(ctm, x, y)));
+                match &image.dict {
+                    crate::color::Src::Value(value) => (Painted::Image, bounds, value.id()),
+                    crate::color::Src::Inline(_) => (Painted::InlineImage, bounds, None),
+                }
+            }
+            PaintKind::Shading { shading, .. } => (
+                Painted::Shading,
+                clip_box(&self.state.clip, media),
+                shading.id(),
+            ),
+        };
+        let at = self.spans.last().map(|span| span.from);
+        Omitted {
+            kind,
+            reason,
+            clause: crate::run::clause_in(&text),
+            code,
+            text,
+            bounds,
+            object,
+            stream: at.map(|at| at.stream.id()),
+            offset: at.map(|at| at.offset as usize),
+            whole: true,
+        }
+    }
+}
+
+/// The bounds of a show's glyphs: the font's `/FontBBox` (ISO 32000-2 9.8.1;
+/// a Type 3 font's own, 9.6.4) through glyph space to text space (`/FontMatrix` of a Type 3
+/// font, else 1/1000, 9.2.4) and each placed glyph's `Trm` of the exact chain (9.4.4); None
+/// where the box has no area or no glyph was placed.
+fn text_bounds(font: &Font, glyphs: &[Glyph]) -> Option<Rect> {
+    use crate::run::{apply, box_of, corners};
+    let holder = match font.kind {
+        crate::font::FontKind::Type0 => font.value.key(b"DescendantFonts")?.item(0)?,
+        _ => font.value.clone(),
+    };
+    let bbox = match font.type3 {
+        Some(_) => holder.key(b"FontBBox")?,
+        None => holder.key(b"FontDescriptor")?.key(b"FontBBox")?,
+    };
+    let number = |index: usize| match bbox.item(index)?.object()? {
+        Object::Int(v) => Some(*v as f64),
+        Object::Real(v) => Some(v.value()),
+        _ => None,
+    };
+    let (x0, y0, x1, y1) = (number(0)?, number(1)?, number(2)?, number(3)?);
+    let bbox = Rect {
+        left: x0.min(x1),
+        bottom: y0.min(y1),
+        right: x0.max(x1),
+        top: y0.max(y1),
+    };
+    if bbox.right <= bbox.left || bbox.top <= bbox.bottom {
+        return None;
+    }
+    let to_text = Matrix {
+        exact: font
+            .type3
+            .as_ref()
+            .map_or([0.001, 0.0, 0.0, 0.001, 0.0, 0.0], |t| t.matrix),
+        gs: [0.0; 6],
+    };
+    let points = glyphs
+        .iter()
+        .filter_map(|glyph| glyph.matrix)
+        .flat_map(|trm| {
+            let m = to_text.then(&trm).exact;
+            corners(&bbox).map(|(x, y)| apply(&m, x, y))
+        });
+    box_of(points)
 }
 
 /// What is drawn.
@@ -302,6 +443,11 @@ pub enum Scope<'r> {
         pattern: &'r Value,
         matrix: Matrix,
         tile: Option<TileAt>,
+        /// The paint that runs the cell: a record born inside is this paint's ([`Outer`]).
+        outer: &'r Outer,
+        /// The cell runs once more for its records only, its paint having had no tile: the
+        /// sink draws nothing and answers no tiles in it.
+        records_only: bool,
     },
     /// A Type 3 glyph, at every showing of a glyph. `render` is the `Tr` mode of the showing: in
     /// mode 3 the renderer skips the glyph (`research/25` §11.3; brief S1-18, R10).
@@ -309,6 +455,8 @@ pub enum Scope<'r> {
         font: &'r Value,
         code: u32,
         render: u8,
+        /// The show that shows the glyph: a record born inside is this show's ([`Outer`]).
+        outer: &'r Outer,
     },
     /// A soft mask group, at `gs`.
     SoftMask {
@@ -331,6 +479,24 @@ pub enum Scope<'r> {
         annotation: &'r Annotation,
         matrix: Matrix,
     },
+}
+
+/// The paint that runs a pattern cell or shows a Type 3 glyph, at the level of the page, a form,
+/// a soft mask group or an annotation appearance; nested cells and glyphs keep the outermost. An
+/// object left out inside is recorded as this paint, in part, once per `occurrence` and inner
+/// place and reason: tiles and glyph repeats add nothing.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Outer {
+    pub kind: Painted,
+    /// The paint's bounds in the page's default user space, as its own record would have them.
+    pub bounds: Option<Rect>,
+    /// The content stream of the paint's operator and its offset in the decoded data.
+    pub stream: Option<ObjId>,
+    pub offset: Option<usize>,
+    /// The pattern or the font.
+    pub object: Option<ObjId>,
+    /// The number of the paint among the page's outer paints.
+    pub occurrence: u64,
 }
 
 /// The state of the caller at the moment of `Do` of the form (R3 item 2 of brief S1-20).
@@ -480,6 +646,7 @@ impl PaintOwned {
             state,
             visible: self.visible,
             spans: &self.spans,
+            layers: None,
             resources,
         }
     }
@@ -504,11 +671,14 @@ pub enum ScopeOwned {
         pattern: Value,
         matrix: Matrix,
         tile: Option<TileAt>,
+        outer: Outer,
+        records_only: bool,
     },
     Glyph {
         font: Value,
         code: u32,
         render: u8,
+        outer: Outer,
     },
     SoftMask {
         mask: Arc<SoftMask>,
@@ -548,15 +718,25 @@ impl Scope<'_> {
                 pattern,
                 matrix,
                 tile,
+                outer,
+                records_only,
             } => ScopeOwned::Pattern {
                 pattern: (*pattern).clone(),
                 matrix: *matrix,
                 tile: *tile,
+                outer: (*outer).clone(),
+                records_only: *records_only,
             },
-            Scope::Glyph { font, code, render } => ScopeOwned::Glyph {
+            Scope::Glyph {
+                font,
+                code,
+                render,
+                outer,
+            } => ScopeOwned::Glyph {
                 font: (*font).clone(),
                 code: *code,
                 render: *render,
+                outer: (*outer).clone(),
             },
             Scope::SoftMask {
                 mask,
@@ -604,15 +784,25 @@ impl ScopeOwned {
                 pattern,
                 matrix,
                 tile,
+                outer,
+                records_only,
             } => Scope::Pattern {
                 pattern,
                 matrix: *matrix,
                 tile: *tile,
+                outer,
+                records_only: *records_only,
             },
-            ScopeOwned::Glyph { font, code, render } => Scope::Glyph {
+            ScopeOwned::Glyph {
+                font,
+                code,
+                render,
+                outer,
+            } => Scope::Glyph {
                 font,
                 code: *code,
                 render: *render,
+                outer,
             },
             ScopeOwned::SoftMask {
                 mask,

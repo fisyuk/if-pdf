@@ -350,8 +350,8 @@ impl Document {
         }
         Err(Error::new(
             ErrorKind::Unsupported,
-            "the document is opened with the gs reading, for drawing and reporting: edits and \
-             transfers are not supported",
+            "the document is opened for drawing and reporting only: edits and transfers are not \
+             supported",
         ))
     }
 
@@ -962,7 +962,7 @@ fn output_intents_kind(reader: &mut Reader<'_>, catalog: &Value) -> Result<(), E
                 read::GS_REPAIR,
                 id,
                 format!(
-                    "/OutputIntents is not an array: {}: no output intents, as gs reads it",
+                    "/OutputIntents is not an array: {}: no output intents",
                     kind_of(value.object())
                 ),
             ));

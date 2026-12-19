@@ -555,7 +555,7 @@ fn pages(
     };
     let mut n = 0u32;
     let mut stream = Vec::new();
-    for (source, o) in plan.inputs.iter().zip(opened) {
+    for (index, (source, o)) in plan.inputs.iter().zip(opened).enumerate() {
         let Some(doc) = &o.doc else { continue };
         let (Some(first), Some(last_page)) = (o.pages.first(), o.pages.last()) else {
             continue;
@@ -631,6 +631,20 @@ fn pages(
                 let label = format!("{}: page {number}", o.label);
                 boxes::side(&page, &options.render, name, &label)?;
             }
+            // Brief S1-252 P3d (coordinator's ruling): a page under one pixel is
+            // `separate.size` with the text of the CMYK devices, before the render; gs 10.08
+            // draws no page there (measure `p3d_tiny`), and the encoders refuse an empty file.
+            if let Ok(read) = ifpdf_render::geometry(&page, &options.render)
+                && (read.value.width == 0 || read.value.height == 0)
+            {
+                return Err(CliError::new(
+                    "separate.size",
+                    format!(
+                        "{}: page {number}: raster {} × {} is empty; exclude the page with the pages field",
+                        o.label, read.value.width, read.value.height
+                    ),
+                ));
+            }
             // The pass budget by the banding switches and the output bitmap (brief S1-181 P4, D6).
             let bitmap = output_bitmap(
                 &page,
@@ -661,6 +675,7 @@ fn pages(
                         w.code, o.label, w.text
                     ));
                 }
+                super::omitted::records(report, (index, &o.label, number), &page.omitted)?;
                 emit(output, n, &bytes, &mut stream, created)?;
                 continue;
             }
@@ -693,19 +708,20 @@ fn pages(
                         w.code, o.label, w.text
                     ));
                 }
+                super::omitted::records(report, (index, &o.label, number), &rows.omitted)?;
                 emit(output, n, &bytes, &mut stream, created)?;
                 continue;
             }
-            let (image, warnings) = if device_path {
+            let (image, warnings, set) = if device_path {
                 let page = ifpdf_preview::device_max_k(doc, &page, &options, k)
                     .map_err(|e| api(&e, &o.label, number))?;
-                (page.image, page.warnings)
+                (page.image, page.warnings, page.omitted)
             } else {
                 // The image without a whole composite (brief S1-181 P1, step 4): the same pixels as
                 // `preview_max_k` and `pixels`.
                 let proof = ifpdf_preview::proof_image_max_k(doc, &page, &options, k, samples)
                     .map_err(|e| api(&e, &o.label, number))?;
-                (proof.image, proof.warnings)
+                (proof.image, proof.warnings, proof.omitted)
             };
             let bytes = match halftone {
                 Some(halftone) => {
@@ -733,6 +749,7 @@ fn pages(
                     w.code, o.label, w.text
                 ));
             }
+            super::omitted::records(report, (index, &o.label, number), &set)?;
             emit(output, n, &bytes, &mut stream, created)?;
         }
     }

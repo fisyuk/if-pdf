@@ -766,7 +766,7 @@ pub(crate) fn commit(
                     Some(first) if !near_sites(first, v, m, &c.forms) => {
                         return Err(Error::at(
                             codes::CONTEXT,
-                            "stream is executed in different contexts: different replacements (queue line 2)",
+                            "stream is executed in different contexts: different replacements",
                             crate::Place {
                                 page: first_page(c, *stream),
                                 stream: Some(*stream),

@@ -6,6 +6,7 @@ use std::ops::Range;
 use crate::error::{Error, Limits, limit, malformed};
 use crate::lexer::{self, Lexer, delimiter, whitespace};
 use crate::object::{ObjId, Object, Parsed, Values};
+use crate::repair::{RepairKind, hint};
 
 /// The refusal of a compressed object whose value is a single reference (S1-107 D3.3), raised by
 /// [`Container::parse`] and tested by [`Error::is_single_reference`].
@@ -162,8 +163,12 @@ impl Container {
         (self.unkinded && self.lost.contains(&index)).then(|| {
             malformed(format!(
                 "compressed object {} {} is lost by the broken FlateDecode data of object stream \
-                 {} {}: needs kind objstm",
-                id.num, id.r#gen, self.id.num, self.id.r#gen
+                 {} {}: needs kind objstm{}",
+                id.num,
+                id.r#gen,
+                self.id.num,
+                self.id.r#gen,
+                hint(RepairKind::Objstm)
             ))
             .at(Some(id), self.offset)
         })

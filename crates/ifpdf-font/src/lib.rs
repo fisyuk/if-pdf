@@ -139,11 +139,11 @@ impl Refusal {
 impl fmt::Display for Refusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Refusal::Unmapped(name) => write!(f, "Ilya: font outside the map /{}", escape(name)),
-            Refusal::Broken(why) => write!(f, "Ilya: broken font program ({why})"),
-            Refusal::GsOnly(why) => write!(f, "gs draws, we do not: {why}"),
-            Refusal::CMap(why) => write!(f, "gs draws, we do not: {why}"),
-            Refusal::Later(why) => write!(f, "R8+: {why}"),
+            Refusal::Unmapped(name) => write!(f, "font outside the map /{}", escape(name)),
+            Refusal::Broken(why) => write!(f, "broken font program ({why})"),
+            Refusal::GsOnly(why) => write!(f, "font not drawn: {why}"),
+            Refusal::CMap(why) => write!(f, "font not drawn: {why}"),
+            Refusal::Later(why) => write!(f, "not supported yet: {why}"),
             Refusal::Limit { what, limit } => write!(f, "limit {what}: {limit}"),
             Refusal::Pdf(e) => write!(f, "{e}"),
         }
@@ -434,7 +434,7 @@ pub(crate) fn face_error(e: &ifpdf_freetype::Error) -> Refusal {
             what: "freetype",
             limit: 0,
         },
-        _ => Refusal::GsOnly("FreeType face did not open"),
+        _ => Refusal::GsOnly("the font rasteriser did not open the face"),
     }
 }
 
@@ -907,7 +907,7 @@ impl<'d, 'l> Fonts<'d, 'l> {
                         Some(info),
                         Refusal::Later(
                             format!(
-                                "Multiple Master program (/WeightVector) under -dPDFSTOPONERROR with /Flags {n}: what gs draws is measured only for flags 32 and 34"
+                                "Multiple Master program (/WeightVector) under -dPDFSTOPONERROR with /Flags {n}: not drawn, only flags 32 and 34 are supported"
                             )
                             .into(),
                         ),

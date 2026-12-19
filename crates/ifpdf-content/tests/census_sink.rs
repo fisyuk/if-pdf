@@ -83,6 +83,7 @@ fn value(value: &Value) -> String {
 }
 
 impl Sink for Set {
+    fn omitted(&mut self, _: ifpdf_content::Omitted) {}
     fn enter(&mut self, scope: &Scope<'_>) -> Flow {
         self.stack.push(match scope {
             Scope::Annotation { .. } => Tag::Annotation,

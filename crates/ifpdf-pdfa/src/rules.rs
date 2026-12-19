@@ -42,6 +42,23 @@ pub struct Entry {
     pub own: bool,
 }
 
+/// Where the reason of each not-checked rule is tracked, by rule id: a queue line or the design
+/// row (T-line) of the task that set it. Never printed: the reason is a report text and names no
+/// internal label (board question Q9), so the link lives here and `tests/pdfa_rules.rs` checks it.
+#[doc(hidden)]
+pub const NOT_CHECKED_LINKS: [(&str, &str); 10] = [
+    ("pdfa2:6.4.3-2", "queue-3/T16"),
+    ("pdfa2:6.4.3-3", "queue-3/T16"),
+    ("pdfa3:6.4.3-2", "queue-3/T16"),
+    ("pdfa3:6.4.3-3", "queue-3/T16"),
+    ("pdfa1:6.8.2.1-1", "S1-86/T138"),
+    ("pdfa2:6.7.2.1-1", "S1-86/T138"),
+    ("pdfa3:6.7.2.1-1", "S1-86/T138"),
+    ("pdfa1:6.8.3.2-1", "S1-86/T139"),
+    ("pdfa2:6.7.3.2-1", "S1-86/T139"),
+    ("pdfa3:6.7.3.2-1", "S1-86/T139"),
+];
+
 /// The table row by rule id.
 pub fn entry(id: &str) -> Option<&'static Entry> {
     crate::RULES.iter().find(|entry| entry.rule.id == id)

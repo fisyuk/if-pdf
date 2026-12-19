@@ -15,7 +15,10 @@
 //!    stream of the list are resolved in the owner's `/Resources` (without the key — the page's)
 //!    and go into the set and the list as found by the census; new streams are lexed in the same
 //!    pass, each once. A pattern fill: its `/ExtGState` — into the set, the `/G` of its soft mask —
-//!    into the list (T46, T50).
+//!    into the list (T46, T50); the font `/Font` of a used `ExtGState` sets — into the set.
+//!    S1-251: the names and the Device operators of a stream are judged once per resource
+//!    dictionary it is read with, also one met on a later page or through another font; a used
+//!    resource met again leads to the streams read with that page's.
 //!
 //! 5. The P3a-2 colour facts (`facts`): the Device colour of streams by lexing and drawing, uses of
 //!    colour objects with the stream masks, the `/CS` of groups, OPM, page transparency.
@@ -143,6 +146,34 @@ pub(crate) struct Used {
     pub page: usize,
 }
 
+/// What a used resource leads to (S1-251): a stream of the list with its owner, whether that has
+/// its own `/Resources`, and the kind; a further resource (the `/ExtGState` of a shading pattern,
+/// the font of a state).
+#[derive(Clone, Debug)]
+enum Lead {
+    Stream(Target, Owner, bool, Kinds),
+    Resource(Category, Value),
+}
+
+/// A stream and the resource dictionary it is read with (S1-251); `None` — the owner's own could
+/// not be read.
+type Pair = (Target, Option<ResKey>);
+
+/// An item of the walk of used resources met again (S1-251): a used resource, whose leads are
+/// followed; a judged pair, whose resources are walked.
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
+enum Visit {
+    Resource(Category, Key),
+    Pair(Pair),
+}
+
+/// A stream to judge with one resource dictionary (S1-251); `Err` — the owner's own could not be
+/// read.
+struct Read<'r> {
+    target: Target,
+    resources: Result<Resources<'r>, Stop>,
+}
+
 /// The first place and the number of places of one lexing fact.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct Hit {
@@ -226,6 +257,24 @@ pub(crate) struct Pass {
     /// Annotation objects whose appearance is already in the list: an `/Annots` array of N
     /// references to one annotation is parsed once.
     annotations: BTreeSet<ObjId>,
+    /// The resource names of each lexed stream (T53), kept for the dictionaries it is read with
+    /// later (S1-251).
+    named: BTreeMap<Target, BTreeSet<(Category, Vec<u8>)>>,
+    /// The pairs of a stream and the dictionary it is read with (S1-251): queued — `None`, judged —
+    /// the used resources its names gave that lead somewhere, in order.
+    pairs: BTreeMap<Pair, Option<Vec<(Category, Key)>>>,
+    /// What each used resource leads to.
+    leads: BTreeMap<(Category, Key), Vec<Lead>>,
+    /// Some stream other than a `/Contents` is read with the resources of a page: a used resource
+    /// met again is walked for the streams read with the page's.
+    borrowed: bool,
+    /// The used resources walked, or first found, with the page resources `walk_key`: the walk
+    /// from one resource with one page dictionary gives the same pairs.
+    walked: BTreeSet<Visit>,
+    walk_key: Option<ResKey>,
+    /// Lexed streams without names and Device operators: no dictionary gives them a fact, so a new
+    /// one is not queued (S1-251).
+    inert: BTreeSet<Target>,
     /// The P3a-2 colour facts.
     pub colors: Colors,
     /// Font facts of P3b.
@@ -959,13 +1008,27 @@ fn timed(
         } = sink;
         let pending = painter.pending;
         let unselected = painter.unselected;
+        // The walk from one used resource depends on the page dictionary alone (S1-251).
+        let walk_key = Some(res_key(page.resources()));
+        if pass.walk_key != walk_key {
+            pass.walked.clear();
+            pass.walk_key = walk_key;
+        }
         let mut list = List {
             doc,
             number,
             page: page_number,
+            page_resources: page.resources().clone(),
             streams: &mut pass.streams,
             used: &mut pass.used,
             colors: &mut pass.colors,
+            pairs: &mut pass.pairs,
+            leads: &mut pass.leads,
+            borrowed: &mut pass.borrowed,
+            walked: &mut pass.walked,
+            inert: &mut pass.inert,
+            walk: Vec::new(),
+            over: false,
             fresh: Vec::new(),
         };
         let own = has_resources(page.dict());
@@ -981,24 +1044,62 @@ fn timed(
         for annotation in annotations {
             list.annotation(&annotation);
         }
+        list.settle(meter);
         time.list = start.elapsed();
-        // T53: the names of a stream add to the set and the list; new streams go to the queue of
-        // the same page, each stream once.
-        let mut queue: VecDeque<Target> = list.fresh.drain(..).collect();
+        // T53: the names of a stream add to the set and the list; new pairs of a stream and the
+        // dictionary it is read with go to the queue of the same page, each pair once; a stream is
+        // lexed once (S1-251).
+        let mut queue: VecDeque<Read<'_>> = list.fresh.drain(..).collect();
         let mut lexed = Vec::new();
-        while let Some(target) = queue.pop_front() {
-            let mut lexis = lex_stream(doc, number, &page, target, limits, meter, &mut time);
+        let mut names = BTreeMap::new();
+        while let Some(read) = queue.pop_front() {
+            let target = read.target;
+            let mut lexis = match pass.lexis.remove(&target) {
+                Some(lexis) => lexis,
+                None => {
+                    let mut lexis =
+                        lex_stream(doc, number, &page, target, limits, meter, &mut time);
+                    if lexis.names.is_empty()
+                        && Family::ALL
+                            .iter()
+                            .all(|family| lexis.device.get(*family).count == 0)
+                    {
+                        list.inert.insert(target);
+                    }
+                    names.insert(target, std::mem::take(&mut lexis.names));
+                    pass.lexed += 1;
+                    lexed.push(target);
+                    lexis
+                }
+            };
             let start = Instant::now();
-            list.names(&page, target, &mut lexis, meter);
-            list.devices(&page, target, &mut lexis);
+            let empty = BTreeSet::new();
+            let named = names
+                .get(&target)
+                .or_else(|| pass.named.get(&target))
+                .unwrap_or(&empty);
+            list.names(&read, named, &mut lexis, meter);
+            list.devices(&read, &mut lexis);
+            list.settle(meter);
             queue.extend(list.fresh.drain(..));
             time.names += start.elapsed();
-            pass.lexed += 1;
             pass.lexis.insert(target, lexis);
-            lexed.push(target);
         }
         list.restore(&page, pending, &pass.lexis);
         list.unselected(unselected, &pass.lexis);
+        if list.over {
+            pass.cut.push((
+                page_number,
+                format!("page {page_number}: over the step cap"),
+                Cause::Engine,
+            ));
+        }
+        // A `/Contents` is read with its page's dictionary alone: its names are not kept.
+        pass.named.extend(
+            names
+                .into_iter()
+                .filter(|(target, names)| matches!(target, Target::Object(_)) && !names.is_empty()),
+        );
         time.streams = lexed.len();
         if let Some(times) = times.as_deref_mut() {
             times.push((time, lexed));
@@ -1025,6 +1126,7 @@ struct Collect<'s> {
 }
 
 impl Sink for Collect<'_> {
+    fn omitted(&mut self, _: ifpdf_content::Omitted) {}
     fn operator(&mut self, op: &ifpdf_content::Operator<'_>) -> Flow {
         if let Some(marks) = &mut self.marks
             && matches!(op.name, b"BMC" | b"BDC" | b"DP" | b"EMC")
@@ -1147,16 +1249,36 @@ struct List<'l> {
     doc: &'l Document,
     number: u8,
     page: usize,
+    /// The resources of the page: those of a stream whose owner has none of its own.
+    page_resources: Resources<'l>,
     streams: &'l mut BTreeMap<Target, Listed>,
     /// The set of used: T53 and a shading pattern add to it.
     used: &'l mut BTreeMap<(Category, Key), Used>,
     /// P3a-2 colour facts: the uses of objects by the names of the stream.
     colors: &'l mut Colors,
-    /// Streams that first got into the list on this page, in order.
-    fresh: Vec<Target>,
+    /// [`Pass::pairs`].
+    pairs: &'l mut BTreeMap<Pair, Option<Vec<(Category, Key)>>>,
+    /// [`Pass::leads`].
+    leads: &'l mut BTreeMap<(Category, Key), Vec<Lead>>,
+    /// [`Pass::borrowed`].
+    borrowed: &'l mut bool,
+    /// [`Pass::walked`].
+    walked: &'l mut BTreeSet<Visit>,
+    /// [`Pass::inert`].
+    inert: &'l mut BTreeSet<Target>,
+    /// Used resources and judged pairs met again on this page, to walk ([`List::settle`]); each is
+    /// put in [`List::walked`] when pushed, so the walk holds an item at most once.
+    walk: Vec<Visit>,
+    /// The walk ran out of the step budget.
+    over: bool,
+    /// Pairs of a stream and a dictionary new on this page, in order.
+    fresh: Vec<Read<'l>>,
 }
 
 impl<'l> List<'l> {
+    /// Stream `target` of owner `owner` (`own` — with its own `/Resources`): into the list; the pair
+    /// of the stream and the dictionary it is read with on this page — into the queue the first
+    /// time, its resources to walk after (S1-251).
     fn add(&mut self, target: Target, owner: Owner, own: bool, kind: Kinds) {
         let page = self.page;
         let listed = self.streams.entry(target).or_insert_with(|| Listed {
@@ -1164,18 +1286,61 @@ impl<'l> List<'l> {
             owners: BTreeMap::new(),
             kinds: Kinds::default(),
         });
-        if listed.owners.is_empty() {
-            self.fresh.push(target);
-        }
-        listed.owners.insert(owner, own);
+        listed.owners.insert(owner.clone(), own);
         listed.kinds.insert(kind);
+        if self.inert.contains(&target) {
+            return;
+        }
+        let resources = self.reading(target, &owner, own);
+        let pair = (target, resources.as_ref().ok().map(res_key));
+        if pair.1 == Some(res_key(&self.page_resources)) && !matches!(target, Target::Contents(_)) {
+            *self.borrowed = true;
+        }
+        match self.pairs.get(&pair) {
+            None => {
+                self.pairs.insert(pair, None);
+                self.fresh.push(Read { target, resources });
+            }
+            Some(Some(_)) if *self.borrowed => self.push(Visit::Pair(pair)),
+            Some(_) => {}
+        }
+    }
+
+    /// The dictionary stream `target` of owner `owner` is read with on this page: the owner's own
+    /// `/Resources`, without them — the page's (ISO 32000-2, 7.8.3).
+    fn reading(&self, target: Target, owner: &Owner, own: bool) -> Result<Resources<'l>, Stop> {
+        let holder = match (owner, own) {
+            (Owner::Stream(id), true) => self.doc.value(*id).ok().flatten(),
+            (Owner::Font(key), true) => self
+                .used
+                .get(&(Category::Font, key.clone()))
+                .map(|used| used.value.clone()),
+            _ => None,
+        };
+        let Some(holder) = holder else {
+            return Ok(self.page_resources.clone());
+        };
+        match Resources::of(self.doc, &holder) {
+            Ok(read) => Ok(read.value.unwrap_or_else(|| self.page_resources.clone())),
+            Err(error) => Err(Stop {
+                reason: format!(
+                    "resources of stream {}: {}",
+                    describe(target),
+                    error.kind.code()
+                ),
+                cause: Cause::File,
+            }),
+        }
     }
 
     /// The resource `value` of category `category` is found (the census — through `Collect`, here —
-    /// T53 and a shading pattern): the first time — into the set and the list.
+    /// T53 and a shading pattern): the first time — into the set and the list; again — to walk.
     fn found(&mut self, category: Category, value: Value) {
         let key = Key::of(&value);
         if self.used.contains_key(&(category, key.clone())) {
+            if *self.borrowed {
+                self.push(Visit::Resource(category, key));
+            }
             return;
         }
         self.used.insert(
@@ -1188,98 +1353,139 @@ impl<'l> List<'l> {
         self.resource(category, key, &value);
     }
 
-    /// T53: the names of stream `target` — in the `/Resources` of each owner with its own key,
-    /// without a key — of the page (ISO 32000-2, 7.8.3); a budget step per name. The budget ran out
-    /// — `Halt::Budget`; a refusal to read resources — `Lexis::unresolved`.
-    fn names(&mut self, page: &Page<'_>, target: Target, lexis: &mut Lexis, meter: &mut Meter<'_>) {
-        let names = std::mem::take(&mut lexis.names);
-        if names.is_empty() {
-            return;
+    /// `visit` to the walk, the first time on this page dictionary.
+    fn push(&mut self, visit: Visit) {
+        if self.walked.insert(visit.clone()) {
+            self.walk.push(visit);
         }
-        let Some(listed) = self.streams.get(&target) else {
-            return;
-        };
-        let owners: Vec<(Owner, bool)> = listed
-            .owners
-            .iter()
-            .map(|(owner, own)| (owner.clone(), *own))
-            .collect();
-        let mut done = BTreeSet::new();
-        for (owner, own) in owners {
-            let holder = match (&owner, own) {
-                (Owner::Stream(id), true) => self.doc.value(*id).ok().flatten(),
-                (Owner::Font(key), true) => self
-                    .used
-                    .get(&(Category::Font, key.clone()))
-                    .map(|used| used.value.clone()),
-                _ => None,
+    }
+
+    /// The used resources and judged pairs met again on this page (S1-251): what a resource leads
+    /// to is followed and the resources of a pair walked, each once per page dictionary, so a
+    /// stream read with the page's resources gets the pair of this page. A budget step per item,
+    /// per lead and per resource of a pair, paid before they are looked at; the budget ran out —
+    /// `over`, the walk stops.
+    fn settle(&mut self, meter: &mut Meter<'_>) {
+        while !self.over {
+            let Some(visit) = self.walk.pop() else {
+                return;
             };
-            let own_resources = match &holder {
-                Some(holder) => match Resources::of(self.doc, holder) {
-                    Ok(read) => read.value,
-                    Err(error) => {
-                        lexis.unresolved.get_or_insert(Stop {
-                            reason: format!(
-                                "resources of stream {}: {}",
-                                describe(target),
-                                error.kind.code()
-                            ),
-                            cause: Cause::File,
-                        });
-                        continue;
+            match visit {
+                Visit::Resource(category, key) => {
+                    let leads = self
+                        .leads
+                        .get(&(category, key))
+                        .cloned()
+                        .unwrap_or_default();
+                    if !meter.spend(1 + u64::try_from(leads.len()).unwrap_or(u64::MAX)) {
+                        self.over = true;
+                        break;
                     }
-                },
-                None => None,
-            };
-            // The same resources of two owners — once.
-            if !done.insert(own_resources.as_ref().map(res_key)) {
-                continue;
-            }
-            let resources = own_resources.as_ref().unwrap_or(page.resources());
-            for (category, name) in &names {
-                if !meter.spend(1) {
-                    lexis.halt.get_or_insert(Halt::Budget);
-                    return;
+                    for lead in leads {
+                        self.follow(lead);
+                    }
                 }
-                match resources.lookup(*category, name) {
-                    Ok(read) => {
-                        if let Some(value) = read.value {
-                            if matches!(
-                                category,
-                                Category::ColorSpace
-                                    | Category::Shading
-                                    | Category::XObject
-                                    | Category::Pattern
-                            ) {
-                                self.colors.use_object(
-                                    self.doc,
-                                    self.number,
-                                    resources,
-                                    (*category, Key::of(&value)),
-                                    target,
-                                );
-                            }
-                            self.found(*category, value);
+                Visit::Pair(pair) => {
+                    let Some(Some(children)) = self.pairs.get(&pair) else {
+                        continue;
+                    };
+                    if !meter.spend(1 + u64::try_from(children.len()).unwrap_or(u64::MAX)) {
+                        self.over = true;
+                        break;
+                    }
+                    for (category, key) in children.clone() {
+                        self.push(Visit::Resource(category, key));
+                    }
+                }
+            }
+        }
+        self.walk.clear();
+    }
+
+    fn follow(&mut self, lead: Lead) {
+        match lead {
+            Lead::Stream(target, owner, own, kind) => self.add(target, owner, own, kind),
+            Lead::Resource(category, value) => self.found(category, value),
+        }
+    }
+
+    /// T53: the names `names` of stream `read.target` in the dictionary it is read with (the own
+    /// `/Resources` of an owner, without them — the page's, ISO 32000-2, 7.8.3); a budget step per
+    /// name. The budget ran out — `Halt::Budget`; a refusal to read resources —
+    /// `Lexis::unresolved`. The used resources found are the pair's (S1-251).
+    fn names(
+        &mut self,
+        read: &Read<'l>,
+        names: &BTreeSet<(Category, Vec<u8>)>,
+        lexis: &mut Lexis,
+        meter: &mut Meter<'_>,
+    ) {
+        let target = read.target;
+        let pair = (target, read.resources.as_ref().ok().map(res_key));
+        let resources = match &read.resources {
+            Ok(resources) => resources,
+            Err(stop) => {
+                if !names.is_empty() {
+                    refused(lexis, stop);
+                }
+                self.pairs.insert(pair, Some(Vec::new()));
+                return;
+            }
+        };
+        let mut children = Vec::new();
+        for (category, name) in names {
+            if !meter.spend(1) {
+                lexis.halt.get_or_insert(Halt::Budget);
+                break;
+            }
+            match resources.lookup(*category, name) {
+                Ok(read) => {
+                    if let Some(value) = read.value {
+                        let key = Key::of(&value);
+                        if matches!(
+                            category,
+                            Category::ColorSpace
+                                | Category::Shading
+                                | Category::XObject
+                                | Category::Pattern
+                        ) {
+                            self.colors.use_object(
+                                self.doc,
+                                self.number,
+                                resources,
+                                (*category, key.clone()),
+                                target,
+                            );
+                        }
+                        self.found(*category, value);
+                        // Only a resource that leads somewhere is walked again (S1-251).
+                        if self
+                            .leads
+                            .get(&(*category, key.clone()))
+                            .is_some_and(|leads| !leads.is_empty())
+                        {
+                            children.push((*category, key));
                         }
                     }
-                    Err(error) => {
-                        lexis.unresolved.get_or_insert(Stop {
-                            reason: format!(
-                                "name /{} of stream {}: {}",
-                                String::from_utf8_lossy(name),
-                                describe(target),
-                                error.kind.code()
-                            ),
-                            cause: if error.kind == ErrorKind::Limit {
-                                Cause::Engine
-                            } else {
-                                Cause::File
-                            },
-                        });
-                    }
+                }
+                Err(error) => {
+                    lexis.unresolved.get_or_insert(Stop {
+                        reason: format!(
+                            "name /{} of stream {}: {}",
+                            String::from_utf8_lossy(name),
+                            describe(target),
+                            error.kind.code()
+                        ),
+                        cause: if error.kind == ErrorKind::Limit {
+                            Cause::Engine
+                        } else {
+                            Cause::File
+                        },
+                    });
                 }
             }
         }
+        self.pairs.insert(pair, Some(children));
     }
 
     /// The resource dictionaries of stream `target` (T61, like the T53 names): the own `/Resources`
@@ -1331,31 +1537,34 @@ impl<'l> List<'l> {
         out
     }
 
-    /// T60 (a): the Device operators of the lexis of stream `target` — a Device colour of the
-    /// stream or a used `/Default*` entry of its resources (T61).
-    fn devices(&mut self, page: &Page<'l>, target: Target, lexis: &mut Lexis) {
-        let device = lexis.device;
-        if Family::ALL
-            .iter()
-            .all(|family| device.get(*family).count == 0)
-        {
-            return;
-        }
-        for resources in self.resources_of(page, target, Some(lexis)) {
-            for family in Family::ALL {
-                let hit = device.get(family);
-                if hit.count > 0 {
-                    self.colors.device_color(
-                        self.doc,
-                        self.number,
-                        self.used,
-                        self.page,
-                        target,
-                        &resources,
-                        family,
-                        *hit,
-                    );
+    /// T60 (a): the Device operators of the lexis of stream `read.target` read with its dictionary
+    /// — a Device colour of the stream or a used `/Default*` entry of the dictionary (T61).
+    fn devices(&mut self, read: &Read<'l>, lexis: &mut Lexis) {
+        let resources = match &read.resources {
+            Ok(resources) => resources,
+            Err(stop) => {
+                if Family::ALL
+                    .iter()
+                    .any(|family| lexis.device.get(*family).count > 0)
+                {
+                    refused(lexis, stop);
                 }
+                return;
+            }
+        };
+        for family in Family::ALL {
+            let hit = lexis.device.get(family);
+            if hit.count > 0 {
+                self.colors.lexis_color(
+                    self.doc,
+                    self.number,
+                    self.used,
+                    self.page,
+                    read.target,
+                    resources,
+                    family,
+                    *hit,
+                );
             }
         }
     }
@@ -1424,49 +1633,77 @@ impl<'l> List<'l> {
 
     /// A stream object `object` (a reference to a stream) of kind `kind`, its owner is itself.
     fn stream_ref(&mut self, object: Option<&Object>, kind: Kinds) {
+        if let Some(lead) = self.stream_lead(object, kind) {
+            self.follow(lead);
+        }
+    }
+
+    /// [`List::stream_ref`] as a lead.
+    fn stream_lead(&self, object: Option<&Object>, kind: Kinds) -> Option<Lead> {
         let Some(Object::Ref(id)) = object else {
-            return;
+            return None;
         };
         let Ok(Some((id, parsed))) = chain::get(self.doc, *id) else {
-            return;
+            return None;
         };
-        if let Body::Stream(stream) = &parsed.body {
-            let own = has_resources(&stream.dict);
-            self.add(Target::Object(id), Owner::Stream(id), own, kind);
+        let Body::Stream(stream) = &parsed.body else {
+            return None;
+        };
+        let own = has_resources(&stream.dict);
+        Some(Lead::Stream(
+            Target::Object(id),
+            Owner::Stream(id),
+            own,
+            kind,
+        ))
+    }
+
+    /// The value of `value` at `key` through a reference; `null` — none.
+    fn entry(&self, value: Option<Value>) -> Option<Value> {
+        let value = value?;
+        match value.object() {
+            Some(Object::Ref(id)) => chain::value(self.doc, *id),
+            Some(Object::Null) | None => None,
+            Some(_) => Some(value),
         }
     }
 
     /// A shading pattern (`/PatternType 2`, ISO 32000-1, Table 76): its `/ExtGState` — into the
     /// set, the `/G` of the soft mask of that — into the list (T46, T50).
-    fn shading_pattern(&mut self, value: &Value) {
+    fn shading_pattern(&self, value: &Value, leads: &mut Vec<Lead>) {
         let Some(dict) = value.dict() else {
             return;
         };
         if self.int(dict.get(b"PatternType")) != Some(2) {
             return;
         }
-        let Some(state) = value.key(b"ExtGState") else {
-            return;
-        };
-        let state = match state.object() {
-            Some(Object::Ref(id)) => match chain::value(self.doc, *id) {
-                Some(state) => state,
-                None => return,
-            },
-            Some(Object::Null) | None => return,
-            Some(_) => state,
-        };
-        self.found(Category::ExtGState, state);
+        if let Some(state) = self.entry(value.key(b"ExtGState")) {
+            leads.push(Lead::Resource(Category::ExtGState, state));
+        }
     }
 
     /// A resource from the set of used: a form, a pattern cell, Type 3 `/CharProcs`, the `/G` of an
-    /// `ExtGState` soft mask.
+    /// `ExtGState` soft mask and the font its `/Font` sets (ISO 32000-1, Table 58; S1-251). What it
+    /// leads to is kept for the pages that meet it again.
     fn resource(&mut self, category: Category, key: Key, value: &Value) {
+        let leads = self.leads_of(category, &key, value);
+        self.walked.insert(Visit::Resource(category, key.clone()));
+        self.leads.insert((category, key), leads.clone());
+        for lead in leads {
+            self.follow(lead);
+        }
+    }
+
+    /// What resource `value` leads to ([`List::resource`]).
+    fn leads_of(&self, category: Category, key: &Key, value: &Value) -> Vec<Lead> {
+        let mut leads = Vec::new();
         match category {
-            Category::Pattern if value.stream().is_none() => self.shading_pattern(value),
+            Category::Pattern if value.stream().is_none() => {
+                self.shading_pattern(value, &mut leads);
+            }
             Category::XObject | Category::Pattern => {
                 let (Some(id), Some(stream)) = (value.id(), value.stream()) else {
-                    return;
+                    return leads;
                 };
                 let dict = &stream.dict;
                 let kind = match category {
@@ -1476,52 +1713,58 @@ impl<'l> List<'l> {
                     _ => (self.int(dict.get(b"PatternType")) == Some(1)).then_some(Kinds::CELL),
                 };
                 if let Some(kind) = kind {
-                    self.add(
+                    let own = has_resources(dict);
+                    leads.push(Lead::Stream(
                         Target::Object(id),
                         Owner::Stream(id),
-                        has_resources(dict),
+                        own,
                         kind,
-                    );
+                    ));
                 }
             }
             Category::Font => {
                 let Some(dict) = value.dict() else {
-                    return;
+                    return leads;
                 };
                 if self.name(dict.get(b"Subtype")).as_deref() != Some(b"Type3".as_slice()) {
-                    return;
+                    return leads;
                 }
                 let own = has_resources(dict);
                 let Some(procs) = self.dict(dict.get(b"CharProcs")) else {
-                    return;
+                    return leads;
                 };
+                // One lead a glyph stream, however many codes name it.
+                let mut glyphs = BTreeSet::new();
                 for (_, glyph) in procs.iter() {
                     let Object::Ref(id) = glyph else {
                         continue;
                     };
                     if let Ok(Some((id, parsed))) = chain::get(self.doc, *id)
                         && matches!(parsed.body, Body::Stream(_))
+                        && glyphs.insert(id)
                     {
-                        self.add(
-                            Target::Object(id),
-                            Owner::Font(key.clone()),
-                            own,
-                            Kinds::GLYPH,
-                        );
+                        let owner = Owner::Font(key.clone());
+                        leads.push(Lead::Stream(Target::Object(id), owner, own, Kinds::GLYPH));
                     }
                 }
             }
             Category::ExtGState => {
                 let Some(dict) = value.dict() else {
-                    return;
+                    return leads;
                 };
-                let Some(mask) = self.dict(dict.get(b"SMask")) else {
-                    return;
-                };
-                self.stream_ref(mask.get(b"G"), Kinds::MASK);
+                if let Some(mask) = self.dict(dict.get(b"SMask")) {
+                    leads.extend(self.stream_lead(mask.get(b"G"), Kinds::MASK));
+                }
+                // The font the state sets is selected as by `Tf` (ISO 32000-1, Table 58): item 0 of
+                // `/Font`.
+                let fonts = self.entry(value.key(b"Font"));
+                if let Some(font) = self.entry(fonts.and_then(|fonts| fonts.item(0))) {
+                    leads.push(Lead::Resource(Category::Font, font));
+                }
             }
             _ => {}
         }
+        leads
     }
 
     /// An annotation appearance: `/AP /N` — a stream or a dictionary of states (all of them).
@@ -1562,6 +1805,15 @@ impl<'l> List<'l> {
             _ => None,
         }
     }
+}
+
+/// The own `/Resources` of a stream with names or Device operators could not be read: its
+/// dictionary rules are not decided (`Lexis::unresolved`).
+fn refused(lexis: &mut Lexis, stop: &Stop) {
+    lexis.unresolved.get_or_insert(Stop {
+        reason: stop.reason.clone(),
+        cause: stop.cause,
+    });
 }
 
 /// The own `/Resources` key (`null` — as absent, ISO 32000-1 §7.3.9).

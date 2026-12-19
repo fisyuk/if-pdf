@@ -418,7 +418,7 @@ fn equivalent(info: &Object, property: &Property, kind: Kind) -> Result<(), Stri
             if left.same(&right) {
                 Ok(())
             } else {
-                Err(format!("dates are not equal (T42): XMP {xmp:?}"))
+                Err(format!("dates are not equal: XMP {xmp:?}"))
             }
         }
         (Kind::Date, _) => Err("in /Info it is not a date string".to_string()),

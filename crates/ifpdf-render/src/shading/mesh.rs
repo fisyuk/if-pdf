@@ -486,7 +486,7 @@ pub(crate) fn palette_entry(p: &Palette, value: f32, ranges: &[(f32, f32)]) -> V
 }
 
 /// The `pdf.by_standard` text: the function value at a mesh vertex is clamped to the space.
-const VERTEX_BY_STANDARD: &str = "shading: the colour of a mesh vertex is limited by the space per ISO 32000-1 Tables 82, 83; for type 5 and for an array of functions gs does not limit the function value at a vertex";
+const VERTEX_BY_STANDARD: &str = "shading: the colour of a mesh vertex is limited by the space per ISO 32000-1 Tables 82, 83, also for type 5 and for an array of functions";
 
 /// Indexed: a vertex index outside the table (§10.2).
 const OUTSIDE_PALETTE: &str = "Indexed: the vertex index is outside the table";

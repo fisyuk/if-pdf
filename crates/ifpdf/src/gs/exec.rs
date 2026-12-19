@@ -6,7 +6,8 @@ use std::io::Read;
 
 use ifpdf_content::{Interpreter, Options, Sink};
 use ifpdf_model::{
-    BoxKind, Bytes, Document, ExternalFiles, Limits, Page, Repair, RepairKind, Warning,
+    BoxKind, Bytes, Document, ExternalFiles, Limits, Page, REPAIRED_COPY, Repair, RepairKind,
+    Warning,
 };
 
 use super::boxes;
@@ -67,6 +68,9 @@ pub struct Report {
     /// The repair warnings of documents that the device opened itself (`pdfwrite`):
     /// the input number and `Document::repair_warnings` (S1-61 P4).
     pub repairs: Vec<(usize, Vec<Warning>)>,
+    /// The file of `-s<PREFIX>Omitted`, created empty at the start of the run ([`run`]); a
+    /// raster device appends the line of each drawn page.
+    pub omitted: Option<super::omitted::File>,
 }
 
 /// The repair set of an input (S1-61 P4, R2; brief S1-95, R1): the base set is all kinds with
@@ -115,6 +119,24 @@ fn repair_lines(opened: &[Opened], report: &mut Report) {
 
 fn model(label: &str, e: ifpdf_model::Error) -> CliError {
     CliError::new(e.kind.code(), format!("{label}: {}", e.message))
+}
+
+/// The hint of an input that does not open, as malformed, without `--repair` (brief S1-255, I8):
+/// `--repair` may read it, and with `-dPDFSTOPONERROR` before the input only without that switch.
+/// None when the text already ends with the hint of its refusal.
+fn repair_hint(mut error: CliError, keys: &InputKeys) -> CliError {
+    if error.code == "pdf.malformed" && !keys.repair && !error.text.ends_with(REPAIRED_COPY) {
+        let stop = if keys.stop {
+            " and without -dPDFSTOPONERROR"
+        } else {
+            ""
+        };
+        error.text = format!(
+            "{}; it may read with --repair{stop}, and {REPAIRED_COPY}",
+            error.text
+        );
+    }
+    error
 }
 
 /// PostScript white-space characters.
@@ -302,7 +324,7 @@ fn open_input(
         &Limits::default(),
         repair_set(k.stop, k.repair),
     )
-    .map_err(|e| model(&label, e))?;
+    .map_err(|e| repair_hint(model(&label, e), k))?;
     let cwd = std::env::current_dir().ok();
     let external_files = input_external_files(&label, first, before, cwd.as_deref());
     doc.set_external_files(external_files.clone());
@@ -529,6 +551,21 @@ pub fn profile(name: &str, raw: &str, path: &str, kind: Kind) -> Result<(), CliE
 
 /// Execute the plan: profiles, inputs, pages, conditions on the file, the device.
 pub fn run(plan: &Plan, stdin: &mut dyn Read, report: &mut Report) -> Result<(), CliError> {
+    // `-s<PREFIX>Omitted`: created empty before anything else, whatever the device, so that a
+    // file of an earlier run never reads as this run's; a device that draws no page writes
+    // nothing into it, with one warning.
+    if let Some(path) = plan.omitted.as_deref() {
+        report.omitted = Some(super::omitted::File::create(path)?);
+        let draws = match plan.device.family {
+            Family::Cmyk | Family::Rgb | Family::Gray => true,
+            Family::Null | Family::Pdfwrite | Family::Text => false,
+        };
+        if !draws {
+            report
+                .warnings
+                .push(super::omitted::no_lines(plan.device.name));
+        }
+    }
     // Keys before inputs (R10): profile files before the first input.
     for (name, raw, path) in &plan.profiles {
         profile(name, raw, path, plan.kind)?;
@@ -733,7 +770,9 @@ fn checks(plan: &Plan, opened: &[Opened], report: &mut Report) -> Result<(), Cli
 }
 
 struct Discard;
-impl Sink for Discard {}
+impl Sink for Discard {
+    fn omitted(&mut self, _: ifpdf_content::Omitted) {}
+}
 
 /// `nullpage`: a census of the selected pages without output; a read error is code 1 (R3). With
 /// `-dPDFSTOPONERROR` before the input a page stops as on `pdfwrite` (brief S1-139, D4;

@@ -224,14 +224,37 @@ fn api_checks_options() {
     ] {
         assert_eq!(code(good.clone()), None, "{good:?}");
     }
-    // A 0 × 0 raster (10 pt at 1 ppi) — `separate.size` before the render, with a hint.
-    assert_eq!(
-        check(at(1), &pdf(&[page("0 0 10 10", "")])),
-        (
-            Some("separate.size".to_string()),
-            "page 1: raster 0 × 0 is empty; exclude the page with the pages field".to_string()
-        )
-    );
+    // A 0 × 0 raster (10 pt at 1 ppi) — `separate.size` before the render, with a hint, on the
+    // 8-bit plates, the 1-bit plates and the 1-bit composite (brief S1-252 P3d: gs draws no page
+    // under one pixel, measure `p3d_tiny`), no file.
+    let onebit = [
+        sep::Options {
+            composite: false,
+            onebit: Some(sep::OneBit::Plates {
+                compression: sep::OneBitCompression::None,
+                screens: sep::Screens::new([1.0; 2]).unwrap(),
+            }),
+            ..at(1)
+        },
+        sep::Options {
+            plates: false,
+            onebit: Some(sep::OneBit::Composite {
+                compression: sep::OneBitCompression::None,
+                feature: false,
+            }),
+            ..at(1)
+        },
+    ];
+    for options in [at(1)].into_iter().chain(onebit) {
+        assert_eq!(
+            check(options.clone(), &pdf(&[page("0 0 10 10", "")])),
+            (
+                Some("separate.size".to_string()),
+                "page 1: raster 0 × 0 is empty; exclude the page with the pages field".to_string()
+            ),
+            "{options:?}"
+        );
+    }
 }
 
 /// S1-50 Ts5a: a Separation with an empty name — its own plate (scene 9), the spot ink file

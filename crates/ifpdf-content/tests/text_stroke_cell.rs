@@ -21,6 +21,7 @@ struct Order {
 }
 
 impl Sink for Order {
+    fn omitted(&mut self, _: ifpdf_content::Omitted) {}
     fn tiles(&mut self, tiling: &Tiling<'_>) -> Option<usize> {
         self.events.push(Ev::Cell {
             stroke: tiling.stroke,

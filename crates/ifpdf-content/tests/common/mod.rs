@@ -222,6 +222,7 @@ fn scope_name(scope: &Scope<'_>) -> &'static str {
 }
 
 impl Sink for Recorder {
+    fn omitted(&mut self, _: ifpdf_content::Omitted) {}
     fn operator(&mut self, op: &Operator<'_>) -> Flow {
         self.operators += 1;
         if let Some(check) = &mut self.op_check {

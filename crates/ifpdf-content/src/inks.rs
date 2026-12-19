@@ -217,7 +217,7 @@ impl Run<'_, '_> {
                     self.note(
                         "pdf.gs_limit",
                         format!(
-                            "spot colourant {} beyond the page capacity: gs leaves it off its separation; drawn as a colourant of its own (ISO 32000-2 8.6.6.5)",
+                            "spot colourant {} beyond the page capacity: drawn as a colourant of its own (ISO 32000-2 8.6.6.5)",
                             String::from_utf8_lossy(name.as_bytes())
                         ),
                         at,
@@ -227,7 +227,7 @@ impl Run<'_, '_> {
                     self.note(
                         "pdf.gs_limit",
                         format!(
-                            "no gs reference: more than {MAX_SPOTS} spot colourants on the page, in gs -dMaxSpots is at most 60; the colourants by the standard"
+                            "more than {MAX_SPOTS} spot colourants on the page; the colourants by the standard"
                         ),
                         at,
                     );
@@ -246,10 +246,12 @@ impl Run<'_, '_> {
                     );
                 } else {
                     // S1-201 D1 (measures `s1201`, `s1201_b`, `s1201_d`): gs reports nothing about
-                    // the space and exits 0 under `-dPDFSTOPONERROR`.
-                    self.reading(
+                    // the space and exits 0 under `-dPDFSTOPONERROR`. A `pdf.content` note: the
+                    // space is outside 8.9.7, gs gives only the device's plate warning (brief
+                    // S1-252, R7; P3h H8).
+                    self.content(
                         format!(
-                            "BI: spot colourant {} of a colour space written in the inline image (ISO 32000-2 8.9.7: a device space, an Indexed over one or a /ColorSpace resource name) beyond the page capacity: no plate on a separation device, painted through its alternate on a composite one, as gs does",
+                            "BI: spot colourant {} of a colour space written in the inline image (ISO 32000-2 8.9.7: a device space, an Indexed over one or a /ColorSpace resource name) beyond the page capacity: no plate on a separation device, painted through its alternate on a composite one",
                             String::from_utf8_lossy(name.as_bytes())
                         ),
                         at,
@@ -407,7 +409,7 @@ impl Run<'_, '_> {
                     );
                 }
                 if derived.all_name {
-                    let text = "DeviceN with the name All: gs warns about the colourant name All in DeviceN; among several names All is a spot colourant, a lone one acts as Separation All";
+                    let text = "DeviceN with the name All: among several names All is a spot colourant, a lone one acts as Separation All";
                     if measured {
                         // S1-138 D3 (measures `s1138_spaces`, `s1138_more` `dn_all`, `dn_all1`):
                         // equal to gs at `cs`, `CS` and in an image, also under the switch;

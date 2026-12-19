@@ -1347,7 +1347,12 @@ fn missing_names() -> Vec<Case> {
         )
         .spots(&[SPOT_A])
         .stream(12, cell)
-        .note("pdf.content", "gs is silent", 12, Some(b"/CSA cs")),
+        .note(
+            "pdf.content",
+            "taken from the page resources (class 2)",
+            12,
+            Some(b"/CSA cs"),
+        ),
         Case::new(
             "missing_in_glyph",
             t,
@@ -1364,7 +1369,12 @@ fn missing_names() -> Vec<Case> {
         )
         .spots(&[SPOT_A])
         .stream(15, D0)
-        .note("pdf.content", "gs is silent", 15, Some(b"/CSA cs")),
+        .note(
+            "pdf.content",
+            "taken from the page resources (class 2)",
+            15,
+            Some(b"/CSA cs"),
+        ),
         Case::new(
             "missing_in_appearance",
             t,
@@ -1376,7 +1386,12 @@ fn missing_names() -> Vec<Case> {
         )
         .spots(&[SPOT_A])
         .stream(17, b"/CSA cs 1 scn 0 0 30 30 re f")
-        .note("pdf.content", "gs is silent", 17, Some(b"/CSA cs")),
+        .note(
+            "pdf.content",
+            "taken from the page resources (class 2)",
+            17,
+            Some(b"/CSA cs"),
+        ),
         Case::new(
             "missing_form_in_cell",
             t,
@@ -3054,10 +3069,13 @@ const IN_NONE: Sections = Sections {
 };
 
 /// The substrings of the S1-22 texts by the place of the finding (the brief, change 3).
-const ACCEPTED: &str = "taken from the calling stream, as gs does (it warns that the stream inherited a resource; drawn as a gs repair)";
-const BELOW: &str = "taken from the calling stream, as gs does (it warns that the stream inherited a resource): the search went below the frame of a cell, glyph or mask";
-const PAGE_FIRST: &str = "taken from the page resources, as gs does; gs is silent (class 2)";
-const CALLER_RES: &str = "resources of the calling stream, as gs does (it warns that the stream inherited a resource; drawn as a gs repair)";
+const ACCEPTED: &str =
+    "taken from the calling stream (the stream inherited a resource; drawn repaired)";
+const BELOW: &str =
+    "taken from the calling stream: the search went below the frame of a cell, glyph or mask";
+const PAGE_FIRST: &str = "taken from the page resources (class 2)";
+const CALLER_RES: &str =
+    "resources of the calling stream (the stream inherited a resource; drawn repaired)";
 const PAGE_RES: &str = "the page resources (§7.8.3, class A)";
 
 /// `measure.py`: `FILL` of a cell and a glyph, drawing under a mask, an ExtGState with a mask.
@@ -4144,19 +4162,19 @@ pub fn s124() -> Vec<Case> {
         ),
         Case::new("cap_3", t, p(&cat(&[b"3 J ", S])), Two).note(
             "pdf.content",
-            "gs extension",
+            "an extension (class 2)",
             4,
             Some(b"3 J"),
         ),
         Case::new("join_3", t, p(&cat(&[b"3 j ", S])), Two).note(
             "pdf.content",
-            "gs extension",
+            "an extension (class 2)",
             4,
             Some(b"3 j"),
         ),
         Case::new("join_4", t, p(&cat(&[b"4 j ", S])), Two).note(
             "pdf.content",
-            "gs extension",
+            "an extension (class 2)",
             4,
             Some(b"4 j"),
         ),
@@ -4187,19 +4205,19 @@ pub fn s124() -> Vec<Case> {
         ),
         Case::new("ext_lc_3", t, p(&cat(&[b"/Tri gs ", S])), Two).note(
             "pdf.content",
-            "gs extension",
+            "an extension (class 2)",
             4,
             Some(b"/Tri gs"),
         ),
         Case::new("ext_lj_3", t, p(&cat(&[b"/NoJoin gs ", S])), Two).note(
             "pdf.content",
-            "gs extension",
+            "an extension (class 2)",
             4,
             Some(b"/NoJoin gs"),
         ),
         Case::new("ext_lj_4", t, p(&cat(&[b"/TriJ gs ", S])), Two).note(
             "pdf.content",
-            "gs extension",
+            "an extension (class 2)",
             4,
             Some(b"/TriJ gs"),
         ),
@@ -4211,7 +4229,7 @@ pub fn s124() -> Vec<Case> {
         ),
         Case::new("ext_stop", t, p(&cat(&[b"/Stop gs ", S])), G).note(
             "pdf.gs_repair",
-            "stops parsing ExtGState",
+            "ExtGState parsing stops",
             4,
             Some(b"/Stop gs"),
         ),
@@ -4295,13 +4313,13 @@ fn transparency() -> Vec<Case> {
         // D4).
         Case::new("ca_above", t, Page::new(fill, &ext("/ca 1.5")), G).note(
             "pdf.gs_repair",
-            "/ca 1.5 outside [0, 1]: clamped, as gs does",
+            "/ca 1.5 outside [0, 1]: clamped",
             4,
             Some(b"/E gs"),
         ),
         Case::new("stroke_alpha_below", t, Page::new(fill, &ext("/CA -1")), G).note(
             "pdf.gs_repair",
-            "/CA -1 outside [0, 1]: clamped, as gs does",
+            "/CA -1 outside [0, 1]: clamped",
             4,
             Some(b"/E gs"),
         ),
@@ -4721,12 +4739,12 @@ pub fn image_dict() -> Vec<Case> {
         Case::new("img_width_neg", t, img(&cat(&[b"/Width -4 /Height 1 /BitsPerComponent 8 /ColorSpace ", &sep]), data4), G)
             .spots(&[SPOT_A])
             .note("pdf.gs_repair", "negative /Width", 4, at)
-            .note("pdf.gs_repair", "(SG8)", 4, at),
+            .note("pdf.gs_repair", "/Height 0: nothing is drawn", 4, at),
         Case::new("img_bpc3", t, img(&cat(&[b"/Width 4 /Height 1 /BitsPerComponent 3 /ColorSpace ", &sep]), data4), G)
-            .note("pdf.gs_repair", "(E4)", 4, at),
+            .note("pdf.gs_repair", "/BitsPerComponent is not one of 1, 2, 4, 8, 16", 4, at),
         Case::new("img_no_bpc", t, img(&cat(&[b"/Width 4 /Height 1 /ColorSpace ", &sep]), b"\x50"), Two)
             .spots(&[SPOT_A])
-            .note("pdf.content", "(E15", 4, at),
+            .note("pdf.content", "no /BitsPerComponent: 1 is taken", 4, at),
         Case::new("img_bpc_real", t, img(&cat(&[b"/Width 4 /Height 1 /BitsPerComponent 8.0 /ColorSpace ", &sep]), data4), G)
             .spots(&[SPOT_A])
             .note("pdf.gs_repair", "/BitsPerComponent written as a fraction", 4, at),
@@ -4737,10 +4755,12 @@ pub fn image_dict() -> Vec<Case> {
                 11,
                 &stream(b"/Type /XObject /Subtype /Image /Width 4 /Height 1 /ImageMask true /BitsPerComponent 8", data4),
             ),
-            G,
+            // gs complains and does not draw the image (E7); the standard reading (Table 87, brief
+            // S1-252, D2): not drawn, a `pdf.content` note naming the clause.
+            A,
         )
         .spots(&[SPOT_A])
-        .note("pdf.gs_repair", "(E7)", 4, Some(b"/Im1 Do")),
+        .note("pdf.content", "Table 87", 4, Some(b"/Im1 Do")),
         Case::new(
             "img_mask_cs_bpc1",
             t,
@@ -4751,18 +4771,18 @@ pub fn image_dict() -> Vec<Case> {
             G,
         )
         .spots(&[SPOT_A])
-        .note("pdf.gs_repair", "(E8, E9)", 4, Some(b"/Im1 Do")),
+        .note("pdf.gs_repair", "ImageMask together with /ColorSpace", 4, Some(b"/Im1 Do")),
         Case::new("img_mask_cs_bpc8", t, img(&cat(&[b"/ImageMask true ", &gray4(b"")]), data4), G)
             .spots(&[SPOT_A])
-            .note("pdf.gs_repair", "(E8, E9)", 4, at),
+            .note("pdf.gs_repair", "ImageMask together with /ColorSpace", 4, at),
         Case::new("img_no_cs", t, img(b"/Width 4 /Height 1 /BitsPerComponent 8", data4), G)
-            .note("pdf.gs_repair", "(E5)", 4, at),
+            .note("pdf.gs_repair", "image XObject without /ColorSpace", 4, at),
         Case::new("img_abbrev", t, img(&cat(&[b"/W 4 /H 1 /BPC 8 /CS ", &sep]), data4), G)
             .spots(&[SPOT_A])
             .note("pdf.gs_repair", "abbreviation /W", 4, at),
         Case::new("img_decode_short", t, img(&gray4(b" /Decode []"), data4), Two)
             .spots(&[SPOT_A])
-            .note("pdf.content", "(E11", 4, at),
+            .note("pdf.content", "/Decode shorter than 2·n", 4, at),
         Case::new("img_decode_long", t, img(&gray4(b" /Decode [0 1 0 1]"), data4), Two)
             .spots(&[SPOT_A])
             .note("pdf.content", "/Decode longer than", 4, at),
@@ -4771,13 +4791,13 @@ pub fn image_dict() -> Vec<Case> {
             .note("pdf.gs_repair", "/Decode with a non-number", 4, at),
         Case::new("img_key_frac", t, img(&gray4(b" /Mask [63.6 128.4]"), data4), G)
             .spots(&[SPOT_A])
-            .note("pdf.gs_repair", "(M16)", 4, at),
+            .note("pdf.gs_repair", "/Mask with a fractional number", 4, at),
         Case::new("img_key_range", t, img(&gray4(b" /Mask [300 400]"), data4), G)
             .spots(&[SPOT_A])
-            .note("pdf.gs_repair", "(M15", 4, at),
+            .note("pdf.gs_repair", "/Mask with a number above", 4, at),
         Case::new("img_key_minmax", t, img(&gray4(b" /Mask [200 100]"), data4), Two)
             .spots(&[SPOT_A])
-            .note("pdf.content", "(M14", 4, at),
+            .note("pdf.content", "/Mask: min is greater than max", 4, at),
         Case::new("img_key_short", t, img(&gray4(b" /Mask [0]"), data4), Two)
             .spots(&[SPOT_A])
             .note("pdf.content", "/Mask shorter than", 4, at),
@@ -4805,7 +4825,7 @@ pub fn image_dict() -> Vec<Case> {
             Page::new(b"q 40 0 0 40 10 10 cm BI /W 1 /H 1 /BPC 8 ID \x00\x00\x00 EI Q", &res(&cs())),
             G,
         )
-        .note("pdf.gs_repair", "(E12)", 4, Some(b"BI")),
+        .note("pdf.gs_repair", "inline image without /ColorSpace: DeviceRGB", 4, Some(b"BI")),
     ]
 }
 

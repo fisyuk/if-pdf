@@ -266,7 +266,7 @@ const K1: &str = "0 0 0 1 k";
 const STD_INTERP: &str =
     "/Decode у выхода фильтра: фильтр gs не перестановочен с /Decode, равносильного входа нет";
 /// A not-ready R7+ (S1-17).
-const R7: Expect = Expect::NotReady("R7+ (S1-17)");
+const R7: Expect = Expect::NotReady("R7+");
 /// The K index `0A 32 5A 82` (§9 X1).
 const IDX: &str = "0000000A 00000032 0000005A 00000082";
 
@@ -1351,7 +1351,10 @@ pub fn table9() -> Vec<Case> {
             &[0; 4],
         )
         .pre(K1),
-        Expect::Repair,
+        // Table 87: with ImageMask true BitsPerComponent "shall be 1"; gs complains and draws
+        // nothing (E7). Read by the standard (brief S1-252, D2): not drawn, a `pdf.content` note,
+        // the page as gs draws it.
+        Expect::Match,
     );
     t.push(
         "E8",
@@ -1365,7 +1368,10 @@ pub fn table9() -> Vec<Case> {
             &h("50"),
         )
         .pre(K1),
-        Expect::Repair,
+        // Table 87: `/ColorSpace` is not permitted with `/ImageMask true`; gs draws it with an
+        // error, a mask of one bit (E8), else an ordinary image (E9); the engine draws the same
+        // (brief S1-252 P3d, D2, R7; P3h H9): matched with gs.
+        Expect::Match,
     );
     t.push(
         "E9",
@@ -1379,7 +1385,7 @@ pub fn table9() -> Vec<Case> {
             &h("10 50 90 D0"),
         )
         .pre(K1),
-        Expect::Repair,
+        Expect::Match,
     );
     t.add(
         "E10",

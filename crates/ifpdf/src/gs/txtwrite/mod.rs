@@ -92,7 +92,9 @@ fn stops(plan: &Plan, opened: &[Opened]) -> Result<(), CliError> {
 
 /// A sink that keeps nothing.
 struct Discard;
-impl ifpdf_content::Sink for Discard {}
+impl ifpdf_content::Sink for Discard {
+    fn omitted(&mut self, _: ifpdf_content::Omitted) {}
+}
 
 /// The page geometry of the extraction run.
 fn geometry(

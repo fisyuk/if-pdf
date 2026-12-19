@@ -6,6 +6,7 @@ pub mod cond;
 pub mod devices;
 pub mod exec;
 pub mod keys;
+pub mod omitted;
 pub mod output;
 pub mod pages;
 pub mod paper;
@@ -389,12 +390,16 @@ pub fn help() -> String {
         Class::NotReady => "not ready (exit 1)",
     };
     let own: Vec<_> = switches::OWN_ROWS.iter().map(|r| (r, true)).collect();
-    for (row, mine) in ROWS.iter().map(|r| (r, false)).chain(own) {
+    let own_s = switches::OWN_S_ROWS.iter().map(|r| (r, true));
+    for (row, mine) in ROWS.iter().map(|r| (r, false)).chain(own).chain(own_s) {
+        let s_key = switches::OWN_S_ROWS.iter().any(|r| std::ptr::eq(r, row));
         let names: Vec<String> = row
             .names
             .iter()
             .map(|n| {
-                if mine {
+                if s_key {
+                    format!("-s{PREFIX}{n}=<file>")
+                } else if mine {
                     format!("-d{PREFIX}{n}")
                 } else {
                     spelled(n)

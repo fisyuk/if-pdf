@@ -992,6 +992,7 @@ fn gap_causes(code: &str, v: &Value) -> Vec<String> {
     if code == "render.not_ready" {
         return check::not_ready_causes(error).map_or_else(
             || vec!["не читается".to_owned()],
+            // A group with kinds only prints them: its feature is "(<kinds>)".
             |c| c.iter().map(|(t, n)| format!("{t}: {n}")).collect(),
         );
     }

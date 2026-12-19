@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use ifpdf_conform::{RuleSet, Status};
-use ifpdf_pdfa::{RULES, SET, entry};
+use ifpdf_pdfa::{NOT_CHECKED_LINKS, RULES, SET, entry};
 
 const TSV: &str = include_str!("data/verapdf-1.30.4-rules.tsv");
 const ATTRIBUTION: &str = "# veraPDF validation profiles v1.30.4 \
@@ -80,10 +80,18 @@ fn every_row_has_class_landing_requirement_and_part_of_its_prefix() {
             );
         }
         match row.rule.status {
-            Status::NotChecked { reason } => assert!(
-                reason.contains("queue") || names_t_line(reason),
-                "{id}: 'not checked' without a queue or T row"
-            ),
+            Status::NotChecked { reason } => {
+                assert!(!reason.is_empty(), "{id}: 'not checked' without a reason");
+                let links: Vec<&str> = NOT_CHECKED_LINKS
+                    .iter()
+                    .filter(|(rule, _)| *rule == id)
+                    .map(|(_, link)| *link)
+                    .collect();
+                assert!(
+                    matches!(links.as_slice(), [link] if link.contains("queue") || names_t_line(link)),
+                    "{id}: 'not checked' without one link to a queue or T row: {links:?}"
+                );
+            }
             Status::NotImplemented { landing } => {
                 assert_eq!(
                     landing, row.landing,
@@ -93,12 +101,17 @@ fn every_row_has_class_landing_requirement_and_part_of_its_prefix() {
             Status::Checked => {}
         }
     }
+    for (id, _) in NOT_CHECKED_LINKS {
+        assert!(
+            entry(id).is_some_and(|row| matches!(row.rule.status, Status::NotChecked { .. })),
+            "{id}: a link without a 'not checked' row"
+        );
+    }
 }
 
 /// A T-line of a design (`T138`): a Latin `T` followed by a digit.
-fn names_t_line(reason: &str) -> bool {
-    reason
-        .as_bytes()
+fn names_t_line(link: &str) -> bool {
+    link.as_bytes()
         .windows(2)
         .any(|pair| pair[0] == b'T' && pair[1].is_ascii_digit())
 }

@@ -1,0 +1,186 @@
+//! Checks of CIE-based colour spaces shared by the interpreter and the converter (brief S1-252,
+//! P3h step 1): the CalRGB and CalGray dictionary over values already read, the Lab range of an
+//! ICC profile and the header of an ICCBased profile stream.
+use ifpdf_model::filter::Work;
+use ifpdf_model::{Document, Value};
+
+/// The Lab range of an ICC Lab profile, L\*, a\*, b\*: L\* 0…100, a\* and b\* −128…127 (the
+/// PCSLAB encoding, ICC.1:2022 §6.3.4.2, Tables 12 and 13). An ICCBased Lab `/Range` that differs
+/// from it is read with it (brief S1-252, R2).
+pub const LAB_RANGE: [(f32, f32); 3] = [(0.0, 100.0), (-128.0, 127.0), (-128.0, 127.0)];
+
+/// The `pdf.content` note of an ICCBased Lab `/Range` that does not match the Lab range of the
+/// profile (ISO 32000-2 §8.6.5.5, Table 65 'shall match'; brief S1-252, R2): the space reads with
+/// [`LAB_RANGE`].
+pub const ICC_LAB_RANGE_NOTE: &str = "ICCBased Lab: /Range does not match the profile (ISO 32000-2 §8.6.5.5, Table 65): read with the Lab range of the profile";
+
+/// The points of a CalRGB or CalGray dictionary that passes [`cal_check`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CalPoints {
+    /// `/WhitePoint`; `None`: a CalGray without one, read with the D50 white point by the caller
+    /// (brief S1-252, D2: gs draws it so, the table cell `col.fill.calgray_nowp`).
+    pub white: Option<[f32; 3]>,
+    /// `/BlackPoint`, 0 0 0 where absent (Tables 62, 63).
+    pub black: [f32; 3],
+}
+
+/// A fault of a CalRGB or CalGray dictionary (ISO 32000-2 Tables 62, 63): broken input.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CalFault {
+    /// A CalRGB without `/WhitePoint` (Table 63: required).
+    NoWhite,
+    /// `/WhitePoint` not of three numbers (Tables 62, 63).
+    White,
+    /// `/BlackPoint` not of three numbers (Tables 62, 63).
+    Black,
+    /// `/Matrix` of a CalRGB not of nine numbers (Table 63).
+    Matrix,
+    /// `/Gamma` of a CalRGB not of three numbers (Table 63).
+    Gamma,
+}
+
+impl CalFault {
+    /// The text of the fault, naming its table.
+    pub fn text(self) -> &'static str {
+        match self {
+            CalFault::NoWhite => "CalRGB without /WhitePoint (ISO 32000-2 Table 63: required)",
+            CalFault::White => {
+                "CalRGB or CalGray: /WhitePoint is not made of three numbers (ISO 32000-2 Tables 62, 63)"
+            }
+            CalFault::Black => {
+                "CalRGB or CalGray: /BlackPoint is not made of three numbers (ISO 32000-2 Tables 62, 63)"
+            }
+            CalFault::Matrix => {
+                "CalRGB: /Matrix is not made of nine numbers (ISO 32000-2 Table 63)"
+            }
+            CalFault::Gamma => "CalRGB: /Gamma is not made of three numbers (ISO 32000-2 Table 63)",
+        }
+    }
+
+    /// The note of a paint whose colour space has the fault: nothing of that colour is drawn.
+    pub fn note(self) -> &'static str {
+        match self {
+            CalFault::NoWhite => {
+                "CalRGB without /WhitePoint (ISO 32000-2 Table 63: required): the object is not drawn"
+            }
+            CalFault::White => {
+                "CalRGB or CalGray: /WhitePoint is not made of three numbers (ISO 32000-2 Tables 62, 63): the object is not drawn"
+            }
+            CalFault::Black => {
+                "CalRGB or CalGray: /BlackPoint is not made of three numbers (ISO 32000-2 Tables 62, 63): the object is not drawn"
+            }
+            CalFault::Matrix => {
+                "CalRGB: /Matrix is not made of nine numbers (ISO 32000-2 Table 63): the object is not drawn"
+            }
+            CalFault::Gamma => {
+                "CalRGB: /Gamma is not made of three numbers (ISO 32000-2 Table 63): the object is not drawn"
+            }
+        }
+    }
+}
+
+/// The check of a CalRGB (`rgb`) or CalGray dictionary over its arrays as read, each `None` where
+/// the key is absent or is not an array of numbers: the points, or the first fault in the order
+/// `/WhitePoint`, `/BlackPoint`, `/Matrix`, `/Gamma` (Tables 62, 63). A CalGray's `/Gamma` is a
+/// number and its dictionary has no `/Matrix`: both are not checked. Pure: no reader, no note.
+pub fn cal_check(
+    white: Option<&[f32]>,
+    black: Option<&[f32]>,
+    gamma: Option<&[f32]>,
+    matrix: Option<&[f32]>,
+    rgb: bool,
+) -> Result<CalPoints, CalFault> {
+    let white = match white {
+        Some(&[x, y, z]) => Some([x, y, z]),
+        Some(_) => return Err(CalFault::White),
+        None if rgb => return Err(CalFault::NoWhite),
+        None => None,
+    };
+    let black = match black {
+        Some(&[x, y, z]) => [x, y, z],
+        Some(_) => return Err(CalFault::Black),
+        None => [0.0; 3],
+    };
+    if rgb {
+        if matrix.is_some_and(|matrix| matrix.len() != 9) {
+            return Err(CalFault::Matrix);
+        }
+        if gamma.is_some_and(|gamma| gamma.len() != 3) {
+            return Err(CalFault::Gamma);
+        }
+    }
+    Ok(CalPoints { white, black })
+}
+
+/// The header bytes read from an ICCBased profile stream: the data colour space at bytes 16–19
+/// and the profile file signature `acsp` at bytes 36–39 (ICC.1:2022 §7.2.6, §7.2.9).
+const HEADER: usize = 40;
+
+/// What the first [`HEADER`] bytes of an ICCBased profile stream say (brief S1-252, P3h step 1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IccHeader {
+    /// A header: bytes 36–39 are `acsp`; the data colour space signature of bytes 16–19 (`GRAY`,
+    /// `RGB `, `CMYK`, `Lab ` and any other).
+    Header([u8; 4]),
+    /// No header: the stream decodes, but is shorter than 40 bytes or bytes 36–39 are not `acsp`.
+    NoHeader,
+    /// Unknown: a decode error, an image filter or a spent budget (and, for a run that does not
+    /// read headers, any stream): the space keeps the reading it had without the header.
+    Unknown,
+}
+
+impl IccHeader {
+    /// The number of components of a header's data colour space: `GRAY` 1, `RGB ` 3, `CMYK` 4;
+    /// `None` for another space, no header or unknown.
+    pub fn count(self) -> Option<u8> {
+        match self {
+            IccHeader::Header(space) => match &space {
+                b"GRAY" => Some(1),
+                b"RGB " => Some(3),
+                b"CMYK" => Some(4),
+                _ => None,
+            },
+            IccHeader::NoHeader | IccHeader::Unknown => None,
+        }
+    }
+
+    /// Whether the header's data colour space is `Lab `.
+    pub fn lab(self) -> bool {
+        self == IccHeader::Header(*b"Lab ")
+    }
+}
+
+/// The header of the ICCBased profile stream `profile` in `doc`, decoded within `budget` bytes:
+/// a whole decode, the first 40 bytes kept, the decode's warnings dropped. Also the decoded bytes
+/// spent (the external ones included), counted on an error too, for the caller's budget.
+pub fn icc_header(doc: &Document, profile: &Value, budget: usize) -> (IccHeader, usize) {
+    let Some(stream) = profile.stream() else {
+        return (IccHeader::Unknown, 0);
+    };
+    let mut work = Work::new(budget);
+    let mut head = [0u8; HEADER];
+    let mut total = 0usize;
+    let decoded = doc.decode(stream, budget, &mut work, |block| {
+        if let Some(rest) = head.get_mut(total.min(HEADER)..) {
+            let take = rest.len().min(block.len());
+            if let (Some(to), Some(from)) = (rest.get_mut(..take), block.get(..take)) {
+                to.copy_from_slice(from);
+            }
+        }
+        total = total.saturating_add(block.len());
+    });
+    let external = decoded.as_ref().map_or(0, |decoded| decoded.external);
+    let spent = total.saturating_add(external);
+    let header = match decoded {
+        Err(_) => IccHeader::Unknown,
+        Ok(decoded) if decoded.image.is_some() => IccHeader::Unknown,
+        Ok(_) if total < HEADER || head.get(36..HEADER) != Some(b"acsp".as_slice()) => {
+            IccHeader::NoHeader
+        }
+        Ok(_) => match head.get(16..20) {
+            Some(&[a, b, c, d]) => IccHeader::Header([a, b, c, d]),
+            _ => IccHeader::Unknown,
+        },
+    };
+    (header, spent)
+}

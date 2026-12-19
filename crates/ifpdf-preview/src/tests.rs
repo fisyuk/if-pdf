@@ -624,7 +624,7 @@ fn not_ready_is_refused_and_draft_warns() {
             .last()
             .unwrap()
             .text
-            .contains("R11+"),
+            .contains("not supported yet: annotation_synth"),
         "{:?}",
         refused.outcome
     );
@@ -1020,8 +1020,8 @@ fn sheet_png(name: &str, scale: f32) -> Vec<u8> {
     let expected = [
         (
             "render.draft",
-            "page 1: 'draft': skipped what is not ready: Ilya: gs_repair (q without Q at the end \
-             of the region stream)",
+            "page 1: 'draft': skipped what is not ready: not repaired: (q without Q at the end of \
+             the region stream)",
         ),
         (
             "pdf.gs_repair",
@@ -1042,7 +1042,8 @@ fn sheet_png(name: &str, scale: f32) -> Vec<u8> {
     assert_error(&refused, "render.not_ready");
     assert_eq!(
         refused.outcome.messages.last().unwrap().text,
-        "page 1: Ilya: gs_repair (q without Q at the end of the region stream)"
+        "page 1: not repaired: (q without Q at the end of the region stream); draft mode draws \
+         the page (-difPDFDraft on the command line)"
     );
     result.outputs[0].bytes.clone()
 }
@@ -1444,4 +1445,41 @@ fn feed_chunks() {
             "k {k}: chunks of 1, k - 1, k, k + 1"
         );
     }
+}
+
+/// The kinds page of the records tests (`ifpdf-render` `tests/omitted.rs`).
+#[path = "../../ifpdf-render/tests/common/omitted.rs"]
+mod omitted_pages;
+
+/// The k fall-back of the contract (brief S1-254, "Contract"): under a pixel
+/// limit that refuses k = 4 and draws at k = 2, the preview's set is the render's at 2 × the
+/// base resolution, never that of the refused attempt nor a union.
+#[test]
+fn omitted_of_the_attempt_returned() {
+    let doc = ifpdf_model::Document::open(
+        ifpdf_model::Bytes::from(omitted_pages::kinds_pdf()),
+        &ifpdf_model::Limits::default(),
+    )
+    .unwrap();
+    let page = doc.page(1).unwrap().unwrap();
+    let base = ifpdf_render::Options::new(72);
+    let at = |ppi: u32| {
+        let mut options = base.clone();
+        options.ppi = ppi;
+        options.bits = ifpdf_render::Bits::Eight;
+        ifpdf_render::render(&doc, &page, &options).unwrap()
+    };
+    // The samples written grow with the area: about 4 × at k = 2 and 16 × at k = 4 (no limit
+    // scales below 600 ppi).
+    let written = at(72).spent.pixels;
+    let mut o = PreviewOptions {
+        render: base.clone(),
+        ..Default::default()
+    };
+    o.render.limits.pixels = written * 8;
+    let got = crate::preview_plates_max_k(&doc, &page, &o, 4).unwrap();
+    assert_eq!(got.k, 2);
+    let want = at(144).omitted;
+    assert!(!want.list.is_empty());
+    assert_eq!(got.omitted, want);
 }

@@ -14,9 +14,8 @@ mod adjust;
 mod dash;
 mod geom;
 mod piece;
-/// The test machinery of the gs-equivalent input (diff review of steps 4–5, item 7): not a working
-/// API.
-#[doc(hidden)]
+/// The marks of [`stroke_marks`] (S1-253 D10) and the test machinery of the gs-equivalent input
+/// (diff review of steps 4–5, item 7): `record::recorded`, hidden, is not a working API.
 pub mod record;
 mod source;
 mod thin;
@@ -282,7 +281,7 @@ pub fn stroke_rows(
     window: (Held, &mut RowCut),
     out: &mut dyn FnMut(&Runs) -> Result<(), Error>,
 ) -> Result<(), Error> {
-    source::run(path, s, memory, spent, window, None, out)
+    source::run(path, s, memory, spent, window, None, None, out)
 }
 
 /// S1-215 P4 (A): whether the uncut [`stroke_area`] of `path` holds a span, for a stroke known to
@@ -309,6 +308,7 @@ pub fn stroke_search(
         &mut spent,
         (rows.map(|rows| (rows, (i32::MIN, i32::MAX))), &mut cut),
         Some(&found),
+        None,
         &mut |runs| {
             if !runs.is_empty() {
                 found.set(true);
@@ -317,6 +317,40 @@ pub fn stroke_search(
         },
     )?;
     Ok((found.get(), spent.fill))
+}
+
+/// S1-253 D10: the pieces and thin segments of [`stroke_rows`] without a clip or a fill, each as a
+/// [`record::Mark`] to `out` in drawing order: a piece's contours in device `fixed` (at most two
+/// subpaths, the second 'under the join'), a thin segment's ends. The same generation: flattening,
+/// the dash over the whole subpath, joins, caps, thin segments, the counts and the
+/// `stroke_segments` and `stroke_edges` limits of [`Stroke::limits`]. `window` is a closed box in
+/// `fixed` (`[x0, y0, x1, y1]`): a piece whose contour box (control points included) misses it, or
+/// a thin segment whose ends' box misses it, is not handed out, while the dash still runs over the
+/// whole subpath; `None` hands out every mark. The stroke is generated as an opaque one
+/// ([`Stroke::variant`] is not read); [`Stroke::clip`] is not read (no clip test and no thin
+/// pixels: `stroke_thin_pixels` is not charged); the recognizer memory starts empty. An error of
+/// `out` ends the stroke with that error.
+pub fn stroke_marks(
+    path: &Path,
+    s: &Stroke<'_>,
+    window: Option<[i64; 4]>,
+    spent: &mut StrokeWork,
+    out: &mut dyn FnMut(record::Mark) -> Result<(), Error>,
+) -> Result<(), Error> {
+    let s = Stroke {
+        variant: crate::Variant::Opaque,
+        ..*s
+    };
+    source::run(
+        path,
+        &s,
+        &mut Gradient::default(),
+        spent,
+        (None, &mut RowCut::default()),
+        None,
+        Some((window, out)),
+        &mut |_| Ok(()),
+    )
 }
 
 /// The stroke region: the union of pieces and thin segments (brief R7) — for stroking with a

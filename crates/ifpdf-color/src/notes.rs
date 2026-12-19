@@ -41,6 +41,9 @@ pub(crate) struct Collector {
     /// a repeat, brief R2).
     seen: BTreeSet<(Bucket, &'static str, Cow<'static, str>)>,
     limit: usize,
+    /// The last note offered, repeats included, and the count of notes offered so far
+    /// ([`crate::Converter::last_note`]).
+    last: Option<(u64, &'static str, Cow<'static, str>)>,
 }
 
 impl Collector {
@@ -49,7 +52,14 @@ impl Collector {
             notes: Notes::default(),
             seen: BTreeSet::new(),
             limit,
+            last: None,
         }
+    }
+
+    pub(crate) fn last(&self) -> Option<(u64, &'static str, &str)> {
+        self.last
+            .as_ref()
+            .map(|(count, code, text)| (*count, *code, text.as_ref()))
     }
 
     pub(crate) fn push(
@@ -59,6 +69,14 @@ impl Collector {
         text: impl Into<Cow<'static, str>>,
     ) {
         let key = (bucket, code, text.into());
+        let count = self.last.as_ref().map_or(0, |(count, ..)| *count) + 1;
+        // A repeat of the last note keeps its text: only the count moves.
+        match &mut self.last {
+            Some((last, last_code, last_text)) if *last_code == code && *last_text == key.2 => {
+                *last = count;
+            }
+            last => *last = Some((count, code, key.2.clone())),
+        }
         if self.seen.contains(&key) {
             return;
         }
@@ -83,5 +101,24 @@ impl Collector {
 
     pub(crate) fn finish(self) -> Notes {
         self.notes
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Bucket, Collector};
+
+    /// A repeat of the last note counts without a new copy of its text; another text is kept.
+    #[test]
+    fn last_note_repeat_keeps_its_text() {
+        let mut collector = Collector::new(8);
+        collector.push(Bucket::Warning, "pdf.color", String::from("a note"));
+        let first = collector.last().map(|(_, _, text)| text.as_ptr());
+        collector.push(Bucket::Warning, "pdf.color", String::from("a note"));
+        let (count, _, text) = collector.last().expect("the last note");
+        assert_eq!(count, 2);
+        assert_eq!(Some(text.as_ptr()), first, "the repeat copied the text");
+        collector.push(Bucket::Warning, "pdf.color", String::from("another"));
+        assert_eq!(collector.last(), Some((3, "pdf.color", "another")));
     }
 }

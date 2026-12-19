@@ -466,7 +466,7 @@ fn page_warnings<T>(moved: &mut Moved<T>) {
     add(
         "transfer.widget_dropped",
         report.widgets_dropped,
-        "field widgets not transferred (fields are not transferred with pages, as gs does)",
+        "field widgets not transferred (fields are not transferred with pages)",
     );
     add(
         "transfer.beads",

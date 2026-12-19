@@ -553,7 +553,7 @@ fn t6_table_and_determinism() {
         .collect();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].state, State::Base);
-    assert_eq!(rows[0].owner, "S1-72 P4");
+    assert_eq!(rows[0].owner, "S1-72/P4");
     let d = dir("s172-t6");
     let input = t1_input();
     let first = converted(&d, &input, &["-sColorConversionStrategy=Gray"]);
@@ -995,7 +995,10 @@ fn p_preserve_pair() {
         vec!["-sColorConversionStrategy=LeaveColorUnchanged", sep],
     ] {
         let err = fails(&d, &input, &args, "switch.unsupported");
-        assert!(err.contains("gs writes spots as DeviceRGB"), "{err}");
+        assert!(
+            err.contains("spots of this kind without -sColorConversionStrategy"),
+            "{err}"
+        );
     }
     // The gs default, `true`, stays without action.
     assert_eq!(

@@ -166,6 +166,35 @@ impl RepairKind {
     }
 }
 
+/// The words of [`REPAIRED_COPY`], as a literal for `concat!`.
+macro_rules! repaired_copy {
+    () => {
+        "-sDEVICE=pdfwrite can then write a repaired copy: ifpdf --repair -sDEVICE=pdfwrite -o \
+         <copy.pdf> <file>"
+    };
+}
+
+/// The end of every repair hint (brief S1-255, I8): the command that writes a repaired copy. The
+/// hints of [`hint`] and the hint of the command line on a malformed input end with it.
+pub const REPAIRED_COPY: &str = repaired_copy!();
+
+/// The suffix of a text that names a missing repair kind (brief S1-255, I8): how the command line
+/// reads the file and writes a repaired copy. A kind of the `-dPDFSTOPONERROR` set
+/// ([`RepairKind::stop`]) is kept under that switch, so the words about it are left out.
+pub(crate) const fn hint(kind: RepairKind) -> &'static str {
+    if kind.stop() {
+        concat!(
+            "; the command line reads it with --repair, and ",
+            repaired_copy!()
+        )
+    } else {
+        concat!(
+            "; the command line reads it with --repair and without -dPDFSTOPONERROR, and ",
+            repaired_copy!()
+        )
+    }
+}
+
 /// A set of repair kinds.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub struct Repair {

@@ -188,7 +188,9 @@ pub(crate) fn plan(
 ) -> Result<(Vec<PagePlan>, Vec<PageWidget>), Error> {
     let source = session.tr.source;
     if session.members.is_none() {
-        return Err(argument("page transfer without the R4 set"));
+        return Err(argument(
+            "page transfer without the source's annotation and form field set",
+        ));
     }
     let mut counts: BTreeMap<usize, usize> = BTreeMap::new();
     let mut plans = Vec::with_capacity(numbers.len());

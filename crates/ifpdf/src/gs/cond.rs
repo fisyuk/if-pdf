@@ -117,8 +117,7 @@ pub fn cid_type0(data: &ifpdf_info::Data, pages: &[u32]) -> Option<String> {
         let page = on(&f.pages, pages)?;
         (f.descendant.as_deref() == Some("CIDFontType0")).then(|| {
             format!(
-                "page {page}: font {} is CIDFontType0: gs draws its glyphs without the glyph \
-                 cache in a shape not described yet",
+                "page {page}: font {} is CIDFontType0: its glyphs without the glyph cache are not supported yet",
                 f.name.as_deref().unwrap_or("?")
             )
         })
@@ -257,13 +256,11 @@ pub fn intent(
         return Ok(None);
     };
     if !cmyk {
-        return Ok(Some(
-            "the output intent profile is not CMYK (gs proofs with it)".to_owned(),
-        ));
+        return Ok(Some("the output intent profile is not CMYK".to_owned()));
     }
     if switches.iter().any(|s| s.name == "OutputICCProfile") {
         return Ok(Some(
-            "with -sOutputICCProfile gs proofs with the output intent profile".to_owned(),
+            "with -sOutputICCProfile the output intent profile acts as a proof profile".to_owned(),
         ));
     }
     Ok(None)
@@ -281,7 +278,7 @@ pub fn device_intent(
     let chosen = output_profile(doc, switches)?;
     notes.extend(chosen.notes);
     Ok(chosen.profile.map(|_| {
-        format!("gs proofs with the output intent profile; use -d{PREFIX}Proof -dUsePDFX3Profile")
+        format!("the output intent profile acts as a proof profile here; use -d{PREFIX}Proof -dUsePDFX3Profile")
     }))
 }
 
@@ -314,8 +311,7 @@ pub fn halftone(doc: &Document, pages: &[u32]) -> Result<Option<String>, CliErro
         }
         if found {
             return Ok(Some(format!(
-                "page {number}: an ExtGState has /HT, gs removes halftones; \
-                 not supported yet: removing device settings (engine queue)"
+                "page {number}: an ExtGState has /HT; not supported yet: removing device settings (engine queue)"
             )));
         }
     }

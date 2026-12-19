@@ -81,6 +81,7 @@ impl Checker<'_> {
 }
 
 impl Sink for Checker<'_> {
+    fn omitted(&mut self, _: ifpdf_content::Omitted) {}
     fn operator(&mut self, op: &Operator<'_>) -> Flow {
         let span = op.span;
         self.bounds(&span);

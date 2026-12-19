@@ -70,7 +70,7 @@ impl ColorKey {
             return Err(not_ready("/Mask is longer than 2·n"));
         }
         if numbers.iter().any(|v| v.is_nan() || *v < 0.0) {
-            return Err(repair("/Mask with a negative number: not drawn (M8)"));
+            return Err(repair("/Mask with a negative number: not drawn"));
         }
         let mut ranges = Vec::with_capacity(components);
         for pair in numbers.chunks(2) {

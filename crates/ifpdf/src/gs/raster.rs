@@ -862,7 +862,7 @@ fn pages(
     let mut n = 0u32;
     let mut text = String::new();
     let mut stream = Vec::new();
-    for (source, o) in plan.inputs.iter().zip(opened) {
+    for (index, (source, o)) in plan.inputs.iter().zip(opened).enumerate() {
         let Some(doc) = &o.doc else { continue };
         let (Some(first), Some(last_page)) = (o.pages.first(), o.pages.last()) else {
             continue;
@@ -897,16 +897,14 @@ fn pages(
             if black && synth && !plan.draft {
                 let kinds =
                     std::collections::BTreeSet::from([ifpdf_content::Feature::AnnotationSynth]);
-                let missing: Vec<String> = ifpdf_render::missing(&kinds)
-                    .iter()
-                    .map(|m| {
-                        let names: Vec<&str> = m.features.iter().map(|f| f.name()).collect();
-                        format!("{}: {}", m.task, names.join(", "))
-                    })
-                    .collect();
+                let missing = ifpdf_render::missing_list(&ifpdf_render::missing(&kinds));
                 return Err(CliError::new(
                     "render.not_ready",
-                    format!("{}: page {number}: {}", o.label, missing.join("; ")),
+                    format!(
+                        "{}: page {number}: {missing}{}",
+                        o.label,
+                        ifpdf_render::DRAFT_HINT
+                    ),
                 ));
             }
             // S1-184 D3 (measure `s1184` `all_fill`): a device without plates paints the
@@ -961,7 +959,7 @@ fn pages(
                 ..Options::default()
             };
             let separate = Separate::default();
-            let warnings = match output {
+            let done = match output {
                 Output::File(t) if dev.disk(output) => {
                     let (dir, file) = split(&t.name(n));
                     let sink = Disk {
@@ -972,7 +970,6 @@ fn pages(
                     separate
                         .run_named(doc, &options, &names, &sink, resources.clone())
                         .map_err(|e| api(e, &o.label))?
-                        .warnings
                 }
                 _ => {
                     let sink = MemorySink::new();
@@ -1001,10 +998,10 @@ fn pages(
                             }
                         }
                     }
-                    done.warnings
+                    done
                 }
             };
-            for (code, w) in warnings {
+            for (code, w) in done.warnings {
                 // Repair codes — only by the end line (S1-61 P4, diff review item 1).
                 if repair_code(code) {
                     continue;
@@ -1012,6 +1009,10 @@ fn pages(
                 report
                     .warnings
                     .push(format!("Warning: {code}: {}: {w}", o.label));
+            }
+            // One page per call: its set is the first page's of the data.
+            if let Some(page) = done.data.pages.first() {
+                super::omitted::records(report, (index, &o.label, number), &page.omitted)?;
             }
         }
     }

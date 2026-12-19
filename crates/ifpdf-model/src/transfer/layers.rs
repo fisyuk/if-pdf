@@ -324,7 +324,7 @@ pub(crate) fn plan(
         session.warnings.push(warning(
             "transfer.ocg_unlisted",
             format!(
-                "source OCG outside its /OCGs (§8.11.4.2: every OCG is in /OCGs): {unlisted}; the state is by /D, as gs does"
+                "source OCG outside its /OCGs (§8.11.4.2: every OCG is in /OCGs): {unlisted}; the state is by /D"
             ),
         ));
     }

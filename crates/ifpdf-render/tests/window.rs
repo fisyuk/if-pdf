@@ -1542,7 +1542,7 @@ fn image_notes_lab() {
             &[128, 255, 0],
         )],
     );
-    check_notes("lab", &pdf, NOTES_WINDOW, "Lab always relative to D50");
+    check_notes("lab", &pdf, NOTES_WINDOW, "Lab relative to /WhitePoint");
 }
 
 /// T1 (b), Ts3: a CalRGB image; its black is the same by either gamma, its colour (outside the
@@ -1559,7 +1559,12 @@ fn image_notes_cal() {
             &[200, 60, 120],
         )],
     );
-    check_notes("cal", &pdf, NOTES_WINDOW, "CAT02");
+    check_notes(
+        "cal",
+        &pdf,
+        NOTES_WINDOW,
+        "CalRGB and CalGray use the exact gamma",
+    );
 }
 
 /// T1 (b), C10: a DeviceRGB image on a page whose group space is an ICCBased RGB other than the
@@ -1651,7 +1656,7 @@ fn image_notes_separation() {
         "separation",
         &pdf,
         NOTES_WINDOW,
-        "Lab always relative to D50",
+        "Lab relative to /WhitePoint",
     );
 }
 
@@ -2988,7 +2993,7 @@ fn shading_notes_edge() {
         "/Pattern << /P0 << /PatternType 2 /Shading 5 0 R >> >> /ExtGState << /G << /ca 0.5 >> >>",
         vec![AXIAL.as_bytes().to_vec()],
     );
-    check_notes("edge", &pdf, NOTES_WINDOW, "trims the edge");
+    check_notes("edge", &pdf, NOTES_WINDOW, "the coverage is as for a fill");
     check_shading_work("edge", &pdf);
 }
 
@@ -3028,7 +3033,12 @@ fn shading_notes_background() {
                 .to_vec(),
         ],
     );
-    check_notes("background", &pdf, NOTES_WINDOW, "trims the edge");
+    check_notes(
+        "background",
+        &pdf,
+        NOTES_WINDOW,
+        "the coverage is as for a fill",
+    );
     // T2's assertion, as the brief's T3 names it. It guards nothing T2 does not: the probe stops
     // at its first background row, before any piece or function call, and the background colour
     // hits the device cache (R6 leaves it green).
@@ -4280,6 +4290,122 @@ fn images_served() {
                 "{name}: {window:?}: {after:?}"
             );
         }
+    }
+}
+
+/// An ICC v2 profile with Lab data and PCS (class `spac`): `wtpt` D50 and an identity lut16
+/// `A2B0` of grid 2, as `lab_profile` of `tests/standard/colour.rs` (ICC.1:2001-04). Its Lab range
+/// is L* 0…100, a* and b* −128…127.
+fn lab_profile() -> Vec<u8> {
+    let s15 = |v: f64| ((v * 65536.0).round() as i32).to_be_bytes();
+    let d50: Vec<u8> = [0.9642, 1.0, 0.8249].iter().flat_map(|&v| s15(v)).collect();
+    let mut wtpt = b"XYZ \0\0\0\0".to_vec();
+    wtpt.extend(&d50);
+    let mut lut = b"mft2\0\0\0\0".to_vec();
+    lut.extend([3u8, 3, 2, 0]);
+    for r in 0..3 {
+        for c in 0..3 {
+            lut.extend(s15(if r == c { 1.0 } else { 0.0 }));
+        }
+    }
+    lut.extend(2u16.to_be_bytes());
+    lut.extend(2u16.to_be_bytes());
+    let ends: Vec<u8> = (0..3).flat_map(|_| [0u8, 0, 0xff, 0xff]).collect();
+    lut.extend(&ends);
+    for i in 0..8u32 {
+        for k in [2u32, 1, 0] {
+            lut.extend((65535 * (((i >> k) & 1) as u16)).to_be_bytes());
+        }
+    }
+    lut.extend(&ends);
+    let tags: [(&[u8; 4], &Vec<u8>); 2] = [(b"wtpt", &wtpt), (b"A2B0", &lut)];
+    let offset = 128 + 4 + 12 * tags.len();
+    let mut table = Vec::new();
+    let mut body: Vec<u8> = Vec::new();
+    for (sig, data) in tags {
+        table.extend(sig);
+        table.extend(((offset + body.len()) as u32).to_be_bytes());
+        table.extend((data.len() as u32).to_be_bytes());
+        body.extend(data.iter());
+        while !body.len().is_multiple_of(4) {
+            body.push(0);
+        }
+    }
+    let size = offset + body.len();
+    let mut out = (size as u32).to_be_bytes().to_vec();
+    out.extend([0u8; 4]);
+    out.extend(0x0210_0000u32.to_be_bytes());
+    out.extend(b"spacLab Lab ");
+    out.extend([0u8; 12]);
+    out.extend(b"acsp");
+    out.extend([0u8; 28]);
+    out.extend(&d50);
+    out.extend([0u8; 48]);
+    out.extend((tags.len() as u32).to_be_bytes());
+    out.extend(table);
+    out.extend(body);
+    out
+}
+
+/// Brief S1-252, I1 (the coordinator's ruling 2): an ICCBased `/N 3` image without `/Decode`
+/// whose Lab profile has a narrower `/Range` (its default `/Decode` is the profile's Lab range,
+/// from the profile header) at the page's top. After the put, a window that misses it (the draw
+/// served from its S1-238 record) and one that meets it (painted from the store's rows) each
+/// equal their fresh render in plates, notes and every `Spent` field; the fresh draw reads the
+/// header, and the work the served one ran has no `image_work`: it takes the header's answer from
+/// the record.
+#[test]
+fn icc_lab_served_reads_no_header() {
+    let window = |x, y, width, height| Window {
+        x,
+        y,
+        width,
+        height,
+    };
+    let samples = [200u8, 100, 40, 50, 180, 220, 128, 128, 128, 30, 60, 90];
+    let pdf = images_page(
+        "q 120 0 0 90 10 330 cm /Im Do Q",
+        "/Im 5 0 R",
+        vec![
+            image_object(2, 2, "[/ICCBased 6 0 R]", 8, "", &samples),
+            stream("/N 3 /Range [0 50 -20 20 -20 20]", &lab_profile()),
+        ],
+    );
+    let doc = Arc::new(open(&pdf.bytes()));
+    let page = doc.page(1).expect("page 1").expect("page");
+    let kept = KeptDocument::new(doc.clone(), u64::MAX);
+    let render = |window: Window, kept: Option<&KeptDocument>| {
+        let options = strip_options(window, Options::new(PPI).limits.memory, kept);
+        let mut plates: Vec<(u32, Plates)> = Vec::new();
+        let (result, ran, content) =
+            ifpdf_render::render_rows_measured(&doc, &page, &options, &mut |y, rows| {
+                plates.push((y, rows));
+                Ok(())
+            });
+        (plates, format!("{result:?} {content:?}"), ran)
+    };
+    render(window(0, 0, 150, 200), Some(&kept));
+    for (window, meets) in [
+        (window(0, 480, 200, 100), false),
+        (window(0, 40, 200, 60), true),
+    ] {
+        let (plates, told, ran) = render(window, None);
+        assert_ne!(
+            ran.image_work, 0,
+            "{window:?}: the fresh draw reads the header"
+        );
+        // The window that meets the image holds its marks only (the page's fill is below it).
+        let inked = plates.iter().any(|(_, rows)| {
+            rows.planes.iter().any(|plane| match &plane.samples {
+                Samples::U8(v) => v.iter().any(|&x| x != 0),
+                Samples::U16(v) => v.iter().any(|&x| x != 0),
+            })
+        });
+        assert!(inked || !meets, "{window:?}: the image's marks");
+        let got = render(window, Some(&kept));
+        assert_eq!(got.1, told, "{window:?}");
+        assert!(got.0 == plates, "{window:?}: the plates");
+        assert_eq!(got.2.image_work, 0, "{window:?}: the work that ran");
     }
 }
 

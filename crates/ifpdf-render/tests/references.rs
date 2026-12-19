@@ -168,9 +168,7 @@ fn a_null_key_in_the_state_of_a_shading_pattern() {
         let (plates, notes) = with(state);
         assert_eq!(plates, plain, "{state}");
         assert!(
-            notes.len() == 1
-                && notes[0].contains(key)
-                && notes[0].ends_with("gs paints nothing with the pattern"),
+            notes.len() == 1 && notes[0].contains(key) && notes[0].starts_with("standard: "),
             "{state}: {notes:?}"
         );
     }
@@ -180,7 +178,9 @@ fn a_null_key_in_the_state_of_a_shading_pattern() {
     assert_eq!(with("/ExtGState 5 0 R").1, [""; 0]);
     let error = try_paint(&page_with("/ExtGState << /LW 5 0 R >>")).expect_err("a loop");
     assert!(
-        error.to_string().contains("ExtGState of a pattern"),
+        error
+            .to_string()
+            .contains("not supported yet: ExtGState of a pattern: shading_2 (LW)"),
         "{error}"
     );
 }

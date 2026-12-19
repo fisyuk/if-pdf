@@ -387,6 +387,7 @@ fn program_of(spec: FontSpec) -> Result<ifpdf_font::Program, Refusal> {
 fn features_of(spec: &FontSpec) -> std::collections::BTreeSet<Feature> {
     struct Quiet;
     impl Sink for Quiet {
+        fn omitted(&mut self, _: ifpdf_content::Omitted) {}
         fn paint(&mut self, _: &Paint<'_>) -> Flow {
             Flow::Continue
         }

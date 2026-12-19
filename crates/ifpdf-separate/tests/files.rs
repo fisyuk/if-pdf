@@ -439,7 +439,7 @@ fn synthetic_files(step: usize) {
                     errors.push(format!("{label}: outputs on a refusal"));
                 }
                 let text = error_text(&run);
-                if !text.starts_with("page 1: ") || !text.contains(task) {
+                if !text.starts_with("page 1: ") || !text.contains(ifpdf_render::task_words(task)) {
                     errors.push(format!("{label}: refusal text {text:?}"));
                 }
                 checked.fetch_add(1, Ordering::Relaxed);
@@ -786,7 +786,8 @@ fn not_ready_page_refuses_before_any_raster() {
     assert_eq!(error_code(&refused).as_deref(), Some("render.not_ready"));
     assert_eq!(
         error_text(&refused),
-        "page 3: gs draws, we do not: text_type0_cmap_refused"
+        "page 3: font not drawn: text_type0_cmap_refused; draft mode draws the page \
+         (-difPDFDraft on the command line)"
     );
     // One A4 plate at 300 ppi is 2,480 × 3,508 bytes; none was allocated.
     let plane = 2480 * 3508;
@@ -805,8 +806,8 @@ fn not_ready_page_refuses_before_any_raster() {
     );
     assert_eq!(
         error_text(&run2),
-        "page 1: gs draws, we do not: text_type0_cmap_refused; \
-         page 3: gs draws, we do not: text_type0_cmap_refused"
+        "page 1: font not drawn: text_type0_cmap_refused; page 3: font not drawn: \
+         text_type0_cmap_refused; draft mode draws the page (-difPDFDraft on the command line)"
     );
 
     let draft = run(
@@ -827,7 +828,7 @@ fn not_ready_page_refuses_before_any_raster() {
             assert_eq!(
                 skipped,
                 &vec![json!({
-                    "task": "gs draws, we do not",
+                    "task": "font not drawn",
                     "features": ["text_type0_cmap_refused", "text_type0_predefined"]
                 })]
             );

@@ -47,6 +47,15 @@ impl StateA {
     }
 }
 
+/// What a form group with a forbidden `/CS` draws (brief S1-252, D2, D6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Forbidden {
+    /// The group without its `/CS`: in the space of its parent.
+    Ignore,
+    /// The form is not drawn.
+    Skip,
+}
+
 pub(crate) struct Compose {
     /// The buffer stack; `None` — before the event `Scope::Page` (it is built then).
     stack: Option<Blend>,
@@ -118,6 +127,11 @@ pub(crate) struct Compose {
     pub(crate) standard: Vec<String>,
     /// Read as gs where the standard forbids (`pdf.gs_reading`; brief S1-40, R5).
     pub(crate) reading: Vec<String>,
+    /// A group the standard forbids, ignored or not drawn (`pdf.content`; brief S1-252, D2, D6).
+    pub(crate) content: Vec<String>,
+    /// A group the standard forbids, drawn as gs repairs it (`pdf.gs_repair`, never a refusal;
+    /// brief S1-252, D2, R7).
+    pub(crate) repaired: Vec<String>,
     /// An error converting the buffer (the lcms link failed on the buffer data).
     convert_failed: bool,
     /// The image being drawn now (step 5): how each segment is applied.
@@ -1802,7 +1816,7 @@ impl Recorder {
         if cfg!(debug_assertions)
             && let Some(crate::list::Cmd::Blend(cmd)) = self.sink.open_mut()
         {
-            debug_assert_eq!(cmd.last_bytes(), bytes, "a run part's data bytes (D5)");
+            debug_assert_eq!(cmd.last_bytes(), bytes, "a run part's data bytes");
         }
         self.sink.part(i64::from(y), bytes);
     }
@@ -2307,51 +2321,52 @@ pub(crate) struct Part {
 
 /// 'By the standard' records: the stroke alpha in the object's temporary group (ISO 32000-1
 /// §11.6.4.4, Table 58; measurement G1–G3, K9–K15).
-const STROKE_TEMP_CA: &str = "stroke: by the standard (ISO 32000-1 §11.6.4.4, Table 58), gs differs: in the temporary group of the object (soft mask; overprint at a mode other than Normal) the stroke alpha is CA; gs takes ca";
+const STROKE_TEMP_CA: &str = "stroke: by the standard (ISO 32000-1 §11.6.4.4, Table 58): in the temporary group of the object (soft mask; overprint at a mode other than Normal) the stroke alpha is CA";
 /// A pixel that gs's row-by-row variant paints twice (a narrow cut-out narrower than a pixel: two
 /// row segments touch it; measurement of step 5v, stand s112) — gs composes it twice; an object by
 /// the standard — one alpha and one mode per pixel (ISO 32000-1 §11.3.3, §11.6.2).
-pub(crate) const DOUBLE_PAINT: &str = "fill or stroke: by the standard (ISO 32000-1 §11.3.3, §11.6.2), gs differs: a pixel touched by two segments of a line of the scanline painting (a narrow notch) is composed twice by gs";
+pub(crate) const DOUBLE_PAINT: &str = "fill or stroke: by the standard (ISO 32000-1 §11.3.3, §11.6.2): a pixel touched by two segments of a line of the scanline painting (a narrow notch) is composed once";
 /// The modes `Tr` 1, 2, 5, 6: the glyphs of a show overlapped where the show object and the glyph
 /// objects give a different result (measurement of step 5g, `method/m_tstroke.py`).
-const TEXT_GLYPHS: &str = "text in modes 1, 2, 5, 6: by the standard (ISO 32000-1 §9.3.6, §9.3.8, §11.7.4.4) a glyph is its own object, fill and stroke by glyph; gs differs: the path of the whole show is stroked (and filled with a stroke) once: the overlap of glyphs is composed once, the stroke lies over the fills of all glyphs";
+const TEXT_GLYPHS: &str = "text in modes 1, 2, 5, 6: by the standard (ISO 32000-1 §9.3.6, §9.3.8, §11.7.4.4) a glyph is its own object, fill and stroke by glyph";
 /// The modes 2 and 6 with `op`, `OP` and `ca` = `CA` ≠ 1 (measurement of step 5g,
 /// `method/m_tstroke_op.py`): over a painted background gs does not apply the stroke (the stroke
 /// plates are as the background), over an empty one — it applies it; a `B` path with the same state
 /// — applies it.
-const TEXT_OP_GROUP: &str = "text in modes 2, 6 with op, OP and ca = CA ≠ 1: by the standard (ISO 32000-1 §11.7.4.4) an implicit non-knockout group, fill and stroke with CompatibleOverprint; gs differs: over a painted backdrop the stroke of glyphs disappears";
-const FILL_STROKE_MASK_CA: &str = "fill and stroke by one operator: by the standard (ISO 32000-1 §11.7.4.4, §11.6.4.4), gs differs: under a soft mask at ca ≠ CA a knockout group, fill with ca, stroke with CA; gs puts both into a temporary group with ca";
+const TEXT_OP_GROUP: &str = "text in modes 2, 6 with op, OP and ca = CA ≠ 1: by the standard (ISO 32000-1 §11.7.4.4) an implicit non-knockout group, fill and stroke with CompatibleOverprint";
+const FILL_STROKE_MASK_CA: &str = "fill and stroke by one operator: by the standard (ISO 32000-1 §11.7.4.4, §11.6.4.4): under a soft mask at ca ≠ CA a knockout group, fill with ca, stroke with CA";
 
 /// A fill with a shading pattern in the shading's temporary group (`research/27` §7.4: `ca` ≠ 1 or
 /// a mode not idempotent for shading; measurement of step 5g, `method/m_shade.py`, the sets `pat`,
 /// `op2`): gs loses the edge pixels — the coverage is cut by a rectangle — and overprint; `sh` with
 /// the same clip draws as without a group.
-pub(crate) const SHADING_PATTERN_GROUP: &str = "fill with a shading pattern: by the standard (ISO 32000-1 §8.7.4.4, §11.7.4.3) the coverage is as for a fill, overprint works; gs differs: at ca ≠ 1 or a mode that is not idempotent for a shading it trims the edge and loses overprint (sh with the same clip is as by the standard)";
+pub(crate) const SHADING_PATTERN_GROUP: &str = "fill with a shading pattern at ca ≠ 1 or a mode that is not idempotent for a shading: by the standard (ISO 32000-1 §8.7.4.4, §11.7.4.3) the coverage is as for a fill, overprint works";
 
 /// A fill with a shading pattern under a soft mask at a mode not idempotent for shading (brief
 /// S1-39, R3; measurements `method/brief_mask.py`, `brief_mask2.py`): gs cuts what the pattern
 /// draws by the frame of the shading group (`research/27` §18.5).
-pub(crate) const PATTERN_MASK_CUT: &str = "fill with a shading pattern under a soft mask: by the standard (ISO 32000-1 §8.7.4.4) the coverage is as for a fill; gs differs: at a mode that is not idempotent for a shading it trims the edge by the box of the shading group (research/27 §18.5)";
+pub(crate) const PATTERN_MASK_CUT: &str = "fill with a shading pattern under a soft mask at a mode that is not idempotent for a shading: by the standard (ISO 32000-1 §8.7.4.4) the coverage is as for a fill";
 
 /// A kind without a model: `B` with `/BM /CompatibleOverprint` (measurement of step 5v, Zh37: gs
 /// does not draw the stroke, the mechanism is not established).
-const FILL_STROKE_COMPATIBLE: &str = "fill and stroke by one operator with /BM /CompatibleOverprint: gs does not draw the stroke, the model is not measured";
+const FILL_STROKE_COMPATIBLE: &str =
+    "fill and stroke by one operator with /BM /CompatibleOverprint";
 
 /// 'By the standard' records of images: `/Mask` and the own `/SMask` against the state mask.
-const MASK_OVER_STATE: &str = "image: by the standard (ISO 32000-1 §11.6.4.3), gs differs: the /Mask of an image (a stream or a key) cancels the mask of the state; gs applies it";
-const SMASK_OVER_STATE: &str = "image: by the standard (ISO 32000-1, Table 89, SMask), gs differs: its own /SMask cancels the mask of the state only for the image; gs masks the next objects of the same state with the mask of the image";
+const MASK_OVER_STATE: &str = "image: by the standard (ISO 32000-1 §11.6.4.3): the /Mask of an image (a stream or a key) cancels the mask of the state";
+const SMASK_OVER_STATE: &str = "image: by the standard (ISO 32000-1, Table 89, SMask): its own /SMask cancels the mask of the state only for the image";
 
 /// The 'by the standard' record of an image under a soft mask of the state, in a group under one or
 /// in the content of a mask, where the fit of gs paints other pixels or takes other samples
 /// (S1-247, kind `image_mask_fit`). Worded for a later object too, which gs does not fit.
-pub(crate) const IMAGE_MASK_FIT: &str = "image: by the standard (ISO 32000-2 §10.7.4), gs differs: under a soft mask of the state, and in the content of a mask, an image paints the pixels whose centres lie inside it; gs grows the images of the first object painted under the mask, and those in the content of a mask, to whole pixels";
+pub(crate) const IMAGE_MASK_FIT: &str = "image: by the standard (ISO 32000-2 §10.7.4): under a soft mask of the state, and in the content of a mask, an image paints the pixels whose centres lie inside it";
 
 /// 'By the standard' records: text under a state mask (ISO 32000-1 §9.3.8, §11.6.4.3 NOTE). gs puts
 /// each show under a mask into its own group (`research/27` §7.2).
-const TK_MASK: &str = "text: by the standard (ISO 32000-1 §9.3.8), gs differs: at TK true and a soft mask each glyph is masked, a later one knocks out an earlier one; for overlapping shows gs masks the later show over the earlier one";
-const TK_FALSE_MASK: &str = "text: by the standard (ISO 32000-1 §9.3.8, §11.6.4.3 NOTE), gs differs: at TK false and a soft mask each glyph is its own object under the mask, the overlap of glyphs of one show is masked twice; gs puts the show into one group under the mask";
+const TK_MASK: &str = "text: by the standard (ISO 32000-1 §9.3.8): at TK true and a soft mask each glyph is masked, a later one knocks out an earlier one";
+const TK_FALSE_MASK: &str = "text: by the standard (ISO 32000-1 §9.3.8, §11.6.4.3 NOTE): at TK false and a soft mask each glyph is its own object under the mask, the overlap of glyphs of one show is masked twice";
 
-const NESTED_ET: &str = "text: by the standard (ISO 32000-1 §9.3.8), gs differs: ET of a nested text (a Type 3 glyph, a form) does not release the TK group of the outer text; gs releases it and complains";
+const NESTED_ET: &str = "text: by the standard (ISO 32000-1 §9.3.8): ET of a nested text (a Type 3 glyph, a form) does not release the TK group of the outer text";
 
 /// How many last glyphs (their parts: for a fill with a stroke — two) under a mask the overlap
 /// accounting remembers (for the `pdf.by_standard` record; an overlap with an earlier glyph gives
@@ -2396,9 +2411,9 @@ impl TextLevel {
 /// differently from the union of the glyph stroke (measurement A3 `O-glif-tekst-d1-1-*`: own ≠ gs
 /// at all ppi; at 72 ppi gs `1 Tr` = `2 Tr`), no model. A fill with a stroke (`Tr` 2, 6) — the
 /// glyph union, as gs (`O-glif-tekst-d1-2-*`).
-pub(crate) const GLYPH_TEXT_STROKE: &str = "text stroke in a Type 3 glyph with a cache (d1): gs draws it differently, the model is not measured";
+pub(crate) const GLYPH_TEXT_STROKE: &str = "text stroke in a Type 3 glyph with a cache (d1)";
 
-const GLYPH_GROUP: &str = "group or soft mask inside a Type 3 glyph with a cache (d1): gs draws it differently, the model is not measured";
+const GLYPH_GROUP: &str = "group or soft mask inside a Type 3 glyph with a cache (d1)";
 
 /// A soft mask established in a `d0` Type 3 glyph procedure (S1-96, decision 4): drawn by the
 /// mask path outside glyphs. The glyph inherits the state of the text-showing operator but the CTM
@@ -2409,7 +2424,7 @@ const GLYPH_GROUP: &str = "group or soft mask inside a Type 3 glyph with a cache
 /// glyph give 208); where the glyph or the mask content sets its own colour gs agrees (measure
 /// `s196_glyph_sets`). The note is written for every such mask: telling the two apart needs
 /// per-glyph colour tracking.
-const GLYPH_MASK_STANDARD: &str = "soft mask in a Type 3 d0 glyph: by the standard (ISO 32000-2 §9.6.4, §11.6.5.1, §11.6.6) the text colour inherited by the mask group is converted into the group colour space and into luminosity; gs differs: gs takes the first device component of the text colour when the mask content paints with it";
+const GLYPH_MASK_STANDARD: &str = "soft mask in a Type 3 d0 glyph: by the standard (ISO 32000-2 §9.6.4, §11.6.5.1, §11.6.6) the text colour inherited by the mask group is converted into the group colour space and into luminosity";
 
 /// The fills of one Type 3 glyph without a cache overlap under a mask at `TK` false: by the
 /// standard a glyph is one object (§9.3.8, §11.6.2), with us the fills are one by one (as without a
@@ -2863,23 +2878,23 @@ fn overprint_space(space: &ColorSpace) -> bool {
 /// M4). With spot colourants — by the standard (ISO 32000-1 §11.7.4.3, Table 149): a temporary
 /// non-isolated group with `CompatibleOverprint` inside; gs keeps the spot colourant (measurement
 /// M4: Screen, Luminosity) — `pdf.by_standard`.
-const PLAIN_SPOTS: &str = "op at a mode other than Normal outside the overprint spaces with spot colourants: by the standard (ISO 32000-1 §11.7.4.3, Table 149) a temporary non-isolated group with CompatibleOverprint; gs differs: it keeps the spot colourant";
+const PLAIN_SPOTS: &str = "op at a mode other than Normal outside the overprint spaces with spot colourants: by the standard (ISO 32000-1 §11.7.4.3, Table 149) a temporary non-isolated group with CompatibleOverprint";
 
 /// Brief S1-40, R5: the warning `pdf.gs_reading` — a soft mask group with `/CS` Lab or ICCBased
 /// with Lab data.
-pub(crate) const MASK_CS_LAB: &str = "soft mask: the /CS of the mask group is Lab or ICCBased with Lab data and cannot be a blending space (ISO 32000-1 §11.3.4); read as gs does: the profile of the mask /CS is not applied, /BC goes by the number of components of /CS (measurement docs/tasks/S1-40/method/case3_*)";
+pub(crate) const MASK_CS_LAB: &str = "soft mask: the /CS of the mask group is Lab or ICCBased with Lab data and cannot be a blending space (ISO 32000-1 §11.3.4); the profile of the mask /CS is not applied, /BC goes by the number of components of /CS";
 
 /// Brief S1-40, R1a: the record `pdf.by_standard` — an image with `op` and its own `/SMask` outside
 /// the gs overprint space with spot colourants (kind `image_smask_op_space`).
-pub(crate) const IMAGE_SMASK_OP_SPACE: &str = "image with op and its own /SMask outside the gs overprint spaces with spot colourants: by the standard (ISO 32000-1 §11.7.4.3 NOTE 2, Table 149) the spot colourants are kept; gs differs: it removes op, the spot colourants are knocked out by the mask (measurement docs/tasks/S1-40/method/case1_spaces_*)";
+pub(crate) const IMAGE_SMASK_OP_SPACE: &str = "image with op and its own /SMask outside the overprint spaces with spot colourants: by the standard (ISO 32000-1 §11.7.4.3 NOTE 2, Table 149) the spot colourants are kept";
 
 /// Brief S1-40, R2: a record — an image with `op` and its own `/SMask` in the gs overprint space in
 /// a mode other than Normal (kind `image_smask_op_mode`).
-pub(crate) const IMAGE_SMASK_OP_MODE: &str = "image with op and its own /SMask at a mode other than Normal: by the standard (ISO 32000-1 §11.7.4.3) an implicit non-isolated group with CompatibleOverprint, composed by the mode of the state; gs differs: it does not apply the mode (measurement docs/tasks/S1-40/method/case1_*)";
+pub(crate) const IMAGE_SMASK_OP_MODE: &str = "image with op and its own /SMask at a mode other than Normal: by the standard (ISO 32000-1 §11.7.4.3) an implicit non-isolated group with CompatibleOverprint, composed by the mode of the state";
 
 /// Brief S1-40, R3: a record — an image or stencil mask with `op` under a state mask, the set of
 /// drawn channels is not all channels (kind `image_state_mask_op`).
-pub(crate) const IMAGE_STATE_MASK_OP: &str = "image or stencil mask with op under a soft mask of the state: by the standard (ISO 32000-1 §11.6.4.3, §11.7.4.3) overprint works; gs differs: it removes op (measurement docs/tasks/S1-40/method/case1_*)";
+pub(crate) const IMAGE_STATE_MASK_OP: &str = "image or stencil mask with op under a soft mask of the state: by the standard (ISO 32000-1 §11.6.4.3, §11.7.4.3) overprint works";
 
 /// The process colour space of the object (ISO 32000-1 Table 149, 'any process colour space';
 /// Indexed — by its base, §11.7.4.3 NOTE 2): with `op` all process colourants are drawn.
@@ -3170,6 +3185,8 @@ impl Compose {
             unmodeled: Vec::new(),
             standard: Vec::new(),
             reading: Vec::new(),
+            content: Vec::new(),
+            repaired: Vec::new(),
             convert_failed: false,
             object: None,
             after_own: HashMap::new(),
@@ -3536,6 +3553,21 @@ impl Compose {
         }
     }
 
+    /// The warning `pdf.content` (brief S1-252, D2) — once per page for each text.
+    fn content_note(&mut self, text: String) {
+        if !self.content.contains(&text) {
+            self.content.push(text);
+        }
+    }
+
+    /// The warning `pdf.gs_repair` of a drawn group (brief S1-252, D2, R7) — once per page for each
+    /// text.
+    fn repaired_note(&mut self, text: String) {
+        if !self.repaired.contains(&text) {
+            self.repaired.push(text);
+        }
+    }
+
     /// The warning `pdf.gs_reading` (brief S1-40, R5) — once per page for each text.
     fn reading_note(&mut self, text: &str) {
         if !self.reading.iter().any(|t| t == text) {
@@ -3677,11 +3709,6 @@ impl Compose {
     /// The depth of the compositor stack (groups and masks).
     pub(crate) fn stack_depth(&self) -> usize {
         self.stack.as_ref().map_or(0, Blend::depth)
-    }
-
-    /// Text showing under a state mask is in progress (§9.3.8).
-    pub(crate) fn masked_show(&self) -> bool {
-        self.texts.last().is_some_and(|t| t.showing)
     }
 
     /// The 16-bit stack (brief S1-30): [`SpanInk::Row16`] instead of [`SpanInk::Row`].
@@ -3962,7 +3989,7 @@ impl Compose {
         if self.convert_failed {
             return Err(Error::Pdf(ifpdf_model::Error::new(
                 ifpdf_model::ErrorKind::Unsupported,
-                "compositor: the lcms link of the group buffer failed".to_string(),
+                "compositor: the colour transform of the group buffer failed".to_string(),
             )));
         }
         Ok((planes, self.work))
@@ -4220,6 +4247,36 @@ impl Device<'_> {
                 caller,
                 ..
             } => {
+                let ignored = match self.group_forbidden(group)? {
+                    Some(Forbidden::Skip) => {
+                        // The form left out: its record, the note's text.
+                        if let Some(text) = self.group_text.take()
+                            && let Scope::Form {
+                                form, bbox, matrix, ..
+                            } = scope
+                        {
+                            let record = self.scope_record(
+                                "group",
+                                "pdf.content",
+                                text,
+                                form,
+                                bbox,
+                                &matrix.exact,
+                            );
+                            self.omit(record);
+                        }
+                        if let Some(compose) = self.compose.as_mut() {
+                            compose.open(Open::Nothing { depth });
+                            compose.depth = depth + 1;
+                        }
+                        return Ok(false);
+                    }
+                    Some(Forbidden::Ignore) => true,
+                    None => false,
+                };
+                let Some(compose) = self.compose.as_mut() else {
+                    return Ok(true);
+                };
                 let mask = match &caller.soft_mask {
                     Some(holder) => compose.take_mask(holder),
                     None => None,
@@ -4248,7 +4305,13 @@ impl Device<'_> {
                 if let Some(converter) = self.converter.as_mut() {
                     converter.set_black_point(do_black_point.unwrap_or_default());
                 }
-                self.open_group(group, frame, params, mask, depth, intent)?;
+                // An ignored `/CS` (D6): the group in the space of its parent.
+                let own = group
+                    .space
+                    .as_deref()
+                    .or(group.color_space.as_deref())
+                    .filter(|_| !ignored);
+                self.open_group(own, frame, params, mask, depth, intent)?;
                 if let Some(compose) = self.compose.as_mut() {
                     compose.depth = depth + 1;
                 }
@@ -4263,6 +4326,14 @@ impl Device<'_> {
             } => {
                 let built =
                     self.open_mask(mask, matrix.gs.map(f64::from), bbox, clip, *group, depth)?;
+                // A mask left out, or one that leaves out what it is over: the paints
+                // under it birth the record.
+                if let Some((reason, code, text, per_paint)) = self.mask_left.take() {
+                    let mut record =
+                        self.scope_record(reason, code, text, &mask.group, bbox, &matrix.exact);
+                    record.whole = per_paint;
+                    self.mask_drop(mask, record, per_paint);
+                }
                 // The mask is not built — the region is skipped, but its exit will come: a stub
                 // record, otherwise the exit would drop the record of the outer region.
                 if !built && let Some(compose) = self.compose.as_mut() {
@@ -4643,7 +4714,133 @@ impl Device<'_> {
             .map_err(str::to_string))
     }
 
-    /// Open a form group (§6.1): the space — the `/CS` of an isolated group. In a soft mask — the
+    /// A form group whose `/CS` ISO 32000-2 §11.6.6, Table 145 excludes (brief S1-252, D6): Lab,
+    /// an ICCBased Lab profile, Pattern, Indexed, Separation, DeviceN. The `/CS` takes effect only
+    /// in an isolated group (Table 145). By D2, as the gs measurement of the table shows (P3a,
+    /// `docs/tasks/S1-252/method/table_summary.tsv`, `col.formgroup.*`, `col.masknested.*`), the
+    /// group draws as its twin without `/CS` ([`Forbidden::Ignore`]): outside a soft mask a Lab
+    /// one; inside a mask a Lab, an Indexed and a Separation whose alternate is sound. With any
+    /// other the form is not drawn ([`Forbidden::Skip`]). The `pdf.content` note names the clause.
+    ///
+    /// "Sound" is checked for a Cal alternate only (`cal_broken` of the converter, the measured row
+    /// `sep_all_bad`: a broken CalRGB). A Separation in a mask over another broken alternate is
+    /// unmeasured and taken as ignored, though D2 does not draw a broken space (a `For QUEUE` line
+    /// of S1-252-P3f). Reading a CalGray alternate without `/WhitePoint` there may add its
+    /// `pdf.gs_repair` note, though the group does not use the alternate.
+    fn group_forbidden(&mut self, group: &Group) -> Result<Option<Forbidden>, Error> {
+        let Some(in_mask) = self.compose.as_ref().map(Compose::in_mask) else {
+            return Ok(None);
+        };
+        if !group.isolated {
+            return Ok(None);
+        }
+        let (key, own) = match (&group.space, &group.color_space) {
+            (Some(own), _) => ("CS", own),
+            (None, Some(own)) => ("ColorSpace", own),
+            (None, None) => return Ok(None),
+        };
+        let family = match &**own {
+            ColorSpace::Lab(_) => "Lab",
+            ColorSpace::IccBased { .. } => {
+                let lab = match self.converter.as_mut() {
+                    Some(converter) => converter.lab_based(own)?,
+                    None => false,
+                };
+                if !lab {
+                    return Ok(None);
+                }
+                "ICCBased Lab"
+            }
+            ColorSpace::Indexed { .. }
+            | ColorSpace::Pattern { .. }
+            | ColorSpace::Separation { .. }
+            | ColorSpace::DeviceN { .. } => own.family(),
+            _ => return Ok(None),
+        };
+        let ignored = match &**own {
+            ColorSpace::Lab(_) => true,
+            ColorSpace::Indexed { .. } => in_mask,
+            ColorSpace::Separation { alternate, .. } if in_mask => match self.converter.as_mut() {
+                Some(converter) => !converter.cal_broken(alternate)?,
+                None => true,
+            },
+            _ => false,
+        };
+        let (forbidden, outcome) = if ignored {
+            (
+                Forbidden::Ignore,
+                "ignored, the group is composed in the space of its parent",
+            )
+        } else {
+            (Forbidden::Skip, "the form is not drawn")
+        };
+        let text = format!(
+            "form group: /{key} {family} is not a group colour space (ISO 32000-2 §11.6.6, \
+             Table 145: a device or CIE-based space): {outcome}"
+        );
+        if let Some(compose) = self.compose.as_mut() {
+            compose.content_note(text.clone());
+            self.group_text = Some(text);
+        }
+        Ok(Some(forbidden))
+    }
+
+    /// A luminosity mask group whose `/CS` ISO 32000-2 §11.6.6, Table 145 excludes (brief S1-252,
+    /// D6): Lab, an ICCBased Lab profile, Pattern, Indexed, Separation, DeviceN. By D2, as the gs
+    /// measurement of the table shows (P3a, `docs/tasks/S1-252/method/table_summary.tsv`,
+    /// `col.maskcs.*`), the mask is built as for any `/CS` (a luminosity mask is gray, without
+    /// colour management) and draws as its twin `/CS /DeviceGray` ([`Forbidden::Ignore`]): Lab, an
+    /// ICCBased Lab profile, Indexed, a DeviceN that is not NChannel, and Pattern, where gs reports
+    /// an error and repairs (`pdf.gs_repair`, R7). Under a Separation or an NChannel the object
+    /// under the mask is not drawn ([`Forbidden::Skip`]). The note names the clause.
+    fn mask_forbidden(&mut self, group: &Group) -> Result<Option<Forbidden>, Error> {
+        let (key, own) = match (&group.space, &group.color_space) {
+            (Some(own), _) => ("CS", own),
+            (None, Some(own)) => ("ColorSpace", own),
+            (None, None) => return Ok(None),
+        };
+        let (family, forbidden) = match &**own {
+            ColorSpace::Lab(_) => ("Lab", Forbidden::Ignore),
+            ColorSpace::IccBased { .. } => {
+                let lab = match self.converter.as_mut() {
+                    Some(converter) => converter.lab_based(own)?,
+                    None => false,
+                };
+                if !lab {
+                    return Ok(None);
+                }
+                ("ICCBased Lab", Forbidden::Ignore)
+            }
+            ColorSpace::Indexed { .. }
+            | ColorSpace::Pattern { .. }
+            | ColorSpace::DeviceN {
+                nchannel: false, ..
+            } => (own.family(), Forbidden::Ignore),
+            ColorSpace::Separation { .. } => (own.family(), Forbidden::Skip),
+            ColorSpace::DeviceN { .. } => ("NChannel", Forbidden::Skip),
+            _ => return Ok(None),
+        };
+        let outcome = match forbidden {
+            Forbidden::Ignore => "ignored, the mask is built in gray",
+            Forbidden::Skip => "the object under the mask is not drawn",
+        };
+        let text = format!(
+            "soft mask group: /{key} {family} is not a group colour space (ISO 32000-2 §11.6.6, \
+             Table 145: a device or CIE-based space): {outcome}"
+        );
+        if let Some(compose) = self.compose.as_mut() {
+            if matches!(&**own, ColorSpace::Pattern { .. }) {
+                compose.repaired_note(text);
+            } else {
+                compose.content_note(text.clone());
+                self.group_text = Some(text);
+            }
+        }
+        Ok(Some(forbidden))
+    }
+
+    /// Open a form group (§6.1): the space `own` — the `/CS` of an isolated group, none when it is
+    /// ignored ([`Forbidden::Ignore`]). In a soft mask — the
     /// auxiliary mask profile by the number of components of `/CS`, the buffer is converted at
     /// closing into the space of the parent (the mask's gray or the auxiliary space of the outer
     /// group; `research/27` §18.3 item 5). `intent` — the intent of converting the buffer into the
@@ -4653,7 +4850,7 @@ impl Device<'_> {
     /// luminosity mask without colour management).
     fn open_group(
         &mut self,
-        group: &Group,
+        own: Option<&ColorSpace>,
         frame: Rect,
         params: Params,
         mask: Option<usize>,
@@ -4662,7 +4859,6 @@ impl Device<'_> {
     ) -> Result<(), Error> {
         let in_mask = self.compose.as_ref().is_some_and(Compose::in_mask);
         let parent = self.compose.as_ref().and_then(|c| c.top_space().cloned());
-        let own = group.space.as_ref().or(group.color_space.as_ref());
         let mut space = parent.clone();
         let mut convert = None;
         // The buffer of the mask itself is the mask's gray.
@@ -4739,11 +4935,16 @@ impl Device<'_> {
     ) -> Result<bool, Error> {
         let Some(group) = group else {
             // A mask group without `/Group`: gs ignores the mask with an error (§8.1) — G.
+            let text = "soft mask group without /Group: the mask is ignored";
             if let Some(compose) = self.compose.as_mut() {
-                compose.repairs.push(
-                    "soft mask group without /Group: gs ignores the mask (error in transparency XObject)"
-                        .into(),
-                );
+                compose.repairs.push(text.into());
+                // The page's note is this text after `compositor: ` (`run_attempt`).
+                self.mask_left = Some((
+                    "mask_dropped",
+                    "pdf.gs_repair",
+                    format!("compositor: {text}"),
+                    false,
+                ));
             }
             return Ok(false);
         };
@@ -4761,6 +4962,18 @@ impl Device<'_> {
             _ => false,
         };
         let alpha = holder.subtype.as_bytes() == b"Alpha";
+        // A luminosity mask's `/CS` that §11.6.6 excludes has its own note (D2); the Lab reading
+        // note below is only for the masks that check gave none.
+        let forbidden = if alpha {
+            None
+        } else {
+            self.mask_forbidden(group)?
+        };
+        let skip = forbidden == Some(Forbidden::Skip);
+        // The objects under the mask are not drawn: each paint's record, the note's text.
+        if let Some(text) = self.group_text.take().filter(|_| skip) {
+            self.mask_left = Some(("group", "pdf.content", text, true));
+        }
         // `/TR`: 256 nodes for an 8-bit stack, 257 for a 16-bit one (§19.9).
         let sixteen = self.compose.as_ref().is_some_and(|c| c.sixteen);
         let transfer = match self.converter.as_mut() {
@@ -4774,6 +4987,12 @@ impl Device<'_> {
         };
         let Some(transfer) = transfer else {
             return Ok(false);
+        };
+        // The object under the mask is not drawn (D2): a mask of zero everywhere.
+        let transfer = match transfer {
+            _ if !skip => transfer,
+            Transfer::D8(_) => Transfer::D8(Box::new([0; 256])),
+            Transfer::D16(_) => Transfer::D16(Box::new([0; 257])),
         };
         let backdrop = if alpha {
             None
@@ -4796,7 +5015,7 @@ impl Device<'_> {
         let Some(compose) = self.compose.as_mut() else {
             return Ok(false);
         };
-        if lab {
+        if lab && forbidden.is_none() {
             compose.reading_note(MASK_CS_LAB);
         }
         compose.with_stack(|stack, work| stack.push_mask(frame, backdrop, work))?;
@@ -5323,6 +5542,15 @@ impl Device<'_> {
         let rollback = self.rollback;
         let mode = spec.mode;
         if mode == Mode::CompatibleOverprint {
+            // Under the draft the fill and the stroke are left out: the paint's draft record.
+            if self.draft() && self.compose.is_some() {
+                let text = crate::census::kind_text(
+                    UNMODELED,
+                    ifpdf_content::Feature::GsCompositor,
+                    Some(FILL_STROKE_COMPATIBLE),
+                );
+                self.draft_left(text);
+            }
             self.unmodeled_kind(FILL_STROKE_COMPATIBLE.into());
             return Ok(None);
         }
@@ -5740,13 +5968,15 @@ impl Device<'_> {
             if let Some(compose) = self.compose.as_mut() {
                 release(compose, own);
             }
-            self.unmodeled_kind(
+            self.unmodeled_out(
                 "/Matte of the own mask of an image in the content of a soft mask".into(),
             );
             return Ok(false);
         }
         // `/Matte` is in the image space (measurement of step 5, `measurements.md`): the image
-        // group in its space, conversion into the parent at composition.
+        // group in its space, conversion into the parent at composition. An image whose space
+        // has no group here (Lab, Cal*, Separation, DeviceN, Indexed) comes de-matted and
+        // without `/Matte` (`image::dematted`, brief S1-252, D8).
         let parent = self.compose.as_ref().and_then(|c| c.top_space().cloned());
         let mut own_space = None;
         let mut convert = None;
@@ -5756,31 +5986,17 @@ impl Device<'_> {
             && !in_mask
             && let Some(parent) = &parent
         {
-            let device = matches!(
-                space,
-                ColorSpace::DeviceGray
-                    | ColorSpace::DeviceRGB
-                    | ColorSpace::DeviceCMYK
-                    | ColorSpace::IccBased { .. }
-            ) || self.gray_replaced(space)?;
-            let found = if device {
-                let found = match self.group_space(space)? {
-                    Ok(found) => Ok(self.group_within(found, Some(parent))),
-                    Err(kind) => Err(kind),
-                };
-                match found {
-                    Ok(found) if found.same(parent) => Ok((found, None)),
-                    Ok(found) => match self.buffer_convert(&found, parent, intent)? {
-                        Ok(link) => Ok((found, Some(link))),
-                        Err(kind) => Err(format!("/Matte: conversion of the image group: {kind}")),
-                    },
-                    Err(kind) => Err(format!("/Matte: image space: {kind}")),
-                }
-            } else {
-                Err(
-                    "/Matte of an image not in DeviceGray, DeviceRGB, DeviceCMYK (not measured)"
-                        .to_string(),
-                )
+            let found = match self.group_space(space)? {
+                Ok(found) => Ok(self.group_within(found, Some(parent))),
+                Err(kind) => Err(kind),
+            };
+            let found = match found {
+                Ok(found) if found.same(parent) => Ok((found, None)),
+                Ok(found) => match self.buffer_convert(&found, parent, intent)? {
+                    Ok(link) => Ok((found, Some(link))),
+                    Err(kind) => Err(format!("/Matte: conversion of the image group: {kind}")),
+                },
+                Err(kind) => Err(format!("/Matte: image space: {kind}")),
             };
             match found {
                 Ok((found, link)) => {
@@ -5794,7 +6010,7 @@ impl Device<'_> {
             if let Some(compose) = self.compose.as_mut() {
                 release(compose, own);
             }
-            self.unmodeled_kind(kind);
+            self.unmodeled_out(kind);
             return Ok(false);
         }
         let target = self.top_target();
@@ -6342,9 +6558,27 @@ impl Device<'_> {
         Ok(Some(mask))
     }
 
-    /// A kind without a model (`R10+`) from the painter.
+    /// A kind without a model (`R10+`) from the painter, which then leaves the object out.
     pub(crate) fn compose_unmodeled(&mut self, kind: &str) {
-        self.unmodeled_kind(kind.to_string());
+        self.unmodeled_out(kind.to_string());
+    }
+
+    /// A kind without a model that leaves the image or the shading in hand out: under the draft
+    /// its record, `render.draft` and the user words of the kind.
+    fn unmodeled_out(&mut self, kind: String) {
+        if self.draft() && self.compose.is_some() {
+            let text = crate::census::kind_text(
+                UNMODELED,
+                ifpdf_content::Feature::GsCompositor,
+                Some(&kind),
+            );
+            if self.images.at.is_some() {
+                self.images.draft_out(&text);
+            } else {
+                self.shading.omit_as("draft", crate::image::DRAFT, text);
+            }
+        }
+        self.unmodeled_kind(kind);
     }
 
     /// Open a tile group (brief S1-49, part 3, rule 2): a non-isolated non-knockout group with the

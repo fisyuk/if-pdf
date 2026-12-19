@@ -1355,6 +1355,7 @@ impl<'d> Census<'d> {
 }
 
 impl Sink for Census<'_> {
+    fn omitted(&mut self, _: ifpdf_content::Omitted) {}
     fn enter(&mut self, scope: &Scope<'_>) -> Flow {
         let mask = self.frame() == Frame::Mask;
         let level = match scope {

@@ -375,6 +375,7 @@ fn pattern_fill_is_path_in_place() {
 fn last_text_state(doc: &Document) -> Vec<(f64, f64, f64)> {
     struct Last(Vec<(f64, f64, f64)>);
     impl ifpdf_content::Sink for Last {
+        fn omitted(&mut self, _: ifpdf_content::Omitted) {}
         fn operator(&mut self, op: &ifpdf_content::Operator<'_>) -> ifpdf_content::Flow {
             let t = &op.state.text;
             if let Some(last) = self.0.last_mut() {
@@ -1500,7 +1501,7 @@ fn p2_refusals() {
     };
     let none = |_: &mut Document| {};
     // T17: a change 7 → 0 without a shown glyph; with a hidden glyph.
-    let t17 = "(T17)";
+    let t17 = "inside a text object without a shown glyph";
     not_ready(
         "fill",
         b"BT /F1 24 Tf 10 100 Td 7 Tr 0 Tr (A) Tj ET",
@@ -1518,7 +1519,7 @@ fn p2_refusals() {
         "fill",
         b"BT /F1 24 Tf 7 Tr 0 0 0 0 10 100 Tm (AB) Tj ET",
         &none,
-        "(T18)",
+        "all clipping glyphs have a degenerate matrix",
     );
     // Stroke with a tiling pattern.
     not_ready(
@@ -2143,7 +2144,7 @@ fn p3_refusals() {
     let empty = || Some(ifpdf_model::Dict::default());
     let nr = codes::NOT_READY;
     // d1 with a stroke, with /G0 gs, with a Do of a form.
-    let d1 = "d1: gs or stroke";
+    let d1 = "d1: operator gs or a stroke";
     let e = t3_refused(
         glyph(b"1000 0 0 0 1000 1000 d1 0 0 m 500 500 l S", empty()),
         show,

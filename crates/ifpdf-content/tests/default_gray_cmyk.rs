@@ -43,6 +43,7 @@ const DN4: &str = "[/DeviceN [/PA /PB /PC /PD] /DeviceCMYK 5 0 R]";
 struct Fills(Vec<Arc<ColorSpace>>);
 
 impl Sink for Fills {
+    fn omitted(&mut self, _: ifpdf_content::Omitted) {}
     fn paint(&mut self, paint: &Paint<'_>) -> Flow {
         if let PaintKind::Path { .. } = &paint.kind {
             self.0.push(paint.state.fill.space.clone());
@@ -151,36 +152,42 @@ fn applied_profiles_listed() {
 }
 
 #[test]
-fn broken_default_refusal_text() {
-    // An invalid `/Default*` is an 'Ilya' refusal `default_space` once per context (brief S1-49,
-    // part 2). A space of the wrong kind (Lab as `/DefaultGray`) comes with the measured gs
-    // complaint 'Invalid DefaultGray…' (§5); not a space at all (`[/Separation /SpotA]`) comes
-    // without it: gs is silent there and draws as without it (diff review of part 2, M5).
-    let refusals = |cs: &str, content: &str| -> Vec<String> {
-        let (outcome, _) = fills(&page(cs, content, &[]));
-        outcome
-            .repairs
+fn broken_default_noted_and_drawn_as_without() {
+    // A `/Default*` that is not a default space (Lab as `/DefaultGray`) or not a colour space at
+    // all (`[/Separation /SpotA]` as `/DefaultCMYK`) is broken input that only informs (brief
+    // S1-252, D2, D5): the Device space stays, one `pdf.content` note naming §8.6.5.6 per context
+    // and key, no `pdf.gs_repair`. Catches the refusal kept, the note missing or repeated, the
+    // default applied.
+    for (cs, content) in [
+        (
+            "/DefaultGray [/Lab << /WhitePoint [0.9505 1 1.089] >>]",
+            "0.5 g 0 0 10 10 re f 0.2 g 0 0 5 5 re f",
+        ),
+        (
+            "/DefaultCMYK [/Separation /SpotA]",
+            "0 0 0 1 k 0 0 10 10 re f 0 0 1 0 k 0 0 5 5 re f",
+        ),
+    ] {
+        let (outcome, spaces) = fills(&page(cs, content, &[]));
+        let (_, without) = fills(&page("", content, &[]));
+        let notes: Vec<&str> = outcome
+            .warnings
             .iter()
-            .filter(|w| w.text.starts_with("default_space (/Default"))
-            .map(|w| w.text.clone())
-            .collect()
-    };
-    let complaint = "gs reports that the default space is invalid and skipped";
-    let lab = refusals(
-        "/DefaultGray [/Lab << /WhitePoint [0.9505 1 1.089] >>]",
-        "0.5 g 0 0 10 10 re f",
-    );
-    assert!(
-        matches!(lab.as_slice(), [text] if text.contains(complaint)),
-        "{lab:?}"
-    );
-    let short = refusals(
-        "/DefaultCMYK [/Separation /SpotA]",
-        "0 0 0 1 k 0 0 10 10 re f",
-    );
-    assert!(
-        matches!(short.as_slice(), [text]
-            if text.starts_with("default_space (/DefaultCMYK") && !text.contains("gs complains")),
-        "{short:?}"
-    );
+            .filter(|w| w.code == "pdf.content" && w.text.starts_with("default_space (/Default"))
+            .map(|w| w.text.as_str())
+            .collect();
+        assert!(
+            matches!(notes.as_slice(), [text] if text.contains("8.6.5.6")),
+            "{cs}: {notes:?}"
+        );
+        assert!(
+            !outcome
+                .repairs
+                .iter()
+                .any(|w| w.text.starts_with("default_space")),
+            "{cs}: {:?}",
+            outcome.repairs
+        );
+        assert_eq!(format!("{spaces:?}"), format!("{without:?}"), "{cs}");
+    }
 }

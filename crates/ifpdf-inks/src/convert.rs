@@ -2597,6 +2597,7 @@ fn pattern_key(color: &ifpdf_content::Color<'_>) -> Option<ShadingKey> {
 }
 
 impl Sink for Collect<'_> {
+    fn omitted(&mut self, _: ifpdf_content::Omitted) {}
     fn operator(&mut self, op: &Operator<'_>) -> ifpdf_content::Flow {
         let key = (op.span.from.stream.id(), op.span.from.offset);
         if op.name == b"Do" || op.name == b"sh" {
@@ -2899,6 +2900,7 @@ impl Overprints<'_> {
 }
 
 impl Sink for Overprints<'_> {
+    fn omitted(&mut self, _: ifpdf_content::Omitted) {}
     fn paint(&mut self, paint: &ifpdf_content::Paint<'_>) -> ifpdf_content::Flow {
         let state = paint.state;
         let (fill, stroke) = match &paint.kind {

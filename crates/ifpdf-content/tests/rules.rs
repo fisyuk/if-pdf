@@ -34,6 +34,7 @@ struct Grab {
 }
 
 impl Sink for Grab {
+    fn omitted(&mut self, _: ifpdf_content::Omitted) {}
     fn operator(&mut self, op: &Operator<'_>) -> Flow {
         self.operators.push((op.name.to_vec(), op.span));
         Flow::Continue
@@ -225,6 +226,7 @@ fn text_clip_keeps_all_glyphs_in_order() {
     let page = doc.page(1).expect("page").expect("page");
     struct ClipSink(Vec<u32>);
     impl Sink for ClipSink {
+        fn omitted(&mut self, _: ifpdf_content::Omitted) {}
         fn paint(&mut self, paint: &Paint<'_>) -> Flow {
             if let (PaintKind::Path { .. }, Clip::Text { glyphs, .. }) =
                 (&paint.kind, &*paint.state.clip)
@@ -385,7 +387,7 @@ fn unknown_widths_are_none_with_r8_feature() {
     // The CMap refusal is visible to the census (diff review of part 2, M3): 'gs draws, we do not',
     // like the render font refusal (R5; the same place, item 6), not 'ready'.
     assert!(outcome.features.contains(&Feature::TextType0CMapRefused));
-    assert_eq!(Feature::TextType0CMapRefused.task(), "gs draws, we do not");
+    assert_eq!(Feature::TextType0CMapRefused.task(), "font not drawn");
 
     // UniJIS-UCS2-H: U+0041 → CID 34, U+0042 → CID 35.
     let known = type0("UniJIS-UCS2-H");
@@ -560,6 +562,7 @@ fn blend_name(blend: &ifpdf_model::Object) -> Vec<u8> {
 }
 
 impl Sink for Glass {
+    fn omitted(&mut self, _: ifpdf_content::Omitted) {}
     fn paint(&mut self, paint: &Paint<'_>) -> Flow {
         if self.in_mask > 0 {
             return Flow::Continue;
@@ -782,8 +785,8 @@ fn extgstate_stops_at_bad_key_in_gs_order() {
     assert_eq!(
         texts,
         [
-            "gs: /CA -1 outside [0, 1]: clamped, as gs does",
-            "gs: /ca 1.5 outside [0, 1]: clamped, as gs does"
+            "gs: /CA -1 outside [0, 1]: clamped",
+            "gs: /ca 1.5 outside [0, 1]: clamped"
         ]
     );
     assert!(
@@ -964,10 +967,10 @@ fn inks_reads_mask_groups() {
 /// step 5a (drawn by the standard); `soft_light` is 'R10' since part 1 of S1-49.
 #[test]
 fn transparency_features_tasks() {
-    for feature in [Feature::GroupSubtype, Feature::GroupSpace] {
-        assert_eq!(feature.task(), "R10+", "{}", feature.name());
-    }
+    let feature = Feature::GroupSubtype;
+    assert_eq!(feature.task(), "R10+", "{}", feature.name());
     for feature in [
+        Feature::GroupSpace,
         Feature::FormGroup,
         Feature::PageGroup,
         Feature::GsCompositor,
@@ -1056,6 +1059,7 @@ type Snapshot = (f64, Option<bool>, (bool, bool, u8));
 struct States(Vec<Snapshot>);
 
 impl Sink for States {
+    fn omitted(&mut self, _: ifpdf_content::Omitted) {}
     fn paint(&mut self, paint: &Paint<'_>) -> Flow {
         let state = paint.state;
         self.0.push((

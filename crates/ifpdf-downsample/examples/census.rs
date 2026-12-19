@@ -138,6 +138,7 @@ impl Pass<'_> {
 }
 
 impl Sink for Pass<'_> {
+    fn omitted(&mut self, _: ifpdf_content::Omitted) {}
     fn lookup(&mut self, l: &Lookup<'_>) {
         // Lookups between the `Do` of a form and the entry into it (group, resources) do not change
         // the decision.

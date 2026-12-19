@@ -341,8 +341,7 @@ fn inks(
         return Err(CliError::new(
             "switch.unsupported",
             format!(
-                "{}: without -sColorConversionStrategy gs writes spots as DeviceRGB: not \
-                 supported",
+                "{}: spots of this kind without -sColorConversionStrategy: not supported",
                 switch.raw
             ),
         ));
@@ -466,8 +465,7 @@ fn refused_with_conversion(switches: &[Switch], switch: &Switch) -> Option<&'sta
         Some(QUEUE_WITH_CONVERSION)
     } else if name == "ICCProfilesDir" {
         Some(
-            "gs looks up profile names and defaults in this folder, the engine reads profile \
-             paths from the current folder: not supported",
+            "profile names and defaults are looked up in this folder, the engine reads profile paths from the current folder: not supported",
         )
     } else {
         None
@@ -559,7 +557,7 @@ pub fn embed(doc: &mut Document, plan: &Plan, label: &str) -> Result<Vec<String>
 
 /// The R6 line at the last `-dEmbedAllFonts=false`.
 const EMBED_ALL_FALSE: &str = "Warning: pdfwrite.embed_all_fonts: -dEmbedAllFonts=false: on PDF \
-     input substitutes are embedded as with true, as gs does; -dEmbedSubstituteFonts=false \
+     input substitutes are embedded as with true; -dEmbedSubstituteFonts=false \
      keeps them unembedded";
 
 /// Embedding report lines (R6) in table row order; the names of embedded ones are `/BaseFont`

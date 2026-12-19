@@ -18,16 +18,15 @@ use crate::run::{Frame, Level, Run, quoted};
 
 /// The mark of the two K15 notes (brief S1-102, D3): a name taken from the resources of the calling
 /// stream, drawn as gs draws it; [`crate::caller_resources`] keys on it.
-pub(crate) const CALLER: &str =
-    "it warns that the stream inherited a resource; drawn as a gs repair";
+pub(crate) const CALLER: &str = "the stream inherited a resource; drawn repaired";
 
 /// The D2 notes of brief S1-117 (`pdf.by_standard`, once per page and text): a name found through
 /// the page reading of a nested stream whose own `/Resources` is null or refers to an undefined
 /// object. First a form XObject's, an annotation appearance and a soft mask group included; then a
 /// Type 3 font's.
 pub(crate) const VOID_BY_STANDARD: [&str; 2] = [
-    "by the standard (ISO 32000-2 §7.3.9, §7.3.10: a /Resources entry that is null or refers to an undefined object is omitted; §7.8.3: a form XObject without /Resources, an annotation appearance or a soft mask group included, takes the page resources), gs differs: it takes no resources there and skips the operator naming one",
-    "by the standard (ISO 32000-2 §7.3.9, §7.3.10: a /Resources entry that is null or refers to an undefined object is omitted; §7.8.3, §9.6.4: a Type 3 font without /Resources takes the page resources), gs differs: it takes no resources there and skips the operator naming one",
+    "by the standard (ISO 32000-2 §7.3.9, §7.3.10: a /Resources entry that is null or refers to an undefined object is omitted; §7.8.3: a form XObject without /Resources, an annotation appearance or a soft mask group included, takes the page resources)",
+    "by the standard (ISO 32000-2 §7.3.9, §7.3.10: a /Resources entry that is null or refers to an undefined object is omitted; §7.8.3, §9.6.4: a Type 3 font without /Resources takes the page resources)",
 ];
 
 /// Whether a name search stops at a dangling entry (brief S1-117, D3): at the own resource
@@ -142,7 +141,7 @@ impl Run<'_, '_> {
         let at = self.frame().map_or(0, |frame| frame.current);
         self.content(
             format!(
-                "name /{} looked up as /{}, the bytes before #00, as gs does (class 2)",
+                "name /{} looked up as /{}, the bytes before #00 (class 2)",
                 nul_name(bytes),
                 quoted(short)
             ),
@@ -382,7 +381,7 @@ impl Run<'_, '_> {
                 ),
                 Some(false) => self.drawn_repair(
                     format!(
-                        "nested stream without /Resources takes the resources of the calling stream, as gs does ({CALLER}); the standard says the page"
+                        "nested stream without /Resources takes the resources of the calling stream ({CALLER}); the standard says the page"
                     ),
                     at,
                 ),
@@ -428,10 +427,7 @@ impl Run<'_, '_> {
             && let Some(found) = self.page_step(&mut seen, category, name)?
         {
             self.content(
-                format!(
-                    "{}: taken from the page resources, as gs does; gs is silent (class 2)",
-                    missing()
-                ),
+                format!("{}: taken from the page resources (class 2)", missing()),
                 at,
             );
             return Ok((Some(found), 0));
@@ -448,17 +444,14 @@ impl Run<'_, '_> {
         if cut {
             self.repair(
                 format!(
-                    "{}: taken from the calling stream, as gs does (it warns that the stream inherited a resource): the search went below the frame of a cell, glyph or mask",
+                    "{}: taken from the calling stream: the search went below the frame of a cell, glyph or mask",
                     missing()
                 ),
                 at,
             );
         } else {
             self.drawn_repair(
-                format!(
-                    "{}: taken from the calling stream, as gs does ({CALLER})",
-                    missing()
-                ),
+                format!("{}: taken from the calling stream ({CALLER})", missing()),
                 at,
             );
         }

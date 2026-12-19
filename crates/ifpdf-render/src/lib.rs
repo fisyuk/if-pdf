@@ -79,7 +79,10 @@ use std::sync::Arc;
 use ifpdf_content::{Feature, Interpreter};
 use ifpdf_model::{BoxKind, Document, Name, Page, Read, Warning};
 
-pub use census::{Missing, missing, missing_of};
+pub use census::{DRAFT_HINT, Missing, missing, missing_of};
+/// The printing of the census for the printers of other crates (brief S1-255, I10).
+#[doc(hidden)]
+pub use census::{Entry, entries, list as missing_list, words as task_words};
 pub use composes::Composes;
 pub use device::{Gauge, GaugeFonts};
 pub use geometry::{Geometry, GsMedia, Media, geometry};
@@ -87,6 +90,8 @@ pub use geometry::{Geometry, GsMedia, Media, geometry};
 /// count [`Spent::color_gs_differs`]. Tests and stands of crates that do not have `ifpdf-color`
 /// among their dependencies (`ifpdf-preview` through the common test module) call them from here.
 pub use ifpdf_color::{COLOR_KINDS, ColorGs, ColorKind, KeepBlack, KeepCmyk, KeepGray, KeepRgb};
+/// The records of the objects a drawn page leaves out.
+pub use ifpdf_model::{Omissions, Omitted, Painted, REASONS};
 pub use kept::{KeptDocument, KeptStats};
 pub use keys::{DeviceLink, DeviceLinkError, Keys, device_link};
 pub use shading::SHADE_DEPTH;
@@ -1093,7 +1098,7 @@ pub const PROOF_WITH_TRANSPARENCY: &str = "proof profile with transparency";
 pub const SUBSTITUTE_FLAGS: &str = " by flags";
 /// The same — a gs alias (`Helv` → `Helvetica`).
 #[doc(hidden)]
-pub const SUBSTITUTE_ALIAS: &str = " by a gs alias";
+pub const SUBSTITUTE_ALIAS: &str = " by an alias";
 /// A non-embedded CID font (brief S1-41, R7, R8): the font note ends with this text; the stand puts
 /// the class 'by decision' by it (the twin — gs with the same TTF).
 #[doc(hidden)]
@@ -1172,89 +1177,83 @@ pub const GS_MODE_RECORDS: &[GsModeRecord] = &[
 /// A `pdf.by_standard` record of the exact sub-count of kind Ts1 (brief S1-50, part 1): the start
 /// of the text; after it — the number of events.
 #[doc(hidden)]
-pub const GRAY_BY_STANDARD: &str = "by the standard (ISO 32000-2 §10.3.2 → §10.4.2.3: DeviceGray → K = 1 − g; §11.7.2), gs differs: the K curve follows the intent, the buffer of a DeviceGray group and DeviceCMYK in it use the sGrey link; colour events: ";
+pub const GRAY_BY_STANDARD: &str = "by the standard (ISO 32000-2 §10.3.2 → §10.4.2.3: DeviceGray → K = 1 − g; §11.7.2): DeviceGray converted to K = 1 − g; colour events: ";
 /// A `pdf.by_standard` record of the 'first event' sub-count of Ts1 — an upper estimate (brief
 /// S1-50, part 1): a set row 'matched' with it is legitimate.
 #[doc(hidden)]
-pub const GRAY_FIRST_BY_STANDARD: &str = "by the standard (ISO 32000-2 §10.3.2 → §10.4.2.3: DeviceGray → K = 1 − g), gs differs only if the first gray event of the page under an intent other than Relative built the sGrey link (an upper estimate); colour events: ";
+pub const GRAY_FIRST_BY_STANDARD: &str = "by the standard (ISO 32000-2 §10.3.2 → §10.4.2.3: DeviceGray → K = 1 − g), from the first gray event of the page under an intent other than Relative (an upper estimate); colour events: ";
 
 /// A `pdf.by_standard` record of kind Ts2 (brief S1-50, part 2): the start of the text; after it —
 /// the number of events.
 #[doc(hidden)]
-pub const LAB_BY_STANDARD: &str = "by the standard (ISO 32000-2 §8.6.5.4; ICC.1:2022 §6.2.1: Lab relative to /WhitePoint, linear Bradford to D50), gs differs: Lab always relative to D50; colour events: ";
+pub const LAB_BY_STANDARD: &str = "by the standard (ISO 32000-2 §8.6.5.4; ICC.1:2022 §6.2.1: Lab relative to /WhitePoint, linear Bradford to D50); colour events: ";
 /// A `pdf.by_standard` record of kind Ts3 (brief S1-50, part 2): the start of the text; after it —
 /// the number of events.
 #[doc(hidden)]
-pub const CAL_BY_STANDARD: &str = "by the standard (ISO 32000-2 §8.6.5.2–§8.6.5.3; ICC.1:2022 §6.2.1: CalRGB and CalGray use the exact gamma, linear Bradford to D50), gs differs: CAT02 and gamma ⌊γ·256⌋/256; colour events: ";
+pub const CAL_BY_STANDARD: &str = "by the standard (ISO 32000-2 §8.6.5.2–§8.6.5.3; ICC.1:2022 §6.2.1: CalRGB and CalGray use the exact gamma, linear Bradford to D50); colour events: ";
 /// A `pdf.by_standard` record of kind Ts4 (brief S1-50, part 3): the start of the text; after it —
 /// the number of events.
 #[doc(hidden)]
-pub const INTENT_DO_BY_STANDARD: &str = "by the standard (ISO 32000-2 §11.6.6: the group buffer is converted to the parent by the intent of the state at Do, an image group with /Matte uses its /Intent), gs differs: always RelativeColorimetric; buffer conversions: ";
+pub const INTENT_DO_BY_STANDARD: &str = "by the standard (ISO 32000-2 §11.6.6: the group buffer is converted to the parent by the intent of the state at Do, an image group with /Matte uses its /Intent); buffer conversions: ";
 
 /// A `pdf.by_standard` record of kind T6 (brief S1-73 P1): the start of the text; after it — the
 /// number of executions of a pattern cell inside a cell of the same object with a different origin
 /// ([`Spent::pattern_nested`]). The gs mode gate is opened by the count, not by the text of the
 /// record.
 #[doc(hidden)]
-pub const PATTERN_NESTED_BY_STANDARD: &str = "by the standard (ISO 32000-2 §8.7.3.1, step b: a pattern cell starts from the state at the start of its parent stream, a pattern colour in it paints also inside the cell of the same pattern), gs differs: such a cell is empty, gs counts it as a cycle and reports a file repair; cells: ";
+pub const PATTERN_NESTED_BY_STANDARD: &str = "by the standard (ISO 32000-2 §8.7.3.1, step b: a pattern cell starts from the state at the start of its parent stream, a pattern colour in it paints also inside the cell of the same pattern); cells: ";
 
 /// A `pdf.by_standard` record of kind Ts5 (brief S1-50, Ts5a): the start of the text; after it —
 /// the number of events.
 #[doc(hidden)]
-pub const NAMES_BY_STANDARD: &str = "by the standard (ISO 32000-2 §8.6.6.4: the special colourant names are only All and None; an empty name, N, No, Non are colourants with their own plate), gs differs: a Separation with such a name goes through the alternate, a DeviceN component is not drawn; colour events: ";
+pub const NAMES_BY_STANDARD: &str = "by the standard (ISO 32000-2 §8.6.6.4: the special colourant names are only All and None; an empty name, N, No, Non are colourants with their own plate); colour events: ";
 
 /// Record `pdf.by_standard` of T4 (brief S1-73-P3, D2): the start of the text, followed by
 /// the number of `gs` operators whose `TK` inside a text object was ignored
 /// ([`Spent::tk_in_text`]). The gs-mode gate opens by the count, not by the text.
 #[doc(hidden)]
-pub const TK_IN_TEXT_BY_STANDARD: &str = "by standard (ISO 32000-2 §9.3.8: TK set by gs between \
-     BT and ET is ignored), gs otherwise applies it at once; gs operators: ";
+pub const TK_IN_TEXT_BY_STANDARD: &str = "by the standard (ISO 32000-2 §9.3.8: TK set by operator gs between \
+     BT and ET is ignored); uses of operator gs: ";
 
 /// A `pdf.by_standard` record of kind Ts6 (brief S1-50, part Ts6): the start of the text; after it
 /// — the number of resource lookups.
 #[doc(hidden)]
-pub const FORM_RESOURCES_BY_STANDARD: &str = "by the standard (ISO 32000-2 §7.8.3: a form without /Resources takes the resources of the page, wherever it is called from), gs differs: the resources of the calling stream; resource lookups with a different result: ";
+pub const FORM_RESOURCES_BY_STANDARD: &str = "by the standard (ISO 32000-2 §7.8.3: a form without /Resources takes the resources of the page, wherever it is called from); resource lookups where the resources of the calling stream give another result: ";
 
 /// Record `pdf.by_standard` of kind C7 (S1-50 C7): the start of the text; the count of
 /// spaces follows.
 #[doc(hidden)]
 pub const ICC_ALTERNATE_BY_STANDARD: &str = "by the standard (ISO 32000-2 §8.6.5.5, Table 65: \
      a profile the engine does not process gives way to /Alternate of any valid space but \
-     Pattern), gs otherwise — a Device space by /N for a non-Device /Alternate, the profile \
-     at version 5.0 where gs reads it, no paint for a class outside Table 67 or a link not \
-     built, the profile where gs reads a profile stream the engine does not (a wrong \
-     Adler-32 of FlateDecode); a Separation or DeviceN /Alternate of an invalid profile \
-     paints through its own alternate, without its plate; spaces: ";
+     Pattern); spaces: ";
 
 /// Record `pdf.by_standard` of kind C8 (S1-50 C8b): the start of the text; the count of
 /// points follows.
 #[doc(hidden)]
 pub const LUMINOSITY_BY_STANDARD: &str = "by the standard (ISO 32000-2 §11.3.5.3, Table 135: \
      Hue, Saturation, Color and Luminosity by Lum, SetLum, ClipColor, Sat and SetSat in real \
-     numbers, rounded once), gs otherwise — integer arithmetic with weights 77/151/28 of 256 \
-     and intermediate rounding; points where the two differ: ";
+     numbers, rounded once); points where intermediate rounding would give another result: ";
 
 /// Record `pdf.by_standard` of kind C9 (S1-50 C9): the start of the text; the count of
 /// pages (1) follows.
 #[doc(hidden)]
 pub const PAGE_CS_BY_STANDARD: &str = "by the standard (ISO 32000-2 §11.4.7, Table 145: the \
      page group colour space is honoured, the page is composed in it and converted to the \
-     output relative colorimetric), gs otherwise — the page group colour space acts only with \
-     transparency in the page resources; pages: ";
+     output relative colorimetric); pages: ";
 
 /// Record `pdf.by_standard` of kind C11 (S1-50 landing 8): the start of the text; the count
 /// of colour events follows.
 #[doc(hidden)]
 pub const BPC_KEY_BY_STANDARD: &str = "by the standard (ISO 32000-2 §8.6.5.9: \
-     /UseBlackPtComp ON and OFF decide black point compensation over the processor default), \
-     gs does not obey the key; colour events whose link mode the key changed: ";
+     /UseBlackPtComp ON and OFF decide black point compensation over the processor default); \
+     colour events whose link mode the key changed: ";
 
 /// Record `pdf.by_standard` of kind C12 (S1-50 landing 8): the start of the text; the count
 /// of colour events follows.
 #[doc(hidden)]
 pub const BPC_ISO_BY_STANDARD: &str = "by the standard (ISO 32000-2 §8.6.5.9: black point \
-     compensation follows ISO 18619; at Perceptual and Saturation its black points and mapping), \
-     gs otherwise — the lcms black point compensation; colour events through such a link: ";
+     compensation follows ISO 18619; at Perceptual and Saturation its black points and mapping); \
+     colour events through such a link: ";
 
 /// Record `pdf.by_standard` of kind C10 (S1-50 C10): the start of the text; the count of
 /// events follows.
@@ -1263,9 +1262,7 @@ pub const GROUP_CIE_BY_STANDARD: &str = "by the standard (ISO 32000-2 §11.7.2: 
      whose blending space is CIE-based, a Device object or a Device group space with the \
      same number of components is in the nearest CIE-based space of the group and its \
      ancestors, DeviceCMYK keeps overprinting and Cyan, Magenta, Yellow, Black are the \
-     components of an ICCBased CMYK group), gs not in every case and not reproduced (measured, \
-     S1-50 step 5.0: a Device object linked from its default profile, OPM 1 on the linked \
-     values); events: ";
+     components of an ICCBased CMYK group); events: ";
 
 /// The gs error codes O1–O13 by place in [`Spent::compose_gs_differs`] (brief S1-30, R4; O12 —
 /// brief S1-40; O13 — brief S1-49).
@@ -1797,6 +1794,26 @@ pub struct Rendered {
     pub content: ifpdf_content::Spent,
     /// The 'smooth colour' mask ([`Options::smooth_mask`]); without it `None`.
     pub smooth: Option<SmoothMask>,
+    /// The objects the page leaves out, wholly or in part, on a page it draws: one record per
+    /// occurrence up to [`Omissions::MAX`] in birth order, then a count by reason
+    /// (`docs/guide/omitted.md`). Inside a tiling pattern cell or a Type 3 glyph the record is
+    /// the outer paint's, once per inner place and reason, whatever the tiles and glyph repeats.
+    ///
+    /// For one document and page the set (`list` and `more`, bounds included) is the same along
+    /// these axes only: resolution, k of the preview, the window, threads, bands, passes and
+    /// pass bytes (the memory plan and a served plan), and the kept store (put at one window
+    /// and served at another, `replay_whole`). Four exceptions: (1) `matrix` is decided on the
+    /// device chain, the one reason whose presence follows the resolution; (2) `draft` records
+    /// of a pattern cell without device tiles and of the unmodelled kinds inside a Type 3 glyph
+    /// may follow the resolution; (3) the bounds of records inside a `/FixedPrint` watermark
+    /// appearance follow the target media; (4) a cell the device runs for no tile converts no
+    /// colour, so a colour refusal inside it gives a record only where the resolution or the
+    /// window give the cell a tile. Every other input may change the set: the
+    /// document, the page, the layers, the image filter, the annotations, the draft, the
+    /// reading mode, the limits, the keys, the device kind (a device without a compositor
+    /// drops soft masks, `ca` and `BM` without records) and the target, about which nothing is
+    /// claimed.
+    pub omitted: Omissions,
 }
 
 /// A render refusal.
@@ -1858,7 +1875,7 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::NotReady(missing) => {
-                write!(f, "render.not_ready: {}", census::list(missing))
+                write!(f, "render.not_ready: {}{DRAFT_HINT}", census::list(missing))
             }
             Error::Limit { what, need, limit } => {
                 write!(f, "render.limit: {what}: need {need}, limit {limit}")
@@ -1908,36 +1925,24 @@ fn stroke_by_standard(count: u64, kinds: ifpdf_raster::StrokeKinds, text: u64) -
     let noun = if count == 1 { "stroke" } else { "strokes" };
     let mut items: Vec<String> = Vec::new();
     if kinds.adjust {
-        items.push(
-            "table 51 and 10.7.5, no stroke adjustment unless /SA is set, gs adjusts below 150 ppi"
-                .into(),
-        );
+        items.push("table 51 and 10.7.5, no stroke adjustment unless /SA is set".into());
     }
     if kinds.thin {
-        items.push(
-            "10.7.4, a stroke thinner than a pixel marks every pixel it touches, gs one pixel per \
-             row"
-            .into(),
-        );
+        items.push("10.7.4, a stroke thinner than a pixel marks every pixel it touches".into());
     }
     if kinds.dash {
-        items.push(
-            "8.4.3.6, dashes at any length and the array in order, gs solid under half a pixel \
-             and the first element again after an odd gap ending at a vertex"
-                .into(),
-        );
+        items.push("8.4.3.6, dashes at any length and the array in order".into());
     }
     // A stroke of a glyph path (brief S1-18, step 5): an upper estimate
     // (`Spent::text_stroke_gs_differs`), 'up to N'.
     if text > 0 {
         items.push(format!(
             "9.3.6, glyphs stroked one at a time with the user-space line width and dash, up to \
-             {text}, gs measures the line width along text space, lays the dash in text space and \
-             fills a whole string first"
+             {text}"
         ));
     }
     Some(format!(
-        "by the standard (ISO 32000-2: {}), gs differs: {count} {noun}",
+        "by the standard (ISO 32000-2: {}): {count} {noun}",
         items.join("; ")
     ))
 }
@@ -1947,71 +1952,32 @@ fn stroke_by_standard(count: u64, kinds: ifpdf_raster::StrokeKinds, text: u64) -
 fn compose_by_standard(
     differs: &[u64; ifpdf_blend::GS_ERRORS],
 ) -> impl Iterator<Item = String> + '_ {
-    const KINDS: [(&str, &str); ifpdf_blend::GS_ERRORS] = [
-        (
-            "§11.3.6, blending at backdrop alpha 1",
-            "a gray buffer without spot colourants replaces the pixel with the source",
-        ),
-        (
-            "§11.6.5.2, a mask outside the group box: /BC through /TR",
-            "the 8-bit mask formula outside the box on 16-bit numbers",
-        ),
-        ("§11.6.5.3, signed /Matte", "unsigned /Matte division"),
-        (
-            "§11.7.4.2–3, the undrawn overprint channels are scaled by the alpha",
-            "scales only the channels up to the last drawn one",
-        ),
-        (
-            "§11.3.7.3, group shape is Union",
-            "the parent shape is 0 or 1 ('or')",
-        ),
-        (
-            "§11.4.6, §11.4.8, in a knockout group the group alpha is from the top object",
-            "after a soft mask it accumulates the alpha of the knockout group",
-        ),
-        (
-            "§11.4.6 NOTE 5, outside the group shape the result does not change",
-            "a skip under a mask writes π into the alpha of the knockout parent",
-        ),
-        (
-            "§9.3.8, a TK group is composed with Normal at alpha 1",
-            "a TK group with op is composed in CompatibleOverprint",
-        ),
-        (
-            "§11.7.4.3–4, a Type 3 glyph path is an elementary object with overprint",
-            "a painting operation of a Type 3 glyph without a cache with op goes into a nested group",
-        ),
-        (
-            "Table 58, the stroke overprint is OP",
-            "in a TK group the text stroke overprint follows op",
-        ),
-        (
-            "Table 58, §11.6.4.4, the stroke opacity is CA",
-            "in the temporary stroke group (mask, overprint) the alpha is ca",
-        ),
-        (
-            "§11.3.6, §11.7.4.2: the undrawn channels of an image with op under a mask are 'colourant × alpha'",
-            "an image group with op and its own /SMask is composed in CompatibleOverprint: the undrawn channels do not change",
-        ),
-        (
-            "§11.3.5, Table 136: SoftLight by the formula",
-            "SoftLight on 16 bits has its own formula: for s ≥ ½ an 8-bit table by the high byte of the backdrop, for s < ½ its own rounding",
-        ),
+    const KINDS: [&str; ifpdf_blend::GS_ERRORS] = [
+        "§11.3.6, blending at backdrop alpha 1",
+        "§11.6.5.2, a mask outside the group box: /BC through /TR",
+        "§11.6.5.3, signed /Matte",
+        "§11.7.4.2–3, the undrawn overprint channels are scaled by the alpha",
+        "§11.3.7.3, group shape is Union",
+        "§11.4.6, §11.4.8, in a knockout group the group alpha is from the top object",
+        "§11.4.6 NOTE 5, outside the group shape the result does not change",
+        "§9.3.8, a TK group is composed with Normal at alpha 1",
+        "§11.7.4.3–4, a Type 3 glyph path is an elementary object with overprint",
+        "Table 58, the stroke overprint is OP",
+        "Table 58, §11.6.4.4, the stroke opacity is CA",
+        "§11.3.6, §11.7.4.2: the undrawn channels of an image with op under a mask are 'colourant × alpha'",
+        "§11.3.5, Table 136: SoftLight by the formula",
     ];
     differs
         .iter()
         .zip(KINDS)
-        .enumerate()
-        .filter(|(_, (count, _))| **count > 0)
-        .map(|(i, (count, (iso, gs)))| {
-            format!(
-                "by the standard (ISO 32000-1 {iso}), gs differs (O{}): {gs}; points {count}",
-                i + 1
-            )
-        })
+        .filter(|(count, _)| **count > 0)
+        .map(|(count, iso)| format!("by the standard (ISO 32000-1 {iso}); points {count}"))
 }
 
 /// A render warning: without file lines — flags and numbers.
+/// The page note of a stroke beyond the gs working range; the text of a `matrix` record.
+pub(crate) const STROKE_BEYOND_GS: &str = "a stroke with a path point or a piece corner beyond ±2^23 device pixels, or a CTM with ∞ or NaN: the path is cut by the page frame, the piece is computed exactly; with a non-finite CTM the stroke is not drawn";
+
 pub(crate) fn warning(code: &'static str, text: String) -> Warning {
     Warning {
         code,
@@ -3470,6 +3436,19 @@ struct Tail {
     page_cs: bool,
     /// The samples of an unpainted pixel per plate (a window past the page raster).
     unpainted: Vec<u16>,
+    /// The records of the objects the page leaves out ([`Rendered::omitted`]).
+    omitted: Omissions,
+}
+
+/// The allocator's blocks of a page's records: the list at its capacity, each text and one
+/// block per counted reason; 0 for an empty set.
+fn omitted_bytes(set: &Omissions) -> u64 {
+    let texts = (set.list.iter())
+        .map(|record| kept::block(record.text.capacity() as u64))
+        .sum::<u64>();
+    kept::vec_block(&set.list)
+        .saturating_add(texts)
+        .saturating_add(kept::block_of::<(&str, u64)>(set.more.len()))
 }
 
 /// A prepared page (brief S1-215 P4 (C), `design.md`, 'The prepared page (C)'): what a fresh
@@ -3479,6 +3458,9 @@ struct Tail {
 pub(crate) struct PreparedPage {
     head: Head,
     warnings: Vec<Warning>,
+    /// The put's records ([`Rendered::omitted`]): a served call takes them and drops what its
+    /// own replay pushes.
+    omitted: Omissions,
     features: Features,
     census_spent: ifpdf_content::Spent,
     page_cs: bool,
@@ -3500,6 +3482,7 @@ impl PreparedPage {
         (kept::arc_block::<PreparedPage>())
             .saturating_add(kept::vec_block(&self.warnings))
             .saturating_add(warnings)
+            .saturating_add(omitted_bytes(&self.omitted))
             .saturating_add(self.calls.bytes)
     }
 }
@@ -3536,6 +3519,7 @@ impl PageRecord {
             + kept::vec_block(&tail.repairs)
             + kept::vec_block(&tail.skipped)
             + kept::vec_block(&tail.unpainted)
+            + omitted_bytes(&tail.omitted)
             + self.a.tables()
     }
 
@@ -3725,14 +3709,13 @@ fn fresh_head<'d>(
     if by_standard && composing {
         warnings.push(warning(
             ifpdf_content::BY_STANDARD,
-            "by the standard (ISO 32000-1 §11.3.5, §11.6.3), gs differs: /BM as an array blends, gs does not turn on the compositor for it"
-                .into(),
+            "by the standard (ISO 32000-1 §11.3.5, §11.6.3): /BM as an array blends".into(),
         ));
     }
     if by_chain && composing {
         warnings.push(warning(
             ifpdf_content::BY_STANDARD,
-            "by the standard (ISO 32000-2 §7.3.10), gs differs: a transparency value at the end of a chain of three or more references composes, gs does not turn on the compositor for it"
+            "by the standard (ISO 32000-2 §7.3.10): a transparency value at the end of a chain of three or more references composes"
                 .into(),
         ));
     }
@@ -3742,7 +3725,7 @@ fn fresh_head<'d>(
     if census.features.contains(&Feature::Transfer) {
         warnings.push(warning(
             ifpdf_content::BY_STANDARD,
-            "by the standard (ISO 32000-2 3.15, 10.5: /TR and /TR2 are deprecated and ignored), gs differs: it applies the transfer function"
+            "by the standard (ISO 32000-2 3.15, 10.5: /TR and /TR2 are deprecated and ignored): the default transfer stays"
                 .into(),
         ));
     }
@@ -4059,6 +4042,7 @@ fn run_attempt(
         pass,
         kept.clone(),
     )?;
+    device.media = page.media_box();
     device.images.cache = Some(&mut pass.cache);
     if let Some(cut) = &cut {
         device.image_cut.hold(cut.held_area(&layout.geometry));
@@ -4275,13 +4259,17 @@ fn run_attempt(
             }),
             _,
         ) => Some((warnings, features, census_spent, page_cs, text)),
-        (None, Some(prepared)) => Some((
-            prepared.warnings.clone(),
-            prepared.features.clone(),
-            prepared.census_spent,
-            prepared.page_cs,
-            prepared.text,
-        )),
+        (None, Some(prepared)) => {
+            // A served call takes the put's records, never its replay's own.
+            device.omitted = prepared.omitted.clone();
+            Some((
+                prepared.warnings.clone(),
+                prepared.features.clone(),
+                prepared.census_spent,
+                prepared.page_cs,
+                prepared.text,
+            ))
+        }
         (None, None) => None,
     };
     let (Some((warnings, features, census_spent, page_cs, text)), Some((outcome, run_spent))) =
@@ -4297,6 +4285,7 @@ fn run_attempt(
         let page = PreparedPage {
             head: head.clone(),
             warnings: warnings.clone(),
+            omitted: device.omitted.clone(),
             features: features.clone(),
             census_spent,
             page_cs,
@@ -4320,20 +4309,16 @@ fn run_attempt(
     if device.far() {
         warnings.push(warning(
             "pdf.gs_limit",
-            "no gs reference: a path point beyond ±2^23 device pixels, where Ghostscript has an internal limit; the path is clipped by the guard frame with exact geometry"
+            "a path point beyond ±2^23 device pixels: the path is clipped by the guard frame with exact geometry"
                 .into(),
         ));
     }
     if device.stroke_beyond_gs() {
-        warnings.push(warning(
-            "pdf.gs_limit",
-            "no gs reference: a stroke beyond the Ghostscript working range (a path point or a piece corner beyond ±2^23 device pixels, a CTM with ∞ or NaN): its own rule: the path is cut by the page frame, the piece is computed exactly; with a non-finite CTM the stroke is not drawn"
-                .into(),
-        ));
+        warnings.push(warning("pdf.gs_limit", STROKE_BEYOND_GS.into()));
     }
     // 5. CMYK equivalents of the plates (brief S1-16, R10) — before taking off the colour
-    //    conversion records: their refusal and the not-ready kind of the alternate go into the same
-    //    records.
+    //    conversion records: their refusal, and the note of an alternate of a not-ready kind
+    //    (brief S1-252, part 2), go into the same records.
     //    An RGB or gray device (brief S1-71, step 3 item 4): no equivalents.
     let equivalents = match device_planes {
         Some(_) => Ok(()),
@@ -4388,16 +4373,10 @@ fn run_attempt(
     }
     let (text_repairs, text_warnings): (Vec<Warning>, Vec<Warning>) =
         (text_notes.into_iter()).partition(|w| w.code == GS_REPAIR);
-    let mut unready_kinds = kinds(&color_notes.skipped);
+    let unready_kinds = kinds(&color_notes.skipped);
     let mut repair_kinds = kinds(&color_notes.repairs);
     // Colourants without an equivalent — after the cause (diff review of step 4 of S1-16, item 1).
-    for (unready, kind) in std::mem::take(&mut device.equivalent_kinds) {
-        if unready {
-            unready_kinds.push(kind);
-        } else {
-            repair_kinds.push(kind);
-        }
-    }
+    repair_kinds.extend(std::mem::take(&mut device.equivalent_kinds));
     // The image kinds along the way (brief S1-17, R3, R16): G — to the gs complaints with the
     // prefix 'image: ' (the census of the corpus kinds tells them from the complaints of content
     // and colour), R7+ — its own group.
@@ -4456,10 +4435,36 @@ fn run_attempt(
         .as_ref()
         .map(|compose| compose.reading.clone())
         .unwrap_or_default();
+    // A group the standard forbids (brief S1-252, D2, D6): ignored or its form not drawn.
+    let compose_content: Vec<String> = device
+        .compose
+        .as_ref()
+        .map(|compose| compose.content.clone())
+        .unwrap_or_default();
+    // A group the standard forbids, drawn as gs repairs it (brief S1-252, D2, R7): never a
+    // refusal.
+    let compose_repaired: Vec<String> = device
+        .compose
+        .as_ref()
+        .map(|compose| compose.repaired.clone())
+        .unwrap_or_default();
     warnings.extend(outcome.warnings);
     warnings.extend(applied);
     warnings.extend(color_notes.warnings);
     warnings.extend(images.warnings.into_iter().map(|t| warning("pdf.image", t)));
+    // An image key the standard forbids (brief S1-252, D2): the image not drawn or drawn as its
+    // twin, the note naming the clause.
+    warnings.extend(
+        images
+            .content
+            .into_iter()
+            .map(|t| warning("pdf.content", t)),
+    );
+    warnings.extend(
+        compose_content
+            .into_iter()
+            .map(|t| warning("pdf.content", t)),
+    );
     warnings.extend(
         images
             .standard
@@ -4490,6 +4495,11 @@ fn run_attempt(
         compose_repairs
             .into_iter()
             .map(|t| warning("pdf.gs_repair", format!("compositor: {t}"))),
+    );
+    repairs.extend(
+        compose_repaired
+            .into_iter()
+            .map(|t| warning("pdf.gs_repair", t)),
     );
     repairs.extend(
         images
@@ -4536,6 +4546,7 @@ fn run_attempt(
         form_resources_differs: outcome.form_resources_differs,
         page_cs,
         unpainted: device.unpainted(device_planes.unwrap_or_else(|| planes.count()) + 1),
+        omitted: std::mem::take(&mut device.omitted),
     };
     let image_cut = device.image_cut;
     let a = device.take_a(early);
@@ -4810,6 +4821,7 @@ fn assemble(
         spent: *spent,
         content: record.content,
         smooth,
+        omitted: tail.omitted.clone(),
     })
 }
 
@@ -4847,17 +4859,9 @@ pub(crate) fn is_text(feature: Feature) -> bool {
     )
 }
 
-/// The kinds of colour conversion records: the text without a code and without the label `R5+: `.
+/// The kinds of colour conversion records: the text without a code.
 fn kinds(notes: &[Warning]) -> Vec<String> {
-    notes
-        .iter()
-        .map(|note| {
-            note.text
-                .strip_prefix("R5+: ")
-                .unwrap_or(&note.text)
-                .to_string()
-        })
-        .collect()
+    notes.iter().map(|note| note.text.clone()).collect()
 }
 
 /// The largest per field: the census and the run.
@@ -5324,5 +5328,76 @@ mod worker_class {
             format!("trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n").as_bytes(),
         );
         pdf
+    }
+}
+
+#[cfg(test)]
+mod omitted_tail {
+    use super::*;
+
+    /// Brief S1-254, "Unit, empty set": a page that leaves nothing out keeps a set with no heap
+    /// and no count, and its term in the page record's charge ([`PageRecord::tables`]) is 0.
+    #[test]
+    fn empty_set_holds_nothing() {
+        let content = "0 0 1 0 k 10 10 50 50 re f 1 0 0 0 k 100 100 50 50 re f";
+        let objects = [
+            "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 300] /Contents 4 0 R >>".to_string(),
+            format!(
+                "<< /Length {} >>\nstream\n{content}\nendstream",
+                content.len()
+            ),
+        ];
+        let mut bytes = b"%PDF-1.7\n".to_vec();
+        let mut offsets = Vec::new();
+        for (i, object) in objects.iter().enumerate() {
+            offsets.push(bytes.len());
+            bytes.extend(format!("{} 0 obj\n{object}\nendobj\n", i + 1).as_bytes());
+        }
+        let xref = bytes.len();
+        bytes.extend(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes());
+        for offset in offsets {
+            bytes.extend(format!("{offset:010} 00000 n \n").as_bytes());
+        }
+        bytes.extend(
+            format!(
+                "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+                objects.len() + 1
+            )
+            .as_bytes(),
+        );
+        let doc = Arc::new(
+            Document::open(
+                ifpdf_model::Bytes::from(bytes),
+                &ifpdf_model::Limits::default(),
+            )
+            .expect("open"),
+        );
+        let page = doc.page(1).expect("page 1").expect("page");
+        let kept = KeptDocument::new(Arc::clone(&doc), 64 << 20);
+        let mut options = Options::new(72);
+        // The record is put by a render on the fill list in one pass: two threads, bands of
+        // 32 rows on a page of 300.
+        options.threads = 2;
+        options.band_rows = 32;
+        options.kept = Some(kept.clone());
+        let rendered = render(&doc, &page, &options).expect("render");
+        assert!(rendered.omitted.is_empty(), "{:?}", rendered.omitted);
+        assert_eq!(kept.stats().pages, 1, "the page record is put");
+        let record = [true, false]
+            .into_iter()
+            .find_map(|streaming| {
+                kept.page(&kept::PageKey::of(&page, &options, streaming), None, 2)
+            })
+            .expect("the page record");
+        let set = &record.tail.omitted;
+        assert_eq!(set.list.capacity(), 0, "the empty set holds a heap");
+        assert!(set.more.is_empty());
+        assert_eq!(
+            omitted_bytes(set),
+            0,
+            "the empty set's term in the record's charge"
+        );
     }
 }

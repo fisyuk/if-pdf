@@ -461,6 +461,7 @@ pub(crate) fn resolve(doc: &Document, mut value: Value) -> Option<Value> {
 }
 
 impl Sink for Walk<'_, '_> {
+    fn omitted(&mut self, _: ifpdf_content::Omitted) {}
     fn operator(&mut self, op: &Operator<'_>) -> Flow {
         if self.error.is_some() {
             return Flow::Stop;

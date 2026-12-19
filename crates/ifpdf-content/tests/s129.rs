@@ -210,7 +210,8 @@ fn cal_in_soft_mask_images_and_shadings() {
 }
 
 /// The new features are before `Transfer` (the last four are held by `s114.rs`), the tasks are
-/// 'R10' (`soft_mask_cie` is ready since S1-40, brief R6) and 'R5+'.
+/// 'R10' (`soft_mask_cie` is ready since S1-40, brief R6; `cal_in_soft_mask` since P3g of S1-252,
+/// D4).
 #[test]
 fn s129_features_and_tasks() {
     let all = Feature::ALL;
@@ -218,5 +219,5 @@ fn s129_features_and_tasks() {
     assert!(at(Feature::SoftMaskCie) < at(Feature::Transfer));
     assert!(at(Feature::CalInSoftMask) < at(Feature::Transfer));
     assert_eq!(Feature::SoftMaskCie.task(), "R10");
-    assert_eq!(Feature::CalInSoftMask.task(), "R5+");
+    assert_eq!(Feature::CalInSoftMask.task(), "R10");
 }

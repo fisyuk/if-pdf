@@ -32,6 +32,7 @@
 )]
 
 mod census;
+mod cie;
 #[doc(hidden)]
 pub mod cmap;
 mod color;
@@ -74,7 +75,7 @@ pub const BY_STANDARD: &str = "pdf.by_standard";
 /// S1-179, D2; measures `s1145_polyline`, `s1179_p1`). With the switch the note refuses with
 /// [`ifpdf_model::GS_STOP`] after it.
 pub const ANNOT_NO_VERTICES: &str =
-    "PolyLine without /AP and without usable /Vertices: nothing drawn, as gs does";
+    "PolyLine without /AP and without usable /Vertices: nothing drawn";
 
 /// The note of a `Polygon` annotation without `/AP` and `/Path` whose `/Vertices` is null, a
 /// number, a name, a string or a dictionary, an odd count of numbers or has an item that is a name
@@ -84,7 +85,7 @@ pub const ANNOT_NO_VERTICES: &str =
 /// [`ifpdf_model::GS_STOP`] after it. A `Polygon` without `/Vertices`, with `[]` or one point is
 /// empty, silently.
 pub const ANNOT_NO_POLYGON_VERTICES: &str =
-    "Polygon without /AP and without usable /Vertices: nothing drawn, as gs does";
+    "Polygon without /AP and without usable /Vertices: nothing drawn";
 
 /// Whether the annotation stops, under `-dPDFSTOPONERROR`, a page whose content gs ended at a fault
 /// ([`Outcome::cut`]; brief S1-150, D3, measure `s1150_annots`): gs stops where it runs an
@@ -102,19 +103,30 @@ pub fn stops_after_cut(annotation: &Annotation) -> bool {
 }
 
 pub use census::Feature;
+pub use cie::{
+    CalFault, CalPoints, ICC_LAB_RANGE_NOTE, IccHeader, LAB_RANGE, cal_check, icc_header,
+};
 pub use color::{
     Color, ColorOwned, ColorSpace, Derived, PROCESS_NAMES, PatternOwned, PatternRef, Src,
     cmyk_process_space, colorant_key, ink_name, no_ink, none_prefix, process, process_place, spot,
 };
 pub use events::{
-    Caller, CellTransparency, Flow, Lookup, NoSink, Operator, OperatorOwned, Paint, PaintKind,
-    PaintKindOwned, PaintOwned, Pos, Scope, ScopeOwned, Sink, Span, StreamRef, Tile, TileAt,
-    Tiling, TilingOwned,
+    Caller, CellTransparency, Flow, Lookup, NoSink, Operator, OperatorOwned, Outer, Paint,
+    PaintKind, PaintKindOwned, PaintLayers, PaintOwned, Pos, Scope, ScopeOwned, Sink, Span,
+    StreamRef, Tile, TileAt, Tiling, TilingOwned,
 };
 pub use font::{
     CMapKind, Font, FontKind, Glyph, GlyphGs, Type3, encoding_names, undrawn_font_filter,
 };
 pub use force::Force;
+/// The record of an object a page leaves out, handed to [`Sink::omitted`].
+pub use ifpdf_model::Omitted;
+
+/// The clause of ISO 32000-2 a note's text names, for a record's `clause`.
+#[doc(hidden)]
+pub fn clause_of(text: &str) -> Option<&'static str> {
+    run::clause_in(text)
+}
 pub use image::{Image, Masks};
 pub use inks::First;
 pub use matrix::Matrix;
@@ -136,8 +148,9 @@ pub struct Limits {
     pub operators: u64,
     /// The items read: `Parsed::items` of each object that the run read in full, the subtree of a
     /// direct page value in a foreign holder (the dictionary of a direct page in `/Kids`, an
-    /// inherited direct `/Resources`; brief S1-31, R1) and the `/OCGs` weights at `visible` memory
-    /// misses: 4 000 000.
+    /// inherited direct `/Resources`; brief S1-31, R1), the `/OCGs` weights at `visible` memory
+    /// misses and, under the census layers, the lengths of the layer sets a new set is built from
+    /// (S1-259 P2, diff review SR1): 4 000 000.
     pub items: usize,
     /// The bytes of decompressed streams, each once: 256 MiB.
     pub decoded: usize,
@@ -304,6 +317,10 @@ pub struct Outcome {
     /// left out. Only the checks of the gs devices under the switch read it.
     pub lenient: Vec<String>,
     pub features: BTreeSet<Feature>,
+    /// Optional content hid something on the page (ISO 32000-2 §8.11.3): some `/OC` the run
+    /// evaluated, of a `BDC`, an XObject, an annotation or its appearance, was hidden (brief
+    /// S1-259 P2, D6).
+    pub hidden_oc: bool,
     pub spent: Spent,
     /// The base text of the first fault where gs ends the page content under `-dPDFSTOPONERROR`
     /// (brief S1-139, D1): inside a text object of the page, of a form XObject or of an annotation
@@ -463,6 +480,8 @@ pub struct Interpreter<'d> {
     pub(crate) tint_check: Option<TintCheck>,
     /// The census repeat keys ([`Interpreter::set_census_detail`]).
     pub(crate) census_detail: CensusDetail,
+    /// The layer context of each census paint ([`Interpreter::set_census_layers`]).
+    pub(crate) census_layers: bool,
 }
 
 /// The tint check of a target (brief S1-184, D2): whether a Separation or DeviceN space of the
@@ -551,6 +570,7 @@ impl<'d> Interpreter<'d> {
             cancel: ifpdf_host::Cancel::new(),
             tint_check: None,
             census_detail: CensusDetail::Base,
+            census_layers: false,
         }
     }
 
@@ -623,6 +643,15 @@ impl<'d> Interpreter<'d> {
     /// their keys.
     pub fn set_census_detail(&mut self, detail: CensusDetail) {
         self.census_detail = detail;
+    }
+
+    /// The layers in effect at each paint of a census (brief S1-259 P2, D3), off by default: on,
+    /// every [`Paint`] carries [`Paint::layers`], the census repeat key holds the layer context at
+    /// a region's entry, so a region repeated under another context runs again, and each new
+    /// context set is charged to [`Limits::held`]. Only [`Interpreter::census`] and
+    /// [`Interpreter::census_measured`] read it.
+    pub fn set_census_layers(&mut self, on: bool) {
+        self.census_layers = on;
     }
 
     /// Flattening's view of the viewer appearances (brief S1-171, D1), off by default: with
@@ -774,7 +803,9 @@ impl<'d> Interpreter<'d> {
         page: &Page<'d>,
         sink: &mut dyn Sink,
     ) -> (Result<Outcome, Error>, Spent) {
-        run::Run::new(self, page, sink, run::Repeats::Census).execute()
+        run::Run::new(self, page, sink, run::Repeats::Census)
+            .with_layers(self.census_layers)
+            .execute()
     }
 }
 

@@ -114,6 +114,48 @@ impl Image {
         self.short_table
     }
 
+    /// A copy of the image whose samples are `samples`: 16-bit components of `space`, row by row,
+    /// unfiltered, read with the default `/Decode`. The `/SMask` stays; a `/Mask`, a colour key and
+    /// the dictionary do not, but for the `/Intent` of an image XObject. The render's de-matted
+    /// image of ISO 32000-2 11.6.5.2 over a parent space its compositor holds no group of (brief
+    /// S1-252, D8).
+    pub fn with_samples(&self, space: Arc<ColorSpace>, samples: Arc<[u8]>) -> Image {
+        let mut dict = ifpdf_model::Dict::default();
+        if let Src::Value(value) = &self.dict
+            && let Some(intent) = value.dict().and_then(|d| d.get(b"Intent"))
+        {
+            dict.insert(Name::new("Intent"), intent.clone());
+        }
+        let len = samples.len();
+        Image {
+            dict: Src::Inline(Object::Dict(dict)),
+            space: Some(space),
+            width: self.width,
+            height: self.height,
+            bits: Some(16),
+            masks: Masks {
+                soft: self.masks.soft,
+                ..Masks::default()
+            },
+            filters: Arc::from([]),
+            filter_features: Arc::from([]),
+            decode: false,
+            interpolate: self.interpolate,
+            data: None,
+            shared_space: false,
+            written_space: false,
+            inline_bytes: Some((samples, 0..len)),
+            notes: Arc::from([]),
+            skip: Skip::No,
+            short_table: false,
+            default_rgb: None,
+            default_cmyk: None,
+            gray_default_space: None,
+            declared_device: None,
+            past_ei: false,
+        }
+    }
+
     /// The data of an inline image is a slice of the content stream, from the byte after `ID` to
     /// `EI`; for an XObject, `None`.
     pub fn inline_data(&self) -> Option<&[u8]> {
@@ -127,6 +169,11 @@ impl Image {
 pub(crate) struct DictNote {
     pub kind: NoteKind,
     pub text: String,
+    /// The note leaves the image out, with this reason, wholly (true) or in part
+    /// (an own mask dropped while the image is drawn), and the clauses of the rule its site
+    /// applies to an image XObject and to an inline image where the text names two (None: the
+    /// clause the text names).
+    pub omit: Option<(&'static str, bool, Option<[&'static str; 2]>)>,
 }
 
 /// The kind of a [`DictNote`].
@@ -202,18 +249,26 @@ pub(crate) fn check_dict(keys: &DictKeys<'_>, shape: &Shape) -> Checked {
         notes.push(DictNote {
             kind: NoteKind::Repair,
             text,
+            omit: None,
         })
     };
     let content = |notes: &mut Vec<DictNote>, text: String| {
         notes.push(DictNote {
             kind: NoteKind::Content,
             text,
+            omit: None,
         })
+    };
+    // The last note leaves the image out for `reason`.
+    let left_out = |notes: &mut Vec<DictNote>, reason: &'static str, whole: bool| {
+        if let Some(note) = notes.last_mut() {
+            note.omit = Some((reason, whole, None));
+        }
     };
     for short in &keys.abbreviated {
         repair(
             &mut notes,
-            format!("abbreviation /{short} in an image XObject dictionary: accepted (E13)"),
+            format!("abbreviation /{short} in an image XObject dictionary: accepted"),
         );
     }
     let size = |value: Option<&Object>, what: &str, notes: &mut Vec<DictNote>| -> f64 {
@@ -222,7 +277,7 @@ pub(crate) fn check_dict(keys: &DictKeys<'_>, shape: &Shape) -> Checked {
         };
         if number < 0.0 {
             // 0 is taken: there is no drawing after the space is set (SG8).
-            repair(notes, format!("negative /{what}: 0 is taken (M8)"));
+            repair(notes, format!("negative /{what}: 0 is taken"));
             return 0.0;
         }
         let whole = number.trunc();
@@ -231,13 +286,13 @@ pub(crate) fn check_dict(keys: &DictKeys<'_>, shape: &Shape) -> Checked {
             repair(
                 notes,
                 format!(
-                    "fractional /{what} with a fraction of at least 0.5: the integer part is taken (E6)"
+                    "fractional /{what} with a fraction of at least 0.5: the integer part is taken"
                 ),
             );
         } else if fraction > 0.0 {
             content(
                 notes,
-                format!("fractional /{what}: the integer part is taken (M8, class 2)"),
+                format!("fractional /{what}: the integer part is taken (class 2)"),
             );
         }
         whole
@@ -250,11 +305,16 @@ pub(crate) fn check_dict(keys: &DictKeys<'_>, shape: &Shape) -> Checked {
             None => bits = Some(1),
             Some(object) => match crate::read::number(object) {
                 Some(1.0) => bits = Some(1),
+                // Table 87: with ImageMask true BitsPerComponent "shall be 1"; gs complains and
+                // does not draw it (E7). Read by the standard: not drawn, a `pdf.content` note
+                // (brief S1-252, D2, R7).
                 _ => {
-                    repair(
+                    content(
                         &mut notes,
-                        "ImageMask with /BitsPerComponent other than 1: not drawn (E7)".into(),
+                        "ImageMask with /BitsPerComponent other than 1 (ISO 32000-2 Table 87): not drawn"
+                            .into(),
                     );
+                    left_out(&mut notes, "image_dict", true);
                     skip = Skip::All;
                 }
             },
@@ -265,7 +325,7 @@ pub(crate) fn check_dict(keys: &DictKeys<'_>, shape: &Shape) -> Checked {
             None => {
                 content(
                     &mut notes,
-                    "no /BitsPerComponent: 1 is taken (E15, class 2)".into(),
+                    "no /BitsPerComponent: 1 is taken (class 2)".into(),
                 );
                 bits = Some(1);
             }
@@ -274,10 +334,7 @@ pub(crate) fn check_dict(keys: &DictKeys<'_>, shape: &Shape) -> Checked {
                 match value {
                     Some(v) if [1.0, 2.0, 4.0, 8.0, 16.0].contains(&v) => {
                         if matches!(object, Object::Real(_)) {
-                            repair(
-                                &mut notes,
-                                "/BitsPerComponent written as a fraction (M8)".into(),
-                            );
+                            repair(&mut notes, "/BitsPerComponent written as a fraction".into());
                         }
                         bits = Some(v as i64);
                     }
@@ -285,8 +342,9 @@ pub(crate) fn check_dict(keys: &DictKeys<'_>, shape: &Shape) -> Checked {
                     _ => {
                         repair(
                             &mut notes,
-                            "/BitsPerComponent is not one of 1, 2, 4, 8, 16: not drawn (E4)".into(),
+                            "/BitsPerComponent is not one of 1, 2, 4, 8, 16: not drawn".into(),
                         );
+                        left_out(&mut notes, "image_dict", true);
                         skip = Skip::All;
                     }
                 }
@@ -294,12 +352,28 @@ pub(crate) fn check_dict(keys: &DictKeys<'_>, shape: &Shape) -> Checked {
         }
     }
     let pairs = shape.components;
+    // A space of no components is a Pattern space without an underlying one: an image's space is
+    // any but Pattern (ISO 32000-2 Table 87; an inline image's, 8.9.7). The image is not drawn
+    // (brief S1-252, D2).
+    if pairs == Some(0) && !shape.stencil && !shape.jpx {
+        content(
+            &mut notes,
+            "image /ColorSpace is a Pattern colour space (ISO 32000-2 Table 87; 8.9.7 for an inline image): not drawn"
+                .into(),
+        );
+        if let Some(note) = notes.last_mut() {
+            note.omit = Some((
+                "image_dict",
+                true,
+                Some(["ISO 32000-2 Table 87", "ISO 32000-2 8.9.7"]),
+            ));
+        }
+        skip = Skip::All;
+    }
     if let Some(decode) = &keys.decode {
         if decode.iter().any(Option::is_none) {
-            repair(
-                &mut notes,
-                "/Decode with a non-number: not drawn (M8)".into(),
-            );
+            repair(&mut notes, "/Decode with a non-number: not drawn".into());
+            left_out(&mut notes, "image_dict", true);
             paint_off(&mut skip);
         } else if decode.len() % 2 == 0
             && let Some(n) = pairs
@@ -307,12 +381,12 @@ pub(crate) fn check_dict(keys: &DictKeys<'_>, shape: &Shape) -> Checked {
             if decode.len() < 2 * n {
                 content(
                     &mut notes,
-                    "/Decode shorter than 2·n: the missing pairs are [0 1] (E11, class 2)".into(),
+                    "/Decode shorter than 2·n: the missing pairs are [0 1] (class 2)".into(),
                 );
             } else if decode.len() > 2 * n {
                 content(
                     &mut notes,
-                    "/Decode longer than 2·n: the extra has no effect (M8, class 2)".into(),
+                    "/Decode longer than 2·n: the extra has no effect (class 2)".into(),
                 );
             }
         }
@@ -324,27 +398,24 @@ pub(crate) fn check_dict(keys: &DictKeys<'_>, shape: &Shape) -> Checked {
         let numbers: Vec<f64> = key.iter().map(|v| v.unwrap_or(f64::NAN)).collect();
         let max = bits.map(|b| ((1u64 << b.clamp(1, 16)) - 1) as f64);
         if numbers.iter().any(|v| *v < 0.0) {
-            repair(
-                &mut notes,
-                "/Mask with a negative number: not drawn (M8)".into(),
-            );
+            repair(&mut notes, "/Mask with a negative number: not drawn".into());
+            left_out(&mut notes, "image_dict", true);
             paint_off(&mut skip);
         } else if numbers.len() < 2 * n {
             content(
                 &mut notes,
-                "/Mask shorter than 2·n: the key has no effect (M8, class 2)".into(),
+                "/Mask shorter than 2·n (ISO 32000-2 8.9.6.4): the key has no effect (class 2)"
+                    .into(),
             );
+            left_out(&mut notes, "mask_dropped", false);
         } else if numbers.len() == 2 * n {
             if numbers.iter().any(|v| v.fract() != 0.0) {
-                repair(&mut notes, "/Mask with a fractional number (M16)".into());
+                repair(&mut notes, "/Mask with a fractional number".into());
             }
             if let Some(max) = max
                 && numbers.iter().any(|v| (*v + 0.5).trunc() > max)
             {
-                repair(
-                    &mut notes,
-                    "/Mask with a number above 2^bpc − 1 (M15, M19, M20, M24)".into(),
-                );
+                repair(&mut notes, "/Mask with a number above 2^bpc − 1".into());
             }
             if numbers
                 .chunks(2)
@@ -352,8 +423,9 @@ pub(crate) fn check_dict(keys: &DictKeys<'_>, shape: &Shape) -> Checked {
             {
                 content(
                     &mut notes,
-                    "/Mask: min is greater than max: the key has no effect (M14, class 2)".into(),
+                    "/Mask: min is greater than max: the key has no effect (class 2)".into(),
                 );
+                left_out(&mut notes, "mask_dropped", false);
             }
         }
     }
@@ -365,7 +437,8 @@ pub(crate) fn check_dict(keys: &DictKeys<'_>, shape: &Shape) -> Checked {
             "/Intent is an unknown name: RelativeColorimetric (ISO 32000-2 §8.6.5.8)".into(),
         ),
         Some(_) => {
-            repair(&mut notes, "/Intent is not a name: not drawn (M8)".into());
+            repair(&mut notes, "/Intent is not a name: not drawn".into());
+            left_out(&mut notes, "image_dict", true);
             skip = Skip::All;
         }
     }
@@ -374,8 +447,9 @@ pub(crate) fn check_dict(keys: &DictKeys<'_>, shape: &Shape) -> Checked {
     {
         repair(
             &mut notes,
-            "/Interpolate is not a boolean: not drawn (M8)".into(),
+            "/Interpolate is not a boolean: not drawn".into(),
         );
+        left_out(&mut notes, "image_dict", true);
         skip = Skip::All;
     }
     Checked {

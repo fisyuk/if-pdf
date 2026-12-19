@@ -23,11 +23,12 @@ instead: the error or warning code it reports. Every code is described in
 - The content interpreter: graphics state, drawing events and the inks a page uses
   (`ifpdf-content`).
 - File facts without rendering: inks with their mixing hints, fonts, images, ICC profiles
-  of drawing, transparency, layers and their configuration for a layer panel (order, radio
-  groups, locks). On the command line `ifpdf info input.pdf` prints them as JSON
-  (`ifpdf-info`); a report over a limit stops with `info.limit`. On request, the raw
-  catalog, XMP, output-intent and `/PieceInfo` trees, and the halftones in effect per page
-  with the inks and boxes painted under them (library call `info_request`). Through the API,
+  of drawing, transparency, layers (with the ISO 19593-1 processing step each names) and
+  their configuration for a layer panel (order, radio groups, locks). On the command line
+  `ifpdf info input.pdf` prints them as JSON (`ifpdf-info`); a report over a limit stops with
+  `info.limit`. On request, the raw catalog, XMP, output-intent and `/PieceInfo` trees, and
+  the halftones in effect per page with the inks and boxes painted under them, and the inks
+  painted under each set of layers, by page (library call `info_request`). Through the API,
   the gathering stops on the cancel flag with `info.cancelled`.
 - The text of a page as a list, without rendering (`ifpdf-text`, library call `page_text`):
   for each text show its font and the substitute drawn instead, the effective size in points,

@@ -61,7 +61,7 @@ const NONE: Check = Check::None;
 /// All rules of the PDF/X set in the order of `requirements.md`.
 pub static RULES: &[(Rule, Check)] = &[
     rule!("pdfx.preseparated", Shall, Content,
-        Status::NotChecked { reason: "cannot be decided by the file: a one-colour book cannot be told from a preseparated one (T3)" },
+        Status::NotChecked { reason: "cannot be decided by the file: a one-colour book cannot be told from a preseparated one" },
         NONE, [x4 "6.1.2", x1 "6.2", x3a "6.1", x1b "6.1", x3b "6.1"]),
     rule!("pdfx.single_condition", Shall, Document,
         Status::NotChecked { reason: "'prepared for one output condition' cannot be decided by the file" },
@@ -205,7 +205,7 @@ pub static RULES: &[(Rule, Check)] = &[
     rule!("pdfx.jpx.ciejab", Shall, Objects, OK, Check::Fn(jpx::ciejab), [x4 "6.27"]),
     rule!("pdfx.jpx.depth", Shall, Objects, OK, Check::Fn(jpx::depth), [x4 "6.27"]),
     rule!("pdfx.jpx.baseline", Shall, Objects,
-        Status::NotChecked { reason: "there is no text of ISO 15444-2 (T17)" }, NONE, [x4 "6.27"]),
+        Status::NotChecked { reason: "there is no text of ISO 15444-2" }, NONE, [x4 "6.27"]),
     rule!("pdfx.x4p.set", Shall, Document, OK, Check::Fn(intent::x4p_set), [x4p "A.1"]),
     rule!("pdfx.x4p.profile_ref", Shall, Document, OK, Check::Fn(intent::x4p_profile_ref),
         [x4p "A.2"]),

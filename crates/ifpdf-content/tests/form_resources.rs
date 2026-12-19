@@ -405,6 +405,7 @@ struct Lookups {
 }
 
 impl Sink for Lookups {
+    fn omitted(&mut self, _: ifpdf_content::Omitted) {}
     fn operator(&mut self, _: &Operator<'_>) -> Flow {
         self.operators += 1;
         Flow::Continue

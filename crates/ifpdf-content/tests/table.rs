@@ -24,7 +24,7 @@ const W: Sections = Sections {
 };
 
 /// The mark of the two notes of class Gp (brief S1-102, K15).
-const K15: &str = "it warns that the stream inherited a resource; drawn as a gs repair";
+const K15: &str = "the stream inherited a resource; drawn repaired";
 
 /// The first position of `needle` in `hay`.
 fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {

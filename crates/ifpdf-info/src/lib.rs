@@ -36,6 +36,7 @@
 mod data;
 mod doc;
 mod icc;
+mod layered;
 mod mixing;
 mod notes;
 mod pages;
@@ -56,12 +57,13 @@ use ifpdf_model::{Document, ErrorKind};
 pub use data::{
     AnnotationCount, BoxName, Boxes, ColorSpaceData, ComponentData, ComponentHalftone, Context,
     Data, DeclaredBoxes, DefSource, DotGain, FileData, FontData, HalftoneData, HintFrom, ImageData,
-    InkData, InkDefData, InkKind, InkScreen, IntentData, LayerConfig, LayerData, MetadataData,
-    MixingData, OrderEntry, PageData, PageError, Pages, PieceInfoData, Placed, ProfileData,
-    ProfileUseData, RefusalData, Role, SCHEMA, ScreenData, ScreenPage, Solidity, SpaceData,
-    SpotFunction, State, Transfer, TreesData, ValueKind,
+    InkData, InkDefData, InkKind, InkScreen, IntentData, LayerConfig, LayerData, LayerInk,
+    LayerInks, MetadataData, MixingData, OrderEntry, PageData, PageError, Pages, PieceInfoData,
+    Placed, ProcessingStepData, ProfileData, ProfileUseData, RefusalData, Role, SCHEMA, ScreenData,
+    ScreenPage, Solidity, SpaceData, SpotFunction, State, Transfer, TreesData, ValueKind,
 };
 pub use icc::{Header as IccHeader, parse as icc_header};
+pub use layered::LAYER_ITEMS;
 pub use mixing::{MIXING_SPACES, ORDER_NAMES};
 pub use screen::{BOXES, HALFTONES};
 pub use text::{name, name_bytes, text};
@@ -125,6 +127,10 @@ pub struct Request {
     pub trees: bool,
     /// `Data::screening`.
     pub screening: Screening,
+    /// `Data::layer_inks`: every painting counts whatever its print state; a page where optional
+    /// content hides something is run a second time with every optional content shown, for the
+    /// layer inks alone (brief S1-259 P2, D6).
+    pub layer_inks: bool,
 }
 
 /// The call limits (R12).
@@ -420,6 +426,25 @@ fn gather(doc: &Document, request: &Request, cancel: &Cancel) -> Result<Report, 
         Screening::Pages => ifpdf_content::CensusDetail::Halftone,
         Screening::Boxes => ifpdf_content::CensusDetail::Placement,
     });
+    interpreter.set_census_layers(request.layer_inks);
+    // The run with every optional content shown, of the pages where optional content hides
+    // something (brief S1-259 P2, D6), set up as the first; its detail is the default one.
+    let everything = request.layer_inks.then(|| {
+        let mut second = Interpreter::with_layers(
+            doc,
+            doc.layers_ignored(),
+            Options {
+                limits: limits.content,
+                ..Options::default()
+            },
+        );
+        second.set_gs_reading(true);
+        second.set_cancel(cancel.clone());
+        second.set_census_detail(ifpdf_content::CensusDetail::Base);
+        second.set_census_layers(true);
+        second
+    });
+    let groups = layers.groups().to_vec();
     // A refused set is read as absent, with a note carrying the refusal code (design G7).
     let intents = match doc.output_intents() {
         Ok(intents) => {
@@ -481,6 +506,10 @@ fn gather(doc: &Document, request: &Request, cancel: &Cancel) -> Result<Report, 
             intents: &intents,
             trees: request.trees,
             screening: request.screening,
+            layer_inks: everything.as_ref().map(|second| pages::LayerAsk {
+                second,
+                groups: &groups,
+            }),
         },
         cancel,
         budget,
@@ -513,6 +542,7 @@ fn gather(doc: &Document, request: &Request, cancel: &Cancel) -> Result<Report, 
                 piece_info: lists.piece_info.unwrap_or_default(),
             }),
             screening: lists.screening,
+            layer_inks: lists.layer_inks,
         },
         notes: notes.finish(),
     })
@@ -565,6 +595,7 @@ pub fn inks_with(
             intents: &[],
             trees: false,
             screening: Screening::Off,
+            layer_inks: None,
         },
         &Cancel::new(),
         tree::Budget::default(),

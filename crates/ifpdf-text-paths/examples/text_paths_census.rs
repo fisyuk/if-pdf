@@ -633,6 +633,7 @@ impl Census<'_, '_> {
 }
 
 impl Sink for Census<'_, '_> {
+    fn omitted(&mut self, _: ifpdf_content::Omitted) {}
     fn lookup(&mut self, l: &Lookup<'_>) {
         let found = l.found.and_then(|(v, _)| match v.object() {
             Some(Object::Ref(r)) => Some(*r),

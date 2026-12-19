@@ -6,7 +6,7 @@ mod common;
 use std::path::Path;
 use std::sync::Arc;
 
-use common::{bin, call, dir, raw_pdf, stream, synth};
+use common::{bin, boxed, call, dir, raw_pdf, stream, synth};
 use ifpdf_host::Resources;
 use ifpdf_model::{BoxKind, Bytes, Document, Limits};
 use ifpdf_preview::{FileProfile, PreviewOptions, preview_max_k};
@@ -452,4 +452,52 @@ fn rgb_switches_act() {
         stderr(&o)
     );
     assert!(!d.join("w.png").exists());
+}
+
+/// Brief S1-252 P3d (coordinator's ruling): a page under one pixel on the `png16m` writer is
+/// `separate.size` with the text of the CMYK devices, never `internal.encode`: gs 10.08 draws no
+/// page for a 2 × 2 pt page at `-r10` (`docs/tasks/S1-252-P3d/measurements.md`, measure
+/// `p3d_tiny`).
+///
+/// The census shape, 2 × 2 pt at `-r10` (0.28 px a side): `png16m` and `tiffsep` give the same
+/// code and text, exit 1, and no file; at `-r72` (2 px a side) `png16m` writes its file.
+#[test]
+fn page_under_one_pixel_on_png16m() {
+    let d = dir("s252-tiny");
+    std::fs::write(
+        d.join("tiny.pdf"),
+        boxed(0.0, 0.0, 2.0, 2.0, "", Some("0 0 1 rg 0 0 2 2 re f")),
+    )
+    .expect("input");
+    let run = |device: &str, ppi: &str, out: &str| {
+        let output = format!("-sOutputFile={out}");
+        let device = format!("-sDEVICE={device}");
+        let o = call(
+            &bin(),
+            &[
+                "-q",
+                "-dNOPAUSE",
+                "-dBATCH",
+                &device,
+                ppi,
+                &output,
+                "tiny.pdf",
+            ],
+            &d,
+        );
+        let err = String::from_utf8_lossy(&o.stderr).into_owned();
+        (o.status.code(), err, d.join(out).exists())
+    };
+    let tail = "page 1: raster 0 × 0 is empty; exclude the page with the pages field";
+    let png = run("png16m", "-r10", "tiny.png");
+    let sep = run("tiffsep", "-r10", "tiny.tif");
+    for (name, (code, err, file)) in [("png16m", &png), ("tiffsep", &sep)] {
+        assert_eq!(*code, Some(1), "{name}: {err}");
+        assert!(err.contains("separate.size: "), "{name}: {err}");
+        assert!(err.contains(tail), "{name}: {err}");
+        assert!(!file, "{name}: a file is left");
+    }
+    let drawn = run("png16m", "-r72", "drawn.png");
+    assert_eq!(drawn.0, Some(0), "{}", drawn.1);
+    assert!(drawn.2, "png16m at -r72: no file");
 }

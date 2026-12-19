@@ -557,6 +557,7 @@ pub mod synth {
     struct Grab(Vec<Image>);
 
     impl Sink for Grab {
+        fn omitted(&mut self, _: ifpdf_content::Omitted) {}
         fn paint(&mut self, paint: &Paint<'_>) -> Flow {
             if let PaintKind::Image(image) = paint.kind {
                 self.0.push(image.clone());

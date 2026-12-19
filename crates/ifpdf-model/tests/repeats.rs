@@ -431,7 +431,7 @@ fn places_7_and_11_on_and_off() {
         (
             "pdf.gs_reading",
             "standard: with /BaseState /OFF only /ON is applied (§8.11.4.5 b), OCG ON; \
-             gs: /OFF is applied after /ON, OCG OFF"
+             taken: /OFF is applied after /ON, OCG OFF"
                 .to_string(),
             Some(id(number)),
         )
@@ -561,7 +561,7 @@ fn assert_print_states(summary: &str, warnings: &[Warned]) {
         .map(|number| {
             (
                 "pdf.gs_reading",
-                "standard: a printing application does not apply /AS (§8.11.4.5), OCG ON; gs: \
+                "standard: a printing application does not apply /AS (§8.11.4.5), OCG ON; taken: \
                  /AS with /Event /Print is applied, OCG OFF"
                     .to_string(),
                 Some(id(number)),

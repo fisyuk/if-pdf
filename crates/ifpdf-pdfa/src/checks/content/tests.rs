@@ -1503,3 +1503,79 @@ fn font_rules_open_the_gate() {
 }
 
 mod fonts;
+
+/// S1-251: a Type 3 font `/T` with its own `/Resources` of `forms` forms (each with its own) and
+/// `glyphs` glyph streams of its own, each drawing every form; `pages` pages, each with its own
+/// `/Resources`, only select `/T`; page 1 draws a form without `/Resources`, so pages lend theirs.
+fn walk_bomb(glyphs: usize, forms: usize, pages: usize) -> Vec<u8> {
+    let first_form = 5;
+    let first_glyph = first_form + forms;
+    let first_page = first_glyph + glyphs;
+    let kids: Vec<String> = (0..pages)
+        .map(|index| format!("{} 0 R", first_page + 2 * index))
+        .collect();
+    let named: Vec<String> = (0..forms)
+        .map(|index| format!("/F{index} {} 0 R", first_form + index))
+        .collect();
+    let procs: Vec<String> = (0..glyphs)
+        .map(|index| format!("/c{index} {} 0 R", first_glyph + index))
+        .collect();
+    let draw: String = (0..forms).map(|index| format!("/F{index} Do ")).collect();
+    let mut objects = vec![
+        obj("<< /Type /Catalog /Pages 2 0 R >>"),
+        obj(&format!(
+            "<< /Type /Pages /Kids [{}] /Count {pages} >>",
+            kids.join(" ")
+        )),
+        stream(FORM, "0 g"),
+        obj(&format!(
+            "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1 1] /FontMatrix [0.001 0 0 0.001 0 0] \
+             /CharProcs << {} >> /Encoding << /Type /Encoding /Differences [0 /c0] >> \
+             /FirstChar 0 /LastChar 0 /Widths [1000] /Resources << /XObject << {} >> >> >>",
+            procs.join(" "),
+            named.join(" ")
+        )),
+    ];
+    for _ in 0..forms {
+        objects.push(stream(&format!("{FORM} /Resources << >>"), "0 0 1 1 re f"));
+    }
+    for _ in 0..glyphs {
+        objects.push(stream("", &format!("1000 0 d0 {draw}")));
+    }
+    for index in 0..pages {
+        objects.push(obj(&format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 9 9] /Contents {} 0 R \
+             /Resources << /Font << /T 4 0 R >> /XObject << /B 3 0 R >> >> >>",
+            first_page + 2 * index + 1
+        )));
+        let content = if index == 0 {
+            "BT /T 9 Tf ET /B Do"
+        } else {
+            "BT /T 9 Tf ET"
+        };
+        objects.push(stream("", content));
+    }
+    pdf(&objects)
+}
+
+/// S1-251, diff review finding 1: a page that meets the font again with a dictionary of its own
+/// walks the glyph pairs judged before, `glyphs × forms` resources, and pays a step for each, so
+/// the step budget bounds the walk; a budget short of it cuts the page (`Engine`).
+#[test]
+fn walk_of_judged_pairs_is_paid() {
+    const GLYPHS: usize = 20;
+    const FORMS: usize = 20;
+    let full = u64::MAX;
+    let (two, pass) = spent(walk_bomb(GLYPHS, FORMS, 2), full);
+    assert!(pass.cut.is_empty(), "{:?}", pass.cut);
+    let (three, pass) = spent(walk_bomb(GLYPHS, FORMS, 3), full);
+    assert!(pass.cut.is_empty(), "{:?}", pass.cut);
+    let page = u64::try_from(GLYPHS * FORMS).unwrap();
+    assert!(three >= two + page, "two pages {two}, three {three}");
+    let (_, pass) = spent(walk_bomb(GLYPHS, FORMS, 3), two + page / 2);
+    assert!(
+        pass.cut.iter().any(|(_, _, cause)| *cause == Cause::Engine),
+        "{:?}",
+        pass.cut
+    );
+}

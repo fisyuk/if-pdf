@@ -1090,6 +1090,7 @@ impl Black<'_> {
 }
 
 impl Sink for Black<'_> {
+    fn omitted(&mut self, _: ifpdf_content::Omitted) {}
     fn enter(&mut self, scope: &Scope<'_>) -> Flow {
         self.on_enter(scope);
         self.tick()
@@ -1132,6 +1133,7 @@ fn worst(a: Flow, b: Flow) -> Flow {
 }
 
 impl Sink for Both<'_, '_, '_> {
+    fn omitted(&mut self, _: ifpdf_content::Omitted) {}
     fn enter(&mut self, scope: &Scope<'_>) -> Flow {
         worst(self.black.enter(scope), self.pass.enter(scope))
     }

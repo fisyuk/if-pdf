@@ -29,6 +29,7 @@ struct Shown {
 }
 
 impl Sink for Shown {
+    fn omitted(&mut self, _: ifpdf_content::Omitted) {}
     fn paint(&mut self, paint: &Paint<'_>) -> Flow {
         if let PaintKind::Text { font, .. } = &paint.kind
             && self.seen.insert(Arc::as_ptr(font) as *const () as usize)

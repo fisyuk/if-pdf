@@ -8,18 +8,18 @@
 //! `f32` after the string.
 use std::sync::Arc;
 
-use ifpdf_model::{Bytes, Category, Document, Error, Limits, Name, ObjId, Object, Value};
+use ifpdf_model::{Bytes, Category, Document, Error, Limits, Name, ObjId, Object, Painted, Value};
 
 use crate::census::Feature;
 use crate::content::Content;
-use crate::events::{PaintKind, StreamRef};
+use crate::events::{Outer, PaintKind, StreamRef};
 use crate::font::{CMapKind, Font, FontKind, Glyph, GlyphGs, Num, Refusal, Width};
 use crate::force::Dropped;
 use crate::matrix::Matrix;
 use crate::memo::{ENTRY, Owner, Place};
 use crate::ops::{Arg, Cell, name_of, num};
 use crate::read::{gs_number, number};
-use crate::run::{At, Cont, Level, NewFrame, Run, ScopeData, TextObject, quoted};
+use crate::run::{At, Bounds, Cont, Level, NewFrame, Omit, Run, ScopeData, TextObject, quoted};
 use crate::state::{Clip, GState};
 
 /// The largest batch of glyphs of one event (brief S1-12, item 2).
@@ -29,35 +29,34 @@ pub(crate) const BATCH: usize = 65_536;
 /// stronger than gs'; brief S1-18, step 5): once per page each, a record without a place.
 const TR3_ADVANCE: Clause = Clause {
     bit: 1,
-    text: "showing in mode 3 moves the position (ISO 32000-1 §9.4.4); gs does not: the following glyphs of the BT are in another place",
+    text: "showing in mode 3 moves the position (ISO 32000-1 §9.4.4)",
 };
 const HIDDEN_ADVANCE: Clause = Clause {
     bit: 1 << 1,
-    text: "hidden showing moves the position (ISO 32000-1 §8.11.3.1); gs does not execute hidden content: the following glyphs of the BT are in another place",
+    text: "hidden showing moves the position (ISO 32000-1 §8.11.3.1)",
 };
 const HIDDEN_CLIP: Clause = Clause {
     bit: 1 << 2,
-    text: "hidden glyphs enter the text clipping (ISO 32000-1 §8.11.3.1); gs does not do so",
+    text: "hidden glyphs enter the text clipping (ISO 32000-1 §8.11.3.1)",
 };
 const T3_WIDTH: Clause = Clause {
     bit: 1 << 3,
-    text: "width of a Type 3 code outside FirstChar…LastChar is 0 (ISO 32000-1 Table 112); gs uses /MissingWidth: the following glyphs are in another place",
+    text: "width of a Type 3 code outside FirstChar…LastChar is 0 (ISO 32000-1 Table 112)",
 };
 const T3_NO_PROC: Clause = Clause {
     bit: 1 << 4,
-    text: "name of a Type 3 code is not in /CharProcs: there is no glyph (ISO 32000-1 §9.6.5); gs draws /.notdef",
+    text: "name of a Type 3 code is not in /CharProcs: there is no glyph (ISO 32000-1 §9.6.5)",
 };
 /// The text of `pdf.by_standard` for clipping without glyphs, shared with the renderer (clipping
 /// from glyphs without an outline): repeats on a page merge into one entry.
-pub const CLIP_NO_GLYPHS: &str =
-    "text clipping without glyphs does not clip (ISO 32000-1 §9.3.6); gs clips everything";
+pub const CLIP_NO_GLYPHS: &str = "text clipping without glyphs does not clip (ISO 32000-1 §9.3.6)";
 const CLIP_EMPTY: Clause = Clause {
     bit: 1 << 5,
     text: CLIP_NO_GLYPHS,
 };
 /// The text of `pdf.by_standard` for an invalid or unmapped CMap code (brief S1-41, R2; the gs
 /// measurement is in `measurements.md`, 'Step 2.1').
-pub const CMAP_CODE_TEXT: &str = "invalid or unmapped code of a Type0 string: the CID by ISO 32000-1 §9.7.6.2–9.7.6.3 (notdef entry, else 0); gs splits such codes differently";
+pub const CMAP_CODE_TEXT: &str = "invalid or unmapped code of a Type0 string: the CID by ISO 32000-1 §9.7.6.2–9.7.6.3 (notdef entry, else 0)";
 const CMAP_CODE: Clause = Clause {
     bit: 1 << 6,
     text: CMAP_CODE_TEXT,
@@ -65,7 +64,7 @@ const CMAP_CODE: Clause = Clause {
 /// D4 of S1-118: a show at font size 0 or `Tz 0` moves the position by §9.4.4; gs skips it.
 const ZERO_ADVANCE: Clause = Clause {
     bit: 1 << 7,
-    text: "showing at font size 0 or Tz 0 moves the position by Tc and Tw (ISO 32000-2 Table 103, 9.4.4); gs shows nothing and does not move: the following glyphs of the BT are in another place",
+    text: "showing at font size 0 or Tz 0 moves the position by Tc and Tw (ISO 32000-2 Table 103, 9.4.4)",
 };
 const CLAUSES: [Clause; 8] = [
     TR3_ADVANCE,
@@ -140,6 +139,8 @@ pub(crate) struct Show {
     /// A show outside a text object (D3 of S1-118): the index of the last element shown, the
     /// first string ([`first_string`]); `None` inside one.
     outside: Option<usize>,
+    /// The show as the outer paint of its tiling cells and Type 3 glyphs, made at the first.
+    outer: Option<Outer>,
 }
 
 /// The gs position chain for the time of a string (`research/25` §10.1): the show matrix M = [fs·Th
@@ -199,6 +200,16 @@ pub(crate) fn vertical_shift(matrix: [f32; 6], v: &crate::font::VMetrics) -> [i6
 }
 
 impl Show {
+    /// The show as an outer paint ([`Run::outer`]), the same for all its cells and glyphs.
+    fn outer(&mut self, run: &mut Run<'_, '_>) -> Outer {
+        if let Some(outer) = &self.outer {
+            return outer.clone();
+        }
+        let outer = run.outer(Painted::Text, None, self.at.from);
+        self.outer = Some(outer.clone());
+        outer
+    }
+
     /// The weight and the byte estimate of the operands of a deferred show.
     pub(crate) fn weight(&self) -> (usize, usize) {
         self.weight.unwrap_or((0, 0))
@@ -295,12 +306,12 @@ pub(crate) fn operator(
                 // shown glyph of a non-Type 3 font: G; in events, as gs does.
                 if shown {
                     run.repair(
-                        "Tr from a clipping mode to a non-clipping one inside BT after a glyph: gs complains, implicit ET and BT, Tm and Tlm reset",
+                        "Tr from a clipping mode to a non-clipping one inside BT after a glyph: implicit ET and BT, Tm and Tlm reset",
                         at.from,
                     );
                 } else {
                     run.content(
-                        "Tr from a clipping mode to a non-clipping one inside BT: gs makes an implicit ET and BT, Tm and Tlm reset (research/25 §11.2)",
+                        "Tr from a clipping mode to a non-clipping one inside BT: an implicit ET and BT, Tm and Tlm reset",
                         at.from,
                     );
                 }
@@ -332,25 +343,22 @@ pub(crate) fn operator(
                 .first()
                 .map_or(0.0, |v| *v as f32);
             let key = run.operand_name(&resource);
-            let found = match run.resolve(
-                Category::Font,
-                &key,
-                crate::ops::search::Dangling::Passes,
-            )? {
-                Some((value, place, _)) => font_of(run, value, place)?,
-                None => {
-                    // D1 of S1-118: ISO 32000-2 Table 103 gives no reading of a name the
-                    // resources do not hold; gs paints with Helvetica at the operand's size.
-                    run.drawn_repair(
-                        format!(
-                            "Tf: resource /Font /{} not found: Helvetica with WinAnsiEncoding, as gs does",
-                            crate::ops::search::nul_name(resource.as_bytes())
-                        ),
-                        at.from,
-                    );
-                    substitute(run)?
-                }
-            };
+            let found =
+                match run.resolve(Category::Font, &key, crate::ops::search::Dangling::Passes)? {
+                    Some((value, place, _)) => font_of(run, value, place)?,
+                    None => {
+                        // D1 of S1-118: ISO 32000-2 Table 103 gives no reading of a name the
+                        // resources do not hold; gs paints with Helvetica at the operand's size.
+                        run.drawn_repair(
+                            format!(
+                                "Tf: resource /Font /{} not found: Helvetica with WinAnsiEncoding",
+                                crate::ops::search::nul_name(resource.as_bytes())
+                            ),
+                            at.from,
+                        );
+                        substitute(run)?
+                    }
+                };
             let font = match found {
                 Ok(font) => font,
                 Err(refusal) => {
@@ -456,13 +464,19 @@ pub(crate) fn operator(
                 let first = items
                     .iter()
                     .position(|item| bad_item(std::slice::from_ref(item)));
-                if let Some(first) = first.filter(|first| *first > 0)
-                    && shows_before_bad(run)
-                {
+                let head = first.filter(|first| *first > 0 && shows_before_bad(run));
+                if let Some(first) = head {
                     let before = items.get(..first).unwrap_or_default().to_vec();
                     show(run, name, vec![Object::Array(before)], at)?;
                 }
-                run.stop_repair(TJ_ITEM, at.from);
+                // Left out in part only where the items before the bad one are shown.
+                let omit = match head {
+                    Some(_) => Omit::part(Painted::Text, "operands"),
+                    None => Omit::whole(Painted::Text, "operands"),
+                };
+                run.omitting(Some(omit.bounds(Bounds::None)), |run| {
+                    run.stop_repair(TJ_ITEM, at.from);
+                });
                 return Ok(());
             }
             show(run, name, ops, at)
@@ -652,7 +666,7 @@ fn loaded(
         let at = run.frame().map_or(0, |frame| frame.current);
         run.drawn_repair(
             format!(
-                "font program with filter /{}: read as not embedded, as gs does",
+                "font program with filter /{}: read as not embedded",
                 quoted(filter)
             ),
             at,
@@ -756,7 +770,7 @@ fn end_text(run: &mut Run<'_, '_>, at: usize, implicit: bool) -> Result<(), Erro
             return Ok(());
         }
         run.reading(
-            "implicit ET on a Tr change: text clipping without glyphs, gs clips everything (research/25 §11.2)",
+            "implicit ET on a Tr change: text clipping without glyphs clips everything",
             at,
         );
     }
@@ -798,7 +812,12 @@ fn show(run: &mut Run<'_, '_>, name: &[u8], operands: Vec<Object>, at: At) -> Re
     let Some(font) = frame.state.text.font.clone() else {
         // D2 of S1-118: Table 103 gives the font no initial value; gs draws the page without the
         // show and does not move.
-        run.drawn_repair(format!("{} without a font: skipped", quoted(name)), at.from);
+        run.omitting(
+            Some(Omit::whole(Painted::Text, "font").bounds(Bounds::None)),
+            |run| {
+                run.drawn_repair(format!("{} without a font: skipped", quoted(name)), at.from);
+            },
+        );
         return Ok(());
     };
     let outside = frame.text.is_none().then(|| first_string(&operands));
@@ -827,6 +846,23 @@ fn show(run: &mut Run<'_, '_>, name: &[u8], operands: Vec<Object>, at: At) -> Re
     } else {
         None
     };
+    // A colour the converter refuses (a Cal fault, Table 63) or a pattern a skipped `scn` left
+    // out: the show's record, once per show.
+    let render = run.frame().map_or(3, |frame| frame.state.text.render);
+    let (fill, stroke) = (
+        matches!(render, 0 | 2 | 4 | 6),
+        matches!(render, 1 | 2 | 5 | 6),
+    );
+    // A Type 3 glyph's own paints birth theirs; a show of no bytes paints nothing.
+    let bytes = |item: &Object| matches!(item, Object::Str(bytes) if !bytes.is_empty());
+    let shows = match operands.last() {
+        Some(Object::Array(items)) => items.iter().any(bytes),
+        Some(last) => bytes(last),
+        None => false,
+    };
+    if (fill || stroke) && shows && font.type3.is_none() {
+        run.cal_record(Painted::Text, fill, stroke, (None, None), at.from)?;
+    }
     let Some(frame) = run.frame() else {
         return Ok(());
     };
@@ -856,6 +892,7 @@ fn show(run: &mut Run<'_, '_>, name: &[u8], operands: Vec<Object>, at: At) -> Re
             before,
             stroke_late: None,
             outside,
+            outer: None,
         },
     )
 }
@@ -954,10 +991,7 @@ fn show_zero(
             let next = font.next_code(rest);
             rest = rest.get(next.len.max(1)..).unwrap_or_default();
             if next.partial {
-                run.content(
-                    "incomplete code of a Type0 string: CID 0, as gs does (research/25 §12.4)",
-                    at.from,
-                );
+                run.content("incomplete code of a Type0 string: CID 0", at.from);
             }
             if next.by_standard {
                 by_standard(run, CMAP_CODE);
@@ -1057,13 +1091,15 @@ fn flush<'d>(run: &mut Run<'_, 'd>, show: &mut Show) -> Result<Option<Cell<'d>>,
         return Ok(None);
     }
     let own = show.font.type3.is_none();
-    let cell = match render {
-        Some(0 | 2 | 4 | 6) if own => crate::ops::fill_cell(run),
+    let outer = (own && (crate::ops::has_tiling(run, false) || crate::ops::has_tiling(run, true)))
+        .then(|| show.outer(run));
+    let cell = match (render, &outer) {
+        (Some(0 | 2 | 4 | 6), Some(outer)) => crate::ops::fill_cell(run, outer),
         _ => None,
     };
     let split = cell.is_some() && matches!(render, Some(2 | 6));
-    let stroke = match render {
-        Some(1 | 2 | 5 | 6) if own && !split => crate::ops::stroke_cell(run),
+    let stroke = match (render, &outer) {
+        (Some(1 | 2 | 5 | 6), Some(outer)) if !split => crate::ops::stroke_cell(run, outer),
         _ => None,
     };
     let spans: Vec<_> = run.span(show.at).into_iter().collect();
@@ -1375,10 +1411,11 @@ fn gs_return(text: &mut crate::state::TextState, chain: &Chain) {
 /// Continue the show: glyph after glyph; for a visible Type 3 the glyph region.
 pub(crate) fn resume(run: &mut Run<'_, '_>, mut show: Show) -> Result<(), Error> {
     // The stroke of the batch after the fill tiles, then the stroke cell of a tiling pattern (T3).
-    if stroke_late(run, &mut show)
-        && let Some(cell) = crate::ops::stroke_cell(run)
-    {
-        return defer(run, cell, show);
+    if stroke_late(run, &mut show) && crate::ops::has_tiling(run, true) {
+        let outer = show.outer(run);
+        if let Some(cell) = crate::ops::stroke_cell(run, &outer) {
+            return defer(run, cell, show);
+        }
     }
     let visible = run.visible();
     let font = show.font.clone();
@@ -1396,7 +1433,7 @@ pub(crate) fn resume(run: &mut Run<'_, '_>, mut show: Show) -> Result<(), Error>
         && run
             .frame()
             .is_some_and(|frame| matches!(frame.state.text.render, 2 | 6))
-        && (crate::ops::fill_cell(run).is_some() || crate::ops::stroke_cell(run).is_some())
+        && (crate::ops::has_tiling(run, false) || crate::ops::has_tiling(run, true))
     {
         1
     } else {
@@ -1478,10 +1515,12 @@ pub(crate) fn resume(run: &mut Run<'_, '_>, mut show: Show) -> Result<(), Error>
             if let Some(frame) = run.frame_mut() {
                 (frame.state.text.matrix, frame.state.text.known) = show.before;
             }
-            run.repair(
-                "/CharProcs value of a Type 3 font is not a stream: gs gives a showing operator error, the rest of the string is not drawn, the position is as before the operator",
-                show.at.from,
-            );
+            run.omitting(Some(Omit::part(Painted::Text, "resource_kind").bounds(Bounds::None)), |run| {
+                run.repair(
+                    "/CharProcs value of a Type 3 font is not a stream: the rest of the string is not drawn, the position is as before the operator",
+                    show.at.from,
+                );
+            });
             if show.outside.is_some() {
                 close_outside(run, show.before, show.at.from)?;
             }
@@ -1489,10 +1528,7 @@ pub(crate) fn resume(run: &mut Run<'_, '_>, mut show: Show) -> Result<(), Error>
             return Ok(());
         }
         if next.partial {
-            run.content(
-                "incomplete code of a Type0 string: CID 0, as gs does (research/25 §12.4)",
-                show.at.from,
-            );
+            run.content("incomplete code of a Type0 string: CID 0", show.at.from);
         }
         if next.by_standard {
             by_standard(run, CMAP_CODE);
@@ -1673,7 +1709,7 @@ pub(crate) fn resume(run: &mut Run<'_, '_>, mut show: Show) -> Result<(), Error>
         }
         if unknown_hidden {
             run.reading(
-                "width of a hidden glyph is unknown: the position does not move, as gs does",
+                "width of a hidden glyph is unknown: the position does not move",
                 show.at.from,
             );
         }
@@ -1709,18 +1745,27 @@ pub(crate) fn resume(run: &mut Run<'_, '_>, mut show: Show) -> Result<(), Error>
             let ctm = Matrix::read(type3.matrix, type3.matrix_gs.map(f64::from)).then(&show_matrix);
             let degenerate = type3.degenerate;
             let at = show.at;
+            let outer = show.outer(run);
+            let outer = Outer {
+                object: outer.object.or_else(|| font.value.id()),
+                ..outer
+            };
             let Some(id) = proc.id() else {
                 continue;
             };
+            // One record per show and site, not one per glyph.
             if run.active(id) {
-                run.repair("Type 3 glyph loop: a glyph shows itself", at.from);
+                let omit = Omit::part(Painted::Text, "form_loop").within(outer.clone());
+                run.omitting(Some(omit), |run| {
+                    run.repair("Type 3 glyph loop: a glyph shows itself", at.from);
+                });
                 continue;
             }
             if degenerate {
-                run.repair(
-                    "degenerate Type 3 /FontMatrix: nothing is drawn (SG9)",
-                    at.from,
-                );
+                let omit = Omit::whole(Painted::Text, "font").within(outer.clone());
+                run.omitting(Some(omit), |run| {
+                    run.repair("degenerate Type 3 /FontMatrix: nothing is drawn", at.from);
+                });
             }
             // A direct Type 3 dictionary is by the place of the entry: two direct fonts of one
             // holder do not share `/Resources` (diff review of S1-12, item 10).
@@ -1772,6 +1817,7 @@ pub(crate) fn resume(run: &mut Run<'_, '_>, mut show: Show) -> Result<(), Error>
                     font: font_value,
                     code,
                     render,
+                    outer,
                 },
                 level: Level::Glyph,
                 content: Arc::new(Content::single(bytes, StreamRef::Object(id))),

@@ -2,6 +2,8 @@
 //! run memory by `ObjId` (brief S1-12, item 9).
 use ifpdf_model::{Chain, Error, ErrorKind, Name, ObjId, Object, Value};
 
+use crate::IccHeader;
+
 /// Dereferencing through the run memory.
 pub(crate) trait Reads {
     /// An indirect object as a value; `None` means the object is missing (§7.3.10).
@@ -14,12 +16,18 @@ pub(crate) trait Reads {
         Ok(Chain::End(id))
     }
 
+    /// The header of an ICCBased profile stream ([`crate::icc_header`]) where the space is read as
+    /// gs reads it (brief S1-138, D6, "Where P is read"; brief S1-252, P3h step 1); unknown keeps
+    /// the reading without the header. By default unknown.
+    fn profile_header(&mut self, _profile: &Value) -> IccHeader {
+        IccHeader::Unknown
+    }
+
     /// The number of components of the data colour space of an ICCBased profile stream (ICC.1:2022
-    /// §7.2.6, header bytes 16–19: `GRAY` 1, `RGB ` 3, `CMYK` 4) where the space is read as gs
-    /// reads it (brief S1-138, D6, "Where P is read"); `None` is unknown: the space is read by
-    /// `/N`. By default unknown.
-    fn profile_count(&mut self, _profile: &Value) -> Option<u8> {
-        None
+    /// §7.2.6, header bytes 16–19: `GRAY` 1, `RGB ` 3, `CMYK` 4) from [`Reads::profile_header`];
+    /// `None` is unknown: the space is read by `/N`.
+    fn profile_count(&mut self, profile: &Value) -> Option<u8> {
+        self.profile_header(profile).count()
     }
 
     /// The decoded length of an `/Indexed` lookup stream (brief S1-148, D7), within the run's

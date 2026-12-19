@@ -441,6 +441,7 @@ impl Job<'_> {
             plates: out,
             composite,
             skipped: Vec::new(),
+            omitted: ifpdf_render::Omissions::default(),
         })
     }
 

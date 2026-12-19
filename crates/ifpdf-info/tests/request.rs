@@ -1,11 +1,12 @@
 //! Brief S1-213: `info_request` — mixing hints per ink (T1), raw object trees (T2), screening per
-//! painted object (T3). The files are synthetic; the private keys are invented.
+//! painted object (T3). Brief S1-259 P2: the inks painted under each set of layers (T2). The files
+//! are synthetic; the private keys are invented.
 mod common;
 
 use common::*;
 use ifpdf_info::{
-    Data, HintFrom, InkKind, MixingData, Request, ScreenData, Screening, SpotFunction, TREE_NODES,
-    Transfer, Tree, info_request, info_with, inks_with,
+    Data, HintFrom, InkKind, LayerInk, LayerInks, MixingData, Request, ScreenData, Screening,
+    SpotFunction, TREE_NODES, Transfer, Tree, info_request, info_with, inks_with,
 };
 use ifpdf_model::{Document, Object};
 
@@ -726,4 +727,423 @@ fn screening_per_object() {
         other.screening = None;
         assert_eq!(other, off);
     }
+}
+
+/// Brief S1-259 P2, T2: the file of `layer_inks`. `/OCGs` lists A (100), B (101), C (102) and D
+/// (103); A and D are off for print. X (104) is an OCG outside `/OCGs`. Each painting is a `re f`
+/// in its own Separation `S<n>` unless a row says otherwise. Page 4 hides nothing: it keeps the
+/// layer facts of its one run.
+fn layer_file() -> Vec<u8> {
+    let painting = |n: u32| format!("/CS{n} cs 1 scn 0 0 5 5 re f");
+    let spaces = |list: &[u32]| {
+        let entries: Vec<String> = list
+            .iter()
+            .map(|n| format!("/CS{n} {}", sep(&format!("S{n}"))))
+            .collect();
+        format!("/ColorSpace <<{}>>", entries.join(" "))
+    };
+    let own = |n: u32, extra: &str| {
+        form(
+            painting(n).as_bytes(),
+            &format!("<<{}>>", spaces(&[n])),
+            extra,
+        )
+    };
+    let resources = format!(
+        "<<{} /Properties <</MA 100 0 R /MB 101 0 R /MC 102 0 R /MX 104 0 R /MM 105 0 R>> /XObject <</Fm1 110 0 R /Fm2 111 0 R /Fm3 112 0 R /Fm4 113 0 R /Im 114 0 R /ImM 122 0 R>> /Pattern <</P1 115 0 R /P2 116 0 R /P3 123 0 R>> /ExtGState <</GSm <</SMask <</Type /Mask /S /Luminosity /G 117 0 R>>>>>>>>",
+        spaces(&[1, 2, 3, 9, 11, 16])
+    );
+    let page1 = [
+        // a
+        format!("/OC /MA BDC {} EMC", painting(1)),
+        // b
+        format!("/OC /MA BDC /OC /MB BDC {} EMC EMC", painting(2)),
+        // c
+        format!("/OC /MM BDC {} EMC", painting(3)),
+        // d
+        "/Fm1 Do".to_string(),
+        // e
+        "/OC /MB BDC /Fm2 Do EMC /OC /MC BDC /Fm2 Do EMC".to_string(),
+        // f
+        "0 0 0 1 k 0 0 5 5 re f /OC /MB BDC 0.5 g 0 0 5 5 re f EMC".to_string(),
+        // g
+        "/Im Do".to_string(),
+        // h
+        "/OC /MB BDC q /GSm gs 0.5 g 0 0 5 5 re f Q EMC".to_string(),
+        // i
+        "/Fm3 Do".to_string(),
+        // j
+        format!("/OC /MX BDC {} EMC", painting(9)),
+        // m
+        "/OC /MB BDC /Pattern cs /P1 scn 0 0 10 10 re f EMC /OC /MC BDC 0 0 10 10 re f EMC"
+            .to_string(),
+        // p: a stencil image mask under its own `/OC` (C), filled with a tiling pattern.
+        "/Pattern cs /P3 scn q 50 0 0 50 0 0 cm /ImM Do Q".to_string(),
+        // l, the last painting of the page
+        format!("/Fm4 Do {}", painting(11)),
+    ]
+    .join("\n");
+    let page2 = format!(
+        "/OC /MA BDC {} EMC\n/OC /MA BDC /Pattern cs /P2 scn 0 0 10 10 re f EMC",
+        painting(1)
+    );
+    let media = " /MediaBox [0 0 200 200]";
+    let ocg = |name: &str| format!("<</Type /OCG /Name ({name})>>").into_bytes();
+    let tiling = |n: u32| {
+        stream(
+            &format!(
+                "/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 10 10] /XStep 10 /YStep 10 /Resources <<{}>>",
+                spaces(&[n])
+            ),
+            painting(n).as_bytes(),
+        )
+    };
+    let image = stream(
+        &format!(
+            "/Type /XObject /Subtype /Image /Width 1 /Height 1 /BitsPerComponent 8 /ColorSpace {} /OC 102 0 R",
+            sep("S6")
+        ),
+        &[255],
+    );
+    let mask = form(
+        painting(7).as_bytes(),
+        &format!("<<{}>>", spaces(&[7])),
+        " /Group <</S /Transparency /CS /DeviceGray>>",
+    );
+    Doc::new(vec![
+        Page::new(page1.as_bytes(), &resources).extra(media),
+        Page::new(page2.as_bytes(), &resources).extra(&format!("{media} /Annots [118 0 R]")),
+        Page::new(b"q Q", &resources).extra(&format!("{media} /Annots [120 0 R]")),
+        Page::new(format!("/OC /MB BDC {} EMC", painting(16)).as_bytes(), &resources).extra(media),
+    ])
+    .catalog(
+        " /OCProperties <</OCGs [100 0 R 101 0 R 102 0 R 103 0 R] /D <</OFF [100 0 R 103 0 R]>>>>",
+    )
+    .obj(100, &ocg("A"))
+    .obj(101, &ocg("B"))
+    .obj(102, &ocg("C"))
+    .obj(103, &ocg("D"))
+    .obj(104, &ocg("X"))
+    // c: an OCMD whose `/OCGs` is a reference to the array [B C].
+    .obj(105, b"<</Type /OCMD /OCGs 106 0 R>>")
+    .obj(106, b"[101 0 R 102 0 R]")
+    .obj(110, &own(4, " /OC 101 0 R"))
+    .obj(111, &own(5, ""))
+    // i: hidden by its own `/OC`; the unknown operator gives a note in the run that shows it.
+    .obj(
+        112,
+        &form(
+            format!("{} zz", painting(8)).as_bytes(),
+            &format!("<<{}>>", spaces(&[8])),
+            " /OC 103 0 R",
+        ),
+    )
+    // l: a mark the form leaves open.
+    .obj(
+        113,
+        &form(b"/OC /MCb BDC", "<</Properties <</MCb 101 0 R>>>>", ""),
+    )
+    .obj(114, &image)
+    .obj(115, &tiling(12))
+    .obj(116, &tiling(13))
+    .obj(117, &mask)
+    // k: a printed annotation under C whose appearance is under B.
+    .obj(
+        118,
+        b"<</Type /Annot /Subtype /Square /Rect [0 0 50 50] /F 4 /OC 102 0 R /AP <</N 119 0 R>>>>",
+    )
+    .obj(119, &own(10, " /OC 101 0 R"))
+    // o: a printed annotation hidden by its `/OC`.
+    .obj(
+        120,
+        b"<</Type /Annot /Subtype /Square /Rect [0 0 50 50] /F 4 /OC 103 0 R /AP <</N 121 0 R>>>>",
+    )
+    .obj(121, &own(14, ""))
+    // p: the stencil mask paints its one sample (`/Decode [0 1]`, sample 0).
+    .obj(
+        122,
+        &stream(
+            "/Type /XObject /Subtype /Image /Width 1 /Height 1 /BitsPerComponent 1 /ImageMask true /OC 102 0 R",
+            &[0],
+        ),
+    )
+    .obj(123, &tiling(15))
+    .bytes()
+}
+
+/// Brief S1-259 P2, T2: the inks painted under each set of layers, every painting whatever its
+/// print state (rows a–o of the brief), and the switch changes no other field of the report.
+#[test]
+fn layer_inks() {
+    let bytes = layer_file();
+    let started = std::time::Instant::now();
+    let off = run(&bytes, &Request::default());
+    let mut request = Request::default();
+    request.layer_inks = true;
+    let mut on = run(&bytes, &request);
+    let entry = |layers: &[usize], inks: &[(&str, &[[u32; 2]])]| LayerInks {
+        layers: layers.to_vec(),
+        inks: inks
+            .iter()
+            .map(|(name, pages)| LayerInk {
+                name: name.to_string(),
+                pages: pages.to_vec(),
+            })
+            .collect(),
+    };
+    let one: &[[u32; 2]] = &[[1, 1]];
+    // Layer indexes: A 0, B 1, C 2, D 3.
+    let expected = vec![
+        // f: the four process inks outside optional content; j: X is no layer.
+        entry(
+            &[],
+            &[
+                ("Black", one),
+                ("Cyan", one),
+                ("Magenta", one),
+                ("S9", one),
+                ("Yellow", one),
+            ],
+        ),
+        // a on pages 1 and 2; n: a cell run only when every optional content is shown.
+        entry(&[0], &[("S1", &[[1, 2]]), ("S13", &[[2, 2]])]),
+        // b: both marks.
+        entry(&[0, 1], &[("S2", one)]),
+        // f: `0.5 g` under B; l: the mark Fm4 leaves open; m: the cell under B; d; e; page 4.
+        entry(
+            &[1],
+            &[
+                ("Black", one),
+                ("S11", one),
+                ("S12", one),
+                ("S16", &[[4, 4]]),
+                ("S4", one),
+                ("S5", one),
+            ],
+        ),
+        // k: the annotation's `/OC` and its appearance's; c: the OCMD.
+        entry(&[1, 2], &[("S10", &[[2, 2]]), ("S3", one)]),
+        // m: the cell under C; p: the cell of the image mask's paint; e: Fm2 again; g: the
+        // image's own `/OC`.
+        entry(
+            &[2],
+            &[("S12", one), ("S15", one), ("S5", one), ("S6", one)],
+        ),
+        // i: a form its own `/OC` hides; o: an annotation its `/OC` hides.
+        entry(&[3], &[("S14", &[[3, 3]]), ("S8", one)]),
+    ];
+    // h: no soft mask painting (`S7`) in any set; p: `S15` in no set but C's.
+    assert_eq!(on.data.layer_inks.as_ref(), Some(&expected));
+    assert!(off.data.layer_inks.is_none());
+    // The switch changes no other field, notes included: nothing of the second run but its layer
+    // facts is kept (rows h, i, l, n and o).
+    on.data.layer_inks = None;
+    assert_eq!(on, off);
+    assert!(started.elapsed() < std::time::Duration::from_secs(1));
+}
+
+/// Brief S1-259 P2, T4: 2000 listed OCGs, all on, nested `BDC /OC` 2000 deep with one painting at
+/// each level.
+fn contexts_file() -> Vec<u8> {
+    const DEPTH: u32 = 2000;
+    let properties: Vec<String> = (0..DEPTH)
+        .map(|i| format!("/L{i} {} 0 R", 100 + i))
+        .collect();
+    let mut content = String::new();
+    for i in 0..DEPTH {
+        content.push_str(&format!("/OC /L{i} BDC 0 0 1 1 re f\n"));
+    }
+    content.push_str(&"EMC ".repeat(DEPTH as usize));
+    let listed: Vec<String> = (0..DEPTH).map(|i| format!("{} 0 R", 100 + i)).collect();
+    let mut doc = Doc::one(
+        content.as_bytes(),
+        &format!("<</Properties <<{}>>>>", properties.join(" ")),
+    )
+    .catalog(&format!(
+        " /OCProperties <</OCGs [{}] /D <<>>>>",
+        listed.join(" ")
+    ));
+    for i in 0..DEPTH {
+        doc = doc.obj(100 + i, format!("<</Type /OCG /Name (L{i})>>").as_bytes());
+    }
+    doc.bytes()
+}
+
+/// Diff review SR1 of S1-259 P2 (a T4 row): a chain of `depth` nested `BDC /OC` contexts
+/// S1 ⊂ … ⊂ Sk, all on, with a `BDC /OC` of each earlier group inside each later context, so each
+/// such union is a new pair whose result is a set that exists.
+fn unions_file(depth: u32) -> Vec<u8> {
+    let properties: Vec<String> = (0..depth)
+        .map(|i| format!("/L{i} {} 0 R", 100 + i))
+        .collect();
+    let mut content = String::new();
+    for j in 0..depth {
+        content.push_str(&format!("/OC /L{j} BDC 0 0 1 1 re f\n"));
+        for i in 0..j {
+            content.push_str(&format!("/OC /L{i} BDC EMC "));
+        }
+    }
+    content.push_str(&"EMC ".repeat(depth as usize));
+    let listed: Vec<String> = (0..depth).map(|i| format!("{} 0 R", 100 + i)).collect();
+    let mut doc = Doc::one(
+        content.as_bytes(),
+        &format!("<</Properties <<{}>>>>", properties.join(" ")),
+    )
+    .catalog(&format!(
+        " /OCProperties <</OCGs [{}] /D <<>>>>",
+        listed.join(" ")
+    ));
+    for i in 0..depth {
+        doc = doc.obj(100 + i, format!("<</Type /OCG /Name (L{i})>>").as_bytes());
+    }
+    doc.bytes()
+}
+
+/// Diff review SR2 of S1-259 P2 (a T4 row): `depth` nested `BDC /OC` contexts, all on, with a
+/// `0 0 1 1 re f` at each level, whose sets pass [`ifpdf_info::LAYER_ITEMS`]; then, under the
+/// deepest context, `paints` times `0 0 1 1 re f` and `/Sh sh` of a shading in `S1`.
+fn capped_file(depth: u32, paints: usize) -> Vec<u8> {
+    let properties: Vec<String> = (0..depth)
+        .map(|i| format!("/L{i} {} 0 R", 100 + i))
+        .collect();
+    let mut content = String::new();
+    for i in 0..depth {
+        content.push_str(&format!("/OC /L{i} BDC 0 0 1 1 re f\n"));
+    }
+    content.push_str(&"0 0 1 1 re f /Sh sh\n".repeat(paints));
+    content.push_str(&"EMC ".repeat(depth as usize));
+    let listed: Vec<String> = (0..depth).map(|i| format!("{} 0 R", 100 + i)).collect();
+    let mut doc = Doc::one(
+        content.as_bytes(),
+        &format!(
+            "<</Properties <<{}>> /Shading <</Sh 99 0 R>>>>",
+            properties.join(" ")
+        ),
+    )
+    .catalog(&format!(
+        " /OCProperties <</OCGs [{}] /D <<>>>>",
+        listed.join(" ")
+    ))
+    .obj(
+        99,
+        format!(
+            "<</ShadingType 2 /ColorSpace {} /Coords [0 0 1 0] /Function <</FunctionType 2 /Domain [0 1] /C0 [0] /C1 [1] /N 1>>>>",
+            sep("S1")
+        )
+        .as_bytes(),
+    );
+    for i in 0..depth {
+        doc = doc.obj(100 + i, format!("<</Type /OCG /Name (L{i})>>").as_bytes());
+    }
+    doc.bytes()
+}
+
+/// Brief S1-259 P2, T5: a form hidden by its own `/OC` (D, off) holds 4000 `re f` in `S1`.
+fn run_two_file() -> Vec<u8> {
+    let body = format!("/CS1 cs 1 scn {}", "0 0 1 1 re f ".repeat(4000));
+    Doc::one(b"/Fm Do", "<</XObject <</Fm 101 0 R>>>>")
+        .catalog(" /OCProperties <</OCGs [100 0 R] /D <</OFF [100 0 R]>>>>")
+        .obj(100, b"<</Type /OCG /Name (D)>>")
+        .obj(
+            101,
+            &form(
+                body.as_bytes(),
+                &format!("<</ColorSpace <</CS1 {}>>>>", sep("S1")),
+                " /OC 100 0 R",
+            ),
+        )
+        .bytes()
+}
+
+/// Brief S1-259 P2, T4: the context sets of a hostile nesting are charged to the run's memory, so
+/// it ends at `held` instead of growing quadratically, and the unions that build them to the
+/// page's elements, so it ends at `items` instead of copying about depth^3 / 3 groups (diff review
+/// SR1). Past the call's cap, a painting operator under a long context does not copy and look up
+/// its set again (SR2). Principle 7.
+#[test]
+fn layer_contexts_bounded() {
+    let bytes = contexts_file();
+    let started = std::time::Instant::now();
+    let mut request = Request::default();
+    // `Spent::held` of `Interpreter::census_measured` on this page, set up as `info_request` sets
+    // it up (scratch run of S1-259 P2, step 2): 640 832 with the layers switch off, 17 432 632
+    // with it on.
+    request.limits.content.held = 4 << 20;
+    let off = run(&bytes, &request);
+    assert!(off.data.pages[0].error.is_none());
+    request.layer_inks = true;
+    let on = run(&bytes, &request);
+    let error = on.data.pages[0].error.as_ref().expect("the limit error");
+    assert_eq!(error.code, ifpdf_cos::ErrorKind::Limit.code());
+    assert!(error.text.contains("retained-memory limit"), "{error:?}");
+    assert!(started.elapsed() < std::time::Duration::from_secs(2));
+    // Diff review SR1: the union of each later context with each earlier group is a new pair
+    // whose result is a set that exists, so it holds little; its copy is charged to the page's
+    // elements by the length of both sets. `Spent::items` of `Interpreter::census_measured` on
+    // this page, set up as `info_request` sets it up (scratch run of the SR1 fix): 491 with the
+    // layers switch off, 1 391 530 with it on; by calculation, 491 + 160 member sets of one
+    // group + the nesting's unions (sum of j + 1, j = 1..159) + the earlier groups' (sum of
+    // j * (j + 2), j = 0..159).
+    let bytes = unions_file(160);
+    let started = std::time::Instant::now();
+    let mut request = Request::default();
+    request.limits.content.items = 1_000_000;
+    let off = run(&bytes, &request);
+    assert!(off.data.pages[0].error.is_none());
+    request.layer_inks = true;
+    let on = run(&bytes, &request);
+    let error = on.data.pages[0].error.as_ref().expect("the limit error");
+    assert_eq!(error.code, ifpdf_cos::ErrorKind::Limit.code());
+    assert!(error.text.contains("limit on the elements"), "{error:?}");
+    assert!(started.elapsed() < std::time::Duration::from_secs(1));
+    // Diff review SR2: the sets of 1500 nested contexts pass the call's cap (the sum of j + 3,
+    // j = 1..1500, is above 2^20), so the 40 000 `re f` and 40 000 `sh` under the deepest context,
+    // of 1500 groups, are not recorded. Each (context, space) is tried once on the page, a
+    // shading's space by its ink, not at every painting operator. In debug (scratch runs of the
+    // SR2 fix): about 1.1 s with it, 1.0 s of it the nesting; at 20 000 of each, 1.1 s with it and
+    // 5.5 s without it.
+    let bytes = capped_file(1500, 40_000);
+    let started = std::time::Instant::now();
+    let mut request = Request::default();
+    request.layer_inks = true;
+    let on = run(&bytes, &request);
+    assert!(on.data.pages[0].error.is_none());
+    let capped = on
+        .notes
+        .iter()
+        .filter(|note| note.text.starts_with("layer inks: more than 1048576 items"))
+        .count();
+    assert_eq!(capped, 1, "{:?}", on.notes);
+    assert!(started.elapsed() < std::time::Duration::from_secs(3));
+}
+
+/// Brief S1-259 P2, T5: the run with every optional content shown has the page limits of a run;
+/// past one it gives the page a note, not an error, and nothing else.
+#[test]
+fn layer_run_two_bounded() {
+    let bytes = run_two_file();
+    let started = std::time::Instant::now();
+    let mut request = Request::default();
+    // `Spent::operators` of `Interpreter::census_measured` on this page (scratch run of S1-259 P2,
+    // step 2): 1 in the first run, where the form is hidden; 8003 in the run with every optional
+    // content shown.
+    request.limits.content.operators = 4000;
+    let off = run(&bytes, &request);
+    request.layer_inks = true;
+    let mut on = run(&bytes, &request);
+    assert!(on.data.pages[0].error.is_none());
+    assert_eq!(on.data.layer_inks, Some(Vec::new()));
+    let ours = |note: &ifpdf_info::Note| {
+        note.page == Some(1)
+            && note.text.contains(
+                "layer inks of the page not recorded: the run with every optional content shown failed: ",
+            )
+    };
+    let found: Vec<&ifpdf_info::Note> = on.notes.iter().filter(|note| ours(note)).collect();
+    assert_eq!(found.len(), 1, "{:?}", on.notes);
+    assert_eq!(found[0].code, ifpdf_cos::ErrorKind::Limit.code());
+    on.notes.retain(|note| !ours(note));
+    on.data.layer_inks = None;
+    assert_eq!(on, off);
+    assert!(started.elapsed() < std::time::Duration::from_secs(1));
 }

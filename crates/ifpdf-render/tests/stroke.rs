@@ -623,12 +623,9 @@ fn stroke_clears_smooth_mask() {
 fn by_standard_warning_once_per_page() {
     // The items of the note, word for word by brief S1-151, D2.
     const LEAD: &str = "by the standard (ISO 32000-2: ";
-    const ADJUST: &str =
-        "table 51 and 10.7.5, no stroke adjustment unless /SA is set, gs adjusts below 150 ppi";
-    const THIN: &str =
-        "10.7.4, a stroke thinner than a pixel marks every pixel it touches, gs one pixel per row";
-    const DASH: &str = "8.4.3.6, dashes at any length and the array in order, gs solid under half \
-                        a pixel and the first element again after an odd gap ending at a vertex";
+    const ADJUST: &str = "table 51 and 10.7.5, no stroke adjustment unless /SA is set";
+    const THIN: &str = "10.7.4, a stroke thinner than a pixel marks every pixel it touches";
+    const DASH: &str = "8.4.3.6, dashes at any length and the array in order";
     let notes = |r: &Rendered| -> Vec<String> {
         r.warnings
             .iter()
@@ -652,11 +649,7 @@ fn by_standard_warning_once_per_page() {
         }
         let r = rendered(&page(&body), &o).unwrap();
         assert_eq!(r.spent.stroke_gs_differs, u64::from(n), "{n}");
-        assert_eq!(
-            notes(&r),
-            [format!("{LEAD}{ADJUST}), gs differs: {n} {noun}")],
-            "{n}"
-        );
+        assert_eq!(notes(&r), [format!("{LEAD}{ADJUST}): {n} {noun}")], "{n}");
         let r = rendered(&page(&format!("/S0 gs {body}")), &o).unwrap();
         assert_eq!(r.spent.stroke_gs_differs, 0, "{n}");
         assert!(
@@ -666,13 +659,10 @@ fn by_standard_warning_once_per_page() {
     }
     let dash = "/S0 gs 0 G 3 w [0.3 0.2] 0 d 5 40 m 55 40 l S";
     let r = rendered(&page(dash), &o).unwrap();
-    assert_eq!(notes(&r), [format!("{LEAD}{DASH}), gs differs: 1 stroke")]);
+    assert_eq!(notes(&r), [format!("{LEAD}{DASH}): 1 stroke")]);
     let body = format!("{dash} [] 0 d 0.2 w 5 10 m 55 20 l S");
     let r = rendered(&page(&body), &o).unwrap();
-    assert_eq!(
-        notes(&r),
-        [format!("{LEAD}{THIN}; {DASH}), gs differs: 2 strokes")]
-    );
+    assert_eq!(notes(&r), [format!("{LEAD}{THIN}; {DASH}): 2 strokes")]);
 }
 
 /// Dash `[]` = no dash (brief A2). `[x]` below the gs threshold §10.2 is solid in gs, in the engine

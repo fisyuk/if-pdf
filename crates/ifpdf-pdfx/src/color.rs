@@ -47,7 +47,7 @@ pub(crate) fn failed(content: &Content, rule: &'static str, out: &mut Collector)
     for (page, subtype) in &content.unprinted {
         out.unchecked(
             rule,
-            format!("page {page}: /{subtype} without the Print flag is not run (T2)"),
+            format!("page {page}: /{subtype} without the Print flag is not run"),
             Cause::Engine,
         );
     }
@@ -181,7 +181,7 @@ fn preseparation(content: &Content, out: &mut Collector) {
     out.note(
         PRESEPARATED,
         format!(
-            "every page draws exactly one ink (T3): {} pages; inks {}",
+            "every page draws exactly one ink: {} pages; inks {}",
             content.pages.len(),
             list.join(", ")
         ),

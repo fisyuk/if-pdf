@@ -140,12 +140,12 @@ pub(crate) const BEYOND_GS: &str = "pdf.beyond_gs";
 
 /// The tail of a refusal of a null item under the stop variant of the gs reading (S1-119 D4), and
 /// of every refusal of that variant (S1-121 D5, D6); exported as [`crate::GS_STOP`].
-pub const STOP: &str = "; gs stops on it under -dPDFSTOPONERROR";
+pub const STOP: &str = "; under -dPDFSTOPONERROR reading stops here";
 
 /// The tail of the drawn note of a fault where gs ends the page content under the stop variant
 /// (brief S1-139, D1: inside a text object of the page or of a form XObject, or in a Type 3 glyph
 /// procedure); exported as [`crate::GS_CUT`].
-pub const CUT: &str = "; gs ends the page here under -dPDFSTOPONERROR";
+pub const CUT: &str = "; under -dPDFSTOPONERROR the page ends here";
 
 /// A null item of an array (S1-102 P2, D1): a direct `null` or a reference to an undefined
 /// object, null by §7.3.10.
@@ -394,8 +394,7 @@ impl Nulls {
                 object,
                 format!(
                     "standard: {array}: {items} to an object number in use with another \
-                     generation, the first at index {first}: null (ISO 32000-2 §7.3.10), skipped; \
-                     gs reads the object by its number"
+                     generation, the first at index {first}: null (ISO 32000-2 §7.3.10), skipped"
                 ),
             ));
         }
@@ -414,11 +413,11 @@ impl Nulls {
                 Some(stream) => format!(
                     "standard: {array}: {items} to an object above /Size or in an object stream \
                      above it, the first at index {first} (object stream {stream}): missing \
-                     (ISO 32000-2 Table 15), skipped; gs reads the object"
+                     (ISO 32000-2 Table 15), skipped"
                 ),
                 None => format!(
                     "standard: {array}: {items} to an object number above /Size, the first at \
-                     index {first}: missing (ISO 32000-2 Table 15), skipped; gs reads the object"
+                     index {first}: missing (ISO 32000-2 Table 15), skipped"
                 ),
             };
             reader.warn(warning(file, BY_STANDARD, object, text));
@@ -430,31 +429,26 @@ impl Nulls {
                 object,
                 format!(
                     "standard: {array} item {first} refers to a number with no cross-reference \
-                     entry: null (ISO 32000-2 §7.3.10), the later entries apply; gs applies none \
-                     of them"
+                     entry: null (ISO 32000-2 §7.3.10), the later entries apply"
                 ),
             ));
         }
         if let Some((index, first, end)) = self.chain {
-            let gs = match array {
-                "/Kids" => Some("draws neither that page nor the pages after it in this /Kids"),
-                "/Contents" => Some("draws no stream from this item on"),
-                _ => None,
-            };
+            // Noted for the arrays where gs reads otherwise (`docs/guide/compatibility.md`).
+            let noted = matches!(array, "/Kids" | "/Contents");
             let more = match self.chains.count - 1 {
                 0 => String::new(),
                 1 => String::from("; 1 more item refers to a reference chain"),
                 more => format!("; {more} more items refer to reference chains"),
             };
-            if let Some(gs) = gs {
+            if noted {
                 reader.warn(warning(
                     file,
                     BY_STANDARD,
                     object,
                     format!(
                         "standard: {array} item {index} refers to object {}, whose value is a \
-                         reference: the value is object {} at the chain's end (§7.3.10){more}; \
-                         gs {gs}",
+                         reference: the value is object {} at the chain's end (§7.3.10){more}",
                         number(first),
                         number(end)
                     ),
@@ -477,7 +471,7 @@ impl Nulls {
                 object,
                 format!(
                     "{array}: {items} skipped, the first at index {first}; the items after it \
-                     are read, gs reads none of them"
+                     are read"
                 ),
             ));
             return;
@@ -487,7 +481,7 @@ impl Nulls {
             let text = match gs_text {
                 Some(text) => text(count, first),
                 None => format!(
-                    "{array}: {} skipped, the first at index {first}, as gs does",
+                    "{array}: {} skipped, the first at index {first}",
                     null_items(count)
                 ),
             };

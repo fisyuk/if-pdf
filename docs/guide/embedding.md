@@ -52,6 +52,8 @@ and a report of its own; the rustdoc of the crate gives them.
 | Open and save | `ifpdf-model` | `Document::open`, `Document::open_with` (with repair), `Document::open_gs_reading` (for drawing and reporting) and its `-dPDFSTOPONERROR` variant `Document::open_gs_reading_stop`, `Document::save`. A null or undefined item of `/Annots`, `/AS`, `/OutputIntents` or `/Contents` is read as Ghostscript reads it or, in `/Contents`, past it (`pdf.beyond_gs`) only in a document opened with `open_gs_reading`; `open` and `open_with` refuse it. Such an item of `/Kids` is skipped by `open` and `open_with` too (`open_gs_reading_stop` keeps its refusals), and `Document::null_kids` names the nodes that hold one; the page tree edits (`Document::insert_with`, `Document::remove_pages`, `Document::split_repeated_pages`, `Transfer::pages` into such a document) refuse such a tree until `Document::drop_null_kids` drops the items and sets `/Count` to the pages found, and the checks read the pages found and list the tree unchecked (`conform.page_tree`), so their verdict is never a pass. A document opened with `open_gs_reading` is never written: `Document::save` and a transfer from it refuse. It refuses edits too, unless `Document::edits_for_drawing` declares it a drawing copy that is edited in memory only to be drawn. Under that reading a page standing in the page tree more than once is read by the run that `Document::set_run` sets, a page with no `/MediaBox` as Ghostscript reads it takes the current page size along that run, whose start, canvas and device box `Document::set_page_sizes` sets, and `Document::skipped_by_gs` names a page Ghostscript does not draw (`docs/guide/codes.md`, "The kinds of `pdf.gs_repair`"). `Document::skipped_by_gs` names such a page in every reading but `Document::open_gs_reading_stop`, `open` and `open_with` included. |
 | File information | `ifpdf-info` | `info`, `info_cancellable` (with the cancel flag `ifpdf_host::Cancel`) |
 | Text of a page | `ifpdf-text` | `page_text`: fonts, effective sizes in points, glyph boxes, letter heights, Unicode; nothing is drawn |
+| Painted geometry of a page | `ifpdf-geometry` | `PageGeometry::new` walks a page once, then `PageGeometry::ink`: the paths painted in one ink, as areas and lines in points; `PageGeometry::edges`: the edges of what is painted in a circle, a rectangle or the whole page, bounded by a work budget; nothing is drawn |
+| Page-piece data | `ifpdf-geometry` | `piece_info`: the raw tree of a page's `/PieceInfo`, streams decoded, forms also as their paths |
 | Plates | `ifpdf-separate` | `Separate::run`, with `ifpdf_host::Resources` (threads, memory, the cancel flag `ifpdf_host::Cancel`) and an output sink (`ifpdf_host::MemorySink`) |
 | Plates | `ifpdf-render` | `Options::new`, `geometry` (page geometry by render options), `device_link` |
 | Preview | `ifpdf-preview` | `preview_max_k`, `device_max_k`, `screen_page`, `gray_from_composite` |
@@ -132,6 +134,58 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 `Run::place` names a run whatever the options: ask again after a change of layers and the
 same show has the same place (the text of a pattern cell may move).
+
+### Painted geometry
+
+`ifpdf_geometry::PageGeometry::new` walks a page once, as a print paints it, and keeps every
+painted object with its inks, its optional content groups and its clip; optional content that is
+off is walked too, and `Object::visible` tells it. `PageGeometry::ink` then gives the paths painted
+in one ink: fill areas under their fill rules and within their clips, strokes as their paths (not
+their width), curves flattened to a tolerance in points, in the default user space; text, images
+and shadings in the ink are named apart. `PageGeometry::edges` gives the edges of what is painted
+in a region (a circle, a rectangle or the whole page), streamed object by object to a callback:
+fill boundaries, stroke outlines with their width, joins, caps and dashes (or the stroked paths,
+`StrokeAs::Path`), glyph outlines, and the clipped bounds of images, shadings and forms; each edge
+cut to the region, Béziers where nothing cut it. A query stops at its work budget
+(`Query::budget`, `DEFAULT_BUDGET` by default) with `Answer::GaveUp`, so a pointer move gets an
+answer or a give-up within a frame. `ifpdf_geometry::piece_info` gives the raw tree of a
+page's `/PieceInfo` as stored, with the decoded data of its streams and the paths of its forms;
+the engine reads no application's private data, so the keys are passed through as they are.
+
+```rust,no_run
+use ifpdf_geometry::{
+    Answer, Flow, Hit, Options, PageGeometry, Query, Region, TreeOptions, piece_info,
+};
+use ifpdf_host::Cancel;
+use ifpdf_model::{Bytes, Document, Limits};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let bytes = std::fs::read("input.pdf")?;
+    let doc = Document::open(Bytes::from(bytes), &Limits::default())?;
+    let page = doc.page(1).ok_or("no page 1")??;
+
+    let geometry = PageGeometry::new(&doc, &page, &Options::default())?;
+    let found = geometry.ink(b"X", 0.05, &Cancel::new())?;
+    for path in &found.paths {
+        for shape in &path.area {
+            println!("object {}: a ring of {} points", path.object, shape.outer.points.len());
+        }
+    }
+    // The edges within 3 mm of a point.
+    let mut query = Query::default();
+    query.region = Region::Circle { center: [100.0, 200.0], radius: 8.5 };
+    let answer = geometry.edges(&query, &mut |hit: Hit<'_>| {
+        println!("object {} {:?}: {} edges", hit.object.index, hit.part, hit.edges.len());
+        Flow::Continue
+    })?;
+    if let Answer::GaveUp { .. } = answer {
+        println!("gave up after {} work", answer.work());
+    }
+    let pieces = piece_info(&doc, &page, &TreeOptions::default())?;
+    println!("/PieceInfo present: {}", pieces.tree.is_some());
+    Ok(())
+}
+```
 
 ### Mixing hints, raw trees, screening
 
@@ -304,6 +358,22 @@ Every error carries a code of the [diagnostic codes](codes.md) page: `code()` on
 of opening and saving, a `code` field on the errors of the other crates. The same code
 is what the command line prints.
 
+## Objects left out
+
+A page drawn with broken data leaves out only what is broken: the object is not drawn, or is
+drawn without the part the engine cannot use (a soft mask, a glyph, an image's own mask), and a
+warning says so. `Rendered::omitted` lists each such object as a record: what the file asks to
+paint, the reason id, the clause of ISO 32000-2 where the note names one, the code and text of the
+warning born with it, its bounds in the page's default user space (may be larger than the
+object), its object and its content stream with the operator's offset, and whether it is left out
+wholly. A page with no record holds an empty set and no heap. Up to `Omissions::MAX` (1024)
+records are kept in birth order, then counted by reason. The set is the same along the
+resolution, the preview's k, the window, threads, bands, passes and the kept store, with the four
+exceptions of [objects left out](omitted.md#the-contract); every other option may change it. The
+preview carries the set of the attempt whose raster it returns, and the command line prints a
+`render.omitted` line per page with records and writes the records with `-sifPDFOmitted=<file>`
+([objects left out](omitted.md)).
+
 ## Limits
 
 Each entry function takes limits; `Default` gives the limits the command line uses, with
@@ -359,6 +429,16 @@ makes the engine ignore its state when drawing). `layer_config` gives `/D`'s nam
 `/Order` tree listed flat: an entry's children are the entries that follow it with level + 1,
 up to the next entry whose level is at most its own; an entry is a layer index or a label.
 
+Each layer also carries `processing_step`: the group and the type of its `/GTS_Metadata`
+(ISO 19593-1 processing steps, such as cutting or varnish) as the file writes them, in
+`{"group": ..., "type": ...}` (`type` is `kind` in Rust; `ifpdf_info::ProcessingStepData`),
+or `null`. The names are not checked against the lists of the standard; `type` is `null` when
+the file gives none or it is not a name. A layer without `/GTS_Metadata` is `null` with no
+note. An entry that is broken (not a dictionary, no group, a group that is not a name) is
+`null` with a note (`info.value`, or the code of a read error); a type that is not a name
+keeps the group and adds the note. Only layers listed in `/OCProperties` `/OCGs` are
+reported.
+
 `ifpdf_render::Options::layers` chooses what a render draws by: `LayerChoice::Document` (the
 file's reading, the default), `LayerChoice::Absent` (no optional content; it also draws a
 document whose `/OCProperties` is refused), or `LayerChoice::States` (a state per layer
@@ -366,6 +446,55 @@ document whose `/OCProperties` is refused), or `LayerChoice::States` (a state pe
 page are those of the drawing. `ifpdf_text::Options::layers` takes the same choice for the text
 list. The engine applies neither radio groups nor locks: the panel keeps those rules and passes
 the states it wants drawn.
+
+### Inks of each layer
+
+`ifpdf_info::info_request` with `Request::layer_inks` set to `true` fills `Data::layer_inks`
+(`null` otherwise, and always `null` from `info`, `info_with` and `info_cancellable` and in the
+output of `ifpdf info`). It is a list of `LayerInks { layers, inks }`: `layers` holds the indexes
+into `Data::layers`, ascending, of the layers a painting is under; `inks` lists the inks painted
+under exactly that set, by name, each with its `pages` as ranges. The entries are ordered by
+`layers` (`[]` first), the inks by the bytes of their name. The empty set `[]` holds what is
+painted outside every layer. A viewer needs it: the ink of a processing step is one that
+content outside the step's layers does not use (ISO 19593-1 §6.3.3). Ink names are those of the
+other fields of `Data`, and the painted spaces and inks are counted as `Screening` counts them.
+
+The layers of a painting are all those in effect at it: every enclosing `BDC /OC` mark, also one
+a form leaves open for its caller, the `/OC` of the form being run, the `/OC` of an image XObject
+it paints, and, for an annotation, the `/OC` of the annotation and of its appearance stream. An
+`/OC` that is a membership dictionary names the layers of its `/OCGs`, whatever its `/P`
+policy; `/VE` is not read. A group that is not listed in `/OCProperties` `/OCGs` is not a layer
+and adds nothing to a painting's set: a painting under no other layer is in `[]`. A tiling
+pattern cell, a Type 3 glyph and a soft mask group add no layers of their own: they take those in
+effect at the painting operator. Paintings inside a
+soft mask group are not counted, and neither are those of a Type 3 glyph in an invisible text
+rendering mode.
+
+Every painting counts whatever its print state: content that optional content hides, and a form
+XObject, an image XObject or an annotation appearance whose own `/OC` hides it. A page where
+optional content hides something is therefore run a second time with every optional content
+shown, and only its layer facts are kept: the rest of that run, notes included, is dropped. A
+page where nothing is hidden is run once. An annotation that its `/F` flags or the engine's
+reading leave out of print is run by neither: its flags are not a layer state. If the second run
+fails on the page (a limit, for example), the page keeps no layer inks and gets one note with the
+code of the error: `layer inks of the page not recorded: the run with every optional content
+shown failed: <error>`; the page itself does not fail.
+
+With `layer_inks` on, no field of `Data` other than `layer_inks` changes, with these exceptions.
+The second run and the runs of forms, glyphs and pattern cells again under another set of
+layers are work, and the work counts toward the call ceiling: near it, later pages may land in
+`unread` and profiles of drawing may stay unread, each with its `info.limit` note, where the
+call without the switch reads them. A page whose runs again, under other sets of layers, go
+past the memory or operator limits of a run fails with the run's limit error, as
+`Screening::Boxes` can already make it. The second run reads objects the first never reads, so
+`Document::repair_warnings()` after the call may list repair warnings of hidden objects; `Data`
+does not carry that log.
+
+The call holds at most `ifpdf_info::LAYER_ITEMS` (1 048 576) items for `layer_inks`: a set costs
+1 plus its length, a pair of set and ink 1, a page range 1. What needs a further item is not
+recorded, with one `info.limit` note: `layer inks: more than 1048576 items (sets, inks, page
+ranges) in the call; what needs further ones is not recorded`. A painting is recorded whole or
+not at all, and a page that fails gives its items back.
 
 ## Image sample values
 

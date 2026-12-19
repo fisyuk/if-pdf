@@ -713,6 +713,7 @@ fn number(object: &Object) -> Vec<u8> {
 fn modes(doc: &Document, limits: &Limits) -> Result<BTreeMap<Span, u8>, Error> {
     struct Modes(BTreeMap<Span, u8>);
     impl Sink for Modes {
+        fn omitted(&mut self, _: ifpdf_content::Omitted) {}
         fn operator(&mut self, op: &Operator<'_>) -> Flow {
             if matches!(op.name, b"Tj" | b"TJ" | b"'" | b"\"") {
                 let bit = 1u8 << (op.state.text.render & 7);

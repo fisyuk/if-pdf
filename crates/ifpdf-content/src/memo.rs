@@ -23,6 +23,7 @@ use ifpdf_model::{
     Page, Parsed, Read, ResourceCategory, Resources, Value, Warning,
 };
 
+use crate::IccHeader;
 use crate::census::Feature;
 use crate::read::Reads;
 use crate::{Limits, Spent};
@@ -345,8 +346,19 @@ pub(crate) struct Memo<'d> {
     owners: BTreeMap<Owner, Option<usize>>,
     shared: BTreeMap<Shared, usize>,
     visible: BTreeMap<VisibleKey, bool>,
+    /// Whether an answer of [`Memo::visible`] was hidden, a cached one included
+    /// ([`crate::Outcome::hidden_oc`]).
+    pub(crate) hid: bool,
+    /// The groups each `/OC` names ([`Memo::visible_in`]), as an index of `layer_sets`, by the key
+    /// of `visible`.
+    members: BTreeMap<VisibleKey, u32>,
+    /// The layer context sets of the run (brief S1-259 P2, D3).
+    layer_sets: LayerSets,
     weights: BTreeMap<ObjId, usize>,
     annotations: Option<Arc<Vec<Annotation>>>,
+    /// The records of the annotations the reader of [`Memo::annotations`] left undrawn, until the
+    /// run takes them ([`Memo::annotations_omitted`]).
+    annotations_omitted: ifpdf_model::Omissions,
     /// An estimate of the memory of the read objects and their values, in bytes (`Spent::memory`).
     pub(crate) objects: usize,
     /// The parse of `/Differences` of shared Type 3 encodings by object number.
@@ -354,10 +366,10 @@ pub(crate) struct Memo<'d> {
     /// The parsed CMap streams by stream object (brief S1-41, R2): once per run, the weight goes
     /// into `held` once; `Err` is the text of the font refusal.
     pub(crate) cmaps: BTreeMap<ObjId, Result<Arc<crate::cmap::CMap>, String>>,
-    /// How an ICCBased profile's header is read ([`Reads::profile_count`]).
+    /// How an ICCBased profile's header is read ([`Reads::profile_header`]).
     icc: IccRead,
-    /// The header count of the ICCBased profiles read in this run, by profile object.
-    headers: BTreeMap<ObjId, Option<u8>>,
+    /// The headers of the ICCBased profiles read in this run, by profile object.
+    headers: BTreeMap<ObjId, IccHeader>,
     /// The decoded length of the `/Indexed` lookup streams read in this run, by stream object
     /// ([`Reads::table_len`]).
     tables: BTreeMap<ObjId, Option<usize>>,
@@ -384,10 +396,6 @@ impl IccRead {
         }
     }
 }
-
-/// The header bytes the count is read from (ICC.1:2022 §7.2.6: the data colour space is at bytes
-/// 16–19).
-const HEADER: usize = 20;
 
 /// A `Limit` refusal in the object `object`.
 pub(crate) fn limit(message: impl Into<String>, object: Option<ObjId>) -> Error {
@@ -416,8 +424,12 @@ impl<'d> Memo<'d> {
             owners: BTreeMap::new(),
             shared: BTreeMap::new(),
             visible: BTreeMap::new(),
+            hid: false,
+            members: BTreeMap::new(),
+            layer_sets: LayerSets::default(),
             weights: BTreeMap::new(),
             annotations: None,
+            annotations_omitted: ifpdf_model::Omissions::default(),
             objects: 0,
             differences: BTreeMap::new(),
             cmaps: BTreeMap::new(),
@@ -427,42 +439,14 @@ impl<'d> Memo<'d> {
         }
     }
 
-    /// The count of the data colour space of an ICCBased profile stream (brief S1-138, D6, "Where
-    /// P is read"): a whole decode within the run's remaining budget, the first [`HEADER`] bytes
-    /// kept; the decoded length is spent, also on an error. An error, a stream shorter than the
-    /// header, an image filter or a data space other than `GRAY`, `RGB `, `CMYK` is unknown; the
-    /// decode's warnings are dropped.
-    fn header_count(&mut self, value: &Value) -> Option<u8> {
-        let stream = value.stream()?;
+    /// The header of an ICCBased profile stream ([`crate::icc_header`]; brief S1-138, D6, "Where P
+    /// is read"; brief S1-252, P3h step 1): a whole decode within the run's remaining budget; the
+    /// decoded length is spent, also on an error.
+    fn header(&mut self, value: &Value) -> IccHeader {
         let budget = self.limits.decoded.saturating_sub(self.spent.decoded);
-        let mut work = Work::new(budget);
-        let mut head = [0u8; HEADER];
-        let mut total = 0usize;
-        let decoded = self.doc.decode(stream, budget, &mut work, |block| {
-            if let Some(rest) = head.get_mut(total.min(HEADER)..) {
-                let take = rest.len().min(block.len());
-                if let (Some(to), Some(from)) = (rest.get_mut(..take), block.get(..take)) {
-                    to.copy_from_slice(from);
-                }
-            }
-            total = total.saturating_add(block.len());
-        });
-        let external = decoded.as_ref().map_or(0, |decoded| decoded.external);
-        self.spent.decoded = self
-            .spent
-            .decoded
-            .saturating_add(total)
-            .saturating_add(external);
-        let decoded = decoded.ok()?;
-        if decoded.image.is_some() || total < HEADER {
-            return None;
-        }
-        match head.get(16..HEADER)? {
-            b"GRAY" => Some(1),
-            b"RGB " => Some(3),
-            b"CMYK" => Some(4),
-            _ => None,
-        }
+        let (header, spent) = crate::icc_header(self.doc, value, budget);
+        self.spent.decoded = self.spent.decoded.saturating_add(spent);
+        header
     }
 
     /// The decoded length of a stream within the run's budget (`Spent::decoded`); `None` on a
@@ -1206,8 +1190,14 @@ impl<'d> Memo<'d> {
         if let Some(found) = &self.annotations {
             return Ok(found.clone());
         }
-        let read = page.annotations()?;
+        let (read, omitted) = page.annotations_omitted()?;
+        self.annotations_omitted = omitted;
         self.keep_annotations(read)
+    }
+
+    /// The records of [`Memo::annotations`]'s reader, taken once.
+    pub(crate) fn annotations_omitted(&mut self) -> ifpdf_model::Omissions {
+        std::mem::take(&mut self.annotations_omitted)
     }
 
     /// The list of [`Memo::annotations`] read by the caller of the run of its annotation `index`
@@ -1248,14 +1238,20 @@ impl<'d> Memo<'d> {
     /// The `/OC` visibility for printing with memory by key; on a miss the weight of `/OCGs` goes
     /// into the work. `raw` is the value as in the file; `value` is the dereferenced one; `place`
     /// is where the direct `/OC` is written. The key is built without copying the file bytes (diff
-    /// review of S1-12, item 9).
+    /// review of S1-12, item 9). A hidden answer, a cached one included, sets [`Memo::hid`].
+    ///
+    /// With `groups`, also the layer set of the groups the value names ([`Layers::members`];
+    /// brief S1-259 P2, D2), cached with the visibility by the same key; on a miss the weight of
+    /// `/OCGs` the model reads again goes into the work. Without `groups` the set is 0, the empty
+    /// one.
     pub(crate) fn visible(
         &mut self,
         layers: &Layers<'d>,
         raw: &Object,
         value: Option<&Value>,
         place: OcPlace,
-    ) -> Result<bool, Error> {
+        groups: bool,
+    ) -> Result<(bool, u32), Error> {
         let mut weight = 0usize;
         let at = |raw: &Object, place: OcPlace| match raw {
             Object::Ref(id) => VisibleKey::Place(OcPlace::Object(*id)),
@@ -1286,21 +1282,124 @@ impl<'d> Memo<'d> {
             }
             None => at(raw, place),
         };
-        if let Some(found) = self.visible.get(&key) {
+        let visible = match self.visible.get(&key) {
+            Some(found) => *found,
+            None => {
+                if let Object::Ref(id) = raw {
+                    self.touch(*id)?;
+                }
+                self.charge(weight, None)?;
+                // On a miss the model builds a temporary list of `/OCGs` targets: an estimate of
+                // `TARGET` bytes per element with headroom for the list's growth.
+                self.objects = self.objects.saturating_add(weight.saturating_mul(TARGET));
+                let read = layers.visible(raw)?;
+                let visible = self.absorb(read);
+                self.retain(2 * ENTRY, None)?;
+                self.visible.insert(key.clone(), visible);
+                visible
+            }
+        };
+        self.hid |= !visible;
+        if !groups {
+            return Ok((visible, 0));
+        }
+        if let Some(found) = self.members.get(&key) {
+            return Ok((visible, *found));
+        }
+        // `members` reads `/OCGs` once more: its weight is charged as the visibility's.
+        self.charge(weight, None)?;
+        self.objects = self.objects.saturating_add(weight.saturating_mul(TARGET));
+        let mut ids = layers.members(raw)?;
+        // The sort and the lookup below go over every group the value names, which a reference
+        // chain at `/OCGs` can make more than `weight` counts: charged by the length as a union's
+        // copy is (diff review SR1 of S1-259 P2).
+        self.charge(ids.len(), None)?;
+        ids.sort_unstable();
+        ids.dedup();
+        let set = self.layer_set(ids)?;
+        self.retain(ENTRY, None)?;
+        self.members.insert(key, set);
+        Ok((visible, set))
+    }
+
+    /// The index of the layer set `ids` (sorted, without repeats); a new set is charged to `held`
+    /// by its length (brief S1-259 P2, D3).
+    fn layer_set(&mut self, ids: Vec<ObjId>) -> Result<u32, Error> {
+        if ids.is_empty() {
+            return Ok(0);
+        }
+        if let Some(found) = self.layer_sets.index.get(ids.as_slice()) {
             return Ok(*found);
         }
-        if let Object::Ref(id) = raw {
-            self.touch(*id)?;
+        self.retain(
+            ids.len().saturating_mul(std::mem::size_of::<ObjId>()) + 2 * ENTRY,
+            None,
+        )?;
+        let set: Arc<[ObjId]> = ids.into();
+        let index = u32::try_from(self.layer_sets.sets.len()).unwrap_or(u32::MAX);
+        self.layer_sets.sets.push(set.clone());
+        self.layer_sets.index.insert(set, index);
+        Ok(index)
+    }
+
+    /// The union of the layer sets `a` and `b`, by index; a new pair is charged to the page's
+    /// elements by the length of both sets.
+    pub(crate) fn layer_union(&mut self, a: u32, b: u32) -> Result<u32, Error> {
+        if a == b || b == 0 {
+            return Ok(a);
         }
-        self.charge(weight, None)?;
-        // On a miss the model builds a temporary list of `/OCGs` targets: an estimate of `TARGET`
-        // bytes per element with headroom for the list's growth.
-        self.objects = self.objects.saturating_add(weight.saturating_mul(TARGET));
-        let read = layers.visible(raw)?;
-        let visible = self.absorb(read);
-        self.retain(2 * ENTRY, None)?;
-        self.visible.insert(key, visible);
-        Ok(visible)
+        if a == 0 {
+            return Ok(b);
+        }
+        let pair = (a.min(b), a.max(b));
+        if let Some(found) = self.layer_sets.unions.get(&pair) {
+            return Ok(*found);
+        }
+        // The copy, the sort and the lookup of a new pair go over both sets, also when the union
+        // is a set that exists: charged to the page's elements by their length, or a nesting of
+        // contexts with `BDC /OC` of earlier groups inside later ones gives quadratically many
+        // pairs of linear work outside the page limits (diff review SR1 of S1-259 P2).
+        let both = self.layer_groups(a).len() + self.layer_groups(b).len();
+        self.charge(both, None)?;
+        let mut ids: Vec<ObjId> = self.layer_groups(a).to_vec();
+        ids.extend_from_slice(self.layer_groups(b));
+        ids.sort_unstable();
+        ids.dedup();
+        let set = self.layer_set(ids)?;
+        self.retain(ENTRY, None)?;
+        self.layer_sets.unions.insert(pair, set);
+        Ok(set)
+    }
+
+    /// The groups of the layer set `index`, sorted, without repeats; an unknown index is empty.
+    pub(crate) fn layer_groups(&self, index: u32) -> &Arc<[ObjId]> {
+        let index = usize::try_from(index).unwrap_or(usize::MAX);
+        self.layer_sets
+            .sets
+            .get(index)
+            .unwrap_or(&self.layer_sets.empty)
+    }
+}
+
+/// The layer context sets of a run (brief S1-259 P2, D3): every distinct set of groups once, as one
+/// shared `Arc`, by index; index 0 is the empty set.
+struct LayerSets {
+    empty: Arc<[ObjId]>,
+    sets: Vec<Arc<[ObjId]>>,
+    index: BTreeMap<Arc<[ObjId]>, u32>,
+    /// The union of two sets by their indexes, the smaller first.
+    unions: BTreeMap<(u32, u32), u32>,
+}
+
+impl Default for LayerSets {
+    fn default() -> LayerSets {
+        let empty: Arc<[ObjId]> = Arc::from(Vec::new());
+        LayerSets {
+            sets: vec![empty.clone()],
+            empty,
+            index: BTreeMap::new(),
+            unions: BTreeMap::new(),
+        }
     }
 }
 
@@ -1321,15 +1420,15 @@ impl Reads for Memo<'_> {
         self.doc.follow(id)
     }
 
-    fn profile_count(&mut self, profile: &Value) -> Option<u8> {
+    fn profile_header(&mut self, profile: &Value) -> IccHeader {
         if self.icc == IccRead::Off {
-            return None;
+            return IccHeader::Unknown;
         }
         let id = profile.id().unwrap_or_else(|| profile.holder());
         if let Some(found) = self.headers.get(&id) {
             return *found;
         }
-        let found = self.header_count(profile);
+        let found = self.header(profile);
         self.headers.insert(id, found);
         found
     }

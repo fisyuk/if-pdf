@@ -81,7 +81,7 @@ pub(crate) struct ColorEnd {
     pub(crate) early: ColorSnap,
     pub(crate) late: ColorSnap,
     pub(crate) equivalents: Vec<Option<[u16; 4]>>,
-    pub(crate) kinds: Vec<(bool, String)>,
+    pub(crate) kinds: Vec<String>,
     pub(crate) unready: Features,
     pub(crate) notes: Notes,
 }
@@ -96,7 +96,7 @@ impl ColorEnd {
             (entries.div_ceil(5) as u64).saturating_mul(block(11 * entry as u64 + 16))
         };
         let text = |text: &String| block(text.capacity() as u64);
-        let kinds = self.kinds.iter().map(|(_, kind)| text(kind));
+        let kinds = self.kinds.iter().map(text);
         let notes = [
             &self.notes.warnings,
             &self.notes.repairs,

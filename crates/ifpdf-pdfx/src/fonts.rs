@@ -123,8 +123,8 @@ fn program(fonts: &mut Fonts<'_, '_>, text: &TextFont) -> Program {
     let cid_cff = program.cid && program.format == Format::Cff;
     if cid_cff && widths.as_ref().is_ok_and(|list| !list.is_empty()) {
         widths = Err(
-            "CID-keyed CFF widths disagree, but ifpdf-font metrics may ignore a \
-                      FontMatrix of the FDArray (queue: ifpdf-font CIDFontType0C metrics)"
+            "CID-keyed CFF widths disagree, but the font program's widths may ignore a \
+                      FontMatrix of the FDArray"
                 .to_string(),
         );
     }

@@ -35,14 +35,20 @@ fn not_ready_list_is_by_pages_and_capped() {
     ];
     assert_eq!(
         not_ready_list(&[(3, &two), (7, &r8)]),
-        "page 3: R8 (S1-18): text_truetype; R10 (S1-20): form_group, blend_mode; \
-         page 7: R8 (S1-18): text_truetype"
+        "page 3: not supported yet: text_truetype, form_group, blend_mode; \
+         page 7: not supported yet: text_truetype; \
+         draft mode draws the page (-difPDFDraft on the command line)"
     );
     let many: Vec<(u32, &[Missing])> = (1..=105).map(|n| (n, &r8[..])).collect();
     let text = not_ready_list(&many);
-    assert_eq!(text.matches("page ").count(), NOT_READY_PAGES_MAX);
+    // The draft words at the end name "the page" once more; the page entries are before them.
+    let entries = text.strip_suffix(ifpdf_render::DRAFT_HINT).unwrap_or(&text);
+    assert_eq!(entries.matches("page ").count(), NOT_READY_PAGES_MAX);
     assert!(
-        text.ends_with("page 100: R8 (S1-18): text_truetype; and 5 more"),
+        text.ends_with(
+            "page 100: not supported yet: text_truetype; and 5 more; \
+             draft mode draws the page (-difPDFDraft on the command line)"
+        ),
         "{text}"
     );
     let exact: Vec<(u32, &[Missing])> = (1..=100).map(|n| (n, &r8[..])).collect();

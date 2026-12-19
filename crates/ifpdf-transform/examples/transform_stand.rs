@@ -786,6 +786,7 @@ fn meet(a: Option<[f64; 4]>, b: Option<[f64; 4]>) -> Option<[f64; 4]> {
 }
 
 impl ifpdf_content::Sink for Tints {
+    fn omitted(&mut self, _: ifpdf_content::Omitted) {}
     fn paint(&mut self, paint: &ifpdf_content::Paint<'_>) -> ifpdf_content::Flow {
         use ifpdf_content::PaintKind as K;
         let state = paint.state;
@@ -1541,6 +1542,7 @@ mod black {
     }
 
     impl Sink for Census<'_> {
+        fn omitted(&mut self, _: ifpdf_content::Omitted) {}
         fn enter(&mut self, scope: &Scope<'_>) -> Flow {
             let frame = match scope {
                 Scope::SoftMask { .. } => Frame::Mask,

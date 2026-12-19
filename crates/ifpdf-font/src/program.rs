@@ -332,7 +332,7 @@ pub(crate) fn unread(holder: Holder, key: Key, failure: Failure) -> Option<(Clas
     let text = match failure {
         Failure::Fault(why) => why,
         Failure::Undecoded => "the stream does not decode",
-        Failure::Unopened(_) => "FreeType: unknown file format",
+        Failure::Unopened(_) => "font rasteriser: unknown file format",
     };
     Some((*class, text))
 }
@@ -356,7 +356,7 @@ mod tests {
         for (holder, key) in rows {
             assert_eq!(
                 unread(holder, key, Failure::Unopened(0x02)),
-                Some((Class::A, "FreeType: unknown file format")),
+                Some((Class::A, "font rasteriser: unknown file format")),
                 "{holder:?}"
             );
             for code in [0x8F, 0x90] {

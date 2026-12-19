@@ -940,7 +940,7 @@ pub fn prepare_gauged(
             .first()
             .map_or("annots.unsupported", |(code, _)| *code);
         let mut text = format!(
-            "annotations cannot be flattened correctly (brief S1-57, T6), the document is unchanged; refusals: {total}"
+            "annotations cannot be flattened correctly, the document is unchanged; refusals: {total}"
         );
         for (each, line) in refusals.iter().take(LISTED) {
             text.push('\n');
@@ -1465,9 +1465,9 @@ impl<'d> Context<'d, '_> {
 
     fn warnings(&self) -> Vec<Warning> {
         let order = if self.order_estimated {
-            "annotations flattened under the kept ones that came earlier in /Annots and overlap them; the kept ones are now above them, as gs does (brief S1-57, T7); on some pages there are too many pairs for an exact check, the number is an upper estimate"
+            "annotations flattened under the kept ones that came earlier in /Annots and overlap them; the kept ones are now above them; on some pages there are too many pairs for an exact check, the number is an upper estimate"
         } else {
-            "annotations flattened under the kept ones that came earlier in /Annots and overlap them; the kept ones are now above them, as gs does (brief S1-57, T7)"
+            "annotations flattened under the kept ones that came earlier in /Annots and overlap them; the kept ones are now above them"
         };
         let mut out = Vec::new();
         let mut add = |code: &'static str, n: usize, text: &str| {
@@ -1478,13 +1478,13 @@ impl<'d> Context<'d, '_> {
         add(
             "annots.opacity_1x",
             self.opacity_1x,
-            "annotations with /CA or /ca not 1 flattened in PDF 1.x: the appearance is opaque, as in gs and the renderer (Table 166 and §12.5.5 disagree; brief S1-57, T7)",
+            "annotations with /CA or /ca not 1 flattened in PDF 1.x: the appearance is opaque, as the renderer draws it (Table 166 and §12.5.5 disagree)",
         );
         add("annots.order", self.order, order);
         add(
             "annots.dr",
             self.dr_count,
-            "annotations flattened whose appearance takes a resource name only from /AcroForm /DR: the appearance is not completed, the name will not be found, as in the renderer and gs (brief S1-57, T5)",
+            "annotations flattened whose appearance takes a resource name only from /AcroForm /DR: the appearance is not completed, the name will not be found, as in the renderer",
         );
         add(
             "annots.redact",
@@ -1499,7 +1499,7 @@ impl<'d> Context<'d, '_> {
         add(
             "pdf.gs_repair",
             self.zero_rect,
-            "annotation /Rect of zero width or height: gs writes 'Annotation has a scale factor of zero and was ignored' and draws the appearance without scaling; flattened so, at the /Rect corner",
+            "annotation /Rect of zero width or height: the appearance drawn without scaling; flattened so, at the /Rect corner",
         );
         add(
             "annots.trapnet_stale",
@@ -1835,7 +1835,7 @@ fn choose<'d>(
             Place::Empty | Place::FlatBBox => *fate = Fate::Empty,
             Place::Synth => refuse(
                 "annots.own_view",
-                "gs's own drawing over the appearance or instead of it (R11+)",
+                "an own drawing over the appearance or instead of it",
             ),
             Place::Refuse(why) => refuse("annots.unsupported", why),
             Place::Own => {
@@ -1887,7 +1887,7 @@ fn choose<'d>(
                     {
                         refuse(
                             "annots.own_view",
-                            "without /AP, the page has its own gs drawing (R11+; the feature has no number)",
+                            "without /AP, the page draws its own appearance of it",
                         )
                     }
                     // D4 of S1-145 (measure `s1145_polyline`, `gpwflat0`): a `PolyLine` without
@@ -1920,7 +1920,7 @@ fn choose<'d>(
                     {
                         refuse(
                             "annots.own_view",
-                            "without /AP, a gs repair of its own appearance",
+                            "without /AP, a repair of its own appearance",
                         )
                     }
                     Ok((run, _)) if run.repairs.iter().any(summary) => refuse(
@@ -2020,7 +2020,7 @@ fn choose<'d>(
                             }
                             LinkView::Other => refuse(
                                 "annots.own_view",
-                                "without /AP, the page has its own gs drawing (R11+; the feature has no number)",
+                                "without /AP, the page draws its own appearance of it",
                             ),
                         }
                     }

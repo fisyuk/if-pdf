@@ -339,24 +339,24 @@ impl Grid {
 
 /// A `pdf.by_standard` record of the kind `tiling_tt1_spacing` (brief S1-49, part 3; the rollback
 /// flag of the same name).
-pub(crate) const TILING_TT1_SPACING: &str = "tiling pattern TilingType 1 or 3 with a BBox that differs from the step by more than 0.5 pixel: by the standard (ISO 32000-1 §8.7.3.1, Table 75: the step is constant and a multiple of a pixel) tiles are placed at round(step) pixels, gs places them at ⌊k·step⌋";
+pub(crate) const TILING_TT1_SPACING: &str = "tiling pattern TilingType 1 or 3 with a BBox that differs from the step by more than 0.5 pixel: by the standard (ISO 32000-1 §8.7.3.1, Table 75: the step is constant and a multiple of a pixel) tiles are placed at round(step) pixels";
 
 /// A `pdf.by_standard` record of the kind `tiling_overlap_alpha` (brief S1-49, part 3; coordinator
 /// decision V2): pattern resources without transparency (class A) or only with `/BM` (class C); the
 /// blend mode of the painting is not Normal — measurement of step 10 (`measurements.md`).
-pub(crate) const TILING_OVERLAP_ALPHA: &str = "tiling pattern under transparency, pattern resources without ca, CA and /SMask: by the standard (ISO 32000-2 §11.6.7, §8.7.3.1) all tiles are one implicit group with ca or CA and the painting blend mode, gs composes each tile separately (for resources with /BM, with the ca of the first painting with this pattern)";
+pub(crate) const TILING_OVERLAP_ALPHA: &str = "tiling pattern under transparency, pattern resources without ca, CA and /SMask: by the standard (ISO 32000-2 §11.6.7, §8.7.3.1) all tiles are one implicit group with ca or CA and the painting blend mode";
 
 /// A `pdf.by_standard` record of the kind `tiling_inherit_alpha` (brief S1-49, part 3): the pattern
 /// resources contain transparency (class B); the blend mode of the painting is not Normal —
 /// measurement of step 10 (`measurements.md`).
-pub(crate) const TILING_INHERIT_ALPHA: &str = "tiling pattern under transparency, ca, CA or /SMask in the pattern resources: by the standard (ISO 32000-2 §11.6.7) a cell starts with ca = CA = 1, tiles are composed with the painting blend mode; gs starts a cell with the ca and CA of the first painting with this pattern and composes tiles in Normal mode";
+pub(crate) const TILING_INHERIT_ALPHA: &str = "tiling pattern under transparency, ca, CA or /SMask in the pattern resources: by the standard (ISO 32000-2 §11.6.7) a cell starts with ca = CA = 1, tiles are composed with the painting blend mode";
 
 /// A `pdf.by_standard` record without a gs mode rule (brief S1-49, part 3, step 10; coordinator
 /// decision at step 9, item 2): a PaintType 2 pattern with transparency in the resources (class B).
 /// ISO 32000-2 §11.6.7 (last paragraph) does not forbid transparency parameters in the cell state
 /// of an uncoloured pattern; gs 10.08 without the compositor does not draw such a fill, under the
 /// compositor it draws it differently (measurement of step 10, `measurements.md`).
-pub(crate) const TILING_UNCOLORED_ALPHA: &str = "tiling pattern PaintType 2, ca, CA or /SMask in the pattern resources: by the standard (ISO 32000-2 §11.6.7, §8.7.3.3) a cell of an uncoloured pattern is drawn with this transparency, gs does not draw such a fill or draws it differently (there is no gs mode rule)";
+pub(crate) const TILING_UNCOLORED_ALPHA: &str = "tiling pattern PaintType 2, ca, CA or /SMask in the pattern resources: by the standard (ISO 32000-2 §11.6.7, §8.7.3.3) a cell of an uncoloured pattern is drawn with this transparency";
 
 /// A `pdf.by_standard` record without a gs mode rule (brief S1-49, part 3, step 10; coordinator
 /// decision at step 9, item 2): a stencil mask (`ImageMask`) painted with a tiling pattern with
@@ -364,7 +364,7 @@ pub(crate) const TILING_UNCOLORED_ALPHA: &str = "tiling pattern PaintType 2, ca,
 /// §11.3, §11.6.7) do not depend on the bit depth; gs 10.08 at 8 bits (`tiffsep`) follows them, and
 /// at 16 bits (`psdcmyk16`) gives something else — |Δ| up to 0.5 of the scale (measurement of step
 /// 10, `measurements.md`).
-pub(crate) const TILING_STENCIL16_ALPHA: &str = "stencil mask painted with a tiling pattern with ca, CA or /SMask in the pattern resources, 16 bits: by the standard (ISO 32000-2 §11.3, §11.6.7) the same formulas as on 8 bits, gs composes differently on 16 bits (there is no gs mode rule)";
+pub(crate) const TILING_STENCIL16_ALPHA: &str = "stencil mask painted with a tiling pattern with ca, CA or /SMask in the pattern resources, 16 bits: by the standard (ISO 32000-2 §11.3, §11.6.7) the same formulas as on 8 bits";
 
 /// What gs does with tiles under the compositor where the standard orders one group with the cell
 /// at `ca` = `CA` = 1 (step 0, item 4: `measurements.md`, 'Predicate').

@@ -17,7 +17,7 @@ use ifpdf_raster::{Area, Coverage, Fill, Path, PixelRect, Rule, Runs};
 
 use super::Device;
 use super::compose::Look;
-use crate::census::Refused;
+use crate::census::{FONT, Refused};
 use crate::{Error, SUBSTITUTE_CJK, SUBSTITUTE_CJK_BLANK};
 
 /// The path matrix in device pixels: the points already come in the device.
@@ -182,12 +182,12 @@ const FONT_NOTES: usize = 100;
 /// D5 of brief S1-168: the `pdf.by_standard` text of a shown code outside FirstChar…LastChar that
 /// takes a non-zero `/MissingWidth` under the width fitting of a substitution by flags (measure
 /// `s1168_syn`, `w_fit_mw`).
-pub(crate) const MISSING_WIDTH_FIT: &str = "width of a code outside FirstChar…LastChar under width fitting is /MissingWidth (ISO 32000-2 Table 109); gs scales it: the following glyphs are in another place";
+pub(crate) const MISSING_WIDTH_FIT: &str = "width of a code outside FirstChar…LastChar under width fitting is /MissingWidth as it is (ISO 32000-2 Table 109)";
 
 /// D7 of brief S1-168: the `pdf.by_standard` text of a shown code with a listed non-zero width
 /// under the width fitting of a substitution by flags with a negative factor (`research/37` §1.2,
 /// measure `s1168_fit`, `wn_follow`, `wf_n5000`).
-const NEGATIVE_FIT: &str = "width fitting of a substitute with a negative factor: each glyph advances by its /Widths width (ISO 32000-2 §9.4.4, Table 109); gs reverses the advance: the following glyphs are in another place";
+const NEGATIVE_FIT: &str = "width fitting of a substitute with a negative factor: each glyph advances by its /Widths width (ISO 32000-2 §9.4.4, Table 109)";
 
 /// The code of a reading where gs departs silently from the standard (brief S1-168, D9).
 const GS_READING: &str = "pdf.gs_reading";
@@ -345,7 +345,7 @@ impl<'d> Text<'d> {
         if !clauses.is_empty() {
             self.warnings.push(crate::warning(
                 ifpdf_content::BY_STANDARD,
-                format!("by the standard, gs differs: {}", clauses.join("; ")),
+                format!("by the standard: {}", clauses.join("; ")),
             ));
         }
         std::mem::take(&mut self.warnings)
@@ -414,30 +414,13 @@ impl<'d> Text<'d> {
 
     /// A font refusal: a kind into the list (R11) or an error (limit, model).
     fn refuse(&mut self, font: &Font, refusal: Refusal) -> Result<(), Error> {
-        let feature = font_feature(font);
-        let (task, feature, kind) = match refusal {
+        let refusal = match refusal {
             Refusal::Limit { what, limit } => return Err(self.limit(what, limit)),
             Refusal::Pdf(e) => return Err(Error::Pdf(e)),
-            Refusal::Unmapped(_) => {
-                let text = refusal.to_string();
-                let kind = text.strip_prefix("Ilya: ").unwrap_or(&text).to_string();
-                ("Ilya", Feature::TextUnembedded, kind)
-            }
-            Refusal::Broken(_) => {
-                let text = refusal.to_string();
-                let kind = text.strip_prefix("Ilya: ").unwrap_or(&text).to_string();
-                ("Ilya", feature, kind)
-            }
-            Refusal::GsOnly(why) => ("gs draws, we do not", feature, why.to_string()),
-            Refusal::CMap(why) => ("gs draws, we do not", feature, why),
-            Refusal::Later(why) => ("R8+", feature, why.to_string()),
+            other => other,
         };
-        let refused = Refused {
-            task,
-            feature,
-            kind,
-        };
-        self.refused.insert(refused);
+        self.refused
+            .extend(refused_font(refusal, font_feature(font)));
         Ok(())
     }
 
@@ -531,7 +514,7 @@ impl<'d> Text<'d> {
                 self.font_note_as(
                     crate::GS_REPAIR,
                     format!(
-                        "font /{name}: embedded program not read ({fault}): read as not embedded, substituted with {file}, as gs does"
+                        "font /{name}: embedded program not read ({fault}): read as not embedded, substituted with {file}"
                     ),
                 );
             } else if program.how == Some(ifpdf_content::Substitute::Cjk) {
@@ -556,7 +539,7 @@ impl<'d> Text<'d> {
             }
             if program.mismatch {
                 self.font_note(format!(
-                    "font program /{name} is not of the type of the descriptor key: by bytes, as gs does (class 2)"
+                    "font program /{name} is not of the type of the descriptor key: by bytes (class 2)"
                 ));
             }
             // D9 of brief S1-168: an embedded `/MMType1` program with Multiple Master data violates
@@ -569,7 +552,7 @@ impl<'d> Text<'d> {
                 self.font_note_as(
                     GS_READING,
                     format!(
-                        "font /{name}: /MMType1 program with Multiple Master data ({sign}): read as an ordinary Type 1 program (ISO 32000-2 §9.6.2.3), as gs does"
+                        "font /{name}: /MMType1 program with Multiple Master data ({sign}): read as an ordinary Type 1 program (ISO 32000-2 §9.6.2.3)"
                     ),
                 );
             }
@@ -723,8 +706,7 @@ impl Device<'_> {
                     let refused = Refused {
                         task: "Ilya",
                         feature: Feature::TextType3,
-                        kind: "font outside the map: Type 3 without /Encoding or /FontBBox, gs substitutes its own"
-                            .into(),
+                        kind: "font outside the map: Type 3 without /Encoding or /FontBBox".into(),
                     };
                     text.refused.insert(refused);
                 }
@@ -2650,6 +2632,25 @@ impl From<Refusal> for Fail {
     fn from(refusal: Refusal) -> Self {
         Fail::Refusal(refusal)
     }
+}
+
+/// The list entry of a font refusal (brief S1-18, R11; S1-255, I10): a font the engine does not
+/// draw (outside the map, a broken program, one it does not draw, an unusable CMap) is under the
+/// font key [`FONT`], a later one under `R8+`; a limit or a model error is no entry.
+pub(crate) fn refused_font(refusal: Refusal, feature: Feature) -> Option<Refused> {
+    let (task, feature, kind) = match refusal {
+        Refusal::Limit { .. } | Refusal::Pdf(_) => return None,
+        Refusal::Unmapped(_) => (FONT, Feature::TextUnembedded, refusal.to_string()),
+        Refusal::Broken(_) => (FONT, feature, refusal.to_string()),
+        Refusal::GsOnly(why) => (FONT, feature, why.to_string()),
+        Refusal::CMap(why) => (FONT, feature, why),
+        Refusal::Later(why) => ("R8+", feature, why.to_string()),
+    };
+    Some(Refused {
+        task,
+        feature,
+        kind,
+    })
 }
 
 #[cfg(test)]

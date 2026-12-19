@@ -19,13 +19,13 @@ pub(crate) struct Radial {
 }
 
 /// The `pdf.by_standard` text: the frame before circle 0 or beyond circle 1 without `Extend`.
-const STANDARD_LARGE: &str = "radial shading: a box wholly before circle 0 or beyond circle 1 without /Extend is empty per ISO 32000-1 §8.7.4.5.4; gs fills it with the end colour";
+const STANDARD_LARGE: &str = "radial shading: a box wholly before circle 0 or beyond circle 1 without /Extend is empty per ISO 32000-1 §8.7.4.5.4";
 
 /// The `pdf.by_standard` text: a tangent tube without the empty gs band (§8.6 item 2).
-const STANDARD_TANGENT: &str = "radial shading, internal tangency: the continuation beyond the larger circle is filled wholly per ISO 32000-1 §8.7.4.5.4; gs leaves an empty strip at the edge of the box";
+const STANDARD_TANGENT: &str = "radial shading, internal tangency: the continuation beyond the larger circle is filled wholly per ISO 32000-1 §8.7.4.5.4";
 
 /// The `pdf.gs_reading` text: identical circles with `/Extend`.
-const GS_SAME_CIRCLES: &str = "radial shading: identical circles with /Extend: a disc with the start colour, as gs does (the standard does not define the result)";
+const GS_SAME_CIRCLES: &str = "radial shading: identical circles with /Extend: a disc with the start colour (the standard does not define the result)";
 
 /// The fraction of a Bézier quarter arc (§8.2).
 const KAPPA: f64 = 0.552_284_749_830_793_4;

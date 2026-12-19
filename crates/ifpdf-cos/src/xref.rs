@@ -211,7 +211,7 @@ fn free_gen(number: u32, written: u64) -> Warning {
     Warning::new(
         "pdf.xref_free_gen",
         format!(
-            "free xref entry of object {number} has generation {written} greater than 65535 (ISO 32000-1 §7.5.4); read as 65535, as gs does"
+            "free xref entry of object {number} has generation {written} greater than 65535 (ISO 32000-1 §7.5.4); read as 65535"
         ),
     )
 }

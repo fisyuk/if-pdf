@@ -28,7 +28,7 @@ const HINT: &str =
     "recompute: PDFE_RENDER_REGEN=1 cargo test --release -p ifpdf-render --test annots";
 const TITLE: &str = "аннотации S1-21";
 
-const R11_PLUS: &str = "R11+ (S1-21)";
+const R11_PLUS: &str = "R11+";
 /// The own `Stamp` `/Draft` on `psdcmyk16` against gs: |Δ| ≤ 2 per plate, the file holds its own
 /// hash (S1-171 measure `s1171_z3`: `over=252 max=2` on `psdcmyk16`, equal on `tiffsep`).
 const STAMP_CMYK_16: u16 = 2;
@@ -318,23 +318,26 @@ fn z2_rows() -> Vec<Case> {
             "З2-popup_open_noprint",
             a("/Subtype /Popup /F 0 /Open true"),
         ),
+        // Brief S1-252 P3d, D9 (measure `p3d`, `non.*`, `noas.*`): `/AP` without `/N` and an
+        // `/AP /N` state dictionary without `/AS` are drawn as gs draws them, with the
+        // `pdf.content` note naming the clause; the page is no longer refused.
         case(
             "З2-no_n_d",
             annotated(&format!("/Subtype /Square /F 4 {R} /AP << /D 5 0 R >>")),
         )
-        .draft(ILYA)
+        .warns("pdf.content")
         .complaint(),
         case(
             "З2-no_n_r",
             annotated(&format!("/Subtype /Square /F 4 {R} /AP << /R 5 0 R >>")),
         )
-        .draft(ILYA)
+        .warns("pdf.content")
         .complaint(),
         case(
             "З2-ap_empty",
             annotated(&format!("/Subtype /Square /F 4 {R} /AP << >>")),
         )
-        .draft(ILYA)
+        .warns("pdf.content")
         .complaint(),
         case("З2-square_ap_c2", a("/Subtype /Square /F 4 /C [1 0]")),
         case(
@@ -356,7 +359,7 @@ fn z2_rows() -> Vec<Case> {
                 "/Subtype /Square /F 4 {R} /IC [0 0 1] /AP << /N << /On 5 0 R >> >>"
             )),
         )
-        .expect(Expect::NotReady(ILYA))
+        .warns("pdf.content")
         .complaint(),
         case(
             "З2-state_no_as",
@@ -364,7 +367,7 @@ fn z2_rows() -> Vec<Case> {
                 "/Subtype /Square /F 4 {R} /AP << /N << /On 5 0 R >> >>"
             )),
         )
-        .draft(ILYA)
+        .warns("pdf.content")
         .complaint(),
         case(
             "З2-as_missing",
@@ -1383,7 +1386,7 @@ fn view_form_levels() {
 /// another or an extra one — an error; without a declaration — none.
 #[test]
 fn match_counted_needs_exactly_declared_warning() {
-    let stroke = format!("by the standard (ISO 32000-2: {STROKE_SA}, …), gs differs: 1 stroke");
+    let stroke = format!("by the standard (ISO 32000-2: {STROKE_SA}, …): 1 stroke");
     let other = "аннотация: Link с /BS — рамка по стандарту".to_string();
     let check = harness::standard_warnings;
     assert!(check(Some(STROKE_SA), std::slice::from_ref(&stroke)).is_ok());

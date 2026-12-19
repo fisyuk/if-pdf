@@ -22,6 +22,7 @@ use ifpdf_cos::{Dict, Error, Name, ObjId, Object};
 
 use crate::Read;
 use crate::document::Document;
+use crate::omitted::{Omissions, Omitted, Painted};
 use crate::page::{Page, Rect, rect_of};
 use crate::read::{
     Copies, GS_REPAIR, Got, Nulls, Reader, STOP, Unusable, kind_of, malformed, number, warning,
@@ -64,6 +65,8 @@ struct Memo {
     /// `/N`, `/R`, `/D` by reference from a direct `/AP`: the value by number (brief S1-32, R1,
     /// place 3).
     views: BTreeMap<ObjId, Value>,
+    /// The records of the annotations the reader leaves undrawn, bounds not yet set.
+    skipped: Vec<Omitted>,
 }
 
 /// The found states of one `/N` dictionary. An `/AS` by reference is looked up by object number: a
@@ -92,45 +95,47 @@ enum Normal {
 /// literal: the repair of an annotation is a `&'static str`.
 macro_rules! stopped {
     ($text:literal) => {
-        concat!($text, "; gs stops on it under -dPDFSTOPONERROR")
+        concat!($text, "; under -dPDFSTOPONERROR reading stops here")
     };
 }
 
 /// The repair of an annotation with no `/AP /N` (`research/29` §1.4): gs `pdfwrite` under
 /// `-dPDFSTOPONERROR` writes the file where the key is absent (brief S1-130, D4, table row 9).
-pub const NO_N: &str = "no /AP /N: gs prints a message and takes the /R appearance, then /D, if there are none it draws its own";
-const NO_N_STOP: &str = stopped!(
-    "no /AP /N: gs prints a message and takes the /R appearance, then /D, if there are none it draws its own"
-);
+pub const NO_N: &str =
+    "no /AP /N: the /R appearance is taken, then /D, else an own appearance is drawn";
+const NO_N_STOP: &str =
+    stopped!("no /AP /N: the /R appearance is taken, then /D, else an own appearance is drawn");
 
 /// The repair of an `/AP /N` state dictionary with no `/AS`: gs `pdfwrite` under
 /// `-dPDFSTOPONERROR` writes the file where the key is absent (brief S1-130, D4, table row 10).
-pub const NO_AS: &str =
-    "/AP /N state dictionary without /AS: gs prints a message and draws its own appearance";
-const NO_AS_STOP: &str = stopped!(
-    "/AP /N state dictionary without /AS: gs prints a message and draws its own appearance"
-);
+pub const NO_AS: &str = "/AP /N state dictionary without /AS: an own appearance is drawn";
+const NO_AS_STOP: &str =
+    stopped!("/AP /N state dictionary without /AS: an own appearance is drawn");
 
 /// The refusal of a shown widget with no `/FT` or `/T` along its `/Parent` chain: gs `pdfwrite`
 /// under `-dPDFSTOPONERROR` writes the file where the chain ends at an absent `/Parent` (brief
 /// S1-130, D4, table row 11). Under the gs reading the widget is marked instead
 /// ([`Annotation::no_field`]) and the text is the note of the run that draws nothing of it (brief
 /// S1-150, D1; measure `s1150_widget`).
-pub const WIDGET_NO_FIELD: &str =
-    "widget has no /FT or /T along the /Parent chain: Ghostscript does not draw it";
+pub const WIDGET_NO_FIELD: &str = "widget has no /FT or /T along the /Parent chain: not drawn";
 
 /// The `pdf.gs_reading` note of an annotation with an appearance stream whose `/Subtype` is
 /// absent, null, undefined or not a name (ISO 32000-2 Table 166: required, a name), in the gs
 /// reading: nothing of it is drawn, as gs 10.08 skips it, silently, also under
 /// `-dPDFSTOPONERROR` (brief S1-171, D5; measure `s1171_twins`, `ns_none`, `ns_num`, `ns_str`,
 /// `ns_undef`).
-pub const NO_SUBTYPE: &str = "annotation /Subtype absent or not a name (ISO 32000-2 Table 166: required, a name): not drawn, as Ghostscript skips it";
+pub const NO_SUBTYPE: &str =
+    "annotation /Subtype absent or not a name (ISO 32000-2 Table 166: required, a name): not drawn";
 
 /// The drawn `pdf.gs_repair` note of such an annotation without `/AP`, in the gs reading: nothing
 /// is drawn, as gs 10.08 does, which reports it (S1-109 measure `s1109_shapes`,
 /// `an_nosubtype`) and does not stop under `-dPDFSTOPONERROR` (brief S1-171, D5; measure
 /// `s1171_twins`, `p0_ns_none_noap`, `p0_ns_num_noap`).
-pub const NO_SUBTYPE_NO_AP: &str = "annotation without /AP whose /Subtype is absent or not a name (ISO 32000-2 Table 166: required, a name): nothing drawn, as Ghostscript does";
+pub const NO_SUBTYPE_NO_AP: &str = "annotation without /AP whose /Subtype is absent or not a name (ISO 32000-2 Table 166: required, a name): nothing drawn";
+
+/// The `pdf.content` note of a shown annotation without `/AP` in a PDF 2.0 file (brief S1-252
+/// P3d, D9): ISO 32000-2 Table 166 requires it there; it is drawn as in a file below 2.0.
+const NO_AP_V2: &str = "annotation without /AP in a PDF 2.0 file (ISO 32000-2 Table 166: required from PDF 2.0): drawn as without it";
 
 /// The chosen appearance.
 struct Chosen {
@@ -262,11 +267,15 @@ pub struct Annotation {
     /// No usable `/Subtype` in the gs reading (brief S1-171, D5): whether there is an appearance
     /// stream (`/AP` with `/N`).
     no_subtype: Option<bool>,
+    /// [`Annotation::no_field_stream`].
+    no_field_stream: bool,
     entry_stop: Option<Box<(EntryStop, Error)>>,
     link_ap_border: Option<LinkApBorder>,
     /// A print `Link` with an appearance stream gs runs no appearance stream for (brief S1-179
     /// P2, D4): `/Border` null (D1 (c)), or `/C` null ([`LINK_AP_C_NULL`]).
     gs_no_stream: bool,
+    /// [`Annotation::omitted`]; a repeat of the item shares it.
+    omitted: Option<std::sync::Arc<[Omitted]>>,
 }
 
 /// The `/Border` of a print `Link` with an appearance stream that gs reads with a message (brief
@@ -317,6 +326,14 @@ pub enum EntryStop {
 impl Annotation {
     pub fn dict(&self) -> &Dict {
         self.value.dict().unwrap_or_else(|| empty())
+    }
+
+    /// The records of what the reader of [`Page::annotations_omitted`] left out of this
+    /// annotation (an unusable `/AP` or `/N`: bounds its `/Rect`), each with the warning it gave:
+    /// the page run births them where it reaches the annotation and draws it, not for one the
+    /// flags, the reading mode or `/OC` hide.
+    pub fn omitted(&self) -> &[Omitted] {
+        self.omitted.as_deref().unwrap_or_default()
     }
 
     /// `/OC` as it is. Ghostscript does not read it for annotations (`docs/FACTS.md`, S1-8); by
@@ -384,6 +401,15 @@ impl Annotation {
     /// D4, table row 11; S1-150, D1).
     pub fn no_field(&self) -> bool {
         self.no_field
+    }
+
+    /// Whether an entry with no field ([`Annotation::no_field`]) read in the gs reading has an
+    /// appearance stream it would draw: `/AP` with `/N`, as an entry with no `/Subtype` notes
+    /// ([`Annotation::subtype_note`]); an `/AP` gs reads as no value (S1-131 D5) has none. The
+    /// run leaves such an entry out with a record only then: without one there is nothing to draw
+    /// (brief S1-254, re-review F1).
+    pub fn no_field_stream(&self) -> bool {
+        self.no_field_stream
     }
 
     /// The note of an entry whose `/Subtype` is absent, null, undefined or not a name, read in a
@@ -616,7 +642,16 @@ impl Page<'_> {
     /// mark the annotation ([`Annotation::entry_stop`]) instead of refusing the list (brief
     /// S1-162, D2 (a)).
     pub fn annotations_for(&self, purpose: Purpose) -> Result<Read<Vec<Annotation>>, Error> {
-        self.read_annotations(purpose, None, false)
+        self.read_annotations(purpose, None, false, &mut Omissions::default())
+    }
+
+    /// [`Page::annotations`] with the records of what the reader leaves undrawn of `/Annots`, each
+    /// with the warning it gives: an unusable `/Annots` or item. The records of an annotation's own
+    /// read stay with it ([`Annotation::omitted`]).
+    pub fn annotations_omitted(&self) -> Result<(Read<Vec<Annotation>>, Omissions), Error> {
+        let mut skipped = Omissions::default();
+        let read = self.read_annotations(Purpose::Print, None, false, &mut skipped)?;
+        Ok((read, skipped))
     }
 
     /// [`Page::annotations_for`] without the `/Annots` items that are `null` or refer to a `null`
@@ -632,7 +667,7 @@ impl Page<'_> {
         &self,
         purpose: Purpose,
     ) -> Result<Read<Vec<Annotation>>, Error> {
-        self.read_annotations(purpose, None, true)
+        self.read_annotations(purpose, None, true, &mut Omissions::default())
     }
 
     /// [`Page::annotations_for`] in the kept form of the stop variant (brief S1-130, D4): an
@@ -649,7 +684,7 @@ impl Page<'_> {
         purpose: Purpose,
         kept: &dyn Fn(&Name) -> bool,
     ) -> Result<Read<Vec<Annotation>>, Error> {
-        self.read_annotations(purpose, Some(kept), false)
+        self.read_annotations(purpose, Some(kept), false, &mut Omissions::default())
     }
 
     fn read_annotations(
@@ -657,6 +692,7 @@ impl Page<'_> {
         purpose: Purpose,
         kept: Option<&dyn Fn(&Name) -> bool>,
         skip_nulls: bool,
+        skipped: &mut Omissions,
     ) -> Result<Read<Vec<Annotation>>, Error> {
         let doc = self.document();
         let mut reader = doc.reader();
@@ -674,12 +710,10 @@ impl Page<'_> {
             if reader.gs_stop {
                 return Err(malformed(file, place, format!("{text}{STOP}")));
             }
-            reader.warn(warning(
-                file,
-                GS_REPAIR,
-                place,
-                format!("{text}: no annotation, as gs does"),
-            ));
+            let note = warning(file, GS_REPAIR, place, format!("{text}: no annotation"));
+            let record = Omitted::read(Painted::Annotation, "resource_kind", None, &note, None);
+            skipped.push(record);
+            reader.warn(note);
             return Ok(reader.finish(annotations));
         }
         // S1-121 D6: under the stop variant null and undefined refuse (`annots_m`, `annots_n`).
@@ -731,6 +765,7 @@ impl Page<'_> {
                 && let Some(seen) = annotations.get(at)
             {
                 copies.spend(file, place, seen.subtype.as_bytes().len(), "annotations")?;
+                // Each item is drawn on its own: a repeat shares the records of its read.
                 let seen = seen.clone();
                 annotations.push(Annotation { index, ..seen });
                 continue;
@@ -745,12 +780,16 @@ impl Page<'_> {
                     if reader.gs_stop {
                         return Err(malformed(file, place, format!("{text}{STOP}")));
                     }
-                    reader.warn(warning(
+                    let note = warning(
                         file,
                         GS_REPAIR,
                         place,
-                        format!("{text}: the item is skipped, as gs does"),
-                    ));
+                        format!("{text}: the item is skipped"),
+                    );
+                    let record =
+                        Omitted::read(Painted::Annotation, "resource_kind", None, &note, raw);
+                    skipped.push(record);
+                    reader.warn(note);
                     continue;
                 }
             };
@@ -817,7 +856,7 @@ impl Page<'_> {
                 )?;
                 copies.spend(file, place, parsed.subtype.as_bytes().len(), "annotations")?;
                 known.insert(id, annotations.len());
-                annotations.push(parsed);
+                annotations.push(own_records(parsed, &mut memo));
                 continue;
             }
             let parsed = annotation(
@@ -831,10 +870,30 @@ impl Page<'_> {
             // Each annotation has its own copy of the `/Subtype` name: by a reference to a shared
             // name it would repeat on every item (diff review of S1-11, recheck, item 1).
             copies.spend(file, place, parsed.subtype.as_bytes().len(), "annotations")?;
-            annotations.push(parsed);
+            annotations.push(own_records(parsed, &mut memo));
         }
         nulls.finish(&mut reader, place, None);
         Ok(reader.finish(annotations))
+    }
+}
+
+/// `parsed` with the records its read left in `memo` ([`Annotation::omitted`]), bounds its
+/// `/Rect`.
+fn own_records(parsed: Annotation, memo: &mut Memo) -> Annotation {
+    if memo.skipped.is_empty() {
+        return parsed;
+    }
+    let own: Vec<Omitted> = memo
+        .skipped
+        .drain(..)
+        .map(|record| Omitted {
+            bounds: parsed.rect,
+            ..record
+        })
+        .collect();
+    Annotation {
+        omitted: Some(own.into()),
+        ..parsed
     }
 }
 
@@ -978,6 +1037,16 @@ fn annotation(
         if !kept_form && !reader.gs_reading && !skip_nulls {
             return Err(refuse(String::from(WIDGET_NO_FIELD)));
         }
+        // S1-254, re-review F1: the widget's `/AP` read as for an entry with no `/Subtype`, in the
+        // gs reading the run takes.
+        let no_field_stream = match no_subtype {
+            Some(stream) => stream,
+            None if skips => match reader.key_or_unusable(&value, b"AP")? {
+                Ok(Got::Found(found)) => found.dict().is_some_and(|dict| dict.get(b"N").is_some()),
+                Ok(Got::Absent | Got::Missing(_)) | Err(_) => false,
+            },
+            None => false,
+        };
         return Ok(Annotation {
             id: value.id(),
             index,
@@ -993,9 +1062,11 @@ fn annotation(
             pending: Pending::default(),
             no_field: true,
             no_subtype,
+            no_field_stream,
             entry_stop,
             link_ap_border: None,
             gs_no_stream: false,
+            omitted: None,
         });
     }
     if shown && !STANDARD.contains(&name) && flags & INVISIBLE != 0 {
@@ -1005,10 +1076,10 @@ fn annotation(
             place,
             match context.purpose {
                 Purpose::Print => {
-                    "standard: Invisible hides an annotation of a non-standard type (Table 165); gs: Invisible has no effect, the annotation is printed"
+                    "standard: Invisible hides an annotation of a non-standard type (Table 165); taken: Invisible has no effect, the annotation is printed"
                 }
                 Purpose::View => {
-                    "standard: Invisible hides an annotation of a non-standard type (Table 165); gs: Invisible has no effect, the annotation is visible on screen"
+                    "standard: Invisible hides an annotation of a non-standard type (Table 165); taken: Invisible has no effect, the annotation is visible on screen"
                 }
             },
         ));
@@ -1019,7 +1090,7 @@ fn annotation(
             "pdf.by_standard",
             // Once per page per mode (R10): without an object number.
             None,
-            "annotation: by the standard a 3D annotation without Print is not printed (Table 165, 'If clear, never print the annotation'); gs: 3D is printed even without Print",
+            "annotation: by the standard a 3D annotation without Print is not printed (Table 165, 'If clear, never print the annotation')",
         ));
     }
     let chosen = appearance(reader, memo, &value, kept)?;
@@ -1030,12 +1101,23 @@ fn annotation(
     let mut gs_no_stream = false;
     if shown {
         repair = chosen.repair;
+        // Brief S1-252 P3d, D9: ISO 32000-2 Table 166 requires `/AP` from PDF 2.0 only (ISO
+        // 32000-1 makes it optional), except for a `Popup`, `Projection` or `Link` and for a
+        // `/Rect` that is a point; such a 2.0 file is broken input, drawn as without it.
+        let point = rect.is_some_and(|r| r.left == r.right && r.bottom == r.top);
+        if chosen.absent
+            && context.v2
+            && !point
+            && ![&b"Popup"[..], b"Projection", b"Link"].contains(&name)
+        {
+            reader.warn(warning(file, "pdf.content", place, NO_AP_V2));
+        }
         if chosen.missing_state {
             reader.warn(warning(
                 file,
                 "pdf.annots",
                 place,
-                "/AS names a state that is not in /AP /N (Table 164): nothing is drawn, as gs does",
+                "/AS names a state that is not in /AP /N (Table 164): nothing is drawn",
             ));
         }
         if name == b"Link" {
@@ -1054,7 +1136,7 @@ fn annotation(
                     file,
                     "pdf.annots",
                     place,
-                    "open Popup with /AP (§12.5.6.14: 'shall have no appearance stream'): the appearance is drawn, as gs does",
+                    "open Popup with /AP (§12.5.6.14: 'shall have no appearance stream'): the appearance is drawn",
                 )),
                 // S1-171 P2 E8 (the coordinator's ruling S1): an open `Popup` without `/AP` is
                 // answered by the own appearance builder; where it answers *not drawn here*, the
@@ -1067,7 +1149,7 @@ fn annotation(
                 file,
                 "pdf.gs_reading",
                 place,
-                "standard: NoZoom — the appearance does not scale with page magnification (Table 165); gs: the flag is not read",
+                "standard: NoZoom — the appearance does not scale with page magnification (Table 165); taken: the flag is not read",
             ));
         }
         pending.no_rotate = flags & NO_ROTATE != 0 && context.rotated;
@@ -1089,9 +1171,11 @@ fn annotation(
         pending,
         no_field: false,
         no_subtype: None,
+        no_field_stream: false,
         entry_stop,
         link_ap_border,
         gs_no_stream,
+        omitted: None,
     })
 }
 
@@ -1282,15 +1366,13 @@ fn link(
                     file,
                     "pdf.gs_reading",
                     place,
-                    "standard: /C [] — the border is transparent, the appearance is drawn (Table 164); gs: a Link with /C [] is not drawn at all",
+                    "standard: /C [] — the border is transparent, the appearance is drawn (Table 164); taken: a Link with /C [] is not drawn at all",
                 ));
                 link.empty = true;
                 return Ok(link);
             }
             2 | 5.. if !own => {
-                link.repair = Some(
-                    "/C of a Link of 2 or ≥ 5 numbers: gs gives an error, the link is not drawn",
-                );
+                link.repair = Some("/C of a Link of 2 or ≥ 5 numbers: the link is not drawn");
                 link.empty = true;
                 return Ok(link);
             }
@@ -1369,9 +1451,8 @@ fn link(
     let width = match reader.key(value, b"Border")? {
         Got::Found(border) => match border.object() {
             Some(Object::Array(items)) if items.len() < 3 => {
-                link.repair = Some(
-                    "/Border of a Link has fewer than three numbers: gs prints a message and does not draw the border",
-                );
+                link.repair =
+                    Some("/Border of a Link has fewer than three numbers: the border is not drawn");
                 return Ok(link);
             }
             Some(Object::Array(items)) => match items.get(2) {
@@ -1400,7 +1481,7 @@ fn flags(reader: &mut Reader<'_>, raw: i64, place: Option<ObjId>) -> u32 {
             file,
             "pdf.annots",
             place,
-            "annotation /F: negative, outside 32 bits or with bits outside Table 165 (§12.5.3: other bits are 0); the low 32 bits are read, as gs does",
+            "annotation /F: negative, outside 32 bits or with bits outside Table 165 (§12.5.3: other bits are 0); the low 32 bits are read",
         ));
     }
     // Ghostscript reads the low 32 bits silently from −2^31 − 1 to 2^32 + 3.
@@ -1409,7 +1490,7 @@ fn flags(reader: &mut Reader<'_>, raw: i64, place: Option<ObjId>) -> u32 {
             file,
             "pdf.gs_limit",
             place,
-            "no gs reference: on such an /F Ghostscript prints integer overflowed; the model reads the low 32 bits",
+            "annotation /F far outside 32 bits: the low 32 bits are read",
         ));
     }
     flags
@@ -1550,17 +1631,25 @@ fn appearance(
     // S1-180 D1 (measure `s1180_p2`, `os_ap_dict`, `os_ap_n`): under the gs reading an `/AP` or
     // its `/N` that refers to a compressed object that is a single reference, or to a chain that
     // loops: the annotation is not drawn, as gs draws it; the stop variant refuses.
-    let unusable = |reader: &mut Reader<'_>, unusable: Unusable, what: &str| {
+    let unusable = |reader: &mut Reader<'_>, memo: &mut Memo, unusable: Unusable, what: &str| {
         let text = unusable.text(what);
         if reader.gs_stop {
             return Err(malformed(file, place, format!("{text}{STOP}")));
         }
-        reader.warn(warning(
+        let note = warning(
             file,
             GS_REPAIR,
             place,
-            format!("{text}: the annotation is not drawn, as gs does"),
+            format!("{text}: the annotation is not drawn"),
+        );
+        memo.skipped.push(Omitted::read(
+            Painted::Annotation,
+            "annotation_appearance",
+            None,
+            &note,
+            value.id(),
         ));
+        reader.warn(note);
         Ok(Chosen {
             stream: None,
             view: View::Empty,
@@ -1574,7 +1663,7 @@ fn appearance(
         && let Some(id) = shared
         && let Err(gone) = reader.usable(id, true)?
     {
-        return unusable(reader, gone, "/AP of the annotation");
+        return unusable(reader, memo, gone, "/AP of the annotation");
     }
     let normal = match known {
         Some(normal) => normal,
@@ -1602,7 +1691,7 @@ fn appearance(
                             && !memo.views.contains_key(&id)
                             && let Err(gone) = reader.usable(id, true)?
                         {
-                            return unusable(reader, gone, "/AP /N of the annotation");
+                            return unusable(reader, memo, gone, "/AP /N of the annotation");
                         }
                         let got = match target.and_then(|id| memo.views.get(&id)) {
                             Some(found) => Got::Found(found.clone()),
@@ -1892,4 +1981,185 @@ pub mod geometry {
 
     /// `[1 0 0 1 0 0]`, the default `/Matrix` of a form XObject (ISO 32000-2 §8.10.2).
     pub const IDENTITY: [f64; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+    use std::time::{Duration, Instant};
+
+    use super::{STOP, WIDGET_NO_FIELD};
+    use crate::page::tests::repeats;
+
+    /// One annotation with an unusable `/AP` named 10^4 times in `/Annots`: one record per
+    /// item, all items sharing the one read's records, in a fixed time.
+    #[test]
+    fn annotation_repeats_stay_bounded() {
+        let items = 10_000;
+        let doc = repeats(items);
+        let page = doc.page(1).expect("page 1").expect("page 1 reads");
+        let start = Instant::now();
+        let (read, set) = page.annotations_omitted().expect("the annotations read");
+        assert!(start.elapsed() < Duration::from_secs(20));
+        assert_eq!(read.value.len(), items);
+        assert_eq!(set.total(), 0, "no record of /Annots itself");
+        let first = read.value[0].omitted();
+        assert!(
+            read.value.iter().all(|annotation| {
+                let own = annotation.omitted();
+                own.len() == 1
+                    && own[0].reason == "annotation_appearance"
+                    && std::ptr::eq(own, first)
+            }),
+            "each item one record, the repeats sharing the first's"
+        );
+    }
+
+    /// T4 (brief S1-255, I11): [`STOP`], which refusals of the stop variant end with, occurs in
+    /// two literals of the non-test code of `ifpdf-model`, its definition and the `stopped!` copy,
+    /// and [`WIDGET_NO_FIELD`] in one, its definition: a reworded note never ends with or holds
+    /// a key.
+    #[test]
+    fn keys_held_by_their_definition_only() {
+        assert_eq!(stopped!(""), STOP);
+        let mut all = Vec::new();
+        literals(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut all);
+        for (key, copies) in [(STOP, 2), (WIDGET_NO_FIELD, 1)] {
+            let holders: Vec<&str> = all
+                .iter()
+                .map(String::as_str)
+                .filter(|l| l.contains(key))
+                .collect();
+            assert_eq!(holders, vec![key; copies], "{key:?}");
+        }
+    }
+
+    /// The string literals of the non-test code of the `.rs` files under `dir`, as their values:
+    /// comments skipped, each file cut at its `#[cfg(test)]` module, files named `tests.rs` and
+    /// folders named `tests` left out, a `\` line continuation joined with the next line's leading
+    /// whitespace removed (brief S1-255, T4).
+    fn literals(dir: &Path, out: &mut Vec<String>) {
+        let mut paths: Vec<PathBuf> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
+        paths.sort();
+        for path in paths {
+            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if path.is_dir() {
+                if name != "tests" {
+                    literals(&path, out);
+                }
+            } else if name.ends_with(".rs") && name != "tests.rs" {
+                let text = std::fs::read_to_string(&path).unwrap();
+                let cut = text
+                    .match_indices("#[cfg(test)]")
+                    .map(|(i, m)| (i, text[i + m.len()..].trim_start()))
+                    .find(|(_, after)| {
+                        after.starts_with("mod ")
+                            && after.lines().next().is_some_and(|l| l.contains('{'))
+                    })
+                    .map_or(text.len(), |(i, _)| i);
+                scan(&text[..cut].chars().collect::<Vec<char>>(), out);
+            }
+        }
+    }
+
+    fn scan(c: &[char], out: &mut Vec<String>) {
+        let ident = |i: usize| i > 0 && (c[i - 1].is_alphanumeric() || c[i - 1] == '_');
+        let at = |i: usize| c.get(i).copied().unwrap_or('\0');
+        let mut i = 0;
+        while i < c.len() {
+            match c[i] {
+                '/' if at(i + 1) == '/' => {
+                    while i < c.len() && c[i] != '\n' {
+                        i += 1;
+                    }
+                }
+                '/' if at(i + 1) == '*' => {
+                    let mut depth = 0;
+                    while i < c.len() {
+                        if c[i] == '/' && at(i + 1) == '*' {
+                            depth += 1;
+                            i += 2;
+                        } else if c[i] == '*' && at(i + 1) == '/' {
+                            depth -= 1;
+                            i += 2;
+                            if depth == 0 {
+                                break;
+                            }
+                        } else {
+                            i += 1;
+                        }
+                    }
+                }
+                // A character literal (`'"'`, `'\''`) or a lifetime.
+                '\'' if at(i + 1) == '\\' => {
+                    i += 3;
+                    while i < c.len() && c[i] != '\'' {
+                        i += 1;
+                    }
+                    i += 1;
+                }
+                '\'' if at(i + 2) == '\'' => i += 3,
+                'r' if !ident(i) || (c[i - 1] == 'b' && !ident(i - 1)) => {
+                    let hashes = c[i + 1..].iter().take_while(|&&h| h == '#').count();
+                    if at(i + 1 + hashes) != '"' {
+                        i += 1;
+                        continue;
+                    }
+                    let start = i + 2 + hashes;
+                    let mut end = start;
+                    while end < c.len()
+                        && !(c[end] == '"'
+                            && c[end + 1..].iter().take_while(|&&h| h == '#').count() >= hashes)
+                    {
+                        end += 1;
+                    }
+                    out.push(c[start..end].iter().collect());
+                    i = end + 1 + hashes;
+                }
+                '"' => {
+                    i += 1;
+                    let mut s = String::new();
+                    while i < c.len() && c[i] != '"' {
+                        if c[i] != '\\' {
+                            s.push(c[i]);
+                            i += 1;
+                            continue;
+                        }
+                        let e = at(i + 1);
+                        i += 2;
+                        match e {
+                            '\n' => {
+                                while i < c.len() && c[i].is_whitespace() {
+                                    i += 1;
+                                }
+                            }
+                            'n' => s.push('\n'),
+                            't' => s.push('\t'),
+                            'r' => s.push('\r'),
+                            '0' => s.push('\0'),
+                            'x' => {
+                                let hex: String = c[i..i + 2].iter().collect();
+                                s.push(char::from(u8::from_str_radix(&hex, 16).unwrap()));
+                                i += 2;
+                            }
+                            'u' => {
+                                let close = i + c[i..].iter().position(|&d| d == '}').unwrap();
+                                let hex: String = c[i + 1..close].iter().collect();
+                                let code = u32::from_str_radix(&hex, 16).unwrap();
+                                s.push(char::from_u32(code).unwrap());
+                                i = close + 1;
+                            }
+                            other => s.push(other),
+                        }
+                    }
+                    out.push(s);
+                    i += 1;
+                }
+                _ => i += 1,
+            }
+        }
+    }
 }

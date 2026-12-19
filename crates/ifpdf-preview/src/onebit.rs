@@ -116,6 +116,9 @@ pub struct ScreenPage {
     pub warnings: Vec<ifpdf_model::Warning>,
     /// What was skipped in 'draft'.
     pub skipped: Vec<ifpdf_render::Missing>,
+    /// The records of what the render left out ([`ifpdf_render::Rendered::omitted`]), of the
+    /// attempt whose raster this is.
+    pub omitted: ifpdf_render::Omissions,
 }
 
 impl ScreenPage {

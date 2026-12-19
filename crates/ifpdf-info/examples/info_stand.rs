@@ -8,6 +8,9 @@
 //!   refusals, pages with an error by code, mode A2 (event sets of `census` and `run` per page,
 //!   inks of `census` and `inks`), `painted` ⊆ `plates` ∪ `dropped`, two runs, time of `info` and
 //!   `inks`.
+//! - `info_stand --layers <list> --out <CSV>` — corpus, brief S1-259 P2, K2: `info_request` with
+//!   `Request::layer_inks` off and on, alternating, five times each per file; numbers only (the
+//!   list's labels, counts, sums, times).
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::time::Instant;
@@ -28,8 +31,11 @@ fn main() {
     {
         ["--json", path] => json(path),
         ["--list", list, "--out", out] => stand(list, out),
+        ["--layers", list, "--out", out] => layers(list, out),
         _ => {
-            eprintln!("info_stand --json <PDF> | --list <list> --out <CSV>");
+            eprintln!(
+                "info_stand --json <PDF> | --list <list> --out <CSV> | --layers <list> --out <CSV>"
+            );
             std::process::exit(2);
         }
     }
@@ -115,6 +121,7 @@ fn place(value: &Value) -> String {
 }
 
 impl Sink for Set {
+    fn omitted(&mut self, _: ifpdf_content::Omitted) {}
     fn enter(&mut self, scope: &Scope<'_>) -> Flow {
         self.stack.push(match scope {
             Scope::Annotation { .. } => Tag::Annotation,
@@ -331,6 +338,165 @@ fn stand(list: &str, out: &str) {
             }
         };
         let _ = writeln!(file, "{row}");
+        let _ = file.flush();
+    }
+}
+
+// ---- brief S1-259 P2, K2: the layer inks over a batch ----
+
+/// The census operators of every page, as `info_request` sets the runs up: with the layers switch
+/// off; on, with the second run's on the pages whose first run hid something; those pages.
+fn layer_operators(doc: &Document) -> (u64, u64, u64) {
+    fn setup<'d>(doc: &'d Document, layers: ifpdf_model::Layers<'d>, on: bool) -> Interpreter<'d> {
+        let mut it = Interpreter::with_layers(
+            doc,
+            layers,
+            Options {
+                limits: Limits::default().content,
+                ..Options::default()
+            },
+        );
+        it.set_gs_reading(true);
+        it.set_census_detail(ifpdf_content::CensusDetail::Base);
+        it.set_census_layers(on);
+        it
+    }
+    let read = || doc.layers().unwrap_or_else(|_| doc.layers_absent());
+    let (off, on, all) = (
+        setup(doc, read(), false),
+        setup(doc, read(), true),
+        setup(doc, doc.layers_ignored(), true),
+    );
+    let (mut sum_off, mut sum_on, mut twice) = (0u64, 0u64, 0u64);
+    for number in 1..=doc.page_count() {
+        let Some(Ok(page)) = doc.page(number) else {
+            continue;
+        };
+        sum_off += off
+            .census_measured(&page, &mut ifpdf_content::NoSink)
+            .1
+            .operators;
+        let (first, spent) = on.census_measured(&page, &mut ifpdf_content::NoSink);
+        sum_on += spent.operators;
+        if first.is_ok_and(|outcome| outcome.hidden_oc) {
+            twice += 1;
+            sum_on += all
+                .census_measured(&page, &mut ifpdf_content::NoSink)
+                .1
+                .operators;
+        }
+    }
+    (sum_off, sum_on, twice)
+}
+
+/// The pages of `data` where an ink is painted but no `layer_inks` set lists it, by name.
+fn uncovered(data: &Data) -> u64 {
+    let sets = data.layer_inks.as_deref().unwrap_or_default();
+    let mut missing = 0u64;
+    for ink in &data.inks {
+        for [first, last] in ink.painted.iter().flatten() {
+            for page in *first..=*last {
+                let found = sets.iter().any(|set| {
+                    set.inks.iter().any(|entry| {
+                        entry.name == ink.name
+                            && entry.pages.iter().any(|[a, b]| (*a..=*b).contains(&page))
+                    })
+                });
+                missing += u64::from(!found);
+            }
+        }
+    }
+    missing
+}
+
+fn median(mut times: Vec<f64>) -> f64 {
+    times.sort_by(f64::total_cmp);
+    times.get(times.len() / 2).copied().unwrap_or_default()
+}
+
+fn layers(list: &str, out: &str) {
+    let text = std::fs::read_to_string(list).unwrap_or_default();
+    let Ok(mut file) = std::fs::File::create(out) else {
+        eprintln!("the CSV does not open: {out}");
+        std::process::exit(2);
+    };
+    let _ = writeln!(
+        file,
+        "label,result,pages,same,uncovered,entries,annotations_oc,operators_off,operators_on,pages_twice,d6_notes,unread_off,unread_on,median_off_s,median_on_s,layers_off_print"
+    );
+    let cancel = ifpdf_host::Cancel::new();
+    for (index, line) in text.lines().enumerate() {
+        let mut fields = line.split('\t');
+        let path = fields.next().unwrap_or("").trim();
+        if path.is_empty() {
+            continue;
+        }
+        let label = fields
+            .next()
+            .map_or((index + 1).to_string(), str::to_string);
+        let doc = match open(path) {
+            Ok(doc) => doc,
+            Err((code, _)) => {
+                let _ = writeln!(file, "{label},open:{code},,,,,,,,,,,,,,");
+                continue;
+            }
+        };
+        let off_request = ifpdf_info::Request::default();
+        let mut on_request = ifpdf_info::Request::default();
+        on_request.layer_inks = true;
+        let (mut off_times, mut on_times) = (Vec::new(), Vec::new());
+        let (mut off, mut on) = (None, None);
+        for _ in 0..5 {
+            let started = Instant::now();
+            let report = ifpdf_info::info_request(&doc, &off_request, &cancel);
+            off_times.push(started.elapsed().as_secs_f64());
+            off = Some(report);
+            let started = Instant::now();
+            let report = ifpdf_info::info_request(&doc, &on_request, &cancel);
+            on_times.push(started.elapsed().as_secs_f64());
+            on = Some(report);
+        }
+        let (Some(Ok(off)), Some(Ok(on))) = (off, on) else {
+            let _ = writeln!(file, "{label},info:refused,,,,,,,,,,,,,,");
+            continue;
+        };
+        let mut plain = on.clone();
+        plain.data.layer_inks = None;
+        let same = plain == off;
+        let d6 = on
+            .notes
+            .iter()
+            .filter(|note| note.text.contains("layer inks of the page not recorded"))
+            .count();
+        let mut annotations_oc = 0u64;
+        for number in 1..=doc.page_count() {
+            if let Some(Ok(page)) = doc.page(number)
+                && let Ok(read) = page.annotations()
+            {
+                annotations_oc += read.value.iter().filter(|a| a.oc().is_some()).count() as u64;
+            }
+        }
+        let (operators_off, operators_on, twice) = layer_operators(&doc);
+        let count = |pages: &ifpdf_info::Pages| -> u64 {
+            pages.iter().map(|[a, b]| u64::from(b - a + 1)).sum()
+        };
+        let _ = writeln!(
+            file,
+            "{label},ok,{},{},{},{},{annotations_oc},{operators_off},{operators_on},{twice},{d6},{},{},{:.4},{:.4},{}",
+            doc.page_count(),
+            u8::from(same),
+            uncovered(&on.data),
+            on.data.layer_inks.as_ref().map_or(0, Vec::len),
+            count(&off.data.unread),
+            count(&on.data.unread),
+            median(off_times),
+            median(on_times),
+            off.data
+                .layers
+                .iter()
+                .filter(|layer| layer.print == ifpdf_info::State::Off)
+                .count(),
+        );
         let _ = file.flush();
     }
 }

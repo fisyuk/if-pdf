@@ -845,14 +845,14 @@ impl Tally {
                     Broken::Name => (
                         "bfrange destination is a name (or an item of its array)",
                         "a string or an array of strings",
-                        "skipped, as gs does: its codes have no text",
+                        "skipped: its codes have no text",
                     ),
                 };
                 Warning {
                     code: "pdf.gs_reading",
                     text: format!(
                         "ToUnicode: {count} {what}, the first at code <{code}>; standard \
-                         (ISO 32000-2 §9.10.3): {standard}; read as Ghostscript 10.08: {taken}"
+                         (ISO 32000-2 §9.10.3): {standard}; taken: {taken}"
                     ),
                     object: None,
                     offset: None,
@@ -1544,7 +1544,7 @@ pub(crate) fn assemble(parsed: Parsed, base: Option<Arc<CMap>>) -> Result<CMap, 
     }
     if parsed.long {
         notes.push(
-            "CMap codes longer than 4 bytes (a violation of ISO 32000-1 §9.7.6.2): read, as gs does".into(),
+            "CMap codes longer than 4 bytes (a violation of ISO 32000-1 §9.7.6.2): read".into(),
         );
     }
     let cids = Table::new(parsed.cids, false)?;

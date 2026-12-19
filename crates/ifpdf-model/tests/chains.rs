@@ -365,8 +365,7 @@ fn chained_items_note_where_gs_departs_and_only_there() {
         .map(|w| (w.object, w.text.as_str()))
         .collect();
     let item = "standard: /Kids item 0 refers to object 20 0, whose value is a reference: the value \
-                is object 11 0 at the chain's end (§7.3.10); gs draws neither that page nor the \
-                pages after it in this /Kids";
+                is object 11 0 at the chain's end (§7.3.10)";
     assert_eq!(notes, [(Some(id(30)), item)]);
     let key = [
         (2, "<< /Type /Pages /Kids [10 0 R 30 0 R] /Count 2 >>"),
@@ -379,7 +378,7 @@ fn chained_items_note_where_gs_departs_and_only_there() {
     assert_eq!(doc.page_count(), 2);
     let notes = codes(doc.warnings(), "pdf.by_standard");
     assert!(
-        notes.len() == 1 && notes[0].ends_with("; gs reads no page of this node"),
+        notes.len() == 1 && notes[0].ends_with("at the chain's end (§7.3.10)"),
         "{notes:?}"
     );
 }
@@ -478,7 +477,7 @@ fn an_unusable_contents_entry_is_no_content_under_the_gs_reading() {
         assert_eq!(ids, Vec::new());
         let notes = codes(&warnings, "pdf.gs_repair");
         assert!(
-            notes.len() == 1 && notes[0].ends_with("no content is drawn, as gs does"),
+            notes.len() == 1 && notes[0].ends_with("no content is drawn"),
             "{notes:?}"
         );
         let error = streams(&open_stop(bytes).unwrap(), 2).unwrap_err();
@@ -531,7 +530,7 @@ fn unusable_own_resources_inherit_nothing() {
         assert!(found.value.is_none());
         let notes = codes(page.warnings(), "pdf.gs_repair");
         assert!(
-            notes.len() == 1 && notes[0].ends_with("read as no resources, as gs does"),
+            notes.len() == 1 && notes[0].ends_with("read as no resources"),
             "{notes:?}"
         );
     }
@@ -574,9 +573,9 @@ fn unusable_inherited_resources_inherit_nothing() {
         ],
     );
     let member = "/Resources refers to object 10 0, a compressed object that is a single reference \
-                  to 21 0: read as no resources, as gs does";
+                  to 21 0: read as no resources";
     let cycle = "/Resources refers to a reference chain that loops at object 20 0: read as no \
-                 resources, as gs does";
+                 resources";
     for (bytes, holder, text) in [(root_os(&bare(2, "6 0 R")), 2, member), (mid, 30, cycle)] {
         let doc = open_gs(bytes).unwrap();
         let page = doc.page(2).unwrap().unwrap();
@@ -645,7 +644,7 @@ fn an_unusable_root_kids_item_is_skipped() {
         );
         let notes = codes(doc.warnings(), "pdf.gs_repair");
         assert!(
-            notes.len() == 1 && notes[0].ends_with("the item is skipped, as gs does"),
+            notes.len() == 1 && notes[0].ends_with("the item is skipped"),
             "{notes:?}"
         );
         assert!(!codes(doc.warnings(), "pdf.beyond_gs").is_empty());
@@ -736,8 +735,7 @@ fn contents_skipped_and_direct_integers_as_gs() {
         assert_eq!(got, kept, "{contents}");
         let notes = codes(&warnings, "pdf.gs_repair");
         assert!(
-            notes.len() == 1
-                && notes[0] == "/Contents: stream with the filter /XXXDecode skipped, as gs does",
+            notes.len() == 1 && notes[0] == "/Contents: stream with the filter /XXXDecode skipped",
             "{notes:?}"
         );
         assert_eq!(
@@ -764,7 +762,7 @@ fn contents_skipped_and_direct_integers_as_gs() {
     assert!(found.value.is_none());
     let notes = codes(got.warnings(), "pdf.gs_repair");
     assert!(
-        notes.len() == 1 && notes[0].ends_with("read as no resources, as gs does"),
+        notes.len() == 1 && notes[0].ends_with("read as no resources"),
         "{notes:?}"
     );
     assert!(open(integer.clone()).unwrap().page(2).unwrap().is_err());
@@ -927,7 +925,6 @@ fn optional_content_by_a_chain_reads_the_end() {
     );
     let doc = open(bytes).unwrap();
     let layers = doc.layers().unwrap();
-    let gs = "gs reads the content as visible";
     let ocmd = |ocgs: u32| {
         let name = |text: &[u8]| ifpdf_model::Name::new(text);
         let pairs = vec![
@@ -945,7 +942,7 @@ fn optional_content_by_a_chain_reads_the_end() {
         assert_eq!((read.value, direct.value), (false, false), "{what}");
         let note = format!(
             "standard: {what} refers to object 20 0, whose value is a reference: the value is \
-             object 22 0 at the chain's end (§7.3.10); {gs}"
+             object 22 0 at the chain's end (§7.3.10)"
         );
         assert_eq!(codes(&read.warnings, "pdf.by_standard"), [note.as_str()]);
         assert_eq!(
@@ -1020,8 +1017,7 @@ fn optional_content_by_a_chain_reads_the_end() {
         let doc = open(two(BOX, "<< >>", "4 0 R", &more)).unwrap();
         let layers = doc.layers().unwrap();
         assert!(!layers.is_on(id(22)), "{case}");
-        let note =
-            note.map(|start| format!("standard: {start} at the chain's end (§7.3.10); {gs}"));
+        let note = note.map(|start| format!("standard: {start} at the chain's end (§7.3.10)"));
         let notes: Vec<String> = codes(layers.warnings(), "pdf.by_standard")
             .into_iter()
             .map(str::to_owned)

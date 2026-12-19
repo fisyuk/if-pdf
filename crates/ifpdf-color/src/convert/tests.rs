@@ -74,6 +74,7 @@ fn file(profile: &[u8]) -> Vec<u8> {
 struct Fills(Vec<(Arc<ColorSpace>, Vec<f32>)>);
 
 impl Sink for Fills {
+    fn omitted(&mut self, _: ifpdf_content::Omitted) {}
     fn paint(&mut self, paint: &Paint<'_>) -> Flow {
         if let PaintKind::Path { fill: Some(_), .. } = paint.kind {
             let color = &paint.state.fill;

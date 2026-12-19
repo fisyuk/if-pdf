@@ -195,6 +195,7 @@ impl Collect {
 }
 
 impl Sink for Collect {
+    fn omitted(&mut self, _: ifpdf_content::Omitted) {}
     fn enter(&mut self, scope: &Scope<'_>) -> ifpdf_content::Flow {
         let skip = matches!(
             scope,

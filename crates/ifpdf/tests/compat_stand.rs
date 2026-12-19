@@ -376,14 +376,16 @@ fn rotation_class() {
     assert_eq!(rotation(&[page], &[unit], false), None);
 }
 
-/// The `render.not_ready` features by the `Error:` line of our stderr: tasks via `; `,
-/// features via `, `, kinds in brackets (also with brackets inside) are skipped.
+/// The `render.not_ready` features by the `Error:` line of our stderr: groups via `; `,
+/// features via `, `, kinds in brackets (also with brackets inside) are skipped, the draft words
+/// at the end are not a group (brief S1-255, I9, I10).
 #[test]
 fn not_ready_causes_parse() {
     let causes = |s: &str| {
         not_ready_causes(s).map(|v| {
             v.into_iter()
                 .map(|(_, name)| name)
+                .filter(|name| !name.starts_with('('))
                 .fold(Vec::<String>::new(), |mut a, n| {
                     if !a.contains(&n) {
                         a.push(n);
@@ -393,32 +395,52 @@ fn not_ready_causes_parse() {
                 .join(" ")
         })
     };
-    let one = "Error: render.not_ready: /x/a b.pdf: page 1: R11+ (S1-21): annotation_synth\n";
-    assert_eq!(causes(one).as_deref(), Some("annotation_synth"));
-    let kinds = "Warning: w: x\nError: render.not_ready: /x/a.pdf: page 2: \
-        Ilya: gs_repair (изображение: DCT: поток (1) не разжат; ещё); \
-        Ilya: text_unembedded, gs_repair (шрифт вне карты /ZapfDingbats)";
-    assert_eq!(causes(kinds).as_deref(), Some("gs_repair text_unembedded"));
+    let draft = ifpdf_render::DRAFT_HINT;
+    let one = format!(
+        "Error: render.not_ready: /x/a b.pdf: page 1: not supported yet: annotation_synth{draft}\n"
+    );
+    assert_eq!(causes(&one).as_deref(), Some("annotation_synth"));
+    let kinds = format!(
+        "Warning: w: x\nError: render.not_ready: /x/a.pdf: page 2: \
+        not supported yet: transfer; not repaired: (изображение: DCT: поток (1) не разжат; ещё); \
+        font not drawn: text_unembedded (шрифт вне карты /ZapfDingbats){draft}"
+    );
+    assert_eq!(causes(&kinds).as_deref(), Some("transfer text_unembedded"));
     // Without the place of the input and page (`Display` of the render error).
-    let bare = "Error: render.not_ready: R5+: transfer";
-    assert_eq!(causes(bare).as_deref(), Some("transfer"));
-    // No render refusal line, an unclosed bracket, a feature not from `[a-z0-9_]`.
+    let bare = format!("Error: render.not_ready: not supported yet: transfer{draft}");
+    assert_eq!(causes(&bare).as_deref(), Some("transfer"));
+    // No render refusal line, an unclosed bracket, a feature not from `[a-z0-9_]`, a group with
+    // neither features nor kinds.
     assert_eq!(causes("Error: pdf.limit: x"), None);
-    assert_eq!(causes("Error: render.not_ready: R5+: transfer (вид"), None);
-    assert_eq!(causes("Error: render.not_ready: R5+: Перенос"), None);
+    assert_eq!(
+        causes("Error: render.not_ready: not supported yet: transfer (вид"),
+        None
+    );
+    assert_eq!(
+        causes("Error: render.not_ready: not supported yet: Перенос"),
+        None
+    );
+    assert_eq!(
+        causes("Error: render.not_ready: not supported yet: ; not repaired: (x)"),
+        None
+    );
 }
 
 /// The pairs [task, feature] of `render.not_ready` (brief P6b, item 2): the whole task, with
-/// brackets.
+/// brackets, as stand logs before S1-255 carry it; words with a subject; a group with kinds only
+/// gives [task, "(<kinds>)"].
 #[test]
 fn not_ready_pairs() {
     let pairs = |s: &str| not_ready_causes(s).expect("parse");
     let line = "Error: render.not_ready: <in>: page 3: R5+: transfer; Ilya: gs_repair (…); \
-        R10 (S1-20, шаг 5): x";
+        R10 (S1-20, шаг 5): x; not supported yet: tiling pattern: shading_2 (LW: 1); \
+        not repaired: (a (b); c)";
     let want = [
         ("R5+", "transfer"),
         ("Ilya", "gs_repair"),
         ("R10 (S1-20, шаг 5)", "x"),
+        ("not supported yet: tiling pattern", "shading_2"),
+        ("not repaired", "(a (b); c)"),
     ];
     let want: Vec<(String, String)> = want
         .iter()

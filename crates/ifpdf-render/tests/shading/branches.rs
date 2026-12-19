@@ -834,15 +834,27 @@ fn indexed() -> Vec<Case> {
         warning: Some("pdf.content"),
         ..exact("инд-icc-узкий", icc("0.2 0.8 0.2 0.8 0.2 0.8"), &ppis)
     });
-    let (shading, _) = indexed_pair("[/ICCBased 6 0 R]", "/DeviceRGB", &unit);
-    out.push(branch(
-        "инд-icc-lab",
-        mesh_page(
-            shading,
-            vec![stream("/N 3", &crate::random_r11::lab_profile())],
-        ),
-        &ppis,
-    ));
+    // An ICCBased Lab base is drawn (brief S1-252, R3, D3): a table byte goes into the Lab range of
+    // the profile. gs reads it otherwise (`docs/tasks/S1-252-P3b/measurements.md`): by the
+    // standard, the reference is gs on the twin of the base colours in the same space, its
+    // `/Range` the profile's.
+    let lab_range = [(0.0, 100.0), (-128.0, 127.0), (-128.0, 127.0)];
+    let (shading, twin) = indexed_pair("[/ICCBased 6 0 R]", "[/ICCBased 6 0 R]", &lab_range);
+    let profile = crate::random_r11::lab_profile();
+    out.push(Case {
+        expect: Expect::Standard {
+            equivalent: mesh_page(
+                twin,
+                vec![stream("/N 3 /Range [0 100 -128 127 -128 127]", &profile)],
+            ),
+            window: crate::cases::WHOLE,
+        },
+        ..exact(
+            "инд-icc-lab",
+            mesh_page(shading, vec![stream("/N 3", &profile)]),
+            &ppis,
+        )
+    });
     out
 }
 

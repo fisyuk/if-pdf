@@ -57,6 +57,14 @@ pub(crate) struct Page {
     meshes: Meshes,
     /// S1-238 (G), a put: the draw in hand, whose record is kept.
     put: Option<record::Put>,
+    /// The record of the paint in hand (`sh` or a shading pattern's), its note aside; set and
+    /// taken by the device around the paint.
+    pub(crate) at: Option<ifpdf_model::Omitted>,
+    /// The paint in hand reached the shading's draw or its checks: the device runs the checks
+    /// at the paint's end otherwise.
+    pub(crate) reached: bool,
+    /// The paint's record, the first site's: one per paint.
+    pub(crate) born: Option<ifpdf_model::Omitted>,
 }
 
 impl Page {
@@ -72,7 +80,52 @@ impl Page {
             approx: BTreeMap::new(),
             meshes: Meshes::default(),
             put: None,
+            at: None,
+            born: None,
+            reached: false,
         }
+    }
+
+    /// The paint in hand left out, `reason` `shading`, with the note (`code`, `text`).
+    fn omit(&mut self, code: &'static str, text: &str) {
+        if self.born.is_none()
+            && let Some(at) = &self.at
+        {
+            self.born = Some(ifpdf_model::Omitted {
+                reason: "shading",
+                code,
+                clause: ifpdf_content::clause_of(text),
+                text: text.to_string(),
+                ..at.clone()
+            });
+        }
+    }
+
+    /// The paint in hand left out for `reason` with the note (`code`, `text`).
+    pub(crate) fn omit_as(&mut self, reason: &'static str, code: &'static str, text: String) {
+        if self.born.is_none()
+            && let Some(at) = &self.at
+        {
+            self.born = Some(ifpdf_model::Omitted {
+                reason,
+                code,
+                clause: ifpdf_content::clause_of(&text),
+                text,
+                ..at.clone()
+            });
+        }
+    }
+
+    /// A note that leaves the shading out, with its record.
+    fn refuse(&mut self, code: &'static str, text: String) {
+        self.omit(code, &text);
+        self.warn(code, text);
+    }
+
+    /// A gs complaint that leaves the shading out, with its record.
+    fn refuse_repair(&mut self, kind: String) {
+        self.omit("pdf.gs_repair", &kind);
+        self.repair(kind);
     }
 }
 
@@ -157,7 +210,7 @@ impl Page {
         for (kind, count) in std::mem::take(&mut self.approx) {
             out.push((
                 "render.shade_approx",
-                format!("'draft': a shading without a gs rule ({kind}) is drawn by the nearest rule, {count} times"),
+                format!("'draft': a shading without an exact rule ({kind}) is drawn by the nearest rule, {count} times"),
             ));
         }
         out
@@ -247,7 +300,8 @@ pub(crate) fn sh(
     let area = dev.clip_of(&state.clip)?;
     let area = dev.glyph_cut(area);
     if area.is_empty() {
-        return Ok(());
+        // The checks that leave the shading out run before this return.
+        return check(dev, shading, Arc::new(space.clone()));
     }
     let region = match record::begin(dev, state) {
         Some(kept) => Region::Kept(kept),
@@ -313,11 +367,74 @@ pub(crate) fn pattern_fill(
         Ok(Some((region, frame))) => {
             pattern_framed(dev, region, state, pattern, false, frame, None)
         }
-        Ok(None) => Ok(()),
+        // Nothing to paint: the checks that leave the shading out still run.
+        Ok(None) => match (
+            pattern.shading.as_ref(),
+            resolve(dev.doc, pattern.pattern.key(b"Shading"))?,
+        ) {
+            (Some((space, _)), Some(value)) => check(dev, &value, Arc::clone(space)),
+            _ => Ok(()),
+        },
         Err(error) => Err(error),
     };
     dev.shading.put = None;
     drawn
+}
+
+/// The checks of [`draw`] that leave a shading out, for a paint that paints no pixel or runs
+/// for records only: the notes and the record as a drawn paint gives them.
+pub(crate) fn check(
+    dev: &mut Device<'_>,
+    value: &Value,
+    space: Arc<ColorSpace>,
+) -> Result<(), Error> {
+    dev.shading.reached = true;
+    let doc = dev.doc;
+    let Some(kind) = number_key(doc, value, b"ShadingType")?.map(|k| k as u8) else {
+        return Ok(());
+    };
+    if !(1..=7).contains(&kind) || dev.converter.is_none() {
+        return Ok(());
+    }
+    let mut n = space.components();
+    let mut index = false;
+    if let ColorSpace::Indexed { base, .. } = &*space {
+        if let Some(text) = indexed_forbidden(doc, value, kind)? {
+            dev.shading.refuse("pdf.content", text);
+            return Ok(());
+        }
+        n = base.components();
+        index = true;
+    }
+    match parse(dev, value, kind, n, index)? {
+        Ok(parsed) if parsed.background.is_err() => {
+            dev.shading.refuse("pdf.content", BACKGROUND_INVALID.into());
+        }
+        Ok(_) => {}
+        Err(kind) => dev.shading.refuse_repair(format!("shading: {kind}")),
+    }
+    Ok(())
+}
+
+/// The note of an invalid `/Background`: the shading is not drawn.
+const BACKGROUND_INVALID: &str =
+    "invalid /Background of a shading (ISO 32000-1 Table 78): the shading is not drawn";
+
+/// The note of an Indexed space a shading of type `kind` may not use (ISO 32000-2 §8.7.4.4).
+fn indexed_forbidden(doc: &Document, value: &Value, kind: u8) -> Result<Option<String>, Error> {
+    if kind > 3 && resolve(doc, value.key(b"Function"))?.is_none() {
+        return Ok(None);
+    }
+    let (with, clause) = match kind {
+        1..=3 => ("", format!("§8.7.4.5.{}", kind + 1)),
+        4 => (" with a /Function", "Table 81 /Function".to_string()),
+        5 => (" with a /Function", "Table 82 /Function".to_string()),
+        _ => (" with a /Function", "Table 83 /Function".to_string()),
+    };
+    Ok(Some(format!(
+        "shading: Indexed for type {kind}{with} (ISO 32000-2 §8.7.4.4, {clause}: it \
+         shall not be used): the shading is not drawn"
+    )))
 }
 
 /// [`pattern_fill_area`] of a draw answered from its record `kept` (S1-238 (G)): the clip is read,
@@ -527,7 +644,7 @@ fn pattern_framed(
     if smoothness.is_some_and(|v| !(0.0..=1.0).contains(&v)) {
         dev.shading.warn(
             "pdf.content",
-            "/SM in the /ExtGState of a pattern is outside [0, 1] (ISO 32000-1 §10.6.3): as gs does, the number as it is; the effective value is at least 1/255"
+            "/SM in the /ExtGState of a pattern is outside [0, 1] (ISO 32000-1 §10.6.3): the number as it is; the effective value is at least 1/255"
                 .into(),
         );
     }
@@ -614,10 +731,10 @@ fn gs_frame(
 }
 
 /// The refusal label: a `/ExtGState` key of the pattern outside the white list (brief S1-28 R5).
-const PATTERN_EXT: &str = "R9 ExtGState of a pattern";
+pub(crate) const PATTERN_EXT: &str = "R9 ExtGState of a pattern";
 
 /// The `pdf.content` text: `/TR /Default` in the `/ExtGState` of the pattern.
-const TR_DEFAULT: &str = "/TR /Default in the /ExtGState of a pattern: Default is allowed only for /TR2 (ISO 32000-1 Table 58); as gs does, as without the key";
+const TR_DEFAULT: &str = "/TR /Default in the /ExtGState of a pattern: Default is allowed only for /TR2 (ISO 32000-1 Table 58); as without the key";
 
 /// The `/ExtGState` keys of a shading pattern outside the white list (brief S1-28 R5) in dictionary
 /// order and the `/TR /Default` flag. The white list: `/Type`; `/SM`, `/FL`; `/BM`, `/CA`, `/ca`,
@@ -702,6 +819,7 @@ fn draw(
     value: &Value,
     space: Arc<ColorSpace>,
 ) -> Result<(), Error> {
+    dev.shading.reached = true;
     let doc = dev.doc;
     let Some(kind) = number_key(doc, value, b"ShadingType")?.map(|k| k as u8) else {
         return Ok(());
@@ -712,11 +830,12 @@ fn draw(
     if dev.converter.is_none() {
         return Ok(());
     }
-    // Indexed for types 1–3 (ISO 32000-1 §8.7.4.5.2–8.7.4.5.4: 'shall not be used') — broken input;
-    // gs draws it silently (`measurements.md` §16, the Indexed measurement): a complaint, as R8
-    // (coordinator decision on the diff review of part 2, item 2). For meshes 4–7 — the index in
-    // the data, the vertex colour — from the base table (§10.2); further the shading goes in the
-    // base.
+    // Indexed for types 1–3, and for types 4–7 with a `/Function` (ISO 32000-2 §8.7.4.4, last
+    // paragraph; §8.7.4.5.2–§8.7.4.5.4 and the `/Function` entry of Tables 81–83: 'shall not be
+    // used') — broken input: the shading is not drawn, the rest of the page is, with a
+    // `pdf.content` note (brief S1-252, D3, D2; P3h H11). For meshes 4–7 without a function — the
+    // index in the data, the vertex colour — from the base table (§10.2); further the shading goes
+    // in the base.
     let mut palette = None;
     let mut space = space;
     if let ColorSpace::Indexed {
@@ -725,10 +844,8 @@ fn draw(
         lookup,
     } = &*space
     {
-        if kind <= 3 {
-            dev.shading.repair(format!(
-                "shading: Indexed for type {kind} (ISO 32000-1 §8.7.4.5)"
-            ));
+        if let Some(text) = indexed_forbidden(doc, value, kind)? {
+            dev.shading.refuse("pdf.content", text);
             return Ok(());
         }
         let Some(conv) = dev.converter.as_mut() else {
@@ -751,18 +868,14 @@ fn draw(
     let parsed = match parse(dev, value, kind, n, index)? {
         Ok(parsed) => parsed,
         Err(kind) => {
-            dev.shading.repair(format!("shading: {kind}"));
+            dev.shading.refuse_repair(format!("shading: {kind}"));
             return Ok(());
         }
     };
     // An invalid `Background` — the shading is not drawn, as gs (silently; R7: an invalid file —
     // `pdf.content`).
     let Ok(background) = parsed.background.clone() else {
-        dev.shading.warn(
-            "pdf.content",
-            "invalid /Background of a shading (ISO 32000-1 Table 78): as gs does, the shading is not drawn"
-                .into(),
-        );
+        dev.shading.refuse("pdf.content", BACKGROUND_INVALID.into());
         return Ok(());
     };
 
@@ -869,31 +982,42 @@ fn draw(
     };
     // The mask of drawn plates (OPM 0, §10.3; the flag `op`).
     let first = vec![0f32; n];
+    let before = conv.last_note().map(|note| note.0);
     let painted = conv.image(&space, &first, intent, t.overprint, 0, false, &mut dev.ink)?;
     match painted {
         Painted::Ink => {}
         Painted::Unready => {
             dev.unready.insert(crate::device::space_feature(&space));
+            colour_left(dev, painted, before, &space);
             return Ok(());
         }
-        Painted::Refused | Painted::Nothing | Painted::Cancelled => return Ok(()),
+        Painted::Nothing => {
+            // A broken space with its note: the shading paints nothing.
+            if dev.noted_since(before) && crate::device::nothing_here(&space) {
+                colour_left(dev, painted, before, &space);
+            }
+            return Ok(());
+        }
+        Painted::Refused | Painted::Cancelled => {
+            colour_left(dev, painted, before, &space);
+            return Ok(());
+        }
     }
     let drawn: Vec<bool> = (0..planes).map(|k| dev.ink.is_drawn(k)).collect();
     let shade = conv.shade_space(&space)?;
     let in_mask = matches!(conv.target(), ifpdf_color::Target::MaskGray);
     let limits = limits(doc, &space, n, shade.lab_profile())?;
-    // Not ready (diff review of S1-28, items 1, 3; a Lab with a `/Range` not of 4 numbers does not
+    // Not ready (diff review of S1-28, item 3; a Lab with a `/Range` not of 4 numbers does not
     // parse, brief S1-172, D6): ICCBased not on Lab with a `/Range` beyond [0, 1] in a soft mask
-    // (ours ≠ the gs of the twin, `measurements.md` §14); for an Indexed mesh — an ICCBased base on
-    // Lab (as for a solid fill of S1-15). A 'draft' — the record by the base domain, with
-    // `render.shade_approx`.
+    // (ours ≠ the gs of the twin, `measurements.md` §14). A 'draft' — the record by the base
+    // domain, with `render.shade_approx`. An Indexed mesh over an ICCBased Lab base is drawn
+    // (brief S1-252, R3, D3): a table byte goes into the Lab range of the profile ([`limits`]),
+    // whatever the base's `/Range` (R2).
     let icc = matches!(*space, ColorSpace::IccBased { .. }) && !shade.lab_profile();
     let icc_range = icc && limits.standard.iter().any(|&r| r != (0.0, 1.0));
     let icc_wide = icc && limits.standard.iter().any(|&(lo, hi)| lo < 0.0 || hi > 1.0);
     let unready = if icc_wide && in_mask {
         Some(ICC_WIDE_MASK)
-    } else if palette.is_some() && shade.lab_profile() {
-        Some(INDEXED_LAB_PROFILE)
     } else {
         None
     };
@@ -1407,21 +1531,19 @@ fn close(dev: &mut Device<'_>, composed: bool, result: Result<(), Error>) -> Res
 /// S1-28, item 3; `docs/tasks/S1-28/measurements.md` §14).
 const ICC_WIDE_MASK: &str = "ICC with a Range outside [0, 1] in a soft mask";
 
-/// A refusal kind: Indexed with an ICCBased base on Lab for a mesh (diff review of S1-28, item 1).
-const INDEXED_LAB_PROFILE: &str = "Indexed with an ICCBased Lab base";
-
 /// The `pdf.by_standard` text: Indexed with a Lab base for a mesh (diff review of S1-28, item 1).
-const INDEXED_LAB: &str = "by the standard (ISO 32000-1 §8.6.6.3), gs differs: Indexed with a Lab base for a mesh: the table byte goes into the /Range of the base; gs takes b/255 as the value of the Lab component";
+const INDEXED_LAB: &str = "by the standard (ISO 32000-1 §8.6.6.3): Indexed with a Lab base for a mesh: the table byte goes into the /Range of the base";
 
 /// The `pdf.content` text: Indexed with an ICCBased base with a `/Range` other than [0, 1] for a
 /// mesh (diff review of S1-28, item 1) — as for the solid fill of S1-15.
-const INDEXED_ICC: &str = "Indexed with an ICCBased base for a mesh: /Range is not by the profile (the standard requires them to match, ISO 32000-1 §8.6.5.5): as gs does, the entry b/255";
+const INDEXED_ICC: &str = "Indexed with an ICCBased base for a mesh: /Range is not by the profile (the standard requires them to match, ISO 32000-1 §8.6.5.5): the entry b/255";
 
 /// The `pdf.gs_limit` text: Lab with a `Range` of a or b wider than [−128, 127] (brief S1-28 R4).
-const LAB_LIMIT: &str = "shading: Lab: a or b outside [−128, 127] are clamped to [−128, 127] (as the solid colour of S1-15; for a `Range` wider than ±128 gs wraps the 16-bit code, `research/26` §22.2 item 4)";
+const LAB_LIMIT: &str =
+    "shading: Lab: a or b outside [−128, 127] are clamped to [−128, 127], as for a solid colour";
 
 /// The `pdf.gs_limit` text: ICCBased not on Lab with a `Range` wider than [0, 1] (brief S1-28 R4).
-const ICC_LIMIT: &str = "shading: ICCBased: a value outside [0, 1] is clamped to [0, 1] (as the solid colour of S1-15; a `Range` wider than [0, 1] contradicts the profile, ISO 32000-1 §8.6.5.5; gs wraps the 16-bit code, `research/26` §22.2 item 4)";
+const ICC_LIMIT: &str = "shading: ICCBased: a value outside [0, 1] is clamped to [0, 1], as for a solid colour (a `Range` wider than [0, 1] contradicts the profile, ISO 32000-1 §8.6.5.5)";
 
 /// The shading component domains (`research/26` §22.2 item 1, brief S1-28 R4).
 pub(crate) struct Limits {
@@ -1541,7 +1663,7 @@ fn ranges(doc: &Document, space: &ColorSpace, n: usize) -> Result<Vec<(f32, f32)
 }
 
 /// Dereferencing a value (a reference chain no longer than 32).
-fn resolve(doc: &Document, value: Option<Value>) -> Result<Option<Value>, Error> {
+pub(crate) fn resolve(doc: &Document, value: Option<Value>) -> Result<Option<Value>, Error> {
     let mut value = value;
     for _ in 0..32 {
         match value.as_ref().and_then(Value::object) {
@@ -1648,7 +1770,7 @@ fn parse(
             if b.len() > 4 {
                 dev.shading.warn(
                     "pdf.content",
-                    "/BBox of a shading longer than 4 numbers (ISO 32000-1 §8.7.4.3): as gs does, the first four are taken"
+                    "/BBox of a shading longer than 4 numbers (ISO 32000-1 §8.7.4.3): the first four are taken"
                         .into(),
                 );
             }
@@ -1689,7 +1811,7 @@ fn parse(
             if d.len() == 4 {
                 dev.shading.warn(
                     "pdf.content",
-                    "/Domain of a radial shading of 4 numbers (ISO 32000-1 §8.7.4.5.4): as gs does, the first two are taken"
+                    "/Domain of a radial shading of 4 numbers (ISO 32000-1 §8.7.4.5.4): the first two are taken"
                         .into(),
                 );
             }
@@ -1710,7 +1832,7 @@ fn parse(
                 if items.len() < 2 {
                     dev.shading.warn(
                         "pdf.content",
-                        "/Extend of a shading shorter than 2 values (ISO 32000-1 §8.7.4.5.3): as gs does, the missing ones are false"
+                        "/Extend of a shading shorter than 2 values (ISO 32000-1 §8.7.4.5.3): the missing ones are false"
                             .into(),
                     );
                 }
@@ -1737,7 +1859,7 @@ fn parse(
     if coords.len() < want {
         dev.shading.warn(
             "pdf.content",
-            "/Coords of a shading shorter than needed (ISO 32000-1 §8.7.4.5.3, §8.7.4.5.4): as gs does, the missing numbers are 0"
+            "/Coords of a shading shorter than needed (ISO 32000-1 §8.7.4.5.3, §8.7.4.5.4): the missing numbers are 0"
                 .into(),
         );
         coords.resize(want, 0.0);
@@ -1878,12 +2000,8 @@ fn parse_mesh(
         0
     };
     let has_function = resolve(doc, value.key(b"Function"))?.is_some();
+    // A mesh with Indexed and a `/Function` is not drawn before the parse ([`draw`]).
     let funcs = if has_function {
-        if index {
-            // ISO 32000-1 §8.7.4.5.5: 'shall not be used with an Indexed colour space'; gs — 'error
-            // executing PDF token', nothing (`measurements.md`, 'Part 3').
-            return Ok(Err("Function of a mesh with Indexed".into()));
-        }
         match functions(dev, value, n, &[], &[])? {
             Ok(funcs) => funcs,
             Err(kind) => return Ok(Err(kind)),
@@ -1905,7 +2023,7 @@ fn parse_mesh(
             }
             dev.shading.warn(
                 "pdf.content",
-                "/Decode of a mesh shorter than 4 + 2·n numbers (ISO 32000-1 §8.7.4.5.5): as gs does, a component without a pair is 0, without a pair of t the shading is empty"
+                "/Decode of a mesh shorter than 4 + 2·n numbers (ISO 32000-1 §8.7.4.5.5): a component without a pair is 0, without a pair of t the shading is empty"
                     .into(),
             );
             if d.len() == 4 {
@@ -2056,5 +2174,15 @@ fn functions(
             Ok(Ok(Funcs::Many(list)))
         }
         _ => Ok(one(conv, &found, n)?.map(Funcs::One)),
+    }
+}
+
+/// The shading's colour left out by the converter (`Painted::Refused`, `Cancelled`, `Unready`,
+/// `Nothing` with a note):
+/// the record of the paint in hand, as [`crate::device::Device::colour_left`] takes its note.
+fn colour_left(dev: &mut Device<'_>, painted: Painted, before: Option<u64>, space: &ColorSpace) {
+    dev.colour_left(0, painted, before, space);
+    if let Some((reason, code, text)) = dev.colour_out_take() {
+        dev.shading.omit_as(reason, code, text);
     }
 }

@@ -31,6 +31,7 @@ struct Cells {
 }
 
 impl Sink for Cells {
+    fn omitted(&mut self, _: ifpdf_content::Omitted) {}
     fn paint(&mut self, paint: &Paint<'_>) -> Flow {
         let state = paint.state;
         let cells = self.scopes.iter().filter(|s| **s == "pattern").count();

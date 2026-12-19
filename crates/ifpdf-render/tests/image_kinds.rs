@@ -10,6 +10,8 @@
 //!   converts it; measurement `m_std_jpx.py`), the same stream with `colr` 16 is drawn.
 //! - JPX without `/ColorSpace` whose `colr` boxes are EnumCS 19 (CIEJab) or method 4 only: the
 //!   Device space of its channel count (ISO 32000-2 §7.4.9; brief S1-172, D2, T2).
+//! - `/Matte` over a parent space the compositor holds no group of: the pre-blended image is its
+//!   twin before pre-blending ([`matte`]).
 
 mod common;
 
@@ -104,7 +106,7 @@ fn invisible_image_has_the_same_kind() {
         assert!(
             visible
                 .iter()
-                .any(|(task, kind)| task == "Ilya" || kind.contains("(E1)")),
+                .any(|(task, kind)| task == "Ilya" || kind.contains("data is less than W·H")),
             "{name}: {visible:?}"
         );
         assert_eq!(hidden, visible, "{name}");
@@ -158,7 +160,7 @@ fn short_mask_upscale_pads_missing_samples_with_ones() {
         drawn
             .repairs
             .iter()
-            .any(|w| w.code == "pdf.gs_repair" && w.text.contains("(E1)")),
+            .any(|w| w.code == "pdf.gs_repair" && w.text.contains("data is less than W·H")),
         "{:?}",
         drawn.repairs
     );
@@ -346,10 +348,10 @@ fn image_keys_by_a_chain_read_at_the_end() {
     };
     let chain = |value: &[u8]| vec![b"7 0 R".to_vec(), value.to_vec(), smask.clone()];
     // `end`: 7, or for `/SMask` the image 8 that 7 refers to.
-    let note = |key: &str, end: u32, gs: &str| {
+    let note = |key: &str, end: u32| {
         format!(
             "standard: an image's /{key} refers to object 6 0, whose value is a reference: the \
-             value is object {end} 0 at the chain's end (§7.3.10); {gs}"
+             value is object {end} 0 at the chain's end (§7.3.10)"
         )
     };
     let by_standard = |rendered: &Rendered| -> Vec<String> {
@@ -363,10 +365,7 @@ fn image_keys_by_a_chain_read_at_the_end() {
     };
     let width = image("/Width 6 0 R /Height 2", &chain(b"2"));
     let rendered = go(&width, false).unwrap();
-    assert_eq!(
-        by_standard(&rendered),
-        [note("Width", 7, "gs does not draw the image")]
-    );
+    assert_eq!(by_standard(&rendered), [note("Width", 7)]);
     for (key, value, direct, end) in [
         ("Decode", "[1 0 1 0 1 0]", "[1 0 1 0 1 0]", 7),
         ("Mask", "[200 255 0 50 0 50]", "[200 255 0 50 0 50]", 7),
@@ -375,15 +374,274 @@ fn image_keys_by_a_chain_read_at_the_end() {
         let more = chain(value.as_bytes());
         let chained = image(&format!("/Width 2 /Height 2 /{key} 6 0 R"), &more);
         let rendered = go(&chained, false).unwrap();
-        assert_eq!(
-            by_standard(&rendered),
-            [note(key, end, &format!("gs reads no /{key}"))]
-        );
+        assert_eq!(by_standard(&rendered), [note(key, end)]);
         let twin = image(&format!("/Width 2 /Height 2 /{key} {direct}"), &more);
         let twin = go(&twin, false).unwrap();
         assert_eq!(rendered.plates.planes.len(), twin.plates.planes.len());
         for (plane, expected) in rendered.plates.planes.iter().zip(&twin.plates.planes) {
             assert!(plane.samples == expected.samples, "/{key}");
         }
+    }
+}
+
+/// `/Matte` over a parent space the compositor holds no group of (brief S1-252, P3c, D8): by ISO
+/// 32000-2 11.6.5.2 the parent's colours c were pre-blended with the matte m by the mask's α,
+/// c′ = m + α·(c − m), and the de-matte c = m + (c′ − m)/α runs on the component values after
+/// Filter and Decode, before conversion; for an Indexed parent on the base colours of its table.
+/// Relation: the pre-blended image with `/Matte` and its twin, the image of the colours before
+/// pre-blending with the same `/SMask` and no `/Matte`, give the same plates. Every pixel has its
+/// own colour and no α is 1, so a de-matte after conversion, on the index or none misses it.
+mod matte {
+    use super::common::*;
+    use ifpdf_render::{Options, Samples, render};
+
+    const DRAW: &str = "q 12 0 0 12 2 2 cm /Im Do Q";
+
+    /// The mask's α per pixel of the 2 × 2 image, as 8-bit samples.
+    const ALPHA: [u8; 4] = [230, 204, 128, 77];
+
+    /// A parent space: its `/ColorSpace` for colours of `n` components, each with its default
+    /// `/Decode` range, the colour c of each pixel and the matte m in component values.
+    struct Parent {
+        name: &'static str,
+        space: &'static str,
+        ranges: &'static [(f64, f64)],
+        colors: [&'static [f64]; 4],
+        matte: &'static [f64],
+    }
+
+    /// Four RGB colours, one per pixel.
+    const RGB: [&[f64]; 4] = [
+        &[0.2, 0.5, 0.8],
+        &[0.9, 0.1, 0.3],
+        &[0.4, 0.7, 0.1],
+        &[0.6, 0.3, 0.9],
+    ];
+
+    const PARENTS: [Parent; 3] = [
+        Parent {
+            name: "Lab",
+            space: "[/Lab << /WhitePoint [0.9505 1 1.089] /Range [-100 100 -100 100] >>]",
+            ranges: &[(0.0, 100.0), (-100.0, 100.0), (-100.0, 100.0)],
+            colors: [
+                &[60.0, 30.0, -40.0],
+                &[40.0, -50.0, 20.0],
+                &[75.0, 10.0, 60.0],
+                &[25.0, 45.0, -10.0],
+            ],
+            matte: &[100.0, 0.0, 0.0],
+        },
+        Parent {
+            name: "Separation",
+            space: "[/Separation /SpotA /DeviceCMYK << /FunctionType 2 /Domain [0 1] \
+                    /C0 [0 0 0 0] /C1 [0 0.6 1 0] /N 1 >>]",
+            ranges: &[(0.0, 1.0)],
+            colors: [&[0.8], &[0.3], &[0.95], &[0.55]],
+            matte: &[0.1],
+        },
+        Parent {
+            name: "CalRGB",
+            space: "[/CalRGB << /WhitePoint [0.9505 1 1.089] /Gamma [2.2 2.2 2.2] >>]",
+            ranges: &[(0.0, 1.0), (0.0, 1.0), (0.0, 1.0)],
+            colors: RGB,
+            matte: &[1.0, 1.0, 1.0],
+        },
+    ];
+
+    /// The 8-bit sample of the value `v` in `range`.
+    fn byte(v: f64, range: (f64, f64)) -> u8 {
+        ((v - range.0) / (range.1 - range.0) * 255.0)
+            .round()
+            .clamp(0.0, 255.0) as u8
+    }
+
+    /// c′ = m + α·(c − m).
+    fn blended(c: f64, m: f64, alpha: u8) -> f64 {
+        m + f64::from(alpha) / 255.0 * (c - m)
+    }
+
+    /// A page of the image `space` with `data` (2 × 2, 8 bits), the mask of [`ALPHA`] and `matte`;
+    /// `keys` more keys of the image.
+    fn page(space: &str, data: &[u8], matte: Option<&[f64]>, keys: &str) -> Vec<u8> {
+        let mut pdf = Pdf::new("0 0 16 16", DRAW);
+        pdf.resources = "/XObject << /Im 5 0 R >>".into();
+        pdf.objects.push(stream(
+            &format!(
+                "/Type /XObject /Subtype /Image /Width 2 /Height 2 /BitsPerComponent 8 \
+                 /ColorSpace {space} /SMask 6 0 R {keys}"
+            ),
+            data,
+        ));
+        let matte = matte.map_or(String::new(), |m| {
+            let numbers: Vec<String> = m.iter().map(f64::to_string).collect();
+            format!("/Matte [{}]", numbers.join(" "))
+        });
+        pdf.objects.push(stream(
+            &format!(
+                "/Type /XObject /Subtype /Image /Width 2 /Height 2 /BitsPerComponent 8 \
+                 /ColorSpace /DeviceGray {matte}"
+            ),
+            &ALPHA,
+        ));
+        pdf.bytes()
+    }
+
+    /// The plates of a page by name, as 16-bit samples.
+    fn plates(bytes: &[u8]) -> Vec<(String, Vec<u16>)> {
+        let doc = open(bytes);
+        let page = doc.page(1).unwrap().unwrap();
+        let rendered = render(&doc, &page, &Options::new(72)).expect("the page renders");
+        rendered
+            .plates
+            .planes
+            .iter()
+            .map(|plane| {
+                let samples = match &plane.samples {
+                    Samples::U8(v) => v.iter().map(|&s| u16::from(s)).collect(),
+                    Samples::U16(v) => v.clone(),
+                };
+                (
+                    String::from_utf8_lossy(plane.name.as_bytes()).into_owned(),
+                    samples,
+                )
+            })
+            .collect()
+    }
+
+    /// The two pages give the same plates within 2 (the 8-bit pre-blend and the de-matte round),
+    /// and some ink.
+    fn same(what: &str, a: &[u8], b: &[u8]) {
+        let (a, b) = (plates(a), plates(b));
+        assert_eq!(
+            a.iter().map(|p| &p.0).collect::<Vec<_>>(),
+            b.iter().map(|p| &p.0).collect::<Vec<_>>(),
+            "{what}: the plates differ"
+        );
+        let mut inked = false;
+        for ((name, x), (_, y)) in a.iter().zip(&b) {
+            assert_eq!(x.len(), y.len(), "{what}: plate {name} sizes differ");
+            inked |= x.iter().any(|&s| s != x[0]);
+            if let Some((k, (p, q))) = x
+                .iter()
+                .zip(y)
+                .enumerate()
+                .find(|(_, (p, q))| p.abs_diff(**q) > 2)
+            {
+                panic!("{what}: plate {name} differs at sample {k}: {p} against {q}");
+            }
+        }
+        assert!(inked, "{what}: no ink");
+    }
+
+    /// Lab, Separation and CalRGB parents: the pre-blended image with `/Matte` is its twin.
+    #[test]
+    fn matte_is_the_image_before_preblending() {
+        for parent in &PARENTS {
+            let mut preblended = Vec::new();
+            let mut twin = Vec::new();
+            for (color, alpha) in parent.colors.iter().zip(ALPHA) {
+                for (c, (&v, &m)) in color.iter().zip(parent.matte).enumerate() {
+                    preblended.push(byte(blended(v, m, alpha), parent.ranges[c]));
+                    twin.push(byte(v, parent.ranges[c]));
+                }
+            }
+            same(
+                parent.name,
+                &page(parent.space, &preblended, Some(parent.matte), ""),
+                &page(parent.space, &twin, None, ""),
+            );
+        }
+    }
+
+    /// An Indexed parent over DeviceRGB: its table holds the pre-blended colours, one entry per
+    /// pixel; the twin's table the colours before pre-blending. The matte has the base's three
+    /// numbers.
+    #[test]
+    fn indexed_matte_is_the_table_before_preblending() {
+        let matte = [1.0, 1.0, 1.0];
+        let table = |pre: bool| -> String {
+            let mut hex = String::new();
+            for (color, alpha) in RGB.iter().zip(ALPHA) {
+                for (&v, &m) in color.iter().zip(&matte) {
+                    let v = if pre { blended(v, m, alpha) } else { v };
+                    hex.push_str(&format!("{:02X}", byte(v, (0.0, 1.0))));
+                }
+            }
+            format!("[/Indexed /DeviceRGB 3 <{hex}>]")
+        };
+        same(
+            "Indexed",
+            &page(&table(true), &[0, 1, 2, 3], Some(&matte), ""),
+            &page(&table(false), &[0, 1, 2, 3], None, ""),
+        );
+    }
+
+    /// A `/Mask` beside the own `/SMask` keeps its `pdf.by_standard` note (ISO 32000-1, Table 89,
+    /// `SMask`) through the de-matte: the Lab image with `/Matte` gives the notes of its twin
+    /// without `/Matte`, the note among them.
+    #[test]
+    fn matte_keeps_the_note_of_the_mask() {
+        let lab = &PARENTS[0];
+        let data: Vec<u8> = lab
+            .colors
+            .iter()
+            .flat_map(|color| {
+                color
+                    .iter()
+                    .enumerate()
+                    .map(|(c, &v)| byte(v, lab.ranges[c]))
+            })
+            .collect();
+        let notes = |matte: Option<&[f64]>| -> Vec<String> {
+            let bytes = page(lab.space, &data, matte, "/Mask [0 0 0 0 0 0]");
+            let doc = open(&bytes);
+            let page = doc.page(1).unwrap().unwrap();
+            let rendered = render(&doc, &page, &Options::new(72)).expect("the page renders");
+            rendered
+                .warnings
+                .iter()
+                .filter(|w| w.code == "pdf.by_standard")
+                .map(|w| w.text.clone())
+                .collect()
+        };
+        let twin = notes(None);
+        assert!(
+            twin.iter().any(|t| t.contains("cancels the /Mask")),
+            "{twin:?}"
+        );
+        assert_eq!(notes(Some(lab.matte)), twin);
+    }
+
+    /// A `/Matte` that is not an array is read as absent (Table 144; gs draws it so, S1-252-P3c
+    /// measure `review`): the page gives the plates of its twin without `/Matte`, and a
+    /// `pdf.content` note naming Table 144.
+    #[test]
+    fn matte_not_an_array_is_absent() {
+        let sep = &PARENTS[1];
+        let data: Vec<u8> = sep
+            .colors
+            .iter()
+            .map(|c| byte(c[0], sep.ranges[0]))
+            .collect();
+        let array = page(sep.space, &data, Some(&[0.5]), "");
+        let (from, to) = (b"/Matte [0.5]", b"/Matte 0.5  ");
+        let at = array
+            .windows(from.len())
+            .position(|w| w == from)
+            .expect("the /Matte of the mask");
+        let mut number = array.clone();
+        number[at..at + to.len()].copy_from_slice(to);
+        same("Matte 0.5", &number, &page(sep.space, &data, None, ""));
+        let doc = open(&number);
+        let page = doc.page(1).unwrap().unwrap();
+        let rendered = render(&doc, &page, &Options::new(72)).expect("the page renders");
+        assert!(
+            rendered
+                .warnings
+                .iter()
+                .any(|w| w.code == "pdf.content" && w.text.contains("Table 144")),
+            "{:?}",
+            rendered.warnings
+        );
     }
 }

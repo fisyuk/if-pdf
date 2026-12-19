@@ -7,6 +7,7 @@ use ifpdf_cos::{Body, Dict, Error, ObjId, Object, Store, Warning};
 
 use crate::Read;
 use crate::document::Document;
+use crate::omitted::{Omissions, Omitted, Painted};
 use crate::read::{
     ABSENT, GS_REPAIR, Got, NullItem, Nulls, Reach, Reader, STOP, Unusable, kind_of, loop_refusal,
     malformed, number, warning,
@@ -40,6 +41,7 @@ fn skipped_part(
     doc: &Document,
     place: Option<ObjId>,
     part: &Value,
+    skipped: &mut Omissions,
 ) -> Result<bool, Error> {
     let file = reader.file();
     let Some(stream) = part.stream().filter(|_| reader.gs_reading) else {
@@ -65,11 +67,23 @@ fn skipped_part(
     if reader.gs_stop {
         return Err(malformed(file, place, format!("{text}{STOP}")));
     }
-    let text = match code {
-        GS_REPAIR => format!("{text} skipped, as gs does"),
-        _ => format!("{text}: the stream is skipped"),
+    let (text, reason, clause) = match code {
+        GS_REPAIR => (format!("{text} skipped"), "stream_data", "ISO 32000-2 7.4"),
+        _ => (
+            format!("{text}: the stream is skipped"),
+            "external_file",
+            "ISO 32000-2 7.3.8.2",
+        ),
     };
-    reader.warn(warning(file, code, place, text));
+    let note = warning(file, code, place, text);
+    skipped.push(Omitted::read(
+        Painted::Stream,
+        reason,
+        Some(clause),
+        &note,
+        part.id(),
+    ));
+    reader.warn(note);
     Ok(true)
 }
 
@@ -295,21 +309,18 @@ impl Document {
         let text = match self.tree.gs_null_item(&self.store, link.record, MEDIA) {
             Some(item) => format!(
                 "page {number}: /MediaBox item {item} is null or refers to an undefined object: \
-                 the page is not drawn, as gs does"
+                 the page is not drawn"
             ),
             None => match self.tree.gs_loop_item(link.record, MEDIA) {
                 Some((item, at)) => format!(
                     "page {number}: /MediaBox item {item} refers to a reference chain that loops \
-                     at object {}: the page is not drawn, as gs does",
+                     at object {}: the page is not drawn",
                     crate::read::number(at)
                 ),
                 None => {
                     let (item, member) = self.tree.gs_member_item(link.record, MEDIA)?;
                     let what = format!("page {number}: /MediaBox item {item}");
-                    format!(
-                        "{}: the page is not drawn, as gs does",
-                        member_text(&what, member)
-                    )
+                    format!("{}: the page is not drawn", member_text(&what, member))
                 }
             },
         };
@@ -606,8 +617,7 @@ fn looped_box(file: &Store, place: Option<ObjId>, key: &str, at: ObjId) -> Warni
         "pdf.gs_reading",
         place,
         format!(
-            "/{key} refers to a reference chain that loops at object {}: read as no /{key}, as gs \
-             does",
+            "/{key} refers to a reference chain that loops at object {}: read as no /{key}",
             number(at)
         ),
     )
@@ -623,7 +633,7 @@ fn member_chain(file: &Store, page: Option<ObjId>, key: &str, member: ObjId) -> 
         page,
         format!(
             "/{key} refers to a reference chain that ends at object {}, a compressed object that \
-             is a single reference: read as no /{key}, as gs does",
+             is a single reference: read as no /{key}",
             number(member)
         ),
     )
@@ -653,7 +663,7 @@ fn member_item(
         file,
         "pdf.gs_reading",
         place,
-        format!("{text}: read as no /{key}, as gs does"),
+        format!("{text}: read as no /{key}"),
     )
 }
 
@@ -671,7 +681,7 @@ fn looped_item(
         place,
         format!(
             "/{key} item {item} refers to a reference chain that loops at object {}: read as no \
-             /{key}, as gs does",
+             /{key}",
             number(at)
         ),
     )
@@ -685,7 +695,7 @@ fn single_note(file: &Store, page: ObjId, member: ObjId, reference: ObjId) -> Wa
         Some(page),
         format!(
             "object {} is a compressed object that is a single reference to {}: read as the \
-             integer {}, as gs does",
+             integer {}",
             number(member),
             number(reference),
             reference.num
@@ -702,38 +712,26 @@ fn not_a_rectangle(file: &Store, place: Option<ObjId>, key: &str, kind: &str) ->
         place,
         format!(
             "/{key} is not an array: {kind} (ISO 32000-2 Table 31: a rectangle): read as no \
-             /{key}, as gs does"
+             /{key}"
         ),
     )
 }
 
 /// `pdf.by_standard` at the page `page` for its own entry, or a box item, `what` that refers to a
-/// reference chain (S1-125 D2, S1-180 D1 (a)): the standard reads the object at the chain's end, gs
-/// does what the clause `gs` says ([`own_absent`] for an entry gs reads as absent).
-fn chained(
-    file: &Store,
-    page: ObjId,
-    what: &str,
-    (first, end): (ObjId, ObjId),
-    gs: &str,
-) -> Warning {
+/// reference chain (S1-125 D2, S1-180 D1 (a)): the standard reads the object at the chain's end;
+/// what gs does is in `docs/guide/compatibility.md`.
+fn chained(file: &Store, page: ObjId, what: &str, (first, end): (ObjId, ObjId)) -> Warning {
     warning(
         file,
         "pdf.by_standard",
         Some(page),
         format!(
             "standard: {what} refers to object {}, whose value is a reference: the value is object \
-             {} at the chain's end (§7.3.10); {gs}",
+             {} at the chain's end (§7.3.10)",
             number(first),
             number(end)
         ),
     )
-}
-
-/// The gs clause of [`chained`] for the page's own entry, which gs reads as absent and then
-/// does `then`.
-fn own_absent(then: &str) -> String {
-    format!("gs reads the page's own entry as absent: {then}")
 }
 
 /// The box and `/UserUnit` by Ghostscript's number reading (`docs/research/21_gs_fill_rules.md`
@@ -809,7 +807,7 @@ impl<'a> Page<'a> {
                 file,
                 "pdf.gs_limit",
                 Some(record.holder),
-                "no gs reference: MediaBox width or height with /UserUnit exceeds 524 292 pt — Ghostscript does not draw such a page; size by the standard",
+                "MediaBox width or height with /UserUnit exceeds 524 292 pt; size by the standard",
             ));
         }
         Ok(Page {
@@ -1008,19 +1006,12 @@ impl<'a> Page<'a> {
         }
         if let Some(chain) = chain {
             let what = format!("/{key}");
-            let gs = own_absent(&format!("no /{key}"));
-            reader.warn(chained(file, page, &what, chain, &gs));
+            reader.warn(chained(file, page, &what, chain));
         }
         // An item by a chain (S1-180 D1 (a)): gs reads no such box.
         if let Some(item) = met.chain {
             let what = format!("a /{key} item");
-            reader.warn(chained(
-                file,
-                page,
-                &what,
-                item,
-                &format!("gs reads no /{key}"),
-            ));
+            reader.warn(chained(file, page, &what, item));
         }
         Ok(Some(nums))
     }
@@ -1045,7 +1036,7 @@ impl<'a> Page<'a> {
                 "pdf.gs_limit",
                 self.place(),
                 format!(
-                    "no gs reference: number /{} or /UserUnit is beyond the Ghostscript reading range (|integer part| ≥ 2^31); value by the standard",
+                    "number /{} or /UserUnit with |integer part| ≥ 2^31; value by the standard",
                     kind.key()
                 ),
             ));
@@ -1082,6 +1073,20 @@ impl<'a> Page<'a> {
     /// concatenated in order); Ghostscript draws no stream after such an item, so a stream read
     /// after one is reported with `pdf.beyond_gs` (S1-102 P3, D3).
     pub fn contents(&self) -> Result<Read<Vec<Value>>, Error> {
+        self.contents_omitted().map(|(read, _)| read)
+    }
+
+    /// [`Page::contents`] with the records of what the reader leaves out of the page content,
+    /// each with the warning it gives: a part skipped (an external file that gives no data, a
+    /// filter the engine cannot read, an unusable array item) or the whole content (an unusable
+    /// `/Contents`, a direct integer).
+    pub fn contents_omitted(&self) -> Result<(Read<Vec<Value>>, Omissions), Error> {
+        let mut skipped = Omissions::default();
+        let read = self.read_contents(&mut skipped)?;
+        Ok((read, skipped))
+    }
+
+    fn read_contents(&self, skipped: &mut Omissions) -> Result<Read<Vec<Value>>, Error> {
         let mut reader = self.doc.reader();
         let file = reader.file();
         let place = self.place();
@@ -1097,12 +1102,15 @@ impl<'a> Page<'a> {
                 if reader.gs_stop {
                     return Err(malformed(file, place, format!("{text}{STOP}")));
                 }
-                reader.warn(warning(
+                let note = warning(
                     file,
                     GS_REPAIR,
                     place,
-                    format!("{text}: no content is drawn, as gs does"),
-                ));
+                    format!("{text}: no content is drawn"),
+                );
+                let record = Omitted::read(Painted::Stream, "resource_kind", None, &note, None);
+                skipped.push(record);
+                reader.warn(note);
                 return Ok(reader.finish(streams));
             }
         };
@@ -1110,7 +1118,7 @@ impl<'a> Page<'a> {
             return Ok(reader.finish(streams));
         };
         if found.stream().is_some() {
-            if !skipped_part(&mut reader, self.doc, place, &found)? {
+            if !skipped_part(&mut reader, self.doc, place, &found, skipped)? {
                 streams.push(found);
             }
             return Ok(reader.finish(streams));
@@ -1127,12 +1135,15 @@ impl<'a> Page<'a> {
                 if reader.gs_stop {
                     return Err(malformed(file, place, format!("{text}{STOP}")));
                 }
-                reader.warn(warning(
+                let note = warning(
                     file,
                     GS_REPAIR,
                     place,
-                    format!("{text}: no content is drawn, as gs does"),
-                ));
+                    format!("{text}: no content is drawn"),
+                );
+                let record = Omitted::read(Painted::Stream, "resource_kind", None, &note, None);
+                skipped.push(record);
+                reader.warn(note);
                 return Ok(reader.finish(streams));
             }
             other => {
@@ -1183,12 +1194,15 @@ impl<'a> Page<'a> {
                     if reader.gs_stop {
                         return Err(malformed(file, place, format!("{text}{STOP}")));
                     }
-                    reader.warn(warning(
+                    let note = warning(
                         file,
                         GS_REPAIR,
                         place,
-                        format!("{text}: the item is skipped, as gs does"),
-                    ));
+                        format!("{text}: the item is skipped"),
+                    );
+                    let record = Omitted::read(Painted::Stream, "resource_kind", None, &note, raw);
+                    skipped.push(record);
+                    reader.warn(note);
                     nulls.add(
                         index,
                         match unusable {
@@ -1213,7 +1227,7 @@ impl<'a> Page<'a> {
             match got {
                 Got::Found(item) if item.stream().is_some() => {
                     // D2 and D8 of S1-159: the item alone is skipped (`uf_cont_arr`).
-                    if skipped_part(&mut reader, self.doc, place, &item)? {
+                    if skipped_part(&mut reader, self.doc, place, &item, skipped)? {
                         continue;
                     }
                     nulls.passed();
@@ -1413,7 +1427,7 @@ impl<'d> Attributes<'_, 'd> {
 
     /// `pdf.by_standard` at the page: `name` taken from an ancestor past `passed` (S1-103 P2);
     /// `gs` is what Ghostscript does there.
-    fn by_standard(&mut self, name: &str, passed: Passed, gs: &str) {
+    fn by_standard(&mut self, name: &str, passed: Passed) {
         let why = match (passed.null, passed.missing) {
             (true, true) => "null and a reference to a missing object (§7.3.10) are",
             (false, true) => "a reference to a missing object is null (§7.3.10), so it is",
@@ -1424,7 +1438,7 @@ impl<'d> Attributes<'_, 'd> {
             "pdf.by_standard",
             Some(self.page.holder),
             format!(
-                "standard: /{name} {why} an absent key (§7.3.7), /{name} is inherited from an ancestor (§7.7.3.4); gs does not inherit past it: {gs}"
+                "standard: /{name} {why} an absent key (§7.3.7), /{name} is inherited from an ancestor (§7.7.3.4)"
             ),
         ));
     }
@@ -1588,21 +1602,19 @@ impl<'d> Attributes<'_, 'd> {
             ));
         }
         if passed.any() {
-            self.by_standard("MediaBox", passed, "its current page size with an error");
+            self.by_standard("MediaBox", passed);
         }
-        if std::ptr::eq(record, self.page) {
-            let gs = own_absent("its current page size with an error");
-            if let Some(chain) = record.attrs.get(MEDIA).and_then(|raw| self.chain(raw)) {
-                self.reader
-                    .warn(chained(file, self.page.holder, "/MediaBox", chain, &gs));
-            }
+        if std::ptr::eq(record, self.page)
+            && let Some(chain) = record.attrs.get(MEDIA).and_then(|raw| self.chain(raw))
+        {
+            self.reader
+                .warn(chained(file, self.page.holder, "/MediaBox", chain));
         }
         // An item by a chain, own or an ancestor's (S1-157 D2 (d)): gs does not draw the page.
         if let Some(chain) = met.chain {
-            let gs = "gs does not draw the page";
             let what = "a /MediaBox item";
             self.reader
-                .warn(chained(file, self.page.holder, what, chain, gs));
+                .warn(chained(file, self.page.holder, what, chain));
         }
         Ok(corners)
     }
@@ -1619,7 +1631,7 @@ impl<'d> Attributes<'_, 'd> {
         let doc = self.doc;
         let kind = *doc.tree.no_box.get(&self.number.checked_sub(1)?)?;
         let [width, height] = doc.page_size(self.number);
-        let size = format!("the current page size {width} x {height} is used, as gs does");
+        let size = format!("the current page size {width} x {height} is used");
         let text = match kind {
             NoBox::Absent => format!("page has no /MediaBox: {size}"),
             NoBox::SingleReference(id) => format!(
@@ -1671,7 +1683,7 @@ impl<'d> Attributes<'_, 'd> {
                 Some(self.page.holder),
                 format!(
                     "/CropBox item {item} is null or refers to an undefined object: the media box \
-                     is used, as gs does"
+                     is used"
                 ),
             ));
             return Ok(Some(media));
@@ -1711,29 +1723,19 @@ impl<'d> Attributes<'_, 'd> {
         let media = media.normalized();
         let clipped = clip(Corners(corners.map(|n| n.exact)), media) != media;
         if passed.any() && clipped {
-            self.by_standard("CropBox", passed, "no CropBox");
+            self.by_standard("CropBox", passed);
         }
         if clipped
             && own
             && let Some(chain) = record.attrs.get(CROP).and_then(|raw| self.chain(raw))
         {
-            self.reader.warn(chained(
-                file,
-                self.page.holder,
-                "/CropBox",
-                chain,
-                &own_absent("no CropBox"),
-            ));
+            self.reader
+                .warn(chained(file, self.page.holder, "/CropBox", chain));
         }
         // An item by a chain, own or an ancestor's (S1-180 D1 (a)); the run order does not enter.
         if clipped && let Some(item) = met.chain {
-            let gs = if own {
-                "gs reads no /CropBox"
-            } else {
-                "gs reads no CropBox on the first page of a run that takes it"
-            };
             self.reader
-                .warn(chained(file, self.page.holder, "a /CropBox item", item, gs));
+                .warn(chained(file, self.page.holder, "a /CropBox item", item));
         }
         Ok(Some(corners))
     }
@@ -1775,7 +1777,7 @@ impl<'d> Attributes<'_, 'd> {
         };
         let rotate = self.rotate_of(record)?;
         if passed.any() && rotate != 0 {
-            self.by_standard("Rotate", passed, "rotation 0");
+            self.by_standard("Rotate", passed);
         }
         // The page's own entry that refers to a reference chain (S1-125 D2).
         if rotate != 0
@@ -1783,13 +1785,8 @@ impl<'d> Attributes<'_, 'd> {
             && let Some(chain) = record.attrs.get(ROTATE).and_then(|raw| self.chain(raw))
         {
             let file = &self.doc.store;
-            self.reader.warn(chained(
-                file,
-                self.page.holder,
-                "/Rotate",
-                chain,
-                &own_absent("rotation 0"),
-            ));
+            self.reader
+                .warn(chained(file, self.page.holder, "/Rotate", chain));
         }
         Ok(rotate)
     }
@@ -1853,9 +1850,7 @@ impl<'d> Attributes<'_, 'd> {
                     );
                     warn(
                         "pdf.gs_limit",
-                        String::from(
-                            "no gs reference: /Rotate is outside the number range; rotation 0",
-                        ),
+                        String::from("/Rotate is outside the number range; rotation 0"),
                     );
                     return Ok(0);
                 }
@@ -1868,7 +1863,7 @@ impl<'d> Attributes<'_, 'd> {
                 };
                 warn(
                     "pdf.rotate",
-                    format!("/Rotate is not a number ({kind}): rotation 0, as gs does"),
+                    format!("/Rotate is not a number ({kind}): rotation 0"),
                 );
                 return Ok(0);
             }
@@ -1876,16 +1871,14 @@ impl<'d> Attributes<'_, 'd> {
         if !exact {
             warn(
                 "pdf.rotate",
-                format!(
-                    "/Rotate is not an integer multiple of 90 (Table 30): rotation {rotate}, as gs does"
-                ),
+                format!("/Rotate is not an integer multiple of 90 (Table 30): rotation {rotate}"),
             );
         }
         if limit {
             warn(
                 "pdf.gs_limit",
                 format!(
-                    "no gs reference: /Rotate is outside the Ghostscript working range; rotation {rotate} exactly by the formula"
+                    "/Rotate above 2 000 000 000 in absolute value (a real: at least 2^24); rotation {rotate} exactly by the formula"
                 ),
             );
         }
@@ -1952,7 +1945,7 @@ impl<'d> Attributes<'_, 'd> {
                     file,
                     "pdf.user_unit",
                     place,
-                    format!("/UserUnit is not a number ({kind}): 1.0, as gs does"),
+                    format!("/UserUnit is not a number ({kind}): 1.0"),
                 ));
                 return Ok(ONE);
             }
@@ -1963,8 +1956,7 @@ impl<'d> Attributes<'_, 'd> {
                     && let Some(chain) = self.chain(&self.page.user_unit)
                 {
                     let page = self.page.holder;
-                    self.reader
-                        .warn(chained(file, page, "/UserUnit", chain, &own_absent("1.0")));
+                    self.reader.warn(chained(file, page, "/UserUnit", chain));
                 }
                 Ok(value)
             }
@@ -2012,7 +2004,7 @@ impl<'d> Attributes<'_, 'd> {
                     file,
                     GS_REPAIR,
                     place,
-                    format!("{text}: read as no resources, as gs does"),
+                    format!("{text}: read as no resources"),
                 ));
                 return Ok(Resources::empty(doc));
             }
@@ -2037,7 +2029,7 @@ impl<'d> Attributes<'_, 'd> {
                             file,
                             GS_REPAIR,
                             place,
-                            format!("{text}: read as no resources, as gs does"),
+                            format!("{text}: read as no resources"),
                         ));
                         return Ok(Resources::empty(doc));
                     }
@@ -2090,7 +2082,7 @@ impl<'d> Attributes<'_, 'd> {
                     "pdf.by_standard",
                     Some(self.page.holder),
                     format!(
-                        "standard: /Resources {why} an absent key (§7.3.7), resources are inherited from an ancestor (§7.7.3.4); gs draws the page with no resources"
+                        "standard: /Resources {why} an absent key (§7.3.7), resources are inherited from an ancestor (§7.7.3.4)"
                     ),
                 ));
             }
@@ -2158,5 +2150,65 @@ impl<'d> Attributes<'_, 'd> {
             Resolved::Stream => Err(refuse("stream")),
             Resolved::Bad { kind, .. } => Err(refuse(kind)),
         }
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use std::time::{Duration, Instant};
+
+    use crate::{Bytes, Document, Limits, Omissions, Repair};
+
+    /// One page whose `/Contents` names a loop (4 → 5 → 4) `items` times and whose `/Annots`
+    /// names one annotation with a looping `/AP` (7 → 8 → 7) `items` times, opened with the gs
+    /// reading: every item is left out.
+    pub(crate) fn repeats(items: usize) -> Document {
+        let contents = "4 0 R ".repeat(items);
+        let annots = "6 0 R ".repeat(items);
+        let page = format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Contents [{contents}] /Annots [{annots}] >>"
+        );
+        let objects: Vec<Vec<u8>> = [
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+            &page,
+            "5 0 R",
+            "4 0 R",
+            "<< /Type /Annot /Subtype /Square /Rect [0 0 5 5] /AP 7 0 R >>",
+            "8 0 R",
+            "7 0 R",
+        ]
+        .iter()
+        .map(|body| body.as_bytes().to_vec())
+        .collect();
+        let bytes = ifpdf_cos::testing::document(&objects);
+        Document::open_gs_reading(Bytes::from(bytes), &Limits::default(), Repair::off())
+            .expect("the file opens")
+    }
+
+    /// The bound of a reader list: at most [`Omissions::MAX`] records, the rest counted, each
+    /// item one occurrence.
+    pub(crate) fn bounded(set: &Omissions, items: usize) {
+        assert!(set.list.len() <= Omissions::MAX, "{}", set.list.len());
+        assert_eq!(set.total(), items as u64);
+    }
+
+    /// The same bad `/Contents` item 10^4 times: one record per item, the list within its bound,
+    /// in a fixed time.
+    #[test]
+    fn contents_repeats_stay_bounded() {
+        let items = 10_000;
+        let doc = repeats(items);
+        let page = doc.page(1).expect("page 1").expect("page 1 reads");
+        let start = Instant::now();
+        let (read, set) = page.contents_omitted().expect("the contents read");
+        assert!(start.elapsed() < Duration::from_secs(20));
+        assert!(read.value.is_empty());
+        bounded(&set, items);
+        assert!(
+            set.list
+                .iter()
+                .all(|record| record.reason == "resource_kind")
+        );
     }
 }

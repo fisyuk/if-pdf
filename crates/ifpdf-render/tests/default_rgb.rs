@@ -435,17 +435,75 @@ fn refusal(name: &str, bytes: &[u8]) -> String {
 fn ilya(name: &str, bytes: &[u8]) {
     let text = refusal(name, bytes);
     assert!(
-        text.contains("Ilya") && text.contains("default_space"),
+        text.contains("not repaired: ") && text.contains("default_space"),
         "{name}: {text}"
     );
 }
 
+/// The plates of a page that must be drawn and its warnings and repairs.
+fn drawn(name: &str, bytes: &[u8]) -> (gsref::Rendered, Vec<(&'static str, String)>) {
+    let doc = common::open(bytes);
+    let page = doc.page(1).unwrap().unwrap();
+    let rendered = ifpdf_render::render(&doc, &page, &ifpdf_render::Options::new(72))
+        .unwrap_or_else(|e| panic!("{name}: {e}"));
+    let notes = rendered
+        .warnings
+        .iter()
+        .chain(&rendered.repairs)
+        .map(|w| (w.code, w.text.clone()))
+        .collect();
+    (common::to_gsref(&rendered.plates), notes)
+}
+
+/// `a` and `b` agree plate by plate; a plate on one side only is blank there (the colourants of
+/// an invalid `/Default*` are registered on entry: [`defaults_registered_on_entry`]).
+fn same_plates(name: &str, a: &gsref::Rendered, b: &gsref::Rendered) {
+    assert_eq!((a.width, a.height), (b.width, b.height), "{name}: size");
+    for (x, y) in [(a, b), (b, a)] {
+        for plane in &x.plates {
+            let ink = String::from_utf8_lossy(&plane.name);
+            match y.plates.iter().find(|other| other.name == plane.name) {
+                Some(other) => assert_eq!(
+                    gsref::plane_hash(x.width, x.height, x.bits, plane),
+                    gsref::plane_hash(y.width, y.height, y.bits, other),
+                    "{name}: plate {ink} differs"
+                ),
+                None => assert!(plane.ink.is_blank(), "{name}: plate {ink} on one side only"),
+            }
+        }
+    }
+}
+
+/// The one `pdf.content` note of an invalid `/DefaultRGB` on entry, naming §8.6.5.6, and no
+/// `pdf.gs_repair` of it.
+fn noted_once(name: &str, notes: &[(&'static str, String)]) {
+    let entry: Vec<&String> = notes
+        .iter()
+        .filter(|(code, text)| {
+            *code == "pdf.content" && text.starts_with("default_space (/DefaultRGB")
+        })
+        .map(|(_, text)| text)
+        .collect();
+    assert!(
+        matches!(entry.as_slice(), [text] if text.contains("8.6.5.6")),
+        "{name}: {notes:?}"
+    );
+    assert!(
+        !notes
+            .iter()
+            .any(|(code, text)| *code == "pdf.gs_repair" && text.contains("default_space")),
+        "{name}: {notes:?}"
+    );
+}
+
 #[test]
-fn broken_default_not_ready() {
-    // An invalid `/DefaultRGB`: gs draws as without it and complains (the Sh0.9 measurement) —
-    // NotReady 'Ilya' (the rule of four cases, item 3), and with no RGB painting: gs parses it on
-    // entering the stream.
-    let k = "0 0 0 1 k 10 10 50 50 re f";
+fn broken_default_drawn_as_without() {
+    // An invalid `/DefaultRGB` is broken input that only informs (ISO 32000-2 §8.6.5.6; brief
+    // S1-252, D2, D5): drawn as without it, DeviceRGB stays, with one `pdf.content` note on entry
+    // into the stream; gs draws as without it and complains (Sh0.9 of S1-34; S1-252-P3e measure
+    // `p3e_default`). Catches the refusal kept, the default applied, the note missing.
+    let paint = format!("0 0 0 1 k 10 10 50 50 re f {C} rg 40 40 50 50 re f");
+    let more = "/XObject << /F 20 0 R >>";
     for (name, value) in [
         ("lab", "[/Lab << /WhitePoint [0.95 1 1.09] >>]"),
         ("cmyk", "/DeviceCMYK"),
@@ -457,33 +515,29 @@ fn broken_default_not_ready() {
         ("sep", "[/Separation /SX /DeviceCMYK 64 0 R]"),
         ("dn4", "[/DeviceN [/QA /QB /QC /QD] /DeviceCMYK 65 0 R]"),
     ] {
-        ilya(
-            name,
-            &page(&format!("/ColorSpace << /DefaultRGB {value} >>"), k, &[]),
-        );
-        // The form's own invalid one — likewise.
-        ilya(
-            name,
-            &page(
-                "/XObject << /F 20 0 R >>",
-                "/F Do",
-                &[form(
-                    Some(&format!("/ColorSpace << /DefaultRGB {value} >>")),
-                    k,
-                )],
+        let own = format!("/ColorSpace << /DefaultRGB {value} >>");
+        // The page, the form's own resources, and the page group `/CS /DeviceRGB` (diff review
+        // S1): choosing its space before entering the page does not silence the note on entry.
+        let group = "/Group << /S /Transparency /CS /DeviceRGB >>";
+        for (place, bytes, twin) in [
+            ("page", page(&own, &paint, &[]), page("", &paint, &[])),
+            (
+                "form",
+                page(more, "/F Do", &[form(Some(&own), &paint)]),
+                page(more, "/F Do", &[form(Some(""), &paint)]),
             ),
-        );
-        // The page group `/CS /DeviceRGB` (diff review S1): choosing its space before entering the
-        // page does not silence the complaint on entry.
-        ilya(
-            name,
-            &page_with(
-                "/Group << /S /Transparency /CS /DeviceRGB >>",
-                &format!("/ColorSpace << /DefaultRGB {value} >>"),
-                k,
-                &[],
+            (
+                "group",
+                page_with(group, &own, &paint, &[]),
+                page_with(group, "", &paint, &[]),
             ),
-        );
+        ] {
+            let case = format!("{name} {place}");
+            let (got, notes) = drawn(&case, &bytes);
+            let (want, _) = drawn(&case, &twin);
+            same_plates(&case, &got, &want);
+            noted_once(&case, &notes);
+        }
     }
     // The own invalid one of a Type 3 glyph: gs does not look at the glyph resources and does not
     // complain — drawn as without it, `pdf.content`.
@@ -509,7 +563,7 @@ fn broken_default_not_ready() {
         "glyph: no pdf.content"
     );
     // A Type 3 font and a form with the shared `/Resources` 40 (one context): a glyph with RGB
-    // painting is drawn before the form call — the complaint on entering the form is not silenced
+    // painting is drawn before the form call — the note on entering the form is not silenced
     // (diff review S1).
     let font = |extra: &str| {
         format!(
@@ -518,7 +572,7 @@ fn broken_default_not_ready() {
              /FirstChar 97 /LastChar 97 /Widths [1000] {extra} >>"
         )
     };
-    ilya(
+    let (_, notes) = drawn(
         "glyph-then-form",
         &page(
             "/Font << /T 30 0 R >> /XObject << /F 20 0 R >>",
@@ -528,7 +582,7 @@ fn broken_default_not_ready() {
                     20,
                     stream(
                         "/Type /XObject /Subtype /Form /BBox [0 0 100 100] /Resources 40 0 R",
-                        k.as_bytes(),
+                        paint.as_bytes(),
                     ),
                 ),
                 (30, font("/Resources 40 0 R")),
@@ -537,6 +591,7 @@ fn broken_default_not_ready() {
             ],
         ),
     );
+    noted_once("glyph-then-form", &notes);
 }
 
 #[test]

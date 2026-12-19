@@ -141,6 +141,32 @@ The font library (FreeType) behind font loading. A hit refuses the font with a `
 | `call_opcodes` | 10000000 | hinting bytecode instructions per call |
 | `opcodes` | 1000000000 | hinting bytecode instructions per library instance |
 
+## `ifpdf_geometry::Limits`
+
+The painted geometry of a page (`PageGeometry::new` and its queries). A hit gives `geometry.limit` and no answer; a hit of the content limits gives `pdf.limit`.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `content` | defaults of `ifpdf_content::Limits` | the interpreter run of the page |
+| `objects` | 4194304 (2^22) | painted objects of a page |
+| `points` | 16777216 (2^24) | points a prepared page stores: control points of paths, clips and glyph outlines, entries of the ink and optional content lists |
+| `flattened` | 33554432 (2^25) | points flattening makes for one `ink` call or one `edges` hit |
+
+## `ifpdf_geometry::TreeLimits`
+
+The raw tree of a page's `/PieceInfo` (`piece_info`). A hit cuts the tree where it is hit, with one `geometry.tree_cut` warning naming the bound; the call still returns. A stream over `stream` gives `geometry.stream`.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `nodes` | 65536 (2^16) | nodes of the tree |
+| `bytes` | 4194304 (2^22) | bytes of the names and strings of the tree |
+| `depth` | 64 | levels of the tree; a container or a followed reference is a level; at most 256 |
+| `stream` | 16777216 (2^24) | bytes of one stream's decoded data |
+| `data` | 67108864 (2^26) | bytes of decoded data per call, with the operators of forms the walk keeps |
+| `forms` | 1024 (2^10) | walks of forms per call, a form walked again included |
+| `operators` | 16777216 (2^24) | operators of forms walked per call, a form walked again included |
+| `points` | 16777216 (2^24) | flattened points per call; each path of a form and each of its rings count one more |
+
 ## `ifpdf_icc::Limits`
 
 The colour-management engine (Little CMS) behind colour conversion. A hit refuses the profile or transform with a `.limit` code.

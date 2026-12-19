@@ -736,10 +736,8 @@ fn run_gs(pdf: &[u8], gs: bool, stop: bool) -> (Outcome, Recorder) {
 #[test]
 fn unknown_subtype_xobjects_as_gs() {
     const UNKNOWN: &str = "XObject of unknown /Subtype: skipped";
-    const AS_IMAGE: &str =
-        "XObject of unknown /Subtype with /Width and /Height: drawn as an image, as gs does";
-    const PS: &str =
-        "XObject of /Subtype /PS without /BBox, /Width and /Height: not drawn, as gs does";
+    const AS_IMAGE: &str = "XObject of unknown /Subtype with /Width and /Height: drawn as an image";
+    const PS: &str = "XObject of /Subtype /PS without /BBox, /Width and /Height: not drawn";
     let content = [b"q 50 0 0 50 20 20 cm /X Do Q ".as_slice(), BLUE].concat();
     let xobject = |dict: &str| {
         let data: &[u8] = b"\x00\x80\xff\x40";
@@ -828,6 +826,7 @@ fn unknown_subtype_xobjects_as_gs() {
 struct Shown(Vec<Arc<Font>>);
 
 impl Sink for Shown {
+    fn omitted(&mut self, _: ifpdf_content::Omitted) {}
     fn paint(&mut self, paint: &Paint<'_>) -> Flow {
         if let PaintKind::Text { font, .. } = &paint.kind {
             self.0.push(Arc::clone(font));
@@ -891,7 +890,7 @@ fn shown(pdf: &[u8]) -> (Outcome, Vec<Arc<Font>>) {
 /// `/FontFile2`; catches `type0` not taking the filter.
 #[test]
 fn font_program_with_an_undrawn_filter_is_read_as_not_embedded() {
-    const NOTE: &str = "font program with filter /XXXDecode: read as not embedded, as gs does";
+    const NOTE: &str = "font program with filter /XXXDecode: read as not embedded";
     let simple = |subtype: &str, base: &str| {
         format!("/Subtype /{subtype} /BaseFont /{base} /Encoding /WinAnsiEncoding")
     };
@@ -1040,6 +1039,7 @@ fn font_program_with_an_undrawn_filter_is_read_as_not_embedded() {
 struct Operators(Vec<(Vec<u8>, StreamRef)>);
 
 impl Sink for Operators {
+    fn omitted(&mut self, _: ifpdf_content::Omitted) {}
     fn operator(&mut self, op: &Operator<'_>) -> Flow {
         self.0.push((op.name.to_vec(), op.span.from.stream));
         Flow::Continue
@@ -1556,6 +1556,7 @@ fn own_text_above_45_pt_only_in_a_map_font() {
 struct Unbounded;
 
 impl Sink for Unbounded {
+    fn omitted(&mut self, _: ifpdf_content::Omitted) {}
     fn paint(&mut self, _: &Paint<'_>) -> Flow {
         Flow::Continue
     }

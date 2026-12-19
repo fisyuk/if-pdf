@@ -221,6 +221,7 @@ fn standard(doc: &Document, image: &ifpdf_content::Image) -> bool {
 }
 
 impl Sink for Pass<'_> {
+    fn omitted(&mut self, _: ifpdf_content::Omitted) {}
     fn enter(&mut self, scope: &Scope<'_>) -> Flow {
         if matches!(scope, Scope::Pattern { .. } | Scope::Glyph { .. }) {
             self.cells += 1;

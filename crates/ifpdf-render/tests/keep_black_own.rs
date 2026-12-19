@@ -959,19 +959,23 @@ fn own_modes_unlinked_profile_as_fallback() {
     }
 }
 
-/// `gray: KOnly` keeps the CalGray refusals of `OFF` (diff review Ch1b, D2–D4). A fill in a CalGray
-/// without `/WhitePoint`, with `/WhitePoint` or `/BlackPoint` not of three numbers errs at `OFF`,
-/// and at `KOnly` with the same code (a valid CalGray at `KOnly` = DeviceGray:
-/// `gray_konly_equals_device_gray`). CalGray as the `/CS` of an isolated group, valid or not, is
-/// refused by `ifpdf-content` before the converter (`group_space`) in both modes, also nested in
-/// the group of a luminosity mask. A nested non-isolated CalGray group of the mask and the `/CS` of
-/// the mask's own group render at `OFF` whatever the CalGray (measured, Ch1b diff review). Every
-/// page: outcome at `KOnly` = outcome at `OFF`; the DeviceGray twins render.
+/// `gray: KOnly` keeps the CalGray readings of `OFF` (diff review Ch1b, D2–D4; S1-252 D2). A fill
+/// in a CalGray with `/WhitePoint` or `/BlackPoint` not of three numbers is broken input (ISO
+/// 32000-2 Table 62): in both modes the fill is not drawn, the page is (the plates of the page
+/// without it), with a `pdf.content` note naming the table. A CalGray without `/WhitePoint` is read
+/// with the D50 white (ICC.1:2010 §7.2.16) and a `pdf.gs_repair` note: in each mode the outcome of
+/// `valid` (D50, `/Gamma` 1), which at `KOnly` is DeviceGray (`gray_konly_equals_device_gray`).
+/// CalGray as the `/CS` of an isolated group is drawn by its profile (S1-252 P3f), a broken one is
+/// refused by the converter (no group space) in both modes, also nested in the group of a
+/// luminosity mask. A
+/// nested non-isolated CalGray group of the mask and the `/CS` of the mask's own group render at
+/// `OFF` whatever the CalGray (measured, Ch1b diff review). Every page but the fill without
+/// `/WhitePoint`: outcome at `KOnly` = outcome at `OFF`; the DeviceGray twins render.
 #[test]
 fn gray_konly_keeps_cal_gray_refused() {
     let valid = "[/CalGray << /WhitePoint [0.9642 1 0.8249] >>]";
+    let no_white = "[/CalGray << /Gamma 1 >>]";
     let broken = [
-        "[/CalGray << /Gamma 1 >>]",
         "[/CalGray << /WhitePoint [0.9642 1] >>]",
         "[/CalGray << /WhitePoint [0.9642 1 0.8249] /BlackPoint [0 0] >>]",
     ];
@@ -1007,15 +1011,52 @@ fn gray_konly_keeps_cal_gray_refused() {
     };
     let gray_cs = "/DeviceGray";
     let konly = gray(KeepGray::KOnly);
+    let note = |rendered: &Rendered, code: &str, text: &str| {
+        let notes = if code == "pdf.gs_repair" {
+            &rendered.repairs
+        } else {
+            &rendered.warnings
+        };
+        notes
+            .iter()
+            .any(|w| w.code == code && w.text.contains(text))
+    };
     for bits in BITS {
+        let blank = outcome(&Pdf::new("0 0 10 10", ""), KeepBlack::OFF, bits);
+        for keep in [KeepBlack::OFF, konly] {
+            let what = format!("fill {no_white} {keep:?} {bits:?}");
+            let got = run(&fill(no_white), &options(keep, bits));
+            assert_eq!(
+                plates(&got),
+                plates(&run(&fill(valid), &options(keep, bits))),
+                "{what}"
+            );
+            assert!(
+                note(&got, "pdf.gs_repair", "CalGray without /WhitePoint"),
+                "{what}: {:?}",
+                got.repairs
+            );
+            for cs in broken {
+                let what = format!("fill {cs} {keep:?} {bits:?}");
+                let got = run(&fill(cs), &options(keep, bits));
+                assert_eq!(Ok(plates(&got)), blank, "{what}");
+                assert!(
+                    note(&got, "pdf.content", "Tables 62, 63"),
+                    "{what}: {:?}",
+                    got.warnings
+                );
+            }
+        }
         let mut pages = Vec::new();
         for cs in broken {
-            pages.push((format!("fill {cs}"), fill(cs), Some(true)));
+            pages.push((format!("fill {cs}"), fill(cs), Some(false)));
         }
-        for cs in broken.into_iter().chain([valid]) {
-            pages.push((format!("group {cs}"), group(cs), Some(true)));
+        for cs in [no_white].into_iter().chain(broken).chain([valid]) {
+            // S1-252 P3f: a CalGray group space is drawn; a broken one has no space.
+            let refused = broken.contains(&cs);
+            pages.push((format!("group {cs}"), group(cs), Some(refused)));
             let nested = mask(gray_cs, cs, true);
-            pages.push((format!("mask, isolated {cs}"), nested, Some(true)));
+            pages.push((format!("mask, isolated {cs}"), nested, Some(refused)));
             let nested = mask(gray_cs, cs, false);
             pages.push((format!("mask, non-isolated {cs}"), nested, Some(false)));
             pages.push((
@@ -1039,7 +1080,16 @@ fn gray_konly_keeps_cal_gray_refused() {
                     off.as_ref().err()
                 );
             }
-            assert_eq!(outcome(pdf, konly, bits), off, "{what} {bits:?}");
+            // A drawn CalGray page group of the form is read as DeviceGray at `KOnly` (S1-54
+            // Ch1b): its outcome is that of the DeviceGray twin group; every other page keeps the
+            // outcome of `OFF`.
+            let drawn_cal_group = what.starts_with("group [") && *refused == Some(false);
+            let expected = if drawn_cal_group {
+                outcome(&group(gray_cs), konly, bits)
+            } else {
+                off
+            };
+            assert_eq!(outcome(pdf, konly, bits), expected, "{what} {bits:?}");
         }
     }
 }

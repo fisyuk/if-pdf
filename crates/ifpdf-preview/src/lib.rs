@@ -55,6 +55,8 @@ pub use file::{
     Data, Encoded, Error, FileOptions, Format, MAX_INPUT_BYTES, MAX_OUTPUT_PIXELS, MESSAGES_MAX,
     Outcome, check_input, preview_file,
 };
+/// The records of the objects a drawn page leaves out.
+pub use ifpdf_model::{Omissions, Omitted, Painted, REASONS};
 pub use image::{FileProfile, Image, Samples, TiffCompression, png_keyword};
 pub use onebit::{Halftone, OneBitCompression, OneBitImage, Screen, ScreenInk, ScreenPage};
 pub use plates::{

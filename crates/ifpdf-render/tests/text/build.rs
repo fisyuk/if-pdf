@@ -463,6 +463,7 @@ fn program_widths(font: &FontDef, first: u32, last: u32) -> Vec<i64> {
     let page = doc.page(1).unwrap().unwrap();
     struct First(Option<Arc<Font>>);
     impl Sink for First {
+        fn omitted(&mut self, _: ifpdf_content::Omitted) {}
         fn paint(&mut self, paint: &Paint<'_>) -> Flow {
             if let PaintKind::Text { font, .. } = &paint.kind {
                 self.0.get_or_insert_with(|| Arc::clone(font));
@@ -502,6 +503,7 @@ pub fn is_outline(page: &Page, ppi: u32) -> bool {
     let interpreter = Interpreter::new(&doc, options).unwrap().value;
     struct First(Option<(Arc<Font>, u32, [f32; 6])>);
     impl Sink for First {
+        fn omitted(&mut self, _: ifpdf_content::Omitted) {}
         fn paint(&mut self, paint: &Paint<'_>) -> Flow {
             if let PaintKind::Text { font, glyphs } = &paint.kind
                 && self.0.is_none()

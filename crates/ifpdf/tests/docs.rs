@@ -386,7 +386,8 @@ fn unknown_codes(
     errors
 }
 
-/// D7: errors `<name>:<line>: …` for task IDs (`S<number>-<number>`) and internal paths.
+/// D7: errors `<name>:<line>: …` for task IDs (`S<number>-<number>`), internal paths and a
+/// research description cited as `research/<number>`.
 fn internal_refs(name: &str, text: &str) -> Vec<String> {
     let mut errors = Vec::new();
     for (index, line) in text.lines().enumerate() {
@@ -403,12 +404,18 @@ fn internal_refs(name: &str, text: &str) -> Vec<String> {
             (a > 0 && bytes.get(dash) == Some(&b'-') && digits(dash + 1) > 0)
                 .then(|| line[i..dash + 1 + digits(dash + 1)].to_owned())
         });
-        let found = task.or_else(|| {
-            INTERNAL
-                .iter()
-                .find(|s| line.contains(*s))
-                .map(|s| (*s).to_owned())
-        });
+        let found = task
+            .or_else(|| {
+                INTERNAL
+                    .iter()
+                    .find(|s| line.contains(*s))
+                    .map(|s| (*s).to_owned())
+            })
+            .or_else(|| {
+                line.match_indices("research/")
+                    .find(|(at, _)| bytes.get(at + 9).is_some_and(u8::is_ascii_digit))
+                    .map(|_| "research/<number>".to_owned())
+            });
         if let Some(found) = found {
             errors.push(format!(
                 "{name}:{}: internal reference `{found}`",
@@ -595,14 +602,14 @@ fn page_rule_cases() {
         ["`a::Limits` `x`: empty Meaning cell"]
     );
 
-    let page =
-        "ISO 32000-2 and PDF/X-4\nsee S1-48\nin docs/tasks/x\nPLAN.md\nplan.md\nS-1 S1- 1-2\n";
+    let page = "ISO 32000-2 and PDF/X-4\nsee S1-48\nin docs/tasks/x\nPLAN.md\nplan.md\nS-1 S1- 1-2\n(research/27 §8.3)\nresearch/x\n";
     assert_eq!(
         internal_refs("a.md", page),
         vec![
             "a.md:2: internal reference `S1-48`".to_owned(),
             "a.md:3: internal reference `docs/tasks/`".to_owned(),
             "a.md:4: internal reference `PLAN.md`".to_owned(),
+            "a.md:7: internal reference `research/<number>`".to_owned(),
         ]
     );
 }
@@ -623,7 +630,7 @@ type DebugText = fn() -> String;
 /// The types of the page: path, source file, `Debug` of `Default`; sorted by path.
 /// `ifpdf_flatten::Limits` has no `Default`: its values are those of `for_ppi` at up to 600 ppi,
 /// where they do not depend on the resolution.
-const LIMITS: [(&str, &str, DebugText); 24] = [
+const LIMITS: [(&str, &str, DebugText); 26] = [
     (
         "ifpdf_color::Limits",
         "crates/ifpdf-color/src/lib.rs",
@@ -656,6 +663,16 @@ const LIMITS: [(&str, &str, DebugText); 24] = [
         "ifpdf_freetype::Limits",
         "crates/ifpdf-freetype/src/lib.rs",
         || format!("{:?}", ifpdf_freetype::Limits::default()),
+    ),
+    (
+        "ifpdf_geometry::Limits",
+        "crates/ifpdf-geometry/src/lib.rs",
+        || format!("{:?}", ifpdf_geometry::Limits::default()),
+    ),
+    (
+        "ifpdf_geometry::TreeLimits",
+        "crates/ifpdf-geometry/src/lib.rs",
+        || format!("{:?}", ifpdf_geometry::TreeLimits::default()),
     ),
     ("ifpdf_icc::Limits", "crates/ifpdf-icc/src/lib.rs", || {
         format!("{:?}", ifpdf_icc::Limits::default())

@@ -1,9 +1,11 @@
 //! Spot ink equivalents and the composite with spot inks (brief S1-16, R10, A5; step 4).
 //!
-//! - `refused_equivalent_refuses_the_page`, `unready_equivalent_refuses_the_page` — without gs: an
-//!   equivalent that cannot be computed (a function error of the alternate; a not-ready kind of the
-//!   alternate) — the page is refused without 'draft' (R10, R11); in 'draft' — plates, the ink has
-//!   no `Plane::equivalent`, the composite is without it, with a warning.
+//! - `refused_equivalent_refuses_the_page` — without gs: an equivalent that cannot be computed (a
+//!   function error of the alternate) — the page is refused without 'draft' (R10, R11); in 'draft'
+//!   — plates, the ink has no `Plane::equivalent`, the composite is without it, with a warning.
+//! - `unready_alternate_keeps_the_plates` — without gs: an alternate of a kind that is not ready
+//!   at an ink with its own plate (brief S1-252, part 2) — the page is drawn without 'draft', the
+//!   ink has no `Plane::equivalent`, the composite is without it, with a `pdf.content` note.
 //! - `few_results_equivalent_draws_the_draft_composite` — without gs: a tint function that leaves
 //!   fewer results than outputs (S1-172 D3, the `tint_spot` page) — the page is drawn without
 //!   'draft', and its composite is the 'draft' composite.
@@ -18,7 +20,7 @@
 //!   draws by the standard. Outside macOS — skipped; `PDFE_GSREF_SKIP=1` — an explicit skip.
 //!
 //! Catches: spot ink equivalents ≠ `%%SeparationColor` of gs, plates or the operation composite ≠
-//! gs, an unready equivalent not refusing the page; axes: the page (colour synthetics,
+//! gs, an unready alternate refusing the plates of its ink; axes: the page (colour synthetics,
 //! measurements, twins) — the alternate space and its conversion path; spot plates present or
 //! not — the composite with spot inks (S1-81-P7: process-only pages, the first of each family).
 
@@ -249,37 +251,81 @@ fn refused_equivalent_refuses_the_page() {
         "Ilya",
         "equivalent",
         true,
-        "page 1: Ilya: gs_repair (equivalent: error evaluating the tint function: division by \
-         0; colourant Bad: CMYK equivalent is not computed)",
+        "page 1: not repaired: (equivalent: error evaluating the tint function: division by 0; \
+         colourant Bad: CMYK equivalent is not computed); draft mode draws the page (-difPDFDraft \
+         on the command line)",
     );
 }
 
-/// A not-ready kind of the alternate (CalRGB without nine numbers of `/Matrix`) at a spot ink that
-/// was only registered (`cs` without painting: the plate exists, Z4): `R5+` with the Separation
-/// attribute — of the space of the first registration. Painting such a spot ink is already not
-/// ready in the pass.
+/// A not-ready kind of the alternate (CalRGB without nine numbers of `/Matrix`) at a spot ink with
+/// its own plate, only registered (`cs`, Z4) or painted (brief S1-252, part 2; ISO 32000-2
+/// §8.6.6.4: with the colourant available the alternate is not used): the page is drawn without
+/// 'draft', the ink is on its plate if painted, it has no `Plane::equivalent`, a `pdf.content`
+/// note names it, and the operation composite is that of the plates with an equivalent.
 #[test]
-fn unready_equivalent_refuses_the_page() {
-    let pdf = two_spots(
-        "[/CalRGB << /WhitePoint [0.9505 1 1.089] /Matrix [1 0 0] >>] << /FunctionType 2 \
-         /Domain [0 1] /C0 [0 0 0] /C1 [1 0 0] /N 1 >>",
-        "/B cs",
-        Vec::new(),
-    );
-    check_refusal(
-        &pdf,
-        "R5+",
-        "CalRGB",
-        false,
-        "page 1: R5+: separation (CalRGB: /Matrix is not made of nine numbers; colourant Bad: \
-         CMYK equivalent is not computed)",
-    );
-    if let Err(Error::NotReady(missing)) = render_page(&pdf, false) {
-        let r5 = missing.iter().find(|m| m.task == "R5+").unwrap();
-        assert_eq!(
-            r5.features.iter().map(|f| f.name()).collect::<Vec<_>>(),
-            ["separation"]
+fn unready_alternate_keeps_the_plates() {
+    let engine = engine();
+    for (ops, painted) in [("/B cs", false), ("/B cs 0.5 scn 2 2 4 4 re f", true)] {
+        let pdf = two_spots(
+            "[/CalRGB << /WhitePoint [0.9505 1 1.089] /Matrix [1 0 0] >>] << /FunctionType 2 \
+             /Domain [0 1] /C0 [0 0 0] /C1 [1 0 0] /N 1 >>",
+            ops,
+            Vec::new(),
         );
+        let rendered = render_page(&pdf, false).expect("drawn without 'draft'");
+        let planes = &rendered.plates.planes;
+        let named: Vec<(&[u8], bool)> = planes
+            .iter()
+            .map(|p| (p.name.as_bytes(), p.equivalent.is_some()))
+            .collect();
+        assert_eq!(
+            named,
+            [
+                (&b"Cyan"[..], true),
+                (b"Magenta", true),
+                (b"Yellow", true),
+                (b"Black", true),
+                (b"Good", true),
+                (b"Bad", false)
+            ]
+        );
+        assert!(
+            rendered
+                .warnings
+                .iter()
+                .any(|w| w.code == "pdf.content" && w.text.starts_with("colourant Bad: ")),
+            "{:?}",
+            rendered.warnings
+        );
+        let normal = run(
+            &engine,
+            sep::Options {
+                ppi: PPI,
+                bpc: true,
+                ..Default::default()
+            },
+            &pdf,
+        );
+        assert_ne!(
+            normal.outcome.status,
+            Status::Error,
+            "{:?}",
+            normal.outcome.messages
+        );
+        let inks: Vec<(Ink<'_>, Equivalent)> = planes
+            .iter()
+            .filter_map(|p| match (&p.samples, p.equivalent) {
+                (Samples::U8(v), Some(e)) => Some((Ink::U8(v), Equivalent(e))),
+                _ => None,
+            })
+            .collect();
+        let (w, h) = (rendered.plates.width, rendered.plates.height);
+        let want = tiff_composite(w, h, &inks, PPI, TiffCompression::Lzw, u64::MAX).unwrap();
+        assert_eq!(output(&normal, "p1.tif").bytes, want);
+        let Samples::U8(bad) = &planes[5].samples else {
+            unreachable!()
+        };
+        assert_eq!(bad.iter().any(|&v| v > 0), painted);
     }
 }
 

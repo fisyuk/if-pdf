@@ -8,6 +8,7 @@ use std::cell::{Cell, RefCell};
 use super::adjust::{self, Target};
 use super::geom::{Matrix, P, add, sub, trunc};
 use super::piece::{self, End, Outline, Seg, Shape, Start};
+use super::record::Mark;
 use super::thin;
 use super::{Cap, Gradient, Join, Kind, Stroke, StrokeKinds, StrokeWork, charge};
 use crate::fill::{Coverage, Fill, Reach, RowCut, Rule, Variant};
@@ -64,6 +65,28 @@ impl Ctx<'_> {
         all.add(one);
         self.cut.set(all);
     }
+}
+
+/// The marks entry ([`super::stroke_marks`]): the window in `fixed` (`[x0, y0, x1, y1]`, closed;
+/// `None`: no window) and the callback that takes each piece and thin segment instead of a fill.
+pub(crate) type Marks<'m> = (
+    Option<[i64; 4]>,
+    &'m mut dyn FnMut(Mark) -> Result<(), Error>,
+);
+
+/// Hand `mark` to the marks callback when its box `bounds` meets the window (with no window, every
+/// mark); an empty box meets no window.
+fn give(
+    (window, out): &mut Marks<'_>,
+    bounds: Option<[i64; 4]>,
+    mark: impl FnOnce() -> Mark,
+) -> Result<(), Error> {
+    let meets = match (*window, bounds) {
+        (None, _) => true,
+        (Some(w), Some(b)) => b[0] <= w[2] && w[0] <= b[2] && b[1] <= w[3] && w[1] <= b[3],
+        (Some(_), None) => false,
+    };
+    if meets { out(mark()) } else { Ok(()) }
 }
 
 /// A subpath segment after flattening and the dash: the end, the 'not first' mark and, for a 'dash
@@ -135,6 +158,9 @@ pub(crate) struct Walker<'w, 'a> {
     gradient: &'w mut Gradient,
     pub(crate) spent: &'w mut StrokeWork,
     out: &'w mut dyn FnMut(&Runs) -> Result<(), Error>,
+    /// The marks entry ([`super::stroke_marks`]): pieces and thin segments go to its callback, no
+    /// fill and no pixel runs.
+    marks: Option<Marks<'w>>,
     pixels: Vec<(i64, i64)>,
     /// The work of the piece fills at the start of the stroke (`Work::total`): the remainder of the
     /// `work` limit is counted from it.
@@ -181,6 +207,7 @@ impl<'w, 'a> Walker<'w, 'a> {
         gradient: &'w mut Gradient,
         spent: &'w mut StrokeWork,
         out: &'w mut dyn FnMut(&Runs) -> Result<(), Error>,
+        marks: Option<Marks<'w>>,
     ) -> Self {
         let work_start = spent.fill.total();
         Walker {
@@ -188,6 +215,7 @@ impl<'w, 'a> Walker<'w, 'a> {
             gradient,
             spent,
             out,
+            marks,
             pixels: Vec::new(),
             work_start,
             start: (0, 0),
@@ -558,6 +586,9 @@ impl<'w, 'a> Walker<'w, 'a> {
         }
         super::record::push(&outline);
         self.spent.pieces += 1;
+        if let Some(marks) = self.marks.as_mut() {
+            return give(marks, outline.bounds(), || Mark::Piece(outline.snapshot()));
+        }
         if let Some(f) = outline.bounds() {
             self.extend_contour(f);
             let mut whole = ctx.whole.get();
@@ -685,6 +716,10 @@ impl<'w, 'a> Walker<'w, 'a> {
             self.frame(&seg, cap_first, cap_last);
         }
         super::record::thin(a, b);
+        if let Some(marks) = self.marks.as_mut() {
+            let reach = [a.0.min(b.0), a.1.min(b.1), a.0.max(b.0), a.1.max(b.1)];
+            return give(marks, Some(reach), || Mark::Thin(a, b));
+        }
         let mut bounds = self.ctx.bounds;
         if bounds.is_empty() {
             return Ok(());

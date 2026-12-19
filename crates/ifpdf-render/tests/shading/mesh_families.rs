@@ -618,8 +618,8 @@ fn o() -> Vec<Case> {
     ]);
     list.push((one(cut_stream(&two, 0.75), &[]), refuse(), false));
     // Type 1: no `Function` (Zh11), the function's `Domain` is narrower than the shading's `Domain`
-    // (Zh15), a function with one input; a mesh: `/ColorSpace /Pattern` (Zh22), a function with 2
-    // outputs on CMYK (Zh29–Zh32): parse errors, 'draft' = gs (empty).
+    // (Zh15), a function with one input; a function with 2 outputs on CMYK (Zh29–Zh32): parse
+    // errors, 'draft' = gs (empty).
     let t1 = |extra: &str| {
         format!("<< /ShadingType 1 /ColorSpace /DeviceCMYK /Matrix [80 0 0 80 10 10]{extra} >>")
             .into_bytes()
@@ -638,11 +638,13 @@ fn o() -> Vec<Case> {
         refuse(),
         true,
     ));
+    // A mesh on `/ColorSpace /Pattern` (Zh22): Table 77 excludes it; gs paints nothing, the
+    // operator takes only its object (brief S1-252 P3d, D2; P3h H9): matched with gs, blank.
     let pattern = Mesh {
         space: "/Pattern".into(),
         ..cmyk4.clone()
     };
-    list.push((one(pattern.stream(&tri), &[]), refuse(), true));
+    list.push((one(pattern.stream(&tri), &[]), Expect::Match, true));
     let two_out = Mesh {
         xy: XY,
         ..Mesh::with_function(
@@ -689,7 +691,8 @@ fn o() -> Vec<Case> {
     list.push((one(m5.stream(&lattice), &[]), refuse(), false));
     list.push((one(m5.stream(&[row(10.0, 2)]), &[]), refuse(), true));
     list.push((one(m5.stream(&[row(10.0, 3)]), &[]), Expect::Match, false));
-    // Indexed (`measurements.md`, 'Part 3'): with a `Function`, a parse error, empty; an index
+    // Indexed (`measurements.md`, 'Part 3'): with a `Function`, a parse error, empty (ISO 32000-2
+    // §8.7.4.4 'shall not': not drawn, brief S1-252, D3, D2, as gs); an index
     // outside the table gives 'error in shading': in the first triangle empty, in the second the
     // first one is drawn.
     let indexed = Mesh {
@@ -707,7 +710,7 @@ fn o() -> Vec<Case> {
     };
     list.push((
         one(with_fn.stream(&tri_t([0.1, 0.5, 0.9])), &[]),
-        refuse(),
+        Expect::Match,
         true,
     ));
     let idx = |points: [(f64, f64); 3], ids: [f64; 3]| -> Vec<Record> {

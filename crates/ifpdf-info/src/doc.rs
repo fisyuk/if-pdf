@@ -9,8 +9,8 @@ use ifpdf_model::{
 use sha2::{Digest, Sha256};
 
 use crate::data::{
-    FileData, IntentData, LayerConfig, LayerData, MetadataData, OrderEntry, ProfileData,
-    RefusalData, State, ValueKind,
+    FileData, IntentData, LayerConfig, LayerData, MetadataData, OrderEntry, ProcessingStepData,
+    ProfileData, RefusalData, State, ValueKind,
 };
 use crate::read::{Found, Reader, VALUE};
 use crate::{icc, text, xmp};
@@ -49,7 +49,7 @@ pub fn unedited(doc: &Document) -> Result<&ifpdf_model::Bytes, Error> {
     {
         return Err(Error::new(
             ErrorKind::Unsupported,
-            "information about an edited document comes after S1-26",
+            "information about an edited document is not supported yet",
         ));
     }
     Ok(file.bytes())
@@ -350,7 +350,7 @@ pub fn profile(reader: &mut Reader<'_>, value: &Value, place: &str) -> (Option<P
 /// interpreter's, so `/OCProperties` is read once. An absent or a refused key gives none. `locked`
 /// holds the indices of the locked layers ([`layer_config`]). A layer whose object cannot be read
 /// counts, with no note beyond that of its `/Name`; another refusal of [`Layers::counts`] counts
-/// too, with a note carrying its code.
+/// too, with a note carrying its code. The processing step: [`processing_step`].
 pub fn layers(
     reader: &mut Reader<'_>,
     layers: &Layers<'_>,
@@ -360,7 +360,7 @@ pub fn layers(
     let mut out = Vec::with_capacity(layers.groups().len());
     for (index, &ocg) in layers.groups().iter().enumerate() {
         let mut counts = true;
-        let name = match reader.doc.value(ocg) {
+        let (name, processing_step) = match reader.doc.value(ocg) {
             Ok(Some(value)) => {
                 counts = match layers.counts(ocg) {
                     Ok(counts) => counts,
@@ -376,7 +376,7 @@ pub fn layers(
                     }
                 };
                 let what = format!("layer /Name {} {}", ocg.num, ocg.r#gen);
-                match reader.get(&value, b"Name", &what) {
+                let name = match reader.get(&value, b"Name", &what) {
                     Some(found) => match found.object() {
                         Some(Object::Str(bytes)) => Some(text::text(bytes)),
                         _ => {
@@ -385,15 +385,16 @@ pub fn layers(
                         }
                     },
                     None => None,
-                }
+                };
+                (name, processing_step(reader, &value, ocg))
             }
-            Ok(None) => None,
+            Ok(None) => (None, None),
             Err(error) => {
                 reader.note(
                     error.code(),
                     format!("layer {} {}: {error}", ocg.num, ocg.r#gen),
                 );
-                None
+                (None, None)
             }
         };
         out.push(LayerData {
@@ -403,9 +404,58 @@ pub fn layers(
             print: state(layers.is_on(ocg)),
             locked: locked.contains(&index),
             counts,
+            processing_step,
         });
     }
     out
+}
+
+/// The processing step of the OCG `ocg` of dictionary `value` (ISO 19593-1:2018 §6.2, Tables 1
+/// and 2; brief S1-259, D2): its `/GTS_Metadata` as the file writes it, the values not checked.
+/// Absent and null are alike: `None` without a note. A broken entry gives `None` and one note,
+/// `info.value` or the core code of a reference that cannot be followed: `/GTS_Metadata` that is
+/// not a dictionary (a stream included), a group absent, null or not a name. A type that is not
+/// a name is `None` with a note and keeps the group.
+fn processing_step(
+    reader: &mut Reader<'_>,
+    value: &Value,
+    ocg: ObjId,
+) -> Option<ProcessingStepData> {
+    let what = format!("layer /GTS_Metadata {} {}", ocg.num, ocg.r#gen);
+    let metadata = reader.get(value, b"GTS_Metadata", &what)?;
+    match metadata.object() {
+        Some(Object::Dict(_)) => {}
+        Some(Object::Null) => return None,
+        _ => {
+            reader.note(VALUE, format!("{what}: not a dictionary"));
+            return None;
+        }
+    }
+    let required = format!("{what}: no /GTS_ProcStepsGroup, which ISO 19593-1 Table 2 requires");
+    let at = format!("layer /GTS_ProcStepsGroup {} {}", ocg.num, ocg.r#gen);
+    let group = match reader.get(&metadata, b"GTS_ProcStepsGroup", &at) {
+        Some(found) => match found.object() {
+            Some(Object::Name(name)) => text::name(name.as_bytes()),
+            Some(Object::Null) => {
+                reader.note(VALUE, required);
+                return None;
+            }
+            _ => {
+                reader.note(VALUE, format!("{at}: not a name"));
+                return None;
+            }
+        },
+        None if metadata.key(b"GTS_ProcStepsGroup").is_none() => {
+            reader.note(VALUE, required);
+            return None;
+        }
+        None => return None,
+    };
+    let at = format!("layer /GTS_ProcStepsType {} {}", ocg.num, ocg.r#gen);
+    let kind = reader
+        .name(&metadata, b"GTS_ProcStepsType", &at)
+        .map(|name| text::name(&name));
+    Some(ProcessingStepData { group, kind })
 }
 
 /// The layer configuration of `layers` (`Data::layer_config`) and the indices of the locked

@@ -99,6 +99,8 @@ pub struct Census<'d> {
     fonts: BTreeMap<usize, (Arc<Font>, FontKey)>,
     /// The screening of the call, lent for the page (brief S1-213, D4–D7).
     pub screen: Option<crate::screen::Screen>,
+    /// The layer inks of the call, lent for the page (brief S1-259 P2, D5).
+    pub layered: Option<crate::layered::Layered>,
 }
 
 impl<'d> Census<'d> {
@@ -112,6 +114,7 @@ impl<'d> Census<'d> {
             seen: Seen::new(),
             fonts: BTreeMap::new(),
             screen: None,
+            layered: None,
         }
     }
 
@@ -310,6 +313,7 @@ impl<'d> Census<'d> {
 }
 
 impl ifpdf_content::Sink for Census<'_> {
+    fn omitted(&mut self, _: ifpdf_content::Omitted) {}
     /// `cs`/`CS`: an installed space (R2 S1-43) — in hidden content too.
     fn operator(&mut self, op: &Operator<'_>) -> Flow {
         match op.name {
@@ -365,6 +369,16 @@ impl ifpdf_content::Sink for Census<'_> {
             {
                 self.track(space, Some(space), false);
             }
+        }
+        // The layer inks count a paint whatever its print state, by the screening's rule (brief
+        // S1-259 P2, D5): not in a soft mask, not hidden glyph content, not in a region whose
+        // paints are off.
+        if self.masks == 0
+            && self.hidden == 0
+            && let Some(layers) = paint.layers.filter(|layers| layers.drawn)
+            && let Some(layered) = self.layered.as_mut()
+        {
+            layered.paint(paint, layers.groups);
         }
         if !paint.visible {
             return Flow::Continue;

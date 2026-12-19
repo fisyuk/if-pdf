@@ -360,7 +360,10 @@ fn s1109_link_border_is_not_drawn_after_the_black_step() {
     };
     let err = refused(&d, "tiffsep", &[BV_ON], &tail("a.tif"), "render.not_ready");
     assert!(
-        err.contains("page 1: R11+ (S1-21): annotation_synth"),
+        err.contains(
+            "page 1: not supported yet: annotation_synth; draft mode draws the page \
+             (-difPDFDraft on the command line)\n"
+        ),
         "{err}"
     );
     done(&[BV_ON, "-dShowAnnots=false"], "off.tif");

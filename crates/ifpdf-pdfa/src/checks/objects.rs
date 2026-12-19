@@ -335,14 +335,9 @@ fn order_gap(cx: &mut Ctx<'_>, order: &Object, ocgs: &Groups) -> Option<Option<S
         .count();
     let alien = missing.iter().filter(|name| name.is_none()).count();
     // The reading of ISO 19005-2, 6.9 (brief, T29): 'all OCGs' — by objects; veraPDF compares by
-    // `/Name` and does not count a skipped same-name OCG as a violation.
-    let note = if same == missing.len() {
-        "; veraPDF 1.30.4 does not count it as a violation (compares by /Name)"
-    } else {
-        ""
-    };
+    // `/Name` and does not count a skipped same-name OCG as a violation (docs/guide/codes.md, `pdfa`).
     Some(Some(format!(
-        "{} OCG not in /Order: with the same name as an OCG from /Order {same}, not OCG with /Name {alien}{note}",
+        "{} OCG not in /Order: with the same name as an OCG from /Order {same}, not OCG with /Name {alien}",
         missing.len()
     )))
 }

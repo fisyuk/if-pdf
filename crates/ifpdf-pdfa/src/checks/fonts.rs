@@ -1089,7 +1089,7 @@ fn widths_judged(
             rule,
             format!(
                 "{what}: CID-keyed CFF without a Top DICT FontMatrix and with a Font DICT \
-                 FontMatrix other than 0.001: widths of ifpdf-font not trusted (S1-60-P3b T125)"
+                 FontMatrix other than 0.001: the font program's widths not trusted"
             ),
             Cause::Engine,
         );
@@ -1643,7 +1643,11 @@ fn shown(
         }
         let Some(fonts) = fonts.as_mut() else {
             for rule in rules.picked() {
-                cx.unchecked(rule, "fonts: FreeType did not start", Cause::Engine);
+                cx.unchecked(
+                    rule,
+                    "fonts: the font rasteriser did not start",
+                    Cause::Engine,
+                );
             }
             continue;
         };

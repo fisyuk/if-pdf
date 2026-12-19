@@ -23,6 +23,7 @@ struct Tiles {
 }
 
 impl Sink for Tiles {
+    fn omitted(&mut self, _: ifpdf_content::Omitted) {}
     fn tiles(&mut self, tiling: &Tiling<'_>) -> Option<usize> {
         self.asked.push((
             tiling.xstep,

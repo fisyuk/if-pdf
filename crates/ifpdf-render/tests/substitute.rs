@@ -111,6 +111,7 @@ fn rollback_fit() {
 struct Fonts(Vec<Arc<Font>>);
 
 impl Sink for Fonts {
+    fn omitted(&mut self, _: ifpdf_content::Omitted) {}
     fn paint(&mut self, paint: &Paint<'_>) -> Flow {
         if let PaintKind::Text { font, .. } = &paint.kind {
             self.0.push(Arc::clone(font));

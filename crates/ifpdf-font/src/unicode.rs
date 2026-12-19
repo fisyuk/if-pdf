@@ -48,8 +48,7 @@ pub(crate) struct TextFont {
 
 const D3: &str = "Unicode of a glyph: a lone surrogate (a ToUnicode destination or a character \
     code without another source) is written as U+FFFD; a surrogate is not a Unicode scalar value \
-    and no encoding form allows it alone (Unicode §3.9, RFC 3629 §3); Ghostscript 10.08 writes \
-    the surrogate";
+    and no encoding form allows it alone (Unicode §3.9, RFC 3629 §3)";
 
 impl Fonts<'_, '_> {
     /// The Unicode scalars of `glyph` of `font`, appended to `out`, and the step that gave them.

@@ -432,13 +432,13 @@ fn union(a: Option<[f64; 4]>, b: [f64; 4]) -> [f64; 4] {
 /// of the glyph) and `build_type3`.
 fn t3_refusal(knockout: bool, pattern: bool, own: bool) -> Option<&'static str> {
     if knockout {
-        Some("text knockout (TK) with non-trivial transparency (R12)")
+        Some("text knockout (TK) with non-trivial transparency")
     } else if pattern {
         Some(
-            "pattern in the fill or stroke colour: the colour is chosen by the glyph, the pattern in the form is not checked (T3)",
+            "pattern in the fill or stroke colour: the colour is chosen by the glyph, the pattern in the form is not checked",
         )
     } else if !own {
-        Some("showing stream has no /Resources of its own: the form cannot be named (T3)")
+        Some("showing stream has no /Resources of its own: the form cannot be named")
     } else {
         None
     }
@@ -734,7 +734,7 @@ impl<'d, 'l, 'c> Pass<'d, 'l, 'c> {
             if frame.is_some() {
                 match n {
                     b"gs" | b"S" | b"s" | b"B" | b"B*" | b"b" | b"b*" => {
-                        return Err(at(Some(o), "d1: gs or stroke (§8.6.8; T6)"));
+                        return Err(at(Some(o), "d1: operator gs or a stroke (§8.6.8)"));
                     }
                     b"CS" | b"cs" | b"SC" | b"SCN" | b"sc" | b"scn" | b"G" | b"g" | b"RG"
                     | b"rg" | b"K" | b"k" | b"ri" | b"sh" => {
@@ -1226,7 +1226,7 @@ impl<'d, 'l, 'c> Pass<'d, 'l, 'c> {
         let n = d.glyphs.len() as u64;
         if !d.visible {
             return Err(refuse(
-                "showing is hidden (visible = false): the interpreter does not enter the glyph (T16)",
+                "showing is hidden (visible = false): the interpreter does not enter the glyph",
             ));
         }
         if mode == 3 {
@@ -1332,7 +1332,7 @@ impl<'d, 'l, 'c> Pass<'d, 'l, 'c> {
             return Err(Error::at(
                 codes::NOT_READY,
                 format!(
-                    "Tr {} → {} inside a text object without a shown glyph (T17)",
+                    "Tr {} → {} inside a text object without a shown glyph",
                     t.mode, op.state.text.render
                 ),
                 self.place(&op.span, op.name),
@@ -1349,7 +1349,7 @@ impl<'d, 'l, 'c> Pass<'d, 'l, 'c> {
             if t.clip_degenerate > 0 {
                 return Err(Error::at(
                     codes::NOT_READY,
-                    "all clipping glyphs have a degenerate matrix (T18)",
+                    "all clipping glyphs have a degenerate matrix",
                     self.place(&op.span, op.name),
                 ));
             }
@@ -1418,7 +1418,7 @@ impl<'d, 'l, 'c> Pass<'d, 'l, 'c> {
                     && t.tk
                     && overlap(&mut t.boxes)
                 {
-                    let why = "text knockout (TK, transparency, glyphs overlap): queue line 10";
+                    let why = "text knockout (TK, transparency, glyphs overlap)";
                     return Err(Error::at(codes::NOT_READY, why, t.place.clone()));
                 }
                 let (pieces, ctm) = match t {
@@ -1489,7 +1489,7 @@ impl<'d, 'l, 'c> Pass<'d, 'l, 'c> {
                 {
                     return Err(Error::at(
                         codes::NOT_READY,
-                        "hidden form with text (queue line 9)",
+                        "hidden form with text",
                         self.place(&op.span, op.name),
                     ));
                 }
@@ -1502,7 +1502,7 @@ impl<'d, 'l, 'c> Pass<'d, 'l, 'c> {
                 {
                     return Err(Error::at(
                         codes::NOT_READY,
-                        "/Font in ExtGState (queue line 12)",
+                        "/Font in ExtGState",
                         self.place(&op.span, op.name),
                     ));
                 }
@@ -1514,6 +1514,7 @@ impl<'d, 'l, 'c> Pass<'d, 'l, 'c> {
 }
 
 impl Sink for Pass<'_, '_, '_> {
+    fn omitted(&mut self, _: ifpdf_content::Omitted) {}
     fn operator(&mut self, op: &Operator<'_>) -> Flow {
         match self.operator_inner(op) {
             Ok(()) => Flow::Continue,

@@ -732,7 +732,7 @@ fn interpolation(rng: &mut Lcg) -> Vec<Case> {
         out.push(case(format!("И-маска{n}"), &pg, ppis));
         if let Some(ppi) = shrink(n) {
             let mut r7 = case(format!("И-маска{n}-уменьшение"), &pg, vec![ppi]);
-            r7.expect = Expect::NotReady("R7+ (S1-17)");
+            r7.expect = Expect::NotReady("R7+");
             out.push(r7);
         }
     }

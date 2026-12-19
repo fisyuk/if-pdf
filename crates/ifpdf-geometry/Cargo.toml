@@ -1,0 +1,32 @@
+[package]
+name = "ifpdf-geometry"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = true
+license.workspace = true
+description = "The painted geometry of a PDF page without drawing: the outline of one ink, the edges in a region, the raw tree of /PieceInfo"
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+readme = false
+include = [
+    "/src/**/*.rs",
+    "/LICENSE",
+    "/NOTICE",
+]
+
+[dependencies]
+ifpdf-content = { workspace = true }
+ifpdf-font = { workspace = true }
+ifpdf-host = { workspace = true }
+ifpdf-model = { workspace = true }
+ifpdf-raster = { workspace = true }
+# Polygon boolean operations (brief S1-253, Decisions): default features off, so no `rayon` and no
+# threads; reached only through the private module `boolean`.
+i_overlay = { version = "=9.3.0", default-features = false }
+libm = "0.2.16"
+
+[dev-dependencies]
+ifpdf-cos = { path = "../ifpdf-cos", features = ["testing"] }
+ifpdf-render = { path = "../ifpdf-render" }

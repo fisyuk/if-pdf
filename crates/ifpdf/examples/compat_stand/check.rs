@@ -624,13 +624,18 @@ pub fn outcome(
 
 /// Causes of the `render.not_ready` refusal from our stderr. The line is the first `Error:
 /// render.not_ready: <input>: page <N>: <task>: <feature>, … [(<kinds>)]; …` (`ifpdf-render`,
-/// `Error::NotReady`; the place `<input>: page <N>: ` may be absent). The result is the pairs
-/// [task, feature] in order without repeats: the whole task (`R10 (S1-20, step 5)`), the feature
-/// without the kind in brackets (brief P6b, item 2); `None`: there is no line or it does not parse.
+/// `Error::NotReady`; the place `<input>: page <N>: ` may be absent), ending with
+/// `ifpdf_render::DRAFT_HINT` since S1-255. The result is the pairs [task, feature] in order
+/// without repeats: the whole task (`not supported yet`; in logs before S1-255 the label,
+/// `R10 (S1-20, step 5)`; with its subject, `not supported yet: tiling pattern`), the feature
+/// without the kind in brackets (brief P6b, item 2); a group with kinds only (`not repaired:
+/// (<kinds>)`, S1-255 I10) gives the pair [task, "(<kinds>)"]. `None`: there is no line or it does
+/// not parse.
 pub fn not_ready_causes(stderr: &str) -> Option<Vec<(String, String)>> {
     let line = stderr
         .lines()
         .find_map(|l| l.strip_prefix("Error: render.not_ready: "))?;
+    let line = line.strip_suffix(ifpdf_render::DRAFT_HINT).unwrap_or(line);
     let mut rest = match line.find(": page ") {
         Some(i) => {
             let page = &line[i + ": page ".len()..];
@@ -645,24 +650,18 @@ pub fn not_ready_causes(stderr: &str) -> Option<Vec<(String, String)>> {
     let mut out: Vec<(String, String)> = Vec::new();
     loop {
         let (task, after) = rest.split_once(": ")?;
+        // Words with a subject (`not supported yet: tiling pattern: <feature>`): the task runs to
+        // the last ": " before the features.
         let end = after.find(['(', ';']).unwrap_or(after.len());
-        for name in after[..end].trim_end().split(", ") {
-            let ok = !name.is_empty()
-                && name
-                    .bytes()
-                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
-            if !ok {
-                return None;
-            }
-            let pair = (task.to_owned(), name.to_owned());
-            if !out.contains(&pair) {
-                out.push(pair);
-            }
-        }
-        rest = &after[end..];
-        if rest.starts_with('(') {
+        let (task, after) = match after[..end].rfind(": ") {
+            Some(i) => (&rest[..task.len() + 2 + i], &after[i + 2..]),
+            None => (task, after),
+        };
+        let end = after.find(['(', ';']).unwrap_or(after.len());
+        // The kinds in brackets after the features, nested brackets included.
+        let kinds = if after[end..].starts_with('(') {
             let mut depth = 0usize;
-            let close = rest.char_indices().find_map(|(i, c)| {
+            let close = after[end..].char_indices().find_map(|(i, c)| {
                 match c {
                     '(' => depth += 1,
                     ')' => depth -= 1,
@@ -670,8 +669,32 @@ pub fn not_ready_causes(stderr: &str) -> Option<Vec<(String, String)>> {
                 }
                 (depth == 0).then_some(i)
             })?;
-            rest = &rest[close + 1..];
+            &after[end..end + close + 1]
+        } else {
+            ""
+        };
+        let names: Vec<&str> = match after[..end].trim_end() {
+            // A group with kinds only (`not repaired: (<kinds>)`): its kinds stand for the feature.
+            "" if end == 0 && !kinds.is_empty() => vec![kinds],
+            "" => return None,
+            names => names.split(", ").collect(),
+        };
+        let feature = |name: &str| {
+            !name.is_empty()
+                && name
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+        };
+        if end > 0 && !names.iter().all(|name| feature(name)) {
+            return None;
         }
+        for name in names {
+            let pair = (task.to_owned(), name.to_owned());
+            if !out.contains(&pair) {
+                out.push(pair);
+            }
+        }
+        rest = &after[end + kinds.len()..];
         match rest.strip_prefix("; ") {
             Some(r) => rest = r,
             None if rest.is_empty() => return Some(out),

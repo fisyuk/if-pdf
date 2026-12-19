@@ -296,6 +296,7 @@ impl Painter {
 }
 
 impl Sink for Painter {
+    fn omitted(&mut self, _: ifpdf_content::Omitted) {}
     fn paint(&mut self, paint: &Paint<'_>) -> Flow {
         let PaintKind::Path {
             path,

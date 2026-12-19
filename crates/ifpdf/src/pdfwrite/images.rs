@@ -201,7 +201,7 @@ pub fn run(doc: &mut Document, switches: &[Switch]) -> Result<(), CliError> {
     {
         return Err(CliError::new(
             "switch.unsupported",
-            format!("{}: rangecheck: an integer is required, as gs", s.raw),
+            format!("{}: rangecheck: an integer is required", s.raw),
         ));
     }
     let Some(plan) = plan(switches) else {

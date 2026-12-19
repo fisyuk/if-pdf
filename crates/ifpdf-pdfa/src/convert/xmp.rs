@@ -82,10 +82,7 @@ fn stream_state(store: &Store, id: ObjId, stream: &Stream) -> State {
             reason: format!("the XMP packet does not parse: {}", error.message),
         },
         Err(error) => State::Outside {
-            reason: format!(
-                "the XMP packet is outside the model (T105): {}",
-                error.message
-            ),
+            reason: format!("the XMP packet is outside the model: {}", error.message),
         },
     }
 }

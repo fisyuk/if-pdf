@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use ifpdf_cos::filter::Work;
-use ifpdf_cos::testing::broken::{cases, inks};
+use ifpdf_cos::testing::broken::{cases, dup_with_zero, inks};
 use ifpdf_cos::testing::{zlib, zlib_unfinished};
 use ifpdf_cos::{
     Body, Bytes, Error, ErrorKind, ExternalFiles, File, Limits, ObjId, Object, Repair, RepairKind,
@@ -29,6 +29,15 @@ const TR: &str = "pdf.repair_truncated";
 const EO: &str = "pdf.repair_endobj";
 const BO: &str = "pdf.repair_body";
 const A32: &str = "pdf.repair_adler32";
+/// The end of a text that names a missing kind outside the `-dPDFSTOPONERROR` set (brief S1-255,
+/// I8).
+const HINT: &str = "; the command line reads it with --repair and without -dPDFSTOPONERROR, and \
+                    -sDEVICE=pdfwrite can then write a repaired copy: ifpdf --repair \
+                    -sDEVICE=pdfwrite -o <copy.pdf> <file>";
+/// The same for a kind of the `-dPDFSTOPONERROR` set (`objstm`).
+const HINT_STOP: &str = "; the command line reads it with --repair, and -sDEVICE=pdfwrite can \
+                         then write a repaired copy: ifpdf --repair -sDEVICE=pdfwrite -o \
+                         <copy.pdf> <file>";
 
 /// Two pages of the reference file.
 const P: &[&str] = &["C+Y", "M"];
@@ -1255,7 +1264,24 @@ fn broken_prev_keeps_the_sections_read() {
     let (r2, second) = classic_update(&base, &[(4, stream_body(b"", SQUARE2))], first, &[], 5, 0);
     let (mid, _) = classic_update(&r2, &[(3, PAGE.to_vec())], second, &[], 5, 7);
     let error = open(&mid, default_set()).unwrap_err();
-    assert!(error.message.contains("needs kind duplicate"), "{error}");
+    assert!(
+        error
+            .message
+            .starts_with("xref rebuild needs kind duplicate: ")
+            && error.message.ends_with(HINT),
+        "{error}"
+    );
+    // An entry at offset 0 of a number with different bodies (`zero_dup6`): its read needs the
+    // kind `duplicate`.
+    let file = open(&dup_with_zero(6), default_set()).expect("zero_dup6");
+    let error = file.get(ObjId::new(6, 0)).unwrap_err();
+    assert_eq!(
+        error.message,
+        format!(
+            "xref entry with offset 0: the object number has different bodies, kind duplicate \
+             is needed{HINT}"
+        )
+    );
     let file = open(&mid, Repair::gs()).unwrap();
     assert_eq!(data_of(&file, 4), SQUARE2);
     // `pv3_new`'s sibling: 4 also in the newest section — no duplicate asked.
@@ -1397,14 +1423,17 @@ fn lost_members_refused_at_first_read() {
         let file = open(bytes, Repair::off()).unwrap_or_else(|error| panic!("{name}: {error}"));
         assert!(
             file.warnings().iter().any(|w| w.code == "pdf.flate_broken"
-                && w.text.contains("reading another needs kind objstm")),
+                && w.text
+                    .ends_with(&format!("reading another needs kind objstm{HINT_STOP}"))),
             "{name}: {:?}",
             file.warnings()
         );
         assert!(file.get(ObjId::new(3, 0)).unwrap().is_some(), "{name}");
         let error = file.get(ObjId::new(15, 0)).unwrap_err();
         assert!(
-            error.message.contains("needs kind objstm"),
+            error
+                .message
+                .ends_with(&format!("needs kind objstm{HINT_STOP}")),
             "{name}: {error}"
         );
         let file = open(bytes, Repair::only([RepairKind::Objstm])).unwrap();

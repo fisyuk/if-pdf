@@ -114,21 +114,10 @@ const S154: &str = "S1-54";
 /// Hint `-dBlackText`, `-dBlackVector` (brief S1-54, CLI part): the class, the record and the
 /// differences from gs (a)–(e) and (zh) — a refusal on a stream the step cannot read (coordinator
 /// decision 2026-12-06, `review-CLI.md`, 'Coordinator decision (2026-12-06)').
-const BLACK: &str = "text (-dBlackText) or paths (-dBlackVector) in gray, RGB, CMYK, CalGray, \
-     CalRGB, Lab or ICC colour become black 0 g, or white 1 g when L* >= -dBlackThresholdL and \
-     |a*|, |b*| <= -dBlackThresholdC. Unlike gs: (a) under overprint with /OPM 1 an object in \
-     DeviceCMYK or in an ICC CMYK equal to the output profile is written 0 0 0 1 k (0 0 0 0 k) \
-     and does not knock out, gs writes 0 g (1 g) and knocks out; (b) under /DefaultGray it is \
-     written 0 0 0 1 k, gs writes 0 g; (c) the white area is centred on a* = b* = 0, gs shifts \
-     the centre by -0.5; (d) without -sDefault*Profile the thresholds use our profiles: the \
-     DeviceCMYK boundary is K 0.155, in gs about 0.122; (e) transform.context, exit 1 and no output \
-     file where an object colour cannot be written in place, the error names the kind; (f) a \
-     non-CMYK -sOutputICCProfile is profile.space, exit 1, gs takes it; (g) a stream with a \
-     filter the engine cannot decode is pdf.unsupported, exit 1 and no output file, gs drops \
-     such a form from the page and exits 0";
+const BLACK: &str = "text (-dBlackText) or paths (-dBlackVector) in gray, RGB, CMYK, CalGray, CalRGB, Lab or ICC colour become black 0 g, or white 1 g when L* >= -dBlackThresholdL and |a*|, |b*| <= -dBlackThresholdC; under overprint with /OPM 1 an object in DeviceCMYK or in an ICC CMYK equal to the output profile is written 0 0 0 1 k (0 0 0 0 k) and does not knock out; under /DefaultGray it is written 0 0 0 1 k; the white area is centred on a* = b* = 0; without -sDefault*Profile the thresholds use the built-in profiles (the DeviceCMYK boundary is K 0.155); transform.context, exit 1 and no output file where an object colour cannot be written in place, the error names the kind; a non-CMYK -sOutputICCProfile is profile.space, exit 1; a stream with a filter the engine cannot decode is pdf.unsupported, exit 1 and no output file";
 /// Thresholds: any number, as in gs (§6); |v| ≥ 10¹² is a value refusal.
 const THRESHOLD: When = When::Range(-999_999_999_999_999, 999_999_999_999_999);
-const THRESHOLD_HINT: &str = "any number, as in gs; acts only with -dBlackText or -dBlackVector";
+const THRESHOLD_HINT: &str = "any number; acts only with -dBlackText or -dBlackVector";
 /// Profile keys: the sources of the `-dBlackText`/`-dBlackVector` thresholds, the output one is P
 /// (T9);
 /// on conversion to gray and RGB — the sources of Device colour and P (`plan::colors`, S1-72 P4).
@@ -207,29 +196,17 @@ pub const QUEUE_WITH_CONVERSION: &str =
     "not supported yet: proofing, device links and per-object ICC settings (engine queue)";
 
 /// Owner of the rows of conversion to gray and RGB.
-const S172: &str = "S1-72 P4";
+const S172: &str = "S1-72/P4";
 /// Hint `-sColorConversionStrategy=Gray`, `=RGB` (brief S1-72 P4, item 1).
-const GRAY_RGB: &str = "converts colour to DeviceGray or DeviceRGB \
-     through ICC profiles: the target is -sOutputICCProfile, without it the built-in sGrey or \
-     sRGB; output intents are dropped, PDF/X and PDF/A claims are dropped with conform.dropped \
-     warnings; a claim the engine cannot identify is transform.not_ready, exit 1, while there is \
-     an output intent (gs drops it)";
+const GRAY_RGB: &str = "converts colour to DeviceGray or DeviceRGB through ICC profiles: the target is -sOutputICCProfile, without it the built-in sGrey or sRGB; output intents are dropped, PDF/X and PDF/A claims are dropped with conform.dropped warnings; a claim the engine cannot identify is transform.not_ready, exit 1, while there is an output intent";
 
 /// Owner of the `=CMYK` row and of the Preserve pair (S1-52 'P1d–P3', decision 7).
-const S152: &str = "S1-52 P1d–P3";
+const S152: &str = "S1-52/P1d–P3";
 /// Hint of `-sColorConversionStrategy=CMYK`.
-const CMYK: &str = "converts colour to DeviceCMYK through ICC profiles: the target is \
-     -sOutputICCProfile, without it the built-in output profile; DeviceCMYK and DeviceGray \
-     stay as they are; output intents are dropped, PDF/X and PDF/A claims are dropped with \
-     conform.dropped warnings; a claim the engine cannot identify is transform.not_ready, exit \
-     1, while there is an output intent (gs drops it); with it -dKPreserve=1 and =2 preserve \
-     black where ICC CMYK colour other than the output profile is converted (lcms K only and \
-     K plane)";
+const CMYK: &str = "converts colour to DeviceCMYK through ICC profiles: the target is -sOutputICCProfile, without it the built-in output profile; DeviceCMYK and DeviceGray stay as they are; output intents are dropped, PDF/X and PDF/A claims are dropped with conform.dropped warnings; a claim the engine cannot identify is transform.not_ready, exit 1, while there is an output intent; with it -dKPreserve=1 and =2 preserve black where ICC CMYK colour other than the output profile is converted (black-preserving K only and K plane)";
 /// Hint of `-dPreserveSeparation=false`, `-dPreserveDeviceN=false` (S1-52 `measurements.md`,
 /// «Step 0.4»; ruling 5b).
-const PAIR: &str = "with -sColorConversionStrategy=CMYK, Gray or RGB: spot colours of this \
-     kind whose alternate is the Device space of the strategy are converted to it, other spots \
-     are kept; without a strategy: refused (gs writes spots as DeviceRGB)";
+const PAIR: &str = "with -sColorConversionStrategy=CMYK, Gray or RGB: spot colours of this kind whose alternate is the Device space of the strategy are converted to it, other spots are kept; without a strategy: refused";
 
 /// The 'not ready' text of an S1-52 part ('Junction with S1-52', item 6).
 pub const TRANSFORM_NOT_READY: &str = "pdfwrite transform not available yet";
@@ -253,12 +230,8 @@ const PDFX: &str = "PDF/X: =1 PDF/X-1a mode, =3 (also no value, true, false, 2) 
      the file conforms; -dPDFACompatibilityPolicy is the policy; the output intent comes from \
      the definition file";
 const PDFX_VALUES: &str = "-dPDFX takes 0 to 4, true, false or no value";
-const PDFA: &str = "PDF/A-1b, -2b or -3b: level b only, as gs; \
-     -dPDFACompatibilityPolicy chooses what happens when the file cannot conform; the output \
-     intent comes from a pdfmark definition file given as an input before or after the PDF \
-     (/DOCINFO, /OBJ, /PUT); without one the PDF/A rules judge device colour";
-const PDFA_VALUES: &str = "-dPDFA takes 1, 2, 3, true, false or no value (PDF/A-1b, -2b, \
-     -3b) and 0 (no PDF/A); gs: rangecheck";
+const PDFA: &str = "PDF/A-1b, -2b or -3b: level b only; -dPDFACompatibilityPolicy chooses what happens when the file cannot conform; the output intent comes from a pdfmark definition file given as an input before or after the PDF (/DOCINFO, /OBJ, /PUT); without one the PDF/A rules judge device colour";
+const PDFA_VALUES: &str = "-dPDFA takes 1, 2, 3, true, false or no value (PDF/A-1b, -2b, -3b) and 0 (no PDF/A); another value is refused";
 const PS: &str = "only through -c setdistillerparams, which is not supported";
 
 const BOXES: &[&str] = &["UseCropBox", "UseTrimBox", "UseBleedBox", "UseArtBox"];
@@ -332,8 +305,7 @@ pub const KEYS: &[Key] = &[
         ANY,
         Refused,
         S147,
-        "gs sets the page to the sheet size and clips the content to the old MediaBox \
-         (-dFIXEDMEDIA=false too); not supported",
+        "setting the page to the sheet size and clipping the content to the old MediaBox (-dFIXEDMEDIA=false too); not supported",
     ),
     key(
         &[
@@ -367,21 +339,21 @@ pub const KEYS: &[Key] = &[
         When::Ints(&[2, 4]),
         Refused,
         S147,
-        "gs refuses it on pdfwrite (rangecheck, exit 255)",
+        "a rangecheck on pdfwrite",
     ),
     key(
         &["Overprint"],
         When::Names(&["simulate", "enable", "disable"]),
         NoAction,
         S147,
-        "rendering switch: gs does not apply it on pdfwrite",
+        "rendering switch: not applied on pdfwrite",
     ),
     key(
         &["MaxSpots", "NumRenderingThreads"],
         When::Integer,
         NoAction,
         S147,
-        "rendering switch: gs does not apply it on pdfwrite",
+        "rendering switch: not applied on pdfwrite",
     ),
     key(
         &[
@@ -400,13 +372,13 @@ pub const KEYS: &[Key] = &[
         ANY,
         NoAction,
         S147,
-        "rendering switch: gs does not apply it on pdfwrite",
+        "rendering switch: not applied on pdfwrite",
     ),
     key(
         &["MinFeatureSize"],
         ANY,
         Refused,
-        "S1-78 P5b",
+        "S1-78/P5b",
         "rendering switch of the error diffusion devices; not measured on pdfwrite",
     ),
     key(
@@ -414,14 +386,14 @@ pub const KEYS: &[Key] = &[
         ANY,
         Refused,
         S147,
-        "gs removes /Interpolate from images; not supported",
+        "removing /Interpolate from images; not supported",
     ),
     key(
         &["DOINTERPOLATE"],
         When::Bool(true),
         Refused,
         S147,
-        "gs sets /Interpolate on images; not supported",
+        "setting /Interpolate on images; not supported",
     ),
     same(
         &["DOINTERPOLATE"],
@@ -480,14 +452,14 @@ pub const KEYS: &[Key] = &[
         ANY,
         NoAction,
         S147,
-        "gs debugging: none here",
+        "a debugging switch: no effect",
     ),
     key(
         &["DOPDFMARKS"],
         When::Boolean,
         NoAction,
         S147,
-        "gs output is the same with and without it (measured)",
+        "no effect on the output",
     ),
     // Colour (the S1-52 table).
     key(
@@ -607,12 +579,7 @@ pub const KEYS: &[Key] = &[
         When::Ints(&[0, 1, 2]),
         NoAction,
         S154,
-        "black preservation: with -sColorConversionStrategy=CMYK the last value 1 (lcms K only) \
-         or 2 (lcms K plane) acts where ICC CMYK colour other than the output profile is \
-         converted (fills, strokes, text, images, shadings, Indexed tables, spot alternates), \
-         not on RGB, grey or Lab colour, at the rendering intents other than absolute \
-         colorimetric, so not with -dRenderIntent=3; 0, -sColorConversionStrategy=Gray or RGB \
-         and no strategy: no effect; 1 and 2 refused with -dBlackText or -dBlackVector",
+        "black preservation: with -sColorConversionStrategy=CMYK the last value 1 (black-preserving K only) or 2 (black-preserving K plane) acts where ICC CMYK colour other than the output profile is converted (fills, strokes, text, images, shadings, Indexed tables, spot alternates), not on RGB, grey or Lab colour, at the rendering intents other than absolute colorimetric, so not with -dRenderIntent=3; 0, -sColorConversionStrategy=Gray or RGB and no strategy: no effect; 1 and 2 refused with -dBlackText or -dBlackVector",
     ),
     key(
         &["UsePDFX3Profile", "UseOutputIntent"],
@@ -624,7 +591,7 @@ pub const KEYS: &[Key] = &[
     same(
         &["ICCProfilesDir"],
         ANY,
-        "gs profile folder",
+        "profile folder",
         "Use.html",
         "the engine profiles are built in, profile paths are read from the current folder; \
          refused with -sColorConversionStrategy=CMYK, Gray or RGB and with -dBlackText or -dBlackVector",
@@ -634,7 +601,7 @@ pub const KEYS: &[Key] = &[
         ANY,
         Refused,
         S147,
-        "gs does not open pdfwrite with it",
+        "pdfwrite does not open with it",
     ),
     key(
         &["ProcessColorModel"],
@@ -670,7 +637,7 @@ pub const KEYS: &[Key] = &[
         &["PreserveSeparation", "PreserveDeviceN"],
         When::Bool(true),
         "true",
-        "VectorDevices.html; S1-51 measurements.md",
+        "VectorDevices.html;S1-51/measurements.md",
         "spot colours kept",
     ),
     key(
@@ -684,7 +651,7 @@ pub const KEYS: &[Key] = &[
         &["PreserveOverprintSettings"],
         When::Bool(true),
         "true",
-        "S1-52 measurements.md §9a",
+        "S1-52/measurements.md§9a",
         "overprint kept",
     ),
     key(
@@ -712,7 +679,7 @@ pub const KEYS: &[Key] = &[
         &["UCRandBGInfo"],
         When::Name("Preserve"),
         "/Preserve",
-        "S1-52 measurements.md §11",
+        "S1-52/measurements.md§11",
         "UCR and BG kept",
     ),
     key(
@@ -730,13 +697,13 @@ pub const KEYS: &[Key] = &[
         "halftones kept",
     ),
     Key {
-        default: Some(("false", "VectorDevices.html; S1-52 measurements.md §11")),
+        default: Some(("false", "VectorDevices.html;S1-52/measurements.md§11")),
         ..key(
             &["PreserveHalftoneInfo"],
             When::Bool(false),
             State::Cond(Cond::Halftone),
-            "S1-47; refusal — queue 11",
-            "gs removes /HT: refused if a selected page has one",
+            "S1-47;refusal:queue-11",
+            "removing /HT: refused if a selected page has one",
         )
     },
     same(
@@ -820,7 +787,7 @@ pub const KEYS: &[Key] = &[
         When::Boolean,
         Base,
         S156,
-        "filter choice of the downsampled (true: lossless images recompressed as gs; false: -d*ImageFilter, /DCTEncode recompresses with loss)",
+        "filter choice of the downsampled (true: lossless images recompressed; false: -d*ImageFilter, /DCTEncode recompresses with loss)",
     ),
     key(
         &["EncodeColorImages", "EncodeGrayImages", "EncodeMonoImages"],
@@ -846,7 +813,7 @@ pub const KEYS: &[Key] = &[
         When::Boolean,
         Base,
         S156,
-        "JPEG recompression (true: with /SMask or a color key, as gs; false: all)",
+        "JPEG recompression (true: with /SMask or a color key; false: all)",
     ),
     key(
         &["PassThroughJPXImages"],
@@ -917,7 +884,7 @@ pub const KEYS: &[Key] = &[
         ANY,
         Refused,
         S156,
-        "rangecheck: an integer is required, as gs",
+        "rangecheck: an integer is required",
     ),
     key(
         &[
@@ -949,7 +916,7 @@ pub const KEYS: &[Key] = &[
         When::Names(&["Average", "Bicubic"]),
         Ignored,
         S156,
-        "monochrome images are downsampled only by /Subsample, as gs",
+        "monochrome images are downsampled only by /Subsample",
     ),
     key(
         &["ColorImageFilter", "GrayImageFilter"],
@@ -970,7 +937,7 @@ pub const KEYS: &[Key] = &[
         When::Names(&["RunLengthEncode", "JPXEncode"]),
         Refused,
         S147,
-        "this filter is refused by gs",
+        "this filter is refused",
     ),
     key(
         &["MonoImageFilter"],
@@ -1002,8 +969,8 @@ pub const KEYS: &[Key] = &[
         &["PDFSETTINGS"],
         When::Names(&["default", "screen", "ebook", "printer", "prepress"]),
         Refused,
-        "queue 1 (S1-56)",
-        "a set of gs defaults that change the content; not supported yet (engine queue: PDFSETTINGS sets)",
+        "queue-1/S1-56",
+        "a set of defaults that change the content; not supported yet (engine queue: PDFSETTINGS sets)",
     ),
     key(
         &[
@@ -1019,7 +986,7 @@ pub const KEYS: &[Key] = &[
         ],
         ANY,
         Refused,
-        "S1-47 R6",
+        "S1-47/R6",
         PS,
     ),
     // Fonts and text.
@@ -1108,14 +1075,14 @@ pub const KEYS: &[Key] = &[
         When::Bool(true),
         Base,
         S157,
-        "annotations as gs: kept set stays, others flattened when printable, else removed; /AcroForm removed. By the standard: /OC of an annotation kept, a popup goes with its parent, /Popup and /Parent links kept; an annotation that needs a generated appearance is refused",
+        "annotations: kept set stays, others flattened when printable, else removed; /AcroForm removed. By the standard: /OC of an annotation kept, a popup goes with its parent, /Popup and /Parent links kept; an annotation that needs a generated appearance is refused",
     ),
     key(
         &["ShowAcroForm"],
         When::Bool(false),
         Base,
         S157,
-        "as -dShowAcroForm=true: gs output does not depend on it",
+        "as -dShowAcroForm=true: the output does not depend on it",
     ),
     key(
         &["ShowAnnots"],
@@ -1153,8 +1120,7 @@ pub const KEYS: &[Key] = &[
         When::Levels(&[2000]),
         Version,
         S188,
-        "PDF 2.0 header, nothing else; refused when a graphics state has transfer functions \
-         (gs applies them)",
+        "PDF 2.0 header, nothing else; refused when a graphics state has transfer functions",
     ),
     key(
         &["CompatibilityLevel"],
@@ -1168,7 +1134,7 @@ pub const KEYS: &[Key] = &[
         When::Range(1701, 1999),
         Refused,
         "queue 8",
-        "gs writes PDF 2.0 and applies transfer functions; not supported yet (engine queue)",
+        "writing PDF 2.0 with transfer functions applied; not supported yet (engine queue)",
     ),
     same(
         &["HaveTransparency"],
@@ -1181,7 +1147,7 @@ pub const KEYS: &[Key] = &[
         &["HaveTransparency"],
         When::Bool(false),
         Refused,
-        "S1-59 (queue 7); CLI keys — S1-47",
+        "S1-59/queue-7;CLI-keys:S1-47",
         S159,
     ),
     key(
@@ -1200,14 +1166,14 @@ pub const KEYS: &[Key] = &[
         ANY,
         Refused,
         S188,
-        "gs takes these offsets only from PostScript setdistillerparams, which the engine does not run",
+        "these offsets come only from PostScript setdistillerparams, which the engine does not run",
     ),
     key(
         &["PDFXSetBleedBoxToMediaBox"],
         When::Boolean,
         NoAction,
         S188,
-        "no effect without the box offsets, as gs",
+        "no effect without the box offsets",
     ),
     key(
         &["PDFXSetBleedBoxToMediaBox"],
@@ -1222,7 +1188,7 @@ pub const KEYS: &[Key] = &[
         When::Boolean,
         Base,
         S186,
-        "true, false and no value: PDF/A-1b, as gs",
+        "true, false and no value: PDF/A-1b",
     ),
     key(
         &["PDFA"],
@@ -1237,18 +1203,14 @@ pub const KEYS: &[Key] = &[
         When::Integer,
         Base,
         S186,
-        "with -dPDFA or -dPDFX: 0 (gs default) writes the file without the claim when it cannot \
-         conform, 1 removes what breaks the claim, 2 refuses (exit 1, no file; gs writes the \
-         claim); other integers act as 0 with a pdfa.policy warning; no effect without -dPDFA \
-         or -dPDFX",
+        "with -dPDFA or -dPDFX: 0 (default) writes the file without the claim when it cannot conform, 1 removes what breaks the claim, 2 refuses (exit 1, no file); other integers act as 0 with a pdfa.policy warning; no effect without -dPDFA or -dPDFX",
     ),
     key(
         &["PDFSTOPONERROR"],
         ANY,
         Base,
-        "S1-61; content check — S1-130",
-        "any value: inputs after it are repaired only where gs repairs them with this switch, \
-         and refused where gs pdfwrite stops on their written pages (exit 1, nothing is written)",
+        "S1-61;content-check:S1-130",
+        "any value: inputs after it are repaired only by the repair kinds this switch keeps, and refused where a written page holds damage this switch stops on (exit 1, nothing is written)",
     ),
     key(
         &["PDFSTOPONWARNING"],
@@ -1461,7 +1423,7 @@ pub const KEYS: &[Key] = &[
         ANY,
         NoAction,
         "S1-123",
-        "gs output is the same with and without it, but for its %%Invocation comment (measured)",
+        "no effect on the written pages",
     ),
 ];
 

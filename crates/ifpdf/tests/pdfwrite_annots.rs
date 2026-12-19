@@ -477,7 +477,7 @@ fn widgets_of_second_input() {
         r.err,
         format!(
             "Error: switch.unsupported: -dPreserveAnnots=true: {}: widgets of this input are not \
-             carried into a merged output; gs flattens them\n",
+             carried into a merged output\n",
             w2
         )
     );

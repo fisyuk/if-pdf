@@ -256,6 +256,8 @@ impl<'d> Meter<'d> for Gauge<'d> {
 }
 
 impl ifpdf_content::Sink for Gauge<'_> {
+    fn omitted(&mut self, _: ifpdf_model::Omitted) {}
+
     fn width(&mut self, font: &Arc<Font>, code: u32, hidden: bool) -> Option<f64> {
         let fonts = self.marks.fonts()?;
         match fonts.metrics(font, code) {

@@ -29,6 +29,7 @@ struct Shot {
 struct Shots(Vec<Shot>);
 
 impl Sink for Shots {
+    fn omitted(&mut self, _: ifpdf_content::Omitted) {}
     fn paint(&mut self, paint: &Paint<'_>) -> Flow {
         if let PaintKind::Path { path, .. } = &paint.kind {
             let state = paint.state;
@@ -242,7 +243,7 @@ fn beyond_gs_reading_is_exact_with_warning() {
             has(
                 &outcome,
                 "pdf.gs_limit",
-                "beyond the Ghostscript read limit"
+                "|integer part| ≥ 2^31 (real) or above 2^32 − 1 (integer)"
             ),
             limit,
             "{text}"

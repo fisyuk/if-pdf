@@ -22,10 +22,8 @@ const HINT: &str =
     "recompute: PDFE_RENDER_REGEN=1 cargo test --release -p ifpdf-render --test public_gaps";
 const TITLE: &str = "пробелы публичных наборов S1-34";
 
-/// The label `group_space` (S1-20).
-const R10_PLUS: &str = "R10+ (S1-20)";
 /// The label of the not-ready image kinds (S1-17).
-const R7_PLUS: &str = "R7+ (S1-17)";
+const R7_PLUS: &str = "R7+";
 /// The label of gs complaints ('Ilya'): an invalid `/DefaultRGB` (brief S1-34, R10, the four-case
 /// rule).
 const ILYA: &str = "Ilya";
@@ -1545,7 +1543,7 @@ const DR_GROUP_GS: &str = "/ExtGState << /H << /ca 0.5 >> >>";
 /// The default space for the `/CS` of groups.
 #[derive(Clone, Copy)]
 enum GroupDflt {
-    /// CalRGB: the compositor does not know it as a blending space — `group_space`.
+    /// CalRGB: a CIE-based blending space by its profile (S1-252 P3f; before, `group_space`).
     Cal,
     /// ICCBased WideGamutCompat.
     Icc,
@@ -1561,33 +1559,59 @@ fn dr_group_space(d: &mut Doc, kind: GroupDflt, gamma: &str) -> String {
     }
 }
 
-/// The page group `/CS /DeviceRGB`; the page `/DefaultRGB` — `kind` (CalRGB γ 1).
-fn dr_group_page(kind: GroupDflt) -> Vec<u8> {
+/// A CalRGB group space (`/DefaultRGB` [`dr_cal`] `[0, 1, 2]` replacing the group `/CS
+/// /DeviceRGB`): allowed and drawn by its profile (ISO 32000-2 §11.6.6, Table 145, §8.6.5.6; brief
+/// S1-252, D6).
+const GROUP_CAL: &str = "§11.6.6, Table 145";
+
+/// The group `/CS` of the `dr-group-*` cases: `/DeviceRGB`, or (`twin`) an ICCBased stream holding
+/// the engine's profile of the CalRGB `/DefaultRGB` that replaces it, gamma `gamma` (the twin of
+/// [`GROUP_CAL`]; brief S1-252, P3f).
+fn dr_group_cs(d: &mut Doc, twin: bool, gamma: f32) -> String {
+    if !twin {
+        return "/DeviceRGB".into();
+    }
+    let profile = ifpdf_color::transform_api::cal_profile_bytes(
+        [0.9505, 1.0, 1.089],
+        [0.0; 3],
+        &[gamma; 3],
+        Some([
+            0.4124, 0.2126, 0.0193, 0.3576, 0.7152, 0.1192, 0.1805, 0.0722, 0.9505,
+        ]),
+    );
+    dr_icc(d, &profile, 3, "")
+}
+
+/// The page group `/CS /DeviceRGB` (its twin by [`dr_group_cs`] with the page's γ 1 if `twin`);
+/// the page `/DefaultRGB` — `kind` (CalRGB γ 1).
+fn dr_group_page(kind: GroupDflt, twin: bool) -> Vec<u8> {
     let mut d = Doc::default();
     let s = dr_group_space(&mut d, kind, "1");
+    let cs = dr_group_cs(&mut d, twin, 1.0);
     d.finish(
         DR_GROUP_OBJ,
         &format!("{DR_GROUP_GS} /ColorSpace << /DefaultRGB {s} >>"),
         (200, 100),
-        "/Group << /S /Transparency /CS /DeviceRGB /I true >>",
+        &format!("/Group << /S /Transparency /CS {cs} /I true >>"),
         "",
     )
 }
 
-/// The form group `/CS /DeviceRGB`: the form's own `/DefaultRGB` — CalRGB γ 1 (if `own`), the
-/// page's — `kind` (CalRGB γ 3).
-fn dr_group_form(own: bool, kind: GroupDflt) -> Vec<u8> {
+/// The form group `/CS /DeviceRGB` (its twin by [`dr_group_cs`] with the caller's γ 3 if `twin`):
+/// the form's own `/DefaultRGB` — CalRGB γ 1 (if `own`), the page's — `kind` (CalRGB γ 3).
+fn dr_group_form(own: bool, kind: GroupDflt, twin: bool) -> Vec<u8> {
     let mut d = Doc::default();
     let mut fres = DR_GROUP_GS.to_string();
     if own {
         fres = with_cs(&fres, &format!("/DefaultRGB {}", dr_cal([0, 1, 2], "1")));
     }
     let page = dr_group_space(&mut d, kind, "3");
+    let cs = dr_group_cs(&mut d, twin, 3.0);
     let fx = dr_form(
         &mut d,
         DR_GROUP_OBJ,
         Some(&fres),
-        "/Group << /S /Transparency /CS /DeviceRGB /I true >>",
+        &format!("/Group << /S /Transparency /CS {cs} /I true >>"),
     );
     d.finish(
         b"/Fx Do",
@@ -1599,14 +1623,15 @@ fn dr_group_form(own: bool, kind: GroupDflt) -> Vec<u8> {
 }
 
 /// The group `/CS /DeviceRGB` of a nested form F2 in F1 with its own `/DefaultRGB` γ 1; the page —
-/// γ 3.
-fn dr_group_nested() -> Vec<u8> {
+/// γ 3. With `twin`, the F2 group `/CS` by [`dr_group_cs`] with the caller's (F1) γ 1.
+fn dr_group_nested(twin: bool) -> Vec<u8> {
     let mut d = Doc::default();
+    let cs = dr_group_cs(&mut d, twin, 1.0);
     let f2 = dr_form(
         &mut d,
         DR_GROUP_OBJ,
         Some(DR_GROUP_GS),
-        "/Group << /S /Transparency /CS /DeviceRGB /I true >>",
+        &format!("/Group << /S /Transparency /CS {cs} /I true >>"),
     );
     let f1 = dr_form(
         &mut d,
@@ -1849,13 +1874,18 @@ fn default_rgb() -> Vec<Case> {
             });
         }
     }
-    // An own invalid `/DefaultRGB` of a form: gs complains — 'Ilya'.
+    // An own invalid `/DefaultRGB` of a form: broken input that only informs (brief S1-252, D2,
+    // D5): by the standard DeviceRGB stays, as with an own `/DefaultRGB /DeviceRGB`; gs complains
+    // and takes the page's along its chain.
     out.push(
         case(
             "dr-form-lab-rg",
             dr_form_page(Place::Rg, FormRes::OwnLab, Dfl::On),
         )
-        .expect(Expect::NotReady(ILYA))
+        .standard_as(
+            DR_CLAUSE,
+            dr_form_page(Place::Rg, FormRes::OwnNone, Dfl::Registered),
+        )
         .complaint(),
     );
     // A nested form: F2 without `/Resources` by the standard — the page's dictionary (ISO 32000-2
@@ -1921,27 +1951,45 @@ fn default_rgb() -> Vec<Case> {
     // Page DeviceN in a soft mask group: the luminosity in gs differs from that of the same space
     // given explicitly (measurement Sh0.9) — 'Ilya'.
     out.push(case("dr-smask-nores", dr_smask(None, Dfl::On)).expect(Expect::NotReady(ILYA)));
-    // `/CS /DeviceRGB` of the groups. The compositor does not know CalRGB as a blending space: not
-    // ready `group_space`.
-    let group_space = Expect::NotReady(R10_PLUS);
-    out.push(case("dr-group-page-cal", dr_group_page(GroupDflt::Cal)).expect(group_space));
-    out.push(case("dr-group-page-icc", dr_group_page(GroupDflt::Icc)));
-    out.push(case("dr-group-page-dn", dr_group_page(GroupDflt::Dn)));
+    // `/CS /DeviceRGB` of the groups. A CalRGB group space is allowed and drawn by its profile
+    // (S1-252 P3f), gs draws otherwise: the twin holds the same profile as an ICCBased `/CS`. The
+    // page group's twin is checked on `tiffsep` only: on `psdcmyk16` gs draws it otherwise, while
+    // the engine draws it as the own one on both devices (S1-252-P3f `measurements.md`).
     out.push(
-        case("dr-group-form-own-cal", dr_group_form(true, GroupDflt::Cal)).expect(group_space),
+        case("dr-group-page-cal", dr_group_page(GroupDflt::Cal, false))
+            .allowed(GROUP_CAL, Some(dr_group_page(GroupDflt::Cal, true)))
+            .twin_tiffsep_only(),
+    );
+    out.push(case(
+        "dr-group-page-icc",
+        dr_group_page(GroupDflt::Icc, false),
+    ));
+    out.push(case(
+        "dr-group-page-dn",
+        dr_group_page(GroupDflt::Dn, false),
+    ));
+    out.push(
+        case(
+            "dr-group-form-own-cal",
+            dr_group_form(true, GroupDflt::Cal, false),
+        )
+        .allowed(GROUP_CAL, Some(dr_group_form(true, GroupDflt::Cal, true))),
     );
     out.push(
         case(
             "dr-group-form-none-cal",
-            dr_group_form(false, GroupDflt::Cal),
+            dr_group_form(false, GroupDflt::Cal, false),
         )
-        .expect(group_space),
+        .allowed(GROUP_CAL, Some(dr_group_form(false, GroupDflt::Cal, true))),
     );
     out.push(case(
         "dr-group-form-none-icc",
-        dr_group_form(false, GroupDflt::Icc),
+        dr_group_form(false, GroupDflt::Icc, false),
     ));
-    out.push(case("dr-group-nested-cal", dr_group_nested()).expect(group_space));
+    out.push(
+        case("dr-group-nested-cal", dr_group_nested(false))
+            .allowed(GROUP_CAL, Some(dr_group_nested(true))),
+    );
     out.push(
         case("dr-mgroup-own", dr_mask_group(true, false)).on_psd(Expect::Quant16(MASK_CMYK_16)),
     );
@@ -1964,18 +2012,14 @@ fn default_rgb() -> Vec<Case> {
             .complaint(),
     );
     out.push(case("dr-spot-alt-cmyk", dr_spot(false)));
-    // Invalid ones: gs draws as without it and complains (measurement Sh0.9) — 'Ilya' (the
-    // four-case rule, item 3). A reference to an undefined object in `/ColorSpace` is null (ISO
-    // 32000-2 §7.3.10), so the entry is absent (§7.3.7; S1-95 P2, B3): drawn as without it, equal
-    // to gs, which complains.
+    // Invalid ones: broken input that only informs (ISO 32000-2 §8.6.5.6; brief S1-252, D2, D5):
+    // drawn as without it with `pdf.content`, equal to gs, which complains (measurement Sh0.9). A
+    // reference to an undefined object in `/ColorSpace` is null (ISO 32000-2 §7.3.10), so the
+    // entry is absent (§7.3.7; S1-95 P2, B3): drawn as without it, equal to gs, which complains.
     for label in [
         "lab", "indexed", "pattern", "icc4", "cmyk", "gray", "sep", "dn4", "number", "dict",
     ] {
-        out.push(
-            case(format!("dr-bad-{label}"), dr_broken(label))
-                .expect(Expect::NotReady(ILYA))
-                .complaint(),
-        );
+        out.push(case(format!("dr-bad-{label}"), dr_broken(label)).complaint());
     }
     // A `/DefaultRGB` ICCBased whose profile the engine does not process, no `/Alternate`:
     // Device by `/N` (S1-50 C7; ISO 32000-2 Table 65), as gs paints it with a complaint;
@@ -2757,7 +2801,8 @@ fn default_gray_cmyk() -> Vec<Case> {
         "dgc-sep-unused",
         dgc_bad(false, SEP_A, "0 0 0 1 k 0 40 20 20 re f", ""),
     ));
-    // Invalid ones: gs draws as without them and complains — 'Ilya'.
+    // Invalid ones: drawn as without them with `pdf.content` (brief S1-252, D2, D5), equal to gs,
+    // which complains.
     for (cmyk, label, value) in [
         (
             false,
@@ -2778,7 +2823,6 @@ fn default_gray_cmyk() -> Vec<Case> {
                 format!("dgc-bad-{k}-{label}"),
                 dgc_bad(cmyk, value, &dg_fill(cmyk), ""),
             )
-            .expect(Expect::NotReady(ILYA))
             .complaint(),
         );
     }

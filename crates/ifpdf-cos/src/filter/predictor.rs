@@ -193,7 +193,7 @@ impl Unpredict {
         Ok(Some(Warning::new(
             "pdf.gs_repair",
             format!(
-                "incomplete last predictor row: {bytes} of {} bytes passed, as Ghostscript does",
+                "incomplete last predictor row: {bytes} of {} bytes passed",
                 self.previous.len()
             ),
         )))

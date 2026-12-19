@@ -556,12 +556,12 @@ fn help_names_differences() {
     let r = raw(&d, &["-h"]);
     assert_eq!(r.code, 0);
     for part in [
-        "(a) under overprint with /OPM 1",
-        "(b) under /DefaultGray",
-        "(c) the white area is centred on a* = b* = 0",
-        "(d) without -sDefault*Profile",
-        "(e) transform.context",
-        "(g) a stream with a filter the engine cannot decode is pdf.unsupported",
+        "under overprint with /OPM 1",
+        "under /DefaultGray",
+        "the white area is centred on a* = b* = 0",
+        "without -sDefault*Profile",
+        "transform.context",
+        "a stream with a filter the engine cannot decode is pdf.unsupported",
         "-dBlackThresholdL (value: -999999999999.999 to 999999999999.999)",
     ] {
         assert!(r.out.contains(part), "-h: no '{part}'");

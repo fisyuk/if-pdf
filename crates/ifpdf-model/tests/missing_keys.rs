@@ -971,15 +971,12 @@ fn item_notes(warnings: &[Warning]) -> [usize; 4] {
 
 /// The S1-102 P3 note of an array read beyond gs: `count` as "1 null item" or "N null items".
 fn beyond(array: &str, count: &str, first: usize) -> String {
-    format!(
-        "{array}: {count} skipped, the first at index {first}; the items after it are read, gs \
-         reads none of them"
-    )
+    format!("{array}: {count} skipped, the first at index {first}; the items after it are read")
 }
 
 /// The S1-102 P3 note of a tree whose pages follow a hole.
 const TREE_NOTE: &str = "page tree: pages follow a node whose /Count counts a skipped /Kids item: \
-                         they are numbered by the pages found, gs numbers them by /Count";
+                         they are numbered by the pages found";
 
 /// The object numbers of the notes with the code `code`, in order.
 fn noted(warnings: &[Warning], code: &str) -> Vec<u32> {
@@ -1447,8 +1444,8 @@ fn null_items_under_the_gs_reading() {
 
     // A document with the gs reading is for drawing and reporting: three write paths, three
     // guards.
-    let guard = "the document is opened with the gs reading, for drawing and reporting: edits \
-                 and transfers are not supported";
+    let guard = "the document is opened for drawing and reporting only: edits and transfers are \
+                 not supported";
     let refused = |error: ifpdf_model::Error| {
         assert_eq!(error.kind, ErrorKind::Unsupported);
         assert_eq!(error.message, guard);
@@ -1596,8 +1593,7 @@ fn repeated_page_takes_the_first_value_of_the_run() {
         notes,
         [
             "page tree: object 3 0 stands more than once and /MediaBox differs on its paths: each \
-             occurrence takes the value of the first occurrence in the run whose path gives one, \
-             as gs does"
+             occurrence takes the value of the first occurrence in the run whose path gives one"
         ]
     );
     doc.set_run(&[2, 3]);
@@ -1681,8 +1677,7 @@ fn forms(doc: &Document, numbers: &[usize]) -> Vec<Option<u32>> {
 fn repeat_note(key: &str) -> String {
     format!(
         "page tree: object 3 0 stands more than once and /{key} differs on its paths: each \
-         occurrence takes the value of the first occurrence in the run whose path gives one, as gs \
-         does"
+         occurrence takes the value of the first occurrence in the run whose path gives one"
     )
 }
 
@@ -1822,7 +1817,7 @@ fn null_box_items_under_the_gs_reading() {
         text.as_deref(),
         Some(
             "page 2: /MediaBox item 2 is null or refers to an undefined object: the page is not \
-             drawn, as gs does"
+             drawn"
         )
     );
     assert_eq!(page_refusal(&doc, 2), "/MediaBox item is not a number");
@@ -1850,9 +1845,7 @@ fn null_box_items_under_the_gs_reading() {
             assert_eq!(page.crop_box(), page.media_box(), "{item}");
             assert_eq!(
                 texts(page.warnings(), "pdf.gs_repair"),
-                [
-                    "/CropBox item 2 is null or refers to an undefined object: the media box is used, as gs does"
-                ],
+                ["/CropBox item 2 is null or refers to an undefined object: the media box is used"],
                 "{item}"
             );
         }
@@ -1898,7 +1891,7 @@ fn null_box_items_under_the_gs_reading() {
                     texts(page.warnings(), "pdf.gs_repair"),
                     [
                         "/CropBox item 3 is null or refers to an undefined object: the media box \
-                         is used, as gs does"
+                         is used"
                     ]
                 );
             }
@@ -1922,7 +1915,7 @@ fn open_stop(bytes: Vec<u8>) -> Result<Document, ifpdf_model::Error> {
 }
 
 /// The tail of a refusal under the stop variant.
-const STOP: &str = "; gs stops on it under -dPDFSTOPONERROR";
+const STOP: &str = "; under -dPDFSTOPONERROR reading stops here";
 
 /// T1, D4 (S1-119): under the stop variant a null item of `/Kids` and `/Contents` refuses as in the
 /// default reading, with the tail (gs exits 1, `kids_*`, `ci_*`; a `/Kids` item as the default
@@ -2283,7 +2276,7 @@ fn page_with_no_media_box_takes_the_current_page_size() {
     assert_eq!(media(&doc, 2), [0.0, 0.0, 100.0, 60.0]);
     assert_eq!(
         repairs(&doc, 2),
-        ["page has no /MediaBox: the current page size 100 x 60 is used, as gs does"]
+        ["page has no /MediaBox: the current page size 100 x 60 is used"]
     );
     doc.set_run(&[2]);
     assert_eq!(media(&doc, 2), [0.0, 0.0, 612.0, 792.0]);
@@ -2321,7 +2314,7 @@ fn page_with_no_media_box_takes_the_current_page_size() {
     assert_eq!(media(&doc, 1), [0.0, 0.0, 612.0, 792.0]);
     assert_eq!(
         repairs(&doc, 1),
-        ["page has no /MediaBox: the current page size 612 x 792 is used, as gs does"]
+        ["page has no /MediaBox: the current page size 612 x 792 is used"]
     );
 }
 
@@ -2356,7 +2349,7 @@ fn page_sizes_follow_the_start_the_canvas_and_the_rebuild() {
 #[test]
 fn single_reference_media_box_reads_as_none() {
     let note = "/MediaBox refers to object 10 0, a compressed object that is a single reference: \
-                read as no /MediaBox; the current page size 100 x 60 is used, as gs does";
+                read as no /MediaBox; the current page size 100 x 60 is used";
     let shapes = [
         ("/MediaBox [0 0 80 80]", "/MediaBox 10 0 R"),
         ("/MediaBox 10 0 R", ""),
@@ -2497,14 +2490,14 @@ fn page_notes(doc: &Document, number: usize, code: &str) -> Vec<String> {
 
 /// The `pdf.gs_repair` note of a page with no `/MediaBox` as gs reads it: `why`, then the size.
 fn no_box_note(why: &str, size: &str) -> String {
-    format!("{why}: read as no /MediaBox; the current page size {size} is used, as gs does")
+    format!("{why}: read as no /MediaBox; the current page size {size} is used")
 }
 
 /// The `pdf.by_standard` note of a page's own entry `what` that refers to the chain 20 -> 21.
-fn chain_note(what: &str, gs: &str) -> String {
+fn chain_note(what: &str) -> String {
     format!(
         "standard: {what} refers to object 20 0, whose value is a reference: the value is object \
-         21 0 at the chain's end (§7.3.10); gs reads the page's own entry as absent: {gs}"
+         21 0 at the chain's end (§7.3.10)"
     )
 }
 
@@ -2563,7 +2556,7 @@ fn page_box_of_another_type_reads_as_absent() {
     let crop = |kind: &str| {
         format!(
             "/CropBox is not an array: {kind} (ISO 32000-2 Table 31: a rectangle): read as no \
-             /CropBox, as gs does"
+             /CropBox"
         )
     };
     let shapes: [Shape<'_>; 2] = [
@@ -2620,10 +2613,7 @@ fn reference_chains_are_followed_to_their_end() {
     assert_eq!(media(&doc, 2), [0.0, 0.0, 50.0, 100.0]);
     assert_eq!(
         page_notes(&doc, 2, "pdf.by_standard"),
-        [chain_note(
-            "/MediaBox",
-            "its current page size with an error"
-        )]
+        [chain_note("/MediaBox")]
     );
     // `ch_mb3`: catches one link followed, not the chain.
     let three = [(20, "21 0 R"), (21, "22 0 R"), (22, "[0 0 50 100]")];
@@ -2640,7 +2630,7 @@ fn reference_chains_are_followed_to_their_end() {
         page_notes(&doc, 2, "pdf.by_standard"),
         [
             "standard: /MediaBox null is an absent key (§7.3.7), /MediaBox is inherited from an \
-             ancestor (§7.7.3.4); gs does not inherit past it: its current page size with an error"
+             ancestor (§7.7.3.4)"
         ]
     );
     // `ch_mb_cyc`: catches the loop read as null.
@@ -2682,14 +2672,14 @@ fn reference_chains_are_followed_to_their_end() {
     );
     assert_eq!(
         texts(page.warnings(), "pdf.by_standard"),
-        [chain_note("/CropBox", "no CropBox")]
+        [chain_note("/CropBox")]
     );
     let doc = open(two(&format!("{BOX} /UserUnit 20 0 R"), "", &chain("2")));
     let page = doc.page(2).expect("a page").expect("reads");
     assert_eq!(page.user_unit(), 2.0);
     assert_eq!(
         texts(page.warnings(), "pdf.by_standard"),
-        [chain_note("/UserUnit", "1.0")]
+        [chain_note("/UserUnit")]
     );
     // `ch_rot`, `ch_rot_root`: catch the old "as gs does" text kept, and the note at an ancestor.
     let doc = open(two(&format!("{BOX} /Rotate 20 0 R"), "", &chain("90")));
@@ -2697,7 +2687,7 @@ fn reference_chains_are_followed_to_their_end() {
     assert_eq!(page.rotate(), 90);
     assert_eq!(
         texts(page.warnings(), "pdf.by_standard"),
-        [chain_note("/Rotate", "rotation 0")]
+        [chain_note("/Rotate")]
     );
     assert!(texts(page.warnings(), "pdf.rotate").is_empty());
     let doc = open(two(BOX, "/Rotate 20 0 R", &chain("90")));
@@ -2730,10 +2720,7 @@ fn reference_chains_are_followed_to_their_end() {
     // `/CropBox` is no CropBox, not inherited past, with the note at its holder, in the default
     // reading and the stop variant. Catches the loop refusal kept in either reading.
     let no_box = |key: &str| {
-        format!(
-            "/{key} refers to a reference chain that loops at object 20 0: read as no /{key}, as \
-             gs does"
-        )
+        format!("/{key} refers to a reference chain that loops at object 20 0: read as no /{key}")
     };
     let crops = [
         (format!("{BOX} /CropBox 20 0 R"), "", 11),
@@ -2776,7 +2763,7 @@ fn reference_chains_are_followed_to_their_end() {
     // the default and the gs reading; the stop variant refuses it. Catches the loop item unnamed.
     let item = two("/MediaBox [0 0 20 0 R 100]", ROOT80, &cycle);
     let skipped = "page 2: /MediaBox item 2 refers to a reference chain that loops at object 20 0: \
-                   the page is not drawn, as gs does";
+                   the page is not drawn";
     for doc in [open(item.clone()), open_gs(item.clone()).expect("opens")] {
         let note = doc.skipped_by_gs(2).expect("named");
         assert_eq!((note.code, note.text.as_str()), ("pdf.gs_repair", skipped));
@@ -2795,7 +2782,7 @@ fn reference_chains_are_followed_to_their_end() {
         page_notes(&doc, 2, "pdf.by_standard"),
         [
             "standard: a /MediaBox item refers to object 20 0, whose value is a reference: the \
-             value is object 21 0 at the chain's end (§7.3.10); gs does not draw the page"
+             value is object 21 0 at the chain's end (§7.3.10)"
         ]
     );
     // S1-157 P2 T2, D1 (c): an item that refers to a loop under the page's own or the root's
@@ -2805,7 +2792,7 @@ fn reference_chains_are_followed_to_their_end() {
     let item_note = |key: &str| {
         format!(
             "/{key} item 2 refers to a reference chain that loops at object 20 0: read as no \
-             /{key}, as gs does"
+             /{key}"
         )
     };
     let crops = [
@@ -2893,7 +2880,7 @@ fn box_arrays() {
 #[test]
 fn single_reference_member_reads_as_its_number() {
     let note = "object 10 0 is a compressed object that is a single reference to 21 0: read as \
-                the integer 21, as gs does";
+                the integer 21";
     // `os_uu`: catches the member refused, or a wrong N (21 holds 2).
     let uu = two_os(&format!("{BOX} /UserUnit 10 0 R"), "21 0 R", &[(21, "2")]);
     let doc = open_gs(uu.clone()).expect("opens");
@@ -2926,7 +2913,7 @@ fn single_reference_member_reads_as_its_number() {
     let ends = |key: &str| {
         format!(
             "/{key} refers to a reference chain that ends at object 10 0, a compressed object that \
-             is a single reference: read as no /{key}, as gs does"
+             is a single reference: read as no /{key}"
         )
     };
     let readings = |bytes: &[u8]| {
@@ -2993,7 +2980,7 @@ fn single_reference_member_reads_as_its_number() {
     let rot_root = root("/Rotate 20 0 R");
     let rot = two_os(BOX, "90 0 R", &[(2, &rot_root), (20, "10 0 R"), (21, "90")]);
     let rot_note = "object 10 0 is a compressed object that is a single reference to 90 0: read \
-                    as the integer 90, as gs does";
+                    as the integer 90";
     for doc in readings(&rot) {
         assert_eq!(rotations(&doc, &[1, 2]), [90, 90]);
         assert_eq!(page_notes(&doc, 2, "pdf.gs_repair"), [rot_note]);
@@ -3017,13 +3004,12 @@ fn single_reference_member_reads_as_its_number() {
 #[test]
 fn box_items_by_chains_read_as_gs_reads_them() {
     let chain = [(20, "21 0 R"), (21, "40")];
-    let item_note = |key: &str, end: &str, gs: &str| {
+    let item_note = |key: &str, end: &str| {
         format!(
             "standard: a /{key} item refers to object 20 0, whose value is a reference: the value \
-             is object {end} at the chain's end (§7.3.10); {gs}"
+             is object {end} at the chain's end (§7.3.10)"
         )
     };
-    let first_page = "gs reads no CropBox on the first page of a run that takes it";
     // B1, D1 (a): `box_ci_crop`, the page's own item; `box_ci_anc_crop`, the root's on both
     // pages. Catches the note missing and the own text on an inherited item.
     let doc = open(two(&format!("{BOX} /CropBox [0 0 20 0 R 50]"), "", &chain));
@@ -3037,7 +3023,7 @@ fn box_items_by_chains_read_as_gs_reads_them() {
     );
     assert_eq!(
         texts(page.warnings(), "pdf.by_standard"),
-        [item_note("CropBox", "21 0", "gs reads no /CropBox")]
+        [item_note("CropBox", "21 0")]
     );
     let doc = open(two(BOX, "/CropBox [0 0 20 0 R 50]", &chain));
     for number in [1, 2] {
@@ -3051,7 +3037,7 @@ fn box_items_by_chains_read_as_gs_reads_them() {
         );
         assert_eq!(
             texts(page.warnings(), "pdf.by_standard"),
-            [item_note("CropBox", "21 0", first_page)]
+            [item_note("CropBox", "21 0")]
         );
     }
     // B2, D1 (a): `box_ci_bleed`. Catches `own_nums` without the note.
@@ -3064,7 +3050,7 @@ fn box_items_by_chains_read_as_gs_reads_them() {
     );
     assert_eq!(
         texts(&read.warnings, "pdf.by_standard"),
-        [item_note("BleedBox", "21 0", "gs reads no /BleedBox")]
+        [item_note("BleedBox", "21 0")]
     );
     // B3, D1 (b): `box_cos_ci`, `box_cos_bi`: no such box, one note at the page, in the default
     // reading and the stop variant; `box_cos_ci_crop_anc`: not inherited past it. Catches the
@@ -3073,7 +3059,7 @@ fn box_items_by_chains_read_as_gs_reads_them() {
     let ends = |key: &str| {
         format!(
             "/{key} item 2 refers to a reference chain that ends at object 10 0, a compressed \
-             object that is a single reference: read as no /{key}, as gs does"
+             object that is a single reference: read as no /{key}"
         )
     };
     let crop = two_os(
@@ -3129,7 +3115,7 @@ fn box_items_by_chains_read_as_gs_reads_them() {
         &[(2, root), (20, "10 0 R"), (21, "40")],
     ));
     let single = "object 10 0 is a compressed object that is a single reference to 21 0: read as \
-                  the integer 21, as gs does";
+                  the integer 21";
     for number in [1, 2] {
         let page = doc.page(number).expect("a page").expect("reads");
         assert_eq!(
@@ -3142,14 +3128,13 @@ fn box_items_by_chains_read_as_gs_reads_them() {
         assert_eq!(texts(page.warnings(), "pdf.gs_repair"), [single]);
         assert_eq!(
             texts(page.warnings(), "pdf.by_standard"),
-            [item_note("CropBox", "10 0", first_page)]
+            [item_note("CropBox", "10 0")]
         );
     }
     // B5, D1 (d): `box_cos_mi`, `box_cos_mi_anc`: gs does not draw the page; the stop variant
     // refuses it. Catches the member item missing from the second kind and the stop missing.
     let skipped = "page 2: /MediaBox item 2 refers to a reference chain that ends at object 10 0, \
-                   a compressed object that is a single reference: the page is not drawn, as gs \
-                   does";
+                   a compressed object that is a single reference: the page is not drawn";
     let root = "<< /Type /Pages /Kids [3 0 R 12 0 R] /Count 2 /MediaBox [0 0 20 0 R 60] >>";
     let own = two_os("/MediaBox [0 0 20 0 R 60]", "21 0 R", &member);
     let anc = two_os("", "21 0 R", &[(2, root), (20, "10 0 R"), (21, "40")]);
@@ -3182,7 +3167,7 @@ fn repeated_page_with_no_media_box_on_its_path() {
     );
     assert_eq!(
         repairs(&doc, 2),
-        ["page has no /MediaBox: the current page size 70 x 50 is used, as gs does"]
+        ["page has no /MediaBox: the current page size 70 x 50 is used"]
     );
     // `rp_nb2` with the run 2, 3: catches the record judged once at open from the page's own
     // chain, where page 3 reads node 11's box.
@@ -3526,7 +3511,7 @@ fn catalog_parts_read_as_gs() {
             OCG.into(),
             vec![],
             true,
-            "/OCProperties is not a dictionary: integer: read as absent, as gs does",
+            "/OCProperties is not a dictionary: integer: read as absent",
             "/OCProperties is not a dictionary: integer",
         ),
         (
@@ -3536,7 +3521,7 @@ fn catalog_parts_read_as_gs() {
             vec![(10, "11 0 R"), (11, "10 0 R")],
             true,
             "/OCProperties refers to a reference chain that loops at object 10 0: read as \
-             absent, as gs does",
+             absent",
             "/OCProperties refers to a reference chain that loops at object 10 0",
         ),
         (
@@ -3545,7 +3530,7 @@ fn catalog_parts_read_as_gs() {
             OCG.into(),
             vec![],
             false,
-            "/OCGs is not an array: name: no group listed, /D applies, as gs does",
+            "/OCGs is not an array: name: no group listed, /D applies",
             "/OCGs is not an array: name",
         ),
         (
@@ -3554,7 +3539,7 @@ fn catalog_parts_read_as_gs() {
             OCG.into(),
             vec![],
             false,
-            "/OCGs: 2 items are not references, the first at index 1 (name): skipped, as gs does",
+            "/OCGs: 2 items are not references, the first at index 1 (name): skipped",
             "/OCGs item is not a reference: name",
         ),
         (
@@ -3563,7 +3548,7 @@ fn catalog_parts_read_as_gs() {
             OCG.into(),
             vec![],
             true,
-            "/ON in /D: 1 item is not a reference, at index 0 (integer): skipped, as gs does",
+            "/ON in /D: 1 item is not a reference, at index 0 (integer): skipped",
             "/ON item is not a reference: integer",
         ),
         (
@@ -3572,7 +3557,7 @@ fn catalog_parts_read_as_gs() {
             OCG.into(),
             vec![],
             false,
-            "/OFF in /D: 1 item is not a reference, at index 0 (integer): skipped, as gs does",
+            "/OFF in /D: 1 item is not a reference, at index 0 (integer): skipped",
             "/OFF item is not a reference: integer",
         ),
         (
@@ -3581,7 +3566,7 @@ fn catalog_parts_read_as_gs() {
             OCG_PRINT_ON.into(),
             vec![],
             false,
-            "/AS in /D is not an array: dictionary: no entry applies, as gs does",
+            "/AS in /D is not an array: dictionary: no entry applies",
             "/AS in /D is not an array: dictionary",
         ),
         (
@@ -3590,7 +3575,7 @@ fn catalog_parts_read_as_gs() {
             OCG_PRINT_ON.into(),
             vec![],
             true,
-            "/AS: 1 item is not a dictionary, at index 0 (integer): skipped, as gs does",
+            "/AS: 1 item is not a dictionary, at index 0 (integer): skipped",
             "/AS item is not a dictionary: integer",
         ),
         (
@@ -3600,7 +3585,7 @@ fn catalog_parts_read_as_gs() {
             vec![],
             true,
             "/AS: 1 entry has /OCGs that is not an array, at index 0 (integer): the entry \
-             affects no group, as gs does",
+             affects no group",
             "/OCGs in /AS is not an array: integer",
         ),
         (
@@ -3610,7 +3595,7 @@ fn catalog_parts_read_as_gs() {
             vec![],
             true,
             "/OCGs in /AS: 1 item is not a reference, in entry 0 at index 0 (integer): \
-             skipped, as gs does",
+             skipped",
             "/OCGs in /AS item is not a reference: integer",
         ),
         (
@@ -3620,7 +3605,7 @@ fn catalog_parts_read_as_gs() {
             vec![],
             true,
             "/OCGs in /AS: 1 item is not a reference, in entry 0 at index 1 (boolean): \
-             skipped, as gs does",
+             skipped",
             "/OCGs in /AS item is not a reference: boolean",
         ),
         (
@@ -3629,7 +3614,7 @@ fn catalog_parts_read_as_gs() {
             usage("/Foo"),
             vec![],
             true,
-            "/Usage of OCG is not a dictionary in 1 OCG, OCG 6 0 (name): ON, as gs does",
+            "/Usage of OCG is not a dictionary in 1 OCG, OCG 6 0 (name): ON",
             "/Usage OCG has the wrong type: name",
         ),
         (
@@ -3638,8 +3623,7 @@ fn catalog_parts_read_as_gs() {
             usage("<< /Print 5 >>"),
             vec![],
             true,
-            "/Usage /Print of OCG is not a dictionary in 1 OCG, OCG 6 0 (integer): ON, as gs \
-             does",
+            "/Usage /Print of OCG is not a dictionary in 1 OCG, OCG 6 0 (integer): ON",
             "/Usage /Print OCG has the wrong type: integer",
         ),
         (
@@ -3648,8 +3632,7 @@ fn catalog_parts_read_as_gs() {
             usage("<< /Print << /PrintState /Foo >> >>"),
             vec![],
             true,
-            "/PrintState of OCG is neither /ON nor /OFF in 1 OCG, OCG 6 0 (name): ON, as gs \
-             does",
+            "/PrintState of OCG is neither /ON nor /OFF in 1 OCG, OCG 6 0 (name): ON",
             "/PrintState OCG has the wrong type: name",
         ),
     ];
@@ -3675,8 +3658,7 @@ fn catalog_parts_read_as_gs() {
         let properties = as_properties(&format!("[{}]", print_entry("[true 6 0 R]")));
         oc_catalog(&properties, OCG_PRINT_ON, &[])
     };
-    let crash =
-        "/OCGs in /AS item is not a reference: boolean, before another item; gs crashes on it";
+    let crash = "/OCGs in /AS item is not a reference: boolean, before another item";
     for (reading, doc) in [("gs", open_gs(bytes())), ("stop", open_stop(bytes()))] {
         let out = group_seen(&doc.expect("opens"), 6);
         assert_eq!(out.value, refusal(crash), "D3, {reading}");
@@ -3763,7 +3745,7 @@ fn output_intent_parts_read_as_gs() {
     };
     // O1 (`oi_name`): no output intents, the note once, at open.
     let bytes = || intents_catalog("/Foo");
-    let note = "/OutputIntents is not an array: name: no output intents, as gs reads it";
+    let note = "/OutputIntents is not an array: name: no output intents";
     for (reading, doc) in [("gs", open_gs(bytes())), ("stop", open_stop(bytes()))] {
         let doc = doc.expect("opens");
         assert_eq!(
@@ -3787,7 +3769,7 @@ fn output_intent_parts_read_as_gs() {
             format!("[/Foo {}]", good("")),
             placed_intent(1, Some("GTS_PDFX"), Some("X"), Some(7)),
             "/OutputIntents: 1 item is not a dictionary, at index 0 (name): no output intent at \
-             its place, as gs reads it",
+             its place",
             "/OutputIntents item is not a dictionary: name",
         ),
         (
@@ -3798,7 +3780,7 @@ fn output_intent_parts_read_as_gs() {
             ),
             placed_intent(0, Some("GTS_PDFX"), Some("X"), None),
             "/OutputIntents: 1 item has a /DestOutputProfile that is not a stream, at index 0 \
-             (dictionary): no profile, as gs reads it",
+             (dictionary): no profile",
             "/DestOutputProfile output intent has the wrong type: dictionary",
         ),
         (
@@ -3809,7 +3791,7 @@ fn output_intent_parts_read_as_gs() {
             ),
             placed_intent(0, None, Some("X"), Some(7)),
             "/OutputIntents: 1 item has an /S that is not a name, at index 0 (string): read as \
-             no /S, the profile kept, as gs reads it",
+             no /S, the profile kept",
             "/S output intent has the wrong type: string",
         ),
         (
@@ -3820,8 +3802,7 @@ fn output_intent_parts_read_as_gs() {
             ),
             placed_intent(0, Some("GTS_PDFX"), None, Some(7)),
             "/OutputIntents: 1 item has an /OutputConditionIdentifier that is not a string, at \
-             index 0 (name): read as no /OutputConditionIdentifier, the profile kept, as gs \
-             reads it",
+             index 0 (name): read as no /OutputConditionIdentifier, the profile kept",
             "/OutputConditionIdentifier output intent has the wrong type: name",
         ),
     ];
@@ -3863,7 +3844,7 @@ fn output_intent_parts_read_as_gs() {
         vec![(
             "pdf.gs_repair",
             "/OutputIntents: 2 items have an /S that is not a name, the first at index 0 \
-             (string): read as no /S, the profile kept, as gs reads them"
+             (string): read as no /S, the profile kept"
                 .to_string(),
         )],
     );

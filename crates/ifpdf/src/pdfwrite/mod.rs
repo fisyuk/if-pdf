@@ -674,8 +674,7 @@ fn build(
                     return Err(CliError::new(
                         "switch.unsupported",
                         format!(
-                            "{raw}: {}: widgets of this input are not carried into a merged \
-                             output; gs flattens them",
+                            "{raw}: {}: widgets of this input are not carried into a merged output",
                             piece.label
                         ),
                     ));

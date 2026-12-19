@@ -128,7 +128,7 @@ fn properties(
             cx.unchecked(
                 typed,
                 format!(
-                    "property {}:{name}: {why}: the value kind is outside the ifpdf-xmp model",
+                    "property {}:{name}: {why}: the value kind is outside the engine's XMP model",
                     property.prefix
                 ),
                 Cause::Engine,

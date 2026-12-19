@@ -610,6 +610,7 @@ fn order3_narrow_range_clips_result() {
 struct First(Option<(Arc<ColorSpace>, Intent)>);
 
 impl Sink for First {
+    fn omitted(&mut self, _: ifpdf_content::Omitted) {}
     fn paint(&mut self, paint: &Paint<'_>) -> Flow {
         if self.0.is_none() {
             self.0 = Some((

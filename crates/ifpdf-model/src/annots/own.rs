@@ -18,67 +18,70 @@ use crate::value::Value;
 /// requires `/AP` for the subtype (not for a `/Rect` of zero width and height); gs 10.08 draws its
 /// own appearance, silently (measure `s1171_twins`).
 pub const OWN_SQUARE: &str =
-    "Square without /AP (ISO 32000-2 Table 166: required): drawn as Ghostscript draws it";
+    "Square without /AP (ISO 32000-2 Table 166: required): drawn with an own appearance";
 pub const OWN_CIRCLE: &str =
-    "Circle without /AP (ISO 32000-2 Table 166: required): drawn as Ghostscript draws it";
+    "Circle without /AP (ISO 32000-2 Table 166: required): drawn with an own appearance";
 pub const OWN_POLYGON: &str =
-    "Polygon without /AP (ISO 32000-2 Table 166: required): drawn as Ghostscript draws it";
+    "Polygon without /AP (ISO 32000-2 Table 166: required): drawn with an own appearance";
 pub const OWN_POLYLINE: &str =
-    "PolyLine without /AP (ISO 32000-2 Table 166: required): drawn as Ghostscript draws it";
+    "PolyLine without /AP (ISO 32000-2 Table 166: required): drawn with an own appearance";
 pub const OWN_LINE: &str =
-    "Line without /AP (ISO 32000-2 Table 166: required): drawn as Ghostscript draws it";
+    "Line without /AP (ISO 32000-2 Table 166: required): drawn with an own appearance";
 pub const OWN_INK: &str =
-    "Ink without /AP (ISO 32000-2 Table 166: required): drawn as Ghostscript draws it";
+    "Ink without /AP (ISO 32000-2 Table 166: required): drawn with an own appearance";
 pub const OWN_UNDERLINE: &str =
-    "Underline without /AP (ISO 32000-2 Table 166: required): drawn as Ghostscript draws it";
+    "Underline without /AP (ISO 32000-2 Table 166: required): drawn with an own appearance";
 pub const OWN_STRIKEOUT: &str =
-    "StrikeOut without /AP (ISO 32000-2 Table 166: required): drawn as Ghostscript draws it";
+    "StrikeOut without /AP (ISO 32000-2 Table 166: required): drawn with an own appearance";
 pub const OWN_SQUIGGLY: &str =
-    "Squiggly without /AP (ISO 32000-2 Table 166: required): drawn as Ghostscript draws it";
+    "Squiggly without /AP (ISO 32000-2 Table 166: required): drawn with an own appearance";
 pub const OWN_TEXT: &str =
-    "Text without /AP (ISO 32000-2 Table 166: required): drawn as Ghostscript draws it";
+    "Text without /AP (ISO 32000-2 Table 166: required): drawn with an own appearance";
 pub const OWN_WIDGET: &str =
-    "Widget without /AP (ISO 32000-2 Table 166: required): drawn as Ghostscript draws it";
+    "Widget without /AP (ISO 32000-2 Table 166: required): drawn with an own appearance";
 pub const OWN_FREETEXT: &str =
-    "FreeText without /AP (ISO 32000-2 Table 166: required): drawn as Ghostscript draws it";
+    "FreeText without /AP (ISO 32000-2 Table 166: required): drawn with an own appearance";
 pub const OWN_HIGHLIGHT: &str =
-    "Highlight without /AP (ISO 32000-2 Table 166: required): drawn as Ghostscript draws it";
+    "Highlight without /AP (ISO 32000-2 Table 166: required): drawn with an own appearance";
 
 /// The drawn `pdf.gs_repair` note of a `Stamp` without `/AP` whose `/Name` is a name outside the
 /// 14 gs draws (brief S1-179 P2, D7; measure `s1179_p2`, `st_unk`): gs warns, draws nothing and
 /// never stops on it. Given as [`OwnAppearance::Empty`] with the note.
-pub const OWN_STAMP_UNKNOWN: &str = "Stamp without /AP (ISO 32000-2 Table 166: required) of a /Name Ghostscript has no drawing for: nothing drawn, as Ghostscript does";
+pub const OWN_STAMP_UNKNOWN: &str = "Stamp without /AP (ISO 32000-2 Table 166: required) of a /Name outside Table 184: nothing drawn";
 
 /// The `pdf.gs_reading` note of a `Polygon` without `/AP` with `/Path` and without `/Vertices`
 /// (brief S1-179 P2, D7; measure `s1179_p2`, `path_pg`): gs draws nothing, silently. Given as
 /// [`OwnAppearance::Empty`] with the note.
-pub const OWN_POLYGON_PATH: &str = "Polygon without /AP (ISO 32000-2 Table 166: required) with /Path and no /Vertices: nothing drawn, as Ghostscript does";
+pub const OWN_POLYGON_PATH: &str = "Polygon without /AP (ISO 32000-2 Table 166: required) with /Path and no /Vertices: nothing drawn";
 
 /// The drawn `pdf.gs_repair` note of a `Stamp` without `/AP` (S1-171 P2, E3; A66): gs reports
 /// "BT found inside a text block" for its caption and never stops on it.
-pub const OWN_STAMP: &str = "Stamp without /AP (ISO 32000-2 Table 166: required): Ghostscript reports a BT inside a text block and draws it";
+pub const OWN_STAMP: &str =
+    "Stamp without /AP (ISO 32000-2 Table 166: required): its caption drawn";
 
 /// The `pdf.gs_reading` notes of a line ending's `/IC` of a wrong form (S1-171 P2, E11; A64): an
 /// ending that fills first is not drawn, `ClosedArrow` without its fill, silently as gs does.
-pub const OWN_LINE_IC: &str = "Line /IC not 0, 1, 3 or 4 numbers (ISO 32000-2 Table 178): the endings drawn as Ghostscript draws them, without their fill";
-pub const OWN_POLYLINE_IC: &str = "PolyLine /IC not 0, 1, 3 or 4 numbers (ISO 32000-2 Table 181): the endings drawn as Ghostscript draws them, without their fill";
-pub const OWN_FREETEXT_IC: &str = "FreeText /IC not 0, 1, 3 or 4 numbers (ISO 32000-2 Table 177): the callout ending drawn as Ghostscript draws it, without its fill";
+pub const OWN_LINE_IC: &str = "Line /IC not 0, 1, 3 or 4 numbers (ISO 32000-2 Table 178): the endings drawn without their fill";
+pub const OWN_POLYLINE_IC: &str = "PolyLine /IC not 0, 1, 3 or 4 numbers (ISO 32000-2 Table 181): the endings drawn without their fill";
+pub const OWN_FREETEXT_IC: &str = "FreeText /IC not 0, 1, 3 or 4 numbers (ISO 32000-2 Table 177): the callout ending drawn without its fill";
 
 /// The `pdf.gs_reading` note of a `FreeText` callout `/LE` array (S1-171 P2, E5; A61): ISO
 /// 32000-2 Table 177 types `LE` a name; gs draws the first item.
-pub const OWN_FREETEXT_LE: &str = "FreeText /LE an array (ISO 32000-2 Table 177: a name): its first name drawn as Ghostscript does";
+pub const OWN_FREETEXT_LE: &str =
+    "FreeText /LE an array (ISO 32000-2 Table 177: a name): its first name drawn";
 
 /// The `pdf.by_standard` note of a widget `/Q 2` (brief S1-179 P2, D8; measure `s1179_p2`,
 /// `wd_q2`).
-pub const OWN_WIDGET_Q2: &str = "Widget /Q 2 right-justified by ISO 32000-2 Table 228 at x1 - 2 - the advance; Ghostscript places it at x0 + x1 - the advance";
+pub const OWN_WIDGET_Q2: &str =
+    "Widget /Q 2 right-justified by ISO 32000-2 Table 228 at x1 - 2 - the advance";
 
 /// The `pdf.gs_reading` note of a `PolyLine` `/LE` that is one name (brief S1-179 P2, D8;
 /// measure `s1179_p2`, `le1_pl` against `/LE [/Circle /None]`).
-pub const OWN_POLYLINE_LE: &str = "PolyLine /LE a name (ISO 32000-2 Table 181: an array): its ending drawn at the first point only, as Ghostscript does";
+pub const OWN_POLYLINE_LE: &str = "PolyLine /LE a name (ISO 32000-2 Table 181: an array): its ending drawn at the first point only";
 
 /// The `pdf.gs_repair` note of an open `Popup` whose source dictionary is the page (S1-171 P2,
 /// E8; A65): gs draws the window and its frame, then ends the annotation with an error.
-pub const OWN_POPUP_PAGE: &str = "Popup without /AP whose /Parent is absent and /P a page: the window drawn, then the error of Ghostscript (the page /Contents is not a string)";
+pub const OWN_POPUP_PAGE: &str = "Popup without /AP whose /Parent is absent and /P a page: the window drawn, then the annotation ends (the page /Contents is not a string)";
 
 /// The drawn-then-stop `pdf.gs_repair` text of a colour key of a wrong form (S1-171 P2, E11;
 /// `docs/research/29` §1.6.18): what the subtype drew before the key stays, then gs ends the
@@ -89,7 +92,7 @@ macro_rules! wrong {
             $subtype,
             " without /AP: ",
             $key,
-            " not 0, 1, 3 or 4 numbers; drawn up to it, then the error of Ghostscript"
+            " not 0, 1, 3 or 4 numbers; drawn up to it, then the annotation ends"
         )
     };
 }
@@ -148,7 +151,7 @@ macro_rules! stop {
             $subtype,
             " without /AP: ",
             $what,
-            "; drawn up to it, then the error of Ghostscript"
+            "; drawn up to it, then the annotation ends"
         )
     };
 }
@@ -171,25 +174,24 @@ pub const OWN_STOP: [&str; 9] = [
 /// The `pdf.by_standard` note of a `FreeText` `/RD` whose top and bottom differ (brief S1-179 P2,
 /// D8): ISO 32000-2 Table 177 orders it left, top, right, bottom; gs 10.08 reads left, bottom,
 /// right, top (measure `s1179_p2`, `rd_ft_gs` `eq`, `rd_ft_std` `ne`).
-pub const OWN_FREETEXT_RD_ORDER: &str = "/RD read as [left top right bottom] (ISO 32000-2 Table 177); Ghostscript reads it as [left bottom right top]";
+pub const OWN_FREETEXT_RD_ORDER: &str =
+    "/RD read as [left top right bottom] (ISO 32000-2 Table 177)";
 
 /// The `pdf.by_standard` note of a `Square` or `Circle` `/RD` whose top and bottom differ (brief
 /// S1-171, D3): ISO 32000-2 Table 180 orders it left, top, right, bottom; gs 10.08 reads left,
 /// bottom, right, top (measure `s1171_twins`, `sq_rd_asym`, `p0_ci_rd_asym`).
-pub const OWN_RD_ORDER: &str = "/RD read as [left top right bottom] (ISO 32000-2 Table 180); Ghostscript reads it as [left bottom right top]";
+pub const OWN_RD_ORDER: &str = "/RD read as [left top right bottom] (ISO 32000-2 Table 180)";
 
 /// The drawn `pdf.gs_repair` note of a `FreeText` whose `/DA` holds a token that is no content
 /// operator (brief S1-171, D2 (d); measure `s1171_twins`, `ft_da_bad`, `ft_da_bad_c`,
 /// `ft_da_bad_b1`: gs reports it and draws the rest).
-pub const OWN_FREETEXT_DA: &str = "FreeText /DA: unknown operator, skipped as Ghostscript does";
+pub const OWN_FREETEXT_DA: &str = "FreeText /DA: unknown operator, skipped";
 
 /// The drawn `pdf.gs_repair` notes of a `/DA` font not found (brief S1-171, D2 (d), (e); measure
 /// `s1171_twins`, `ft_da_ok_b0c`, `wd_tx_nov`, `p0_wd_ch`: gs reports it, draws the appearance and
 /// does not stop under `-dPDFSTOPONERROR`).
-pub const OWN_FREETEXT_FONT: &str =
-    "FreeText without /AP: font of /DA not found, drawn as Ghostscript draws it";
-pub const OWN_WIDGET_FONT: &str =
-    "Widget without /AP: font of /DA not found, drawn as Ghostscript draws it";
+pub const OWN_FREETEXT_FONT: &str = "FreeText without /AP: font of /DA not found, drawn";
+pub const OWN_WIDGET_FONT: &str = "Widget without /AP: font of /DA not found, drawn";
 
 /// The largest text size of an own appearance drawn in any font (S1-179 P1, D3, coordinator
 /// decision P1 (1)): the render device's h of "Hy" equals the gs gauge in every face measured up to

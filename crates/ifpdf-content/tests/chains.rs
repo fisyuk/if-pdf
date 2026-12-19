@@ -177,14 +177,14 @@ fn by_standard(outcome: &Outcome) -> Vec<(Option<ObjId>, &str)> {
 }
 
 /// The text of the S1-180 D2 note of `what` that refers to object 20, at the chain's end `end`.
-fn chain_note(what: &str, end: u32, gs: &str) -> String {
+fn chain_note(what: &str, end: u32, tail: &str) -> String {
     format!(
         "standard: {what} refers to object 20 0, whose value is a reference: the value is object \
-         {end} 0 at the chain's end (§7.3.10); {gs}"
+         {end} 0 at the chain's end (§7.3.10){tail}"
     )
 }
 
-const STOPS: &str = "gs stops reading the ExtGState at this key: it and the keys after it in gs order are not applied";
+const STOPS: &str = "; the keys after it are applied";
 
 fn notes(outcome: &Outcome) -> Vec<&str> {
     outcome
@@ -272,7 +272,7 @@ fn member_inherited_resources_skip_the_name_and_run_on() {
     assert!(
         notes
             .iter()
-            .any(|text| text.ends_with("read as no resources, as gs does")),
+            .any(|text| text.ends_with("read as no resources")),
         "{notes:?}"
     );
     assert!(
@@ -302,7 +302,7 @@ fn an_unusable_xobject_entry_skips_do() {
             outcome
                 .drawn
                 .iter()
-                .any(|text| text.ends_with("Do /X0 is skipped, as gs does")),
+                .any(|text| text.ends_with("Do /X0 is skipped")),
             "{:?}",
             outcome.drawn
         );
@@ -374,7 +374,7 @@ fn a_chained_ext_gstate_value_is_the_value_at_its_end() {
             .collect::<Vec<_>>()
     };
     let at_page = Some(ObjId::new(30, 0));
-    let reports = "gs reports an error at this key and does not apply it";
+    let reports = "";
     // `eg_ht`, `key_ch_ca`.
     let ht = page(
         "<< /HT 20 0 R /ca 0.5 >>",
@@ -386,7 +386,7 @@ fn a_chained_ext_gstate_value_is_the_value_at_its_end() {
     let tk_note = chain_note("ExtGState /TK", 21, reports);
     assert_eq!(seen(&tk), [(at_page, tk_note)]);
     let ais = page("<< /AIS 20 0 R /ca 0.5 >>", &[(20, "21 0 R"), (21, "true")]);
-    let ais_note = chain_note("ExtGState /AIS", 21, "gs reports an error at this key");
+    let ais_note = chain_note("ExtGState /AIS", 21, "");
     assert_eq!(seen(&ais), [(at_page, ais_note)]);
     let ca = page("<< /ca 20 0 R >>", &[(20, "21 0 R"), (21, "0.5")]);
     assert_eq!(seen(&ca), []);
@@ -524,14 +524,11 @@ fn a_boolean_by_a_reference_is_the_boolean() {
         ("op", STOPS),
         ("SA", STOPS),
         ("AIS", STOPS),
-        (
-            "TK",
-            "gs reports an error at this key and does not apply it",
-        ),
+        ("TK", ""),
     ] {
         let text = format!(
             "standard: ExtGState /{key} refers to object 20 0, a boolean: the value is that boolean \
-             (§7.3.10); {gs}"
+             (§7.3.10){gs}"
         );
         assert_eq!(notes(&format!("/{key} 20 0 R /ca 0.5"), "true"), [text]);
         assert_eq!(notes(&format!("/{key} true /ca 0.5"), "true"), [""; 0]);
@@ -573,7 +570,7 @@ fn a_chained_form_matrix_is_the_matrix_at_its_end() {
         ],
     );
     let direct = two(X0, "6 0 R", &[(5, &form(MATRIX))]);
-    let undrawn = "gs does not draw the form";
+    let undrawn = "";
     let matrix = chain_note("a form's /Matrix", 22, undrawn);
     for reading in [Reading::Default, Reading::Gs] {
         let (twin, _) = paths(&direct, reading);
@@ -982,7 +979,7 @@ fn chain_notes_in_nested_streams() {
             (34, &square),
         ],
     );
-    let note = chain_note("a form's /Matrix", 21, "gs does not draw the form");
+    let note = chain_note("a form's /Matrix", 21, "");
     assert_eq!(standard_notes(&page), [(Some(ObjId::new(33, 0)), note)]);
 }
 
@@ -1031,13 +1028,13 @@ fn chain_notes_of_appearance_and_soft_mask_boxes() {
             annotated("20 0 R"),
             annotated("[0 0 60 30]"),
             "an annotation appearance's /BBox",
-            "gs does not draw the annotation",
+            "",
         ),
         (
             masked("20 0 R"),
             masked("[0 0 100 60]"),
             "a soft mask group's /BBox",
-            "gs draws as with no soft mask",
+            "",
         ),
     ] {
         let notes = standard_notes(&chained);
@@ -1068,7 +1065,7 @@ fn chain_notes_of_patterns_and_shadings() {
         all.extend(extra);
         two("<< /Pattern << /P0 40 0 R >> >>", "30 0 R", &all)
     };
-    let gs = "gs paints nothing with the pattern";
+    let gs = "";
     let at = Some(ObjId::new(30, 0));
     let bbox = pattern(&[(20, "21 0 R"), (21, "[0 0 10 10]"), (40, &tiling)]);
     let note = chain_note("a tiling pattern's /BBox", 21, gs);
@@ -1091,7 +1088,7 @@ fn chain_notes_of_patterns_and_shadings() {
             (40, &axial),
         ],
     );
-    let note = chain_note("a shading's /Coords", 21, "gs does not paint the shading");
+    let note = chain_note("a shading's /Coords", 21, "");
     assert_eq!(standard_notes(&shade), [(at, note)]);
 }
 
@@ -1120,7 +1117,8 @@ fn a_chained_properties_entry_hides_with_the_note() {
     let (chained, paints) = run(&page("20 0 R"), Reading::Default).unwrap();
     let (twin, twin_paints) = run(&page("22 0 R"), Reading::Default).unwrap();
     assert_eq!(paints, twin_paints);
-    let note = chain_note("/OC", 22, "gs reads the content as visible");
+    let note = "standard: /OC refers to object 20 0, whose value is a reference: the value is \
+                object 22 0 at the chain's end (§7.3.10)";
     let texts = |outcome: &Outcome| -> Vec<String> {
         by_standard(outcome)
             .into_iter()

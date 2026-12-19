@@ -814,7 +814,7 @@ fn simple_widths(
     if first > last {
         notes.push((
             "pdf.content",
-            "/FirstChar is greater than /LastChar: 0 and 255, as gs does (research/25 §13)".into(),
+            "/FirstChar is greater than /LastChar: 0 and 255".into(),
         ));
         (first, last) = (0, 255);
     }
@@ -824,15 +824,14 @@ fn simple_widths(
     let Some(widths) = numbers(reads, &widths)? else {
         notes.push((
             "pdf.content",
-            "font /Widths is not an array of numbers: widths from the program, as gs does (research/25 §13)".into(),
+            "font /Widths is not an array of numbers: widths from the program".into(),
         ));
         return Ok(Ok(Widths::Program));
     };
     if (widths.len() as i64) < last - first + 1 {
         notes.push((
             "pdf.content",
-            "/Widths is shorter than /LastChar − /FirstChar + 1: widths from the program, as gs does (research/25 §13)"
-                .into(),
+            "/Widths is shorter than /LastChar − /FirstChar + 1: widths from the program".into(),
         ));
         return Ok(Ok(Widths::Program));
     }
@@ -864,7 +863,7 @@ fn type0(memo: &mut Memo<'_>, value: Value, place: Place) -> Result<Result<Font,
                     notes.push((
                         "pdf.content",
                         format!(
-                            "/WMode of the CMap dictionary ({dict}) is not the one in the body ({}): by the body, as gs does",
+                            "/WMode of the CMap dictionary ({dict}) is not the one in the body ({}): by the body",
                             table.wmode
                         ),
                     ));
@@ -885,7 +884,7 @@ fn type0(memo: &mut Memo<'_>, value: Value, place: Place) -> Result<Result<Font,
                         notes.push((
                             "pdf.gs_reading",
                             format!(
-                                "CMap /{} is not predefined (ISO 32000-2 Table 116): read as Identity-H, as gs does",
+                                "CMap /{} is not predefined (ISO 32000-2 Table 116): read as Identity-H",
                                 String::from_utf8_lossy(other)
                             ),
                         ));
@@ -929,8 +928,7 @@ fn type0(memo: &mut Memo<'_>, value: Value, place: Place) -> Result<Result<Font,
                 None => {
                     notes.push((
                         "pdf.content",
-                        "CID font /W is not by Table 117: widths from the program, as gs does (research/25 §12.4)"
-                            .into(),
+                        "CID font /W is not by Table 117: widths from the program".into(),
                     ));
                     Widths::Program
                 }
@@ -964,8 +962,7 @@ fn type0(memo: &mut Memo<'_>, value: Value, place: Place) -> Result<Result<Font,
                 if found.is_none() {
                     notes.push((
                         "pdf.content",
-                        "CID font /W2 is not by Table 118: gs takes the metrics from the program (not measured), the positions are unknown"
-                            .into(),
+                        "CID font /W2 is not by Table 118: the positions are unknown".into(),
                     ));
                 }
                 found
@@ -1230,7 +1227,7 @@ fn type3(memo: &mut Memo<'_>, value: Value, place: Place) -> Result<Result<Font,
     if matrix[0] < 0.0 || matrix[1] != 0.0 {
         notes.push((
             "pdf.gs_reading",
-            "Type 3 font FontMatrix with a < 0 or b ≠ 0: the glyph is moved along x by sign(W)·|(W·a, W·b)|, as gs does (research/25 §13), not along the vector (ISO 32000-1 §9.6.5)"
+            "Type 3 font FontMatrix with a < 0 or b ≠ 0: the glyph is moved along x by sign(W)·|(W·a, W·b)|, not along the vector (ISO 32000-1 §9.6.5)"
                 .into(),
         ));
     }
@@ -1271,7 +1268,7 @@ fn type3(memo: &mut Memo<'_>, value: Value, place: Place) -> Result<Result<Font,
         substituted = true;
         notes.push((
             "pdf.content",
-            "Type 3 font /FontBBox is missing or not 4 numbers (Table 112): gs substitutes its own font"
+            "Type 3 font /FontBBox is missing or not 4 numbers (Table 112): the font is not drawn"
                 .into(),
         ));
     }
@@ -1282,7 +1279,7 @@ fn type3(memo: &mut Memo<'_>, value: Value, place: Place) -> Result<Result<Font,
                 Some(base) => {
                     notes.push((
                         "pdf.content",
-                        "Type 3 font /Encoding is a name, not a dictionary (Table 112): the encoding by name, as gs does"
+                        "Type 3 font /Encoding is a name, not a dictionary (Table 112): the encoding by name"
                             .into(),
                     ));
                     (Some(base), Arc::new(BTreeMap::new()))
@@ -1304,7 +1301,7 @@ fn type3(memo: &mut Memo<'_>, value: Value, place: Place) -> Result<Result<Font,
                                 // review, item 10; QUEUE).
                                 notes.push((
                                     "pdf.gs_repair",
-                                    "Type 3 font /BaseEncoding is not from Table 114: gs complains and takes StandardEncoding"
+                                    "Type 3 font /BaseEncoding is not from Table 114: StandardEncoding taken"
                                         .into(),
                                 ));
                                 STANDARD
@@ -1329,7 +1326,7 @@ fn type3(memo: &mut Memo<'_>, value: Value, place: Place) -> Result<Result<Font,
         substituted = true;
         notes.push((
             "pdf.content",
-            "Type 3 font /Encoding is missing or not a dictionary of a known encoding: gs substitutes its own font"
+            "Type 3 font /Encoding is missing or not a dictionary of a known encoding: the font is not drawn"
                 .into(),
         ));
     }

@@ -43,6 +43,7 @@ fn scope_of(scope: &Scope<'_>) -> String {
 }
 
 impl Sink for Trace {
+    fn omitted(&mut self, _: ifpdf_content::Omitted) {}
     fn paint(&mut self, paint: &Paint<'_>) -> Flow {
         let state = paint.state;
         let kind = match &paint.kind {

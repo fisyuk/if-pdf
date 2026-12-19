@@ -24,7 +24,7 @@ use std::fmt;
 
 use ifpdf_host::Resources;
 use ifpdf_model::{BoxKind, Bytes, Document, ErrorKind, Page, Warning};
-use ifpdf_render::{Missing, Options, geometry};
+use ifpdf_render::{Options, geometry};
 use schemars::JsonSchema;
 use serde::Serialize;
 
@@ -194,6 +194,9 @@ impl FileOptions {
 pub struct Encoded {
     pub bytes: Vec<u8>,
     pub data: Data,
+    /// The records of what the render of the file's raster left out
+    /// ([`ifpdf_render::Rendered::omitted`]).
+    pub omitted: ifpdf_render::Omissions,
 }
 
 /// The outcome of the call: the file or an error; the warnings (code, text) in order, also on a
@@ -279,11 +282,12 @@ fn encode(
     // The document and page warnings — in the result also on a refusal (diff review of part 4 of
     // brief S1-21, Zh5).
     let Drawn {
-        rows: result,
+        rows: mut result,
         size: (width, height),
         bytes,
     } = draw(&doc, &page, s, resources, notes)?;
     Ok(Encoded {
+        omitted: std::mem::take(&mut result.omitted),
         bytes,
         data: Data {
             page: number,
@@ -403,6 +407,7 @@ fn draw(
                 k: result.k,
                 warnings: result.warnings,
                 skipped: result.skipped,
+                omitted: result.omitted,
             };
             (rows, size, file)
         }
@@ -448,34 +453,15 @@ pub(crate) fn check_size(format: Format, ppi: u32, width: u32, height: u32) -> R
     Ok(())
 }
 
-/// What is not ready by the tasks, with kinds after the pass: `R8+: text_x; Ilya: gs_repair
-/// (kind)`.
-fn missing_list(missing: &Missing) -> String {
-    let names: Vec<&str> = missing.features.iter().map(|f| f.name()).collect();
-    if missing.kinds.is_empty() {
-        format!("{}: {}", missing.task, names.join(", "))
-    } else {
-        format!(
-            "{}: {} ({})",
-            missing.task,
-            names.join(", "),
-            missing.kinds.join("; ")
-        )
-    }
-}
-
 /// A render refusal — the code as is (`render.not_ready`, `render.limit`, `pdf.*`).
 fn render_error(number: u32, error: &ifpdf_render::Error) -> Error {
     match error {
         ifpdf_render::Error::NotReady(missing) => Error::new(
             "render.not_ready",
             format!(
-                "page {number}: {}",
-                missing
-                    .iter()
-                    .map(missing_list)
-                    .collect::<Vec<_>>()
-                    .join("; ")
+                "page {number}: {}{}",
+                ifpdf_render::missing_list(missing),
+                ifpdf_render::DRAFT_HINT
             ),
         ),
         ifpdf_render::Error::Limit { what, need, limit } => Error::new(

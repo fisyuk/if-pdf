@@ -617,7 +617,7 @@ pub fn prepare(doc: &Document, embed: &Embed, limits: &Limits) -> Result<Prepare
     let graph = scan::walk(doc)?;
     let acro = scan::acroform(doc);
     let library = Library::new(&limits.font.freetype)
-        .map_err(|e| Error::new(LIMIT, format!("FreeType: {e}"), Vec::new()))?;
+        .map_err(|e| Error::new(LIMIT, format!("font rasteriser: {e}"), Vec::new()))?;
     let mut report = Report::default();
     let never = |name: &[u8]| embed.never.iter().any(|n| n.as_slice() == untagged(name));
     let keep = |report: &mut Report, font: Option<ObjId>, name: &[u8], reason: Reason| {

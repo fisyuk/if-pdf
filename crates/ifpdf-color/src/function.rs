@@ -175,59 +175,59 @@ impl Quirks {
         Some(match self {
             Quirks::NO_EXPONENT => (
                 "pdf.content",
-                "type 2 function without /N (the standard requires the key): as gs does, N = 0, C1 everywhere",
+                "type 2 function without /N (the standard requires the key): N = 0, C1 everywhere",
             ),
             Quirks::EIGHT_LETTERS => (
                 "pdf.content",
-                "type 4 function: unknown operator of 8 letters: as gs does, executed as truncate",
+                "type 4 function: unknown operator of 8 letters: executed as truncate",
             ),
             Quirks::ORDER3_ENCODE => (
                 BY_STANDARD,
-                "by the standard (ISO 32000-1 §7.10.2), gs differs: /Encode of a type 0 function with /Order 3 is in effect; gs does not take it into account",
+                "by the standard (ISO 32000-1 §7.10.2): /Encode of a type 0 function with /Order 3 is in effect",
             ),
             Quirks::ORDER3_SMALL => (
                 BY_STANDARD,
-                "by the standard (ISO 32000-1 §7.10.2), gs differs: /Order 3 of a type 0 function with /Size less than 4 has no effect: linear interpolation; gs computes a cubic",
+                "by the standard (ISO 32000-1 §7.10.2): /Order 3 of a type 0 function with /Size less than 4 has no effect: linear interpolation",
             ),
             Quirks::ORDER3_MIXED => (
                 "pdf.gs_reading",
-                "standard (ISO 32000-1 §7.10.2): /Order 3 of a type 0 function with /Size less than 4 has no effect on some of the inputs at all, or only along those inputs; gs: a cubic along all inputs",
+                "standard (ISO 32000-1 §7.10.2): /Order 3 of a type 0 function with /Size less than 4 has no effect on some of the inputs at all, or only along those inputs; read as a cubic along all inputs",
             ),
             Quirks::ORDER3_DECODE => (
                 BY_STANDARD,
-                "by the standard (ISO 32000-1 §7.10.2), gs differs: for a type 0 function with /Order 3 a node after /Decode outside /Range: only the interpolation result is clamped to /Range; gs clamps the nodes before it",
+                "by the standard (ISO 32000-1 §7.10.2): for a type 0 function with /Order 3 a node after /Decode outside /Range: only the interpolation result is clamped to /Range",
             ),
             Quirks::BOUNDARY => (
                 BY_STANDARD,
-                "by the standard (ISO 32000-1 §7.10.4), gs differs: an input at a /Bounds boundary of a type 3 function takes the right subfunction; gs takes the left one",
+                "by the standard (ISO 32000-1 §7.10.4): an input at a /Bounds boundary of a type 3 function takes the right subfunction",
             ),
             Quirks::LONG_NUMBER => (
                 "pdf.gs_reading",
-                "standard: the whole type 4 program number; gs: the token is cut to 16 characters",
+                "type 4 program number: the token is cut to 16 characters (the standard reads the whole number)",
             ),
             Quirks::DOMAIN4 => (
                 BY_STANDARD,
-                "by the standard (ISO 32000-1 §7.10.1, Table 38), gs differs: a type 4 function input outside /Domain is clamped; gs does not clamp",
+                "by the standard (ISO 32000-1 §7.10.1, Table 38): a type 4 function input outside /Domain is clamped",
             ),
             Quirks::RANGE => (
                 BY_STANDARD,
-                "by the standard (ISO 32000-1 §7.10.1, Table 38), gs differs: a type 3 or 4 function output outside its /Range is clamped; gs does not clamp",
+                "by the standard (ISO 32000-1 §7.10.1, Table 38): a type 3 or 4 function output outside its /Range is clamped",
             ),
             Quirks::NOT_BOOL => (
                 BY_STANDARD,
-                "by the standard (ISO 32000-1 §7.10.5.1), gs differs: not of a boolean in a type 4 function is the logical negation; in gs a boolean is the integer 0/1, not is bitwise, not of true is true",
+                "by the standard (ISO 32000-1 §7.10.5.1): not of a boolean in a type 4 function is the logical negation",
             ),
             Quirks::BOOL_INT => (
                 "pdf.content",
-                "type 4 function: and, or or xor of a boolean with an integer (standard: a type error): as gs does, over the integers 0/1",
+                "type 4 function: and, or or xor of a boolean with an integer (standard: a type error): over the integers 0/1",
             ),
             Quirks::BARE_IF => (
                 "pdf.content",
-                "type 4 function: if or ifelse without procedures (standard: an error): as gs does, skipped",
+                "type 4 function: if or ifelse without procedures (standard: an error): skipped",
             ),
             Quirks::INFINITE => (
                 "pdf.content",
-                "type 3 or 4 function: output ±∞ (standard: an evaluation error, ISO 32000-1 §7.10.5.2): as gs does, no clamping to /Range",
+                "type 3 or 4 function: output ±∞ (standard: an evaluation error, ISO 32000-1 §7.10.5.2): no clamping to /Range",
             ),
             _ => return None,
         })

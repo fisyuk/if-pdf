@@ -11,7 +11,7 @@ mod common;
 
 use common::{Pdf, gs_options, open, stream};
 use ifpdf_model::{Bytes, Document, Limits, Repair};
-use ifpdf_render::{Error, Rendered, Samples, render};
+use ifpdf_render::{Error, Painted, Rendered, Samples, render};
 
 const MEDIA: &str = "0 0 100 100";
 
@@ -50,12 +50,11 @@ const GRAY_SCAN: usize = 334;
 const RE_TYPE: &str = "invalid operand type for re: operator skipped";
 const CS_TYPE: &str = "invalid operand type for cs: operator skipped";
 const FORM_LOOP: &str = "form loop: repeated Do skipped";
-const ANNOT_ZERO: &str = "annotation /Rect of zero width or height: gs writes 'Annotation has a \
-                          scale factor of zero and was ignored' and draws the appearance without \
-                          scaling";
+const ANNOT_ZERO: &str =
+    "annotation /Rect of zero width or height: the appearance drawn without scaling";
 const DCT_FAILED: &str = "image: DCT: stream did not decompress";
-const EXPONENT: &str = "number in exponent form: read as its value, as gs does";
-const XXX_DRAWN: &str = "image: filter /XXXDecode: Ghostscript does not draw the image";
+const EXPONENT: &str = "number in exponent form: read as its value";
+const XXX_DRAWN: &str = "image: filter /XXXDecode: the image is not drawn";
 
 fn bytes(hex: &[&str]) -> Vec<u8> {
     let hex: String = hex.concat();
@@ -272,6 +271,10 @@ fn drawn_kinds_draw_as_gs() {
         if name.starts_with("d1_") {
             unread_notes(name, &rendered, &expected);
         }
+        // S1-254 (brief, "`gs_repairs.rs`"): one record per object the twin leaves out, of its
+        // kind, in the content's order; none where the twin reads the operator otherwise.
+        let kinds: Vec<Painted> = rendered.omitted.list.iter().map(|r| r.kind).collect();
+        assert_eq!(kinds, left_out(name), "{name}: {:#?}", rendered.omitted);
     }
     // S1-102 P2 (`an_n_mid` against `an_ctl`): a null `/Annots` item skipped by the model under
     // the gs reading is a drawn kind; the page does not refuse for the reader's `pdf.gs_repair`,
@@ -435,6 +438,28 @@ fn form_object(extra: &str, content: &[u8]) -> Vec<u8> {
     )
 }
 
+/// The kinds of the objects a row of [`twin_rows`] draws and its twin leaves out (the image,
+/// form or paint removed, `brief.md` of S1-254), in the content's order; empty for a row whose
+/// twin reads the operator otherwise (the colour, text, number and table readings, a font read
+/// as not embedded, a state operator removed: the paint after it is drawn alike).
+fn left_out(name: &str) -> Vec<Painted> {
+    match name {
+        // A form that invokes itself: the repeated `Do`.
+        "form_cycle" => vec![Painted::Form],
+        // `/Nope sh`, `/Nope Do`, the fill whose `/Nope scn` left it without a pattern (`cs`,
+        // `gs` and `BDC` set no paint).
+        "undef_all" => vec![Painted::Shading, Painted::XObject, Painted::Fill],
+        "nodict_do" | "xs_ps" => vec![Painted::XObject],
+        // `/S sh` and the fill of `/P scn` (`/C cs`, `/G gs` set no paint).
+        "dang_all" => vec![Painted::Shading, Painted::Fill],
+        "xform_XXXDecode" => vec![Painted::Form],
+        "smask_XXXDecode" | "mask_png" | "imask_ffffd8" | "dct_soi_eoi" | "e5_absent"
+        | "ix_image" | "ix_three_image" => vec![Painted::Image],
+        "inline_after_XXXDecode" => vec![Painted::InlineImage],
+        _ => Vec::new(),
+    }
+}
+
 /// The T4 rows of S1-102: the case, its twin and the note texts the case writes.
 fn twin_rows() -> Vec<(&'static str, Pdf, Pdf, Vec<String>)> {
     let mut rows = Vec::new();
@@ -592,7 +617,7 @@ fn twin_rows() -> Vec<(&'static str, Pdf, Pdf, Vec<String>)> {
         "xform_XXXDecode",
         xform("/X1 Do 1 0 0 0 k 60 60 30 30 re f"),
         xform("1 0 0 0 k 60 60 30 30 re f"),
-        vec!["Do: form with filter /XXXDecode: Ghostscript does not draw the form".into()],
+        vec!["Do: form with filter /XXXDecode: the form is not drawn".into()],
     ));
     // K7, K8 on four paths of measure `s1102_kinds`; gs draws none of the images, so the twin has
     // no image.
@@ -676,7 +701,7 @@ fn twin_rows() -> Vec<(&'static str, Pdf, Pdf, Vec<String>)> {
         "dctg_noeoi",
         gray32(&full[..full.len() - 2]),
         gray32(&full),
-        vec!["image: DCT: data ends without EOI: drawn whole, as gs does".into()],
+        vec!["image: DCT: data ends without EOI: drawn whole".into()],
     ));
     // S1-112 P1, T5 (`w_only_lit` of measure `s1112_hexmodel`): the bad hexadecimal
     // string is no operand, its rest is read on and its `>` ignored; the page is drawn as the
@@ -695,9 +720,9 @@ fn twin_rows() -> Vec<(&'static str, Pdf, Pdf, Vec<String>)> {
         ),
         vec![
             "hexadecimal string with an invalid character: no operand, read on after its bad \
-             pair, as gs does"
+             pair"
                 .into(),
-            "closing delimiter > without an opening one: ignored, as gs does".into(),
+            "closing delimiter > without an opening one: ignored".into(),
         ],
     ));
     // T2 of S1-121 (measure `s1121_kinds`): an image XObject without `/ColorSpace` (`e5_absent`,
@@ -724,7 +749,7 @@ fn twin_rows() -> Vec<(&'static str, Pdf, Pdf, Vec<String>)> {
         "e5_absent",
         image_page("", true),
         image_page("", false),
-        vec!["image XObject without /ColorSpace: not drawn (E5)".into()],
+        vec!["image XObject without /ColorSpace: not drawn".into()],
     ));
     let indexed = "/ColorSpace [/Indexed /DeviceGray 1 null]";
     rows.push((
@@ -774,6 +799,25 @@ fn twin_rows() -> Vec<(&'static str, Pdf, Pdf, Vec<String>)> {
         nested(true),
         nested(false),
         vec!["cs: Indexed has no table".into()],
+    ));
+    // An XObject of `/Subtype /PS` without `/BBox`, `/Width` and `/Height` is not drawn, as gs
+    // does (measure `s1165_main`, `xs_ps`); the twin without the `Do`.
+    let ps = |draw: bool| {
+        page(
+            if draw {
+                "0.3 0 0 0 k 0 0 100 100 re f q 40 0 0 40 30 50 cm /X1 Do Q"
+            } else {
+                "0.3 0 0 0 k 0 0 100 100 re f"
+            },
+            "/XObject << /X1 5 0 R >>",
+            vec![stream("/Type /XObject /Subtype /PS", b"0 0 moveto")],
+        )
+    };
+    rows.push((
+        "xs_ps",
+        ps(true),
+        ps(false),
+        vec!["XObject of /Subtype /PS without /BBox, /Width and /Height: not drawn".into()],
     ));
     rows.extend(icc_count_rows());
     rows.extend(short_table_rows());
@@ -1111,12 +1155,12 @@ fn narrowings_stay_refusals() {
         (
             "brotli",
             image("/Filter /BrotliDecode", b"\x10\x80\xc0\xff"),
-            "R7+ (S1-17): filter /BrotliDecode",
+            "filter /BrotliDecode",
         ),
         (
             "dctg_trunc",
             gray32(&full[..GRAY_SCAN + 250]),
-            "R7+ (S1-17): DCT: data truncated (JWRN_JPEG_EOF)",
+            "DCT: data truncated (JWRN_JPEG_EOF)",
         ),
         ("inline_after_png", inline_png, DCT_FAILED),
         ("dct_soi_smask", soi_smask, DCT_FAILED),
@@ -1148,7 +1192,7 @@ fn narrowings_stay_refusals() {
         ("/BrotliDecode", Err("/BrotliDecode")),
         (
             "[/XXXDecode /FlateDecode]",
-            Ok("Do: form with filter /XXXDecode: Ghostscript does not draw the form"),
+            Ok("Do: form with filter /XXXDecode: the form is not drawn"),
         ),
     ] {
         let form = page(
@@ -1191,8 +1235,7 @@ const E1_BITS: [u8; 9] = [0xA5, 0xA0, 0x5A, 0x50, 0xC3, 0xC0, 0xFF, 0xF0, 0x00];
 const E1_INLINE: &[u8] = b"q 48 0 0 24 4 4 cm BI /W 12 /H 6 /CS /G /BPC 8 ID ";
 const E1_SENTINEL: &str = " 0 0 0 1 k 52 0 4 4 re f";
 const E1_ROWS: &str = "image: data is less than W·H";
-const E1_PAST_EI: &str =
-    "inline image without a filter: W·H bytes taken past EI, as Ghostscript does";
+const E1_PAST_EI: &str = "inline image without a filter: W·H bytes taken past EI";
 
 /// The 12 × 6 8-bit pattern of `s196_e1_gen.py` (`value`), component `k`.
 fn e1_pattern(k: usize) -> Vec<u8> {
@@ -1410,7 +1453,10 @@ fn short_image_data_draws_as_gs() {
             "{name}: {texts:?}"
         );
         if name == "smask_png_tail" {
-            assert!(!texts.iter().any(|t| t.contains("(E1)")), "{texts:?}");
+            assert!(
+                !texts.iter().any(|t| t.contains("data is less than W·H")),
+                "{texts:?}"
+            );
         }
     }
 }
@@ -1459,7 +1505,7 @@ fn short_image_narrowings_stay_refusals() {
                 b"",
                 "",
             ),
-            "data is less than W·H: rows 8 of 12 (E1)",
+            "data is less than W·H: rows 8 of 12",
         ),
     ];
     for (name, pdf, kind) in cases {
@@ -1523,7 +1569,7 @@ fn tint_run(pdf: &Pdf, composite: bool) -> Result<Rendered, Error> {
 #[test]
 fn few_tint_results_draw_as_gs() {
     let fill = "/CS0 cs 0.7 scn 20 20 60 60 re f";
-    let note = "error evaluating the tint function: fewer results than outputs, drawn as gs does";
+    let note = "error evaluating the tint function: fewer results than outputs, drawn";
     let equivalent = format!("equivalent: {note}");
     let empty = tint_run(&tint_page(""), true).expect("the page without the fill");
     let spot = tint_run(&tint_page(fill), true).expect("tint_spot, tiff32nc");

@@ -138,11 +138,15 @@ features! {
     // 4).
     // `image_smask_in_mask` is 'R10' since step 5a: it is drawn by the standard (ISO 32000-1, Table
     // 89, `SMask`), where gs differs: `pdf.by_standard`. `soft_light` is 'R10' since part 1 of
-    // S1-49: it is drawn by ISO 32000-1 §11.3.5 (16 bit: with the O13 count).
+    // S1-49: it is drawn by ISO 32000-1 §11.3.5 (16 bit: with the O13 count). `group_space` is
+    // 'R10' since P3f of S1-252: every group `/CS` is drawn by ISO 32000-2 §11.6.6 (D6): CalGray
+    // and CalRGB by their own profiles, CalCMYK as DeviceCMYK, a forbidden one ignored or its form
+    // not drawn, with a `pdf.content` note; the feature remains: it shows where the space is
+    // neither a device nor an ICCBased one.
     SoftLight = "soft_light", "R10";
     ImageSmaskInMask = "image_smask_in_mask", "R10";
     GroupSubtype = "group_subtype", "R10+";
-    GroupSpace = "group_space", "R10+";
+    GroupSpace = "group_space", "R10";
     // Brief S1-20, R2: the gs compositor is enabled by the page resources (`research/27` §1).
     // It is set by `ifpdf-render` (module `gs_compositor`), never by the interpreter.
     GsCompositor = "gs_compositor", "R10";
@@ -152,21 +156,22 @@ features! {
     // management, as gs does, Ilya's decision 2026-12-01: 'R10'), the feature remains: it shows
     // where the mask is CIE. CalRGB and CalGray in the tree of the soft mask's drawing space (the
     // space itself, the base of Indexed and of a pattern, the alternate of Separation and DeviceN)
-    // have no model in the render ('R5+'). Not at the end of the enumeration: as in S1-20, the last
-    // four are held by `tests/s114.rs`.
+    // are converted into the space of the mask group by colour management since P3g of S1-252
+    // (ISO 32000-2 §11.6.5.1, §10.3; D4): 'R10', the feature remains: it shows where. Not at the
+    // end of the enumeration: as in S1-20, the last four are held by `tests/s114.rs`.
     SoftMaskCie = "soft_mask_cie", "R10";
-    CalInSoftMask = "cal_in_soft_mask", "R5+";
+    CalInSoftMask = "cal_in_soft_mask", "R10";
     // Brief S1-34, R10: `/DefaultRGB` of the current resources when DeviceRGB is selected: a
     // replacement by ISO 32000-2 §8.6.5.6. Not at the end of the enumeration: the last four are
     // held by `tests/s114.rs`, new ones go before `Transfer` (`tests/s129.rs`).
     DefaultRgb = "default_rgb", "R5";
     // Brief S1-41, R5; diff review of part 2, M3: a Type0 font refused because of its CMap (a name
     // not among the 141 and not `Identity-*`, a broken stream) is visible to the census without
-    // rendering (principle 2). The class is 'gs draws, we do not', like the `GsOnly` refusal: we do
+    // rendering (principle 2). The class is the font key 'font not drawn', like the `GsOnly` refusal: we do
     // not replace Type0 with a simple font, and there is no 'later' task (coordinator's decision,
     // `review.md`, diff review of part 2, item 6). Not at the end of the enumeration: as in S1-20,
     // the last four are held by `tests/s114.rs`.
-    TextType0CMapRefused = "text_type0_cmap_refused", "gs draws, we do not";
+    TextType0CMapRefused = "text_type0_cmap_refused", "font not drawn";
     // Brief S1-15, R10 item 10, measurement P1: `/TR`, `/TR2` as a function or an array change the
     // gs plates; the transfer model is not measured. Not at the end of the enumeration: the last
     // three are held by the test of S1-14 (`tests/s114.rs`, `new_features_come_last`), as in S1-20.

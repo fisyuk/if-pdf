@@ -21,6 +21,7 @@ const TAIL: &str = " (AB) Tj ET 1 1 0 0 k 110 110 50 50 re f ";
 struct Seen(Vec<String>);
 
 impl Sink for Seen {
+    fn omitted(&mut self, _: ifpdf_content::Omitted) {}
     fn operator(&mut self, op: &Operator<'_>) -> Flow {
         self.0.push(format!(
             "operator {} {:?} visible {} compat {}",
@@ -217,7 +218,7 @@ fn as_twin(shape: &[u8], twin: &[u8], gs: bool, texts: &[&str]) -> Result<(), St
     Ok(())
 }
 
-const CLOSER: &str = "without an opening one: ignored, as gs does";
+const CLOSER: &str = "without an opening one: ignored";
 const UNKNOWN_RC: &str = "unknown operator }: skipped";
 const UNKNOWN_LC: &str = "unknown operator {: skipped";
 const FEW_TJ: &str = "too few operands for Tj";
@@ -426,7 +427,7 @@ fn glued_tokens_as_gs() {
     ];
     for (shape, twin, token, split) in parts {
         let fill = |text: &str| text.replace("{rect}", rect).replace("{blue}", blue);
-        let note = format!("unknown operator {token}: read as the operators {split}, as gs does");
+        let note = format!("unknown operator {token}: read as the operators {split}");
         check(
             token,
             as_twin(
@@ -470,7 +471,7 @@ fn glued_tokens_as_gs() {
             "BXq",
             format!("BXq {rect}f Q EX{blue}"),
             format!("BX q {rect}f Q EX{blue}"),
-            "unknown operator BXq: read as the operators BX q, as gs does".into(),
+            "unknown operator BXq: read as the operators BX q".into(),
         ),
         (
             "0.5 fg",
@@ -488,7 +489,7 @@ fn glued_tokens_as_gs() {
             "EIQ",
             image("abcd EIQ", ""),
             image("abcd EI Q", ""),
-            "inline image ended by EIQ: read as EI Q, as gs does".into(),
+            "inline image ended by EIQ: read as EI Q".into(),
         ),
     ];
     for (name, shape, twin, note) in rows {
@@ -531,8 +532,7 @@ fn glued_tokens_as_gs() {
         outcome.warnings.iter().any(|note| {
             note.code == "pdf.by_standard"
                 && note.text
-                    == "by the standard (ISO 32000-2 §7.8.2), gs differs: unknown operator fQ in \
-                        BX…EX skipped; gs runs it as the operators f Q"
+                    == "by the standard (ISO 32000-2 §7.8.2): unknown operator fQ in BX…EX skipped"
         })
     };
     let stopped = stop_outcome(&shape);
@@ -660,7 +660,7 @@ fn bad_hexadecimal_string_is_read_on_through() {
     }
     // D5 of S1-160: read past the `>`; each comment row its text without `<48G5 %> Tj` and the
     // line break (the `>` forgotten, the `5` skipped with its bad pair).
-    const PAST: &str = "read past its >, as gs does";
+    const PAST: &str = "read past its >";
     let read: [(&str, String, String); 9] = [
         (
             "an array past >",
@@ -780,7 +780,7 @@ fn bad_hexadecimal_string_is_read_on_through() {
             "cut by a boundary",
             page(&[&format!("{TEXT}<48"), &tail("G5> Tj")]),
             page(&[&tail(TEXT)]),
-            "hexadecimal string cut by the end of a /Contents part: dropped, as gs does",
+            "hexadecimal string cut by the end of a /Contents part: dropped",
         ),
     ];
     for (name, shape, twin, note) in &ends {
@@ -845,7 +845,7 @@ fn bad_hexadecimal_string_is_read_on_through() {
 }
 
 const HEX_ITEM: &str = "hexadecimal string with an invalid character inside an array or a dictionary: \
-                        no item, read on after its bad pair, as gs does";
+                        no item, read on after its bad pair";
 const CLOSED: &str = "operand not parsed: hexadecimal string with an invalid character closed by >> \
                       inside an array";
 
@@ -982,11 +982,10 @@ fn bad_hexadecimal_string_inside_an_array_or_a_dictionary_is_read_on() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
-const UNPAIRED: &str = "dictionary whose items do not pair: dropped, as gs does";
+const UNPAIRED: &str = "dictionary whose items do not pair: dropped";
 const UNPAIRED_ITEM: &str =
-    "dictionary whose items do not pair inside an array or a dictionary: no item, as gs does";
-const UNPAIRED_IMAGE: &str =
-    "inline image dictionary whose items do not pair: not drawn, as gs does";
+    "dictionary whose items do not pair inside an array or a dictionary: no item";
+const UNPAIRED_IMAGE: &str = "inline image dictionary whose items do not pair: not drawn";
 const NO_BMC: &str = "EMC without BMC (class 2)";
 
 /// T2 (brief S1-137, D1 to D4; measures `s1137_twin`, `s1137_skip`: gs draws page 1 as page 2).
@@ -1162,9 +1161,11 @@ fn end_of_stream_note_names_the_failure() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
-const BDC_PROPERTY: &str = "BDC with a property list that is neither a name nor a dictionary (§14.6.2): opened without properties, as gs does (class 2)";
-const DP_PROPERTY: &str = "DP with a property list that is neither a name nor a dictionary (§14.6.2): marked, as gs does (class 2)";
-const BDC_TAG: &str = "BDC with a tag that is not a name (§14.6.1, Table 352): opened without properties, as gs does (class 2)";
+const BDC_PROPERTY: &str = "BDC with a property list that is neither a name nor a dictionary (§14.6.2): opened without properties (class 2)";
+const DP_PROPERTY: &str =
+    "DP with a property list that is neither a name nor a dictionary (§14.6.2): marked (class 2)";
+const BDC_TAG: &str =
+    "BDC with a tag that is not a name (§14.6.1, Table 352): opened without properties (class 2)";
 
 /// Whether the outcome has the `pdf.content` note `text`.
 fn class2(outcome: &Outcome, text: &str) -> bool {
@@ -1343,7 +1344,7 @@ fn nul_names_as_gs() {
     for (cs, gs) in [("/Q", true), ("/G#00", true), ("/Q", false)] {
         let (got, seen) = go(&page(&[&image(cs), SQUARE]), gs);
         let (_, twin) = go(&page(&[SQUARE]), gs);
-        if painted(&seen) != painted(&twin) || !drawn(&got, &["the image not drawn, as gs does"]) {
+        if painted(&seen) != painted(&twin) || !drawn(&got, &["the image not drawn"]) {
             wrong.push(format!("/CS {cs} (gs {gs}): {seen:?} {:?}", got.repairs));
         }
     }
@@ -1503,7 +1504,7 @@ fn quiet(outcome: &Outcome) -> bool {
 #[test]
 fn opening_delimiters_read_as_marks() {
     const RED: &str = "1 0 0 rg 20 20 60 60 re f";
-    const MARK: &str = "read as a mark, as gs does (class 2)";
+    const MARK: &str = "read as a mark (class 2)";
     let mut wrong = Vec::new();
     // The operands before the mark dropped: `re` is short of operands.
     let (got, seen) = go(&page(&["0 1 1 0 k 20 20 [ 60 60 re f"]), true);
@@ -1714,6 +1715,7 @@ fn marks_nest_no_deeper_than_the_reader() {
 struct Fills(Vec<Vec<f64>>);
 
 impl Sink for Fills {
+    fn omitted(&mut self, _: ifpdf_content::Omitted) {}
     fn paint(&mut self, paint: &Paint<'_>) -> Flow {
         if let PaintKind::Path { .. } = paint.kind {
             self.0.push(paint.state.fill.components.to_vec());
@@ -1768,12 +1770,12 @@ fn number_words_as_gs() {
         (
             "0 1 1 0 k 20 20 60 60re f",
             "0 1 1 0 k 20 20 60 60 re f",
-            "word 60re read as the number 60 and the word re, as gs does",
+            "word 60re read as the number 60 and the word re",
         ),
         (
             "0 1 1 0 k 20 20 60 60 re 1f n",
             "0 1 1 0 k 20 20 60 60 re 1 f n",
-            "word 1f read as the number 1 and the word f, as gs does",
+            "word 1f read as the number 1 and the word f",
         ),
     ] {
         if let Err(error) = as_twin(&one(shape), &one(twin), true, &[text]) {
@@ -1819,11 +1821,11 @@ fn number_words_as_gs() {
     }
     let (got, _) = go(&one(&format!("0 1 1 0 k 0 0 0 . k{SQUARE}")), true);
     let stop = stop_outcome(&one(&format!("0 1 1 0 k 0 0 0 . k{SQUARE}")));
-    if !class2(&got, "word . read as 0, as gs does (class 2)") || !quiet(&stop) {
+    if !class2(&got, "word . read as 0 (class 2)") || !quiet(&stop) {
         wrong.push(format!(". k: {:?} {:?}", got.warnings, stop.repairs));
     }
     let stop = stop_outcome(&one(&format!("0 0 0 0.5- k{SQUARE}")));
-    if !stopped(&stop, "word 0.5- read as the number 0.5, as gs does") {
+    if !stopped(&stop, "word 0.5- read as the number 0.5") {
         wrong.push(format!("stop, 0.5- k: {:?}", stop.repairs));
     }
     // As before: without the gs reading, inside `BX`…`EX`, with an open mark.
@@ -1876,11 +1878,12 @@ fn long_integers_and_far_references_as_gs() {
     let (_, want) = fills(&one(&format!("1 0 0 0 k{SQUARE}")));
     let colours = clamped(colours);
     if colours != want
-        || !drawn(
+        || !drawn(&got, &["integer out of i64 range: read as a real"])
+        || !coded(
             &got,
-            &["integer out of i64 range: read as a real, as gs does"],
+            "pdf.gs_limit",
+            "|integer part| ≥ 2^31 (real) or above 2^32 − 1 (integer)",
         )
-        || !coded(&got, "pdf.gs_limit", "beyond the Ghostscript read limit")
     {
         wrong.push(format!(
             "{long}: {colours:?} {:?} {:?}",
@@ -2089,7 +2092,7 @@ fn path_operand_faults_as_gs() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
-const BI_TEXT: &str = "BI inside a text object: executed, as gs does (class 2)";
+const BI_TEXT: &str = "BI inside a text object: executed (class 2)";
 
 /// T4 (brief S1-165, D3; measures `s1165_main`, `ii_hex`; `s1165_more`, `ii_odd_txt`,
 /// `ii_key_txt` and its twin), gs reading on: a valid inline image inside a text object is
@@ -2179,18 +2182,13 @@ fn long_number_tokens_in_content() {
     {
         wrong.push(format!("401: {seen:#?} {:?}", outcome.repairs));
     }
-    if !stopped(&stop_outcome(&shape), "the rest read as 0, as gs does") {
+    if !stopped(&stop_outcome(&shape), "the rest read as 0") {
         wrong.push("401, stop".to_owned());
     }
     let shape = rect(&format!("1{}", "0".repeat(511)));
     let (outcome, seen) = go(&shape, true);
     let short = seen.iter().any(|line| line.starts_with("operator re"));
-    if short
-        || !drawn(
-            &outcome,
-            &["no operand, as gs does", "too few operands for re"],
-        )
-    {
+    if short || !drawn(&outcome, &["no operand", "too few operands for re"]) {
         wrong.push(format!("512: {seen:#?} {:?}", outcome.repairs));
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
@@ -2287,7 +2285,7 @@ fn encoded(dict: &str, data: &[u8], form: bool, draws: usize) -> Vec<u8> {
     }
 }
 
-const BEFORE: &str = "the bytes decoded before it read, as gs does";
+const BEFORE: &str = "the bytes decoded before it read";
 
 /// T6 (brief S1-165, D5; measures `s1165_main`, `cf_pngtail`, `cf_flbad`, `cf_png5`,
 /// `cf_flform`; S1-96 `content_png_tail`), gs reading on, every stream under 8 KiB (one inflate
@@ -2426,7 +2424,7 @@ fn content_decode_faults_as_gs() {
 #[test]
 fn forms_with_unknown_filters_as_gs() {
     let mut wrong = Vec::new();
-    const K6: &str = "Ghostscript does not draw the form";
+    const K6: &str = "the form is not drawn";
     for (filter, name) in [
         ("/FooDecode", "FooDecode"),
         ("[/XXXDecode]", "XXXDecode"),

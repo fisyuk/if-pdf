@@ -332,7 +332,7 @@ pub(crate) fn layout(page: &Page<'_>, options: &Options) -> Result<Read<Layout>,
         warnings.push(crate::warning(
             ifpdf_content::BY_STANDARD,
             format!(
-                "by the standard (ISO 32000-1 Table 30, §14.11.2: the media size is the page box), gs differs: the page {} × {} pt is fitted to the format {} ({} × {} pt)",
+                "by the standard (ISO 32000-1 Table 30, §14.11.2: the media size is the page box): the page {} × {} pt is kept, not fitted to the paper size {} ({} × {} pt)",
                 m.page[0], m.page[1], m.name, m.format[0], m.format[1]
             ),
         ));

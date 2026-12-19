@@ -1,0 +1,136 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PageLine",
+  "description": "One line of the file: the records of one drawn page.",
+  "type": "object",
+  "properties": {
+    "input": {
+      "description": "The input file's number on the command line, from 1.",
+      "type": "integer",
+      "format": "uint",
+      "minimum": 0
+    },
+    "more": {
+      "description": "The records past the limit, counted by reason.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "integer",
+        "format": "uint64",
+        "minimum": 0
+      }
+    },
+    "omitted": {
+      "description": "The records in birth order, at most 1024 (`docs/guide/omitted.md`).",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Record"
+      }
+    },
+    "page": {
+      "description": "The page number in the document, from 1.",
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "input",
+    "page",
+    "omitted",
+    "more"
+  ],
+  "$defs": {
+    "Record": {
+      "description": "One object the page leaves out wholly or in part (`docs/guide/omitted.md`).",
+      "type": "object",
+      "properties": {
+        "bounds": {
+          "description": "`[left, bottom, right, top]` in the page's default user space, unrotated; may be larger\nthan the object.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "maxItems": 4,
+          "minItems": 4
+        },
+        "clause": {
+          "description": "The clause of ISO 32000-2 the object breaks, where the note names one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "code": {
+          "description": "The code of the warning born with the record.",
+          "type": "string"
+        },
+        "kind": {
+          "description": "What the file asks to paint: `Fill`, `Stroke`, `FillStroke`, `Text`, `Image`,\n`InlineImage`, `Form`, `Shading`, `Annotation`, `Stream`, `XObject`.",
+          "type": "string"
+        },
+        "object": {
+          "description": "The object `[number, generation]`.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "maxItems": 2,
+          "minItems": 2
+        },
+        "offset": {
+          "description": "The operator's byte offset in the decoded stream.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "reason": {
+          "description": "The reason id, one of the reasons table of `docs/guide/omitted.md`.",
+          "type": "string"
+        },
+        "stream": {
+          "description": "The content stream `[number, generation]` of the painting operator.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "maxItems": 2,
+          "minItems": 2
+        },
+        "text": {
+          "description": "The text of the warning born with the record.",
+          "type": "string"
+        },
+        "whole": {
+          "description": "The object is left out wholly; false: in part.",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "reason",
+        "code",
+        "text",
+        "whole"
+      ]
+    }
+  }
+}

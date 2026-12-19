@@ -9,7 +9,7 @@ mod jump;
 mod marked;
 
 pub use marked::{Gauge, GaugeFonts};
-mod stroke;
+pub(crate) mod stroke;
 
 pub(crate) mod compose;
 mod shows;
@@ -37,6 +37,9 @@ use crate::{Bits, ColorSpent, Error, Features, Options, Plane, Plates, Samples, 
 pub(crate) use areas::{AreaRecord, Nodes};
 pub(crate) use jump::{Agg, ColorEnd, ColorOut, stroke_gradient};
 pub(crate) use shows::FontEnd;
+/// The list entry of a font refusal, for the census test of the printed words (brief S1-255, T3b).
+#[cfg(test)]
+pub(crate) use text::refused_font;
 
 /// The largest number of exact Indexed indices per page (S7): beyond it — the index by the parse
 /// float, as before. A record exists only for the tokens whose index by the standard changes the
@@ -314,9 +317,9 @@ pub(crate) struct Device<'d> {
     /// The CMYK equivalents of the named planes ([`Device::equivalents`]).
     equivalents: Vec<Option<[u16; 4]>>,
     /// The colourants without an equivalent — a refusal kind with the colourant name (diff review
-    /// of step 4 S1-16, item 1): for a not-ready alternate kind (`true`, to `R5+`) and for a gs
-    /// complaint (`false`, to 'Ilya'); the cause — in the colour conversion records.
-    pub(crate) equivalent_kinds: Vec<(bool, String)>,
+    /// of step 4 S1-16, item 1) for a gs complaint (to 'Ilya'); the cause — in the colour
+    /// conversion records.
+    pub(crate) equivalent_kinds: Vec<String>,
     /// The colour conversion work after the converter is taken off.
     color: ColorSpent,
     /// The count of the kind Ts5 at the render depth (brief S1-50, Ts5a): a snapshot when the
@@ -359,6 +362,29 @@ pub(crate) struct Device<'d> {
     far: bool,
     /// The page images (brief S1-17): the decompression counter and the kinds along the way.
     pub(crate) images: crate::image::Page<'d>,
+    /// The records of the objects the page leaves out: the interpreter's, handed
+    /// by [`Sink::omitted`], and the device's own ([`Device::omit`]).
+    pub(crate) omitted: ifpdf_model::Omissions,
+    /// The outer paints of the cells and glyphs being run: the first is the
+    /// outermost, by which the device folds its own records.
+    outers: Vec<ifpdf_content::Outer>,
+    /// The device's records born inside the cells and glyphs of the outer paint that can still
+    /// paint ([`Folds`]).
+    folded: Folds,
+    /// The colour the converter left out at the paint in hand: the sides
+    /// (1 the fill, 2 the stroke) and the first record's reason and note.
+    colour_out: ColourOut,
+    /// The page's media box: the bounds of a `sh` record ([`Paint::omitted`]).
+    pub(crate) media: ifpdf_model::Rect,
+    /// The place of the last operator: the place of a record born at a scope (`gs`, `Do`).
+    last_op: Option<ifpdf_content::Pos>,
+    /// The soft masks the compositor leaves out: the paints drawn under
+    /// one birth its record.
+    mask_drops: Vec<MaskDrop>,
+    /// The mask being opened is left out (reason, code, text, per paint): [`Device::mask_drop`].
+    mask_left: Option<(&'static str, &'static str, String, bool)>,
+    /// The note of a group colour space §11.6.6 excludes, for the record of what it leaves out.
+    group_text: Option<String>,
     /// The profiles of the set — the recipe S1-15 (JPX `colr` 16, 17; brief S1-17, R11).
     pub(crate) recipe: crate::Recipe,
     /// Text: the fonts of the page render (brief S1-18); `None` — the text census gave none.
@@ -388,6 +414,9 @@ pub(crate) struct Device<'d> {
     /// Depth of Type 3 glyph procedures being run: inside one every object is text for the colour
     /// keys (`Keys::color`; brief S1-78-P3, item 1).
     glyph_scopes: u32,
+    /// The depth of a records run's cell (`Scope::Pattern` with `records_only`) and the scopes
+    /// inside it: nothing is drawn, registered or answered with tiles; only records are born.
+    pub(crate) records_depth: u32,
     /// The page shadings (brief S1-19).
     pub(crate) shading: crate::shading::Page,
     /// The regions drawn with tiling patterns, waiting for tiles (brief S1-49, part 3).
@@ -1257,6 +1286,20 @@ impl<'d> Device<'d> {
             in_fill_stroke: false,
             far: false,
             images: crate::image::Page::new(&options.limits),
+            omitted: ifpdf_model::Omissions::default(),
+            outers: Vec::new(),
+            folded: Folds::default(),
+            colour_out: ColourOut::default(),
+            last_op: None,
+            mask_drops: Vec::new(),
+            mask_left: None,
+            group_text: None,
+            media: ifpdf_model::Rect {
+                left: 0.0,
+                bottom: 0.0,
+                right: 0.0,
+                top: 0.0,
+            },
             recipe: options.profiles.recipe(),
             text: match library {
                 Some(library) => {
@@ -1270,6 +1313,7 @@ impl<'d> Device<'d> {
             marks: marked::Marks::new(doc, library, options.fonts.limits()),
             strokes: stroke::Strokes::new(layout, options, composing),
             glyph_scopes: 0,
+            records_depth: 0,
             live: None,
             held: None,
             fonts: None,
@@ -1618,35 +1662,30 @@ impl<'d> Device<'d> {
 
     /// The CMYK equivalents of the named planes `planes` (brief S1-16, R10) — after the pass,
     /// before the converter is taken off ([`Device::take_notes`]): a failure of an equivalent is
-    /// written as a complaint, a not-ready alternate kind — as not-ready (`R5+`, the space flag of
-    /// the first registration), and without a 'draft' it is a page refusal (R11); such a plane has
-    /// no equivalent.
+    /// written as a complaint, and without a 'draft' it is a page refusal (R11); an alternate of a
+    /// kind that is not ready is the converter's note, never a refusal (brief S1-252, part 2);
+    /// such a plane has no equivalent.
     pub(crate) fn equivalents(&mut self, planes: &ifpdf_color::Planes) -> Result<(), Error> {
         let Some(converter) = self.converter.as_mut() else {
             return Ok(());
         };
         let mut equivalents = Vec::with_capacity(planes.named());
         for plane in 0..planes.named() {
-            let failed = match converter.equivalent_cmyk(plane)? {
+            match converter.equivalent_cmyk(plane)? {
                 Equivalent::Frac(frac) => {
                     equivalents.push(Some(frac));
                     continue;
                 }
                 // A tint function with fewer results: the plate stays without an equivalent, its
-                // note is drawn, never a refusal (brief S1-172, D3).
-                Equivalent::Free | Equivalent::Drawn => {
+                // note is drawn, never a refusal (brief S1-172, D3). An alternate of a kind that
+                // is not ready: the plate is painted, the composite lacks the ink, the note is
+                // the converter's (brief S1-252, part 2).
+                Equivalent::Free | Equivalent::Drawn | Equivalent::Unready => {
                     equivalents.push(None);
                     continue;
                 }
-                Equivalent::Unready => {
-                    let feature = planes
-                        .first(plane)
-                        .map_or(Feature::Separation, |first| space_feature(&first.space));
-                    self.unready.insert(feature);
-                    true
-                }
-                Equivalent::Refused => false,
-            };
+                Equivalent::Refused => {}
+            }
             equivalents.push(None);
             // The process ones (0…3) always have an equivalent; a spot colourant — `spots()[plane −
             // 4]`.
@@ -1656,10 +1695,8 @@ impl<'d> Device<'d> {
                 .map_or_else(String::new, |name| {
                     name.as_bytes().escape_ascii().to_string()
                 });
-            self.equivalent_kinds.push((
-                failed,
-                format!("colourant {name}: CMYK equivalent is not computed"),
-            ));
+            self.equivalent_kinds
+                .push(format!("colourant {name}: CMYK equivalent is not computed"));
         }
         self.equivalents = equivalents;
         Ok(())
@@ -2795,7 +2832,7 @@ impl<'d> Device<'d> {
                 if self.list.failed {
                     return Err(Error::Pdf(ifpdf_model::Error::new(
                         ifpdf_model::ErrorKind::Unsupported,
-                        "compositor: the lcms link of the group buffer failed".to_string(),
+                        "compositor: the colour transform of the group buffer failed".to_string(),
                     )));
                 }
                 // `join` keeps the shared buffer only when every band has it.
@@ -2840,7 +2877,7 @@ impl<'d> Device<'d> {
                 if self.list.failed {
                     return Err(Error::Pdf(ifpdf_model::Error::new(
                         ifpdf_model::ErrorKind::Unsupported,
-                        "compositor: the lcms link of the group buffer failed".to_string(),
+                        "compositor: the colour transform of the group buffer failed".to_string(),
                     )));
                 }
                 joined
@@ -2922,11 +2959,20 @@ impl<'d> Device<'d> {
             return Ok(false);
         };
         let exact = exact_of(&self.exact_index, color);
+        let before = converter.last_note().map(|note| note.0);
         match converter.paint_exact(color, exact, state, Op::Fill, &mut self.ink)? {
             Painted::Ink => {}
-            Painted::Nothing | Painted::Cancelled | Painted::Refused => return Ok(false),
+            Painted::Nothing => {
+                self.colour_nothing(1, before, &color.space);
+                return Ok(false);
+            }
+            painted @ (Painted::Cancelled | Painted::Refused) => {
+                self.colour_left(1, painted, before, &color.space);
+                return Ok(false);
+            }
             Painted::Unready => {
                 self.unready.insert(space_feature(&color.space));
+                self.colour_left(1, Painted::Unready, before, &color.space);
                 return Ok(false);
             }
         }
@@ -3053,19 +3099,23 @@ fn shading_fill(state: &GState<'_>) -> bool {
     shading_fill_pattern(state).is_some()
 }
 
-/// The shading pattern of the fill colour, if there is one.
-pub(crate) fn shading_fill_pattern<'a>(
-    state: &GState<'a>,
-) -> Option<Arc<ifpdf_content::PatternRef<'a>>> {
-    match &*state.fill.space {
-        ColorSpace::Pattern { .. } => state
-            .fill
+/// The shading pattern of a colour, if it is one.
+fn shading_side<'a>(color: &Color<'a>) -> Option<Arc<ifpdf_content::PatternRef<'a>>> {
+    match &*color.space {
+        ColorSpace::Pattern { .. } => color
             .pattern
             .as_ref()
             .filter(|p| p.shading.is_some())
             .cloned(),
         _ => None,
     }
+}
+
+/// The shading pattern of the fill colour, if there is one.
+pub(crate) fn shading_fill_pattern<'a>(
+    state: &GState<'a>,
+) -> Option<Arc<ifpdf_content::PatternRef<'a>>> {
+    shading_side(&state.fill)
 }
 
 /// A refusal kind of the pattern guard (brief S1-73 P2, T1): a pattern that reached the colour
@@ -3293,7 +3343,7 @@ impl Device<'_> {
                 if !paint.visible {
                     return Flow::Continue;
                 }
-                match crate::image::draw(self, paint, image) {
+                match crate::image::draw(self, paint, image, false) {
                     Ok(()) => Flow::Continue,
                     Err(error) => self.fail(error),
                 }
@@ -3353,7 +3403,37 @@ impl Device<'_> {
         // the ready kinds are drawn (brief S1-49, part 3), the not-ready ones are refused before
         // the cell (`refuse_tiling`). Soft masks are drawn by the compositor (brief S1-20).
         match scope {
-            Scope::Pattern { tile: None, .. } => Flow::Skip,
+            Scope::Pattern {
+                tile: None,
+                pattern,
+                outer,
+                ..
+            } => {
+                // No note at this skip: the record takes the user words of its kind.
+                let uncoloured = matches!(
+                    pattern.key(b"PaintType").as_ref().and_then(|v| v.object()),
+                    Some(Object::Int(2))
+                );
+                let feature = if uncoloured {
+                    ifpdf_content::Feature::TilingUncolored
+                } else {
+                    ifpdf_content::Feature::TilingColored
+                };
+                let text = crate::census::kind_text(TILING_LATER, feature, None);
+                self.omit(ifpdf_model::Omitted {
+                    kind: outer.kind,
+                    reason: "draft",
+                    clause: ifpdf_content::clause_of(&text),
+                    code: crate::image::DRAFT,
+                    text,
+                    bounds: outer.bounds,
+                    object: outer.object,
+                    stream: outer.stream,
+                    offset: outer.offset,
+                    whole: false,
+                });
+                Flow::Skip
+            }
             _ => Flow::Continue,
         }
     }
@@ -3405,11 +3485,413 @@ impl<'d> marked::Meter<'d> for Device<'d> {
     }
 }
 
+/// The colour the converter left out at the paint in hand ([`Device::colour_left`]).
+#[derive(Default)]
+struct ColourOut {
+    sides: u8,
+    note: Option<(&'static str, &'static str, String)>,
+}
+
+/// A soft mask the compositor leaves out.
+pub(crate) struct MaskDrop {
+    /// The mask of the state of the paints under it.
+    holder: Weak<ifpdf_content::SoftMask>,
+    /// The record: the mask's (born once, at the first paint drawn under it), or the note of
+    /// every paint under it, each left out whole (`per_paint`).
+    record: ifpdf_model::Omitted,
+    per_paint: bool,
+    said: bool,
+}
+
+/// The box of `rect` through `m`; None where not finite.
+pub(crate) fn rect_through(rect: &ifpdf_model::Rect, m: &[f64; 6]) -> Option<ifpdf_model::Rect> {
+    let mut out: Option<ifpdf_model::Rect> = None;
+    for (x, y) in [
+        (rect.left, rect.bottom),
+        (rect.right, rect.bottom),
+        (rect.right, rect.top),
+        (rect.left, rect.top),
+    ] {
+        let (x, y) = (m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]);
+        let r = out.get_or_insert(ifpdf_model::Rect {
+            left: x,
+            bottom: y,
+            right: x,
+            top: y,
+        });
+        r.left = r.left.min(x);
+        r.bottom = r.bottom.min(y);
+        r.right = r.right.max(x);
+        r.top = r.top.max(y);
+    }
+    out.filter(|r| {
+        [r.left, r.bottom, r.right, r.top]
+            .iter()
+            .all(|v| v.is_finite())
+    })
+}
+
+/// Whether `paint` is a `sh` or paints with a shading pattern: the shading's sites take its
+/// context.
+fn shaded_paint(paint: &Paint<'_>) -> bool {
+    let pattern = |color: &Color<'_>| {
+        matches!(&*color.space, ColorSpace::Pattern { .. })
+            && color.pattern.as_ref().is_some_and(|p| p.shading.is_some())
+    };
+    match &paint.kind {
+        PaintKind::Shading { .. } => true,
+        PaintKind::Path { fill, stroke, .. } => {
+            (fill.is_some() && pattern(&paint.state.fill))
+                || (*stroke && pattern(&paint.state.stroke))
+        }
+        PaintKind::Text { .. } => {
+            let render = paint.state.text.render;
+            (matches!(render, 0 | 2 | 4 | 6) && pattern(&paint.state.fill))
+                || (matches!(render, 1 | 2 | 5 | 6) && pattern(&paint.state.stroke))
+        }
+        PaintKind::Image(image) => image.masks.stencil && pattern(&paint.state.fill),
+    }
+}
+
+impl Device<'_> {
+    /// A record born at a scope: kind Form, `object` the form, bounds its
+    /// `/BBox` through `matrix` (its `/Matrix` and `ctm.exact`), the place of the operator that
+    /// entered it.
+    pub(crate) fn scope_record(
+        &self,
+        reason: &'static str,
+        code: &'static str,
+        text: String,
+        form: &ifpdf_model::Value,
+        bbox: &ifpdf_model::Rect,
+        matrix: &[f64; 6],
+    ) -> ifpdf_model::Omitted {
+        ifpdf_model::Omitted {
+            kind: ifpdf_model::Painted::Form,
+            reason,
+            clause: ifpdf_content::clause_of(&text),
+            code,
+            text,
+            bounds: rect_through(bbox, matrix),
+            object: form.id(),
+            stream: self.last_op.map(|at| at.stream.id()),
+            offset: self.last_op.map(|at| at.offset as usize),
+            whole: true,
+        }
+    }
+
+    /// The soft mask `holder` left out with `record`: the first paint drawn under it
+    /// births the record (`per_paint` false), or each paint its own, left out whole.
+    pub(crate) fn mask_drop(
+        &mut self,
+        holder: &Arc<ifpdf_content::SoftMask>,
+        record: ifpdf_model::Omitted,
+        per_paint: bool,
+    ) {
+        self.mask_drops
+            .retain(|drop| drop.holder.strong_count() > 0);
+        self.mask_drops.push(MaskDrop {
+            holder: Arc::downgrade(holder),
+            record,
+            per_paint,
+            said: false,
+        });
+    }
+
+    /// The records of the soft masks left out that `paint` is drawn under.
+    fn mask_records(&mut self, paint: &Paint<'_>) {
+        let Some(holder) = paint.state.soft_mask.as_ref() else {
+            return;
+        };
+        let Some(drop) = self
+            .mask_drops
+            .iter_mut()
+            .find(|drop| std::ptr::eq(drop.holder.as_ptr(), Arc::as_ptr(holder)))
+        else {
+            return;
+        };
+        if drop.per_paint {
+            let (reason, code, text) = (
+                drop.record.reason,
+                drop.record.code,
+                drop.record.text.clone(),
+            );
+            self.omit_paint(paint, reason, code, text, true);
+        } else if !drop.said {
+            drop.said = true;
+            let record = drop.record.clone();
+            self.omit(record);
+        }
+    }
+
+    /// The `matrix` record: a stroke whose device matrix `ctm.gs` is not
+    /// finite is not drawn; the record takes the page note `pdf.gs_limit`.
+    fn matrix_record(&mut self, paint: &Paint<'_>) {
+        let PaintKind::Path { fill, stroke, .. } = &paint.kind else {
+            return;
+        };
+        if !*stroke || paint.state.ctm.gs.iter().all(|v| v.is_finite()) {
+            return;
+        }
+        let whole = fill.is_none();
+        self.omit_paint(
+            paint,
+            "matrix",
+            "pdf.gs_limit",
+            crate::STROKE_BEYOND_GS.into(),
+            whole,
+        );
+    }
+
+    /// A paint of a records run: nothing drawn; an image's keys and
+    /// data and a shading's checks birth their records.
+    fn records_paint(&mut self, paint: &Paint<'_>) -> Flow {
+        if !paint.visible {
+            return Flow::Continue;
+        }
+        let checked = match &paint.kind {
+            PaintKind::Image(image) => crate::image::draw(self, paint, image, true),
+            // `sh`, and the shading patterns of a path's or a show's fill and stroke.
+            PaintKind::Shading { .. } | PaintKind::Path { .. } | PaintKind::Text { .. } => {
+                self.shaded_check(paint)
+            }
+        };
+        match checked {
+            Ok(()) => Flow::Continue,
+            Err(error) => self.fail(error),
+        }
+    }
+
+    /// The checks of the shadings `paint` paints ([`shaded_paint`]): `sh`'s, the fill's and the
+    /// stroke's shading patterns.
+    fn shaded_check(&mut self, paint: &Paint<'_>) -> Result<(), Error> {
+        let (fill, stroke) = match &paint.kind {
+            PaintKind::Shading { shading, space } => {
+                return crate::shading::check(self, shading, Arc::new((*space).clone()));
+            }
+            PaintKind::Path { fill, stroke, .. } => (fill.is_some(), *stroke),
+            PaintKind::Text { .. } => {
+                let render = paint.state.text.render;
+                (
+                    matches!(render, 0 | 2 | 4 | 6),
+                    matches!(render, 1 | 2 | 5 | 6),
+                )
+            }
+            PaintKind::Image(_) => (true, false),
+        };
+        for pattern in [
+            fill.then(|| shading_side(&paint.state.fill)).flatten(),
+            stroke.then(|| shading_side(&paint.state.stroke)).flatten(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            self.pattern_check(&pattern)?;
+        }
+        Ok(())
+    }
+
+    /// The checks of a shading pattern's shading ([`crate::shading::check`]).
+    fn pattern_check(&mut self, pattern: &ifpdf_content::PatternRef<'_>) -> Result<(), Error> {
+        let Some((space, _)) = &pattern.shading else {
+            return Ok(());
+        };
+        match crate::shading::resolve(self.doc, pattern.pattern.key(b"Shading"))? {
+            Some(value) => crate::shading::check(self, &value, Arc::clone(space)),
+            None => Ok(()),
+        }
+    }
+
+    /// The one way the device births its own records: inside a cell or a
+    /// glyph the outer paint's record, once per occurrence, inner place and reason.
+    pub(crate) fn omit(&mut self, record: ifpdf_model::Omitted) {
+        let Some(outer) = self.outers.first() else {
+            self.omitted.push(record);
+            return;
+        };
+        let first = self
+            .folded
+            .first(outer, record.stream, record.offset, record.reason);
+        let folded = ifpdf_model::Omitted {
+            kind: outer.kind,
+            bounds: outer.bounds,
+            object: outer.object,
+            stream: outer.stream,
+            offset: outer.offset,
+            whole: false,
+            ..record
+        };
+        if first {
+            self.omitted.push(folded);
+        }
+    }
+
+    /// The record of `paint` left out for `reason` with the note (`code`, `text`) born with it
+    /// ([`Device::omit`]).
+    pub(crate) fn omit_paint(
+        &mut self,
+        paint: &Paint<'_>,
+        reason: &'static str,
+        code: &'static str,
+        text: String,
+        whole: bool,
+    ) {
+        let record = ifpdf_content::Paint::omitted(paint, self.media, reason, code, text);
+        self.omit(ifpdf_model::Omitted { whole, ..record });
+    }
+
+    /// The colour of the paint in hand left out on `side` (1 the fill, 2 the stroke) as
+    /// `painted` says: the record takes the note the converter pushed since
+    /// `before` (its code and text; `render.draft` for a kind not ready), else, a draft skip with
+    /// no note, `render.draft` and the user words of its kind ([`crate::census::kind_text`]).
+    pub(crate) fn colour_left(
+        &mut self,
+        side: u8,
+        painted: Painted,
+        before: Option<u64>,
+        space: &ColorSpace,
+    ) {
+        if self.colour_out.note.is_none() {
+            let note = self
+                .converter
+                .as_ref()
+                .and_then(Converter::last_note)
+                .filter(|note| Some(note.0) != before)
+                .map(|(_, code, text)| (code, text.to_string()));
+            self.colour_out.note = Some(match (painted, note) {
+                (Painted::Unready, Some((_, text))) => ("draft", crate::image::DRAFT, text),
+                (Painted::Unready, None) => (
+                    "draft",
+                    crate::image::DRAFT,
+                    crate::census::kind_text("R5+", space_feature(space), None),
+                ),
+                (_, Some((code, text))) => ("colour", code, text),
+                (_, None) => (
+                    "draft",
+                    crate::image::DRAFT,
+                    crate::census::kind_text("Ilya", ifpdf_content::Feature::GsRepair, None),
+                ),
+            });
+        }
+        self.colour_out.sides |= side;
+    }
+
+    /// The colour of the paint in hand paints nothing with a note the converter pushed since
+    /// `before` (a broken space): its record, as
+    /// [`Device::colour_left`] takes it, where [`nothing_here`] says.
+    pub(crate) fn colour_nothing(&mut self, side: u8, before: Option<u64>, space: &ColorSpace) {
+        if self.noted_since(before) && nothing_here(space) {
+            self.colour_left(side, Painted::Nothing, before, space);
+        }
+    }
+
+    /// Whether the converter pushed a note since `before` (its count of notes then).
+    pub(crate) fn noted_since(&self, before: Option<u64>) -> bool {
+        self.converter
+            .as_ref()
+            .and_then(Converter::last_note)
+            .is_some_and(|note| Some(note.0) != before)
+    }
+
+    /// Both parts of the paint in hand left out under the draft with no note at the site: its
+    /// `draft` record at the paint's end, `render.draft` and the user words `text` of its kind;
+    /// a note [`Device::colour_left`] kept first stands.
+    pub(crate) fn draft_left(&mut self, text: String) {
+        if self.colour_out.note.is_none() {
+            self.colour_out.note = Some(("draft", crate::image::DRAFT, text));
+        }
+        self.colour_out.sides |= 3;
+    }
+
+    /// The note [`Device::colour_left`] kept, taken for a record born elsewhere (a shading's).
+    pub(crate) fn colour_out_take(&mut self) -> Option<(&'static str, &'static str, String)> {
+        self.colour_out.note.take()
+    }
+
+    /// The outer paint of a cell or a glyph scope entered (`true`) or left.
+    fn outer_track(&mut self, scope: &Scope<'_>, enter: bool) {
+        if let Scope::Pattern { outer, .. } | Scope::Glyph { outer, .. } = scope {
+            if enter {
+                self.outers.push((*outer).clone());
+            } else {
+                self.outers.pop();
+            }
+        }
+    }
+
+    /// The entry of `scope` into a records run: the records-only cell
+    /// and every scope inside it; `false` outside one.
+    pub(crate) fn records_enter(&mut self, scope: &Scope<'_>) -> bool {
+        if self.records_depth > 0
+            || matches!(
+                scope,
+                Scope::Pattern {
+                    records_only: true,
+                    ..
+                }
+            )
+        {
+            self.records_depth += 1;
+            return true;
+        }
+        false
+    }
+
+    /// The exit of a scope of a records run; `false` outside one.
+    pub(crate) fn records_leave(&mut self) -> bool {
+        if self.records_depth > 0 {
+            self.records_depth -= 1;
+            return true;
+        }
+        false
+    }
+}
+
+/// Whether the device births the record of a colour in `space` that paints nothing with a new
+/// note: not for a space the standard makes paint nothing, whatever note its reading pushed
+/// ([`standard_nothing`]: an ICCBased drawn by its `/Alternate` Separation `/None` notes the
+/// substitution), nor for a CalRGB or CalGray, whose faults the interpreter records at the
+/// paint.
+pub(crate) fn nothing_here(space: &ColorSpace) -> bool {
+    !standard_nothing(space) && !matches!(space, ColorSpace::CalRGB(_) | ColorSpace::CalGray(_))
+}
+
+/// A space the standard makes paint nothing: a Separation `/None` (ISO 32000-2 8.6.6.4), a
+/// DeviceN of `/None` names only (8.6.6.5), or one whose colour reaches such a space through an
+/// ICCBased `/Alternate` (Table 65) or an Indexed base (8.6.6.3).
+fn standard_nothing(space: &ColorSpace) -> bool {
+    match space {
+        ColorSpace::Separation { name, cut, .. } => !cut && ifpdf_content::no_ink(name.as_bytes()),
+        ColorSpace::DeviceN { names, .. } => names
+            .iter()
+            .all(|name| ifpdf_content::no_ink(name.as_bytes())),
+        ColorSpace::IccBased {
+            alternate: Some(alternate),
+            ..
+        } => standard_nothing(alternate),
+        ColorSpace::Indexed { base, .. } => standard_nothing(base),
+        _ => false,
+    }
+}
+
 impl Sink for Device<'_> {
+    fn omitted(&mut self, record: ifpdf_model::Omitted) {
+        self.omitted.push(record);
+    }
+
+    /// The device takes the records of a cell no tile ran.
+    fn takes_records(&self) -> bool {
+        true
+    }
+
     /// `cs`, `CS` — the colourant registration event for the page's gray link (brief S1-15,
     /// measurement V1 of `measurements.md`): the equivalent of a spot colourant with an alternate
     /// gray builds it at the intent of the moment of setting, as the gs link cache.
     fn operator(&mut self, op: &Operator<'_>) -> Flow {
+        self.last_op = Some(op.span.from);
+        if self.records_depth > 0 {
+            return Flow::Continue;
+        }
         match OpKind::of(op.name) {
             OpKind::State => {}
             OpKind::Name(name) => return self.operator_stateless(Some(name)),
@@ -3456,11 +3938,69 @@ impl Sink for Device<'_> {
         if self.error.is_some() {
             return Flow::Stop;
         }
-        // The open implicit group of a `B`, `b`, `Tr` 2, 6 with a tiling part (brief S1-85,
-        // R3): this paint is its late stroke, or the group closes.
-        let late = self.fs_paint();
-        let flow = self.paint_event(paint, late);
-        self.fs_paint_done();
+        // The paint's records: a stroke whose device matrix is not finite;
+        // a shading's sites take the paint's context.
+        if paint.visible {
+            self.matrix_record(paint);
+            if !self.mask_drops.is_empty() {
+                self.mask_records(paint);
+            }
+        }
+        let shaded = paint.visible && shaded_paint(paint);
+        let reached = std::mem::replace(&mut self.shading.reached, false);
+        if shaded {
+            self.shading.at = Some(paint.omitted(self.media, "", "", String::new()));
+            self.shading.born = None;
+        }
+        let colour_out = std::mem::take(&mut self.colour_out);
+        let flow = if self.records_depth > 0 {
+            // A records run draws nothing: its paints' checks birth their records.
+            self.records_paint(paint)
+        } else {
+            // The open implicit group of a `B`, `b`, `Tr` 2, 6 with a tiling part (brief
+            // S1-85, R3): this paint is its late stroke, or the group closes.
+            let late = self.fs_paint();
+            let flow = self.paint_event(paint, late);
+            self.fs_paint_done();
+            flow
+        };
+        let out = std::mem::replace(&mut self.colour_out, colour_out);
+        if paint.visible
+            && let Some((reason, code, text)) = out.note
+        {
+            let asked = match &paint.kind {
+                PaintKind::Path { fill, stroke, .. } => {
+                    u8::from(fill.is_some()) | (u8::from(*stroke) << 1)
+                }
+                PaintKind::Text { .. } => match paint.state.text.render & 3 {
+                    0 => 1,
+                    1 => 2,
+                    _ => 3,
+                },
+                _ => out.sides,
+            };
+            self.omit_paint(paint, reason, code, text, out.sides & asked == asked);
+        }
+        let hit = std::mem::replace(&mut self.shading.reached, reached);
+        // A shaded paint that met an empty area (a text or stroke area, the glyph cut, the
+        // window's clip) before its shading's draw: its checks run here.
+        let flow = match flow {
+            Flow::Continue
+                if shaded && !hit && self.records_depth == 0 && self.shading.born.is_none() =>
+            {
+                match self.shaded_check(paint) {
+                    Ok(()) => flow,
+                    Err(error) => self.fail(error),
+                }
+            }
+            flow => flow,
+        };
+        if shaded {
+            self.shading.at = None;
+            if let Some(record) = self.shading.born.take() {
+                self.omit(record);
+            }
+        }
         flow
     }
 
@@ -3468,17 +4008,26 @@ impl Sink for Device<'_> {
         if self.error.is_some() {
             return Flow::Stop;
         }
+        self.outer_track(scope, true);
+        if self.records_enter(scope) {
+            return Flow::Continue;
+        }
         self.fs_event();
         self.enter_event(scope)
     }
 
     fn leave(&mut self, scope: &Scope<'_>) {
+        self.outer_track(scope, false);
+        if self.records_leave() {
+            return;
+        }
         self.fs_event();
         self.leave_event(scope);
     }
 
     fn tiles(&mut self, tiling: &ifpdf_content::Tiling<'_>) -> Option<usize> {
-        if self.error.is_some() {
+        // No tiles in a records run: a nested cell runs for records too.
+        if self.error.is_some() || self.records_depth > 0 {
             return Some(0);
         }
         let depth = self.tilings_depth();
@@ -3491,13 +4040,16 @@ impl Sink for Device<'_> {
     }
 
     fn tiles_again(&mut self) -> Option<usize> {
-        if self.error.is_some() {
+        if self.error.is_some() || self.records_depth > 0 {
             return None;
         }
         self.tiles_again_answer()
     }
 
     fn tile(&mut self, index: usize) -> Option<ifpdf_content::Tile> {
+        if self.records_depth > 0 {
+            return None;
+        }
         self.tile_at(index)
     }
 
@@ -3869,6 +4421,9 @@ mod tests {
     }
 
     impl Sink for Grab<'_, '_> {
+        fn omitted(&mut self, record: ifpdf_model::Omitted) {
+            self.device.omitted(record)
+        }
         fn operator(&mut self, op: &Operator<'_>) -> Flow {
             self.device.operator(op)
         }
@@ -4091,5 +4646,118 @@ mod tests {
         let fonts = std::mem::take(&mut grab.fonts);
         assert_eq!(fonts.len(), 3);
         body(&mut device, &fonts);
+    }
+}
+
+/// The device's records born inside the cells and glyphs of one outer paint
+/// ([`ifpdf_content::Outer::occurrence`]), by inner stream, inner offset and reason: tiles and
+/// glyph repeats add nothing. Only the outer paint that can still paint is kept: the interpreter
+/// runs all its cells and glyphs before the next outer paint opens, so a new occurrence drops the
+/// keys of the one before, and the set holds at most the inner sites of one paint.
+#[derive(Debug, Default)]
+struct Folds {
+    occurrence: u64,
+    keys: std::collections::HashSet<(Option<ifpdf_model::ObjId>, Option<usize>, &'static str)>,
+}
+
+impl Folds {
+    /// Whether the record of `outer` at the inner place and reason is its first.
+    fn first(
+        &mut self,
+        outer: &ifpdf_content::Outer,
+        stream: Option<ifpdf_model::ObjId>,
+        offset: Option<usize>,
+        reason: &'static str,
+    ) -> bool {
+        if outer.occurrence != self.occurrence {
+            self.keys.clear();
+            self.occurrence = outer.occurrence;
+        }
+        let first = self.keys.insert((stream, offset, reason));
+        #[cfg(test)]
+        FOLD_PEAK.with(|peak| peak.set(peak.get().max(self.keys.len())));
+        first
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The largest [`Folds`] of the devices on this thread.
+    pub(crate) static FOLD_PEAK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+mod folds {
+    use std::sync::Arc;
+
+    use super::FOLD_PEAK;
+
+    /// `n` fills off the page with a tiling pattern whose cell draws an image of DCT data that
+    /// holds no image (a device site): no tile is drawn, the records run births one record per
+    /// fill, and the device's fold set never holds more than the cell's one inner site.
+    #[test]
+    fn folds_hold_the_sites_of_one_paint() {
+        let n = 300;
+        let content = format!("/Pattern cs /P0 scn\n{}", "-50 -50 10 10 re f\n".repeat(n));
+        let cell = "q 10 0 0 10 0 0 cm /Im Do Q";
+        let objects: Vec<Vec<u8>> = vec![
+            b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /Pattern << /P0 5 0 R >> >> /Contents 4 0 R >>".to_vec(),
+            format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len()).into_bytes(),
+            format!(
+                "<< /Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 10 10] /XStep 10 /YStep 10 /Resources << /XObject << /Im 6 0 R >> >> /Length {} >>\nstream\n{cell}\nendstream",
+                cell.len()
+            )
+            .into_bytes(),
+            [
+                &b"<< /Type /XObject /Subtype /Image /Width 2 /Height 2 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /DCTDecode /Length 4 >>\nstream\n"[..],
+                b"\xff\xd8\xff\xd9",
+                b"\nendstream",
+            ]
+            .concat(),
+        ];
+        let mut bytes = b"%PDF-1.7\n".to_vec();
+        let mut offsets = Vec::new();
+        for (index, object) in objects.iter().enumerate() {
+            offsets.push(bytes.len());
+            bytes.extend(format!("{} 0 obj\n", index + 1).as_bytes());
+            bytes.extend(object);
+            bytes.extend(b"\nendobj\n");
+        }
+        let xref = bytes.len();
+        bytes.extend(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes());
+        for offset in offsets {
+            bytes.extend(format!("{offset:010} 00000 n \n").as_bytes());
+        }
+        bytes.extend(
+            format!(
+                "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+                objects.len() + 1
+            )
+            .as_bytes(),
+        );
+        let doc = Arc::new(
+            ifpdf_model::Document::open(
+                ifpdf_model::Bytes::from(bytes),
+                &ifpdf_model::Limits::default(),
+            )
+            .expect("open"),
+        );
+        let page = doc.page(1).expect("page 1").expect("page");
+        FOLD_PEAK.with(|peak| peak.set(0));
+        let rendered = crate::render(&doc, &page, &crate::Options::new(72)).expect("render");
+        let inner = rendered
+            .omitted
+            .list
+            .iter()
+            .filter(|record| record.reason == "image_data")
+            .count();
+        assert_eq!(inner, n, "one record per fill: {:?}", rendered.omitted);
+        let peak = FOLD_PEAK.with(std::cell::Cell::get);
+        assert!(
+            (1..=1).contains(&peak),
+            "the device's fold set held {peak} keys for one inner site"
+        );
     }
 }

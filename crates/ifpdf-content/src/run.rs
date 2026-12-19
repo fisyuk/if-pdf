@@ -1,6 +1,6 @@
 //! A page run: its own stack of regions instead of Rust recursion, tokens, the operand stack,
 //! inline images, entering and leaving regions.
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 
 use ifpdf_cos::lexer::{
@@ -8,12 +8,16 @@ use ifpdf_cos::lexer::{
     HEX_ITEM, INTEGER_AS_REAL, LONG_NUMBER, Lexer, NUMBER_DROPPED, REFERENCE_BEYOND, Token,
     TokenKind, UNCLOSED,
 };
-use ifpdf_model::{Annotation, Error, ErrorKind, ObjId, Object, Page, Rect, Value, Warning};
+use ifpdf_model::{
+    Annotation, Error, ErrorKind, ObjId, Object, Omitted, Page, Painted, Rect, Value, Warning,
+};
 
 use crate::census::Feature;
 use crate::color::{Color, ColorSpace};
 use crate::content::Content;
-use crate::events::{Caller, Flow, Operator, Paint, PaintKind, Scope, Sink, Span};
+use crate::events::{
+    Caller, Flow, Operator, Outer, Paint, PaintKind, PaintLayers, Scope, Sink, Span,
+};
 use crate::font::{Font, Glyph};
 use crate::force::Dropped;
 use crate::inks::Registrar;
@@ -75,11 +79,14 @@ pub(crate) enum ScopeData<'d> {
         pattern: Value,
         matrix: Matrix,
         tile: Option<crate::events::TileAt>,
+        outer: Outer,
+        records_only: bool,
     },
     Glyph {
         font: Value,
         code: u32,
         render: u8,
+        outer: Outer,
     },
     SoftMask {
         mask: Arc<SoftMask>,
@@ -118,15 +125,25 @@ impl ScopeData<'_> {
                 pattern,
                 matrix,
                 tile,
+                outer,
+                records_only,
             } => Scope::Pattern {
                 pattern,
                 matrix: *matrix,
                 tile: *tile,
+                outer,
+                records_only: *records_only,
             },
-            ScopeData::Glyph { font, code, render } => Scope::Glyph {
+            ScopeData::Glyph {
+                font,
+                code,
+                render,
+                outer,
+            } => Scope::Glyph {
                 font,
                 code: *code,
                 render: *render,
+                outer,
             },
             ScopeData::SoftMask {
                 mask,
@@ -162,6 +179,17 @@ pub(crate) struct PathBuild {
     /// The repeats of `W`/`W*` in this path: each is a segment, otherwise the spans grow without a
     /// limit (diff review of S1-12, item 6).
     pub(crate) repeats: usize,
+    /// The first construction operator of this path that was skipped: the paint that consumes
+    /// the path births its record.
+    pub(crate) skipped: Option<PathSkip>,
+}
+
+/// A path construction operator skipped: its reason and the note born at it.
+pub(crate) struct PathSkip {
+    pub(crate) reason: &'static str,
+    pub(crate) code: &'static str,
+    pub(crate) text: String,
+    pub(crate) at: usize,
 }
 
 impl PathBuild {
@@ -468,6 +496,9 @@ pub(crate) struct CensusKey {
     /// The halftone in effect at the region's entry, under [`crate::CensusDetail::Halftone`] and
     /// [`crate::CensusDetail::Placement`] (brief S1-213, D6); `None` under `Base`.
     pub(crate) halftone: Option<HalftoneKey>,
+    /// The layer context at the region's entry, an index of the run's layer sets, under
+    /// [`crate::Interpreter::set_census_layers`] (brief S1-259 P2, D3); 0 without it.
+    pub(crate) layers: u32,
 }
 
 /// The identity of the halftone in effect (brief S1-213, D6): not the `Arc` of the device
@@ -770,6 +801,9 @@ impl Frame<'_> {
 pub(crate) struct Mark {
     pub(crate) hides: bool,
     pub(crate) serial: u64,
+    /// The layer set of the `BDC /OC` entries of this mark and the marks below it (brief S1-259 P2,
+    /// D4); 0 without the layers switch.
+    pub(crate) layers: u32,
 }
 
 /// A new frame.
@@ -923,11 +957,102 @@ pub(crate) struct Run<'i, 'd> {
     /// The work of the page this run shares with its other runs ([`crate::PageWork`]): taken at
     /// the start, given back at the end.
     pub(crate) work: Option<&'i mut crate::PageWork<'d>>,
+    /// The record the next note births ([`Run::omitting`]).
+    pub(crate) omitting: Option<Omit>,
+    /// The outer paints of cells and Type 3 glyphs so far ([`Outer::occurrence`]).
+    pub(crate) occurrences: u64,
+    /// The records born inside cells and glyphs of the outer paint that can still paint
+    /// ([`Folds`]): a repeat adds nothing.
+    pub(crate) folded: Folds,
+    /// The record a note just made for [`Run::mask_omitting`].
+    pub(crate) mask_pending: Option<Omitted>,
+    /// The layer context of each paint ([`crate::Interpreter::set_census_layers`]; brief S1-259 P2,
+    /// D3).
+    pub(crate) layers: bool,
+    /// The layer set in effect: the marks', the frames' and `xobject_oc` ([`Run::relayer`]).
+    pub(crate) context: u32,
+    /// Beside each frame under the layers switch, the layer set of the `/OC` entries of that frame
+    /// and the frames below it (brief S1-259 P2, D4): a form's own `/OC`, an annotation's and its
+    /// appearance's. A stack of its own, so the frame does not grow without the switch.
+    pub(crate) frame_layers: Vec<u32>,
+    /// The own `/OC` set of the XObject `Do` runs: the frame of a form takes it, and an image's
+    /// paint is under it.
+    pub(crate) xobject_oc: u32,
+    /// The own `/OC` set of the annotation being run and of its appearance stream: its frames
+    /// take it.
+    pub(crate) annotation_oc: u32,
+    /// The layer set of the cell being entered ([`crate::ops::Cell::layers`]): its frame takes it.
+    pub(crate) cell_oc: u32,
+}
+
+/// The records born inside the cells and glyphs of one outer paint, by inner stream, inner
+/// offset and reason: tiles and glyph repeats add nothing. Only the outer paint that can still
+/// paint is kept: its cells and glyphs all run before the next outer paint opens (a paint's
+/// cells are the continuation of its frame, run before the frame's next operator), so a new
+/// occurrence drops the keys of the one before, and the set holds at most the inner sites of
+/// one paint.
+#[derive(Debug, Default)]
+pub(crate) struct Folds {
+    occurrence: u64,
+    keys: HashSet<(Option<ObjId>, Option<usize>, &'static str)>,
+}
+
+impl Folds {
+    /// Whether the record of the outer paint `occurrence` at the inner place and reason is its
+    /// first.
+    pub(crate) fn first(
+        &mut self,
+        occurrence: u64,
+        stream: Option<ObjId>,
+        offset: Option<usize>,
+        reason: &'static str,
+    ) -> bool {
+        if occurrence != self.occurrence {
+            self.keys.clear();
+            self.occurrence = occurrence;
+        }
+        let first = self.keys.insert((stream, offset, reason));
+        #[cfg(test)]
+        FOLD_PEAK.with(|peak| peak.set(peak.get().max(self.keys.len())));
+        first
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The largest [`Folds`] of the runs on this thread.
+    pub(crate) static FOLD_PEAK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// A soft mask occurrence the run does not apply (`mask_dropped`): its record, born once, at the
+/// first paint drawn under it; `said` is shared by every copy of the state that holds the mark.
+#[derive(Debug)]
+pub(crate) struct MaskOmit {
+    pub(crate) said: std::sync::atomic::AtomicBool,
+    pub(crate) record: Omitted,
+}
+
+/// The note of a `scn`/`SCN` that left its side without a pattern ([`GState::pattern_gone`]).
+#[derive(Debug)]
+pub(crate) struct PatternGone {
+    /// The reason of the records of its paints (a missing pattern's, or `colour` for a shading
+    /// pattern whose space is a Pattern space).
+    pub(crate) reason: &'static str,
+    pub(crate) code: &'static str,
+    pub(crate) text: String,
+}
+
+/// A colour space set with a fault that makes it paint nothing ([`GState::space_fault`]): the
+/// space as the colour holds it, and the `pdf.content` note of the fault.
+#[derive(Debug)]
+pub(crate) struct SpaceFault {
+    pub(crate) space: Arc<ColorSpace>,
+    pub(crate) text: String,
 }
 
 /// The text of `pdf.by_standard` for `/DefaultGray`, `/DefaultRGB`, `/DefaultCMYK` (brief S1-34,
 /// R10; brief S1-49, part 2). The name is as before: the S1-34 tests rely on it.
-pub const DEFAULT_RGB_BY_STANDARD: &str = "by the standard (ISO 32000-2 §8.6.5.6: /DefaultGray, /DefaultRGB, /DefaultCMYK are taken from the resources of the current stream; in a soft mask group /DefaultGray and /DefaultCMYK do not replace), gs differs: it looks for them along the chain of streams up to the page, skipping a Device space, an unfit one and the resources of a Type 3 glyph";
+pub const DEFAULT_RGB_BY_STANDARD: &str = "by the standard (ISO 32000-2 §8.6.5.6: /DefaultGray, /DefaultRGB, /DefaultCMYK are taken from the resources of the current stream; in a soft mask group /DefaultGray and /DefaultCMYK do not replace)";
 
 /// The bytes of a name for texts: up to 64 bytes.
 pub(crate) fn quoted(bytes: &[u8]) -> String {
@@ -1013,6 +1138,16 @@ impl<'i, 'd> Run<'i, 'd> {
             unpaired_args: false,
             nul_args: None,
             work: None,
+            omitting: None,
+            occurrences: 0,
+            folded: Folds::default(),
+            mask_pending: None,
+            layers: false,
+            context: 0,
+            frame_layers: Vec::new(),
+            xobject_oc: 0,
+            annotation_oc: 0,
+            cell_oc: 0,
         }
     }
 
@@ -1024,6 +1159,7 @@ impl<'i, 'd> Run<'i, 'd> {
         if let Some(mut memo) = work.memo.take() {
             memo.notes = crate::memo::Notes::new(self.it.options.limits.warnings);
             memo.features = BTreeSet::new();
+            memo.hid = false;
             self.memo = memo;
         }
         let kind = work.kind(self.kept());
@@ -1035,8 +1171,8 @@ impl<'i, 'd> Run<'i, 'd> {
         self
     }
 
-    /// Give the shared page work back ([`Run::with_work`]): the notes, features and work stay with
-    /// this run's outcome.
+    /// Give the shared page work back ([`Run::with_work`]): the notes, features, work and `hid`
+    /// stay with this run's outcome.
     fn give_back(&mut self) {
         let Some(work) = self.work.take() else {
             return;
@@ -1053,6 +1189,7 @@ impl<'i, 'd> Run<'i, 'd> {
         );
         self.memo.features = std::mem::take(&mut memo.features);
         self.memo.spent = memo.spent;
+        self.memo.hid = memo.hid;
         work.memo = Some(memo);
         let kind = work.kind(self.kept());
         kind.cache = std::mem::take(&mut self.cache);
@@ -1090,6 +1227,24 @@ impl<'i, 'd> Run<'i, 'd> {
     pub(crate) fn with_kept(mut self, kept: &'i mut Vec<(ObjId, crate::own_run::Kept)>) -> Self {
         self.kept = Some(kept);
         self
+    }
+
+    /// The census with the layer context of each paint (brief S1-259 P2, D3).
+    pub(crate) fn with_layers(mut self, on: bool) -> Self {
+        self.layers = on;
+        self
+    }
+
+    /// The layer set in effect again, after a change of the marks, the frames or `xobject_oc`.
+    pub(crate) fn relayer(&mut self) -> Result<(), Error> {
+        if !self.layers {
+            return Ok(());
+        }
+        let marks = self.marks.last().map_or(0, |mark| mark.layers);
+        let frames = self.frame_layers.last().copied().unwrap_or(0);
+        let both = self.memo.layer_union(marks, frames)?;
+        self.context = self.memo.layer_union(both, self.xobject_oc)?;
+        Ok(())
     }
 
     /// The dash numbers that a saved state holds (a `q` copy or the state of the calling stream)
@@ -1196,6 +1351,7 @@ impl<'i, 'd> Run<'i, 'd> {
                 .filter(|t| !memo.notes.strict.contains(t))
                 .collect(),
             features: memo.features,
+            hidden_oc: memo.hid,
             spent: memo.spent,
             cut: self.cut,
             pdfwrite_stops: self.pdfwrite_stops,
@@ -1237,7 +1393,8 @@ impl<'i, 'd> Run<'i, 'd> {
         let parts = match self.pick {
             Some(_) => Vec::new(),
             None => {
-                let read = page.contents()?;
+                let (read, omitted) = page.contents_omitted()?;
+                self.read_omitted_set(omitted);
                 self.memo.absorb(read)
             }
         };
@@ -1290,7 +1447,10 @@ impl<'i, 'd> Run<'i, 'd> {
             let bytes = match read {
                 Ok((bytes, kind)) => {
                     if let Some(kind) = kind {
-                        self.decode_note(kind, 0);
+                        let omit = Omit::part(Painted::Stream, "stream_data")
+                            .bounds(Bounds::None)
+                            .object(part.id());
+                        self.decode_note(kind, omit, 0);
                     }
                     bytes
                 }
@@ -1304,9 +1464,15 @@ impl<'i, 'd> Run<'i, 'd> {
                             offset: None,
                         });
                     }
+                    let text = format!("{text}: the stream is skipped");
+                    // The part's record, with the note.
+                    let omit = Omit::whole(Painted::Stream, "external_file")
+                        .bounds(Bounds::None)
+                        .object(part.id());
+                    self.birth(omit, "pdf.external_file", &text, 0);
                     self.memo.notes.push(Warning {
                         code: "pdf.external_file",
-                        text: format!("{text}: the stream is skipped"),
+                        text,
                         object: page.id(),
                         offset: None,
                     });
@@ -1385,7 +1551,17 @@ impl<'i, 'd> Run<'i, 'd> {
                 {
                     self.memo.feature(Feature::PageGroup);
                     self.group_features(group, true);
-                    self.page_cs = group.space.clone().or_else(|| group.color_space.clone());
+                }
+                // D6 of S1-252: after the census features (`group_space` shows where), before the
+                // space reaches the render.
+                // Any `/Group`: the render composes every page group dictionary (the gs rule of
+                // its `page_group`), so an excluded space of one that is not a transparency group
+                // would refuse the page there.
+                if let Some(group) = &mut group {
+                    self.page_group_forbidden(group);
+                    if group.transparency {
+                        self.page_cs = group.space.clone().or_else(|| group.color_space.clone());
+                    }
                 }
                 group
             }
@@ -1409,7 +1585,7 @@ impl<'i, 'd> Run<'i, 'd> {
             self.stop_repair(
                 format!(
                     "page group: /CS /{} gives no colour space on a page with transparency: the \
-                     page group is ignored, as gs does",
+                     page group is ignored",
                     quoted(name.as_bytes())
                 ),
                 0,
@@ -1518,10 +1694,56 @@ impl<'i, 'd> Run<'i, 'd> {
         ))
     }
 
+    /// The family of a group colour space that ISO 32000-2 §11.6.6, Table 145 (`CS`) excludes
+    /// (brief S1-252, D6): Lab, an ICCBased whose profile header says `Lab `, Pattern, Indexed,
+    /// Separation and DeviceN (NChannel included); `None` for a device or CIE-based space, and for
+    /// an ICCBased whose header is not read (the render's converter decides it then).
+    fn group_space_forbidden(&mut self, space: &ColorSpace) -> Option<&'static str> {
+        match space {
+            ColorSpace::Lab(_) => Some("Lab"),
+            ColorSpace::IccBased { profile, .. } => profile
+                .value()
+                .filter(|value| crate::read::Reads::profile_header(&mut self.memo, value).lab())
+                .map(|_| "ICCBased Lab"),
+            ColorSpace::Indexed { .. }
+            | ColorSpace::Pattern { .. }
+            | ColorSpace::Separation { .. }
+            | ColorSpace::DeviceN { .. } => Some(space.family()),
+            _ => None,
+        }
+    }
+
+    /// The space of a page group that §11.6.6 excludes (D6) is ignored with a
+    /// `pdf.content` note naming the clause: the page is composed as without it, as gs draws it
+    /// (P3a measurement, `docs/tasks/S1-252/method/table_summary.tsv`, `col.pagegroup.*` against
+    /// `col.twin.fill`; brief S1-252, D2). Only the key that gives the space is checked: `/CS`, or
+    /// `/ColorSpace` without it (as the page space takes them); an excluded one clears both, so a
+    /// `/ColorSpace` beside an excluded `/CS` is not taken in its place.
+    fn page_group_forbidden(&mut self, group: &mut Group) {
+        let (key, space) = match (&group.space, &group.color_space) {
+            (Some(space), _) => ("CS", space.clone()),
+            (None, Some(space)) => ("ColorSpace", space.clone()),
+            (None, None) => return,
+        };
+        if let Some(family) = self.group_space_forbidden(&space) {
+            self.content(
+                format!(
+                    "page group: /{key} {family} is not a group colour space (ISO 32000-2 \
+                     §11.6.6, Table 145: a device or CIE-based space): ignored, the page is \
+                     composed as without it"
+                ),
+                0,
+            );
+            group.space = None;
+            group.color_space = None;
+        }
+    }
+
     /// The features of the transparency group of a page or form: `/I`, `/K`, and for an isolated
     /// one (a page group is always isolated, §11.4.7) a space without a model (`group_space`, the
     /// coordinator's decision of S1-20: CalRGB, CalGray, Lab, DeviceN and others except DeviceGray,
-    /// DeviceRGB, DeviceCMYK and ICCBased).
+    /// DeviceRGB, DeviceCMYK and ICCBased). Since P3f of S1-252 the feature is drawn ('R10'): it
+    /// shows where.
     pub(crate) fn group_features(&mut self, group: &Group, page: bool) {
         if group.isolated {
             self.memo.feature(Feature::GroupIsolated);
@@ -1597,9 +1819,7 @@ impl<'i, 'd> Run<'i, 'd> {
                 let at = self.place_of(new.object);
                 self.memo.notes.push(Warning {
                     code: "pdf.gs_limit",
-                    text: format!(
-                        "no gs reference: form nesting of {GS_FORMS} and more: Ghostscript does not draw the page (P1); executed by the standard"
-                    ),
+                    text: format!("form nesting of {GS_FORMS} and more: executed by the standard"),
                     object: at.0,
                     offset: at.1,
                 });
@@ -1631,6 +1851,16 @@ impl<'i, 'd> Run<'i, 'd> {
         let glyph_hidden = self.frames.last().is_some_and(|parent| parent.glyph_hidden)
             || matches!(new.scope, ScopeData::Glyph { render: 3 | 7, .. });
         let origin = Arc::new(new.state.clone());
+        if self.layers {
+            let below = self.frame_layers.last().copied().unwrap_or(0);
+            let own = match new.level {
+                Level::Annotation => self.annotation_oc,
+                Level::Pattern => self.cell_oc,
+                _ => self.xobject_oc,
+            };
+            let layers = self.memo.layer_union(below, own)?;
+            self.frame_layers.push(layers);
+        }
         // `/DefaultGray`, `/DefaultRGB`, `/DefaultCMYK` of the stream are parsed on entry, as gs
         // does (brief S1-34, R10; measurement Sh0.9; S1-49 §5): not for a Type 3 glyph and a
         // pattern cell.
@@ -1694,6 +1924,7 @@ impl<'i, 'd> Run<'i, 'd> {
         });
         self.made += 1;
         self.measure();
+        self.relayer()?;
         if let Some(context) = entered {
             self.entered_defaults(context)?;
         }
@@ -1724,6 +1955,7 @@ impl<'i, 'd> Run<'i, 'd> {
                     .collect(),
                 halftone: (self.it.census_detail != crate::CensusDetail::Base)
                     .then(|| HalftoneKey::of(state.device.halftone.as_ref())),
+                layers: self.context,
             })
         })
     }
@@ -1781,6 +2013,34 @@ impl<'i, 'd> Run<'i, 'd> {
             }
             None => (self.page.id(), None),
         };
+        if let Some(omit) = self.omitting.take() {
+            if omit.path {
+                if let Some(frame) = self.frames.last_mut() {
+                    frame.path.skipped.get_or_insert(PathSkip {
+                        reason: omit.reason,
+                        code,
+                        text: text.clone(),
+                        at,
+                    });
+                }
+            } else if omit.mask {
+                let (stream, offset) = self.place_at(at);
+                self.mask_pending = Some(Omitted {
+                    kind: omit.kind,
+                    reason: omit.reason,
+                    clause: omit.clause.or_else(|| clause_in(&text)),
+                    code,
+                    text: text.clone(),
+                    bounds: self.bounds(&omit),
+                    object: omit.object,
+                    stream,
+                    offset,
+                    whole: false,
+                });
+            } else {
+                self.birth(omit, code, &text, at);
+            }
+        }
         self.memo.notes.push(Warning {
             code,
             text,
@@ -1804,6 +2064,319 @@ impl<'i, 'd> Run<'i, 'd> {
     /// Class G: `pdf.gs_repair`, the operator is skipped.
     pub(crate) fn repair(&mut self, text: impl Into<String>, at: usize) {
         self.note("pdf.gs_repair", text, at);
+    }
+
+    /// The note `note` gives births the record of `omit` (`None`: no record), with
+    /// that note's code and text; the one way the interpreter births records
+    /// ([`Run::push_note`] takes it). A note `note` does not give drops it.
+    pub(crate) fn omitting(&mut self, omit: Option<Omit>, note: impl FnOnce(&mut Self)) {
+        self.omitting = omit;
+        note(self);
+        self.omitting = None;
+    }
+
+    /// The note `note` gives marks the soft mask occurrence `omit` leaves out (`mask_dropped`) in
+    /// the state of the frame `index` (the top one for None): the first paint
+    /// drawn under it births the record, with that note's code, text and place and the bounds
+    /// at this point. None while the options leave soft masks out.
+    pub(crate) fn mask_omitting(
+        &mut self,
+        omit: Omit,
+        index: Option<usize>,
+        note: impl FnOnce(&mut Self),
+    ) {
+        self.omitting = (!self.force.opaque).then_some(Omit { mask: true, ..omit });
+        note(self);
+        self.omitting = None;
+        let Some(record) = self.mask_pending.take() else {
+            return;
+        };
+        let mark = Arc::new(MaskOmit {
+            said: std::sync::atomic::AtomicBool::new(false),
+            record,
+        });
+        let index = index.unwrap_or(self.frames.len().saturating_sub(1));
+        if let Some(frame) = self.frames.get_mut(index) {
+            frame.state.mask_omit = Some(mark);
+        }
+    }
+
+    /// The note `note` gives marks the fill (`stroke` false) or stroke colour as left without
+    /// its pattern ([`GState::pattern_gone`]): the paints with that colour birth its record, for
+    /// `reason`.
+    pub(crate) fn pattern_omitting(
+        &mut self,
+        stroke: bool,
+        reason: &'static str,
+        note: impl FnOnce(&mut Self),
+    ) {
+        self.omitting = Some(Omit {
+            mask: true,
+            ..Omit::whole(Painted::Fill, reason)
+        });
+        note(self);
+        self.omitting = None;
+        let Some(record) = self.mask_pending.take() else {
+            return;
+        };
+        if let Some(frame) = self.frames.last_mut() {
+            let [fill, line] = &mut frame.state.pattern_gone;
+            *(if stroke { line } else { fill }) = Some(Arc::new(PatternGone {
+                reason,
+                code: record.code,
+                text: record.text,
+            }));
+        }
+    }
+
+    /// The record of a soft mask occurrence left out, at the first paint drawn under it
+    /// ([`GState::mask_omit`]); inside a cell or a glyph folded as every inner record.
+    fn mask_birth(&mut self) {
+        let Some(mark) = self.frame().and_then(|frame| frame.state.mask_omit.clone()) else {
+            return;
+        };
+        if mark.said.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            return;
+        }
+        let record = &mark.record;
+        if let Some(outer) = self.inner().cloned() {
+            let first = self.folded.first(
+                outer.occurrence,
+                record.stream,
+                record.offset,
+                record.reason,
+            );
+            let folded = Omitted {
+                kind: outer.kind,
+                bounds: outer.bounds,
+                object: outer.object,
+                stream: outer.stream,
+                offset: outer.offset,
+                whole: false,
+                ..record.clone()
+            };
+            if first {
+                self.sink.omitted(folded);
+            }
+            return;
+        }
+        self.sink.omitted(record.clone());
+    }
+
+    /// The records of what the page reader left out: the parts of the content at the start of the
+    /// page's run, `/Annots` and its items at the start of its annotations.
+    fn read_omitted_set(&mut self, set: ifpdf_model::Omissions) {
+        if self.cutting {
+            return;
+        }
+        // The reader's list is full when it counts more: so is the sink's after it, which then
+        // only counts what it is given; each count goes as a record of its reason (no text: it
+        // is counted, not kept).
+        let last = set.list.last().map(|record| Omitted {
+            text: String::new(),
+            ..record.clone()
+        });
+        for record in set.list {
+            self.sink.omitted(record);
+        }
+        if let Some(last) = last {
+            for (reason, count) in set.more {
+                for _ in 0..count {
+                    self.sink.omitted(Omitted {
+                        reason,
+                        ..last.clone()
+                    });
+                }
+            }
+        }
+    }
+
+    /// The records the reader left with an annotation ([`ifpdf_model::Annotation::omitted`]), at
+    /// the annotation the run draws.
+    pub(crate) fn read_omitted(&mut self, records: &[Omitted]) {
+        if self.cutting {
+            return;
+        }
+        for record in records {
+            self.sink.omitted(record.clone());
+        }
+    }
+
+    /// The content stream and the offset of a note at `at`, as [`Run::push_note`] gives them.
+    fn place_at(&self, at: usize) -> (Option<ObjId>, Option<usize>) {
+        match self.frame() {
+            Some(frame) => {
+                let pos = frame.content.pos(at);
+                (Some(pos.stream.id()), Some(pos.offset as usize))
+            }
+            None => (self.page.id(), None),
+        }
+    }
+
+    /// The record of `omit` with the note (`code`, `text`) at `at`: `stream`
+    /// and `offset` as [`Run::push_note`] computes them, the bounds by §4 from the frame's state.
+    /// None in hidden content, under a cut or a dropped soft mask group, in a region that paints
+    /// nothing and for what the options leave out (§1).
+    pub(crate) fn birth(&mut self, omit: Omit, code: &'static str, text: &str, at: usize) {
+        if self.cutting || self.dropping() || !self.visible() {
+            return;
+        }
+        if self.frame().is_some_and(|frame| frame.mode.paint_off) {
+            return;
+        }
+        let dropped = match omit.kind {
+            Painted::Fill | Painted::Stroke | Painted::FillStroke | Painted::Shading => {
+                self.drops(Dropped::Vector)
+            }
+            Painted::Image | Painted::InlineImage => self.drops(Dropped::Image),
+            Painted::Text => self.drops(Dropped::Text { type3: false }),
+            _ => false,
+        };
+        if dropped {
+            return;
+        }
+        let (stream, offset) = match self.frame() {
+            // An annotation's own record: its note has no place in a stream.
+            _ if omit.kind == Painted::Annotation => (None, None),
+            Some(frame) => {
+                let pos = frame.content.pos(at);
+                (Some(pos.stream.id()), Some(pos.offset as usize))
+            }
+            None => (self.page.id(), None),
+        };
+        let clause = omit.clause.or_else(|| clause_in(text));
+        // Inside a cell or a glyph: the outer paint's record, once per inner place and reason;
+        // a show's own glyph sites so too, whole as the site says.
+        let inside = self.inner().is_some();
+        if let Some(outer) = omit.outer.as_ref().or(self.inner()) {
+            let occurrence = outer.occurrence;
+            let record = Omitted {
+                kind: outer.kind,
+                reason: omit.reason,
+                clause,
+                code,
+                text: text.to_string(),
+                bounds: outer.bounds,
+                object: outer.object,
+                stream: outer.stream,
+                offset: outer.offset,
+                whole: omit.whole && !inside,
+            };
+            if self.folded.first(occurrence, stream, offset, omit.reason) {
+                self.sink.omitted(record);
+            }
+            return;
+        }
+        let bounds = self.bounds(&omit);
+        let record = Omitted {
+            kind: omit.kind,
+            reason: omit.reason,
+            clause,
+            code,
+            text: text.to_string(),
+            bounds,
+            object: omit.object,
+            stream,
+            offset,
+            whole: omit.whole,
+        };
+        self.sink.omitted(record);
+    }
+
+    /// The outer paint of the innermost cell or glyph being run (each keeps the outermost).
+    pub(crate) fn inner(&self) -> Option<&Outer> {
+        self.frames
+            .iter()
+            .rev()
+            .find_map(|frame| match &frame.scope {
+                ScopeData::Pattern { outer, .. } | ScopeData::Glyph { outer, .. } => Some(outer),
+                _ => None,
+            })
+    }
+
+    /// The outer context of a cell or a glyph the paint `kind` at `at` runs:
+    /// inside a cell or a glyph the outermost; else a new occurrence with `bounds` and the
+    /// operator's place, `object` set by [`Outer::object`]'s caller.
+    pub(crate) fn outer(&mut self, kind: Painted, bounds: Option<Rect>, at: usize) -> Outer {
+        if let Some(outer) = self.inner() {
+            return outer.clone();
+        }
+        self.occurrences += 1;
+        let (stream, offset) = match self.frame() {
+            Some(frame) => {
+                let pos = frame.content.pos(at);
+                (Some(pos.stream.id()), Some(pos.offset as usize))
+            }
+            None => (self.page.id(), None),
+        };
+        Outer {
+            kind,
+            bounds,
+            stream,
+            offset,
+            object: None,
+            occurrence: self.occurrences,
+        }
+    }
+
+    /// The bounds of a record in the page's default user space, from
+    /// `ctm.exact` only.
+    fn bounds(&self, omit: &Omit) -> Option<Rect> {
+        if let Bounds::Page(rect) = &omit.bounds {
+            return *rect;
+        }
+        let frame = self.frame()?;
+        let ctm = &frame.state.ctm.exact;
+        match &omit.bounds {
+            Bounds::None => None,
+            Bounds::Page(rect) => *rect,
+            Bounds::Form { bbox, matrix } => {
+                let inner = corners(bbox).map(|(x, y)| apply(matrix, x, y));
+                box_of(inner.iter().map(|&(x, y)| apply(ctm, x, y)))
+            }
+            Bounds::Kind => match omit.kind {
+                Painted::Fill | Painted::Stroke | Painted::FillStroke => {
+                    self.path_box(&frame.path.path, omit.kind)
+                }
+                Painted::Image | Painted::InlineImage => self.unit_box(),
+                Painted::Shading => self.clip_box(&frame.state.clip),
+                _ => None,
+            },
+            Bounds::Shading(bbox) => {
+                let clip = self.clip_box(&frame.state.clip)?;
+                match bbox {
+                    Some(bbox) => {
+                        let own = box_of(corners(bbox).iter().map(|&(x, y)| apply(ctm, x, y)))?;
+                        meet(clip, own)
+                    }
+                    None => Some(clip),
+                }
+            }
+        }
+    }
+
+    /// The unit square through `ctm.exact`: an image's box.
+    pub(crate) fn unit_box(&self) -> Option<Rect> {
+        let ctm = &self.frame()?.state.ctm.exact;
+        box_of(corners(&UNIT).iter().map(|&(x, y)| apply(ctm, x, y)))
+    }
+
+    /// The box of `path` through `ctm.exact`: a stroke's widened by half the
+    /// line width through the linear part of the matrix.
+    pub(crate) fn path_box(&self, path: &Path, kind: Painted) -> Option<Rect> {
+        let frame = self.frame()?;
+        let ctm = &frame.state.ctm.exact;
+        let inner = box_of(path_points(path).map(|(x, y)| apply(ctm, x, y)))?;
+        match kind {
+            Painted::Stroke | Painted::FillStroke => widened(inner, frame.state.line.width, ctm),
+            _ => Some(inner),
+        }
+    }
+
+    /// The box of the clip chain `clip`: each clip path through its own
+    /// exact matrix, intersected, within the page's media box; a text clip adds no bound.
+    fn clip_box(&self, clip: &Clip) -> Option<Rect> {
+        clip_box(clip, self.page.media_box())
     }
 
     /// Class G drawn (a measured gs repair kind is drawn as gs): a gs
@@ -1938,13 +2511,16 @@ impl<'i, 'd> Run<'i, 'd> {
     /// the standard, at the place it is entered (`at`: the `Do` of a form). The incomplete last
     /// PNG row passed is drawn (gs is silent under `-dPDFSTOPONERROR`); the bytes decoded before
     /// a fault are [`Run::stop_repair`].
-    pub(crate) fn decode_note(&mut self, kind: crate::memo::GsDecode, at: usize) {
+    /// `part`: the record of the stream left out in part at a fault.
+    pub(crate) fn decode_note(&mut self, kind: crate::memo::GsDecode, part: Omit, at: usize) {
         match kind {
             crate::memo::GsDecode::Tail(text) => self.drawn_repair(text, at),
-            crate::memo::GsDecode::Fault(fault) => self.stop_repair(
-                format!("content stream: {fault}: the bytes decoded before it read, as gs does"),
-                at,
-            ),
+            crate::memo::GsDecode::Fault(fault) => self.omitting(Some(part), |run| {
+                run.stop_repair(
+                    format!("content stream: {fault}: the bytes decoded before it read"),
+                    at,
+                );
+            }),
         }
     }
 
@@ -2069,10 +2645,37 @@ impl<'i, 'd> Run<'i, 'd> {
     /// the state of its caller has no soft mask ([`Run::dropped_mask`]), as `/SMask /None` would
     /// make it. A `gs` that sets the soft mask again runs the group again.
     pub(crate) fn drop_mask(&mut self, index: usize, text: String, at: usize) {
-        self.drawn_repair(
-            format!("{text}: the soft mask dropped, as gs does under -dPDFSTOPONERROR"),
-            at,
-        );
+        // The object at the drop is not the record; the mask is, in its caller's state.
+        self.omitting = None;
+        let (bounds, object) = match self.frames.get(index) {
+            Some(Frame {
+                scope: ScopeData::SoftMask { matrix, bbox, .. },
+                object,
+                ..
+            }) => (
+                box_of(
+                    corners(bbox)
+                        .iter()
+                        .map(|&(x, y)| apply(&matrix.exact, x, y)),
+                ),
+                *object,
+            ),
+            _ => (None, None),
+        };
+        let omit = Omit::part(Painted::Form, "mask_dropped")
+            .bounds(Bounds::Page(bounds))
+            .object(object);
+        let caller = (self.mask_drop.is_none() && index > 0).then(|| index - 1);
+        let note = |run: &mut Self| {
+            run.drawn_repair(
+                format!("{text}: the soft mask dropped under -dPDFSTOPONERROR"),
+                at,
+            );
+        };
+        match caller {
+            Some(caller) => self.mask_omitting(omit, Some(caller), note),
+            None => note(self),
+        }
         self.mask_drop.get_or_insert(index);
     }
 
@@ -2122,7 +2725,12 @@ impl<'i, 'd> Run<'i, 'd> {
     /// stays. With an annotation appearance in the stack (brief S1-145, D2) the run then reads no
     /// further annotation of the page ([`Run::cut_appearance`]).
     pub(crate) fn cut(&mut self, text: String, at: usize) {
-        self.drawn_repair(format!("{text}{}", ifpdf_model::GS_CUT), at);
+        // The record is the stream's, in part: the object at the cut and what
+        // follows it are left out.
+        let omit = Omit::part(Painted::Stream, "cut").bounds(Bounds::None);
+        self.omitting(Some(omit), |run| {
+            run.drawn_repair(format!("{text}{}", ifpdf_model::GS_CUT), at);
+        });
         if self.cut.is_none() {
             self.cut = Some(text);
         }
@@ -2145,7 +2753,10 @@ impl<'i, 'd> Run<'i, 'd> {
     /// The held note of the top frame raised as refusing, in its place before any later note.
     fn flush_held(&mut self) {
         if let Some((text, at)) = self.frames.last_mut().and_then(|frame| frame.held.take()) {
+            // The held note births no record: the note after it does.
+            let omit = self.omitting.take();
             self.repair(text, at);
+            self.omitting = omit;
         }
     }
 
@@ -2369,7 +2980,7 @@ impl<'i, 'd> Run<'i, 'd> {
             in_text = frame.text.is_some();
         }
         let text = format!(
-            "closing delimiter {} without an opening one: ignored, as gs does",
+            "closing delimiter {} without an opening one: ignored",
             quoted(token)
         );
         if token == b"}" {
@@ -2404,7 +3015,7 @@ impl<'i, 'd> Run<'i, 'd> {
         }
         self.content(
             format!(
-                "opening {} before an operator: read as a mark, as gs does (class 2)",
+                "opening {} before an operator: read as a mark (class 2)",
                 quoted(token)
             ),
             from,
@@ -2460,7 +3071,7 @@ impl<'i, 'd> Run<'i, 'd> {
         frame.operands.push(value);
         self.content(
             format!(
-                "closing delimiter {} closes the opening read as a mark: {what}, as gs does \
+                "closing delimiter {} closes the opening read as a mark: {what} \
                  (class 2)",
                 quoted(token)
             ),
@@ -2581,7 +3192,7 @@ impl<'i, 'd> Run<'i, 'd> {
             frame.rest = None;
         }
         self.stop_repair(
-            format!("rest of a hexadecimal string: {what} read past its >, as gs does"),
+            format!("rest of a hexadecimal string: {what} read past its >"),
             start,
         );
         self.cutting || self.dropping()
@@ -2665,7 +3276,7 @@ impl<'i, 'd> Run<'i, 'd> {
         if !rest.is_empty() {
             self.stop_repair(
                 format!(
-                    "word {} read as the number {value} and the word {}, as gs does",
+                    "word {} read as the number {value} and the word {}",
                     quoted(word),
                     quoted(rest)
                 ),
@@ -2673,18 +3284,12 @@ impl<'i, 'd> Run<'i, 'd> {
             );
         } else if read.silent {
             self.content(
-                format!(
-                    "word {} read as {value}, as gs does (class 2)",
-                    quoted(word)
-                ),
+                format!("word {} read as {value} (class 2)", quoted(word)),
                 from,
             );
         } else {
             self.stop_repair(
-                format!(
-                    "word {} read as the number {value}, as gs does",
-                    quoted(word)
-                ),
+                format!("word {} read as the number {value}", quoted(word)),
                 from,
             );
         }
@@ -2725,7 +3330,7 @@ impl<'i, 'd> Run<'i, 'd> {
                 frame.pos = next;
             }
             self.stop_repair(
-                "hexadecimal string cut by the end of a /Contents part: dropped, as gs does",
+                "hexadecimal string cut by the end of a /Contents part: dropped",
                 start,
             );
             return Ok(());
@@ -2967,7 +3572,7 @@ impl<'i, 'd> Run<'i, 'd> {
                     // page content there (S1-139 D1).
                     self.stop_repair_everywhere(
                         format!(
-                            "operand not parsed: {}: the operator is skipped, as gs does",
+                            "operand not parsed: {}: the operator is skipped",
                             error.message
                         ),
                         at,
@@ -3138,6 +3743,8 @@ impl<'i, 'd> Run<'i, 'd> {
         let at = At { from: first, to };
         if poisoned {
             let text = format!("operator {} skipped: operand not parsed", quoted(name));
+            // The operator's record (`unparsed`) comes with the skip note.
+            let omit = Omit::operator(name, "unparsed");
             match held {
                 // R3 of S1-109: gs shows nothing for a `Tj` whose hexadecimal string has an
                 // invalid character and goes on, as the engine does; both notes are drawn ones.
@@ -3146,17 +3753,17 @@ impl<'i, 'd> Run<'i, 'd> {
                 // `s1109_review`, `hx_str_before`, `hx_str_after`).
                 Some((first, first_at)) if name == b"Tj" && operands.is_empty() => {
                     self.drawn_repair(first, first_at);
-                    self.drawn_repair(text, from);
+                    self.omitting(omit, |run| run.drawn_repair(text, from));
                 }
                 Some((first, first_at)) => {
                     self.repair(first, first_at);
-                    self.repair(text, from);
+                    self.omitting(omit, |run| run.repair(text, from));
                 }
                 // D2 of S1-127: gs skips the operator; any other poisoning of the frame comes
                 // with a refusing note of its own.
-                None if gs_skip => self.drawn_repair(text, from),
-                None if poisoned_hex => self.lenient_repair(text, from),
-                None => self.repair(text, from),
+                None if gs_skip => self.omitting(omit, |run| run.drawn_repair(text, from)),
+                None if poisoned_hex => self.omitting(omit, |run| run.lenient_repair(text, from)),
+                None => self.omitting(omit, |run| run.repair(text, from)),
             }
             return Ok(());
         }
@@ -3285,15 +3892,27 @@ impl<'i, 'd> Run<'i, 'd> {
         let Some(resources) = self.memo.resources(frame.context) else {
             return painted;
         };
+        let draws = match &kind {
+            PaintKind::Path { fill, stroke, .. } => fill.is_some() || *stroke,
+            _ => true,
+        };
+        let layers = self.layers.then(|| PaintLayers {
+            groups: self.memo.layer_groups(self.context),
+            drawn: !frame.mode.paint_off,
+        });
         let flow = self.sink.paint(&Paint {
             kind,
             state: &frame.state,
             visible,
             spans,
             resources,
+            layers,
         });
         if flow == Flow::Stop {
             self.stopped = true;
+        }
+        if painted && visible && draws {
+            self.mask_birth();
         }
         painted
     }
@@ -3402,7 +4021,7 @@ impl<'i, 'd> Run<'i, 'd> {
         }
         if open_marks && cached(level, frame_d1(&self.frames)) {
             self.repair(
-                "BMC/BDC without EMC in a pattern cell, a d1 glyph or a soft mask group: in gs the result depends on the cache (measurement Z1 item 14; diff review of part 1, item 2; as the decision of 2026-11-28 on search below the frame)",
+                "BMC/BDC without EMC in a pattern cell, a d1 glyph or a soft mask group",
                 end,
             );
         }
@@ -3426,6 +4045,10 @@ impl<'i, 'd> Run<'i, 'd> {
         let Some(frame) = self.frames.pop() else {
             return Ok(());
         };
+        if self.layers {
+            self.frame_layers.pop();
+        }
+        self.relayer()?;
         if let Some(top) = self.frames.last() {
             self.below = self.below.saturating_sub(top.segments());
             self.below_nodes = self.below_nodes.saturating_sub(top.nodes());
@@ -3487,6 +4110,10 @@ impl<'i, 'd> Run<'i, 'd> {
     /// The annotation `next` and the continuation with the next one.
     fn annotation(&mut self, next: usize) -> Result<(), Error> {
         let list = self.memo.annotations(self.page)?;
+        if self.pick.is_none() {
+            let omitted = self.memo.annotations_omitted();
+            self.read_omitted_set(omitted);
+        }
         let past = self.pick.is_some_and(|index| next != index);
         let Some(annotation) = list.get(next).filter(|_| !past) else {
             return self.leave();
@@ -3582,7 +4209,7 @@ pub(crate) fn frame_d1(frames: &[Frame<'_>]) -> bool {
 /// The message of `ifpdf-cos` for a hexadecimal string with a byte that is not a digit (R3 of
 /// S1-109).
 const HEX_CHARACTER: &str = "invalid character in a hexadecimal string";
-const EXPONENT: &str = "number in exponent form: read as its value, as gs does";
+const EXPONENT: &str = "number in exponent form: read as its value";
 /// The code of the gs repairs; the reader gives it only for a hexadecimal string with an invalid
 /// character inside an array or a dictionary (brief S1-127, D1).
 const GS_REPAIR: &str = "pdf.gs_repair";
@@ -3626,5 +4253,514 @@ fn unknown_word(message: &str) -> bool {
 }
 
 /// The note of a dictionary whose items do not pair dropped as an operand (brief S1-137, D3).
-const UNPAIRED_DROPPED: &str = "dictionary whose items do not pair: dropped, as gs does";
-const HEX_READ_ON: &str = "hexadecimal string with an invalid character: no operand, read on after its bad pair, as gs does";
+const UNPAIRED_DROPPED: &str = "dictionary whose items do not pair: dropped";
+const HEX_READ_ON: &str =
+    "hexadecimal string with an invalid character: no operand, read on after its bad pair";
+
+/// What a site leaves out: the record's own part; its `code` and
+/// `text` are those of the note born with it ([`Run::omitting`]).
+#[derive(Clone, Debug)]
+pub(crate) struct Omit {
+    pub(crate) kind: Painted,
+    pub(crate) reason: &'static str,
+    /// None: the clause the note's text names ([`clause_in`]).
+    pub(crate) clause: Option<&'static str>,
+    pub(crate) bounds: Bounds,
+    pub(crate) object: Option<ObjId>,
+    pub(crate) whole: bool,
+    /// A path construction operator: the note marks the current path, and the paint that
+    /// consumes it births the record ([`PathSkip`]).
+    pub(crate) path: bool,
+    /// A soft mask occurrence: the note marks the state ([`Run::mask_omitting`]).
+    pub(crate) mask: bool,
+    /// The outer paint the record is folded by, where the site is not inside its cell or glyph
+    /// (a Type 3 show's own glyph sites: one record per show, place and reason).
+    pub(crate) outer: Option<Outer>,
+}
+
+impl Omit {
+    /// The object `kind` left out wholly for `reason`, bounds by its kind.
+    pub(crate) fn whole(kind: Painted, reason: &'static str) -> Omit {
+        Omit {
+            kind,
+            reason,
+            clause: None,
+            bounds: Bounds::Kind,
+            object: None,
+            whole: true,
+            path: false,
+            mask: false,
+            outer: None,
+        }
+    }
+
+    /// A path construction operator skipped for `reason`.
+    pub(crate) fn path(reason: &'static str) -> Omit {
+        Omit {
+            path: true,
+            ..Omit::part(Painted::Fill, reason)
+        }
+    }
+
+    /// The object `kind` left out in part for `reason`.
+    pub(crate) fn part(kind: Painted, reason: &'static str) -> Omit {
+        Omit {
+            whole: false,
+            ..Omit::whole(kind, reason)
+        }
+    }
+
+    pub(crate) fn object(self, object: Option<ObjId>) -> Omit {
+        Omit { object, ..self }
+    }
+
+    pub(crate) fn bounds(self, bounds: Bounds) -> Omit {
+        Omit { bounds, ..self }
+    }
+
+    /// Folded by the outer paint `outer` ([`Omit::outer`]).
+    pub(crate) fn within(self, outer: Outer) -> Omit {
+        Omit {
+            outer: Some(outer),
+            ..self
+        }
+    }
+
+    pub(crate) fn clause(self, clause: &'static str) -> Omit {
+        Omit {
+            clause: Some(clause),
+            ..self
+        }
+    }
+
+    /// The record of the operator `name` skipped for `reason`: a
+    /// painting operator, a show, `Do`, `BI`, `sh`; None for a state operator. A path
+    /// construction operator marks the path instead (§6.3, [`Run::path_part`]).
+    pub(crate) fn operator(name: &[u8], reason: &'static str) -> Option<Omit> {
+        let kind = match name {
+            b"f" | b"F" | b"f*" => Painted::Fill,
+            b"S" | b"s" => Painted::Stroke,
+            b"B" | b"B*" | b"b" | b"b*" => Painted::FillStroke,
+            b"Tj" | b"TJ" | b"'" | b"\"" => Painted::Text,
+            b"Do" => Painted::XObject,
+            b"BI" => Painted::InlineImage,
+            b"sh" => Painted::Shading,
+            b"m" | b"l" | b"c" | b"v" | b"y" | b"h" | b"re" => return Some(Omit::path(reason)),
+            _ => return None,
+        };
+        let omit = Omit::whole(kind, reason);
+        Some(match kind {
+            Painted::Text | Painted::XObject => omit.bounds(Bounds::None),
+            Painted::Shading => omit.bounds(Bounds::Shading(None)),
+            _ => omit,
+        })
+    }
+}
+
+/// Where a record's bounds come from.
+#[derive(Clone, Debug)]
+pub(crate) enum Bounds {
+    /// By the kind, from the frame's state: the current path (a stroke's box widened by half
+    /// the line width), the unit square of an image, the clip of `sh`.
+    Kind,
+    /// A form's `/BBox` through its `/Matrix` and `ctm.exact`.
+    Form {
+        bbox: Rect,
+        matrix: [f64; 6],
+    },
+    /// `sh`: the box of the current clip and of its `/BBox` through `ctm.exact`.
+    Shading(Option<Rect>),
+    /// A box already in default user space (an annotation's `/Rect`).
+    Page(Option<Rect>),
+    None,
+}
+
+/// The unit square of image space (ISO 32000-2 8.9.4).
+pub(crate) const UNIT: Rect = Rect {
+    left: 0.0,
+    bottom: 0.0,
+    right: 1.0,
+    top: 1.0,
+};
+
+/// The point `(x, y)` through `m`.
+pub(crate) fn apply(m: &[f64; 6], x: f64, y: f64) -> (f64, f64) {
+    (m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5])
+}
+
+/// The four corners of `rect`.
+pub(crate) fn corners(rect: &Rect) -> [(f64, f64); 4] {
+    [
+        (rect.left, rect.bottom),
+        (rect.right, rect.bottom),
+        (rect.right, rect.top),
+        (rect.left, rect.top),
+    ]
+}
+
+/// The points of `path`, control points included.
+pub(crate) fn path_points(path: &Path) -> impl Iterator<Item = (f64, f64)> + '_ {
+    path.segments.iter().flat_map(|segment| {
+        let points: Vec<(f64, f64)> = match *segment {
+            Segment::Move(x, y) | Segment::Line(x, y) => vec![(x, y)],
+            Segment::Curve(x1, y1, x2, y2, x3, y3) => vec![(x1, y1), (x2, y2), (x3, y3)],
+            Segment::Rect(x, y, w, h) => vec![(x, y), (x + w, y), (x + w, y + h), (x, y + h)],
+            Segment::Close => Vec::new(),
+        };
+        points
+    })
+}
+
+/// The box of `points`; None for no point or a non-finite result.
+pub(crate) fn box_of(points: impl IntoIterator<Item = (f64, f64)>) -> Option<Rect> {
+    let mut out: Option<Rect> = None;
+    for (x, y) in points {
+        let rect = out.get_or_insert(Rect {
+            left: x,
+            bottom: y,
+            right: x,
+            top: y,
+        });
+        rect.left = rect.left.min(x);
+        rect.bottom = rect.bottom.min(y);
+        rect.right = rect.right.max(x);
+        rect.top = rect.top.max(y);
+    }
+    out.filter(|rect| {
+        [rect.left, rect.bottom, rect.right, rect.top]
+            .iter()
+            .all(|value| value.is_finite())
+    })
+}
+
+/// `inner` widened on each side by half the line width `width` through the linear part of `m`:
+/// `w/2·√(a²+c²)` in x, `w/2·√(b²+d²)` in y.
+pub(crate) fn widened(inner: Rect, width: f64, m: &[f64; 6]) -> Option<Rect> {
+    let half = width.abs() / 2.0;
+    let dx = half * (m[0] * m[0] + m[2] * m[2]).sqrt();
+    let dy = half * (m[1] * m[1] + m[3] * m[3]).sqrt();
+    box_of([
+        (inner.left - dx, inner.bottom - dy),
+        (inner.right + dx, inner.top + dy),
+    ])
+}
+
+/// The box of the clip chain `clip` within `media`: each clip path
+/// through its own exact matrix, intersected; a text clip adds no bound.
+pub(crate) fn clip_box(clip: &Clip, media: Rect) -> Option<Rect> {
+    let mut out = media;
+    let mut node = clip;
+    loop {
+        match node {
+            Clip::Page => return Some(out),
+            Clip::Path {
+                parent, path, ctm, ..
+            } => {
+                let own = box_of(path_points(path).map(|(x, y)| apply(&ctm.exact, x, y)))?;
+                out = meet(out, own)?;
+                node = parent;
+            }
+            Clip::Text { parent, .. } => node = parent,
+        }
+    }
+}
+
+/// The intersection of two boxes; None where they do not meet.
+fn meet(a: Rect, b: Rect) -> Option<Rect> {
+    let rect = Rect {
+        left: a.left.max(b.left),
+        bottom: a.bottom.max(b.bottom),
+        right: a.right.min(b.right),
+        top: a.top.min(b.top),
+    };
+    (rect.left <= rect.right && rect.bottom <= rect.top).then_some(rect)
+}
+
+/// The clause a note's text names after `ISO 32000-2` (a section or a table), as one of
+/// [`CLAUSES`]; None where the text names none of them.
+pub(crate) fn clause_in(text: &str) -> Option<&'static str> {
+    let start = text.find("ISO 32000-2")? + "ISO 32000-2".len();
+    let rest = text[start..].trim_start_matches([',', ' ', '§']);
+    let end = if let Some(table) = rest.strip_prefix("Table ") {
+        "Table ".len()
+            + table
+                .find(|c: char| !c.is_ascii_digit())
+                .unwrap_or(table.len())
+    } else {
+        rest.find(|c: char| !(c.is_ascii_digit() || c == '.'))
+            .unwrap_or(rest.len())
+    };
+    let token = rest[..end].trim_end_matches('.');
+    CLAUSES.iter().copied().find(|clause| {
+        clause
+            .strip_prefix("ISO 32000-2 ")
+            .is_some_and(|own| own == token)
+    })
+}
+
+/// The clauses the notes of an object left out name: a record's `clause` is one
+/// of these.
+const CLAUSES: &[&str] = &[
+    "ISO 32000-2 7.3.8.2",
+    "ISO 32000-2 7.4",
+    "ISO 32000-2 7.8.2",
+    "ISO 32000-2 8.6.3",
+    "ISO 32000-2 8.6.5.4",
+    "ISO 32000-2 8.6.6.4",
+    "ISO 32000-2 8.6.6.5",
+    "ISO 32000-2 8.6.8",
+    "ISO 32000-2 8.7.3.1",
+    "ISO 32000-2 8.7.3.3",
+    "ISO 32000-2 8.7.4.1",
+    "ISO 32000-2 8.7.4.4",
+    "ISO 32000-2 8.7.4.5.2",
+    "ISO 32000-2 8.9.6.2",
+    "ISO 32000-2 8.9.6.4",
+    "ISO 32000-2 8.9.7",
+    "ISO 32000-2 8.10.2",
+    "ISO 32000-2 9.6.4",
+    "ISO 32000-2 11.6.4.3",
+    "ISO 32000-2 11.6.5.1",
+    "ISO 32000-2 11.6.5.2",
+    "ISO 32000-2 11.6.6",
+    "ISO 32000-2 12.5.6.22",
+    "ISO 32000-2 Table 63",
+    "ISO 32000-2 Table 65",
+    "ISO 32000-2 Table 71",
+    "ISO 32000-2 Table 73",
+    "ISO 32000-2 Table 77",
+    "ISO 32000-2 Table 87",
+    "ISO 32000-2 Table 92",
+    "ISO 32000-2 Table 143",
+    "ISO 32000-2 Table 144",
+    "ISO 32000-2 Table 145",
+    "ISO 32000-2 Table 166",
+];
+
+#[cfg(test)]
+mod folds {
+    use super::*;
+    use crate::Options;
+    use ifpdf_model::{Bytes, Document};
+
+    struct Records(Vec<Omitted>);
+
+    impl Sink for Records {
+        fn omitted(&mut self, record: Omitted) {
+            self.0.push(record);
+        }
+    }
+
+    fn file(objects: &[String]) -> Document {
+        let mut out = b"%PDF-1.7\n".to_vec();
+        let mut offsets = Vec::new();
+        for (index, object) in objects.iter().enumerate() {
+            offsets.push(out.len());
+            out.extend_from_slice(format!("{} 0 obj\n{object}\nendobj\n", index + 1).as_bytes());
+        }
+        let xref = out.len();
+        let size = objects.len() + 1;
+        out.extend_from_slice(format!("xref\n0 {size}\n0000000000 65535 f\r\n").as_bytes());
+        for offset in offsets {
+            out.extend_from_slice(format!("{offset:010} 00000 n\r\n").as_bytes());
+        }
+        out.extend_from_slice(
+            format!("trailer\n<</Size {size} /Root 1 0 R>>\nstartxref\n{xref}\n%%EOF\n").as_bytes(),
+        );
+        Document::open(Bytes::from(out), &ifpdf_model::Limits::default()).expect("file")
+    }
+
+    /// `n` fills with a tiling pattern whose cell holds one site that leaves an object out (a
+    /// `Do` of a missing name): one record per fill, and the fold set never holds more than the
+    /// cell's one inner site, whatever `n`.
+    #[test]
+    fn folds_hold_the_sites_of_one_paint() {
+        let n = 300;
+        let content = format!("/Pattern cs /P0 scn\n{}", "0 0 10 10 re f\n".repeat(n));
+        let cell = "/Missing Do";
+        let doc = file(&[
+            "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /Pattern << /P0 5 0 R >> >> /Contents 4 0 R >>".to_owned(),
+            format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len()),
+            format!(
+                "<< /Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 10 10] /XStep 10 /YStep 10 /Resources << >> /Length {} >>\nstream\n{cell}\nendstream",
+                cell.len()
+            ),
+        ]);
+        let page = doc.page(1).expect("page 1").expect("page 1");
+        let interpreter = Interpreter::new(&doc, Options::default())
+            .expect("interpreter")
+            .value;
+        FOLD_PEAK.with(|peak| peak.set(0));
+        let mut sink = Records(Vec::new());
+        interpreter.run(&page, &mut sink).expect("run");
+        let inner: Vec<_> = sink
+            .0
+            .iter()
+            .filter(|record| record.reason == "resource_missing")
+            .collect();
+        assert_eq!(inner.len(), n, "one record per fill: {:?}", sink.0.first());
+        let peak = FOLD_PEAK.with(std::cell::Cell::get);
+        assert!(
+            (1..=1).contains(&peak),
+            "the fold set held {peak} keys for one inner site"
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+
+    use super::{LONG_NUMBER, NUMBER_DROPPED, REFERENCE_BEYOND};
+    use crate::ops::search::CALLER;
+
+    /// T4 (brief S1-255, I11): each key a branch matches by `ends_with` or `contains` occurs in
+    /// exactly one literal of the non-test code of `ifpdf-cos` and `ifpdf-content`, its
+    /// definition, so a reworded note never ends with or holds another note's key.
+    #[test]
+    fn keys_held_by_their_definition_only() {
+        let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let mut all = Vec::new();
+        literals(&crates.join("ifpdf-cos/src"), &mut all);
+        literals(&crates.join("ifpdf-content/src"), &mut all);
+        for key in [LONG_NUMBER, NUMBER_DROPPED, REFERENCE_BEYOND, CALLER] {
+            let holders: Vec<&str> = all
+                .iter()
+                .map(String::as_str)
+                .filter(|l| l.contains(key))
+                .collect();
+            assert_eq!(holders, [key], "{key:?}");
+        }
+    }
+
+    /// The string literals of the non-test code of the `.rs` files under `dir`, as their values:
+    /// comments skipped, each file cut at its `#[cfg(test)]` module, files named `tests.rs` and
+    /// folders named `tests` left out, a `\` line continuation joined with the next line's leading
+    /// whitespace removed (brief S1-255, T4).
+    fn literals(dir: &Path, out: &mut Vec<String>) {
+        let mut paths: Vec<PathBuf> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
+        paths.sort();
+        for path in paths {
+            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if path.is_dir() {
+                if name != "tests" {
+                    literals(&path, out);
+                }
+            } else if name.ends_with(".rs") && name != "tests.rs" {
+                let text = std::fs::read_to_string(&path).unwrap();
+                let cut = text
+                    .match_indices("#[cfg(test)]")
+                    .map(|(i, m)| (i, text[i + m.len()..].trim_start()))
+                    .find(|(_, after)| {
+                        after.starts_with("mod ")
+                            && after.lines().next().is_some_and(|l| l.contains('{'))
+                    })
+                    .map_or(text.len(), |(i, _)| i);
+                scan(&text[..cut].chars().collect::<Vec<char>>(), out);
+            }
+        }
+    }
+
+    fn scan(c: &[char], out: &mut Vec<String>) {
+        let ident = |i: usize| i > 0 && (c[i - 1].is_alphanumeric() || c[i - 1] == '_');
+        let at = |i: usize| c.get(i).copied().unwrap_or('\0');
+        let mut i = 0;
+        while i < c.len() {
+            match c[i] {
+                '/' if at(i + 1) == '/' => {
+                    while i < c.len() && c[i] != '\n' {
+                        i += 1;
+                    }
+                }
+                '/' if at(i + 1) == '*' => {
+                    let mut depth = 0;
+                    while i < c.len() {
+                        if c[i] == '/' && at(i + 1) == '*' {
+                            depth += 1;
+                            i += 2;
+                        } else if c[i] == '*' && at(i + 1) == '/' {
+                            depth -= 1;
+                            i += 2;
+                            if depth == 0 {
+                                break;
+                            }
+                        } else {
+                            i += 1;
+                        }
+                    }
+                }
+                // A character literal (`'"'`, `'\''`) or a lifetime.
+                '\'' if at(i + 1) == '\\' => {
+                    i += 3;
+                    while i < c.len() && c[i] != '\'' {
+                        i += 1;
+                    }
+                    i += 1;
+                }
+                '\'' if at(i + 2) == '\'' => i += 3,
+                'r' if !ident(i) || (c[i - 1] == 'b' && !ident(i - 1)) => {
+                    let hashes = c[i + 1..].iter().take_while(|&&h| h == '#').count();
+                    if at(i + 1 + hashes) != '"' {
+                        i += 1;
+                        continue;
+                    }
+                    let start = i + 2 + hashes;
+                    let mut end = start;
+                    while end < c.len()
+                        && !(c[end] == '"'
+                            && c[end + 1..].iter().take_while(|&&h| h == '#').count() >= hashes)
+                    {
+                        end += 1;
+                    }
+                    out.push(c[start..end].iter().collect());
+                    i = end + 1 + hashes;
+                }
+                '"' => {
+                    i += 1;
+                    let mut s = String::new();
+                    while i < c.len() && c[i] != '"' {
+                        if c[i] != '\\' {
+                            s.push(c[i]);
+                            i += 1;
+                            continue;
+                        }
+                        let e = at(i + 1);
+                        i += 2;
+                        match e {
+                            '\n' => {
+                                while i < c.len() && c[i].is_whitespace() {
+                                    i += 1;
+                                }
+                            }
+                            'n' => s.push('\n'),
+                            't' => s.push('\t'),
+                            'r' => s.push('\r'),
+                            '0' => s.push('\0'),
+                            'x' => {
+                                let hex: String = c[i..i + 2].iter().collect();
+                                s.push(char::from(u8::from_str_radix(&hex, 16).unwrap()));
+                                i += 2;
+                            }
+                            'u' => {
+                                let close = i + c[i..].iter().position(|&d| d == '}').unwrap();
+                                let hex: String = c[i + 1..close].iter().collect();
+                                let code = u32::from_str_radix(&hex, 16).unwrap();
+                                s.push(char::from_u32(code).unwrap());
+                                i = close + 1;
+                            }
+                            other => s.push(other),
+                        }
+                    }
+                    out.push(s);
+                    i += 1;
+                }
+                _ => i += 1,
+            }
+        }
+    }
+}

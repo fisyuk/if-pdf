@@ -171,7 +171,7 @@ fn by_standard_warnings() {
         let (code, text) = flag.warning().expect("warning");
         assert_eq!(code, ifpdf_color::BY_STANDARD, "{flag:?}");
         assert!(
-            text.starts_with("by the standard (ISO 32000-1 §") && text.contains("), gs differs: "),
+            text.starts_with("by the standard (ISO 32000-1 §") && text.contains("): "),
             "{flag:?}: {text}"
         );
     }

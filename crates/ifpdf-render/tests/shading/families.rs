@@ -613,17 +613,24 @@ fn o() -> Vec<Case> {
             t2(CMYK, "10 0 90 0", ff, FL, " /BBox [70.6 80 20.3 15]"),
             Expect::Match,
         ),
-        // Indexed on types 2 and 3 is 'shall not' (ISO 32000-1 §8.7.4.5): a complaint, like R8
-        // (diff review of part 2, item 2). gs draws silently, the 'draft' is not compared with it.
+        // Indexed on types 2 and 3 is 'shall not' (ISO 32000-2 §8.7.4.4): broken input, the
+        // shading is not drawn, the page is, with a `pdf.content` note (brief S1-252, D3, D2). gs
+        // draws it silently: by the standard, the reference is gs on the page without it.
         (
             "Indexed on type 2",
             t2(INDEXED, "10 0 90 0", ff, F_INDEX, ""),
-            Expect::NotReady("Ilya"),
+            Expect::Standard {
+                equivalent: Pdf::new(MB, "").bytes(),
+                window: WHOLE,
+            },
         ),
         (
             "Indexed on type 3",
             t3(INDEXED, "50 50 5 50 50 40", ff, F_INDEX, ""),
-            Expect::NotReady("Ilya"),
+            Expect::Standard {
+                equivalent: Pdf::new(MB, "").bytes(),
+                window: WHOLE,
+            },
         ),
     ];
     list.into_iter()
@@ -650,6 +657,7 @@ fn o() -> Vec<Case> {
             );
             if shading.contains(INDEXED) {
                 c.draft = false;
+                c.warning = Some("pdf.content");
             }
             c
         })

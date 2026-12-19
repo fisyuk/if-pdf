@@ -17,7 +17,7 @@ use crate::indirect::{self, Closing, Fix, Head, HeadKind, Length, Word};
 use crate::lexer::{Lexer, boundary, whitespace};
 use crate::object::{Body, Dict, Name, ObjId, Object, Parsed, Stream, Version};
 use crate::objstm::{self, Container};
-use crate::repair::{Repair, RepairKind, is_repair_code};
+use crate::repair::{Repair, RepairKind, hint, is_repair_code};
 use crate::scan;
 use crate::xref::{
     self, Raw, direct_name, keyword_at, optional_int, required_int, root_of, skip_whitespace,
@@ -876,8 +876,9 @@ impl File {
         if differ && !self.repair.contains(RepairKind::Duplicate) {
             return Err(Miss::Duplicate(
                 malformed(format!(
-                    "xref entry with offset 0: the object number has different bodies, kind {} is needed",
-                    RepairKind::Duplicate.name()
+                    "xref entry with offset 0: the object number has different bodies, kind {} is needed{}",
+                    RepairKind::Duplicate.name(),
+                    hint(RepairKind::Duplicate)
                 ))
                 .at(Some(id), head.start),
             ));
@@ -1418,8 +1419,7 @@ pub(crate) fn decode_with(
             Warning::new(
                 "pdf.by_standard",
                 format!(
-                    "stream data read from the external file {} (ISO 32000-2, 7.3.8.2); \
-                     Ghostscript reads none by default",
+                    "stream data read from the external file {} (ISO 32000-2, 7.3.8.2)",
                     path.display()
                 ),
             )
@@ -1855,8 +1855,7 @@ fn chain_of(
         dicts.truncate(names.len());
         warnings.push(Warning::new(
             "pdf.gs_reading",
-            "/DecodeParms has more items than /Filter: the extra null items ignored, as gs reads \
-             it (ISO 32000-2, Table 5: one item per filter)",
+            "/DecodeParms has more items than /Filter: the extra null items ignored (ISO 32000-2, Table 5: one item per filter)",
         ));
     }
     if dicts.len() != names.len() {
@@ -1865,8 +1864,7 @@ fn chain_of(
     if crypt_identity(&mut names, &mut dicts, get)? {
         warnings.push(Warning::new(
             "pdf.by_standard",
-            "/Crypt /Identity passes the data unchanged (ISO 32000-2, 7.4.10, Table 26); \
-             Ghostscript reads no data",
+            "/Crypt /Identity passes the data unchanged (ISO 32000-2, 7.4.10, Table 26)",
         ));
     }
     let mut filters = Vec::new();
@@ -2606,8 +2604,7 @@ impl Opener {
                     format!(
                         "{} bodies outside the cross-reference sections have numbers above /Size \
                          and no entry, the first object {} {}: a reference to such a number reads \
-                         as null (ISO 32000-2, 7.3.10; Table 15); Ghostscript rebuilds the table \
-                         at such a reference and reads the body",
+                         as null (ISO 32000-2, 7.3.10; Table 15)",
                         above.len(),
                         first.num,
                         first.r#gen
@@ -3613,8 +3610,9 @@ impl Opener {
                     "pdf.flate_broken",
                     format!(
                         ": {} of {count} compressed objects are read; reading another needs kind \
-                         objstm",
-                        count - lost
+                         objstm{}",
+                        count - lost,
+                        hint(RepairKind::Objstm)
                     ),
                 ));
             }

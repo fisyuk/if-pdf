@@ -130,6 +130,7 @@ fn one_each() -> Vec<u8> {
 struct Shown(Vec<(Arc<Font>, u32, [f32; 6])>);
 
 impl Sink for Shown {
+    fn omitted(&mut self, _: ifpdf_content::Omitted) {}
     fn paint(&mut self, paint: &Paint<'_>) -> Flow {
         if let PaintKind::Text { font, glyphs } = &paint.kind {
             for g in glyphs.iter() {

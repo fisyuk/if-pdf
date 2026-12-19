@@ -85,6 +85,7 @@ struct Recorder {
 }
 
 impl Sink for Recorder {
+    fn omitted(&mut self, _: ifpdf_content::Omitted) {}
     fn paint(&mut self, paint: &Paint<'_>) -> Flow {
         if let PaintKind::Path { fill: Some(_), .. } = paint.kind {
             let color = &paint.state.fill;
@@ -548,7 +549,8 @@ fn planes_target_is_default() {
 /// The S1-29 spaces: process names (`SC`, `DC`, `IC`) and their twins with names not on the plates
 /// (`SZ`, `DZ`, `IZ`: the same alternates and functions — so through the alternate); `/All` with
 /// alternates CMYK (`AL`), gray (`AG`), CalRGB (`AC`) and with a function of the wrong dimension
-/// (`AB`); the spot colourant `SpotA` (`SA`); ICCBased PSO (`IP`) and the output one (`II`).
+/// (`AB`); the spot colourant `SpotA` (`SA`); ICCBased PSO (`IP`) and the output one (`II`);
+/// `/None` over CalRGB (`AN`) and DeviceN `[/None /None]` with a one-output function (`NN`).
 fn s129_file() -> Vec<u8> {
     let mut objects = BTreeMap::new();
     objects.insert(12, stream("/N 4", &fixture(testing::PSO)));
@@ -559,6 +561,10 @@ fn s129_file() -> Vec<u8> {
             "/FunctionType 4 /Domain [0 1 0 1] /Range [0 1 0 1 0 1 0 1]",
             b"{ exch 0 0 }",
         ),
+    );
+    objects.insert(
+        16,
+        stream("/FunctionType 4 /Domain [0 1 0 1] /Range [0 1]", b"{ pop }"),
     );
     let f2 = |c0: &str, c1: &str| {
         format!("<< /FunctionType 2 /Domain [0 1] /C0 [{c0}] /C1 [{c1}] /N 1 >>")
@@ -572,17 +578,20 @@ fn s129_file() -> Vec<u8> {
          {cyan}] 1 <00FF>] /IZ [/Indexed [/Separation /SpotZ /DeviceCMYK {cyan}] 1 <00FF>] /SA \
          [/Separation /SpotA /DeviceCMYK {}] /AL [/Separation /All /DeviceCMYK {cyan}] /AG \
          [/Separation /All /DeviceGray {}] /AC [/Separation /All {cal} {}] /AB [/Separation \
-         /All /DeviceCMYK {}] /IP [/ICCBased 12 0 R] /II [/ICCBased 13 0 R] >> >>",
+         /All /DeviceCMYK {}] /IP [/ICCBased 12 0 R] /II [/ICCBased 13 0 R] /AN [/Separation \
+         /None {cal} {}] /NN [/DeviceN [/None /None] /DeviceCMYK 16 0 R] >> >>",
         f2("0 0 0 0", "0 0 1 0"),
         f2("1", "0"),
         f2("1 1 1", "0 0.5 1"),
         f2("0", "1"),
+        f2("1 1 1", "0 0.5 1"),
     );
     let content = "/SC cs 0.6 scn 0 0 1 1 re f /SZ cs 0.6 scn 0 0 1 1 re f /DC cs 0.6 0.3 scn \
                    0 0 1 1 re f /DZ cs 0.6 0.3 scn 0 0 1 1 re f /IC cs 1 scn 0 0 1 1 re f /IZ cs \
                    1 scn 0 0 1 1 re f /SA cs 1 scn 0 0 1 1 re f /AL cs 0.25 scn 0 0 1 1 re f /AG \
                    cs 0.25 scn 0 0 1 1 re f /AC cs 0.25 scn 0 0 1 1 re f /AB cs 0.25 scn 0 0 1 1 \
-                   re f /IP cs 0.25 0.25 0.25 0.25 scn 0 0 1 1 re f /II cs 0 0 0 0 scn 0 0 1 1 re f";
+                   re f /IP cs 0.25 0.25 0.25 0.25 scn 0 0 1 1 re f /II cs 0 0 0 0 scn 0 0 1 1 re f \
+                   /AN cs 0.25 scn 0 0 1 1 re f /NN cs 0.25 0.25 scn 0 0 1 1 re f";
     file(content.as_bytes(), &res, &objects)
 }
 
@@ -615,7 +624,7 @@ fn s129() -> S129 {
     let mut recorder = Recorder::default();
     interpreter.run(&page, &mut recorder).unwrap();
     let names = [
-        "SC", "SZ", "DC", "DZ", "IC", "IZ", "SA", "AL", "AG", "AC", "AB", "IP", "II",
+        "SC", "SZ", "DC", "DZ", "IC", "IZ", "SA", "AL", "AG", "AC", "AB", "IP", "II", "AN", "NN",
     ];
     assert_eq!(recorder.fills.len(), names.len());
     let spaces = names
@@ -883,8 +892,8 @@ fn s129_all_in_own_group_is_group_color() {
 
 /// R2: `/All` of tone t in a mask — gray 1 − t (at t = 0.25 the same as DeviceGray 0.75 in a mask;
 /// path T of the complement — the `allpath` measurement); the alternate does not act. In a nested
-/// mask group with a service RGB — the group colour (1 − t), without spot colourants; the alternate
-/// CMYK there has no model (`mask_prepared_described` S1-20) — `R5+`.
+/// mask group with a service RGB — the group colour (1 − t), without spot colourants, whatever the
+/// alternate (brief S1-252, R1: the CMYK one, which has no model there, is not prepared).
 #[test]
 fn s129_all_in_mask() {
     let t = s129();
@@ -911,35 +920,56 @@ fn s129_all_in_mask() {
         got[4..].iter().all(|&v| v == 0),
         "no spot colourants in the mask"
     );
-    let (_, painted) = t.paint(&mut nested, &t.space("AL"), &[0.25]);
-    assert_eq!(painted, crate::Painted::Unready);
+    let (got, painted) = t.paint(&mut nested, &t.space("AL"), &[0.25]);
+    assert_eq!(painted, crate::Painted::Ink);
+    assert_eq!(got[..4], want[..4]);
 }
 
-/// R2: the alternate and the function of `/All` are prepared before the name check (§8.6.6.4:
-/// 'valid values shall still be provided'): the alternate CalRGB in a mask — `R5+`, a function of
-/// the wrong dimension — a refusal, as on the plates.
+/// R1 of S1-252 (ISO 32000-2 §8.6.6.4): `/All` puts its tint on every colourant whatever its
+/// alternate — CMYK with a function, gray, CalRGB — and `/None` paints nothing; the alternate is
+/// not prepared, so the CalRGB one, which has no model in a soft mask, does not refuse there. On
+/// the plates every plane, the spot one included, holds the same value. The tint function is still
+/// checked against the alternate's count (D2): `/All` with a one-output function over CMYK (`AB`)
+/// and DeviceN `[/None /None]` with one (`NN`) are not drawn, with the note of their clause.
 #[test]
-fn s129_all_prepares_alternate_first() {
+fn s129_all_whatever_alternate() {
     let t = s129();
-    let mut mask = t.converter(&Options::default(), None);
-    mask.set_target(Target::MaskGray);
-    assert_eq!(
-        t.paint(&mut mask, &t.space("AC"), &[0.25]).1,
-        crate::Painted::Unready
-    );
-    for group in [None, Some(ColorSpace::DeviceRGB)] {
-        let mut converter = t.converter(&Options::default(), group.as_ref());
-        assert_eq!(
-            t.paint(&mut converter, &t.space("AB"), &[0.25]).1,
-            crate::Painted::Refused,
-            "{group:?}"
-        );
+    for target in [None, Some(Target::MaskGray)] {
+        let mut converter = t.converter(&Options::default(), None);
+        if let Some(target) = target.clone() {
+            converter.set_target(target);
+        }
+        let (want, painted) = t.paint(&mut converter, &t.space("AL"), &[0.25]);
+        assert_eq!(painted, crate::Painted::Ink, "{target:?}");
+        for name in ["AG", "AC"] {
+            let (got, painted) = t.paint(&mut converter, &t.space(name), &[0.25]);
+            assert_eq!(painted, crate::Painted::Ink, "{name} {target:?}");
+            assert_eq!(got, want, "{name} {target:?}");
+        }
+        let (got, painted) = t.paint(&mut converter, &t.space("AN"), &[0.25]);
+        assert_eq!(painted, crate::Painted::Nothing, "{target:?}");
+        assert!(got.iter().all(|&v| v == 0), "{target:?}");
+        if target.is_none() {
+            assert!(want.len() > 4, "the spot planes: {want:?}");
+            assert!(
+                want[0] > 0 && want.iter().all(|&v| v == want[0]),
+                "{want:?}"
+            );
+        }
+        for (name, components) in [("AB", &[0.25f32][..]), ("NN", &[0.25, 0.25][..])] {
+            let (_, painted) = t.paint(&mut converter, &t.space(name), components);
+            assert_eq!(painted, crate::Painted::Nothing, "{name} {target:?}");
+        }
+        let warnings = converter.finish().warnings;
+        for clause in ["§8.6.6.4", "§8.6.6.5"] {
+            assert!(
+                warnings.iter().any(|w| w.code == "pdf.content"
+                    && w.text.contains("does not match the space")
+                    && w.text.contains(clause)),
+                "{clause} {target:?}: {warnings:?}"
+            );
+        }
     }
-    let mut rgb = t.converter(&Options::default(), Some(&ColorSpace::DeviceRGB));
-    assert_eq!(
-        t.paint(&mut rgb, &t.space("AC"), &[0.25]).1,
-        crate::Painted::Ink
-    );
 }
 
 /// The 16-bit buffer conversion (brief S1-30, R2): [`BufferConvert::convert16`] — the same link as

@@ -320,7 +320,7 @@ pub(crate) fn decode(
     .map_err(|error| undrawn_data(data, inline, error))?;
     if lead > 0 {
         notes.warn(format!(
-            "DCT: {lead} bytes before SOI dropped, as gs does (ISO/IEC 10918-1 Annex B: the data \
+            "DCT: {lead} bytes before SOI dropped (ISO/IEC 10918-1 Annex B: the data \
              starts with SOI)"
         ));
     }
@@ -403,7 +403,7 @@ fn decode_jpeg(
     *work = Work::new(work.left() - need as usize);
     if header.precision != 8 {
         return Err(repair(format!(
-            "DCT: precision {} bits, not drawn (M3)",
+            "DCT: precision {} bits, not drawn",
             header.precision
         )));
     }
@@ -470,8 +470,8 @@ fn decode_jpeg(
         // an inline image stay.
         if !inline && decoded.warning_codes.iter().all(|c| *c == eof) && found.whole_at_eof() {
             notes.drawn_note(DrawnNote {
-                text: "DCT: data ends without EOI: drawn whole, as gs does".into(),
-                was: Some(format!("R7+ (S1-17): {TRUNCATED}")),
+                text: "DCT: data ends without EOI: drawn whole".into(),
+                was: Some(TRUNCATED.into()),
             });
         }
     }
@@ -481,7 +481,7 @@ fn decode_jpeg(
         .any(|c| *c != ifpdf_jpeg::warning_code_eof())
     {
         let first = decoded.warnings.first().cloned().unwrap_or_default();
-        notes.warn(format!("DCT: libjpeg warning (M3, class 2): {first}"));
+        notes.warn(format!("DCT: JPEG decoder warning: {first}"));
     }
     Ok((decoded.data, decoded.width, decoded.height))
 }
@@ -661,7 +661,7 @@ mod tests {
             let (result, notes) = decode(&data);
             assert_eq!(result.as_ref().ok(), Some(&image), "{lead:?}");
             let text = format!(
-                "DCT: {} bytes before SOI dropped, as gs does (ISO/IEC 10918-1 Annex B: the data \
+                "DCT: {} bytes before SOI dropped (ISO/IEC 10918-1 Annex B: the data \
                  starts with SOI)",
                 lead.len()
             );

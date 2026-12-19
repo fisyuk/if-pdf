@@ -212,6 +212,105 @@ fn layer_config_keys() {
     assert!(view.iter().all(|layer| layer.counts), "{view:?}");
 }
 
+/// T1 (brief S1-259): the processing step of each layer (ISO 19593-1:2018 §6.2, Tables 1 and 2),
+/// one OCG per row a…l of the brief and row m of its diff review, objects 101… in that order, and
+/// one `info.value` note per broken row, naming its layer. Catches keys swapped or misspelt (a),
+/// the type made required (b), a reference not followed (c), noise notes on plain layers (d, e), a
+/// non-dictionary skipped without a note (f), a stream's dictionary taken as `/GTS_Metadata` (g),
+/// a step without its required group (h), a lenient string reading or a second note (i), the step
+/// dropped on a broken type (j), a missing object read as a step (k), a lossy spelling of a name
+/// (l), a group reference not followed noted twice, as missing and as absent (m).
+#[test]
+fn processing_steps() {
+    let rows = [
+        "/GTS_Metadata <</GTS_ProcStepsGroup /Structural /GTS_ProcStepsType /Cutting>>",
+        "/GTS_Metadata <</GTS_ProcStepsGroup /White>>",
+        "/GTS_Metadata 120 0 R",
+        "",
+        "/GTS_Metadata null",
+        "/GTS_Metadata 5",
+        "/GTS_Metadata 122 0 R",
+        "/GTS_Metadata <</GTS_ProcStepsType /Cutting>>",
+        "/GTS_Metadata <</GTS_ProcStepsGroup (Structural)>>",
+        "/GTS_Metadata <</GTS_ProcStepsGroup /Positions /GTS_ProcStepsType 3>>",
+        "/GTS_Metadata 999 0 R",
+        "/GTS_Metadata <</GTS_ProcStepsGroup /X#C4#23>>",
+        "/GTS_Metadata <</GTS_ProcStepsGroup 999 0 R>>",
+    ];
+    let numbers: Vec<u32> = (101..).take(rows.len()).collect();
+    let groups: Vec<String> = numbers
+        .iter()
+        .map(|number| format!("{number} 0 R"))
+        .collect();
+    let mut doc = Doc::one(b"0 0 10 10 re f", "<<>>")
+        .catalog(&format!(
+            " /OCProperties <</OCGs [{}] /D <<>>>>",
+            groups.join(" ")
+        ))
+        .obj(120, b"<</GTS_ProcStepsGroup 121 0 R>>")
+        .obj(121, b"/Structural")
+        .obj(122, &stream("/GTS_ProcStepsGroup /Structural", b""));
+    for (number, row) in numbers.iter().zip(rows) {
+        doc = doc.obj(*number, format!("<</Type /OCG {row}>>").as_bytes());
+    }
+    let report = report(&doc.bytes());
+    let ids: Vec<_> = report.data.layers.iter().map(|layer| layer.id[0]).collect();
+    assert_eq!(ids, numbers);
+    let found: Vec<_> = report
+        .data
+        .layers
+        .iter()
+        .map(|layer| {
+            let step = layer.processing_step.as_ref()?;
+            Some((step.group.as_str(), step.kind.as_deref()))
+        })
+        .collect();
+    assert_eq!(
+        found,
+        [
+            Some(("Structural", Some("Cutting"))),
+            Some(("White", None)),
+            Some(("Structural", None)),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(("Positions", None)),
+            None,
+            Some(("X#c4#23", None)),
+            None,
+        ]
+    );
+    let noted: Vec<Vec<&str>> = numbers
+        .iter()
+        .map(|number| {
+            let layer = format!(" {number} 0:");
+            report
+                .notes
+                .iter()
+                .filter(|note| note.text.contains(&layer))
+                .map(|note| note.code.as_ref())
+                .collect()
+        })
+        .collect();
+    let broken = [
+        false, false, false, false, false, true, true, true, true, true, true, false, true,
+    ];
+    let expected: Vec<Vec<&str>> = broken
+        .into_iter()
+        .map(|broken| {
+            if broken {
+                vec!["info.value"]
+            } else {
+                Vec::new()
+            }
+        })
+        .collect();
+    assert_eq!(noted, expected, "{:?}", report.notes);
+}
+
 #[test]
 fn info_text_strings() {
     let doc = Doc::one(b"", "<<>>")
@@ -489,9 +588,7 @@ fn broken_page_is_a_record() {
     assert!(read.notes.iter().any(|note| {
         note.page == Some(2)
             && note.code == "pdf.gs_repair"
-            && note
-                .text
-                .contains("the bytes decoded before it read, as gs does")
+            && note.text.contains("the bytes decoded before it read")
     }));
     let report = report(&second(b"\x78\x02\xff\xff\xff\xff"));
     let pages = &report.data.pages;

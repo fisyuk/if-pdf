@@ -1,0 +1,161 @@
+//! The walk of a page (brief S1-253, step 2): each object of page S1 with its kind, inks,
+//! optional content and visibility.
+mod support;
+
+use ifpdf_geometry::{Kind, OcEntry, Options, PageGeometry, Paint};
+
+fn inks(paint: Option<&Paint>) -> Vec<(String, Option<f32>)> {
+    paint.map_or_else(Vec::new, |paint| {
+        paint
+            .inks
+            .iter()
+            .map(|ink| (String::from_utf8_lossy(&ink.name).into_owned(), ink.tint))
+            .collect()
+    })
+}
+
+fn groups(oc: &[OcEntry]) -> Vec<String> {
+    oc.iter()
+        .map(|entry| match entry {
+            OcEntry::Group { name, .. } => name.clone(),
+            other => format!("{other:?}"),
+        })
+        .collect()
+}
+
+#[test]
+fn objects_of_page_s1() {
+    let doc = support::s1();
+    let page = doc.page(1).expect("page 1").expect("page");
+    let geometry = PageGeometry::new(&doc, &page, &Options::default()).expect("a walk");
+    let x = |tint: Option<f32>| vec![(String::from("X"), tint)];
+    let y = |tint: Option<f32>| vec![(String::from("Y"), tint)];
+    let xy = |a: f32, b: f32| vec![(String::from("X"), Some(a)), (String::from("Y"), Some(b))];
+    let off = || vec![String::from("Off")];
+    let none = Vec::<String>::new;
+    // Kind, fill inks, stroke inks, groups, visible.
+    type Row = (
+        Kind,
+        Vec<(String, Option<f32>)>,
+        Vec<(String, Option<f32>)>,
+        Vec<String>,
+        bool,
+    );
+    let expected: Vec<Row> = vec![
+        (Kind::Path, x(Some(0.5)), vec![], none(), true),
+        (Kind::Path, xy(0.625, 0.25), vec![], none(), true),
+        (Kind::Path, xy(0.0, 0.75), vec![], none(), true),
+        (Kind::Path, x(Some(0.0)), vec![], none(), true),
+        (Kind::Path, x(Some(1.0)), vec![], none(), true),
+        (Kind::Form, vec![], vec![], none(), true),
+        (Kind::Path, x(Some(1.0)), vec![], none(), true),
+        (Kind::Path, x(Some(1.0)), vec![], none(), true),
+        (Kind::Path, x(Some(1.0)), vec![], none(), true),
+        (Kind::Path, x(Some(1.0)), vec![], none(), true),
+        (Kind::Path, x(Some(1.0)), y(Some(1.0)), none(), true),
+        (Kind::Path, vec![], x(Some(1.0)), none(), true),
+        (Kind::Path, vec![], x(Some(1.0)), none(), true),
+        (Kind::Path, x(Some(1.0)), vec![], off(), false),
+        (Kind::Form, vec![], vec![], off(), false),
+        (Kind::Path, x(Some(1.0)), vec![], off(), false),
+        (Kind::Form, vec![], vec![], none(), true),
+        (Kind::Path, x(Some(1.0)), vec![], off(), false),
+        (Kind::Form, vec![], vec![], off(), false),
+        (Kind::Path, x(Some(1.0)), vec![], none(), true),
+        (Kind::Path, x(Some(1.0)), vec![], none(), true),
+        (Kind::Text, x(Some(1.0)), vec![], none(), true),
+        (Kind::Image, x(None), vec![], none(), true),
+        (Kind::Shading, x(None), vec![], none(), true),
+        (Kind::Path, y(Some(1.0)), vec![], none(), true),
+    ];
+    let found: Vec<Row> = geometry
+        .objects()
+        .iter()
+        .map(|object| {
+            (
+                object.kind,
+                inks(object.fill.as_ref()),
+                inks(object.stroke.as_ref()),
+                groups(&object.oc),
+                object.visible,
+            )
+        })
+        .collect();
+    for (at, (found, expected)) in found.iter().zip(&expected).enumerate() {
+        assert_eq!(found, expected, "object {at}");
+    }
+    assert_eq!(found.len(), expected.len());
+    for (at, object) in geometry.objects().iter().enumerate() {
+        assert_eq!(object.index as usize, at);
+        assert!(!object.in_glyph);
+    }
+    // The form's fill and the other forms' objects share the interned lists.
+    let objects = geometry.objects();
+    assert!(std::sync::Arc::ptr_eq(&objects[13].oc, &objects[15].oc));
+}
+
+/// Review fix 1 (principle 7): the marked-content stack of the interpreter's depth limit, 100 000
+/// nested `BDC`, is released without recursion, on a small stack.
+#[test]
+fn a_deep_marked_content_stack_is_released() {
+    let mut content = "/OC /Off BDC\n".repeat(100_000);
+    content.push_str(&"/CX cs 1 scn 0 0 1 1 re f\n".repeat(1_000));
+    let doc = support::with_content(&content);
+    let walk = std::thread::Builder::new()
+        .stack_size(256 << 10)
+        .spawn(move || {
+            let page = doc.page(1).expect("page 1").expect("page");
+            let geometry = PageGeometry::new(&doc, &page, &Options::default()).expect("a walk");
+            let objects = geometry.objects();
+            (objects.len(), objects.first().map(|object| object.oc.len()))
+        })
+        .expect("a thread");
+    assert_eq!(walk.join().expect("no overflow"), (1_000, Some(100_000)));
+}
+
+/// Diff review A1: a paint does not walk the neutral entries of the stack: 99 999 nested `BMC`,
+/// then 10 000 paints each in a `BMC` of its own, within 2 s in a debug build (a walk of the stack
+/// per paint: 5.8 s).
+#[test]
+fn paints_under_a_deep_neutral_stack() {
+    let mut content = "/T BMC\n".repeat(99_999);
+    content.push_str("/CX cs 1 scn\n");
+    content.push_str(&"/T BMC 0 0 1 1 re f EMC\n".repeat(10_000));
+    let doc = support::with_content(&content);
+    let page = doc.page(1).expect("page 1").expect("page");
+    let start = std::time::Instant::now();
+    let geometry = PageGeometry::new(&doc, &page, &Options::default()).expect("a walk");
+    let took = start.elapsed();
+    assert_eq!(geometry.objects().len(), 10_000);
+    assert!(geometry.objects().iter().all(|object| object.oc.is_empty()));
+    assert!(took.as_secs_f64() < 2.0, "the walk took {took:?}");
+}
+
+/// Review fix 2: the interned membership lists are charged to `Limits::points`, and a run of
+/// paints under one stack shares one list.
+#[test]
+fn membership_lists_are_charged() {
+    let nested = "/OC /Off BDC\n".repeat(1_000);
+    let mut content = format!("/CX cs 1 scn\n{nested}");
+    content.push_str(&"0 0 1 1 re f\n".repeat(100_000));
+    let doc = support::with_content(&content);
+    let page = doc.page(1).expect("page 1").expect("page");
+    let geometry = PageGeometry::new(&doc, &page, &Options::default()).expect("a walk");
+    let objects = geometry.objects();
+    assert_eq!(objects.len(), 100_000);
+    let first = &objects[0].oc;
+    assert_eq!(first.len(), 1_000);
+    assert!(
+        objects
+            .iter()
+            .all(|object| std::sync::Arc::ptr_eq(&object.oc, first))
+    );
+    // The ink list is interned before the stack grows: only the membership list passes the limit.
+    let content = format!("/CX cs 1 scn 0 0 1 1 re f\n{nested}0 0 1 1 re f\n");
+    let doc = support::with_content(&content);
+    let page = doc.page(1).expect("page 1").expect("page");
+    let mut options = Options::default();
+    options.limits.points = 500;
+    let error = PageGeometry::new(&doc, &page, &options).expect_err("over the limit");
+    assert_eq!(error.code(), "geometry.limit");
+}

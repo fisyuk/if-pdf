@@ -302,7 +302,7 @@ pub(crate) fn decode(
     if let Some(bytes) = globals
         && Globals::new(bytes, &DecodeSettings { strict: false }).is_err()
     {
-        notes.warn("JBIG2: /JBIG2Globals not parsed: skipped (K26)");
+        notes.warn("JBIG2: /JBIG2Globals not parsed: skipped");
         globals = None;
     }
     let lax = run(data, globals, false);
@@ -315,13 +315,13 @@ pub(crate) fn decode(
                 ));
             }
             if strict.as_ref().map(|(s, _)| s) != Some(&bytes) {
-                notes.warn("JBIG2: stream with violations, drawn as gs does (M5)");
+                notes.warn("JBIG2: stream with violations, drawn");
             }
             Ok(bytes)
         }
         (None, _) => {
             // K25: a truncated stream — a default-colour page, without a gs message.
-            notes.warn("JBIG2: stream truncated: a page of the default colour (K25)");
+            notes.warn("JBIG2: stream truncated: a page of the default colour");
             let stride = (w as usize).div_ceil(8);
             Ok(vec![
                 if default_one { 0x00 } else { 0xFF };

@@ -51,6 +51,7 @@ mod edit;
 mod intents;
 mod layers;
 mod new;
+mod omitted;
 mod page;
 pub mod page_tree;
 mod read;
@@ -98,6 +99,7 @@ pub use intents::OutputIntent;
 pub use layers::{
     LayerChoice, LayerChoiceError, LayerConfiguration, LayerItem, LayerOrder, Layers,
 };
+pub use omitted::{Omissions, Omitted, Painted, REASONS};
 pub use page::{BoxKind, Corners, GsBox, Page, PageDict, Rect};
 /// The tail of the drawn note of a fault where gs ends the page content under the stop variant
 /// (brief S1-139, D1).
@@ -114,8 +116,8 @@ pub use value::{Step, Value};
 
 pub use ifpdf_cos::{
     Body, Bytes, Decoded, Dict, Error, ErrorKind, ExternalFiles, Layout, Limits, Name, ObjId,
-    Object, Parsed, Put, Real, Repair, RepairKind, SaveOptions, Saved, Store, Stream, StreamData,
-    Version, Warning,
+    Object, Parsed, Put, REPAIRED_COPY, Real, Repair, RepairKind, SaveOptions, Saved, Store,
+    Stream, StreamData, Version, Warning,
 };
 
 /// A re-export of `ifpdf_cos::filter`: the decompression work counter.

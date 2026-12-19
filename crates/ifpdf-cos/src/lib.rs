@@ -42,6 +42,6 @@ pub use bytes::{Bytes, Slice};
 pub use error::{Error, ErrorKind, Limits, Warning, quote};
 pub use file::{Decoded, Entry, ExternalFiles, File, ImageFilter, Index, Revision, SectionKind};
 pub use object::{Body, Dict, Name, ObjId, Object, Parsed, Real, Stream, Version, operand};
-pub use repair::{Repair, RepairKind};
+pub use repair::{REPAIRED_COPY, Repair, RepairKind};
 pub use store::{Put, Store, StreamData, Touched, Txn};
 pub use write::{Dropped, Layout, SaveOptions, Saved, Summary};

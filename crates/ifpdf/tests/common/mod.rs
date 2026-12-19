@@ -1040,3 +1040,142 @@ pub mod onebit {
         (w, h, depth, colour, names, unpack(&rows, w, h))
     }
 }
+
+/// The stderr lines whose text names another program, an embedded library or an internal label
+/// (brief S1-255, T3a): the `Error: ` or `Warning: ` prefix and the code are cut, then the names
+/// and label shapes of the `Prog` rule are looked for, with the operator `gs` (ISO 32000-2 Table
+/// 57) left alone. Catches a text assembled at run time, which `Prog` cannot see.
+pub fn foreign_lines(err: &str) -> Vec<String> {
+    err.lines()
+        .filter(|line| foreign(text_of(line)))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// A stderr line without its `Error: ` or `Warning: ` prefix and its code.
+fn text_of(line: &str) -> &str {
+    let Some(rest) = line
+        .strip_prefix("Error: ")
+        .or_else(|| line.strip_prefix("Warning: "))
+    else {
+        return line;
+    };
+    match rest.split_once(": ") {
+        Some((code, text)) if code.contains('.') && !code.contains(' ') => text,
+        _ => rest,
+    }
+}
+
+fn foreign(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    let word = |at: usize, len: usize, extra: &[u8]| {
+        let b = lower.as_bytes();
+        let ok = |c: u8| !(c.is_ascii_alphanumeric() || c == b'_' || extra.contains(&c));
+        (at == 0 || ok(b[at - 1])) && b.get(at + len).is_none_or(|&c| ok(c))
+    };
+    let found = |name: &str, extra: &[u8]| {
+        lower
+            .match_indices(name)
+            .any(|(at, _)| word(at, name.len(), extra))
+    };
+    let names = [
+        "ghostscript",
+        "mupdf",
+        "mutool",
+        "qpdf",
+        "verapdf",
+        "freetype",
+        "lcms",
+        "lcms2",
+        "littlecms",
+        "libjpeg",
+        "openjpeg",
+    ];
+    names.iter().any(|n| found(n, b"/-")) || gs_word(text) || label(text)
+}
+
+/// `gs` as a word that is not the operator: not after `/`, not in a dotted code (`gs.` followed by
+/// a letter, a digit or `_`), not the operator prefix `gs:` where a text starts (at the start or
+/// after `: `), not after a name operand with only whitespace after it (`/GS0 gs`), not next to
+/// the word `operator`.
+fn gs_word(text: &str) -> bool {
+    let b = text.as_bytes();
+    let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+    text.match_indices("gs").any(|(at, _)| {
+        let before = at.checked_sub(1).map(|i| b[i]);
+        let after = b.get(at + 2).copied();
+        let edge = |c: Option<u8>| c.is_none_or(|c| !word(c));
+        if !edge(before) || !edge(after) || before == Some(b'/') || before == Some(b'.') {
+            return false;
+        }
+        if after == Some(b'.') && b.get(at + 3).copied().is_some_and(word) {
+            return false;
+        }
+        if after == Some(b':') && (at == 0 || text[..at].ends_with(": ")) {
+            return false;
+        }
+        let head = text[..at].trim_end();
+        let tail = text[at + 2..].trim_start();
+        let name_before = tail.is_empty()
+            && head
+                .rsplit(char::is_whitespace)
+                .next()
+                .is_some_and(|w| w.starts_with('/') && w.len() > 1);
+        !(name_before || head.ends_with("operator") || tail.starts_with("operator"))
+    })
+}
+
+/// The label shapes of the `Prog` rule (brief S1-255, I10): `(` with one or two capitals and digits
+/// closed by a later `)` (`(K20)`, `(E8, E9)`, `(SG8)`, `(M8, class 2)`, `(T6 a)`,
+/// `(M8, see (x))`), `S1-<digits>`, `R5:` or `R5+:`, `task R<digits>`, `tasks R<digits>`,
+/// `queue line <digits>`, `research/<digits>`, `Ilya`.
+fn label(text: &str) -> bool {
+    let b = text.as_bytes();
+    let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+    let bound = |at: usize| at == 0 || !word(b[at - 1]);
+    // The end of the digits at `from`; None where there is none.
+    let digits = |from: usize| {
+        let n = b.get(from..).map_or(0, |rest| {
+            rest.iter().take_while(|c| c.is_ascii_digit()).count()
+        });
+        (n > 0).then_some(from + n)
+    };
+    // `needle` at a word start, followed by digits.
+    let numbered = |needle: &str| {
+        text.match_indices(needle)
+            .any(|(at, _)| bound(at) && digits(at + needle.len()).is_some())
+    };
+    let paren = text.match_indices('(').any(|(at, _)| {
+        let capitals = b[at + 1..]
+            .iter()
+            .take_while(|c| c.is_ascii_uppercase())
+            .count();
+        if !(1..=2).contains(&capitals) {
+            return false;
+        }
+        let Some(i) = digits(at + 1 + capitals) else {
+            return false;
+        };
+        text[i..].contains(')')
+    });
+    let task = text.match_indices('R').any(|(at, _)| {
+        bound(at)
+            && digits(at + 1).is_some_and(|i| {
+                let i = if b.get(i) == Some(&b'+') { i + 1 } else { i };
+                b.get(i) == Some(&b':')
+            })
+    });
+    let ilya = text
+        .match_indices("Ilya")
+        .any(|(at, _)| bound(at) && !b.get(at + 4).copied().is_some_and(word));
+    paren
+        || numbered("S1-")
+        || task
+        || numbered("task R")
+        || numbered("tasks R")
+        || numbered("queue line ")
+        || text
+            .match_indices("research/")
+            .any(|(at, _)| digits(at + 9).is_some())
+        || ilya
+}

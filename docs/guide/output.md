@@ -65,7 +65,10 @@ and every spot ink the page uses.
 - The ink amount of a plate is the 16-bit ink amount cut to its upper 8 bits, as in gs:
   7 % ink is 17 (stored as 238), 50 % is 127 (stored as 128).
 - The composite is a CMYK TIFF with four 8-bit channels; each spot plate is added to it
-  through the CMYK equivalent of the ink. It carries no ICC profile.
+  through the CMYK equivalent of the ink. It carries no ICC profile. An ink whose CMYK
+  equivalent is not computed is left out of the composite, its plate written: one whose tint
+  transform leaves too few results (`pdf.gs_repair`), or one whose alternate colour space is
+  of a kind not drawn yet (`pdf.content`).
 - Compression is LZW; `-sCompression=none` writes the files uncompressed.
 - Each file records its resolution in ppi.
 - More than one page needs a number in the output name.
@@ -137,7 +140,8 @@ ifpdf -q -sDEVICE=pamcmyk32 -r72 -o page%d.pam input.pdf
   the ink names. `psdcmyk` writes 8 bits per channel, `psdcmyk16` 16 bits.
 - Full ink is stored as 0 and no ink as 255, or 65535 on `psdcmyk16`.
 - The file records the name of each spot channel and its display colour, taken from the
-  CMYK equivalent of the ink.
+  CMYK equivalent of the ink; an ink without one (as on `tiffsep`) is shown as 0 0 0 1, as
+  Ghostscript writes it for a tint transform with too few results.
 - The file is uncompressed; `-sCompression` has no effect.
 - The file carries the output profile, as on `tiff32nc`, and records its resolution in
   ppi.

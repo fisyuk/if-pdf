@@ -3041,6 +3041,7 @@ impl<'c, 'd> Pass<'c, 'd> {
 }
 
 impl Sink for Pass<'_, '_> {
+    fn omitted(&mut self, _: ifpdf_content::Omitted) {}
     fn enter(&mut self, scope: &Scope<'_>) -> Flow {
         if matches!(scope, Scope::Glyph { .. }) {
             self.block_last();
@@ -3515,6 +3516,7 @@ impl<'a, 'c, 'd> ViewsOnly<'a, 'c, 'd> {
 }
 
 impl Sink for ViewsOnly<'_, '_, '_> {
+    fn omitted(&mut self, _: ifpdf_content::Omitted) {}
     fn enter(&mut self, scope: &Scope<'_>) -> Flow {
         if self.depth > 0 || matches!(scope, Scope::Annotation { .. }) {
             self.depth += 1;

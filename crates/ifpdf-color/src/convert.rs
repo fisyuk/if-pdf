@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Weak};
 
-use ifpdf_content::{Color, ColorSpace, First, GState, Src, no_ink};
+use ifpdf_content::{CalFault, Color, ColorSpace, First, GState, Src, no_ink};
 use ifpdf_icc::{Model, Profile, Transform};
 use ifpdf_model::filter::Work;
 use ifpdf_model::{Document, Name, ObjId, Object, Value};
@@ -27,7 +27,31 @@ mod transfer;
 pub use shade::{Linearity, ShadeSpace};
 
 /// The kind of gs complaint for an Indexed table shorter than (hival + 1)·m bytes (§4.7).
-const SHORT_TABLE: &str = "Indexed table is shorter than (hival + 1)·m bytes";
+const SHORT_TABLE: &str =
+    "Indexed table is shorter than (hival + 1)·m bytes (ISO 32000-2 §8.6.6.3)";
+
+// Broken input whose object is not drawn (brief S1-252, D2): the `pdf.content` note of
+// [`Prepared::Broken`] names the clause.
+
+/// The tint function of a Separation with other than one input or the alternate's outputs
+/// (§8.6.6.4).
+const SEPARATION_COUNTS: &str = "Separation: the number of inputs or outputs of the tint function does not match the space (ISO 32000-2 §8.6.6.4): the object is not drawn";
+/// The tint function of a DeviceN with other than one input per name or the alternate's outputs
+/// (§8.6.6.5).
+const DEVICE_N_COUNTS: &str = "DeviceN: the number of inputs or outputs of the tint function does not match the space (ISO 32000-2 §8.6.6.5): the object is not drawn";
+/// An image in a Pattern colour space (Table 87: any space but Pattern).
+const IMAGE_PATTERN: &str = "image in a Pattern colour space (ISO 32000-2 Table 87: any colour space except Pattern): the image is not drawn";
+
+/// A CalGray without `/WhitePoint` (Table 62: required), read with D50 (brief S1-252, D2: gs
+/// draws it, on `png16m` as the CalGray with a white point; the table cell `col.fill.calgray_nowp`).
+const CALGRAY_NO_WHITE: &str =
+    "CalGray without /WhitePoint (ISO 32000-2 Table 62: required): read with the D50 white point";
+/// The white point D50 of a CalGray without one: the PCS illuminant (ICC.1:2010 §7.2.16).
+const D50: [f32; 3] = [0.9642, 1.0, 0.8249];
+
+/// The `pdf.content` note of a DeviceN with the name `All` (ISO 32000-2 §8.6.6.5: 'shall not be
+/// used'); gs paints it as a Separation `/All` (the table cell `col.fill.devn_all`).
+const DEVICE_N_ALL: &str = "DeviceN with the name All (ISO 32000-2 §8.6.6.5: it shall not be used): painted as a Separation /All";
 
 /// Parameters of colour conversion.
 #[derive(Clone, Debug)]
@@ -104,7 +128,8 @@ pub enum Equivalent {
     /// An error of the alternate's function or a gs complaint (R11): the kind is in
     /// [`Notes::repairs`].
     Refused,
-    /// An alternate kind that is not ready (`R5+`): the kind is in [`Notes::skipped`].
+    /// An alternate kind that is not ready: the plate has no equivalent, the composite lacks it,
+    /// a `pdf.content` note is in [`Notes::warnings`] (brief S1-252, part 2).
     Unready,
     /// A tint function that leaves fewer results than outputs: no equivalent, drawn as gs draws it
     /// (brief S1-172, D3); the kind is in [`Notes::drawn`].
@@ -191,18 +216,20 @@ const NOTES: usize = 4096;
 /// Oddities of functions with the rollback 'std.' (A2): with `Reading::Standard` there are none.
 const STANDARD: Quirks = Quirks::NO_EXPONENT.union(Quirks::EIGHT_LETTERS);
 
-/// The Lab input encoding of lcms (§4.3): L, a, b.
-const LAB_ENCODING: [(f32, f32); 3] = [(0.0, 100.0), (-128.0, 127.0), (-128.0, 127.0)];
+/// The Lab input encoding of lcms (§4.3): L, a, b, the Lab range of an ICC Lab profile
+/// ([`ifpdf_content::LAB_RANGE`]).
+const LAB_ENCODING: [(f32, f32); 3] = ifpdf_content::LAB_RANGE;
 
 /// The OPM 1 threshold of gs (§6.2): the source component > 0.5/255 in double. The engine draws by
 /// the standard (> 0, S9); the threshold is only for the divergence warning.
 const OPM_THRESHOLD: f64 = 0.5 / 255.0;
 
 /// Record R1 of S1-29 (brief, 'R1'): a process colourant in a CMYK group is not an output one.
-const PROCESS_IN_GROUP_NOTE: &str = "by the standard (ISO 32000-1 §11.7.3), gs differs: a Separation or DeviceN process colourant in a group with its own CMYK space, not equal to the output one, goes through the alternate; gs writes it into the CMYK channel of the group";
+const PROCESS_IN_GROUP_NOTE: &str = "by the standard (ISO 32000-1 §11.7.3): a Separation or DeviceN process colourant in a group with its own CMYK space, not equal to the output one, goes through the alternate";
 
 /// A record of the divergence of the Indexed index from gs (S7).
-const INDEX_NOTE: &str = "by the standard (ISO 32000-1 §8.6.6.3), gs differs: a real Indexed index goes to the nearest integer; gs rounds up already at a fractional part above 0.49999";
+const INDEX_NOTE: &str =
+    "by the standard (ISO 32000-1 §8.6.6.3): a real Indexed index goes to the nearest integer";
 
 /// The mixing of a process component of NChannel with the colourant conversion by the `/Colorants`
 /// entry (brief S1-43, R9): c = 1 − (1 − a)(1 − b), b is cut to [0, 1]; with a zero side, the other
@@ -288,8 +315,11 @@ enum Input {
     /// D50. The white point is in a `Box`: a record of the converter cache is 32 bytes, not 120
     /// (`LabWhite` is 96; diff review of part 2).
     Lab((f32, f32), (f32, f32), Option<Box<LabWhite>>),
-    /// ICCBased with a Lab profile (L4): input §4.3 with a fixed range.
-    LabProfile,
+    /// ICCBased with a Lab profile (L4): input §4.3 with the fixed Lab range of the profile, also
+    /// as an alternate or an Indexed base (brief S1-252). The `/Range` of the space as given (the
+    /// Lab range when absent), only for the note of a `/Range` that does not match the profile
+    /// ([`Converter::lab_range_note`]).
+    LabProfile([(f32, f32); 3]),
 }
 
 /// The path to u′.
@@ -441,7 +471,8 @@ const N_NOT_PROFILE: &str = "ICCBased: /N is not equal to the number of profile 
 
 /// The refusal of an image in an ICCBased space whose profile is not processed and whose
 /// `/Alternate` does not parse (brief S1-138, D5; measure `s1138_third` `img-iccbad_altfoo`).
-const IMAGE_DROPPED_UNPROCESSED: &str = "ICCBased image: profile not processed and /Alternate does not parse: gs does not draw the image";
+const IMAGE_DROPPED_UNPROCESSED: &str =
+    "ICCBased image: profile not processed and /Alternate does not parse: the image is not drawn";
 
 /// The prepared space.
 #[derive(Clone, Debug)]
@@ -453,8 +484,14 @@ enum Prepared {
     Indexed(Box<Indexed>),
     Direct(Box<Direct>),
     Alternate(Box<Alternate>),
-    Refused { kind: String, fallback: Fallback },
+    Refused {
+        kind: String,
+        fallback: Fallback,
+    },
     Unready(&'static str),
+    /// Broken input (brief S1-252, D2): the object is not drawn, the rest of the page is; the
+    /// `pdf.content` note names the clause.
+    Broken(&'static str),
 }
 
 /// The last result of the space: the key is the components, intent, OPM, flag (R7, D9).
@@ -871,6 +908,14 @@ fn tone(value: f32) -> f32 {
 
 /// `/WhitePoint` and `/BlackPoint` of CalRGB and CalGray ([`Converter::cal_points`]).
 type CalPoints = ([f32; 3], [f32; 3]);
+
+/// A CalRGB or CalGray dictionary read by [`Converter::cal_points`]: the points, and for a CalRGB
+/// `/Gamma` and `/Matrix` as read (`None`: absent or not an array of numbers), checked.
+struct CalRead {
+    points: CalPoints,
+    gamma: Option<Vec<f32>>,
+    matrix: Option<Vec<f32>>,
+}
 
 fn node_of(src: &Src) -> Node {
     match src {
@@ -1551,9 +1596,21 @@ impl<'d> Converter<'d> {
         })
     }
 
+    /// Whether a CalGray or CalRGB `space` is broken input: [`Converter::cal_points`] refuses its
+    /// dictionary (ISO 32000-2 Tables 62, 63); `false` for any other space (brief S1-252, D2).
+    pub fn cal_broken(&mut self, space: &ColorSpace) -> Result<bool, Error> {
+        Ok(match space {
+            ColorSpace::CalGray(src) | ColorSpace::CalRGB(src) => self
+                .cal_read(src, matches!(space, ColorSpace::CalRGB(_)))?
+                .is_err(),
+            _ => false,
+        })
+    }
+
     /// The space of an isolated group by `/CS` (brief S1-20, R6; `research/27` §6.7): DeviceGray,
     /// DeviceRGB, DeviceCMYK are the recipe profiles; ICCBased is the stream profile (with the page
-    /// limits); Separation is as DeviceGray (measurement of step 3, rule 12). The others are
+    /// limits); Separation is as DeviceGray (measurement of step 3, rule 12); CalGray and CalRGB
+    /// the profile of their dictionary, CalCMYK as DeviceCMYK (brief S1-252, P3f). The others are
     /// `Ok(Err(kind))`: there is no model.
     ///
     /// In a soft mask (the target is a mask or a group in it) it is the internal mask profile by
@@ -1585,12 +1642,22 @@ impl<'d> Converter<'d> {
     ) -> Result<Result<GroupSpace, &'static str>, Error> {
         if self.target.in_mask() {
             use crate::link::Model;
+            // CalGray, CalRGB and CalCMYK by their number of components, as ICCBased (brief
+            // S1-252, P3f: a nested isolated group in a soft mask); a broken CalGray or CalRGB
+            // dictionary has no space, as outside a mask.
+            if let ColorSpace::CalGray(src) | ColorSpace::CalRGB(src) = space
+                && let Err(kind) = self.cal_read(src, matches!(space, ColorSpace::CalRGB(_)))?
+            {
+                return Ok(Err(kind));
+            }
             return Ok(match space {
-                ColorSpace::DeviceGray | ColorSpace::Separation { .. } => {
+                ColorSpace::DeviceGray | ColorSpace::Separation { .. } | ColorSpace::CalGray(_) => {
                     Ok(GroupSpace::mask(Model::Gray))
                 }
-                ColorSpace::DeviceRGB => Ok(GroupSpace::mask(Model::Rgb)),
-                ColorSpace::DeviceCMYK => Ok(GroupSpace::mask(Model::Cmyk)),
+                ColorSpace::DeviceRGB | ColorSpace::CalRGB(_) => Ok(GroupSpace::mask(Model::Rgb)),
+                ColorSpace::DeviceCMYK | ColorSpace::CalCMYK(_) => {
+                    Ok(GroupSpace::mask(Model::Cmyk))
+                }
                 ColorSpace::IccBased { n: 1, .. } => Ok(GroupSpace::mask(Model::Gray)),
                 ColorSpace::IccBased { n: 3, .. } => Ok(GroupSpace::mask(Model::Rgb)),
                 ColorSpace::IccBased { n: 4, .. } => Ok(GroupSpace::mask(Model::Cmyk)),
@@ -1620,8 +1687,25 @@ impl<'d> Converter<'d> {
             ColorSpace::DeviceRGB if device == crate::link::Model::Rgb => own(Own::Output),
             ColorSpace::DeviceGray | ColorSpace::Separation { .. } => own(Own::Gray),
             ColorSpace::DeviceRGB => own(Own::Rgb),
-            ColorSpace::DeviceCMYK if self.profiles.cmyk_identity() => own(Own::Output),
-            ColorSpace::DeviceCMYK => own(Own::Cmyk),
+            // CalCMYK is read as DeviceCMYK (ISO 32000-2 §8.6.5.1; brief S1-252, P3f).
+            ColorSpace::DeviceCMYK | ColorSpace::CalCMYK(_) if self.profiles.cmyk_identity() => {
+                own(Own::Output)
+            }
+            ColorSpace::DeviceCMYK | ColorSpace::CalCMYK(_) => own(Own::Cmyk),
+            // A CIE-based group space (ISO 32000-2 §11.6.6, Table 145; brief S1-252, D6): the
+            // profile of the dictionary, as for its colour ([`Converter::cal`]); a broken one has no
+            // space, as before.
+            ColorSpace::CalGray(src) | ColorSpace::CalRGB(src) => {
+                let rgb = matches!(space, ColorSpace::CalRGB(_));
+                let cal = match self.cal_read(src, rgb)? {
+                    Ok(cal) => cal,
+                    Err(kind) => return Ok(Err(kind)),
+                };
+                match self.cal_loaded(&cal)? {
+                    Ok(loaded) => GroupSpace::of(SpaceKind::File(loaded)),
+                    Err(kind) => return Ok(Err(kind)),
+                }
+            }
             ColorSpace::IccBased { profile, .. } => {
                 let Some(value) = profile.value() else {
                     return Ok(Err("ICCBased of the group has no profile stream"));
@@ -1662,10 +1746,17 @@ impl<'d> Converter<'d> {
         };
         // ISO 32000-2 §11.7.2 (S1-50 C10): an ICCBased `/CS` is a CIE-based blending space; one
         // byte-equal to the output profile stays the output's space, as before (S1-50 D, C9).
-        found.cie = matches!(space, ColorSpace::IccBased { .. }) && !found.is_output();
+        // CalGray and CalRGB are CIE-based too (§8.6.5; brief S1-252, P3f).
+        found.cie = matches!(
+            space,
+            ColorSpace::IccBased { .. } | ColorSpace::CalGray(_) | ColorSpace::CalRGB(_)
+        ) && !found.is_output();
         found.device = matches!(
             space,
-            ColorSpace::DeviceGray | ColorSpace::DeviceRGB | ColorSpace::DeviceCMYK
+            ColorSpace::DeviceGray
+                | ColorSpace::DeviceRGB
+                | ColorSpace::DeviceCMYK
+                | ColorSpace::CalCMYK(_)
         );
         Ok(Ok(found))
     }
@@ -1698,7 +1789,7 @@ impl<'d> Converter<'d> {
         let (a, b) = (from.channels(), to.channels());
         if from.is_mask() && !mask_described(from.model(), to.model(), false) {
             return Ok(Err(
-                "buffer conversion between the internal mask profiles (RGB, CMYK) is not described (research/27 §8.3: only Y is known for the mask profiles)",
+                "buffer conversion between the internal mask profiles (RGB, CMYK) is not described",
             ));
         }
         if from.same(to) {
@@ -1943,7 +2034,8 @@ impl<'d> Converter<'d> {
             KeepCmyk::Off,
         )?;
         let mut out = [0u16; 4];
-        link.apply(&[u], &mut out).map_err(|_| "lcms link failed")?;
+        link.apply(&[u], &mut out)
+            .map_err(|_| "colour transform link failed")?;
         Ok(out)
     }
 
@@ -2213,6 +2305,11 @@ impl<'d> Converter<'d> {
         {
             return Ok(self.refuse(IMAGE_DROPPED_UNPROCESSED));
         }
+        // Broken input (brief S1-252, D2; the table cell `col.image.pat_unc`).
+        if matches!(&**space, ColorSpace::Pattern { .. }) {
+            self.note("pdf.content", IMAGE_PATTERN);
+            return Ok(Painted::Nothing);
+        }
         self.padded = marked;
         let result = self.compute(space, components, intent, flag, mode, false, out);
         self.padded = false;
@@ -2353,9 +2450,21 @@ impl<'d> Converter<'d> {
         }
         let mut leaf = match self.alternate_leaf(alternate)? {
             Ok(leaf) => leaf,
-            Err(Prepared::Unready(kind)) => {
-                self.notes
-                    .push(Bucket::Skipped, "render.not_ready", format!("R5+: {kind}"));
+            // The plate does not wait for the alternate (brief S1-252, part 2): it is painted,
+            // only the composite lacks the ink. A broken alternate likewise (D2).
+            Err(Prepared::Unready(kind) | Prepared::Broken(kind)) => {
+                let name = plane
+                    .checked_sub(4)
+                    .and_then(|spot| self.planes.spots().get(spot))
+                    .map_or_else(String::new, |name| {
+                        name.as_bytes().escape_ascii().to_string()
+                    });
+                self.note(
+                    "pdf.content",
+                    format!(
+                        "colourant {name}: its alternate colour space is not drawn ({kind}): the plate is painted, the composite has no CMYK equivalent of it"
+                    ),
+                );
                 return Ok(Equivalent::Unready);
             }
             Err(Prepared::Refused { kind, .. }) => {
@@ -2388,8 +2497,19 @@ impl<'d> Converter<'d> {
                 },
             };
         }
-        let function = match self.tint(tint, inputs, leaf.channels)? {
+        let counts = if matches!(&*first.space, ColorSpace::Separation { .. }) {
+            SEPARATION_COUNTS
+        } else {
+            DEVICE_N_COUNTS
+        };
+        let function = match self.tint(tint, inputs, leaf.channels, counts)? {
             Ok(function) => function,
+            // Broken input (brief S1-252, D2): no object of the space is drawn, the composite has
+            // no CMYK equivalent of the colourant.
+            Err(Prepared::Broken(kind)) => {
+                self.note("pdf.content", kind);
+                return Ok(Equivalent::Unready);
+            }
             Err(Prepared::Refused { kind, .. }) => {
                 self.refuse(&kind);
                 return Ok(Equivalent::Refused);
@@ -2449,6 +2569,13 @@ impl<'d> Converter<'d> {
 
     pub fn finish(self) -> Notes {
         self.notes.finish()
+    }
+
+    /// The last note the converter pushed, a repeat of an earlier one included: the count of
+    /// notes pushed so far, its code and its text. A caller compares the count before and after
+    /// a paint to learn whether the paint pushed one.
+    pub fn last_note(&self) -> Option<(u64, &'static str, &str)> {
+        self.notes.last()
     }
 
     /// The converter's accounting now, for [`Converter::rewind`]: the work counts
@@ -2714,11 +2841,8 @@ impl<'d> Converter<'d> {
     /// function that leaves fewer results than outputs, ISO 32000-2 §7.10.1): a `pdf.gs_repair`
     /// note that never refuses the page.
     fn drawn(&mut self, kind: &str) {
-        self.notes.push(
-            Bucket::Drawn,
-            "pdf.gs_repair",
-            format!("{kind}, drawn as gs does"),
-        );
+        self.notes
+            .push(Bucket::Drawn, "pdf.gs_repair", format!("{kind}, drawn"));
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2758,8 +2882,13 @@ impl<'d> Converter<'d> {
             Prepared::Unready(kind) => {
                 let kind = *kind;
                 self.notes
-                    .push(Bucket::Skipped, "render.not_ready", format!("R5+: {kind}"));
+                    .push(Bucket::Skipped, "render.not_ready", kind.to_string());
                 Ok(Painted::Unready)
+            }
+            Prepared::Broken(kind) => {
+                let kind = *kind;
+                self.note("pdf.content", kind);
+                Ok(Painted::Nothing)
             }
             Prepared::Refused { kind, fallback } => {
                 // S1-148 D7: a marked use takes the zero-padded table, with no note of its own.
@@ -2819,7 +2948,7 @@ impl<'d> Converter<'d> {
                         if faint {
                             self.note(
                                 BY_STANDARD,
-                                "by the standard (ISO 32000-1 §8.6.7), gs differs: a CMYK component in (0; 0.5/255] under OPM 1 is drawn: the plane keeps only 0.0; gs keeps it",
+                                "by the standard (ISO 32000-1 §8.6.7): a CMYK component in (0; 0.5/255] under OPM 1 is drawn: the plane keeps only 0.0",
                             );
                         }
                         Ok(if any { Painted::Ink } else { Painted::Nothing })
@@ -2864,7 +2993,7 @@ impl<'d> Converter<'d> {
                 if flag {
                     self.note(
                         BY_STANDARD,
-                        "by the standard (ISO 32000-1 §8.6.7), gs differs: Separation or DeviceN through the alternate under OP: the process colourants are drawn, the others are kept; gs knocks out all the planes",
+                        "by the standard (ISO 32000-1 §8.6.7): Separation or DeviceN through the alternate under OP: the process colourants are drawn, the others are kept",
                     );
                     out.draw_process();
                 } else {
@@ -3019,7 +3148,7 @@ impl<'d> Converter<'d> {
         {
             self.note(
                 BY_STANDARD,
-                "by the standard (ISO 32000-1 §8.6.7), gs differs: Indexed with a CMYK base under OPM 1: C, M, Y, K of the entry, as under OPM 0; gs takes the index for the cyan component",
+                "by the standard (ISO 32000-1 §8.6.7): Indexed with a CMYK base under OPM 1: C, M, Y, K of the entry, as under OPM 0",
             );
         }
         self.evaluate(
@@ -3308,7 +3437,7 @@ impl<'d> Converter<'d> {
                 };
                 let mut v = [0u16; 1];
                 if link.apply(u, &mut v).is_err() {
-                    return Ok(Err("lcms link failed"));
+                    return Ok(Err("colour transform link failed"));
                 }
                 Ok(Ok([quantize(v[0]), 0, 0, 0]))
             }
@@ -3400,7 +3529,7 @@ impl<'d> Converter<'d> {
                 }
                 let n = group.channels();
                 if link.apply(u, out.get_mut(..n).unwrap_or(&mut [])).is_err() {
-                    return Ok(Err("lcms link failed"));
+                    return Ok(Err("colour transform link failed"));
                 }
                 if link.differs_from_lcms() {
                     add2(&mut self.spent.bpc_iso, [1, 1]);
@@ -3466,7 +3595,7 @@ impl<'d> Converter<'d> {
             return Ok(false);
         }
         match space {
-            ColorSpace::CalGray(src) => Ok(self.cal_points(&node_of(src))?.is_ok()),
+            ColorSpace::CalGray(src) => Ok(self.cal_points(&node_of(src), true)?.is_ok()),
             ColorSpace::IccBased {
                 n: 1,
                 p: None,
@@ -3649,16 +3778,24 @@ impl<'d> Converter<'d> {
                 if outside {
                     self.note(
                         "pdf.gs_limit",
-                        "no gs reference: Lab /Range is wider than the lcms encoding [−128, 127]; the value is clamped",
+                        "Lab /Range is wider than the encoding [−128, 127] of the colour transform; the value is clamped",
                     );
                 }
                 lab(u)
             }
+            // The alternate (brief S1-252; ISO 32000-2 §8.6.6.4): the tint values are L*, a*, b*,
+            // clamped to the Lab range of the profile, then as a Lab alternate (§2.3 item 3).
+            (Input::LabProfile(_), Mode::Alternate) => {
+                let value = [take(0), take(1), take(2)];
+                lab(lab_alternate(value, LAB_ENCODING[1], LAB_ENCODING[2]).map(unit))
+            }
             // ICCBased (Gray, RGB, CMYK profiles — components in [0, 1]): a `/Range` other than [0,
             // 1] does not correspond to the profile (§8.6.5.5 'shall match') — a broken input, as
-            // gs: b/255 (`pdf.content` at preparation, `indexed`). A Lab profile in the base — not
-            // ready.
-            (Input::Unit(_) | Input::LabProfile, Mode::Indexed) => {
+            // gs: b/255 (`pdf.content` at preparation, `indexed`). A Lab profile (brief S1-252;
+            // §8.6.6.3): the byte into the Lab range of the profile, then its Lab encoding
+            // (ICC.1:2010 §6.3.4.2, Tables 12, 13: L* [0, 100], a* and b* [−128, 127] linearly onto
+            // 0…FFFFh) — the same u = ⌊c·65535⌋.
+            (Input::Unit(_) | Input::LabProfile(_), Mode::Indexed) => {
                 let mut out = [0u16; 4];
                 for (k, slot) in out.iter_mut().enumerate().take(channels) {
                     *slot = unit(take(k));
@@ -3681,12 +3818,12 @@ impl<'d> Converter<'d> {
                 if outside {
                     self.note(
                         "pdf.gs_limit",
-                        "no gs reference: Lab /Range is wider than the lcms encoding [−128, 127]; the value is clamped",
+                        "Lab /Range is wider than the encoding [−128, 127] of the colour transform; the value is clamped",
                     );
                 }
                 lab(u)
             }
-            (Input::LabProfile, _) => {
+            (Input::LabProfile(_), Mode::Normal) => {
                 let (u, _) = lab_input(
                     [take(0), take(1), take(2)],
                     (-128.0, 127.0),
@@ -3711,7 +3848,7 @@ impl<'d> Converter<'d> {
                     if !(0.0..=1.0).contains(&c) {
                         self.note(
                             "pdf.gs_limit",
-                            "no gs reference: ICCBased value outside [0, 1] with a wide /Range: by the standard, clamped to the profile range",
+                            "ICCBased value outside [0, 1] with a wide /Range: by the standard, clamped to the profile range",
                         );
                     }
                     *slot = unit(c);
@@ -3779,7 +3916,7 @@ impl<'d> Converter<'d> {
             .apply(padded.get(..channels).unwrap_or(&padded), &mut out)
             .is_err()
         {
-            return Ok(Err("lcms link failed"));
+            return Ok(Err("colour transform link failed"));
         }
         if link.differs_from_lcms() {
             add2(&mut self.spent.bpc_iso, [1, 1]);
@@ -4055,14 +4192,8 @@ impl<'d> Converter<'d> {
     }
 
     fn prepare(&mut self, space: &ColorSpace) -> Result<Prepared, Error> {
-        // A mask (brief S1-20, R8; measurement of step 3): Cal without a model — R10+ (interim
-        // review of step 3, item 2).
-        if self.target.in_mask() && matches!(space, ColorSpace::CalGray(_) | ColorSpace::CalRGB(_))
-        {
-            return Ok(Prepared::Unready(
-                "CalRGB or CalGray in a soft mask (no model; S1-20, intermediate review of step 3, item 2)",
-            ));
-        }
+        // A Cal object in a soft mask is converted into the space of the mask group by colour
+        // management (ISO 32000-2 §11.6.5.1, §10.3; brief S1-252, D4): its profile, as outside.
         let prepared = self.prepare_space(space)?;
         // A nested mask group with a service RGB or CMYK: the conversion into it is not described
         // for all sources (`mask_described`).
@@ -4071,7 +4202,7 @@ impl<'d> Converter<'d> {
             && !mask_prepared_described(&prepared, group.model())
         {
             return Ok(Prepared::Unready(
-                "CMYK, RGB or Lab colour in a nested isolated group of a soft mask with an internal RGB or CMYK: only Y is described for the mask profiles (research/27 §8.3, §18.3 item 5)",
+                "CMYK, RGB or Lab colour in a nested isolated group of a soft mask with an internal RGB or CMYK: only Y is described for the mask profiles",
             ));
         }
         Ok(prepared)
@@ -4086,7 +4217,7 @@ impl<'d> Converter<'d> {
             | ColorSpace::DeviceRGB
             | ColorSpace::DeviceCMYK
             | ColorSpace::CalCMYK(_) => Ok(self.leaf_of(space)),
-            ColorSpace::Pattern { .. } => Ok(Prepared::Unready("Pattern colour (tasks R9, R10)")),
+            ColorSpace::Pattern { .. } => Ok(Prepared::Unready("Pattern colour")),
             ColorSpace::CalGray(src) | ColorSpace::CalRGB(src) => {
                 self.cal(src, matches!(space, ColorSpace::CalRGB(_)))
             }
@@ -4119,76 +4250,108 @@ impl<'d> Converter<'d> {
         }
     }
 
-    /// `/WhitePoint` and `/BlackPoint` of CalRGB and CalGray, or the reason `OFF` refuses
-    /// the space: one check for [`Converter::cal`] and [`Converter::gray_replaced`].
-    fn cal_points(&mut self, node: &Node) -> Result<Result<CalPoints, &'static str>, Error> {
-        let Some(white) = self.numbers(node, b"WhitePoint")? else {
-            return Ok(Err("CalRGB or CalGray without /WhitePoint (not measured)"));
+    /// `/WhitePoint` and `/BlackPoint` of CalRGB and CalGray (`gray`), with `/Gamma` and `/Matrix`
+    /// of a CalRGB as read, or the note of the broken dictionary whose object is not drawn (brief
+    /// S1-252, D2): one check for [`Converter::cal`] and [`Converter::gray_replaced`], the arrays
+    /// read here and checked by [`ifpdf_content::cal_check`] (P3h step 1), each fault mapped onto
+    /// its note. A CalGray without `/WhitePoint` is read with D50, with a `pdf.gs_repair` note
+    /// ([`CALGRAY_NO_WHITE`]).
+    fn cal_points(
+        &mut self,
+        node: &Node,
+        gray: bool,
+    ) -> Result<Result<CalRead, &'static str>, Error> {
+        let white = self.numbers(node, b"WhitePoint")?;
+        let black = self.numbers(node, b"BlackPoint")?;
+        let (gamma, matrix) = if gray {
+            (None, None)
+        } else {
+            (
+                self.numbers(node, b"Gamma")?,
+                self.numbers(node, b"Matrix")?,
+            )
         };
-        let [wx, wy, wz] = white[..] else {
-            return Ok(Err(
-                "CalRGB or CalGray: /WhitePoint is not made of three numbers",
-            ));
+        if gray && white.is_none() {
+            self.notes
+                .push(Bucket::Drawn, "pdf.gs_repair", CALGRAY_NO_WHITE);
+        }
+        let checked = ifpdf_content::cal_check(
+            white.as_deref(),
+            black.as_deref(),
+            gamma.as_deref(),
+            matrix.as_deref(),
+            !gray,
+        );
+        let points = match checked {
+            Ok(points) => points,
+            // The fault's note is the interpreter's text ([`CalFault::note`]): its record carries
+            // the same.
+            Err(fault) => return Ok(Err(fault.note())),
         };
-        let black = match self.numbers(node, b"BlackPoint")? {
-            Some(black) => match black[..] {
-                [x, y, z] => [x, y, z],
-                _ => {
-                    return Ok(Err(
-                        "CalRGB or CalGray: /BlackPoint is not made of three numbers",
-                    ));
-                }
-            },
-            None => [0.0; 3],
+        Ok(Ok(CalRead {
+            points: (points.white.unwrap_or(D50), points.black),
+            gamma,
+            matrix,
+        }))
+    }
+
+    /// The parameters of a CalRGB (`rgb`) or CalGray dictionary, or the note of the broken one
+    /// ([`Converter::cal_points`]): one read for the colour ([`Converter::cal`]) and the group
+    /// space ([`Converter::group_space`]).
+    fn cal_read(&mut self, src: &Src, rgb: bool) -> Result<Result<Cal, &'static str>, Error> {
+        let node = node_of(src);
+        let CalRead {
+            points: (white, black),
+            gamma,
+            matrix,
+        } = match self.cal_points(&node, !rgb)? {
+            Ok(read) => read,
+            Err(kind) => return Ok(Err(kind)),
         };
-        Ok(Ok(([wx, wy, wz], black)))
+        let (gamma, matrix) = if rgb {
+            let gamma = gamma.unwrap_or_else(|| vec![1.0; 3]);
+            let matrix = match matrix {
+                Some(matrix) => match <[f32; 9]>::try_from(matrix) {
+                    Ok(matrix) => matrix,
+                    Err(_) => return Ok(Err(CalFault::Matrix.note())),
+                },
+                None => [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+            };
+            if gamma.len() != 3 {
+                return Ok(Err(CalFault::Gamma.note()));
+            }
+            (gamma, Some(matrix))
+        } else {
+            (vec![self.number(&node, b"Gamma")?.unwrap_or(1.0)], None)
+        };
+        Ok(Ok(Cal {
+            white,
+            black,
+            gamma,
+            matrix,
+        }))
+    }
+
+    /// The profile of `cal`: by the standard ([`cal_profile`]), or by the gs rule
+    /// ([`cal_profile_gs`]) with kind Ts3 in the set; loaded through the page cache.
+    fn cal_loaded(&mut self, cal: &Cal) -> Result<Result<Arc<Loaded>, &'static str>, Error> {
+        let bytes = if self.cal_gs {
+            cal_profile_gs(cal)
+        } else {
+            cal_profile(cal)
+        };
+        self.load_bytes(Arc::from(bytes))
     }
 
     /// CalRGB and CalGray: a v4.4 profile by the standard ([`cal_profile`]; brief S1-50, part 2,
     /// kind Ts3), lcms, path K; the twin is by the profile of the gs rule ([`cal_profile_gs`]) for
     /// the Ts3 count. With kind Ts3 in the set, the gs profile without a twin.
     fn cal(&mut self, src: &Src, rgb: bool) -> Result<Prepared, Error> {
-        let node = node_of(src);
-        let (white, black) = match self.cal_points(&node)? {
-            Ok(points) => points,
-            Err(kind) => return Ok(Prepared::Unready(kind)),
+        let cal = match self.cal_read(src, rgb)? {
+            Ok(cal) => cal,
+            Err(kind) => return Ok(Prepared::Broken(kind)),
         };
-        let (gamma, matrix) = if rgb {
-            let gamma = self
-                .numbers(&node, b"Gamma")?
-                .unwrap_or_else(|| vec![1.0; 3]);
-            let matrix = match self.numbers(&node, b"Matrix")? {
-                Some(matrix) => match <[f32; 9]>::try_from(matrix) {
-                    Ok(matrix) => matrix,
-                    Err(_) => {
-                        return Ok(Prepared::Unready(
-                            "CalRGB: /Matrix is not made of nine numbers",
-                        ));
-                    }
-                },
-                None => [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
-            };
-            if gamma.len() != 3 {
-                return Ok(Prepared::Unready(
-                    "CalRGB: /Gamma is not made of three numbers",
-                ));
-            }
-            (gamma, Some(matrix))
-        } else {
-            (vec![self.number(&node, b"Gamma")?.unwrap_or(1.0)], None)
-        };
-        let cal = Cal {
-            white,
-            black,
-            gamma,
-            matrix,
-        };
-        let bytes = if self.cal_gs {
-            cal_profile_gs(&cal)
-        } else {
-            cal_profile(&cal)
-        };
-        let loaded = match self.load_bytes(Arc::from(bytes))? {
+        let loaded = match self.cal_loaded(&cal)? {
             Ok(loaded) => loaded,
             Err(kind) => return Ok(Prepared::Unready(kind)),
         };
@@ -4290,7 +4453,7 @@ impl<'d> Converter<'d> {
         if d50[1..].iter().any(|v| !(-128.0..=127.0).contains(v)) {
             self.note(
                 "pdf.gs_limit",
-                "no gs reference: Lab after adaptation to D50 is outside the lcms encoding [−128, 127]; the value is clamped",
+                "Lab after adaptation to D50 is outside the encoding [−128, 127] of the colour transform; the value is clamped",
             );
         }
         d50
@@ -4311,7 +4474,7 @@ impl<'d> Converter<'d> {
             if lo > hi {
                 self.note(
                     "pdf.content",
-                    "Lab: /Range with a minimum above the maximum (standard: min ≤ max, ISO 32000-1 §8.6.5.4): as gs does, a value below the minimum becomes the minimum, otherwise the maximum",
+                    "Lab: /Range with a minimum above the maximum (standard: min ≤ max, ISO 32000-1 §8.6.5.4): a value below the minimum becomes the minimum, otherwise the maximum",
                 );
             }
             (lo, hi)
@@ -4442,7 +4605,12 @@ impl<'d> Converter<'d> {
         // with a profile not processed it refuses, no Device or `/Alternate` by N or P (not
         // measured).
         match self.icc_profile(p.unwrap_or(n), alternate, profile)? {
-            Profiled::Prepared(prepared) => Ok(prepared),
+            Profiled::Prepared(prepared) => {
+                if let Prepared::Leaf(leaf) = &prepared {
+                    self.lab_range_note(leaf);
+                }
+                Ok(prepared)
+            }
             Profiled::Alternate(_) if p.is_some() => Ok(Prepared::Refused {
                 kind: N_NOT_PROFILE.to_string(),
                 fallback: Fallback::Skip,
@@ -4502,16 +4670,27 @@ impl<'d> Converter<'d> {
             return not(ranges, "no profile stream", false, true);
         };
         let node = Node::Value(value.clone());
-        let ranges: Vec<(f32, f32)> = match self.numbers(&node, b"Range")? {
-            Some(range) if range.len() >= 2 * usize::from(n) => range
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .take(usize::from(n))
-                .map(|&[lo, hi]| (lo, hi))
-                .collect(),
-            _ => vec![(0.0, 1.0); usize::from(n)],
+        let given: Option<Vec<(f32, f32)>> = match self.numbers(&node, b"Range")? {
+            Some(range) if range.len() >= 2 * usize::from(n) => Some(
+                range
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .take(usize::from(n))
+                    .map(|&[lo, hi]| (lo, hi))
+                    .collect(),
+            ),
+            _ => None,
         };
+        // A Lab profile (brief S1-252) is read with its Lab range, L* [0, 100], a* and b* [−128,
+        // 127] (ISO 32000-2 §8.6.5.5, the paragraph before Table 68: 'The range of each colour
+        // component is a function of the colour space specified by the profile'); a `/Range`
+        // that does not match it is broken input (Table 65 'shall match'), kept for the note.
+        let lab = given
+            .as_deref()
+            .and_then(|given| <[(f32, f32); 3]>::try_from(given).ok())
+            .unwrap_or(LAB_ENCODING);
+        let ranges = given.unwrap_or_else(|| vec![(0.0, 1.0); usize::from(n)]);
         let loaded = match self.load_stream(value)? {
             Ok(loaded) => loaded,
             // A stream the engine does not read is counted: gs may read it and paint by the
@@ -4607,7 +4786,7 @@ impl<'d> Converter<'d> {
             ifpdf_icc::ColorSpace::Lab => Leaf {
                 family: Family::Other,
                 way: file(Model::Lab),
-                input: Input::LabProfile,
+                input: Input::LabProfile(lab),
                 channels,
                 gs: None,
                 device: false,
@@ -4726,7 +4905,7 @@ impl<'d> Converter<'d> {
                 limit: self.limits.function_bytes as u64,
             });
         }
-        let mut base_prepared = self.prepare(base)?;
+        let base_prepared = self.prepare(base)?;
         match (&base_prepared, base) {
             (_, ColorSpace::Lab(src)) => {
                 let (a, b) = self.lab_range(&node_of(src))?;
@@ -4734,7 +4913,7 @@ impl<'d> Converter<'d> {
                 if scaled(a) || scaled(b) {
                     self.note(
                         BY_STANDARD,
-                        "by the standard (ISO 32000-1 §8.6.6.3), gs differs: an Indexed entry with a Lab base goes into the /Range of the base; gs: b/255 straight into the Lab encoding, /Range has no effect",
+                        "by the standard (ISO 32000-1 §8.6.6.3): an Indexed entry with a Lab base goes into the /Range of the base",
                     );
                 }
             }
@@ -4750,18 +4929,8 @@ impl<'d> Converter<'d> {
                 // apart, the text is for both.
                 self.note(
                     "pdf.content",
-                    "Indexed with an ICCBased base (its own or /DefaultRGB in place of DeviceRGB, ISO 32000-1 §8.6.5.6): /Range of the ICCBased is not by the profile (the standard demands that they match, §8.6.5.5): as gs does, the entry is b/255",
+                    "Indexed with an ICCBased base (its own or /DefaultRGB in place of DeviceRGB, ISO 32000-1 §8.6.5.6): /Range of the ICCBased is not by the profile (the standard demands that they match, §8.6.5.5): the entry is b/255",
                 );
-            }
-            (
-                Prepared::Leaf(Leaf {
-                    input: Input::LabProfile,
-                    ..
-                }),
-                _,
-            ) => {
-                base_prepared =
-                    Prepared::Unready("Indexed with an ICCBased Lab base (not measured)");
             }
             _ => {}
         }
@@ -4851,24 +5020,47 @@ impl<'d> Converter<'d> {
     /// The alternate space as a leaf of path C (§2.3).
     fn alternate_leaf(&mut self, alternate: &ColorSpace) -> Result<Result<Leaf, Prepared>, Error> {
         match self.prepare(alternate)? {
-            Prepared::Leaf(Leaf {
-                input: Input::LabProfile,
-                ..
-            }) => Ok(Err(Prepared::Unready(
-                "ICCBased Lab alternate (not measured)",
-            ))),
             Prepared::Leaf(leaf) => Ok(Ok(leaf)),
             other => Ok(Err(other)),
         }
     }
 
-    /// The tint function with a check of the number of inputs and outputs (§2.1, §2.2): an error is
-    /// a creation error.
+    /// The alternate of a Separation or DeviceN (§2.3): its leaf; `Ok(Err(prepared))` for an
+    /// alternate of a kind that is not ready or broken ([`Prepared::Unready`],
+    /// [`Prepared::Broken`]), which an ink with its own plate never takes (ISO 32000-2 §8.6.6.4:
+    /// with the colourant available the alternate and the tint transform are not used; brief
+    /// S1-252, part 2); `Err` — any other outcome, returned as is.
+    fn through_leaf(
+        &mut self,
+        alternate: &ColorSpace,
+    ) -> Result<Result<Result<Leaf, Prepared>, Prepared>, Error> {
+        Ok(match self.alternate_leaf(alternate)? {
+            Ok(leaf) => Ok(Ok(leaf)),
+            Err(other @ (Prepared::Unready(_) | Prepared::Broken(_))) => Ok(Err(other)),
+            Err(other) => Err(other),
+        })
+    }
+
+    /// The `pdf.content` note of an ICCBased Lab `/Range` that does not match the Lab range of the
+    /// profile (ISO 32000-2 §8.6.5.5, Table 65 'shall match'), wherever the space is prepared
+    /// ([`Converter::icc`]; brief S1-252, R2): the leaf reads with the Lab range of the profile.
+    fn lab_range_note(&mut self, leaf: &Leaf) {
+        if let Input::LabProfile(ranges) = &leaf.input
+            && *ranges != LAB_ENCODING
+        {
+            self.note("pdf.content", ifpdf_content::ICC_LAB_RANGE_NOTE);
+        }
+    }
+
+    /// The tint function with a check of the number of inputs and outputs (§2.1, §2.2): a function
+    /// that does not fit is broken input, `counts` its note (brief S1-252, D2); an error is a
+    /// creation error.
     fn tint(
         &mut self,
         tint: &Src,
         inputs: usize,
         outputs: usize,
+        counts: &'static str,
     ) -> Result<Result<Arc<Function>, Prepared>, Error> {
         let skip = |kind: String| Prepared::Refused {
             kind,
@@ -4878,10 +5070,7 @@ impl<'d> Converter<'d> {
             Ok(function) if function.inputs() == inputs && function.outputs() == outputs => {
                 Ok(Ok(function))
             }
-            Ok(_) => Ok(Err(skip(
-                "error creating the space: the number of inputs or outputs of the tint function"
-                    .to_string(),
-            ))),
+            Ok(_) => Ok(Err(Prepared::Broken(counts))),
             Err(Broken(kind)) => Ok(Err(skip(format!(
                 "error creating the tint function: {kind}"
             )))),
@@ -5029,42 +5218,42 @@ impl<'d> Converter<'d> {
         tint: &Src,
     ) -> Result<Prepared, Error> {
         let bytes = name.as_bytes();
-        let leaf = match self.alternate_leaf(alternate)? {
+        // `All` and `None` are painted by ISO 32000-2 §8.6.6.4 on every target without the
+        // alternate, whatever its kind (brief S1-252, R1; it replaces the S1-29 R2 refusal): the
+        // alternate is not prepared, the tint function is checked against its count only. S1-148
+        // D5 (measure `s1148` `b0_sepall05`, `b0_sepnone05`): a name cut at byte 0 to `All` is a
+        // spot colourant `All`; one cut to `None` is drawn through the alternate with no plate,
+        // on every device.
+        if !cut && (bytes == b"None" || bytes == b"All") {
+            if let Err(refused) = self.tint(tint, 1, alternate.components(), SEPARATION_COUNTS)? {
+                return Ok(refused);
+            }
+            return Ok(if bytes == b"All" {
+                Prepared::All
+            } else {
+                Prepared::Nothing
+            });
+        }
+        let leaf = match self.through_leaf(alternate)? {
             Ok(leaf) => leaf,
             Err(other) => return Ok(other),
         };
-        let function = match self.tint(tint, 1, leaf.channels)? {
+        let outputs = leaf
+            .as_ref()
+            .map_or(alternate.components(), |leaf| leaf.channels);
+        let function = match self.tint(tint, 1, outputs, SEPARATION_COUNTS)? {
             Ok(function) => function,
             Err(refused) => return Ok(refused),
         };
-        // S1-148 D5 (measure `s1148` `b0_sepall05`, `b0_sepnone05`): a name cut at byte 0 to
-        // `All` is a spot colourant `All`; one cut to `None` is drawn through the alternate with
-        // no plate, on every device.
-        if bytes == b"None" && !cut {
-            return Ok(Prepared::Nothing);
-        }
-        if bytes == b"All" && !cut {
-            return Ok(Prepared::All);
-        }
         if bytes == b"None" {
-            return Ok(Prepared::Alternate(Box::new(Alternate {
-                first: Vec::new(),
-                function,
-                leaf,
-                standard: false,
-            })));
+            return Ok(through(leaf, function, false));
         }
         // A mask has no spot colourants: everything goes through the alternate (measurement of step
         // 3, rule 8). On an RGB or gray device there is no named colourant at all, process ones
         // too: Separation 'always reverts to the alternate colour space' (brief S1-71, R3; ISO
         // 32000-2 §8.6.6.4).
         if self.target.in_mask() || self.device_additive() {
-            return Ok(Prepared::Alternate(Box::new(Alternate {
-                first: Vec::new(),
-                function,
-                leaf,
-                standard: false,
-            })));
+            return Ok(through(leaf, function, false));
         }
         // A process ink in a group with its own space goes through the alternate (brief S1-29, R1;
         // ISO 32000-1 §11.7.3); in an ICCBased CMYK group it is the group's component (§11.7.2
@@ -5072,12 +5261,7 @@ impl<'d> Converter<'d> {
         if process_plane(bytes).is_some()
             && let Some(standard) = self.process_by_alternate()
         {
-            return Ok(Prepared::Alternate(Box::new(Alternate {
-                first: Vec::new(),
-                function,
-                leaf,
-                standard,
-            })));
+            return Ok(through(leaf, function, standard));
         }
         let target = if no_ink(bytes) {
             None
@@ -5102,12 +5286,7 @@ impl<'d> Converter<'d> {
                     mix: None,
                 })))
             }
-            None => Ok(Prepared::Alternate(Box::new(Alternate {
-                first: Vec::new(),
-                function,
-                leaf,
-                standard: false,
-            }))),
+            None => Ok(through(leaf, function, false)),
         }
     }
 
@@ -5126,33 +5305,41 @@ impl<'d> Converter<'d> {
         if names.len() > 64 {
             self.note(
                 "pdf.gs_limit",
-                "no gs reference: DeviceN with more than 64 names (gs limitcheck): by the standard",
+                "DeviceN with more than 64 names: by the standard",
             );
         }
-        let leaf = match self.alternate_leaf(alternate)? {
+        let all = names.len() == 1
+            && names.first().is_some_and(|name| name.as_bytes() == b"All")
+            && !space.cut_name(0);
+        let nothing = names.iter().all(|name| no_ink(name.as_bytes()));
+        // As for Separation `All` and `None` (brief S1-252, R1): no alternate. Every name `None`
+        // paints nothing (ISO 32000-2 §8.6.6.5); the name `All` is broken input that gs paints
+        // as a Separation `/All` (D2; the table cell `col.fill.devn_all`).
+        if all || nothing {
+            let inputs = names.len();
+            let counts = DEVICE_N_COUNTS;
+            if let Err(refused) = self.tint(tint, inputs, alternate.components(), counts)? {
+                return Ok(refused);
+            }
+            if nothing {
+                return Ok(Prepared::Nothing);
+            }
+            self.note("pdf.content", DEVICE_N_ALL);
+            return Ok(Prepared::All);
+        }
+        let leaf = match self.through_leaf(alternate)? {
             Ok(leaf) => leaf,
             Err(other) => return Ok(other),
         };
-        let function = match self.tint(tint, names.len(), leaf.channels)? {
+        let outputs = leaf
+            .as_ref()
+            .map_or(alternate.components(), |leaf| leaf.channels);
+        let function = match self.tint(tint, names.len(), outputs, DEVICE_N_COUNTS)? {
             Ok(function) => function,
             Err(refused) => return Ok(refused),
         };
-        if names.len() == 1
-            && names.first().is_some_and(|name| name.as_bytes() == b"All")
-            && !space.cut_name(0)
-        {
-            return Ok(Prepared::All);
-        }
-        if names.iter().all(|name| no_ink(name.as_bytes())) {
-            return Ok(Prepared::Nothing);
-        }
         if self.target.in_mask() {
-            return Ok(Prepared::Alternate(Box::new(Alternate {
-                first: Vec::new(),
-                function,
-                leaf,
-                standard: false,
-            })));
+            return Ok(through(leaf, function, false));
         }
         // An RGB or grey device (brief S1-71, R3; ISO 32000-2 §8.6.6.5): DeviceN goes through the
         // alternate; an NChannel with a CMYK `/Process`, or of spot colourants only without
@@ -5162,12 +5349,7 @@ impl<'d> Converter<'d> {
         // ([`ColorSpace::cmyk_process`], S1-50 C5b, A7).
         let additive = self.device_additive();
         if additive && !space.cmyk_process() && !self.spots_only(space, names.len(), attributes)? {
-            return Ok(Prepared::Alternate(Box::new(Alternate {
-                first: Vec::new(),
-                function,
-                leaf,
-                standard: false,
-            })));
+            return Ok(through(leaf, function, false));
         }
         // At least one process name in a group with its own space — the whole space goes through
         // the alternate, the spot colourants too (brief S1-29, R1; ISO 32000-1 §11.7.3; measurement
@@ -5177,12 +5359,7 @@ impl<'d> Converter<'d> {
             && process
             && let Some(standard) = self.process_by_alternate()
         {
-            return Ok(Prepared::Alternate(Box::new(Alternate {
-                first: Vec::new(),
-                function,
-                leaf,
-                standard,
-            })));
+            return Ok(through(leaf, function, standard));
         }
         let mut targets = Vec::with_capacity(names.len());
         let mut mixed = Vec::new();
@@ -5204,12 +5381,7 @@ impl<'d> Converter<'d> {
                 Dest::Nowhere
             } else {
                 // A name not found — the whole space goes through the alternate (§2.2).
-                return Ok(Prepared::Alternate(Box::new(Alternate {
-                    first: Vec::new(),
-                    function,
-                    leaf,
-                    standard: false,
-                })));
+                return Ok(through(leaf, function, false));
             };
             targets.push(target);
         }
@@ -5356,6 +5528,20 @@ impl Path {
     }
 }
 
+/// A Separation or DeviceN drawn through its alternate (§2.3); an alternate of a kind that is not
+/// ready or broken ([`Converter::through_leaf`]) — that outcome.
+fn through(leaf: Result<Leaf, Prepared>, function: Arc<Function>, standard: bool) -> Prepared {
+    match leaf {
+        Ok(leaf) => Prepared::Alternate(Box::new(Alternate {
+            first: Vec::new(),
+            function,
+            leaf,
+            standard,
+        })),
+        Err(prepared) => prepared,
+    }
+}
+
 /// Clamp ranges of a leaf input (ICCBased with Unit input; else none).
 fn leaf_ranges(leaf: &Leaf) -> Vec<(f32, f32)> {
     match &leaf.input {
@@ -5414,7 +5600,7 @@ fn clamp_first(prepared: Prepared, first: &[(f32, f32)]) -> Prepared {
                         }
                     }
                 }
-                Input::LabProfile => {}
+                Input::LabProfile(_) => {}
             }
             Prepared::Leaf(leaf)
         }

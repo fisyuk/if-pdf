@@ -140,7 +140,7 @@ impl From<ifpdf_model::Error> for Error {
 
 /// R7+ with a kind text.
 pub(crate) fn not_ready(kind: impl std::fmt::Display) -> Error {
-    Error::NotReady(format!("R7+ (S1-17): {kind}"))
+    Error::NotReady(kind.to_string())
 }
 
 /// G with a kind text.
@@ -200,7 +200,7 @@ impl Notes {
         push_once(&mut self.repairs, text.into());
     }
     pub(crate) fn not_ready(&mut self, kind: impl std::fmt::Display) {
-        push_once(&mut self.not_ready, format!("R7+ (S1-17): {kind}"));
+        push_once(&mut self.not_ready, kind.to_string());
     }
     pub(crate) fn by_standard(&mut self, text: impl Into<String>) {
         push_once(&mut self.standard, text.into());
@@ -330,7 +330,33 @@ pub fn open<'a>(
     limits: &Limits,
     work: &mut Work,
 ) -> Result<Opened<'a>, Error> {
-    data::open(doc, image, inline, limits, work)
+    data::open(doc, image, inline, limits, work, true)
+}
+
+/// [`open`] whose default `/Decode` of an ICCBased `/N 3` image without `/Decode` waits for
+/// [`Opened::settle`] (brief S1-252, I1): until then it is the `/Range` of the profile stream,
+/// and the profile header is not read. A renderer settles it where the pairs are used, from the
+/// answer of a kept record of the reading where there is one ([`Opened::header_answer`]).
+pub fn open_deferred<'a>(
+    doc: &'a Document,
+    image: &'a Image,
+    inline: Option<&'a [u8]>,
+    limits: &Limits,
+    work: &mut Work,
+) -> Result<Opened<'a>, Error> {
+    data::open(doc, image, inline, limits, work, false)
+}
+
+/// The default `/Decode` pairs of a space that is not Indexed (ISO 32000-2 Table 90): Lab by its
+/// `/Range`, ICCBased by the `/Range` of the profile stream (a `Lab ` profile of `/N 3`: the Lab
+/// range of the profile, brief S1-252, I1), any other [0 1] per component. `work` is the page's
+/// `image_work` counter, as for [`open`]: reading the profile header is charged to it.
+pub fn default_decode(
+    doc: &Document,
+    space: &ifpdf_content::ColorSpace,
+    work: &mut Work,
+) -> Result<Vec<(f32, f32)>, Error> {
+    data::default_pairs(doc, space, space.components(), Some(work))
 }
 
 /// Opens a `/Mask` stream mask (`research/24` §5.2): a one-bit image with its own `/Width`,

@@ -39,6 +39,29 @@ The engine keeps the hooks such code needs. A breaking change of the library API
 
 ### Added
 
+- The crate `ifpdf-geometry`: the painted geometry of a page without drawing it, in default user
+  space. `PageGeometry::ink` gives the paths painted in one ink (fills, strokes as outlines, text,
+  images and shadings named apart); `PageGeometry::edges` gives the edges of what is painted near
+  a point or in a region, within a work budget (an answer or "gave up"); `piece_info` gives the
+  raw `/PieceInfo` tree of a page and the paths of its forms (ISO 32000-2, 14.5). Bounded and
+  cancelable.
+- The records of what a drawn page leaves out (`Rendered::omitted`, `Omissions`, `Omitted`,
+  `Painted`, `REASONS` in `ifpdf-render`, `ifpdf-model` and `ifpdf-preview`): one record per
+  object left out wholly or in part, with its reason, clause, warning, bounds, object and
+  operator offset; the same set along the resolution, k, window, threads, bands, passes and the
+  kept store, but for the four exceptions of the contract (`matrix`, `draft` records in cells
+  and glyphs, bounds inside a `/FixedPrint` appearance, a colour refused inside a cell no tile
+  ran; [objects left out](docs/guide/omitted.md)). On the command line a `render.omitted`
+  warning per page with records and the own switch `-sifPDFOmitted=<file>` (JSON Lines, one
+  line per page, [schema](docs/guide/omitted-schema.json)), created empty at the start of every
+  run.
+- `ifpdf_content::Sink::omitted`, a required method: a sink outside the render says
+  `fn omitted(&mut self, _: Omitted) {}`; `Sink::takes_records` (default `false`): a sink that
+  answers `true` gets the records-only entry of a tiling cell it ran for no tile.
+- A breaking change of the library API: the field `omitted` in `Rendered`, `Preview`,
+  `PreviewPlates`, `PageRows`, `DevicePage`, `ScreenPage`, `file::Encoded` and
+  `ifpdf_separate::PageData`, and the fields `outer` and `records_only` of `Scope::Pattern`
+  (`outer` of `Scope::Glyph`), break a struct literal or a pattern that lists every field.
 - The crate `ifpdf-text`: `page_text` lists the text of a page without drawing it: fonts and
   substitutes, effective sizes in points, the box and Unicode of each glyph, letter heights.
 - `Options::image_filter` (`ImageFilter`) in `ifpdf-render` and `ifpdf-separate`: with
@@ -99,6 +122,15 @@ The engine keeps the hooks such code needs. A breaking change of the library API
 
 ### Changed
 
+- ifpdf-separate: the `pages[].skipped[].task` value is a user phrase (not supported yet, with
+  what is not drawn where the label named it, such as "not supported yet: tiling pattern"; not
+  repaired; font not drawn) instead of an internal task label; entries with the same phrase join,
+  so `skipped[]` may hold fewer entries.
+- Warning, error and command-line texts name no other program, embedded library or internal
+  label: a repair says what was repaired, and a difference from Ghostscript is listed in
+  docs/guide/compatibility.md. The diagnostic codes do not change. A refusal that names a
+  missing repair kind, and a command-line error on a malformed input, say how the command line
+  repairs the file. `render.not_ready` names draft mode.
 - The gs switches `-dNOINTERPOLATE`, `-dDOINTERPOLATE=false` and `-dInterpolateControl=0` or `1`
   act on the raster devices and no longer warn `switch.ignored`. A command line with
   `-dNOINTERPOLATE` or `-dInterpolateControl=0` now draws other pixels where an image has
@@ -158,6 +190,14 @@ The engine keeps the hooks such code needs. A breaking change of the library API
 - The repository is now `github.com/fisyuk/if-pdf-engine`; the former address
   `github.com/fisyuk/if-pdf` redirects. The command, the crates and the release archives
   keep their names.
+- A page under one pixel on `png16m` and the other proof devices fails with `separate.size`, as on
+  the CMYK devices, instead of `internal.encode`.
+- An image that is not an image mask in a Type 3 glyph with `d1` or in a cell of an uncoloured
+  tiling pattern, and in the streams they invoke, is not drawn, with a `pdf.content` note (ISO
+  32000-2 8.6.8: "all image painting operators shall be ignored"; 9.6.4); Ghostscript draws it in
+  the cell and not in the glyph.
+  The note of a spot colourant of a colour space written in an inline image beyond the page
+  capacity is `pdf.content` (was `pdf.gs_reading`).
 
 ### Fixed
 
@@ -188,6 +228,12 @@ The engine keeps the hooks such code needs. A breaking change of the library API
   the first only: the `/ExtGState` of two shading patterns, the `/CS` of a page group and a colour space
   named `CS`, the states and the `/Default*` spaces of two Type 3 fonts, or of such a font and the page.
   A file with a fault in the second got the claim of `-dPDFA` (S1-250).
+- The PDF/A check judges a content stream with each resource dictionary it is read with: a form
+  without `/Resources` drawn by two pages, a Type 3 glyph shared by fonts of two pages, the glyphs
+  of a Type 3 font that a page only selects. It judged them with the first only, and a fault that
+  only a later page's resources make (DeviceRGB without the page's `/DefaultRGB`, a state of the
+  same name) got the claim of PDF/A. The font that `/Font` of an ExtGState sets is judged as one
+  selected by `Tf`: a font not embedded set that way was claimed (S1-251).
 - `-dPDFA` adds the layers an `/Order` array lacks to a copy of the array when `/OFF`, `/ON` or an
   OCMD names it too: they were added for both, and a layer could vanish from the page (S1-249).
 - Converting colours (`-sColorConversionStrategy`) reads at the end of the references:
@@ -226,6 +272,71 @@ The engine keeps the hooks such code needs. A breaking change of the library API
   it was filtered without transparency, and with `/Interpolate true` refused (`render.not_ready`)
   under transparency, between 2 and 4 pixels per sample, and wherever a tiling pattern painted it
   (S1-241).
+- A spot ink whose alternate is an ICCBased space with a Lab profile, and an Indexed space over
+  such a base, are drawn: such a page refused with `render.not_ready` ("ICCBased Lab alternate
+  (not measured)"), taking its plates, coverage and checks with it. An ink with its own plate is
+  painted on it even where its alternate is of a kind the engine does not draw (ISO 32000-2
+  §8.6.6.4); its CMYK equivalent is then missing from the composite, with a `pdf.content` note.
+  An ICCBased Lab `/Range` that does not match the profile is read with the profile's Lab range
+  in an alternate and an Indexed base (ISO 32000-2 Table 65), with a `pdf.content` note wherever
+  such a space is used, an NChannel `/Process /ColorSpace` included.
+- Separation `/All` and `/None`, and a DeviceN of `/None` names only, are painted without their
+  alternate on every target (ISO 32000-2 §8.6.6.4): such a page no longer refuses when the
+  alternate is one the engine does not draw. `/All` puts its tint on every plate, so the
+  `tiffsep` composite is the plates combined; C = M = Y = K = t on `tiff32nc`, 1 − t on `png16m`,
+  as before for a drawable alternate.
+- Colour spaces that break ISO 32000-2 take only their object, not the page, with a note naming
+  the clause. A broken CalRGB dictionary, a tint function of the wrong counts, an image in a
+  Pattern colour space and an Indexed shading where 8.7.4.4 forbids it are not drawn, with a
+  `pdf.content` note; an Indexed mesh over an ICCBased Lab base is drawn; a CalGray without
+  `/WhitePoint` is drawn with D50; DeviceN `/All` is drawn as Separation `/All` with a note. A
+  Separation or DeviceN whose alternate is a Separation `/All` or `/None` no longer refuses its
+  page: drawn as Ghostscript reads it, with a note naming 8.6.6.4 or 8.6.6.5; over a CalRGB or
+  CalGray that breaks Tables 62 and 63 `cs` is skipped, as Ghostscript skips it. One whose
+  alternate is a DeviceN with one colourant in `/Colorants` now paints that colourant's
+  Separation (was: `cs` skipped). A DeviceN `/Process /ColorSpace` that Table 71 excludes is noted
+  and ignored; one that is, or is an `/All` over, a broken CalRGB or CalGray skips `cs`. At `sh`
+  the spaces whose `cs` is skipped for a broken CalRGB or CalGray paint nothing and a shading
+  pattern in them skips its `scn`, with a `pdf.content` note naming the clause; an image in them
+  is not drawn, as Ghostscript does not draw it. A
+  `/DefaultGray`, `/DefaultRGB` or `/DefaultCMYK` that is not a default space no longer refuses
+  its page: drawn as without it, with a `pdf.content` note naming 8.6.5.6. The skipped `cs` of a
+  forbidden alternate, of an Indexed base or `hival`, and an ICCBased `/N` read by its profile
+  name their clause; a Pattern space under a Pattern space is noted (8.7.3.3); an ICCBased stream
+  without an ICC header and with `/Alternate /Pattern` is read as that Pattern space, as
+  Ghostscript reads it. None of 231 local label and production files (608 pages) reaches the
+  converter paths of the Separation `/All` and `/None`, CalRGB, CalGray, tint function and Indexed
+  shading changes: every page and plate on `png16m`, `tiff32nc` and `tiffsep`, every exit code and
+  message is the same before and after.
+- Images the standard allows no longer refuse their page: `/Interpolate` with a stream `/Mask` or
+  over an Indexed space with a non-default `/Decode` (drawn without interpolation), `/Matte` over
+  a Lab, CalGray, CalRGB, CalCMYK, Separation, DeviceN or Indexed parent (de-matted before colour
+  conversion, ISO 32000-2 11.6.5.2), and an image in a Type 3 glyph shown under a soft mask. An
+  image that breaks the standard takes only itself, not its page: an image in a Pattern space, a
+  soft-mask image that is not DeviceGray, is an image mask or has its own `/Mask` or `/SMask`, a
+  `/Matte` of the wrong count or over a mask of another size, a `/Mask` stream of more than one
+  bit, a CCITTFax, JBIG2 or DCT image whose BitsPerComponent contradicts its filter, a JPEG 2000
+  image with both `/SMask` and `SMaskInData`, an inline JPEG 2000 image, an image mask whose
+  BitsPerComponent is not 1: not drawn, with a `pdf.content` note naming the clause; a RunLength
+  image of other than 8 bits, an image mask with `/Mask` or with `/ColorSpace`, an inline JBIG2
+  image, a `/Matte` with a non-number or that is not an array (read as absent), and a CIE-based
+  space written in an inline image are drawn as Ghostscript draws them, with the note. `sh` on a
+  Pattern space, or on a Separation or DeviceN whose alternate is Indexed, Pattern or DeviceN,
+  paints nothing, with a `pdf.content` note (Table 77, 8.6.6.4, 8.6.6.5).
+- Pages with an annotation whose `/AP` has no `/N`, or whose `/AP /N` state dictionary has no
+  `/AS`, and pages with a shading pattern on a Pattern space are drawn: the broken annotation
+  takes only itself; for the shading pattern `scn` is skipped with a `pdf.content` note naming
+  Table 77 and the colour before it stays, as Ghostscript does.
+- An image mask painted with a shading pattern is drawn (ISO 32000-2 8.9.6.2); it was refused with
+  "pattern outside the drawing area".
+- An ICCBased image or inline image with a Lab profile and no `/Decode` reads its samples with the
+  profile's Lab range when `/Range` differs (Table 65), as fills already do.
+- CalGray, CalRGB and CalCMYK group spaces are drawn. An excluded group `/CS` (ISO 32000-2
+  11.6.6: Lab, ICCBased Lab, Pattern, Indexed, Separation, DeviceN) refused the page; it is now
+  ignored, or its form is not drawn, with a `pdf.content` note.
+- `ifpdf-transform`, `Blend::Keep` with a keep-black mode: a page group with a CalGray or CalRGB
+  colour space now composes the page, as in the render, so the keep-black correction is taken
+  away there as for any other composed page. Before, such a page group did not compose.
 
 ## [0.4.0] - 2026-12-13
 

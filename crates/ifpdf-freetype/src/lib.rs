@@ -115,7 +115,7 @@ impl Error {
         Error {
             kind: ErrorKind::Usage,
             code: 0,
-            message: format!("FreeType: {message}"),
+            message: format!("font rasteriser: {message}"),
         }
     }
 
@@ -130,15 +130,21 @@ impl Error {
         let text = err.text();
         let message = match kind {
             ErrorKind::Limit => format!(
-                "FreeType: memory or bytecode opcode limit (FT_Error 0x{:02X})",
+                "font rasteriser: memory or bytecode opcode limit (font program error 0x{:02X})",
                 err.code
             ),
             ErrorKind::Malformed => format!(
-                "FreeType could not open the font program: {text} (FT_Error 0x{:02X})",
+                "the font rasteriser could not open the font program: {text} (font program error 0x{:02X})",
                 err.code
             ),
-            ErrorKind::Load => format!("FreeType: {text} (FT_Error 0x{:02X})", err.code),
-            ErrorKind::Usage => format!("FreeType: misplaced call (FT_Error 0x{:02X})", err.code),
+            ErrorKind::Load => format!(
+                "font rasteriser: {text} (font program error 0x{:02X})",
+                err.code
+            ),
+            ErrorKind::Usage => format!(
+                "font rasteriser: misplaced call (font program error 0x{:02X})",
+                err.code
+            ),
         };
         Error {
             kind,
@@ -411,7 +417,7 @@ impl<'l> Face<'l> {
                 kind: ErrorKind::Limit,
                 code: 0,
                 message: format!(
-                    "FreeType: font program of {} bytes exceeds the limit of {}",
+                    "font rasteriser: font program of {} bytes exceeds the limit of {}",
                     bytes.len(),
                     library.limits.program_bytes
                 ),
@@ -529,7 +535,7 @@ impl<'l> Face<'l> {
                 kind: ErrorKind::Load,
                 code: INVALID_PIXEL_SIZE,
                 message: format!(
-                    "FreeType: invalid pixel size (FT_Error 0x{INVALID_PIXEL_SIZE:02X}; size request beyond 2³¹, as with a 64-bit FT_Long)"
+                    "font rasteriser: invalid pixel size (font program error 0x{INVALID_PIXEL_SIZE:02X}; size request beyond 2³¹)"
                 ),
             });
         }

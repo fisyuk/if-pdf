@@ -154,8 +154,8 @@ same synthetic files, recorded in the repository:
   colour space family, where the document is read as Ghostscript reads it: Ghostscript
   ignores the whole page group, its `/K` and `/I` included, and stops on it under
   `-dPDFSTOPONERROR`; so does the engine, with a drawn `pdf.gs_repair` ("page group: /CS
-  /<name> gives no colour space on a page with transparency: the page group is ignored,
-  as gs does") that stops under the switch on every device that checks, `pdfwrite` and
+  /<name> gives no colour space on a page with transparency: the page group is ignored")
+  that stops under the switch on every device that checks, `pdfwrite` and
   `nullpage` included (measures `s1198` `pg_unused`, `pg_null`, `pg_bad`, `pg_knock`,
   `s1198_dev`; `s1194_more` `nb_pgrpt_foo`). Without a sign Ghostscript does not read the
   page group, and the engine keeps it, silently (`nb_pgrp_foo`).
@@ -188,6 +188,30 @@ same synthetic files, recorded in the repository:
   pixels) and in a cell whose resources name a blend mode other than `/Normal`, not on `tiffsep`;
   here a mask in a cell is drawn the same way at every cell size, on every device and beside
   every blend mode (measure `s241_borders`: the edge is hard instead of soft).
+- Colour spaces, image keys and annotation appearances that ISO 32000-2 forbids, where
+  Ghostscript draws an allowed twin, are drawn as that twin with a note naming the clause
+  (the table of `crates/ifpdf-render/tests/standard/`):
+  - a skipped `cs`, the colour space and colour before it staying, with `pdf.gs_repair`: a
+    Separation or DeviceN whose alternate is Indexed, Pattern or DeviceN (8.6.6.4, 8.6.6.5), or
+    a Separation `/All` or `/None` over a CalRGB or CalGray whose dictionary breaks Tables 62
+    and 63; an NChannel whose `/Process /ColorSpace` is, or is an `/All` over, such a
+    dictionary (Table 71); an Indexed space whose base is Pattern or Indexed or whose `hival`
+    is outside 0…255 (8.6.6.3); an image in one of those broken CalRGB or CalGray spaces is
+    not drawn, with `pdf.gs_repair` (measures `p3e_image`, `p3h_fiximg`);
+  - a Separation or DeviceN whose alternate is a Separation `/All` or `/None` over a device or
+    a valid CIE-based space, or a DeviceN with one `/Colorants` Separation: that Separation is
+    set with its initial colour;
+  - a CalGray without `/WhitePoint`: read with the D50 white point (Table 62);
+  - an ICCBased `/N` that disagrees with its Gray profile: read with the profile's component
+    and the operand nearest the operator (Table 65); an ICCBased stream without an ICC header
+    and with `/Alternate /Pattern`: read as that Pattern space at every site;
+  - an annotation whose `/AP` has no `/N`, or whose `/AP /N` state dictionary has no `/AS`
+    (Tables 170, 166): drawn as the annotation without `/AP`, the flattening excepted; an
+    annotation without `/AP` in a PDF 2.0 file is drawn with a `pdf.content` note (Table 166);
+  - a `/DefaultGray`, `/DefaultRGB` or `/DefaultCMYK` that is not a default space: the page as
+    without it (8.6.5.6); a CIE-based space written in an inline image: as that space named in
+    the resources (8.9.7); an image mask with `/ColorSpace`: a mask of one bit, else an
+    ordinary image (Table 87).
 
 A case in these tests where the engine follows the standard instead is marked as such.
 
@@ -196,7 +220,7 @@ A case in these tests where the engine follows the standard instead is marked as
 Where Ghostscript and the standard disagree, the engine follows the standard: ISO 32000-2
 for PDF and ICC.1 v4 (ISO 15076-1) for colour profiles. Where the engine meets such a
 case in a file, it can report the warning `pdf.by_standard`, which names the clause and
-what Ghostscript does.
+what the engine did; what Ghostscript does is listed on this page.
 
 - 1-bit devices, the halftone and transfer of the file (ISO 32000-2, 10.5, 10.6.5.1,
   3.15):
@@ -242,8 +266,7 @@ what Ghostscript does.
   sets its own colour, both agree. The page reports `pdf.by_standard`.
 - Strokes (ISO 32000-2, table 51, 10.7.4, 10.7.5, 8.4.3.6 and 9.3.6). The page reports
   `pdf.by_standard` once, with the number of strokes where one of the rules below
-  applies; the message names, for each of the rules below that applies on the page, its
-  clause and what Ghostscript does:
+  applies; the message names the clause of each rule below that applies on the page:
   - stroke adjustment: unless the file sets `/SA`, the engine does not adjust strokes,
     at any resolution (table 51: initial value false; 10.7.5). Ghostscript adjusts them
     when the lower of the horizontal and vertical resolutions is below 150 ppi, path
@@ -335,10 +358,12 @@ what Ghostscript does.
   Ghostscript draws them (scaled by the factor, so turned by 180°), and each glyph advances
   by its `/Widths` width (ISO 32000-2 9.4.4 and table 109); Ghostscript reverses the
   advance, so the following glyphs stand elsewhere (measure `s1168_fit`, `wn_follow`,
-  `wf_n5000`; research/37 §1). The page notes `pdf.by_standard`.
+  `wf_n5000`). The page notes `pdf.by_standard`.
 - Indexed colour: Ghostscript drops the fractional part of an index that is not a whole
   number, for example one that an image sample gives through `/Decode`; the engine
-  rounds it to the nearest whole number (ISO 32000-2, 8.6.6.3).
+  rounds it to the nearest whole number (ISO 32000-2, 8.6.6.3). For an index a colour
+  operator gives, Ghostscript rounds up from a fractional part above 0.49999
+  (TO MEASURE).
 - A page within 0.032 pt of a paper size, from Ghostscript's own table or set by
   `-sPAPERSIZE`, `-dDEVICEWIDTHPOINTS`, `-dDEVICEHEIGHTPOINTS`, `-dDEVICEWIDTH` or
   `-dDEVICEHEIGHT` without `-dFIXEDMEDIA`, `-g` or `-dPDFFitPage`: Ghostscript resizes
@@ -588,7 +613,9 @@ what Ghostscript does.
   are read as Ghostscript reads them, the engine skips it and applies the later entries,
   with `pdf.by_standard`; Ghostscript applies no later entry (measure `s1102_p2_items`).
   With `-dPDFSTOPONERROR` Ghostscript also applies no later entry after a reference to a
-  free entry; the engine reads the array the same with and without the key.
+  free entry; the engine reads the array the same with and without the key. A boolean
+  before another item of an `/AS` entry's `/OCGs` refuses the document in every reading,
+  where Ghostscript crashes (case `as_ocgs_item_bool`).
 - With `-dPDFSTOPONERROR` before an input, a null item of `/Kids`, or one that refers to an
   object the file does not define, gives exit 1 and no page: the engine refuses the input
   when it opens it, where Ghostscript writes the pages before the item, then exits 1
@@ -828,6 +855,22 @@ what Ghostscript does.
   dictionary that violates Table 194 (not a dictionary, no `/Type /FixedPrint`, a `/Matrix`
   that is not six numbers, an `/H` or `/V` that is not a number) is ignored, as Ghostscript
   ignores it, with a `pdf.content` note; flattening and the page as a form still refuse it.
+- Colour spaces and image keys by ISO 32000-2 where Ghostscript differs:
+  - `/Interpolate` is a hint (8.9.5.3): with a stream `/Mask` or an Indexed non-default
+    `/Decode` the image is drawn without interpolation, where Ghostscript interpolates.
+  - `/Matte` over a parent space other than DeviceGray, DeviceRGB, DeviceCMYK or ICCBased (Lab,
+    CalGray, CalRGB, CalCMYK, Separation, DeviceN, Indexed) is de-matted by 11.6.5.2 before
+    colour conversion, for an Indexed parent on the base colours after the lookup; Ghostscript
+    differs there, by up to 179 levels at 72 ppi in the measured cases.
+  - A Separation `/All` puts its tint on every colourant, process plates included, whatever its
+    alternate (8.6.6.4); over a CalRGB with a two-number `/Gamma` Ghostscript paints the spot
+    plates only.
+  - An Indexed type 4–7 mesh over an ICCBased Lab base converts each vertex index into the base
+    space, in the profile's Lab range, and interpolates there (8.7.4.4, 8.6.6.3); Ghostscript
+    draws it unlike the same colours given directly in the base space.
+  - An image that is not an image mask in a cell of an uncoloured tiling pattern, and in the
+    streams it invokes, is ignored (8.6.8), with a `pdf.content` note; Ghostscript draws it
+    (measure `p3h_pt2`). In a `d1` glyph (9.6.4) both ignore it (measure `p3h_d1`).
 
 ## Differs by decision
 
@@ -926,7 +969,9 @@ what Ghostscript does.
   - overprint inside a CMYK group is not applied on `pnggray` (8.6.7, 11.7.4.1);
     Ghostscript applies it there, not on `png16m`;
   - default profiles are the engine's own: `0 0 0 1 k` is 26, 25, 24 on `png16m` with
-    them, Ghostscript gives 35, 31, 32 with its own;
+    them, Ghostscript gives 35, 31, 32 with its own; with `-sOutputICCProfile` on an RGB
+    device Ghostscript takes that profile as the device profile, where the print proof of
+    the engine always ends in its own sRGB (TO MEASURE);
   - `-dOverprint=/simulate` is refused (use `-difPDFProof`), and `-dUsePDFX3Profile` is
     refused when the file has an output intent (Ghostscript proofs with it; use
     `-difPDFProof -dUsePDFX3Profile`);
@@ -975,9 +1020,18 @@ what Ghostscript does.
   with `-dFirstPage` and `-dLastPage`: a page outside the selection that the step cannot
   change stops the run. Together with a colour key by kind, `-sProofProfile`,
   `-sDeviceLinkProfile`, `-dKPreserve=1` or `2` or `-sICCProfilesDir` the run is refused with
-  `switch.unsupported`, since Ghostscript is not measured for these together.
+  `switch.unsupported`, since Ghostscript is not measured for these together. On `pdfwrite`
+  Ghostscript writes such an object under overprint with `/OPM 1` in DeviceCMYK, or in an ICC
+  CMYK equal to the output profile, as `0 g` (`1 g`) and knocks out, where the engine writes
+  `0 0 0 1 k` (`0 0 0 0 k`) and does not knock out; it writes `0 g` under `/DefaultGray`; it
+  shifts the centre of the white area by −0.5 from a* = b* = 0; with its own profiles its
+  DeviceCMYK boundary is about K 0.122, the engine's K 0.155; it takes a non-CMYK
+  `-sOutputICCProfile`, which the engine refuses with `profile.space`; and it drops from
+  the page a form with a filter it cannot decode and exits 0, where the engine stops with
+  `pdf.unsupported` (measured).
 - A colour key with a value outside its list (`-dRenderIntent=4`, `-dVectorBlackPt=2`)
-  stops the run with `switch.value`; Ghostscript runs on with exit code 0.
+  stops the run with `switch.value`; Ghostscript runs on with exit code 0. `-dTextFormat`
+  on `txtwrite` takes 0 to 4; with another value Ghostscript writes no page (TO MEASURE).
 - `-dNOCACHE` on a page with a CIDFontType0 font is refused with `switch.unsupported`,
   with anti-aliasing too: Ghostscript draws those glyphs without its glyph cache in a
   shape not yet described.

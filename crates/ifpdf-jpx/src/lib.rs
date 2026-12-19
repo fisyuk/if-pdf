@@ -95,7 +95,7 @@ impl Error {
         Error::new(
             kind,
             if text.is_empty() {
-                "OpenJPEG refused without a message".to_string()
+                "the JPEG 2000 decoder refused without a message".to_string()
             } else {
                 text
             },

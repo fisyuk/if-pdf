@@ -164,6 +164,8 @@ pub(crate) struct Colors {
     /// The Device colour of a stream for families without an independent `/Default*`: the first
     /// place and the number of places per family (the `/CS` of a group has no place).
     pub device: BTreeMap<Target, Families<Hit>>,
+    /// The streams and families whose lexis places are in [`Colors::device`] (S1-251).
+    pub lexed: BTreeSet<(Target, Family)>,
     /// The uses of colour objects (the category and the key of the set of used).
     pub spread: BTreeMap<(Category, Key), Spread>,
     /// OPM 1 with overprint and painting of ICCBased with 4 components (6.2.4.2-2).
@@ -212,6 +214,32 @@ impl Colors {
         hit: Hit,
     ) {
         let resources = self.parsed(doc, number, resources);
+        self.device_in(used, page, target, resources, family, hit);
+    }
+
+    /// The Device operators of family `family` in the lexis of stream `target`, read with
+    /// `resources`: like [`Colors::device_color`], but the places of the lexis count once a stream
+    /// and family, whatever dictionaries it is read with (S1-251).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn lexis_color(
+        &mut self,
+        doc: &Document,
+        number: u8,
+        used: &mut BTreeMap<(Category, Key), Used>,
+        page: usize,
+        target: Target,
+        resources: &Resources<'_>,
+        family: Family,
+        hit: Hit,
+    ) {
+        let resources = self.parsed(doc, number, resources);
+        let open = self
+            .defaults
+            .get(&resources)
+            .is_some_and(|defaults| defaults.independent & family.bit() == 0);
+        if open && !self.lexed.insert((target, family)) {
+            return;
+        }
         self.device_in(used, page, target, resources, family, hit);
     }
 

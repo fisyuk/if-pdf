@@ -397,6 +397,7 @@ impl Spaces<'_> {
 }
 
 impl Sink for Spaces<'_> {
+    fn omitted(&mut self, _: ifpdf_content::Omitted) {}
     fn paint(&mut self, paint: &Paint<'_>) -> Flow {
         let state = paint.state;
         let intent = ifpdf_color::intent_of(&state.intent);

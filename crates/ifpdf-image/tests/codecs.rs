@@ -77,7 +77,10 @@ fn ccitt_kinds() {
     };
     let got = xobject(mask("/K -1/Columns 32", 32).as_bytes(), &read("K20")).unwrap();
     assert!(
-        got.notes.repairs.iter().any(|r| r.contains("K20")),
+        got.notes
+            .repairs
+            .iter()
+            .any(|r| r.contains("CCITT: code error")),
         "{:?}",
         got.notes
     );
@@ -94,7 +97,10 @@ fn ccitt_kinds() {
     )
     .unwrap();
     assert!(
-        got.notes.drawn.iter().any(|r| r.text.contains("E1")),
+        got.notes
+            .drawn
+            .iter()
+            .any(|r| r.text.contains("data is less than W·H")),
         "{:?}",
         got.notes
     );
@@ -307,7 +313,12 @@ fn short_and_long_data() {
     let data: Vec<u8> = (0..16u8).map(|i| 16 * i).collect();
     let got = xobject(dict, &data[..10]).unwrap();
     assert_eq!(got.rows, vec![data[..4].to_vec(), data[4..8].to_vec()]);
-    assert!(got.notes.drawn.iter().any(|r| r.text.contains("E1")));
+    assert!(
+        got.notes
+            .drawn
+            .iter()
+            .any(|r| r.text.contains("data is less than W·H"))
+    );
     let mut long = data.clone();
     long.extend_from_slice(&[0; 30]);
     let got = xobject(dict, &long).unwrap();
@@ -555,7 +566,10 @@ fn jpx_openjpeg_warning_is_class_2() {
         let got = xobject(dict, &data).unwrap();
         assert!(got.notes.repairs.is_empty(), "{:?}", got.notes);
         assert!(
-            got.notes.warnings.iter().any(|w| w.contains("OpenJPEG")),
+            got.notes
+                .warnings
+                .iter()
+                .any(|w| w.contains("JPEG 2000 decoder")),
             "{:?}",
             got.notes
         );
@@ -836,7 +850,10 @@ fn dct_unknown_adobe_transform_is_class_2() {
     .unwrap();
     assert_eq!(got.rows.concat(), ycc.data);
     assert!(
-        got.notes.warnings.iter().any(|w| w.contains("libjpeg")),
+        got.notes
+            .warnings
+            .iter()
+            .any(|w| w.contains("JPEG decoder")),
         "{:?}",
         got.notes
     );
@@ -1089,7 +1106,11 @@ fn s196_short_data_by_codec_and_predictor_tail() {
     )
     .unwrap();
     assert!(
-        got.notes.repairs.iter().any(|r| r.contains("E1")) && got.notes.drawn.is_empty(),
+        got.notes
+            .repairs
+            .iter()
+            .any(|r| r.contains("data is less than W·H"))
+            && got.notes.drawn.is_empty(),
         "{:?}",
         got.notes
     );
@@ -1116,11 +1137,7 @@ fn short_before_endstream(short: usize, gap: &[u8]) -> Got {
 #[test]
 fn s196_bytes_before_endstream() {
     let raw = s196_pattern();
-    let e1 = |notes: &[String]| {
-        notes
-            .iter()
-            .any(|t| t.contains("(E1)") && t.contains("W·H"))
-    };
+    let e1 = |notes: &[String]| notes.iter().any(|t| t.contains("data is less than W·H"));
     let taken = |notes: &[String]| notes.iter().any(|t| t.contains("before endstream taken"));
     let texts = |notes: &[ifpdf_image::DrawnNote]| -> Vec<String> {
         notes.iter().map(|note| note.text.clone()).collect()
@@ -1143,7 +1160,10 @@ fn s196_bytes_before_endstream() {
         );
         assert!(got.notes.repairs.is_empty(), "{name}: {:?}", got.notes);
         assert!(
-            !got.notes.warnings.iter().any(|w| w.contains("E2")),
+            !got.notes
+                .warnings
+                .iter()
+                .any(|w| w.contains("data is more than W·H")),
             "{name}: {:?}",
             got.notes
         );
@@ -1171,6 +1191,7 @@ fn page_run(doc: &ifpdf_model::Document) -> (Vec<ifpdf_content::Image>, Vec<ifpd
     #[derive(Default)]
     struct Images(Vec<ifpdf_content::Image>);
     impl ifpdf_content::Sink for Images {
+        fn omitted(&mut self, _: ifpdf_content::Omitted) {}
         fn paint(&mut self, paint: &ifpdf_content::Paint<'_>) -> ifpdf_content::Flow {
             if let ifpdf_content::PaintKind::Image(image) = paint.kind {
                 self.0.push(image.clone());

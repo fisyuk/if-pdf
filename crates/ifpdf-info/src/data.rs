@@ -6,7 +6,7 @@ use schemars::JsonSchema;
 use serde::Serialize;
 
 /// The data schema number: it grows with any change to the schema (R13).
-pub const SCHEMA: u32 = 10;
+pub const SCHEMA: u32 = 12;
 
 /// A page group: pairs `[first, last]` in ascending order, numbers from 1.
 pub type Pages = Vec<[u32; 2]>;
@@ -80,6 +80,29 @@ pub struct Data {
     /// page (`ifpdf_info::info_request` with `screening`); `null` otherwise. The default halftone
     /// first, then by first use (page, then event order).
     pub screening: Option<Vec<ScreenData>>,
+    /// The inks painted under each set of layers, by page (`Request::layer_inks`); `null` when
+    /// not asked.
+    pub layer_inks: Option<Vec<LayerInks>>,
+}
+
+/// The inks painted under one set of layers.
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LayerInks {
+    /// The layers in effect at these paintings: indexes into `layers`, ascending; empty: none of
+    /// them.
+    pub layers: Vec<usize>,
+    /// The inks, by name bytes, each with the pages where it is painted under this set.
+    pub inks: Vec<LayerInk>,
+}
+
+/// One ink painted under a set of layers.
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LayerInk {
+    /// In the spelling of the other names of the data.
+    pub name: String,
+    pub pages: Pages,
 }
 
 /// The kind of a dictionary value.
@@ -214,6 +237,21 @@ pub struct LayerData {
     /// valid and lacks `View` while the `/Intent` of `/D` is absent or `View` (§8.11.2.3). Under
     /// any other intent of `/D` every layer counts, as Ghostscript draws.
     pub counts: bool,
+    /// The processing step of the layer (ISO 19593-1:2018 §6.2, Tables 1 and 2): `/GTS_Metadata`
+    /// of the OCG as the file writes it; `null` without it or when it is broken (a note).
+    pub processing_step: Option<ProcessingStepData>,
+}
+
+/// A processing step (ISO 19593-1:2018 §6.2, Table 2). The values are as written: not checked
+/// against the predefined lists of the standard, nor as second-class names.
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ProcessingStepData {
+    /// `/GTS_ProcStepsGroup`, a name in the spelling of the other names of the data.
+    pub group: String,
+    /// `/GTS_ProcStepsType`, the same spelling; `null` without it or when it is not a name.
+    #[serde(rename = "type")]
+    pub kind: Option<String>,
 }
 
 /// The layer configuration `/D` of `/OCProperties` (ISO 32000-2 §8.11.4.3, Table 99). The elements

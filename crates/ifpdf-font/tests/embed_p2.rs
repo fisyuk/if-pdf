@@ -194,6 +194,7 @@ fn whole_gids(input: &[u8], cids: &[u32]) -> Vec<u16> {
 fn shows(doc: &ifpdf_model::Document, page: usize) -> Vec<(u32, Arc<Font>, Vec<Glyph>)> {
     struct Shows(Vec<(u32, Arc<Font>, Vec<Glyph>)>);
     impl Sink for Shows {
+        fn omitted(&mut self, _: ifpdf_content::Omitted) {}
         fn paint(&mut self, paint: &Paint<'_>) -> Flow {
             if let PaintKind::Text { font, glyphs } = &paint.kind {
                 let num = font.value.id().map_or(0, |id| id.num);

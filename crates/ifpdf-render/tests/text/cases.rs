@@ -14,7 +14,7 @@ pub const ILYA: &str = "Ilya";
 pub const LATER: &str = "R8+";
 /// Before S1-24 for cases 118 and 119; since S1-24 the stroke is ready (brief S1-24, R12).
 pub const STROKE_T3: &str = "R4 обводка (S1-24)";
-pub const GS_ONLY: &str = "gs draws, we do not";
+pub const GS_ONLY: &str = "font not drawn";
 
 /// The expectation of a case.
 #[derive(Clone, Debug)]
@@ -1512,14 +1512,14 @@ fn e11_e12() -> Vec<Case> {
     for (n, font, ppi, expect) in rows {
         v.push(case(format!("§19-{n}"), &show(font), &[ppi], expect).unembedded());
     }
-    // 181: not a font program, 'Ilya: a broken program'; 182 (truncated) and 183 (empty) are read
+    // 181: not a font program, 'font not drawn: a broken program'; 182 (truncated) and 183 (empty) are read
     // as not embedded and draw the substitute as gs (S1-168 D1); 184 is a TrueType in FontFile.
     let data = ls();
     let broken: Vec<(u32, Program, Expect)> = vec![
         (
             181,
             Program::truetype(Arc::from(&b"this is not a font program at all"[..])),
-            Expect::NotReady(ILYA),
+            Expect::NotReady(GS_ONLY),
         ),
         (
             182,

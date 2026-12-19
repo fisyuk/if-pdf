@@ -615,13 +615,16 @@ fn build_with(
     let bytes = assemble(&tables_out).ok_or("sfnt assembly")?;
     // Loading through FreeType before writing: every glyph (step 3).
     let shared: Arc<[u8]> = Arc::from(bytes.as_slice());
-    let mut face = Face::new(library, shared).map_err(|e| format!("FreeType: {e}"))?;
+    let mut face = Face::new(library, shared).map_err(|e| format!("font rasteriser: {e}"))?;
     if face.num_glyphs() != u32::from(n) {
-        return Err(format!("FreeType sees {} glyphs of {n}", face.num_glyphs()));
+        return Err(format!(
+            "the font rasteriser sees {} glyphs of {n}",
+            face.num_glyphs()
+        ));
     }
     for gid in 0..u32::from(n) {
         face.load(gid, LoadFlags::NO_SCALE)
-            .map_err(|e| format!("FreeType, glyph {gid}: {e}"))?;
+            .map_err(|e| format!("font rasteriser, glyph {gid}: {e}"))?;
     }
     Ok((
         Built {

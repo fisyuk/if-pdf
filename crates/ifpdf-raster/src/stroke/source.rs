@@ -6,7 +6,7 @@ use super::dash::{Dasher, Pattern};
 use std::cell::{Cell, RefCell};
 
 use super::geom::{Matrix, P, miter_bound, trunc};
-use super::walk::{Ctx, Stream, Walker};
+use super::walk::{Ctx, Marks, Stream, Walker};
 use super::{Gradient, Join, Kind, STROKE_WIDTH, Stroke, StrokeKinds, StrokeWork};
 use crate::fill::Variant;
 use crate::fixed::{FIXED_LIMIT, to_fixed};
@@ -168,7 +168,9 @@ impl Flat {
 /// A path stroke: parameters, the limit R, subpaths.
 /// `window` — the rows of the painting fills and, with its columns, the pieces and thin segments
 /// the stroke builds (S1-238 (S)), `cut` — what it left out, accumulated (brief S1-215 P2,
-/// [`crate::fill_rows`]).
+/// [`crate::fill_rows`]). `marks` — the marks entry ([`super::stroke_marks`]): no clip test, no
+/// fill; each piece and thin segment goes to its callback.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn run(
     path: &Path,
     s: &Stroke<'_>,
@@ -176,6 +178,7 @@ pub(crate) fn run(
     spent: &mut StrokeWork,
     (window, cut): (crate::fill::Held, &mut crate::fill::RowCut),
     search: Option<&Cell<bool>>,
+    marks: Option<Marks<'_>>,
     out: &mut dyn FnMut(&Runs) -> Result<(), Error>,
 ) -> Result<(), Error> {
     spent.thin_frame = None;
@@ -244,7 +247,8 @@ pub(crate) fn run(
     }
     // A stroke whose box does not reach the clip box is not drawn at all in gs: no pixels, no
     // recording and no erasing of the recognizer memory (§5.4; measurement Z7 `measurements.md`).
-    if !reaches_clip(path, (s.cap, s.join, s.miter), &m, hw, s.clip.outer()) {
+    // The marks entry has no clip: every stroke is generated.
+    if marks.is_none() && !reaches_clip(path, (s.cap, s.join, s.miter), &m, hw, s.clip.outer()) {
         return Ok(());
     }
     // The dash array is walked entirely on every stroke (the initial state §10.1, the largest
@@ -284,6 +288,7 @@ pub(crate) fn run(
         pattern.as_ref(),
         gradient,
         spent,
+        marks,
         out,
     );
     cut.add(ctx.cut.get());
@@ -369,10 +374,13 @@ fn strokes(
     pattern: Option<&Pattern<'_>>,
     gradient: &mut Gradient,
     spent: &mut StrokeWork,
+    marks: Option<Marks<'_>>,
     out: &mut dyn FnMut(&Runs) -> Result<(), Error>,
 ) -> Result<(), Error> {
     let matrix = ctx.matrix;
-    let mut walker = Walker::new(ctx, gradient, spent, out);
+    // The callback's lifetime shortened to the walker's (`&mut dyn` is invariant in it).
+    let marks = marks.map(|(window, give)| -> Marks<'_> { (window, give) });
+    let mut walker = Walker::new(ctx, gradient, spent, out, marks);
     let mut dasher;
     let stream: &mut dyn Stream = match pattern {
         Some(p) => {

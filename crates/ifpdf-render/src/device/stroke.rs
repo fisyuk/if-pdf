@@ -419,13 +419,21 @@ impl Device<'_> {
         let Some(converter) = self.converter.as_mut() else {
             return Ok(Draw::Skip);
         };
+        let before = converter.last_note().map(|note| note.0);
         match converter.paint(color, state, Op::Stroke, &mut self.ink)? {
             Painted::Ink => {}
             Painted::Nothing if never_marks(&color.space) => return Ok(Draw::Trace),
-            Painted::Nothing => return Ok(Draw::Skip),
-            Painted::Cancelled | Painted::Refused => return Ok(Draw::Skip),
+            Painted::Nothing => {
+                self.colour_nothing(2, before, &color.space);
+                return Ok(Draw::Skip);
+            }
+            painted @ (Painted::Cancelled | Painted::Refused) => {
+                self.colour_left(2, painted, before, &color.space);
+                return Ok(Draw::Skip);
+            }
             Painted::Unready => {
                 self.unready.insert(super::space_feature(&color.space));
+                self.colour_left(2, Painted::Unready, before, &color.space);
                 return Ok(Draw::Skip);
             }
         }

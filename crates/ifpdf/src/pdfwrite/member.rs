@@ -177,7 +177,7 @@ pub(super) fn integers(
     for (member, to) in &candidates {
         let line = format!(
             "Warning: pdf.gs_repair: {label}: object {} {} is a compressed object that is a single \
-             reference to {} {}: written as the integer {}, as gs reads it",
+             reference to {} {}: written as the integer {}",
             member.num, member.r#gen, to.num, to.r#gen, to.num
         );
         if !report.warnings.contains(&line) {

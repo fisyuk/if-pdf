@@ -20,6 +20,18 @@ const NOT_PDF: [&str; 5] = [
     "head_tok_1025",
 ];
 
+/// The end of every repair hint (brief S1-255, I8).
+const COPY: &str = "-sDEVICE=pdfwrite can then write a repaired copy: ifpdf --repair \
+                    -sDEVICE=pdfwrite -o <copy.pdf> <file>";
+/// The start of the command-line hint of an input that does not open.
+const CLI_HINT_HEAD: &str = "; it may read with --repair";
+/// The command-line hint, without and with `-dPDFSTOPONERROR` before the input.
+const CLI_HINT: &str = "; it may read with --repair, and -sDEVICE=pdfwrite can then write a \
+                        repaired copy: ifpdf --repair -sDEVICE=pdfwrite -o <copy.pdf> <file>";
+const CLI_HINT_STOP: &str = "; it may read with --repair and without -dPDFSTOPONERROR, and \
+                             -sDEVICE=pdfwrite can then write a repaired copy: ifpdf --repair \
+                             -sDEVICE=pdfwrite -o <copy.pdf> <file>";
+
 /// Cases the `pdfwrite` check under `-dPDFSTOPONERROR` refuses (S1-130): code 1, no file,
 /// `pdf.malformed`, where the API oracle writes; the repair lines stay the oracle's.
 const CONTENT_STOP: [&str; 1] = [
@@ -179,6 +191,11 @@ fn pdfwrite_against_api() {
         for (keys, repair) in &lines {
             let (ran, file) = pdfwrite(keys, &input, &d.join("out.pdf"));
             let mut fail = |what: String| failures.push(format!("{name} {keys:?}: {what}"));
+            // Brief S1-255, T3a: no writer, transfer or refusal text names another program, a
+            // library or an internal label.
+            for line in common::foreign_lines(&ran.err) {
+                fail(format!("a foreign name or label: {line}"));
+            }
             if NOT_PDF.contains(&name) {
                 if ran.code != 1 || file.is_some() || !ran.err.contains("Error: input.not_pdf: ") {
                     fail(format!("expected input.not_pdf: {} {}", ran.code, ran.err));
@@ -195,11 +212,10 @@ fn pdfwrite_against_api() {
                     if ran.code != 1
                         || file.is_some()
                         || !ran.err.contains("Error: pdf.malformed: ")
-                        || kids_stop && !ran.err.contains("; gs stops on it under -dPDFSTOPONERROR")
+                        || kids_stop && !ran.err.contains("; under -dPDFSTOPONERROR reading stops here")
                         || d4_stop
                             && !ran.err.contains(
-                                "page 2: /Contents refers to a missing object 7 0; gs stops on \
-                                 it under -dPDFSTOPONERROR",
+                                "page 2: /Contents refers to a missing object 7 0; under -dPDFSTOPONERROR reading stops here",
                             )
                     {
                         fail(format!(
@@ -221,6 +237,25 @@ fn pdfwrite_against_api() {
                     if ran.code != 1 || file.is_some() || !ran.err.contains(&line) {
                         fail(format!("ждали {line}: {} {}", ran.code, ran.err));
                     }
+                    // Brief S1-255, I8: an input that does not open as malformed ends its error
+                    // with one repair hint without `--repair`, and gets no command-line hint with it.
+                    let opens =
+                        Document::open_with(Bytes::from(data.clone()), &Limits::default(), *repair)
+                            .is_ok();
+                    if code == "pdf.malformed" && !opens {
+                        let error = ran.err.lines().find(|l| l.starts_with(&line)).unwrap_or("");
+                        let cli = if switch { CLI_HINT_STOP } else { CLI_HINT };
+                        let hinted = if keys.contains(&"--repair") {
+                            !error.contains(CLI_HINT_HEAD)
+                        } else {
+                            error.ends_with(COPY)
+                                && error.matches(COPY).count() == 1
+                                && (!error.contains(CLI_HINT_HEAD) || error.ends_with(cli))
+                        };
+                        if !hinted {
+                            fail(format!("the repair hint: {error}"));
+                        }
+                    }
                 }
             }
             if repair_codes(&ran.err) != codes {
@@ -231,6 +266,91 @@ fn pdfwrite_against_api() {
             }
         }
     }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Brief S1-255, T3a: the matcher of [`common::foreign_lines`] takes the label shapes of the `Prog`
+/// rule, on the label rows of its T1 table (`crates/xtask/src/check/prog/tests.rs`); a work name
+/// without a colon is no label. The rows `Ilya` and `S1-19` alone are not taken: `Prog` passes them
+/// as whitespace-free keys, a run-time text line is never one.
+#[test]
+fn foreign_label_shapes() {
+    let hits = [
+        "rows before it (K20)",
+        "kept (E8, E9)",
+        "brief S1-252 says",
+        "R5+: kind",
+        "page 1: Ilya: gs_repair (x)",
+        "the integer part is taken (M8, class 2)",
+        "a (M8, see (x)) b",
+        "nothing is drawn (SG8)",
+        "the part needs 2.x (T6 a)",
+        "glyphs overlap: queue line 10",
+        "Pattern colour (tasks R9, R10)",
+        "see research/25 §13",
+    ];
+    let not_hits = ["R9 approximate", "a (Table 87) b", "(ISO 32000-2 8.9.7)"];
+    for (texts, hit) in [(&hits[..], true), (&not_hits[..], false)] {
+        for text in texts {
+            let line = format!("Warning: pdf.content: {text}");
+            assert_eq!(!common::foreign_lines(&line).is_empty(), hit, "{line}");
+        }
+    }
+}
+
+/// Brief S1-255, T3a, the raster half: every case under the four switch lines of
+/// [`pdfwrite_against_api`] on one raster device at `-r9`, in process: no stderr line (content and
+/// render notes, refusals) names another program, an embedded library or an internal label. The
+/// cases are shared out to a few threads, each with its own files, to stay under 10 s in a debug
+/// build.
+#[test]
+fn raster_texts_name_no_program() {
+    let d = dir("s1255-raster");
+    let lines: [&[&str]; 4] = [
+        &[],
+        &["--repair"],
+        &["-dPDFSTOPONERROR"],
+        &["-dPDFSTOPONERROR", "--repair"],
+    ];
+    let all = cases::all();
+    let workers = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
+    let start = std::time::Instant::now();
+    let failures: Vec<String> = std::thread::scope(|s| {
+        let handles: Vec<_> = (0..workers)
+            .map(|w| {
+                let (all, d) = (&all, &d);
+                s.spawn(move || {
+                    let input = d.join(format!("in{w}.pdf"));
+                    let out = d.join(format!("out{w}_%d.png"));
+                    let mut failures = Vec::new();
+                    for (name, data) in all.iter().skip(w).step_by(workers) {
+                        std::fs::write(&input, data).expect("input");
+                        for keys in lines {
+                            let mut args = vec!["-q", "-sDEVICE=png16m", "-r9", "-o", path(&out)];
+                            args.extend_from_slice(keys);
+                            args.push(path(&input));
+                            let ran = run(&args);
+                            failures.extend(
+                                common::foreign_lines(&ran.err)
+                                    .into_iter()
+                                    .map(|line| format!("{name} {keys:?}: {line}")),
+                            );
+                        }
+                    }
+                    failures
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .flat_map(|h| h.join().expect("worker"))
+            .collect()
+    });
+    eprintln!(
+        "raster half: {} cases, {workers} threads, {} ms",
+        all.len(),
+        start.elapsed().as_millis()
+    );
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 

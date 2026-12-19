@@ -88,6 +88,11 @@ pub struct Opened<'a> {
     build: bool,
     /// The index the decode built and kept.
     built: Option<FlateIndex>,
+    /// The default `/Decode` of an ICCBased `/N 3` image waiting for its profile header (brief
+    /// S1-252, I1): [`Opened::settle`].
+    pending: Option<Pending>,
+    /// The header's answer once [`Opened::settle`] ran over a pending header: `Lab ` or not.
+    answer: Option<bool>,
 }
 
 /// The room of a decode ([`Opened::set_room`]).
@@ -104,6 +109,14 @@ impl Room {
     pub(crate) fn left(&self) -> u64 {
         self.limit.saturating_sub(self.used)
     }
+}
+
+/// An ICCBased `/N 3` image without `/Decode` whose default pairs wait for the profile header:
+/// the profile stream, and the depth and rules its pairs are built with.
+struct Pending {
+    profile: ifpdf_model::Value,
+    bits: u8,
+    rules: Rules,
 }
 
 /// The least decoded size of an image whose data a decode indexes (S1-212 P1, design "The
@@ -265,12 +278,12 @@ fn parms_list(
 /// The `pdf.gs_reading` text of extra null `/DecodeParms` items, as `ifpdf-cos` gives it (D3 of
 /// S1-159).
 const EXTRA_NULL_PARMS: &str = "/DecodeParms has more items than /Filter: the extra null items \
-     ignored, as gs reads it (ISO 32000-2, Table 5: one item per filter)";
+     ignored (ISO 32000-2, Table 5: one item per filter)";
 
 /// The `pdf.by_standard` text of a dropped `/Crypt /Identity`, as `ifpdf-cos` gives it (D1 of
 /// S1-159).
 const CRYPT_IDENTITY: &str = "/Crypt /Identity passes the data unchanged (ISO 32000-2, 7.4.10, \
-     Table 26); Ghostscript reads no data";
+     Table 26)";
 
 /// D1 of S1-159 in the image chain: a `/Crypt` that is the first filter, with parameters that name
 /// `/Identity` or no `/Name` (ISO 32000-2, Table 14), is dropped with its parameters item (Table 26:
@@ -348,8 +361,7 @@ fn external_data(
     };
     charge(work, bytes.len())?;
     notes.by_standard(format!(
-        "stream data read from the external file {} (ISO 32000-2, 7.3.8.2); Ghostscript reads no \
-         external file",
+        "stream data read from the external file {} (ISO 32000-2, 7.3.8.2)",
         path.display()
     ));
     Ok(Some(bytes))
@@ -381,7 +393,7 @@ fn link_params(
     let columns = dict::int(doc, parms, b"Columns")?.unwrap_or(1);
     let predictor = Predictor::new(predictor, colors, bits, columns).map_err(|error| {
         repair(format!(
-            "invalid predictor parameters: {}, not drawn (M9)",
+            "invalid predictor parameters: {}, not drawn",
             error.message
         ))
     })?;
@@ -409,7 +421,7 @@ fn unknown_filter(name: &[u8]) -> Error {
     let was = not_ready(format!("filter /{quoted}"));
     if UNDRAWN_FILTERS.contains(&name) {
         drawn(
-            format!("filter /{quoted}: Ghostscript does not draw the image"),
+            format!("filter /{quoted}: the image is not drawn"),
             was,
             false,
         )
@@ -424,6 +436,7 @@ pub(crate) fn open<'a>(
     inline: Option<&'a [u8]>,
     limits: &Limits,
     work: &mut Work,
+    settle: bool,
 ) -> Result<Opened<'a>, Error> {
     let info = Info {
         src: &image.dict,
@@ -434,7 +447,7 @@ pub(crate) fn open<'a>(
         filters: image.filters.to_vec(),
         space: image.space.as_deref(),
     };
-    open_info(doc, &info, inline, limits, work)
+    open_info(doc, &info, inline, limits, work, settle)
 }
 
 /// A `/Mask` as a stream (`research/24` §5.2): a one-bit image with its own `/Width`, `/Height`,
@@ -489,7 +502,7 @@ pub(crate) fn open_mask<'a>(
         filters,
         space: None,
     };
-    open_info(doc, &info, None, limits, work).map(Opened::marked_mask)
+    open_info(doc, &info, None, limits, work, true).map(Opened::marked_mask)
 }
 
 fn open_info<'a>(
@@ -498,14 +511,13 @@ fn open_info<'a>(
     inline: Option<&'a [u8]>,
     limits: &Limits,
     work: &mut Work,
+    settle: bool,
 ) -> Result<Opened<'a>, Error> {
     let dict =
         dict::of(image.src).ok_or_else(|| not_ready("image dictionary is not a dictionary"))?;
     let mut notes = Notes::default();
     if !(image.width >= 1.0 && image.height >= 1.0) {
-        return Err(repair(
-            "image /Width 0 or /Height 0: nothing is drawn (SG8)",
-        ));
+        return Err(repair("image /Width 0 or /Height 0: nothing is drawn"));
     }
     if image.width > f64::from(u32::MAX) || image.height > f64::from(u32::MAX) {
         return Err(limit_error("image_bytes", u64::MAX, limits.image_bytes));
@@ -590,14 +602,14 @@ fn open_info<'a>(
                 not_ready(format!("JPX: {}", error.message))
             }
             ifpdf_jpx::ErrorKind::Malformed => repair(format!(
-                "JPX: header not parsed, not drawn (M4): {}",
+                "JPX: header not parsed, not drawn: {}",
                 error.message
             )),
         })?;
         let plan = jpx::plan(&header, space.map(ColorSpace::components), indexed)?;
         notes.extend(plan.notes.clone());
         if (header.width, header.height) != (width, height) {
-            notes.warn("JPX: codestream size is not as in the dictionary: a byte stream (M2)");
+            notes.warn("JPX: codestream size is not as in the dictionary: a byte stream");
         }
         let components = space.map_or(plan.keep.len(), ColorSpace::components);
         let color = plan.color.clone();
@@ -619,13 +631,12 @@ fn open_info<'a>(
         state = CodecState::Jpx(plan);
         (components, bits, color)
     } else {
-        let space =
-            space.ok_or_else(|| repair("image XObject without /ColorSpace: not drawn (E5)"))?;
+        let space = space.ok_or_else(|| repair("image XObject without /ColorSpace: not drawn"))?;
         let bits = match image.bits {
             Some(b @ (1 | 2 | 4 | 8 | 16)) => b as u8,
             _ => {
                 return Err(repair(
-                    "/BitsPerComponent is not one of 1, 2, 4, 8, 16: not drawn (E4)",
+                    "/BitsPerComponent is not one of 1, 2, 4, 8, 16: not drawn",
                 ));
             }
         };
@@ -639,27 +650,28 @@ fn open_info<'a>(
     // amax bmin bmax] by /Range, ICCBased — the /Range of the profile stream; others [0 1]. Lab and
     // ICCBased — by the standard, the comparison with gs — family Z A3 (measurement M4 of step 7).
     let n = 1u32 << bits;
-    let mut pairs = match space {
-        Some(ColorSpace::Indexed { .. }) => vec![(0.0, (n - 1) as f32); components],
-        Some(space) => default_pairs(doc, space, components)?,
-        None => vec![(0.0, 1.0); components],
-    };
     // For JPX that is not a mask `/Decode` has no effect (ISO 32000-1 §7.4.9, Table 89; gs applies
     // it, K9 — a known divergence, decision 2026-11-29).
     let jpx_decode = codec == Codec::Jpx && !stencil;
+    // Past a reference chain (S1-180 D2, `im_decode`). Without it the default pairs are the
+    // `/Decode`: only then do they wait for an ICCBased profile's header (brief S1-252, I1).
+    let written = dict::get_end(doc, dict, b"Decode", b"D")?.filter(|_| !jpx_decode);
+    let defaults = written.is_none();
+    let mut pairs = match space {
+        Some(ColorSpace::Indexed { .. }) => vec![(0.0, (n - 1) as f32); components],
+        Some(space) => default_pairs(doc, space, components, None)?,
+        None => vec![(0.0, 1.0); components],
+    };
     if jpx_decode && dict::get(doc, dict, b"Decode", b"D")?.is_some() {
-        notes.by_standard(
-            "JPX: /Decode has no effect (ISO 32000-1 §7.4.9); gs applies it: a known discrepancy",
-        );
+        notes.by_standard("JPX: /Decode has no effect (ISO 32000-1 §7.4.9)");
     }
     // Pairs as written (double) — for the `Indexed` index by the standard (§8.6.6.3).
     let mut exact: Vec<(f64, f64)> = Vec::new();
-    // Past a reference chain (S1-180 D2, `im_decode`).
-    if let Some(item) = dict::get_end(doc, dict, b"Decode", b"D")?.filter(|_| !jpx_decode) {
+    if let Some(item) = written {
         let list =
             dict::numbers(doc, &item)?.ok_or_else(|| not_ready("/Decode is not an array"))?;
         if list.iter().any(Option::is_none) {
-            return Err(repair("/Decode with a non-number: not drawn (M8)"));
+            return Err(repair("/Decode with a non-number: not drawn"));
         }
         if list.len() % 2 != 0 {
             return Err(not_ready("odd /Decode"));
@@ -684,6 +696,18 @@ fn open_info<'a>(
         ..Rules::default()
     };
     let decode = Decode::new(&pairs, bits, rules).with_exact(&exact);
+    let pending = match space {
+        Some(ColorSpace::IccBased {
+            n: 3,
+            profile: Src::Value(profile),
+            ..
+        }) if defaults && components == 3 => Some(Pending {
+            profile: profile.clone(),
+            bits,
+            rules,
+        }),
+        _ => None,
+    };
 
     // The colour key (§5.3), past a reference chain (S1-180 D2, `im_mask`).
     let mut key = None;
@@ -767,9 +791,7 @@ fn open_info<'a>(
                             let globals_scan = jbig2::scan(&data)?;
                             globals_headers = globals_scan.headers();
                             if globals_scan.truncated {
-                                notes.warn(
-                                    "JBIG2: /JBIG2Globals truncated or garbage: skipped (K26)",
-                                );
+                                notes.warn("JBIG2: /JBIG2Globals truncated or garbage: skipped");
                             }
                             Some(data)
                         }
@@ -835,13 +857,15 @@ fn open_info<'a>(
         jpx: jpx_color,
         codec_memory,
     };
-    Ok(Opened {
+    let mut opened = Opened {
         mask: false,
         threads: 1,
         room: None,
         working: 0,
         build: false,
         built: None,
+        pending,
+        answer: None,
         doc,
         src: image.src,
         raw: names.is_empty(),
@@ -856,7 +880,11 @@ fn open_info<'a>(
         codec: state,
         input,
         notes,
-    })
+    };
+    if settle {
+        opened.settle(None, work);
+    }
+    Ok(opened)
 }
 
 /// `/DecodeParms` CCITT (§6.4).
@@ -957,7 +985,7 @@ fn codec_input_error(error: ifpdf_model::Error, limits: &Limits, left: usize) ->
         ErrorKind::Limit => from_model(error, "image_bytes", limits.image_bytes),
         ErrorKind::Unsupported => not_ready(format!("decompression: {}", error.message)),
         _ => repair(format!(
-            "decompression error of the codec input, not drawn (M1): {}",
+            "decompression error of the codec input, not drawn: {}",
             error.message
         )),
     }
@@ -1033,11 +1061,11 @@ fn note_warning(notes: &mut Notes, warning: &Warning, excess: bool, here: bool) 
     match warning.code {
         "pdf.repair_adler32" if !here => {}
         "pdf.by_standard" => notes.by_standard(warning.text.clone()),
-        "pdf.predictor_real" => notes.repair("/Predictor in fractional notation (M9)"),
+        "pdf.predictor_real" => notes.repair("/Predictor in fractional notation"),
         "pdf.gs_repair" if excess => notes.warn(warning.text.clone()),
         "pdf.gs_repair" => notes.drawn(warning.text.clone()),
         "pdf.flate_checksum" => {
-            notes.warn("FlateDecode: incomplete adler32 (M1, class 2)");
+            notes.warn("FlateDecode: incomplete adler32 (class 2)");
         }
         code => notes.warn(format!("{code}: {}", warning.text)),
     }
@@ -1065,6 +1093,36 @@ fn charge_pixels(work: &mut Work, pixels: u64) -> Result<(), Error> {
 impl Opened<'_> {
     pub fn layout(&self) -> Layout {
         self.layout.clone()
+    }
+
+    /// Settles the default `/Decode` of an ICCBased `/N 3` image without `/Decode` (brief S1-252,
+    /// I1; [`crate::open_deferred`]): a profile header naming the `Lab ` data colour space gives
+    /// the Lab range of the profile ([`ifpdf_content::LAB_RANGE`]), whatever `/Range`. `answer`,
+    /// the answer of a record of the same reading ([`Opened::header_answer`]), is taken as it is:
+    /// nothing is read. Without it the header is read within `ifpdf-image`'s cap and the
+    /// remainder of `work`, charged to it. Any other image, or a settled one: no effect.
+    pub fn settle(&mut self, answer: Option<bool>, work: &mut Work) {
+        let Some(pending) = self.pending.take() else {
+            return;
+        };
+        let lab = answer.unwrap_or_else(|| lab_header(self.doc, &pending.profile, work));
+        if lab {
+            let pairs: Vec<(f32, f32)> = ifpdf_content::LAB_RANGE.to_vec();
+            self.decode = Decode::new(&pairs, pending.bits, pending.rules);
+        }
+        self.answer = Some(lab);
+    }
+
+    /// Whether the default `/Decode` waits for [`Opened::settle`].
+    pub fn header_pending(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    /// The header's answer of [`Opened::settle`]: `Some(true)` where the pairs took the Lab
+    /// range, `Some(false)` where they kept the `/Range`; `None` where nothing waited for a
+    /// header, or not settled yet.
+    pub fn header_answer(&self) -> Option<bool> {
+        self.answer
     }
 
     /// The sample numbers by `/Decode` (§3.2–3.5); for an `ImageMask`, the mask pair.
@@ -1210,7 +1268,7 @@ impl Opened<'_> {
                                     // At most 3 bytes past the charged data: not charged.
                                     cut.feed(after.get(..fed).unwrap_or_default());
                                     notes.drawn(format!(
-                                        "{fed} bytes before endstream taken as image data, as Ghostscript does (E1)"
+                                        "{fed} bytes before endstream taken as image data"
                                     ));
                                 }
                                 None => unmeasured_gap = true,
@@ -1280,7 +1338,7 @@ impl Opened<'_> {
                             (w, h) != (self.layout.width, self.layout.height)
                         }) {
                             notes.warn(
-                                "JBIG2: page size is not as in the dictionary: a byte stream (M2)",
+                                "JBIG2: page size is not as in the dictionary: a byte stream",
                             );
                         }
                         charge_pixels(work, scan.work())?;
@@ -1291,7 +1349,7 @@ impl Opened<'_> {
                             || self.layout.bits != 1
                             || self.layout.components != 1
                         {
-                            notes.warn("CCITT: /Columns is not as /Width: the byte stream is cut by image rows (M2, K19)");
+                            notes.warn("CCITT: /Columns is not as /Width: the byte stream is cut by image rows");
                         }
                         let need = self.layout.row_bytes as u64 * u64::from(self.layout.height);
                         let rows = need.div_ceil(params.row_bytes().max(1) as u64);
@@ -1315,7 +1373,7 @@ impl Opened<'_> {
                             &mut self.working,
                         )?;
                         if (w, h) != (self.layout.width, self.layout.height) {
-                            notes.warn("DCT: size is not as in the dictionary: a byte stream (M2)");
+                            notes.warn("DCT: size is not as in the dictionary: a byte stream");
                         }
                         bytes
                     }
@@ -1346,10 +1404,8 @@ impl Opened<'_> {
                     notes.not_ready(format!("decompression: {}", error.message))
                 }
                 _ => {
-                    let text = format!(
-                        "decompression error, the rows before it (M1, M9): {}",
-                        error.message
-                    );
+                    let text =
+                        format!("decompression error, the rows before it: {}", error.message);
                     // D6 of S1-165: drawn (rule R of S1-96), in every reading.
                     if fault {
                         notes.drawn(text);
@@ -1361,10 +1417,7 @@ impl Opened<'_> {
         }
         let (y, extra) = (cut.y, cut.extra);
         if y < self.layout.height {
-            let text = format!(
-                "data is less than W·H: rows {y} of {} (E1)",
-                self.layout.height
-            );
+            let text = format!("data is less than W·H: rows {y} of {}", self.layout.height);
             // Rule R (brief S1-96 P2): measured against gs without a codec (the standard filters
             // and predictors), with DCT and CCITT; JBIG2 and JPX output is not measured.
             match self.codec {
@@ -1376,7 +1429,7 @@ impl Opened<'_> {
             }
         }
         if extra > 0 {
-            notes.warn("data is more than W·H: the excess has no effect (E2)");
+            notes.warn("data is more than W·H: the excess has no effect");
         }
         if let Some(fill) = pad
             && y < self.layout.height
@@ -1396,12 +1449,43 @@ impl Opened<'_> {
     }
 }
 
+/// The decoded bytes an ICCBased profile stream may take for reading its header in
+/// [`default_pairs`] (brief S1-252, I1: `ifpdf-image`'s own cap). Past it the header is unknown
+/// and the `/Range` reads as written.
+const ICC_HEADER_BYTES: usize = 4 << 20;
+
+/// Whether an ICCBased space of `/N` `n` has a profile whose header names the `Lab ` data colour
+/// space: read for `/N 3` only (the count of Lab), within [`ICC_HEADER_BYTES`] and the remainder of
+/// the page's decompression counter `work`, which is charged with the bytes decoded (on a fault
+/// too). A spent counter or cap leaves the header unknown: the `/Range` reads as written.
+fn lab_profile(doc: &Document, n: u8, profile: &Src, work: &mut Work) -> bool {
+    match profile {
+        Src::Value(value) if n == 3 => lab_header(doc, value, work),
+        _ => false,
+    }
+}
+
+/// Whether the ICCBased profile stream `value` has a header naming the `Lab ` data colour space,
+/// read as in [`lab_profile`].
+fn lab_header(doc: &Document, value: &ifpdf_model::Value, work: &mut Work) -> bool {
+    let left = work.left();
+    let (header, spent) = ifpdf_content::icc_header(doc, value, ICC_HEADER_BYTES.min(left));
+    *work = Work::new(left.saturating_sub(spent));
+    header.lab()
+}
+
 /// The default `/Decode` pairs of Lab and ICCBased (PDF 32000-1, Table 90): Lab — L [0 100] and a,
-/// b by `/Range` (none — [−100 100]), ICCBased — the stream's `/Range` (none — [0 1]).
-fn default_pairs(
+/// b by `/Range` (none — [−100 100]), ICCBased — the stream's `/Range` (none — [0 1]). With
+/// `header`, the page's decompression counter ([`lab_profile`]), an ICCBased `/N 3` space whose
+/// profile header names the `Lab ` data colour space takes
+/// the Lab range of the profile ([`ifpdf_content::LAB_RANGE`]), whatever `/Range` (ISO 32000-2
+/// §8.6.5.5, Table 65: the `/Range` 'shall match' the profile; brief S1-252, R2, I1); the
+/// `pdf.content` note of a `/Range` that differs is the colour conversion's.
+pub(crate) fn default_pairs(
     doc: &Document,
     space: &ColorSpace,
     components: usize,
+    header: Option<&mut Work>,
 ) -> Result<Vec<(f32, f32)>, Error> {
     let mut pairs = vec![(0.0f32, 1.0f32); components];
     let range = |src: &Src| -> Result<Option<Vec<f64>>, Error> {
@@ -1422,6 +1506,13 @@ fn default_pairs(
             };
             for (pair, value) in pairs.iter_mut().zip([(0.0, 100.0), ab[0], ab[1]]) {
                 *pair = (value.0 as f32, value.1 as f32);
+            }
+        }
+        ColorSpace::IccBased { n, profile, .. }
+            if header.is_some_and(|work| lab_profile(doc, *n, profile, work)) =>
+        {
+            for (pair, (lo, hi)) in pairs.iter_mut().zip(ifpdf_content::LAB_RANGE) {
+                *pair = (lo, hi);
             }
         }
         ColorSpace::IccBased { profile, .. } => {

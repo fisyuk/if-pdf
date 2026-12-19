@@ -378,6 +378,7 @@ impl Recorder<'_, '_> {
 }
 
 impl Sink for Recorder<'_, '_> {
+    fn omitted(&mut self, _: ifpdf_content::Omitted) {}
     /// `cs`, `CS` — a registration for the link of the page gray, as with the render device.
     fn operator(&mut self, op: &Operator<'_>) -> Flow {
         let space = match op.name {
@@ -449,7 +450,16 @@ pub fn equivalents(
     options: &Options,
     names: &[&str],
 ) -> Result<(Cell, Vec<Equivalent>), Error> {
-    cell_then(bytes(content), options, &MEANS, |converter| {
+    equivalents_of(bytes(content), options, names)
+}
+
+/// [`equivalents`] of the first page of the file `bytes`.
+pub fn equivalents_of(
+    bytes: Vec<u8>,
+    options: &Options,
+    names: &[&str],
+) -> Result<(Cell, Vec<Equivalent>), Error> {
+    cell_then(bytes, options, &MEANS, |converter| {
         names
             .iter()
             .map(|&name| {

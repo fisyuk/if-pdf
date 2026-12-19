@@ -29,6 +29,7 @@ fn address<T: ?Sized>(arc: &Arc<T>) -> usize {
 }
 
 impl Sink for Addresses {
+    fn omitted(&mut self, _: ifpdf_content::Omitted) {}
     fn paint(&mut self, paint: &Paint<'_>) -> Flow {
         let state = paint.state;
         self.blend.push(address(&state.blend));

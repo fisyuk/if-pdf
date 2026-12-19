@@ -252,10 +252,7 @@ fn check(doc: &Document, flatten: &Flatten) -> Result<(), Error> {
     if !(4..=32).contains(&flatten.max_channels) {
         return Err(Error::new(
             error::INPUT,
-            format!(
-                "max_channels {} is outside 4…32 (T13)",
-                flatten.max_channels
-            ),
+            format!("max_channels {} is outside 4…32", flatten.max_channels),
         ));
     }
     let count = doc.page_count();
@@ -270,14 +267,11 @@ fn check(doc: &Document, flatten: &Flatten) -> Result<(), Error> {
         ));
     }
     if flatten.ppi == 0 {
-        return Err(Error::new(error::PPI, "ppi 0 (T3)"));
+        return Err(Error::new(error::PPI, "ppi 0"));
     }
     // ICC header (ICC.1 §7.2.6): the data space — bytes 16…20.
     if flatten.color.output.get(16..20) != Some(&b"CMYK"[..]) {
-        return Err(Error::new(
-            error::TARGET,
-            "output P is not a CMYK profile (T4)",
-        ));
+        return Err(Error::new(error::TARGET, "output P is not a CMYK profile"));
     }
     // P2, R5: the process plates of a CMYK target are always there; `All` and `None` are not
     // colourants (ISO 32000-2 §8.6.6.4).
@@ -290,7 +284,7 @@ fn check(doc: &Document, flatten: &Flatten) -> Result<(), Error> {
         return Err(Error::new(
             error::INPUT,
             format!(
-                "unavailable: /{} is not a spot colourant (T14)",
+                "unavailable: /{} is not a spot colourant",
                 String::from_utf8_lossy(name.as_bytes())
             ),
         ));

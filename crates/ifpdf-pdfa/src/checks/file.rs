@@ -80,11 +80,7 @@ fn header(cx: &mut Ctx<'_>, file: &File) {
             ),
         );
     } else if cx.number > 1 && cx.doc.version().major >= 2 {
-        cx.fail(
-            "6.1.2-1",
-            at_key(None, "Version"),
-            "effective version 2.0 (T5)",
-        );
+        cx.fail("6.1.2-1", at_key(None, "Version"), "effective version 2.0");
     }
     let start = input
         .windows(5)
@@ -174,7 +170,7 @@ fn id_flaw(id: Option<&Object>) -> Option<&'static str> {
                     .iter()
                     .any(|item| matches!(item, Object::Str(text) if text.is_empty()))
                 {
-                    Some("empty string in the trailer /ID (T24)")
+                    Some("empty string in the trailer /ID")
                 } else {
                     None
                 }
@@ -659,7 +655,7 @@ fn frame_stream(
             format!(
                 "/Length {length:?}, data {real} bytes{}",
                 if old {
-                    ", body of the earlier revision (T3)"
+                    ", body of the earlier revision"
                 } else {
                     ""
                 }

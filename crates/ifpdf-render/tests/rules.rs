@@ -173,23 +173,20 @@ fn guard_frame_leaves_in_range_paths() {
 
 /// The `NotReady` refusal — with a list by task, before the planes are allocated: an empty raster
 /// is not built, the render work is zero. DeviceRGB is now ready (R5, S1-15); the not-ready kind —
-/// a soft mask whose content fills in CalRGB (`cal_in_soft_mask`, `R5+`; built as `ifpdf-content`
-/// `tests/s129.rs` `cal_in_soft_mask_only_inside_mask` builds it), since the transfer function
-/// `/TR` is ignored by the standard (S1-166 P1, D5); stroke is ready (S1-24; the expectation
-/// changed per R12 of its brief).
+/// a form whose group is not a transparency group (`group_subtype`, `R10+ (S1-20)`), since a Cal
+/// colour in a soft mask is drawn (`cal_in_soft_mask`, S1-252 P3g) and the transfer function `/TR`
+/// is ignored by the standard (S1-166 P1, D5); stroke is ready (S1-24; the expectation changed per
+/// R12 of its brief).
 #[test]
 fn not_ready_before_planes() {
     let mut pdf = Pdf::new(
         "0 0 6000 6000",
-        "/SM gs 1 0 0 rg 0 0 10 10 re f 2 w 0 0 m 9 9 l S",
+        "/Fx Do 1 0 0 rg 0 0 10 10 re f 2 w 0 0 m 9 9 l S",
     );
-    pdf.resources =
-        "/ExtGState << /SM << /SMask << /Type /Mask /S /Luminosity /G 5 0 R >> >> >>".into();
+    pdf.resources = "/XObject << /Fx 5 0 R >>".into();
     pdf.objects = vec![stream(
-        "/Type /XObject /Subtype /Form /BBox [0 0 10 10] /Group << /S /Transparency /CS \
-         /DeviceGray >> /Resources << /ColorSpace << /CR [/CalRGB << /WhitePoint [0.9505 1 \
-         1.089] /Gamma [2.2 2.2 2.2] >>] >> >>",
-        b"/CR cs 0.2 0.4 0.6 scn 0 0 1 1 re f",
+        "/Type /XObject /Subtype /Form /BBox [0 0 10 10] /Group << /S /Foo >>",
+        b"0 g 0 0 1 1 re f",
     )];
     let bytes = pdf.bytes();
     let doc = open(&bytes);
@@ -199,7 +196,7 @@ fn not_ready_before_planes() {
         panic!("NotReady")
     };
     let tasks: Vec<&str> = missing.iter().map(|m| m.task).collect();
-    assert_eq!(tasks, ["R5+"]);
+    assert_eq!(tasks, ["R10+"]);
     assert_eq!(spent.memory, 0);
     assert_eq!(spent.pixels, 0);
     assert!(content.operators > 0);

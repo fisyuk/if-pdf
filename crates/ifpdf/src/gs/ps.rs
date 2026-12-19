@@ -199,7 +199,7 @@ pub fn classify(args: &[String]) -> Result<Vec<[f64; 2]>, CliError> {
                 ),
                 "pdfmark" => (
                     "postscript.pdfmark",
-                    "pdfmark is not supported in -c; give the pdfmarks as a definition file input (/DOCINFO, /OBJ and /PUT, as the gs PDF/A definition file)",
+                    "pdfmark is not supported in -c; give the pdfmarks as a definition file input (/DOCINFO, /OBJ and /PUT, as in a PDF/A definition file)",
                 ),
                 _ => (
                     "postscript.unsupported",

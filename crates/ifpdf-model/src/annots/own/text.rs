@@ -19,7 +19,7 @@ fn marked(bytes: &[u8]) -> bool {
 /// The `pdf.gs_repair` note of a `FreeText` without `/AP` whose `/Rotate` is a real of an integral
 /// value (ISO 32000-2 Table 166: an integer): read as that integer, as gs 10.08 draws it, which
 /// warns and never stops on it (brief S1-179 P2, D5; measure `s1179_p2`, `ft_rot_real`).
-pub const OWN_FREETEXT_ROTATE: &str = "FreeText without /AP: /Rotate is a real, not an integer (ISO 32000-2 Table 166): read as its integral value, as Ghostscript does";
+pub const OWN_FREETEXT_ROTATE: &str = "FreeText without /AP: /Rotate is a real, not an integer (ISO 32000-2 Table 166): read as its integral value";
 
 impl OwnText {
     /// Whether a font of a name may show the bytes (P2 E2): 0x20–0x7E but 0x27 and 0x60, CR and

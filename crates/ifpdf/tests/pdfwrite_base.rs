@@ -741,11 +741,11 @@ fn refused() {
     // `-dAutoFilterColorImages=false` without `/FlateEncode` are executed by S1-56
     // (`tests/pdfwrite_images.rs`), their refusals are removed from here.
     let cases: [(&str, &str); 17] = [
-        ("-dFIXEDMEDIA", "clips the content"),
-        ("-dFIXEDMEDIA=false", "clips the content"),
-        ("-g300x300", "clips the content"),
+        ("-dFIXEDMEDIA", "clipping the content"),
+        ("-dFIXEDMEDIA=false", "clipping the content"),
+        ("-g300x300", "clipping the content"),
         ("-dNOINTERPOLATE", "/Interpolate"),
-        ("-dDOINTERPOLATE", "sets /Interpolate"),
+        ("-dDOINTERPOLATE", "setting /Interpolate"),
         ("-dTextAlphaBits=4", "rangecheck"),
         ("-dCompatibilityLevel=1.2", "the lowest level is 1.3"),
         ("-dCompatibilityLevel=1.8", "PDF 2.0"),

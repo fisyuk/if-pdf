@@ -240,36 +240,61 @@ fn shading_fill_of_fill_stroke_text_draws() {
     }
 }
 
-/// T1, protection: an `ImageMask` stencil painted with a shading pattern is a failure 'R9 shading
-/// pattern' of the kind 'pattern off the area', not a silent skip.
+/// An 8 x 8 checker image mask painted with a CMYK axial shading pattern (ISO 32000-2 §8.9.6.2:
+/// an image mask is painted with the current fill colour, a pattern included; brief S1-252, I2)
+/// equals its twin, the same pattern filling as `re` rectangles the 32 cells the mask paints
+/// (sample 0 paints, the default `/Decode` [0 1]; row 0 at the top), within 1 on every plate. A
+/// region of the whole image rectangle, or the mask read with the other `/Decode`, misses it.
 #[test]
-fn stencil_by_shading_is_refused() {
-    let mut pdf = common::Pdf::new(
+fn stencil_by_shading_equals_its_cells() {
+    let pattern = b"<< /PatternType 2 /Shading << /ShadingType 2 /ColorSpace /DeviceCMYK \
+          /Coords [0 0 100 0] /Extend [true true] /Function << /FunctionType 2 \
+          /Domain [0 1] /C0 [0 0 0 0] /C1 [1 0 0 0] /N 1 >> >> >>";
+    let rows = [0xAAu8, 0x55, 0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55];
+    let mut stencil = common::Pdf::new(
         "0 0 100 100",
         "/Pattern cs /P scn q 80 0 0 80 10 10 cm /M Do Q",
     );
-    pdf.resources = "/Pattern << /P 5 0 R >> /XObject << /M 6 0 R >>".into();
-    pdf.objects.push(
-        b"<< /PatternType 2 /Shading << /ShadingType 2 /ColorSpace /DeviceCMYK \
-          /Coords [0 0 100 0] /Extend [true true] /Function << /FunctionType 2 \
-          /Domain [0 1] /C0 [0 0 0 0] /C1 [1 0 0 0] /N 1 >> >> >>"
-            .to_vec(),
-    );
-    pdf.objects.push(common::stream(
+    stencil.resources = "/Pattern << /P 5 0 R >> /XObject << /M 6 0 R >>".into();
+    stencil.objects.push(pattern.to_vec());
+    stencil.objects.push(common::stream(
         "/Type /XObject /Subtype /Image /Width 8 /Height 8 /ImageMask true \
          /BitsPerComponent 1",
-        &[0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55],
+        &rows,
     ));
-    match draw(&pdf.bytes(), 72, false) {
-        Err(Error::NotReady(missing)) => assert!(
-            missing.iter().any(|m| m.task == "R9 shading pattern"
-                && m.kinds
-                    .iter()
-                    .any(|k| k.contains("pattern outside the drawing area"))),
-            "{missing:?}"
-        ),
-        other => panic!("expected NotReady: {:?}", other.map(|r| r.warnings)),
+    // The cells of sample 0, a cell 10 pt: row j from the top, column i from the left.
+    let mut cells = String::from("/Pattern cs /P scn");
+    for (j, row) in rows.iter().enumerate() {
+        for i in 0..8 {
+            if row & (0x80 >> i) == 0 {
+                cells += &format!(" {} {} 10 10 re", 10 + 10 * i, 80 - 10 * j);
+            }
+        }
     }
+    cells += " f";
+    let mut twin = common::Pdf::new("0 0 100 100", &cells);
+    twin.resources = "/Pattern << /P 5 0 R >>".into();
+    twin.objects.push(pattern.to_vec());
+    let (a, b) = (
+        draw(&stencil.bytes(), 72, false).expect("the stencil is drawn"),
+        draw(&twin.bytes(), 72, false).expect("the twin is drawn"),
+    );
+    assert_eq!(cells.matches(" re").count(), 32);
+    assert_eq!(a.plates.planes.len(), b.plates.planes.len());
+    for (x, y) in a.plates.planes.iter().zip(&b.plates.planes) {
+        assert_eq!(x.name, y.name);
+        let (Samples::U8(x_samples), Samples::U8(y_samples)) = (&x.samples, &y.samples) else {
+            panic!("8-bit plates");
+        };
+        let off = x_samples
+            .iter()
+            .zip(y_samples)
+            .filter(|(p, q)| p.abs_diff(**q) > 1)
+            .count();
+        let plate = String::from_utf8_lossy(x.name.as_bytes());
+        assert_eq!(off, 0, "plate {plate}: {off} pixels differ by more than 1");
+    }
+    assert!(inked(&a, b"Cyan").iter().any(|&c| c), "the stencil marks");
 }
 
 /// T2, scenes with gs: b3 (`Tr` 2, stroke Ph), b5 (`Tr` 2, fill Ph), b2, b4 (`Tr` 2, stroke Ps,

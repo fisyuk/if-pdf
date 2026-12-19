@@ -1049,10 +1049,10 @@ fn devices_by_row() {
             d.landing,
             "P1" | "P2"
                 | "P3"
-                | "S1-78 P1"
-                | "S1-78 P2b"
-                | "S1-78 P5a"
-                | "S1-78 P5b"
+                | "S1-78/P1"
+                | "S1-78/P2b"
+                | "S1-78/P5a"
+                | "S1-78/P5b"
                 | "P5a"
                 | "P5b"
                 | "S1-77"
@@ -1634,7 +1634,7 @@ fn p6b_output_stars() {
             let (code, err, files) = run(pattern, "-dSAFER");
             assert_eq!(code, Some(1), "{device} {pattern}: {err}");
             assert!(
-                err.starts_with("Error: output.name: "),
+                err.starts_with("Error: output.name: ") && err.contains(": refused with -dSAFER: "),
                 "{device} {pattern}: {err}"
             );
             assert!(files.is_empty(), "{device} {pattern}: {files:?}");

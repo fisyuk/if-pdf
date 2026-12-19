@@ -247,7 +247,7 @@ fn descriptions(
             unchecked(
                 cx,
                 &format!(
-                    "extension descriptions in stream {} {}: {why}: the value kind is outside the ifpdf-xmp model",
+                    "extension descriptions in stream {} {}: {why}: the value kind is outside the engine's XMP model",
                     id.num, id.r#gen
                 ),
                 Cause::Engine,

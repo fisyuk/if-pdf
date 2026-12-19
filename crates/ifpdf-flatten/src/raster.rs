@@ -220,7 +220,7 @@ fn render_in_passes(
         return Err(Error::new(
             LIMIT,
             format!(
-                "raster {width} × {height}: {pixels} pixels, limit {} (T16)",
+                "raster {width} × {height}: {pixels} pixels, limit {}",
                 limits.pixels
             ),
         )
@@ -246,7 +246,7 @@ fn render_in_passes(
         return Err(Error::new(
             SPOTS,
             format!(
-                "spot colourants beyond the render capacity: {} (T13)",
+                "spot colourants beyond the render capacity: {}",
                 names(&census.inks.dropped)
             ),
         )
@@ -400,7 +400,7 @@ fn pass(
     if (encoder.get_ref().len() as u64) > room {
         return Err(Error::new(
             LIMIT,
-            format!("compressed raster exceeds the rest of the bytes limit {room} (T16)"),
+            format!("compressed raster exceeds the rest of the bytes limit {room}"),
         ));
     }
     Ok(())
@@ -449,7 +449,7 @@ fn spots_over(spots: &[Name], channels: usize, flatten: &Flatten) -> Error {
     Error::new(
         SPOTS,
         format!(
-            "raster channels {channels} exceed max_channels {}: spot colourants {} (T13)",
+            "raster channels {channels} exceed max_channels {}: spot colourants {}",
             flatten.max_channels,
             names(spots)
         ),
@@ -460,7 +460,7 @@ fn bytes_over(size: u64, spent: u64, limits: &Limits) -> Error {
     Error::new(
         LIMIT,
         format!(
-            "compressed rasters {} bytes exceed the bytes limit {} (T16)",
+            "compressed rasters {} bytes exceed the bytes limit {}",
             spent.saturating_add(size),
             limits.bytes
         ),

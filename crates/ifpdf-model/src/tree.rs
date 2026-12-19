@@ -1114,18 +1114,13 @@ impl Builder<'_, '_> {
             && let Some(end) = kids.as_ref().and_then(Value::id)
             && end != *first
         {
-            let gs = if root {
-                "gs reads no page"
-            } else {
-                "gs reads no page of this node"
-            };
             let note = warning(
                 self.reader.file(),
                 BY_STANDARD,
                 place,
                 format!(
                     "standard: /Kids refers to object {}, whose value is a reference: the value is \
-                     object {} at the chain's end (§7.3.10); {gs}",
+                     object {} at the chain's end (§7.3.10)",
                     number(*first),
                     number(end)
                 ),
@@ -1200,7 +1195,7 @@ impl Builder<'_, '_> {
                 BEYOND_GS,
                 self.holder(root),
                 "page tree: pages follow a node whose /Count counts a skipped /Kids item: they \
-                 are numbered by the pages found, gs numbers them by /Count",
+                 are numbered by the pages found",
             );
             self.reader.warn(warning);
         }
@@ -1261,7 +1256,7 @@ impl Builder<'_, '_> {
                     self.reader.file(),
                     GS_REPAIR,
                     at,
-                    format!("{text}: the item is skipped, as gs does"),
+                    format!("{text}: the item is skipped"),
                 );
                 self.reader.warn(note);
                 nulls.add(
@@ -1702,7 +1697,7 @@ impl Builder<'_, '_> {
                         format!(
                             "page tree: object {shown} stands more than once and /{name} differs \
                              on its paths: each occurrence takes the value of the first occurrence \
-                             in the run whose path gives one, as gs does"
+                             in the run whose path gives one"
                         ),
                     );
                     self.reader.warn(warning);

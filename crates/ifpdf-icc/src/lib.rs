@@ -83,11 +83,12 @@ impl Error {
         match failure {
             ffi::Failure::Limit => Error::new(
                 ErrorKind::Limit,
-                format!("lcms2 context memory budget exceeded ({budget} bytes)"),
+                format!("colour transform memory budget exceeded ({budget} bytes)"),
             ),
-            ffi::Failure::Usage => {
-                Error::new(ErrorKind::Usage, "invalid arguments to the lcms2 shim")
-            }
+            ffi::Failure::Usage => Error::new(
+                ErrorKind::Usage,
+                "invalid arguments to the colour transform",
+            ),
             ffi::Failure::Lcms { code, text } => {
                 // The lcms2.h codes: 8 — cmsERROR_UNKNOWN_EXTENSION, 9 — cmsERROR_COLORSPACE_CHECK,
                 // 13 — cmsERROR_NOT_SUITABLE.
@@ -97,9 +98,9 @@ impl Error {
                     _ => ErrorKind::Malformed,
                 };
                 let message = if text.is_empty() {
-                    "lcms2 failed without a message".to_string()
+                    "the colour transform failed without a message".to_string()
                 } else {
-                    format!("lcms2: {text}")
+                    format!("colour transform: {text}")
                 };
                 Error::new(kind, message)
             }
@@ -139,7 +140,10 @@ impl Default for Limits {
 impl Limits {
     fn check_memory(&self) -> Result<(), Error> {
         if self.max_memory == 0 {
-            return Err(Error::new(ErrorKind::Usage, "lcms2 memory budget is zero"));
+            return Err(Error::new(
+                ErrorKind::Usage,
+                "colour transform memory budget is zero",
+            ));
         }
         Ok(())
     }

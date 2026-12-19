@@ -24,6 +24,7 @@ ifpdf-cos = { path = "crates/ifpdf-cos", version = "=0.4.0" }
 ifpdf-downsample = { path = "crates/ifpdf-downsample", version = "=0.4.0" }
 ifpdf-flatten = { path = "crates/ifpdf-flatten", version = "=0.4.0" }
 ifpdf-font = { path = "crates/ifpdf-font", version = "=0.4.0" }
+ifpdf-geometry = { path = "crates/ifpdf-geometry", version = "=0.4.0" }
 ifpdf-freetype = { path = "crates/ifpdf-freetype", version = "=0.4.0" }
 ifpdf-host = { path = "crates/ifpdf-host", version = "=0.4.0" }
 ifpdf-icc = { path = "crates/ifpdf-icc", version = "=0.4.0" }

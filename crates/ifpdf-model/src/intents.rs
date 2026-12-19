@@ -51,8 +51,8 @@ fn wrong_note(wrong: &Wrong<usize>, many: &str, one: &str, tail: [&str; 2]) -> O
         one,
         |index| format!("at index {index}"),
         |part, single| match single {
-            true => format!("/OutputIntents: {part}: {}, as gs reads it", tail[0]),
-            false => format!("/OutputIntents: {part}: {}, as gs reads them", tail[1]),
+            true => format!("/OutputIntents: {part}: {}", tail[0]),
+            false => format!("/OutputIntents: {part}: {}", tail[1]),
         },
     )
 }
@@ -277,12 +277,11 @@ impl Document {
         }
         let text = |count: usize, first: usize| match count {
             1 => format!(
-                "/OutputIntents: 1 null item, at index {first}: no output intent at its place, \
-                 as gs reads it"
+                "/OutputIntents: 1 null item, at index {first}: no output intent at its place"
             ),
             count => format!(
                 "/OutputIntents: {}, the first at index {first}: no output intent at their \
-                 places, as gs reads them",
+                 places",
                 null_items(count)
             ),
         };

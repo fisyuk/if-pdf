@@ -63,6 +63,9 @@ pub struct Preview {
     pub warnings: Vec<Warning>,
     /// What was skipped in 'draft'.
     pub skipped: Vec<Missing>,
+    /// The records of what the render left out ([`ifpdf_render::Rendered::omitted`]), of the
+    /// attempt whose raster this is.
+    pub omitted: ifpdf_render::Omissions,
 }
 
 /// The preview memory beyond the plates on the `w × h` grid, in bytes (R11): the composite and RGB;
@@ -289,6 +292,7 @@ pub fn proof_rows_max_k(
             mut warnings,
             repairs,
             skipped,
+            omitted,
             ..
         } = rendered;
         warnings.extend(repairs);
@@ -300,6 +304,7 @@ pub fn proof_rows_max_k(
             k,
             warnings,
             skipped,
+            omitted,
         })
     })
 }
@@ -326,6 +331,9 @@ pub struct PageRows {
     pub warnings: Vec<Warning>,
     /// What was skipped in 'draft'.
     pub skipped: Vec<Missing>,
+    /// The records of what the render left out ([`ifpdf_render::Rendered::omitted`]), of the
+    /// attempt whose raster this is.
+    pub omitted: ifpdf_render::Omissions,
 }
 
 impl PageRows {
@@ -335,6 +343,7 @@ impl PageRows {
             k: self.k,
             warnings: self.warnings,
             skipped: self.skipped,
+            omitted: self.omitted,
         }
     }
 }
@@ -401,6 +410,9 @@ pub struct DevicePage {
     pub warnings: Vec<Warning>,
     /// What was skipped in 'draft'.
     pub skipped: Vec<Missing>,
+    /// The records of what the render left out ([`ifpdf_render::Rendered::omitted`]), of the
+    /// attempt whose raster this is.
+    pub omitted: ifpdf_render::Omissions,
 }
 
 /// The memory of a device page on top of the render, on the grid `w × h`, in bytes (brief S1-71
@@ -524,6 +536,7 @@ pub fn device_rows_max_k(
         mut warnings,
         repairs,
         skipped,
+        omitted,
         ..
     } = rendered;
     warnings.extend(repairs);
@@ -536,6 +549,7 @@ pub fn device_rows_max_k(
             k,
             warnings,
             skipped,
+            omitted,
         }),
     )
 }
@@ -636,6 +650,7 @@ pub fn screen_page(
         mut warnings,
         repairs,
         skipped,
+        omitted,
         ..
     } = rendered;
     warnings.extend(repairs);
@@ -647,6 +662,7 @@ pub fn screen_page(
             data,
             warnings,
             skipped,
+            omitted,
         }),
     )
 }
@@ -1077,6 +1093,7 @@ fn finish(
         mut warnings,
         repairs,
         skipped,
+        omitted,
         ..
     } = rendered;
     warnings.extend(repairs);
@@ -1110,6 +1127,7 @@ fn finish(
         alpha: composed.alpha,
         warnings,
         skipped,
+        omitted,
     })
 }
 
@@ -1139,6 +1157,9 @@ pub struct PreviewPlates {
     pub warnings: Vec<Warning>,
     /// What was skipped in 'draft'.
     pub skipped: Vec<Missing>,
+    /// The records of what the render left out ([`ifpdf_render::Rendered::omitted`]), of the
+    /// attempt whose raster this is.
+    pub omitted: ifpdf_render::Omissions,
 }
 
 /// The averaged plates of the preview with the largest k = `max_k` (brief S1-190): the plates
@@ -1207,6 +1228,7 @@ pub fn preview_plates_max_k(
         mut warnings,
         repairs,
         skipped,
+        omitted,
         ..
     } = rendered;
     warnings.extend(repairs);
@@ -1220,6 +1242,7 @@ pub fn preview_plates_max_k(
             k,
             warnings,
             skipped,
+            omitted,
         }),
     )
 }

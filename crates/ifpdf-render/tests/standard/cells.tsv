@@ -1,0 +1,585 @@
+cell	place	member	verdict	clause	expect
+col.fill.gray	fill	gray	allowed	8.6.8	marks
+col.fill.rgb	fill	rgb	allowed	8.6.8	marks
+col.fill.cmyk	fill	cmyk	allowed	8.6.8	marks
+col.fill.calgray	fill	calgray	allowed	8.6.8	marks
+col.fill.calrgb	fill	calrgb	allowed	8.6.8	marks
+col.fill.calcmyk	fill	calcmyk	allowed	8.6.8	marks
+col.fill.lab	fill	lab	allowed	8.6.8	marks
+col.fill.iccgray	fill	iccgray	allowed	8.6.8	marks
+col.fill.iccrgb	fill	iccrgb	allowed	8.6.8	marks
+col.fill.icccmyk	fill	icccmyk	allowed	8.6.8	marks
+col.fill.icclab	fill	icclab	allowed	8.6.8	marks
+col.fill.icclab_narrow	fill	icclab_narrow	allowed	8.6.8	eq:col.fill.icclab:pdf.content
+col.fill.indexed	fill	indexed	allowed	8.6.8	marks
+col.fill.pat_col	fill	pat_col	allowed	8.6.8	marks
+col.fill.pat_unc	fill	pat_unc	allowed	8.6.8	marks
+col.fill.sep	fill	sep	allowed	8.6.8	marks
+col.fill.sep_all	fill	sep_all	allowed	8.6.8	eq:col.twin.cmyk25 process=eq:col.twin.rgb75
+col.fill.sep_none	fill	sep_none	allowed	8.6.8	none
+col.fill.sep_all_bad	fill	sep_all_bad	allowed	8.6.8	eq:col.fill.sep_all
+col.fill.devn	fill	devn	allowed	8.6.8	marks
+col.fill.devn_none	fill	devn_none	allowed	8.6.8	marks
+col.fill.nchannel	fill	nchannel	allowed	8.6.8	marks
+col.image.gray	image	gray	allowed	Table 87	marks
+col.image.rgb	image	rgb	allowed	Table 87	marks
+col.image.cmyk	image	cmyk	allowed	Table 87	marks
+col.image.calgray	image	calgray	allowed	Table 87	marks
+col.image.calrgb	image	calrgb	allowed	Table 87	marks
+col.image.calcmyk	image	calcmyk	allowed	Table 87	marks
+col.image.lab	image	lab	allowed	Table 87	marks
+col.image.iccgray	image	iccgray	allowed	Table 87	marks
+col.image.iccrgb	image	iccrgb	allowed	Table 87	marks
+col.image.icccmyk	image	icccmyk	allowed	Table 87	marks
+col.image.icclab	image	icclab	allowed	Table 87	marks
+col.image.icclab_narrow	image	icclab_narrow	allowed	Table 87	eq:col.image.icclab:pdf.content
+col.image.indexed	image	indexed	allowed	Table 87	marks
+col.image.pat_col	image	pat_col	forbidden	Table 87	object:Table 87
+col.image.pat_unc	image	pat_unc	forbidden	Table 87	object:Table 87
+col.image.sep	image	sep	allowed	Table 87	marks
+col.image.sep_all	image	sep_all	allowed	Table 87	eq:col.twin.cmyk25 process=eq:col.twin.rgb75
+col.image.sep_none	image	sep_none	allowed	Table 87	none
+col.image.sep_all_bad	image	sep_all_bad	allowed	Table 87	eq:col.image.sep_all
+col.image.devn	image	devn	allowed	Table 87	marks
+col.image.devn_none	image	devn_none	allowed	Table 87	marks
+col.image.nchannel	image	nchannel	allowed	Table 87	marks
+col.idxbase.gray	idxbase	gray	allowed	8.6.6.3	marks
+col.idxbase.rgb	idxbase	rgb	allowed	8.6.6.3	marks
+col.idxbase.cmyk	idxbase	cmyk	allowed	8.6.6.3	marks
+col.idxbase.calgray	idxbase	calgray	allowed	8.6.6.3	marks
+col.idxbase.calrgb	idxbase	calrgb	allowed	8.6.6.3	marks
+col.idxbase.calcmyk	idxbase	calcmyk	allowed	8.6.6.3	marks
+col.idxbase.lab	idxbase	lab	allowed	8.6.6.3	marks
+col.idxbase.iccgray	idxbase	iccgray	allowed	8.6.6.3	marks
+col.idxbase.iccrgb	idxbase	iccrgb	allowed	8.6.6.3	marks
+col.idxbase.icccmyk	idxbase	icccmyk	allowed	8.6.6.3	marks
+col.idxbase.icclab	idxbase	icclab	allowed	8.6.6.3	marks
+col.idxbase.icclab_narrow	idxbase	icclab_narrow	allowed	8.6.6.3	eq:col.idxbase.icclab:pdf.content
+col.idxbase.indexed	idxbase	indexed	forbidden	8.6.6.3	eq:col.twin.gray0:pdf.gs_repair
+col.idxbase.pat_col	idxbase	pat_col	forbidden	8.6.6.3	eq:col.twin.gray0:pdf.gs_repair
+col.idxbase.pat_unc	idxbase	pat_unc	forbidden	8.6.6.3	eq:col.twin.gray0:pdf.gs_repair
+col.idxbase.sep	idxbase	sep	allowed	8.6.6.3	marks
+col.idxbase.sep_all	idxbase	sep_all	allowed	8.6.6.3	eq:col.twin.cmyk25 process=eq:col.twin.rgb75
+col.idxbase.sep_none	idxbase	sep_none	allowed	8.6.6.3	none
+col.idxbase.sep_all_bad	idxbase	sep_all_bad	allowed	8.6.6.3	eq:col.idxbase.sep_all
+col.idxbase.devn	idxbase	devn	allowed	8.6.6.3	marks
+col.idxbase.devn_none	idxbase	devn_none	allowed	8.6.6.3	marks
+col.idxbase.nchannel	idxbase	nchannel	allowed	8.6.6.3	marks
+col.sepalt.gray	sepalt	gray	allowed	8.6.6.4	marks
+col.sepalt.rgb	sepalt	rgb	allowed	8.6.6.4	marks
+col.sepalt.cmyk	sepalt	cmyk	allowed	8.6.6.4	marks
+col.sepalt.calgray	sepalt	calgray	allowed	8.6.6.4	marks
+col.sepalt.calrgb	sepalt	calrgb	allowed	8.6.6.4	marks
+col.sepalt.calcmyk	sepalt	calcmyk	allowed	8.6.6.4	marks
+col.sepalt.lab	sepalt	lab	allowed	8.6.6.4	marks
+col.sepalt.iccgray	sepalt	iccgray	allowed	8.6.6.4	marks
+col.sepalt.iccrgb	sepalt	iccrgb	allowed	8.6.6.4	marks
+col.sepalt.icccmyk	sepalt	icccmyk	allowed	8.6.6.4	marks
+col.sepalt.icclab	sepalt	icclab	allowed	8.6.6.4	marks
+col.sepalt.icclab_narrow	sepalt	icclab_narrow	allowed	8.6.6.4	eq:col.sepalt.icclab:pdf.content
+col.sepalt.indexed	sepalt	indexed	forbidden	8.6.6.4	eq:col.twin.gray6:pdf.gs_repair
+col.sepalt.pat_col	sepalt	pat_col	forbidden	8.6.6.4	eq:col.twin.gray6:pdf.gs_repair
+col.sepalt.pat_unc	sepalt	pat_unc	forbidden	8.6.6.4	eq:col.twin.gray6:pdf.gs_repair
+col.sepalt.sep	sepalt	sep	forbidden	8.6.6.4	eq:col.twin.spot1:pdf.gs_repair
+col.sepalt.sep_all	sepalt	sep_all	forbidden	8.6.6.4	eq:col.twin.all1:pdf.gs_repair
+col.sepalt.sep_none	sepalt	sep_none	forbidden	8.6.6.4	object:8.6.6.4
+col.sepalt.sep_all_bad	sepalt	sep_all_bad	forbidden	8.6.6.4	eq:col.twin.gray6:pdf.gs_repair
+col.sepalt.devn	sepalt	devn	forbidden	8.6.6.4	eq:col.twin.gray6:pdf.gs_repair
+col.sepalt.devn_none	sepalt	devn_none	forbidden	8.6.6.4	eq:col.twin.gray6:pdf.gs_repair
+col.sepalt.nchannel	sepalt	nchannel	forbidden	8.6.6.4	eq:col.twin.spot1:pdf.gs_repair
+col.devnalt.gray	devnalt	gray	allowed	8.6.6.5	marks
+col.devnalt.rgb	devnalt	rgb	allowed	8.6.6.5	marks
+col.devnalt.cmyk	devnalt	cmyk	allowed	8.6.6.5	marks
+col.devnalt.calgray	devnalt	calgray	allowed	8.6.6.5	marks
+col.devnalt.calrgb	devnalt	calrgb	allowed	8.6.6.5	marks
+col.devnalt.calcmyk	devnalt	calcmyk	allowed	8.6.6.5	marks
+col.devnalt.lab	devnalt	lab	allowed	8.6.6.5	marks
+col.devnalt.iccgray	devnalt	iccgray	allowed	8.6.6.5	marks
+col.devnalt.iccrgb	devnalt	iccrgb	allowed	8.6.6.5	marks
+col.devnalt.icccmyk	devnalt	icccmyk	allowed	8.6.6.5	marks
+col.devnalt.icclab	devnalt	icclab	allowed	8.6.6.5	marks
+col.devnalt.icclab_narrow	devnalt	icclab_narrow	allowed	8.6.6.5	eq:col.devnalt.icclab:pdf.content
+col.devnalt.indexed	devnalt	indexed	forbidden	8.6.6.5	eq:col.twin.gray6:pdf.gs_repair
+col.devnalt.pat_col	devnalt	pat_col	forbidden	8.6.6.5	eq:col.twin.gray6:pdf.gs_repair
+col.devnalt.pat_unc	devnalt	pat_unc	forbidden	8.6.6.5	eq:col.twin.gray6:pdf.gs_repair
+col.devnalt.sep	devnalt	sep	forbidden	8.6.6.5	eq:col.twin.spot1:pdf.gs_repair
+col.devnalt.sep_all	devnalt	sep_all	forbidden	8.6.6.5	eq:col.twin.all1:pdf.gs_repair
+col.devnalt.sep_none	devnalt	sep_none	forbidden	8.6.6.5	object:8.6.6.5
+col.devnalt.sep_all_bad	devnalt	sep_all_bad	forbidden	8.6.6.5	eq:col.twin.gray6:pdf.gs_repair
+col.devnalt.devn	devnalt	devn	forbidden	8.6.6.5	eq:col.twin.gray6:pdf.gs_repair
+col.devnalt.devn_none	devnalt	devn_none	forbidden	8.6.6.5	eq:col.twin.gray6:pdf.gs_repair
+col.devnalt.nchannel	devnalt	nchannel	forbidden	8.6.6.5	eq:col.twin.spot1:pdf.gs_repair
+col.nchproc.gray	nchproc	gray	allowed	Table 71	marks
+col.nchproc.rgb	nchproc	rgb	allowed	Table 71	marks
+col.nchproc.cmyk	nchproc	cmyk	allowed	Table 71	marks
+col.nchproc.calgray	nchproc	calgray	allowed	Table 71	marks
+col.nchproc.calrgb	nchproc	calrgb	allowed	Table 71	marks
+col.nchproc.calcmyk	nchproc	calcmyk	allowed	Table 71	marks
+col.nchproc.lab	nchproc	lab	forbidden	Table 71	eq:col.twin.nch_lab:pdf.content
+col.nchproc.iccgray	nchproc	iccgray	allowed	Table 71	marks
+col.nchproc.iccrgb	nchproc	iccrgb	allowed	Table 71	marks
+col.nchproc.icccmyk	nchproc	icccmyk	allowed	Table 71	marks
+col.nchproc.icclab	nchproc	icclab	allowed	Table 71	marks
+col.nchproc.icclab_narrow	nchproc	icclab_narrow	allowed	Table 71	eq:col.nchproc.icclab:pdf.content
+col.nchproc.indexed	nchproc	indexed	forbidden	Table 71	eq:col.twin.nch_indexed:pdf.content
+col.nchproc.pat_col	nchproc	pat_col	forbidden	Table 71	eq:col.twin.nch_pat_col:pdf.content
+col.nchproc.pat_unc	nchproc	pat_unc	forbidden	Table 71	eq:col.twin.nch_pat_unc:pdf.content
+col.nchproc.sep	nchproc	sep	forbidden	Table 71	eq:col.twin.nch_sep:pdf.content
+col.nchproc.sep_all	nchproc	sep_all	forbidden	Table 71	eq:col.twin.nch_sep_all:pdf.content
+col.nchproc.sep_none	nchproc	sep_none	forbidden	Table 71	eq:col.twin.nch_sep_none:pdf.content
+col.nchproc.sep_all_bad	nchproc	sep_all_bad	forbidden	Table 71	eq:col.twin.gray6:pdf.gs_repair
+col.nchproc.devn	nchproc	devn	forbidden	Table 71	eq:col.twin.nch_devn:pdf.content
+col.nchproc.devn_none	nchproc	devn_none	forbidden	Table 71	eq:col.twin.nch_devn_none:pdf.content
+col.nchproc.nchannel	nchproc	nchannel	forbidden	Table 71	eq:col.twin.nch_nchannel:pdf.content
+col.iccalt.gray	iccalt	gray	allowed	Table 65	marks
+col.iccalt.rgb	iccalt	rgb	allowed	Table 65	marks
+col.iccalt.cmyk	iccalt	cmyk	allowed	Table 65	marks
+col.iccalt.calgray	iccalt	calgray	allowed	Table 65	marks
+col.iccalt.calrgb	iccalt	calrgb	allowed	Table 65	marks
+col.iccalt.calcmyk	iccalt	calcmyk	allowed	Table 65	marks
+col.iccalt.lab	iccalt	lab	allowed	Table 65	marks
+col.iccalt.iccgray	iccalt	iccgray	allowed	Table 65	marks
+col.iccalt.iccrgb	iccalt	iccrgb	allowed	Table 65	marks
+col.iccalt.icccmyk	iccalt	icccmyk	allowed	Table 65	marks
+col.iccalt.icclab	iccalt	icclab	allowed	Table 65	marks
+col.iccalt.icclab_narrow	iccalt	icclab_narrow	allowed	Table 65	eq:col.iccalt.icclab:pdf.content
+col.iccalt.indexed	iccalt	indexed	allowed	Table 65	marks
+col.iccalt.pat_col	iccalt	pat_col	forbidden	Table 65	eq:col.twin.pat_col:pdf.content
+col.iccalt.pat_unc	iccalt	pat_unc	forbidden	Table 65	eq:col.twin.rgb0:pdf.content
+col.iccalt.sep	iccalt	sep	allowed	Table 65	marks
+col.iccalt.sep_all	iccalt	sep_all	allowed	Table 65	eq:col.twin.cmyk25 process=eq:col.twin.rgb75
+col.iccalt.sep_none	iccalt	sep_none	allowed	Table 65	none
+col.iccalt.sep_all_bad	iccalt	sep_all_bad	allowed	Table 65	eq:col.iccalt.sep_all
+col.iccalt.devn	iccalt	devn	forbidden	Table 65	eq:col.twin.gray3:pdf.gs_repair
+col.iccalt.devn_none	iccalt	devn_none	forbidden	Table 65	eq:col.twin.gray3:pdf.gs_repair
+col.iccalt.nchannel	iccalt	nchannel	forbidden	Table 65	eq:col.twin.gray6:pdf.gs_repair
+col.shade2.gray	shade2	gray	allowed	Table 77	marks
+col.shade2.rgb	shade2	rgb	allowed	Table 77	marks
+col.shade2.cmyk	shade2	cmyk	allowed	Table 77	marks
+col.shade2.calgray	shade2	calgray	allowed	Table 77	marks
+col.shade2.calrgb	shade2	calrgb	allowed	Table 77	marks
+col.shade2.calcmyk	shade2	calcmyk	allowed	Table 77	marks
+col.shade2.lab	shade2	lab	allowed	Table 77	marks
+col.shade2.iccgray	shade2	iccgray	allowed	Table 77	marks
+col.shade2.iccrgb	shade2	iccrgb	allowed	Table 77	marks
+col.shade2.icccmyk	shade2	icccmyk	allowed	Table 77	marks
+col.shade2.icclab	shade2	icclab	allowed	Table 77	marks
+col.shade2.icclab_narrow	shade2	icclab_narrow	allowed	Table 77	eq:col.shade2.icclab:pdf.content
+col.shade2.indexed	shade2	indexed	forbidden	8.7.4.4	object:8.7.4.4
+col.shade2.pat_col	shade2	pat_col	forbidden	Table 77	object:Table 77
+col.shade2.pat_unc	shade2	pat_unc	forbidden	Table 77	object:Table 77
+col.shade2.sep	shade2	sep	allowed	Table 77	marks
+col.shade2.sep_all	shade2	sep_all	allowed	Table 77	eq:col.twin.cmyk25 process=eq:col.twin.rgb75
+col.shade2.sep_none	shade2	sep_none	allowed	Table 77	none
+col.shade2.sep_all_bad	shade2	sep_all_bad	allowed	Table 77	eq:col.shade2.sep_all
+col.shade2.devn	shade2	devn	allowed	Table 77	marks
+col.shade2.devn_none	shade2	devn_none	allowed	Table 77	marks
+col.shade2.nchannel	shade2	nchannel	allowed	Table 77	marks
+col.shade4.gray	shade4	gray	allowed	Table 77	marks
+col.shade4.rgb	shade4	rgb	allowed	Table 77	marks
+col.shade4.cmyk	shade4	cmyk	allowed	Table 77	marks
+col.shade4.calgray	shade4	calgray	allowed	Table 77	marks
+col.shade4.calrgb	shade4	calrgb	allowed	Table 77	marks
+col.shade4.calcmyk	shade4	calcmyk	allowed	Table 77	marks
+col.shade4.lab	shade4	lab	allowed	Table 77	marks
+col.shade4.iccgray	shade4	iccgray	allowed	Table 77	marks
+col.shade4.iccrgb	shade4	iccrgb	allowed	Table 77	marks
+col.shade4.icccmyk	shade4	icccmyk	allowed	Table 77	marks
+col.shade4.icclab	shade4	icclab	allowed	Table 77	marks
+col.shade4.icclab_narrow	shade4	icclab_narrow	allowed	Table 77	eq:col.shade4.icclab:pdf.content
+col.shade4.indexed	shade4	indexed	allowed	Table 77	marks
+col.shade4.pat_col	shade4	pat_col	forbidden	Table 77	object:Table 77
+col.shade4.pat_unc	shade4	pat_unc	forbidden	Table 77	object:Table 77
+col.shade4.sep	shade4	sep	allowed	Table 77	marks
+col.shade4.sep_all	shade4	sep_all	allowed	Table 77	eq:col.twin.cmyk25 process=eq:col.twin.rgb75
+col.shade4.sep_none	shade4	sep_none	allowed	Table 77	none
+col.shade4.sep_all_bad	shade4	sep_all_bad	allowed	Table 77	eq:col.shade4.sep_all
+col.shade4.devn	shade4	devn	allowed	Table 77	marks
+col.shade4.devn_none	shade4	devn_none	allowed	Table 77	marks
+col.shade4.nchannel	shade4	nchannel	allowed	Table 77	marks
+col.shpat.gray	shpat	gray	allowed	8.7.4.3	marks
+col.shpat.rgb	shpat	rgb	allowed	8.7.4.3	marks
+col.shpat.cmyk	shpat	cmyk	allowed	8.7.4.3	marks
+col.shpat.calgray	shpat	calgray	allowed	8.7.4.3	marks
+col.shpat.calrgb	shpat	calrgb	allowed	8.7.4.3	marks
+col.shpat.calcmyk	shpat	calcmyk	allowed	8.7.4.3	marks
+col.shpat.lab	shpat	lab	allowed	8.7.4.3	marks
+col.shpat.iccgray	shpat	iccgray	allowed	8.7.4.3	marks
+col.shpat.iccrgb	shpat	iccrgb	allowed	8.7.4.3	marks
+col.shpat.icccmyk	shpat	icccmyk	allowed	8.7.4.3	marks
+col.shpat.icclab	shpat	icclab	allowed	8.7.4.3	marks
+col.shpat.icclab_narrow	shpat	icclab_narrow	allowed	8.7.4.3	eq:col.shpat.icclab:pdf.content
+col.shpat.indexed	shpat	indexed	forbidden	8.7.4.4	object:8.7.4.4
+col.shpat.pat_col	shpat	pat_col	forbidden	Table 77	object:Table 77
+col.shpat.pat_unc	shpat	pat_unc	forbidden	Table 77	object:Table 77
+col.shpat.sep	shpat	sep	allowed	8.7.4.3	marks
+col.shpat.sep_all	shpat	sep_all	allowed	8.7.4.3	eq:col.twin.cmyk25 process=eq:col.twin.rgb75
+col.shpat.sep_none	shpat	sep_none	allowed	8.7.4.3	none
+col.shpat.sep_all_bad	shpat	sep_all_bad	allowed	8.7.4.3	eq:col.shpat.sep_all
+col.shpat.devn	shpat	devn	allowed	8.7.4.3	marks
+col.shpat.devn_none	shpat	devn_none	allowed	8.7.4.3	marks
+col.shpat.nchannel	shpat	nchannel	allowed	8.7.4.3	marks
+col.tilebase.gray	tilebase	gray	allowed	8.7.3.3	marks
+col.tilebase.rgb	tilebase	rgb	allowed	8.7.3.3	marks
+col.tilebase.cmyk	tilebase	cmyk	allowed	8.7.3.3	marks
+col.tilebase.calgray	tilebase	calgray	allowed	8.7.3.3	marks
+col.tilebase.calrgb	tilebase	calrgb	allowed	8.7.3.3	marks
+col.tilebase.calcmyk	tilebase	calcmyk	allowed	8.7.3.3	marks
+col.tilebase.lab	tilebase	lab	allowed	8.7.3.3	marks
+col.tilebase.iccgray	tilebase	iccgray	allowed	8.7.3.3	marks
+col.tilebase.iccrgb	tilebase	iccrgb	allowed	8.7.3.3	marks
+col.tilebase.icccmyk	tilebase	icccmyk	allowed	8.7.3.3	marks
+col.tilebase.icclab	tilebase	icclab	allowed	8.7.3.3	marks
+col.tilebase.icclab_narrow	tilebase	icclab_narrow	allowed	8.7.3.3	eq:col.tilebase.icclab:pdf.content
+col.tilebase.indexed	tilebase	indexed	allowed	8.7.3.3	marks
+col.tilebase.pat_col	tilebase	pat_col	forbidden	8.7.3.3	object:8.7.3.3
+col.tilebase.pat_unc	tilebase	pat_unc	forbidden	8.7.3.3	object:8.7.3.3
+col.tilebase.sep	tilebase	sep	allowed	8.7.3.3	marks
+col.tilebase.sep_all	tilebase	sep_all	allowed	8.7.3.3	eq:col.twin.cmyk25 process=eq:col.twin.rgb75
+col.tilebase.sep_none	tilebase	sep_none	allowed	8.7.3.3	none
+col.tilebase.sep_all_bad	tilebase	sep_all_bad	allowed	8.7.3.3	eq:col.tilebase.sep_all
+col.tilebase.devn	tilebase	devn	allowed	8.7.3.3	marks
+col.tilebase.devn_none	tilebase	devn_none	allowed	8.7.3.3	marks
+col.tilebase.nchannel	tilebase	nchannel	allowed	8.7.3.3	marks
+col.pagegroup.gray	pagegroup	gray	allowed	11.6.6	marks
+col.pagegroup.rgb	pagegroup	rgb	allowed	11.6.6	marks
+col.pagegroup.cmyk	pagegroup	cmyk	allowed	11.6.6	marks
+col.pagegroup.calgray	pagegroup	calgray	allowed	11.6.6	marks
+col.pagegroup.calrgb	pagegroup	calrgb	allowed	11.6.6	marks
+col.pagegroup.calcmyk	pagegroup	calcmyk	allowed	11.6.6	marks
+col.pagegroup.lab	pagegroup	lab	forbidden	11.6.6	eq:col.twin.fill:pdf.content
+col.pagegroup.iccgray	pagegroup	iccgray	allowed	11.6.6	marks
+col.pagegroup.iccrgb	pagegroup	iccrgb	allowed	11.6.6	marks
+col.pagegroup.icccmyk	pagegroup	icccmyk	allowed	11.6.6	marks
+col.pagegroup.icclab	pagegroup	icclab	forbidden	11.6.6	eq:col.twin.fill:pdf.content
+col.pagegroup.icclab_narrow	pagegroup	icclab_narrow	forbidden	11.6.6	eq:col.twin.fill:pdf.content
+col.pagegroup.indexed	pagegroup	indexed	forbidden	11.6.6	eq:col.twin.fill:pdf.content
+col.pagegroup.pat_col	pagegroup	pat_col	forbidden	11.6.6	eq:col.twin.fill:pdf.content
+col.pagegroup.pat_unc	pagegroup	pat_unc	forbidden	11.6.6	eq:col.twin.fill:pdf.content
+col.pagegroup.sep	pagegroup	sep	forbidden	11.6.6	eq:col.twin.fill:pdf.content
+col.pagegroup.sep_all	pagegroup	sep_all	forbidden	11.6.6	eq:col.twin.fill:pdf.content
+col.pagegroup.sep_none	pagegroup	sep_none	forbidden	11.6.6	eq:col.twin.fill:pdf.content
+col.pagegroup.sep_all_bad	pagegroup	sep_all_bad	forbidden	11.6.6	eq:col.twin.fill:pdf.content
+col.pagegroup.devn	pagegroup	devn	forbidden	11.6.6	eq:col.twin.fill:pdf.content
+col.pagegroup.devn_none	pagegroup	devn_none	forbidden	11.6.6	eq:col.twin.fill:pdf.content
+col.pagegroup.nchannel	pagegroup	nchannel	forbidden	11.6.6	eq:col.twin.fill:pdf.content
+col.formgroup.gray	formgroup	gray	allowed	11.6.6	marks
+col.formgroup.rgb	formgroup	rgb	allowed	11.6.6	marks
+col.formgroup.cmyk	formgroup	cmyk	allowed	11.6.6	marks
+col.formgroup.calgray	formgroup	calgray	allowed	11.6.6	marks
+col.formgroup.calrgb	formgroup	calrgb	allowed	11.6.6	marks
+col.formgroup.calcmyk	formgroup	calcmyk	allowed	11.6.6	marks
+col.formgroup.lab	formgroup	lab	forbidden	11.6.6	eq:col.twin.fill:pdf.content
+col.formgroup.iccgray	formgroup	iccgray	allowed	11.6.6	marks
+col.formgroup.iccrgb	formgroup	iccrgb	allowed	11.6.6	marks
+col.formgroup.icccmyk	formgroup	icccmyk	allowed	11.6.6	marks
+col.formgroup.icclab	formgroup	icclab	forbidden	11.6.6	object:11.6.6
+col.formgroup.icclab_narrow	formgroup	icclab_narrow	forbidden	11.6.6	object:11.6.6
+col.formgroup.indexed	formgroup	indexed	forbidden	11.6.6	object:11.6.6
+col.formgroup.pat_col	formgroup	pat_col	forbidden	11.6.6	object:11.6.6
+col.formgroup.pat_unc	formgroup	pat_unc	forbidden	11.6.6	object:11.6.6
+col.formgroup.sep	formgroup	sep	forbidden	11.6.6	object:11.6.6
+col.formgroup.sep_all	formgroup	sep_all	forbidden	11.6.6	object:11.6.6
+col.formgroup.sep_none	formgroup	sep_none	forbidden	11.6.6	object:11.6.6
+col.formgroup.sep_all_bad	formgroup	sep_all_bad	forbidden	11.6.6	object:11.6.6
+col.formgroup.devn	formgroup	devn	forbidden	11.6.6	object:11.6.6
+col.formgroup.devn_none	formgroup	devn_none	forbidden	11.6.6	object:11.6.6
+col.formgroup.nchannel	formgroup	nchannel	forbidden	11.6.6	object:11.6.6
+col.maskcs.gray	maskcs	gray	silent	11.5.3	marks
+col.maskcs.rgb	maskcs	rgb	silent	11.5.3	marks
+col.maskcs.cmyk	maskcs	cmyk	silent	11.5.3	marks
+col.maskcs.calgray	maskcs	calgray	allowed	11.6.5.1	marks
+col.maskcs.calrgb	maskcs	calrgb	allowed	11.6.5.1	marks
+col.maskcs.calcmyk	maskcs	calcmyk	silent	11.5.3	marks
+col.maskcs.lab	maskcs	lab	forbidden	11.6.6	eq:col.maskcs.gray:pdf.content
+col.maskcs.iccgray	maskcs	iccgray	allowed	11.6.5.1	marks
+col.maskcs.iccrgb	maskcs	iccrgb	allowed	11.6.5.1	marks
+col.maskcs.icccmyk	maskcs	icccmyk	allowed	11.6.5.1	marks
+col.maskcs.icclab	maskcs	icclab	forbidden	11.6.6	eq:col.maskcs.gray:pdf.content
+col.maskcs.icclab_narrow	maskcs	icclab_narrow	forbidden	11.6.6	eq:col.maskcs.gray:pdf.content
+col.maskcs.indexed	maskcs	indexed	forbidden	11.6.6	eq:col.maskcs.gray:pdf.content
+col.maskcs.pat_col	maskcs	pat_col	forbidden	11.6.6	eq:col.maskcs.gray:pdf.gs_repair
+col.maskcs.pat_unc	maskcs	pat_unc	forbidden	11.6.6	eq:col.maskcs.gray:pdf.gs_repair
+col.maskcs.sep	maskcs	sep	forbidden	11.6.6	object:11.6.6
+col.maskcs.sep_all	maskcs	sep_all	forbidden	11.6.6	object:11.6.6
+col.maskcs.sep_none	maskcs	sep_none	forbidden	11.6.6	object:11.6.6
+col.maskcs.sep_all_bad	maskcs	sep_all_bad	forbidden	11.6.6	object:11.6.6
+col.maskcs.devn	maskcs	devn	forbidden	11.6.6	eq:col.maskcs.gray:pdf.content
+col.maskcs.devn_none	maskcs	devn_none	forbidden	11.6.6	eq:col.maskcs.gray:pdf.content
+col.maskcs.nchannel	maskcs	nchannel	forbidden	11.6.6	object:11.6.6
+col.maskpaint.gray	maskpaint	gray	allowed	11.6.5.1	marks
+col.maskpaint.rgb	maskpaint	rgb	allowed	11.6.5.1	marks
+col.maskpaint.cmyk	maskpaint	cmyk	allowed	11.6.5.1	marks
+col.maskpaint.calgray	maskpaint	calgray	allowed	11.6.5.1	marks
+col.maskpaint.calrgb	maskpaint	calrgb	allowed	11.6.5.1	marks
+col.maskpaint.calcmyk	maskpaint	calcmyk	allowed	11.6.5.1	marks
+col.maskpaint.lab	maskpaint	lab	allowed	11.6.5.1	marks
+col.maskpaint.iccgray	maskpaint	iccgray	allowed	11.6.5.1	marks
+col.maskpaint.iccrgb	maskpaint	iccrgb	allowed	11.6.5.1	marks
+col.maskpaint.icccmyk	maskpaint	icccmyk	allowed	11.6.5.1	marks
+col.maskpaint.icclab	maskpaint	icclab	allowed	11.6.5.1	marks
+col.maskpaint.icclab_narrow	maskpaint	icclab_narrow	allowed	11.6.5.1	eq:col.maskpaint.icclab:pdf.content
+col.maskpaint.indexed	maskpaint	indexed	allowed	11.6.5.1	marks
+col.maskpaint.pat_col	maskpaint	pat_col	allowed	11.6.5.1	marks
+col.maskpaint.pat_unc	maskpaint	pat_unc	allowed	11.6.5.1	marks
+col.maskpaint.sep	maskpaint	sep	allowed	11.6.5.1	marks
+col.maskpaint.sep_all	maskpaint	sep_all	allowed	11.6.5.1	marks
+col.maskpaint.sep_none	maskpaint	sep_none	allowed	11.6.5.1	none
+col.maskpaint.sep_all_bad	maskpaint	sep_all_bad	allowed	11.6.5.1	eq:col.maskpaint.sep_all
+col.maskpaint.devn	maskpaint	devn	allowed	11.6.5.1	marks
+col.maskpaint.devn_none	maskpaint	devn_none	allowed	11.6.5.1	marks
+col.maskpaint.nchannel	maskpaint	nchannel	allowed	11.6.5.1	marks
+col.masknested.gray	masknested	gray	allowed	11.6.6	marks
+col.masknested.rgb	masknested	rgb	silent	11.3.4	marks
+col.masknested.cmyk	masknested	cmyk	silent	11.3.4	marks
+col.masknested.calgray	masknested	calgray	allowed	11.6.6	marks
+col.masknested.calrgb	masknested	calrgb	allowed	11.6.6	marks
+col.masknested.calcmyk	masknested	calcmyk	silent	11.3.4	marks
+col.masknested.lab	masknested	lab	forbidden	11.6.6	eq:col.masknested.gray:pdf.content
+col.masknested.iccgray	masknested	iccgray	allowed	11.6.6	marks
+col.masknested.iccrgb	masknested	iccrgb	allowed	11.6.6	marks
+col.masknested.icccmyk	masknested	icccmyk	allowed	11.6.6	marks
+col.masknested.icclab	masknested	icclab	forbidden	11.6.6	object:11.6.6
+col.masknested.icclab_narrow	masknested	icclab_narrow	forbidden	11.6.6	object:11.6.6
+col.masknested.indexed	masknested	indexed	forbidden	11.6.6	eq:col.masknested.gray:pdf.content
+col.masknested.pat_col	masknested	pat_col	forbidden	11.6.6	object:11.6.6
+col.masknested.pat_unc	masknested	pat_unc	forbidden	11.6.6	object:11.6.6
+col.masknested.sep	masknested	sep	forbidden	11.6.6	eq:col.masknested.gray:pdf.content
+col.masknested.sep_all	masknested	sep_all	forbidden	11.6.6	eq:col.masknested.gray:pdf.content
+col.masknested.sep_none	masknested	sep_none	forbidden	11.6.6	eq:col.masknested.gray:pdf.content
+col.masknested.sep_all_bad	masknested	sep_all_bad	forbidden	11.6.6	object:11.6.6
+col.masknested.devn	masknested	devn	forbidden	11.6.6	object:11.6.6
+col.masknested.devn_none	masknested	devn_none	forbidden	11.6.6	object:11.6.6
+col.masknested.nchannel	masknested	nchannel	forbidden	11.6.6	object:11.6.6
+col.shade1.rgb	shade1	rgb	allowed	Table 77	marks
+col.shade1.indexed	shade1	indexed	forbidden	8.7.4.4	object:8.7.4.4
+col.shade3.rgb	shade3	rgb	allowed	Table 77	marks
+col.shade3.indexed	shade3	indexed	forbidden	8.7.4.4	object:8.7.4.4
+col.shade5.rgb	shade5	rgb	allowed	Table 77	marks
+col.shade5.indexed	shade5	indexed	allowed	8.7.4.4	marks
+col.shade6.rgb	shade6	rgb	allowed	Table 77	marks
+col.shade6.indexed	shade6	indexed	allowed	8.7.4.4	marks
+col.shade7.rgb	shade7	rgb	allowed	Table 77	marks
+col.shade7.indexed	shade7	indexed	allowed	8.7.4.4	marks
+col.shade4.indexed_icclab	shade4	indexed_icclab	allowed	8.7.4.4	marks
+col.shade4fn.indexed	shade4fn	indexed	forbidden	8.7.4.4	object:8.7.4.4
+col.shade5fn.indexed	shade5fn	indexed	forbidden	8.7.4.4	object:8.7.4.4
+col.shade6fn.indexed	shade6fn	indexed	forbidden	8.7.4.4	object:8.7.4.4
+col.shade7fn.indexed	shade7fn	indexed	forbidden	8.7.4.4	object:8.7.4.4
+col.defgray.gray	defgray	gray	allowed	8.6.5.6	marks
+col.defgray.calgray	defgray	calgray	allowed	8.6.5.6	marks
+col.defgray.iccgray	defgray	iccgray	allowed	8.6.5.6	marks
+col.defgray.indexed	defgray	indexed	forbidden	8.6.5.6	eq:col.defgray.gray:pdf.content
+col.defgray.sep	defgray	sep	allowed	8.6.5.6	marks
+col.defgray.sep_all	defgray	sep_all	allowed	8.6.5.6	marks
+col.defgray.sep_none	defgray	sep_none	allowed	8.6.5.6	none
+col.defgray.pat_col	defgray	pat_col	forbidden	8.6.5.6	eq:col.defgray.gray:pdf.content
+col.defrgb.rgb	defrgb	rgb	allowed	8.6.5.6	marks
+col.defrgb.calrgb	defrgb	calrgb	allowed	8.6.5.6	marks
+col.defrgb.lab	defrgb	lab	forbidden	8.6.5.6	eq:col.defrgb.rgb:pdf.content
+col.defrgb.iccrgb	defrgb	iccrgb	allowed	8.6.5.6	marks
+col.defrgb.icclab	defrgb	icclab	allowed	8.6.5.6	marks
+col.defrgb.icclab_narrow	defrgb	icclab_narrow	allowed	8.6.5.6	eq:col.defrgb.icclab:pdf.content
+col.defrgb.pat_unc	defrgb	pat_unc	forbidden	8.6.5.6	eq:col.defrgb.rgb:pdf.content
+col.defrgb.cmyk	defrgb	cmyk	forbidden	8.6.5.6	eq:col.defrgb.rgb:pdf.content
+col.defcmyk.cmyk	defcmyk	cmyk	allowed	8.6.5.6	marks
+col.defcmyk.calcmyk	defcmyk	calcmyk	allowed	8.6.5.6	marks
+col.defcmyk.icccmyk	defcmyk	icccmyk	allowed	8.6.5.6	marks
+col.defrgb_pagegroup.calrgb	defrgb_pagegroup	calrgb	allowed	8.6.5.6	marks
+col.defrgb_formgroup.calrgb	defrgb_formgroup	calrgb	allowed	8.6.5.6	marks
+col.defrgb_maskgroup.calrgb	defrgb_maskgroup	calrgb	allowed	8.6.5.6	marks
+col.group1172.cmyk	group1172	cmyk	silent	11.7.2	marks
+col.inline.g	inline	g	allowed	8.9.7	marks
+col.inline.rgb	inline	rgb	allowed	8.9.7	marks
+col.inline.cmyk	inline	cmyk	allowed	8.9.7	marks
+col.inline.indexed	inline	indexed	allowed	8.9.7	marks
+col.inline.named_icclab	inline	named_icclab	allowed	8.9.7	marks
+col.inline.named_cie	inline	named_cie	allowed	8.9.7	marks
+col.inline.named_icclab_narrow	inline	named_icclab_narrow	allowed	8.9.7	eq:col.inline.named_icclab:pdf.content
+col.inline.cie	inline	cie	forbidden	8.9.7	eq:col.inline.named_cie:pdf.content
+col.inline.special	inline	special	forbidden	8.9.7	none:pdf.content process=eq:col.image.sep:pdf.content
+col.inline.pattern	inline	pattern	forbidden	8.9.7	object:8.9.7
+col.fill.calgray_nowp	fill	calgray_nowp	forbidden	Table 62	marks:pdf.gs_repair process=eq:col.fill.calgray:pdf.gs_repair
+col.fill.calrgb_nowp	fill	calrgb_nowp	forbidden	Table 63	object:Table 63
+col.fill.calrgb_gamma2	fill	calrgb_gamma2	forbidden	Table 63	object:Table 63
+col.fill.calrgb_matrix8	fill	calrgb_matrix8	forbidden	Table 63	object:Table 63
+col.fill.lab_nowp	fill	lab_nowp	forbidden	8.6.5.4	eq:col.fill.lab:pdf.content
+col.fill.icc_n	fill	icc_n	forbidden	Table 65	eq:col.twin.icc_n1:pdf.gs_repair
+col.fill.indexed_hival	fill	indexed_hival	forbidden	8.6.6.3	eq:col.twin.gray0:pdf.gs_repair
+col.fill.indexed_short	fill	indexed_short	forbidden	8.6.6.3	eq:col.fill.indexed:pdf.gs_repair
+col.fill.sep_fnout	fill	sep_fnout	forbidden	8.6.6.4	object:8.6.6.4
+col.fill.devn_names	fill	devn_names	forbidden	8.6.6.5	object:8.6.6.5
+col.fill.devn_all	fill	devn_all	forbidden	8.6.6.5	eq:col.twin.all25:pdf.content
+col.fill.devn_allnone	fill	devn_allnone	allowed	8.6.6.5	none
+col.iccalt.devn3	iccalt	devn3	allowed	Table 65	marks
+col.twin.blank	twin	blank	allowed	8.6.8	none
+col.twin.fill	twin	fill	allowed	8.6.8	marks
+col.twin.cmyk25	twin	cmyk25	allowed	8.6.8	marks
+col.twin.rgb75	twin	rgb75	allowed	8.6.8	marks
+col.twin.nch_lab	twin	nch_lab	allowed	8.6.6.5	marks
+col.twin.nch_indexed	twin	nch_indexed	allowed	8.6.6.5	marks
+col.twin.nch_pat_col	twin	nch_pat_col	allowed	8.6.6.5	marks
+col.twin.nch_pat_unc	twin	nch_pat_unc	allowed	8.6.6.5	marks
+col.twin.nch_sep	twin	nch_sep	allowed	8.6.6.5	marks
+col.twin.nch_sep_all	twin	nch_sep_all	allowed	8.6.6.5	marks
+col.twin.nch_sep_none	twin	nch_sep_none	allowed	8.6.6.5	marks
+col.twin.nch_sep_all_bad	twin	nch_sep_all_bad	allowed	8.6.6.5	marks
+col.twin.nch_devn	twin	nch_devn	allowed	8.6.6.5	marks
+col.twin.nch_devn_none	twin	nch_devn_none	allowed	8.6.6.5	marks
+col.twin.nch_nchannel	twin	nch_nchannel	allowed	8.6.6.5	marks
+col.twin.gray0	twin	gray0	allowed	8.6.8	marks
+col.twin.gray3	twin	gray3	allowed	8.6.8	marks
+col.twin.gray6	twin	gray6	allowed	8.6.8	marks
+col.twin.rgb0	twin	rgb0	allowed	8.6.8	marks
+col.twin.pat_col	twin	pat_col	allowed	8.6.8	marks
+col.twin.spot1	twin	spot1	allowed	8.6.8	marks
+col.twin.all1	twin	all1	allowed	8.6.8	marks
+col.twin.all25	twin	all25	allowed	8.6.8	marks
+col.twin.icc_n1	twin	icc_n1	allowed	Table 65	marks
+img.bpc1.gray	bpc1	gray	allowed	Table 87	marks
+img.bpc1.rgb	bpc1	rgb	allowed	Table 87	marks
+img.bpc1.cmyk	bpc1	cmyk	allowed	Table 87	marks
+img.bpc1.indexed	bpc1	indexed	allowed	Table 87	marks
+img.bpc1.lab	bpc1	lab	allowed	Table 87	marks
+img.bpc1.icclab	bpc1	icclab	allowed	Table 87	marks
+img.bpc1.sep	bpc1	sep	allowed	Table 87	marks
+img.bpc1.devn	bpc1	devn	allowed	Table 87	marks
+img.bpc8.gray	bpc8	gray	allowed	Table 87	marks
+img.bpc8.rgb	bpc8	rgb	allowed	Table 87	marks
+img.bpc8.cmyk	bpc8	cmyk	allowed	Table 87	marks
+img.bpc8.indexed	bpc8	indexed	allowed	Table 87	marks
+img.bpc8.lab	bpc8	lab	allowed	Table 87	marks
+img.bpc8.icclab	bpc8	icclab	allowed	Table 87	marks
+img.bpc8.sep	bpc8	sep	allowed	Table 87	marks
+img.bpc8.devn	bpc8	devn	allowed	Table 87	marks
+img.bpc16.gray	bpc16	gray	allowed	Table 87	marks
+img.bpc16.rgb	bpc16	rgb	allowed	Table 87	marks
+img.bpc16.cmyk	bpc16	cmyk	allowed	Table 87	marks
+img.bpc16.indexed	bpc16	indexed	allowed	Table 87	marks
+img.bpc16.lab	bpc16	lab	allowed	Table 87	marks
+img.bpc16.icclab	bpc16	icclab	allowed	Table 87	marks
+img.bpc16.sep	bpc16	sep	allowed	Table 87	marks
+img.bpc16.devn	bpc16	devn	allowed	Table 87	marks
+img.decode.rgb	decode	rgb	allowed	Table 88	marks
+img.decode.indexed	decode	indexed	allowed	Table 88	marks
+img.decode.lab	decode	lab	allowed	Table 88	marks
+img.decode.icclab	decode	icclab	allowed	Table 88	marks
+img.interp.plain	interp	plain	allowed	8.9.5.3	marks
+img.interp.indexed_decode	interp	indexed_decode	allowed	8.9.5.3	marks
+img.interp.stream_mask	interp	stream_mask	allowed	8.9.5.3	marks
+img.interp.key_mask	interp	key_mask	allowed	8.9.5.3	marks
+img.interp.smask	interp	smask	allowed	8.9.5.3	marks
+img.interp.imagemask	interp	imagemask	allowed	8.9.5.3	marks
+img.interp.bpc16	interp	bpc16	allowed	8.9.5.3	marks
+img.immask01.rgb	immask01	rgb	allowed	8.9.6.2	marks
+img.immask01.sep	immask01	sep	allowed	8.9.6.2	marks
+img.immask01.tiling	immask01	tiling	allowed	8.9.6.2	marks
+img.immask01.shpat	immask01	shpat	allowed	8.9.6.2	marks
+img.immask10.rgb	immask10	rgb	allowed	8.9.6.2	marks
+img.immask10.sep	immask10	sep	allowed	8.9.6.2	marks
+img.immask10.tiling	immask10	tiling	allowed	8.9.6.2	marks
+img.immask10.shpat	immask10	shpat	allowed	8.9.6.2	marks
+img.immask_bad.bpc2	immask_bad	bpc2	forbidden	Table 87	object:Table 87
+img.immask_bad.mask	immask_bad	mask	forbidden	Table 87	eq:img.immask01.rgb:pdf.content
+img.immask_bad.cs	immask_bad	cs	forbidden	Table 87	eq:img.immask01.rgb:pdf.gs_repair
+img.mask.same	mask	same	allowed	8.9.6.3	marks
+img.mask.other	mask	other	allowed	8.9.6.3	marks
+img.mask.decode10	mask	decode10	allowed	8.9.6.3	marks
+img.mask.bpc8	mask	bpc8	forbidden	Table 87	object:Table 87
+img.keymask.gray	keymask	gray	allowed	8.9.6.4	marks
+img.keymask.rgb	keymask	rgb	allowed	8.9.6.4	marks
+img.keymask.cmyk	keymask	cmyk	allowed	8.9.6.4	marks
+img.keymask.indexed	keymask	indexed	allowed	8.9.6.4	marks
+img.keymask.sep	keymask	sep	allowed	8.9.6.4	marks
+img.keymask.rgb_bpc1	keymask	rgb_bpc1	allowed	8.9.6.4	marks
+img.keymask.rgb_bpc16	keymask	rgb_bpc16	allowed	8.9.6.4	marks
+img.keymask.badcount	keymask	badcount	forbidden	8.9.6.4	eq:img.twin.rgb4:pdf.content
+img.smask.bpc1	smask	bpc1	allowed	11.6.5.2	marks
+img.smask.bpc8	smask	bpc8	allowed	11.6.5.2	marks
+img.smask.bpc16	smask	bpc16	allowed	11.6.5.2	marks
+img.smask.size	smask	size	allowed	11.6.5.2	marks
+img.smask.decode	smask	decode	allowed	11.6.5.2	marks
+img.smask.with_mask	smask	with_mask	allowed	11.6.5.2	marks
+img.matte.rgb	matte	rgb	allowed	11.6.5.2	marks
+img.matte.iccrgb	matte	iccrgb	allowed	11.6.5.2	marks
+img.matte.lab	matte	lab	allowed	11.6.5.2	marks
+img.matte.indexed	matte	indexed	allowed	11.6.5.2	marks
+img.matte.sep	matte	sep	allowed	11.6.5.2	marks
+img.smask_bad.rgb	smask_bad	rgb	forbidden	Table 143	object:Table 143
+img.smask_bad.immask	smask_bad	immask	forbidden	Table 143	object:Table 143
+img.smask_bad.own_mask	smask_bad	own_mask	forbidden	Table 143	object:Table 143
+img.smask_bad.own_smask	smask_bad	own_smask	forbidden	Table 143	object:Table 143
+img.matte_bad.count	matte_bad	count	forbidden	Table 144	object:Table 144
+img.matte_bad.type	matte_bad	type	forbidden	Table 144	eq:img.smask.bpc8:pdf.content
+img.matte_bad.size	matte_bad	size	forbidden	Table 143	object:Table 143
+img.jpx.decode	jpx	decode	allowed	7.4.9	marks
+img.jpx.bpc	jpx	bpc	allowed	7.4.9	marks
+img.jpx.rgb	jpx	rgb	allowed	7.4.9	marks
+img.jpx.iccrgb	jpx	iccrgb	allowed	7.4.9	marks
+img.jpx.alpha0	jpx	alpha0	allowed	Table 87	marks
+img.jpx.alpha1	jpx	alpha1	allowed	Table 87	marks
+img.jpx.alpha2	jpx	alpha2	allowed	Table 87	marks
+img.jpx.smask_both	jpx	smask_both	forbidden	Table 87	object:Table 87
+img.intent.perceptual	intent	perceptual	allowed	8.6.5.8	marks
+img.intent.unknown	intent	unknown	allowed	8.6.5.8	marks
+img.inline_key.w	inline_key	w	allowed	8.9.7	marks
+img.inline_key.h	inline_key	h	allowed	8.9.7	marks
+img.inline_key.bpc	inline_key	bpc	allowed	8.9.7	marks
+img.inline_key.cs	inline_key	cs	allowed	8.9.7	marks
+img.inline_key.f	inline_key	f	allowed	8.9.7	marks
+img.inline_key.d	inline_key	d	allowed	8.9.7	marks
+img.inline_key.i	inline_key	i	allowed	8.9.7	marks
+img.inline_key.l	inline_key	l	allowed	8.9.7	marks
+img.inline_key.dp	inline_key	dp	allowed	8.9.7	marks
+img.inline_key.im	inline_key	im	allowed	8.9.7	marks
+img.inline_filter.ahx	inline_filter	ahx	allowed	8.9.7	marks
+img.inline_filter.a85	inline_filter	a85	allowed	8.9.7	marks
+img.inline_filter.lzw	inline_filter	lzw	allowed	8.9.7	marks
+img.inline_filter.fl	inline_filter	fl	allowed	8.9.7	marks
+img.inline_filter.rl	inline_filter	rl	allowed	8.9.7	marks
+img.inline_filter.ccf	inline_filter	ccf	allowed	8.9.7	marks
+img.inline_filter.dct	inline_filter	dct	allowed	8.9.7	marks
+img.inline_filter.jpx	inline_filter	jpx	forbidden	8.9.7	object:8.9.7
+img.inline_filter.jbig2	inline_filter	jbig2	forbidden	8.9.7	eq:img.twin.jbig2_mask:pdf.content
+img.filter_bpc.ccitt8	filter_bpc	ccitt8	forbidden	Table 87	object:Table 87
+img.filter_bpc.jbig2_8	filter_bpc	jbig2_8	forbidden	Table 87	object:Table 87
+img.filter_bpc.rl4	filter_bpc	rl4	forbidden	Table 87	eq:img.twin.gray4:pdf.content
+img.filter_bpc.dct4	filter_bpc	dct4	forbidden	Table 87	object:Table 87
+img.where.form	where	form	allowed	8.10	marks
+img.where.tiling	where	tiling	allowed	8.7.3	marks
+img.where.tiling_smask	where	tiling_smask	allowed	11.6.4.3	marks
+img.where.glyph_d0	where	glyph_d0	allowed	9.6.4	marks
+img.where.glyph_d0_smask	where	glyph_d0_smask	allowed	11.6.4.3	marks
+img.where.glyph_d1	where	glyph_d1	allowed	9.6.4	marks
+img.where.mask_group	where	mask_group	allowed	11.6.5.1	marks
+img.where.annot	where	annot	allowed	12.5.5	marks
+img.where.glyph_d1_image	where	glyph_d1_image	forbidden	9.6.4	object:9.6.4
+img.twin.rgb4	twin	rgb4	allowed	Table 87	marks
+img.twin.jbig2_mask	twin	jbig2_mask	allowed	Table 87	marks
+img.twin.jbig2_gray	twin	jbig2_gray	allowed	Table 87	marks
+img.twin.gray4	twin	gray4	allowed	Table 87	marks
+ann.noap17.Square	noap17	Square	allowed	12.5.5	marks
+ann.noap17.Circle	noap17	Circle	allowed	12.5.5	marks
+ann.noap17.Polygon	noap17	Polygon	allowed	12.5.5	marks
+ann.noap17.PolyLine	noap17	PolyLine	allowed	12.5.5	marks
+ann.noap17.Line	noap17	Line	allowed	12.5.5	marks
+ann.noap17.Ink	noap17	Ink	allowed	12.5.5	marks
+ann.noap17.Underline	noap17	Underline	allowed	12.5.5	marks
+ann.noap17.StrikeOut	noap17	StrikeOut	allowed	12.5.5	marks
+ann.noap17.Squiggly	noap17	Squiggly	allowed	12.5.5	marks
+ann.noap17.Text	noap17	Text	allowed	12.5.5	marks
+ann.noap17.Widget	noap17	Widget	allowed	12.5.5	marks
+ann.noap17.FreeText	noap17	FreeText	allowed	12.5.5	marks
+ann.noap17.Highlight	noap17	Highlight	allowed	12.5.5	marks
+ann.noap17.Popup	noap17	Popup	allowed	12.5.5	marks
+ann.noap17.Stamp	noap17	Stamp	allowed	12.5.5	marks
+ann.noap17.Link	noap17	Link	allowed	12.5.5	marks
+ann.noap20.Square	noap20	Square	forbidden	Table 166	eq:ann.noap17.Square:pdf.content
+ann.non.r	non	r	forbidden	Table 170	eq:ann.nstream.square:pdf.content
+ann.non.d	non	d	forbidden	Table 170	eq:ann.nstream.square:pdf.content
+ann.non.none	non	none	forbidden	Table 170	eq:ann.noap17.Square:pdf.content
+ann.nstate.as	nstate	as	allowed	12.5.5	marks
+ann.nstate.noas	nstate	noas	forbidden	Table 166	eq:ann.noap17.Square:pdf.content
+ann.nstate.as_missing	nstate	as_missing	allowed	12.5.5	none
+ann.nstream.square	nstream	square	allowed	12.5.5	marks
+ann.twin.off	twin	off	allowed	12.5.5	marks

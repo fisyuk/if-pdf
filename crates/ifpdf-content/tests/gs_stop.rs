@@ -1292,8 +1292,9 @@ fn below_size(mut pdf: Vec<u8>) -> Vec<u8> {
 }
 
 /// T1 of S1-148 (D1 to D4; measures `s1148`, `s1148b`): a Separation alternate at the top sets the
-/// inner Separation at `cs` (a stop under the switch) and does not draw an image; an `/Indexed`
-/// or DeviceN alternate is skipped; an integral real hival is read with a note at `cs` and
+/// inner Separation at `cs` (a stop under the switch), an inner `/All` over a CIE-based space too,
+/// and does not draw an image; a DeviceN alternate with one `/Colorants` Separation sets it
+/// (S1-252 P3e); an `/Indexed` or DeviceN alternate is skipped; an integral real hival is read with a note at `cs` and
 /// silently at `sh`; the D4 and D5 shapes of S1-138 read at depth 1 and refuse deeper; a member
 /// above `/Size` is skipped by the standard, never a stop. The shapes the brief leaves unmeasured
 /// keep the refusal: a chain of special alternates, an outer `All` or `None` over a Separation
@@ -1304,8 +1305,9 @@ fn below_size(mut pdf: Vec<u8>) -> Vec<u8> {
 #[test]
 fn alternates_and_nested_readings() {
     const INNER: &str = "Separation alternate of a Separation or DeviceN";
+    const COLORANT: &str = "DeviceN alternate of a Separation or DeviceN";
     const SPLIT: &str = "alternate colour space is Indexed or DeviceN";
-    const IMAGE: &str = "the image is not drawn, as gs does";
+    const IMAGE: &str = "the image is not drawn";
     const HIVAL: &str = "Indexed hival is the real 1.0";
     const D4: &str = "DeviceRGB array with more members: read as /DeviceRGB";
     const D5: &str = "ICCBased /Alternate does not parse";
@@ -1328,6 +1330,43 @@ fn alternates_and_nested_readings() {
     if got != ("drawn", "stop") || fill_names(&pdf, false) != ["T"] {
         wrong.push(format!(
             "cs alt_sepsep: {got:?} {:?}",
+            fill_names(&pdf, false)
+        ));
+    }
+    // S1-252 P3e `p3e_cie` `all_lab_*` (diff review M1): an inner `/All` over a Lab space is read
+    // as the inner Separation, as over a device space.
+    let all_lab = [
+        b"[/Separation /S [/Separation /All [/Lab << /WhitePoint [0.9505 1 1.089] >>] ".as_slice(),
+        b"<< /FunctionType 2 /Domain [0 1] /C0 [100 0 0] /C1 [0 0 0] /N 1 >>] ",
+        F1,
+        b"]",
+    ]
+    .concat();
+    let pdf = spaced(CS_FILL, &all_lab, b"", &[]);
+    let got = (class(&pdf, false, INNER), class(&pdf, true, INNER));
+    if got != ("drawn", "stop") || fill_names(&pdf, false) != ["All"] {
+        wrong.push(format!(
+            "cs inner /All over Lab: {got:?} {:?}",
+            fill_names(&pdf, false)
+        ));
+    }
+    // S1-252 P3e `p3e_cie` `dnsub_*` (diff review S1): a DeviceN alternate without `/Subtype`
+    // whose `/Colorants` holds one Separation: that Separation is set.
+    let dn_colorant = [
+        b"[/Separation /S [/DeviceN [/SpotA] /DeviceCMYK ".as_slice(),
+        F1,
+        b" << /Colorants << /SpotA [/Separation /SpotA /DeviceCMYK ",
+        F1,
+        b"] >> >>] ",
+        F1,
+        b"]",
+    ]
+    .concat();
+    let pdf = spaced(CS_FILL, &dn_colorant, b"", &[]);
+    let got = (class(&pdf, false, COLORANT), class(&pdf, true, COLORANT));
+    if got != ("drawn", "stop") || fill_names(&pdf, false) != ["SpotA"] {
+        wrong.push(format!(
+            "cs DeviceN alternate with one colorant: {got:?} {:?}",
             fill_names(&pdf, false)
         ));
     }
@@ -1950,6 +1989,7 @@ fn chain(space: &ColorSpace) -> String {
 struct Spaces(Vec<String>);
 
 impl ifpdf_content::Sink for Spaces {
+    fn omitted(&mut self, _: ifpdf_content::Omitted) {}
     fn paint(&mut self, paint: &ifpdf_content::Paint<'_>) -> ifpdf_content::Flow {
         let mut seen = Vec::new();
         match &paint.kind {
@@ -2814,7 +2854,8 @@ fn inline_inks(pdf: &[u8], gs: bool) -> (Outcome, Vec<String>) {
 /// T1 of S1-201 (D1; measures `s1201` `inl_ix`, `inl_res_beyond`, `s1201_d` `inl_ixres_beyond`):
 /// under the gs reading a spot colourant registered beyond the page capacity by a colour space
 /// written in an inline image is dropped, as gs 10.08 leaves it off `tiffsep` and `psdcmyk`, with
-/// one `pdf.gs_reading` note naming §8.9.7 where the `pdf.gs_limit` note of the reading off is;
+/// one `pdf.content` note naming §8.9.7 (brief S1-252, P3h H8) where the `pdf.gs_limit` note of
+/// the reading off is;
 /// without the gs reading, and for a `/CS` that names a resource, the colourant keeps its plate
 /// (S1-172 D8). Catches no drop, the feature or the note missing or of another code ((a) on),
 /// the drop outside the gs reading ((a) off), the drop keyed on any inline image ((b)), the drop
@@ -2835,7 +2876,7 @@ fn inline_written_spot_beyond_the_capacity_is_dropped_under_the_gs_reading() {
                 "spots []",
                 "dropped [Spot]",
                 "ink drop true",
-                "pdf.gs_reading Spot 8.9.7",
+                "pdf.content Spot 8.9.7",
                 "held notes 0",
             ],
         ),
@@ -2871,7 +2912,7 @@ fn inline_written_spot_beyond_the_capacity_is_dropped_under_the_gs_reading() {
                 "spots [Other]",
                 "dropped [Spot]",
                 "ink drop true",
-                "pdf.gs_reading Spot 8.9.7",
+                "pdf.content Spot 8.9.7",
                 "held notes 1",
             ],
         ),
@@ -2893,7 +2934,7 @@ fn inline_written_spot_beyond_the_capacity_is_dropped_under_the_gs_reading() {
             .find(|note| note.code == code && note.text.contains(text))
             .map(|note| (note.object, note.offset))
     };
-    let on = place(true, "pdf.gs_reading", "8.9.7");
+    let on = place(true, "pdf.content", "8.9.7");
     let off = place(false, "pdf.gs_limit", "Spot");
     if on.is_none() || on != off {
         wrong.push(format!("inl_ix place: {on:?} against {off:?}"));
@@ -4045,7 +4086,7 @@ fn clipped_paints(pdf: &[u8]) -> (Outcome, Vec<String>, Vec<String>) {
 /// 2 drawn.
 #[test]
 fn text_object_operators_drawn() {
-    const D1: &str = "inside a text object: drawn, as gs does";
+    const D1: &str = "inside a text object: drawn";
     let cat = |parts: &[&[u8]]| parts.concat();
     let fill = b" 0 0 200 200 re f".as_slice();
     let rows: Vec<(&str, Vec<u8>, Vec<u8>)> = vec![
@@ -4124,7 +4165,7 @@ fn text_object_operators_drawn() {
 }
 
 /// The tail of the note of the S1-149 D4 drop.
-const MASK_DROPPED: &str = ": the soft mask dropped, as gs does under -dPDFSTOPONERROR";
+const MASK_DROPPED: &str = ": the soft mask dropped under -dPDFSTOPONERROR";
 
 /// T5 of S1-149 (D4; measures `s1149_mask`, `s1149_more` `n_two`: under `-dPDFSTOPONERROR` gs
 /// paints as with no soft mask, exit 0): a kind gs stops on in a luminosity soft mask group (one
@@ -5016,4 +5057,278 @@ fn own_appearance_stops_after_the_drawing() {
             }
         }
     }
+}
+
+/// Whether `outcome` has a `pdf.content` warning containing `text`.
+fn content_note(outcome: &Outcome, text: &str) -> bool {
+    outcome
+        .warnings
+        .iter()
+        .any(|note| note.code == "pdf.content" && note.text.contains(text))
+}
+
+/// P3h H2 of S1-252 (measure `p3h_review` `nchproc_cal`): an NChannel DeviceN whose `/Process
+/// /ColorSpace` is a CalRGB with a `/Gamma` of two numbers (Table 63) skips `cs` with the fault's
+/// note naming Table 71: the colour before stays, a stop under the switch. No table row has the
+/// broken CalRGB as the process space itself (the row reaches only the `/All` over it). Catches the
+/// check reached only through an inner `/All`, or the entry ignored as one that only informs.
+#[test]
+fn process_space_with_a_broken_calrgb_skips_cs() {
+    const FAULT: &str = "CalRGB: /Gamma is not made of three numbers";
+    let space = [
+        b"[/DeviceN [/SpotA] /DeviceCMYK ".as_slice(),
+        F1,
+        b" << /Subtype /NChannel /Process << /ColorSpace [/CalRGB << /WhitePoint \
+          [0.9505 1 1.089] /Gamma [1.8 1.8] >>] /Components [/Red /Green /Blue] >> >>]",
+    ]
+    .concat();
+    let pdf = spaced(CS_FILL, &space, b"", &[]);
+    let got = (class(&pdf, false, FAULT), class(&pdf, true, FAULT));
+    let note = outcome(&pdf, false)
+        .repairs
+        .iter()
+        .any(|note| note.text.contains(FAULT) && note.text.contains("Table 71"));
+    let colours = fills(&pdf, false, true).1;
+    assert_eq!(
+        (got, note, colours),
+        (("drawn", "stop"), true, vec![vec![0.0, 1.0, 1.0, 0.0]])
+    );
+}
+
+/// The diff review of P3h, ruling 2: the R2 note of an NChannel `/Process /ColorSpace` that is an
+/// ICCBased Lab profile (H6) follows the converter's reading of `/Range`: none for a stream
+/// without `/Range` (read with the profile's Lab range; the allowed twin `col.nchproc.icclab`) or
+/// with the Lab range, the note for a narrower one. Catches an absent `/Range` taken as Table 65's
+/// default 0…1.
+#[test]
+fn process_icc_lab_range_note_follows_the_converter() {
+    // An ICC profile header (ICC.1:2010 §7.2): class at bytes 12–15, data colour space at 16–19,
+    // PCS at 20–23, the signature `acsp` at 36–39.
+    let mut header = vec![0u8; 128];
+    header[0..4].copy_from_slice(&128u32.to_be_bytes());
+    header[12..16].copy_from_slice(b"abst");
+    header[16..20].copy_from_slice(b"Lab ");
+    header[20..24].copy_from_slice(b"Lab ");
+    header[36..40].copy_from_slice(b"acsp");
+    let space = [
+        b"[/DeviceN [/SpotA] /DeviceCMYK ".as_slice(),
+        F1,
+        b" << /Subtype /NChannel /Process << /ColorSpace [/ICCBased 6 0 R] /Components [/L /a \
+          /b] >> >>]",
+    ]
+    .concat();
+    let got: Vec<bool> = [
+        "",
+        "/Range [0 100 -128 127 -128 127]",
+        "/Range [0 100 -64 64 -64 64]",
+    ]
+    .iter()
+    .map(|range| {
+        let icc = stream(format!("/N 3 {range}").as_bytes(), &header);
+        let pdf = spaced(CS_FILL, &space, b"", &[(6, icc)]);
+        content_note(&outcome(&pdf, false), ifpdf_content::ICC_LAB_RANGE_NOTE)
+    })
+    .collect();
+    assert_eq!(
+        got,
+        [false, false, true],
+        "no /Range, the Lab range, a narrower one"
+    );
+}
+
+/// P3h H5 of S1-252 (measure `p3h_review` `icc_image`, `icc_idx`; `research/23` §4.5): an
+/// ICCBased stream without an ICC header and with `/Alternate /Pattern` is read as that Pattern
+/// space by the shared parse: an image in it is not drawn (Table 87; read by `/N` it would be a
+/// DeviceGray image), and as an Indexed base `cs` is skipped (the colour before stays, a stop
+/// under the switch). No table row has these sites. Catches a reading made only at `cs`.
+#[test]
+fn icc_without_header_and_pattern_alternate_is_the_pattern_space() {
+    const NOTE: &str = "ICCBased stream without an ICC profile header";
+    let icc = stream(b"/N 1 /Alternate /Pattern", b"not an ICC profile");
+    let image = Page::new(
+        b"q 50 0 0 50 10 10 cm /Im Do Q",
+        b"<< /XObject << /Im 5 0 R >> >>",
+    )
+    .obj(5, &member_image("[/ICCBased 6 0 R]"))
+    .obj(6, &icc)
+    .bytes();
+    let (out, record) = spaces(&image, false, true);
+    let image_space = !record.iter().any(|seen| seen.starts_with("image"));
+    let image_note = content_note(&out, NOTE);
+    let indexed = spaced(
+        CS_FILL,
+        b"[/Indexed [/ICCBased 6 0 R] 0 <00>]",
+        b"",
+        &[(6, icc.clone())],
+    );
+    const BASE: &str = "Indexed base is Pattern or Indexed";
+    let got = (class(&indexed, false, BASE), class(&indexed, true, BASE));
+    let colours = fills(&indexed, false, true).1;
+    assert_eq!(
+        (image_space, image_note, got, colours),
+        (
+            true,
+            true,
+            ("drawn", "stop"),
+            vec![vec![0.0, 1.0, 1.0, 0.0]]
+        ),
+        "{record:?}"
+    );
+}
+
+/// P3h H7 of S1-252 (ISO 32000-2 §8.6.8: "Unless painting an image mask, all image painting
+/// operators shall be ignored" in a `d1` glyph and in an uncoloured tiling pattern): an image in
+/// a cell of a PaintType 2 pattern, and in a form invoked from a `d1` glyph, is not drawn, with a
+/// `pdf.content` note naming §8.6.8; an image mask there is drawn. No table row has these: the
+/// row `img.where.glyph_d1_image` draws its image in the glyph itself. Catches the mode not
+/// carried into the invoked form, the cell taken apart from the glyph, a mask dropped too.
+#[test]
+fn image_in_a_d1_glyph_or_an_uncoloured_cell_is_ignored() {
+    const NOTE: &str = "(ISO 32000-2 §8.6.8";
+    let images = |pdf: &[u8]| {
+        let (out, record) = spaces(pdf, false, true);
+        let count = record
+            .iter()
+            .filter(|seen| seen.starts_with("image"))
+            .count();
+        (content_note(&out, NOTE), count)
+    };
+    let gray = member_image("/DeviceGray");
+    let mask = stream(
+        b"/Type /XObject /Subtype /Image /Width 1 /Height 1 /BitsPerComponent 1 /ImageMask true",
+        &[0],
+    );
+    // A PaintType 2 cell drawing the image, the pattern painted with a fill.
+    let cell = |image: &[u8]| {
+        Page::new(
+            b"/Pattern cs 0.5 /P0 scn 0 0 100 100 re f",
+            b"<< /Pattern << /P0 5 0 R >> >>",
+        )
+        .obj(
+            5,
+            &stream(
+                b"/PatternType 1 /PaintType 2 /TilingType 1 /BBox [0 0 10 10] /XStep 10 \
+                  /YStep 10 /Resources << /XObject << /Im 6 0 R >> >>",
+                b"q 10 0 0 10 0 0 cm /Im Do Q",
+            ),
+        )
+        .obj(6, image)
+        .bytes()
+    };
+    // A `d1` glyph invoking the form `/F`, which draws the image.
+    let glyph = |image: &[u8]| {
+        Page::new(
+            b"BT /T 10 Tf 10 10 Td (a) Tj ET",
+            b"<< /Font << /T 6 0 R >> >>",
+        )
+        .obj(5, &stream(b"", b"100 0 0 0 100 100 d1 /F Do"))
+        .obj(
+            6,
+            b"<< /Type /Font /Subtype /Type3 /FontBBox [0 0 100 100] /FontMatrix [0.01 0 0 0.01 0 0] \
+              /CharProcs << /a 5 0 R >> /Encoding << /Type /Encoding /Differences [97 /a] >> \
+              /FirstChar 97 /LastChar 97 /Widths [100] /Resources << /XObject << /F 8 0 R >> >> >>",
+        )
+        .obj(
+            8,
+            &form(
+                b"q 100 0 0 100 0 0 cm /Im Do Q",
+                Some(b"<< /XObject << /Im 9 0 R >> >>"),
+                b"",
+            ),
+        )
+        .obj(9, image)
+        .bytes()
+    };
+    let got = [
+        images(&cell(&gray)),
+        images(&glyph(&gray)),
+        images(&cell(&mask)),
+        images(&glyph(&mask)),
+    ];
+    let want = [(true, 0), (true, 0), (false, 1), (false, 1)];
+    assert_eq!(got, want, "cell, glyph; image, then mask");
+}
+
+/// P3h H9 of S1-252 (D2, second branch; gs not measured): `sh` on a shading whose space is a
+/// Separation whose alternate is Indexed (ISO 32000-2 §8.6.6.4) takes only its object, with a
+/// `pdf.content` note naming the clause; the page is drawn, the fill after it too. No table row
+/// has it. The diff review of P3h, ruling 1: so does an H2 shape, an inner `/All` over a CalRGB
+/// with a two-number `/Gamma` (drawn before H2). Catches the page refused, the shading painted,
+/// the note without the clause.
+#[test]
+fn sh_on_a_separation_over_indexed_takes_only_its_object() {
+    let indexed = format!("[/Separation /Spot [/Indexed /DeviceCMYK 0 <00000000>] {F1_TEXT}]");
+    let inner_all = format!(
+        "[/Separation /Spot [/Separation /All [/CalRGB << /WhitePoint [0.9505 1 1.089] /Gamma \
+         [1 1] >>] {}] {}]",
+        ramp(3),
+        ramp(1)
+    );
+    let got: Vec<_> = [indexed, inner_all]
+        .iter()
+        .map(|space| {
+            let pdf = Page::new(
+                b"/Sh sh 0 0 0 1 k 10 10 50 50 re f",
+                format!("<< /Shading << /Sh {} >> >>", axial(space, 1)).as_bytes(),
+            )
+            .bytes();
+            let (out, record) = spaces(&pdf, false, true);
+            (
+                content_note(&out, "§8.6.6.4"),
+                out.features.contains(&Feature::GsRepair),
+                record
+                    .iter()
+                    .filter(|seen| seen.starts_with("shading"))
+                    .count(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        got,
+        vec![(true, false, 0); 2],
+        "Indexed, then the inner /All"
+    );
+}
+
+/// The diff review of P3h, ruling 1 (gs not measured): a shading pattern whose shading's space is
+/// an NChannel DeviceN with a `/Process /ColorSpace` that is a CalRGB with a two-number `/Gamma`
+/// (an H2 shape, drawn before H2) takes only its object: `scn` is skipped with a `pdf.content`
+/// note naming Table 71, the colour before stays (no fill with that pattern), the page is drawn,
+/// under the switch too. Catches the page refused (`ShadingRefusal::Other`), the pattern set.
+#[test]
+fn shading_pattern_over_a_broken_cal_process_space_takes_only_its_object() {
+    let space = format!(
+        "[/DeviceN [/SpotA] /DeviceCMYK {} << /Subtype /NChannel /Process << /ColorSpace \
+         [/CalRGB << /WhitePoint [0.9505 1 1.089] /Gamma [1 1] >>] /Components [/Red /Green \
+         /Blue] >> >>]",
+        ramp(4)
+    );
+    let pdf = Page::new(
+        b"/Pattern cs /P scn 10 10 50 50 re f",
+        format!(
+            "<< /Pattern << /P << /PatternType 2 /Shading {} >> >> >>",
+            axial(&space, 1)
+        )
+        .as_bytes(),
+    )
+    .bytes();
+    let got: Vec<_> = [false, true]
+        .into_iter()
+        .map(|stop| {
+            let (out, record) = spaces(&pdf, stop, true);
+            (
+                content_note(&out, "Table 71"),
+                out.features.contains(&Feature::GsRepair),
+                record
+                    .iter()
+                    .filter(|seen| seen.contains("fill pattern"))
+                    .count(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        got,
+        vec![(true, false, 0); 2],
+        "without, then with the switch"
+    );
 }
